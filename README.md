@@ -452,7 +452,8 @@ Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
     the opt-in correction `shortwave_bio_grid` remaps onto the biology grid,
     where v8.4.2 passes the ice's vertical grid. The vertical biochemistry
     (`config_use_vertical_biochemistry`: three algae, with nitrate and
-    optionally ammonium and silicate) runs in the init and
+    optionally ammonium and silicate) runs in the init,
+    the ITD thermodynamics, the ridging and
     `column_biogeochemistry` (`algal_dyn`'s growth, uptake, grazing,
     mortality and nitrification, and the uptake, production and
     chlorophyll sums), word for word with v8.4.2; the opt-in correction

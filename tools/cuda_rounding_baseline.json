@@ -6263,7 +6263,7 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_itd_v842.py",
-    "sha256": "68ddbd36cd62262f960baea31a5ff1014ea411f9f9372130780eebb749fa094a"
+    "sha256": "eb44458b1a637e54eb480202a16a8f69912e00243e89ee7d8a48c750816a94d7"
    },
    {
     "file": "woof/hex/mpas_seaice/column_radiation_v842.py",
@@ -6279,7 +6279,7 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_v842.py",
-    "sha256": "76bd2266b221ca10bf554248646026ea398f85e275b71d910d0cd6fc99f3af1a"
+    "sha256": "cbc4e936383c8ea292a3c0d76dc12c5952753ac6a2fb5e4aa40e0a4412db0179"
    },
    {
     "file": "woof/hex/mpas_seaice/coupling_prep_v842.py",
