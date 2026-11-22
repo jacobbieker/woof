@@ -16,7 +16,8 @@ algae or the nutrients: ``add_new_ice_bgc``, ``adjust_tracer_profile``,
 ocean concentration (``bio_index_o``: the algae 1-3, nitrate 4, ammonium 12,
 silicate 13), ``zbgc_init_frac`` and ``oceanBioFluxes`` entry. Up to ten
 tracers ride together here (three algae, three nutrients, the nonreactive
-tracer and three z-aerosols).
+tracer and three z-aerosols). The ITD's remap stop is the same code for
+every tracer, held by tests/test_mpas_seaice_bgc_zaero_carry_parity.py.
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -24,8 +25,7 @@ THE BREAKAGES THESE PREVENT
    field the stages may write must be bit-identical.
 2. A tracer object whose algae or nutrients sit at other places, or take
    another ocean concentration (the mutations below).
-3. ``regrid_stationary``'s remap stop not raised as the ITD's abort.
-4. A case generator whose bytes drift: the input digests are pinned.
+3. A case generator whose bytes drift: the input digests are pinned.
 """
 from __future__ import annotations
 
@@ -42,10 +42,9 @@ ROWS = co.BGC_ALGAE_CARRY_CASES
 ALGAE = "tracers/verticalAlgaeConc"
 NITRATE = "tracers/verticalNitrateConc"
 FLUX = "biogeochemistry/oceanBioFluxes"
-ABORT = "itd_algae_nutrients_abort_regrid"
 WITHOUT = "itd_nutrients_nonreactive_without_algae"
 ALL = "itd_algae_nutrients_zaero_nonreactive_types_frazil_three_layers"
-_ITD_NAMES = tuple(row[0] for row in ROWS if row[2] == "itd_thermodynamics" and row[0] != ABORT)
+_ITD_NAMES = tuple(row[0] for row in ROWS if row[2] == "itd_thermodynamics")
 _RIDGE_NAMES = tuple(row[0] for row in ROWS if row[2] == "ridging")
 
 
@@ -74,9 +73,6 @@ def test_fixture_moves_the_algae_and_the_nutrients():
     for name, case in cases.items():
         assert logs[name].get("crash") is None, name
         assert logs[name]["tracer_object"]["colpkg_zbgc"][0] == _nbio(case["config"]), name
-    # regrid_stationary's remap stop on the first tracer: add_new_ice_bgc's abort, cell 2 (indexToCellID 3)
-    assert logs[ABORT]["log"] == ["ERR column_itd_thermodynamics: ice: remap_layers_bgc error", "ERR iCell: $i",
-                                  "INTS 3"]
     for name in _ITD_NAMES + _RIDGE_NAMES:
         assert logs[name]["tracer_object"]["IERR"] == [0], name
         assert NITRATE in fixture[name] and FLUX in fixture[name], name

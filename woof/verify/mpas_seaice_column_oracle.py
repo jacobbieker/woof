@@ -791,7 +791,6 @@ BGC_ALGAE_CARRY_CASES = (
         "config_new_ice_fraction_biotracer": 0.7}),
     ("itd_nutrients_nonreactive_without_algae", 20263505, _ITD, {
         **_BGC_NR, "config_use_nitrate": True, "config_use_ammonium": True, "config_use_silicate": True}),
-    ("itd_algae_nutrients_abort_regrid", 20263506, _ITD, _BGC_ALG_NUT),
     ("ridge_algae_mushy_level_ponds", 20263511, _RDG, _BGC_ALG),
     ("ridge_algae_nutrients_zaero_nonreactive_bl99_thorndike_hibler_subcycles", 20263512, _RDG, {
         **_BGC_ALG_NUT, **_BL99, **_THORNDIKE, **_HIBLER, "config_use_zaerosols": True,
