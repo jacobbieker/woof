@@ -120,6 +120,8 @@ BGC_NONREACTIVE_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_nonrea
 BGC_NONREACTIVE_STEP_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_nonreactive_step"
 #: the z-aerosols' (BGC_ZAERO_CASES)
 BGC_ZAERO_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero"
+#: the vertical biochemistry's through the ITD thermodynamics and the ridging (BGC_ALGAE_CARRY_CASES)
+BGC_ALGAE_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_algae_carry"
 #: the z-aerosols' through the ITD thermodynamics and the ridging (BGC_ZAERO_CARRY_CASES)
 BGC_ZAERO_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero_carry"
 #: the z-aerosols' through the time steps (BGC_ZAERO_STEP_CASES)
@@ -773,6 +775,27 @@ BGC_ALGAE_CASES = (
     ("bgc_nutrients_nonreactive_without_algae", 20263418, _BGC_STAGE, {
         **_BGC_NR, **_ALG_TYPES, "config_use_nitrate": True, "config_use_ammonium": True,
         "config_use_silicate": True}),
+)
+#: the vertical biochemistry through the ITD thermodynamics and the ridging: name, seed,
+#: stage, overrides
+BGC_ALGAE_CARRY_CASES = (
+    ("itd_algae_mushy_level_ponds", 20263501, _ITD, _BGC_ALG),
+    ("itd_algae_nutrients_bl99_update_ocean", 20263502, _ITD, {
+        **_BGC_ALG_NUT, **_BL99, "config_update_ocean_fluxes": True}),
+    ("itd_algae_nutrients_types_bl99_delta_function_four_layers", 20263503, _ITD, {
+        **_BGC_ALG_NUT, **_ALG_TYPES, **_BL99, **_DELTA_NEW, "config_nIceLayers": 4, "config_nCategories": 4,
+        "config_use_level_meltponds": False, "config_use_level_ice": False}),
+    ("itd_algae_nutrients_zaero_nonreactive_types_frazil_three_layers", 20263504, _ITD, {
+        **_BGC_ALG_NUT, **_ALG_TYPES, **_ZA_TYPES, "config_use_zaerosols": True, "config_use_nonreactive": True,
+        "config_nIceLayers": 3, "config_fraction_biotracer_in_frazil": 0.6,
+        "config_new_ice_fraction_biotracer": 0.7}),
+    ("itd_nutrients_nonreactive_without_algae", 20263505, _ITD, {
+        **_BGC_NR, "config_use_nitrate": True, "config_use_ammonium": True, "config_use_silicate": True}),
+    ("itd_algae_nutrients_abort_regrid", 20263506, _ITD, _BGC_ALG_NUT),
+    ("ridge_algae_mushy_level_ponds", 20263511, _RDG, _BGC_ALG),
+    ("ridge_algae_nutrients_zaero_nonreactive_bl99_thorndike_hibler_subcycles", 20263512, _RDG, {
+        **_BGC_ALG_NUT, **_BL99, **_THORNDIKE, **_HIBLER, "config_use_zaerosols": True,
+        "config_use_nonreactive": True, "config_dynamics_subcycle_number": 2}),
 )
 
 
@@ -1614,10 +1637,24 @@ def _algae_state(rs, case: dict) -> None:
     and 1, silicate in cell 5 and ammonium in cell 7, so the uptake meets
     ``max_loss`` (and the diatoms the silicate). The algae are dense in cell 6.
     Separate numpy ufuncs only."""
+    _algae_layers(rs, case)
+    t, ist, dims = case["pools"]["tracers"], case["pools"]["icestate"], case["dims"]
+    # a last category below 0.001 in cell 0: its area, volumes and the same before the
+    # step scaled alike, so the thicknesses stay
+    last = dims["nCategories"] - 1
+    scale = np.divide(5.0e-4, t["iceAreaCategory"][0, last, 0])
+    for pool, key in ((t, "iceAreaCategory"), (t, "iceVolumeCategory"), (t, "snowVolumeCategory")):
+        pool[key][0, last, 0] = np.multiply(pool[key][0, last, 0], scale)
+    for key in ("iceAreaCategoryInitial", "iceVolumeCategoryInitial", "snowVolumeCategoryInitial"):
+        ist[key][0, last] = np.multiply(ist[key][0, last], scale)
+
+
+def _algae_layers(rs, case: dict) -> None:
+    """:func:`_algae_state`'s layers: the algae and the nutrients that are on."""
     pools, dims, name, c = case["pools"], case["dims"], case["name"], case["config"]
     n1, ncat, nbl = dims["nCells"] + 1, dims["nCategories"], dims["nBioLayers"]
     u = _uniform(rs)
-    t, ist = pools["tracers"], pools["icestate"]
+    t = pools["tracers"]
     if c["config_use_vertical_biochemistry"]:
         nalg = dims["nAlgae"]
         alg = u(0.05, 5.0, (n1, ncat, nalg * (nbl + 3)))
@@ -1637,14 +1674,6 @@ def _algae_state(rs, case: dict) -> None:
             for cell in cells:
                 conc[cell] = u(1.0e-6, 1.0e-3, (ncat, nbl + 3))
         t[field] = conc
-    # a last category below 0.001 in cell 0: its area, volumes and the same before the
-    # step scaled alike, so the thicknesses stay
-    last = ncat - 1
-    scale = np.divide(5.0e-4, t["iceAreaCategory"][0, last, 0])
-    for pool, key in ((t, "iceAreaCategory"), (t, "iceVolumeCategory"), (t, "snowVolumeCategory")):
-        pool[key][0, last, 0] = np.multiply(pool[key][0, last, 0], scale)
-    for key in ("iceAreaCategoryInitial", "iceVolumeCategoryInitial", "snowVolumeCategoryInitial"):
-        ist[key][0, last] = np.multiply(ist[key][0, last], scale)
 
 
 def _nonreactive_carry_state(rs, case: dict) -> None:
@@ -1652,7 +1681,8 @@ def _nonreactive_carry_state(rs, case: dict) -> None:
     tracers: the nonreactive tracer's ice and snow layers (positive; drawn
     whether or not it is on), mobile fractions, the ocean concentration and
     flux, ``colpkg_init_hbrine``'s grids, then with the z-aerosols their
-    layers (positive, nBioLayersP3 per aerosol).
+    layers (positive, nBioLayersP3 per aerosol), then the algae's and the
+    nutrients' (:func:`_algae_layers`).
     ``abort_regrid`` in the name: a slightly negative brine fraction in cell
     2's first category, under :func:`_itd_state`'s spread frazil, so the
     tracer's ``regrid_stationary`` stops on a negative old brine height.
@@ -1679,6 +1709,8 @@ def _nonreactive_carry_state(rs, case: dict) -> None:
         for j in range(nza):
             aero[:, :, j * (nbl + 3) + nbl + 1:(j + 1) * (nbl + 3)] = u(0.0, 5.0, (n1, ncat, 2))
         t["verticalAerosolsConc"] = aero
+    if any(case["config"][flag] for flag in cv.ALGAE_PORTED):
+        _algae_layers(rs, case)
 
 
 def _zaero_shortwave_state(rs, case: dict) -> None:
@@ -2113,8 +2145,8 @@ def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
     stage = case["stage"]
     # the stages that carry the brine height (each refuses the rest itself)
     state = cv.init_parameters(dev, config, biogeochemistry=stage not in ("aggregate", "update_state", _OML),
-                               z_tracers=(cv.VT_INIT_PORTED if stage in ("init", _BGC_STAGE)
-                                          else stage in (_ITD, _RDG, "radiation", _STEP, _SEAICE_STEP)))
+                               z_tracers=(cv.VT_INIT_PORTED if stage in ("init", _BGC_STAGE, _ITD, _RDG)
+                                          else stage in ("radiation", _STEP, _SEAICE_STEP)))
     if stage == "init":
         cv.initialize_coupler_fields(dev, config, state)
         cv.init_variables(dev, config, state)
