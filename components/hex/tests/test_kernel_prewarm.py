@@ -299,11 +299,18 @@ def test_active_replay_handoff_waits_once(stub, monkeypatch):
     stub.calls.clear()
     record = kernel_prewarm.start_replay(device_id=0)
     assert entered.wait(5)
+    (inflight,) = kernel_prewarm._inflight.values()
     with concurrent.futures.ThreadPoolExecutor(1) as callers:
         result = callers.submit(recorder, "module", (), "120")
         try:
             # The running compile cannot be cancelled or replaced.
             assert not result.done()
+            # Release only once the caller is blocked on the running compile: a caller thread that
+            # starts late (free-threaded CPython under load) would otherwise find it already done.
+            deadline = time.monotonic() + 5
+            while not inflight._condition._waiters:
+                assert time.monotonic() < deadline, "the caller never waited for the running compile"
+                time.sleep(0.001)
         finally:
             release.set()
         assert result.result(5) is not None

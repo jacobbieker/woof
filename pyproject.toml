@@ -387,6 +387,14 @@ python-freethreading = "3.14.*"
 
 [tool.pixi.feature.freethreaded.activation.env]
 PYTHON_GIL = "0"
+# A free-threaded build defaults two 3.14 flags on that a GIL build leaves off:
+# a new thread starts in a copy of its creator's contextvars context, and
+# warnings.catch_warnings is context-local.  Woof's context variables (restart
+# payload scopes, the ensemble's shared composition, ...) are written for the
+# GIL default -- a thread starts empty and is handed a context explicitly with
+# copy_context() where it should see one -- so both stay off, as on the twins.
+PYTHON_THREAD_INHERIT_CONTEXT = "0"
+PYTHON_CONTEXT_AWARE_WARNINGS = "0"
 
 # The GIL twins (*-gil): the standard CPython 3.14 build, held explicitly.
 [tool.pixi.feature.gil.dependencies]

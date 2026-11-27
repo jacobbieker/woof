@@ -42,6 +42,7 @@ class _FakeCuda:
 
     def __init__(self):
         self.queued = []
+        self.temporaries = []
         self.log = []
         self.release = threading.Event()   # the copy stream "finishes" only when the test says so
         fake = self
@@ -90,8 +91,17 @@ def _fake_cp():
     def empty(shape, dtype):
         return np.empty(shape, dtype=dtype).view(_Device)
 
+    def ascontiguousarray(a):
+        # CuPy's pool hands a dropped temporary back only to later work on its own stream, so a copy
+        # queued on that stream still reads it.  Host memory has no such ordering, so the stand-in
+        # keeps every temporary until the test ends (free-threaded CPython's allocator reuses a
+        # freed buffer at once).
+        copy = np.ascontiguousarray(a).view(_Device)
+        cuda.temporaries.append(copy)
+        return copy
+
     return SimpleNamespace(cuda=cuda, ndarray=_Device, empty=empty, uint8=np.uint8, uint32=np.uint32,
-                           ascontiguousarray=lambda a: np.ascontiguousarray(a).view(_Device),
+                           ascontiguousarray=ascontiguousarray,
                            get_default_memory_pool=lambda: SimpleNamespace(free_bytes=lambda: 0)), cuda
 
 
