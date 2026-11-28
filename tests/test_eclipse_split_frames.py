@@ -122,3 +122,25 @@ def test_split_run_over_an_eclipse_publishes_the_resident_frame(lw, sw):
         assert actual.shape == expected.shape and actual.dtype == expected.dtype, name
         assert actual.tobytes() == expected.tobytes(), name
     assert float(np.asarray(got["ELAT_TRACK"])) < 1.e29
+
+
+@pytest.mark.gpu
+def test_an_adapter_carrying_one_coordinate_is_refused_not_skipped():
+    from tilestream import harness
+    from woof.config import RunConfig
+    from woof.core.physics import initialize_physics
+    from woof.core.radiation_composition import make_radiation
+
+    cfg = RunConfig(nx=16, ny=12, nz=6, dx=20000., dy=20000., ztop=12000.,
+                    dt=10., run_seconds=60., ra_lw_physics=1, ra_sw_physics=1,
+                    radt=.05, terrain_opt=1, moist=True, mp_physics=10)
+    geo = harness.make_geography(cfg, projection=PROJECTION)
+    state, _ = harness.make_physics_state(cfg, 7, geography=geo)
+    initialize_physics(state, cfg, radiation=make_radiation(cfg, ECLIPSE_START, geo.lat, geo.lon),
+                       radiation_start_time=ECLIPSE_START,
+                       radiation_latitude=geo.lat, radiation_longitude=geo.lon)
+    eclipse = state.physics.eclipse
+    assert eclipse is not None
+    eclipse.update(state, cfg, SimpleNamespace())    # an analytic callback: no geometry, no locate
+    with pytest.raises(AttributeError, match="longitude_deg"):
+        eclipse.update(state, cfg, SimpleNamespace(latitude_deg=geo.lat))

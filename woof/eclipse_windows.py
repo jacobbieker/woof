@@ -245,9 +245,11 @@ class EclipseRadiation:
         _,xtime,gmt=calendar_scalars(self.start_time,state.elapsed_seconds,generation=getattr(cfg,'solar_generation','wrf_480'))
         hour=F(gmt+F(F(np.fmod(F(xtime+F(effective_radt_minutes(cfg))),F(1440)))/F(60)))
         if hour>=F(24): hour=F(hour-F(24))
-        if radiation is not None:
-            self.geometry.locate(getattr(radiation, "latitude_deg", None),
-                                 getattr(radiation, "longitude_deg", None))
+        # An analytic callback carries no geometry; an adapter that carries
+        # one coordinate must carry both, or the shadow silently stays put.
+        if radiation is not None and any(hasattr(radiation, name) for name in
+                                         ("latitude_deg", "longitude_deg")):
+            self.geometry.locate(radiation.latitude_deg, radiation.longitude_deg)
         result = self.geometry.at(self.start_time+timedelta(
             seconds=float(state.elapsed_seconds)),native_hour=float(hour))
         self.track_fields["elat_track"][...] = self.geometry.track_latitude[0]
