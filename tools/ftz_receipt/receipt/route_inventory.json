@@ -4618,7 +4618,7 @@
     },
     {
       "file": "tests/test_wdm_family.py",
-      "line": 70,
+      "line": 94,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -4634,7 +4634,7 @@
     },
     {
       "file": "tests/test_wdm_family.py",
-      "line": 72,
+      "line": 96,
       "column": 12,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -4650,7 +4650,7 @@
     },
     {
       "file": "tests/test_wdm_family.py",
-      "line": 129,
+      "line": 158,
       "column": 15,
       "surface": "tests",
       "constructor": "cp.RawModule",
