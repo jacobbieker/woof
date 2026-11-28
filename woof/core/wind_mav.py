@@ -130,7 +130,7 @@ class MavFarm(MavWorkspace):
                           tke_factor=cfg.windfarm_tke_factor,coordinate_mode=cfg.windfarm_ij)
         self.co=cp.ones((ny,nx),cp.float32);self.si=cp.zeros((ny,nx),cp.float32)
 
-    def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None,cosa=None,sina=None):
+    def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None,cosa=None,sina=None,cfg=None):
         self.cost.begin()
         self.apply(atmosphere,fields['xland'],self.co if cosa is None else cosa,
                    self.si if sina is None else sina,rates['du'],rates['dv'],fields['qke'],
