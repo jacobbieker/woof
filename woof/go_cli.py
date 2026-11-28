@@ -4909,11 +4909,19 @@ def _prepare_only_needs_no_card(args) -> bool:
 
 def _require_forecast_device() -> None:
     """Prove the GPU can run kernels before a launch downloads its inputs."""
-    from woof.doctor import _cuda_headers_check
+    from woof.doctor import (_backend_requested, _cuda_headers_check,
+                             _metal_runtime_check)
     from woof.explain import layered
     from woof.local_gpu import NO_LOCAL_GPU_ENV, no_local_gpu
 
-    checked = _cuda_headers_check(reuse_bound=True)
+    if _backend_requested() == "mlx" and not no_local_gpu():
+        # Apple silicon has no CuPy and no NVRTC: the NVRTC header probe
+        # refused every Metal launch.  The kernels run translated to Metal,
+        # so doctor's Metal probe (translate, compile, run, read the words
+        # back) is this backend's readiness, as it is in `woof doctor`.
+        checked = _metal_runtime_check()
+    else:
+        checked = _cuda_headers_check(reuse_bound=True)
     if checked.status == "info" and no_local_gpu():
         # The probe did not run: this environment forbids the process the
         # card, and "info" is the not-judged verdict the headers check
