@@ -112,6 +112,7 @@ def test_warm_execution_failure_is_not_cached_success(monkeypatch, tmp_path):
 def test_forecast_selects_bound_probe_and_doctor_stays_cold(monkeypatch):
     from woof import doctor, go_cli
     monkeypatch.delenv("GPUWM_NO_LOCAL_GPU", raising=False)
+    monkeypatch.setattr(doctor, "_backend_requested", lambda: "cuda")
     calls = []
     def probe(**kwargs):
         calls.append(kwargs)

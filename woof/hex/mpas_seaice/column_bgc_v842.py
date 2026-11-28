@@ -238,6 +238,7 @@ def _function(name: str, n_ice_layers: int, n_bio_layers: int, n_bio_tracers: in
                       max(int(n_bio_tracers), 1)).get_function(name)
 
 
+@cv.runs_stage("biogeochemistry")
 def biogeochemistry(pools: dict, configs: dict, state: "cv.ColumnState") -> tuple[int, None, None]:
     """``column_biogeochemistry``: returns ``(0, None, None)`` (its ierr,
     cell and message); raises :class:`CriticalAbort` with the first aborting

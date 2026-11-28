@@ -22,6 +22,9 @@ Breakage this prevents:
 
 Against WRFDA itself: the 4D.4 L1 gate, lane L1 with ``max_ext_its`` 1 or 2
 (``WOOF_WRFDA471_4DVAR_L1_DIR``, CUDA; tests/_var4d_l1.py).
+The 4D.5 L0 gate, the tutorial as shipped with full physics, WRFPLUS's
+simplified physics in the TL/AD (``WOOF_WRFDA471_4DVAR_L0_DIR``, CUDA;
+tests/_var4d_l0.py).
 """
 
 from __future__ import annotations
@@ -577,6 +580,55 @@ L1_G0_RTOL = (5e-3, 2e-2)
 L1_JF_RTOL = (3e-3, 1e-3)
 L1_ITER_SLACK = 2
 L1_INC_CORR = 0.999
+
+
+def test_l0_tutorial_against_wrfda(tmp_path):
+    """The 4D.5 L0 gate (docs/dev/WRFDA-4DVAR-PLAN.md, "4D.5 (L0)"): ``analyse(var4d=...)``
+    against WRFDA 4.7.1 + WRFPLUS 4.7.1 on lane L0, the tutorial as shipped (full physics
+    in the nonlinear model, WRFPLUS's simplified physics in the TL/AD: ``mp_physics_ad``
+    99, surface drag, DUCU, ``mp_zero_out 2``; one outer loop).
+
+    ``WOOF_WRFDA471_4DVAR_L0_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l0``'s run
+    directory.  CUDA only (``WOOF_TEST_VAR4D_BACKEND=cuda``): tests/_var4d_l0.py runs
+    woof's full-physics forecast of the lane and P3a's binary64 window
+    (``physics="wrfplus"``) linearised about it.  Tolerance-level like L1, and looser:
+    the slots are woof's physics, not WRF's (L0_* below)."""
+    d = os.environ.get("WOOF_WRFDA471_4DVAR_L0_DIR")
+    if not d:
+        pytest.skip("WOOF_WRFDA471_4DVAR_L0_DIR is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
+        pytest.skip("the L0 gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), **STRICT)
+    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l0.py"), str(d), str(tmp_path)],
+                          capture_output=True, text=True, env=env, timeout=7200)
+    assert done.returncode == 0, done.stderr[-4000:]
+    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    assert out["dot"]["rel"] < 1e-10
+    w, f = out["woof_cg"], out["wrfda_cg"]
+    assert w and f, "no minimize_cg lines"
+    assert w[0][2] == pytest.approx(f[0][2], rel=L0_J0_RTOL)
+    assert w[0][3] == pytest.approx(f[0][3], rel=L0_G0_RTOL)
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=L0_JF_RTOL)
+    assert abs(len(w) - len(f)) <= L0_ITER_SLACK
+    fields = out["increments"]["final"]
+    for k in ("U", "V", "T", "MU", "PH"):
+        assert fields[k]["corr"] > L0_INC_CORR, (k, fields[k])
+        assert abs(fields[k]["rms_ratio"] - 1.0) < L0_INC_RMS, (k, fields[k])
+    assert fields["QVAPOR"]["corr"] > L0_QV_CORR, fields["QVAPOR"]
+
+
+#: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), from the
+#: pb run docs/var.md records (2026-11-28): J0 3.6e-3, |grad J0| 4.5e-2, final J 4.5e-4;
+#: 40 iterations against WRFDA's 35; increments correlate 0.992-0.997 (U, V, T, MU, PH;
+#: rms within 2.6%) and 0.941 for QVAPOR; the window's dot product 1.2e-15.  Each bound
+#: is about twice its measurement.
+L0_J0_RTOL = 1e-2
+L0_G0_RTOL = 1e-1
+L0_JF_RTOL = 1e-3
+L0_ITER_SLACK = 10
+L0_INC_CORR = 0.985
+L0_INC_RMS = 0.05
+L0_QV_CORR = 0.9
 
 
 # ------------------------------------------------------------ the L2-style OSSE on the real window
