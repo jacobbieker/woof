@@ -525,8 +525,14 @@ FROZEN_MODULE_DIGESTS = {
         # equal advance_specified_phi_w's / advance_nested_phi_w's in fast
         # and strict numerics on CUDA (A6000) and Metal
         # (tests/test_acoustic_frame_ring.py).  Previously 02d25ba4/e3a2b71e.
-        '4d9d324788e875c15524219bed9a24ec17579cb8b0219a0618b7deecc9128591',
-        '49b42f2600ac7d45783bca1348c4f552716c611cb318c5eabc83a2e81f0e8790'),
+        # Re-pinned for WRF 4.8.1 P1b (R1): the mass update takes
+        # (rmu_relax, mu_relax) and adds the stage-1 lateral MU relaxation on
+        # every RK stage (MUDF carries it; omega keeps mu_tend alone);
+        # mu_relax = 0 keeps the 4.7.1 words.  Reading: wrf481_dycore_confirm,
+        # 0 different against native WRF 4.8.1 and 4.7.1 in exact mode on
+        # CUDA (A6000) and Metal.  Previously 4d9d3247/49b42f26.
+        '5fe3b0b3b65100e201f7e6a7bf2f86f33bfb045511f9c78821941e6fd25b2abd',
+        'abad8c469b8bc4991b7e6e5a5d0c61063c79b528ddf70c64a9617bb1ca11f181'),
     # Re-pinned for the WOOF 1.0.0 text scrub: comments only (punctuation, host
     # labels), proven equal with comments stripped; the preprocessor drops
     # comments, so the compiled binary does not move.
