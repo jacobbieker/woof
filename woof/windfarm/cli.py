@@ -67,16 +67,23 @@ def register_cli(subparsers) -> None:
     standard.add_argument("turbines", type=Path, metavar="TURBINES",
                           help="turbine CSV: name, lat, lon, hub_height_m, "
                                "rotor_diameter_m, turbine_type [, rated_kw]")
-    standard.add_argument("--out", type=Path, required=True, metavar="TOML")
-    standard.add_argument("--variant", choices=sorted(VARIANTS), default="standard")
+    standard.add_argument("--out", type=Path, required=True, metavar="TOML",
+                          help="forecast TOML to write; the turbine lists go "
+                               "to farm/ beside it")
+    standard.add_argument("--variant", choices=sorted(VARIANTS), default="standard",
+                          help="nest ladder and column: standard 12-3-1 km "
+                               "x 70 levels (default), cheap 12-3 x 49, "
+                               "heavy 12-3-1-0.5 x 80")
     standard.add_argument("--scheme", choices=SCHEMES, default="mav",
                           help="wake scheme on the farm nest (default mav)")
     standard.add_argument("--tke-factor", type=float, default=0.25,
                           help="windfarm_tke_factor (default 0.25, WRF's)")
     standard.add_argument("--source", required=True,
                           help="forcing source (hrrr, gfs, ecmwf-open-data, ...)")
-    standard.add_argument("--cycle", required=True, metavar="YYYY-MM-DDTHH|latest")
-    standard.add_argument("--hours", type=int, default=48)
+    standard.add_argument("--cycle", required=True, metavar="YYYY-MM-DDTHH|latest",
+                          help="forcing cycle, passed to woof domain")
+    standard.add_argument("--hours", type=int, default=48,
+                          help="forecast length in hours (default 48)")
     standard.add_argument("--card", default=None,
                           help="GPU to size for, passed to woof domain")
     standard.add_argument("--vram-gib", default=None,
