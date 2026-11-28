@@ -1,8 +1,30 @@
 """WRF 4.7.1 old GSFC shortwave contracts (module identical to 4.6.1)."""
 from pathlib import Path
 import shutil
+import sys
+
 import numpy as np
 import pytest
+
+
+@pytest.fixture
+def numpy_as_cupy(monkeypatch):
+    """numpy stands in for cupy, and nothing imported meanwhile outlives it.
+
+    A first-party module first imported while ``sys.modules["cupy"]`` is
+    numpy binds ``cp`` to numpy for the rest of the process; monkeypatch
+    restores the entry but not those bindings.  The GSFC scheme imports
+    woof.io.restart lazily, and with it woof.core.state and woof.core.physics,
+    so test_gsfcsw_gpu.py run after this file in one process built its
+    DomainState and physics fields as numpy arrays (5 failures).  Same remedy as
+    tests/test_combo_sweep_round2_refusals.py.
+    """
+    before = set(sys.modules)
+    monkeypatch.setitem(sys.modules, 'cupy', np)
+    yield
+    for name in set(sys.modules) - before:
+        if name.split(".")[0] in ("woof", "tilestream"):
+            del sys.modules[name]
 
 def test_column_door_exists():
     from woof.core.gsfcsw import gsfcsw_columns
@@ -63,11 +85,10 @@ def test_gsfc_namelist_preserves_the_longwave_gas_selection(ghg):
     assert shared.get('ghg_input', 0) == (1 if ghg is None else ghg)
     assert shared['ra_sw_physics'] == 2
 
-def test_domain_center_overrides_grid_mean_for_ozone_profile(monkeypatch):
+def test_domain_center_overrides_grid_mean_for_ozone_profile(numpy_as_cupy):
     import sys
     from datetime import datetime
     from woof.core.gsfcsw import GSFCSWShortwaveRadiation
-    monkeypatch.setitem(sys.modules,'cupy',np)
     latitude=np.full((2,2),30.01,'f4');longitude=np.zeros((2,2),'f4')
     radiation=GSFCSWShortwaveRadiation(datetime(2024,6,1),latitude,longitude,center_lat=30.)
     assert radiation.center_lat==30.
@@ -79,12 +100,11 @@ def test_column_requires_its_calendar_and_solar_setup():
         packed_columns(np.zeros((1,83),'f4'),8)
 
 
-def test_coefficient_words_are_restart_setup_not_carried_state(monkeypatch):
+def test_coefficient_words_are_restart_setup_not_carried_state(numpy_as_cupy):
     import sys
     from datetime import datetime
     from woof.core.gsfcsw import GSFCSWShortwaveRadiation
     from woof.io.restart import _callable_state_check,RADIATION_CALLABLE_ARRAYS,RADIATION_CALLABLE_CONTAINERS
-    monkeypatch.setitem(sys.modules,'cupy',np)
     scheme=GSFCSWShortwaveRadiation(datetime(2024,6,1),np.zeros((2,2),'f4'),np.zeros((2,2),'f4'),center_lat=30.)
     _callable_state_check(scheme,RADIATION_CALLABLE_ARRAYS,RADIATION_CALLABLE_CONTAINERS,'radiation')
     before=scheme.restart_identity

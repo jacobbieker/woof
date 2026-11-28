@@ -86,9 +86,15 @@ def test_kfcup_radiation_one_bit_mutation_is_caught():
     print('RADIATION_ONE_BIT_MUTATION',np.count_nonzero(xor))
 
 
-def test_kfcup_default_compile_options_preserve_wrf_operations():
+def test_kfcup_compile_options_follow_the_numerics_mode(monkeypatch):
+    # WRF-exact replays WRF's operations; the default forecast contracts
+    # (woof/core/kernels/__init__.py module_options, since 1.1.6).
+    import woof.wrf_exact
     from woof.core.kernels import module_options
+    monkeypatch.setattr(woof.wrf_exact, 'ENABLED', True)
     assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')
+    monkeypatch.setattr(woof.wrf_exact, 'ENABLED', False)
+    assert module_options('kfcup') == ('-std=c++17','--fmad=true','--ftz=false')
     assert module_options('kf') == ('-std=c++17',)
 
 
