@@ -169,7 +169,7 @@ def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
                 "config_use_shortwave_bioabsorption and config_use_zaerosols with config_shortwave_type = 'dEdd'")
     # the umbrella turns the correction on too, so the read past the array is not reached
     if dedd and shortwave_zaerosols(c) and "shortwave_bio_grid" not in cv.corrections(c) and \
-            dims["nIceLayers"] < dims.get("nBioLayers", 7):
+            dims["nIceLayers"] < cv.bio_layers(dims):
         _refuse("config_nIceLayers", dims["nIceLayers"],
                 "column_radiation passes verticalGrid (nIceLayers + 1 points) as compute_shortwave_trcr's "
                 "biology interface grid, which reads nBioLayers + 1 of them: past the array with fewer ice "
@@ -361,7 +361,7 @@ def _zaero_optics(pools: dict, configs: dict, d: dict, dummy) -> tuple:
     the aerosols pool's optics tables."""
     if not shortwave_zaerosols(configs):
         return (np.int32(0), np.int32(0)) + (dummy,) * 11
-    n1, ncat, nil, nbl, nz = d["nCells"] + 1, d["nCategories"], d["nIceLayers"], d["nBioLayers"], d["nzAerosols"]
+    n1, ncat, nil, nbl, nz = d["nCells"] + 1, d["nCategories"], d["nIceLayers"], cv.bio_layers(d), d["nzAerosols"]
     need = cv._need
     t, bgc, aer = pools["tracers"], pools["biogeochemistry"], pools["aerosols"]
     # v8.4.2 passes verticalGrid as compute_shortwave_trcr's biology interface grid
