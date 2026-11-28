@@ -376,3 +376,29 @@ def test_the_seam_drags_only_the_turbine_columns(tmp_path, scheme):
         return
     power = cp.asnumpy(on._driver.fields["power"]).reshape(-1)
     assert power[2] > 0 and power[4] > power[2] and power[[0, 1, 3, 5, 6, 7, 8]].sum() == 0
+
+
+@pytest.mark.parametrize("scheme", ["mav", "fitch_legacy"])
+def test_the_hex_keys_reach_the_generic_seam(tmp_path, scheme):
+    """``woof hex --physics`` carries MAV's and the legacy scheme's keys to
+    the engine seam, which places them on the mesh's columns."""
+    import shutil
+    from pathlib import Path
+
+    from woof.hex.physics_suites import parse_override, resolve_physics
+    from woof.hex.wind_farm import cell_wind_farm_physics
+
+    if scheme == "mav":
+        table = Path(__file__).resolve().parents[1] / "tools/wind_mav_wrf471_oracle/wind-turbine-1.tbl"
+        shutil.copyfile(table, tmp_path / "wind-turbine-1.tbl")
+        (tmp_path / "windturbines.txt").write_text("54.0 3.0 1 1\n54.01 3.0 1 1\n")
+        tokens = ("wind_farm_scheme=mav", f"wind_farm_table={tmp_path / 'windturbines.txt'}",
+                  "windfarm_ij=2", "windfarm_wake_model=2", "windfarm_overlap_method=4")
+    else:
+        (tmp_path / "windspec.txt").write_text("1 54.0 3.0 100.0 120.0 0.158 3.0 4.0 25.0\n")
+        tokens = (f"windturbines_spec={tmp_path / 'windspec.txt'}",)
+    resolved = resolve_physics("rrfs_v2_dev", dict(parse_override(t) for t in tokens))
+    assert resolved.seam == "engine"
+    engine = dict(resolved.engine_physics)
+    assert engine["bl_pbl_physics"] == 5
+    assert cell_wind_farm_physics(engine) == scheme
