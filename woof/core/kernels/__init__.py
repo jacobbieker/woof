@@ -518,6 +518,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # strict mp=8 and mp=28 wrf_39_noaa transcriptions; rrtmgp_gas and the
     # nssl2 units take these headers only in a strict process.
     "physics_exner": ("glibc_flt32.cuh",),
+    # The opt-in obstacle heat exchange (obstacle_heat_opt = 1, woof's own):
+    # BEP+BEM's flux_wall/flux_flat with glibc's powf/logf words and the
+    # strict Exner's gfk_pow, in every build.  A new module.
+    "obstacle_heat": ("glibc_flt32.cuh",),
     "topo_radiation": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh",
                        "atan_scalar_flt32.cuh"),
     "thompson_classic": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh",
