@@ -3529,6 +3529,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (values.get("cu_physics", 0) != 3
             or values.get("cu_gf_version", "wrf_461") == "wrf_461"):
         values.pop("cu_gf_version", None)
+    # WRF 4.8.1's held lateral MU relaxation (R1): read only by a specified
+    # or nested domain; a header without it ran wrf_471.
+    if (not (values.get("specified", False) or values.get("nested", False))
+            or values.get("mu_relax_generation", "wrf_471") == "wrf_471"):
+        values.pop("mu_relax_generation", None)
     # gwd_opt = 1's generation and its two WRF 4.8.0 keys (WRF-480 L08):
     # read only under gwd_opt = 1 and inert under "wrf_471", the scheme every
     # header written before they existed ran (the same rule as
@@ -6251,6 +6256,15 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_461" if stored is absent else stored
             live = "wrf_461" if live is absent else live
+        if key == "mu_relax_generation":
+            # A header without the selector ran WRF 4.7.1's stage-1 MU
+            # relaxation; only a specified or nested domain reads it.
+            forced = ("specified", "nested")
+            if not any(stored_config.get(k, False) or live_config.get(k, False)
+                       for k in forced):
+                continue
+            stored = "wrf_471" if stored is absent else stored
+            live = "wrf_471" if live is absent else live
         if key in ("shinhong_nonlocal_flux", "shinhong_scu_mixing",
                    "shinhong_ke_dissipation"):
             if stored_config.get("bl_pbl_physics", 0) != 11 and live_config.get("bl_pbl_physics", 0) != 11:
@@ -6536,6 +6550,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "ysu_version": "wrf_461",
                           "gwdo_version": "wrf_471",
                           "shinhong_version": "wrf_461",
+                          "mu_relax_generation": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,
                           "shinhong_ke_dissipation": False,

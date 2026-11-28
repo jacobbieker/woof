@@ -50,6 +50,7 @@ from woof.config import RunConfig
 from woof.core.kernels import get_kernel
 from woof.core.partial_nest import PartialNestRefused, interface_pressure
 from woof.core.state import DTYPE, DomainState
+from woof.ingest.lateral_bc import mu_relax_kernel_args
 
 _THREADS = 256
 _MODULE = "nest_top"
@@ -297,7 +298,8 @@ def prepare_top_substep(state: DomainState, cfg: RunConfig, dtau: float,
     mu = get_kernel(_MODULE, "advance_mu_th_top_msf" if msf else "advance_mu_th_top")
     mu_args = (
         state.u_pp, state.v_pp, state.u, state.v, state.mup, state.mu_pp,
-        mu_old, state.rmu_t, mudf_arg, write_mudf, state.thp, state.thb,
+        mu_old, state.rmu_t, *mu_relax_kernel_args(state, cfg), mudf_arg,
+        write_mudf, state.thp, state.thb,
         state.th_pp, th_old, state.rth_t, state.ww_pp, state.p_pp,
         state.p_pp_old, state.dnw, state.rdnw, state.fnm, state.fnp,
         state.c1h, state.c2h, state.mub2d) + msf_args + (rdx, rdy, dtau_arg, base3d,

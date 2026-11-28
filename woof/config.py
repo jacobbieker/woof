@@ -2781,6 +2781,18 @@ class RunConfig:
     pd_adv_west_courant: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    #: Lateral MU relaxation generation (WRF 4.8.1 change R1: solve_em.F and
+    #: module_small_step_em.F advance_mu_t).  ``wrf_481`` (default): the
+    #: relaxation relax_bdy_dry computes on RK stage 1 is held in its own
+    #: ``mu_relax_tend`` and every RK stage's mass update adds it,
+    #: ``MU + dts*(DMDT + MU_TEND + MU_RELAX_TEND)``, while Omega keeps
+    #: ``MU_TEND`` alone.  ``wrf_471``: WRF 4.7.1 and 4.8.0, where the
+    #: relaxation is folded into ``mu_tend`` on stage 1 only (and so into
+    #: Omega there).  Read only by a specified or nested domain.  Appended
+    #: last, keyword-only; absent from the restart identity at ``wrf_471``
+    #: and on a domain without lateral forcing.
+    mu_relax_generation: str = _config_field(default="wrf_481", kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -7334,6 +7346,10 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
                         "WRFV3.9 fork always does)"),
     "solar_generation": (("wrf_480", "wrf_461"),
                          "WRF 4.8 corrected solar phase or WRF 4.6.1 reproduction; unknown phases change COSZEN"),
+    "mu_relax_generation": (("wrf_481", "wrf_471"),
+                            "'wrf_481' (WRF 4.8.1: the stage-1 lateral MU "
+                            "relaxation held and added on every RK stage) "
+                            "or 'wrf_471' (WRF 4.7.1/4.8.0: stage 1 only)"),
     "zadvect_implicit_variant": (("wrf_471", "wrf_legacy"),
                                  "'wrf_471' (module_ieva_em) or "
                                  "'wrf_legacy' (module_advect_em); the "

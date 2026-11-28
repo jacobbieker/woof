@@ -1275,6 +1275,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF-480 L09: the Shin-Hong generation and its three WRF 4.8.0
     # logicals select the PBL kernel alone (core/shinhong_generations.py).
     "run.shinhong_version",
+    # WRF 4.8.1's held lateral MU relaxation: read by the forecast's
+    # acoustic mass update alone (ingest/lateral_bc.py).
+    "run.mu_relax_generation",
     "run.shinhong_nonlocal_flux",
     "run.shinhong_scu_mixing",
     "run.shinhong_ke_dissipation",

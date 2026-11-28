@@ -771,6 +771,16 @@ Notes on the 1.1.7 sync:
   built by `python -m tools.wrf481_source.lanes`). The other 19 wait for the
   port that changes their words. Noah-MP 5.2.2 stays excluded on licence
   grounds.
+  The 4.8.1 dycore change R1 is in: on a specified or nested domain, the
+  lateral MU relaxation computed on RK stage 1 is now added to the mass
+  update on all three stages, while Omega keeps the stage tendency alone.
+  `mu_relax_generation = "wrf_481"` is the default, and `"wrf_471"` keeps
+  the 4.7.1/4.8.0 stage-1-only form. Inputs from an older real.exe select
+  `"wrf_471"` automatically. This changes the words of every
+  specified-boundary run. R4 needs no engine change, because the face masses
+  already read the boundary column there. The new lane
+  `tools/wrf481_dycore_confirm` is word-exact in exact mode against native
+  4.8.1 and 4.7.1 on CUDA and Metal.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

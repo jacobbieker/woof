@@ -176,7 +176,11 @@ MOVED = {
     # transport runs on a specified or nested domain.
     "pd_adv_west_courant": (
         dict(pd_adv_west_courant=True, specified=True),
-        {"pd_adv_west_courant"}),
+        {"pd_adv_west_courant", "mu_relax_generation"}),
+    # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
+    "mu_relax_generation": (
+        dict(specified=True),
+        {"mu_relax_generation", "pd_adv_west_courant"}),
     # The gridded urban morphology rides the single-layer UCM.
     "urban_param_file": (dict(sf_surface_physics=2, sf_urban_physics=1,
                               urban_param_file="geo_em.d01.nc"),
@@ -352,6 +356,9 @@ DEFAULT_OFF = frozenset({
     # The PD transport's west-face Courant order (FQ13), absent while off
     # or while no PD moisture transport meets a west boundary.
     "pd_adv_west_courant",
+    # WRF 4.8.1's MU relaxation generation (R1), absent on a domain with
+    # no lateral relaxation (neither specified nor nested).
+    "mu_relax_generation",
     # WRF v4.8.0 MYNN-SFC roughness keys, absent at their Registry defaults.
     "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
     # The upstream MYNN v6.1 fixes (correct-mode MY1): default on, echoed

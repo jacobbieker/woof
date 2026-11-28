@@ -182,15 +182,16 @@ def wrf_reference_receipt(cfg) -> dict:
 #: row; :func:`wrf_reference_receipt` names the rows a "4.8.1" receipt
 #: still waits on.  Changes outside the ported code (Noah-MP v5.2.2, the
 #: CFBM fire_behavior submodule, fast RRTMG longwave, build files) are not
-#: listed.
+#: listed.  R1 (the lateral MU relaxation held for all three RK stages)
+#: is ported behind ``mu_relax_generation``.  R4 (set_physical_bc2d on
+#: mub/mu_1/mu_2 before couple_or_uncouple_em on every boundary type) is
+#: word-inert in the engine: its face masses already read the boundary
+#: column for the i-1/j-1 ghost on a non-periodic edge (dycore.cu's
+#: boundary clamp, lbc_state.cu), which is the copy 4.8.1 now writes.
 WRF481_PENDING: dict[str, str] = {
-    "R1": "dyn_em solve_em/module_small_step_em: lateral MU relaxation in "
-          "all three RK stages (P1b)",
     "R2": "dyn_em horizontal_diffusion 'v': column mass in the y "
           "coefficients, diff_opt = 1 (P1c)",
     "R3": "dyn_em free_atmos_length/nonlocal_flux: km_opt = 5 fixes (P1c)",
-    "R4": "dyn_em couple_or_uncouple_em: mass boundary values for open and "
-          "symmetric boundaries (P1b)",
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
     "P1/P2": "BouLac and k-epsilon downward length sign (P5a)",
