@@ -118,6 +118,16 @@ every lake from the forcing's skin temperature (lakeini) and does not bind
 `lake_state_source`, so on the Great Lakes case its lakes start about 1.4 K
 colder than GLSEA ([mpas-physics-seam.md](../components/hex/docs/manual/mpas-physics-seam.md)).
 
+Cost on R2, measured with 400k cells of which 15,925 are lake columns: about
+50 ms per lake call on Metal (M-series, strict and fast) and 6.5 ms on CUDA
+(RTX A6000). On Metal, 46 ms of that is the lake kernel. Metal keeps each
+column's WRF work arrays in thread-private memory: about 10 KB per thread,
+with no device arena like CUDA's. Strict numerics (soft binary64) and fast
+(df64) take the same time, so the double-precision emulation is not what
+limits the kernel. Threadgroups of 64 to 256 threads instead of 32 gave the
+same words and no gain. Scattering the work copy into `lake_columns` costs
+0.8 ms, and deferring it saved nothing measurable.
+
 ## Lake extent
 
 `--lakes` does not change which cells are lakes. Where the WPS 30-arc-second
