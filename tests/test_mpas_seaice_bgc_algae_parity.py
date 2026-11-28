@@ -31,9 +31,10 @@ v8.4.2 kept word for word: ``totalChlorophyll`` sums the cell's running
 chlorophyll is counted again with every later one; ``netNitrateUptake`` and
 ``netAmmoniumUptake`` are never reset; the diatoms' carbon to nitrogen ratio
 in ``primaryProduction`` is the proteins' unless the opt-in correction
-``zbgc_c2n_proteins``. The opt-in correction ``total_chlorophyll`` counts
+``zbgc_c2n_proteins``. The correction ``total_chlorophyll`` counts
 each category once. Both are tested here for what they change, not against
-the oracle.
+the oracle (test_mpas_seaice_bgc_corrections holds total_chlorophyll to its
+exact sum).
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -216,7 +217,7 @@ def _mismatches(names):
     # the diatoms' carbon to nitrogen ratio in the primary production
     (("bgc_algae_nutrients_c2n",), "ap[AP_R_C2N + mm]), ZB_R_GC2MOLC", "ap[AP_R_C2N + 1]), ZB_R_GC2MOLC"),
     # each alga's chlorophyll ratio
-    (_BGC_NAMES, "M(net, ap[AP_R_CHL2N + mm])", "M(net, ap[AP_R_CHL2N])"),
+    (_BGC_NAMES, "M(ice_bio_net[m], ap[AP_R_CHL2N + mm])", "M(ice_bio_net[m], ap[AP_R_CHL2N])"),
 ])
 def test_a_mutated_algal_branch_is_caught(monkeypatch, names, original, mutated):
     source = cbgc.module_source

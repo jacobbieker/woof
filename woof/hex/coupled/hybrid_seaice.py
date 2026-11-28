@@ -48,6 +48,8 @@ time step with the column package and the velocity solver;
 """
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
@@ -264,6 +266,21 @@ def basis_configs(configs: dict, sphere_radius: float | None, basis_corrections=
     return out
 
 
+def _in_seaice_step(method):
+    """A run of the whole time step: the column corrections named in its
+    configs are checked once against the step's (the coupling preparation
+    and the flux re-initialisation it calls outside the step are parts of
+    it; woof.hex.mpas_seaice.column_v842.stage_context)."""
+
+    @functools.wraps(method)
+    def entry(self, *args, **kwargs):
+        from woof.hex.mpas_seaice import column_v842 as cv
+        configs = kwargs["configs"] if "configs" in kwargs else self.configs
+        with cv.stage_context(configs, cv.seaice_step_stage(configs)):
+            return method(self, *args, **kwargs)
+    return entry
+
+
 class HybridSeaIce:
     """The MPAS v8.4.2 sea ice under E3SM v3.2.0's coupler (:data:`HYBRID_NAME`).
 
@@ -286,6 +303,7 @@ class HybridSeaIce:
 
     name = HYBRID_NAME
 
+    @_in_seaice_step
     def __init__(self, *, pools: dict, configs: dict, x2i_fields, i2x_fields, ice_cpl_dt: int,
                  nextsw_cday: float = -1.0, trig=None, sphere_radius: float | None = None,
                  wav_ice_coup: str = "none", basis: str = "compute", metric_libm: str | None = None,
@@ -377,6 +395,7 @@ class HybridSeaIce:
         """The export ``ice_init_mct`` sends."""
         return self._i2x
 
+    @_in_seaice_step
     def run_window(self, x2i, nextsw_cday: float = -1.0):
         """``ice_run_mct``: one coupling window from ``x2i`` ``(nCellsSolve,
         nx2i)`` (float64, device) and the coupler's ``nextsw_cday``; returns

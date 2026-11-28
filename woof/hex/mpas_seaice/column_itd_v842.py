@@ -223,6 +223,7 @@ def _flags(configs: dict, state: "cv.ColumnState") -> int:
     return sum(int(bool(b)) << i for i, b in enumerate(bits))
 
 
+@cv.runs_stage("itd_thermodynamics")
 def itd_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
                        day: float | None = None) -> tuple[int, int | None, str | None]:
     """``column_itd_thermodynamics``: returns ``(ierr, cell, message)``,

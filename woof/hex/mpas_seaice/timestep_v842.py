@@ -82,6 +82,7 @@ no state and is not run.
 """
 from __future__ import annotations
 
+import functools
 import logging
 
 import numpy as np
@@ -194,6 +195,20 @@ def _tilt(configs: dict) -> str:
     return "geostrophic" if configs.get("config_geostrophic_surface_tilt", False) else "ssh_gradient"
 
 
+def _seaice_step(fn):
+    """The time step's entry points: the column corrections named to the
+    step are refused by name where it does not run them (none with the
+    column package off; woof.hex.mpas_seaice.column_v842.stage_context)."""
+
+    @functools.wraps(fn)
+    def entry(*, configs: dict, **kwargs):
+        from . import column_v842 as cv
+        with cv.stage_context(configs, cv.seaice_step_stage(configs)):
+            return fn(configs=configs, **kwargs)
+    return entry
+
+
+@_seaice_step
 def initialize(*, pools: dict, configs: dict, remap_geometry: str | None = None, basis: str | None = None,
                metric_libm: str | None = None, basis_corrections=()) -> Clock:
     """The init's time steps and time diagnostics; the clock at its start.
@@ -228,6 +243,11 @@ def initialize(*, pools: dict, configs: dict, remap_geometry: str | None = None,
         basis = "compute" if solver_on else "input"
     if basis not in ("compute", "input"):
         raise ValueError(f"basis is 'compute' or 'input', not {basis!r}")
+    if tuple(basis_corrections) and not (solver_on and basis == "compute" and _scheme(configs) == "variational"):
+        _refuse("basis_corrections", tuple(basis_corrections),
+                "they correct the variational basis set-up, which this init does not run (the velocity solver "
+                "off, the weak form, or basis='input')",
+                "basis_corrections only with the variational velocity solver and basis='compute'")
     if configs.get("config_use_column_package", False):
         from . import column_v842 as cv
         _column_precision(pools)
@@ -383,6 +403,7 @@ def timestep_finalize(pools: dict, configs: dict) -> None:
         a[name][...] = 0
 
 
+@_seaice_step
 def advance(*, pools: dict, configs: dict, clock: Clock, n_steps: int, first_step: int = 1,
             finalize_last: bool = True, after_clock=None, metric_libm: str | None = None,
             weak_corrections=()) -> int:
