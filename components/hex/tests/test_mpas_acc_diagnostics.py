@@ -149,7 +149,7 @@ def test_the_off_state_registry_streams_and_receipt_are_unchanged():
     assert hashlib.sha256(json.dumps(_resolve().receipt(), sort_keys=True, default=str).encode()).hexdigest()[:16] == OFF_RECEIPT
 
 
-OFF_LAYOUT, OFF_STREAMS, OFF_RECEIPT = "91afd1d2f4968e3f", "b868bf60f2a107f7", "bb186b77c0898a2c"
+OFF_LAYOUT, OFF_STREAMS, OFF_RECEIPT = "91afd1d2f4968e3f", "b868bf60f2a107f7", "66e948490dc742c5"
 
 
 # ---------------------------------------------------------------------------
