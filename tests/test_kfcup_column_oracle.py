@@ -8,14 +8,23 @@ from woof.verify.kfcup_oracle import (
 from woof.verify.kfcup_host import run_columns
 
 @pytest.mark.parametrize('cfg', configs(), ids=lambda c: c.name)
-def test_kfcup_complete_column_words(cfg):
+def test_kfcup_complete_column_words(cfg, monkeypatch):
+    # WRF's words are the contract of the WRF-exact source (rounded
+    # operators, software glibc libm).  The default source takes the host
+    # libm (kernels._extra_header_text), which matches only on a glibc host,
+    # so grade the WRF-exact text in every numerics mode.
+    import woof.wrf_exact
+    from woof.core.kernels import module_source
+    monkeypatch.setattr(woof.wrf_exact, 'ENABLED', True)
+    source = module_source('kfcup')
     cap = load_capture(cfg.index)
     assert cap.ncol >= 64, 'acceptance capture needs at least 64 columns'
     buffers = pack_column_inputs(cap)
     status = run_columns(buffers, dt=cfg.dt, dx=cfg.dx, ntst=cfg.stepcu,
                          numbins=cfg.numbins, thbinsize=cfg.thbinsize,
                          rbinsize=cfg.rbinsize, mindeepfreq=cfg.mindeepfreq,
-                         minshallowfreq=cfg.minshallowfreq, flags=cfg.flags)
+                         minshallowfreq=cfg.minshallowfreq, flags=cfg.flags,
+                         source=source)
     assert status == 0, f'KF-CuP kernel status {status}'
     differences = differing_words(unpack_outputs(buffers), expected_outputs(cap))
     assert not any(differences.values()), {k:v for k,v in differences.items() if v}
