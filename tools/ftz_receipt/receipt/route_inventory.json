@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 747,
+  "site_count": 745,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 48,
     "cupy.RawKernel": 125,
     "cupy.RawModule": 318,
     "cupy.ReductionKernel": 22,
-    "cupy.cuda.compiler.compile_using_nvrtc": 234
+    "cupy.cuda.compiler.compile_using_nvrtc": 232
   },
   "site_count_by_surface": {
     "other": {
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 42,
       "cupy.RawModule": 115,
       "cupy.ReductionKernel": 9,
-      "cupy.cuda.compiler.compile_using_nvrtc": 158
+      "cupy.cuda.compiler.compile_using_nvrtc": 156
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
@@ -11195,38 +11195,6 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers, n_bio_layers, n_bio_tracers), options, None,"
-    },
-    {
-      "file": "woof/hex/mpas_seaice/column_itd_v842.py",
-      "line": 202,
-      "column": 15,
-      "surface": "package",
-      "constructor": "compile_using_nvrtc",
-      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
-      "enclosing": "_module_on",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "options",
-      "options": null,
-      "options_element_expressions": null,
-      "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers), options, None,"
-    },
-    {
-      "file": "woof/hex/mpas_seaice/column_itd_v842.py",
-      "line": 202,
-      "column": 15,
-      "surface": "package",
-      "constructor": "compile_using_nvrtc",
-      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
-      "enclosing": "_module_on",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "options",
-      "options": null,
-      "options_element_expressions": null,
-      "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers), options, None,"
     },
     {
       "file": "woof/hex/mpas_seaice/column_itd_v842.py",
