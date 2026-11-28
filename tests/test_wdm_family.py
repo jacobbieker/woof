@@ -56,6 +56,30 @@ def test_wdm_import_records_its_consumed_ccn_setting(tmp_path, mp):
     assert not any(row.key == "mp_physics" for row in report.substitutions)
 
 
+class _WorkspaceFreeLaunch:
+    """The pre-workspace baseline kernel (tests/data/wdm6_before_family.cu, 31 arguments) behind the
+    current adapter (992bba102 launches in column tiles with three more arguments: the workspace,
+    its level stride and the tile's first column).  The baseline has no workspace and no tile
+    offset, so the first tile launches it over every column and later tiles are no-ops: the same
+    columns, the same words, which is what the byte comparison needs."""
+
+    def __init__(self, fn):
+        self._fn = fn
+        self.max_threads_per_block = fn.max_threads_per_block
+        self.num_regs = fn.num_regs
+
+    def __getattr__(self, name):
+        return getattr(self._fn, name)
+
+    def __call__(self, grid, block, args):
+        *kernel_args, _workspace, _wskp, col0 = args
+        if int(col0) != 0:
+            return
+        ncol = int(kernel_args[28]) * int(kernel_args[29])
+        blocks = (ncol + block[0] - 1) // block[0]
+        self._fn((blocks,), block, tuple(kernel_args))
+
+
 @pytest.mark.gpu
 @requires_gpu
 @pytest.mark.parametrize("nz", [40,72])
@@ -93,8 +117,13 @@ def test_wdm6_shared_path_keeps_all_previous_column_output_bytes(nz,monkeypatch)
     outputs=[]
     for module in (baseline,current):
         arrays={n:cp.asarray(np.ascontiguousarray(a,np.float32)) for n,a in fields.items()}
-        monkeypatch.setattr(adapter,'get_kernel',lambda unit,symbol,m=module:m.get_function(symbol))
-        monkeypatch.setattr(adapter,'get_kernel_int_defines',lambda unit,symbol,defines,m=module:m.get_function(symbol))
+        def column_kernel(unit,symbol,defines=(),m=module):
+            fn=m.get_function(symbol)
+            if m is not baseline:
+                return fn
+            return _WorkspaceFreeLaunch(fn)
+        monkeypatch.setattr(adapter,'get_kernel',column_kernel)
+        monkeypatch.setattr(adapter,'get_kernel_int_defines',column_kernel)
         steps=[]
         for _ in range(10):
             adapter.launch_wdm6(*(arrays[n] for n in order),60.,
