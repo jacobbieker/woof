@@ -24,8 +24,7 @@ It writes, into ``--out``:
     The WRF turbine table both lists read: row count, then hub height,
     rotor diameter, standing thrust coefficient and rated MW, then
     ``speed CT power_kW`` rows from cut-in to cut-out, sampled from the
-    library curve (power from :meth:`TurbineCurve.fraction`, thrust from
-    :meth:`TurbineCurve.thrust_coefficient`).
+    library curve (:func:`woof.windfarm.standard.wrf_turbine_table`).
 
 Usage::
 
@@ -40,9 +39,6 @@ from pathlib import Path
 #: WGS84 equatorial radius and flattening, for the local tangent plane.
 _A = 6378137.0
 _F = 1.0 / 298.257223563
-#: The standing (parked) thrust coefficient written to the WRF table: the
-#: value of WRF's own example table (README.windturbine).
-STANDING_CT = 0.130
 
 
 def _metres_per_degree(lat_deg: float) -> tuple[float, float]:
@@ -78,7 +74,7 @@ def write_farm(out: Path, *, center, rows=5, cols=8, dx_d=7.0, dy_d=5.0,
                curve_id="GE137/3400", hub_height_m=110.0, rotate_deg=0.0,
                farm_id="synthetic") -> dict:
     from woof.energy.turbine_library import load_turbine_library
-    import numpy as np
+    from woof.windfarm.standard import wrf_turbine_table
 
     curve = load_turbine_library().get(curve_id)
     rotor = float(curve.rotor_diameter_m)
@@ -94,16 +90,7 @@ def write_farm(out: Path, *, center, rows=5, cols=8, dx_d=7.0, dy_d=5.0,
         "".join(f"{lat:.6f} {lon:.6f} {farm_id} 1\n" for _, lat, lon in turbines))
     (out / "windturbines.txt").write_text(
         "".join(f"{lat:.6f} {lon:.6f} 1\n" for _, lat, lon in turbines))
-    grid = np.arange(1.0, math.floor(curve.cut_out_ms) + 1, 1.0)
-    speeds = grid[curve.fraction(grid) > 0.0]
-    if speeds.size < 2:
-        raise ValueError(f"{curve_id}: fewer than two producing curve speeds")
-    power_kw = curve.fraction(speeds) * curve.rated_kw
-    ct = curve.thrust_coefficient(speeds)
-    rows_txt = [f"{len(speeds)}",
-                f"{hub_height_m:g} {rotor:g} {STANDING_CT:.3f} {curve.rated_kw / 1000.0:g}"]
-    rows_txt += [f"{s:g} {c:.4f} {p:.1f}" for s, c, p in zip(speeds, ct, power_kw)]
-    (out / "wind-turbine-1.tbl").write_text("\n".join(rows_txt) + "\n")
+    (out / "wind-turbine-1.tbl").write_text(wrf_turbine_table(curve, hub_height_m, rotor))
     return {"turbines": len(turbines), "rotor_diameter_m": rotor,
             "hub_height_m": hub_height_m, "rated_mw": len(turbines) * curve.rated_kw / 1000.0,
             "dx_m": dx_d * rotor, "dy_m": dy_d * rotor, "curve": curve_id}
