@@ -48,7 +48,11 @@ stage a case names (``oracle_stage``):
   ``oracle_finalize_last``), stopping on an abort; the ierr and the step are
   logged (``TOBJ IERR``, ``TOBJ STEP``). Its cases (:data:`COUPLED_CASES`)
   carry the column step's state on a culled hexagonal torus with the
-  time-step oracle's dynamics state (:func:`_coupled_dynamics`);
+  time-step oracle's dynamics state (:func:`_coupled_dynamics`), without
+  advection. :data:`BGC_REMAP_STEP_CASES` turn the incremental remap on
+  between the subcycles (with the vertical tracers): on the remap oracle's
+  planar blocks (:func:`_remap_dynamics`), the stream carrying the remap's
+  pools; the GPU run takes the init's geometry from the fixture;
 - ``ocean_mixed_layer``: ``seaice_column_ocean_mixed_layer``. Its cases
   carry the open ocean and the air above it (:func:`_oml_state`).
 
@@ -863,6 +867,9 @@ def field_rows(config: dict, mesh: dict = MESH) -> tuple[list, dict[str, int], d
                 continue
             name = NAME_IN_CODE.get((struct["name"], name), name)
             rows.append((struct["name"], name, REAL if kind == "real" else INT, fshape, on))
+            if struct["name"] in REMAP_POOLS and struct.get("time_levs", 1) == 2:
+                # the remap's conservation check reads both time levels (the stream's NAME@2)
+                rows.append((struct["name"], f"{name}@2", REAL if kind == "real" else INT, fshape, on))
     return rows, dims, active
 
 
@@ -1885,6 +1892,24 @@ def _overlay_remap(case: dict, mesh: dict) -> None:
         m[name] = value.astype(np.asarray(mine).dtype)
 
 
+def _separated_halo(case: dict) -> None:
+    """Each vertical tracer's ``*Snow`` and ``*Ice`` as
+    ``column_separate_snow_ice_tracers`` makes them, in every cell: the
+    separate writes the owned cells and a run's halo exchange the rest, which
+    the remap then reads (this block runs without halo exchanges)."""
+    t, dims = case["pools"]["tracers"], case["dims"]
+    p1 = dims["nBioLayers"] + 1
+    for flag, count, conc, snow, ice in cstep._SNOW_ICE_TRACERS:
+        if not case["config"].get(flag, False):
+            continue
+        c = t[conc]
+        sn, ic = np.array(t[snow], copy=True), np.array(t[ice], copy=True)
+        for j in range(dims[count] if count else 1):
+            sn[:, :, j * 2:(j + 1) * 2] = c[:, :, j * (p1 + 2) + p1:(j + 1) * (p1 + 2)]
+            ic[:, :, j * p1:(j + 1) * p1] = c[:, :, j * (p1 + 2):j * (p1 + 2) + p1]
+        t[snow], t[ice] = sn, ic
+
+
 def _overlay_dynamics(case: dict, dynamics: dict) -> None:
     """The dynamics state over the column's: the mesh, the masks, the
     variational basis, the velocities and the ocean forcing (not the
@@ -2018,6 +2043,8 @@ def make_case(name, seed, stage, overrides, torus=None) -> dict:
         _nonreactive_carry_state(rs, case)
     if crad.shortwave_zaerosols(config):
         _zaero_shortwave_state(rs, case)
+    if block is not None and cv.vertical_tracers(config):
+        _separated_halo(case)
     for key, on in active.items():
         config[f"package:{key}"] = on
     case["fields"] = [r[:4] for r in rows]

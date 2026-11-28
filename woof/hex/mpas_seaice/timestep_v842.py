@@ -61,7 +61,9 @@ the input's (:mod:`~woof.hex.mpas_seaice.column_v842` ports them). Held word
 for word over N steps to v8.4.2's ``seaice_timestep`` with the column
 package and the velocity solver compiled verbatim
 (``tools/mpas_seaice_oracle/run_column.F90``'s ``seaice_step`` stage,
-``tests/test_mpas_seaice_coupled_step_parity.py``).
+``tests/test_mpas_seaice_coupled_step_parity.py``; with the incremental remap
+between the subcycles and the vertical tracers
+``tests/test_mpas_seaice_bgc_remap_step_parity.py``).
 
 The weak-form stress divergence (``config_stress_divergence_scheme =
 'weak'``) runs :mod:`~woof.hex.mpas_seaice.weak_v842` in the variational
