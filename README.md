@@ -567,7 +567,11 @@ Notes on the 1.1.7 sync:
     mortality and nitrification, and the uptake, production and
     chlorophyll sums), word for word with v8.4.2; the opt-in correction
     `total_chlorophyll` counts each category's chlorophyll once, where
-    v8.4.2 adds the cell's running total once per category. The other
+    v8.4.2 adds the cell's running total once per category;
+    `algae_without_nitrate` runs the algae without the nitrate tracer,
+    which v8.4.2 stops on; `shortwave_category_stop` keeps one category's
+    shortwave remap stop from zeroing the later categories' z-aerosol
+    shortwave tracers. The other
     stages refuse it until its later phases land. The other biogeochemistry flags are
     refused by name until their phases land;
   - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
@@ -798,7 +802,8 @@ Notes on the 1.1.7 sync:
     `ccsm3_absorbed_solar_layers`, `dedd_zero_volume_ice`,
     `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
     `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
-    `zaero_snow_scavenging`, `shortwave_bio_grid` and `total_chlorophyll`;
+    `zaero_snow_scavenging`, `shortwave_bio_grid`, `total_chlorophyll`,
+    `shortwave_category_stop` and `algae_without_nitrate`;
     and the MPAS-Seaice velocity solver's `planar_metric_terms`,
     `periodic_local_coords` and `weak_ridge_delta`.
     The list and its values are in

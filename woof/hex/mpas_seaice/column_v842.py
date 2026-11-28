@@ -355,7 +355,9 @@ def check_column_package_configs(configs: dict, n_categories: int) -> None:
         _crit(p + "vertical bio tracers and skeletal bio tracers cannot both be true")
     if c["config_use_shortwave_bioabsorption"] and c["config_shortwave_type"] != "dEdd":
         _crit(p + "shortwave bioabsorption requires config_shortwave_type ==  'dEdd'")
-    if (c["config_use_vertical_biochemistry"] or c["config_use_skeletal_biochemistry"]) and \
+    # the correction algae_without_nitrate lifts it for the vertical biochemistry
+    if (c["config_use_skeletal_biochemistry"] or (c["config_use_vertical_biochemistry"]
+                                                  and "algae_without_nitrate" not in corrections(c))) and \
             not c["config_use_nitrate"]:
         _crit(p + "biochemistry needs at the very least config_use_nitrate = true")
 
@@ -455,8 +457,19 @@ CORRECTIONS = {
         "merge_bgc_fluxes adds ice_bio_net(nlt_bgc_N(mm))*R_chl2N(mm) to totalChla once per ice category "
         "(ice_zbgc.F90:631-633), but ice_bio_net (totalVerticalBiologyIce) is the cell's running sum over the "
         "categories merged so far, so the first category's algae are counted once per later ice category and "
-        "totalChlorophyll overstates the column's chlorophyll; the correction adds only this category's "
-        "integrated algae"),
+        "totalChlorophyll overstates the column's chlorophyll; the correction adds, once per call, what the "
+        "categories added to totalVerticalBiologyIce, so after the column step's reset totalChlorophyll is "
+        "the sum over the algae of totalVerticalBiologyIce times R_chl2N"),
+    "shortwave_category_stop": (
+        "colpkg_step_radiation's l_stop is a local that nothing resets between categories "
+        "(ice_colpkg.F90:2811-2858): after compute_shortwave_trcr's remap_zbgc stops in one category, every "
+        "later category of the cell skips its z-aerosol shortwave tracers and keeps them 0; the correction "
+        "checks each category on its own"),
+    "algae_without_nitrate": (
+        "algal_dyn reads ltrcrn(nlt_bgc_Nit) and writes reactb(nlt_bgc_Nit) whether or not the nitrate tracer "
+        "exists (ice_algae.F90:1722,2103), which is why check_column_package_configs stops the vertical "
+        "biochemistry without config_use_nitrate; the correction runs algal_dyn with no nitrate (none read, "
+        "no reaction term, no nitrification) and lifts that stop for the vertical biochemistry"),
 }
 
 
@@ -496,13 +509,14 @@ def named_corrections(configs: dict) -> frozenset[str]:
 _THERM_RUNS = frozenset({"set_sfcflux_order", "ice_velocity_at_cell", "zsal_solve"})
 _ITD_RUNS = frozenset({"zap_snow_area", "zsal_solve"})
 _BGC_RUNS = frozenset({"bgc_snow_new_category", "total_chlorophyll", "zaero_snow_scavenging",
-                              "zbgc_c2n_proteins", "zsal_solve"})
-_RADIATION_RUNS = frozenset({"ccsm3_absorbed_solar_layers", "dedd_zero_volume_ice", "shortwave_bio_grid"})
+                              "zbgc_c2n_proteins", "zsal_solve", "algae_without_nitrate"})
+_RADIATION_RUNS = frozenset({"ccsm3_absorbed_solar_layers", "dedd_zero_volume_ice", "shortwave_bio_grid",
+                             "shortwave_category_stop"})
 #: run_column.F90's oracle stages (and the time step's parts) and the corrections each runs.
 #: The column and coupled steps run every one; aggregate and update_state read only the
 #: tracer layout zsal_solve maps; the init writes the C:N ratios and the solved salinity.
 CORRECTIONS_BY_STAGE = {
-    "init": frozenset({"zbgc_c2n_proteins", "zsal_solve"}),
+    "init": frozenset({"zbgc_c2n_proteins", "zsal_solve", "algae_without_nitrate"}),
     "aggregate": frozenset({"zsal_solve"}),
     "update_state": frozenset({"zsal_solve"}),
     "vertical_thermodynamics": _THERM_RUNS,

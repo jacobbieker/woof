@@ -225,6 +225,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "total_chlorophyll", "mpas_seaice", False, True, "vertical biochemistry",
         "totalChlorophyll sums each category's chlorophyll once, not the running total per category"),
+    QuirkCorrection(
+        "shortwave_category_stop", "mpas_seaice", False, True, "shortwave bioabsorption of the z-aerosols",
+        "one category's remap stop no longer zeroes the later categories' shortwave z-aerosol tracers"),
+    QuirkCorrection(
+        "algae_without_nitrate", "mpas_seaice", False, True, "vertical biochemistry without the nitrate tracer",
+        "algal_dyn runs without nitrate (no nitrate read, written or nitrified) instead of the config stop"),
     # MPAS-Seaice v8.4.2 velocity solver set-up (woof.hex.mpas_seaice.timestep_v842)
     QuirkCorrection(
         "planar_metric_terms", "mpas_seaice_velocity", False, True, "variational basis on a planar mesh",

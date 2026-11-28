@@ -172,7 +172,7 @@ def _mismatches(names, fields=SHORTWAVE):
     # the within-ice black carbon's absorption not enhanced
     ((MODAL, NINE), "kt = m == 0 ? kx : M(kx, za->bcenh[(k_bcini[k] * 10 + 1) * 3 + ns]);", "kt = kx;"),
     # remap_zbgc's stop not held for the cell's later categories
-    (RADIATION, "if (aicenAll[cn + n] > PUNY && !l_stop) {", "if (aicenAll[cn + n] > PUNY) {"),
+    (RADIATION, "if (aicenAll[cn + n] > PUNY && (category_stop || !l_stop)) {", "if (aicenAll[cn + n] > PUNY) {"),
     # the remap's top concentration from the wrong level
     ((BULK,), "const double top_conc = M(c[0], DEDD_MIN_BGC);", "const double top_conc = M(c[1], DEDD_MIN_BGC);"),
 ])

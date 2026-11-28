@@ -93,6 +93,7 @@
 #define DEDD_HEAT_CAPACITY 16
 #define DEDD_FIX_ZERO_DZ 32       // opt-in correction dedd_zero_volume_ice
 #define DEDD_MODAL 64             // config_use_modal_aerosols
+#define DEDD_CATEGORY_STOP 128    // opt-in correction shortwave_category_stop
 #define DEDD_MIN_BGC 0.01         // min_bgc
 
 // The shortwave bioabsorption's z-aerosols (config_use_shortwave_bioabsorption
@@ -915,7 +916,8 @@ __device__ void dedd_shortwave(int nslyr, int nilyr, double *coszen, bool heat_c
 // levels at their 0, as v8.4.2's early return does. colpkg_step_radiation
 // never resets its l_stop (an uninitialised local, false on the oracle's
 // entry to each cell), so after a stop every later category of the cell
-// returns at its first remap: all its levels stay 0 (the caller's l_stop).
+// returns at its first remap: all its levels stay 0 (the caller's l_stop;
+// the opt-in correction shortwave_category_stop stops only that category).
 __device__ int dedd_shortwave_trcr(int nz, int nslyr, int nilyr, int nblyr, const double *conc, const double *swgrid,
                                     const double *bio_grid, double hin, double hbri, double *trcrn_sw)
 {
@@ -994,11 +996,14 @@ extern "C" __global__ void seaice_column_radiation_dedd_v842(
     const bool heat_capacity = (flags & DEDD_HEAT_CAPACITY) != 0;
     const double fsnow = fsnowAll[c];
 
-    // colpkg_step_radiation's compute_shortwave_trcr, every category with ice
+    // colpkg_step_radiation's compute_shortwave_trcr, every category with ice; its l_stop
+    // is never reset, so one category's stop skips the cell's later ones (the correction
+    // shortwave_category_stop starts each category's remap afresh)
     bool l_stop = false;
+    const bool category_stop = (flags & DEDD_CATEGORY_STOP) != 0;
     if (nz > 0)
         for (int n = 0; n < ncat; ++n)
-            if (aicenAll[cn + n] > PUNY && !l_stop) {
+            if (aicenAll[cn + n] > PUNY && (category_stop || !l_stop)) {
                 const double hin = D(vicenAll[cn + n], aicenAll[cn + n]);
                 const double hbri = M(fbriAll[cn + n], hin);
                 const double *conc = aeroAll + (cn + n) * (size_t)(nz * (nblyr + 3));
