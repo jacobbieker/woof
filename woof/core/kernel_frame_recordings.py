@@ -3260,6 +3260,103 @@ def frame_ceiling() -> dict[str, int]:
     return ceiling
 
 
+#: ARCHITECTURE-SCOPED readings (user decision 2026-11-28, PERF-QUEUE L175).
+#: A reading here prices admission ONLY on a CUDA card of its own compute
+#: capability (``preflight.priced_kernel_frames``) and never enters
+#: :func:`frame_ceiling`, so ``preflight.KERNEL_MAX_LOCAL_SIZE_BYTES`` -- what
+#: every other architecture, the absent-card reference profile, Metal and HIP
+#: are priced at -- does not move.  An architecture with no reading here is
+#: priced from that ceiling, as before.
+#:
+#: The RTX A6000 (sm_86) under NVRTC 13.4.92 (the pixi ``default`` env's
+#: wheel, CuPy 14.2.0, driver 13.3), read 2026-11-28 on the pb CUDA host with
+#: ``tools/vram_reserve_probe.py frames`` at origin/main 7d4f83774 in all three
+#: numerics modes.  These are the 14 modules that compile wider here than the
+#: cross-platform ceiling; the strict-numerics reading equals what
+#: tests/test_preflight.py::test_the_recorded_local_frames_match_the_driver
+#: reads through the production loaders, module for module.  (The probe also
+#: reads flg_gases, flg_streams, ntu and radtran_disort wider than the
+#: ceiling; the production loaders the test reads do not, so they are not
+#: recorded here.)  ``cam3_emissivity`` is priced from
+#: ``cam3_memory.local_frame_bound(nz)`` (33,872 B at nz = 32), which already
+#: covers its 19,648 B; its row is recorded so the driver gate compares
+#: against a reading rather than the 2,048 B row.
+#:
+#: The first recording is the battery's (``GPUWM_NUMERICS=strict``, with its
+#: ``GPUWM_WRF_EXACT=1`` sibling), selected by
+#: :func:`architecture_recording_for`; the second is the default fast
+#: numerics, priced but never selected, as the 4090 fast_sbm row above is.
+ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
+    KernelFrameRecording(
+        box="pb", device="NVIDIA RTX A6000",
+        compute_capability="86", nvrtc_build="13.4.92",
+        platform_family="linux", measured="2026-11-28", complete=False,
+        frames=MappingProxyType({
+            "cam3_emissivity": 19648, "cammgmp": 4720, "camzm": 1560,
+            "deng": 208, "kfcup": 1360, "mskf": 2208, "noah": 480,
+            "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
+            "snow_papers": 1984, "udm": 40864, "uwshcu": 4272,
+            "wrf_stock_aer3": 24,
+        }),
+        strict_recording=KernelFrameRecording(
+            box="pb", device="NVIDIA RTX A6000",
+            compute_capability="86", nvrtc_build="13.4.92",
+            platform_family="linux", measured="2026-11-28", complete=False,
+            frames=MappingProxyType({
+                "cam3_emissivity": 17984, "cammgmp": 4720, "camzm": 1560,
+                "deng": 208, "kfcup": 1264, "mskf": 2208, "noah": 480,
+                "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
+                "snow_papers": 1984, "udm": 40864, "uwshcu": 4272,
+                "wrf_stock_aer3": 24,
+            }),
+        ),
+    ),
+    KernelFrameRecording(
+        box="pb", device="NVIDIA RTX A6000",
+        compute_capability="86", nvrtc_build="13.4.92",
+        platform_family="linux", measured="2026-11-28", complete=False,
+        frames=MappingProxyType({
+            "cam3_emissivity": 19648, "cammgmp": 4736, "camzm": 1536,
+            "deng": 216, "kfcup": 1360, "mskf": 1760, "noah": 480,
+            "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
+            "snow_papers": 1984, "udm": 40864, "uwshcu": 4320,
+            "wrf_stock_aer3": 24,
+        }),
+    ),
+)
+
+
+def architecture_frame_ceiling(compute_capability: str | None) -> dict[str, int]:
+    """The widest architecture-scoped reading of ``compute_capability``.
+
+    Empty for ``None`` and for every architecture with no reading in
+    :data:`ARCHITECTURE_FRAME_RECORDINGS`; the NVRTC build is not matched,
+    so one build's reading prices the architecture under every build (the
+    safe direction: a reading is never ignored on its own architecture).
+    """
+    ceiling: dict[str, int] = {}
+    if not compute_capability:
+        return ceiling
+    for recording in ARCHITECTURE_FRAME_RECORDINGS:
+        if recording.compute_capability != str(compute_capability):
+            continue
+        for measured in (recording, recording.strict_recording):
+            if measured is None:
+                continue
+            for module, frame in measured.frames.items():
+                if frame > ceiling.get(module, -1):
+                    ceiling[module] = int(frame)
+    return ceiling
+
+
+def architecture_frame_modules() -> frozenset[str]:
+    """Every module an architecture-scoped reading names."""
+    return frozenset(
+        module for recording in ARCHITECTURE_FRAME_RECORDINGS
+        for measured in (recording, recording.strict_recording)
+        if measured is not None for module in measured.frames)
+
+
 #: How a frame priced by :func:`assumed_frame_bound` is described wherever
 #: it is printed, so a reader can tell an assumption from a reading.
 ASSUMED_BOUND_PHRASE = "assumed bound, not measured"
@@ -3327,6 +3424,30 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (
         frames=MappingProxyType({'wsm3': 5664}),
     ),
 )
+
+
+def architecture_recording_for(fingerprint: Mapping[str, object] | None
+                               ) -> KernelFrameRecording | None:
+    """The architecture-scoped recording taken on THIS compile platform.
+
+    Selected exactly as :func:`recording_for` selects: the first recording
+    on the fingerprint's (architecture, NVRTC build), its WRF-exact sibling
+    under ``GPUWM_WRF_EXACT``, ``None`` when either key is unresolved.
+    """
+    if not fingerprint:
+        return None
+    capability = fingerprint.get("device_compute_capability")
+    build = fingerprint.get("nvrtc_build")
+    for value in (capability, build):
+        if not isinstance(value, str) or not value or value == "unavailable":
+            return None
+    from woof.wrf_exact import ENABLED
+    for recording in ARCHITECTURE_FRAME_RECORDINGS:
+        if recording.platform_key == (capability, build):
+            if ENABLED and recording.strict_recording is not None:
+                return recording.strict_recording
+            return recording
+    return None
 
 
 # A new standalone unit retires older completeness claims. Measured frame
