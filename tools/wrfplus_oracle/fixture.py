@@ -1,6 +1,6 @@
 """Make a WRFPLUS 4.7.1 oracle fixture for one TL/AD routine.
 
-    python tools/wrfplus_oracle/fixture.py advance_uv|advance_w|calc_coef_w|advance_mu_t|small_step|rk_stage|advect|bigstep|rhsph|coriolis|w_damp|lbc|lbc_final|diffusion|hdiff|diffusion2|vdiffusion2|kcoef2|emdiv_chain|pdadv \
+    python tools/wrfplus_oracle/fixture.py advance_uv|advance_w|calc_coef_w|advance_mu_t|small_step|rk_stage|advect|bigstep|rhsph|coriolis|w_damp|lbc|lbc_final|diffusion|hdiff|diffusion2|vdiffusion2|kcoef2|emdiv_chain|pdadv|mkessler \
         --exe /mnt/NVME2/.../wrfplus_advance_uv \
         --runner "docker run --rm -v /mnt/NVME2/woof-work:/mnt/NVME2/woof-work wrf-oracle:u2404" \
         --out tests/data/wrfplus/advance_uv.npz
@@ -2900,6 +2900,109 @@ def pdadv(exe: str, runner: list[str], seed: int = 20261127) -> dict:
     return out
 
 
+#: mkessler: the Kessler warm-rain scheme (G_/A_MKESSLER and the nonlinear
+#: MKESSLER) on a few geometries.  The WRF arrays cover the driver's tile
+#: columns (its = 1 + spec_zone .. nx - spec_zone, likewise j) and all
+#: nz levels; woof's TL leaves everything outside them unchanged and its
+#: AD adds nothing there, so the stored WRFPLUS arrays are only meaningful
+#: on ``cols`` (the geometry's tile columns; rainncv on its last two axes).
+#: wrf/fd_<out> is the fourth-order central difference of the nonlinear
+#: routine along pert; wrfplus/nfall is the per-column substep count
+#: (0 outside the tile).
+MK_CASES = {
+    "default": dict(),
+    "spec1": dict(spec_zone=1),
+    "rainy": dict(rainy=3.0),
+    "small_dt": dict(dt=5.0),
+}
+MK_STEP = 1e-6
+MK_ADJ = ("th", "qv", "qc", "qr")
+MK_ALL3 = ("th", "qv", "qc", "qr", "p", "rho", "pii")
+
+
+def _mk_record(mode, geom, tr, pe, seeds, L):
+    head = np.array([mode, geom.nx, geom.ny, geom.nz, geom.spec_zone, 0, 0, 0, 0, 0],
+                    dtype=np.int32)
+    blob = head.tobytes() + np.array(
+        [geom.dt, geom.xlv, geom.cp, geom.ep2, geom.svp1, geom.svp2, geom.svp3,
+         geom.svpt0, geom.rhowater]).astype("<f8").tobytes()
+    a3 = []
+    for n in ("th", "qv", "qc", "qr", "rho", "p", "pii"):
+        a3 += [L.w3(tr[n]), L.w3(pe[n])]
+    a3 += [L.w3(tr["z"]), L.w3(tr["dz8w"])]
+    a3 += [L.w3(seeds[n]) for n in MK_ADJ]
+    for a in a3:
+        blob += np.asarray(a, dtype="<f8").tobytes(order="F")
+    blob += np.asarray(L.w2(seeds["rainncv"]), dtype="<f8").tobytes(order="F")
+    return blob
+
+
+def mkessler(exe: str, runner: list[str], seed: int = 20261129) -> dict:
+    from woof.grad.wrfplus.mkessler import mk_shapes
+    out = {}
+    for n, (name, over) in enumerate(MK_CASES.items()):
+        over = dict(over)
+        rainy = over.pop("rainy", 1.0)
+        geom = cases.mk_geometry(**over)
+        geom.validate()
+        sh = mk_shapes(geom)
+        L = Layout(geom.nz, geom.ny, geom.nx)
+        tr = cases.mk_trajectory(geom, seed + 10 * n, rainy=rainy)
+        pe = cases.mk_perturbation(geom, seed + 10 * n + 1, traj=tr)
+        rng = np.random.default_rng(seed + 10 * n + 2)
+        seeds = {k: rng.standard_normal(sh[k]) for k in MK_ADJ + ("rainncv",)}
+        prefix = f"{name}/"
+        out[prefix + "geometry"] = np.array(json.dumps(dataclasses.asdict(geom)))
+        for k, v in tr.items():
+            out[f"{prefix}traj/{k}"] = v
+        for k, v in pe.items():
+            out[f"{prefix}pert/{k}"] = v
+        for k, v in seeds.items():
+            out[f"{prefix}seed/{k}"] = v
+        blob = _mk_record(1, geom, tr, pe, seeds, L)
+        vals = _pd_run(exe, runner, blob)
+        n3, n2 = int(np.prod(L.s3)), int(np.prod(L.s2))
+        assert vals.size == 4 * n3 + n2 + 4 * n3 + n2 + 7 * n3 + n2, vals.size
+        at = 0
+
+        def take3():
+            nonlocal at
+            x = vals[at:at + n3].reshape(L.s3, order="F")
+            at += n3
+            return x
+
+        def take2():
+            nonlocal at
+            x = vals[at:at + n2].reshape(L.s2, order="F")
+            at += n2
+            return x
+
+        w = f"{prefix}wrfplus/"
+        for pre in ("nl_", "tl_"):
+            for k in MK_ADJ:
+                out[w + pre + k] = L.from3(take3(), sh[k])
+            out[w + pre + "rainncv"] = L.from2(take2(), sh["rainncv"])
+        for k in ("th", "qv", "qc", "qr", "rho", "p", "pii"):
+            out[w + "ad_" + k] = L.from3(take3(), sh[k])
+        out[w + "nfall"] = L.from2(take2(), sh["rainncv"])
+        zero = {k: np.zeros_like(v) for k, v in pe.items()}
+        nl = {}
+        for s in (0, 1, -1, 2, -2):
+            t = {k: (v + s * MK_STEP * pe[k] if k in pe else v) for k, v in tr.items()}
+            blob = _mk_record(2, geom, t, zero, seeds, L)
+            v2 = _pd_run(exe, runner, blob)
+            assert v2.size == 4 * n3 + n2, v2.size
+            nl[s] = {k: L.from3(v2[i * n3:(i + 1) * n3].reshape(L.s3, order="F"), sh[k])
+                     for i, k in enumerate(MK_ADJ)}
+            nl[s]["rainncv"] = L.from2(v2[4 * n3:].reshape(L.s2, order="F"), sh["rainncv"])
+        w = f"{prefix}wrf/"
+        for k in MK_ADJ + ("rainncv",):
+            out[w + "fd_" + k] = (8.0 * (nl[1][k] - nl[-1][k])
+                                  - (nl[2][k] - nl[-2][k])) / (12.0 * MK_STEP)
+        out[w + "step"] = np.array(MK_STEP)
+    return out
+
+
 ROUTINES = {"advance_uv": advance_uv, "advance_w": advance_w,
             "calc_coef_w": calc_coef_w, "advance_mu_t": advance_mu_t,
             "small_step": small_step, "rk_stage": rk_stage,
@@ -2907,7 +3010,8 @@ ROUTINES = {"advance_uv": advance_uv, "advance_w": advance_w,
             "coriolis": coriolis, "w_damp": w_damp,
             "lbc": lbc, "lbc_final": lbc_final, "diffusion": diffusion,
             "hdiff": hdiff, "diffusion2": diffusion2, "vdiffusion2": vdiffusion2,
-            "kcoef2": kcoef2, "emdiv_chain": emdiv_chain, "pdadv": pdadv}
+            "kcoef2": kcoef2, "emdiv_chain": emdiv_chain, "pdadv": pdadv,
+            "mkessler": mkessler}
 
 
 def main(argv=None) -> int:
