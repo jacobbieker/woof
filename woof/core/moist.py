@@ -412,8 +412,11 @@ def extra_moist_species(state: DomainState) -> tuple[str, ...]:
                     if getattr(state, name, None) is not None)
     tracers = tuple(name for name in TRACER_NAMES
                     if getattr(state, name, None) is not None)
+    from woof.core.dyn_lightning import DYN_LIGHTNING_SCALARS
+    lights = tuple(name for name in DYN_LIGHTNING_SCALARS
+                   if getattr(state, name, None) is not None)
     return _extra_water_species(state) + (
-        ("qke_adv",) if getattr(state, "qke_adv", None) is not None else ()) + carried + tracers
+        ("qke_adv",) if getattr(state, "qke_adv", None) is not None else ()) + carried + tracers + lights
 
 
 def moist_species(state: DomainState) -> tuple[str, ...]:
@@ -435,10 +438,21 @@ def _mut2d(mu, ny: int, nx: int) -> cp.ndarray:
         cp.broadcast_to(cp.asarray(mu, dtype=DTYPE), (ny, nx)))
 
 
+def pd_west_symmetric(cfg) -> bool:
+    """RunConfig.pd_adv_west_courant (finding FQ13) where it is read: the
+    key is scoped by moist_adv_opt = 1 (woof.correct_mode.KEY_SCOPE), and
+    every PD launch of such a domain (moisture, scalars, TKE, tracers,
+    chem) takes it; with moist_adv_opt != 1 the other PD transports keep
+    WRF's west-face order."""
+    return (getattr(cfg, "pd_adv_west_courant", False) is True
+            and int(getattr(cfg, "moist_adv_opt", 1)) == 1)
+
+
 def launch_pd_fluxes(q, q0, ru, rv, rw, mut, coord, dx, dy, dt,
                      fxl, fxc, fyl, fyc, fzl, fzc,
                      msft=None, has_msf=None,
-                     open_x=False, open_y=False, vorder=3, horder=5) -> None:
+                     open_x=False, open_y=False, vorder=3, horder=5,
+                     west_symmetric=False) -> None:
     """Fill the six PD flux arrays for scalar ``q`` (see pd_advection.cu).
 
     ``q`` is the RK stage estimate (high-order fluxes), ``q0`` the time-t
@@ -458,6 +472,10 @@ def launch_pd_fluxes(q, q0, ru, rv, rw, mut, coord, dx, dy, dt,
     keeps the upwind flux (the fork's downstream cell there is confined to
     the strict WRF verification build: it drained empty cells and the
     final clamp turned that into mass). Order 3 never loads that kernel.
+    ``west_symmetric`` (:func:`pd_west_symmetric`, finding FQ13) gives a
+    bounded x axis's second-order west face every other face's Courant
+    order; off, the strict build keeps WRF's (ru/mu)*dt/dx there.  It
+    rides ``open_x`` as bit 2, which every other reader takes as truthy.
     """
     nz, ny, nx = q.shape
     if vorder not in (2, 3, 4, 5, 6):
@@ -488,7 +506,8 @@ def launch_pd_fluxes(q, q0, ru, rv, rw, mut, coord, dx, dy, dt,
           DTYPE(dx), DTYPE(dy), DTYPE(dt),
           fxl, fxc, fyl, fyc, fzl, fzc,
           np.int32(nz), np.int32(ny), np.int32(nx), np.int32(has_msf),
-          np.int32(open_x), np.int32(open_y), np.int32(vorder))
+          np.int32(int(bool(open_x)) | (2 if open_x and west_symmetric else 0)),
+          np.int32(open_y), np.int32(vorder))
     kern(grid, block, args)
     if vorder == 5:
         # pd_vertical_sl indexes rows by blockIdx.y: the row block
@@ -877,6 +896,7 @@ def _advance_species_wrf(state: DomainState, cfg: RunConfig, name: str, q, q0,
                          cfg.dx, cfg.dy, dt_eff, *bufs,
                          msft=state.msft, has_msf=state.has_msf,
                          open_x=boundary_x, open_y=boundary_y,
+                         west_symmetric=pd_west_symmetric(cfg),
                          vorder=vertical_orders(cfg)[0], horder=scalar_horizontal_order(cfg))
         launch_pd_renorm_apply(q0_eff, mu0, *bufs, tend=tend, coord=state,
                                dx=cfg.dx, dy=cfg.dy, dt=dt_eff,
@@ -1001,8 +1021,10 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
     pd = (final and cfg.moist_adv_opt == 1
           and not (cfg.open_x or cfg.open_y))
     eeps_scalars = pbl_scalar_species(state)
+    from woof.core.dyn_lightning import DYN_LIGHTNING_SCALARS
     scalar_pd = (final and (getattr(state, "qke_adv", None) is not None
-                            or bool(eeps_scalars))
+                            or bool(eeps_scalars)
+                            or getattr(state, "light_pe", None) is not None)
                  and cfg.scalar_adv_opt == 1
                  and not (cfg.open_x or cfg.open_y))
     tracer_pd = (final and (cfg.tracer_opt == 2 or cfg.madwrf_opt == 2) and cfg.tracer_adv_opt == 1
@@ -1133,6 +1155,7 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                              cfg.dx, cfg.dy, dt_eff, *bufs,
                              msft=state.msft, has_msf=state.has_msf,
                              open_x=boundary_x, open_y=boundary_y,
+                             west_symmetric=pd_west_symmetric(cfg),
                              vorder=vertical_orders(cfg)[0], horder=scalar_horizontal_order(cfg))
             launch_pd_renorm_apply(q0_eff, mu0, *bufs, tend=tend,
                                    coord=state,
@@ -1222,7 +1245,8 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
             # QKE and EEPS follow scalar_adv_opt. Preserve every pre-existing
             # field's selector when the new carrier is absent.
             pd = (tracer_pd if name in TRACER_NAMES else
-                  scalar_pd if name == "qke_adv" or name in eeps_scalars else
+                  scalar_pd if (name == "qke_adv" or name in eeps_scalars
+                                or name in DYN_LIGHTNING_SCALARS) else
                   (final and cfg.moist_adv_opt == 1
                    and not (cfg.open_x or cfg.open_y)))
             q = getattr(state, name)
@@ -1264,6 +1288,7 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                                  cfg.dx, cfg.dy, dt_eff, *bufs,
                                  msft=state.msft, has_msf=state.has_msf,
                                  open_x=boundary_x, open_y=boundary_y,
+                                 west_symmetric=pd_west_symmetric(cfg),
                                  vorder=vertical_orders(cfg)[0], horder=scalar_horizontal_order(cfg))
                 launch_pd_renorm_apply(q0_eff, mu0, *bufs, tend=tend,
                                        coord=state,
@@ -1285,7 +1310,8 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                     # nonnegative rounding-residual floor as hydrometeors.
                     # The strict _advance_species_wrf path above retains
                     # native signed tracer words for exact replay.
-                    clamp=name not in TR17_NAMES)
+                    clamp=(name not in TR17_NAMES
+                           and name not in DYN_LIGHTNING_SCALARS))
             else:
                 # flux_div_scalar accumulates; zero_first is the clean
                 # buffer (the same words as a fill followed by the launch).
@@ -1329,7 +1355,8 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                              if physics_tendencies is not None else None),
                     fixed=(fixed_tendencies.get(name)
                            if fixed_tendencies is not None else None),
-                    clamp=(final and name not in TR17_NAMES))
+                    clamp=(final and name not in TR17_NAMES
+                           and name not in DYN_LIGHTNING_SCALARS))
     if cfg.specified:
         _apply_specified_scalar_flow_boundaries(
             state, cfg, ru, rv, {*held_lbc, *recomputed_lbc})
@@ -1542,6 +1569,7 @@ def advance_tke_stage(state: DomainState, cfg: RunConfig,
                          cfg.dx, cfg.dy, dt_eff, *bufs,
                          msft=state.msft, has_msf=state.has_msf,
                          open_x=boundary_x, open_y=boundary_y,
+                         west_symmetric=pd_west_symmetric(cfg),
                          vorder=vertical_orders(cfg)[0], horder=scalar_horizontal_order(cfg))
         launch_pd_renorm_apply(q0_eff, mu0, *bufs, tend=tend,
                                coord=state,

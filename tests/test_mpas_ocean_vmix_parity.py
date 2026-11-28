@@ -29,7 +29,6 @@ THE BREAKAGES THESE PREVENT
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +37,7 @@ import numpy as np
 import pytest
 
 from conftest import requires_gpu
+import _oracle_toolchains
 from woof.hex.errors import ConfigurationRefusal
 from woof.verify import mpas_ocean_vmix_oracle as oo
 
@@ -82,10 +82,15 @@ def test_schemes_not_ported_are_refused_by_name():
     from woof.hex.mpas_ocean import vmix_v842 as vm
     vm.check_config(dict(oo.BASE_CONFIG))
     vm.check_config(dict(oo.BASE_CONFIG, config_use_standardGM=True))
-    for knob in ("config_use_tanh_visc", "config_use_tanh_diff", "config_use_cvmix"):
+    for knob in ("config_use_tanh_visc", "config_use_tanh_diff"):
         with pytest.raises(ConfigurationRefusal) as exc:
             vm.check_config(dict(oo.BASE_CONFIG, **{knob: True}))
         assert knob in str(exc.value)
+    # CVMix is ported (tests/test_mpas_ocean_cvmix_parity.py) at RKIND 8 only
+    from woof.hex.mpas_ocean import cvmix_v842
+    vm.check_config(dict(oo.BASE_CONFIG, config_use_cvmix=True))
+    with pytest.raises(ConfigurationRefusal, match="config_use_cvmix"):
+        cvmix_v842.check_config(dict(oo.BASE_CONFIG, config_use_cvmix=True), "r4")
     with pytest.raises(ConfigurationRefusal, match="woof_redi_k33"):
         vm.check_config(dict(oo.BASE_CONFIG, config_use_standardGM=True, woof_redi_k33="E3SM"))
 
@@ -159,11 +164,7 @@ def test_a_mutated_port_is_caught(monkeypatch, precision, original, mutated, cas
 
 
 def _oracle_toolchain() -> tuple[str, Path] | None:
-    source = os.environ.get("WOOF_MPAS_V842_SOURCE")
-    gfortran = os.environ.get("GFORTRAN") or shutil.which("gfortran")
-    if not source or not gfortran or not Path(source, "src", "core_ocean").is_dir():
-        return None
-    return gfortran, Path(source)
+    return _oracle_toolchains.mpas_v842("core_ocean")
 
 
 @pytest.mark.skipif(_oracle_toolchain() is None,

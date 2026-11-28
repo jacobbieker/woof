@@ -55,6 +55,7 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
+from . import column_v842 as cv
 from .velocity_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -150,17 +151,12 @@ def check_config(configs: dict) -> None:
         # ocean*Flux field, mpas_seaice_column.F:3998-3999), as it skips the black carbons'
         # (23-24, :4016); the first dust's (25) goes into oceanDustIronFlux (:4018-4021)
         # the shortwave bioabsorption and the modal optics touch no ocean flux
-        carried = cv.BGC_PORTED + (cv.ZSAL_FLAG,) + cv.SW_BIO_PORTED
+        # the flag list first, then the vertical tracers' own checks, in refuse_unported's order
+        cv.refuse_uncarried_bgc(c, cv.carried_bgc_flags(c),
+                                "the column biogeochemistry's ocean fluxes are ported for the brine height, "
+                                "the vertical salinity, the nonreactive vertical tracer and the z-aerosols only")
         if cv.vertical_tracers(c):
             cv._refuse_z_tracers(c)
-            carried += (cv.VT_FLAG,) + cv.VT_PORTED
-        for flag in cv._BGC_FLAGS:
-            if flag not in carried and c[flag]:
-                raise ConfigurationRefusal(
-                    knob=flag, value=True,
-                    reason="the column biogeochemistry's ocean fluxes are ported for the brine height, the "
-                           "vertical salinity, the nonreactive vertical tracer and the z-aerosols only",
-                    declaration=f"{flag} = .false.")
 
 
 #: the ocean biogeochemical fluxes seaice_column_coupling_prep maps from the column
@@ -204,6 +200,7 @@ def _bgc_ocean_fluxes(bgc: dict, ice_area_cell, n_cells_solve: int, n_aggregate:
         rows[...] = cp.where(ice, scaled, cp.zeros_like(rows))
 
 
+@cv.runs_stage("coupling_prep")
 def coupling_prep(*, pools: dict, n_cells_solve: int, n_cells_solve_aggregate: int | None = None,
                   dt: float, configs: dict) -> None:
     """``seaice_column_coupling_prep`` then ``seaice_column_scale_fluxes``, in place on ``pools``.

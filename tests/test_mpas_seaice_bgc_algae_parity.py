@@ -31,9 +31,10 @@ v8.4.2 kept word for word: ``totalChlorophyll`` sums the cell's running
 chlorophyll is counted again with every later one; ``netNitrateUptake`` and
 ``netAmmoniumUptake`` are never reset; the diatoms' carbon to nitrogen ratio
 in ``primaryProduction`` is the proteins' unless the opt-in correction
-``zbgc_c2n_proteins``. The opt-in correction ``total_chlorophyll`` counts
+``zbgc_c2n_proteins``. The correction ``total_chlorophyll`` counts
 each category once. Both are tested here for what they change, not against
-the oracle.
+the oracle (test_mpas_seaice_bgc_corrections holds total_chlorophyll to its
+exact sum).
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -56,8 +57,10 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_seaice import column_bgc_v842 as cbgc
 from woof.hex.mpas_seaice import column_itd_v842 as citd
 from woof.hex.mpas_seaice import column_radiation_v842 as crad
+from woof.hex.mpas_seaice import column_step_v842 as cstep
 from woof.hex.mpas_seaice import column_therm_v842 as ctherm
 from woof.hex.mpas_seaice import column_v842 as cv
+from woof.hex.mpas_seaice import coupling_prep_v842 as cpl
 from woof.verify import mpas_seaice_column_oracle as co
 
 FIXTURE = co.BGC_ALGAE_FIXTURE_DIR
@@ -144,6 +147,10 @@ def test_the_init_the_biogeochemistry_and_the_itd_carry_the_algae():
 @pytest.mark.parametrize("refuse", [
     lambda c, d: ctherm.refuse_unported(c, d), lambda c, d: crad.refuse_unported(c, d),
     lambda c, d: cv.refuse_unported(c, d, biogeochemistry=True, z_tracers=True),
+    # the column step and coupling_prep (with a vertical tracer they carry, so that the
+    # vertical tracers' own checks pass and the shared flag list is what refuses)
+    lambda c, d: cstep.check_config({**c, "config_use_nonreactive": True, "config_use_ocean_mixed_layer": False}),
+    lambda c, d: cpl.check_config({**c, "config_use_nonreactive": True, "config_use_ocean_mixed_layer": False}),
 ])
 def test_the_other_stages_refuse_the_vertical_biochemistry_by_name(refuse):
     case = _case("bgc_algae_nutrients_c2n")
@@ -210,7 +217,7 @@ def _mismatches(names):
     # the diatoms' carbon to nitrogen ratio in the primary production
     (("bgc_algae_nutrients_c2n",), "ap[AP_R_C2N + mm]), ZB_R_GC2MOLC", "ap[AP_R_C2N + 1]), ZB_R_GC2MOLC"),
     # each alga's chlorophyll ratio
-    (_BGC_NAMES, "M(net, ap[AP_R_CHL2N + mm])", "M(net, ap[AP_R_CHL2N])"),
+    (_BGC_NAMES, "M(ice_bio_net[m], ap[AP_R_CHL2N + mm])", "M(ice_bio_net[m], ap[AP_R_CHL2N])"),
 ])
 def test_a_mutated_algal_branch_is_caught(monkeypatch, names, original, mutated):
     source = cbgc.module_source
