@@ -148,7 +148,7 @@ class MavFarm(MavWorkspace):
                 raise ValueError('Native MAV geographic input requires the domain map projection '
                                  '(Lambert, polar stereographic or Mercator)')
             get_kernel('wind_mav','mav_project_ll')(((nt+127)//128,),(128,),
-                (ll,cp.ascontiguousarray(latitude,dtype=cp.float32),cp.ascontiguousarray(longitude,dtype=cp.float32),col,np.int32(nt),np.int32(nx),np.int32(ny),
+                (ll,cp.ascontiguousarray(cp.asarray(latitude,dtype=cp.float32)),cp.ascontiguousarray(cp.asarray(longitude,dtype=cp.float32)),col,np.int32(nt),np.int32(nx),np.int32(ny),
                  np.int32(cfg.map_proj),np.float32(cfg.dx),np.float32(projection.truelat1),
                  np.float32(projection.truelat2),np.float32(projection.stand_lon)))
         specs=[data['types'][r['type']] for r in rows]
