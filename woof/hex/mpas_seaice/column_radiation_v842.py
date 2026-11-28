@@ -377,6 +377,7 @@ def _bio(pools: dict, n1: int, ncat: int, dummy) -> tuple:
     return bio, int(bio.shape[2])
 
 
+@cv.runs_stage("radiation")
 def radiation(pools: dict, configs: dict, state: "cv.ColumnState", initialization: bool = False,
               day: float | None = None, sec: int | None = None) -> None:
     """``column_radiation(domain, clock, lInitialization)``: the
@@ -419,6 +420,7 @@ def radiation(pools: dict, configs: dict, state: "cv.ColumnState", initializatio
         _function("seaice_column_radiation_v842")(_grid(n_solve), (_BLOCK,), args)
 
 
+@cv.runs_stage("prep_radiation")
 def prep_radiation(pools: dict, configs: dict, state: "cv.ColumnState") -> None:
     """``column_prep_radiation``: the shortwave fluxes scaled by the ratio of
     the new to the old net shortwave."""
@@ -439,6 +441,7 @@ def prep_radiation(pools: dict, configs: dict, state: "cv.ColumnState") -> None:
         _function("seaice_column_prep_radiation_v842")(_grid(n_solve), (_BLOCK,), args)
 
 
+@cv.runs_stage("init_shortwave")
 def init_shortwave(pools: dict, configs: dict, state: "cv.ColumnState", day: float | None = None,
                    sec: int | None = None) -> None:
     """``seaice_init_column_shortwave``: the orbit for the delta-Eddington

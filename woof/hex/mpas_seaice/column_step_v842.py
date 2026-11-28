@@ -312,6 +312,7 @@ def clock_day(configs: dict, now: str) -> tuple[float, int]:
     return ct.day_of_year(now, configs["config_calendar_type"]), crad.seconds_into_day(now)
 
 
+@cv.runs_stage("predynamics")
 def predynamics(pools: dict, configs: dict, state: "cv.ColumnState", now: str) -> tuple:
     """``seaice_column_predynamics_time_integration`` at the clock's time
     ``now``: ``(ierr, cell, message)``; ``state.warnings`` the ITD's
@@ -343,6 +344,7 @@ def predynamics(pools: dict, configs: dict, state: "cv.ColumnState", now: str) -
     return 0, None, None
 
 
+@cv.runs_stage("dynamics")
 def dynamics(pools: dict, configs: dict, state: "cv.ColumnState") -> tuple:
     """``seaice_column_dynamics_time_integration``: ``(ierr, cell, message)``;
     ``state.warnings`` the ridging's graded lines."""
@@ -363,6 +365,7 @@ def dynamics(pools: dict, configs: dict, state: "cv.ColumnState") -> tuple:
     return 0, None, None
 
 
+@cv.runs_stage("postdynamics")
 def postdynamics(pools: dict, configs: dict, state: "cv.ColumnState", now: str) -> None:
     """``seaice_column_postdynamics_time_integration`` at the clock's time ``now``."""
     check_config(configs)
@@ -373,6 +376,7 @@ def postdynamics(pools: dict, configs: dict, state: "cv.ColumnState", now: str) 
     cprep.coupling_prep(pools=pools, n_cells_solve=n_solve, dt=float(configs["config_dt"]), configs=configs)
 
 
+@cv.runs_stage("column_step")
 def column_step(pools: dict, configs: dict, state: "cv.ColumnState", now: str) -> tuple:
     """One step's column part at the clock's (advanced) time ``now``, without
     the dynamics between the subcycles' re-initialisation and column
@@ -411,6 +415,7 @@ def time_stamps(configs: dict, n_steps: int) -> list[str]:
     return out
 
 
+@cv.runs_stage("column_step")
 def run(pools: dict, configs: dict, state: "cv.ColumnState", n_steps: int) -> tuple:
     """``n_steps`` column steps from ``config_start_time`` (each after the
     first preceded by :func:`reinitialize_fluxes`), stopping at an abort, as
