@@ -48,7 +48,11 @@ stage a case names (``oracle_stage``):
   ``oracle_finalize_last``), stopping on an abort; the ierr and the step are
   logged (``TOBJ IERR``, ``TOBJ STEP``). Its cases (:data:`COUPLED_CASES`)
   carry the column step's state on a culled hexagonal torus with the
-  time-step oracle's dynamics state (:func:`_coupled_dynamics`);
+  time-step oracle's dynamics state (:func:`_coupled_dynamics`), without
+  advection. :data:`BGC_REMAP_STEP_CASES` turn the incremental remap on
+  between the subcycles (with the vertical tracers): on the remap oracle's
+  planar blocks (:func:`_remap_dynamics`), the stream carrying the remap's
+  pools; the GPU run takes the init's geometry from the fixture;
 - ``ocean_mixed_layer``: ``seaice_column_ocean_mixed_layer``. Its cases
   carry the open ocean and the air above it (:func:`_oml_state`).
 
@@ -118,6 +122,21 @@ BGC_ZSAL_SOLVE_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zsal_so
 BGC_NONREACTIVE_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_nonreactive"
 BGC_NONREACTIVE_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_nonreactive_carry"
 BGC_NONREACTIVE_STEP_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_nonreactive_step"
+#: the z-aerosols' (BGC_ZAERO_CASES)
+BGC_ZAERO_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero"
+#: the vertical biochemistry's through the ITD thermodynamics and the ridging (BGC_ALGAE_CARRY_CASES)
+BGC_ALGAE_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_algae_carry"
+#: the z-aerosols' through the ITD thermodynamics and the ridging (BGC_ZAERO_CARRY_CASES)
+BGC_ZAERO_CARRY_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero_carry"
+#: the z-aerosols' through the time steps (BGC_ZAERO_STEP_CASES)
+BGC_ZAERO_STEP_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero_step"
+BGC_ZAERO_SW_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero_shortwave"
+#: the vertical biochemistry's algae and nutrients in the init and column_biogeochemistry
+#: (BGC_ALGAE_CASES)
+BGC_ALGAE_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_algae"
+#: the coupled step with the incremental remap between the dynamics subcycles and the
+#: vertical tracers (BGC_REMAP_STEP_CASES)
+BGC_REMAP_STEP_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_remap_step"
 PRECISIONS = {"r8": np.float64}
 REAL, INT, DIM = _stream.REAL, _stream.INT, _stream.DIM
 #: the Registry structs the column routines read and write, as oracle_stream pools
@@ -130,6 +149,10 @@ POOLS = ("mesh", "tracers", "tracers_aggregate", "icestate", "boundary", "veloci
 VT_POOLS = POOLS + ("alternative_atmos_forcing",)
 #: and the variational principal stresses seaice_column_reinitialize_diagnostics_dynamics zeroes
 STEP_POOLS = VT_POOLS + ("velocity_variational",)
+#: and, under config_use_advection, the incremental remap's (its geometry, scratch and
+#: per-tracer pools: mpas_seaice_advection_incremental_remap.F, _tracers.F)
+REMAP_POOLS = ("incremental_remap", "tracer_masks", "tracer_edge_fluxes", "tracer_products", "tracer_triangles",
+               "tracer_barycenter", "tracer_reconstruction", "tracer_conservation", "tracer_monotonicity")
 #: the Registry's name_in_code, the name the routines look a field up by, where it is not the var's name
 NAME_IN_CODE = {("velocity_variational", f"{base}{tail}var"): f"{base}{tail}"
                 for base in ("strain", "stress") for tail in ("11", "22", "12")}
@@ -637,6 +660,178 @@ BGC_NONREACTIVE_STEP_CASES = (
     ("seaice_nonreactive_bl99_dedd_rothrock", 20262911, _SEAICE_STEP, {
         **_COUPLED_BASE, **_NR_STEP, "oracle_n_steps": 3, "config_start_time": "2001-06-01_10:00:00"},
      (12, 6, 3)),
+    # the velocity solver between two subcycles' combines (subcycle_snow_ice_tracers)
+    ("seaice_nonreactive_bl99_dedd_two_subcycles_gregorian", 20262912, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_NR_STEP, "oracle_n_steps": 2, "config_dynamics_subcycle_number": 2,
+        "config_elastic_subcycle_number": 12, "config_revised_evp": True,
+        "config_ridging_participation_function": "exponential",
+        "config_ridging_redistribution_function": "exponential", "config_nCategories": 3, "config_nIceLayers": 4,
+        "config_calendar_type": "gregorian", "config_start_time": "2000-07-10_06:00:00"}, (12, 6, 3)),
+)
+
+#: the z-aerosols (config_use_zaerosols: black carbon 1 and 2 and the first dust), alone and
+#: after the nonreactive tracer
+_BGC_ZA = {**_BGC, "config_use_vertical_tracers": True, "config_use_zaerosols": True}
+_BGC_ZA_NR = {**_BGC_ZA, "config_use_nonreactive": True}
+#: a transport type per band: the black carbons retained and rapid, the dust stationary
+_ZA_TYPES = {"config_mobility_type_black_carbon1": 0.2, "config_mobility_type_black_carbon2": 0.7,
+             "config_mobility_type_dust1": 2.5}
+#: the z-aerosols in the init and column_biogeochemistry: name, seed, stage, overrides
+BGC_ZAERO_CASES = (
+    ("init_bgc_zaero", 20263001, "init", _BGC_ZA),
+    ("init_bgc_zaero_nonreactive_types_frazil", 20263002, "init", {
+        **_BGC_ZA_NR, **_ZA_TYPES, "config_mobility_type_dust1": -1.0, "config_fraction_biotracer_in_frazil": 0.6,
+        "config_new_ice_fraction_biotracer": 0.7}),
+    ("init_bgc_zaero_three_layers_four_categories", 20263003, "init", {
+        **_BGC_ZA, "config_nIceLayers": 3, "config_nCategories": 4}),
+    ("bgc_zaero", 20263011, _BGC_STAGE, _BGC_ZA),
+    ("bgc_zaero_nonreactive", 20263012, _BGC_STAGE, _BGC_ZA_NR),
+    ("bgc_zaero_nonreactive_bl99_types", 20263013, _BGC_STAGE, {**_BGC_ZA_NR, **_BL99, **_ZA_TYPES}),
+    ("bgc_zaero_released_half_hour", 20263014, _BGC_STAGE, {
+        **_BGC_ZA, "config_mobility_type_black_carbon1": 1.5, "config_mobility_type_dust1": -1.0,
+        "config_dt": 1800.0, "config_long_mobile_to_stationary_time": 86400.0}),
+    ("bgc_zaero_nonreactive_four_layers_three_categories", 20263015, _BGC_STAGE, {
+        **_BGC_ZA_NR, **_ZA_TYPES, "config_nIceLayers": 4, "config_nCategories": 3,
+        "config_biogrid_bottom_molecular_sublayer": 0.01}),
+    ("bgc_zaero_nonreactive_abort_negative", 20263016, _BGC_STAGE, _BGC_ZA_NR),
+    ("bgc_zaero_nonreactive_abort_order", 20263017, _BGC_STAGE, _BGC_ZA_NR),
+)
+#: the z-aerosols through the ITD thermodynamics and the ridging, alone and after the
+#: nonreactive tracer: name, seed, stage, overrides
+BGC_ZAERO_CARRY_CASES = (
+    ("itd_zaero_mushy_level_ponds", 20263101, _ITD, _BGC_ZA),
+    ("itd_zaero_nonreactive_bl99_update_ocean", 20263102, _ITD, {
+        **_BGC_ZA_NR, **_BL99, "config_update_ocean_fluxes": True}),
+    ("itd_zaero_nonreactive_types_bl99_delta_function_four_layers", 20263103, _ITD, {
+        **_BGC_ZA_NR, **_ZA_TYPES, **_BL99, **_DELTA_NEW, "config_nIceLayers": 4, "config_nCategories": 4,
+        "config_use_level_meltponds": False, "config_use_level_ice": False}),
+    ("itd_zaero_nonreactive_types_frazil_three_layers", 20263104, _ITD, {
+        **_BGC_ZA_NR, **_ZA_TYPES, "config_nIceLayers": 3, "config_mobility_type_dust1": -1.0,
+        "config_fraction_biotracer_in_frazil": 0.6, "config_new_ice_fraction_biotracer": 0.7}),
+    ("itd_zaero_nonreactive_abort_regrid", 20263105, _ITD, _BGC_ZA_NR),
+    ("ridge_zaero_mushy_level_ponds", 20263111, _RDG, _BGC_ZA),
+    ("ridge_zaero_nonreactive_bl99_thorndike_hibler_subcycles", 20263112, _RDG, {
+        **_BGC_ZA_NR, **_BL99, **_THORNDIKE, **_HIBLER, "config_dynamics_subcycle_number": 2}),
+)
+_ZA_STEP = {**_BGC_ZA, "woof_v842_corrections": _BGC_INACTIVE}
+_ZA_NR_STEP = {**_BGC_ZA_NR, "woof_v842_corrections": _BGC_INACTIVE}
+#: the z-aerosols through the column package's part of the time step and through the coupled
+#: step (the first dust's flux into oceanDustIronFlux): name, seed, stage, overrides (and the
+#: coupled torus)
+BGC_ZAERO_STEP_CASES = (
+    ("step_zaero_bl99_dedd", 20263201, _STEP, {**_STEP_BASE, **_ZA_STEP, "oracle_n_steps": 3,
+                                               "config_start_time": "2001-06-01_10:00:00"}),
+    ("step_zaero_nonreactive_types_bl99_dedd_subcycles_gregorian", 20263202, _STEP, {
+        **_STEP_BASE, **_ZA_NR_STEP, **_ZA_TYPES, "oracle_n_steps": 3, "config_dynamics_subcycle_number": 2,
+        "config_nIceLayers": 4, "config_nCategories": 3, "config_calendar_type": "gregorian",
+        "config_start_time": "2000-07-10_06:00:00"}),
+    ("step_zaero_nonreactive_mushy_level_ponds_no_vertical_thermodynamics", 20263203, _STEP, {
+        **_ZA_NR_STEP, "config_use_ocean_mixed_layer": False, "config_use_column_vertical_thermodynamics": False,
+        "config_mobility_type_black_carbon1": 0.7, "oracle_n_steps": 3,
+        "config_start_time": "2001-07-20_12:00:00"}),
+    ("seaice_zaero_nonreactive_bl99_dedd_rothrock", 20263211, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_ZA_NR_STEP, "oracle_n_steps": 3, "config_start_time": "2001-06-01_10:00:00"},
+     (12, 6, 3)),
+    ("seaice_zaero_bl99_dedd_rothrock", 20263212, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_ZA_STEP, "oracle_n_steps": 3, "config_start_time": "2001-06-01_10:00:00"},
+     (12, 6, 3)),
+)
+#: the shortwave bioabsorption (dEdd_algae) of the z-aerosols, with the bulk and the modal
+#: optics (modal_aero)
+_SW_BIO = {"config_use_shortwave_bioabsorption": True}
+_MODAL = {**_SW_BIO, "config_use_modal_aerosols": True}
+#: the z-aerosols in the delta-Eddington shortwave: the radiation (compute_shortwave_trcr and
+#: compute_dEdd's aerosol optics), the column step and the coupled step: name, seed, stage,
+#: overrides (and the coupled torus)
+BGC_ZAERO_SW_CASES = (
+    ("rad_zaero_bioabsorption_level_ponds", 20263301, "radiation", {**_BGC_ZA, **_SW_BIO}),
+    ("rad_zaero_nonreactive_modal_cesm_ponds_noon", 20263302, "radiation", {
+        **_BGC_ZA_NR, **_MODAL, **_BL99, **_CESM, "config_snow_to_ice_transition_depth": 0.03,
+        "config_calendar_type": "gregorian", "config_start_time": "2000-06-21_12:00:00"}),
+    ("rad_zaero_modal_topo_ponds_nine_layers", 20263303, "radiation", {
+        **_BGC_ZA, **_MODAL, **_BL99, **_TOPO_ONLY, "config_nIceLayers": 9,
+        "config_start_time": "2001-07-15_06:30:15"}),
+    ("step_zaero_modal_bl99_dedd", 20263311, _STEP, {
+        **_STEP_BASE, **_ZA_STEP, **_MODAL, "oracle_n_steps": 3, "config_start_time": "2001-06-01_10:00:00"}),
+    ("seaice_zaero_nonreactive_bioabsorption_bl99_dedd_rothrock", 20263321, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_ZA_NR_STEP, **_SW_BIO, "oracle_n_steps": 3, "config_start_time": "2001-06-01_10:00:00"},
+     (12, 6, 3)),
+)
+#: the vertical biochemistry (algal_dyn) with nitrate, the algae's one required nutrient
+_BGC_ALG = {**_BGC, "config_use_vertical_tracers": True, "config_use_vertical_biochemistry": True,
+            "config_use_nitrate": True}
+#: and ammonium and silicate
+_BGC_ALG_NUT = {**_BGC_ALG, "config_use_ammonium": True, "config_use_silicate": True}
+#: a transport type per band for the algae and the nutrients
+_ALG_TYPES = {"config_mobility_type_diatoms": 0.2, "config_mobility_type_small_plankton": 0.7,
+              "config_mobility_type_phaeocystis": 1.5, "config_mobility_type_ammonium": 2.5,
+              "config_mobility_type_silicate": 0.0}
+#: the vertical biochemistry's algae, nitrate, ammonium and silicate in the init and
+#: column_biogeochemistry: name, seed, stage, overrides
+BGC_ALGAE_CASES = (
+    ("init_bgc_algae", 20263401, "init", _BGC_ALG),
+    ("init_bgc_algae_nutrients_types_frazil", 20263402, "init", {
+        **_BGC_ALG_NUT, **_ALG_TYPES, "config_fraction_biotracer_in_frazil": 0.6,
+        "config_new_ice_fraction_biotracer": 0.7}),
+    ("init_bgc_algae_nutrients_zaero_nonreactive_three_layers", 20263403, "init", {
+        **_BGC_ALG_NUT, "config_use_zaerosols": True, "config_use_nonreactive": True, "config_nIceLayers": 3}),
+    ("bgc_algae", 20263411, _BGC_STAGE, _BGC_ALG),
+    ("bgc_algae_nutrients_c2n", 20263412, _BGC_STAGE, {**_BGC_ALG_NUT, **_C2N}),
+    ("bgc_algae_nutrients_bl99_types_nitrification", 20263413, _BGC_STAGE, {
+        **_BGC_ALG_NUT, **_BL99, **_ALG_TYPES, "config_nitrification_rate": 0.5,
+        "config_maximum_brine_temperature": -1.5}),
+    ("bgc_algae_nutrients_nutrient_limited", 20263414, _BGC_STAGE, {
+        **_BGC_ALG_NUT, "config_maximum_loss_fraction": 0.5}),
+    ("bgc_algae_nutrients_bioabsorption", 20263415, _BGC_STAGE, {
+        **_BGC_ALG_NUT, "config_use_shortwave_bioabsorption": True}),
+    ("bgc_algae_fast_algae_half_hour", 20263416, _BGC_STAGE, {
+        **_BGC_ALG, "config_algal_maximum_velocity": 1.0e-4, "config_dt": 1800.0,
+        "config_minimum_optical_depth": 5.0, "config_salinity_dependence_of_growth": 0.8}),
+    ("bgc_algae_nutrients_zaero_nonreactive_four_layers_three_categories", 20263417, _BGC_STAGE, {
+        **_BGC_ALG_NUT, **_ZA_TYPES, "config_use_zaerosols": True, "config_use_nonreactive": True,
+        "config_nIceLayers": 4, "config_nCategories": 3, "config_biogrid_bottom_molecular_sublayer": 0.01}),
+    ("bgc_nutrients_nonreactive_without_algae", 20263418, _BGC_STAGE, {
+        **_BGC_NR, **_ALG_TYPES, "config_use_nitrate": True, "config_use_ammonium": True,
+        "config_use_silicate": True}),
+)
+#: the vertical biochemistry through the ITD thermodynamics and the ridging: name, seed,
+#: stage, overrides
+BGC_ALGAE_CARRY_CASES = (
+    ("itd_algae_mushy_level_ponds", 20263501, _ITD, _BGC_ALG),
+    ("itd_algae_nutrients_bl99_update_ocean", 20263502, _ITD, {
+        **_BGC_ALG_NUT, **_BL99, "config_update_ocean_fluxes": True}),
+    ("itd_algae_nutrients_types_bl99_delta_function_four_layers", 20263503, _ITD, {
+        **_BGC_ALG_NUT, **_ALG_TYPES, **_BL99, **_DELTA_NEW, "config_nIceLayers": 4, "config_nCategories": 4,
+        "config_use_level_meltponds": False, "config_use_level_ice": False}),
+    ("itd_algae_nutrients_zaero_nonreactive_types_frazil_three_layers", 20263504, _ITD, {
+        **_BGC_ALG_NUT, **_ALG_TYPES, **_ZA_TYPES, "config_use_zaerosols": True, "config_use_nonreactive": True,
+        "config_nIceLayers": 3, "config_fraction_biotracer_in_frazil": 0.6,
+        "config_new_ice_fraction_biotracer": 0.7}),
+    ("itd_nutrients_nonreactive_without_algae", 20263505, _ITD, {
+        **_BGC_NR, "config_use_nitrate": True, "config_use_ammonium": True, "config_use_silicate": True}),
+    ("ridge_algae_mushy_level_ponds", 20263511, _RDG, _BGC_ALG),
+    ("ridge_algae_nutrients_zaero_nonreactive_bl99_thorndike_hibler_subcycles", 20263512, _RDG, {
+        **_BGC_ALG_NUT, **_BL99, **_THORNDIKE, **_HIBLER, "config_use_zaerosols": True,
+        "config_use_nonreactive": True, "config_dynamics_subcycle_number": 2}),
+)
+#: the incremental remap between the dynamics subcycles (seaice_run_advection after each
+#: subcycle's velocity solver, before its column dynamics), on a planar block
+_ADVECTION = {"config_use_advection": True, "config_advection_type": "incremental_remap", "mesh:on_a_sphere": False}
+_TWO_SUBCYCLES = {"oracle_n_steps": 2, "config_dynamics_subcycle_number": 2, "config_elastic_subcycle_number": 12,
+                  "config_revised_evp": True, "config_ridging_participation_function": "exponential",
+                  "config_ridging_redistribution_function": "exponential", "config_nCategories": 3,
+                  "config_nIceLayers": 4}
+#: the coupled step with the incremental remap and the vertical tracers: the remap moves each
+#: tracer's separated *Snow and *Ice fields between the velocity solver and the subcycle's
+#: combine and ridging. name, seed, stage, overrides, (planar mesh kind, owned radius) of
+#: mpas_seaice_remap_oracle's block
+BGC_REMAP_STEP_CASES = (
+    ("seaice_remap_nonreactive_bl99_dedd_two_subcycles_gregorian", 20263501, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_NR_STEP, **_ADVECTION, **_TWO_SUBCYCLES, "config_calendar_type": "gregorian",
+        "config_start_time": "2000-07-10_06:00:00"}, ("hex", 2)),
+    ("seaice_remap_zaero_nonreactive_types_bl99_dedd_two_subcycles_quad", 20263502, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_ZA_NR_STEP, **_ZA_TYPES, **_ADVECTION, **_TWO_SUBCYCLES,
+        "config_start_time": "2001-06-01_10:00:00"}, ("quad", 2)),
 )
 
 
@@ -662,6 +857,8 @@ def field_rows(config: dict, mesh: dict = MESH) -> tuple[list, dict[str, int], d
         rows += [("ocean_coupling", "nCellsSolve", DIM, ())]
     pools = (VT_POOLS if stage in ("vertical_thermodynamics", _OML) else STEP_POOLS if stage in (_STEP, _SEAICE_STEP)
              else POOLS)
+    if stage == _SEAICE_STEP and config.get("config_use_advection"):
+        pools = pools + REMAP_POOLS
     # The Registry allocates a var by its own packages: gen_inc.c's parse_var never reads
     # the var_struct's (biogeochemistry's newlyFormedIce is the column package's).  The
     # earlier stages' cases keep the struct gate, which only drops fields their routines
@@ -686,8 +883,15 @@ def field_rows(config: dict, mesh: dict = MESH) -> tuple[list, dict[str, int], d
             on = struct_on and (not own or any(active[f"{p}Active"] for p in own))
             if (struct["name"], name) in allocated:
                 on = True
+            if struct["name"] in REMAP_POOLS and not on:
+                # the remap looks up the per-tracer pools of its active tracers only (as the remap
+                # oracle's stream carries them); the stream has no absent rank-5 field
+                continue
             name = NAME_IN_CODE.get((struct["name"], name), name)
             rows.append((struct["name"], name, REAL if kind == "real" else INT, fshape, on))
+            if struct["name"] in REMAP_POOLS and struct.get("time_levs", 1) == 2:
+                # the remap's conservation check reads both time levels (the stream's NAME@2)
+                rows.append((struct["name"], f"{name}@2", REAL if kind == "real" else INT, fshape, on))
     return rows, dims, active
 
 
@@ -1423,7 +1627,8 @@ def _nonreactive_state(rs, case: dict) -> None:
     conc = u(0.5, 20.0, (n1, ncat, nbl + 3))
     conc[:, :, nbl + 1:] = u(0.0, 5.0, (n1, ncat, 2))
     conc[7, 0, 1] = 1.0e-12
-    t["verticalNonreactiveConc"] = conc
+    if case["config"]["config_use_nonreactive"]:
+        t["verticalNonreactiveConc"] = conc
     t["mobileFraction"] = u(0.0, 1.0, (n1, ncat, nz))
     bgc["oceanBioConcentrations"] = u(0.5, 15.0, (n1, nz))
     snowfall = u(0.0, 3.0e-5, (n1,))
@@ -1439,15 +1644,90 @@ def _nonreactive_state(rs, case: dict) -> None:
         for cell in (6, 8):
             bgc["newlyFormedIce"][cell, 0] = 0
             conc[cell, 0, 2] = -1.0
-    if "abort_negative" in name:
+    if "abort_negative" in name or "abort_order" in name:
         bgc["newlyFormedIce"][3] = 0
         bgc["oceanBioConcentrations"][3] = -50.0
+    if case["config"][cv.ZAERO_FLAG]:
+        _zaero_state(rs, case)
+    if any(case["config"][flag] for flag in cv.ALGAE_PORTED):
+        _algae_state(rs, case)
+
+
+def _zaero_state(rs, case: dict) -> None:
+    """The z-aerosols' layers (positive, nBioLayersP3 per aerosol, one below
+    puny), drawn after the nonreactive tracer's. ``abort_order`` in the name:
+    the second aerosol negative in cell 3's first category, where the
+    nonreactive tracer's ocean concentration is negative under thin ice:
+    z_biogeochemistry's initialization error for every tracer comes before the
+    thin-ice flux of any, so v8.4.2 stops on the initialization error.
+    Separate numpy ufuncs only."""
+    pools, dims, name = case["pools"], case["dims"], case["name"]
+    n1, ncat, nbl, nza = dims["nCells"] + 1, dims["nCategories"], dims["nBioLayers"], dims["nzAerosols"]
+    u = _uniform(rs)
+    aero = u(0.5, 20.0, (n1, ncat, nza * (nbl + 3)))
+    for j in range(nza):
+        aero[:, :, j * (nbl + 3) + nbl + 1:(j + 1) * (nbl + 3)] = u(0.0, 5.0, (n1, ncat, 2))
+    aero[5, 0, nbl + 3 + 4] = 1.0e-12
+    if "abort_order" in name:
+        aero[3, 0, nbl + 3 + 2] = -1.0
+    pools["tracers"]["verticalAerosolsConc"] = aero
+
+
+def _algae_state(rs, case: dict) -> None:
+    """The vertical biochemistry's layers, drawn after the z-aerosols': the
+    algae (0.05-5 in the ice, nBioLayersP3 per alga), nitrate, ammonium and
+    silicate (their snow layers lower), and cell 0's last category of area
+    below 0.001 (the first alga's stationary part regridded whatever the
+    melt). ``nutrient_limited`` in the name: nitrate nearly gone in cells 0
+    and 1, silicate in cell 5 and ammonium in cell 7, so the uptake meets
+    ``max_loss`` (and the diatoms the silicate). The algae are dense in cell 6.
+    Separate numpy ufuncs only."""
+    _algae_layers(rs, case)
+    t, ist, dims = case["pools"]["tracers"], case["pools"]["icestate"], case["dims"]
+    # a last category below 0.001 in cell 0: its area, volumes and the same before the
+    # step scaled alike, so the thicknesses stay
+    last = dims["nCategories"] - 1
+    scale = np.divide(5.0e-4, t["iceAreaCategory"][0, last, 0])
+    for pool, key in ((t, "iceAreaCategory"), (t, "iceVolumeCategory"), (t, "snowVolumeCategory")):
+        pool[key][0, last, 0] = np.multiply(pool[key][0, last, 0], scale)
+    for key in ("iceAreaCategoryInitial", "iceVolumeCategoryInitial", "snowVolumeCategoryInitial"):
+        ist[key][0, last] = np.multiply(ist[key][0, last], scale)
+
+
+def _algae_layers(rs, case: dict) -> None:
+    """:func:`_algae_state`'s layers: the algae and the nutrients that are on."""
+    pools, dims, name, c = case["pools"], case["dims"], case["name"], case["config"]
+    n1, ncat, nbl = dims["nCells"] + 1, dims["nCategories"], dims["nBioLayers"]
+    u = _uniform(rs)
+    t = pools["tracers"]
+    if c["config_use_vertical_biochemistry"]:
+        nalg = dims["nAlgae"]
+        alg = u(0.05, 5.0, (n1, ncat, nalg * (nbl + 3)))
+        for j in range(nalg):
+            alg[:, :, j * (nbl + 3) + nbl + 1:(j + 1) * (nbl + 3)] = u(0.0, 0.5, (n1, ncat, 2))
+        alg[6] = np.multiply(alg[6], 8.0)
+        t["verticalAlgaeConc"] = alg
+    limited = "nutrient_limited" in name
+    for flag, field, lo, hi, cells in (("config_use_nitrate", "verticalNitrateConc", 0.5, 20.0, (0, 1)),
+                                       ("config_use_ammonium", "verticalAmmoniumConc", 0.05, 2.0, (7,)),
+                                       ("config_use_silicate", "verticalSilicateConc", 1.0, 30.0, (5,))):
+        if not c[flag]:
+            continue
+        conc = u(lo, hi, (n1, ncat, nbl + 3))
+        conc[:, :, nbl + 1:] = u(0.0, lo, (n1, ncat, 2))
+        if limited:
+            for cell in cells:
+                conc[cell] = u(1.0e-6, 1.0e-3, (ncat, nbl + 3))
+        t[field] = conc
 
 
 def _nonreactive_carry_state(rs, case: dict) -> None:
-    """What the ITD thermodynamics and the ridging read of the nonreactive
-    tracer: its ice and snow layers (positive), mobile fractions, the ocean
-    concentration and flux, and ``colpkg_init_hbrine``'s grids.
+    """What the ITD thermodynamics and the ridging read of the vertical
+    tracers: the nonreactive tracer's ice and snow layers (positive; drawn
+    whether or not it is on), mobile fractions, the ocean concentration and
+    flux, ``colpkg_init_hbrine``'s grids, then with the z-aerosols their
+    layers (positive, nBioLayersP3 per aerosol), then the algae's and the
+    nutrients' (:func:`_algae_layers`).
     ``abort_regrid`` in the name: a slightly negative brine fraction in cell
     2's first category, under :func:`_itd_state`'s spread frazil, so the
     tracer's ``regrid_stationary`` stops on a negative old brine height.
@@ -1459,7 +1739,8 @@ def _nonreactive_carry_state(rs, case: dict) -> None:
     t, bgc = pools["tracers"], pools["biogeochemistry"]
     conc = u(0.5, 20.0, (n1, ncat, nbl + 3))
     conc[:, :, nbl + 1:] = u(0.0, 5.0, (n1, ncat, 2))
-    t["verticalNonreactiveConc"] = conc
+    if case["config"]["config_use_nonreactive"]:
+        t["verticalNonreactiveConc"] = conc
     t["mobileFraction"] = u(0.0, 1.0, (n1, ncat, nz))
     bgc["oceanBioConcentrations"] = u(0.5, 15.0, (n1, nz))
     bgc["oceanBioFluxes"] = u(-1.0e-4, 1.0e-4, (n1, nz))
@@ -1467,6 +1748,47 @@ def _nonreactive_carry_state(rs, case: dict) -> None:
         bgc[key] = value
     if "abort_regrid" in name:
         t["brineFraction"][2, 0, 0] = -1.0e-3
+    if case["config"][cv.ZAERO_FLAG]:
+        nza = dims["nzAerosols"]
+        aero = u(0.5, 20.0, (n1, ncat, nza * (nbl + 3)))
+        for j in range(nza):
+            aero[:, :, j * (nbl + 3) + nbl + 1:(j + 1) * (nbl + 3)] = u(0.0, 5.0, (n1, ncat, 2))
+        t["verticalAerosolsConc"] = aero
+    if any(case["config"][flag] for flag in cv.ALGAE_PORTED):
+        _algae_layers(rs, case)
+
+
+def _zaero_shortwave_state(rs, case: dict) -> None:
+    """The shortwave bioabsorption's inputs, drawn last (so the stage's other
+    draws are the stage's own): the z-aerosols' layers at concentrations whose
+    optical depths are below 1 (ice 1e-8 to 1e-5, snow to 3e-5 kg/m^3), the
+    aerosols pool's optics tables (extinction cross sections of 50 to 2e4
+    m^2/kg, single scattering albedos, asymmetry parameters and the modal
+    black carbon's absorption enhancement of 1 to 2) and, for the radiation's
+    cases, ``colpkg_init_hbrine``'s grids and the brine fraction (0.3-1.1:
+    brine below and above the ice top), negative in cell 2's first category
+    (``remap_zbgc``'s stop: that category's shortwave tracers stay 0).
+    Separate numpy ufuncs only."""
+    pools, dims, stage = case["pools"], case["dims"], case["stage"]
+    n1, ncat, nil, nbl, nza = (dims["nCells"] + 1, dims["nCategories"], dims["nIceLayers"], dims["nBioLayers"],
+                               dims["nzAerosols"])
+    u = _uniform(rs)
+    t, bgc, aer = pools["tracers"], pools["biogeochemistry"], pools["aerosols"]
+    if stage == "radiation":
+        for key, value in cv.hbrine_grids(nbl, nil).items():
+            bgc[key] = value
+        fbri = u(0.3, 1.1, (n1, ncat, 1))
+        fbri[2, 0, 0] = -0.05
+        t["brineFraction"] = fbri
+    aero = u(1.0e-8, 1.0e-5, (n1, ncat, nza * (nbl + 3)))
+    for j in range(nza):
+        aero[:, :, j * (nbl + 3) + nbl + 1:(j + 1) * (nbl + 3)] = u(0.0, 3.0e-5, (n1, ncat, 2))
+    t["verticalAerosolsConc"] = aero
+    for key, lo, hi in (("aerosolMassExtinctionCrossSection", 50.0, 2.0e4), ("aerosolSingleScatterAlbedo", 0.2, 0.99),
+                        ("aerosolAsymmetryParameter", 0.3, 0.9), ("modalMassExtinctionCrossSection", 5.0e3, 2.0e4),
+                        ("modalSingleScatterAlbedo", 0.1, 0.5), ("modalAsymmetryParameter", 0.2, 0.8),
+                        ("modalBCabsorptionParameter", 1.0, 2.0)):
+        aer[key] = u(lo, hi, aer[key].shape)
 
 
 def _zsal_dtemp_band(case: dict) -> None:
@@ -1559,6 +1881,66 @@ def _coupled_dynamics(name: str, seed: int, torus: tuple, config: dict) -> tuple
 _COLUMN_OWNED = ("tracers", "tracers_aggregate", "atmos_coupling", "ridging")
 
 
+def _remap_dynamics(name: str, seed: int, block: tuple, config: dict) -> tuple[dict, dict, dict]:
+    """:func:`_coupled_dynamics` on :mod:`woof.verify.mpas_seaice_remap_oracle`'s
+    planar block of ``block = (mesh kind, owned radius)``, whose geometry the
+    remap's init derives: the mesh's dimensions, the dynamics case and the
+    block."""
+    from woof.verify import mpas_seaice_remap_oracle as ro
+    from woof.verify import mpas_seaice_step_oracle as so
+    kind, owned = block
+    mesh = ro.case_mesh(kind, np.random.RandomState(seed + 1), owned, {})
+    dynamics = so.make_case(name, seed + 2, None, None, int(config["oracle_n_steps"]), float(config["config_dt"]),
+                            {}, precision="r8", mesh=mesh, n_categories=int(config["config_nCategories"]))
+    dims = {k: int(mesh[k]) for k in ("nCells", "nEdges", "nVertices", "maxEdges", "vertexDegree")}
+    dims.update({"nCellsSolve": int(mesh["nCellsArray"][0]), "nEdgesSolve": int(mesh["nEdgesArray"][0]),
+                 "nVerticesSolve": int(mesh["nVerticesArray"][0]), "maxEdges2": 2 * dims["maxEdges"]})
+    return dims, dynamics, mesh
+
+
+#: the block's mesh fields the remap reads (mpas_seaice_remap_oracle.field_rows)
+_REMAP_MESH = ("nEdgesOnCell", "edgesOnCell", "cellsOnCell", "verticesOnCell", "verticesOnEdge", "cellsOnEdge",
+               "cellsOnVertex", "edgesOnVertex", "areaCell", "xCell", "yCell", "zCell", "xVertex", "yVertex",
+               "zVertex", "dcEdge", "dvEdge", "xEdge", "yEdge", "zEdge")
+
+
+def _overlay_remap(case: dict, mesh: dict) -> None:
+    """The planar block's geometry over the dynamics' and the column's mesh
+    fields (its connectivity, coordinates, lengths and areas), the IDs and
+    ``coeffs_reconstruct`` as the remap oracle draws them."""
+    from woof.verify import mpas_seaice_remap_oracle as ro
+    m = case["pools"]["mesh"]
+    nc, ne, nv = (case["dims"][k] for k in ("nCells", "nEdges", "nVertices"))
+    values = {name: mesh[name] for name in _REMAP_MESH}
+    values.update({"indexToCellID": np.arange(1, nc + 2), "indexToVertexID": np.arange(1, nv + 2),
+                   "indexToEdgeID": np.arange(1, ne + 2),
+                   "coeffs_reconstruct": ro.reconstruction_coefficients(mesh)})
+    for name, value in values.items():
+        mine = m.get(name)
+        value = np.asarray(value)
+        if mine is None or np.shape(mine) != value.shape:
+            raise ValueError(f"mesh/{name}: the column stream carries {np.shape(mine)}, the block {value.shape}")
+        m[name] = value.astype(np.asarray(mine).dtype)
+
+
+def _separated_halo(case: dict) -> None:
+    """Each vertical tracer's ``*Snow`` and ``*Ice`` as
+    ``column_separate_snow_ice_tracers`` makes them, in every cell: the
+    separate writes the owned cells and a run's halo exchange the rest, which
+    the remap then reads (this block runs without halo exchanges)."""
+    t, dims = case["pools"]["tracers"], case["dims"]
+    p1 = dims["nBioLayers"] + 1
+    for flag, count, conc, snow, ice in cstep._SNOW_ICE_TRACERS:
+        if not case["config"].get(flag, False):
+            continue
+        c = t[conc]
+        sn, ic = np.array(t[snow], copy=True), np.array(t[ice], copy=True)
+        for j in range(dims[count] if count else 1):
+            sn[:, :, j * 2:(j + 1) * 2] = c[:, :, j * (p1 + 2) + p1:(j + 1) * (p1 + 2)]
+            ic[:, :, j * p1:(j + 1) * p1] = c[:, :, j * (p1 + 2):j * (p1 + 2) + p1]
+        t[snow], t[ice] = sn, ic
+
+
 def _overlay_dynamics(case: dict, dynamics: dict) -> None:
     """The dynamics state over the column's: the mesh, the masks, the
     variational basis, the velocities and the ocean forcing (not the
@@ -1627,9 +2009,14 @@ def _oml_ocean(rs, case: dict) -> None:
 def make_case(name, seed, stage, overrides, torus=None) -> dict:
     rs = np.random.RandomState(seed)
     config = configs_of(overrides, stage)
-    mesh, dynamics = MESH, None
-    if torus is not None:
+    mesh, dynamics, block = MESH, None, None
+    if torus is not None and isinstance(torus[0], str):
+        # a planar block with the incremental remap's geometry (BGC_REMAP_STEP_CASES)
+        mesh, dynamics, block = _remap_dynamics(name, seed, torus, config)
+        config["config_num_halos"] = int(block["nHalos"])
+    elif torus is not None:
         mesh, dynamics = _coupled_dynamics(name, seed, torus, config)
+    if dynamics is not None:
         config["diagnostics:xtime"] = config["config_start_time"]
         config["diagnostics:simulationStartTime"] = config["config_start_time"]
     rows, dims, active = field_rows(config, mesh)
@@ -1663,6 +2050,8 @@ def make_case(name, seed, stage, overrides, torus=None) -> dict:
             _oml_ocean(rs, case)
     if dynamics is not None:
         _overlay_dynamics(case, dynamics)
+    if block is not None:
+        _overlay_remap(case, block)
     if stage == "itd_thermodynamics":
         _itd_state(rs, case)
     if stage == "ridging":
@@ -1683,6 +2072,10 @@ def make_case(name, seed, stage, overrides, torus=None) -> dict:
         _zsal_solve_carry_state(rs, case)
     if stage in (_ITD, _RDG, _STEP, _SEAICE_STEP) and cv.vertical_tracers(config):
         _nonreactive_carry_state(rs, case)
+    if crad.shortwave_zaerosols(config):
+        _zaero_shortwave_state(rs, case)
+    if block is not None and cv.vertical_tracers(config):
+        _separated_halo(case)
     for key, on in active.items():
         config[f"package:{key}"] = on
     case["fields"] = [r[:4] for r in rows]
@@ -1812,10 +2205,29 @@ def nan_word_mismatches(got, want, key: str, metal: bool | None = None) -> int:
     return int(np.count_nonzero(g != w))
 
 
+def advects(case: dict) -> bool:
+    """Whether ``case`` is a ``seaice_step`` with the incremental remap (BGC_REMAP_STEP_CASES)."""
+    return case["stage"] == _SEAICE_STEP and bool(case["config"].get("config_use_advection"))
+
+
+def graded(case: dict, key: str) -> bool:
+    """Whether an output field is graded: with the remap, everything but its
+    init's geometry (the GPU's input, :func:`run_gpu`) and its triangle values
+    (scratch whose words reach the fluxes, which are graded), as in
+    :func:`woof.verify.mpas_seaice_remap_oracle.graded`."""
+    if not advects(case):
+        return True
+    from woof.verify import mpas_seaice_remap_oracle as ro
+    pool, name = key.split("/", 1)
+    return pool != "tracer_triangles" and not (pool == "incremental_remap" and name in ro.GEOMETRY)
+
+
 def changed_fields(case: dict, outputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     changed = {}
     for key, value in outputs.items():
         pool, name = key.split("/", 1)
+        if advects(case) and pool == "tracer_triangles":
+            continue
         if word_mismatches(value, np.asarray(case["pools"][pool][name])):
             changed[key] = value
     return changed
@@ -1849,6 +2261,8 @@ def expected_outputs(case: dict, fixture: dict[str, np.ndarray]) -> dict[str, np
         if kind not in (REAL, INT) or case["pools"][pool][name] is None or (pool, name) in skip:
             continue
         key = f"{pool}/{name}"
+        if not graded(case, key):
+            continue
         out[key] = fixture[key] if key in fixture else np.asarray(case["pools"][pool][name])
     return out
 
@@ -1857,16 +2271,28 @@ def on_device(case: dict) -> dict[str, dict]:
     return _stream.on_device(case["fields"], case)
 
 
-def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
-    """Run woof.hex.mpas_seaice.column_v842 on ``case`` as run_column.F90 drives the Fortran."""
+def run_gpu(case: dict, fixture: dict[str, np.ndarray] | None = None) -> tuple[dict[str, np.ndarray],
+                                                                               "cv.ColumnState"]:
+    """Run woof.hex.mpas_seaice.column_v842 on ``case`` as run_column.F90 drives the Fortran.
+    A case with the remap (:func:`advects`) takes its init's geometry from
+    ``fixture`` (the oracle's words, as the remap oracle's GPU runs do)."""
     import cupy as cp
 
     dev = on_device(case)
+    if advects(case):
+        from woof.verify import mpas_seaice_remap_oracle as ro
+        if fixture is None:
+            raise ValueError(f"{case['name']}: the remap's init geometry is the oracle's; pass its fixture")
+        for name in ro.GEOMETRY:
+            key = f"incremental_remap/{name}"
+            if key in fixture:
+                dev["incremental_remap"][name] = cp.asarray(np.ascontiguousarray(fixture[key]))
     config = case["config"]
     stage = case["stage"]
     # the stages that carry the brine height (each refuses the rest itself)
     state = cv.init_parameters(dev, config, biogeochemistry=stage not in ("aggregate", "update_state", _OML),
-                               z_tracers=stage in ("init", _BGC_STAGE, _ITD, _RDG, _STEP, _SEAICE_STEP))
+                               z_tracers=(cv.VT_INIT_PORTED if stage in ("init", _BGC_STAGE, _ITD, _RDG)
+                                          else stage in ("radiation", _STEP, _SEAICE_STEP)))
     if stage == "init":
         cv.initialize_coupler_fields(dev, config, state)
         cv.init_variables(dev, config, state)
@@ -1897,7 +2323,7 @@ def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
         cv.init_column_itd(dev, state)
         state.abort = cstep.run(dev, config, state, int(config["oracle_n_steps"]))
     elif stage == _SEAICE_STEP:
-        state.abort, step = _run_seaice_step(dev, config)
+        state.abort, step = _run_seaice_step(dev, config, "input" if advects(case) else None)
     elif stage == _OML:
         oml.ocean_mixed_layer(dev, config, int(case["dims"]["nCellsSolve"]))
     else:
@@ -1909,14 +2335,14 @@ def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
     return outputs, state
 
 
-def _run_seaice_step(dev: dict, config: dict) -> tuple[tuple, int]:
+def _run_seaice_step(dev: dict, config: dict, remap_geometry: str | None = None) -> tuple[tuple, int]:
     """:func:`woof.hex.mpas_seaice.timestep_v842.advance` as the ``seaice_step``
     stage drives ``seaice_timestep``: the abort (``(0, None, None)`` without
     one) and the step it stopped at."""
     from woof.hex.mpas_seaice import timestep_v842 as ts
     dev["diagnostics"]["xtime"] = config["diagnostics:xtime"]
     dev["diagnostics"]["simulationStartTime"] = config["diagnostics:simulationStartTime"]
-    clock = ts.initialize(pools=dev, configs=config, basis="input")
+    clock = ts.initialize(pools=dev, configs=config, basis="input", remap_geometry=remap_geometry)
     n_steps = int(config["oracle_n_steps"])
     try:
         ts.advance(pools=dev, configs=config, clock=clock, n_steps=n_steps,
@@ -1937,7 +2363,7 @@ def measure_coupled(reference: dict | None = None, logs: dict | None = None, *, 
     report: dict[str, dict[str, int]] = {}
     for case in cases("r8", rows):
         log = logs[case["name"]]
-        got, state = run_gpu(case)
+        got, state = run_gpu(case, reference.get(case["name"], {}))
         row = {"abort": int(tuple(state.abort) != oracle_step_abort(log)),
                "step": int(got[SEAICE_STEP_KEY][0] != log["tracer_object"]["STEP"][0])}
         want = expected_outputs(case, reference.get(case["name"], {}))
@@ -2035,11 +2461,12 @@ def measure_carry(reference: dict | None = None, logs: dict | None = None, *,
                   fixture_dir: Path = BGC_CARRY_FIXTURE_DIR) -> dict[str, dict[str, int]]:
     """The brine fraction's carry-through cases (``BGC_CARRY_CASES`` and
     ``BGC_CARRY_COUPLED_CASES`` by default), each measured as its stage's
-    own (:func:`measure_itd`, :func:`measure_ridge`, :func:`measure_step`,
-    :func:`measure_coupled`)."""
+    own (:func:`measure_itd`, :func:`measure_ridge`, :func:`measure` for the
+    radiation, :func:`measure_step`, :func:`measure_coupled`)."""
     reference = load_fixture(fixture_dir) if reference is None else reference
     logs = load_logs(fixture_dir) if logs is None else logs
-    by_stage = {_ITD: measure_itd, _RDG: measure_ridge, _STEP: measure_step, _SEAICE_STEP: measure_coupled}
+    by_stage = {_ITD: measure_itd, _RDG: measure_ridge, "radiation": measure, _STEP: measure_step,
+                _SEAICE_STEP: measure_coupled}
     report: dict[str, dict[str, int]] = {}
     for stage, measure_stage in by_stage.items():
         mine = tuple(row for row in rows if row[2] == stage)

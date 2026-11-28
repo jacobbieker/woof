@@ -7,12 +7,37 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof_kpp_surface_flux_time_level` (correct-mode finding FQ14, MPAS-Ocean
+  with `config_use_cvmix_kpp`): v8.4.2's `ocn_compute_KPP_input_fields`
+  reads `activeTracers` at time level 1 whatever the current level is.
+  `'current'` (correct mode, the default) reads the current level;
+  `'level1'` (exact mode) is v8.4.2's word for word. `config_use_cvmix_kpp`
+  on with `config_use_cvmix` off is now refused by name (v8.4.2 ignores it
+  silently).
+
+- Initial snow cap is 2000 kg m-2, not 5000: WRF 4.7.1/4.8.1 and MPAS 8.4.2
+  `NOAHMP_INIT` cap SNOW at 2000 mm (SNOWH scaled, density kept). The 5000
+  was Noah-MP's in-model glacier limit (`SWEMAXGLA`, now its own constant
+  `woof.core.noahmp_snow.SWEMAXGLA_KG_M2`), mis-cited as the init cap. Applies
+  to the WRF path (`cap_snow_water`), the SNODAS glacier-pixel cap, and hex
+  (`rw_mpas_init` caps.rs, `woof.hex.init_caps`).
+
 - `diff_metrics_seam_slope` (correct-mode finding FQ12, read where WRF's
   mixing package runs on a periodic axis): WRF's `compute_diff_metrics` leaves the top w level's slope at a
   periodic seam at zero. On (correct mode, the engine's previous
   arithmetic) the slope is filled; off (exact mode) the smag kernels and
   the WRFPLUS diffusion TL/AD take WRF's cold seam word for word, and the
   WRFPLUS diffusion fixture grades the seam words it used to mask.
+
+- `pd_adv_west_courant` (correct-mode finding FQ13, read where
+  `moist_adv_opt = 1` runs on a specified or nested domain): WRF's `advect_scalar_pd`
+  forms the second-order west face's Courant number as `(ru/mu)*dt/dx`,
+  every other face as `ru*dt/dx/mu`. On (correct mode) the west face takes
+  every face's order in the strict primal (`pd_fluxes`, CUDA and Metal) and
+  the WRFPLUS PD TL/AD together, so a mirrored flow gives the mirrored
+  fluxes; off (exact mode) both are WRF's and WRFPLUS's word for word and
+  the WRFPLUS PD fixture still matches. The default build never carried
+  WRF's order there.
 
 Merged upstream WOOF 1.1.5 (with 1.1.4). Where upstream built a feature the
 fork already had, upstream's keys and flags are now the only ones:
