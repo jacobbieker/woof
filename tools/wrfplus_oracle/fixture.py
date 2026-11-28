@@ -1,6 +1,6 @@
 """Make a WRFPLUS 4.7.1 oracle fixture for one TL/AD routine.
 
-    python tools/wrfplus_oracle/fixture.py advance_uv|advance_w|calc_coef_w|advance_mu_t|small_step|rk_stage|advect|bigstep|rhsph|coriolis|w_damp|lbc|lbc_final|diffusion|hdiff|diffusion2|vdiffusion2|kcoef2|emdiv_chain|pdadv|mkessler \
+    python tools/wrfplus_oracle/fixture.py advance_uv|advance_w|calc_coef_w|advance_mu_t|small_step|rk_stage|advect|bigstep|rhsph|coriolis|w_damp|lbc|lbc_final|diffusion|hdiff|diffusion2|vdiffusion2|kcoef2|emdiv_chain|pdadv|mkessler|sfcdrag|ducu \
         --exe /mnt/NVME2/.../wrfplus_advance_uv \
         --runner "docker run --rm -v /mnt/NVME2/woof-work:/mnt/NVME2/woof-work wrf-oracle:u2404" \
         --out tests/data/wrfplus/advance_uv.npz
@@ -3003,6 +3003,167 @@ def mkessler(exe: str, runner: list[str], seed: int = 20261129) -> dict:
     return out
 
 
+#: sfcdrag: surface drag (G_/SURFACE_DRAG_B and the nonlinear SURFACE_DRAG)
+#: on the whole mass domain.  The routine reads xland(0, j) and xland(i, 0)
+#: (module_bl_surface_drag.F, ``xland(i-1,j)``, ``xland(i,j-1)``): the
+#: driver's halo words are filled with ``edge_xland``.  The nonlinear
+#: routine accumulates into rublten/rvblten and the driver zeroes them (as
+#: the PBL driver does), as woof's overwrite assumes.  wrf/fd_<out> is the
+#: fourth-order central difference of the nonlinear routine along pert.
+SD_CASES = {
+    "default": dict(),
+    "edge_water": dict(edge_xland=2.0),
+    "edge_land": dict(edge_xland=1.0),
+    "small": dict(nz=4, ny=3, nx=5, edge_xland=1.0),
+}
+SD_STEP = 1e-6
+SD_OUT = ("rublten", "rvblten")
+SD_SEEDS = SD_OUT
+
+
+def _sd_record(mode, geom, tr, pe, seeds, L):
+    head = np.array([mode, geom.nx, geom.ny, geom.nz, 0, 0, 0, 0, 0, 0], dtype=np.int32)
+    blob = head.tobytes()
+    a3 = []
+    for n in ("u_phy", "v_phy", "z"):
+        a3 += [L.w3(tr[n]), L.w3(pe[n])]
+    a3 += [L.w3(seeds[n]) for n in SD_SEEDS]
+    for a in a3:
+        blob += np.asarray(a, dtype="<f8").tobytes(order="F")
+    xl = L.w2(tr["xland"])
+    xl[0, 1:geom.ny + 1] = geom.edge_xland
+    xl[1:geom.nx + 1, 0] = geom.edge_xland
+    for a in (xl, L.w2(tr["ht"])):
+        blob += np.asarray(a, dtype="<f8").tobytes(order="F")
+    return blob
+
+
+def sfcdrag(exe: str, runner: list[str], seed: int = 20261130) -> dict:
+    from woof.grad.wrfplus.sfcdrag import sd_shapes
+    out = {}
+    for n, (name, over) in enumerate(SD_CASES.items()):
+        geom = cases.sd_geometry(**over)
+        geom.validate()
+        sh = sd_shapes(geom)
+        L = Layout(geom.nz, geom.ny, geom.nx)
+        tr = cases.sd_trajectory(geom, seed + 10 * n)
+        pe = cases.sd_perturbation(geom, seed + 10 * n + 1, traj=tr)
+        rng = np.random.default_rng(seed + 10 * n + 2)
+        seeds = {k: rng.standard_normal(sh[k]) for k in SD_SEEDS}
+        prefix = f"{name}/"
+        out[prefix + "geometry"] = np.array(json.dumps(dataclasses.asdict(geom)))
+        for k, v in tr.items():
+            out[f"{prefix}traj/{k}"] = v
+        for k, v in pe.items():
+            out[f"{prefix}pert/{k}"] = v
+        for k, v in seeds.items():
+            out[f"{prefix}seed/{k}"] = v
+        vals = _pd_run(exe, runner, _sd_record(1, geom, tr, pe, seeds, L))
+        n3 = int(np.prod(L.s3))
+        assert vals.size == 7 * n3, vals.size
+        x = [vals[i * n3:(i + 1) * n3].reshape(L.s3, order="F") for i in range(7)]
+        w = f"{prefix}wrfplus/"
+        for i, k in enumerate(SD_OUT):
+            out[w + "nl_" + k] = L.from3(x[i], sh[k])
+            out[w + "tl_" + k] = L.from3(x[2 + i], sh[k])
+        for i, k in enumerate(("u_phy", "v_phy", "z")):
+            out[w + "ad_" + k] = L.from3(x[4 + i], sh[k])
+        zero = {k: np.zeros_like(v) for k, v in pe.items()}
+        nl = {}
+        for s in (0, 1, -1, 2, -2):
+            t = {k: (v + s * SD_STEP * pe[k] if k in pe else v) for k, v in tr.items()}
+            v2 = _pd_run(exe, runner, _sd_record(2, geom, t, zero, seeds, L))
+            assert v2.size == 2 * n3, v2.size
+            nl[s] = {k: L.from3(v2[i * n3:(i + 1) * n3].reshape(L.s3, order="F"), sh[k])
+                     for i, k in enumerate(SD_OUT)}
+        w = f"{prefix}wrf/"
+        for k in SD_OUT:
+            out[w + "fd_" + k] = (8.0 * (nl[1][k] - nl[-1][k])
+                                  - (nl[2][k] - nl[-2][k])) / (12.0 * SD_STEP)
+        out[w + "step"] = np.array(SD_STEP)
+    return out
+
+
+#: ducu: the simplified cumulus scheme (DUCU_D/DUCU_B and the nonlinear
+#: DUCU, ktau = stepcu = 1).  DUCU runs the columns i = 2 .. nx-1, j = 2 ..
+#: ny-1 (Fortran; ids+1 .. ide-2): the geometry's ``cols``, a ring of 1
+#: left out.  The stored WRFPLUS arrays are only meaningful on ``cols``
+#: (zero elsewhere).  ``moist`` is the low levels' relative humidity: the
+#: drier case triggers few columns, the moist ones many.
+DU_CASES = {
+    "default": dict(),
+    "moist": dict(moist=1.05),
+    "dry": dict(moist=0.5),
+    "tall": dict(nz=24, ny=5, nx=6),
+}
+DU_STEP = 1e-6
+DU_OUT = ("rthcuten", "rqvcuten")
+DU_DT, DU_DX = 60.0, 10000.0
+
+
+def _du_record(mode, geom, tr, pe, seeds, L):
+    head = np.array([mode, geom.nx, geom.ny, geom.nz, 0, 0, 0, 0, 0, 0], dtype=np.int32)
+    blob = head.tobytes() + np.array(
+        [DU_DT, DU_DX, geom.cp, geom.rd, geom.rv, geom.g, geom.xlv, geom.ep2,
+         geom.svp1, geom.svp2, geom.svp3, geom.svpt0]).astype("<f8").tobytes()
+    a3 = []
+    for n in ("th", "t", "qv", "p", "rho", "z", "dz8w"):
+        a3 += [L.w3(tr[n]), L.w3(pe[n])]
+    a3 += [L.w3(seeds[n]) for n in DU_OUT]
+    for a in a3:
+        blob += np.asarray(a, dtype="<f8").tobytes(order="F")
+    return blob
+
+
+def ducu(exe: str, runner: list[str], seed: int = 20261201) -> dict:
+    from woof.grad.wrfplus.ducu import CU_ACTIVE, cu_shapes
+    out = {}
+    for n, (name, over) in enumerate(DU_CASES.items()):
+        over = dict(over)
+        moist = over.pop("moist", 0.9)
+        geom = cases.cu_geometry(**over)
+        geom.validate()
+        sh = cu_shapes(geom)
+        L = Layout(geom.nz, geom.ny, geom.nx)
+        tr = cases.cu_trajectory(geom, seed + 10 * n, moist=moist)
+        pe = cases.cu_perturbation(geom, seed + 10 * n + 1, traj=tr)
+        rng = np.random.default_rng(seed + 10 * n + 2)
+        seeds = {k: rng.standard_normal(sh[k]) for k in DU_OUT}
+        prefix = f"{name}/"
+        out[prefix + "geometry"] = np.array(json.dumps(dataclasses.asdict(geom)))
+        for k, v in tr.items():
+            out[f"{prefix}traj/{k}"] = v
+        for k, v in pe.items():
+            out[f"{prefix}pert/{k}"] = v
+        for k, v in seeds.items():
+            out[f"{prefix}seed/{k}"] = v
+        vals = _pd_run(exe, runner, _du_record(1, geom, tr, pe, seeds, L))
+        n3 = int(np.prod(L.s3))
+        assert vals.size == 11 * n3, vals.size
+        x = [vals[i * n3:(i + 1) * n3].reshape(L.s3, order="F") for i in range(11)]
+        w = f"{prefix}wrfplus/"
+        for i, k in enumerate(DU_OUT):
+            out[w + "nl_" + k] = L.from3(x[i], sh[k])
+            out[w + "tl_" + k] = L.from3(x[2 + i], sh[k])
+        for i, k in enumerate(CU_ACTIVE):
+            out[w + "ad_" + k] = L.from3(x[4 + i], sh[k])
+        zero = {k: np.zeros_like(v) for k, v in pe.items()}
+        nl = {}
+        for s in (0, 1, -1, 2, -2):
+            t = {k: (v + s * DU_STEP * pe[k] if k in pe else v) for k, v in tr.items()}
+            v2 = _pd_run(exe, runner, _du_record(2, geom, t, zero, seeds, L))
+            assert v2.size == 2 * n3, v2.size
+            nl[s] = {k: L.from3(v2[i * n3:(i + 1) * n3].reshape(L.s3, order="F"), sh[k])
+                     for i, k in enumerate(DU_OUT)}
+        w = f"{prefix}wrf/"
+        for k in DU_OUT:
+            out[w + "fd_" + k] = (8.0 * (nl[1][k] - nl[-1][k])
+                                  - (nl[2][k] - nl[-2][k])) / (12.0 * DU_STEP)
+        out[w + "step"] = np.array(DU_STEP)
+        out[w + "dt_dx"] = np.array([DU_DT, DU_DX])
+    return out
+
+
 ROUTINES = {"advance_uv": advance_uv, "advance_w": advance_w,
             "calc_coef_w": calc_coef_w, "advance_mu_t": advance_mu_t,
             "small_step": small_step, "rk_stage": rk_stage,
@@ -3011,7 +3172,7 @@ ROUTINES = {"advance_uv": advance_uv, "advance_w": advance_w,
             "lbc": lbc, "lbc_final": lbc_final, "diffusion": diffusion,
             "hdiff": hdiff, "diffusion2": diffusion2, "vdiffusion2": vdiffusion2,
             "kcoef2": kcoef2, "emdiv_chain": emdiv_chain, "pdadv": pdadv,
-            "mkessler": mkessler}
+            "mkessler": mkessler, "sfcdrag": sfcdrag, "ducu": ducu}
 
 
 def main(argv=None) -> int:
