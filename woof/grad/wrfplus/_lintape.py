@@ -9,7 +9,11 @@ statement as a linear map on the tape:
   arrays or scalars broadcast against the inputs (a level of ``rho``
   times a column of its surface value, say);
 - :meth:`Tape.pick` a slice of one variable (a level, the surface row);
-- :meth:`Tape.cat` variables joined along an axis (the levels again).
+- :meth:`Tape.cat` variables joined along an axis (the levels again);
+- :meth:`Tape.sum` and :meth:`Tape.reshape`;
+- :meth:`Tape.gather` and its transpose :meth:`Tape.scatter`: a value
+  per (origin, column) taken from, or added into, a level picked per
+  origin by a one-hot mask (DUCU's cloud top ``kt``).
 
 Every recorded variable is a new array (no statement writes into
 another's), so :meth:`Tape.tl` runs the tape forward and :meth:`Tape.ad`
@@ -103,6 +107,41 @@ class Tape:
         self.ops.append(("cat", v, (list(xs), axis)))
         return v
 
+    def sum(self, x, axis: int):
+        """``x`` summed over ``axis``."""
+        if not self.on or x is None:
+            return None
+        shape = list(self.shapes[x])
+        del shape[axis]
+        v = self._new(shape)
+        self.ops.append(("sum", v, (x, axis)))
+        return v
+
+    def reshape(self, x, shape):
+        if not self.on or x is None:
+            return None
+        v = self._new(shape)
+        self.ops.append(("reshape", v, x))
+        return v
+
+    def gather(self, x, onehot):
+        """``y[o] = sum_k onehot[k, o] x[k]``: ``x`` (K, ...), ``onehot``
+        (K, O, ...) with at most one 1 along K."""
+        if not self.on or x is None:
+            return None
+        v = self._new(tuple(onehot.shape[1:]))
+        self.ops.append(("gather", v, (x, onehot)))
+        return v
+
+    def scatter(self, x, onehot):
+        """``y[k] = sum_o onehot[k, o] x[o]``: the transpose of
+        :meth:`gather` (``x`` (O, ...) into K levels)."""
+        if not self.on or x is None:
+            return None
+        v = self._new((onehot.shape[0],) + tuple(onehot.shape[2:]))
+        self.ops.append(("scatter", v, (x, onehot)))
+        return v
+
     # ------------------------------------------------------------ the passes
 
     def _zeros(self, v):
@@ -130,6 +169,17 @@ class Tape:
             elif kind == "pick":
                 x, key = arg
                 d[v] = d[x][key].copy()
+            elif kind == "sum":
+                x, axis = arg
+                d[v] = d[x].sum(axis=axis)
+            elif kind == "reshape":
+                d[v] = d[arg].reshape(self.shapes[v])
+            elif kind == "gather":
+                x, oh = arg
+                d[v] = (oh * d[x][:, None]).sum(axis=0)
+            elif kind == "scatter":
+                x, oh = arg
+                d[v] = (oh * d[x][None]).sum(axis=1)
             else:
                 xs, axis = arg
                 d[v] = xp.concatenate([d[x] for x in xs], axis=axis)
@@ -161,6 +211,17 @@ class Tape:
                 full = self._zeros(x)
                 full[key] = g
                 add(x, full)
+            elif kind == "sum":
+                x, axis = arg
+                add(x, self.xp.broadcast_to(self.xp.expand_dims(g, axis), self.shapes[x]))
+            elif kind == "reshape":
+                add(arg, g.reshape(self.shapes[arg]))
+            elif kind == "gather":
+                x, oh = arg
+                add(x, (oh * g[None]).sum(axis=1))
+            elif kind == "scatter":
+                x, oh = arg
+                add(x, (oh * g[:, None]).sum(axis=0))
             else:
                 xs, axis = arg
                 lo = 0

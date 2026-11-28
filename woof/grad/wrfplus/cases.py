@@ -1716,3 +1716,82 @@ def mk_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
         for n in ("qv", "qc", "qr"):
             out[n] = np.where(np.asarray(traj[n]) > 0, out[n], 0.0)
     return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in MK_ACTIVE}
+
+
+def sd_geometry(nz=8, ny=6, nx=7, **overrides):
+    from .sfcdrag import SDGeometry
+    kw = dict(nz=nz, ny=ny, nx=nx)
+    kw.update(overrides)
+    return SDGeometry(**kw)
+
+
+def sd_trajectory(geom, seed: int, dtype=np.float64) -> dict:
+    """Winds of either sign, land, water and coasts (``xland`` 1 or 2),
+    terrain, and low levels inside and above the 1000 m drag layer
+    (kept off its edge); some water points slow enough for ``cd = 0.001``
+    and some fast enough for the 0.003 cap."""
+    from .sfcdrag import SD_ACTIVE, SD_PASSIVE
+    rng = np.random.default_rng(seed)
+    s = _sounding(geom.nz, geom.ny, geom.nx, rng)
+    sh = s["z"].shape
+    speed = np.where(rng.random(sh[1:]) < 0.5, 3.0, 25.0)[None] * (0.5 + rng.random(sh))
+    u = speed * np.cos(2 * np.pi * rng.random(sh))
+    v = speed * np.sin(2 * np.pi * rng.random(sh))
+    xland = np.where(rng.random(sh[1:]) < 0.5, 1.0, 2.0)
+    ht = 300.0 * rng.random(sh[1:])
+    z = s["z"] + ht[None]
+    zh = z - ht[None]
+    z = np.where(np.abs(zh - 1000.0) < 30.0, z + 60.0, z)
+    # the 1e-4 v0 clamps off their edges (v0 = 10 and 30 m/s)
+    out = {"u_phy": u, "v_phy": v, "z": z, "xland": xland, "ht": ht}
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in SD_ACTIVE + SD_PASSIVE}
+
+
+def sd_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
+    from .sfcdrag import SD_ACTIVE, sd_shapes
+    rng = np.random.default_rng(seed)
+    sh = sd_shapes(geom)
+    scale = {"u_phy": 0.5, "v_phy": 0.5, "z": 5.0}
+    return {n: np.ascontiguousarray(scale[n] * rng.standard_normal(sh[n]), dtype=dtype)
+            for n in SD_ACTIVE}
+
+
+def cu_geometry(nz=16, ny=6, nx=7, **overrides):
+    from .ducu import CUGeometry
+    kw = dict(nz=nz, ny=ny, nx=nx)
+    kw.update(overrides)
+    return CUGeometry(**kw)
+
+
+def cu_trajectory(geom, seed: int, dtype=np.float64, *, moist: float = 0.9) -> dict:
+    """Conditionally unstable columns (a moist boundary layer under a
+    6.5 K/km troposphere) and drier ones: some trigger, some do not.
+    ``th``, ``t``, ``p`` (hydrostatic), ``rho``, ``z``, ``dz8w`` as
+    phy_prep gives them; ``moist`` is the low levels' relative humidity."""
+    from woof.core.constants import EP2, RD, SVP1, SVP2, SVP3, SVPT0
+    from .ducu import CU_ACTIVE
+    rng = np.random.default_rng(seed)
+    s = _sounding(geom.nz, geom.ny, geom.nx, rng)
+    sh = s["z"].shape
+    tk = s["th"] * s["pii"]
+    tk = tk + np.where(s["z"] < 1500.0, 3.0 * rng.random(sh[1:])[None], 0.0)
+    es = 1000.0 * SVP1 * np.exp(SVP2 * (tk - SVPT0) / (tk - SVP3))
+    qvs = EP2 * es / (s["p"] - es)
+    rh = np.where(s["z"] < 2000.0, moist * (0.8 + 0.25 * rng.random(sh)), 0.3 + 0.4 * rng.random(sh))
+    rh = np.where(rng.random(sh[1:])[None] < 0.3, 0.4 * rh, rh)
+    qv = np.minimum(rh, 1.05) * qvs
+    qv = np.where(rng.random(sh) < 0.03, 1e-9, qv)       # under DUCU's 1e-8 floor
+    out = {"th": tk / s["pii"], "t": tk, "qv": qv, "p": s["p"], "rho": s["p"] / (RD * tk),
+           "z": s["z"], "dz8w": s["dz8w"]}
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in CU_ACTIVE}
+
+
+def cu_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
+    from .ducu import CU_ACTIVE, cu_shapes
+    rng = np.random.default_rng(seed)
+    sh = cu_shapes(geom)
+    scale = {"th": 0.3, "t": 0.3, "qv": 1e-4, "p": 30.0, "rho": 2e-3, "z": 3.0, "dz8w": 2.0}
+    out = {n: scale[n] * rng.standard_normal(sh[n]) for n in CU_ACTIVE}
+    if traj is not None:
+        out["qv"] = np.where(np.asarray(traj["qv"]) < 1e-8, 0.0, out["qv"])
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in CU_ACTIVE}
