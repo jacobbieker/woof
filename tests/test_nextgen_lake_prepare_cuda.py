@@ -29,8 +29,9 @@ def _cargo(*args, env):
                                 "WOOF_NEXTGEN_OUTPUT_LIBRARY to prebuilt ones)")
     done = subprocess.run(["cargo", *args], env=env, cwd=ROOT, capture_output=True, text=True)
     if done.returncode:
-        raise unittest.SkipTest("the Rust build failed (set NEXTGEN_LAKE_FRAGMENT and "
-                                "WOOF_NEXTGEN_OUTPUT_LIBRARY to prebuilt ones): " + done.stderr[-400:])
+        # cargo is present and failed: that is a broken build, which must fail the module, not skip it.
+        raise RuntimeError(f"cargo {args[0]} exited {done.returncode} (set NEXTGEN_LAKE_FRAGMENT and "
+                           "WOOF_NEXTGEN_OUTPUT_LIBRARY to prebuilt ones): " + done.stderr[-400:])
 
 
 def setUpModule():

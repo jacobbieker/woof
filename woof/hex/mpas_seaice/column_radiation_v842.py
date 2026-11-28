@@ -88,7 +88,9 @@ layers' midpoints' depths. A negative brine height stops ``remap_zbgc``,
 and ``compute_shortwave_trcr`` returns with the later aerosols' levels at 0;
 ``colpkg_step_radiation`` never resets its uninitialised ``l_stop`` (false on
 the oracle's entry to each cell), so the cell's later categories return at
-their first remap and keep all their levels at 0, as the port does.
+their first remap and keep all their levels at 0, as the port does; the
+correction ``shortwave_category_stop`` starts each category's remap afresh,
+so a stop zeroes only that category's later aerosols.
 
 ``exp`` is ``glibc_exp`` (the MIT transcription of glibc's binary64 exp).
 """
@@ -114,6 +116,9 @@ SOURCE_FILES = (
     "src/core_seaice/column/ice_zbgc_shared.F90:167-333",
 )
 _BLOCK = 128
+#: the opt-in correction (column_v842.CORRECTIONS) that resets compute_shortwave_trcr's
+#: l_stop per category, so one category's remap stop does not zero the cell's later ones
+CATEGORY_STOP = "shortwave_category_stop"
 
 
 def _refuse(knob: str, value, reason: str, declaration: str):
@@ -151,6 +156,11 @@ def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
                 "check_column_package_configs stops v8.4.2: the shortwave bioabsorption needs the column "
                 "biogeochemistry (mpas_seaice_column.F:8159-8167)",
                 "config_use_shortwave_bioabsorption = .false. or config_use_column_biogeochemistry = .true.")
+    if CATEGORY_STOP in fixes and not (dedd and shortwave_zaerosols(c)):
+        _refuse("woof_v842_corrections", CATEGORY_STOP,
+                "it corrects compute_shortwave_trcr's stop, which runs only with the delta-Eddington shortwave's "
+                "bioabsorption of the z-aerosols",
+                "config_use_shortwave_bioabsorption and config_use_zaerosols with config_shortwave_type = 'dEdd'")
     fix_grid = "shortwave_bio_grid" in fixes
     if fix_grid and not (dedd and shortwave_zaerosols(c)):
         _refuse("woof_v842_corrections", "shortwave_bio_grid",
@@ -159,7 +169,7 @@ def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
                 "config_use_shortwave_bioabsorption and config_use_zaerosols with config_shortwave_type = 'dEdd'")
     # the umbrella turns the correction on too, so the read past the array is not reached
     if dedd and shortwave_zaerosols(c) and "shortwave_bio_grid" not in cv.corrections(c) and \
-            dims["nIceLayers"] < dims.get("nBioLayers", 7):
+            dims["nIceLayers"] < cv.bio_layers(dims):
         _refuse("config_nIceLayers", dims["nIceLayers"],
                 "column_radiation passes verticalGrid (nIceLayers + 1 points) as compute_shortwave_trcr's "
                 "biology interface grid, which reads nBioLayers + 1 of them: past the array with fewer ice "
@@ -320,7 +330,8 @@ def _radiation_dedd(pools: dict, configs: dict, state: "cv.ColumnState", initial
     za = _zaero_optics(pools, c, d, dummy)
     flags = (int(cesm) | int(level) << 1 | int(topo) << 2 | int(bool(initialization)) << 3
              | int(state.ktherm != 0) << 4 | int("dedd_zero_volume_ice" in cv.corrections(c)) << 5
-             | int(bool(c.get("config_use_modal_aerosols", False))) << 6)
+             | int(bool(c.get("config_use_modal_aerosols", False))) << 6
+             | int(CATEGORY_STOP in cv.corrections(c)) << 7)
     par = cp.asarray(_dedd_parameters(c, day))
     orb = _orbit()
     args = (np.int32(ncat), np.int32(nil), np.int32(nsl), np.int32(nbio), np.int32(flags), np.int32(sec),
@@ -350,7 +361,7 @@ def _zaero_optics(pools: dict, configs: dict, d: dict, dummy) -> tuple:
     the aerosols pool's optics tables."""
     if not shortwave_zaerosols(configs):
         return (np.int32(0), np.int32(0)) + (dummy,) * 11
-    n1, ncat, nil, nbl, nz = d["nCells"] + 1, d["nCategories"], d["nIceLayers"], d["nBioLayers"], d["nzAerosols"]
+    n1, ncat, nil, nbl, nz = d["nCells"] + 1, d["nCategories"], d["nIceLayers"], cv.bio_layers(d), d["nzAerosols"]
     need = cv._need
     t, bgc, aer = pools["tracers"], pools["biogeochemistry"], pools["aerosols"]
     # v8.4.2 passes verticalGrid as compute_shortwave_trcr's biology interface grid
@@ -377,6 +388,7 @@ def _bio(pools: dict, n1: int, ncat: int, dummy) -> tuple:
     return bio, int(bio.shape[2])
 
 
+@cv.runs_stage("radiation")
 def radiation(pools: dict, configs: dict, state: "cv.ColumnState", initialization: bool = False,
               day: float | None = None, sec: int | None = None) -> None:
     """``column_radiation(domain, clock, lInitialization)``: the
@@ -419,6 +431,7 @@ def radiation(pools: dict, configs: dict, state: "cv.ColumnState", initializatio
         _function("seaice_column_radiation_v842")(_grid(n_solve), (_BLOCK,), args)
 
 
+@cv.runs_stage("prep_radiation")
 def prep_radiation(pools: dict, configs: dict, state: "cv.ColumnState") -> None:
     """``column_prep_radiation``: the shortwave fluxes scaled by the ratio of
     the new to the old net shortwave."""
@@ -439,6 +452,7 @@ def prep_radiation(pools: dict, configs: dict, state: "cv.ColumnState") -> None:
         _function("seaice_column_prep_radiation_v842")(_grid(n_solve), (_BLOCK,), args)
 
 
+@cv.runs_stage("init_shortwave")
 def init_shortwave(pools: dict, configs: dict, state: "cv.ColumnState", day: float | None = None,
                    sec: int | None = None) -> None:
     """``seaice_init_column_shortwave``: the orbit for the delta-Eddington

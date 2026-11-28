@@ -8,7 +8,7 @@
 set -euo pipefail
 W=$1; SRC=$2; EXE=$3
 FFLAGS="-O0 -ffp-contract=off -fno-fast-math -fdefault-real-8 -ffree-line-length-none -fallow-argument-mismatch"
-gfortran $FFLAGS -I"$W/main" -I"$W/frame" -I"$W/share" -I"$W/wrftladj" -I"$W/dyn_em" \
+gfortran $FFLAGS -I"$W/main" -I"$W/frame" -I"$W/share" -I"$W/wrftladj" -I"$W/dyn_em" -I"$W/phys" \
   -o "$EXE" "$SRC" \
   -Wl,--start-group "$W/main/libwrflib.a" \
   "$W/external/fftpack/fftpack5/libfftpack.a" "$W/external/io_grib1/libio_grib1.a" \
