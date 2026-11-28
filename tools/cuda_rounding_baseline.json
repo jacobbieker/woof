@@ -470,14 +470,6 @@
     "status": "unresolved"
    },
    {
-    "call_sha256": "1903375b469da368c16f811d01b4216ecf66a6306ce39f264c268063da21d3f8",
-    "constructor": "compile_using_nvrtc",
-    "factory": "_module_on",
-    "factory_sha256": "0c8bf660aaffb1c67103dacfbd3ce5f82be66c4e8a3eb0db54c58adc5765aa2c",
-    "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
-    "status": "unresolved"
-   },
-   {
     "call_sha256": "1cc6102acbb4ee04439b456bf568cf110e95e1cb6440a4004b3a741120bf0f25",
     "constructor": "compile_using_nvrtc",
     "factory": "load_module_no_ftz",
@@ -1172,6 +1164,14 @@
     "factory_sha256": "fb29bfa544e65890360e4bd8f89de2d56a2098a0b7c419709d595dc5886bcdec",
     "file": "woof/ensemble/batch_product_output.py",
     "status": "resolved_literal"
+   },
+   {
+    "call_sha256": "6041825ec7eaad106f7b1d547e719f64339291fd914148aeedd0a1fc7f88bd4b",
+    "constructor": "compile_using_nvrtc",
+    "factory": "_module_on",
+    "factory_sha256": "d5a94aea8a711a715c3767b587646027a48dc76b184ce333f6146d576ca2fd35",
+    "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
+    "status": "unresolved"
    },
    {
     "call_sha256": "6183c70b96fd78c50475e89755ac3366d33565e993fd6f182ef557f12dbc9574",
@@ -5417,15 +5417,15 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_bgc_v842.cu",
-    "sha256": "035ee3896b5d6ef65db3f20efa2cb467b88c41a31dab57f4fde7d269743009c5"
+    "sha256": "a6c49cd27dacf085a9c3a2a59531f711b0e1c51c8536bc42a2c8d0dc0ab9dec8"
    },
    {
     "file": "woof/hex/mpas_seaice/column_dedd_v842.cu",
-    "sha256": "bd66ee7571ab22bdb105fce8d8868101388f333611bf70e04b16af9be772594f"
+    "sha256": "229217f8e7d352664dacd27ad08636679f2c80bb57a92cd64c5674ed194356cb"
    },
    {
     "file": "woof/hex/mpas_seaice/column_itd_v842.cu",
-    "sha256": "671cf3f8ac7d53a004b1c6a5bae5eac04ada9fab2caa2c9a90ce0b2cb0083c5a"
+    "sha256": "a22dbeab1e0ebcfbf1e57ef4719f7d57248570dfbed42fd4f4acef30751d01b5"
    },
    {
     "file": "woof/hex/mpas_seaice/column_radiation_v842.cu",
@@ -5433,7 +5433,7 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_ridge_v842.cu",
-    "sha256": "59b61c2bbaaf43d302c26a64a7d5c30632584579f4d62ef572d6859f7027120c"
+    "sha256": "826be9fd1f125ed977658238ca7891b6530fca38a5fa4b45b9ffe186d93d1bed"
    },
    {
     "file": "woof/hex/mpas_seaice/column_therm_v842.cu",
@@ -6523,7 +6523,7 @@
    },
    {
     "file": "woof/hex/mpas_ocean/cvmix_v842.py",
-    "sha256": "90be3b4f63bbb9cd8dfd47f5ca696bf9e183defd54fe2d76ea1c9ad749f80f96"
+    "sha256": "72179a5111cebd8db3cffe225e9d1b91efb731da2b2409aa982a6b32c1285fda"
    },
    {
     "file": "woof/hex/mpas_ocean/diagnostics_v842.py",
@@ -6563,7 +6563,7 @@
    },
    {
     "file": "woof/hex/mpas_ocean/tend_tracer_v842.py",
-    "sha256": "ce0979a24963f9be864ddd1c14633f239afd64a97a65d3e2e8b6b4bb13824d2f"
+    "sha256": "b8d52125202fc078eebc3e46018f2d48ebffb905473ecedad57df6fdb1271205"
    },
    {
     "file": "woof/hex/mpas_ocean/tend_v842.py",
@@ -6587,15 +6587,15 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
-    "sha256": "5ed62d1233608195b14bd9de4d29a64bd488586d72f31c0df0c29aeadc9f2283"
+    "sha256": "699e8cff8fe497323292b18c46590d6b055135bd66c8b54d48566cc3847e6d5c"
    },
    {
     "file": "woof/hex/mpas_seaice/column_itd_v842.py",
-    "sha256": "2e8c09e08f37cf47babbb7d9a2d7c2a969125e5d8a1e0fd6c76814b07a6f6b8e"
+    "sha256": "1a1e7b0c910e619e7da27465645bb6a282ee1a5d60710d652d34efb277b0c527"
    },
    {
     "file": "woof/hex/mpas_seaice/column_radiation_v842.py",
-    "sha256": "d48066d65cf72620bc843688d65ed6f20ee55f5ec8388dd3ea27eaf22c8e35c6"
+    "sha256": "a7d0900da27690bedf052dbab01ee78b683bf2bd58e5a04d4064f1c6166a67a1"
    },
    {
     "file": "woof/hex/mpas_seaice/column_ridge_v842.py",
@@ -6607,11 +6607,11 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_v842.py",
-    "sha256": "e694fbb2641472a42bc40b29196c970b7fccce80cc1d26ed8a13b2e5025403ae"
+    "sha256": "ef0ab604eb5bbe4d4ed781b6a7e7e6d2493e29615369ea044a73fba0c95cf403"
    },
    {
     "file": "woof/hex/mpas_seaice/coupling_prep_v842.py",
-    "sha256": "f0dc2eb0fbbd60c6901bb0c5b7f707079780b7ed7318e245c2e3d85e30a9f467"
+    "sha256": "25eac423c44edda8ffdf92eaf7f8be49ab40fefed0f99493f58dd3de306ac70b"
    },
    {
     "file": "woof/hex/mpas_seaice/evp_v842.py",
