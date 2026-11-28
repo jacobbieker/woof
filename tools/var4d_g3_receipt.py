@@ -147,8 +147,8 @@ def l1_rows(lane: Path, work: Path, repeats):
     import numpy as np
     import cupy as cp
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from tests._var4d_l1_case import build_window, prepare_case
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+    from _var4d_l1_case import build_window, prepare_case
     from woof.da.var import window4d as w4
 
     nslots, sps = 7, 10
