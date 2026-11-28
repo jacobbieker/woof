@@ -1,9 +1,10 @@
-"""WRF's lightning diagnostics (lightning_option 1, 2, 3) on the MPAS-A v8.4.2 suite route.
+"""WRF's lightning diagnostics (lightning_option 1, 2, 3, 11) on the MPAS-A v8.4.2 suite route.
 
 A WOOF-only output; MPAS-A v8.4.2 has none.  The WOOF namelist group ``&diagnostics`` takes WRF's &physics lightning
 selectors under MPAS style names (each absent = WRF's default)::
 
-    config_lightning_option         integer  0 (off), 1 (PR92, maximum w), 2 (PR92, cloud-top height), 3 (LPI)
+    config_lightning_option         integer  0 (off), 1 (PR92, maximum w), 2 (PR92, cloud-top height), 3 (LPI),
+                                             11 (PR92 on Grell-Freitas' deep-cloud top)
     config_lightning_dt             real     s; 0 = every step (WRF lightning_dt)
     config_lightning_start_seconds  real     s; first activation (WRF lightning_start_seconds)
     config_flashrate_factor         real     WRF flashrate_factor (1.)
@@ -12,9 +13,10 @@ selectors under MPAS style names (each absent = WRF's default)::
     config_iccg_prescribed_num      real     WRF iccg_prescribed_num (0.)
     config_iccg_prescribed_den      real     WRF iccg_prescribed_den (1.)
     config_cellcount_method         integer  WRF cellcount_method 0..2
+    config_cldtop_adjustment        real     km; WRF cldtop_adjustment (0.), option 11 only
 
 The fields are ``diag`` fields [nCells] in the ``diagnostics`` stream, packaged by WRF's package names
-(Registry.EM_COMMON ``ltng_crm_PR92w``, ``ltng_crm_PR92z``, ``ltng_lpi``) with WRF's names, units and text
+(Registry.EM_COMMON ``ltng_crm_PR92w``, ``ltng_crm_PR92z``, ``ltng_lpi``, ``ltng_cpm_PR92z``) with WRF's names, units and text
 (woof.lightning_contract.FIELD_METADATA)::
 
     ic_flashcount cg_flashcount  #      accumulated intra-cloud / cloud-to-ground flashes (the whole run, as WRF's)
@@ -48,18 +50,31 @@ step when 0).  The same here: :meth:`LightningModule.update` runs after every st
 The flash counts accumulate for the whole run and the rates and LPI are the last activation's, as WRF's; they and
 the clock ride the checkpoint's accumulator dict.
 
+Option 11 (WRF module_ltng_cpmpr92z.F: PR92's cloud-top height law on the cumulus scheme's deep-cloud top) needs
+the deep-cloud top WRF's Grell-Freitas publishes as ``ktop_deep``: WRF's cup_gf leaves ``ktop`` zero when the column
+did not convect (ierr != 0 or no precipitation) and ``ktop_deep = ktop`` (woof/core/kernels/gf.cu).  The MPAS v8.4.2
+Grell-Freitas publishes the same deep top as ``cutop`` (diag_physics, mpas_atmphys_driver_convection.F ``htop``):
+reset to ``kts`` = 1 on every convection call and raised to ``ktop + 0.001`` where the deep cloud precipitates
+(module_cu_gf.mpas.F, woof/hex/mpasphys/gf_mpas_v842.py).  So ``ktop_deep = int(cutop)`` where ``cutop >= 2`` and 0
+elsewhere (a deep top lies at least two levels above the cloud base, cup_gf's ``ktop < kbcon + 2`` test), one-based
+as WRF's.  Only ``config_convection_scheme = 'cu_grell_freitas'`` is admitted, as WRF admits only cu_physics 3 and 5.
+WRF's flash rate per column is ``rate(km^-2) * dx * dy``, one dx*dy for the whole grid; a mesh cell's own area is the
+same law on a Voronoi mesh, so the launcher runs on a 1 km^2 column and each cell's rates and count increments are
+then scaled by ``areaCell / 1e6`` (equal to WRF's words to rounding on a uniform mesh; the rate law is linear in the
+area and every IC:CG split is a ratio of the total).
+
 Mesh notes.  The convective-cell statistics of options 1 and 2 (WRF's per-level counts of reflectivity above 20 dBZ
 and the patch's maximum w) reduce over every solve cell of the mesh at once: the mesh is one WRF patch, so
 ``cellcount_method`` 1 (patch) and 2 (domain) are the same reduction.  A multi-rank mesh is refused (the patch
 reduction would be per rank).  The PR92 flash rate is per cell of the identified convective region, as WRF's is per
 grid column (WRF's own convention, independent of the column's area).
 
-Refused by name: ``config_lightning_option = 11`` (PR92 on a cumulus scheme's deep-cloud top: the route's Grell-Freitas
-does not publish ``ktop_deep``); options 1 and 2 with microphysics whose radar operator this module does not carry
+Refused by name: ``config_lightning_option = 11`` without Grell-Freitas (no other MPAS cumulus scheme publishes a
+deep-cloud top WRF reads); options 1 and 2 with microphysics whose radar operator this module does not carry
 (mp_thompson, mp_thompson_aerosols and mp_wsm6 here; mp_kessler forms no reflectivity on this route); option 3 without
 graupel (mp_kessler, off); ``config_iccg_method = 4`` (held on the WRF route too: WRF's Registry allocates
-ICCG_IN_NUM/DEN with one plane while module_ltng_iccg.F reads twelve); ``config_cldtop_adjustment`` (read only by
-option 11).
+ICCG_IN_NUM/DEN with one plane while module_ltng_iccg.F reads twelve); ``config_cldtop_adjustment`` with options 1-3
+(read only by option 11).
 """
 from __future__ import annotations
 
@@ -89,7 +104,7 @@ _OPTIONS = {
 CLDTOP_OPTION = "config_cldtop_adjustment"
 OPTIONS = (*_OPTIONS, CLDTOP_OPTION)
 #: WRF's package per option (Registry.EM_COMMON), one Registry package each
-PACKAGES = {option: LIGHTNING_OPTIONS[option]["package"] for option in (1, 2, 3)}
+PACKAGES = {option: LIGHTNING_OPTIONS[option]["package"] for option in (1, 2, 3, 11)}
 SUPPORTED = tuple(PACKAGES)
 FLASH_NAMES = ("ic_flashcount", "cg_flashcount", "ic_flashrate", "cg_flashrate")
 NAMES = (*FLASH_NAMES, "lpi")
@@ -100,6 +115,9 @@ MP_PHYSICS = {"mp_thompson": 8, "mp_thompson_aerosols": 28, "mp_wsm6": 6, "mp_ke
 REFLECTIVITY_SCHEMES = ("mp_thompson", "mp_thompson_aerosols", "mp_wsm6")
 #: the schemes that carry graupel for option 3 (woof.lightning_contract.GRAUPEL_PROVIDERS on this route)
 GRAUPEL_SCHEMES = ("mp_thompson", "mp_thompson_aerosols", "mp_wsm6")
+#: the MPAS cumulus schemes that publish WRF's deep-cloud top for option 11 (woof.lightning_contract.CLOUD_TOP_PROVIDERS:
+#: WRF cu_physics 3 and 5)
+CLOUD_TOP_SCHEMES = ("cu_grell_freitas",)
 SPECIES = ("qc", "qr", "qi", "qs", "qg")
 STATE_PREFIX = "lightning:"
 ACTIVATION_KEY = STATE_PREFIX + "ltngacttime"
@@ -115,6 +133,7 @@ class LightningConfig:
     iccg_prescribed_num: float = 0.0
     iccg_prescribed_den: float = 1.0
     cellcount_method: int = 0
+    cldtop_adjustment: float = 0.0
 
     @property
     def package(self) -> str:
@@ -125,7 +144,9 @@ class LightningConfig:
         return tuple(LIGHTNING_OPTIONS[self.option]["fields"])
 
     def receipt(self) -> dict:
-        return {f.name: getattr(self, f.name) for f in _dc_fields(self)}
+        # cldtop_adjustment is read by option 11 only: the other options' receipts are the ones they always were
+        return {f.name: getattr(self, f.name) for f in _dc_fields(self)
+                if f.name != "cldtop_adjustment" or self.option == 11}
 
 
 def _field(name: str) -> dict[str, Any]:
@@ -170,23 +191,25 @@ def resolve(groups: Mapping[str, Mapping[str, Any]]) -> LightningConfig | None:
         if extra:
             raise ValueError(f"&{GROUP} {extra[0]} is set while config_lightning_option is 0; it would be read by nothing")
         return None
-    if option == 11:
-        raise ValueError(f"&{GROUP} config_lightning_option = 11 is not available on the MPAS-A v8.4.2 suite route: "
-                         "WRF's PR92 on the cumulus scheme's deep-cloud top reads ktop_deep, which the route's "
-                         "Grell-Freitas does not publish; use 1, 2 (PR92 on the resolved storms) or 3 (LPI)")
     if option not in SUPPORTED:
-        raise ValueError(f"&{GROUP} config_lightning_option = {option} has no flash or LPI producer; use 0, 1, 2 or 3")
+        raise ValueError(f"&{GROUP} config_lightning_option = {option} has no flash or LPI producer; use 0, 1, 2, 3 "
+                         "or 11")
+    cldtop = 0.0
     if CLDTOP_OPTION in supplied:
-        raise ValueError(f"&{GROUP} {CLDTOP_OPTION} is read only by config_lightning_option = 11, which this route "
-                         "does not run; it would be read by nothing")
-    config = LightningConfig(**values)
-    # WRF's own admission (woof.lightning_contract.validate_lightning), the microphysics checked by check()
-    probe = SimpleNamespace(lightning_option=option, moist=True, mp_physics=8, do_radar_ref=1, cu_physics=0,
+        if option != 11:
+            raise ValueError(f"&{GROUP} {CLDTOP_OPTION} is read only by config_lightning_option = 11; it would be "
+                             "read by nothing")
+        cldtop = _value(CLDTOP_OPTION, supplied[CLDTOP_OPTION], float)
+    config = LightningConfig(**values, cldtop_adjustment=cldtop)
+    # WRF's own admission (woof.lightning_contract.validate_lightning), the microphysics and cumulus checked by
+    # check() (option 11's probe names WRF's Grell-Freitas, cu_physics 3)
+    probe = SimpleNamespace(lightning_option=option, moist=True, mp_physics=8, do_radar_ref=1,
+                            cu_physics=3 if option == 11 else 0,
                             lightning_dt=config.lightning_dt, lightning_start_seconds=config.start_seconds,
                             flashrate_factor=config.flashrate_factor, iccg_method=config.iccg_method,
                             iccg_prescribed_num=config.iccg_prescribed_num,
                             iccg_prescribed_den=config.iccg_prescribed_den,
-                            cellcount_method=config.cellcount_method, cldtop_adjustment=0.0)
+                            cellcount_method=config.cellcount_method, cldtop_adjustment=config.cldtop_adjustment)
     try:
         validate_lightning(probe)
     except ValueError as error:
@@ -209,6 +232,12 @@ def check(config: Any) -> None:
                          f"reflectivity, which this module forms with the radar operator of "
                          f"{', '.join(REFLECTIVITY_SCHEMES)}; this run's microphysics is {scheme!r} (option 3, LPI, "
                          f"runs on {', '.join(GRAUPEL_SCHEMES)})")
+    if ltng.option == 11:
+        convection = config.selectors.get("convection") if config.active("convection") else "off"
+        if convection not in CLOUD_TOP_SCHEMES:
+            raise ValueError(f"&{GROUP} config_lightning_option = 11 (PR92 on the cumulus deep-cloud top) reads the "
+                             f"deep-cloud top {', '.join(CLOUD_TOP_SCHEMES)} publishes (WRF's ktop_deep, cu_physics 3 "
+                             f"and 5); this run's convection is {convection!r}")
     if ltng.option == 3 and scheme not in GRAUPEL_SCHEMES:
         raise ValueError(f"&{GROUP} config_lightning_option = 3 (LPI) needs a graupel mass carrier; on this route "
                          f"{', '.join(GRAUPEL_SCHEMES)} carry one, and this run's microphysics is {scheme!r}")
@@ -313,9 +342,17 @@ class LightningModule:
             fields["refl"] = extend(self.reflectivity(theta, zgrid), -35.0)
         else:
             fields["refl"] = zero
-        fields["top"] = cp.ones((1, nc), dtype=cp.int32)
+        fields["top"] = self.cloud_top() if self.config.option == 11 else cp.ones((1, nc), dtype=cp.int32)
         fields["inputnum"] = fields["inputden"] = cp.zeros((12, 1, nc), dtype=cp.float32)
         return fields
+
+    def cloud_top(self):
+        """WRF's one-based ``ktop_deep`` (1, nCells) from Grell-Freitas' ``cutop`` (module docstring): ``int(cutop)``
+        where the deep cloud precipitated (``cutop >= 2``), else 0."""
+        cp = self.cp
+        cutop = self._plane("diag_physics", "cutop")
+        top = cp.where(cutop >= np.float32(2.0), cp.floor(cutop), np.float32(0.0))
+        return cp.ascontiguousarray(top.astype(cp.int32).reshape(1, self.nc))
 
     def _geography(self):
         """latCell/lonCell in degrees, longitude on (-180, 180], (1, nCells) float32 (static: formed once on the host)."""
@@ -326,7 +363,10 @@ class LightningModule:
             lon = np.where(lon > 180.0, lon - 360.0, lon)
             self._latlon = tuple(cp.asarray(np.ascontiguousarray(v.astype(np.float32).reshape(1, self.nc)))
                                  for v in (lat, lon))
-            self._spacing = float(np.sqrt(np.mean(cp.asnumpy(self._plane("mesh", "areaCell")).astype(np.float64))))
+            area = cp.asnumpy(self._plane("mesh", "areaCell")).astype(np.float64)
+            self._spacing = float(np.sqrt(np.mean(area)))
+            # option 11: each cell's own area in km^2 (module docstring)
+            self._km2 = cp.asarray(np.ascontiguousarray((area / 1.0e6).astype(np.float32).reshape(1, self.nc)))
         return self._latlon
 
     def reflectivity(self, theta, zgrid):
@@ -389,13 +429,29 @@ class LightningModule:
         c = self.config
         fields = self.columns()
         spacing = self._spacing
-        output = {name: self.out[name] for name in self.names}
-        output.setdefault("lpi", self.cp.zeros((1, self.nc), dtype=self.cp.float32))
-        launch_lightning(fields, output, option=c.option, method=c.iccg_method, cellcount_method=c.cellcount_method,
-                         dx=spacing, dy=spacing, interval=self.interval, factor=c.flashrate_factor,
-                         num=c.iccg_prescribed_num, den=c.iccg_prescribed_den, adjust=0.0, month=1)
+        if c.option == 11:
+            self._update_cloud_top(fields, launch_lightning)
+        else:
+            output = {name: self.out[name] for name in self.names}
+            output.setdefault("lpi", self.cp.zeros((1, self.nc), dtype=self.cp.float32))
+            launch_lightning(fields, output, option=c.option, method=c.iccg_method,
+                             cellcount_method=c.cellcount_method, dx=spacing, dy=spacing, interval=self.interval,
+                             factor=c.flashrate_factor, num=c.iccg_prescribed_num, den=c.iccg_prescribed_den,
+                             adjust=0.0, month=1)
         self.activation = following
         self.activations += 1
+
+    def _update_cloud_top(self, fields, launch_lightning):
+        """Option 11: the launcher on a 1 km^2 column (dx = dy = 1000 m), then each cell's rates and this activation's
+        count increments scaled by its own area in km^2 (module docstring)."""
+        cp, c = self.cp, self.config
+        unit = {name: cp.zeros((1, self.nc), dtype=cp.float32) for name in NAMES}
+        launch_lightning(fields, unit, option=11, method=c.iccg_method, cellcount_method=c.cellcount_method,
+                         dx=1000.0, dy=1000.0, interval=self.interval, factor=c.flashrate_factor,
+                         num=c.iccg_prescribed_num, den=c.iccg_prescribed_den, adjust=c.cldtop_adjustment, month=1)
+        for rate, count in (("ic_flashrate", "ic_flashcount"), ("cg_flashrate", "cg_flashcount")):
+            cp.multiply(unit[rate], self._km2, out=self.out[rate])
+            cp.add(self.out[count], cp.multiply(unit[count], self._km2), out=self.out[count])
 
     # -- the due frame ----------------------------------------------------------------------------------
     def compute(self):

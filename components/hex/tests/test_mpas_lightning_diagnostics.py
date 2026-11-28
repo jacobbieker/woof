@@ -1,10 +1,10 @@
 """WRF's lightning diagnostics on the MPAS suite route (woof.hex.mpasdiag.lightning_diag_v842).
 
-&diagnostics config_lightning_option 1/2/3 (and WRF's lightning knobs) add WRF's flash rates/counts and LPI as ``diag``
+&diagnostics config_lightning_option 1/2/3/11 (and WRF's lightning knobs) add WRF's flash rates/counts and LPI as ``diag``
 fields.  Here:
 
-* the options resolve (off by default, WRF's defaults), and option 11, iccg_method 4, cldtop_adjustment, PR92 without
-  a radar operator, LPI without graupel, and every option on the RRFS fork route are refused by name; the Registry,
+* the options resolve (off by default, WRF's defaults), and option 11 without Grell-Freitas, iccg_method 4,
+  cldtop_adjustment off option 11, PR92 without a radar operator, LPI without graupel, and every option on the RRFS fork route are refused by name; the Registry,
   default streams and driver receipt carry the fields only with the option (the off state is pinned by digest);
 * PR92 on WSM6 reads WSM6's own refl10cm_wsm6 (MPAS v8.4.2, wsm6_refl_start_v842) with the run's native constants,
   word for word, and that operator's dBZ equal the WRF route's refl10cm_wsm6 (woof.core.refl, graded against WRF
@@ -14,6 +14,9 @@ fields.  Here:
 * over several steps, with WRF's activation clock (lightning_start_seconds, lightning_dt), every published word
   equals woof.core.lightning.launch_lightning (the kernels graded against WRF's Fortran by
   tests/test_lightning_cuda.py) on those columns: PR92 w (1), PR92 cloud top (2) and LPI (3);
+* option 11 reads WRF's ktop_deep from Grell-Freitas' cutop (int(cutop) where the deep cloud precipitated, else 0),
+  and each cell's words equal the WRF route's launcher with dx = dy = sqrt(areaCell) to rounding (E1: the same
+  kernel, the area applied after it);
 * the flash counts and the clock ride a checkpoint: a continuation on local steps plus the straight run's step
   offset is bitwise the straight run.
 """
@@ -58,7 +61,9 @@ def test_options_default_off_and_resolve():
 
 
 @pytest.mark.parametrize("extra, physics, message", [
-    ({"config_lightning_option": 11}, (), "= 11 is not available.*ktop_deep"),
+    ({"config_lightning_option": 11}, (" config_convection_scheme='cu_ntiedtke'",), "= 11 .*'cu_ntiedtke'"),
+    ({"config_lightning_option": 11}, (" config_convection_scheme='off'",), "= 11 .*'off'"),
+    ({"config_lightning_option": 2, "config_cldtop_adjustment": 1.0}, (), "read only by config_lightning_option = 11"),
     ({"config_lightning_option": 4}, (), "has no flash or LPI producer"),
     ({"config_lightning_option": 1, "config_iccg_method": 4}, (), "iccg_method=4 is held"),
     ({"config_lightning_option": 1, "config_cldtop_adjustment": 1.0}, (), "read only by config_lightning_option = 11"),
@@ -71,6 +76,16 @@ def test_options_default_off_and_resolve():
 def test_unavailable_options_are_refused(extra, physics, message):
     with pytest.raises(ValueError, match=message):
         _resolve(extra, physics)
+
+
+def test_option_11_resolves_on_grell_freitas():
+    config = _resolve({"config_lightning_option": 11, "config_cldtop_adjustment": 1.5, "config_iccg_method": 3})
+    assert config.selectors["convection"] == "cu_grell_freitas"
+    assert config.lightning_diagnostics == ltng.LightningConfig(option=11, iccg_method=3, cldtop_adjustment=1.5)
+    assert ltng.packages(config) == {"ltng_cpm_PR92z"}
+    assert config.receipt()["lightning_diagnostics"]["cldtop_adjustment"] == 1.5
+    # the other options' receipts are the ones they always were (no cldtop_adjustment row)
+    assert "cldtop_adjustment" not in _resolve({"config_lightning_option": 1}).receipt()["lightning_diagnostics"]
 
 
 def test_lpi_resolves_for_wsm6():
@@ -436,3 +451,72 @@ def test_wsm6_pr92_every_word_equals_the_wrf_routes_launcher(cp):
             np.testing.assert_array_equal(cp.asnumpy(module.out[name]).view(np.uint32),
                                           cp.asnumpy(want[name]).view(np.uint32), err_msg=f"{name} step {step}")
     assert (cp.asnumpy(want["ic_flashcount"]) > 0).any()
+
+
+# ---------------------------------------------------------------------------
+# option 11: PR92 on Grell-Freitas' deep-cloud top
+# ---------------------------------------------------------------------------
+#: cutop as MPAS's Grell-Freitas leaves it: kts = 1 where no deep cloud precipitated, ktop + 0.001 where one did
+_CUTOP = np.array([1.0, 1.0, 14.001, 16.001, 9.001, 1.0, 1.0, 1.0, 18.001, 3.001, 1.0, 12.001], np.float32)
+_KTOP_DEEP = np.array([0, 0, 14, 16, 9, 0, 0, 0, 18, 3, 0, 12], np.int32)
+
+
+def _cloud_top_owner(cp, cols):
+    owner = _owner(cp, cols)
+    cutop = cp.asarray(np.concatenate([_CUTOP, _CUTOP[:1]]))
+    previous = owner.authority
+    owner.authority = lambda pool, name: cutop if (pool, name) == ("diag_physics", "cutop") else previous(pool, name)
+    return owner
+
+
+@pytest.mark.gpu
+def test_option_11_reads_wrfs_ktop_deep_from_grell_freitas_cutop(cp):
+    """WRF's cup_gf leaves ktop 0 where the column did not convect and ktop_deep = ktop (one-based); MPAS's GF leaves
+    cutop = kts = 1 there and ktop + 0.001 where the deep cloud precipitated."""
+    module = ltng.LightningModule(_cloud_top_owner(cp, _columns()), ltng.LightningConfig(option=11))
+    module.setup(_Utils())
+    np.testing.assert_array_equal(cp.asnumpy(module.cloud_top()).reshape(-1), _KTOP_DEEP)
+    assert cp.asnumpy(module.columns()["top"]).reshape(-1).tolist() == _KTOP_DEEP.tolist()
+
+
+@pytest.mark.parametrize("config", [
+    ltng.LightningConfig(option=11),
+    ltng.LightningConfig(option=11, iccg_method=3, cldtop_adjustment=1.5, lightning_dt=40.0),
+    ltng.LightningConfig(option=11, iccg_method=1, iccg_prescribed_num=2.0, iccg_prescribed_den=1.0,
+                         flashrate_factor=0.5),
+])
+@pytest.mark.gpu
+def test_option_11_every_cell_equals_the_wrf_routes_launcher_at_its_own_area(cp, config):
+    """Four steps: every cell's rates and counts equal launch_lightning (the kernels graded against WRF's Fortran)
+    run with dx = dy = sqrt(that cell's areaCell) on WRF's columns with the same ktop_deep, to float32 rounding
+    (the area is applied after the 1 km^2 launch: one or two roundings apart)."""
+    from woof.core.lightning import launch_lightning, next_activation
+    cols = _columns()
+    module = ltng.LightningModule(_cloud_top_owner(cp, cols), config)
+    module.setup(_Utils(ltng.NAMES))
+    fields = {k: cp.asarray(v) for k, v in _wrf_columns(cols, False).items()}
+    fields["top"] = cp.asarray(_KTOP_DEEP.reshape(1, NC))
+    want = [{name: cp.zeros((1, NC), dtype=cp.float32) for name in ltng.NAMES} for _ in range(NC)]
+    interval = config.lightning_dt if config.lightning_dt > 0 else DT
+    activation, fired = float(np.float32(config.start_seconds)), 0
+    for step in range(1, 5):
+        module.begin(step, None)
+        module.update()
+        following = next_activation(activation, (step - 1) * DT, DT, interval)
+        if following is not None:
+            for cell in range(NC):
+                spacing = float(np.sqrt(np.float64(cols["area"][cell])))
+                launch_lightning(fields, want[cell], option=11, method=config.iccg_method,
+                                 cellcount_method=config.cellcount_method, dx=spacing, dy=spacing, interval=interval,
+                                 factor=config.flashrate_factor, num=config.iccg_prescribed_num,
+                                 den=config.iccg_prescribed_den, adjust=config.cldtop_adjustment, month=1)
+            activation, fired = following, fired + 1
+        for name in ltng.FLASH_NAMES:
+            ref = np.array([cp.asnumpy(want[cell][name])[0, cell] for cell in range(NC)])
+            np.testing.assert_allclose(cp.asnumpy(module.out[name])[0], ref, rtol=1e-6, atol=0,
+                                       err_msg=f"{name} step {step}")
+    assert module.activations == fired >= 1
+    total = cp.asnumpy(module.out["ic_flashcount"] + module.out["cg_flashcount"])[0]
+    assert (total[_KTOP_DEEP >= 9] > 0).all()           # cold deep tops flash
+    assert not total[_KTOP_DEEP == 0].any()             # no deep cloud, no flash (WRF's ktop 0)
+    assert not cp.asnumpy(module.out["lpi"]).any()

@@ -4005,9 +4005,10 @@ aerosols, the named schemes that carry `QNC`, and has no path that derives
 `QNC`. Radar, VIL and visibility run with `mp_wsm6`, `mp_thompson` and
 `mp_thompson_aerosols` and are refused for other microphysics.
 
-On the same route, `&diagnostics config_lightning_option` 1, 2 or 3 (with WRF's
+On the same route, `&diagnostics config_lightning_option` 1, 2, 3 or 11 (with WRF's
 `lightning_dt`, `lightning_start_seconds`, `flashrate_factor`, `iccg_method`
-0–3, `iccg_prescribed_num/den` and `cellcount_method` as `config_*` names)
+0–3, `iccg_prescribed_num/den`, `cellcount_method` and, for 11, `cldtop_adjustment`
+as `config_*` names)
 runs the WRF route's lightning launcher per mesh column
 (`woof/hex/mpasdiag/lightning_diag_v842.py`) and writes `ic_flashcount`,
 `cg_flashcount`, `ic_flashrate`, `cg_flashrate` and, for option 3, `lpi` to
@@ -4015,8 +4016,11 @@ the diagnostics stream. PR92 (1, 2) reads the 10 cm reflectivity that the
 scheme's own radar operator gives on each lightning step's end state (Thompson's
 `calc_refl10cm`, or WSM6's `refl10cm_wsm6` with the run's native constants, which
 equals the WRF route's WSM6 reflectivity word for word), and the mesh is one WRF
-patch for the convective-cell statistics. Option 11, PR92 without a radar
-operator (`mp_kessler`), LPI without graupel, `iccg_method = 4` and multi-rank
+patch for the convective-cell statistics. Option 11 reads WRF's `ktop_deep` from
+the MPAS Grell-Freitas deep-cloud top (`cutop`: its level where the deep cloud
+precipitated, else no top, as WRF's `cup_gf` leaves `ktop` 0), and scales each
+cell's flash rate by its own area (WRF's one `dx*dy` on a mesh). Option 11
+without `cu_grell_freitas`, PR92 without a radar operator (`mp_kessler`), LPI without graupel, `iccg_method = 4` and multi-rank
 meshes are refused by name.
 
 `&diagnostics config_hailcast_opt` (with `config_haildt`, WRF's default 0 =
