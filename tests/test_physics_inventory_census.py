@@ -45,6 +45,10 @@ def census() -> dict[str, dict]:
     # The child never imports the real cupy; hiding every device as well
     # means nothing it reaches can open one either.
     env["CUDA_VISIBLE_DEVICES"] = "-1"
+    # The stand-in IS the cupy of this child.  A Metal environment (pixi -e mlx) exports
+    # WOOF_BACKEND=mlx, whose install refuses any cupy that is not woof's facade; pinning the cuda
+    # backend leaves the stand-in alone, exactly as on a CUDA host.
+    env["WOOF_BACKEND"] = "cuda"
     done = subprocess.run(
         [sys.executable, str(_CHILD)], capture_output=True, text=True,
         env=env, cwd=str(REPO), timeout=900)
