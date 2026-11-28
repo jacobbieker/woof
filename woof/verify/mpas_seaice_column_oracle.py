@@ -857,6 +857,10 @@ def field_rows(config: dict, mesh: dict = MESH) -> tuple[list, dict[str, int], d
             on = struct_on and (not own or any(active[f"{p}Active"] for p in own))
             if (struct["name"], name) in allocated:
                 on = True
+            if struct["name"] in REMAP_POOLS and not on:
+                # the remap looks up the per-tracer pools of its active tracers only (as the remap
+                # oracle's stream carries them); the stream has no absent rank-5 field
+                continue
             name = NAME_IN_CODE.get((struct["name"], name), name)
             rows.append((struct["name"], name, REAL if kind == "real" else INT, fshape, on))
     return rows, dims, active
