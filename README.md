@@ -415,7 +415,12 @@ Notes on the 1.1.7 sync:
     v0.84-beta: KPP's boundary layer, SimpleShapes and MatchBoth
     diffusivities and non-local flux, Pacanowski-Philander or KPP shear,
     convection, the background) in the implicit vertical mixing, at RKIND 8
-    only (v8.4.2 does not compile CVMix at RKIND 4), standalone; transcribed
+    only (v8.4.2 does not compile CVMix at RKIND 4), standalone, in the
+    split-explicit step and over forward steps on uniform and
+    variable-resolution meshes, with KPP's input fields
+    (`ocn_compute_KPP_input_fields`) and non-local flux
+    (`ocn_tracer_nonlocalflux_tend`) in the tracer tendency, or in the
+    implicit solve; transcribed
     under CVMix's Apache-2.0 grant, with the two v0.84-only options
     (`config_cvmix_kpp_EkmanOBL`, `config_cvmix_kpp_use_enhanced_diff =
     .false.`) refused by name. Three v8.4.2 quirks keep
@@ -557,8 +562,25 @@ Notes on the 1.1.7 sync:
     thermodynamics `update_snow_bgc` divides 0/0 for a category the last
     step opened, and `oceanBioFluxes` is NaN; on Metal that NaN's sign bit
     is the opposite of x86's, the one word not compared bitwise there). The
-    other biogeochemistry
-    flags are
+    z-aerosols
+    (`config_use_zaerosols`: two black carbons and a dust, alone or with the
+    nonreactive tracer) run through the same stages and steps, with the
+    dust's ocean flux in `oceanDustIronFlux`, word for word with v8.4.2;
+    the opt-in correction `zaero_snow_scavenging` gives each its own snow
+    scavenging, where v8.4.2 indexes the table by list position and gives
+    all three 0.03. With `config_use_shortwave_bioabsorption` (bulk or
+    `config_use_modal_aerosols` optics) the delta-Eddington shortwave
+    carries the z-aerosols' optics and `bioTracerShortwave`, word for word;
+    the opt-in correction `shortwave_bio_grid` remaps onto the biology grid,
+    where v8.4.2 passes the ice's vertical grid. The vertical biochemistry
+    (`config_use_vertical_biochemistry`: three algae, with nitrate and
+    optionally ammonium and silicate) runs in the init and
+    `column_biogeochemistry` (`algal_dyn`'s growth, uptake, grazing,
+    mortality and nitrification, and the uptake, production and
+    chlorophyll sums), word for word with v8.4.2; the opt-in correction
+    `total_chlorophyll` counts each category's chlorophyll once, where
+    v8.4.2 adds the cell's running total once per category. The other
+    stages refuse it until its later phases land. The other biogeochemistry flags are
     refused by name until their phases land;
   - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
     thermal initialisation, the thermal solver and basal melt, thickness
@@ -713,8 +735,7 @@ Notes on the 1.1.7 sync:
   remap computes its init geometry (frames, moments, MPAS's RBF
   coefficients) itself, and refuses halo exchanges and periodic planar
   meshes by name. The sea-ice column physics' time step (mushy vertical thermodynamics,
-  shortwave), CVMix in the ocean's split-explicit step and KPP's non-local
-  flux in its tracer tendency,
+  shortwave)
   and the coupler pieces other than the ocean merge and the ocean's import and export are not ported. A few RKIND 8 cases need the LGPL libm
   opt-in below. These are ported pieces and steps, not coupled forecasts.
   Plan: [docs/mpas-coupled-roadmap.md](docs/mpas-coupled-roadmap.md).
@@ -749,8 +770,13 @@ Notes on the 1.1.7 sync:
   imports under the 4.8.1 Registry, which has the same keys and defaults as
   4.8.0's. The scheme fixes in 4.8.1 are being ported one family at a time.
   Until a family lands, a run receipt that says `"4.8.1"` also lists the
-  changes the engine does not run yet (`wrf_reference_pending`). Noah-MP
-  5.2.2 stays excluded on licence grounds.
+  changes the engine does not run yet (`wrf_reference_pending`). Of the 42
+  dycore, advection, nesting and diffusion oracle lanes, 23 are re-pinned to
+  4.8.1 with their fixtures as they are: no routine they exercise differs
+  from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
+  built by `python -m tools.wrf481_source.lanes`). The other 19 wait for the
+  port that changes their words. Noah-MP 5.2.2 stays excluded on licence
+  grounds.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
@@ -765,24 +791,26 @@ Notes on the 1.1.7 sync:
     turns every one on / off whatever the mode (the hex door takes
     `--quirk-corrections all|none`); a key set false next to `"all"` is
     refused by name, and a key set next to `"none"` wins. On the WRF route
-    the keys are correct-mode findings FQ1-FQ12, so the run receipt's
+    the keys are correct-mode findings FQ1-FQ13, so the run receipt's
     `correct_mode` block names them.
     It covers `gf_deep_rain_evaporation_booking`, `ysu_surface_heat_exner`,
     `mynn_sfclay_psih_zolzt`, `noah_smc_floor_booking`,
     `thompson_rain_snow_closure`, `rrtmg_lw_model_top`,
     `thompson_lamc_updated_rc`, `noah_land_ice_rain_runoff`,
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
-    `kf_capped_downdraft_rain_floor` and `diff_metrics_seam_slope` (WRF route);
+    `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope` and
+    `pd_adv_west_courant` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
-    `woof_redi_k33` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_redi_k33` and `woof_kpp_surface_flux_time_level` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,
     `ccsm3_absorbed_solar_layers`, `dedd_zero_volume_ice`,
     `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
-    `bgc_snow_new_category`, `subcycle_snow_ice_tracers` and `zap_snow_area`;
+    `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
+    `zaero_snow_scavenging`, `shortwave_bio_grid` and `total_chlorophyll`;
     and the MPAS-Seaice velocity solver's `planar_metric_terms`,
     `periodic_local_coords` and `weak_ridge_delta`.
     The list and its values are in
@@ -865,6 +893,17 @@ Notes on the 1.1.7 sync:
     initial zero while every other column has its slope. The option fills
     the top level too, as the engine always has; off (exact mode) the seam
     is WRF's word for word (finding FQ12). Bounded axes are unchanged.
+  - `pd_adv_west_courant` (positive-definite moisture transport,
+    `moist_adv_opt = 1`, on a specified or nested domain, WRF route). WRF's
+    `advect_scalar_pd` forms the Courant number of the second-order west
+    face as `(ru/mu)*dt/dx`, where every other face, the east one
+    included, forms `ru*dt/dx/mu`; WRFPLUS repeats it. The two round
+    differently, so in the strict build and the TL/AD a mirrored flow is
+    not advected as the mirror. The
+    option takes every face's order there, in the strict primal and the
+    WRFPLUS PD TL/AD together; off (exact mode) the face is WRF's word for
+    word (finding FQ13). The default build's face never carried WRF's
+    order.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -923,8 +962,12 @@ Notes on the 1.1.7 sync:
     `slope_rad = 1` on the WOOF column route builds SLOPE and SLP_AZI from
     the least-squares terrain plane through each cell's mesh neighbours, in
     place of WRF's grid-axis centred differences (`woof/hex/slope_statics.py`
-    documents the difference); spherical meshes only, and `topo_shading`
-    stays refused;
+    documents the difference); spherical meshes only. `topo_shading = 1`
+    runs WRF's sun and shadow test along the sun azimuth over the mesh,
+    sampling the terrain every mean neighbour spacing up to `shadlen` by
+    linear interpolation on the Voronoi cells' Delaunay triangles
+    (`woof/hex/topo_shading.py`); on a plane its mask is WRF's, on real
+    terrain it samples different points of the same surface;
   - CCPP TKE-EDMF on the column seam;
   - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
     station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
@@ -1514,8 +1557,10 @@ Notes on the 1.1.7 sync:
   1e-14, WRFPLUS `g_/a_advance_w` and `g_/a_calc_p_rho` to about 1e-15,
   and the float build reproduces the strict primal's words, with map
   factors too (`advance_w_phi_msf`, against WRFPLUS with msftx = msfty =
-  msft). The w damper
-  (`damp_opt=3`) is refused, since WRFPLUS has none. `calc_coef_w`
+  msft). The `damp_opt=3` implicit w damper is linearised too (heights
+  from the geopotential, the column mass and WRF's w_save active),
+  matching WRFPLUS's own damper to 1e-12; the step TL/AD runs with it,
+  but not with the fork's `noaa_wrf39` upper-wind limiter. `calc_coef_w`
   (woof's `calc_coefs`: c2a and the implicit w factors) matches WRFPLUS
   `g_/a_calc_coef_w` to about 1e-15. `advance_mu_t` (woof's
   `advance_mu_th` and the specified-frame mu/theta/muts update) matches
@@ -1573,7 +1618,15 @@ Notes on the 1.1.7 sync:
   qr: calc_cq, the moist pressure gradient, buoyancy and diagnosis,
   sumflux and the non-PD scalar update, and qv's boundary rows with
   flow_dep_bdy for qc and qr). The forecast path does not import any of
-  it.
+  it. With moist_adv_opt 1 (WRF's default) the last RK stage runs the
+  positive-definite scalar advection (`woof.grad.wrfplus.pdadv`, WRF
+  `advect_scalar_pd`, v_sca_adv_order 2, 3, 4 or 6). Its binary32 base
+  reproduces woof's strict PD stage word for word. It matches WRFPLUS
+  4.7.1's `g_/a_advect_scalar_pd` to about 1e-15 on non-hybrid levels,
+  and the finite differences of WRF 4.7.1's nonlinear routine on hybrid
+  ones. The TL/AD take the base state's limiter branches.
+  v_sca_adv_order 5 with PD is refused: woof's strict path there is the
+  HRRR fork's vertical arm, not WRF's.
   The step also covers WRF's diff_opt 1 / km_opt 4 horizontal mixing
   (`woof.grad.wrfplus.diffusion`, bound into the step on periodic and
   specified domains, dry or moist, word for word against
@@ -1587,6 +1640,20 @@ Notes on the 1.1.7 sync:
   (`hd_tl/hd_ad`: WRF `horizontal_diffusion` for u, v, w and scalars,
   `horizontal_diffusion_3dmp` for theta) reproduce woof's strict
   `wrf_diff_opt1_horizontal` and match WRFPLUS to about 1e-16.
+  diff_opt 2 with km_opt 3 or 4 (dry, no PBL or surface layer) is bound
+  too: `horizontal_diffusion_2` and `vertical_diffusion_2` with its
+  isfflx 0-2 surface terms, and the coefficients (`smag2d_km` with its
+  terrain-slope limiter, `calculate_N2` and `smag_km`), each reproducing
+  woof's strict kernels word for word and checked against FD of WRF
+  4.7.1's own routines.
+  The step also covers WRF's external-mode filter (`emdiv > 0`, WRF's
+  default 0.01): advance_uv's damping term from the column-mass tendency
+  the previous acoustic substep wrote, carried between substeps and
+  stages and reset on the first RK stage. It reproduces `dycore.step` word
+  for word, and the substep chain matches WRFPLUS 4.7.1 to 1e-12 on the
+  terrain-following coordinate (WRFPLUS's TL/AD drop WRF's `c1h` factor
+  on this term, so with the hybrid coordinate woof follows WRF's
+  nonlinear model instead).
 - **LETKF host solve on every core by default (Linux).** An analysis on host
   arrays (no `solve_namespace`, the dense reference route) now runs its
   chunks on forked worker processes once the work is large (2x10^8
@@ -1674,8 +1741,12 @@ Notes on the 1.1.7 sync:
   `time_step` rules are enforced, and `var4d_lbc`, `jcdfi_use` and
   `multi_inc` are refused by name. On a dry OSSE, two outer loops lower
   the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
-  checks. It has not yet been checked against compiled WRFDA 4D-Var. The
-  window model is binary64 and refused on Metal.
+  checks. The window model perturbs the lateral boundary tables as WRFDA
+  does with `var4d_lbc` off, and carries each loop's table increment to
+  the next. Against compiled WRFDA 4.7.1 + WRFPLUS 4.7.1 on the adiabatic
+  L1 lane it agrees to tolerance, not word for word, because woof runs its
+  own trajectory (docs/var.md). The window model is binary64 and refused
+  on Metal.
   `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
   `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
   ensemble members minus their mean): WRFDA's gen_be stages for
@@ -1811,6 +1882,17 @@ Notes on the 1.1.7 sync:
   anchors are named runs with receipts. `--calibrate N` times N steps on
   this box and remembers the result, and `woof go`'s forecast heartbeat now
   shows an ETA ([docs/public/HARDWARE.md](docs/public/HARDWARE.md#how-long-a-run-takes-woof-estimate)).
+- **Packing runs onto cards (`woof pack-plan`).** Takes one or more
+  configurations, or N copies of one, and a runner. It recommends runs
+  per card, MPS on or off, and the order, with every option's predicted
+  makespan against one run at a time and the `woof multi-run` /
+  `woof energy worker` command to run it. Every option goes through
+  multi-run's own admission (priced memory, margin, slot and CPU caps), so
+  it never recommends a packing admission would refuse. Contention comes
+  from measured rows: on an RTX A6000, two to eight runs sharing the card
+  without MPS each ran 2.2-9.1x slower, so packing gains only start-up
+  overlap there. MPS options compete on their measured makespan like the
+  others ([docs/public/HARDWARE.md](docs/public/HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
 - **Continuous integration and releases:** GitHub Actions on Linux and
   macOS, with a self-hosted CUDA job. Hosted runners skip a few heavyweight
   tests by name, and main's full run is periodic. Every merge to `main`

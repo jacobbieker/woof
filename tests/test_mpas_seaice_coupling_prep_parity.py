@@ -40,7 +40,6 @@ THE BREAKAGES THESE PREVENT
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -50,6 +49,7 @@ import pytest
 
 from _numerics_child import MODES, run as run_child
 from conftest import requires_gpu
+import _oracle_toolchains
 from woof.verify import mpas_seaice_coupling_prep_oracle as oo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,19 +240,15 @@ def test_ocean_biogeochemistry_fluxes_zeroed_but_not_scaled_are_caught(monkeypat
     from woof.hex.mpas_seaice import coupling_prep_v842 as cpl
     real = cpl._bgc_ocean_fluxes
 
-    def unscaled(bgc, area, n_cells_solve, n_aggregate):
-        real(bgc, area, n_cells_solve, n_cells_solve)
+    def unscaled(bgc, area, n_cells_solve, n_aggregate, dust=None):
+        real(bgc, area, n_cells_solve, n_cells_solve, dust)
 
     monkeypatch.setattr(cpl, "_bgc_ocean_fluxes", unscaled)
     assert _bgc_mismatches(precision, "biogeochemistry/oceanNitrateFlux") > 0
 
 
 def _oracle_toolchain() -> tuple[str, Path] | None:
-    source = os.environ.get("WOOF_MPAS_V842_SOURCE")
-    gfortran = os.environ.get("GFORTRAN") or shutil.which("gfortran")
-    if not source or not gfortran or not Path(source, "src", "core_seaice").is_dir():
-        return None
-    return gfortran, Path(source)
+    return _oracle_toolchains.mpas_v842("core_seaice")
 
 
 @pytest.mark.skipif(_oracle_toolchain() is None,

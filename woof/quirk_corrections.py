@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ12
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -145,6 +145,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the diffusion metrics take the true terrain slope at a periodic axis's seam on the top w level, "
         "where WRF keeps a cold zero",
         active=lambda get: int(get("diff_opt")) in (1, 2)),
+    QuirkCorrection(
+        "pd_adv_west_courant", "wrf", False, True, "moist_adv_opt = 1, specified or nested",
+        "the positive-definite transport's west face of a bounded x axis forms its Courant number "
+        "in every other face's order, ru*dt/dx/mu, not WRF's (ru/mu)*dt/dx",
+        active=lambda get: int(get("moist_adv_opt")) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -164,6 +169,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "woof_redi_k33", "mpas_ocean", "v842", "kappa", "config_use_Redi",
         "Redi's vertical diffusion adds config_Redi_kappa * k33 (a diffusivity), not the bare slope k33"),
+    QuirkCorrection(
+        "woof_kpp_surface_flux_time_level", "mpas_ocean", "level1", "current", "config_use_cvmix_kpp",
+        "KPP's non-local surface fluxes read the active tracers at the current time level, not at time "
+        "level 1 (finding FQ14)"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
@@ -211,6 +220,15 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "zap_snow_area", "mpas_seaice", False, True, "vertical tracers with the ITD cleanup (zap_small_areas)",
         "zap_small_areas hands zap_snow the category's area, so the snow surface layer's tracer reaches oceanBioFluxes"),
+    QuirkCorrection(
+        "zaero_snow_scavenging", "mpas_seaice", False, True, "z-aerosols",
+        "each z-aerosol is scavenged from the melting snow with its own coefficient, not the table's first"),
+    QuirkCorrection(
+        "shortwave_bio_grid", "mpas_seaice", False, True, "shortwave bioabsorption of the z-aerosols",
+        "the z-aerosols are remapped onto the shortwave grid from the biology interface grid"),
+    QuirkCorrection(
+        "total_chlorophyll", "mpas_seaice", False, True, "vertical biochemistry",
+        "totalChlorophyll sums each category's chlorophyll once, not the running total per category"),
     # MPAS-Seaice v8.4.2 velocity solver set-up (woof.hex.mpas_seaice.timestep_v842)
     QuirkCorrection(
         "planar_metric_terms", "mpas_seaice_velocity", False, True, "variational basis on a planar mesh",

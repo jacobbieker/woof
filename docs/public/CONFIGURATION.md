@@ -410,7 +410,8 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     noah_smc_floor_booking  thompson_rain_snow_closure  rrtmg_lw_model_top
     thompson_lamc_updated_rc  noah_land_ice_rain_runoff
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
-    diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  woof_quirk_corrections
+    diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
+    woof_quirk_corrections
     mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
     obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
     obstacle_wall_z0  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
@@ -640,6 +641,22 @@ is filled too, which is what the engine ran before the option existed; off,
 and in exact mode, the seam is WRF's word for word. Bounded axes and other
 `diff_opt` values do not read it. It is not a WRF namelist key; set it in
 the TOML.
+`pd_adv_west_courant` (default `true`; finding FQ13) is a correction to the
+positive-definite transport (`moist_adv_opt = 1`) on a specified or
+nested domain (woof runs no PD transport on an open axis), per domain on
+the same terms. WRF's
+`advect_scalar_pd` (`module_advect_em.F`, `i == ids+1`) forms the Courant
+number of the second-order west face as `(ru/mu)*dt/dx`, where every other
+face, the east one included, forms `ru*dt/dx/mu`; WRFPLUS's TL/AD repeats
+it. The two round differently, so in those builds a mirrored flow is not
+advected as the mirror. With `true` the west face takes every face's
+order, in the strict primal and the WRFPLUS PD TL/AD together; the key is
+scoped by `moist_adv_opt`, so on such a domain the scalar, tracer, chem and
+TKE PD launches take the same order, and with `moist_adv_opt` other than 1
+they keep WRF's. Off, and in exact mode, the face is WRF's
+word for word. The default build's face never carried WRF's order, so only
+a strict `GPUWM_WRF_EXACT=1` build and the TL/AD move. A periodic x axis
+does not read it. It is not a WRF namelist key; set it in the TOML.
 
 `thompson_lamc_updated_rc` (default `true`; finding FQ7) is a correction to
 the aerosol-aware Thompson's cloud-water balance (`mp_physics = 28` or `38`,
@@ -713,18 +730,18 @@ They follow the physics mode: unset, every correction is on in correct
 mode (the default) where its scheme runs, and off in exact mode, where the
 run is the WRF / MPAS oracle's arithmetic word for word (parity tests run
 there). On the WRF route exact mode is a strict `GPUWM_WRF_EXACT=1`
-process, or every correct-mode key set `false` (the twelve WRF-route keys
-below are correct-mode findings FQ1-FQ12, in the table under "Correct
+process, or every correct-mode key set `false` (the thirteen WRF-route keys
+below are correct-mode findings FQ1-FQ13, in the table under "Correct
 mode"); on the hex door it is `--physics-mode exact`; in an MPAS-Ocean,
 MALI or MPAS-Seaice config dict it is `config_physics_mode = 'exact'`.
 A correction's own key, when set, wins over the mode, which is how one is
 turned off in correct mode or on in exact mode. `"all"` and `"none"` turn
 every correction on and off whatever the mode; a key set the other way
 next to `"all"` is refused by name, and a key set next to `"none"` wins. A correction whose scheme the run does
-not carry is inert. Per domain, like the corrections. The same key works
+not carry is inert. Per domain. The same key works
 in the MPAS config dicts, and the hex door takes it as
 `--quirk-corrections all|none`. The MPAS-Seaice corrections are names: with the umbrella unset, the
-names given in `woof_v842_corrections` are the whole set (so naming fewer
+names given in `woof_v842_corrections` are the whole set (naming fewer
 turns the others off), and the seaice velocity set-up's named corrections
 likewise. In correct mode, or under `"all"`, these are on:
 
@@ -741,8 +758,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `mynn_sfclay_q2_land_cap = true`
   (`sf_sfclay_physics = 5` with `mynn_sfclay_variant = "wrf_461"`),
   `kf_capped_downdraft_rain_floor = true`
-  (`cu_physics = 1`, `10` or `11`) and `diff_metrics_seam_slope = true`
-  (where WRF's mixing package runs on a periodic axis).
+  (`cu_physics = 1`, `10` or `11`), `diff_metrics_seam_slope = true`
+  (where WRF's mixing package runs on a periodic axis) and
+  `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -755,7 +773,7 @@ likewise. In correct mode, or under `"all"`, these are on:
 - MPAS-Ocean: `woof_land_ice_isomip_freezing_salinity =
   'boundary_layer_salinity'`, `woof_bottom_drag_dry_edges = 'skip'`,
   `woof_rayleigh_bottom_friction = 'corrected'` and `woof_redi_k33 =
-  'kappa'`.
+  'kappa'` and `woof_kpp_surface_flux_time_level = 'current'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -763,11 +781,18 @@ likewise. In correct mode, or under `"all"`, these are on:
   `set_sfcflux_order`, `ice_velocity_at_cell`,
   `ccsm3_absorbed_solar_layers`, `dedd_zero_volume_ice`,
   `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
-  `bgc_snow_new_category`, `subcycle_snow_ice_tracers` and `zap_snow_area`.
+  `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
+  `zaero_snow_scavenging`, `shortwave_bio_grid` and `total_chlorophyll`.
 - MPAS-Seaice velocity solver set-up (the time step's
   `basis_corrections` / `weak_corrections` names): `planar_metric_terms`
-  and `periodic_local_coords` (variational basis; each acts only on a
-  planar or periodic mesh) and `weak_ridge_delta` (weak stress divergence).
+  and `periodic_local_coords` (variational basis; planar or periodic mesh only) and `weak_ridge_delta` (weak stress divergence).
+
+`woof_kpp_surface_flux_time_level` (MPAS-Ocean, `config_use_cvmix_kpp`;
+finding FQ14) is `'current'` in correct mode: KPP's non-local surface fluxes
+read the active tracers at the current time level. v8.4.2's
+`ocn_compute_KPP_input_fields` reads time level 1 whatever the current level
+is (`'level1'`, exact mode). `config_use_cvmix_kpp` with `config_use_cvmix`
+off is refused by name: v8.4.2 silently ignores KPP there.
 
 `mynn_sfclay_psih_zolzt` (default `true`; finding FQ3) is a correction to the
 MYNN surface layer's 2 m and 10 m diagnostics (`sf_sfclay_physics = 5`,
@@ -925,7 +950,7 @@ wrong answer reported as a success. Put them in `[shared]`.
 | `rdlai2d` | `rdlai2d` | false | bool | Prescribed LAI for Noah and RUC; the HRRR configuration recipe selects true |
 | `opt_thcnd` | `opt_thcnd` | 1 | 1, 2 | Noah soil thermal conductivity (Johansen/McCumber-Pielke) |
 | `slope_rad` | `slope_rad` | 0 | 0, 1 | per-domain. WRF v4.7.1's slope-dependent surface shortwave: the land surface receives the flux on the local slope (direct beam by slope and aspect, diffuse part unchanged), and SWNORM is written. Needs a longwave, a shortwave and a land-surface scheme, as in WRF. Refused on moving nests and streamed tiles |
-| `topo_shading` | `topo_shading` | 0 | 0, 1 | per-domain, with `slope_rad = 1`. WRF's terrain shadowing: a column in a neighbour's shadow gets the diffuse part only |
+| `topo_shading` | `topo_shading` | 0 | 0, 1 | per-domain, with `slope_rad = 1`. WRF's terrain shadowing: a column in a neighbour's shadow gets the diffuse part only. On a hex mesh (WOOF column route, spherical meshes) the search steps along the sun azimuth at the cell's mean neighbour spacing and interpolates the terrain on the mesh's triangles (`woof/hex/topo_shading.py`) |
 | `shadlen` | `shadlen` | 25000.0 | > 0, metres | how far the shadow search looks (`[shared]` only) |
 | `swint_opt` | `swint_opt` | 0 | 0, 1 | `[shared]` only (one value for the run, as in WRF). 1 is WRF's shortwave interpolation between radiation calls, as operational HRRR runs it: each radiation call fits the column's surface direct and global shortwave as a power of the solar zenith cosine, and every step rewrites SWDOWN, SWDDIR, SWDDIF, SWDDNI and GSW at the current sun, night columns zero. Needs the RRTMG shortwave (`ra_sw_physics = 4`). 0 holds the radiation call's fluxes for the whole interval. Checkpoints bind it; prepared bundles do not |
 | `aer_opt` | `aer_opt` | 0 | 0, 1, 2, 3 | `[shared]` only. Active values require legacy RRTMG shortwave (`ra_sw_physics = 4`, `ra_rrtmg_variant = "rrtmg_legacy"`). 1 uses the six-type Tegen aerosol climatology and is restricted to the root domain; resident nests are refused until domain-1 `aerod` forcing is routed to children. 2 uses prescribed aerosol optical properties; gridded options require auxiliary input 15. 3 uses Thompson water- and ice-friendly aerosol numbers and requires `mp_physics = 28`. Checkpoints bind it; prepared bundles do not |
@@ -979,7 +1004,7 @@ for the retained proof and the limits of the forecast evidence.
 ### Correct mode (`[shared]`)
 
 Correct mode is the default. It fixes defects that WRF itself carries
-(water budgets, and the fork's quirk ledger FQ1-FQ12, see
+(water budgets, and the fork's quirk ledger FQ1-FQ13, see
 `woof_quirk_corrections`), one key per scheme, each `true` by default and read only by the
 schemes named in its row. Setting a key to `false` in `[shared]` runs that
 scheme's WRF-matched arithmetic. Strict WRF mode (`GPUWM_WRF_EXACT=1`)
@@ -1009,6 +1034,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `mynn_sfclay_q2_land_cap` | MYNN surface layer (`sf_sfclay_physics = 5`, `mynn_sfclay_variant = "wrf_461"`) | FQ10 | the 1.05 times lowest-level cap on the 2 m mixing ratio runs over land only, as the surface driver's does, not over water |
 | `kf_capped_downdraft_rain_floor` | Kain-Fritsch eta, KF-CuP and MSKF (`cu_physics = 1, 10, 11`) | FQ11 | the capped downdraft's rain flux `TRPPT - TDER` is floored at zero, so `RAINCV` is never negative |
 | `diff_metrics_seam_slope` | WRF's mixing package on a periodic axis | FQ12 | the top w level's coordinate slope at a periodic seam is filled like every other column's, not left at zero |
+| `pd_adv_west_courant` | positive-definite transport (`moist_adv_opt = 1`) on a specified or nested domain | FQ13 | the second-order west face forms its Courant number as `ru*dt/dx/mu`, as every other face does, not `(ru/mu)*dt/dx` |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.
