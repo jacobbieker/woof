@@ -4011,11 +4011,13 @@ On the same route, `&diagnostics config_lightning_option` 1, 2 or 3 (with WRF's
 runs the WRF route's lightning launcher per mesh column
 (`woof/hex/mpasdiag/lightning_diag_v842.py`) and writes `ic_flashcount`,
 `cg_flashcount`, `ic_flashrate`, `cg_flashrate` and, for option 3, `lpi` to
-the diagnostics stream. PR92 (1, 2) reads the 10 cm reflectivity that
-Thompson's own radar operator gives on each lightning step's end state, and the
-mesh is one WRF patch for the convective-cell statistics. Option 11, PR92 with
-WSM6, LPI without graupel, `iccg_method = 4` and multi-rank meshes are refused
-by name.
+the diagnostics stream. PR92 (1, 2) reads the 10 cm reflectivity that the
+scheme's own radar operator gives on each lightning step's end state (Thompson's
+`calc_refl10cm`, or WSM6's `refl10cm_wsm6` with the run's native constants, which
+equals the WRF route's WSM6 reflectivity word for word), and the mesh is one WRF
+patch for the convective-cell statistics. Option 11, PR92 without a radar
+operator (`mp_kessler`), LPI without graupel, `iccg_method = 4` and multi-rank
+meshes are refused by name.
 
 `&diagnostics config_hailcast_opt` (with `config_haildt`, WRF's default 0 =
 every step, and `config_hailcast_version`, `wrf_461` by default) runs the WRF
