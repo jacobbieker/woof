@@ -6963,7 +6963,7 @@
    },
    {
     "file": "woof/hex/obstacles.py",
-    "sha256": "59eae00af0eb68768cfdca9f136076179bfef8560fb1a4f7ef59fa529ebe889b"
+    "sha256": "55b72e5ea40c57ab6dddf8f67948f4a7b01c4a02ecd572bc1a7521abdc9fcdaf"
    },
    {
     "file": "woof/hex/ocean_mixed_layer.py",
@@ -9509,7 +9509,7 @@
    },
    {
     "file": "woof/hex/obstacles.py",
-    "sha256": "38224b931e56b625af0798e021b52142d7c1995ef3d1c3a106d606f8d2b05461"
+    "sha256": "55b72e5ea40c57ab6dddf8f67948f4a7b01c4a02ecd572bc1a7521abdc9fcdaf"
    },
    {
     "file": "woof/hex/partition_overlap_v841.py",
