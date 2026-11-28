@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6887,
+  "site_count": 6888,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6820
+    "prose": 6821
   },
   "sites": [
     {
@@ -19801,6 +19801,17 @@
       "kind": "prose",
       "anchor": "subnormals would otherwise show up only far downstream.",
       "anchor_sha256": "d5349cd99a1ccac0b1e0989b8107af1883431e73f7f1e490bbb47ba374cf2d2a",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_moist_species_batch.py",
+      "line": 35,
+      "kind": "prose",
+      "anchor": "fixed tendencies, over hostile words (subnormals, signed zeros, NaN",
+      "anchor_sha256": "310cddb33bcec59cd81f313dae8f5d50bcf57d9756a540b52debaec7cd195005",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
