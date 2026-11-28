@@ -55,7 +55,7 @@ def test_strongest_of_several_trapping_layers():
     assert out['n_trapping_layers'][0] == 2
     assert out['trap_base_lowest'][0] == 100.0
     # Layer one: 310 -> 305 (M_top 305, base 50 m, strength 5).
-    # Layer two: 330 -> 315 (M_top 315, base 0.. interpolated, strength 15).
+    # Layer two: 330 -> 315 (M_top 315, base interpolated between 300 and 400 m, strength 15).
     assert out['duct_top'][0] == 600.0
     assert out['duct_strength'][0] == pytest.approx(15.0)
     assert out['duct_type'][0] == 2
@@ -206,3 +206,16 @@ def test_cli_refuses_when_no_frames(tmp_path, capsys):
     from woof.cli import main
     assert main(['ducting', str(tmp_path), '--out', str(tmp_path / 'o')]) != 0
     assert 'no wrfout frames' in capsys.readouterr().err
+
+
+def test_cli_refuses_two_runs_with_the_same_domain_and_time(tmp_path, capsys):
+    from woof.cli import main
+    for run in ('run-a', 'run-b'):
+        folder = tmp_path / run
+        folder.mkdir()
+        _write_wrfout(folder / 'wrfout_d01_2000-01-01_00_00_00', np.zeros((6, 3, 4)))
+    out = tmp_path / 'out'
+    assert main(['ducting', str(tmp_path), '--out', str(out)]) != 0
+    err = capsys.readouterr().err
+    assert 'ducts_d01_20000101T000000.nc' in err and 'run-a' in err and 'run-b' in err
+    assert len(list(out.glob('ducts_*.nc'))) == 1    # the first frame, not overwritten

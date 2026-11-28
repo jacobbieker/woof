@@ -214,7 +214,7 @@ def find_frames(paths, pattern='wrfout_d*'):
     return sorted(files, key=lambda p: (parse_frame_name(p) or (0, ''), str(p)))
 
 
-def process_frame(path, out_dir, max_height=3000.0, geojson=None, sea_only=False):
+def process_frame(path, out_dir, max_height=3000.0, geojson=None, sea_only=False, taken=None):
     """Write one frame's duct fields; return its summary row and file."""
     from netCDF4 import Dataset
     parsed = parse_frame_name(path)
@@ -239,6 +239,11 @@ def process_frame(path, out_dir, max_height=3000.0, geojson=None, sea_only=False
     fields = diagnose_ducts(m, z, max_height)
     mask = region_mask(lon, lat, geojson, landmask, sea_only)
     target = Path(out_dir) / f'ducts_d{domain:02d}_{when.replace("-", "").replace(":", "")}.nc'
+    if taken is not None:
+        if target.name in taken:
+            raise ValueError(f'{path} and {taken[target.name]} are both domain {domain} at {when}; '
+                             f'they would share {target.name}. Pass one run folder per call.')
+        taken[target.name] = path
     with Dataset(target, 'w') as out:
         out.createDimension('south_north', lat.shape[0])
         out.createDimension('west_east', lat.shape[1])
@@ -284,9 +289,9 @@ def main(args):
     if not files:
         raise ValueError('no wrfout frames found under ' + ', '.join(map(str, args.paths)))
     args.out.mkdir(parents=True, exist_ok=True)
-    rows = []
+    rows, taken = [], {}
     for path in files:
-        row, target = process_frame(path, args.out, args.max_height, geojson, args.sea_only)
+        row, target = process_frame(path, args.out, args.max_height, geojson, args.sea_only, taken)
         rows.append(row)
         print(f'{target.name}: any {row["any_duct_pct"]:.1f}% surface {row["surface_duct_pct"]:.1f}% '
               f'elevated {row["elevated_duct_pct"]:.1f}%')
