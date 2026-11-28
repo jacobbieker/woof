@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import os
 import platform
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -55,6 +54,7 @@ import numpy as np
 import pytest
 
 from conftest import requires_gpu
+import _oracle_toolchains
 from woof.hex.mpas_seaice import column_bgc_v842 as cbgc
 from woof.hex.mpas_seaice import column_therm_v842 as ct
 from woof.hex.mpas_seaice import column_v842 as cv
@@ -231,7 +231,7 @@ def test_gpu_matches_the_oracle_word_for_word(glibc239, which):
 def _mutated(monkeypatch, module, original, mutated):
     source = module.module_source
     assert source(7, 7).count(original) == 1
-    monkeypatch.setattr(module, "module_source", lambda nil, nbl: source(nil, nbl).replace(original, mutated))
+    monkeypatch.setattr(module, "module_source", lambda *a: source(*a).replace(original, mutated))
     module._module_on.cache_clear()
 
 
@@ -277,11 +277,7 @@ def test_dropping_the_max_salinity_stop_is_caught(monkeypatch):
 
 
 def _oracle_toolchain() -> tuple[str, Path] | None:
-    source = os.environ.get("WOOF_MPAS_V842_SOURCE")
-    gfortran = os.environ.get("GFORTRAN") or shutil.which("gfortran")
-    if not source or not gfortran or not Path(source, "src", "core_seaice").is_dir():
-        return None
-    return gfortran, Path(source)
+    return _oracle_toolchains.mpas_v842("core_seaice")
 
 
 @pytest.mark.skipif(_oracle_toolchain() is None or platform.machine() != "x86_64"
@@ -290,14 +286,20 @@ def _oracle_toolchain() -> tuple[str, Path] | None:
                            "PROVENANCE.md); it needs gfortran (pixi -e mpas-oracle) and WOOF_MPAS_V842_SOURCE")
 @pytest.mark.parametrize("which, patch", [("zsal", ""), ("zsal_solve", "zsal_solve"), ("zsal_carry", ""),
                                           ("zsal_solve_carry", "zsal_solve"), ("nonreactive", ""),
-                                          ("nonreactive_carry", ""), ("nonreactive_step", "")])
+                                          ("nonreactive_carry", ""), ("nonreactive_step", ""), ("zaero", ""),
+                                          ("zaero_carry", ""), ("zaero_step", ""), ("zaero_shortwave", ""),
+                                          ("algae", ""), ("algae_carry", "")])
 def test_the_oracle_rebuilt_here_writes_the_fixture(tmp_path, which, patch):
     gfortran, source = _oracle_toolchain()
     fixture = {"zsal": INERT, "zsal_solve": SOLVE, "zsal_carry": co.BGC_ZSAL_CARRY_FIXTURE_DIR,
                "zsal_solve_carry": co.BGC_ZSAL_SOLVE_CARRY_FIXTURE_DIR,
                "nonreactive": co.BGC_NONREACTIVE_FIXTURE_DIR,
                "nonreactive_carry": co.BGC_NONREACTIVE_CARRY_FIXTURE_DIR,
-               "nonreactive_step": co.BGC_NONREACTIVE_STEP_FIXTURE_DIR}[which]
+               "nonreactive_step": co.BGC_NONREACTIVE_STEP_FIXTURE_DIR, "zaero": co.BGC_ZAERO_FIXTURE_DIR,
+               "zaero_carry": co.BGC_ZAERO_CARRY_FIXTURE_DIR,
+               "zaero_step": co.BGC_ZAERO_STEP_FIXTURE_DIR,
+               "zaero_shortwave": co.BGC_ZAERO_SW_FIXTURE_DIR, "algae": co.BGC_ALGAE_FIXTURE_DIR,
+               "algae_carry": co.BGC_ALGAE_CARRY_FIXTURE_DIR}[which]
     subprocess.run(["bash", str(ROOT / "tools" / "mpas_seaice_oracle" / "build.sh"), str(source),
                     str(tmp_path / "build")], check=True,
                    env={**os.environ, "GFORTRAN": gfortran, "WOOF_ORACLE_PATCH": patch})

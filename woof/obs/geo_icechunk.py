@@ -267,13 +267,20 @@ def _open_snapshot(repo, label: str, time_name: str = "t"):
                            + "; ".join(problems))
 
 
+_J2000_MAX_MS = 3.2e14
+
+
 def _j2000(seconds, epoch: datetime = J2000, unit_s: float = 1.0, floor: float = 0.0) -> np.ndarray:
     """Time values (J2000 seconds by default) to datetime64[ms]; NaT where not finite or <= ``floor``."""
 
     s = np.asarray(seconds, dtype="f8")
     out = np.full(s.shape, np.datetime64("NaT", "ms"), dtype="datetime64[ms]")
-    ok = np.isfinite(s) & (s > floor)
-    out[ok] = np.datetime64(epoch.replace(tzinfo=None), "ms") + (s[ok] * unit_s * 1000).astype("timedelta64[ms]")
+    with np.errstate(over="ignore", invalid="ignore"):
+        ms = s * unit_s * 1000.0
+    # A fill value (1e30, 3.4e38) or a corrupt time word is NaT, not an OverflowError out of the
+    # int64 millisecond add: keep to the span a calendar year 1..9999 can name (~3.2e14 ms).
+    ok = np.isfinite(s) & (s > floor) & (np.abs(ms) < _J2000_MAX_MS)
+    out[ok] = np.datetime64(epoch.replace(tzinfo=None), "ms") + ms[ok].astype("timedelta64[ms]")
     return out
 
 

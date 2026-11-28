@@ -143,6 +143,7 @@ def test_a_launch_that_may_not_touch_the_card_says_which_switch_forbids_it(
     # probe misjudged; the probe never ran, the environment forbade it.
     from woof import go_cli
 
+    monkeypatch.setattr(doctor, "_backend_requested", lambda: "cuda")
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
     with pytest.raises(go_cli.GoRefusal) as refused:
         go_cli._require_forecast_device()
@@ -247,3 +248,32 @@ def test_declared_free_requires_a_real_positive_quantity(tmp_path, value):
 def test_allocation_measurement_cannot_use_declared_memory(tmp_path, option):
     with pytest.raises(ValueError, match="--alloc measures"):
         pf.check_main(_args(tmp_path, "--alloc", option, "12"))
+
+
+def test_a_metal_launch_is_judged_by_the_metal_probe_not_nvrtc(monkeypatch):
+    # `woof go` on Apple silicon used to refuse at the NVRTC header probe,
+    # which has no Metal branch; the Metal runtime probe is its readiness.
+    from woof import go_cli
+
+    monkeypatch.delenv("GPUWM_NO_LOCAL_GPU", raising=False)
+    monkeypatch.setattr(doctor, "_backend_requested", lambda: "mlx")
+    monkeypatch.setattr(doctor, "_cuda_headers_check", lambda **_kw: pytest.fail(
+        "the NVRTC probe ran for a Metal launch"))
+    monkeypatch.setattr(doctor, "_metal_runtime_check", lambda: doctor.Check(
+        "mlx (Apple GPU runtime)", "verified", "ok", brief="Metal ok"))
+    go_cli._require_forecast_device()
+    monkeypatch.setattr(doctor, "_metal_runtime_check", lambda: doctor.Check(
+        "mlx (Apple GPU runtime)", "missing", "probe failed",
+        brief="Metal probe failed", action="pixi install -e mlx"))
+    with pytest.raises(go_cli.GoRefusal) as refused:
+        go_cli._require_forecast_device()
+    assert "GPU readiness is missing" in str(refused.value).splitlines()[0]
+    # The switch that forbids the card still refuses by name, untouched.
+    monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
+    monkeypatch.setattr(doctor, "_cuda_headers_check",
+                        lambda **_kw: doctor.Check("CUDA kernel headers", "info",
+                                                   "not judged", brief="device not touched",
+                                                   blocking=False))
+    with pytest.raises(go_cli.GoRefusal) as refused:
+        go_cli._require_forecast_device()
+    assert "GPUWM_NO_LOCAL_GPU is set" in str(refused.value).splitlines()[0]

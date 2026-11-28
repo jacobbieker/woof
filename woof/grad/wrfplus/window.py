@@ -109,8 +109,13 @@ def lbc_from_ends(start: dict, end: dict, seconds: float) -> dict:
     form): the value is ``start`` and the tendency ``(end - start) /
     seconds``, as WRF's ``bt`` ties to the next record.  ``seconds`` is
     the interval's length (``Window.lbc_seconds``).  Without ``var4d_lbc``
-    WRFDA perturbs the start only and keeps the tendency: pass the value
-    tables alone in ``dx0`` (the ``_t`` tables then start at zero)."""
+    WRFDA does not keep the tendency: it sets each tendency table to
+    ``(0 - start) / seconds`` (``da_transfer_xatowrftl_lbc.inc``,
+    ``g_stuff_bdytend`` with ``temp2 = 0`` outside the ``var4d_lbc`` IF;
+    called from ``da_transform_vtoy.inc:75``), so the boundary
+    perturbation decays to zero over the interval.  That is this function
+    with ``end`` all zeros (``woof.da.var.window4d.lbc_tl`` / ``lbc_ad``
+    do it for the 4D-Var lane)."""
     if set(start) != set(end):
         raise ValueError(f"start and end name other tables: {sorted(set(start) ^ set(end))}")
     out = {}
@@ -140,17 +145,19 @@ class Window:
     """``nsteps`` strict steps of ``cfg`` from ``state`` (a DomainState at
     the window start; a cold state diagnoses on its first step), in
     ``dtype`` (binary64 for the 4D-Var lane, binary32 to reproduce the
-    primal's words)."""
+    primal's words).  ``physics="wrfplus"`` runs ``cfg``'s physics as
+    WRFDA's TL and AD models do (:func:`model.step_geometry`)."""
 
     def __init__(self, state, cfg, nsteps: int, *, dtype=np.float64,
-                 checkpoint_every: int = 1):
+                 checkpoint_every: int = 1, physics: str | None = None):
         if nsteps < 1:
             raise ValueError(f"nsteps must be >= 1, got {nsteps}")
         if checkpoint_every < 1:
             raise ValueError(f"checkpoint_every must be >= 1, got {checkpoint_every}")
         self.nsteps = int(nsteps)
         self.every = int(checkpoint_every)
-        self.geoms = M.step_geometries(state, cfg, self.nsteps)
+        self.physics = physics
+        self.geoms = M.step_geometries(state, cfg, self.nsteps, physics=physics)
         self.inputs = M.step_inputs(self.geoms[0])
         self.params = M.step_parameters(self.geoms[0])
         #: the boundary interval's length (lbc_from_ends), specified only
@@ -158,7 +165,7 @@ class Window:
         if self.params:
             iv = state.lateral_boundaries.interval_at(state.elapsed_seconds)
             self.lbc_seconds = float(iv.end_seconds - iv.start_seconds)
-        self._start = M.run_state(state, cfg, dtype)
+        self._start = M.run_state(state, cfg, dtype, physics=physics)
         self._scratch = None
         self._mutable = self._written_names()
         missing = set(self.inputs) - set(self._mutable)
@@ -278,7 +285,7 @@ class Window:
         """A trajectory entry from a DomainState (a woof forecast's state
         after some steps), in the window's dtype: its STEP_INPUTS as
         :func:`model.run_state` reads them."""
-        x = M.run_state(state, cfg, self._start["u"].dtype)
+        x = M.run_state(state, cfg, self._start["u"].dtype, physics=self.physics)
         return _copy(self._inputs(x))
 
     # --------------------------------------------------------------------- TL

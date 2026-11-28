@@ -105,6 +105,10 @@ _W_SCALES = {
     "mup": (0.0, 200.0), "u_pp": (0.0, 1.0), "v_pp": (0.0, 1.0),
     "ht": (500.0, 100.0), "mub2d": (9.0e4, 2e3), "cqw": (1.0, 0.01),
 }
+#: The damper's reference w (uncoupled, m/s; times c1f mut + c2f ~ 9e4 it
+#: is comparable with the coupled w_pp above).  Drawn after every other
+#: field, so the earlier draws (and the fixtures made from them) stand.
+_W_REF = (0.0, 1e-5)
 
 
 def w_geometry(nz=7, ny=8, nx=9, **overrides) -> WGeometry:
@@ -151,6 +155,7 @@ def w_trajectory(geom: WGeometry, seed: int, dtype=np.float64, *,
         out["c1h"], out["c2h"] = np.ones(nz), np.zeros(nz)
         out["c1f"], out["c2f"] = np.ones(nz + 1), np.zeros(nz + 1)
     _msf(out, rng, shapes, ("msft",), geom.has_msf)   # last: earlier draws unchanged
+    out["w"] = _W_REF[0] + _W_REF[1] * rng.standard_normal(shapes["w"])
     return {k: np.ascontiguousarray(v, dtype=dtype) for k, v in out.items()}
 
 
@@ -160,8 +165,8 @@ def w_perturbation(geom: WGeometry, seed: int, dtype=np.float64) -> dict:
     shapes = w_shapes(geom)
     names = W_STATE + W_ACTIVE
     return {n: np.ascontiguousarray(
-        _W_SCALES.get(n, (0.0, 1.0))[1] * rng.standard_normal(shapes[n]),
-        dtype=dtype) for n in names}
+        (_W_REF if n == "w" else _W_SCALES.get(n, (0.0, 1.0)))[1]
+        * rng.standard_normal(shapes[n]), dtype=dtype) for n in names}
 
 
 # calc_coef_w: full pressure and inverse density of a column.
@@ -326,11 +331,16 @@ def ss_perturbation(geom: SSGeometry, seed: int, dtype=np.float64) -> dict:
 
 # One acoustic substep (advance_uv -> advance_mu_t -> advance_w) on the
 # strict primal's names: periodic (spec_zone 0), msf 1, shared dtau and
-# off-centring, so the three operators see one consistent state.
+# off-centring, so the three operators see one consistent state.  With
+# ``emdiv`` advance_uv adds the external-mode filter of the mudf the
+# previous substep's advance_mu_t wrote.
 def substep_geometries(nz=7, ny=8, nx=9, *, base3d=1, top_lid=0,
-                       smdiv=0.1) -> tuple:
-    return (uv_geometry(nz, ny, nx, base3d=base3d, top_lid=top_lid,
-                        smdiv=smdiv),
+                       smdiv=0.1, emdiv=0.0) -> tuple:
+    uvg = uv_geometry(nz, ny, nx, base3d=base3d, top_lid=top_lid, smdiv=smdiv)
+    if emdiv:
+        uvg = uv_geometry(nz, ny, nx, base3d=base3d, top_lid=top_lid, smdiv=smdiv,
+                          use_emdiv=1, xscale=-emdiv / uvg.rdx, yscale=-emdiv / uvg.rdy)
+    return (uvg,
             mt_geometry(nz, ny, nx),
             w_geometry(nz, ny, nx, base3d=base3d, top_lid=top_lid))
 
@@ -584,7 +594,11 @@ def stage_trajectory(geom: StageGeometry, seed: int, dtype=np.float64, *,
                         AT_ALIAS))
     out.update(ss_trajectory(geom.ss, seed + 6, dtype, hybrid=hybrid))
     out.update(cw_trajectory(geom.cw, seed + 7, dtype, hybrid=hybrid))
-    out.update(substep_trajectory(geom.substep, seed, dtype, hybrid=hybrid))
+    # The damper's reference w is small_step's w (the strict primal's
+    # state.w through the loop), so ss_trajectory's draw stands.
+    sub = substep_trajectory(geom.substep, seed, dtype, hybrid=hybrid)
+    sub.pop("w")
+    out.update(sub)
     for n in ("phb", "alb", "pb", "muts", "c3h", "c4h", "c3f", "c4f"):
         out[n] = prp[n]
     out["dnw"] = np.ascontiguousarray(1.0 / out["rdnw"], dtype=dtype)
@@ -606,7 +620,9 @@ def stage_perturbation(geom: StageGeometry, seed: int, dtype=np.float64) -> dict
     out.update(at_perturbation(geom.at, seed + 5, dtype))
     out.update(ss_perturbation(geom.ss, seed + 6, dtype))
     out.update(cw_perturbation(geom.cw, seed + 7, dtype))
-    out.update(substep_perturbation(geom.substep, seed, dtype))
+    sub = substep_perturbation(geom.substep, seed, dtype)
+    sub.pop("w")
+    out.update(sub)
     return {n: out[n] for n in stage_active(geom)}
 
 
@@ -1144,6 +1160,82 @@ def su_perturbation(geom, seed: int, dtype=np.float64) -> dict:
                                     dtype=dtype) for n in su_active(geom)}
 
 
+def pd_geometry(nz=7, ny=8, nx=9, **overrides):
+    """A species' positive-definite final stage; ``spec`` bounds both axes
+    with a one-point ring, as a specified domain runs it."""
+    from .pdadv import PDGeometry
+    base = dict(nz=nz, ny=ny, nx=nx, dx=3000.0, dy=2500.0, dt=12.0)
+    if overrides.get("spec"):
+        base.update(spec_zone=1)
+    base.update(overrides)
+    return PDGeometry(**base)
+
+
+def pd_trajectory(geom, seed: int, dtype=np.float64, *, hybrid: bool = False,
+                  dry: float = 0.4, wind: float = 1.0) -> dict:
+    """Host base state of the PD stage: :func:`su_trajectory`'s, with a
+    fraction ``dry`` of near-empty time-t cells (q0 ~ 1e-5, where the
+    correction fluxes overdraw the upwind budget, so the limiter acts),
+    the stage's species a noisy copy of q0, and the carried acoustic
+    mass ``muts`` near mub + mup.  ``wind`` scales the mass fluxes: at
+    40 a share of the faces has a Courant number past 0.5, where
+    flux_upwind's clamp holds (and the flux depends on the face mass)."""
+    from .pdadv import pd_shapes
+    from .scalar import ScalarGeometry
+    sg = ScalarGeometry(geom.nz, geom.ny, geom.nx, 1.0 / geom.dx, 1.0 / geom.dy, geom.dt,
+                        vorder=geom.vorder, horder=geom.horder, open_x=geom.spec,
+                        open_y=geom.spec, spec=geom.spec, spec_zone=geom.spec_zone,
+                        has_msf=geom.has_msf, held=geom.held)
+    out = su_trajectory(sg, seed, np.float64, hybrid=hybrid)
+    rng = np.random.default_rng(seed + 7)
+    sh = pd_shapes(geom)
+    q0 = out["q0"]
+    mask = rng.random(sh["q0"]) < dry
+    q0[mask] = 1e-5 * (0.5 + rng.random(int(mask.sum())))
+    out["q"] = q0 + 1e-3 * rng.standard_normal(sh["q"])
+    if geom.held:
+        out["held"] = 1e-3 * rng.standard_normal(sh["held"])
+    out["muts"] = out["mub2d"] + out["mup"] + rng.standard_normal(sh["muts"])
+    for n in ("ru_m", "rv_m", "ww_m"):
+        out[n] = wind * out[n]
+    return {k: np.ascontiguousarray(v, dtype=dtype) for k, v in out.items()}
+
+
+def pd_perturbation(geom, seed: int, dtype=np.float64, traj=None) -> dict:
+    """:func:`su_perturbation`'s scales, ``muts`` as ``mup``, and with
+    ``traj`` the time-t species perturbed relative to itself (so a
+    small step keeps the empty cells' budgets on their branch)."""
+    from .pdadv import pd_active, pd_shapes
+    rng = np.random.default_rng(seed)
+    sh = pd_shapes(geom)
+    scales = dict(_SU_SCALES, muts=_SU_SCALES["mup"], held=1e-3)
+    out = {n: scales[n][1] * rng.standard_normal(sh[n]) if isinstance(scales[n], tuple)
+           else scales[n] * rng.standard_normal(sh[n]) for n in pd_active(geom)}
+    if traj is not None:
+        out["q0"] = 0.2 * np.asarray(traj["q0"], dtype=np.float64) * rng.standard_normal(sh["q0"])
+    return {n: np.ascontiguousarray(v, dtype=dtype) for n, v in out.items()}
+
+
+def pa_trajectory(geom, seed: int, dtype=np.float64, *, hybrid: bool = False,
+                  wind: float = 1.0) -> dict:
+    """The advection alone: :func:`pd_trajectory` with ``q0e`` the
+    time-t species (no source) and a zero tendency."""
+    tr = pd_trajectory(geom, seed, np.float64, hybrid=hybrid, wind=wind)
+    tr["q0e"] = tr.pop("q0")
+    tr["tend"] = np.zeros_like(tr["q"])
+    for n in ("mup", "held"):
+        tr.pop(n, None)
+    return {k: np.ascontiguousarray(v, dtype=dtype) for k, v in tr.items()}
+
+
+def pa_perturbation(geom, seed: int, dtype=np.float64, traj=None) -> dict:
+    from .pdadv import PA_ACTIVE
+    p = pd_perturbation(geom, seed, np.float64,
+                        traj=None if traj is None else {"q0": traj["q0e"]})
+    p["q0e"] = p.pop("q0")
+    return {n: np.ascontiguousarray(p[n], dtype=dtype) for n in PA_ACTIVE}
+
+
 def sf_geometry(nz=7, ny=8, nx=9, **overrides):
     from .scalar import SumfluxGeometry
     base = dict(nz=nz, ny=ny, nx=nx, nsub=4)
@@ -1411,3 +1503,295 @@ def h2_perturbation(geom, seed: int, dtype=np.float64) -> dict:
              "field": 0.4 if geom.row in ("t", "vt") else 6e-4}
     return {n: np.ascontiguousarray(scale[n] * rng.standard_normal(sh[n]), dtype=dtype)
             for n in h2_active(geom)}
+
+
+def kc_geometry(nz=7, ny=8, nx=9, **overrides):
+    from .diffusion import KCGeometry
+    base = dict(nz=nz, ny=ny, nx=nx, rdx=1.0 / 3000.0, rdy=1.0 / 2500.0, dx=3000.0,
+                dy=2500.0, c_s=0.25, dt=10.0, mix_upper_bound=0.1)
+    base.update(overrides)
+    return KCGeometry(**base)
+
+
+def _kc_wrap(n, bounded):
+    """Mass-point neighbours i + 1 as wrf_ix / wrf_iy read them."""
+    i = np.arange(n) + 1
+    return np.minimum(i, n - 1) if bounded else i % n
+
+
+def _kc_strain(geom, d11, d22, d12):
+    jp, ip = _kc_wrap(geom.ny, geom.boundary_y), _kc_wrap(geom.nx, geom.boundary_x)
+    cross = 0.25 * (d12 + d12[:, jp, :] + d12[:, :, ip] + d12[:, jp][:, :, ip])
+    return np.sqrt(0.25 * (d11 - d22) ** 2 + cross ** 2)
+
+
+def _kc_slopes(geom, ph):
+    """|zx| and |zy| averaged as smag2d_km's slope limiter (sx, sy before
+    rdzw and dxm), and rdzw, in binary64."""
+    nz, ny, nx = geom.nz, geom.ny, geom.nx
+    z = ph / 9.81
+    zx = np.zeros((nz + 1, ny, nx + 1))
+    for f in range(nx + 1):
+        if geom.boundary_x and f <= 0:
+            continue
+        g = min(f, nx - 1) if geom.boundary_x else f
+        a, b = (g % nx), ((g - 1) % nx)
+        zx[:, :, f] = geom.rdx * (z[:, :, a] - z[:, :, b])
+        if not geom.boundary_x and geom.seam_cold and f % nx == 0:
+            zx[nz, :, f] = 0.0
+    zy = np.zeros((nz + 1, ny + 1, nx))
+    for f in range(ny + 1):
+        if geom.boundary_y and f <= 0:
+            continue
+        g = min(f, ny - 1) if geom.boundary_y else f
+        a, b = (g % ny), ((g - 1) % ny)
+        zy[:, f, :] = geom.rdy * (z[:, a, :] - z[:, b, :])
+        if not geom.boundary_y and geom.seam_cold and f % ny == 0:
+            zy[nz, f, :] = 0.0
+    ax, ay = np.abs(zx), np.abs(zy)
+    sx = 0.25 * (ax[:-1, :, :-1] + ax[:-1, :, 1:] + ax[1:, :, :-1] + ax[1:, :, 1:])
+    sy = 0.25 * (ay[:-1, :-1, :] + ay[:-1, 1:, :] + ay[1:, :-1, :] + ay[1:, 1:, :])
+    rdzw = 1.0 / np.diff(z, axis=0)
+    return sx, sy, rdzw
+
+
+def _kc_inner(geom, shape):
+    inner = np.ones(shape, dtype=bool)
+    if geom.boundary_x:
+        inner[..., 0] = inner[..., -1] = False
+    if geom.boundary_y:
+        inner[..., 0, :] = inner[..., -1, :] = False
+    return inner
+
+
+def kc_trajectory(geom, seed: int, dtype=np.float64, *, hybrid: bool = False,
+                  steep: bool = False, stable: bool = False) -> dict:
+    """Host state of the diff_opt 2 coefficients (smag2d_km, calculate_N2,
+    smag_km): deformations spread over 1e-4 to 0.1 /s, winds of 10 m/s and
+    w of 0.5 m/s, a base geopotential rising 4e3 per level (``hybrid``
+    stretches it) over terrain (``steep``: slopes near 0.3, so smag2d_km's
+    alpha leaves its floor 1), ph' of 20, theta - 300 of 5 K over a base
+    rising 3 K per level, an unstable BN2 (so smag_km's max(0, .) never
+    clamps; ``stable`` makes about half the points strongly stable, BN2 =
+    1 /s2, so max(0, .) clamps there and smag_km's floor 1e-6 l^2 takes
+    over, well clear of either switch) and map factors near 1.  No point lies within 3% of smag2d_km's
+    10 mlen cap, its def_limit switch or alpha's floor."""
+    from .diffusion import K2_PASSIVE, K3_ACTIVE, K3_PASSIVE, N2_ACTIVE, kc_shapes
+    rng = np.random.default_rng(seed)
+    sh = kc_shapes(geom)
+    nz, ny, nx = geom.nz, geom.ny, geom.nx
+    out = {}
+    for n in ("defor11", "defor22", "defor12"):
+        out[n] = 10.0 ** rng.uniform(-4.0, -1.0, sh[n]) * rng.standard_normal(sh[n])
+    out["u"] = 10.0 + 5.0 * rng.standard_normal(sh["u"])
+    out["v"] = -4.0 + 5.0 * rng.standard_normal(sh["v"])
+    out["w"] = 0.5 * rng.standard_normal(sh["w"])
+    dz = 4.0e3 * (1.0 + (0.3 * rng.uniform(-1, 1, nz + 1) if hybrid else 0.0))
+    k = np.cumsum(np.concatenate([[0.0], np.broadcast_to(dz, (nz + 1,))[:nz]]))
+    jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij")
+    amp = 9.81 * (300.0 if steep else 10.0)
+    terrain = amp * (np.sin(2 * np.pi * ii / max(nx, 1) + rng.uniform(0, 6))
+                     + np.cos(2 * np.pi * jj / max(ny, 1) + rng.uniform(0, 6))
+                     + 0.5 * rng.standard_normal((ny, nx)))
+    taper = (1.0 - np.arange(nz + 1) / (nz + 1))[:, None, None]
+    out["phb"] = k[:, None, None] + taper * terrain[None] + 50.0 * rng.standard_normal(sh["phb"])
+    out["php"] = 20.0 * rng.standard_normal(sh["php"])
+    for n in ("msft", "msfu", "msfv"):
+        out[n] = 1.0 + 0.02 * rng.standard_normal(sh[n])
+    out["thb"] = 300.0 + 3.0 * np.arange(nz)[:, None, None] + 0.5 * rng.standard_normal(sh["thb"])
+    out["thp"] = (out["thb"] - 300.0) + 5.0 + 2.0 * rng.standard_normal(sh["thp"])
+    out["thb"] = np.full(sh["thb"], 300.0) if not hybrid else out["thb"]
+    out["bn2"] = -(1e-5 + 1e-4 * rng.uniform(size=sh["bn2"]))
+    if stable:
+        out["bn2"] = np.where(rng.uniform(size=sh["bn2"]) < 0.5, 1.0, out["bn2"])
+    inner = _kc_inner(geom, sh["bn2"])
+    msft = out["msft"]
+    mlen = np.sqrt(geom.dx / msft * geom.dy / msft)
+    cap = 10.0 * mlen
+    lim = np.maximum(10.0 / mlen, 1e-3)
+    for _ in range(400):
+        sx, sy, rdzw = _kc_slopes(geom, out["phb"] + out["php"])
+        root = np.sqrt((sx * rdzw * geom.dx / msft) ** 2 + (sy * rdzw * geom.dy / msft) ** 2)
+        strain = _kc_strain(geom, out["defor11"], out["defor22"], out["defor12"])
+        km = geom.c_s ** 2 * mlen ** 2 * strain
+        near = inner & ((np.abs(km / cap - 1) < 0.03) | (np.abs(strain / lim - 1) < 0.03))
+        steep_near = inner & (np.abs(root - 1) < 0.03)
+        if not near.any() and not steep_near.any():
+            break
+        for n in ("defor11", "defor22"):
+            out[n] = np.where(near, out[n] * 1.3, out[n])
+        if steep_near.any():
+            out["php"] = out["php"] + np.where(
+                np.concatenate([steep_near, steep_near[-1:]]), 300.0, 0.0) \
+                * rng.standard_normal(sh["php"])
+    else:
+        raise RuntimeError("kc_trajectory: could not clear the switches' neighbourhoods")
+    keep = K3_ACTIVE + K3_PASSIVE + K2_PASSIVE + N2_ACTIVE + ("thb",) + \
+        ("xkmh", "xkhh", "xkmv", "xkhv")
+    for n in ("xkmh", "xkhh", "xkmv", "xkhv"):
+        out[n] = np.zeros(sh[n])
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in dict.fromkeys(keep)}
+
+
+def kc_perturbation(geom, seed: int, dtype=np.float64) -> dict:
+    from .diffusion import K3_ACTIVE, kc_shapes
+    rng = np.random.default_rng(seed)
+    sh = kc_shapes(geom)
+    scale = {"defor11": 2e-4, "defor22": 2e-4, "defor12": 2e-4, "u": 1.0, "v": 1.0,
+             "w": 0.1, "php": 5.0, "bn2": 1e-5, "thp": 0.4}
+    return {n: np.ascontiguousarray(scale[n] * rng.standard_normal(sh[n]), dtype=dtype)
+            for n in K3_ACTIVE + ("thp",)}
+
+
+# ------------------------------------------------- simplified physics (L0)
+
+def _sounding(nz, ny, nx, rng):
+    """A moist column per point: z (mass levels), dz8w, p, pii, theta,
+    rho and the saturation mixing ratio, a 6.5 K/km troposphere."""
+    from woof.core.constants import EP2, P0, RCP, RD, SVP1, SVP2, SVP3, SVPT0
+    dzs = 400.0 * (1.0 + 0.4 * rng.random(nz + 1))[:, None, None] * \
+        (1.0 + 0.05 * rng.random((1, ny, nx)))
+    zw = np.concatenate([np.zeros((1, ny, nx)), np.cumsum(dzs[:nz], axis=0)])
+    zw = zw + 300.0 * rng.random((1, ny, nx))
+    z = 0.5 * (zw[1:] + zw[:-1])
+    dz8w = zw[1:] - zw[:-1]
+    tk = np.maximum(295.0 - 6.5e-3 * z, 215.0) + rng.standard_normal(z.shape)
+    p = 1.0e5 * np.exp(-z / 8000.0) * (1.0 + 0.002 * rng.standard_normal(z.shape))
+    pii = (p / P0) ** RCP
+    es = 1000.0 * SVP1 * np.exp(SVP2 * (tk - SVPT0) / (tk - SVP3))
+    qvs = EP2 * es / (p - es)
+    rho = p / (RD * tk)
+    return {"z": z, "dz8w": dz8w, "p": p, "pii": pii, "th": tk / pii, "rho": rho,
+            "qvs": qvs, "zw": zw}
+
+
+def mk_geometry(nz=12, ny=7, nx=8, **overrides):
+    from .mkessler import MKGeometry
+    kw = dict(nz=nz, ny=ny, nx=nx, dt=60.0)
+    kw.update(overrides)
+    return MKGeometry(**kw)
+
+
+def _away(x, edges, gap):
+    """Push ``x`` off each threshold in ``edges`` by a relative ``gap``."""
+    for e in edges:
+        near = np.abs(x - e) < gap * abs(e)
+        x = np.where(near, e + np.sign(x - e + 1e-300) * gap * abs(e), x)
+    return x
+
+
+def mk_trajectory(geom, seed: int, dtype=np.float64, *, rainy: float = 1.0) -> dict:
+    """Saturated and subsaturated points, cloud and rain from none to a
+    few g/kg (some small negatives for the clips), rain past the fall
+    speed's 1e-5 threshold and short of it; ``rainy`` scales the rain."""
+    from .mkessler import MK_ACTIVE, MK_PASSIVE
+    rng = np.random.default_rng(seed)
+    s = _sounding(geom.nz, geom.ny, geom.nx, rng)
+    sh = s["z"].shape
+    rh = 0.6 + 0.55 * rng.random(sh)
+    qv = rh * s["qvs"]
+    qc = np.where(rng.random(sh) < 0.6, 1.5e-3 * rng.random(sh), 0.0)
+    qc = np.where(rng.random(sh) < 0.05, -1e-7, qc)
+    qr = np.where(rng.random(sh) < 0.7, rainy * 3e-3 * rng.random(sh) ** 2, 0.0)
+    qr = np.where(rng.random(sh) < 0.05, -1e-7, qr)
+    qr = _away(qr, (1e-5,), 0.05)
+    qc = _away(qc, (1e-3,), 0.05)
+    out = {"th": s["th"], "qv": qv, "qc": qc, "qr": qr, "p": s["p"], "rho": s["rho"],
+           "pii": s["pii"], "z": s["z"], "dz8w": s["dz8w"],
+           "rainncv": np.zeros(sh[1:])}
+    return {n: np.ascontiguousarray(out[n], dtype=dtype)
+            for n in MK_ACTIVE + MK_PASSIVE + ("rainncv",)}
+
+
+def mk_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
+    """Perturbations of MK_ACTIVE; with ``traj``, none on a species at or
+    below zero (a clip's kink) so finite differences stay on a branch."""
+    from .mkessler import MK_ACTIVE, mk_shapes
+    rng = np.random.default_rng(seed)
+    sh = mk_shapes(geom)
+    scale = {"th": 0.3, "qv": 1e-4, "qc": 2e-5, "qr": 2e-5, "p": 30.0, "rho": 2e-3,
+             "pii": 1e-4}
+    out = {n: scale[n] * rng.standard_normal(sh[n]) for n in MK_ACTIVE}
+    if traj is not None:
+        for n in ("qv", "qc", "qr"):
+            out[n] = np.where(np.asarray(traj[n]) > 0, out[n], 0.0)
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in MK_ACTIVE}
+
+
+def sd_geometry(nz=8, ny=6, nx=7, **overrides):
+    from .sfcdrag import SDGeometry
+    kw = dict(nz=nz, ny=ny, nx=nx)
+    kw.update(overrides)
+    return SDGeometry(**kw)
+
+
+def sd_trajectory(geom, seed: int, dtype=np.float64) -> dict:
+    """Winds of either sign, land, water and coasts (``xland`` 1 or 2),
+    terrain, and low levels inside and above the 1000 m drag layer
+    (kept off its edge); some water points slow enough for ``cd = 0.001``
+    and some fast enough for the 0.003 cap."""
+    from .sfcdrag import SD_ACTIVE, SD_PASSIVE
+    rng = np.random.default_rng(seed)
+    s = _sounding(geom.nz, geom.ny, geom.nx, rng)
+    sh = s["z"].shape
+    speed = np.where(rng.random(sh[1:]) < 0.5, 3.0, 25.0)[None] * (0.5 + rng.random(sh))
+    u = speed * np.cos(2 * np.pi * rng.random(sh))
+    v = speed * np.sin(2 * np.pi * rng.random(sh))
+    xland = np.where(rng.random(sh[1:]) < 0.5, 1.0, 2.0)
+    ht = 300.0 * rng.random(sh[1:])
+    z = s["z"] + ht[None]
+    zh = z - ht[None]
+    z = np.where(np.abs(zh - 1000.0) < 30.0, z + 60.0, z)
+    # the 1e-4 v0 clamps off their edges (v0 = 10 and 30 m/s)
+    out = {"u_phy": u, "v_phy": v, "z": z, "xland": xland, "ht": ht}
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in SD_ACTIVE + SD_PASSIVE}
+
+
+def sd_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
+    from .sfcdrag import SD_ACTIVE, sd_shapes
+    rng = np.random.default_rng(seed)
+    sh = sd_shapes(geom)
+    scale = {"u_phy": 0.5, "v_phy": 0.5, "z": 5.0}
+    return {n: np.ascontiguousarray(scale[n] * rng.standard_normal(sh[n]), dtype=dtype)
+            for n in SD_ACTIVE}
+
+
+def cu_geometry(nz=16, ny=6, nx=7, **overrides):
+    from .ducu import CUGeometry
+    kw = dict(nz=nz, ny=ny, nx=nx)
+    kw.update(overrides)
+    return CUGeometry(**kw)
+
+
+def cu_trajectory(geom, seed: int, dtype=np.float64, *, moist: float = 0.9) -> dict:
+    """Conditionally unstable columns (a moist boundary layer under a
+    6.5 K/km troposphere) and drier ones: some trigger, some do not.
+    ``th``, ``t``, ``p`` (hydrostatic), ``rho``, ``z``, ``dz8w`` as
+    phy_prep gives them; ``moist`` is the low levels' relative humidity."""
+    from woof.core.constants import EP2, RD, SVP1, SVP2, SVP3, SVPT0
+    from .ducu import CU_ACTIVE
+    rng = np.random.default_rng(seed)
+    s = _sounding(geom.nz, geom.ny, geom.nx, rng)
+    sh = s["z"].shape
+    tk = s["th"] * s["pii"]
+    tk = tk + np.where(s["z"] < 1500.0, 3.0 * rng.random(sh[1:])[None], 0.0)
+    es = 1000.0 * SVP1 * np.exp(SVP2 * (tk - SVPT0) / (tk - SVP3))
+    qvs = EP2 * es / (s["p"] - es)
+    rh = np.where(s["z"] < 2000.0, moist * (0.8 + 0.25 * rng.random(sh)), 0.3 + 0.4 * rng.random(sh))
+    rh = np.where(rng.random(sh[1:])[None] < 0.3, 0.4 * rh, rh)
+    qv = np.minimum(rh, 1.05) * qvs
+    qv = np.where(rng.random(sh) < 0.03, 1e-9, qv)       # under DUCU's 1e-8 floor
+    out = {"th": tk / s["pii"], "t": tk, "qv": qv, "p": s["p"], "rho": s["p"] / (RD * tk),
+           "z": s["z"], "dz8w": s["dz8w"]}
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in CU_ACTIVE}
+
+
+def cu_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
+    from .ducu import CU_ACTIVE, cu_shapes
+    rng = np.random.default_rng(seed)
+    sh = cu_shapes(geom)
+    scale = {"th": 0.3, "t": 0.3, "qv": 1e-4, "p": 30.0, "rho": 2e-3, "z": 3.0, "dz8w": 2.0}
+    out = {n: scale[n] * rng.standard_normal(sh[n]) for n in CU_ACTIVE}
+    if traj is not None:
+        out["qv"] = np.where(np.asarray(traj["qv"]) < 1e-8, 0.0, out["qv"])
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in CU_ACTIVE}

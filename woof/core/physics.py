@@ -65,7 +65,8 @@ from woof.io.history_layout import _OUTPUT_FIELDS, _SASE_FLUX_DIAG_OUTPUT
 # other caller that must stay importable without cupy) can ask them
 # without paying for this module's body.  Re-exported here so every
 # existing `from woof.core.physics import ...` keeps resolving.
-from woof.core.bandwidth_glue import accumulate_scaled
+from woof.core.bandwidth_glue import (accumulate_scaled, accumulate_scaled_rows,
+                                     batched_glue_enabled)
 from woof.core.physics_inventory import (
     UnroutedPhysicsSelectorError, resolve_physics_slot,
     LAND_SURFACE_SFCDIAGS_SCHEMES, sase_switch_value,
@@ -4037,12 +4038,17 @@ class PhysicsDriver:
                 self, state, cfg, cu_number_rates(self, state, cfg))
 
     def accumulate_radiation_boundary_fluxes(self, cfg):
-        for name in radiation_boundary_flux_names(cfg):
-            # A driver assembled without __init__ (the carrier-contract
-            # partial test drivers) allocates no boundary fluxes.
-            if name in self.fields and "ac"+name in self.fields:
-                if not accumulate_scaled(self.fields["ac"+name], self.fields[name], DTYPE(cfg.dt)):
-                    self.fields["ac"+name] += self.fields[name] * DTYPE(cfg.dt)
+        # A driver assembled without __init__ (the carrier-contract
+        # partial test drivers) allocates no boundary fluxes.
+        names = [name for name in radiation_boundary_flux_names(cfg)
+                 if name in self.fields and "ac"+name in self.fields]
+        if batched_glue_enabled() and accumulate_scaled_rows(
+                [(self.fields["ac"+name], self.fields[name]) for name in names],
+                DTYPE(cfg.dt)):
+            return
+        for name in names:
+            if not accumulate_scaled(self.fields["ac"+name], self.fields[name], DTYPE(cfg.dt)):
+                self.fields["ac"+name] += self.fields[name] * DTYPE(cfg.dt)
 
     def accumulate_surface_energy(self, cfg):
         # Stock's RUC surface-driver arm (module_surface_driver.F:
@@ -4058,10 +4064,15 @@ class PhysicsDriver:
             return
         # module_surface_driver.F:2988-2990,3329-3331,4148-4150.
         # The separate product and in-place sum preserve both FP32 rounds.
-        for name, source in SURFACE_ENERGY_ACCUMULATORS.items():
-            if name in self.fields:  # partial test drivers allocate none
-                if not accumulate_scaled(self.fields[name], self.fields[source], DTYPE(cfg.dt)):
-                    self.fields[name] += self.fields[source] * DTYPE(cfg.dt)
+        rows = [(name, source) for name, source in SURFACE_ENERGY_ACCUMULATORS.items()
+                if name in self.fields]  # partial test drivers allocate none
+        if batched_glue_enabled() and accumulate_scaled_rows(
+                [(self.fields[name], self.fields[source]) for name, source in rows],
+                DTYPE(cfg.dt)):
+            return
+        for name, source in rows:
+            if not accumulate_scaled(self.fields[name], self.fields[source], DTYPE(cfg.dt)):
+                self.fields[name] += self.fields[source] * DTYPE(cfg.dt)
 
     def finish_history_mass(self, state: DomainState, cfg: RunConfig, *, muts=None) -> None:
         """Uncouple history records and held KF rates at completed acoustic mass.
@@ -8629,7 +8640,8 @@ def initialize_physics(
         thermal_inertia=None, wind_legacy_static=None, irrigation=None,
         irr_ph_field=None, seaice_inputs=None, noahmp_crop_inputs=None,
         noahmp_groundwater_inputs=None, topo_slope=None,
-        topo_slope_azimuth=None) -> PhysicsDriver:
+        topo_slope_azimuth=None, topo_shadow_cells=None,
+        topo_shadow_geometry=None) -> PhysicsDriver:
     """Allocate and attach persistent physics state and scheme callables.
 
     An mp-only configuration also receives a driver: microphysics itself is
@@ -8693,6 +8705,9 @@ def initialize_physics(
     structured grid (the hex mesh, woof.hex.slope_statics): given, they
     replace the grid stencil of :func:`woof.core.topo_radiation.
     slope_geometry`; given without slope_rad active they are refused.
+    ``topo_shadow_cells`` / ``topo_shadow_geometry`` are that mesh's
+    neighbour table and centre positions for topo_shading = 1's shadow
+    search (woof.hex.topo_shading); they go with the slope statics.
     """
     dfi_inputs = None
     if getattr(state, '_dfi_remember_physics', bool(cfg.dfi_opt)):
@@ -10027,6 +10042,17 @@ def initialize_physics(
                 "(with a longwave, a shortwave and a land surface on); here "
                 "they would be accepted and never read")
         slope_statics = (topo_slope, topo_slope_azimuth)
+    if (topo_shadow_cells is None) != (topo_shadow_geometry is None):
+        raise ValueError(
+            "topo_shadow_cells and topo_shadow_geometry go together: the "
+            "mesh shadow search reads the neighbours and their positions")
+    shadow_mesh = None
+    if topo_shadow_cells is not None:
+        if slope_statics is None:
+            raise ValueError(
+                "topo_shadow_cells/topo_shadow_geometry are a mesh's shadow "
+                "search and go with that mesh's topo_slope/topo_slope_azimuth")
+        shadow_mesh = (topo_shadow_cells, topo_shadow_geometry)
     if topo_shortwave_active(cfg):
         if radiation_latitude is None or radiation_longitude is None:
             raise ValueError(
@@ -10036,7 +10062,7 @@ def initialize_physics(
         driver.topo_shortwave = TopoShortwave(
             state=state, cfg=cfg, fields=f, latitude=radiation_latitude,
             longitude=radiation_longitude, start_time=radiation_start_time,
-            slope_statics=slope_statics)
+            slope_statics=slope_statics, shadow_mesh=shadow_mesh)
         request_surface_diffuse(driver.radiation_callable)
     elif radiation_enabled(cfg):
         # SWNORM is a core history row even with slope_rad=0. Its initialized

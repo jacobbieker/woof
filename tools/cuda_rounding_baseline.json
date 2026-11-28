@@ -169,6 +169,14 @@
     "call_sha256": "08b412438fea2e6dba53d679fc2ae725f2afef478998519b9395664a71b27959",
     "constructor": "RawModule",
     "factory": "_device_module",
+    "factory_sha256": "83228ad87dfaedf44884491c7f21cd2722d1e0cbae5e96753b0f4e89ecbff8d4",
+    "file": "woof/grad/wrfplus/acoustic.py",
+    "status": "unresolved"
+   },
+   {
+    "call_sha256": "08b412438fea2e6dba53d679fc2ae725f2afef478998519b9395664a71b27959",
+    "constructor": "RawModule",
+    "factory": "_device_module",
     "factory_sha256": "97f343d886ef6c6ff50ffde8cecdbc4b75124991f1801d71485c80c2d21b87b2",
     "file": "woof/grad/wrfplus/lbc.py",
     "status": "unresolved"
@@ -177,8 +185,8 @@
     "call_sha256": "08b412438fea2e6dba53d679fc2ae725f2afef478998519b9395664a71b27959",
     "constructor": "RawModule",
     "factory": "_device_module",
-    "factory_sha256": "cdf9b77cdea0bc43bbfeeb8fad69162404665f23a669f827c7c11db5069507b8",
-    "file": "woof/grad/wrfplus/acoustic.py",
+    "factory_sha256": "e89fb8bef62b8315dcca13a353bd3fe2bffcf44e13f62ff869bde4765a4cb533",
+    "file": "woof/grad/wrfplus/pdadv.py",
     "status": "unresolved"
    },
    {
@@ -459,14 +467,6 @@
     "factory": "reduce_llo3",
     "factory_sha256": "4a6c2a3563ae92ce966d05f77e80e8624d9727a7a3810337cf57ebf1ec761cf3",
     "file": "woof/core/ntiedtke.py",
-    "status": "unresolved"
-   },
-   {
-    "call_sha256": "1903375b469da368c16f811d01b4216ecf66a6306ce39f264c268063da21d3f8",
-    "constructor": "compile_using_nvrtc",
-    "factory": "_module_on",
-    "factory_sha256": "0c8bf660aaffb1c67103dacfbd3ce5f82be66c4e8a3eb0db54c58adc5765aa2c",
-    "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
     "status": "unresolved"
    },
    {
@@ -1164,6 +1164,14 @@
     "factory_sha256": "fb29bfa544e65890360e4bd8f89de2d56a2098a0b7c419709d595dc5886bcdec",
     "file": "woof/ensemble/batch_product_output.py",
     "status": "resolved_literal"
+   },
+   {
+    "call_sha256": "6041825ec7eaad106f7b1d547e719f64339291fd914148aeedd0a1fc7f88bd4b",
+    "constructor": "compile_using_nvrtc",
+    "factory": "_module_on",
+    "factory_sha256": "d5a94aea8a711a715c3767b587646027a48dc76b184ce333f6146d576ca2fd35",
+    "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
+    "status": "unresolved"
    },
    {
     "call_sha256": "6183c70b96fd78c50475e89755ac3366d33565e993fd6f182ef557f12dbc9574",
@@ -3001,7 +3009,7 @@
    },
    {
     "file": "woof/core/kernels/bandwidth_glue.cu",
-    "sha256": "8ca05bd9653f73aa06b90ab25bfaf10468517b410f01d09725cc5de376458f12"
+    "sha256": "9b6e2e2bae60cf28a20cb7982cfe7e2eb1552c11c0a039749ea792bcca51dd7e"
    },
    {
     "file": "woof/core/kernels/bmj.cu",
@@ -4229,7 +4237,7 @@
    },
    {
     "file": "woof/core/kernels/pd_advection.cu",
-    "sha256": "952e0f085ab73a69d8c3c6c9136fa5b6878b2689c4ac3dfba24ef72bc013ed76"
+    "sha256": "c83b45cc0f34de9c7c015136912677d9d025a477ac443f90e945ef5d70437027"
    },
    {
     "file": "woof/core/kernels/pd_vertical_sl.cu",
@@ -4873,7 +4881,7 @@
    },
    {
     "file": "woof/core/kernels/topo_radiation.cu",
-    "sha256": "eed766ccaa9cd8e856423c407750cffb829a9e8e01c0b28c5ef91b9d16861de8"
+    "sha256": "f2a5614df0125b271b093ae5c637dffc9786e60d1f5c4f4aafc21d82467f8a23"
    },
    {
     "file": "woof/core/kernels/tracer_pblmix.cu",
@@ -5173,7 +5181,7 @@
    },
    {
     "file": "woof/grad/wrfplus/kernels/advance_w.cu",
-    "sha256": "7b69f6bc8cf6121193e455c2c59fefd8ebaceef6859b68d9e97c46435d2b37fc"
+    "sha256": "d749ceabbf1931925e345b79eae62e83e61a43c44e8a2c5e9a886752c2abde95"
    },
    {
     "file": "woof/grad/wrfplus/kernels/advect.cu",
@@ -5189,11 +5197,15 @@
    },
    {
     "file": "woof/grad/wrfplus/kernels/diffusion.cu",
-    "sha256": "f684af23b9cedc70061028dd3e00e46b3b1a3943bc29ed016564bbbb724ce129"
+    "sha256": "37ea8b13cb0823d34d17b329aa06c0ab5652c15b9e46464e418a7703684152c0"
    },
    {
     "file": "woof/grad/wrfplus/kernels/lbc.cu",
     "sha256": "c9e135b125dc919dd220fe18ea83ff6fb32f3fc4d939438f83ffb41831b25cc3"
+   },
+   {
+    "file": "woof/grad/wrfplus/kernels/pdadv.cu",
+    "sha256": "092df757a3d710d0b82f4d5c5a0041014f136dff2a254fc8f1572d374f015091"
    },
    {
     "file": "woof/grad/wrfplus/kernels/rk_stage.cu",
@@ -5381,7 +5393,7 @@
    },
    {
     "file": "woof/hex/mpas_ocean/tend_tracer_v842.cu",
-    "sha256": "421b4c9f4c3e80066db12b40ddc2f81167b665e0ca4d20ba59c9cffa610f9f87"
+    "sha256": "6cfed715ddbe4dab498d704a02f528a80310876a06c09b43afce3150d52ac4d9"
    },
    {
     "file": "woof/hex/mpas_ocean/tend_v842.cu",
@@ -5405,15 +5417,15 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_bgc_v842.cu",
-    "sha256": "035ee3896b5d6ef65db3f20efa2cb467b88c41a31dab57f4fde7d269743009c5"
+    "sha256": "ebd4d5d944542b3ba3b63745e482c6b1590e0721a89cf56062b129152a97d25a"
    },
    {
     "file": "woof/hex/mpas_seaice/column_dedd_v842.cu",
-    "sha256": "bd66ee7571ab22bdb105fce8d8868101388f333611bf70e04b16af9be772594f"
+    "sha256": "545376123d966fe1b7cc8a083fd7623626803fd2ff44e4d5d239a958cd3be034"
    },
    {
     "file": "woof/hex/mpas_seaice/column_itd_v842.cu",
-    "sha256": "671cf3f8ac7d53a004b1c6a5bae5eac04ada9fab2caa2c9a90ce0b2cb0083c5a"
+    "sha256": "a22dbeab1e0ebcfbf1e57ef4719f7d57248570dfbed42fd4f4acef30751d01b5"
    },
    {
     "file": "woof/hex/mpas_seaice/column_radiation_v842.cu",
@@ -5421,7 +5433,7 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_ridge_v842.cu",
-    "sha256": "59b61c2bbaaf43d302c26a64a7d5c30632584579f4d62ef572d6859f7027120c"
+    "sha256": "826be9fd1f125ed977658238ca7891b6530fca38a5fa4b45b9ffe186d93d1bed"
    },
    {
     "file": "woof/hex/mpas_seaice/column_therm_v842.cu",
@@ -5655,7 +5667,7 @@
    },
    {
     "file": "woof/core/bandwidth_glue.py",
-    "sha256": "7c451749f1d9d3ffc08c2fcb04f80d2e7ff943c26bf934e45a12a53103ae84aa"
+    "sha256": "63ce7f140ce2cd1bf6207dccfa4eca870279722b994523708f9e19e0c658769a"
    },
    {
     "file": "woof/core/cam3_fast.py",
@@ -5695,7 +5707,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "fd0ba35d57b5b40a6cf631a7abbb981c007dcc0d52782c3ab18f928333a58195"
+    "sha256": "061918d5f2031018ba8b7f5e2e14ac6e74ebc01afcb6a92510f32cc7d23ac54e"
    },
    {
     "file": "woof/core/etanew.py",
@@ -5767,7 +5779,7 @@
    },
    {
     "file": "woof/core/moist.py",
-    "sha256": "aa56c03c4a76a6ad8e0cca34f0664e036fd16815e46728c78dec77d9cf7327d4"
+    "sha256": "45d9df696871a3e656a86bc52421b088a339ccbc6161c4d067f9d45b3174dfff"
    },
    {
     "file": "woof/core/morrison.py",
@@ -5879,7 +5891,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "26c6e7789e3ea1b5040072bdc9c2b2b3f2b1469897c5e8e9c872e29a4a32f041"
+    "sha256": "898945175123ef6d2d029e501d27b1172809123f692ea08d990c7acf9022d54d"
    },
    {
     "file": "woof/core/preflight.py",
@@ -5891,7 +5903,7 @@
    },
    {
     "file": "woof/core/ring_frame.py",
-    "sha256": "fa7eee299a4ec94653895a29c13f239de3d8599cfd25281b9aec9f49ac6cd133"
+    "sha256": "fac1b92663fc4a0a9c9b988c07c00d398d4c921742825a788213b56bdcfa0724"
    },
    {
     "file": "woof/core/rrtm_lw.py",
@@ -6079,7 +6091,7 @@
    },
    {
     "file": "woof/ensemble/batch_moist.py",
-    "sha256": "e2d8fb00d20be96bd10c4fc3534074d88d44936892b82ac929e59c054110d4bf"
+    "sha256": "8b63984e5a271c3a405237d7e29f5dfdc0a2743f8399aeaf73129864eb1a9e52"
    },
    {
     "file": "woof/ensemble/batch_nesting.py",
@@ -6143,11 +6155,11 @@
    },
    {
     "file": "woof/grad/wrfplus/acoustic.py",
-    "sha256": "c7d89311932d18241876fd3bc071f4b48f7384e69614e22eca19690a77ad65db"
+    "sha256": "79d042a4d50d82af0a5c3631e61b68ede6903c0b1be5b6b54e9641b48e8f1c87"
    },
    {
     "file": "woof/grad/wrfplus/advect.py",
-    "sha256": "b5df5938c4f0e7db139343ddd11961c2883cfe91381b32e48e3d9cc7889dde37"
+    "sha256": "c4b71f4b2ccc77ae7ed9563d7ad19bd13e946656870dc974bea0209353c3ce63"
    },
    {
     "file": "woof/grad/wrfplus/bigstep.py",
@@ -6156,6 +6168,10 @@
    {
     "file": "woof/grad/wrfplus/lbc.py",
     "sha256": "239c5029b70cc14982970d9004e41f0b1facffdd4ffce97ca0c2d649681c0b08"
+   },
+   {
+    "file": "woof/grad/wrfplus/pdadv.py",
+    "sha256": "44c9ae88c64e1d7eb712f603b04261698fab830bfebd2b69c44cce6eb856ad10"
    },
    {
     "file": "woof/grad/wrfplus/stage.py",
@@ -6507,7 +6523,7 @@
    },
    {
     "file": "woof/hex/mpas_ocean/cvmix_v842.py",
-    "sha256": "90be3b4f63bbb9cd8dfd47f5ca696bf9e183defd54fe2d76ea1c9ad749f80f96"
+    "sha256": "72179a5111cebd8db3cffe225e9d1b91efb731da2b2409aa982a6b32c1285fda"
    },
    {
     "file": "woof/hex/mpas_ocean/diagnostics_v842.py",
@@ -6543,11 +6559,11 @@
    },
    {
     "file": "woof/hex/mpas_ocean/split_step_v842.py",
-    "sha256": "48a2cb1d7c936cbad687197fe00dd648ca9905bf8a65c9fdbc122e9284dd67d0"
+    "sha256": "fd7a1b220f7cc6bd88fce77c7bdbcf3d66d25db8304e21df53b62b3855e364f5"
    },
    {
     "file": "woof/hex/mpas_ocean/tend_tracer_v842.py",
-    "sha256": "8cfaafc130214cbbadca2c59a3d6647e511e612b0501f0242700d0cdf1e74659"
+    "sha256": "b8d52125202fc078eebc3e46018f2d48ebffb905473ecedad57df6fdb1271205"
    },
    {
     "file": "woof/hex/mpas_ocean/tend_v842.py",
@@ -6571,31 +6587,31 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
-    "sha256": "5ed62d1233608195b14bd9de4d29a64bd488586d72f31c0df0c29aeadc9f2283"
+    "sha256": "2fc62c1ca399a1a7582f80280be8518d7d5a1a2f83aaca055997bca16d80ad14"
    },
    {
     "file": "woof/hex/mpas_seaice/column_itd_v842.py",
-    "sha256": "2e8c09e08f37cf47babbb7d9a2d7c2a969125e5d8a1e0fd6c76814b07a6f6b8e"
+    "sha256": "0b2bdfea372f5427dc544b777e9570cd512c8770f8f984775c2c8854c97c9adc"
    },
    {
     "file": "woof/hex/mpas_seaice/column_radiation_v842.py",
-    "sha256": "d48066d65cf72620bc843688d65ed6f20ee55f5ec8388dd3ea27eaf22c8e35c6"
+    "sha256": "7770bf114c5519f1a04dfbfdccfc02ae06297557d61b50f9c35c1ca60a3353bb"
    },
    {
     "file": "woof/hex/mpas_seaice/column_ridge_v842.py",
-    "sha256": "27053608750312efb8aaab627397331be43f7dfa3f70e44d4c154c6826b6e010"
+    "sha256": "4bfb8e6155df255dc902ae0141e56c35d8d43da81fe9046b5a68ea34a7ef8bdd"
    },
    {
     "file": "woof/hex/mpas_seaice/column_therm_v842.py",
-    "sha256": "fc43fc106f094aa9e2e48619ba58aaab64172ca95efab6aaf30cf8691255bf95"
+    "sha256": "7c2061beef8529640daadf9a83c9fe2b460dde473a3d8baba44e6453e374ebb3"
    },
    {
     "file": "woof/hex/mpas_seaice/column_v842.py",
-    "sha256": "e694fbb2641472a42bc40b29196c970b7fccce80cc1d26ed8a13b2e5025403ae"
+    "sha256": "730e24c218f6ca9af90cb8fb4612d7e2ec480e9146076f64b52d55cb4a0e6e06"
    },
    {
     "file": "woof/hex/mpas_seaice/coupling_prep_v842.py",
-    "sha256": "f0dc2eb0fbbd60c6901bb0c5b7f707079780b7ed7318e245c2e3d85e30a9f467"
+    "sha256": "83b883c64d103bf430b156a87f7e56bce22a5c7070de69a32a1acfe38848102d"
    },
    {
     "file": "woof/hex/mpas_seaice/evp_v842.py",
@@ -12528,7 +12544,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "85d3fa5d2d00f36c7201a71a7c18b9abff9cf53cae65cc82ca97492be50053f8"
+   "source_sha256": "72b068dca61b89018c0fdb076c66c61b7f4b0c4961e47c2c3d78d97ba76b9897"
   },
   "kernels:bmj": {
    "assessment": "static_diagnostic_only",
@@ -22327,13 +22343,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "94f56b9f27d642e4e1b78d6c3c92dfbc55c9a18fe89a3678801e17323ae8c91f",
+    "sha256": "90ab4ef10450280a7f1d3ce48fa82b0cfbe04a032ff69b587345ad16874b62f0",
     "sites": {
      "100": 91
     }
    },
    "native_differences": {
-    "sha256": "eabcfd2c185d05890796625e832cb0377f2d4f5443e9fd081c6b33774e5818a9",
+    "sha256": "02e9423d41da12a24a3cbcd313b000044d04b48afe6f3435e739e21b05d92da3",
     "sites": {
      "100": 10
     }
@@ -22355,7 +22371,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "6db2d481e14fcdde22252a414dca1f7524df057fd9214815767d0f6691ea9246"
+   "source_sha256": "099938066f79eec28a34ad75c7997fae8c47ce032cdb7838a07f23123d8c718c"
   },
   "kernels:pd_vertical_sl": {
    "assessment": "static_diagnostic_only",
@@ -22374,13 +22390,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "c4ce7794a3aa0ab95a72cad503820875c3dbd077ddb53d63ba632925932ea537",
+    "sha256": "db20ce32e1c0aad4f30fad4a5d8fa5264fb41f8f5d08160f19ef1f630cb6effb",
     "sites": {
      "100": 98
     }
    },
    "native_differences": {
-    "sha256": "a62a8cc8abdbe9f5290d4b32036862f37495b28a8246869d8ce81ddbcc99f799",
+    "sha256": "0e8f70b5411b9b7900b775ef985521e0aee41c907b75f5376c53c6e24bf6f6d2",
     "sites": {
      "100": 12
     }
@@ -22402,7 +22418,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c66b49f1baa3411bcb736473b11cdb5e447dcff43f8a2b639e7f80a1ec515e07"
+   "source_sha256": "e70f21223bf6ae9b7bfc6128899554f0757966feda54ceed819471ac41c3da90"
   },
   "kernels:physics_exner": {
    "assessment": "static_diagnostic_only",
@@ -26943,15 +26959,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "e7a2b7afd44274a6dff351e5251b6fe984b404cdcef78902c2db0de29c001826",
+    "sha256": "60ce43bb1e538629adb4409c16472a3b386a40a94cb9301ddc01fbc12a534c5c",
     "sites": {
-     "100": 244
+     "100": 396
     }
    },
    "native_differences": {
-    "sha256": "632fdda1d931270daa17e24915b6df533fdebab73a590c487558efcef7f82cbe",
+    "sha256": "6e1b74c7861d39d856d52df2bdeb3bd764a0603c47331a977cc68fabb509d0f8",
     "sites": {
-     "100": 35
+     "100": 39
     }
    },
    "native_errors": {},
@@ -26971,7 +26987,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "fb62e6d96805a76c41fdc1eca3f5e10a6e2af9d883fcb4912d5461841d8f9533"
+   "source_sha256": "02885f6de1d91bcca7ce93c3fd8b8649c9f1cf0e332ffff62b6dcea35445f88d"
   },
   "kernels:tracer_pblmix": {
    "assessment": "static_diagnostic_only",

@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import os
 import platform
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -50,6 +49,7 @@ import numpy as np
 import pytest
 
 from conftest import requires_gpu
+import _oracle_toolchains
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_seaice import column_bgc_v842 as cbgc
 from woof.hex.mpas_seaice import column_v842 as cv
@@ -158,7 +158,8 @@ def test_the_brine_fraction_is_the_last_tracer_with_the_ice_volume_parent():
     assert brine.layout[-1] == ("brineFraction", brine.nt_fbri, 1)
 
 
-@pytest.mark.parametrize("flag", [f for f in cv._BGC_FLAGS if f not in cv.BGC_PORTED and f != cv.ZSAL_FLAG])
+@pytest.mark.parametrize("flag", [f for f in cv._BGC_FLAGS
+                                  if f not in cv.BGC_PORTED + cv.SW_BIO_PORTED and f != cv.ZSAL_FLAG])
 def test_every_other_biogeochemistry_flag_is_refused_by_name(flag):
     case = _case("bgc_brine")
     with pytest.raises(ConfigurationRefusal, match=flag):
@@ -256,7 +257,7 @@ def test_the_c2n_correction_gives_each_ratio_its_own_value():
 def test_a_mutated_evaluation_order_is_caught(monkeypatch, original, mutated, field, case):
     source = cbgc.module_source
     assert source(7, 7).count(original) == 1
-    monkeypatch.setattr(cbgc, "module_source", lambda nil, nbl: source(nil, nbl).replace(original, mutated))
+    monkeypatch.setattr(cbgc, "module_source", lambda *a: source(*a).replace(original, mutated))
     cbgc._module_on.cache_clear()
     try:
         c = _case(case)
@@ -283,7 +284,7 @@ def test_checking_compute_microS_mushy_s_stop_is_caught(monkeypatch):
     mutated = "                if (l_stop) { status[iCell] = l_stop; return; }\n                {\n"
     source = cbgc.module_source
     assert source(7, 7).count(original) == 1
-    monkeypatch.setattr(cbgc, "module_source", lambda nil, nbl: source(nil, nbl).replace(original, mutated))
+    monkeypatch.setattr(cbgc, "module_source", lambda *a: source(*a).replace(original, mutated))
     cbgc._module_on.cache_clear()
     try:
         with pytest.raises(cbgc.CriticalAbort) as error:
@@ -294,11 +295,7 @@ def test_checking_compute_microS_mushy_s_stop_is_caught(monkeypatch):
 
 
 def _oracle_toolchain() -> tuple[str, Path] | None:
-    source = os.environ.get("WOOF_MPAS_V842_SOURCE")
-    gfortran = os.environ.get("GFORTRAN") or shutil.which("gfortran")
-    if not source or not gfortran or not Path(source, "src", "core_seaice").is_dir():
-        return None
-    return gfortran, Path(source)
+    return _oracle_toolchains.mpas_v842("core_seaice")
 
 
 @pytest.mark.skipif(_oracle_toolchain() is None or platform.machine() != "x86_64"
