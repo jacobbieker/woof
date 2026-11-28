@@ -28,6 +28,12 @@ base state (terrain), the w_damp limiter, damp_opt 3's implicit w
 damper (in advance_w; not the fork's noaa_wrf39 upper-wind limiter) and
 WRF's external-mode filter (``emdiv > 0``: advance_uv's MUDF_XY from the
 previous substep's mudf, which advance_mu_t writes and rk_step 1 zeroes).
+With ``physics="wrfplus"`` (4D-Var L0) a forecast's physics runs as
+WRFDA's TL and AD models run it, WRFPLUS's simplified set
+(:mod:`woof.grad.wrfplus.physics`): rk_step 1's surface drag and DUCU
+into the held rows, the modified Kessler after the RK loop (then the
+diagnosis again, as solve_em does), and its heating ``h_diabatic``
+carried to the next step and added on every stage (rk_addtend_dry).
 Everything else is refused by :func:`step_geometry`.
 """
 
@@ -63,6 +69,7 @@ from .diffusion import (DF_PASSIVE, DF_STATE, H2_PASSIVE, DFGeometry, H2Geometry
                         h2_ad, h2_passive, h2_tl, hd_ad, hd_tl, k2_ad, k2_tl, k3_ad,
                         k3_tl, km_ad, km_tl, n2_ad, n2_tl)
 from .pdadv import PDGeometry, pd_ad, pd_tl
+from . import physics as PH
 from .scalar import (SUMFLUX, ScalarGeometry, SumfluxGeometry, su_ad, su_tl,
                      sumflux_accumulate_ad, sumflux_accumulate_tl,
                      sumflux_finish_ad, sumflux_finish_tl, sumflux_zero_ad,
@@ -150,9 +157,15 @@ def _q_slot(name):
 
 def step_inputs(geom) -> tuple:
     """What a step of ``geom`` reads from the previous one: STEP_INPUTS,
-    the species on a moist state and the mu halo on a specified domain."""
+    the species on a moist state, the mu halo on a specified domain and
+    with the simplified microphysics its heating (h_diabatic, which the
+    next step's stages read)."""
     return (STEP_INPUTS + (SPECIES if geom.moist else ())
-            + ((HALO,) if geom.specified else ()))
+            + ((HALO,) if geom.specified else ()) + _heated(geom))
+
+
+def _heated(geom) -> tuple:
+    return ("h_diabatic",) if geom.phys is not None and geom.phys.mp is not None else ()
 
 
 def step_parameters(geom) -> tuple:
@@ -258,6 +271,7 @@ class StepGeometry:
     moist: bool = False       # qv, qc and qr (SPECIES)
     qv_table: bool = False    # specified, with qv's tables (held capture, final)
     emdiv: bool = False       # mudf carried between substeps, zeroed on rk_step 1
+    phys: object = None       # physics.PhysicsSpec: WRFPLUS's simplified physics
 
 
 def _refuse(cfg, state) -> None:
@@ -451,16 +465,17 @@ def _dycore_boundary(cfg, axis: str) -> bool:
     return bool(D._boundary_x(cfg) if axis == "x" else D._boundary_y(cfg))
 
 
-def step_geometries(state, cfg, nstep: int) -> tuple:
+def step_geometries(state, cfg, nstep: int, *, physics: str | None = None) -> tuple:
     """Geometries for ``nstep`` chained strict steps from ``state``.  The
     first follows the state (a cold state, without WRF's carried muts,
     diagnoses on rk_step 1); every later step follows a strict step, so it
-    reuses that step's diagnosis and carried muts."""
+    reuses that step's diagnosis and carried muts.  ``physics``: as
+    :func:`step_geometry`."""
     if cfg.specified:   # each step reads its own boundary time
-        return tuple(step_geometry(state, cfg, step=k, **({} if k == 0 else dict(
+        return tuple(step_geometry(state, cfg, step=k, physics=physics, **({} if k == 0 else dict(
             reuse_first=True, carried=True))) for k in range(nstep))
-    first = step_geometry(state, cfg)
-    later = step_geometry(state, cfg, reuse_first=True, carried=True)
+    first = step_geometry(state, cfg, physics=physics)
+    later = step_geometry(state, cfg, reuse_first=True, carried=True, physics=physics)
     return (first,) + (later,) * (nstep - 1)
 
 
@@ -493,19 +508,38 @@ def _boundary_times(state, cfg, step: int) -> tuple:
 
 
 def step_geometry(state, cfg, *, reuse_first: bool | None = None,
-                  carried: bool | None = None, step: int = 0) -> StepGeometry:
+                  carried: bool | None = None, step: int = 0,
+                  physics: str | None = None) -> StepGeometry:
     """The operators' geometries for one strict step of ``state`` under
     ``cfg``, with each scalar rounded as its primal launcher rounds it.
     ``reuse_first``: rk_step 1 reads the previous step's diagnosis;
     ``carried``: the state holds WRF's muts (and, specified, the mu
     halo).  Both default to what ``state`` holds now; chained steps take
     :func:`step_geometries`.  ``step``: the step's index after ``state``
-    (its boundary time, specified only)."""
+    (its boundary time, specified only).  ``physics="wrfplus"``: ``cfg``'s
+    physics as WRFDA's TL and AD models run it (WRFPLUS's simplified set,
+    :func:`physics.wrfplus_physics`); None refuses any physics."""
     from woof.core import dycore as D
     from woof.core.acoustic import damp_magnitude
     from woof.core.advection import scalar_horizontal_order, vertical_orders
     from woof.core.moist import pd_west_symmetric
+    phys = None
+    if physics is not None:
+        if physics != "wrfplus":
+            raise ValueError(f"physics is None or 'wrfplus', got {physics!r}")
+        full, (cfg, sel) = cfg, PH.wrfplus_physics(cfg)
+        if sel.mp or sel.bl or sel.cu:
+            phys = PH.physics_spec(state, full, sel)
     _refuse(cfg, state)
+    if phys is not None:
+        bad = [k for k, v in {
+            # the composites add into the moist mixing's held rows
+            "WRFPLUS physics without diff_opt 1 / km_opt 4": not (_mixes(cfg) and not _diff2(cfg)),
+            "WRFPLUS physics on a dry state": state.qv is None,
+            "WRFPLUS surface drag without xland": phys.sd is not None and _xland(state) is None,
+        }.items() if v]
+        if bad:
+            raise NotImplementedError("the P3a step TL/AD does not cover: " + ", ".join(bad))
     f32 = np.float32
     msf = int(bool(state.has_msf))
     nz, ny, nx = int(cfg.nz), int(cfg.ny), int(cfg.nx)
@@ -659,7 +693,7 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
         sw=SWGeometry(nz, ny, nx, half_rdx=float(f32(0.5 / dx)),
                       half_rdy=float(f32(0.5 / dy)), mapped=msf, boundary_x=bx,
                       boundary_y=by, **cf),
-        specified=spec, moist=moist, qv_table=qvt, mix=mix, held=held, emdiv=emdiv,
+        specified=spec, moist=moist, qv_table=qvt, mix=mix, held=held, emdiv=emdiv, phys=phys,
         couple=held if msf else (), v_inv=bool(D.BIGSTEP_ENABLED),
         **({} if not spec else dict(
             capture=lb["capture"], fold=lb["fold"], fold_msf=bool(msf),
@@ -800,7 +834,14 @@ def _shapes(nz, ny, nx) -> dict:
             "gam": w, "muts": c, "p_pert": m, "mut": c}
 
 
-def run_state(state, cfg, dtype=np.float64) -> dict:
+def _xland(state):
+    """The land mask the surface drag reads (the physics driver's)."""
+    physics = getattr(state, "physics", None)
+    fields = getattr(physics, "fields", None) or {}
+    return fields.get("xland")
+
+
+def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> dict:
     """The step dict of ``state``: device copies in ``dtype`` of every
     array the step's operators name, the base state 3-D, the strict
     scratch carriers under their operator names (Omega ww_ref, muts, the
@@ -808,7 +849,9 @@ def run_state(state, cfg, dtype=np.float64) -> dict:
     cq slots (written each stage on a moist state, unread on a dry one)
     and mudf.  A moist state adds its species, their time-t copies, the
     sumflux accumulators (the primal's, which the step zeroes first) and
-    the update's tendency scratch."""
+    the update's tendency scratch.  ``physics="wrfplus"`` adds what the
+    simplified physics reads: ``xland``, ``dnw`` and the state's
+    ``h_diabatic`` (zeros otherwise)."""
     import cupy as cp
     from woof.core import dycore as D
     nz, ny, nx = int(cfg.nz), int(cfg.ny), int(cfg.nx)
@@ -863,6 +906,15 @@ def run_state(state, cfg, dtype=np.float64) -> dict:
                         for n in ("smag_kmv", "smag_khv", "bn2")})
     if cfg.specified:
         out.update(_lbc_state(state, cfg, dtype))
+    if physics is not None:
+        _, sel = PH.wrfplus_physics(cfg)
+        out["dnw"] = cp.ascontiguousarray(cp.asarray(state.dnw).astype(dtype, copy=True))
+        if sel.mp and getattr(state, "h_diabatic", None) is not None:
+            out["h_diabatic"] = cp.ascontiguousarray(
+                cp.asarray(state.h_diabatic).astype(dtype, copy=True))
+        xl = _xland(state)
+        out["xland"] = cp.ascontiguousarray(
+            (cp.zeros((ny, nx)) if xl is None else cp.asarray(xl)).astype(dtype, copy=True))
     return out
 
 
@@ -1114,6 +1166,13 @@ def _step(x, dx, geom, tape, observe, *, tl):
     snap(_written(PRP_ALIAS, PRP_STATE))                          # epilogue diagnosis
     s, p = _view(x, PRP_ALIAS), _view(dx, PRP_ALIAS)
     calc_p_rho_phi_tl(s, p, s, p, geom.end_prp, nl=True)
+    if _heated(geom):
+        # solve_em's post-RK microphysics, then calc_p_rho_phi again
+        snap(PH.MP_WRITTEN)
+        PH.mp_tl(x, dx, geom.phys, tl)
+        seen("microphysics", x)
+        snap(_written(PRP_ALIAS, PRP_STATE))
+        calc_p_rho_phi_tl(s, p, s, p, geom.end_prp, nl=True)
     if geom.specified:
         snap((HALO,))                                             # WRF_MU_HALO_SLOT
         x[HALO][...] = x["mup"]
@@ -1245,6 +1304,10 @@ def _held_start_tl(x, dx, geom, snap, tl):
             x[n][...] = 0
             if tl:
                 dx[n][...] = 0
+    if geom.phys is not None and geom.phys.start:
+        # update_phy_ten's adds ahead of the mixing rows (rk_tendency's
+        # diffusion): each adds into its slot, no snapshot
+        PH.start_tl(x, dx, geom.phys, tl)
     if m is None:
         return
     snap(DF_STATE)
@@ -1394,6 +1457,8 @@ def _held_start_ad(ax, back, peek, geom):
               {n: ax[n] for n in DF_STATE}, m.km)
         base = back()
         df_ad({n: ax[n] for n in DF_STATE}, _df_traj(base), _df_act(ax), m.df)
+    if geom.phys is not None and geom.phys.start:
+        PH.start_ad(ax, peek(), geom.phys)
     if geom.held:
         back()
         for n in _held_zeroed(geom):
@@ -1456,6 +1521,9 @@ def _lbc_stage_tl(x, dx, geom, spec, snap, tl):
         for d in ((x, dx) if tl else (x,)):
             for kind in geom.held:
                 d[_HELD_TEND[kind]] += d[_HELD[kind]]
+    if _heated(geom):   # rk_addtend_dry's heating, after the held tendf
+        snap(("rth_t",))
+        PH.heating_tl(x, dx, tl)
     if geom.specified:
         for kind, g in spec.lbc:
             snap((_LBC_TEND[kind], "lbc_held_" + kind))
@@ -1471,6 +1539,8 @@ def _lbc_stage_ad(ax, back, geom, spec):
             base = back()
             st, traj, act = _lb_views(base, None, kind)
             lbc_ad(st(ax), traj, _lb_adj(ax, kind), g)
+    if _heated(geom):
+        PH.heating_ad(ax, back())
     if geom.held:
         back()
         for kind in geom.held:
@@ -1525,8 +1595,13 @@ def step_ad(ax: dict, x: dict, tape: list, geom: StepGeometry) -> dict:
         back()                                                    # the halo copy
         ax["mup"] += ax[HALO]
         ax[HALO][...] = 0
-    base = back()
     a = _view(ax, PRP_ALIAS)
+    if _heated(geom):
+        base = back()                                             # the second diagnosis
+        calc_p_rho_phi_ad(a, _view(base, PRP_ALIAS), a, geom.end_prp)
+        base = back()                                             # microphysics
+        PH.mp_ad(ax, base, geom.phys)
+    base = back()
     calc_p_rho_phi_ad(a, _view(base, PRP_ALIAS), a, geom.end_prp)
     for spec in reversed(geom.stages):
         if geom.moist:

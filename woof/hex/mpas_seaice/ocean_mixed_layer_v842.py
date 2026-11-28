@@ -47,6 +47,7 @@ import numpy as np
 from woof.hex.errors import ConfigurationRefusal
 
 from . import column_therm_v842 as ct
+from . import column_v842 as cv
 
 SOURCE_FILES = (
     "src/core_seaice/shared/mpas_seaice_column.F:4320-4543",
@@ -124,6 +125,7 @@ def _fields(pools: dict, test_ice_shelf: bool) -> list:
     return arrays
 
 
+@cv.runs_stage("ocean_mixed_layer")
 def ocean_mixed_layer(pools: dict, configs: dict, n_cells_solve: int) -> None:
     """``seaice_column_ocean_mixed_layer``, in place on ``pools`` (the Registry
     structs ocean_coupling, atmos_coupling, atmos_forcing, tracers_aggregate,

@@ -55,6 +55,7 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
+from . import column_v842 as cv
 from .velocity_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -199,6 +200,7 @@ def _bgc_ocean_fluxes(bgc: dict, ice_area_cell, n_cells_solve: int, n_aggregate:
         rows[...] = cp.where(ice, scaled, cp.zeros_like(rows))
 
 
+@cv.runs_stage("coupling_prep")
 def coupling_prep(*, pools: dict, n_cells_solve: int, n_cells_solve_aggregate: int | None = None,
                   dt: float, configs: dict) -> None:
     """``seaice_column_coupling_prep`` then ``seaice_column_scale_fluxes``, in place on ``pools``.

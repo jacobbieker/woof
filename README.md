@@ -539,8 +539,9 @@ Notes on the 1.1.7 sync:
     into `oceanBioFluxes`) and the column step (the snow and ice layers
     separated after the pre-dynamics and combined before each ridging, the
     vertical thermodynamics, the shortwave and `coupling_prep`) and the
-    coupled step with the velocity solver, word for
-    word with v8.4.2 on CUDA and Metal. Three v8.4.2 quirks there have opt-in
+    coupled step with the velocity solver, with or without the incremental
+    remap between the dynamics subcycles (it moves the separated snow and
+    ice layers), word for word with v8.4.2 on CUDA and Metal. Three v8.4.2 quirks there have opt-in
     corrections: `zap_snow_area` (`zap_small_areas` hands `zap_snow` the area
     it has just zeroed, so the snow surface layer's tracer drops out of the
     flux; the correction passes the category's area),
@@ -562,12 +563,17 @@ Notes on the 1.1.7 sync:
     the opt-in correction `shortwave_bio_grid` remaps onto the biology grid,
     where v8.4.2 passes the ice's vertical grid. The vertical biochemistry
     (`config_use_vertical_biochemistry`: three algae, with nitrate and
-    optionally ammonium and silicate) runs in the init and
+    optionally ammonium and silicate) runs in the init,
+    the ITD thermodynamics, the ridging and
     `column_biogeochemistry` (`algal_dyn`'s growth, uptake, grazing,
     mortality and nitrification, and the uptake, production and
     chlorophyll sums), word for word with v8.4.2; the opt-in correction
     `total_chlorophyll` counts each category's chlorophyll once, where
-    v8.4.2 adds the cell's running total once per category. The other
+    v8.4.2 adds the cell's running total once per category;
+    `algae_without_nitrate` runs the algae without the nitrate tracer,
+    which v8.4.2 stops on; `shortwave_category_stop` keeps one category's
+    shortwave remap stop from zeroing the later categories' z-aerosol
+    shortwave tracers. The other
     stages refuse it until its later phases land. The other biogeochemistry flags are
     refused by name until their phases land;
   - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
@@ -798,7 +804,8 @@ Notes on the 1.1.7 sync:
     `ccsm3_absorbed_solar_layers`, `dedd_zero_volume_ice`,
     `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
     `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
-    `zaero_snow_scavenging`, `shortwave_bio_grid` and `total_chlorophyll`;
+    `zaero_snow_scavenging`, `shortwave_bio_grid`, `total_chlorophyll`,
+    `shortwave_category_stop` and `algae_without_nitrate`;
     and the MPAS-Seaice velocity solver's `planar_metric_terms`,
     `periodic_local_coords` and `weak_ridge_delta`.
     The list and its values are in
@@ -1642,6 +1649,16 @@ Notes on the 1.1.7 sync:
   terrain-following coordinate (WRFPLUS's TL/AD drop WRF's `c1h` factor
   on this term, so with the hybrid coordinate woof follows WRF's
   nonlinear model instead).
+  The step also runs the simplified physics that WRFDA's TL and AD
+  models swap in for a forecast's physics (`Window(physics="wrfplus")`,
+  `woof.grad.wrfplus.physics`). These are WRFPLUS's modified Kessler
+  (`mp_physics_ad` 99, with `mp_zero_out` 0-2), the surface drag
+  (`bl_pbl_physics` 98) and DUCU (`cu_physics` 98), with the physics prep,
+  the tendency update and the heating on every stage. Each scheme
+  (`mkessler`, `sfcdrag`, `ducu`) matches WRFPLUS 4.7.1's NL, TL and AD
+  to about 1e-15 in binary64. The step's dot-product and
+  finite-difference tests pass on CUDA, Metal and the host. This is what
+  4D-Var's full-physics tutorial lane L0 needs (docs/var.md).
 - **LETKF host solve on every core by default (Linux).** An analysis on host
   arrays (no `solve_namespace`, the dense reference route) now runs its
   chunks on forked worker processes once the work is large (2x10^8

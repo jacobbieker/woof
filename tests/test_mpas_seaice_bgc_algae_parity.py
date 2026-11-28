@@ -31,9 +31,10 @@ v8.4.2 kept word for word: ``totalChlorophyll`` sums the cell's running
 chlorophyll is counted again with every later one; ``netNitrateUptake`` and
 ``netAmmoniumUptake`` are never reset; the diatoms' carbon to nitrogen ratio
 in ``primaryProduction`` is the proteins' unless the opt-in correction
-``zbgc_c2n_proteins``. The opt-in correction ``total_chlorophyll`` counts
+``zbgc_c2n_proteins``. The correction ``total_chlorophyll`` counts
 each category once. Both are tested here for what they change, not against
-the oracle.
+the oracle (test_mpas_seaice_bgc_corrections holds total_chlorophyll to its
+exact sum).
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -135,15 +136,15 @@ def test_fixture_shows_the_algae_growing():
     assert NITRATE in fixture[WITHOUT] and not set(SUMS) & set(fixture[WITHOUT])
 
 
-def test_the_init_and_the_biogeochemistry_carry_the_algae():
+def test_the_init_the_biogeochemistry_and_the_itd_carry_the_algae():
     for name in ("init_bgc_algae", "bgc_algae_nutrients_zaero_nonreactive_four_layers_three_categories"):
         case = _case(name)
         cv.refuse_unported(case["config"], _dims(case), biogeochemistry=True, z_tracers=cv.VT_INIT_PORTED)
         cbgc.refuse_unported(case["config"], _dims(case))
+        citd.refuse_unported(case["config"], _dims(case))
 
 
 @pytest.mark.parametrize("refuse", [
-    lambda c, d: citd.refuse_unported(c, d),
     lambda c, d: ctherm.refuse_unported(c, d), lambda c, d: crad.refuse_unported(c, d),
     lambda c, d: cv.refuse_unported(c, d, biogeochemistry=True, z_tracers=True),
     # the column step and coupling_prep (with a vertical tracer they carry, so that the
@@ -216,7 +217,7 @@ def _mismatches(names):
     # the diatoms' carbon to nitrogen ratio in the primary production
     (("bgc_algae_nutrients_c2n",), "ap[AP_R_C2N + mm]), ZB_R_GC2MOLC", "ap[AP_R_C2N + 1]), ZB_R_GC2MOLC"),
     # each alga's chlorophyll ratio
-    (_BGC_NAMES, "M(net, ap[AP_R_CHL2N + mm])", "M(net, ap[AP_R_CHL2N])"),
+    (_BGC_NAMES, "M(ice_bio_net[m], ap[AP_R_CHL2N + mm])", "M(ice_bio_net[m], ap[AP_R_CHL2N])"),
 ])
 def test_a_mutated_algal_branch_is_caught(monkeypatch, names, original, mutated):
     source = cbgc.module_source
