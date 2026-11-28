@@ -228,9 +228,23 @@ _PACE_CHILD = """
 
     url = sys.argv[1]
     stamps = []
+    # Each request's instant is the one the governor records for it, under
+    # the shared sentinel: a stamp taken after pace() returns can land late
+    # when this process is descheduled on a loaded host, and two stamps
+    # then read closer together than the requests were.
+    publish = governor.write_state
+
+    def recording(path, last_request_ms, cooldown_until_ms):
+        landed = publish(path, last_request_ms, cooldown_until_ms)
+        if landed:
+            stamps.append(last_request_ms / 1000.0)
+        return landed
+
+    governor.write_state = recording
     for _ in range(int(sys.argv[2])):
+        before = len(stamps)
         governor.pace(url)
-        stamps.append(time.time())
+        assert len(stamps) == before + 1, "pace() sent without recording"
     print(json.dumps(stamps))
 """
 
