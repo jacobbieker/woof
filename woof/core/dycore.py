@@ -1768,6 +1768,14 @@ SMAG_MULTI_ROWS = 4
 #: ``WOOF_SMAG_MULTI=0`` keeps one flux and one divergence launch per
 #: scalar row (A/B and byte-identity checks).
 SMAG_MULTI_ENABLED = os.environ.get("WOOF_SMAG_MULTI", "1") != "0"
+#: Thread block of the multi-row launches: 32 i by 4 j.  The kernels index
+#: i and j from blockDim.x/y and every thread computes the words it did under
+#: a (_TPB, 1, 1) block, so the shape only moves the idle-thread tail (a
+#: 128-wide block leaves 41% of the edi-3km-s rows' threads idle) and the
+#: occupancy.  Measured at nz, ny, nx = 49, 120, 150, four rows: flux
+#: 1.57 -> 1.46 ms and divergence 1.08 -> 1.00 ms on Metal (M3 Max),
+#: 0.26 -> 0.23 ms and 0.22 -> 0.20 ms on CUDA (RTX A6000).
+SMAG_MULTI_BLOCK = (32, 4, 1)
 
 
 def _wrf_smag_scalar_kernel(name: str, nz: int, ny: int, nx: int):
@@ -1817,8 +1825,9 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
                       state.scratch((nz, ny + 1, nx), f"smag_fy_{extra}")))
     flux_kernel = _wrf_smag_scalar_kernel("wrf_smag_flux_s_multi", nz, ny, nx)
     hd_kernel = _wrf_smag_scalar_kernel("wrf_smag_hd_s_multi", nz, ny, nx)
-    flux_grid = ((nx + 1 + _TPB - 1) // _TPB, ny + 1, nz)
-    grid = ((nx + _TPB - 1) // _TPB, ny, nz)
+    bx, by, _ = SMAG_MULTI_BLOCK
+    flux_grid = ((nx + 1 + bx - 1) // bx, (ny + 1 + by - 1) // by, nz)
+    grid = ((nx + bx - 1) // bx, (ny + by - 1) // by, nz)
     xk = rows[0][1]
     for start in range(0, len(rows), SMAG_MULTI_ROWS):
         chunk = rows[start:start + SMAG_MULTI_ROWS]
@@ -1827,7 +1836,7 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
             fx, fy = pairs[r]
             table[r] = (f.data.ptr, fx.data.ptr, fy.data.ptr, int(bool(full_theta)))
         blob = table.reshape(-1).view(np.dtype(('V', table.nbytes)))
-        flux_kernel(flux_grid, (_TPB, 1, 1),
+        flux_kernel(flux_grid, SMAG_MULTI_BLOCK,
                     tuple(common + [xk, state.thb, np.int32(state.thb.ndim == 3),
                                     blob, np.int32(len(chunk))] + tail))
         table = np.zeros((8, 4), dtype=np.uint64)
@@ -1835,7 +1844,7 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
             fx, fy = pairs[r]
             table[r] = (fx.data.ptr, fy.data.ptr, tend.data.ptr, 0)
         blob = table.reshape(-1).view(np.dtype(('V', table.nbytes)))
-        hd_kernel(grid, (_TPB, 1, 1),
+        hd_kernel(grid, SMAG_MULTI_BLOCK,
                   tuple(common + [blob, np.int32(len(chunk))] + tail))
 
 

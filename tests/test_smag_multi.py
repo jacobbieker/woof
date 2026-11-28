@@ -95,7 +95,13 @@ def test_multi_row_launches_match_the_per_row_words(phb3d, moist, boundary, thb3
         ref_fx.append(cp.asnumpy(fx).view(np.uint32)); ref_fy.append(cp.asnumpy(fy).view(np.uint32))
         ref_tend.append(cp.asnumpy(tend).view(np.uint32))
 
-    # multi: two chunks (3 + 2 rows), by-value tables
+    # multi: two chunks (3 + 2 rows), by-value tables, launched with the
+    # production block (dycore.SMAG_MULTI_BLOCK, 2-D: ny and ny + 1 leave
+    # partial j blocks) against the per-row (tpb, 1, 1) words
+    from woof.core.dycore import SMAG_MULTI_BLOCK
+    bx, by, _ = SMAG_MULTI_BLOCK
+    multi_flux_grid = ((nx + 1 + bx - 1) // bx, (ny + 1 + by - 1) // by, nz)
+    multi_grid = ((nx + bx - 1) // bx, (ny + by - 1) // by, nz)
     got_fx, got_fy, got_tend = [None] * NROWS, [None] * NROWS, [None] * NROWS
     for start in (0, 3):
         rows = list(range(start, min(start + 3, NROWS)))
@@ -107,13 +113,13 @@ def test_multi_row_launches_match_the_per_row_words(phb3d, moist, boundary, thb3
         for k, r in enumerate(rows):
             table[k] = (fields[r].data.ptr, pairs[k][0].data.ptr, pairs[k][1].data.ptr, full[r])
         blob = table.reshape(-1).view(np.dtype(('V', table.nbytes)))
-        flux_multi(flux_grid, (tpb, 1, 1), tuple(common + [kh, thb, np.int32(thb3d), blob,
+        flux_multi(multi_flux_grid, SMAG_MULTI_BLOCK, tuple(common + [kh, thb, np.int32(thb3d), blob,
                                                            np.int32(len(rows))] + tail))
         table = np.zeros((8, 4), dtype=np.uint64)
         for k, r in enumerate(rows):
             table[k] = (pairs[k][0].data.ptr, pairs[k][1].data.ptr, tends[k].data.ptr, 0)
         blob = table.reshape(-1).view(np.dtype(('V', table.nbytes)))
-        hd_multi(grid, (tpb, 1, 1), tuple(common + [blob, np.int32(len(rows))] + tail))
+        hd_multi(multi_grid, SMAG_MULTI_BLOCK, tuple(common + [blob, np.int32(len(rows))] + tail))
         for k, r in enumerate(rows):
             got_fx[r] = cp.asnumpy(pairs[k][0]).view(np.uint32)
             got_fy[r] = cp.asnumpy(pairs[k][1]).view(np.uint32)
