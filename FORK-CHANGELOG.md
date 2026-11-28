@@ -40,6 +40,14 @@ releases and is kept as upstream wrote it.
   arithmetic) the slope is filled; off (exact mode) the smag kernels and
   the WRFPLUS diffusion TL/AD take WRF's cold seam word for word, and the
   WRFPLUS diffusion fixture grades the seam words it used to mask.
+- Eclipse on split runs: a `[devices]` (or tiled) forecast whose window
+  meets a pinned eclipse no longer refuses its first frame with
+  `ShortFrameRefused(['ELAT_TRACK', 'ELON_TRACK'])`; the centre-line
+  scalars are read off their carried planes. Each buffer's eclipse shadow
+  now follows the gathered geography; with a radiation adapter holding its
+  grid on the host or in FP64 (legacy RRTMG, the RRTM/Dudhia pair) it
+  stayed at the buffer's neutral point, so ECOBSC, ECMASK and the dimmed
+  shortwave were wrong when split.
 
 - `pd_adv_west_courant` (correct-mode finding FQ13, read where
   `moist_adv_opt = 1` runs on a specified or nested domain): WRF's `advect_scalar_pd`
@@ -1141,3 +1149,8 @@ Fixed:
   the lake policies could not reach a downloaded GFS run. A table with any
   other key routes, and is refused, as before; configs without the table
   are unchanged.
+- `woof ducting PATH... --out DIR [--max-height M] [--region FILE.geojson]
+  [--sea-only] [--glob PATTERN]` diagnoses radar ducting from `wrfout`
+  frames: modified refractivity, surface-based and elevated duct base, top
+  and strength per column, and a CSV of coverage over a region. Evaporation
+  ducts are below the model's lowest levels and are not diagnosed.

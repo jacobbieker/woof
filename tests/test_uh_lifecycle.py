@@ -485,6 +485,13 @@ def test_up_heli_max_has_no_trajectory_or_restart_reader():
         # slots, folded from the same step and reset with UP_HELI_MAX; reads
         # model state only, writes nothing the trajectory reads.
         "woof/core/uh_layers.py",
+        # The AFWA severe-weather diagnostics name the slot as OUTPUT metadata only: the history row
+        # (UP_HELI_MAX, units, description) and the max-field list of the AFWA package.  The hex
+        # (MPAS v8.4.2) diagnostic names it to EXCLUDE it from its rows and keeps its own
+        # afwa_up_heli_max state, which is not this accumulator.  None reads the slot into the model.
+        "woof/core/afwa_diagnostics.py",
+        "woof/core/afwa_severe.py",
+        "woof/hex/mpasdiag/afwa_diag_v842.py",
         "woof/ensemble/mass_launcher.py",  # diagnostic download only
         "woof/ensemble/batch_product_output.py",  # output field assembly only
         # The WRF warm start's closed-world carrier census names the slot as
@@ -561,7 +568,11 @@ def test_up_heli_max_has_no_trajectory_or_restart_reader():
     # Outside the owner and the sanctioned sites, no scratch-API access to
     # the slot at all; in dycore/runtime specifically, only the two entry
     # points may appear (no direct slot access).
+    # woof/core/uh_layers.py owns the 0-1/0-2/0-3 km sibling slots and lists them through
+    # getattr(state, "existing_scratch") (owned_slots); presence checks only, nothing read into
+    # the trajectory.
     sanctioned_scratch = {"woof/core/uh_diag.py", "woof/core/state.py",
+                          "woof/core/uh_layers.py",
                           "woof/core/gsd_diagnostics.py",
                           "woof/core/nwp_diagnostics.py",
                           "woof/ensemble/mass_launcher.py",

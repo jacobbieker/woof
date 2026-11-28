@@ -109,7 +109,7 @@ def _refuse(knob: str, value, reason: str, declaration: str):
 def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
     """Refuse, by name, what the ITD thermodynamics port does not carry."""
     c = configs
-    cv.refuse_unported(c, dims, biogeochemistry=True, z_tracers=True)
+    cv.refuse_unported(c, dims, biogeochemistry=True, z_tracers=cv.VT_INIT_PORTED)
     # refused only when named; under woof_quirk_corrections = 'all' alone it changes nothing
     if ZAP_SNOW_AREA in cv.named_corrections(c) and not cv.vertical_tracers(c):
         _refuse("woof_v842_corrections", ZAP_SNOW_AREA,
@@ -223,6 +223,7 @@ def _flags(configs: dict, state: "cv.ColumnState") -> int:
     return sum(int(bool(b)) << i for i, b in enumerate(bits))
 
 
+@cv.runs_stage("itd_thermodynamics")
 def itd_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
                        day: float | None = None) -> tuple[int, int | None, str | None]:
     """``column_itd_thermodynamics``: returns ``(ierr, cell, message)``,

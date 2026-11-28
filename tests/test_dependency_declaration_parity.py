@@ -804,6 +804,9 @@ _TEST_TREE_IMPORT_SITES: dict[str, tuple[str, ...]] = {
     # the suite cannot measure different columns.  Checkout-only by the same
     # construction as the rows above.
     "tools/correct_mode_water_budget_receipt.py": ("test_correct_mode_water_budget",),
+    # The 4D-Var G3 receipt builds lane L1's window through the test tree's case builder so the
+    # receipt and the suites time the same window.  Checkout-only by the same construction.
+    "tools/var4d_g3_receipt.py": ("_var4d_l1_case",),
 }
 
 

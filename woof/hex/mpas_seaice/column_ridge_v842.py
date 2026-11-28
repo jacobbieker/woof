@@ -119,6 +119,7 @@ def _function(name: str, n_ice_layers: int):
     return _module_on(cp.cuda.Device().id, options, n_ice_layers).get_function(name)
 
 
+@cv.runs_stage("ridging")
 def ridging(pools: dict, configs: dict, state: "cv.ColumnState") -> tuple[int, int | None, str | None]:
     """``column_ridging``: returns ``(ierr, cell, message)``, ``(0, None,
     None)`` when no cell aborts, else the first aborting owned cell's
