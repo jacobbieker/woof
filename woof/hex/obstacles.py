@@ -164,6 +164,9 @@ class HostMesh:
     angle_edge: np.ndarray
     z_w: np.ndarray                 # (nlev + 1, nCells) m above ground
     valid_cell: np.ndarray          # (nCells,) bool: may hold obstacles
+    #: woof.static.buildings.mesh_identity of the resident mesh's real cells;
+    #: None where the caller has no cell centres (a hand-built test mesh).
+    mesh_identity: str | None = None
 
     @property
     def n_cells(self) -> int:
@@ -184,6 +187,54 @@ def _wall_law(d_spacing, z0):
     return _wall(d_spacing, z0) * np.asarray(d_spacing, np.float64)
 
 
+def check_mesh_identity(expected, morph, *, source="the buildings product"):
+    """Refuse a product built on another mesh; name what it was built on.
+
+    ``expected`` is the mesh's identity (None: not known, nothing to compare).
+    A product with no recorded identity (built before the product carried
+    one, or not through VoronoiGrid) cannot be checked: it is accepted with a
+    warning, and the receipt says it was unverified.  Returns True when the
+    identity was verified.
+    """
+    got = (getattr(morph, "receipt", None) or {}).get("mesh_identity")
+    if expected is None:
+        return False
+    if got is None:
+        import warnings
+        warnings.warn(f"{source} records no mesh identity (built before products carried one): "
+                      "it is accepted on its shape alone; rebuild it through VoronoiGrid so a product "
+                      "from another mesh of the same size is refused", stacklevel=2)
+        return False
+    if got != expected:
+        raise ValueError(f"{source} was built on another mesh (mesh_identity {str(got)[:16]}..., this run's "
+                         f"mesh {str(expected)[:16]}...): same shape, different cells; build the product "
+                         "for this mesh")
+    return True
+
+
+def preflight_product(settings: dict, mesh) -> None:
+    """Before the device upload: refuse a product built on another mesh.
+
+    ``mesh`` is the prepared host mesh (``arrays`` by MPAS name).  Only a
+    product that is the mesh's own width is compared here; any other width,
+    and the padded regional layout, are left to :func:`attach`, which sees the
+    resident mesh.
+    """
+    from pathlib import Path
+
+    from woof.static.buildings import mesh_identity, read_product
+
+    path = Path(settings["obstacle_file"])
+    if not path.is_file():
+        raise FileNotFoundError(f"--obstacle-file {str(path)!r} does not exist")
+    morph = read_product(path)
+    a = mesh.arrays
+    if morph.shape != (1, int(np.asarray(a["areaCell"]).size)):
+        return
+    check_mesh_identity(mesh_identity(a["latCell"], a["lonCell"], a["areaCell"]), morph,
+                        source=f"--obstacle-file {str(path)!r}")
+
+
 def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
                        ground_wall: bool = False):
     """Host face coefficients.
@@ -197,6 +248,7 @@ def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
         raise ValueError(f"the buildings product is {tuple(morph.shape)}; this mesh "
                          f"needs a hex product of shape (1, {nc}) "
                          "(woof.static.buildings.VoronoiGrid)")
+    verified = check_mesh_identity(mesh.mesh_identity, morph)
     z_w = np.asarray(mesh.z_w, np.float64)
     nlev = z_w.shape[0] - 1
     dz = np.diff(z_w, axis=0)
@@ -312,7 +364,7 @@ def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
         building_volume_column_sum_m=float(volume.sum()),
         faces=[int(edges[0].size), int(wfaces[0].size)],
         max_layer_fraction=float(phi.max()) if phi.size else 0.0,
-        ground_wall=bool(ground_wall))
+        ground_wall=bool(ground_wall), mesh_identity_verified=bool(verified))
     return edges, wfaces, receipt
 
 
@@ -391,7 +443,12 @@ def host_mesh_from_driver(driver) -> HostMesh:
         inside = (pair >= 0) & (pair < nc)
         near_invalid = (inside & ~valid[np.clip(pair, 0, nc - 1)]) | ~inside
         valid &= ~(near_invalid.any(axis=2) & used).any(axis=1)
+    from woof.static.buildings import mesh_identity
+    n_real = int(regional.n_cells_solve) if regional is not None else nc
+    identity = mesh_identity(get(mesh.lat_cell)[:n_real], get(mesh.lon_cell)[:n_real],
+                             get(mesh.area_cell)[:n_real])
     return HostMesh(
+        mesh_identity=identity,
         cells_on_edge=coe,
         edges_on_cell=eoc, n_edges_on_cell=get(mesh.n_edges_on_cell),
         dc_edge=get(mesh.dc_edge), dv_edge=get(mesh.dv_edge),
@@ -471,4 +528,5 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
 
 
 __all__ = ["DEFAULTS", "HexObstacles", "HostMesh", "ObstacleSettings", "attach",
-           "build_coefficients", "host_mesh_from_driver", "refuse_driver"]
+           "build_coefficients", "check_mesh_identity", "host_mesh_from_driver", "preflight_product",
+           "refuse_driver"]
