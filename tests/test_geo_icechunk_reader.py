@@ -215,3 +215,13 @@ def test_fetch_door_and_list_door(mirror, tmp_path, capsys):
     rows = [json.loads(x) for x in capsys.readouterr().out.strip().splitlines()]
     assert [r["store"] for r in rows] == ["goes19_radf_C08_2025-01-01", "goes19_radf_C08"]
     assert rows[1]["scans"] == 2
+
+
+def test_j2000_out_of_range_values_are_nat_not_overflow():
+    """`woof obs geo list --coverage` read a fill value as time and raised OverflowError."""
+    from woof.obs import geo_icechunk as g
+
+    out = g._j2000(np.array([1.0, 1e30, 3.4e38, np.inf, np.nan, -1e30, 7.9e8]))
+    assert out.dtype == np.dtype("datetime64[ms]")
+    assert list(np.isnat(out)) == [False, True, True, True, True, True, False]
+    assert out[0] == np.datetime64("2000-01-01T12:00:01", "ms")
