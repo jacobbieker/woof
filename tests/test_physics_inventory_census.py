@@ -82,6 +82,14 @@ def test_every_driver_array_is_in_the_vram_inventory(census, cell):
     allocated = {path: (tuple(shape), nbytes)
                  for path, (shape, nbytes) in row["allocated"].items()}
 
+    # Allocations exempt from pricing by decision, named with their reason
+    # in physics_inventory.UNPRICED_ALLOCATION_EXEMPTIONS (the Noah-MP
+    # parameter pools); test_the_unpriced_exemptions_cover_exactly_their_cells
+    # holds their scope.
+    from woof.core.physics_inventory import unpriced_allocation_exemption
+    lsm = cell_config(cell).sf_surface_physics
+    allocated = {path: row_ for path, row_ in allocated.items()
+                 if unpriced_allocation_exemption(path, lsm) is None}
     unpriced = sorted(path for path in allocated if path not in inventory)
     assert not unpriced, (
         f"{cell_id(cell)}: initialize_physics allocates {unpriced} and "
@@ -120,6 +128,37 @@ def test_every_driver_array_is_in_the_vram_inventory(census, cell):
                      and key not in eclipse and not key.startswith(records))
     assert not phantom, (
         f"{cell_id(cell)}: priced but never allocated: {phantom}")
+
+
+def test_the_unpriced_exemptions_cover_exactly_their_cells(census):
+    """Each named exemption matches unpriced allocations in every cell of its
+    land-surface scheme and in no other cell, and never a priced path, so
+    it cannot silently grow to hide a new gap or outlive the allocation it
+    names."""
+    from woof.core.physics_inventory import (UNPRICED_ALLOCATION_EXEMPTIONS,
+                                             unpriced_allocation_exemption)
+
+    for prefix, (scheme, reason) in UNPRICED_ALLOCATION_EXEMPTIONS.items():
+        assert reason.strip(), prefix
+        covered = set()
+        for cell in _CELLS:
+            row = census[cell_id(cell)]
+            assert "error" not in row, row.get("error")
+            matching = [path for path in row["allocated"]
+                        if path.startswith(prefix)]
+            assert not [path for path in matching
+                        if path in row["inventory"]], (cell_id(cell), prefix)
+            lsm = cell_config(cell).sf_surface_physics
+            assert bool(matching) == (lsm == scheme), (cell_id(cell), prefix)
+            if matching:
+                assert all(unpriced_allocation_exemption(path, lsm) == prefix
+                           for path in matching)
+                covered.add(cell)
+        assert covered == {c for c in _CELLS
+                           if cell_config(c).sf_surface_physics == scheme}
+        assert covered, f"{prefix}: no census cell allocates it any more"
+        # The same paths under any other land surface are not exempt.
+        assert unpriced_allocation_exemption(prefix + "x", scheme + 1) is None
 
 
 @pytest.mark.parametrize(
