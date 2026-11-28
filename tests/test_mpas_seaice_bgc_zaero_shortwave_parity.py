@@ -172,7 +172,7 @@ def _mismatches(names, fields=SHORTWAVE):
     # the within-ice black carbon's absorption not enhanced
     ((MODAL, NINE), "kt = m == 0 ? kx : M(kx, za->bcenh[(k_bcini[k] * 10 + 1) * 3 + ns]);", "kt = kx;"),
     # remap_zbgc's stop not held for the cell's later categories
-    (RADIATION, "if (aicenAll[cn + n] > PUNY && !l_stop) {", "if (aicenAll[cn + n] > PUNY) {"),
+    (RADIATION, "if (aicenAll[cn + n] > PUNY && (category_stop || !l_stop)) {", "if (aicenAll[cn + n] > PUNY) {"),
     # the remap's top concentration from the wrong level
     ((BULK,), "const double top_conc = M(c[0], DEDD_MIN_BGC);", "const double top_conc = M(c[1], DEDD_MIN_BGC);"),
 ])
@@ -199,3 +199,78 @@ def test_the_grid_correction_moves_only_the_shortwave(glibc239):
     assert BIO in moved and moved <= {BIO} | {k for k in plain if k.startswith("shortwave/")}
     n = case["dims"]["nCellsSolve"]
     assert np.isfinite(fixed[BIO][:n]).all()
+
+
+def test_the_shortwave_and_its_refusal_read_one_nbiolayers(glibc239):
+    """The refusal of fewer ice layers than biology layers and the kernel's
+    arguments both read nBioLayers through cv.bio_layers: the mesh's, or the
+    Registry's 7 where the mesh does not carry it. The refusal follows the
+    mesh's count, not a default."""
+    assert cv.bio_layers({}) == cv.REGISTRY_BIO_LAYERS == 7
+    assert cv.bio_layers({"nBioLayers": 5}) == 5
+    case = _case(BULK)
+    with pytest.raises(ConfigurationRefusal, match="verticalGrid"):
+        crad.refuse_unported(case["config"], {**case["dims"], "nBioLayers": 5, "nIceLayers": 4})
+    crad.refuse_unported(case["config"], {**case["dims"], "nBioLayers": 4, "nIceLayers": 4})
+
+
+def _linear_profiles(case, seed):
+    """Each iced category's aerosols set to a line in depth on the biology interface points,
+    with the brine at least as tall as the ice (fbri >= 1: no top_conc layer above the
+    brine). Returns, per (cell, category, aerosol), the line's (a, b) and the ice thickness."""
+    rs = np.random.RandomState(seed)
+    d, tr = case["dims"], case["pools"]["tracers"]
+    nbl = d["nBioLayers"]
+    igrid = case["pools"]["biogeochemistry"]["interfaceBiologyGrid"][:nbl + 1]
+    area, vol, fbri = tr["iceAreaCategory"], tr["iceVolumeCategory"], tr["brineFraction"]
+    conc = tr["verticalAerosolsConc"]
+    lines = {}
+    for c in range(d["nCellsSolve"]):
+        for k in range(d["nCategories"]):
+            if not area[c, k, 0] > 1.0e-11:
+                continue
+            fbri[c, k, 0] = 1.0 if (c + k) % 2 else 1.0 + 0.5 * rs.rand()
+            hin = vol[c, k, 0] / area[c, k, 0]
+            hbri = fbri[c, k, 0] * hin
+            # the donor points' depths below the ice top, remap_zbgc's (bio_grid - 1)*hbri + hin
+            depth = (igrid - 1.0) * hbri + hin
+            for m in range(d["nzAerosols"]):
+                a, b = 1.0 + rs.rand(), (rs.rand() - 0.5) * 4.0
+                conc[c, k, m * (nbl + 3):m * (nbl + 3) + nbl + 1] = a + b * depth
+                lines[(c, k, m)] = (a, b, hin)
+    return lines
+
+
+@requires_gpu
+@pytest.mark.parametrize("name", RADIATION)
+def test_the_corrected_grid_carries_a_line_onto_the_shortwave_grid(glibc239, name):
+    """shortwave_bio_grid against a reference independent of v8.4.2's call: Icepack's
+    icepack_step_radiation passes compute_shortwave_trcr the biology interface grid
+    (icepack_shortwave.F90:4151-4158, i_grid = igrid), which is the correction's grid,
+    and remap_zbgc (icepack_zbgc_shared.F90:239-400) interpolates linearly between the
+    donor points. So an aerosol profile linear in depth on the biology interface points
+    comes out on each shortwave point (verticalShortwaveGrid times the ice thickness, its
+    top point thinned to hi_ssl/2) as the same line, to rounding. v8.4.2's verticalGrid
+    puts the donor values at the wrong depths, so its output leaves the line."""
+    case = _case(name)
+    lines = _linear_profiles(case, 2026)
+    fixed_case = _case(name)
+    _linear_profiles(fixed_case, 2026)
+    fixed_case["config"]["woof_v842_corrections"] = ("shortwave_bio_grid",)
+    plain, fixed = co.run_gpu(case)[0][BIO], co.run_gpu(fixed_case)[0][BIO]
+    d = case["dims"]
+    nil, nsl = d["nIceLayers"], d["nSnowLayers"]
+    L = nil + nsl + 2
+    swgrid = case["pools"]["biogeochemistry"]["verticalShortwaveGrid"][:nil + 1]
+    worst_fixed = worst_plain = 0.0
+    for (c, k, m), (a, b, hin) in lines.items():
+        icegrid = swgrid.copy()
+        if swgrid[0] * hin * 2.0 > 0.05:                # hi_ssl
+            icegrid[0] = 0.05 / 2.0 / hin
+        expected = a + b * (icegrid * hin)
+        scale = abs(a) + abs(b) * hin
+        levels = slice(m * L + nsl + 1, m * L + nsl + 2 + nil)
+        worst_fixed = max(worst_fixed, np.max(np.abs(fixed[c, k, levels] - expected)) / scale)
+        worst_plain = max(worst_plain, np.max(np.abs(plain[c, k, levels] - expected)) / scale)
+    assert lines and worst_fixed < 1.0e-13, worst_fixed
+    assert worst_plain > 1.0e-3, worst_plain

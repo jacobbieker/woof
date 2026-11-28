@@ -228,3 +228,10 @@ and the GPU port accepts only the counts whose words it reproduces.
 (`absorbed_solar`) and `atan` (`compute_albedos`) are glibc 2.44's.
 A case on which v8.4.2 dies with a gfortran runtime error has no outputs,
 and its log records the error's file, line and message (`crash`).
+`--cases bgc_remap_step` writes the coupled step with the incremental remap
+between the dynamics subcycles and the vertical tracers to
+`tests/data/oracles/mpas_seaice_bgc_remap_step`: the `seaice_step` stage
+with `config_use_advection` on the remap oracle's planar blocks, the stream
+carrying the remap's pools for its active tracers (the separated `*Snow` and
+`*Ice` fields among them). The fixture leaves out the remap's triangle
+values; the GPU run takes the init's geometry from it.

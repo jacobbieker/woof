@@ -1151,7 +1151,12 @@ __device__ double zb_maxval(const double *x, int lo, int hi)
 // terms (only the algae's and the nutrients' are written), T_bot the interface
 // temperature. gfortran's MIN of three or four is pairwise from the left. algal_dyn
 // sets conserve_N to .true. and nothing clears it, so z_biogeochemistry's stop on it
-// never comes; Nerror only feeds that check.
+// never comes; Nerror only feeds that check. v8.4.2 reads ltrcrn(nlt_bgc_Nit) and
+// writes reactb(nlt_bgc_Nit) whatever tr_bgc_Nit is; check_column_package_configs stops
+// it without nitrate. Without the nitrate tracer (nit < 0, reached only under the
+// correction algae_without_nitrate, which lifts that stop) nitrate is 0, nothing
+// writes its reaction term and there is no nitrification (whose nitrate would go
+// nowhere): with nitrate these are v8.4.2's words.
 __device__ void algal_dyn(double dt, const int *alg, const double *ap, double fswthru, double *reactb,
                           const double *ltrcrn, double *grow_alg, double T_bot, double *upNOn, double *upNHn,
                           double *Zoo)
@@ -1159,7 +1164,7 @@ __device__ void algal_dyn(double dt, const int *alg, const double *ap, double fs
     const int n_algae = alg[ALG_NALG], nit = alg[ALG_NIT], am = alg[ALG_AM], sil = alg[ALG_SIL];
     const int dEdd_algae = (alg[ALG_FLAGS] >> 1) & 1;
     const double dTemp = col_min(S(T_bot, ap[AP_T_MAX]), 0.0);
-    const double Nitin = ltrcrn[nit];
+    const double Nitin = nit >= 0 ? ltrcrn[nit] : 0.0;
     double Nin[ALG_MAX], op_dep = 0.0;
     for (int k = 0; k < n_algae; ++k) {
         Nin[k] = ltrcrn[alg[ALG_N0 + k]];
@@ -1260,7 +1265,7 @@ __device__ void algal_dyn(double dt, const int *alg, const double *ap, double fs
         Nit_r = A(Nit_r, M(U_Nit[k], dt));
         Sil_r = A(Sil_r, M(U_Sil[k], dt));
     }
-    const double nitrif = M(D(ap[AP_K_NITRIF], ZB_SECDAY), Amin);
+    const double nitrif = nit >= 0 ? M(D(ap[AP_K_NITRIF], ZB_SECDAY), Amin) : 0.0;
     Am_r = A(Am_r, M(nitrif, dt));
     const double Nit_s = M(nitrif, dt);
     double Zoo_s_a, Zoo_s_s, Zoo_s_m;
@@ -1275,7 +1280,7 @@ __device__ void algal_dyn(double dt, const int *alg, const double *ap, double fs
     }
     *Zoo = A(A(A(Zoo_s_a, Zoo_s_s), Zoo_s_m), 0.0);                 // + Zoo_s_b: no DON
     for (int k = 0; k < n_algae; ++k) reactb[alg[ALG_N0 + k]] = S(N_s[k], N_r[k]);
-    reactb[nit] = S(Nit_s, Nit_r);
+    if (nit >= 0) reactb[nit] = S(Nit_s, Nit_r);
     if (am >= 0) reactb[am] = S(Am_s, Am_r);
     if (sil >= 0) reactb[sil] = -Sil_r;
 }
@@ -1468,7 +1473,8 @@ __device__ void merge_bgc_fluxes(double dt, double aicen, double vicen, double v
 // the category's NBT tracers (updated), iphin colpkg_biogeochemistry's kept one, ice_bio_net
 // the cell's running totals over its categories so far (totalChla sums those, so an
 // earlier category's chlorophyll is counted again with each later one, as v8.4.2 does;
-// chl_category, the correction total_chlorophyll: this category's integral alone)
+// chl_category, the correction total_chlorophyll: none here, the kernel adds what the
+// categories added to ice_bio_net once after them, total_chlorophyll_once)
 __device__ void merge_algae(const int *alg, const double *ap, double vicen, const double *trc, double fbri,
                             const double *iphin, const double *grow_alg, const double *upNOn,
                             const double *upNHn, const double *ice_bio_net, double *PP_net, double *grow_net,
@@ -1480,12 +1486,7 @@ __device__ void merge_algae(const int *alg, const double *ap, double vicen, cons
     zsp[NB1] = D(0.5, (double)COL_NBLYR);
     for (int mm = 0; mm < alg[ALG_NALG]; ++mm) {
         const int m = alg[ALG_N0 + mm];
-        double net = ice_bio_net[m];
-        if (chl_category) {
-            net = 0.0;
-            for (int k = 1; k <= NB1; ++k) net = A(net, M(M(M(trc[m * ZT_STRIDE + k - 1], fbri), vicen), zsp[k]));
-        }
-        *totalChla = A(*totalChla, M(net, ap[AP_R_CHL2N + mm]));
+        if (!chl_category) *totalChla = A(*totalChla, M(ice_bio_net[m], ap[AP_R_CHL2N + mm]));
         for (int k = 1; k <= NB1; ++k) {
             const double tmp = M(M(M(M(iphin[k], fbri), vicen), zsp[k]), ZB_SECDAY);
             const double g = grow_alg[(k - 1) * ALG_MAX + mm];
@@ -1495,6 +1496,17 @@ __device__ void merge_algae(const int *alg, const double *ap, double vicen, cons
             *upNH = A(*upNH, M(upNHn[(k - 1) * ALG_MAX + mm], tmp));
         }
     }
+}
+
+// The correction total_chlorophyll: merge_bgc_fluxes' totalChla term with what this call's
+// categories added to the cell's totalVerticalBiologyIce (ice_bio_net, from chl_entry on
+// entry), each category's algae counted once. The column step zeroes both first, so
+// there totalChlorophyll is sum over the algae of totalVerticalBiologyIce * R_chl2N.
+__device__ void total_chlorophyll_once(const int *alg, const double *ap, const double *ice_bio_net,
+                                       const double *chl_entry, double *totalChla)
+{
+    for (int mm = 0; mm < alg[ALG_NALG]; ++mm)
+        *totalChla = A(*totalChla, M(S(ice_bio_net[alg[ALG_N0 + mm]], chl_entry[mm]), ap[AP_R_CHL2N + mm]));
 }
 
 // column_biogeochemistry: one thread per owned cell. flags: bit 0 tr_brine,
@@ -1577,6 +1589,11 @@ extern "C" __global__ void seaice_column_biogeochemistry_v842(
     int Rayleigh = rayleigh[iCell] > 0.5;
     double hbri_c = hbri[iCell];
     int l_stop = BG_OK;
+    // the correction total_chlorophyll: the algae's totalVerticalBiologyIce on entry
+    const int chl_once = (alg[ALG_FLAGS] & 1) && ((flags >> 4) & 1);
+    double chl_entry[ALG_MAX];
+    if (chl_once)
+        for (int mm = 0; mm < alg[ALG_NALG]; ++mm) chl_entry[mm] = ice_bio_net[(size_t)iCell * nzbgc + alg[ALG_N0 + mm]];
     for (int n = 0; n < ncat; ++n) {
         const int c = iCell * ncat + n;
         double *zs = zsal_out + (size_t)c * COL_NBLYR;
@@ -1689,6 +1706,7 @@ extern "C" __global__ void seaice_column_biogeochemistry_v842(
     hbri[iCell] = hbri_c;
     // the stop of the cell's last ice category reaches the wrapper, which terminates MPAS
     if (l_stop) { status[iCell] = l_stop; return; }
+    if (chl_once) total_chlorophyll_once(alg, ap, ice_bio_net + (size_t)iCell * nzbgc, chl_entry, &totalChla[iCell]);
     // get_cice_tracer_array_category and the wrapper's tail
     for (int n = 0; n < ncat; ++n) {
         if (tr_brine) fbri_out[iCell * ncat + n] = fbri[n];

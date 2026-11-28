@@ -782,7 +782,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `ccsm3_absorbed_solar_layers`, `dedd_zero_volume_ice`,
   `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
   `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
-  `zaero_snow_scavenging`, `shortwave_bio_grid` and `total_chlorophyll`.
+  `zaero_snow_scavenging`, `shortwave_bio_grid`, `total_chlorophyll`,
+  `shortwave_category_stop` and `algae_without_nitrate`.
 - MPAS-Seaice velocity solver set-up (the time step's
   `basis_corrections` / `weak_corrections` names): `planar_metric_terms`
   and `periodic_local_coords` (variational basis; planar or periodic mesh only) and `weak_ridge_delta` (weak stress divergence).
@@ -793,6 +794,12 @@ read the active tracers at the current time level. v8.4.2's
 `ocn_compute_KPP_input_fields` reads time level 1 whatever the current level
 is (`'level1'`, exact mode). `config_use_cvmix_kpp` with `config_use_cvmix`
 off is refused by name: v8.4.2 silently ignores KPP there.
+
+An MPAS-Seaice correction named to a stage that does not run its routine
+(`total_chlorophyll` to the shortwave, a basis correction to an init that
+keeps the input basis) is refused by name; the stages and the corrections
+each runs are `column_v842.CORRECTIONS_BY_STAGE`. The umbrella's corrections
+are not named, so they are never refused.
 
 `mynn_sfclay_psih_zolzt` (default `true`; finding FQ3) is a correction to the
 MYNN surface layer's 2 m and 10 m diagnostics (`sf_sfclay_physics = 5`,

@@ -78,7 +78,10 @@ packages that are off are ``None``, and dimensions are host integers in
 """
 from __future__ import annotations
 
+import functools
+import inspect
 import json
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.resources import files
@@ -112,6 +115,8 @@ MAX_ICE_LAYERS = 64
 COS_REFUSED_LAYERS = frozenset({11, 31, 33, 55})
 #: the biology layers the brine kernel's local arrays hold (the Registry fixes nBioLayers at 7)
 MAX_BIO_LAYERS = 32
+#: the Registry's nBioLayers, for a mesh that does not carry the dimension
+REGISTRY_BIO_LAYERS = 7
 _BLOCK = 128
 _DATA = files("woof.hex.mpas_seaice").joinpath("data")
 
@@ -352,7 +357,9 @@ def check_column_package_configs(configs: dict, n_categories: int) -> None:
         _crit(p + "vertical bio tracers and skeletal bio tracers cannot both be true")
     if c["config_use_shortwave_bioabsorption"] and c["config_shortwave_type"] != "dEdd":
         _crit(p + "shortwave bioabsorption requires config_shortwave_type ==  'dEdd'")
-    if (c["config_use_vertical_biochemistry"] or c["config_use_skeletal_biochemistry"]) and \
+    # the correction algae_without_nitrate lifts it for the vertical biochemistry
+    if (c["config_use_skeletal_biochemistry"] or (c["config_use_vertical_biochemistry"]
+                                                  and "algae_without_nitrate" not in corrections(c))) and \
             not c["config_use_nitrate"]:
         _crit(p + "biochemistry needs at the very least config_use_nitrate = true")
 
@@ -452,8 +459,19 @@ CORRECTIONS = {
         "merge_bgc_fluxes adds ice_bio_net(nlt_bgc_N(mm))*R_chl2N(mm) to totalChla once per ice category "
         "(ice_zbgc.F90:631-633), but ice_bio_net (totalVerticalBiologyIce) is the cell's running sum over the "
         "categories merged so far, so the first category's algae are counted once per later ice category and "
-        "totalChlorophyll overstates the column's chlorophyll; the correction adds only this category's "
-        "integrated algae"),
+        "totalChlorophyll overstates the column's chlorophyll; the correction adds, once per call, what the "
+        "categories added to totalVerticalBiologyIce, so after the column step's reset totalChlorophyll is "
+        "the sum over the algae of totalVerticalBiologyIce times R_chl2N"),
+    "shortwave_category_stop": (
+        "colpkg_step_radiation's l_stop is a local that nothing resets between categories "
+        "(ice_colpkg.F90:2811-2858): after compute_shortwave_trcr's remap_zbgc stops in one category, every "
+        "later category of the cell skips its z-aerosol shortwave tracers and keeps them 0; the correction "
+        "checks each category on its own"),
+    "algae_without_nitrate": (
+        "algal_dyn reads ltrcrn(nlt_bgc_Nit) and writes reactb(nlt_bgc_Nit) whether or not the nitrate tracer "
+        "exists (ice_algae.F90:1722,2103), which is why check_column_package_configs stops the vertical "
+        "biochemistry without config_use_nitrate; the correction runs algal_dyn with no nitrate (none read, "
+        "no reaction term, no nitrification) and lifts that stop for the vertical biochemistry"),
 }
 
 
@@ -488,6 +506,103 @@ def named_corrections(configs: dict) -> frozenset[str]:
     return frozenset(names)
 
 
+# The corrections each stage runs: a stage reads a correction only where its routine runs, so a
+# correction named to a stage that does not run that routine is refused by name (refuse_unrun).
+_THERM_RUNS = frozenset({"set_sfcflux_order", "ice_velocity_at_cell", "zsal_solve"})
+_ITD_RUNS = frozenset({"zap_snow_area", "zsal_solve"})
+_BGC_RUNS = frozenset({"bgc_snow_new_category", "total_chlorophyll", "zaero_snow_scavenging",
+                              "zbgc_c2n_proteins", "zsal_solve", "algae_without_nitrate"})
+_RADIATION_RUNS = frozenset({"ccsm3_absorbed_solar_layers", "dedd_zero_volume_ice", "shortwave_bio_grid",
+                             "shortwave_category_stop"})
+#: run_column.F90's oracle stages (and the time step's parts) and the corrections each runs.
+#: The column and coupled steps run every one; aggregate and update_state read only the
+#: tracer layout zsal_solve maps; the init writes the C:N ratios and the solved salinity.
+CORRECTIONS_BY_STAGE = {
+    "init": frozenset({"zbgc_c2n_proteins", "zsal_solve", "algae_without_nitrate"}),
+    "aggregate": frozenset({"zsal_solve"}),
+    "update_state": frozenset({"zsal_solve"}),
+    "vertical_thermodynamics": _THERM_RUNS,
+    "itd_thermodynamics": _ITD_RUNS,
+    "ridging": _ITD_RUNS,
+    "biogeochemistry": _BGC_RUNS,
+    "prep_radiation": frozenset(),
+    "radiation": _RADIATION_RUNS,
+    "init_shortwave": _RADIATION_RUNS,
+    "ocean_mixed_layer": frozenset(),
+    "coupling_prep": frozenset(),
+    "predynamics": _THERM_RUNS | _ITD_RUNS | _BGC_RUNS | {"subcycle_snow_ice_tracers"},
+    "dynamics": _ITD_RUNS | {"subcycle_snow_ice_tracers"},
+    "postdynamics": _RADIATION_RUNS,
+    "column_step": frozenset(CORRECTIONS),
+    "seaice_step": frozenset(CORRECTIONS),
+    # the time step with the column package off runs none of them
+    "seaice_step_without_column": frozenset(),
+}
+
+_STAGE = ContextVar("mpas_seaice_column_stage", default=None)
+
+
+def seaice_step_stage(configs: dict) -> str:
+    """The time step's stage (:data:`CORRECTIONS_BY_STAGE`): with the column
+    package, every correction; without it, none."""
+    return "seaice_step" if configs.get("config_use_column_package", False) else "seaice_step_without_column"
+
+
+def refuse_unrun(configs: dict, stage: str) -> None:
+    """Refuse, by name, the corrections ``configs`` names
+    (``woof_v842_corrections``) that ``stage`` does not run
+    (:data:`CORRECTIONS_BY_STAGE`). The ones the umbrella adds are not named
+    and are never refused: each is inert where its routine does not run."""
+    unrun = sorted(named_corrections(configs) - CORRECTIONS_BY_STAGE[stage])
+    if unrun:
+        runs = ", ".join(sorted(CORRECTIONS_BY_STAGE[stage])) or "none"
+        _refuse("woof_v842_corrections", unrun,
+                f"the {stage} stage does not run the routines these corrections change, so naming them "
+                "here would change nothing",
+                f"woof_v842_corrections naming only corrections the {stage} stage runs ({runs})")
+
+
+class stage_context:
+    """``with stage_context(configs, stage):`` the corrections named to
+    ``stage`` are checked once (:func:`refuse_unrun`), and the stages it
+    runs inside (a step's thermodynamics, a driver's coupling preparation)
+    are not checked again: a context opened inside another does nothing."""
+
+    def __init__(self, configs: dict, stage: str) -> None:
+        self.configs, self.stage, self.token = configs, stage, None
+
+    def __enter__(self):
+        if _STAGE.get() is None:
+            refuse_unrun(self.configs, self.stage)
+            self.token = _STAGE.set(self.stage)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self.token is not None:
+            _STAGE.reset(self.token)
+            self.token = None
+
+
+def runs_stage(stage):
+    """Decorate a stage's entry point (its ``configs`` argument, by name or
+    position): the corrections named to it are refused by name where the
+    stage does not run them (:class:`stage_context`). ``stage`` is a key of
+    :data:`CORRECTIONS_BY_STAGE`, or a function of the configs giving one."""
+
+    def wrap(fn):
+        signature = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def entry(*args, **kwargs):
+            if _STAGE.get() is not None:
+                return fn(*args, **kwargs)
+            configs = signature.bind_partial(*args, **kwargs).arguments["configs"]
+            with stage_context(configs, stage(configs) if callable(stage) else stage):
+                return fn(*args, **kwargs)
+        return entry
+    return wrap
+
+
 #: the biogeochemistry flags the port carries (the brine height); the others are refused by name
 BGC_PORTED = ("config_use_brine",)
 #: the vertical salinity: every biogeochemistry stage carries v8.4.2's inert one and the solved
@@ -508,7 +623,8 @@ ZAERO_FLAG = "config_use_zaerosols"
 VT_PORTED = ("config_use_nonreactive", ZAERO_FLAG)
 #: the vertical biochemistry (solve_zbgc and tr_bgc_N: the Registry's nAlgae = 3 algae, diatoms,
 #: small plankton and phaeocystis) and the nutrients it takes up (tr_bgc_Nit, tr_bgc_Am,
-#: tr_bgc_Sil): the init and column_biogeochemistry carry them (VT_INIT_PORTED)
+#: tr_bgc_Sil): the init, column_biogeochemistry, the ITD thermodynamics and the ridging
+#: carry them (VT_INIT_PORTED)
 ALGAE_PORTED = ("config_use_vertical_biochemistry", "config_use_nitrate", "config_use_ammonium",
                 "config_use_silicate")
 #: the vertical tracers' flags the init and column_biogeochemistry carry
@@ -651,6 +767,13 @@ def _refuse_z_tracers(configs: dict, carried: tuple[str, ...] = VT_PORTED) -> No
                 "mushy remap) are not ported", "config_scale_initial_vertical_bgc = .false.")
 
 
+def bio_layers(dims: dict[str, int]) -> int:
+    """nBioLayers: the mesh's, or the Registry's (:data:`REGISTRY_BIO_LAYERS`)
+    where the mesh does not carry the dimension. Every stage reads it here, so
+    a refusal and the kernel arguments it guards see the same count."""
+    return int(dims.get("nBioLayers", REGISTRY_BIO_LAYERS))
+
+
 def _refuse_bio_layers(configs: dict, dims: dict[str, int]) -> None:
     """compute_microS_mushy remaps the ice salinity and enthalpy onto the
     nBioLayers biology layers into ``trtmp(ntrcr+2)`` at the tracer's own
@@ -658,7 +781,7 @@ def _refuse_bio_layers(configs: dict, dims: dict[str, int]) -> None:
     bounds. ``ntrcr`` is the column package's tracer count for this
     configuration (``ice_brine.F90:234``), the brine fraction included: the
     bound is v8.4.2's own, not a conservative one."""
-    n_bio = dims.get("nBioLayers", 7)
+    n_bio = bio_layers(dims)
     to = tracer_object(configs, dims)
     last = to.index["iceSalinity"] + n_bio - 1
     if not 1 <= n_bio <= MAX_BIO_LAYERS or last > to.n_tracers + 2:
@@ -1067,6 +1190,7 @@ def _folded_constants() -> dict[str, float]:
 # the init (seaice_init's column steps) and the aggregate
 # ---------------------------------------------------------------------------
 
+@runs_stage("init")
 def initialize_coupler_fields(pools: dict, configs: dict, state: ColumnState) -> None:
     """``initialize_coupler_fields`` (``mpas_seaice_initialize.F:1707-1944``),
     the biogeochemistry's part too (:func:`_init_coupler_bgc`): the
@@ -1155,6 +1279,7 @@ def init_column_itd(pools: dict, state: ColumnState) -> None:
     state.hi_min = float(hi_min.get()[0])
 
 
+@runs_stage("init")
 def init_variables(pools: dict, configs: dict, state: ColumnState) -> None:
     """``seaice_init_column_physics_package_variables`` without the restart
     shortwave (refused); with the biogeochemistry, its brine height's profiles
@@ -1412,6 +1537,7 @@ def zsalinity_dts(n_bio_layers: int) -> float:
     return 300.0 if n_bio_layers <= 7 else 50.0
 
 
+@runs_stage("init")
 def init_ice_state(pools: dict, configs: dict, state: ColumnState) -> None:
     """``init_ice_state`` (cold start): the initial condition, the initial
     cell area, the initial velocity, then ``seaice_column_aggregate``."""
@@ -1467,6 +1593,7 @@ def init_ice_state(pools: dict, configs: dict, state: ColumnState) -> None:
     aggregate(pools, configs, state)
 
 
+@runs_stage("init")
 def reset_coupler_fluxes(pools: dict, configs: dict, state: ColumnState) -> None:
     """``seaice_reset_coupler_fluxes``, the biogeochemistry's ocean fluxes too."""
     for pool, name in (("atmos_fluxes", "sensibleHeatFlux"), ("atmos_fluxes", "latentHeatFlux"),
@@ -1492,6 +1619,7 @@ _BGC_OCEAN_FLUXES = ("oceanBioFluxes", "oceanDOCFlux", "oceanDICFlux", "oceanDON
                      "oceanHumicsFlux", "oceanParticulateIronFlux", "oceanDissolvedIronFlux", "oceanDustIronFlux")
 
 
+@runs_stage("init")
 def initialize(pools: dict, configs: dict) -> ColumnState:
     """``seaice_init``'s column steps in its order: the parameters, the
     coupler fields, the column variables, the ice state, the coupler-flux
@@ -1516,6 +1644,7 @@ def _cell_field(pools: dict, name: str):
     return pools["tracers_aggregate"][f"{base}Cell"], (int(sub) if sub else 0)
 
 
+@runs_stage("aggregate")
 def aggregate(pools: dict, configs: dict, state: ColumnState) -> None:
     """``seaice_column_aggregate``: per owned cell, the category tracer array
     gathered (``set_cice_tracer_array_category``), ``colpkg_aggregate``, and the
@@ -1570,6 +1699,7 @@ def _cell_only_layout(to: TracerObject, dims: dict[str, int]) -> list[tuple[str,
     return out
 
 
+@runs_stage("update_state")
 def update_state(pools: dict, configs: dict, state: ColumnState, update_type: str, dt: float,
                  ice_age_time_offset: float) -> None:
     """``seaice_column_update_state``: the aggregate, then the thermodynamic
