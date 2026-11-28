@@ -5053,11 +5053,11 @@
    },
    {
     "file": "woof/core/kernels/wind_legacy.cu",
-    "sha256": "eb84aa81b09309f3854436c447e2196729d5c19ba5d0afb83845e8d99d3288b8"
+    "sha256": "8f7a3a740c1051e6a7ea3b91e0f330871021199557d2ec02ea0fc3e90e70bb57"
    },
    {
     "file": "woof/core/kernels/wind_mav.cu",
-    "sha256": "7b4a48ce249945de80b0bec0514ad463673154ecd0809d08a199b2306a5ab3fb"
+    "sha256": "fb1270bb9b1d5b846dabd131c426a177e3e4b41411061bc1e92a729561d040f9"
    },
    {
     "file": "woof/core/kernels/windfarm_fitch.cu",
@@ -5891,7 +5891,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "898945175123ef6d2d029e501d27b1172809123f692ea08d990c7acf9022d54d"
+    "sha256": "d6e6c596dd318e9a3c748bde6667c638f65d170ed8f7a307d7419d11ad2e8e69"
    },
    {
     "file": "woof/core/preflight.py",
@@ -28009,13 +28009,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "b68744d218f766f41fac3feae41992aea5f26204f2112e8e0cbf86c2c709e218",
+    "sha256": "61f00750d66831f086d94614615dd1d1a1b5ddbc885e22b785586df88bf267dd",
     "sites": {
-     "100": 15
+     "100": 16
     }
    },
    "native_differences": {
-    "sha256": "ab746ec671e896b9d7f34cfb0a522194358d65262be7768c9e30475d757d4ebb",
+    "sha256": "bb30bf53fa810f505cf93f6d71b2fd0b11ca274104fb04ae9c3c72176d223128",
     "sites": {
      "100": 2
     }
@@ -28037,7 +28037,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "f40cfdb0b5735163dcddb3f542faa9f52dcf3bb07b0baa8fa27f8da79b5ef8d3"
+   "source_sha256": "cd1c1297130471271a69c82e7151a6729d89ef79e60c8486a155b1b6726b925c"
   },
   "kernels:wind_mav": {
    "assessment": "static_diagnostic_only",
@@ -28056,15 +28056,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "83f77f216a8a7cacd50ab68623762e230c698ac8b66af843a052aab8565b6e23",
+    "sha256": "bf9602555b5902781fe5185989eae45e0450cb65b9da1bd339faf936adb78148",
     "sites": {
-     "100": 135
+     "100": 145
     }
    },
    "native_differences": {
-    "sha256": "cbe833024bfb73524d58f1b73db8ebd408cbf59a59bfc6d6503749b4a702b3ff",
+    "sha256": "70eeaebfd7651372676f10fa2ff9155ae4406045be844f0e5bcf6d67979891cf",
     "sites": {
-     "100": 11
+     "100": 15
     }
    },
    "native_errors": {},
@@ -28084,7 +28084,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "3a624f3cc054e3360e854324c5995cefb5fba56a2b3acfd5a00a8d873dd42edd"
+   "source_sha256": "65c63cec18acb7c4588e8bd179c9cd0bf3d3357e0cac3f5f3fc3df73af780b34"
   },
   "kernels:wrf_cold_start_w": {
    "assessment": "static_diagnostic_only",
