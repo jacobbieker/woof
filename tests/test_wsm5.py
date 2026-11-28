@@ -55,7 +55,7 @@ import sys
 
 import pytest
 
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_nvrtc_frames
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "data" / "oracles" / "wsm5"
@@ -268,6 +268,7 @@ def test_bare_namelist_import_runs_the_public_cli(tmp_path):
 
 @pytest.mark.gpu
 @requires_gpu
+@requires_nvrtc_frames  # the manifest resolves an NVRTC-compiled image; the Metal facade has none
 def test_unflushed_loader_records_the_image_it_loaded():
     from woof.core.kernels import load_module_unflushed, UNFLUSHED_OPTIONS
     from woof.certify.kernel_manifest import kernel_manifest
@@ -302,6 +303,7 @@ def test_column_work_buffers_are_rebuilt_at_a_checkpoint_or_state_digest():
 
 
 @requires_gpu
+@requires_nvrtc_frames  # the CUDA driver's local-frame attribute is 0 on the Metal facade
 def test_unflushed_kernel_frame_reader_matches_the_real_driver():
     from cupy.cuda import driver
     from woof.core.kernels import get_kernel_unflushed, kernel_local_size_bytes

@@ -293,6 +293,7 @@ def _keep_after_abort(written: list, before: list, first: int, n_solve: int) -> 
         array[first + 1:n_solve] = saved[first + 1:]
 
 
+@cv.runs_stage("vertical_thermodynamics")
 def vertical_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
                             day: float | None = None) -> tuple[int, int | None, str | None]:
     """``column_vertical_thermodynamics``: returns ``(ierr, cell, message)``,

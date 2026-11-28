@@ -169,6 +169,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "woof_redi_k33", "mpas_ocean", "v842", "kappa", "config_use_Redi",
         "Redi's vertical diffusion adds config_Redi_kappa * k33 (a diffusivity), not the bare slope k33"),
+    QuirkCorrection(
+        "woof_kpp_surface_flux_time_level", "mpas_ocean", "level1", "current", "config_use_cvmix_kpp",
+        "KPP's non-local surface fluxes read the active tracers at the current time level, not at time "
+        "level 1 (finding FQ14)"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
@@ -216,6 +220,21 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "zap_snow_area", "mpas_seaice", False, True, "vertical tracers with the ITD cleanup (zap_small_areas)",
         "zap_small_areas hands zap_snow the category's area, so the snow surface layer's tracer reaches oceanBioFluxes"),
+    QuirkCorrection(
+        "zaero_snow_scavenging", "mpas_seaice", False, True, "z-aerosols",
+        "each z-aerosol is scavenged from the melting snow with its own coefficient, not the table's first"),
+    QuirkCorrection(
+        "shortwave_bio_grid", "mpas_seaice", False, True, "shortwave bioabsorption of the z-aerosols",
+        "the z-aerosols are remapped onto the shortwave grid from the biology interface grid"),
+    QuirkCorrection(
+        "total_chlorophyll", "mpas_seaice", False, True, "vertical biochemistry",
+        "totalChlorophyll sums each category's chlorophyll once, not the running total per category"),
+    QuirkCorrection(
+        "shortwave_category_stop", "mpas_seaice", False, True, "shortwave bioabsorption of the z-aerosols",
+        "one category's remap stop no longer zeroes the later categories' shortwave z-aerosol tracers"),
+    QuirkCorrection(
+        "algae_without_nitrate", "mpas_seaice", False, True, "vertical biochemistry without the nitrate tracer",
+        "algal_dyn runs without nitrate (no nitrate read, written or nitrified) instead of the config stop"),
     # MPAS-Seaice v8.4.2 velocity solver set-up (woof.hex.mpas_seaice.timestep_v842)
     QuirkCorrection(
         "planar_metric_terms", "mpas_seaice_velocity", False, True, "variational basis on a planar mesh",

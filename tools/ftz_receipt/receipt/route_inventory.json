@@ -4618,7 +4618,7 @@
     },
     {
       "file": "tests/test_wdm_family.py",
-      "line": 70,
+      "line": 94,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -4634,7 +4634,7 @@
     },
     {
       "file": "tests/test_wdm_family.py",
-      "line": 72,
+      "line": 96,
       "column": 12,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -4650,7 +4650,7 @@
     },
     {
       "file": "tests/test_wdm_family.py",
-      "line": 129,
+      "line": 158,
       "column": 15,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -11182,7 +11182,7 @@
     },
     {
       "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
-      "line": 200,
+      "line": 226,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -11194,11 +11194,11 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers, n_bio_layers), options, None,"
+      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers, n_bio_layers, n_bio_tracers), options, None,"
     },
     {
       "file": "woof/hex/mpas_seaice/column_itd_v842.py",
-      "line": 188,
+      "line": 202,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -11214,7 +11214,7 @@
     },
     {
       "file": "woof/hex/mpas_seaice/column_radiation_v842.py",
-      "line": 161,
+      "line": 217,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -11262,7 +11262,7 @@
     },
     {
       "file": "woof/hex/mpas_seaice/column_v842.py",
-      "line": 920,
+      "line": 1128,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -11278,7 +11278,7 @@
     },
     {
       "file": "woof/hex/mpas_seaice/coupling_prep_v842.py",
-      "line": 109,
+      "line": 113,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
