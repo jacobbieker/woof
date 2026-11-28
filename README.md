@@ -1649,6 +1649,16 @@ Notes on the 1.1.7 sync:
   terrain-following coordinate (WRFPLUS's TL/AD drop WRF's `c1h` factor
   on this term, so with the hybrid coordinate woof follows WRF's
   nonlinear model instead).
+  The step also runs the simplified physics that WRFDA's TL and AD
+  models swap in for a forecast's physics (`Window(physics="wrfplus")`,
+  `woof.grad.wrfplus.physics`). These are WRFPLUS's modified Kessler
+  (`mp_physics_ad` 99, with `mp_zero_out` 0-2), the surface drag
+  (`bl_pbl_physics` 98) and DUCU (`cu_physics` 98), with the physics prep,
+  the tendency update and the heating on every stage. Each scheme
+  (`mkessler`, `sfcdrag`, `ducu`) matches WRFPLUS 4.7.1's NL, TL and AD
+  to about 1e-15 in binary64. The step's dot-product and
+  finite-difference tests pass on CUDA, Metal and the host. This is what
+  4D-Var's full-physics tutorial lane L0 needs (docs/var.md).
 - **LETKF host solve on every core by default (Linux).** An analysis on host
   arrays (no `solve_namespace`, the dense reference route) now runs its
   chunks on forked worker processes once the work is large (2x10^8

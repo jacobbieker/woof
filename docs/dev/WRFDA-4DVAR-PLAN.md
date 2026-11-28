@@ -16,7 +16,9 @@ is the identity. The 4D.4 gate narrowed L1 to `damp_opt 0`, `emdiv 0` and
 increments correlate to 0.9998 (docs/var.md). `L1_NARROW=1` restores the
 narrowed lane. It is not word for word, because WRFPLUS's trajectory cannot
 be read out of this build. The checkpoint policy and its G3 receipt are
-section 6 (2026-11-28). Not done: 4D.5 (L0). L0 is blocked on the TL/AD of the simplified physics; see "4D.5 (L0): what is missing".
+section 6 (2026-11-28). 4D.5 (L0) is unblocked (2026-11-28): the window
+runs WRFPLUS's simplified physics (`Window(physics="wrfplus")`) about a
+woof full-physics forecast; see "4D.5 (L0)" for its gate.
 It is the
 second half of V5 in
 [WRFDA-3DVAR-PLAN.md](WRFDA-3DVAR-PLAN.md) section 7 (V5.2 and the
@@ -255,8 +257,8 @@ It does not depend on how closely woof's forecast reproduces WRF.
    P3a items 1-4 land.
 5. **4D.4**: outer loops (NL rerun from the updated analysis), `woof var
    --4dvar`, docs/var.md, README. Gate: L1 with `max_ext_its = 2`.
-6. **4D.5**: L0, once P3a items 5-6 land. Blocked on P3a item 6 (section 3; see "4D.5 (L0): what is
-   missing" below).
+6. **4D.5**: L0. Unblocked: the simplified physics' TL/AD is in the
+   window (see "4D.5 (L0)" below).
 
 **Refused throughout:**
 
@@ -369,14 +371,50 @@ minutes.
     the A6000, whose fp64 rate is 1/32. The forward window alone is already
     4.6-10x the binary32 forecast.
 - G3's per-step rows (P3A plan 8b) are unchanged by this lane.
-- Which denominator G3 means for the 4D-Var window is a user decision.
-  Against the same-precision forward window, G3 passes. Against the
-  binary32 forecast, it fails in binary64 on this card, and the options are:
-  - accept the binary64 cost for 4D-Var;
-  - store the window's tape;
-  - run a binary32 TL/AD with a looser minimiser.
+- **Decision (user, 2026-11-28): G3 is measured against the
+  same-precision forward window, not woof's binary32 forecast.** G3
+  therefore passes on every backend. The binary32-forecast ratios above
+  are kept as a record; storing the tape or a binary32 TL/AD are not
+  pursued for G3.
 
-## 4D.5 (L0): what is missing (2026-11-28)
+## 4D.5 (L0) (2026-11-28)
+
+**Status: unblocked.** Items 1-5 below are ported, and item 6 is the
+L0 harness:
+
+- `woof/grad/wrfplus/mkessler.py`, `sfcdrag.py` and `ducu.py`: the three
+  schemes' TL and AD, each on a linear tape, so the AD is the TL's
+  transpose. Each agrees with WRFPLUS 4.7.1's Fortran in binary64 to
+  about 1e-15 (NL, TL and AD; `tools/wrfplus_oracle`, the
+  `tests/data/wrfplus/*.npz` fixtures).
+- `woof/grad/wrfplus/physics.py`: WRFDA's physics swap on a RunConfig
+  (`wrfplus_physics`) and two step composites. The first is rk_step 1's
+  `g_phy_prep`, the drag and DUCU drivers, `calculate_phy_tend` and
+  `update_phy_ten`, into the held rows. The second is the post-RK
+  `g_moist_physics_prep_em`, `G_MKESSLER`, `mp_zero_out` (`zero_outb`, then
+  `zero_outa`) and `g_moist_physics_finish_em`. `model.py` adds
+  `rk_addtend_dry`'s heating on every stage, and runs `calc_p_rho_phi`
+  again after the microphysics, as `solve_em` does.
+- `Window(physics="wrfplus")` (also `step_geometry` and `run_state`) takes
+  the forecast's RunConfig. `physics=None`, the default, still refuses
+  any physics.
+- Still refused: `mp_physics 98`, `mp_zero_out_all`, `no_mp_heating`,
+  `gwd_opt` with the drag, non-specified domains and `use_theta_m`.
+- The L0 harness is `tests/_var4d_l0_case.py` and `tests/_var4d_l0.py`.
+  Its gate is `test_l0_tutorial_against_wrfda` in
+  `tests/test_var_outer4d.py`. The window linearises about woof's own
+  full-physics forecast of the lane, handed over step by step
+  (`Window.forward(trajectory=...)`). The gate is tolerance-level, like
+  L1's: its slots are woof's physics, not WRF's.
+- Measured on pb (2026-11-28; docs/var.md): `J` 57455.85 to 35887.37 in 40
+  iterations, against WRFDA's 57252.46 to 35871.25 in 35. That is `J0`
+  3.6e-3 off and the final `J` 4.5e-4 off. The increments correlate to
+  0.992-0.997, and QVAPOR to 0.941. The window's dot product agrees to
+  1.2e-15.
+
+The rest of this section is the gap analysis that led to the port.
+
+### What was missing
 
 Lane L0 is the tutorial as shipped (`run/l0`: 35 iterations, `J`
 57252.461 to 35871.246). It runs the NL model with full physics
