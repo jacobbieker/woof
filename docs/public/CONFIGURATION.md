@@ -414,7 +414,8 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     woof_quirk_corrections
     mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
     obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
-    obstacle_wall_z0  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
+    obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
+    obstacle_roof_temperature  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
     wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat  diff_6th_factor  epssm
@@ -823,6 +824,16 @@ above a wall get log-law wall stress with roughness `obstacle_wall_z0` m
 `obstacle_opt = 0`, above 500 m grid spacing (use `sf_urban_physics`
 there), on the global grid, and in a moving frame (`umove`, `vmove`). With `obstacle_opt = 0`, or a product
 with no buildings, no obstacle code runs.
+
+`obstacle_heat_opt` (default `0`, woof's own, per domain) lets those
+obstacles exchange sensible heat with the air. With `obstacle_heat_opt = 1`
+every resolved facade is held at `obstacle_wall_temperature` K and every
+resolved roof at `obstacle_roof_temperature` K (each in 150 to 400, set
+only with the option). The fluxes are WRF BEP+BEM's: `flux_wall` (McAdams
+coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
+tendency of the air cell beside each surface. The option needs
+`obstacle_opt = 1`, and a temperature without it is refused. Off, or with
+no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
 per domain because WRF declares every one of them `max_domains` and the
