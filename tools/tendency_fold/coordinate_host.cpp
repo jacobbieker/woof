@@ -24,6 +24,6 @@ extern "C" void coordinate_host(const float* field, const float* kh,
             for (int i=0; i<nx; ++i) {
                 blockIdx = {i, j, k};
                 wrf_diff_opt1_horizontal(field, kh, mu, c1, c2, base,
-                    mt, mfu, mfv, rdx, rdy, out, nz, ny, nx, 0, 1, 1, 1);
+                    mt, mfu, mfv, rdx, rdy, out, nz, ny, nx, 0, 1, 1, 1, 0);
             }
 }

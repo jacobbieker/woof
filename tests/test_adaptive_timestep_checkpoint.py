@@ -87,7 +87,10 @@ def _digest_without_the_adaptive_config_keys(
                 "pd_adv_west_courant",
                 # WRF 4.8.1's MU relaxation generation, echoed on a
                 # specified or nested domain at 'wrf_481'.
-                "mu_relax_generation"):
+                "mu_relax_generation",
+                # WRF 4.8.1's diffusion generation, echoed under diff_opt
+                # = 1 or km_opt = 5 at 'wrf_481'.
+                "diffusion_generation"):
             header["config"].pop(key, None)
         # The historical anchor predates the e13fa45c0 / 59f7e280f
         # moist_cq default flip. Retain the key and unwind only its value.

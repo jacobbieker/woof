@@ -188,10 +188,9 @@ def wrf_reference_receipt(cfg) -> dict:
 #: word-inert in the engine: its face masses already read the boundary
 #: column for the i-1/j-1 ghost on a non-periodic edge (dycore.cu's
 #: boundary clamp, lbc_state.cu), which is the copy 4.8.1 now writes.
+#: R2 (diff_opt = 1's mass-weighted v row) and R3 (the three km_opt = 5
+#: fixes) are ported behind ``diffusion_generation``.
 WRF481_PENDING: dict[str, str] = {
-    "R2": "dyn_em horizontal_diffusion 'v': column mass in the y "
-          "coefficients, diff_opt = 1 (P1c)",
-    "R3": "dyn_em free_atmos_length/nonlocal_flux: km_opt = 5 fixes (P1c)",
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
     "P1/P2": "BouLac and k-epsilon downward length sign (P5a)",

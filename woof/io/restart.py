@@ -3534,6 +3534,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (not (values.get("specified", False) or values.get("nested", False))
             or values.get("mu_relax_generation", "wrf_471") == "wrf_471"):
         values.pop("mu_relax_generation", None)
+    # WRF 4.8.1's diffusion fixes (R2, R3): read only under diff_opt = 1 or
+    # km_opt = 5; a header without them ran wrf_471.
+    if (not (values.get("diff_opt", 0) == 1 or values.get("km_opt", 0) == 5)
+            or values.get("diffusion_generation", "wrf_471") == "wrf_471"):
+        values.pop("diffusion_generation", None)
     # gwd_opt = 1's generation and its two WRF 4.8.0 keys (WRF-480 L08):
     # read only under gwd_opt = 1 and inert under "wrf_471", the scheme every
     # header written before they existed ran (the same rule as
@@ -6265,6 +6270,14 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
+        if key == "diffusion_generation":
+            # A header without the selector ran WRF 4.7.1's diffusion; only
+            # diff_opt = 1 and km_opt = 5 read it.
+            if not any(config.get("diff_opt", 0) == 1 or config.get("km_opt", 0) == 5
+                       for config in (stored_config, live_config)):
+                continue
+            stored = "wrf_471" if stored is absent else stored
+            live = "wrf_471" if live is absent else live
         if key in ("shinhong_nonlocal_flux", "shinhong_scu_mixing",
                    "shinhong_ke_dissipation"):
             if stored_config.get("bl_pbl_physics", 0) != 11 and live_config.get("bl_pbl_physics", 0) != 11:
@@ -6551,6 +6564,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "gwdo_version": "wrf_471",
                           "shinhong_version": "wrf_461",
                           "mu_relax_generation": "wrf_471",
+                          "diffusion_generation": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,
                           "shinhong_ke_dissipation": False,
