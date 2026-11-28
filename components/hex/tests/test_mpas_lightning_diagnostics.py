@@ -409,13 +409,8 @@ def test_wsm6_pr92_reads_wsm6s_own_radar_operator_and_it_is_wrfs(cp):
                          cp.asarray(t.reshape(shape)), cp.asarray(pressure.reshape(shape)), wrf)
     wrf = np.maximum(cp.asnumpy(wrf).reshape(NL, NC), np.float32(-35.0))
     assert (got > 20.0).any() and (got <= 20.0).any()       # storms and quiet columns both present
-    np.testing.assert_allclose(got, wrf, rtol=0, atol=float(WSM6_REFL_DBZ_ATOL))
-    # PR92 sees the same storms: the 20 dBZ test agrees in every column and level
-    np.testing.assert_array_equal(got > 20.0, wrf > 20.0)
-
-
-#: |MPAS v8.4.2 refl10cm_wsm6 - WRF route refl10cm_wsm6| on the synthetic columns, dBZ (measured; see the PR text).
-WSM6_REFL_DBZ_ATOL = 0.0
+    # word for word (CUDA on the A6000 and Metal): PR92 sees the same storms as the WRF route
+    np.testing.assert_array_equal(got.view(np.uint32), wrf.view(np.uint32))
 
 
 @pytest.mark.gpu
