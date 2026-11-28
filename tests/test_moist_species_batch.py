@@ -182,5 +182,8 @@ def test_rows_are_bounded_by_the_budget(monkeypatch):
             assert shapes == {}
     monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "")
     assert moist_batch._transported_count(cfg) == 10
-    assert moist_batch.species_batch_rows(cfg) == min(
+    import woof.wrf_exact
+    # WRF-exact mode never batches (moist_batch.species_batch_rows returns 0)
+    expected = 0 if woof.wrf_exact.ENABLED else min(
         10, (256 << 20) // (field * (2 if moist_batch.fold_planes(cfg) else 1)))
+    assert moist_batch.species_batch_rows(cfg) == expected
