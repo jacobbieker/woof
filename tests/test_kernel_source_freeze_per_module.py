@@ -305,6 +305,10 @@ BASELINE_PINNED: dict[str, str] = {
     # beyond WRF): a new unit, launched only when a domain has buildings
     # (tests/test_obstacles.py; off and zero-obstacle runs never load it).
     "obstacle_drag": "8d267bf826a42f2737397864eb190b3a6c1c34ad7f63d2e3c787698e32088598",
+    # The opt-in obstacle heat exchange (obstacle_heat_opt = 1, woof's own):
+    # a new unit, BEP+BEM's flux_wall/flux_flat word for word against a
+    # gfortran oracle (tests/test_obstacle_heat.py); off, never loaded.
+    "obstacle_heat": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73",
     # e677dccb6: active table edits multiply binary64 values on the GPU,
     # round once to REAL, and reject non-positive crop roughness.
     "physics_params":

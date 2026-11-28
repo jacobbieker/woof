@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6887,
+  "site_count": 6891,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6820
+    "prose": 6824
   },
   "sites": [
     {
@@ -40927,6 +40927,28 @@
       "attribution": "unattributed"
     },
     {
+      "file": "tools/cuda_rounding_baseline.json",
+      "line": 34396,
+      "kind": "prose",
+      "anchor": "\"-ftz=true\",",
+      "anchor_sha256": "24369f4c68b8df825fef64292790b5275594e43b3b8418b9e14f54824a18c77a",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tools/cuda_rounding_baseline.json",
+      "line": 34403,
+      "kind": "prose",
+      "anchor": "\"-ftz=true\",",
+      "anchor_sha256": "24369f4c68b8df825fef64292790b5275594e43b3b8418b9e14f54824a18c77a",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "tools/cuda_rounding_check.py",
       "line": 104,
       "kind": "prose",
@@ -72095,6 +72117,28 @@
       "kind": "prose",
       "anchor": "return load_module_no_ftz(\"obstacle_drag\", no_fmad=True).get_function(",
       "anchor_sha256": "0320d76eb7f15d60d89fec2f41aebe6129cec4389042e402dc74a9ffb3db648b",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/core/obstacles.py",
+      "line": 433,
+      "kind": "prose",
+      "anchor": "from woof.core.kernels import load_module_no_ftz",
+      "anchor_sha256": "f591a05bab906b8405ad74ecab52ea21be6c5078f3e4dc681c7f7521fcbcca4e",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/core/obstacles.py",
+      "line": 434,
+      "kind": "prose",
+      "anchor": "return load_module_no_ftz(\"obstacle_heat\", no_fmad=True)",
+      "anchor_sha256": "a5f51a2989f4f4d68458631ad821401a500e01c0bcffb21c2034480a2e5cd3ae",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
