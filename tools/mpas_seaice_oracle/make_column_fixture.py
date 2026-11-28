@@ -57,6 +57,8 @@ z-aerosols' shortwave bioabsorption (``BGC_ZAERO_SW_CASES``) into
 ``tests/data/oracles/mpas_seaice_bgc_zaero_shortwave``; ``--cases algae`` the vertical
 biochemistry's algae and nutrients in the init and column_biogeochemistry
 (``BGC_ALGAE_CASES``) into ``tests/data/oracles/mpas_seaice_bgc_algae``; ``--cases
+algae_carry`` them through the ITD thermodynamics and the ridging
+(``BGC_ALGAE_CARRY_CASES``) into ``tests/data/oracles/mpas_seaice_bgc_algae_carry``; ``--cases
 bgc_remap_step`` the coupled step with the incremental remap between the dynamics
 subcycles and the vertical tracers (``BGC_REMAP_STEP_CASES``, planar blocks; the
 remap's triangle values left out) into ``tests/data/oracles/mpas_seaice_bgc_remap_step``.
@@ -85,7 +87,8 @@ def main() -> int:
                                               "oml", "bgc", "carry", "zsal", "zsal_solve", "zsal_carry",
                                               "zsal_solve_carry", "nonreactive", "nonreactive_carry",
                                               "nonreactive_step", "zaero", "zaero_carry",
-                                              "zaero_step", "zaero_shortwave", "algae", "bgc_remap_step"),
+                                              "zaero_step", "zaero_shortwave", "algae", "algae_carry",
+                                              "bgc_remap_step"),
                         default="init")
     args = parser.parse_args()
     rows, fixture_dir = {"init": (co.CASES, co.FIXTURE_DIR), "therm": (co.VT_CASES, co.VT_FIXTURE_DIR),
@@ -115,6 +118,7 @@ def main() -> int:
                          "zaero_step": (co.BGC_ZAERO_STEP_CASES, co.BGC_ZAERO_STEP_FIXTURE_DIR),
                          "zaero_shortwave": (co.BGC_ZAERO_SW_CASES, co.BGC_ZAERO_SW_FIXTURE_DIR),
                          "algae": (co.BGC_ALGAE_CASES, co.BGC_ALGAE_FIXTURE_DIR),
+                         "algae_carry": (co.BGC_ALGAE_CARRY_CASES, co.BGC_ALGAE_CARRY_FIXTURE_DIR),
                          "bgc_remap_step": (co.BGC_REMAP_STEP_CASES, co.BGC_REMAP_STEP_FIXTURE_DIR)}[args.cases]
     args.out = args.out or fixture_dir
     args.out.mkdir(parents=True, exist_ok=True)

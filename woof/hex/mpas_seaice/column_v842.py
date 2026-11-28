@@ -623,7 +623,8 @@ ZAERO_FLAG = "config_use_zaerosols"
 VT_PORTED = ("config_use_nonreactive", ZAERO_FLAG)
 #: the vertical biochemistry (solve_zbgc and tr_bgc_N: the Registry's nAlgae = 3 algae, diatoms,
 #: small plankton and phaeocystis) and the nutrients it takes up (tr_bgc_Nit, tr_bgc_Am,
-#: tr_bgc_Sil): the init and column_biogeochemistry carry them (VT_INIT_PORTED)
+#: tr_bgc_Sil): the init, column_biogeochemistry, the ITD thermodynamics and the ridging
+#: carry them (VT_INIT_PORTED)
 ALGAE_PORTED = ("config_use_vertical_biochemistry", "config_use_nitrate", "config_use_ammonium",
                 "config_use_silicate")
 #: the vertical tracers' flags the init and column_biogeochemistry carry

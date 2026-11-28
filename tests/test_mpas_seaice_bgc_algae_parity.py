@@ -136,15 +136,15 @@ def test_fixture_shows_the_algae_growing():
     assert NITRATE in fixture[WITHOUT] and not set(SUMS) & set(fixture[WITHOUT])
 
 
-def test_the_init_and_the_biogeochemistry_carry_the_algae():
+def test_the_init_the_biogeochemistry_and_the_itd_carry_the_algae():
     for name in ("init_bgc_algae", "bgc_algae_nutrients_zaero_nonreactive_four_layers_three_categories"):
         case = _case(name)
         cv.refuse_unported(case["config"], _dims(case), biogeochemistry=True, z_tracers=cv.VT_INIT_PORTED)
         cbgc.refuse_unported(case["config"], _dims(case))
+        citd.refuse_unported(case["config"], _dims(case))
 
 
 @pytest.mark.parametrize("refuse", [
-    lambda c, d: citd.refuse_unported(c, d),
     lambda c, d: ctherm.refuse_unported(c, d), lambda c, d: crad.refuse_unported(c, d),
     lambda c, d: cv.refuse_unported(c, d, biogeochemistry=True, z_tracers=True),
     # the column step and coupling_prep (with a vertical tracer they carry, so that the
