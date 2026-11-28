@@ -127,6 +127,9 @@ def forecast(inputs, nsteps: int, on_step) -> object:
         dycore.step(state, cfg, acoustic=True, refl_10cm_due=clock.history_rings_within_step())
         clock.advance()
         refresh_model_time(state, clock)
+        # the history's reflectivity handoff, which no writer takes here
+        if getattr(state.physics, "refl_10cm", None) is not None:
+            state.physics.refl_10cm = None
         on_step(k, state)
     return state
 
