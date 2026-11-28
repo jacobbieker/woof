@@ -5,6 +5,7 @@ import json
 import os
 import struct
 
+import numpy as np
 import pytest
 
 import pyarrow as pa  # noqa: E402
@@ -281,3 +282,124 @@ def test_cli_offline_overture_refuses_without_a_cache(tmp_path, capsys):
                "--overture", "--offline", "--cache", str(tmp_path / "c")])
     assert rc == 2
     assert "--offline" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# building_part rows (--overture-parts)
+# --------------------------------------------------------------------------
+
+PART_ROWS = [  # id, box, height, min_height, floors, building_id
+    ("p1", (-74.0110, 40.7035, -74.0109, 40.7036), 120.0, None, None, "a"),
+    ("p2", (-74.0110, 40.7036, -74.0109, 40.7037), 150.0, 100.0, None, "a"),
+    ("pfar", (-73.5, 40.0, -73.4, 40.1), 30.0, None, 3, "z"),
+]
+
+
+def _parts_release(root, release="2026-11-18.0"):
+    part = root / release / ov.PARTS_THEME_PATH
+    part.mkdir(parents=True)
+    box = pa.struct([("xmin", pa.float64()), ("xmax", pa.float64()),
+                     ("ymin", pa.float64()), ("ymax", pa.float64())])
+    pq.write_table(pa.table({
+        "id": [r[0] for r in PART_ROWS],
+        "geometry": pa.array([_wkb(*r[1]) for r in PART_ROWS], pa.binary()),
+        "bbox": pa.array([dict(xmin=r[1][0], xmax=r[1][2], ymin=r[1][1],
+                               ymax=r[1][3]) for r in PART_ROWS], box),
+        "height": pa.array([r[2] for r in PART_ROWS], pa.float64()),
+        "min_height": pa.array([r[3] for r in PART_ROWS], pa.float64()),
+        "num_floors": pa.array([r[4] for r in PART_ROWS], pa.int32()),
+        "building_id": [r[5] for r in PART_ROWS],
+        "sources": pa.array([[dict(property="", dataset="OpenStreetMap",
+                                   license="ODbL-1.0")]] * len(PART_ROWS),
+                            SRC),
+        "roof_shape": ["flat"] * len(PART_ROWS),
+    }), part / "part-0.parquet")
+
+
+def test_parts_fetch_has_its_own_cache_and_leaves_buildings_alone(tmp_path):
+    _release(tmp_path / "release")
+    _parts_release(tmp_path / "release")
+    bpath, bside = _fetch(tmp_path, release="2026-11-18.0")
+    ppath, pside = _fetch(tmp_path, release="2026-11-18.0", parts=True)
+    assert bpath != ppath and ppath.name.startswith(
+        "overture-building-parts-2026-11-18.0-")
+    table = pq.read_table(ppath)
+    assert sorted(table.column("id").to_pylist()) == ["p1", "p2"]
+    assert set(table.column_names) == set(ov.PARTS_FILE_COLUMNS)
+    assert pside["type"] == "building_part" and "type" not in bside
+    assert pside["n_footprints"] == 2
+    assert pside["location"].endswith(f"2026-11-18.0/{ov.PARTS_THEME_PATH}/")
+    # The buildings entry is exactly what it was without parts.
+    again, side = _fetch(tmp_path, release="2026-11-18.0")
+    assert again == bpath and side == bside
+    fps, crs = b.read_footprints(ppath, source="overture")
+    assert sorted(fp.height for fp in fps) == [120.0, 150.0]
+    # Offline finds the parts entry, not the buildings one.
+    off, _ = ov.fetch_overture_buildings(
+        BOX, tmp_path / "cache", release="latest", offline=True,
+        base=str(tmp_path / "release"), parts=True)
+    assert off == ppath
+
+
+def test_domain_build_with_parts(tmp_path, monkeypatch):
+    pytest.importorskip("rasterio")
+    from woof.static import buildings_domain as bd
+
+    grid = _grid(tmp_path)
+    box = bd.domain_bbox(grid, halo_cells=4.0)
+    root = tmp_path / "release"
+    lon, lat = (box.lon_min + box.lon_max) / 2, (box.lat_min + box.lat_max) / 2
+    d = 0.0004
+    boxt = pa.struct([("xmin", pa.float64()), ("xmax", pa.float64()),
+                      ("ymin", pa.float64()), ("ymax", pa.float64())])
+    srcs = pa.array([[dict(property="", dataset="OpenStreetMap",
+                           license="ODbL-1.0")]], SRC)
+
+    def theme(path, geom, **cols):
+        path.mkdir(parents=True)
+        pq.write_table(pa.table({
+            "id": ["x"], "geometry": pa.array([_wkb(*geom)], pa.binary()),
+            "bbox": pa.array([dict(xmin=geom[0], xmax=geom[2], ymin=geom[1],
+                                   ymax=geom[3])], boxt),
+            "sources": srcs, **cols}), path / "p.parquet")
+
+    rel = root / "2026-11-18.0"
+    # A 30 m building row over the whole footprint; the tower part of 200 m
+    # on a quarter of it.
+    theme(rel / ov.THEME_PATH, (lon - d, lat - d, lon + d, lat + d),
+          height=[30.0], num_floors=pa.array([None], pa.int32()))
+    theme(rel / ov.PARTS_THEME_PATH, (lon - d, lat - d, lon, lat),
+          height=[200.0], min_height=pa.array([None], pa.float64()),
+          num_floors=pa.array([None], pa.int32()), building_id=["x"])
+    orig = ov.fetch_overture_buildings
+
+    def fetch(bbox, cache, **kw):
+        return orig(bbox, cache, base=str(root), **kw)
+    monkeypatch.setattr(ov, "fetch_overture_buildings", fetch)
+    fs = pafs.LocalFileSystem()
+    plain = tmp_path / "plain.nc"
+    bd.build_domain_buildings(grid, plain, gem15=False,
+                              cache_root=tmp_path / "c", overture="latest",
+                              overture_filesystem=fs)
+    withp = tmp_path / "parts.nc"
+    _, receipt = bd.build_domain_buildings(
+        grid, withp, gem15=False, cache_root=tmp_path / "c",
+        overture="latest", overture_filesystem=fs, overture_parts=True,
+        tall_bins=True)
+    a, c = b.read_product(plain), b.read_product(withp)
+    assert np.nanmax(a.mean_height) == pytest.approx(30.0)
+    assert np.nanmax(c.mean_height) > 100.0       # the tower reaches the cell
+    assert c.bldg_hist.shape[0] == len(b.TALL_BIN_EDGES) - 1
+    assert a.bldg_hist.shape[0] == len(b.LES_BIN_EDGES) - 1
+    assert receipt["overture_parts"]["type"] == "building_part"
+    assert receipt["footprint_files"][0]["parts"]["parts_shown"] == 1
+    # The same footprint area either way: parts only change heights.
+    assert (a.lambda_p * a.sampled_area).sum() == pytest.approx(
+        (c.lambda_p * c.sampled_area).sum(), rel=1e-5)
+
+
+def test_parts_need_overture(tmp_path):
+    from woof.static import buildings_domain as bd
+    with pytest.raises(ValueError, match="overture_parts needs overture"):
+        bd.build_domain_buildings(_grid(tmp_path), tmp_path / "o.nc",
+                                  gem15=False, overture_parts=True)

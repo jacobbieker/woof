@@ -1075,7 +1075,10 @@ Notes on the 1.1.7 sync:
   domain of a WPS namelist. Footprints are read from local files, or
   fetched for the domain from the public Overture Maps release
   (`--overture`, anonymous S3, cached, ODbL-1.0 with per-record source
-  licences recorded; `--offline` uses the cache only). With
+  licences recorded; `--offline` uses the cache only). `--overture-parts`
+  adds Overture's `building_part` rows, which carry the setbacks, crowns and
+  spires that a podium-height building row lacks, and `--tall-bins` keeps
+  20 m height bins above 300 m (both off by default). With
   `urban_param_file` set, the SLUCM, BEP and BEP+BEM read that file's
   `URB_PARAM` (or a `geo_em`'s) as WRF 4.7.1's real.exe and
   `urban_var_init` do. This includes the SLUCM's NUDAPT arm, which matches
