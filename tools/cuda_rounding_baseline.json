@@ -6411,7 +6411,7 @@
    },
    {
     "file": "woof/hex/hailcast.py",
-    "sha256": "6dc2b89ce3ebea3f30ae229ae44c9b89e870b5b0849950287efe82d0f1943b54"
+    "sha256": "8623acd5fada1a99f658bb0385b0eb6f7955b4b776ddb781000938a749099c0f"
    },
    {
     "file": "woof/hex/hydro_remap_gpu.py",
