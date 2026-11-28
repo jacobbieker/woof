@@ -71,6 +71,8 @@ SNOW = "tracers/verticalNonreactiveSnow"
 ICE = "tracers/verticalNonreactiveIce"
 AERO = "tracers/verticalAerosolsConc"
 P1 = 8                                  # nBioLayers + 1
+#: the unpatched stages the hand-over probe wraps (each probe wraps these, not an earlier probe)
+_RUN, _PREDYNAMICS, _DYNAMICS = rv.run, cstep.predynamics, cstep.dynamics
 
 
 def _row(name):
@@ -218,7 +220,6 @@ def _hand_over(monkeypatch, case):
     tracer itself), relative, from each step's second subcycle on."""
     n = case["dims"]["nCellsSolve"]
     record, last = [], {}
-    run, dynamics = rv.run, cstep.dynamics
 
     def remap(tree, **kwargs):
         pools = kwargs["pools"]
@@ -226,16 +227,16 @@ def _hand_over(monkeypatch, case):
             moved = np.einsum("cnk,cn->ck", _ice(pools, "verticalNonreactiveIce", n), _weights(pools, n))
             left = np.einsum("cnk,cn->ck", last["conc"], _weights(pools, n))
             record.append(float(np.abs(moved - left).max() / np.abs(left).max()))
-        return run(tree, **kwargs)
+        return _RUN(tree, **kwargs)
 
     def column_dynamics(pools, configs, state):
-        abort = dynamics(pools, configs, state)
+        abort = _DYNAMICS(pools, configs, state)
         last["conc"] = _ice(pools, "verticalNonreactiveConc", n)[:, :, :P1].copy()
         return abort
 
-    def predynamics_reset(pools, configs, state, now, _pre=cstep.predynamics):
+    def predynamics_reset(pools, configs, state, now):
         last.clear()                           # the pre-dynamics' separate starts each step afresh
-        return _pre(pools, configs, state, now)
+        return _PREDYNAMICS(pools, configs, state, now)
 
     monkeypatch.setattr(rv, "run", remap)
     monkeypatch.setattr(cstep, "dynamics", column_dynamics)
