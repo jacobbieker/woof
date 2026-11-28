@@ -402,3 +402,28 @@ def test_the_hex_keys_reach_the_generic_seam(tmp_path, scheme):
     engine = dict(resolved.engine_physics)
     assert engine["bl_pbl_physics"] == 5
     assert cell_wind_farm_physics(engine) == scheme
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("scheme", ["mav", "fitch_legacy"])
+def test_the_seam_restart_carries_the_turbine_state(tmp_path, scheme):
+    """A seam restored from another's export_state continues word for word,
+    turbine diagnostics included (woof.io.restart's driver manifest carries
+    the scheme's fields on the mesh as on a WRF grid)."""
+    import cupy as cp
+    from tests import mpas_column_physics_cases as cases
+
+    seam = _seam_case(tmp_path, scheme)
+    cases.run(cp, seam, 2, ncol=9)
+    payload = seam.export_state()
+    resumed = _seam_case(tmp_path, scheme)
+    resumed.restore_state(payload)
+    went = cases.run(cp, seam, 2, ncol=9)
+    came = cases.run(cp, resumed, 2, ncol=9)
+    for a, b in zip(went, came):
+        for name in ("du", "dv", "dtheta", "theta"):
+            assert np.array_equal(_words(a[name]), _words(b[name])), name
+    for name, value in seam._driver.wind_farm.history_fields().items():
+        assert np.array_equal(cp.asnumpy(value).view(np.uint32),
+                              cp.asnumpy(resumed._driver.wind_farm.history_fields()[name]).view(np.uint32)), name
