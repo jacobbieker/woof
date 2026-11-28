@@ -611,17 +611,24 @@ def test_l0_tutorial_against_wrfda(tmp_path):
     assert w[-1][2] == pytest.approx(f[-1][2], rel=L0_JF_RTOL)
     assert abs(len(w) - len(f)) <= L0_ITER_SLACK
     fields = out["increments"]["final"]
-    for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
+    for k in ("U", "V", "T", "MU", "PH"):
         assert fields[k]["corr"] > L0_INC_CORR, (k, fields[k])
+        assert abs(fields[k]["rms_ratio"] - 1.0) < L0_INC_RMS, (k, fields[k])
+    assert fields["QVAPOR"]["corr"] > L0_QV_CORR, fields["QVAPOR"]
 
 
 #: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), from the
-#: pb run docs/var.md records (2026-11-28): MEASURED.
-L0_J0_RTOL = None
-L0_G0_RTOL = None
-L0_JF_RTOL = None
-L0_ITER_SLACK = None
-L0_INC_CORR = None
+#: pb run docs/var.md records (2026-11-28): J0 3.6e-3, |grad J0| 4.5e-2, final J 4.5e-4;
+#: 40 iterations against WRFDA's 35; increments correlate 0.992-0.997 (U, V, T, MU, PH;
+#: rms within 2.6%) and 0.941 for QVAPOR; the window's dot product 1.2e-15.  Each bound
+#: is about twice its measurement.
+L0_J0_RTOL = 1e-2
+L0_G0_RTOL = 1e-1
+L0_JF_RTOL = 1e-3
+L0_ITER_SLACK = 10
+L0_INC_CORR = 0.985
+L0_INC_RMS = 0.05
+L0_QV_CORR = 0.9
 
 
 # ------------------------------------------------------------ the L2-style OSSE on the real window

@@ -331,6 +331,36 @@ Tests:
   needs two importer workarounds, which live in the test only
   (`tests/_var4d_l1_case.py`): `diff_opt 0` and a qv-only state at
   `mp_physics 0`.
+- The L0 gate, `test_l0_tutorial_against_wrfda`
+  (`WOOF_WRFDA471_4DVAR_L0_DIR` = `tools/wrfda_oracle/run_4dvar.sh l0`'s run
+  directory; CUDA; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
+  - the nonlinear model runs full physics (WSM3, Kain-Fritsch, YSU, the
+    MM5 surface layer, thermal diffusion, RRTM and Dudhia, and
+    `mp_zero_out 2`), with `diff_opt 1` / `km_opt 4`;
+  - the TL and AD run WRFPLUS's simplified physics, as WRFDA swaps them in
+    (`Window(physics="wrfplus")`: the modified Kessler, the surface drag
+    and DUCU);
+  - one outer loop.
+
+  The window linearises about woof's own full-physics forecast of the
+  lane, taken every step (`Window.forward(trajectory=...)`). The slots are
+  that forecast, so the innovations are woof's physics against WRF's, and
+  agreement is a tolerance. One run on pb (2026-11-28):
+
+  | | woof / WRFDA (relative) |
+  |---|---|
+  | `J0` | 57455.85 / 57252.46 (3.6e-3) |
+  | `|grad J0|` | 1768.71 / 1693.06 (4.5e-2) |
+  | final `J` | 35887.37 / 35871.25 (4.5e-4) |
+  | iterations | 40 / 35 |
+  | increment correlation | U 0.9970, V 0.9974, T 0.9945, MU 0.9928, PH 0.9921, QVAPOR 0.941 |
+  | increment rms ratio | within 2.6% |
+
+  The window's dot product with the boundary tables agrees to 1.2e-15. The
+  gap is larger than L1's because the trajectories differ. WRF's
+  full-physics states cannot be read out of this build, so woof's forecast
+  stands in for them. QVAPOR's increment follows the moist physics most
+  closely, and it is the field that agrees least.
 
 ## Tiers
 

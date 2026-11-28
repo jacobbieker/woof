@@ -406,6 +406,11 @@ L0 harness:
   full-physics forecast of the lane, handed over step by step
   (`Window.forward(trajectory=...)`). The gate is tolerance-level, like
   L1's: its slots are woof's physics, not WRF's.
+- Measured on pb (2026-11-28; docs/var.md): `J` 57455.85 to 35887.37 in 40
+  iterations, against WRFDA's 57252.46 to 35871.25 in 35. That is `J0`
+  3.6e-3 off and the final `J` 4.5e-4 off. The increments correlate to
+  0.992-0.997, and QVAPOR to 0.941. The window's dot product agrees to
+  1.2e-15.
 
 The rest of this section is the gap analysis that led to the port.
 

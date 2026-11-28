@@ -6,8 +6,7 @@ files with the window of :mod:`tests._var4d_l0_case` (``physics="wrfplus"``, lin
 about woof's full-physics forecast) as the TL/AD model, through
 :class:`~woof.da.var.window4d.WindowModel`, and prints ``RESULT {json}``: woof's and
 WRFDA's ``minimize_cg`` lines, the analysis increment against WRFDA's
-(``wrfvar_output``), the window's dot product and the forecast's slot states against
-WRF's (``af_d01_*``, when the lane kept them: WRFDA's nonlinear run at each slot).
+(``wrfvar_output``) and the window's dot product.
 
 ``LANE_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory (``max_ext_its``
 1, the tutorial's): ``namelist.input``, ``fg``, ``wrfbdy_d01``, ``be.dat``,
@@ -34,34 +33,11 @@ import cupy as cp
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests._var4d_l0_case import build_window, prepare_case  # noqa: E402
-from tests._var4d_l1 import (NSLOTS, SLOT, SPS, TIME_STEP, VAR4D_BIN, WINDOW, cg_lines,  # noqa: E402
+from tests._var4d_l1 import (NSLOTS, SPS, TIME_STEP, VAR4D_BIN, WINDOW, cg_lines,  # noqa: E402
                              dot_check, increment_agreement, slot_states)
 from woof.da.var import fourd as f4  # noqa: E402
 from woof.da.var import window4d as w4  # noqa: E402
 from woof.da.var.analysis import WRF_FIELDS, analyse, read_first_guess  # noqa: E402
-
-
-def slot_against_wrf(lane: Path, slots: list) -> dict:
-    """woof's slot states against WRFDA's nonlinear run at each slot (``af_d01_<time>``
-    where the lane kept it): ``{n: {field: max|woof - wrf| / max|wrf|}}``."""
-    out = {}
-    for n, s in enumerate(slots):
-        path = lane / f"af_d01_{s.times}"
-        if not path.exists():
-            continue
-        try:
-            ref = read_first_guess(path)
-        except Exception as e:   # diagnostic only: a file the reader does not take
-            out[n] = {"unreadable": f"{type(e).__name__}: {e}"}
-            continue
-        row = {}
-        for k in SLOT:
-            if k in ref.fields and k in s.fields:
-                r = np.asarray(ref.fields[k], dtype=np.float64)
-                row[k] = float(np.max(np.abs(np.asarray(s.fields[k], dtype=np.float64) - r))
-                               / (float(np.max(np.abs(r))) or 1.0))
-        out[n] = row
-    return out
 
 
 def main(lane: Path, work: Path) -> dict:
@@ -86,7 +62,6 @@ def main(lane: Path, work: Path) -> dict:
            "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
-    out["slots_vs_wrf"] = slot_against_wrf(lane, slots)
     out["dot"] = dot_check(model, np.random.default_rng(7))
     cp.get_default_memory_pool().free_all_blocks()
     return out
