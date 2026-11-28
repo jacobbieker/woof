@@ -115,6 +115,8 @@ MAX_ICE_LAYERS = 64
 COS_REFUSED_LAYERS = frozenset({11, 31, 33, 55})
 #: the biology layers the brine kernel's local arrays hold (the Registry fixes nBioLayers at 7)
 MAX_BIO_LAYERS = 32
+#: the Registry's nBioLayers, for a mesh that does not carry the dimension
+REGISTRY_BIO_LAYERS = 7
 _BLOCK = 128
 _DATA = files("woof.hex.mpas_seaice").joinpath("data")
 
@@ -764,6 +766,13 @@ def _refuse_z_tracers(configs: dict, carried: tuple[str, ...] = VT_PORTED) -> No
                 "mushy remap) are not ported", "config_scale_initial_vertical_bgc = .false.")
 
 
+def bio_layers(dims: dict[str, int]) -> int:
+    """nBioLayers: the mesh's, or the Registry's (:data:`REGISTRY_BIO_LAYERS`)
+    where the mesh does not carry the dimension. Every stage reads it here, so
+    a refusal and the kernel arguments it guards see the same count."""
+    return int(dims.get("nBioLayers", REGISTRY_BIO_LAYERS))
+
+
 def _refuse_bio_layers(configs: dict, dims: dict[str, int]) -> None:
     """compute_microS_mushy remaps the ice salinity and enthalpy onto the
     nBioLayers biology layers into ``trtmp(ntrcr+2)`` at the tracer's own
@@ -771,7 +780,7 @@ def _refuse_bio_layers(configs: dict, dims: dict[str, int]) -> None:
     bounds. ``ntrcr`` is the column package's tracer count for this
     configuration (``ice_brine.F90:234``), the brine fraction included: the
     bound is v8.4.2's own, not a conservative one."""
-    n_bio = dims.get("nBioLayers", 7)
+    n_bio = bio_layers(dims)
     to = tracer_object(configs, dims)
     last = to.index["iceSalinity"] + n_bio - 1
     if not 1 <= n_bio <= MAX_BIO_LAYERS or last > to.n_tracers + 2:
