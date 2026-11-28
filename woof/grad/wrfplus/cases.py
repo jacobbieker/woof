@@ -1641,3 +1641,78 @@ def kc_perturbation(geom, seed: int, dtype=np.float64) -> dict:
              "w": 0.1, "php": 5.0, "bn2": 1e-5, "thp": 0.4}
     return {n: np.ascontiguousarray(scale[n] * rng.standard_normal(sh[n]), dtype=dtype)
             for n in K3_ACTIVE + ("thp",)}
+
+
+# ------------------------------------------------- simplified physics (L0)
+
+def _sounding(nz, ny, nx, rng):
+    """A moist column per point: z (mass levels), dz8w, p, pii, theta,
+    rho and the saturation mixing ratio, a 6.5 K/km troposphere."""
+    from woof.core.constants import EP2, P0, RCP, RD, SVP1, SVP2, SVP3, SVPT0
+    dzs = 400.0 * (1.0 + 0.4 * rng.random(nz + 1))[:, None, None] * \
+        (1.0 + 0.05 * rng.random((1, ny, nx)))
+    zw = np.concatenate([np.zeros((1, ny, nx)), np.cumsum(dzs[:nz], axis=0)])
+    zw = zw + 300.0 * rng.random((1, ny, nx))
+    z = 0.5 * (zw[1:] + zw[:-1])
+    dz8w = zw[1:] - zw[:-1]
+    tk = np.maximum(295.0 - 6.5e-3 * z, 215.0) + rng.standard_normal(z.shape)
+    p = 1.0e5 * np.exp(-z / 8000.0) * (1.0 + 0.002 * rng.standard_normal(z.shape))
+    pii = (p / P0) ** RCP
+    es = 1000.0 * SVP1 * np.exp(SVP2 * (tk - SVPT0) / (tk - SVP3))
+    qvs = EP2 * es / (p - es)
+    rho = p / (RD * tk)
+    return {"z": z, "dz8w": dz8w, "p": p, "pii": pii, "th": tk / pii, "rho": rho,
+            "qvs": qvs, "zw": zw}
+
+
+def mk_geometry(nz=12, ny=7, nx=8, **overrides):
+    from .mkessler import MKGeometry
+    kw = dict(nz=nz, ny=ny, nx=nx, dt=60.0)
+    kw.update(overrides)
+    return MKGeometry(**kw)
+
+
+def _away(x, edges, gap):
+    """Push ``x`` off each threshold in ``edges`` by a relative ``gap``."""
+    for e in edges:
+        near = np.abs(x - e) < gap * abs(e)
+        x = np.where(near, e + np.sign(x - e + 1e-300) * gap * abs(e), x)
+    return x
+
+
+def mk_trajectory(geom, seed: int, dtype=np.float64, *, rainy: float = 1.0) -> dict:
+    """Saturated and subsaturated points, cloud and rain from none to a
+    few g/kg (some small negatives for the clips), rain past the fall
+    speed's 1e-5 threshold and short of it; ``rainy`` scales the rain."""
+    from .mkessler import MK_ACTIVE, MK_PASSIVE
+    rng = np.random.default_rng(seed)
+    s = _sounding(geom.nz, geom.ny, geom.nx, rng)
+    sh = s["z"].shape
+    rh = 0.6 + 0.55 * rng.random(sh)
+    qv = rh * s["qvs"]
+    qc = np.where(rng.random(sh) < 0.6, 1.5e-3 * rng.random(sh), 0.0)
+    qc = np.where(rng.random(sh) < 0.05, -1e-7, qc)
+    qr = np.where(rng.random(sh) < 0.7, rainy * 3e-3 * rng.random(sh) ** 2, 0.0)
+    qr = np.where(rng.random(sh) < 0.05, -1e-7, qr)
+    qr = _away(qr, (1e-5,), 0.05)
+    qc = _away(qc, (1e-3,), 0.05)
+    out = {"th": s["th"], "qv": qv, "qc": qc, "qr": qr, "p": s["p"], "rho": s["rho"],
+           "pii": s["pii"], "z": s["z"], "dz8w": s["dz8w"],
+           "rainncv": np.zeros(sh[1:])}
+    return {n: np.ascontiguousarray(out[n], dtype=dtype)
+            for n in MK_ACTIVE + MK_PASSIVE + ("rainncv",)}
+
+
+def mk_perturbation(geom, seed: int, dtype=np.float64, *, traj=None) -> dict:
+    """Perturbations of MK_ACTIVE; with ``traj``, none on a species at or
+    below zero (a clip's kink) so finite differences stay on a branch."""
+    from .mkessler import MK_ACTIVE, mk_shapes
+    rng = np.random.default_rng(seed)
+    sh = mk_shapes(geom)
+    scale = {"th": 0.3, "qv": 1e-4, "qc": 2e-5, "qr": 2e-5, "p": 30.0, "rho": 2e-3,
+             "pii": 1e-4}
+    out = {n: scale[n] * rng.standard_normal(sh[n]) for n in MK_ACTIVE}
+    if traj is not None:
+        for n in ("qv", "qc", "qr"):
+            out[n] = np.where(np.asarray(traj[n]) > 0, out[n], 0.0)
+    return {n: np.ascontiguousarray(out[n], dtype=dtype) for n in MK_ACTIVE}
