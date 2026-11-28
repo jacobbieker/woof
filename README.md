@@ -1090,7 +1090,8 @@ Notes on the 1.1.7 sync:
   and a cube benchmark gives the wake and horseshoe. Off, or with no
   buildings, nothing launches and runs are bit-identical. Momentum only,
   regional grid only. The hex (MPAS) dycore takes the same option on the
-  WOOF-physics route (`woof hex forecast --obstacle-opt 1`), on the Voronoi
+  WOOF-physics route (`woof hex forecast --obstacle-opt 1`, product from
+  `woof buildings --hex-mesh`, global or limited-area), on the Voronoi
   edges and w faces: a cube on a test sphere at 15 cells per H reattaches
   at 1.80 H. A real-data check over Manhattan places the model's
   buildings at their footprint heights (r = 0.99 at 25 m). In lower and

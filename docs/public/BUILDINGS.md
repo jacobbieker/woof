@@ -306,8 +306,8 @@ woof hex forecast ... --obstacle-opt 1 --obstacle-file buildings_hex.nc
 `--obstacle-drag-coefficient` and `--obstacle-wall-z0` take the same names
 and defaults as above. The product is a `woof-buildings.v1` file made on the
 mesh's own cells: `aggregate(rasters, VoronoiGrid.from_mesh(mesh))` in
-`woof.static.buildings` gives shape `(1, nCells)`. `woof buildings` makes
-products for WRF grids only, so for now a hex product is made from Python.
+`woof.static.buildings` gives shape `(1, nCells)`, and `woof buildings
+--hex-mesh` makes it (next section).
 
 A hex product records the identity of the mesh it was built on
 (`mesh_identity` in its receipt: the sha256 of `nCells` and the cell centres
@@ -383,6 +383,42 @@ The test sphere (`graded_sphere_mesh` in the hex tests) ships zero
 vorticity flux, Coriolis and tangential wind. The case fills in Thuburn
 weights and orients each edge as MPAS does. With both in place a balanced
 solid body holds to 0.01 m/s.
+
+#### Building the product for a hex mesh (`woof buildings --hex-mesh`)
+
+```bash
+woof buildings --hex-mesh grid.nc --hex-static static.nc \
+    --overture --output buildings_hex.nc
+```
+
+`--hex-mesh` takes the grid the forecast reads and `--hex-static` its
+Earth-scaled static (as `woof hex` does; a unit-sphere grid alone is
+refused, it carries no metres). The footprint pipeline is the one above:
+`--overture`, `--footprints`, GEM-15 (`--no-gem15`), `--resolution`,
+`--cache`, `--offline`. The cells it works on depend on the mesh:
+
+- A limited-area mesh (`bdyMaskCell > 0` rings) builds over the
+  `bdyMaskCell == 0` cells. The boundary rings, the cells beside them and the
+  mesh's open edge are cleared in the product, which is the set the run keeps
+  free of obstacles anyway; the receipt counts the cleared cells that held
+  buildings. A run attaches the `(1, nCells)` product through its padded
+  column, which never holds an obstacle.
+- A global mesh needs `--bbox LON_MIN,LAT_MIN,LON_MAX,LAT_MAX`; only cells
+  inside it get buildings.
+
+Only the cells under the footprint box (the cells above plus two mean spacings)
+take part in the aggregation, on a `VoronoiGrid` of that subset, so a big mesh
+costs what its box costs. The box must not cross the antimeridian or reach
+84 degrees latitude, and the usual lattice limit (150 million pixels) applies;
+coarsen `--resolution` or shrink the box. The mesh identity of the whole mesh
+goes into the product (see above).
+
+A real-data smoke: a synthetic 50 m hex patch (limited-area, 7 boundary rings,
+4921 cells) over midtown Manhattan with the Overture release of 2026-11-18
+(4458 footprints, 64 dropped for want of a height) built in 64 s: 910 cells hold
+buildings (mean plan fraction 0.54, tallest 443 m), none in the boundary
+zone, and the 677 cells with buildings in the cleared rings and halo were
+cleared.
 
 ## Terrain under buildings
 
