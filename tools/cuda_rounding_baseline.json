@@ -5417,11 +5417,11 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_bgc_v842.cu",
-    "sha256": "a6c49cd27dacf085a9c3a2a59531f711b0e1c51c8536bc42a2c8d0dc0ab9dec8"
+    "sha256": "ebd4d5d944542b3ba3b63745e482c6b1590e0721a89cf56062b129152a97d25a"
    },
    {
     "file": "woof/hex/mpas_seaice/column_dedd_v842.cu",
-    "sha256": "229217f8e7d352664dacd27ad08636679f2c80bb57a92cd64c5674ed194356cb"
+    "sha256": "545376123d966fe1b7cc8a083fd7623626803fd2ff44e4d5d239a958cd3be034"
    },
    {
     "file": "woof/hex/mpas_seaice/column_itd_v842.cu",
@@ -6595,7 +6595,7 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_radiation_v842.py",
-    "sha256": "d9518b2e14d2eff4deb71f9d40e29c3a014ab395e182d14e4f94e9a52a042b7c"
+    "sha256": "3c1a94dde410b7a3b08f68e4b4e70a7fb1d7c6c8e9d5b4bd971b941a96a8464c"
    },
    {
     "file": "woof/hex/mpas_seaice/column_ridge_v842.py",
@@ -6607,7 +6607,7 @@
    },
    {
     "file": "woof/hex/mpas_seaice/column_v842.py",
-    "sha256": "a5acd70c89655fef11380bc251954691c6981b0be5079b5e623962b9d40494ae"
+    "sha256": "1e3ccb756e0714254d5088cb724f102b0524acc5d0280b052975b206c5806c50"
    },
    {
     "file": "woof/hex/mpas_seaice/coupling_prep_v842.py",
