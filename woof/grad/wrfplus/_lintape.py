@@ -8,7 +8,9 @@ statement as a linear map on the tape:
 - :meth:`Tape.lin` ``y = sum(c_i * x_i)``, with coefficients that are
   arrays or scalars broadcast against the inputs (a level of ``rho``
   times a column of its surface value, say);
-- :meth:`Tape.pick` a slice of one variable (a level, the surface row);
+- :meth:`Tape.pick` a slice of one variable (a level, the surface row)
+  and its transpose :meth:`Tape.place` (a slice written into zeros: a
+  routine's columns in the whole domain);
 - :meth:`Tape.cat` variables joined along an axis (the levels again);
 - :meth:`Tape.sum` and :meth:`Tape.reshape`;
 - :meth:`Tape.gather` and its transpose :meth:`Tape.scatter`: a value
@@ -96,6 +98,15 @@ class Tape:
         self.ops.append(("pick", v, (x, key)))
         return v
 
+    def place(self, x, key, shape):
+        """Zeros of ``shape`` with ``x`` at ``key``: the transpose of
+        :meth:`pick`."""
+        if not self.on or x is None:
+            return None
+        v = self._new(shape)
+        self.ops.append(("place", v, (x, key)))
+        return v
+
     def cat(self, xs, axis: int = 0):
         """The variables ``xs`` joined along ``axis`` (all recorded)."""
         if not self.on:
@@ -169,6 +180,11 @@ class Tape:
             elif kind == "pick":
                 x, key = arg
                 d[v] = d[x][key].copy()
+            elif kind == "place":
+                x, key = arg
+                y = self._zeros(v)
+                y[key] = d[x]
+                d[v] = y
             elif kind == "sum":
                 x, axis = arg
                 d[v] = d[x].sum(axis=axis)
@@ -211,6 +227,9 @@ class Tape:
                 full = self._zeros(x)
                 full[key] = g
                 add(x, full)
+            elif kind == "place":
+                x, key = arg
+                add(x, g[key])
             elif kind == "sum":
                 x, axis = arg
                 add(x, self.xp.broadcast_to(self.xp.expand_dims(g, axis), self.shapes[x]))

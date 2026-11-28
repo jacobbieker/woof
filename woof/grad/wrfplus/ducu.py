@@ -124,9 +124,11 @@ def _levels(T, xp, b, d, g):
     return lv, ld
 
 
-def _record(T, xp, b, geom: CUGeometry):
+def _record(T, xp, b, geom: CUGeometry, d=None):
+    """``d``: the inputs' tape variables (as :func:`mkessler._record`)."""
     g = geom
-    d = {n: T.input(b[n].shape) for n in CU_ACTIVE}
+    if d is None:
+        d = {n: T.input(b[n].shape) for n in CU_ACTIVE}
     lv, ld = _levels(T, xp, b, d, g)
     K = b["t"].shape[0]
     dt_ = b["t"].dtype

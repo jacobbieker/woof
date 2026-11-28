@@ -293,10 +293,13 @@ def _satadj(T, xp, qv, qvd, qc, qcd, qr, qrd, tmp, tmpd, p, pd, pii, piid, rho, 
     return qv_new, qvd_new, qc_new, qcd_new, qr_new, qrd_new, tmp_new, tmpd_new
 
 
-def _record(T, xp, b, geom: MKGeometry):
+def _record(T, xp, b, geom: MKGeometry, d=None):
     """The routine on the driver's columns ``b`` (base arrays), recording
-    on ``T``: returns the outputs (base) and their tape variables."""
-    d = {n: T.input(b[n].shape) for n in MK_ACTIVE}
+    on ``T``: returns the outputs (base) and their tape variables.  ``d``
+    holds the inputs' variables when a composite records the routine
+    (:mod:`woof.grad.wrfplus.physics`); new tape inputs otherwise."""
+    if d is None:
+        d = {n: T.input(b[n].shape) for n in MK_ACTIVE}
     z = b["z"]
     # rdzk is filled per column in a loop of its own ahead of the column
     # loop (module_mp_mkessler.F:62-68, _tl.F:72-79): every column falls

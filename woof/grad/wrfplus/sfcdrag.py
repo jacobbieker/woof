@@ -101,8 +101,10 @@ def _drag(T, xp, comp, compd, u1, u1d, v1, v1d, xland, prev, z, zd, ht):
     return out, outd
 
 
-def _record(T, xp, b, geom: SDGeometry):
-    d = {n: T.input(b[n].shape) for n in SD_ACTIVE}
+def _record(T, xp, b, geom: SDGeometry, d=None):
+    """``d``: the inputs' tape variables (as :func:`mkessler._record`)."""
+    if d is None:
+        d = {n: T.input(b[n].shape) for n in SD_ACTIVE}
     u1, v1 = b["u_phy"][0], b["v_phy"][0]
     u1d, v1d = T.pick(d["u_phy"], 0), T.pick(d["v_phy"], 0)
     xl = b["xland"]
