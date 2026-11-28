@@ -788,6 +788,12 @@ likewise. In correct mode, or under `"all"`, these are on:
   and `periodic_local_coords` (variational basis; each acts only on a
   planar or periodic mesh) and `weak_ridge_delta` (weak stress divergence).
 
+An MPAS-Seaice correction named to a stage that does not run its routine
+(`total_chlorophyll` to the shortwave, a basis correction to an init that
+keeps the input basis) is refused by name; the stages and the corrections
+each runs are `column_v842.CORRECTIONS_BY_STAGE`. The umbrella's corrections
+are not named, so they are never refused.
+
 `mynn_sfclay_psih_zolzt` (default `true`; finding FQ3) is a correction to the
 MYNN surface layer's 2 m and 10 m diagnostics (`sf_sfclay_physics = 5`,
 `mynn_sfclay_variant = "wrf_461"`), per domain on the same terms. WRF's
