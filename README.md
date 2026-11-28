@@ -976,8 +976,11 @@ Notes on the 1.1.7 sync:
     whenever a run writes them (HAILCAST and PSD hail on the renderer's hail
     maps; lightning and AFWA as plain field maps with generic colour scales),
     plus the -10 C reflectivity maximum (`REFDM10C_MAX`: the WRF route's gsd
-    kernel on mesh columns, written when a stream asks for it; max vertical
-    vorticity is not on hex because WRF's grid stencil does not carry over),
+    kernel on mesh columns, written when a stream asks for it) and the 0-2 and
+    0-1 km maximum relative vertical vorticity (`REL_VORT_MAX`,
+    `REL_VORT_MAX01`: WRF's fold on MPAS's kite-averaged cell vorticity, not
+    WRF's grid stencil, so graded against an analytic vortex rather than word
+    for word),
     beside the regional severe set (MLCAPE, SRH, shear, EHI, STP, lightning
     threat, gust);
   - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
