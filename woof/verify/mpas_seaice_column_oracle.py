@@ -48,7 +48,11 @@ stage a case names (``oracle_stage``):
   ``oracle_finalize_last``), stopping on an abort; the ierr and the step are
   logged (``TOBJ IERR``, ``TOBJ STEP``). Its cases (:data:`COUPLED_CASES`)
   carry the column step's state on a culled hexagonal torus with the
-  time-step oracle's dynamics state (:func:`_coupled_dynamics`);
+  time-step oracle's dynamics state (:func:`_coupled_dynamics`), without
+  advection. :data:`BGC_REMAP_STEP_CASES` turn the incremental remap on
+  between the subcycles (with the vertical tracers): on the remap oracle's
+  planar blocks (:func:`_remap_dynamics`), the stream carrying the remap's
+  pools; the GPU run takes the init's geometry from the fixture;
 - ``ocean_mixed_layer``: ``seaice_column_ocean_mixed_layer``. Its cases
   carry the open ocean and the air above it (:func:`_oml_state`).
 
@@ -128,6 +132,9 @@ BGC_ZAERO_SW_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_zaero_shortwave
 #: the vertical biochemistry's algae and nutrients in the init and column_biogeochemistry
 #: (BGC_ALGAE_CASES)
 BGC_ALGAE_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_algae"
+#: the coupled step with the incremental remap between the dynamics subcycles and the
+#: vertical tracers (BGC_REMAP_STEP_CASES)
+BGC_REMAP_STEP_FIXTURE_DIR = FIXTURE_DIR.parent / "mpas_seaice_bgc_remap_step"
 PRECISIONS = {"r8": np.float64}
 REAL, INT, DIM = _stream.REAL, _stream.INT, _stream.DIM
 #: the Registry structs the column routines read and write, as oracle_stream pools
@@ -140,6 +147,10 @@ POOLS = ("mesh", "tracers", "tracers_aggregate", "icestate", "boundary", "veloci
 VT_POOLS = POOLS + ("alternative_atmos_forcing",)
 #: and the variational principal stresses seaice_column_reinitialize_diagnostics_dynamics zeroes
 STEP_POOLS = VT_POOLS + ("velocity_variational",)
+#: and, under config_use_advection, the incremental remap's (its geometry, scratch and
+#: per-tracer pools: mpas_seaice_advection_incremental_remap.F, _tracers.F)
+REMAP_POOLS = ("incremental_remap", "tracer_masks", "tracer_edge_fluxes", "tracer_products", "tracer_triangles",
+               "tracer_barycenter", "tracer_reconstruction", "tracer_conservation", "tracer_monotonicity")
 #: the Registry's name_in_code, the name the routines look a field up by, where it is not the var's name
 NAME_IN_CODE = {("velocity_variational", f"{base}{tail}var"): f"{base}{tail}"
                 for base in ("strain", "stress") for tail in ("11", "22", "12")}
@@ -781,6 +792,25 @@ BGC_ALGAE_CASES = (
         **_BGC_NR, **_ALG_TYPES, "config_use_nitrate": True, "config_use_ammonium": True,
         "config_use_silicate": True}),
 )
+#: the incremental remap between the dynamics subcycles (seaice_run_advection after each
+#: subcycle's velocity solver, before its column dynamics), on a planar block
+_ADVECTION = {"config_use_advection": True, "config_advection_type": "incremental_remap", "mesh:on_a_sphere": False}
+_TWO_SUBCYCLES = {"oracle_n_steps": 2, "config_dynamics_subcycle_number": 2, "config_elastic_subcycle_number": 12,
+                  "config_revised_evp": True, "config_ridging_participation_function": "exponential",
+                  "config_ridging_redistribution_function": "exponential", "config_nCategories": 3,
+                  "config_nIceLayers": 4}
+#: the coupled step with the incremental remap and the vertical tracers: the remap moves each
+#: tracer's separated *Snow and *Ice fields between the velocity solver and the subcycle's
+#: combine and ridging. name, seed, stage, overrides, (planar mesh kind, owned radius) of
+#: mpas_seaice_remap_oracle's block
+BGC_REMAP_STEP_CASES = (
+    ("seaice_remap_nonreactive_bl99_dedd_two_subcycles_gregorian", 20263501, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_NR_STEP, **_ADVECTION, **_TWO_SUBCYCLES, "config_calendar_type": "gregorian",
+        "config_start_time": "2000-07-10_06:00:00"}, ("hex", 2)),
+    ("seaice_remap_zaero_nonreactive_types_bl99_dedd_two_subcycles_quad", 20263502, _SEAICE_STEP, {
+        **_COUPLED_BASE, **_ZA_NR_STEP, **_ZA_TYPES, **_ADVECTION, **_TWO_SUBCYCLES,
+        "config_start_time": "2001-06-01_10:00:00"}, ("quad", 2)),
+)
 
 
 def configs_of(overrides: dict, stage: str) -> dict:
@@ -805,6 +835,8 @@ def field_rows(config: dict, mesh: dict = MESH) -> tuple[list, dict[str, int], d
         rows += [("ocean_coupling", "nCellsSolve", DIM, ())]
     pools = (VT_POOLS if stage in ("vertical_thermodynamics", _OML) else STEP_POOLS if stage in (_STEP, _SEAICE_STEP)
              else POOLS)
+    if stage == _SEAICE_STEP and config.get("config_use_advection"):
+        pools = pools + REMAP_POOLS
     # The Registry allocates a var by its own packages: gen_inc.c's parse_var never reads
     # the var_struct's (biogeochemistry's newlyFormedIce is the column package's).  The
     # earlier stages' cases keep the struct gate, which only drops fields their routines
@@ -829,8 +861,15 @@ def field_rows(config: dict, mesh: dict = MESH) -> tuple[list, dict[str, int], d
             on = struct_on and (not own or any(active[f"{p}Active"] for p in own))
             if (struct["name"], name) in allocated:
                 on = True
+            if struct["name"] in REMAP_POOLS and not on:
+                # the remap looks up the per-tracer pools of its active tracers only (as the remap
+                # oracle's stream carries them); the stream has no absent rank-5 field
+                continue
             name = NAME_IN_CODE.get((struct["name"], name), name)
             rows.append((struct["name"], name, REAL if kind == "real" else INT, fshape, on))
+            if struct["name"] in REMAP_POOLS and struct.get("time_levs", 1) == 2:
+                # the remap's conservation check reads both time levels (the stream's NAME@2)
+                rows.append((struct["name"], f"{name}@2", REAL if kind == "real" else INT, fshape, on))
     return rows, dims, active
 
 
@@ -1811,6 +1850,66 @@ def _coupled_dynamics(name: str, seed: int, torus: tuple, config: dict) -> tuple
 _COLUMN_OWNED = ("tracers", "tracers_aggregate", "atmos_coupling", "ridging")
 
 
+def _remap_dynamics(name: str, seed: int, block: tuple, config: dict) -> tuple[dict, dict, dict]:
+    """:func:`_coupled_dynamics` on :mod:`woof.verify.mpas_seaice_remap_oracle`'s
+    planar block of ``block = (mesh kind, owned radius)``, whose geometry the
+    remap's init derives: the mesh's dimensions, the dynamics case and the
+    block."""
+    from woof.verify import mpas_seaice_remap_oracle as ro
+    from woof.verify import mpas_seaice_step_oracle as so
+    kind, owned = block
+    mesh = ro.case_mesh(kind, np.random.RandomState(seed + 1), owned, {})
+    dynamics = so.make_case(name, seed + 2, None, None, int(config["oracle_n_steps"]), float(config["config_dt"]),
+                            {}, precision="r8", mesh=mesh, n_categories=int(config["config_nCategories"]))
+    dims = {k: int(mesh[k]) for k in ("nCells", "nEdges", "nVertices", "maxEdges", "vertexDegree")}
+    dims.update({"nCellsSolve": int(mesh["nCellsArray"][0]), "nEdgesSolve": int(mesh["nEdgesArray"][0]),
+                 "nVerticesSolve": int(mesh["nVerticesArray"][0]), "maxEdges2": 2 * dims["maxEdges"]})
+    return dims, dynamics, mesh
+
+
+#: the block's mesh fields the remap reads (mpas_seaice_remap_oracle.field_rows)
+_REMAP_MESH = ("nEdgesOnCell", "edgesOnCell", "cellsOnCell", "verticesOnCell", "verticesOnEdge", "cellsOnEdge",
+               "cellsOnVertex", "edgesOnVertex", "areaCell", "xCell", "yCell", "zCell", "xVertex", "yVertex",
+               "zVertex", "dcEdge", "dvEdge", "xEdge", "yEdge", "zEdge")
+
+
+def _overlay_remap(case: dict, mesh: dict) -> None:
+    """The planar block's geometry over the dynamics' and the column's mesh
+    fields (its connectivity, coordinates, lengths and areas), the IDs and
+    ``coeffs_reconstruct`` as the remap oracle draws them."""
+    from woof.verify import mpas_seaice_remap_oracle as ro
+    m = case["pools"]["mesh"]
+    nc, ne, nv = (case["dims"][k] for k in ("nCells", "nEdges", "nVertices"))
+    values = {name: mesh[name] for name in _REMAP_MESH}
+    values.update({"indexToCellID": np.arange(1, nc + 2), "indexToVertexID": np.arange(1, nv + 2),
+                   "indexToEdgeID": np.arange(1, ne + 2),
+                   "coeffs_reconstruct": ro.reconstruction_coefficients(mesh)})
+    for name, value in values.items():
+        mine = m.get(name)
+        value = np.asarray(value)
+        if mine is None or np.shape(mine) != value.shape:
+            raise ValueError(f"mesh/{name}: the column stream carries {np.shape(mine)}, the block {value.shape}")
+        m[name] = value.astype(np.asarray(mine).dtype)
+
+
+def _separated_halo(case: dict) -> None:
+    """Each vertical tracer's ``*Snow`` and ``*Ice`` as
+    ``column_separate_snow_ice_tracers`` makes them, in every cell: the
+    separate writes the owned cells and a run's halo exchange the rest, which
+    the remap then reads (this block runs without halo exchanges)."""
+    t, dims = case["pools"]["tracers"], case["dims"]
+    p1 = dims["nBioLayers"] + 1
+    for flag, count, conc, snow, ice in cstep._SNOW_ICE_TRACERS:
+        if not case["config"].get(flag, False):
+            continue
+        c = t[conc]
+        sn, ic = np.array(t[snow], copy=True), np.array(t[ice], copy=True)
+        for j in range(dims[count] if count else 1):
+            sn[:, :, j * 2:(j + 1) * 2] = c[:, :, j * (p1 + 2) + p1:(j + 1) * (p1 + 2)]
+            ic[:, :, j * p1:(j + 1) * p1] = c[:, :, j * (p1 + 2):j * (p1 + 2) + p1]
+        t[snow], t[ice] = sn, ic
+
+
 def _overlay_dynamics(case: dict, dynamics: dict) -> None:
     """The dynamics state over the column's: the mesh, the masks, the
     variational basis, the velocities and the ocean forcing (not the
@@ -1879,9 +1978,14 @@ def _oml_ocean(rs, case: dict) -> None:
 def make_case(name, seed, stage, overrides, torus=None) -> dict:
     rs = np.random.RandomState(seed)
     config = configs_of(overrides, stage)
-    mesh, dynamics = MESH, None
-    if torus is not None:
+    mesh, dynamics, block = MESH, None, None
+    if torus is not None and isinstance(torus[0], str):
+        # a planar block with the incremental remap's geometry (BGC_REMAP_STEP_CASES)
+        mesh, dynamics, block = _remap_dynamics(name, seed, torus, config)
+        config["config_num_halos"] = int(block["nHalos"])
+    elif torus is not None:
         mesh, dynamics = _coupled_dynamics(name, seed, torus, config)
+    if dynamics is not None:
         config["diagnostics:xtime"] = config["config_start_time"]
         config["diagnostics:simulationStartTime"] = config["config_start_time"]
     rows, dims, active = field_rows(config, mesh)
@@ -1915,6 +2019,8 @@ def make_case(name, seed, stage, overrides, torus=None) -> dict:
             _oml_ocean(rs, case)
     if dynamics is not None:
         _overlay_dynamics(case, dynamics)
+    if block is not None:
+        _overlay_remap(case, block)
     if stage == "itd_thermodynamics":
         _itd_state(rs, case)
     if stage == "ridging":
@@ -1937,6 +2043,8 @@ def make_case(name, seed, stage, overrides, torus=None) -> dict:
         _nonreactive_carry_state(rs, case)
     if crad.shortwave_zaerosols(config):
         _zaero_shortwave_state(rs, case)
+    if block is not None and cv.vertical_tracers(config):
+        _separated_halo(case)
     for key, on in active.items():
         config[f"package:{key}"] = on
     case["fields"] = [r[:4] for r in rows]
@@ -2066,10 +2174,29 @@ def nan_word_mismatches(got, want, key: str, metal: bool | None = None) -> int:
     return int(np.count_nonzero(g != w))
 
 
+def advects(case: dict) -> bool:
+    """Whether ``case`` is a ``seaice_step`` with the incremental remap (BGC_REMAP_STEP_CASES)."""
+    return case["stage"] == _SEAICE_STEP and bool(case["config"].get("config_use_advection"))
+
+
+def graded(case: dict, key: str) -> bool:
+    """Whether an output field is graded: with the remap, everything but its
+    init's geometry (the GPU's input, :func:`run_gpu`) and its triangle values
+    (scratch whose words reach the fluxes, which are graded), as in
+    :func:`woof.verify.mpas_seaice_remap_oracle.graded`."""
+    if not advects(case):
+        return True
+    from woof.verify import mpas_seaice_remap_oracle as ro
+    pool, name = key.split("/", 1)
+    return pool != "tracer_triangles" and not (pool == "incremental_remap" and name in ro.GEOMETRY)
+
+
 def changed_fields(case: dict, outputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     changed = {}
     for key, value in outputs.items():
         pool, name = key.split("/", 1)
+        if advects(case) and pool == "tracer_triangles":
+            continue
         if word_mismatches(value, np.asarray(case["pools"][pool][name])):
             changed[key] = value
     return changed
@@ -2103,6 +2230,8 @@ def expected_outputs(case: dict, fixture: dict[str, np.ndarray]) -> dict[str, np
         if kind not in (REAL, INT) or case["pools"][pool][name] is None or (pool, name) in skip:
             continue
         key = f"{pool}/{name}"
+        if not graded(case, key):
+            continue
         out[key] = fixture[key] if key in fixture else np.asarray(case["pools"][pool][name])
     return out
 
@@ -2111,11 +2240,22 @@ def on_device(case: dict) -> dict[str, dict]:
     return _stream.on_device(case["fields"], case)
 
 
-def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
-    """Run woof.hex.mpas_seaice.column_v842 on ``case`` as run_column.F90 drives the Fortran."""
+def run_gpu(case: dict, fixture: dict[str, np.ndarray] | None = None) -> tuple[dict[str, np.ndarray],
+                                                                               "cv.ColumnState"]:
+    """Run woof.hex.mpas_seaice.column_v842 on ``case`` as run_column.F90 drives the Fortran.
+    A case with the remap (:func:`advects`) takes its init's geometry from
+    ``fixture`` (the oracle's words, as the remap oracle's GPU runs do)."""
     import cupy as cp
 
     dev = on_device(case)
+    if advects(case):
+        from woof.verify import mpas_seaice_remap_oracle as ro
+        if fixture is None:
+            raise ValueError(f"{case['name']}: the remap's init geometry is the oracle's; pass its fixture")
+        for name in ro.GEOMETRY:
+            key = f"incremental_remap/{name}"
+            if key in fixture:
+                dev["incremental_remap"][name] = cp.asarray(np.ascontiguousarray(fixture[key]))
     config = case["config"]
     stage = case["stage"]
     # the stages that carry the brine height (each refuses the rest itself)
@@ -2152,7 +2292,7 @@ def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
         cv.init_column_itd(dev, state)
         state.abort = cstep.run(dev, config, state, int(config["oracle_n_steps"]))
     elif stage == _SEAICE_STEP:
-        state.abort, step = _run_seaice_step(dev, config)
+        state.abort, step = _run_seaice_step(dev, config, "input" if advects(case) else None)
     elif stage == _OML:
         oml.ocean_mixed_layer(dev, config, int(case["dims"]["nCellsSolve"]))
     else:
@@ -2164,14 +2304,14 @@ def run_gpu(case: dict) -> tuple[dict[str, np.ndarray], "cv.ColumnState"]:
     return outputs, state
 
 
-def _run_seaice_step(dev: dict, config: dict) -> tuple[tuple, int]:
+def _run_seaice_step(dev: dict, config: dict, remap_geometry: str | None = None) -> tuple[tuple, int]:
     """:func:`woof.hex.mpas_seaice.timestep_v842.advance` as the ``seaice_step``
     stage drives ``seaice_timestep``: the abort (``(0, None, None)`` without
     one) and the step it stopped at."""
     from woof.hex.mpas_seaice import timestep_v842 as ts
     dev["diagnostics"]["xtime"] = config["diagnostics:xtime"]
     dev["diagnostics"]["simulationStartTime"] = config["diagnostics:simulationStartTime"]
-    clock = ts.initialize(pools=dev, configs=config, basis="input")
+    clock = ts.initialize(pools=dev, configs=config, basis="input", remap_geometry=remap_geometry)
     n_steps = int(config["oracle_n_steps"])
     try:
         ts.advance(pools=dev, configs=config, clock=clock, n_steps=n_steps,
@@ -2192,7 +2332,7 @@ def measure_coupled(reference: dict | None = None, logs: dict | None = None, *, 
     report: dict[str, dict[str, int]] = {}
     for case in cases("r8", rows):
         log = logs[case["name"]]
-        got, state = run_gpu(case)
+        got, state = run_gpu(case, reference.get(case["name"], {}))
         row = {"abort": int(tuple(state.abort) != oracle_step_abort(log)),
                "step": int(got[SEAICE_STEP_KEY][0] != log["tracer_object"]["STEP"][0])}
         want = expected_outputs(case, reference.get(case["name"], {}))

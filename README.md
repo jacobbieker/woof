@@ -539,8 +539,9 @@ Notes on the 1.1.7 sync:
     into `oceanBioFluxes`) and the column step (the snow and ice layers
     separated after the pre-dynamics and combined before each ridging, the
     vertical thermodynamics, the shortwave and `coupling_prep`) and the
-    coupled step with the velocity solver, word for
-    word with v8.4.2 on CUDA and Metal. Three v8.4.2 quirks there have opt-in
+    coupled step with the velocity solver, with or without the incremental
+    remap between the dynamics subcycles (it moves the separated snow and
+    ice layers), word for word with v8.4.2 on CUDA and Metal. Three v8.4.2 quirks there have opt-in
     corrections: `zap_snow_area` (`zap_small_areas` hands `zap_snow` the area
     it has just zeroed, so the snow surface layer's tracer drops out of the
     flux; the correction passes the category's area),
