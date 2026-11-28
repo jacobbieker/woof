@@ -1,0 +1,23 @@
+&share
+ wrf_core = 'ARW',
+ max_dom = 2,
+ interval_seconds = 10800,
+ io_form_geogrid = 2,
+/
+&geogrid
+ parent_id         = 1, 1,
+ parent_grid_ratio = 1, 4,
+ i_parent_start    = 1, 22,
+ j_parent_start    = 1, 18,
+ e_we              = 83, 161,
+ e_sn              = 67, 129,
+ geog_data_res     = 'default', 'default',
+ dx = 12000,
+ dy = 12000,
+ map_proj = 'lambert',
+ ref_lat   = 40.1,
+ ref_lon   = -104.8,
+ truelat1  = 30.1,
+ truelat2  = 50.1,
+ stand_lon = -104.8,
+/
