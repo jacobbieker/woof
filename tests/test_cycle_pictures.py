@@ -429,7 +429,11 @@ def _finalize_on_an_hourly_cycle(tmp_path, monkeypatch, *, window_status):
                             "--parent-state", _hourly_series(tmp_path)],
                  root=root)
     assert cycle_main(args) == 0
-    assert renderer.frames == _two_passes([_hour_name(k) for k in (1, 2, 3)])
+    # Every boundary drawn, both passes each.  The live pass admits frames
+    # in queue order but draws up to three at once, so two frames admitted
+    # back to back may start their render processes in either order (a
+    # free-threaded build on a loaded host shows it).
+    assert sorted(renderer.frames) == _two_passes([_hour_name(k) for k in (1, 2, 3)])
     return staged, asked
 
 
