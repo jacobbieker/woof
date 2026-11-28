@@ -10,6 +10,70 @@
       "vertical_spec": "countries/tc55-v1.json",
       "hours": 3,
       "history_every_minutes": 60
+    },
+    {
+      "id": "windfarm-1km",
+      "about": "Operational wind-farm power forecast on a variable-resolution mesh centred on the farm (docs/public/WIND-POWER-FORECASTING.md, the hex section): 1 km held 60 km round the point, then +3.7 % a cell (geometry 2) out to a cut at 480 km (pad 8, ~16 km at the rim), so the boundary sits about as far out as the WRF 12/3/1 km standard's 12 km root; the 70-level hub-resolving column of woof.energy.vertical (10 layers below 250 m, top 5500 Pa); Thompson, MYNN-EDMF over the MYNN surface layer, Noah-MP, RTE-RRTMGP every 10 min, no cumulus, Fitch (fitch_wrf, tke factor 0.25) turbines from --forecast-arg=--physics=wind_farms=/abs/turbines.csv; 24 h from ERA5 with hourly boundaries, 15 min history (power and the per-turbine windfarm_d01 sidecar).",
+      "init_source": "era5",
+      "fine_dx_m": 1000.0,
+      "background_km": 128.0,
+      "radius_km": 60.0,
+      "geometry": 2,
+      "grading": {
+        "cull_pad_scale": 8.0
+      },
+      "vertical_spec": "countries/windfarm-l70-v1.json",
+      "hours": 24,
+      "history_every_minutes": 15,
+      "forecast_args": [
+        "--physics-suite=arwen_thompson_column",
+        "--physics=config_microp_scheme=mp_thompson",
+        "--physics=config_convection_scheme=off",
+        "--physics=config_pbl_scheme=bl_mynnedmf",
+        "--physics=config_sfclayer_scheme=sf_mynnsfclay",
+        "--physics=config_radt_cld_scheme=cld_fraction_mynn",
+        "--physics=config_gwdo_scheme=off",
+        "--physics=config_radt_lw_scheme=rrtmgp_lw",
+        "--physics=config_radt_sw_scheme=rrtmgp_sw",
+        "--physics=wind_farm_scheme=fitch_wrf",
+        "--physics=windfarm_tke_factor=0.25",
+        "--radiation-seconds=600"
+      ],
+      "requires_physics": {
+        "wind_farms": "the absolute path of a woof turbine table (turbine_id or name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type or curve): the turbines fitch_wrf places on the mesh and HexWindfarmPower reports"
+      }
+    },
+    {
+      "id": "windfarm-3km",
+      "about": "The cheaper wind-farm row: windfarm-1km at 3 km (held 60 km round the point on a 96 km background, cut at 480 km) on the 49-level column (the same 10 rotor layers); same physics and turbines.",
+      "init_source": "era5",
+      "fine_dx_m": 3000.0,
+      "background_km": 96.0,
+      "radius_km": 60.0,
+      "geometry": 2,
+      "grading": {
+        "cull_pad_scale": 8.0
+      },
+      "vertical_spec": "countries/windfarm-l49-v1.json",
+      "hours": 24,
+      "history_every_minutes": 15,
+      "forecast_args": [
+        "--physics-suite=arwen_thompson_column",
+        "--physics=config_microp_scheme=mp_thompson",
+        "--physics=config_convection_scheme=off",
+        "--physics=config_pbl_scheme=bl_mynnedmf",
+        "--physics=config_sfclayer_scheme=sf_mynnsfclay",
+        "--physics=config_radt_cld_scheme=cld_fraction_mynn",
+        "--physics=config_gwdo_scheme=off",
+        "--physics=config_radt_lw_scheme=rrtmgp_lw",
+        "--physics=config_radt_sw_scheme=rrtmgp_sw",
+        "--physics=wind_farm_scheme=fitch_wrf",
+        "--physics=windfarm_tke_factor=0.25",
+        "--radiation-seconds=600"
+      ],
+      "requires_physics": {
+        "wind_farms": "the absolute path of a woof turbine table (turbine_id or name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type or curve): the turbines fitch_wrf places on the mesh and HexWindfarmPower reports"
+      }
     }
   ],
   "schema": "gpuwm-hex.countries/v1",
