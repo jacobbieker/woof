@@ -122,10 +122,12 @@ def _fluxes(cp, state, seed):
 @pytest.mark.parametrize("budget_mb", ["", "1"])
 def test_stage_words_match_the_per_species_loop(final, budget_mb, monkeypatch):
     """A whole Morrison stage, batched (every species in one set, and a
-    budget so small the set is two rows) against the per-species loop
-    (WOOF_MOIST_SPECIES_BATCH_MB=0), on every transported field's words."""
+    1 MiB budget that splits the ten species into sets) against the
+    per-species loop (WOOF_MOIST_SPECIES_BATCH_MB=0), on every transported
+    field's words.  WRF-exact never batches."""
     cp = pytest.importorskip("cupy")
     from woof.core import moist, moist_batch
+    from woof.wrf_exact import ENABLED as WRF_EXACT
 
     cfg = RunConfig(nx=40, ny=36, nz=12, dx=3000., dy=3000., ztop=12000.,
                     dt=10., run_seconds=60., moist=True, mp_physics=10)
@@ -133,7 +135,9 @@ def test_stage_words_match_the_per_species_loop(final, budget_mb, monkeypatch):
     for mode in ("0", budget_mb):
         monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", mode)
         rows = moist_batch.species_batch_rows(cfg)
-        assert (rows == 0) == (mode == "0"), (mode, rows)
+        assert (rows == 0) == (mode == "0" or WRF_EXACT), (mode, rows)
+        if budget_mb == "1" and rows:
+            assert rows < moist_batch._transported_count(cfg)
         state = _morrison_state(cfg, 3)
         ru, rv, ww = _fluxes(cp, state, 4)
         moist.advance_scalars_stage(state, cfg, ru, rv, ww,
