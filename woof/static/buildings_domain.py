@@ -218,6 +218,26 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
     :mod:`woof.static.overture`) and adds them as an ``overture`` file;
     its provenance sidecar goes into the receipt.
     """
+    model = ProjectionGrid(grid)
+    receipt = {"grid": dict(nx=model.nx, ny=model.ny, dx=model.dx, dy=model.dy)}
+    bbox = domain_bbox(grid)
+    return _build(model, bbox, domain_bbox(grid, halo_cells=4.0).padded(0.001),
+                  receipt, output, footprints=footprints, gem15=gem15,
+                  cache_root=cache_root, offline=offline,
+                  resolution_m=resolution_m, storey_height_m=storey_height_m,
+                  default_height_m=default_height_m, min_area_m2=min_area_m2,
+                  grid_note=grid_note, urlopen=urlopen, index=index,
+                  overture=overture, overture_filesystem=overture_filesystem)
+
+
+def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
+           cache_root, offline, resolution_m, storey_height_m,
+           default_height_m, min_area_m2, grid_note, urlopen, index,
+           overture, overture_filesystem, post=None):
+    """The model-independent part of a product build: heights from GEM-15
+    and footprints over ``bbox`` (lon/lat), aggregated onto ``model``.
+    ``fetch_box`` is the Overture request box (``bbox`` plus a halo);
+    ``post`` may rewrite the aggregated morphology before it is written."""
     footprints = list(footprints)
     if not gem15 and not footprints and overture is None:
         raise ValueError("nothing to build from: give footprint files "
@@ -226,25 +246,17 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                         ("default_height_m", default_height_m)):
         if value is not None and not (math.isfinite(value) and value > 0):
             raise ValueError(f"{name} must be > 0, got {value!r}")
-    model = ProjectionGrid(grid)
     if resolution_m is None:
         resolution_m = _default_resolution(model.dx, model.dy)
     if not (math.isfinite(resolution_m) and resolution_m > 0):
         raise ValueError(f"resolution_m must be > 0, got {resolution_m!r}")
-    bbox = domain_bbox(grid)
-    receipt: dict = {"bbox": dict(lat_min=bbox.lat_min,
-                                  lat_max=bbox.lat_max,
-                                  lon_min=bbox.lon_min,
-                                  lon_max=bbox.lon_max),
-                     "grid": dict(nx=model.nx, ny=model.ny, dx=model.dx,
-                                  dy=model.dy),
-                     "footprint_resolution_m": float(resolution_m)}
+    receipt.update(bbox=dict(lat_min=bbox.lat_min, lat_max=bbox.lat_max,
+                             lon_min=bbox.lon_min, lon_max=bbox.lon_max),
+                   footprint_resolution_m=float(resolution_m))
     from woof.static.highres_production import default_highres_cache_root
     root = Path(cache_root) if cache_root else default_highres_cache_root()
     if overture is not None:
         from woof.static.overture import fetch_overture_buildings
-        # Four cells plus ~100 m (0.001 degree) of halo.
-        fetch_box = domain_bbox(grid, halo_cells=4.0).padded(0.001)
         got, sidecar = fetch_overture_buildings(
             fetch_box, root / "overture", release=overture, offline=offline,
             filesystem=overture_filesystem)
@@ -300,18 +312,174 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                               crs=str(crs)))
         receipt["footprint_files"] = files
     morph = aggregate(rasters, model)
+    if post is not None:
+        morph = post(morph, receipt)
     path = write_product(output, morph, grid_note=grid_note,
                          extra_receipt=receipt)
     return path, receipt
 
 
+# --------------------------------------------------------------------------
+# Hex (MPAS) meshes: ``woof buildings --hex-mesh``
+# --------------------------------------------------------------------------
+
+#: Latitude beyond which a hex product is refused (the footprint lattice is
+#: lon/lat bounded UTM, as for a projected domain).
+HEX_MAX_ABS_LAT_DEG = 84.0
+
+
+def _wrap_lon_deg(lon_rad):
+    return (np.degrees(np.asarray(lon_rad, np.float64)) + 180.0) % 360.0 - 180.0
+
+
+def hex_obstacle_free_cells(arrays) -> np.ndarray:
+    """Cells an obstacle may not stand on: ``bdyMaskCell > 0`` on a
+    limited-area mesh, and every cell beside one of those or beside the
+    mesh's open edge (a missing neighbour), the rule
+    :func:`woof.hex.obstacles.host_mesh_from_driver` applies to the run.
+    Nothing on a global mesh."""
+    mask = arrays.get("bdyMaskCell")
+    n = int(np.asarray(arrays["areaCell"]).size)
+    if mask is None or not (np.asarray(mask) > 0).any():
+        return np.zeros(n, bool)
+    free = np.asarray(mask).reshape(-1)[:n] > 0
+    coc = np.asarray(arrays["cellsOnCell"], np.int64)
+    neoc = np.asarray(arrays["nEdgesOnCell"], np.int64)
+    used = np.arange(coc.shape[1])[None, :] < neoc[:, None]
+    outside = used & ((coc < 0) | (coc >= n))
+    beside = used & ~outside & free[np.clip(coc, 0, n - 1)]
+    return free | outside.any(axis=1) | beside.any(axis=1)
+
+
+def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
+                        footprints: Sequence = (), gem15: bool = True,
+                        cache_root=None, offline: bool = False,
+                        resolution_m: float | None = None,
+                        storey_height_m: float = 3.0,
+                        default_height_m: float | None = None,
+                        min_area_m2: float = 200.0, grid_note: str = "",
+                        urlopen=None, index=None,
+                        overture: str | None = None,
+                        overture_filesystem=None) -> tuple[Path, dict]:
+    """Write the ``(1, nCells)`` buildings product of a hex mesh to ``output``.
+
+    ``mesh`` is a :class:`woof.hex.mesh.Mesh` (MPAS names in ``arrays``,
+    ``sphere_radius`` in ``attrs``, the Earth-scaled static overlaid on the
+    grid as the forecast reads it).  The same GEM-15 and footprint pipeline
+    as :func:`build_domain_buildings` runs over the lon/lat box of the cells
+    that may hold obstacles (a limited-area mesh: ``bdyMaskCell == 0``;
+    ``bbox`` restricts them further and a global mesh needs it) plus
+    ``halo_cells`` mean spacings; only the cells in that box take part in the
+    aggregation, the rest of a big mesh is not touched.  On a limited-area
+    mesh the cells :func:`hex_obstacle_free_cells` names are cleared, so the
+    product itself keeps the boundary rings, the cells beside them and the
+    mesh's open edge free of obstacles (the run's own mask would ignore them
+    anyway).  The product records the mesh's identity, so another mesh of the
+    same size is refused at attach time.
+
+    ``bbox`` is a :class:`woof.static.highres_fetch.FootprintBBox`.
+    """
+    from woof.static.buildings import (VoronoiGrid, clear_cells, mesh_identity,
+                                       scatter_cells)
+    from woof.static.highres_fetch import FootprintBBox
+
+    a = mesh.arrays
+    radius = float(mesh.attrs.get("sphere_radius", 0.0))
+    if not radius > 1000.0:
+        raise ValueError(
+            f"the mesh's sphere_radius is {radius:g}: a unit-sphere grid file "
+            "carries no metres; pass the run's Earth-scaled static with the grid")
+    lat = np.asarray(a["latCell"], np.float64)
+    lon = np.asarray(a["lonCell"], np.float64)
+    area = np.asarray(a["areaCell"], np.float64)
+    n_cells = int(lat.size)
+    lat_deg, lon_deg = np.degrees(lat), _wrap_lon_deg(lon)
+    free = hex_obstacle_free_cells(a)
+    regional = bool(free.any())
+    live = ~free
+    if bbox is not None:
+        live &= ((lat_deg >= bbox.lat_min) & (lat_deg <= bbox.lat_max)
+                 & (lon_deg >= bbox.lon_min) & (lon_deg <= bbox.lon_max))
+    elif not regional:
+        raise ValueError("a global mesh needs a lon/lat box to build over "
+                         "(--bbox LON_MIN LAT_MIN LON_MAX LAT_MAX): the "
+                         "footprint lattice over the whole globe is not built")
+    if not live.any():
+        raise ValueError("no cell of the mesh may hold obstacles inside the "
+                         "box (a limited-area mesh keeps its boundary rings "
+                         "and the cells beside them free)")
+    spacing = float(np.sqrt(np.mean(area[live])))
+    halo_deg = math.degrees(float(halo_cells) * spacing / radius)
+    if float(np.ptp(lon_deg[live])) > 180.0:
+        raise ValueError("the cells cross the antimeridian; build the product "
+                         "for a box that does not")
+    box = FootprintBBox(float(lat_deg[live].min()), float(lat_deg[live].max()),
+                        float(lon_deg[live].min()),
+                        float(lon_deg[live].max())).padded(halo_deg)
+    if max(abs(box.lat_min), abs(box.lat_max)) > HEX_MAX_ABS_LAT_DEG:
+        raise ValueError(f"the box reaches latitude beyond +/-{HEX_MAX_ABS_LAT_DEG:g} "
+                         "degrees, where the UTM footprint lattice is not built")
+    # The cells under the box plus a ring of margin: all that aggregation sees.
+    near = ((lat_deg >= box.lat_min - halo_deg) & (lat_deg <= box.lat_max + halo_deg)
+            & (lon_deg >= box.lon_min - halo_deg) & (lon_deg <= box.lon_max + halo_deg))
+    sub = np.flatnonzero(near)
+    local = np.full(n_cells, -1, np.int64)
+    local[sub] = np.arange(sub.size)
+    kwargs = {}
+    if "cellsOnCell" in a and "nEdgesOnCell" in a:
+        coc = np.asarray(a["cellsOnCell"], np.int64)[sub]
+        coc = np.where((coc >= 0) & (coc < n_cells), local[np.clip(coc, 0, n_cells - 1)], -1)
+        kwargs = dict(cells_on_cell=coc, n_edges_on_cell=np.asarray(a["nEdgesOnCell"])[sub])
+    model = VoronoiGrid(lat[sub], lon[sub], area[sub], radius=radius, **kwargs)
+    identity = mesh_identity(lat, lon, area)
+    receipt: dict = {"grid": dict(cells=n_cells, cells_in_box=int(sub.size),
+                                  cells_buildable=int(live.sum()),
+                                  regional=regional, spacing_m=spacing,
+                                  mesh_identity=identity)}
+
+    def place(morph, receipt):
+        full = scatter_cells(morph, sub, n_cells,
+                             receipt=dict(mesh_identity=identity))
+        keep_clear = free | ~live
+        receipt["grid"]["cells_cleared"] = int(keep_clear.sum())
+        receipt["grid"]["cells_with_buildings_cleared"] = int(
+            (np.asarray(full.lambda_p[0]) > 0)[keep_clear].sum())
+        return clear_cells(full, keep_clear)
+
+    return _build(model, box, box.padded(halo_deg).padded(0.001), receipt,
+                  output, footprints=footprints, gem15=gem15,
+                  cache_root=cache_root, offline=offline,
+                  resolution_m=resolution_m, storey_height_m=storey_height_m,
+                  default_height_m=default_height_m, min_area_m2=min_area_m2,
+                  grid_note=grid_note, urlopen=urlopen, index=index,
+                  overture=overture, overture_filesystem=overture_filesystem,
+                  post=place)
+
+
 def _arguments(parser) -> None:
-    parser.add_argument("--namelist", type=Path, required=True,
+    parser.add_argument("--namelist", type=Path, default=None,
                         metavar="NAMELIST_WPS",
-                        help="WPS namelist whose domain gets the product")
+                        help="WPS namelist whose domain gets the product "
+                             "(one of --namelist and --hex-mesh)")
     parser.add_argument("--domain", type=int, default=None, metavar="N",
                         help="1-based domain number (default: the "
                              "innermost, the last one in the namelist)")
+    parser.add_argument("--hex-mesh", type=Path, default=None, metavar="GRID",
+                        help="build the (1, nCells) product of a hex (MPAS) "
+                             "mesh instead: the grid file the forecast reads; "
+                             "pass the Earth-scaled static with --hex-static. "
+                             "A limited-area mesh (bdyMaskCell > 0 rings) "
+                             "builds over its interior and keeps the "
+                             "boundary rings free; a global mesh needs --bbox. "
+                             "Name the product in --obstacle-file")
+    parser.add_argument("--hex-static", type=Path, default=None,
+                        metavar="STATIC",
+                        help="the mesh's static file, overlaid on --hex-mesh "
+                             "as the forecast does (its Earth-scaled metrics)")
+    parser.add_argument("--bbox", default=None,
+                        metavar="LON_MIN,LAT_MIN,LON_MAX,LAT_MAX",
+                        help="--hex-mesh: only cells inside this lon/lat box "
+                             "get buildings (required on a global mesh)")
     parser.add_argument("--output", type=Path, required=True, metavar="NC",
                         help="buildings product to write (NetCDF); name "
                              "it in [[domain]] obstacle_file")
@@ -365,6 +533,21 @@ def _run(args) -> int:
     from woof.static.highres_refusal import HighresRefusal
     from woof.static.projection import grids_from_wps_namelist
 
+    if (args.namelist is None) == (args.hex_mesh is None):
+        print("woof buildings: give exactly one of --namelist (a WRF "
+              "domain) and --hex-mesh (a hex mesh)", file=sys.stderr)
+        return 2
+    if args.hex_mesh is None and (args.hex_static is not None
+                                  or args.bbox is not None):
+        print("woof buildings: --hex-static and --bbox apply to --hex-mesh "
+              "only", file=sys.stderr)
+        return 2
+    if args.hex_mesh is not None and args.domain is not None:
+        print("woof buildings: --domain applies to --namelist only",
+              file=sys.stderr)
+        return 2
+    if args.hex_mesh is not None:
+        return _run_hex(args)
     try:
         grids = grids_from_wps_namelist(args.namelist)
     except (OSError, ValueError, KeyError) as exc:
@@ -406,14 +589,55 @@ def _run(args) -> int:
     return 0
 
 
+def _run_hex(args) -> int:
+    import json
+    import sys
+
+    from woof.static.highres_fetch import FootprintBBox
+    from woof.static.highres_refusal import HighresRefusal
+
+    try:
+        from woof.hex.mesh import Mesh
+        mesh = Mesh.from_netcdf(args.hex_mesh, args.hex_static, validate=False)
+        box = None
+        if args.bbox is not None:
+            try:
+                lon0, lat0, lon1, lat1 = (float(v) for v in args.bbox.split(","))
+            except ValueError:
+                raise ValueError(f"--bbox {args.bbox!r} is not "
+                                 "LON_MIN,LAT_MIN,LON_MAX,LAT_MAX") from None
+            box = FootprintBBox(lat0, lat1, lon0, lon1)
+        footprints = [parse_footprint_spec(s) for s in args.footprints]
+        for path, _ in footprints:
+            if not path.is_file():
+                raise FileNotFoundError(f"footprint file {path} not found")
+        path, receipt = build_hex_buildings(
+            mesh, args.output, bbox=box, footprints=footprints,
+            gem15=not args.no_gem15, cache_root=args.cache,
+            offline=args.offline, resolution_m=args.resolution,
+            storey_height_m=args.storey_height,
+            default_height_m=args.default_height,
+            min_area_m2=args.min_area, overture=args.overture,
+            grid_note=f"hex mesh {args.hex_mesh.name}")
+    except (ValueError, KeyError, OSError, HighresRefusal) as exc:
+        print(f"woof buildings: {exc}", file=sys.stderr)
+        remedy = getattr(exc, "remedy", None)
+        if remedy:
+            print(remedy, file=sys.stderr)
+        return 2
+    print(f"woof buildings: wrote {path} for hex mesh {args.hex_mesh.name}")
+    print(json.dumps(receipt, indent=1, sort_keys=True, default=str))
+    return 0
+
+
 def register_cli(subparsers) -> None:
     parser = subparsers.add_parser(
         "buildings", help="build the buildings product (resolved "
-                          "obstacles, urban morphology) for one domain "
-                          "from GEM-15 and footprint files")
+                          "obstacles, urban morphology) for one WRF domain "
+                          "or a hex mesh from GEM-15 and footprint files")
     _arguments(parser)
     parser.set_defaults(func=_run)
 
 
-__all__ = ["build_domain_buildings", "domain_bbox", "parse_footprint_spec",
-           "register_cli"]
+__all__ = ["build_domain_buildings", "build_hex_buildings", "domain_bbox",
+           "hex_obstacle_free_cells", "parse_footprint_spec", "register_cli"]

@@ -167,6 +167,9 @@ class HostMesh:
     #: woof.static.buildings.mesh_identity of the resident mesh's real cells;
     #: None where the caller has no cell centres (a hand-built test mesh).
     mesh_identity: str | None = None
+    #: cells of the product's own mesh: a limited-area run carries one padded
+    #: (garbage) column after them, which the product leaves out.  None: nCells.
+    n_product_cells: int | None = None
 
     @property
     def n_cells(self) -> int:
@@ -244,11 +247,16 @@ def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
     ``a > 0`` or ``b > 0``.
     """
     nc, ne = mesh.n_cells, mesh.n_edges
-    if tuple(morph.shape) != (1, nc):
+    own = nc if mesh.n_product_cells is None else int(mesh.n_product_cells)
+    if tuple(morph.shape) not in ((1, nc), (1, own)):
         raise ValueError(f"the buildings product is {tuple(morph.shape)}; this mesh "
-                         f"needs a hex product of shape (1, {nc}) "
+                         f"needs a hex product of shape (1, {own}) "
                          "(woof.static.buildings.VoronoiGrid)")
     verified = check_mesh_identity(mesh.mesh_identity, morph)
+    if own < nc and tuple(morph.shape) == (1, own):
+        # a limited-area run's padded column is never an obstacle
+        from woof.static.buildings import scatter_cells
+        morph = scatter_cells(morph, np.arange(own), nc)
     z_w = np.asarray(mesh.z_w, np.float64)
     nlev = z_w.shape[0] - 1
     dz = np.diff(z_w, axis=0)
@@ -423,6 +431,7 @@ def host_mesh_from_driver(driver) -> HostMesh:
     if zgrid.ndim != 2 or zgrid.shape[1] != nc:
         raise ValueError(f"zgrid {zgrid.shape} does not hold the mesh's {nc} cells")
     valid = np.ones(nc, bool)
+    n_product = None
     regional = getattr(driver, "regional_v841", None)
     if regional is not None:
         # A limited-area mesh keeps every boundary ring (bdyMaskCell > 0),
@@ -430,6 +439,7 @@ def host_mesh_from_driver(driver) -> HostMesh:
         # keeps the relaxation zone plus one.
         solve = int(regional.n_cells_solve)
         valid[solve:] = False
+        n_product = solve
         mask = get(regional.masks.bdy_mask_cell).ravel()
         valid[:mask.size] &= mask[:nc] == 0
     eoc = get(mesh.edges_on_cell)
@@ -448,7 +458,7 @@ def host_mesh_from_driver(driver) -> HostMesh:
     identity = mesh_identity(get(mesh.lat_cell)[:n_real], get(mesh.lon_cell)[:n_real],
                              get(mesh.area_cell)[:n_real])
     return HostMesh(
-        mesh_identity=identity,
+        mesh_identity=identity, n_product_cells=n_product,
         cells_on_edge=coe,
         edges_on_cell=eoc, n_edges_on_cell=get(mesh.n_edges_on_cell),
         dc_edge=get(mesh.dc_edge), dv_edge=get(mesh.dv_edge),
