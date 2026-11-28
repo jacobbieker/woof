@@ -278,11 +278,23 @@ def read_rows(path: str | Path, names: Iterable[str], table: Mapping[str, Extent
                         mapping.madvise(mmap.MADV_WILLNEED)
                     words = np.frombuffer(mapping, dtype=stored, count=count,
                                           offset=extent.begin - start).reshape(shape)
-                    futures = [pool.submit(np.take, words, indexes[block:block + _ROW_BLOCK], 0,
-                                           result[block:block + _ROW_BLOCK], "clip")
-                               for block in range(0, indexes.size, _ROW_BLOCK)]
-                    for future in futures:
-                        future.result()
+                    # The tasks reach the mapped words through ``held``, not as an argument: a pool thread
+                    # drops its finished work item (and the arguments in it) only after the future is
+                    # settled, so on a free-threaded build an argument view can still pin the mapping
+                    # when it is closed ("cannot close exported pointers exist").  Emptying ``held``
+                    # leaves no view but ``words`` itself.
+                    held = [words]
+
+                    def gather(block: int, held=held, indexes=indexes, result=result) -> None:
+                        np.take(held[0], indexes[block:block + _ROW_BLOCK], 0,
+                                result[block:block + _ROW_BLOCK], "clip")
+
+                    futures = [pool.submit(gather, block) for block in range(0, indexes.size, _ROW_BLOCK)]
+                    try:
+                        for future in futures:
+                            future.result()
+                    finally:
+                        held.clear()
                     del futures, words
                 finally:
                     mapping.close()
