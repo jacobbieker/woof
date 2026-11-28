@@ -524,20 +524,20 @@
         "follow_up": "the fire-smoke path (biomass_burn_opt, emission frames on cell centres) for a smoke source, or a WRF domain for SFIRE"
       },
       "wind_farm_scheme": {
-        "refused_values": ["mav", "fitch_legacy"],
-        "reason": "the MAV scheme and WRF's legacy Fitch turbine list (WRF V3.5, windturbines_spec) place turbines by their i/j or lat/lon on a structured grid; only fitch_wrf builds a per-cell placement (CellPlacement) on the mesh, so the turbines would be recorded and exert no drag",
-        "follow_up": "wind_farm_scheme=fitch_wrf with wind_farms=FILE, or --wind-farms on the MPAS suite route"
+        "refused_values": ["fitch", "auto"],
+        "reason": "upstream's GPU Fitch (fitch, auto) is hex's --wind-farms switch, which maps the turbines to the Voronoi cells itself; as a --physics key it would reach the engine's WRF-grid attach, which needs three rows of a projected grid. fitch_wrf, mav and fitch_legacy place turbines on the mesh's columns (woof.windfarm.cells.CellPlacement)",
+        "follow_up": "--wind-farms FILE for upstream's Fitch, or wind_farm_scheme=fitch_wrf / mav with wind_farms=FILE"
       },
       "windturbines_spec": {
-        "inactive_values": ["none", ""],
-        "reason": "windturbines_spec is WRF's V3.5 legacy turbine list (windturbines.txt, i/j or lat/lon on a structured grid); hex has no cell placement for it, so the turbines would be recorded and exert no drag",
-        "follow_up": "wind_farm_scheme=fitch_wrf with wind_farms=FILE"
+        "refused_values": ["ideal"],
+        "reason": "windturbines_spec=ideal is WRF V3.5's idealized farm, laid out over the WRF grid's i/j (td_ewfx/td_ewfy, td_pwfx/td_pwfy); a Voronoi mesh has no i/j. A windspec file of latitude/longitude rows places its turbines on the mesh's columns",
+        "follow_up": "windturbines_spec=FILE (a WRF V3.5 windspec of latitude/longitude rows)"
       },
       "windfarm_opt": {
         "inactive_values": ["0"],
         "engine_field": false,
-        "reason": "windfarm_opt is WRF's &physics switch for the legacy turbine list; WOOF's config has no such field and hex places turbines through wind_farm_scheme",
-        "follow_up": "wind_farm_scheme=fitch_wrf with wind_farms=FILE"
+        "reason": "windfarm_opt is WRF's &physics namelist switch (1 Fitch, 2 MAV); WOOF's config has no such field and selects the scheme with wind_farm_scheme (the namelist importer translates windfarm_opt the same way)",
+        "follow_up": "wind_farm_scheme=fitch_wrf (windfarm_opt=1) or wind_farm_scheme=mav with windfarm_ij=2 (windfarm_opt=2), with wind_farms=FILE"
       },
       "irr_ph": {
         "refused_values": ["1", "2"],

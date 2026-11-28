@@ -17,7 +17,9 @@ ENSEMBLES = {1: ((1, 0),), 2: ((2, 0),), 3: ((3, 0),),
 
 class MavWorkspace:
     def __init__(self, shape, col, xt, yt, hub, diameter, area, nv, ws, tc, pc, stc, stc2,
-                 *, dx, dt, correction=.25, model=2, overlap=4, tkeadvect=True):
+                 *, dx, dt, correction=.25, model=2, overlap=4, tkeadvect=True, density=None):
+        # density: None on a WRF grid (1/(dx*dx), mav_rotor); on an
+        # unstructured mesh one float32 1/area per column (mav_rotor_cells).
         self.shape = tuple(shape)
         nz, ny, nx = self.shape
         self.nc, self.nt = ny*nx, int(col.size)
@@ -56,7 +58,12 @@ class MavWorkspace:
         self.zm = cp.empty(shape,cp.float32)
         self.dx,self.dt,self.correction = map(np.float32,(dx,dt,correction))
         self.tkeadvect = int(tkeadvect)
-        self.kernels = {name:get_kernel('wind_mav',name) for name in ('mav_wake','mav_rotor','mav_accumulate','mav_mass_height')}
+        self.density = None if density is None else cp.ascontiguousarray(cp.asarray(density, dtype=cp.float32).reshape(-1))
+        if self.density is not None and self.density.size != self.nc:
+            raise ValueError(f'MAV cell density needs one value per column ({self.nc}), got {self.density.size}')
+        rotor = 'mav_rotor' if self.density is None else 'mav_rotor_cells'
+        self.kernels = {name:get_kernel('wind_mav',name) for name in ('mav_wake','mav_accumulate','mav_mass_height')}
+        self.kernels['mav_rotor'] = get_kernel('wind_mav', rotor)
         from woof.wrf_exact import ENABLED
         self.strict = ENABLED
         self.accum_grid = (int(self.active_columns.size),) if ENABLED else (int(self.active_columns.size), nz)
@@ -80,7 +87,8 @@ class MavWorkspace:
         self.kernels['mav_rotor']((self.nt,self.arms),(self.block,),
             (atmosphere['u'],atmosphere['v'],atmosphere['dz'],atmosphere['z_interface'],self.ui,self.ul,
              diameter,hub,area,col,nv,ws,tc,pc,stc,stc2,self.weights,self.rotor,self.powers,self.status,
-             np.int32(self.nc),np.int32(nz),np.int32(self.nt),self.dt,np.float32(1/(self.dx*self.dx)),self.correction),
+             np.int32(self.nc),np.int32(nz),np.int32(self.nt),self.dt,
+             np.float32(1/(self.dx*self.dx)) if self.density is None else self.density,self.correction),
             shared_mem=nz*4)
         self.kernels['mav_accumulate'](self.accum_grid,(self.accum_block,),
             (self.active_columns,self.ptr,self.members,self.rotor,self.powers,du,dv,qke,adv,
@@ -89,22 +97,56 @@ class MavWorkspace:
              np.int32(self.tkeadvect),self.dt))
 
 
+def cell_columns(cfg,placement,rows,shape):
+    """MAV's turbines on an unstructured mesh's columns: ``(column, density)``.
+
+    Each turbine goes to the column whose centre is nearest
+    (:func:`woof.windfarm.cells.place_on_cells`, refused by name outside the
+    mesh or in its boundary columns), and each column's density is its own
+    ``float32(1)/float32(area)`` in WRF's ``1/(dx*dx)`` place
+    (:func:`woof.core.windfarm_fitch.cell_wfdensity`).  Only latitude/longitude
+    rows (``windfarm_ij = 2``) have a place on a mesh: ``windfarm_ij = 1``
+    lays the farm out from the WRF grid's own i/j size.
+    """
+    from woof.core.windfarm_fitch import cell_wfdensity
+    from woof.windfarm.cells import place_on_cells
+    if cfg.windfarm_ij!=2:
+        raise ValueError('wind_farm_scheme = "mav" on an unstructured mesh needs windfarm_ij = 2 '
+                         '(turbines by latitude/longitude): windfarm_ij = 1 places the farm at a '
+                         "fraction of the WRF grid's i/j extent, and a mesh's columns have no i/j")
+    if tuple(placement.shape)!=tuple(shape[1:]):
+        raise ValueError(f'the mesh placement holds {tuple(placement.shape)} columns and this state {tuple(shape[1:])}')
+    columns=place_on_cells(placement,np.array([r['latitude'] for r in rows],np.float64),
+                           np.array([r['longitude'] for r in rows],np.float64),
+                           [r['id'] for r in rows])
+    return cp.asarray(columns,cp.int32),cell_wfdensity(cp.asarray(placement.area_m2))
+
+
 class MavFarm(MavWorkspace):
-    def __init__(self,cfg,shape,*,prepared,latitude=None,longitude=None,msf=None,z_interface=None,projection=None):
+    def __init__(self,cfg,shape,*,prepared,latitude=None,longitude=None,msf=None,z_interface=None,projection=None,placement=None):
         from woof.core.wind_farm import WindCost
         data,digest=prepared
         rows=data['turbines'];nt=len(rows);nz,ny,nx=shape
         if not nt:raise ValueError('MAV needs at least one turbine')
         xy=cp.asarray([[r['mav_x'],r['mav_y']] for r in rows],cp.float32)
         xt,yt=(cp.empty(nt,cp.float32) for _ in range(2));col=cp.empty(nt,cp.int32)
-        if cfg.windfarm_ij==1:
+        density=None
+        if placement is not None:
+            # An unstructured mesh (woof.windfarm.cells.CellPlacement): the
+            # wake geometry is WRF's own (the reader's UTM east/north per
+            # farm, earth-relative hub winds); only the column and its area
+            # are the mesh's.
+            col,density=cell_columns(cfg,placement,rows,shape)
+            xt[:]=xy[:,0];yt[:]=xy[:,1]
+        elif cfg.windfarm_ij==1:
             get_kernel('wind_mav','mav_layout_xy')(((nt+127)//128,),(128,),
                 (xy,xt,yt,col,np.int32(nt),np.int32(nx),np.int32(ny),np.float32(cfg.dx),np.float32(cfg.windfarm_deg)))
         else:
             xt[:]=xy[:,0];yt[:]=xy[:,1]
             ll=cp.asarray([[r['latitude'],r['longitude']] for r in rows],cp.float32)
-            if projection is None:
-                raise ValueError('Native MAV geographic input requires the domain map projection')
+            if projection is None or cfg.map_proj not in (1,2,3):
+                raise ValueError('Native MAV geographic input requires the domain map projection '
+                                 '(Lambert, polar stereographic or Mercator)')
             get_kernel('wind_mav','mav_project_ll')(((nt+127)//128,),(128,),
                 (ll,cp.ascontiguousarray(latitude,dtype=cp.float32),cp.ascontiguousarray(longitude,dtype=cp.float32),col,np.int32(nt),np.int32(nx),np.int32(ny),
                  np.int32(cfg.map_proj),np.float32(cfg.dx),np.float32(projection.truelat1),
@@ -121,7 +163,7 @@ class MavFarm(MavWorkspace):
             cp.asarray([s['standing_ct'] for s in specs],cp.float32),
             cp.asarray([s['cutout_ct'] for s in specs],cp.float32),dx=cfg.dx,dt=cfg.dt,
             correction=cfg.windfarm_tke_factor,model=cfg.windfarm_wake_model,
-            overlap=cfg.windfarm_overlap_method,tkeadvect=cfg.bl_mynn_tkeadvect)
+            overlap=cfg.windfarm_overlap_method,tkeadvect=cfg.bl_mynn_tkeadvect,density=density)
         self.data,self.table_sha256,self.scheme=data,digest,'mav'
         self.ids=[r['id'] for r in rows];self.farm_ids=list(dict.fromkeys(r['farm_id'] for r in rows))
         self.farm_index=cp.asarray([self.farm_ids.index(r['farm_id']) for r in rows],cp.int32)
