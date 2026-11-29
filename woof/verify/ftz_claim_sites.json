@@ -65667,7 +65667,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1286,
+      "line": 1291,
       "kind": "prose",
       "anchor": "'ftz_probe': 0,",
       "anchor_sha256": "a1a9eb8246a47d262a99c056c9cfa0a5bce9eb78500d054222ef04380c6c150c",
@@ -65678,7 +65678,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1522,
+      "line": 1527,
       "kind": "prose",
       "anchor": "'ftz_probe': 0,",
       "anchor_sha256": "a1a9eb8246a47d262a99c056c9cfa0a5bce9eb78500d054222ef04380c6c150c",
@@ -65689,7 +65689,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1715,
+      "line": 1720,
       "kind": "prose",
       "anchor": "# bytes under C++17, fmad=false and ftz=false (lane",
       "anchor_sha256": "5217807fadf3ec266136dbee991cbf8c196d2f67aae72132c6c29ed6cfbcfaed",
@@ -65700,7 +65700,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1797,
+      "line": 1802,
       "kind": "prose",
       "anchor": "# Old KF measured through the shared no-FTZ loader on G2.",
       "anchor_sha256": "57b4795bdfda0093e6971ad28e43b31dccfedbddeb52f021b001c6b137408b1a",
@@ -65711,7 +65711,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1872,
+      "line": 1877,
       "kind": "prose",
       "anchor": "'ftz_probe': 0,",
       "anchor_sha256": "a1a9eb8246a47d262a99c056c9cfa0a5bce9eb78500d054222ef04380c6c150c",
@@ -65722,7 +65722,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2116,
+      "line": 2121,
       "kind": "prose",
       "anchor": "\"-fmad=false --ftz=false; the follower fails standalone.  Read on an \"",
       "anchor_sha256": "1f5cdf2bed698946d5cf8edbf65476dd4d4b04c39c94e986f00d03fe708e8e65",
@@ -65733,7 +65733,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2135,
+      "line": 2140,
       "kind": "prose",
       "anchor": "\"through the shared no-FTZ loader; this is the unit a grav_settling \"",
       "anchor_sha256": "e29573d6962b84882cce2e980668ab080f4dfb996a3745d6f0310907523d0677",
@@ -65744,7 +65744,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2145,
+      "line": 2150,
       "kind": "prose",
       "anchor": "\"math header through the shared no-FTZ route. \"",
       "anchor_sha256": "5ca034fe0786595857446e56d0a7c7035d7d42dc0a4cc98277c85ea2e708b539",
@@ -65755,7 +65755,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2149,
+      "line": 2154,
       "kind": "prose",
       "anchor": "'etanew': 'woof/core/etanew.py composes its math header and etanew.cu through the direct no-FTZ loader. Both V12 arithmetic modes read zero local bytes on sm_120 NVRTC 12.8.93; the stored source-sealed receipts audit that ceiling. Other compiler platforms have no standalone row for this composed source.',",
       "anchor_sha256": "4dcd891d5cb42f30bf83aa7377bb01da1a3068202260997b026bf8b82aa5e570",
@@ -65766,7 +65766,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2246,
+      "line": 2251,
       "kind": "prose",
       "anchor": "\"urban_bep_bem.cu compiled as one unit with -fmad=false --ftz=false \"",
       "anchor_sha256": "045071aa817635adfff7559c2848d880406a2ec7f0a7c72331cca593e888f831",
@@ -65777,7 +65777,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2269,
+      "line": 2274,
       "kind": "prose",
       "anchor": "\"with -fmad=false --ftz=false; terrain_drag.cu fails standalone. \"",
       "anchor_sha256": "bac2624eea795c4379e8946cd9d513873473329c9d7c2468285882f72c5a452d",
@@ -65788,7 +65788,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2351,
+      "line": 2356,
       "kind": "prose",
       "anchor": "TERRAIN_DRAG_COMPOSED_OPTIONS = (\"-std=c++17\", \"-fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "299d9dbc5730a2ebd290c006e60c308d70f7ce2e74750ef501fafe23462b56a9",
@@ -65799,7 +65799,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2466,
+      "line": 2471,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -65810,7 +65810,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2551,
+      "line": 2556,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -65821,7 +65821,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2652,
+      "line": 2657,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -65832,7 +65832,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2758,
+      "line": 2763,
       "kind": "prose",
       "anchor": "# describes these units (the --ftz=false / night-aging change moved",
       "anchor_sha256": "14eec97a34b1483225c785d71bc3eccee834d87a5e3b3120a54a488348b1fdfb",
@@ -65843,7 +65843,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2789,
+      "line": 2794,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -72311,7 +72311,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 3827,
+      "line": 3871,
       "kind": "prose",
       "anchor": "# Direct no-FTZ units compose their math and radar headers. The column",
       "anchor_sha256": "184948054ba022bbad69bebea2f81b001a2e7b7ecb87d70239779c61b7c82b7a",
@@ -72322,7 +72322,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 3845,
+      "line": 3889,
       "kind": "prose",
       "anchor": "# Strict -std=c++17 --fmad=false --ftz=false: acm2_pbl_column keeps scalars",
       "anchor_sha256": "9e2c3aa7d94671e8f147fc58dbf1a25417824d5ce144d07fe2b7ca715d74fb41",
@@ -72333,7 +72333,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4339,
+      "line": 4383,
       "kind": "prose",
       "anchor": "# the direct NVRTC route (--ftz=false); the column arrays live in a",
       "anchor_sha256": "f2e5728c42b24c29e0cdbaee8dae62e5470b144a7383f39941bdf8b4959d8e1e",
@@ -72344,7 +72344,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4345,
+      "line": 4389,
       "kind": "prose",
       "anchor": "# --ftz=false and strict-only --fmad=false, priced as acm2pbl_composed. Its column",
       "anchor_sha256": "8c902ee0768eea050e9eb4c49a9c618660b542f690745a745db2cbb4e0f91960",
@@ -72355,7 +72355,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4352,
+      "line": 4396,
       "kind": "prose",
       "anchor": "# MRF's column unit uses the direct no-FTZ compiler; the separate",
       "anchor_sha256": "c58e3c51ed2580a30a90a625ada80e2683a99b24f0ab860af67502df588d0d58",

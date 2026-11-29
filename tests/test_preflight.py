@@ -6245,6 +6245,20 @@ def test_the_recorded_local_frames_match_the_driver():
             "in woof/core/kernel_frame_recordings.py")
         if recording.complete:
             assert set(recording.frames) == set(observed)
+    # An architecture-scoped reading (priced only on its own architecture,
+    # preflight.priced_kernel_frames) is held to the same exact equality.
+    from woof.core.kernel_frame_recordings import architecture_recording_for
+    scoped = architecture_recording_for(fingerprint)
+    if scoped is not None:
+        mine = {module: observed[module] for module in scoped.frames
+                if module in observed}
+        assert mine == dict(scoped.frames), (
+            f"this box's architecture-scoped recording ({scoped.box}, "
+            f"sm_{scoped.compute_capability}, NVRTC {scoped.nvrtc_build}) "
+            "has gone stale; re-measure it with "
+            "`python tools/vram_reserve_probe.py frames` and move the row "
+            "in woof/core/kernel_frame_recordings.py "
+            "ARCHITECTURE_FRAME_RECORDINGS")
 
     profile = pf.local_memory_profile_from_device(cp)
     over = pf.under_priced_kernel_frames(observed, profile=profile)
@@ -6263,7 +6277,9 @@ def test_the_recorded_local_frames_match_the_driver():
         + ".  Remedy: add this platform as a KernelFrameRecording in "
         "woof/core/kernel_frame_recordings.py (the ceiling is the "
         "element-wise maximum over the recordings, so adding one raises "
-        "every row it needs to raise and nothing else)")
+        "every row it needs to raise and nothing else), or, to price the "
+        "reading on this architecture only, in "
+        "ARCHITECTURE_FRAME_RECORDINGS there")
 
 # ---------------------------------------------------------------------------
 # Noah-MP land-surface transients (noahmp_lsm_transient_shapes)
