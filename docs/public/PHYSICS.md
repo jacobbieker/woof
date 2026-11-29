@@ -4000,9 +4000,17 @@ and graupel flux also run for `mp_wsm6`, `mp_thompson` and
 `mp_thompson_aerosols`. The routine never reads `QNG`, so the fields are those
 WRF writes for a scheme that carries it; WRF itself leaves them at zero for
 these schemes.
-Icing is refused by name. WRF computes it only for WDM6 and Morrison with
-aerosols, the named schemes that carry `QNC`, and has no path that derives
-`QNC`. Radar, VIL and visibility run with `mp_wsm6`, `mp_thompson` and
+`config_afwa_icing_opt` alone is refused by name. WRF computes icing only for
+WDM6 and Morrison with aerosols, the named schemes that carry `QNC`, and has no
+path that derives `QNC`; Thompson aerosol-aware carries `QNC` but WRF's
+selector does not name it. `config_afwa_icing_thompson_aerosols = .true.` (off
+by default) departs from WRF: with `config_afwa_icing_opt` it runs WRF's
+droplet-number icing branch (`icing_opt` 6, Morrison with prognostic droplets,
+identical to WDM6's 7) on `mp_thompson_aerosols`, feeding the scheme's own
+`nc`, and writes WRF's seven icing fields (`FZLEV`, `ICING_LG`, `ICING_SM`,
+`QICING_LG_MAX`, `QICING_SM_MAX`, `ICINGTOP`, `ICINGBOT`). The droplet fit is
+WRF's, not Thompson's gamma distribution. The receipt records the opt-in as
+non-WRF, and any other microphysics is refused by name. Radar, VIL and visibility run with `mp_wsm6`, `mp_thompson` and
 `mp_thompson_aerosols` and are refused for other microphysics.
 
 On the same route, `&diagnostics config_lightning_option` 1, 2, 3 or 11 (with WRF's

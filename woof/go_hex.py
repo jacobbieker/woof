@@ -260,7 +260,7 @@ def _diagnostics_keys() -> dict[str, tuple[str, bool]]:
     from woof.hex.mpasdiag import afwa_diag_v842 as afwa, hailcast_diag_v842 as hailcast
     from woof.hex.mpasdiag import lightning_diag_v842 as lightning, nwp_diag_v842 as nwp
 
-    logical = {*afwa.OPTION.values(), afwa.QNG_GATE_OPTION, hailcast.OPTION, nwp.OPTION}
+    logical = {*afwa.OPTION.values(), afwa.QNG_GATE_OPTION, afwa.ICING_OPT_IN, hailcast.OPTION, nwp.OPTION}
     options = (*afwa.OPTIONS, *lightning.OPTIONS, *hailcast.OPTIONS, nwp.OPTION)
     return {option[len("config_"):]: (option, option in logical) for option in options}
 

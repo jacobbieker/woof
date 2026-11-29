@@ -278,6 +278,14 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("AFWA_HAIL", Some("afwa_hail"), Rank::Surface, "mm", "AFWA Diagnostic: Hail Diameter (Weibull)", FieldSource::History, SEVERE_OPTION),
     f("AFWA_LLWS", Some("afwa_llws"), Rank::Surface, "m s-1", "AFWA Diagnostic: 0-2000 ft wind shear", FieldSource::History, SEVERE_OPTION),
     f("AFWA_TORNADO", Some("afwa_tornado"), Rank::Surface, "m s-1", "AFWA Diagnostic: Tornado wind speed (Weibull)", FieldSource::History, SEVERE_OPTION),
+    // afwa_icing_opt: only with the WOOF opt-in config_afwa_icing_thompson_aerosols (not WRF; afwa_diag_v842).
+    f("FZLEV", Some("afwa_fzlev"), Rank::Surface, "m", "FREEZING LEVEL", FieldSource::History, SEVERE_OPTION),
+    f("ICING_LG", Some("afwa_icing_lg"), Rank::Surface, "kg m-2", "TOTAL COLUMN INTEGRATED ICING (>50 um)", FieldSource::History, SEVERE_OPTION),
+    f("ICING_SM", Some("afwa_icing_sm"), Rank::Surface, "kg m-2", "TOTAL COLUMN INTEGRATED ICING (<50 um)", FieldSource::History, SEVERE_OPTION),
+    f("QICING_LG_MAX", Some("afwa_qicing_lg_max"), Rank::Surface, "kg kg-1", "COLUMN MAX ICING MIXING RATIO (>50 um)", FieldSource::History, SEVERE_OPTION),
+    f("QICING_SM_MAX", Some("afwa_qicing_sm_max"), Rank::Surface, "kg kg-1", "COLUMN MAX ICING MIXING RATIO (<50 um)", FieldSource::History, SEVERE_OPTION),
+    f("ICINGTOP", Some("afwa_icingtop"), Rank::Surface, "m", "TOPMOST ICING LEVEL", FieldSource::History, SEVERE_OPTION),
+    f("ICINGBOT", Some("afwa_icingbot"), Rank::Surface, "m", "BOTTOMMOST ICING LEVEL", FieldSource::History, SEVERE_OPTION),
     f("TCOLI_MAX", Some("tcoli_max"), Rank::Surface, "kg m-2", "Maximum column integrated ice", FieldSource::History, SEVERE_OPTION),
     f("GRPL_FLX_MAX", Some("grpl_flx_max"), Rank::Surface, "g m-2 s-1", "Maximum graupel flux", FieldSource::History, SEVERE_OPTION),
     // The interval extremes hex's nwp_diagnostics and afwa_severe_opt share, under WRF's Registry spellings (the
@@ -490,7 +498,7 @@ mod tests {
     #[test]
     fn severe_option_rows_ride_the_render_sets_and_are_optional() {
         for name in ["HAILCAST_DIAM_MAX", "HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
-                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "HAIL_MAXK1", "REL_VORT_MAX", "REL_VORT_MAX01"] {
+                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "HAIL_MAXK1", "REL_VORT_MAX", "REL_VORT_MAX01", "ICING_LG", "FZLEV"] {
             let row = FIELD_MAP.iter().find(|m| m.wrf_name == name && m.note == SEVERE_OPTION)
                 .unwrap_or_else(|| panic!("{name} has no severe-option row"));
             assert!(is_optional(row));
