@@ -354,8 +354,16 @@ def storages_holding(words) -> list:
     found = {}
     for attempt in (0, 1):
         if attempt or _ADDRESS_INDEX[0] is None:
-            live = sorted(((base, ref) for base, ref in _ADDRESSES.items() if ref() is not None),
-                          key=lambda row: row[0])
+            # Drop the entries whose storage is gone while rebuilding.  THE BREAKAGE THIS FIXES: nothing else
+            # removed them (a registration is a weakref with no callback), so on a long forecast _ADDRESSES grew
+            # by every storage ever handed an address and each rebuild sorted all of them: the hex Great Lakes
+            # 3 km case's dycore step went from 0.55 s to 3 s over its first 4.7 model hours.
+            with _ADDRESS_LOCK:
+                for base, ref in list(_ADDRESSES.items()):
+                    if ref() is None and _ADDRESSES.get(base) is ref:
+                        del _ADDRESSES[base]
+                live = sorted(((base, ref) for base, ref in _ADDRESSES.items() if ref() is not None),
+                              key=lambda row: row[0])
             _ADDRESS_INDEX[:] = [True, [b for b, _ in live], [r for _, r in live]]
         bases, refs = _ADDRESS_INDEX[1], _ADDRESS_INDEX[2]
         found.clear()

@@ -49,3 +49,18 @@ def test_the_address_survives_in_place_launches_without_evaluating(monkeypatch):
     st.rebind(mx.zeros(4096, dtype=mx.float32))
     assert st._address is None
     assert x.data.ptr == int(ext.load().gpu_address(st.arr))
+
+
+def test_the_address_table_drops_dead_storages_when_it_rebuilds():
+    from woof import backend
+    if backend.active() != "mlx":
+        pytest.skip("runs under WOOF_BACKEND=mlx")
+    import cupy as cp
+    from woof.backend.facade import _array
+
+    for _ in range(50):
+        cp.zeros(1024, dtype=cp.float32).data.ptr       # registered, then freed
+    keep = cp.zeros(1024, dtype=cp.float32)
+    word = keep.data.ptr
+    assert _array.storages_holding({word}) == [keep._st]
+    assert all(ref() is not None for ref in _array._ADDRESSES.values())
