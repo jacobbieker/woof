@@ -161,6 +161,7 @@ woof = [
 # and validation tables, nudging tables, the hurricane notes and the verifier's C++ source
 "woof.backend" = ["*.md", "*.pth"]
 "woof.core" = ["*.json"]
+"woof.solarfarm" = ["data/*.json"]
 "woof.fddaobs" = ["*.cu", "WRF-NOTICE.txt"]
 "woof.ocean.waves.validation" = ["*.json", "*.md"]
 "woof.tc" = ["*.md"]
