@@ -54,7 +54,7 @@ Options:
 | Wake scheme | MAV (`wind_farm_scheme = "mav"`, WRF `windfarm_opt = 2`), XA wake (`windfarm_wake_model = 2`), overlap 4, innermost nest only | MAV adds wakes between turbines inside a cell. At 1 km a cell holds 1-2 turbines, so this matters, and Fitch does not model it. See the measured MAV against `fitch_wrf` below. It costs 2.044x Fitch for the hook but only 1.015x for the whole step ([Wind farms](../wind-farms.md#wrf-input)). The parent nests carry no farm, so they are unchanged when feedback is on. |
 | Time step | `woof domain`'s 60 s root (5 x dx), 15 s on d02, 5 s on d03 | This is the CFL-safe WRF default. The scheme acts every step. |
 | History | 15 min on the farm nest (the market period), 1 h on the parents | The interval means of the power diagnostic cover each period exactly. |
-| Output | `[output] preset = "windfarm"`, `hub_wind = true`, `windfarm_turbines = "farm/turbines.csv"` | This writes hub-height planes and no 3-D volumes. The hub-wind planes are at 40, 80, 100, 120, 150 and 200 m. The per-turbine sidecar `windfarm_d0N_*.nc` gives the REWS, power and CT of each turbine and the farm power (`POWER_FARM_MEAN`), from the library curve at the model's rotor-equivalent wind. That wind already carries the resolved wakes of the cells upwind, so this is the forecast farm power. The wrfout keeps the scheme's per-cell `POWER`. The preset drops MAV's own `TURBINE_POWER` / `FARM_POWER`, which add the wakes inside a cell; leave the preset off to keep them. |
+| Output | `[output] preset = "windfarm"`, `hub_wind = true`, `windfarm_turbines = "farm/turbines.csv"` | This writes hub-height planes and no 3-D volumes. The hub-wind planes are at 40, 80, 100, 120, 150 and 200 m. The per-turbine sidecar `windfarm_d0N_*.nc` gives the REWS, power and CT of each turbine and the farm power (`POWER_FARM_MEAN`), from the library curve at the model's rotor-equivalent wind. That wind already carries the resolved wakes of the cells upwind, so this is the forecast farm power. The wrfout keeps the scheme's per-cell `POWER` and MAV's own `TURBINE_POWER` / `FARM_POWER`, which add the wakes inside a cell. |
 | Restart | `restart_interval_s = 0` | An operational cycle starts from a fresh analysis, not a checkpoint. |
 
 ### Icechunk
@@ -90,8 +90,8 @@ analysis.
 `woof ensemble farm/forecast.toml --recipe wofs --members N` gives a
 power distribution ([Ensembles](ENSEMBLE.md)). It has one limit on main:
 the power diagnostic (`windfarm_turbines`) is refused during ensemble
-member capture. Members still carry the scheme's per-cell `POWER` (and, with the preset
-off, MAV's `TURBINE_POWER` / `FARM_POWER`), so take farm power from those, or run deterministic
+member capture. Members still carry the scheme's per-cell `POWER` (and MAV's
+`TURBINE_POWER` / `FARM_POWER`), so take farm power from those, or run deterministic
 members as separate `woof go` jobs.
 
 ### Backends and numerics
@@ -216,8 +216,8 @@ What the runs show:
   own drag. MAV reads its turbines from its own wake model. No observation
   here says which is closer to metered power. The standard config
   publishes the diagnostic, because the `windfarm` preset carries it and
-  it works the same with every scheme (and on hex). Leave the preset off
-  if you also want MAV's own `TURBINE_POWER` / `FARM_POWER`.
+  it works the same with every scheme (and on hex). The preset also keeps
+  MAV's own `TURBINE_POWER` / `FARM_POWER`.
 - **Backends.** Metal runs the same config. On an Apple M3 Max (128 GB), a
   6 h standard MAV run took 1189.9 s of forecast, or 198 s per forecast
   hour, with a peak process RSS of 6.0 GiB of unified memory. The farm
