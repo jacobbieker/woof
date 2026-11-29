@@ -90,7 +90,10 @@ def _digest_without_the_adaptive_config_keys(
                 "mu_relax_generation",
                 # WRF 4.8.1's diffusion generation, echoed under diff_opt
                 # = 1 or km_opt = 5 at 'wrf_481'.
-                "diffusion_generation"):
+                "diffusion_generation",
+                # WRF 4.8.1's BouLac/k-epsilon generation, echoed under
+                # bl_pbl_physics = 8 or 17 at 'wrf_481'.
+                "boulac_generation"):
             header["config"].pop(key, None)
         # The historical anchor predates the e13fa45c0 / 59f7e280f
         # moist_cq default flip. Retain the key and unwind only its value.

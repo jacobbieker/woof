@@ -4720,6 +4720,24 @@ Takes no options of its own.
 | `--json` | print the summary as one JSON document instead of a table |
 | `--library FILE` | turbine library JSON (default: the bundled woof/data/energy/turbine_library.json) |
 
+## `woof windfarm standard`
+
+| argument | what it does |
+|---|---|
+| `TURBINES` | turbine CSV: name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type [, rated_kw] |
+
+| option | what it does |
+|---|---|
+| `--card` | GPU to size for, passed to woof domain |
+| `--cycle YYYY-MM-DDTHH\|latest` | forcing cycle, passed to woof domain |
+| `--hours` | forecast length in hours (default 48) |
+| `--out TOML` | forecast TOML to write; the turbine lists go to farm/ beside it |
+| `--scheme {mav,fitch_wrf,off}` | wake scheme on the farm nest (default mav) |
+| `--source` | forcing source (hrrr, gfs, ecmwf-open-data, ...) |
+| `--tke-factor` | windfarm_tke_factor (default 0.25, WRF's) |
+| `--variant {cheap,heavy,standard}` | nest ladder and column: standard 12-3-1 km x 70 levels (default), cheap 12-3 x 49, heavy 12-3-1-0.5 x 80 |
+| `--vram-gib` | VRAM budget, passed to woof domain |
+
 ## `woof-carried-channel`
 
 Takes no options of its own.

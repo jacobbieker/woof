@@ -211,6 +211,9 @@ WRF_RELEASE_GENERATIONS = (
     # three SMS-3DTKE fixes (horizontal_diffusion, free_atmos_length,
     # nonlocal_flux).
     ("diffusion_generation", (4, 8, 1), "wrf_471"),
+    # bl_pbl_physics = 8 / 17: WRF 4.8.1's BouLac and k-epsilon downward
+    # length sign (module_bl_boulac.F, module_bl_keps.F boulac_length).
+    ("boulac_generation", (4, 8, 1), "wrf_471"),
     # mp_physics = 26: WRF 4.8.1's mass-limited WDM7 rain fall and wet-growth
     # density switch (P11); 4.6.1 through 4.8.0 ship one module_mp_wdm7.F.
     ("wdm7_version", (4, 8, 1), "wrf_461"),

@@ -55,7 +55,15 @@ WRF_471_GENERATIONS = {"solar_generation": "wrf_461",
                        "udm_version": "wrf_471",
                        "cu_gf_version": "wrf_461",
                        "gwdo_version": "wrf_471",
-                       "windfarm_fitch_version": "wrf_471"}
+                       "windfarm_fitch_version": "wrf_471",
+                       "mu_relax_generation": "wrf_471",
+                       "diffusion_generation": "wrf_471",
+                       "boulac_generation": "wrf_471"}
+#: What 4.8.0 still runs of the 4.7.1 code: the 4.8.1 dycore (R1) and
+#: diffusion (R2, R3) changes, and the BouLac/KEPS sign (P1, P2).
+WRF_480_GENERATIONS = {"mu_relax_generation": "wrf_471",
+                       "diffusion_generation": "wrf_471",
+                       "boulac_generation": "wrf_471"}
 
 
 def _import(wps, inp, version):
@@ -247,7 +255,7 @@ def test_resolve_writes_the_releases_keys_and_an_explicit_key_wins():
     assert table["ysu_version"] == "wrf_480"
     table = {"wrf_reference": "4.8.0"}
     resolve_wrf_reference(table, where="t")
-    assert table == REFERENCE_STOCK_SELECTORS
+    assert table == {**WRF_480_GENERATIONS, **REFERENCE_STOCK_SELECTORS}
     untouched = {"ysu_version": "wrf_461"}
     assert resolve_wrf_reference(untouched, where="t") is None
     assert untouched == {"ysu_version": "wrf_461"}
@@ -271,20 +279,23 @@ def test_the_experiment_door_pins_exactly_the_per_scheme_keys():
     assert [d.run for d in pinned.domains] == [d.run for d in explicit.domains]
     assert wrf_reference_receipt(pinned.domains[0].run)["wrf_reference"] == "4.7.1"
     default = _experiment({})
-    # 4.8.0 is every engine generation default plus the stock-WRF RUC
-    # SOILPROP form (REFERENCE_STOCK_SELECTORS), which the engine default
-    # deliberately is not.  The default's receipt names the newest
-    # reference with the same generations, 4.8.1 (with its pending ports,
+    # 4.8.0 is every engine generation default but the 4.8.1 dycore and
+    # diffusion rows, plus the stock-WRF RUC SOILPROP form
+    # (REFERENCE_STOCK_SELECTORS), which the engine default deliberately
+    # is not.  The default's receipt names 4.8.1 (with its pending ports,
     # tests/test_wrf481_source.py).
     assert [d.run for d in _experiment({"wrf_reference": "4.8.0"}).domains] \
-        == [d.run for d in _experiment(dict(REFERENCE_STOCK_SELECTORS)).domains]
+        == [d.run for d in _experiment(
+            {**WRF_480_GENERATIONS, **REFERENCE_STOCK_SELECTORS}).domains]
     receipt = wrf_reference_receipt(default.domains[0].run)
     assert receipt["wrf_reference"] == "4.8.1"
-    # A 4.8.0 pin runs the same generation rows, and its receipt says so.
+    # Since R1 (mu_relax_generation) 4.8.1 and 4.8.0 have different rows,
+    # so each receipt names one reference.
     pinned_480 = wrf_reference_receipt(
         _experiment({"wrf_reference": "4.8.0"}).domains[0].run)
-    assert pinned_480["wrf_reference_matches"] == ["4.8.1", "4.8.0"]
-    assert receipt["wrf_reference_matches"] == ["4.8.1", "4.8.0"]
+    assert pinned_480["wrf_reference"] == "4.8.0"
+    assert "wrf_reference_matches" not in pinned_480
+    assert "wrf_reference_matches" not in receipt
     assert "wrf_reference_matches" not in wrf_reference_receipt(
         pinned.domains[0].run)
 
