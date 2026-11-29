@@ -7,7 +7,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from woof.io.restart import _publish_restart_payload
+from woof.io.restart import _publish_npz
 
 
 @pytest.fixture
@@ -28,10 +28,10 @@ def test_parallel_archive_preserves_every_npy_byte(tmp_path, monkeypatch, tool):
     plain = tmp_path/'plain.npz'
     compressed = tmp_path/'compressed.npz'
     monkeypatch.delenv('WOOF_RESTART_ZIP_TOOL',raising=False)
-    _publish_restart_payload(plain,payload)
+    _publish_npz(plain,payload)
     monkeypatch.setenv('WOOF_RESTART_ZIP_TOOL',tool)
     monkeypatch.setenv('WOOF_RESTART_ZIP_THREADS','3')
-    _publish_restart_payload(compressed,payload)
+    _publish_npz(compressed,payload)
     with zipfile.ZipFile(plain) as a, zipfile.ZipFile(compressed) as b:
         assert a.namelist()==b.namelist()
         for name in a.namelist():
@@ -47,7 +47,7 @@ def test_failed_compression_cannot_replace_committed_checkpoint(tmp_path,monkeyp
     monkeypatch.setenv('WOOF_RESTART_ZIP_TOOL',tool)
     monkeypatch.setenv('WOOF_RESTART_ZIP_THREADS','0')
     with pytest.raises(ValueError,match='positive'):
-        _publish_restart_payload(target,{'field':np.arange(8)})
+        _publish_npz(target,{'field':np.arange(8)})
     assert target.read_bytes()==b'previous complete generation'
     assert list(tmp_path.iterdir())==[target]
 
