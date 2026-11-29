@@ -3552,6 +3552,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (not values.get("grav_settling", 0)
             or values.get("fogdes_version", "wrf_471") == "wrf_471"):
         values.pop("fogdes_version", None)
+    # WRF 4.8.1's RUC thin-snow ilnb (P12): read only under
+    # sf_surface_physics = 3; a header without it ran wrf_471.
+    if (values.get("sf_surface_physics", 0) != 3
+            or values.get("ruc_generation", "wrf_471") == "wrf_471"):
+        values.pop("ruc_generation", None)
     # gwd_opt = 1's generation and its two WRF 4.8.0 keys (WRF-480 L08):
     # read only under gwd_opt = 1 and inert under "wrf_471", the scheme every
     # header written before they existed ran (the same rule as
@@ -6311,6 +6316,11 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
+        if key == "ruc_generation":
+            # Echoed, never matched: the forecast RUC column runs ilnb=1 at
+            # both generations (woof.core.ruc_runtime.DEFINED_ILNB), so a
+            # RUC checkpoint resumes across them with the same words.
+            continue
         if key in ("shinhong_nonlocal_flux", "shinhong_scu_mixing",
                    "shinhong_ke_dissipation"):
             if stored_config.get("bl_pbl_physics", 0) != 11 and live_config.get("bl_pbl_physics", 0) != 11:
@@ -6600,6 +6610,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "diffusion_generation": "wrf_471",
                           "boulac_generation": "wrf_471",
                           "fogdes_version": "wrf_471",
+                          "ruc_generation": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,
                           "shinhong_ke_dissipation": False,

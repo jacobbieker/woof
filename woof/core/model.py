@@ -1055,6 +1055,10 @@ def restart_identity_payload(exp) -> dict:
         if (not run.get("grav_settling", 0)
                 or run.get("fogdes_version", "wrf_471") == "wrf_471"):
             run.pop("fogdes_version", None)
+        # WRF 4.8.1's RUC thin-snow ilnb: never in the identity.  The
+        # forecast RUC column runs ilnb=1 at both generations
+        # (woof.core.ruc_runtime.DEFINED_ILNB), so it moves no word.
+        run.pop("ruc_generation", None)
         # Headers before this selector ran TEMPO v3.0.3 (no hail switch).
         if (run.get("mp_physics", 0) != 900
                 or run.get("tempo_version", "v3.0.3") == "v3.0.3"):

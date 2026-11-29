@@ -214,6 +214,9 @@ WRF_RELEASE_GENERATIONS = (
     # grav_settling = 1/2: WRF 4.8.1's bl_fogdes settles the layer above
     # each interface (upwind) instead of the two layers' mean.
     ("fogdes_version", (4, 8, 1), "wrf_471"),
+    # sf_surface_physics = 3: WRF 4.8.1's RUC thin-snow ilnb=1 before the
+    # snow-layer branch (module_sf_ruclsm.F SNOWSEAICE, SNOWTEMP).
+    ("ruc_generation", (4, 8, 1), "wrf_471"),
 )
 
 

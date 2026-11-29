@@ -133,6 +133,7 @@ WRF_461_REFERENCE_GENERATIONS = {
     "diffusion_generation": "wrf_471",
     "boulac_generation": "wrf_471",
     "fogdes_version": "wrf_471",
+    "ruc_generation": "wrf_471",
 }
 
 

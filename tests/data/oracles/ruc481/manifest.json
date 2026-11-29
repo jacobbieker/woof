@@ -1,0 +1,26 @@
+{
+  "schema": "ruc-lsmruc-ilnb-wrf481-arm-v1",
+  "change": "WRF 4.8.1 P12: ilnb=1 before the snow-layer branch in SNOWSEAICE and SNOWTEMP (phys/module_sf_ruclsm.F)",
+  "compiler": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, -O0, module -cpp -DEM_CORE=0 -Dwrf_chem=0 (container wrf-oracle:u2404)",
+  "harness": "tools/ruc_wrf461_oracle/run_lsmruc_ilnb.F90, built and run by tools/ruc_wrf461_oracle/build_wrf481.sh",
+  "sources": {
+    "4.8.1": "2e4e94255a841c72459522bb4d7462280b295f6a7ddb7622611a35cdb753666e",
+    "4.7.1": "3265f810d08dcbddfaf198371dc7f652e78e8d3a788f703a515c555a3bbb2a12"
+  },
+  "sources_note": "4.6.1, 4.7.1 and 4.8.0 ship the byte-identical module (3265f810...)",
+  "harness_sha256": {
+    "run_lsmruc_ilnb.F90": "234e3029816ef8961642f5faef66aa8e87c1e0e6cf22695326d0d37ff8274460",
+    "run_lsmruc.F90": "9880121fc9a2ea5b9ccde926a20d9e0d289f2097f1baeda60b2d14f23f4e3e23",
+    "stub_wrf.F90": "91fc1ef138a0c5b2633a524a4fbf772e33ec679f71e966727d6d902553ad21ae"
+  },
+  "fixtures": {
+    "lsmruc_ilnb-481.csv": "490ecb5f849018c3fd2e88232d7b839e42d7f62bc3211b4b1022250b0c161a88",
+    "lsmruc_ilnb-471.csv": "7b57837e6db7fc79b96a9f1c6b480935877c8630af186f76991a5af291e01aaf"
+  },
+  "controls": {
+    "4.8.1 stack-filled run (12345.0) byte-identical to the zeroed run": true,
+    "4.7.1 stack-filled run differs from the zeroed run": true,
+    "4.8.1 and 4.7.1 lsmruc.csv byte-identical to woof/data/ruc/oracle/lsmruc.csv (c00851197b9f351cb5a14f820d0b3da6887eaae510b8c43528ce00635095b90a)": true
+  },
+  "differences_481_vs_471": "tsnav on the four thin-snow columns (urban_thin_snow, thin_snow_sea_ice, usgs_urban_thin_snow, usgs_seaice_thin_snow) at both steps, plus the step-2 entry copy tsnav_i; nothing else"
+}

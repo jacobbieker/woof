@@ -2840,6 +2840,22 @@ class RunConfig:
     #: where nothing reads it.
     fogdes_version: str = _config_field(default="wrf_481", kw_only=True)
 
+    #: RUC LSM generation (WRF 4.8.1 change P12, phys/module_sf_ruclsm.F).
+    #: ``wrf_481`` (default): SNOWSEAICE and SNOWTEMP set ``ilnb=1`` before
+    #: the snow-layer branch, so a thin pack (0 < snhei < snth) takes the
+    #: one-layer tsnav form.  ``wrf_471``: WRF 4.6.1 to 4.8.0, which never
+    #: initialise SFCTMP's ``ilnb`` there and read the previous column's
+    #: layer count.  The forecast kernels compile ilnb=1 at both values, in
+    #: exact and correct mode alike: it is WRF 4.8.1's own arithmetic, and at
+    #: ``wrf_471`` it is woof's defined value for an uninitialised read that
+    #: no data-parallel lane can reproduce (woof.physics_mode L2,
+    #: woof.core.ruc_runtime.DEFINED_ILNB).  The 4.7.1 column chain is the
+    #: host oracle's (woof.core.ruc_runtime.ruc_ilnb_rule).  Read only under
+    #: sf_surface_physics = 3.  Appended last, keyword-only; echoed at
+    #: ``wrf_481`` under RUC, never part of the restart identity or the
+    #: resume match, because it moves no forecast word.
+    ruc_generation: str = _config_field(default="wrf_481", kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -7409,6 +7425,9 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
                        "'wrf_481' (WRF 4.8.1: grav_settling's upwind "
                        "single-layer flux) or 'wrf_471' (WRF 4.6.1-4.8.0: "
                        "the two layers' mean)"),
+    "ruc_generation": (("wrf_481", "wrf_471"),
+                       "'wrf_481' (WRF 4.8.1: RUC's thin-snow ilnb=1) or "
+                       "'wrf_471' (WRF 4.6.1 to 4.8.0)"),
     "zadvect_implicit_variant": (("wrf_471", "wrf_legacy"),
                                  "'wrf_471' (module_ieva_em) or "
                                  "'wrf_legacy' (module_advect_em); the "
