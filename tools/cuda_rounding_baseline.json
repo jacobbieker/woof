@@ -5891,7 +5891,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "898945175123ef6d2d029e501d27b1172809123f692ea08d990c7acf9022d54d"
+    "sha256": "52de2e11b8eea5284f3654473e635fd2dc54d22b696f36564e9d2e6ceab0a13c"
    },
    {
     "file": "woof/core/preflight.py",
@@ -6411,7 +6411,7 @@
    },
    {
     "file": "woof/hex/hailcast.py",
-    "sha256": "6dc2b89ce3ebea3f30ae229ae44c9b89e870b5b0849950287efe82d0f1943b54"
+    "sha256": "8623acd5fada1a99f658bb0385b0eb6f7955b4b776ddb781000938a749099c0f"
    },
    {
     "file": "woof/hex/hydro_remap_gpu.py",
@@ -6963,7 +6963,7 @@
    },
    {
     "file": "woof/hex/obstacles.py",
-    "sha256": "59eae00af0eb68768cfdca9f136076179bfef8560fb1a4f7ef59fa529ebe889b"
+    "sha256": "d3cdc1c5cc8bbaecaf3d067241d7d2403bc5b6ff398adafa04603465081aa20e"
    },
    {
     "file": "woof/hex/ocean_mixed_layer.py",

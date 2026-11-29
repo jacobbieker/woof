@@ -1129,6 +1129,12 @@ Notes on the 1.1.7 sync:
   (`[output] icechunk_delete_after_commit`, `icechunk_domains`), and
   store-only S3 credentials for a store in another account
   (`WOOF_ICECHUNK_AWS_*`, read by the writer alone).
+- **Radar ducting diagnostic.** `woof ducting PATH... --out DIR` reads
+  `wrfout` frames and writes per-frame NetCDF fields of duct type
+  (surface-based or elevated), base, top and strength from modified
+  refractivity, plus a CSV of coverage over an optional `--region` polygon
+  and `--sea-only` mask. Evaporation ducts below the lowest model levels are
+  not diagnosed.
 - **Observation referees for MPAS-layout history.** These are for the hex
   model or native MPAS-A.
   - `woof.hex.sonde_profile_referee` scores temperature against radiosondes
@@ -1418,11 +1424,12 @@ Notes on the 1.1.7 sync:
   over-intense (50 mm FSS .81 to .70 at 9 km on Buffalo, Nov 2022),
   `woof go` downloads `lake_depth` itself (2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
   R2 lakes start about 1.4 K
-  cold.
+  cold unless `lake_state_source` is named.
   On the hex MPAS-suite route, `--physics config_clm_lake_backend=hex-cuda`
   (opt-in) runs WRF's CLM lake on the LAKEMASK cells of `--surface-statics`,
-  bitwise to WRF's lake kernel on the same inputs. It starts from lakeini and
-  is refused with SST updates, OML, restarts, checkpoints, moving regions and
+  bitwise to WRF's lake kernel on the same inputs. It starts from lakeini on
+  the skin temperature, or, with `--physics lake_state_source=auto|era5|...`,
+  from the bound GLSEA/ERA5 lake state as hex R1 does. It is refused with SST updates, OML, restarts, checkpoints, moving regions and
   multi-rank or LTS runs
   ([mpas-physics-seam.md](components/hex/docs/manual/mpas-physics-seam.md)).
 - **Space weather (opt-in, beyond WRF/MPAS).** `solar_tsi_opt = 1` drives
