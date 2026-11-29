@@ -45,7 +45,7 @@
     },
     {
       "id": "windfarm-3km",
-      "about": "The cheaper wind-farm row: windfarm-1km at 3 km (held 60 km round the point on the 96 km ladder, cut at 480 km) on the 49-level column (the same 10 rotor layers); same physics and turbines.",
+      "about": "The cheaper wind-farm row: windfarm-1km at 3 km (held 60 km round the point on the 96 km ladder, cut at 480 km) on the 49-level column (the same 10 rotor layers); same physics and turbines, radiation every 540 s (30 of the 3 km cut's 18 s steps; 600 s is not a whole number of them).",
       "init_source": "era5",
       "fine_dx_m": 3000.0,
       "background_km": 96.0,
@@ -69,7 +69,7 @@
         "--physics=config_radt_sw_scheme=rrtmgp_sw",
         "--physics=wind_farm_scheme=fitch_wrf",
         "--physics=windfarm_tke_factor=0.25",
-        "--radiation-seconds=600"
+        "--radiation-seconds=540"
       ],
       "requires_physics": {
         "wind_farms": "the absolute path of a woof turbine table (turbine_id or name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type or curve): the turbines fitch_wrf places on the mesh and HexWindfarmPower reports"

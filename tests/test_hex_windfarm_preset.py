@@ -158,7 +158,7 @@ def test_the_row_physics_is_the_wrf_standard_on_the_generic_seam(name):
     assert dict(resolved.selectors)["config_convection_scheme"] == "off"
     assert engine["wind_farm_scheme"] == "fitch_wrf" and engine["wind_farms"] == FARM
     assert float(engine["windfarm_tke_factor"]) == 0.25
-    assert "--radiation-seconds=600" in flags
+    assert f"--radiation-seconds={600 if name == 'windfarm-1km' else 540}" in flags
 
 
 # ---------------------------------------------------------------------------
