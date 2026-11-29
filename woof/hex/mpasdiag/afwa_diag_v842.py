@@ -16,6 +16,10 @@ MPAS style names, all logical (default false)::
     config_afwa_ptype_tot_melt real  WRF afwa_ptype_tot_melt (default 50.)
     config_afwa_severe_ignore_qng_gate logical  WOOF-only, default false: run severe's column part without WRF's
                                        F_QNG guard (a departure from WRF; see "Severe" below)
+    config_afwa_icing_opt    icing:    afwa_fzlev afwa_icing_lg afwa_icing_sm afwa_qicing_lg_max afwa_qicing_sm_max
+                                       afwa_icingtop afwa_icingbot (only with the opt-in below; see "Icing")
+    config_afwa_icing_thompson_aerosols logical  WOOF-only, default false: run WRF's droplet-number icing on
+                                       mp_thompson_aerosols' nc (a departure from WRF; see "Icing" below)
 
 As native WRF does (module_check_a_mundo), any sub-option switches ``afwa_diag_opt`` on.  The fields are ``diag``
 fields [nCells] (packages named by WRF's selector, members of the ``diagnostics`` stream), with WRF's names and
@@ -93,15 +97,29 @@ woof/core/kernels/afwa_diagnostics.cu afwa_ptype implements the evident intent (
 Columns with a dry gap between two moist layers can get another precipitation type.  Every other field agrees with
 the Fortran to libm round-off.
 
+Icing (``config_afwa_icing_opt``).  WRF 4.7.1 calls icing_diagnostics only when the Registry carries ``QC``,
+``QR`` and cloud droplet number ``QNC`` (F_QNC) and its selector names the scheme: of the schemes it names only WDM6
+(mp_physics 16) and Morrison two-moment with aerosols (40) carry QNC.  Thompson (8) and WSM5/WSM6 (4/6) are named
+(droplet-number-free fits) but carry no QNC, so WRF skips them; Thompson aerosol-aware (28) carries QNC but the
+selector does not name it.  WRF has no path that derives QNC.  So none of this route's schemes (mp_thompson,
+mp_thompson_aerosols, mp_wsm6, mp_kessler) gets WRF's icing, and ``config_afwa_icing_opt`` alone is refused by name
+rather than written as zeros.
+
+``config_afwa_icing_thompson_aerosols = .true.`` (WOOF-only, off by default) DEPARTS FROM WRF: with
+``config_afwa_icing_opt`` it runs icing_diagnostics on mp_thompson_aerosols, the one scheme of this route that
+carries ``nc``, through WRF's droplet-number branch (icing_opt 6, the branch WRF gives Morrison with prognostic
+droplets and, identically, WDM6): the large-drop (> 50 um) fraction of the supercooled cloud water from ``nc``,
+``qc`` and the density, plus all of ``qr``.  The kernels are the WRF route's own (woof.core.afwa_diagnostics
+launch_icing: afwa_icing_mixing, afwa_icing_integrate, pinned against WRF 4.7.1's Fortran by
+tests/test_native_afwa_icing.py and tools/diag_wrf471_oracle/replay_icing.py) fed the run's own ``nc``, ``qc``,
+``qr``, temperature, mid-level heights, layer thickness and dry density, on the state of a due frame (WRF computes
+icing on the history step).  WRF writes nothing for Thompson aerosol-aware; the branch's exponential-in-number
+droplet fit is WRF's, not Thompson's generalized gamma.  The driver receipt records the opt-in as non-WRF.  Any
+other microphysics is refused by name, as is the opt-in without ``config_afwa_icing_opt`` (it would be read by
+nothing).
+
 Refused by name:
 
-* ``config_afwa_icing_opt``: WRF 4.7.1 calls icing_diagnostics only when the Registry carries ``QC``, ``QR`` and
-  cloud droplet number ``QNC`` (F_QNC) and its selector names the scheme: of the schemes it names only WDM6
-  (mp_physics 16) and Morrison two-moment with aerosols (40) carry QNC.  Thompson (8) and WSM5/WSM6 (4/6) are named
-  (droplet-number-free fits) but carry no QNC, so WRF skips them; Thompson aerosol-aware (28) carries QNC but the
-  selector does not name it.  WRF has no path that derives QNC.  So none of this route's schemes (mp_thompson,
-  mp_thompson_aerosols, mp_wsm6, mp_kessler) gets WRF's icing, and the option is refused rather than written as
-  zeros;
 * radar, VIL and visibility need the ``qr``, ``qs`` and ``qg`` carriers (visibility also ``qc`` and ``qi``), which
   WRF reads without a guard: on this route mp_wsm6, mp_thompson and mp_thompson_aerosols carry them all;
   any other microphysics (mp_kessler, none) is refused at configuration.  Visibility's dust term is WRF's
@@ -123,25 +141,36 @@ SELECTORS = ("afwa_diag_opt", "afwa_therm_opt", "afwa_ptype_opt", "afwa_vil_opt"
              "afwa_buoy_opt", "afwa_severe_opt")
 #: MPAS config_microp_scheme values that carry every hydrometeor WRF's radar, VIL and visibility read
 HYDROMETEOR_SCHEMES = ("mp_wsm6", "mp_thompson", "mp_thompson_aerosols")
-REFUSED = {
-    "afwa_icing_opt": "WRF 4.7.1 calls icing_diagnostics only when the Registry carries QC, QR and the cloud droplet "
+ICING_SELECTOR = "afwa_icing_opt"
+ICING_REFUSAL = (
+    "WRF 4.7.1 calls icing_diagnostics only when the Registry carries QC, QR and the cloud droplet "
                       "number QNC (F_QNC) and its selector names the scheme, which leaves WDM6 (mp_physics 16) and "
                       "Morrison two-moment with aerosols (40); Thompson (8) and WSM6 (6) carry no QNC, Thompson "
                       "aerosol-aware (28) carries it but is not named, and WRF has no path that derives QNC, so none "
                       "of this route's microphysics (mp_thompson, mp_thompson_aerosols, mp_wsm6, mp_kessler) gets "
-                      "WRF's icing",
-}
-OPTION = {name: "config_" + name for name in (*SELECTORS, *REFUSED)}
+                      "WRF's icing; config_afwa_icing_thompson_aerosols (WOOF-only, not WRF) runs WRF's droplet-number "
+                      "icing on mp_thompson_aerosols' nc")
+#: every package the module can switch on (the icing package only with the WOOF opt-in)
+PACKAGES = (*SELECTORS, ICING_SELECTOR)
+OPTION = {name: "config_" + name for name in PACKAGES}
 CCN_OPTION, MELT_OPTION = "config_afwa_ptype_ccn_tmp", "config_afwa_ptype_tot_melt"
 #: WOOF-only (a departure from WRF, off by default): severe's column part without the F_QNG guard
 QNG_GATE_OPTION = "config_afwa_severe_ignore_qng_gate"
-OPTIONS = (*OPTION.values(), CCN_OPTION, MELT_OPTION, QNG_GATE_OPTION)
+#: WOOF-only (a departure from WRF, off by default): WRF's droplet-number icing on mp_thompson_aerosols' nc
+ICING_OPT_IN = "config_afwa_icing_thompson_aerosols"
+#: the microphysics the icing opt-in runs on, and WRF's icing_opt branch it runs (6: droplet number)
+ICING_SCHEME, ICING_BRANCH = "mp_thompson_aerosols", 6
+#: the scalars WRF's F_QR, F_QC, F_QNC guard asks for (MPAS names)
+ICING_SCALARS = ("qr", "qc", "nc")
+#: the receipt's record of the opt-in
+ICING_RECEIPT = "non-WRF: WRF icing_opt 6 (droplet-number branch) on mp_thompson_aerosols nc"
+OPTIONS = (*OPTION.values(), CCN_OPTION, MELT_OPTION, QNG_GATE_OPTION, ICING_OPT_IN)
 #: The severe package's WRF rows this route publishes: WRF's UP_HELI_MAX is the route's updraft_helicity_max and
 #: W_MEAN is nwp_diagnostics' (see the module docstring).
 SEVERE_ROWS = {name: row for name, row in _wrf.SEVERE_HISTORY.items() if name not in ("up_heli_max", "w_mean")}
 #: the selector -> its WRF history rows (woof.core.afwa_diagnostics.PACKAGES)
 TABLES = {selector: (SEVERE_ROWS if selector == "afwa_severe_opt" else _wrf.PACKAGES[selector])
-          for selector in SELECTORS}
+          for selector in PACKAGES}
 #: One WRF array each, written by the severe package and by nwp_diagnostics (woof.hex.mpasdiag.nwp_diag_v842).
 NWP_SHARED = ("wspd10max", "w_up_max", "w_dn_max")
 
@@ -154,7 +183,10 @@ for _selector, _rows in TABLES.items():
         FIELDS[_name] = {"type": "real", "dimensions": ["nCells", "Time"],
                          "attrs": {"units": _units, "long_name": _text, "wrf_name": _wrf_name},
                          "gates": [_selector + (";nwp_diagnostics" if _name in NWP_SHARED else "")]}
-NAMES = tuple(FIELDS)
+#: the icing package's fields (written only with the WOOF opt-in)
+ICING_NAMES = tuple(TABLES[ICING_SELECTOR])
+#: the fields of WRF's admitted packages (the icing package's are ICING_NAMES)
+NAMES = tuple(n for n in FIELDS if n not in ICING_NAMES)
 PTYPE_NAMES = tuple(TABLES["afwa_ptype_opt"])
 BUOY_NAMES = tuple(TABLES["afwa_buoy_opt"])
 VIL_NAMES = tuple(TABLES["afwa_vil_opt"])
@@ -184,6 +216,8 @@ class AfwaConfig:
     ptype_tot_melt: float = 50.0
     #: config_afwa_severe_ignore_qng_gate: run severe's column part without ``ng`` (not WRF; the module docstring)
     severe_ignore_qng_gate: bool = False
+    #: config_afwa_icing_thompson_aerosols: WRF's droplet-number icing on mp_thompson_aerosols (not WRF)
+    icing_thompson_aerosols: bool = False
 
 
 def field_definition(name: str) -> dict[str, Any]:
@@ -204,9 +238,13 @@ def resolve(groups: Mapping[str, Mapping[str, Any]]) -> AfwaConfig | None:
     """The options from the namelist's &diagnostics group (None when no AFWA option is on)."""
     supplied = {str(k).casefold(): v for k, v in groups.get(GROUP, {}).items()}
     on = {name: _logical(OPTION[name], supplied.get(OPTION[name], False)) for name in OPTION}
-    for name, why in REFUSED.items():
-        if on[name]:
-            raise ValueError(f"&{GROUP} {OPTION[name]} is not available on the MPAS-A v8.4.2 suite route: {why}")
+    icing_opt_in = _logical(ICING_OPT_IN, supplied.get(ICING_OPT_IN, False))
+    if on[ICING_SELECTOR] and not icing_opt_in:
+        raise ValueError(f"&{GROUP} {OPTION[ICING_SELECTOR]} is not available on the MPAS-A v8.4.2 suite route: "
+                         f"{ICING_REFUSAL}")
+    if icing_opt_in and not on[ICING_SELECTOR]:
+        raise ValueError(f"&{GROUP} {ICING_OPT_IN} is set while {OPTION[ICING_SELECTOR]} is off; it would be read by "
+                         "nothing")
     if on["afwa_severe_opt"]:
         from .nwp_diag_v842 import OPTION as NWP_OPTION, parse_flag
         if parse_flag(groups):
@@ -224,15 +262,15 @@ def resolve(groups: Mapping[str, Mapping[str, Any]]) -> AfwaConfig | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
             raise ValueError(f"{key} is real, not {value!r}")
         values[key] = float(value)
-    if not any(on[s] for s in SELECTORS):
+    if not any(on[s] for s in PACKAGES):
         if ptype_keys:
             raise ValueError(f"&{GROUP} {ptype_keys[0]} is set while no AFWA option is on; it would be read by nothing")
         return None
     if ptype_keys and not on["afwa_ptype_opt"]:
         raise ValueError(f"&{GROUP} {ptype_keys[0]} is set while {OPTION['afwa_ptype_opt']} is off; it would be read by nothing")
     # module_check_a_mundo: any sub-option enables the base package
-    chosen = tuple(s for s in SELECTORS if on[s] or s == "afwa_diag_opt")
-    return AfwaConfig(chosen, values[CCN_OPTION], values[MELT_OPTION], ignore_qng)
+    chosen = tuple(s for s in PACKAGES if on[s] or s == "afwa_diag_opt")
+    return AfwaConfig(chosen, values[CCN_OPTION], values[MELT_OPTION], ignore_qng, icing_opt_in)
 
 
 def check(config: Any) -> None:
@@ -252,6 +290,10 @@ def check(config: Any) -> None:
         raise ValueError(f"&{GROUP} {QNG_GATE_OPTION} runs severe's column part on the qv, qr, qc, qi, qs and qg "
                          f"carriers; on this route {', '.join(HYDROMETEOR_SCHEMES)} carry them, and this run's "
                          f"microphysics is {scheme!r}")
+    if afwa.icing_thompson_aerosols and scheme != ICING_SCHEME:
+        raise ValueError(f"&{GROUP} {ICING_OPT_IN} runs WRF's droplet-number icing (icing_opt {ICING_BRANCH}) on "
+                         f"the cloud droplet number nc of {ICING_SCHEME}, the only scheme of this route that carries it; "
+                         f"this run's microphysics is {scheme!r}")
 
 
 def packages(config: Any) -> set[str]:
@@ -266,7 +308,7 @@ def extend_registry(root, active: set[str]) -> None:
     struct = root.find("./var_struct[@name='diag']")
     stream = root.find("./streams/stream[@name='diagnostics']")
     for name, row in FIELDS.items():
-        gates = [p for p in row["gates"][0].split(";") if p in SELECTORS]
+        gates = [p for p in row["gates"][0].split(";") if p in PACKAGES]
         if not set(gates) & active:
             continue
         package = ";".join(gates)
@@ -313,9 +355,17 @@ class AfwaModule:
             raise ValueError(f"&{GROUP} {QNG_GATE_OPTION} runs severe's column part on the {', '.join(guard)} "
                              f"carriers; the run's microphysics has no {', '.join(missing)}")
         self.accumulates = bool(self.ptype) or self.severe
+        self.icing = ICING_SELECTOR in on
+        if self.icing:
+            missing = [n for n in ICING_SCALARS if not self._has_scalar(n)]
+            if missing:
+                raise ValueError(f"&{GROUP} {ICING_OPT_IN} runs WRF's icing on the {', '.join(ICING_SCALARS)} "
+                                 f"carriers (WRF's F_QR, F_QC, F_QNC); the run's microphysics has no "
+                                 f"{', '.join(missing)}")
         # one carrier per field a kernel writes (the ptype and severe ones persist: they accumulate), and the step's
         # precipitation
-        self.w = {name: cp.zeros(self.nc, dtype=cp.float32) for name in (*NAMES, "afwa_precip")}
+        self.w = {name: cp.zeros(self.nc, dtype=cp.float32)
+                  for name in (*NAMES, *(ICING_NAMES if self.icing else ()), "afwa_precip")}
         self.zero = cp.zeros(self.nc, dtype=cp.float32)
         self.persistent = list(self.ptype)
         if self.severe:
@@ -532,6 +582,13 @@ class AfwaModule:
                     cp.zeros((2, nl, nc), dtype=cp.float32), cp.zeros((2, 6, nc), dtype=cp.float32))
             _wrf.launch_buoyancy((col["t"], col["p"], col["qv"], col["z"], col["ht"],
                                   *(w[n] for n in BUOY_NAMES), *work, i32(nl), i32(nc)))
+        if self.icing and due & set(ICING_NAMES):
+            # WRF's icing_diagnostics, as the WRF route launches it (woof.core.afwa_diagnostics.update), on WRF's
+            # droplet-number branch (the module docstring: the WOOF opt-in, not WRF)
+            raw = (cp.zeros((nl, nc), dtype=cp.float32), cp.zeros((nl, nc), dtype=cp.float32))
+            _wrf.launch_icing((col["t"], col["z"], col["dz"], col["rho"], self._scalar("qr"), self._scalar("qc"),
+                               self._scalar("nc"), *(w[n] for n in ICING_NAMES), *raw,
+                               i32(nl), i32(nl), i32(nl), i32(ICING_BRANCH), i32(nc)))
         for name in due:
             self.owner.buffer("diag", name)[:nc] = w[name]
 
