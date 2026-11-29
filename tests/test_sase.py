@@ -1470,7 +1470,18 @@ def test_sase_moist_n2_is_not_exempt_from_the_restart_config_match(tmp_path):
          "hailcast_opt", "haildt", "hailcast_version", "rrtmg_spectral_output",
          "radtran_wavelengths", "radtran_interval_s", "radtran_umu",
          "radtran_phi", "radtran_mol_abs_param", "radtran_solver",
-         "radtran_streams", "radtran_pseudospherical", "radtran_aerosol"}), (
+         "radtran_streams", "radtran_pseudospherical", "radtran_aerosol",
+         # The opt-in space-weather histories (woof.spacewx.history and
+         # woof.spacewx.aurora_history): IONO_* and AURORA_* rows, output
+         # only, each with its inertness statement beside it in
+         # woof/checkpoint_identity.py (tests/test_spacewx_ionosphere_history.py,
+         # tests/test_spacewx_aurora_history.py).
+         "spacewx_ionosphere_opt", "spacewx_f107_source", "spacewx_f107_mode",
+         "spacewx_ionosphere_maps", "spacewx_aurora_opt",
+         "spacewx_kp_source",
+         # The 0-1/0-2/0-3 km updraft-helicity maxima: output only
+         # (woof/checkpoint_identity.py, uh_layers).
+         "uh_layers"}), (
         # thompson_cloud_surface_booking (correct mode WB1, development branch)
         # joined with its own inertness proof
         # (tests/test_correct_mode_water_budget.py

@@ -8815,6 +8815,7 @@
    "inert_changed_routines": {
     "phys/module_cu_gd.F:gdinit": {
      "why": "P5 moves the APR_* zeroing under IF (.NOT. restart); the lane starts from gdinit's restart = .false. state (run_gd.F90:101), where 4.8.0 and 4.8.1 zero the same fields",
+     "hit": "changed",
      "code_sha256_481": "a33a156b184222a0ae37e8518c34657a2f2ef2d83f4746732dc280a7bcbcf01f"
     }
    },
@@ -10233,6 +10234,3052 @@
        "check_nml_consistency",
        "set_physics_rconfigs",
        "setup_physics_suite"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/acm2_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "acm",
+    "acm2d",
+    "acmm",
+    "acmpbl",
+    "eddyx"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_acm.F": {
+     "sha256_pin": "f18685f7ea091f567c3f37e983f26357dcd7e9ec2eea9a6e70635c506a66d60c",
+     "sha256_v4.8.1": "f18685f7ea091f567c3f37e983f26357dcd7e9ec2eea9a6e70635c506a66d60c"
+    }
+   }
+  },
+  "tools/boulac_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "a WRF 4.8.1 record (tests/data/oracles/boulac/wrf481) built against the strict 4.8.1 wrf.exe's own module_bl_boulac object, beside the 4.6.1 one (P5a, P1)",
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "boulac",
+    "dissip_bougeault",
+    "length_bougeault",
+    "pbl_height",
+    "shear"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_boulac.F": {
+     "sha256_pin": "8ce2335f3ecaef0d532d92f7adf6a779af2ea6714e7059c59f62ee008c6fccd4",
+     "sha256_v4.8.1": "8ce2335f3ecaef0d532d92f7adf6a779af2ea6714e7059c59f62ee008c6fccd4"
+    }
+   }
+  },
+  "tools/boulac_wrf471_oracle": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "boulac"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_boulac.F:dissip_bougeault": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_boulac.F": {
+     "sha256_pin": "68285f1457fe62e37ad1d76680d3c69e4a48a6baca93348f6f8a15c5fb40d871",
+     "sha256_v4.8.1": "8ce2335f3ecaef0d532d92f7adf6a779af2ea6714e7059c59f62ee008c6fccd4",
+     "delta": {
+      "changed": [
+       "dissip_bougeault"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P1"
+     ]
+    }
+   }
+  },
+  "tools/ccpp_column_oracle": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/gbmpbl_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "gbm2d",
+    "gbmpbl",
+    "gbmpblinit",
+    "pblhgt",
+    "roots"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_gbmpbl.F": {
+     "sha256_pin": "92d318297a54b3e89a2735da1bf6cfcef27b053c02339c3fb82dbbc4ca59a4cf",
+     "sha256_v4.8.1": "92d318297a54b3e89a2735da1bf6cfcef27b053c02339c3fb82dbbc4ca59a4cf"
+    }
+   }
+  },
+  "tools/gsl_drag_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "gwdo_gsl"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_gwdo_gsl.F": {
+     "sha256_pin": "812881f3b8bf496264ee963e3d019993f87825302169eff3bced7425cebd7258",
+     "sha256_v4.8.1": "812881f3b8bf496264ee963e3d019993f87825302169eff3bced7425cebd7258"
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "90336e30296991fb397ffde87649a4bd20eaa2b7dc6e90639b043810c8420b56",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/gwdo_kim_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bl_gwdo_run",
+    "compute_2d_dx_area",
+    "diff",
+    "gwdo"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_gwdo.F:gwdo": "changed",
+    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/ccpp_kind_types.F": {
+     "sha256_pin": "a76e1e5b52fc7cd40be9ccb506fde28b1ef2486b812d518f7f1c882766d484db",
+     "sha256_v4.8.1": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_bl_gwdo.F": {
+     "sha256_pin": "d782ddcda578a1fde0cd74e6526bf14f27cb0fb48113c227ad971717e6ca90cc",
+     "sha256_v4.8.1": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351",
+     "delta": {
+      "changed": [
+       "gwdo"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "90336e30296991fb397ffde87649a4bd20eaa2b7dc6e90639b043810c8420b56",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_physics_init.F": {
+     "sha256_pin": "b4e4332c1e39c5ab77bc669ae977c8d183b0015aefaab5709a2f4ebe32e0963e",
+     "sha256_v4.8.1": "df49fe763e3458f5c01a6e29504fd77bb2419d267527a89092ae9623fb664ff1",
+     "delta": {
+      "changed": [
+       "bl_init",
+       "cu_init",
+       "mp_init",
+       "phy_init"
+      ],
+      "added": [
+       "cdxwrf_init"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/physics_mmm/bl_gwdo.F90": {
+     "sha256_pin": "c294ef2eb9da1ee9ce6594b97adea7280eb18760e0c5576ab7149c35bb7c3c3b",
+     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
+     "delta": {
+      "changed": [
+       "bl_gwdo_run"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P4"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/gwdo_kim_wrf480_oracle": {
+   "family": "F4",
+   "pin": "4.8.0",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bl_gwdo_run",
+    "gwdo"
+   ],
+   "exercised_changed_routines": {
+    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "dyn_em/module_first_rk_step_part1.F": {
+     "sha256_pin": "d4c6407227ce1e497eb3ffdc018db3f907186dd8c316437eb269ef8b8fb26902",
+     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
+     "delta": {
+      "changed": [
+       "first_rk_step_part1"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "phys/module_bl_gwdo.F": {
+     "sha256_pin": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351",
+     "sha256_v4.8.1": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351"
+    },
+    "phys/physics_mmm/bl_gwdo.F90": {
+     "sha256_pin": "d6211b838422ff3fe9ddadf1466a2da985feb21ffbb0e8eedd4eb412ee9812f0",
+     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
+     "delta": {
+      "changed": [
+       "bl_gwdo_run"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P4"
+     ]
+    }
+   }
+  },
+  "tools/idealscm_wrf471_oracle": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/keps_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "buoy",
+    "c_nsquare",
+    "calc_countergradient",
+    "cdtur_ke",
+    "diff",
+    "get_pblh",
+    "invert",
+    "keps",
+    "keps1d",
+    "length_bougeault",
+    "shear",
+    "surface_bl_pra_ri",
+    "terms_tpe",
+    "thetaphi_alphabeta"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_keps.F:length_bougeault": "changed",
+    "phys/module_bl_keps.F:surface_bl_pra_ri": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_keps.F": {
+     "sha256_pin": "7e07e1125023e589b29ca688b2e9de69fbb3ee01794851d72b6143e5845d3584",
+     "sha256_v4.8.1": "4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7",
+     "delta": {
+      "changed": [
+       "length_bougeault",
+       "surface_bl_pra_ri"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P2"
+     ]
+    }
+   }
+  },
+  "tools/keps_wrf471_oracle": {
+   "family": "F4",
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "a WRF 4.8.1 record (tests/data/oracles/keps481, wrf481.sh) from byte-unmodified 4.8.1 module_bl_keps.F beside the 4.7.1 one (P5a, P2)",
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "keps",
+    "thetaphi_alphabeta"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_keps.F": {
+     "sha256_pin": "4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7",
+     "sha256_v4.8.1": "4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7"
+    }
+   }
+  },
+  "tools/km5_wrf461_capture": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "free_atmos_length",
+    "meso_length_scale",
+    "nonlocal_flux",
+    "tke_km",
+    "tke_rhs",
+    "tke_shear",
+    "vertical_diffusion_implicit"
+   ],
+   "exercised_changed_routines": {
+    "dyn_em/module_diffusion_em.F:free_atmos_length": "changed",
+    "dyn_em/module_diffusion_em.F:nonlocal_flux": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "dyn_em/module_diffusion_em.F": {
+     "sha256_pin": "a7d4570c97e51c635e86a0dbd628c6846457ac5b93d5a7af798b118c7d8d2d54",
+     "sha256_v4.8.1": "9b67188623d0f7c45edf4e3a3c57d297bd32c0b92e17804cc226e628a0fce6a4",
+     "delta": {
+      "changed": [
+       "free_atmos_length",
+       "nonlocal_flux"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R3"
+     ]
+    }
+   }
+  },
+  "tools/mrf_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "mrf",
+    "mrf2d",
+    "mrfinit",
+    "tridi2"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "28cf7a2d369e898217d7231f4ed19310af7f0bec920f3cb57831e3dc4c80beec",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "phys/module_bl_mrf.F": {
+     "sha256_pin": "a1306d0063043d001fa4a53b9219031b931999c7d7daea172fd97518bc9b19eb",
+     "sha256_v4.8.1": "a1306d0063043d001fa4a53b9219031b931999c7d7daea172fd97518bc9b19eb"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/myj_wrf461_capture": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/myjpbl_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "mixlen",
+    "myjpbl",
+    "myjpblinit",
+    "prodq2",
+    "vdifh",
+    "vdifq",
+    "vdifx"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_myjpbl.F": {
+     "sha256_pin": "ee6acc5e65b57a74a5f620d872000f46c321ddc9331d6773d88053f9144bc1cb",
+     "sha256_v4.8.1": "ee6acc5e65b57a74a5f620d872000f46c321ddc9331d6773d88053f9144bc1cb"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/myjsfc_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "myjsfc",
+    "myjsfcinit",
+    "sfcdif"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_myjsfc.F": {
+     "sha256_pin": "7ae02680a9f2f781fd5c13c55b102cc86fa216f72de08ce6e58c1b012efa29f3",
+     "sha256_v4.8.1": "7ae02680a9f2f781fd5c13c55b102cc86fa216f72de08ce6e58c1b012efa29f3"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/mynn_gsl_wrf39_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "mynn_sf_init_driver",
+    "sfclay1d_mynn",
+    "sfclay_mynn",
+    "zolri",
+    "zolri2"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_sf_mynn.F:andreas_2002": "removed",
+    "phys/module_sf_mynn.F:charnock_1955": "removed",
+    "phys/module_sf_mynn.F:davis_etal_2008": "removed",
+    "phys/module_sf_mynn.F:edson_etal_2013": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2003": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2014": "removed",
+    "phys/module_sf_mynn.F:garratt_1992": "removed",
+    "phys/module_sf_mynn.F:li_etal_2010": "removed",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:sfclay1d_mynn": "removed",
+    "phys/module_sf_mynn.F:sfclay_mynn": "removed",
+    "phys/module_sf_mynn.F:taylor_yelland_2001": "removed",
+    "phys/module_sf_mynn.F:yang_2008": "removed",
+    "phys/module_sf_mynn.F:zilitinkevich_1995": "removed",
+    "phys/module_sf_mynn.F:zolri": "removed",
+    "phys/module_sf_mynn.F:zolri2": "removed",
+    "phys/module_sf_mynn.F:zolrib": "removed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_mynn.F": {
+     "sha256_pin": "86395534a6c9bfc79dcad50094bce290eff05756777a95794b2673795f9761c3",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [
+       "andreas_2002",
+       "charnock_1955",
+       "davis_etal_2008",
+       "edson_etal_2013",
+       "fairall_etal_2003",
+       "fairall_etal_2014",
+       "garratt_1992",
+       "li_etal_2010",
+       "mynn_sf_init_driver",
+       "psi_beljaars_holtslag_1991",
+       "psi_businger_1971",
+       "psi_cb2005",
+       "psi_dyerhicks",
+       "psi_hogstrom_1996",
+       "psi_init",
+       "psi_suselj_sood_2010",
+       "psi_zilitinkevich_esau_2007",
+       "psih_stable",
+       "psih_stable_full",
+       "psih_stable_full_gfs",
+       "psih_unstable",
+       "psih_unstable_full",
+       "psih_unstable_full_gfs",
+       "psim_stable",
+       "psim_stable_full",
+       "psim_stable_full_gfs",
+       "psim_unstable",
+       "psim_unstable_full",
+       "psim_unstable_full_gfs",
+       "sfclay1d_mynn",
+       "sfclay_mynn",
+       "taylor_yelland_2001",
+       "yang_2008",
+       "zilitinkevich_1995",
+       "zolri",
+       "zolri2",
+       "zolrib"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/mynn_pbl_gsd41_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "condensation_edmf",
+    "dmp_mf",
+    "mym_condensation",
+    "mym_length",
+    "mym_predict",
+    "mym_turbulence",
+    "mynn_bl_driver",
+    "mynn_tendencies",
+    "qsat_blend",
+    "scale_aware"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_mynn.F:boulac_length": "removed",
+    "phys/module_bl_mynn.F:condensation_edmf": "removed",
+    "phys/module_bl_mynn.F:ddmf_jpl": "removed",
+    "phys/module_bl_mynn.F:dmp_mf": "removed",
+    "phys/module_bl_mynn.F:esat_blend": "removed",
+    "phys/module_bl_mynn.F:get_pblh": "removed",
+    "phys/module_bl_mynn.F:moisture_check": "removed",
+    "phys/module_bl_mynn.F:mym_condensation": "removed",
+    "phys/module_bl_mynn.F:mym_initialize": "removed",
+    "phys/module_bl_mynn.F:mym_length": "removed",
+    "phys/module_bl_mynn.F:mym_level2": "removed",
+    "phys/module_bl_mynn.F:mym_predict": "removed",
+    "phys/module_bl_mynn.F:mym_turbulence": "removed",
+    "phys/module_bl_mynn.F:mynn_bl_driver": "removed",
+    "phys/module_bl_mynn.F:mynn_mix_chem": "removed",
+    "phys/module_bl_mynn.F:mynn_tendencies": "removed",
+    "phys/module_bl_mynn.F:phih": "removed",
+    "phys/module_bl_mynn.F:phim": "removed",
+    "phys/module_bl_mynn.F:qsat_blend": "removed",
+    "phys/module_bl_mynn.F:retrieve_exchange_coeffs": "removed",
+    "phys/module_bl_mynn.F:scale_aware": "removed",
+    "phys/module_bl_mynn.F:topdown_cloudrad": "removed",
+    "phys/module_bl_mynn.F:tridiag2": "removed",
+    "phys/module_bl_mynn.F:tridiag3": "removed",
+    "phys/module_bl_mynn.F:xl_blend": "removed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_mynn.F": {
+     "sha256_pin": "b36c8b935cd9c8265359e78dbe8db285d99e992c7cab29917b5fca9d57d49452",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [
+       "boulac_length",
+       "boulac_length0",
+       "condensation_edmf",
+       "condensation_edmf_r",
+       "ddmf_jpl",
+       "dmp_mf",
+       "esat_blend",
+       "get_pblh",
+       "moisture_check",
+       "mym_condensation",
+       "mym_initialize",
+       "mym_length",
+       "mym_level2",
+       "mym_predict",
+       "mym_turbulence",
+       "mynn_bl_driver",
+       "mynn_mix_chem",
+       "mynn_tendencies",
+       "phih",
+       "phim",
+       "qsat_blend",
+       "retrieve_exchange_coeffs",
+       "scale_aware",
+       "topdown_cloudrad",
+       "tridiag",
+       "tridiag2",
+       "tridiag3",
+       "xl_blend"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/mynn_pbl_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "condensation_edmf",
+    "ddmf_jpl",
+    "diff",
+    "diff4d",
+    "dmp_mf",
+    "esat_blend",
+    "get_pblh",
+    "invert",
+    "moisture_check",
+    "mym_condensation",
+    "mym_initialize",
+    "mym_length",
+    "mym_level2",
+    "mym_predict",
+    "mym_turbulence",
+    "mynn_bl_driver",
+    "mynn_tendencies",
+    "mynnedmf_wrapper_run",
+    "phih",
+    "phim",
+    "qsat_blend",
+    "retrieve_exchange_coeffs",
+    "scale_aware",
+    "xl_blend"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_mynn.F:boulac_length": "removed",
+    "phys/module_bl_mynn.F:condensation_edmf": "removed",
+    "phys/module_bl_mynn.F:ddmf_jpl": "removed",
+    "phys/module_bl_mynn.F:dmp_mf": "removed",
+    "phys/module_bl_mynn.F:esat_blend": "removed",
+    "phys/module_bl_mynn.F:get_pblh": "removed",
+    "phys/module_bl_mynn.F:moisture_check": "removed",
+    "phys/module_bl_mynn.F:mym_condensation": "removed",
+    "phys/module_bl_mynn.F:mym_initialize": "removed",
+    "phys/module_bl_mynn.F:mym_length": "removed",
+    "phys/module_bl_mynn.F:mym_level2": "removed",
+    "phys/module_bl_mynn.F:mym_predict": "removed",
+    "phys/module_bl_mynn.F:mym_turbulence": "removed",
+    "phys/module_bl_mynn.F:mynn_bl_driver": "removed",
+    "phys/module_bl_mynn.F:mynn_mix_chem": "removed",
+    "phys/module_bl_mynn.F:mynn_tendencies": "removed",
+    "phys/module_bl_mynn.F:phih": "removed",
+    "phys/module_bl_mynn.F:phim": "removed",
+    "phys/module_bl_mynn.F:qsat_blend": "removed",
+    "phys/module_bl_mynn.F:retrieve_exchange_coeffs": "removed",
+    "phys/module_bl_mynn.F:scale_aware": "removed",
+    "phys/module_bl_mynn.F:topdown_cloudrad": "removed",
+    "phys/module_bl_mynn.F:tridiag2": "removed",
+    "phys/module_bl_mynn.F:tridiag3": "removed",
+    "phys/module_bl_mynn.F:xl_blend": "removed",
+    "phys/module_bl_mynn_wrapper.F:mynnedmf_wrapper_run": "removed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/ccpp_kind_types.F": {
+     "sha256_pin": "a76e1e5b52fc7cd40be9ccb506fde28b1ef2486b812d518f7f1c882766d484db",
+     "sha256_v4.8.1": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_bl_mynn.F": {
+     "sha256_pin": "b36c8b935cd9c8265359e78dbe8db285d99e992c7cab29917b5fca9d57d49452",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [
+       "boulac_length",
+       "boulac_length0",
+       "condensation_edmf",
+       "condensation_edmf_r",
+       "ddmf_jpl",
+       "dmp_mf",
+       "esat_blend",
+       "get_pblh",
+       "moisture_check",
+       "mym_condensation",
+       "mym_initialize",
+       "mym_length",
+       "mym_level2",
+       "mym_predict",
+       "mym_turbulence",
+       "mynn_bl_driver",
+       "mynn_mix_chem",
+       "mynn_tendencies",
+       "phih",
+       "phim",
+       "qsat_blend",
+       "retrieve_exchange_coeffs",
+       "scale_aware",
+       "topdown_cloudrad",
+       "tridiag",
+       "tridiag2",
+       "tridiag3",
+       "xl_blend"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_bl_mynn_common.F": {
+     "sha256_pin": "ba3e6909447408210fce490e95bdf2decc1e205d3446ddc5c715277d2b23924c",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_bl_mynn_wrapper.F": {
+     "sha256_pin": "790d177dd4765855ad1b65efa9844e3001ab1c1b96c8335cac54deb09380ac66",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [
+       "moisture_check2",
+       "mynnedmf_wrapper_finalize",
+       "mynnedmf_wrapper_init",
+       "mynnedmf_wrapper_run"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "90336e30296991fb397ffde87649a4bd20eaa2b7dc6e90639b043810c8420b56",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/mynn_sfclay_wrf461_column_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "fairall_etal_2003",
+    "li_etal_2010",
+    "mynn_sf_init_driver",
+    "sfclay1d_mynn",
+    "sfclay_mynn",
+    "zilitinkevich_1995",
+    "zolrib"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_sf_mynn.F:andreas_2002": "removed",
+    "phys/module_sf_mynn.F:charnock_1955": "removed",
+    "phys/module_sf_mynn.F:davis_etal_2008": "removed",
+    "phys/module_sf_mynn.F:edson_etal_2013": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2003": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2014": "removed",
+    "phys/module_sf_mynn.F:garratt_1992": "removed",
+    "phys/module_sf_mynn.F:li_etal_2010": "removed",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:sfclay1d_mynn": "removed",
+    "phys/module_sf_mynn.F:sfclay_mynn": "removed",
+    "phys/module_sf_mynn.F:taylor_yelland_2001": "removed",
+    "phys/module_sf_mynn.F:yang_2008": "removed",
+    "phys/module_sf_mynn.F:zilitinkevich_1995": "removed",
+    "phys/module_sf_mynn.F:zolrib": "removed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_mynn.F": {
+     "sha256_pin": "86395534a6c9bfc79dcad50094bce290eff05756777a95794b2673795f9761c3",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [
+       "andreas_2002",
+       "charnock_1955",
+       "davis_etal_2008",
+       "edson_etal_2013",
+       "fairall_etal_2003",
+       "fairall_etal_2014",
+       "garratt_1992",
+       "li_etal_2010",
+       "mynn_sf_init_driver",
+       "psi_beljaars_holtslag_1991",
+       "psi_businger_1971",
+       "psi_cb2005",
+       "psi_dyerhicks",
+       "psi_hogstrom_1996",
+       "psi_init",
+       "psi_suselj_sood_2010",
+       "psi_zilitinkevich_esau_2007",
+       "psih_stable",
+       "psih_stable_full",
+       "psih_stable_full_gfs",
+       "psih_unstable",
+       "psih_unstable_full",
+       "psih_unstable_full_gfs",
+       "psim_stable",
+       "psim_stable_full",
+       "psim_stable_full_gfs",
+       "psim_unstable",
+       "psim_unstable_full",
+       "psim_unstable_full_gfs",
+       "sfclay1d_mynn",
+       "sfclay_mynn",
+       "taylor_yelland_2001",
+       "yang_2008",
+       "zilitinkevich_1995",
+       "zolri",
+       "zolri2",
+       "zolrib"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/mynn_surface_pairing_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "get_local_ice_tsk",
+    "lsmruc",
+    "mynn_seaice_wrapper",
+    "rsif",
+    "rslf"
+   ],
+   "exercised_changed_routines": {
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:mynnsfc_ice": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:zolrib": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:garratt_1992": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:gfs_z0_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:gfs_zt_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:mynnsfc_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:yang_2008": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:zilitinkevich_1995": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:zolrib": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:coare30_znt": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:davis_etal_2008": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:depth_dependent_z0": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:edson_etal_2013": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:fairall_etal_2003": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:fairall_etal_2014": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:garratt_1992": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:gfs_z0_wat": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:gfs_zt_wat": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:mynnsfc_water": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:taylor_yelland_2001": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_m_v6": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_m_v7": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_t_v6": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_t_v7": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:zolrib": "added",
+    "phys/module_sf_mynn.F:andreas_2002": "removed",
+    "phys/module_sf_mynn.F:charnock_1955": "removed",
+    "phys/module_sf_mynn.F:davis_etal_2008": "removed",
+    "phys/module_sf_mynn.F:edson_etal_2013": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2003": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2014": "removed",
+    "phys/module_sf_mynn.F:garratt_1992": "removed",
+    "phys/module_sf_mynn.F:li_etal_2010": "removed",
+    "phys/module_sf_mynn.F:psih_stable": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:sfclay1d_mynn": "removed",
+    "phys/module_sf_mynn.F:sfclay_mynn": "removed",
+    "phys/module_sf_mynn.F:taylor_yelland_2001": "removed",
+    "phys/module_sf_mynn.F:yang_2008": "removed",
+    "phys/module_sf_mynn.F:zilitinkevich_1995": "removed",
+    "phys/module_sf_mynn.F:zolrib": "removed",
+    "phys/module_sf_ruclsm.F:snowseaice": "changed",
+    "phys/module_sf_ruclsm.F:snowtemp": "changed",
+    "phys/module_surface_driver.F:mynn_seaice_wrapper": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_ruclsm.F": {
+     "sha256_pin": "3265f810d08dcbddfaf198371dc7f652e78e8d3a788f703a515c555a3bbb2a12",
+     "sha256_v4.8.1": "2e4e94255a841c72459522bb4d7462280b295f6a7ddb7622611a35cdb753666e",
+     "delta": {
+      "changed": [
+       "snowseaice",
+       "snowtemp"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P12"
+     ]
+    },
+    "phys/module_sf_sfcdiags_ruclsm.F": {
+     "sha256_pin": "573ba5c996b4e78a0c140cf478d1e36390c8100f329e1aa3f69cc6df8ec9b563",
+     "sha256_v4.8.1": "573ba5c996b4e78a0c140cf478d1e36390c8100f329e1aa3f69cc6df8ec9b563"
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    }
+   }
+  },
+  "tools/mynn_tkeadvect_oracles.sh": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/mynn_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "charnock_1955",
+    "davis_etal_2008",
+    "edson_etal_2013",
+    "fairall_etal_2003",
+    "fairall_etal_2014",
+    "garratt_1992",
+    "mynn_sf_init_driver",
+    "sfclay1d_mynn",
+    "sfclay_mynn",
+    "taylor_yelland_2001"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_sf_mynn.F:andreas_2002": "removed",
+    "phys/module_sf_mynn.F:charnock_1955": "removed",
+    "phys/module_sf_mynn.F:davis_etal_2008": "removed",
+    "phys/module_sf_mynn.F:edson_etal_2013": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2003": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2014": "removed",
+    "phys/module_sf_mynn.F:garratt_1992": "removed",
+    "phys/module_sf_mynn.F:li_etal_2010": "removed",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:sfclay1d_mynn": "removed",
+    "phys/module_sf_mynn.F:sfclay_mynn": "removed",
+    "phys/module_sf_mynn.F:taylor_yelland_2001": "removed",
+    "phys/module_sf_mynn.F:yang_2008": "removed",
+    "phys/module_sf_mynn.F:zilitinkevich_1995": "removed",
+    "phys/module_sf_mynn.F:zolrib": "removed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_mynn.F": {
+     "sha256_pin": "86395534a6c9bfc79dcad50094bce290eff05756777a95794b2673795f9761c3",
+     "sha256_v4.8.1": null,
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [
+       "andreas_2002",
+       "charnock_1955",
+       "davis_etal_2008",
+       "edson_etal_2013",
+       "fairall_etal_2003",
+       "fairall_etal_2014",
+       "garratt_1992",
+       "li_etal_2010",
+       "mynn_sf_init_driver",
+       "psi_beljaars_holtslag_1991",
+       "psi_businger_1971",
+       "psi_cb2005",
+       "psi_dyerhicks",
+       "psi_hogstrom_1996",
+       "psi_init",
+       "psi_suselj_sood_2010",
+       "psi_zilitinkevich_esau_2007",
+       "psih_stable",
+       "psih_stable_full",
+       "psih_stable_full_gfs",
+       "psih_unstable",
+       "psih_unstable_full",
+       "psih_unstable_full_gfs",
+       "psim_stable",
+       "psim_stable_full",
+       "psim_stable_full_gfs",
+       "psim_unstable",
+       "psim_unstable_full",
+       "psim_unstable_full_gfs",
+       "sfclay1d_mynn",
+       "sfclay_mynn",
+       "taylor_yelland_2001",
+       "yang_2008",
+       "zilitinkevich_1995",
+       "zolri",
+       "zolri2",
+       "zolrib"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/mynn_wrf471_port": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/mynn_wrf480_port": {
+   "family": "F4",
+   "pin": "4.8.0",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "dmp_mf",
+    "mynnedmf"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_common.F90": {
+     "sha256_pin": "20c0e0c7c3ee0c08e4de67a6479049ef948022c11c70cff37e1a22b0bfd398ba",
+     "sha256_v4.8.1": "20c0e0c7c3ee0c08e4de67a6479049ef948022c11c70cff37e1a22b0bfd398ba"
+    },
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90": {
+     "sha256_pin": "4aee355aefaaa06c7d0838f97f69b64eda9d0402885c1c35b24454070df25a83",
+     "sha256_v4.8.1": "4aee355aefaaa06c7d0838f97f69b64eda9d0402885c1c35b24454070df25a83"
+    }
+   }
+  },
+  "tools/mynnsfc_wrf480_oracle": {
+   "family": "F4",
+   "pin": "4.8.0",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/pxsfclay_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "get_local_ice_tsk",
+    "pxsfclay",
+    "pxsfclay1d",
+    "pxsfclay_seaice_wrapper"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_pxsfclay.F": {
+     "sha256_pin": "cd1b2095f8e093d4bc423ebbc4a3bfbce58a7d17b34f1f41d770c6061b68d0a4",
+     "sha256_v4.8.1": "cd1b2095f8e093d4bc423ebbc4a3bfbce58a7d17b34f1f41d770c6061b68d0a4"
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/qnse_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "compute_entr_detr",
+    "compute_updraft",
+    "mfshconvpbl",
+    "qnsepbl",
+    "qnsepblinit",
+    "qnsesfc",
+    "qnsesfcinit"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_mfshconvpbl.F": {
+     "sha256_pin": "cb678bb818adda9906ab6479cf04e665285042e5bfe9f39c7ddef2e9221c7a34",
+     "sha256_v4.8.1": "cb678bb818adda9906ab6479cf04e665285042e5bfe9f39c7ddef2e9221c7a34"
+    },
+    "phys/module_bl_qnsepbl.F": {
+     "sha256_pin": "737a235b9febb01004d5bfe7a9364a0fc57e8af79cbced8239d68ab623e80e66",
+     "sha256_v4.8.1": "737a235b9febb01004d5bfe7a9364a0fc57e8af79cbced8239d68ab623e80e66"
+    },
+    "phys/module_sf_qnsesfc.F": {
+     "sha256_pin": "7bf8453672022736e3ee67a43c53d1551ad2e2a7127ef005b01112ba7821405b",
+     "sha256_v4.8.1": "7bf8453672022736e3ee67a43c53d1551ad2e2a7127ef005b01112ba7821405b"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/qnsesfc_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "qnsepbl",
+    "qnsesfc",
+    "qnsesfcinit",
+    "sfcdif"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_mfshconvpbl.F": {
+     "sha256_pin": "cb678bb818adda9906ab6479cf04e665285042e5bfe9f39c7ddef2e9221c7a34",
+     "sha256_v4.8.1": "cb678bb818adda9906ab6479cf04e665285042e5bfe9f39c7ddef2e9221c7a34"
+    },
+    "phys/module_bl_qnsepbl.F": {
+     "sha256_pin": "737a235b9febb01004d5bfe7a9364a0fc57e8af79cbced8239d68ab623e80e66",
+     "sha256_v4.8.1": "737a235b9febb01004d5bfe7a9364a0fc57e8af79cbced8239d68ab623e80e66"
+    },
+    "phys/module_sf_qnsesfc.F": {
+     "sha256_pin": "7bf8453672022736e3ee67a43c53d1551ad2e2a7127ef005b01112ba7821405b",
+     "sha256_v4.8.1": "7bf8453672022736e3ee67a43c53d1551ad2e2a7127ef005b01112ba7821405b"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/sfclay_classic_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "sfclay",
+    "sfclay1d",
+    "sfclayinit"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_sfclay.F": {
+     "sha256_pin": "dfd7aae5ef1f0bd979246480af5276a1ee956bc216ec8dc6e82eb963ded761dc",
+     "sha256_v4.8.1": "dfd7aae5ef1f0bd979246480af5276a1ee956bc216ec8dc6e82eb963ded761dc"
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/sfclay_noftz_check": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "sfclay"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_sfclay.F": {
+     "sha256_pin": "dfd7aae5ef1f0bd979246480af5276a1ee956bc216ec8dc6e82eb963ded761dc",
+     "sha256_v4.8.1": "dfd7aae5ef1f0bd979246480af5276a1ee956bc216ec8dc6e82eb963ded761dc"
+    }
+   }
+  },
+  "tools/sfclayrev_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "psim_unstable_full",
+    "sf_sfclayrev_init",
+    "sf_sfclayrev_run",
+    "sfclayrev"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_sf_sfclayrev.F:sfclayrev": "changed",
+    "phys/physics_mmm/sf_sfclayrev.F90:sf_sfclayrev_run": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/ccpp_kind_types.F": {
+     "sha256_pin": "a76e1e5b52fc7cd40be9ccb506fde28b1ef2486b812d518f7f1c882766d484db",
+     "sha256_v4.8.1": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_sf_sfclayrev.F": {
+     "sha256_pin": "388633bac8063c8e773083ea4f280f69f25e607efb903ed221e112e239cb1cb2",
+     "sha256_v4.8.1": "64da720d495f6eb801bbd03c21ea69554ed3b9953a0cc2a6e1e9044111c9b691",
+     "delta": {
+      "changed": [
+       "sfclayrev"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/physics_mmm/sf_sfclayrev.F90": {
+     "sha256_pin": "5897bb51c289ecd3f156ccdba975deb72dd538a45a53c9018be42388b463bf8e",
+     "sha256_v4.8.1": "1bff41ec6d8d2bf73a07a40c5a6dfac2565b46601c9ee3a9b0f6aa6fe85ed698",
+     "delta": {
+      "changed": [
+       "sf_sfclayrev_run"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/sfclayrev_wrf480_oracle": {
+   "family": "F4",
+   "pin": "4.8.0",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "surface_driver"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_sf_ruclsm.F:snowseaice": "changed",
+    "phys/module_sf_ruclsm.F:snowtemp": "changed",
+    "phys/module_surface_driver.F:mynn_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:sfclay_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:sfclayrev_seaice_wrapper": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "8eb9e3414d7acbfdb51395257a3f972c3b99c14f9f9bfac5d54836ab986c7f71",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/sfgfs_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "fpvs",
+    "get_local_ice_tsk",
+    "gfuncphys",
+    "gpvs",
+    "progt2",
+    "progtm",
+    "sf_gfs",
+    "sf_gfs_seaice_wrapper"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_gfs_funcphys.F": {
+     "sha256_pin": "0d43dccf0510bd49ef07f81c357e4b96fd9391604f7c14d7e3cf8700ff383e74",
+     "sha256_v4.8.1": "0d43dccf0510bd49ef07f81c357e4b96fd9391604f7c14d7e3cf8700ff383e74"
+    },
+    "phys/module_gfs_machine.F": {
+     "sha256_pin": "300ee4f75663e89d34c8a9b8733cc07a5dd48c3d973da019d31cb76524babe25",
+     "sha256_v4.8.1": "300ee4f75663e89d34c8a9b8733cc07a5dd48c3d973da019d31cb76524babe25"
+    },
+    "phys/module_gfs_physcons.F": {
+     "sha256_pin": "2b8ef99663ba62748b57c7002f5e5b8c9338f2a825c1d32c113bd4e3bff2eb52",
+     "sha256_v4.8.1": "2b8ef99663ba62748b57c7002f5e5b8c9338f2a825c1d32c113bd4e3bff2eb52"
+    },
+    "phys/module_progtm.F": {
+     "sha256_pin": "6d6c411638011f92f21764418bc7993ac7eefe8f05cfe79e0df05a5ab58d1b47",
+     "sha256_v4.8.1": "6d6c411638011f92f21764418bc7993ac7eefe8f05cfe79e0df05a5ab58d1b47"
+    },
+    "phys/module_sf_gfs.F": {
+     "sha256_pin": "10eb3f3b47deb8f33d10e13a5b274db89a59cf5fb8c86a92f353205b9e73440e",
+     "sha256_v4.8.1": "10eb3f3b47deb8f33d10e13a5b274db89a59cf5fb8c86a92f353205b9e73440e"
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/shinhong480_oracle": {
+   "family": "F4",
+   "pin": "4.8.0",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "diff",
+    "pbl_driver",
+    "shinhong"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_boulac.F:dissip_bougeault": "changed",
+    "phys/module_bl_fogdes.F:bl_fogdes": "changed",
+    "phys/module_bl_keps.F:length_bougeault": "changed",
+    "phys/module_bl_shinhong.F:shinhong": "changed",
+    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "changed",
+    "phys/physics_mmm/bl_shinhong.F90:bl_shinhong_run": "changed",
+    "phys/physics_mmm/bl_shinhong.F90:tridi2n": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_shinhong.F": {
+     "sha256_pin": "c7bfe36353a9db6f4fd471a5ca13287efb4b92d5c12ff2797af685eb536cb5dc",
+     "sha256_v4.8.1": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
+     "delta": {
+      "changed": [
+       "shinhong"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P3"
+     ]
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551"
+    }
+   }
+  },
+  "tools/shinhong_column_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "mixlen",
+    "shinhong",
+    "shinhong2d"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_shinhong.F:mixlen": "removed",
+    "phys/module_bl_shinhong.F:pq": "removed",
+    "phys/module_bl_shinhong.F:prodq2": "removed",
+    "phys/module_bl_shinhong.F:pthl": "removed",
+    "phys/module_bl_shinhong.F:pthnl": "removed",
+    "phys/module_bl_shinhong.F:ptke": "removed",
+    "phys/module_bl_shinhong.F:pu": "removed",
+    "phys/module_bl_shinhong.F:shinhong": "changed",
+    "phys/module_bl_shinhong.F:shinhong2d": "removed",
+    "phys/module_bl_shinhong.F:tridi1n": "removed",
+    "phys/module_bl_shinhong.F:tridin_ysu": "removed",
+    "phys/module_bl_shinhong.F:vdifq": "removed",
+    "phys/physics_mmm/bl_shinhong.F90:bl_shinhong_run": "added",
+    "phys/physics_mmm/bl_shinhong.F90:mixlen": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pq": "added",
+    "phys/physics_mmm/bl_shinhong.F90:prodq2": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthnl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:ptke": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridi2n": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridin_ysu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:vdifq": "added"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_shinhong.F": {
+     "sha256_pin": "99f44dbeb5e586b96be14424b8ab27c9986ffbd81f007f41fb8528d8ea466d56",
+     "sha256_v4.8.1": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
+     "delta": {
+      "changed": [
+       "shinhong"
+      ],
+      "added": [],
+      "removed": [
+       "mixlen",
+       "pq",
+       "prodq2",
+       "pthl",
+       "pthnl",
+       "ptke",
+       "pu",
+       "shinhong2d",
+       "shinhonginit",
+       "tridi1n",
+       "tridin_ysu",
+       "vdifq"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "P3"
+     ]
+    }
+   }
+  },
+  "tools/shinhong_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "mixlen",
+    "pq",
+    "prodq2",
+    "pthl",
+    "pthnl",
+    "ptke",
+    "pu",
+    "shinhong",
+    "shinhong2d",
+    "shinhonginit",
+    "tridi1n",
+    "tridin_ysu",
+    "vdifq"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_bl_shinhong.F:mixlen": "removed",
+    "phys/module_bl_shinhong.F:pq": "removed",
+    "phys/module_bl_shinhong.F:prodq2": "removed",
+    "phys/module_bl_shinhong.F:pthl": "removed",
+    "phys/module_bl_shinhong.F:pthnl": "removed",
+    "phys/module_bl_shinhong.F:ptke": "removed",
+    "phys/module_bl_shinhong.F:pu": "removed",
+    "phys/module_bl_shinhong.F:shinhong": "changed",
+    "phys/module_bl_shinhong.F:shinhong2d": "removed",
+    "phys/module_bl_shinhong.F:shinhonginit": "removed",
+    "phys/module_bl_shinhong.F:tridi1n": "removed",
+    "phys/module_bl_shinhong.F:tridin_ysu": "removed",
+    "phys/module_bl_shinhong.F:vdifq": "removed",
+    "phys/physics_mmm/bl_shinhong.F90:bl_shinhong_run": "added",
+    "phys/physics_mmm/bl_shinhong.F90:mixlen": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pq": "added",
+    "phys/physics_mmm/bl_shinhong.F90:prodq2": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthnl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:ptke": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridi2n": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridin_ysu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:vdifq": "added"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_shinhong.F": {
+     "sha256_pin": "99f44dbeb5e586b96be14424b8ab27c9986ffbd81f007f41fb8528d8ea466d56",
+     "sha256_v4.8.1": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
+     "delta": {
+      "changed": [
+       "shinhong"
+      ],
+      "added": [],
+      "removed": [
+       "mixlen",
+       "pq",
+       "prodq2",
+       "pthl",
+       "pthnl",
+       "ptke",
+       "pu",
+       "shinhong2d",
+       "shinhonginit",
+       "tridi1n",
+       "tridin_ysu",
+       "vdifq"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "P3"
+     ]
+    }
+   }
+  },
+  "tools/spp_wrf461_column_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/spp_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/temf_sfclay_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "temfsfclay",
+    "temfsfclayinit"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_sf_temfsfclay.F": {
+     "sha256_pin": "70f2ed6bc48aad5b1bf68be4e01753a132f2ecdb4fa6d95c0ecce5d5554fcd94",
+     "sha256_v4.8.1": "70f2ed6bc48aad5b1bf68be4e01753a132f2ecdb4fa6d95c0ecce5d5554fcd94"
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/temf_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "solve_implicit_temf",
+    "temfinit",
+    "temfpbl",
+    "temfsfclay",
+    "temfsfclayinit",
+    "thlqt2thqvqc"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "phys/module_bl_temf.F": {
+     "sha256_pin": "0c4d731ca3124198342a3a2f90e0a43f34ddf5731b545460fb27bf794ed77475",
+     "sha256_v4.8.1": "0c4d731ca3124198342a3a2f90e0a43f34ddf5731b545460fb27bf794ed77475"
+    },
+    "phys/module_sf_temfsfclay.F": {
+     "sha256_pin": "70f2ed6bc48aad5b1bf68be4e01753a132f2ecdb4fa6d95c0ecce5d5554fcd94",
+     "sha256_v4.8.1": "70f2ed6bc48aad5b1bf68be4e01753a132f2ecdb4fa6d95c0ecce5d5554fcd94"
+    },
+    "share/module_check_a_mundo.F": {
+     "sha256_pin": "2d6d4eb1f9183b4a4157f32de2ba34753bc4c0c10c380ad2ba4cfb524885b038",
+     "sha256_v4.8.1": "1af80bd0b608746401ce2a34ccd1b9b6259d93518ad76b08f695df643974a469",
+     "delta": {
+      "changed": [
+       "check_nml_consistency",
+       "set_physics_rconfigs",
+       "setup_physics_suite"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/terrain_drag_wrf471_oracle": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bl_gwdo_run",
+    "bl_ysu_run",
+    "compute_2d_dx_area",
+    "get_pblh",
+    "gwdo",
+    "gwdo_gsl",
+    "start_domain_em"
+   ],
+   "exercised_changed_routines": {
+    "dyn_em/start_em.F:start_domain_em": "changed",
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/fire_behavior/driver/initialize_mod.F90:init_fire_state_within_wrf": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:print_message": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:stop_simulation": "added",
+    "phys/fire_behavior/physics/fire_driver_mod.F90:init_fire_components": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol_var_at_bdys": "added",
+    "phys/module_bl_gwdo.F:gwdo": "changed",
+    "phys/module_bl_shinhong.F:shinhonginit": "removed",
+    "phys/module_cu_gd.F:gdinit": "changed",
+    "phys/module_diag_pld.F:interpolate1d": "added",
+    "phys/module_diag_pld.F:massconserv_vinterp1d": "added",
+    "phys/module_diag_pld.F:pld": "changed",
+    "phys/module_diag_pld.F:presbars_to_hgtbars": "added",
+    "phys/module_fr_fire_core.F:tend_ls": "changed",
+    "phys/module_lightning_driver.F:lightning_init": "changed",
+    "phys/module_mp_nssl_2mom.F:nssl_2mom_init": "changed",
+    "phys/module_mp_ntu.F:aero_const": "changed",
+    "phys/module_mp_radar.F:radar_init": "changed",
+    "phys/module_physics_init.F:bl_init": "changed",
+    "phys/module_physics_init.F:cdxwrf_init": "added",
+    "phys/module_physics_init.F:cu_init": "changed",
+    "phys/module_physics_init.F:mp_init": "changed",
+    "phys/module_physics_init.F:phy_init": "changed",
+    "phys/module_physics_init.F:ra_init": "module-level code of phys/module_physics_init.F changed (ifdef)",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_urban.F:urban_param_init": "changed",
+    "phys/module_sf_urban.F:urban_var_init": "changed",
+    "phys/module_wind_fitch.F:init_module_wind_fitch": "changed",
+    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "added",
+    "phys/physics_mmm/bl_ysu.F90:bl_ysu_run": "added",
+    "phys/physics_mmm/bl_ysu.F90:get_pblh": "added",
+    "phys/physics_mmm/bl_ysu.F90:tridi2n": "added",
+    "phys/physics_mmm/bl_ysu.F90:tridin_ysu": "added",
+    "phys/physics_mmm/mp_radar.F90:gammln": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_ice_maetzler": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_water_ray": "added",
+    "phys/physics_mmm/mp_radar.F90:radar_init": "added",
+    "phys/physics_mmm/mp_radar.F90:wgamma": "added",
+    "phys/physics_mmm/mp_wsm6.F90:mp_wsm6_init": "added",
+    "phys/physics_mmm/mp_wsm6.F90:rgmma": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:sf_sfclayrev_init": "added"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "6f3ee02175b76487c5c6c046ff2fb4c5d41980b86c0f06eb2e09e34dacc9623a",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "dyn_em/start_em.F": {
+     "sha256_pin": "4b6c98a06fb2b2c4472af73415099e311502747dc5543d9e9b1323497d83ddb4",
+     "sha256_v4.8.1": "fd929ded82a60c1c8c281394f113a3f98a742b739bf394a873e5f0a77b7122ae",
+     "delta": {
+      "changed": [
+       "start_domain_em"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R5"
+     ]
+    },
+    "phys/ccpp_kind_types.F": {
+     "sha256_pin": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b",
+     "sha256_v4.8.1": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b"
+    },
+    "phys/module_bl_gwdo.F": {
+     "sha256_pin": "d782ddcda578a1fde0cd74e6526bf14f27cb0fb48113c227ad971717e6ca90cc",
+     "sha256_v4.8.1": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351",
+     "delta": {
+      "changed": [
+       "gwdo"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_bl_gwdo_gsl.F": {
+     "sha256_pin": "812881f3b8bf496264ee963e3d019993f87825302169eff3bced7425cebd7258",
+     "sha256_v4.8.1": "812881f3b8bf496264ee963e3d019993f87825302169eff3bced7425cebd7258"
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "42ff53571ba1fb926fa6063108806d9a2f8ff5fdd1fa2ecfc1fdde60f2bf65fb",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_physics_init.F": {
+     "sha256_pin": "f48cf9793f782a72c3969e986eef24746252f030cd33cfba71cc82b81d128d90",
+     "sha256_v4.8.1": "df49fe763e3458f5c01a6e29504fd77bb2419d267527a89092ae9623fb664ff1",
+     "delta": {
+      "changed": [
+       "bl_init",
+       "cu_init",
+       "mp_init",
+       "phy_init"
+      ],
+      "added": [
+       "cdxwrf_init"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/physics_mmm/bl_gwdo.F90": {
+     "sha256_pin": null,
+     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
+     "delta": {
+      "changed": [],
+      "added": [
+       "bl_gwdo_finalize",
+       "bl_gwdo_init",
+       "bl_gwdo_run"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "P4"
+     ]
+    },
+    "phys/physics_mmm/bl_ysu.F90": {
+     "sha256_pin": null,
+     "sha256_v4.8.1": "15d76892fc6ffa5c9f8f7ebecfeb6eaa5c23d71b44e8c53a8832f49ff711ea7e",
+     "delta": {
+      "changed": [],
+      "added": [
+       "bl_ysu_finalize",
+       "bl_ysu_init",
+       "bl_ysu_run",
+       "get_pblh",
+       "tridi2n",
+       "tridin_ysu"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/topo_wind_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bl_ysu_run",
+    "get_pblh",
+    "shinhong",
+    "start_domain_em"
+   ],
+   "exercised_changed_routines": {
+    "dyn_em/start_em.F:start_domain_em": "changed",
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/fire_behavior/driver/initialize_mod.F90:init_fire_state_within_wrf": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:print_message": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:stop_simulation": "added",
+    "phys/fire_behavior/physics/fire_driver_mod.F90:init_fire_components": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol_var_at_bdys": "added",
+    "phys/module_bl_mynn_wrapper.F:mynnedmf_wrapper_init": "removed",
+    "phys/module_bl_shinhong.F:mixlen": "removed",
+    "phys/module_bl_shinhong.F:pq": "removed",
+    "phys/module_bl_shinhong.F:prodq2": "removed",
+    "phys/module_bl_shinhong.F:pthl": "removed",
+    "phys/module_bl_shinhong.F:pthnl": "removed",
+    "phys/module_bl_shinhong.F:ptke": "removed",
+    "phys/module_bl_shinhong.F:pu": "removed",
+    "phys/module_bl_shinhong.F:shinhong": "changed",
+    "phys/module_bl_shinhong.F:shinhong2d": "removed",
+    "phys/module_bl_shinhong.F:shinhonginit": "removed",
+    "phys/module_bl_shinhong.F:tridi1n": "removed",
+    "phys/module_bl_shinhong.F:tridin_ysu": "removed",
+    "phys/module_bl_shinhong.F:vdifq": "removed",
+    "phys/module_cu_gd.F:gdinit": "changed",
+    "phys/module_diag_pld.F:interpolate1d": "added",
+    "phys/module_diag_pld.F:massconserv_vinterp1d": "added",
+    "phys/module_diag_pld.F:pld": "changed",
+    "phys/module_diag_pld.F:presbars_to_hgtbars": "added",
+    "phys/module_fr_fire_core.F:tend_ls": "changed",
+    "phys/module_lightning_driver.F:lightning_init": "changed",
+    "phys/module_mp_nssl_2mom.F:gamma_dp": "changed",
+    "phys/module_mp_nssl_2mom.F:gamma_sp": "changed",
+    "phys/module_mp_nssl_2mom.F:gammadp": "changed",
+    "phys/module_mp_nssl_2mom.F:nssl_2mom_init": "changed",
+    "phys/module_mp_ntu.F:aero_const": "changed",
+    "phys/module_mp_radar.F:radar_init": "changed",
+    "phys/module_mp_rcon.F:freezeh2o": "added",
+    "phys/module_mp_rcon.F:gammln": "added",
+    "phys/module_mp_rcon.F:gammp": "added",
+    "phys/module_mp_rcon.F:gcf": "added",
+    "phys/module_mp_rcon.F:gser": "added",
+    "phys/module_mp_rcon.F:qi_aut_qs": "added",
+    "phys/module_mp_rcon.F:qr_acr_qg": "added",
+    "phys/module_mp_rcon.F:qr_acr_qs": "added",
+    "phys/module_mp_rcon.F:rcon_init": "added",
+    "phys/module_mp_rcon.F:table_ccnact": "added",
+    "phys/module_mp_rcon.F:table_dropevap": "added",
+    "phys/module_mp_rcon.F:table_efrw": "added",
+    "phys/module_mp_rcon.F:table_efsw": "added",
+    "phys/module_mp_rcon.F:wgamma": "added",
+    "phys/module_mp_udm.F:comp_aut_table": "added",
+    "phys/module_mp_udm.F:fshapex": "added",
+    "phys/module_mp_udm.F:fsvpx": "added",
+    "phys/module_mp_udm.F:fsvpxw": "added",
+    "phys/module_mp_udm.F:rgmma": "added",
+    "phys/module_mp_udm.F:udm_funct_lb2017_setup": "added",
+    "phys/module_mp_udm.F:udm_funct_shape_setup": "added",
+    "phys/module_mp_udm.F:udm_funct_svp_setup": "added",
+    "phys/module_mp_udm.F:udminit": "added",
+    "phys/module_mp_wdm5.F:rgmma": "module-level code of phys/module_mp_wdm5.F changed (if)",
+    "phys/module_mp_wdm6.F:rgmma": "module-level code of phys/module_mp_wdm6.F changed (if)",
+    "phys/module_mp_wdm6.F:wdm6init": "module-level code of phys/module_mp_wdm6.F changed (if)",
+    "phys/module_mp_wdm7.F:rgmma": "module-level code of phys/module_mp_wdm7.F changed (if)",
+    "phys/module_mp_wsm3.F:rgmma": "module-level code of phys/module_mp_wsm3.F changed (if)",
+    "phys/module_mp_wsm3_accel.F:rgmma": "module-level code of phys/module_mp_wsm3_accel.F changed (if)",
+    "phys/module_mp_wsm5.F:rgmma": "module-level code of phys/module_mp_wsm5.F changed (if)",
+    "phys/module_mp_wsm5_accel.F:rgmma": "module-level code of phys/module_mp_wsm5_accel.F changed (if)",
+    "phys/module_mp_wsm7.F:rgmma": "module-level code of phys/module_mp_wsm7.F changed (if)",
+    "phys/module_physics_init.F:bl_init": "changed",
+    "phys/module_physics_init.F:cdxwrf_init": "added",
+    "phys/module_physics_init.F:cu_init": "changed",
+    "phys/module_physics_init.F:mp_init": "changed",
+    "phys/module_physics_init.F:phy_init": "changed",
+    "phys/module_physics_init.F:ra_init": "module-level code of phys/module_physics_init.F changed (ifdef)",
+    "phys/module_ra_cam_support.F:oznini": "changed",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb01": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb02": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb03": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb04": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb05": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb06": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb07": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb08": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb09": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb10": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb11": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb12": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb13": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb14": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb15": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb16": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_urban.F:urban_param_init": "changed",
+    "phys/module_sf_urban.F:urban_var_init": "changed",
+    "phys/module_wind_fitch.F:init_module_wind_fitch": "changed",
+    "phys/physics_mmm/bl_shinhong.F90:bl_shinhong_run": "added",
+    "phys/physics_mmm/bl_shinhong.F90:mixlen": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pq": "added",
+    "phys/physics_mmm/bl_shinhong.F90:prodq2": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthnl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:ptke": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridi2n": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridin_ysu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:vdifq": "added",
+    "phys/physics_mmm/bl_ysu.F90:bl_ysu_run": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "dyn_em/start_em.F": {
+     "sha256_pin": "ff3a590a5e5228d3def988b9e50aa60fe1544c0bcf9fabce2c10a3cd9b6d33b0",
+     "sha256_v4.8.1": "fd929ded82a60c1c8c281394f113a3f98a742b739bf394a873e5f0a77b7122ae",
+     "delta": {
+      "changed": [
+       "start_domain_em"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R5"
+     ]
+    },
+    "phys/ccpp_kind_types.F": {
+     "sha256_pin": "a76e1e5b52fc7cd40be9ccb506fde28b1ef2486b812d518f7f1c882766d484db",
+     "sha256_v4.8.1": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_bl_shinhong.F": {
+     "sha256_pin": "99f44dbeb5e586b96be14424b8ab27c9986ffbd81f007f41fb8528d8ea466d56",
+     "sha256_v4.8.1": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
+     "delta": {
+      "changed": [
+       "shinhong"
+      ],
+      "added": [],
+      "removed": [
+       "mixlen",
+       "pq",
+       "prodq2",
+       "pthl",
+       "pthnl",
+       "ptke",
+       "pu",
+       "shinhong2d",
+       "shinhonginit",
+       "tridi1n",
+       "tridin_ysu",
+       "vdifq"
+      ],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "P3"
+     ]
+    },
+    "phys/physics_mmm/bl_ysu.F90": {
+     "sha256_pin": "a695daa712591b30fa72b8f24eac003e8e7016531283d29443bcc04ce3ea77d8",
+     "sha256_v4.8.1": "15d76892fc6ffa5c9f8f7ebecfeb6eaa5c23d71b44e8c53a8832f49ff711ea7e",
+     "delta": {
+      "changed": [
+       "bl_ysu_run"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/upper_damping_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "advance_w",
+    "calc_coef_w",
+    "calc_p_rho",
+    "w_damp"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {
+    "dyn_em/module_big_step_utilities_em.F:w_damp": {
+     "why": "the module-level code differs 4.6.1 -> 4.8.1 in two lines: 4.7.1's VPOW/VPOWX guard, #if (RWORDSIZE == 4) -> #ifndef DOUBLE_PRECISION, which picks the same single-precision routines, and the USE list's gfscheme -> gflscheme (4.8.0 GFL); w_damp shares only the word ifndef (its own OPTIMIZE_CFL_TEST guard) and calls neither VPOW nor VPOWX",
+     "hit": "module-level code of dyn_em/module_big_step_utilities_em.F changed (ifndef)",
+     "code_sha256_481": "28beea2e12cbdfbee30281fa4d9db5c397941ee0511b2a0836b4b69e78304124"
+    }
+   },
+   "files": {
+    "dyn_em/module_big_step_utilities_em.F": {
+     "sha256_pin": "8f0649b458fceabd5c31c87ec9f266840fb164e2629322904a3f6ee04c72331a",
+     "sha256_v4.8.1": "838f735699db2f6b2a5e8f61873c29da52a2742dcdede8cd7523261c6f8a28de",
+     "delta": {
+      "changed": [
+       "horizontal_diffusion",
+       "phy_prep_part2"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "R2"
+     ]
+    },
+    "dyn_em/module_small_step_em.F": {
+     "sha256_pin": "cabf1a177d50fb0096db79644af20cfe6d75217dbe63ab406a7e29bb54c17634",
+     "sha256_v4.8.1": "e75f672441fcaaf559352da711ab17738e482ec270059bbed980b2fff0918cd2",
+     "delta": {
+      "changed": [
+       "advance_mu_t"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R1"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/uwpbl_wrf461_verify": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "aqsat",
+    "camuwpbl",
+    "camuwpblinit",
+    "diff",
+    "vqsatd"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "dyn_em/module_first_rk_step_part1.F": {
+     "sha256_pin": "41a92b60e588590f8b2227f8fa67289a4404cddf8d77831c6a6ae23b04b87058",
+     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
+     "delta": {
+      "changed": [
+       "first_rk_step_part1"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "phys/module_bl_camuwpbl_driver.F": {
+     "sha256_pin": "253886780ae99823608f28bbcf68e1bfdc97483fe6fe2d7df24866c2f2b1e42a",
+     "sha256_v4.8.1": "253886780ae99823608f28bbcf68e1bfdc97483fe6fe2d7df24866c2f2b1e42a"
+    },
+    "phys/module_cam_bl_diffusion_solver.F": {
+     "sha256_pin": "902050bd815678aad07757487bb68aa9bbd11341174a678b894f592f7d2d400e",
+     "sha256_v4.8.1": "902050bd815678aad07757487bb68aa9bbd11341174a678b894f592f7d2d400e"
+    },
+    "phys/module_cam_bl_eddy_diff.F": {
+     "sha256_pin": "d1f5c261770d9d89bda0e48e3c9c7f9d96ea8989271960fb66d7e3af8b7f0d68",
+     "sha256_v4.8.1": "d1f5c261770d9d89bda0e48e3c9c7f9d96ea8989271960fb66d7e3af8b7f0d68"
+    },
+    "phys/module_cam_constituents.F": {
+     "sha256_pin": "b474633636c6c85b057436c3cf4f67a218ef1bb3424827ca530b55c7b12aca80",
+     "sha256_v4.8.1": "b474633636c6c85b057436c3cf4f67a218ef1bb3424827ca530b55c7b12aca80"
+    },
+    "phys/module_cam_esinti.F": {
+     "sha256_pin": "7f70e0dd9e384e9e1c03c08a4b6f968311e0e2ca8df8e4eaa1205ffc81b03c46",
+     "sha256_v4.8.1": "7f70e0dd9e384e9e1c03c08a4b6f968311e0e2ca8df8e4eaa1205ffc81b03c46"
+    },
+    "phys/module_cam_gffgch.F": {
+     "sha256_pin": "8df8ef34644e32e864dcb3e77ced680d790b41467ab7f3988919133b91982128",
+     "sha256_v4.8.1": "8df8ef34644e32e864dcb3e77ced680d790b41467ab7f3988919133b91982128"
+    },
+    "phys/module_cam_molec_diff.F": {
+     "sha256_pin": "3d3de73e13fd6a86a635cf45bba9ab265221e097e8bf10bdf5acfac9e7ef03cb",
+     "sha256_v4.8.1": "3d3de73e13fd6a86a635cf45bba9ab265221e097e8bf10bdf5acfac9e7ef03cb"
+    },
+    "phys/module_cam_physconst.F": {
+     "sha256_pin": "20d244afe2978ec8233bdb3ad47fbd156dbabf4ba50583208c2471a9a9a3c3ea",
+     "sha256_v4.8.1": "20d244afe2978ec8233bdb3ad47fbd156dbabf4ba50583208c2471a9a9a3c3ea"
+    },
+    "phys/module_cam_shr_const_mod.F": {
+     "sha256_pin": "abe18d9dc7a44d0b6f53e1fb2770e796a6b52343eb5ea485baa69abffdbcf8f4",
+     "sha256_v4.8.1": "abe18d9dc7a44d0b6f53e1fb2770e796a6b52343eb5ea485baa69abffdbcf8f4"
+    },
+    "phys/module_cam_shr_kind_mod.F": {
+     "sha256_pin": "369bad7e4b528953dc4047ad38bf0b0d88120190f75541667be635c55edf1783",
+     "sha256_v4.8.1": "369bad7e4b528953dc4047ad38bf0b0d88120190f75541667be635c55edf1783"
+    },
+    "phys/module_cam_support.F": {
+     "sha256_pin": "7b01df6c29a2d2a001cc9a7d955d49d537d45e8489d64da1753aa8b465bf2e64",
+     "sha256_v4.8.1": "7b01df6c29a2d2a001cc9a7d955d49d537d45e8489d64da1753aa8b465bf2e64"
+    },
+    "phys/module_cam_trb_mtn_stress.F": {
+     "sha256_pin": "012535354326b6f3fe8f672d1edbe16041c20d633e5e3dc219ef1b349343a8c3",
+     "sha256_v4.8.1": "012535354326b6f3fe8f672d1edbe16041c20d633e5e3dc219ef1b349343a8c3"
+    },
+    "phys/module_cam_upper_bc.F": {
+     "sha256_pin": "e9e380665a5dd78aa2332ce25943d777e983290a28379ce31fe936a5fb073868",
+     "sha256_v4.8.1": "e9e380665a5dd78aa2332ce25943d777e983290a28379ce31fe936a5fb073868"
+    },
+    "phys/module_cam_wv_saturation.F": {
+     "sha256_pin": "edb4a6bc27666918f9a3272c0fced4003e794a8ae22f755e2f640d875ade37c3",
+     "sha256_v4.8.1": "edb4a6bc27666918f9a3272c0fced4003e794a8ae22f755e2f640d875ade37c3"
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "90336e30296991fb397ffde87649a4bd20eaa2b7dc6e90639b043810c8420b56",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_physics_addtendc.F": {
+     "sha256_pin": "ecfe34c06bb3e91a5398a616a69a69a5aa155e73dc082ef0745421df46331894",
+     "sha256_v4.8.1": "80e0746ab83c1c12585f781580bbdf98ebf253bb7ae2fe828379ab971dfad8cc",
+     "delta": {
+      "changed": [
+       "phy_cu_ten",
+       "phy_fr_ten",
+       "update_phy_ten"
+      ],
+      "added": [
+       "phy_iau_ten"
+      ],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "phys/module_physics_init.F": {
+     "sha256_pin": "b4e4332c1e39c5ab77bc669ae977c8d183b0015aefaab5709a2f4ebe32e0963e",
+     "sha256_v4.8.1": "df49fe763e3458f5c01a6e29504fd77bb2419d267527a89092ae9623fb664ff1",
+     "delta": {
+      "changed": [
+       "bl_init",
+       "cu_init",
+       "mp_init",
+       "phy_init"
+      ],
+      "added": [
+       "cdxwrf_init"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "share/module_check_a_mundo.F": {
+     "sha256_pin": "2d6d4eb1f9183b4a4157f32de2ba34753bc4c0c10c380ad2ba4cfb524885b038",
+     "sha256_v4.8.1": "1af80bd0b608746401ce2a34ccd1b9b6259d93518ad76b08f695df643974a469",
+     "delta": {
+      "changed": [
+       "check_nml_consistency",
+       "set_physics_rconfigs",
+       "setup_physics_suite"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/uwpbl_wrf471_oracle": {
+   "family": "F4",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "allocate_cam_arrays",
+    "aqsat",
+    "caleddy",
+    "cam_init",
+    "camuwpbl",
+    "camuwpblinit",
+    "cnst_add",
+    "compute_eddy_diff",
+    "compute_vdiff",
+    "esinti",
+    "estblf",
+    "exacol",
+    "flush",
+    "fqsatd",
+    "gestbl",
+    "gffgch",
+    "phy_init",
+    "trbintd",
+    "wrf_error_fatal",
+    "wrf_message",
+    "zisocl"
+   ],
+   "exercised_changed_routines": {
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/module_bl_shinhong.F:shinhonginit": "removed",
+    "phys/module_cu_gd.F:gdinit": "changed",
+    "phys/module_mp_nssl_2mom.F:nssl_2mom_init": "changed",
+    "phys/module_mp_ntu.F:aero_const": "changed",
+    "phys/module_mp_radar.F:radar_init": "changed",
+    "phys/module_physics_init.F:bl_init": "changed",
+    "phys/module_physics_init.F:cdxwrf_init": "added",
+    "phys/module_physics_init.F:cu_init": "changed",
+    "phys/module_physics_init.F:mp_init": "changed",
+    "phys/module_physics_init.F:phy_init": "changed",
+    "phys/module_physics_init.F:ra_init": "module-level code of phys/module_physics_init.F changed (ifdef)",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_urban.F:urban_param_init": "changed",
+    "phys/module_sf_urban.F:urban_var_init": "changed",
+    "phys/module_wind_fitch.F:init_module_wind_fitch": "changed",
+    "phys/physics_mmm/mp_radar.F90:gammln": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_ice_maetzler": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_water_ray": "added",
+    "phys/physics_mmm/mp_radar.F90:radar_init": "added",
+    "phys/physics_mmm/mp_radar.F90:wgamma": "added",
+    "phys/physics_mmm/mp_wsm6.F90:mp_wsm6_init": "added",
+    "phys/physics_mmm/mp_wsm6.F90:rgmma": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:sf_sfclayrev_init": "added"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "dyn_em/module_first_rk_step_part1.F": {
+     "sha256_pin": "8c666fe88c46b04e297fe7b7289f55ec74fa133287b234a02f10e05cbbd11841",
+     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
+     "delta": {
+      "changed": [
+       "first_rk_step_part1"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "frame/module_wrf_error.F": {
+     "sha256_pin": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6",
+     "sha256_v4.8.1": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6"
+    },
+    "phys/module_bl_camuwpbl_driver.F": {
+     "sha256_pin": "253886780ae99823608f28bbcf68e1bfdc97483fe6fe2d7df24866c2f2b1e42a",
+     "sha256_v4.8.1": "253886780ae99823608f28bbcf68e1bfdc97483fe6fe2d7df24866c2f2b1e42a"
+    },
+    "phys/module_cam_bl_diffusion_solver.F": {
+     "sha256_pin": "902050bd815678aad07757487bb68aa9bbd11341174a678b894f592f7d2d400e",
+     "sha256_v4.8.1": "902050bd815678aad07757487bb68aa9bbd11341174a678b894f592f7d2d400e"
+    },
+    "phys/module_cam_bl_eddy_diff.F": {
+     "sha256_pin": "d1f5c261770d9d89bda0e48e3c9c7f9d96ea8989271960fb66d7e3af8b7f0d68",
+     "sha256_v4.8.1": "d1f5c261770d9d89bda0e48e3c9c7f9d96ea8989271960fb66d7e3af8b7f0d68"
+    },
+    "phys/module_cam_constituents.F": {
+     "sha256_pin": "b474633636c6c85b057436c3cf4f67a218ef1bb3424827ca530b55c7b12aca80",
+     "sha256_v4.8.1": "b474633636c6c85b057436c3cf4f67a218ef1bb3424827ca530b55c7b12aca80"
+    },
+    "phys/module_cam_esinti.F": {
+     "sha256_pin": "7f70e0dd9e384e9e1c03c08a4b6f968311e0e2ca8df8e4eaa1205ffc81b03c46",
+     "sha256_v4.8.1": "7f70e0dd9e384e9e1c03c08a4b6f968311e0e2ca8df8e4eaa1205ffc81b03c46"
+    },
+    "phys/module_cam_gffgch.F": {
+     "sha256_pin": "8df8ef34644e32e864dcb3e77ced680d790b41467ab7f3988919133b91982128",
+     "sha256_v4.8.1": "8df8ef34644e32e864dcb3e77ced680d790b41467ab7f3988919133b91982128"
+    },
+    "phys/module_cam_molec_diff.F": {
+     "sha256_pin": "3d3de73e13fd6a86a635cf45bba9ab265221e097e8bf10bdf5acfac9e7ef03cb",
+     "sha256_v4.8.1": "3d3de73e13fd6a86a635cf45bba9ab265221e097e8bf10bdf5acfac9e7ef03cb"
+    },
+    "phys/module_cam_physconst.F": {
+     "sha256_pin": "20d244afe2978ec8233bdb3ad47fbd156dbabf4ba50583208c2471a9a9a3c3ea",
+     "sha256_v4.8.1": "20d244afe2978ec8233bdb3ad47fbd156dbabf4ba50583208c2471a9a9a3c3ea"
+    },
+    "phys/module_cam_shr_const_mod.F": {
+     "sha256_pin": "abe18d9dc7a44d0b6f53e1fb2770e796a6b52343eb5ea485baa69abffdbcf8f4",
+     "sha256_v4.8.1": "abe18d9dc7a44d0b6f53e1fb2770e796a6b52343eb5ea485baa69abffdbcf8f4"
+    },
+    "phys/module_cam_shr_kind_mod.F": {
+     "sha256_pin": "369bad7e4b528953dc4047ad38bf0b0d88120190f75541667be635c55edf1783",
+     "sha256_v4.8.1": "369bad7e4b528953dc4047ad38bf0b0d88120190f75541667be635c55edf1783"
+    },
+    "phys/module_cam_support.F": {
+     "sha256_pin": "7b01df6c29a2d2a001cc9a7d955d49d537d45e8489d64da1753aa8b465bf2e64",
+     "sha256_v4.8.1": "7b01df6c29a2d2a001cc9a7d955d49d537d45e8489d64da1753aa8b465bf2e64"
+    },
+    "phys/module_cam_trb_mtn_stress.F": {
+     "sha256_pin": "012535354326b6f3fe8f672d1edbe16041c20d633e5e3dc219ef1b349343a8c3",
+     "sha256_v4.8.1": "012535354326b6f3fe8f672d1edbe16041c20d633e5e3dc219ef1b349343a8c3"
+    },
+    "phys/module_cam_upper_bc.F": {
+     "sha256_pin": "e9e380665a5dd78aa2332ce25943d777e983290a28379ce31fe936a5fb073868",
+     "sha256_v4.8.1": "e9e380665a5dd78aa2332ce25943d777e983290a28379ce31fe936a5fb073868"
+    },
+    "phys/module_cam_wv_saturation.F": {
+     "sha256_pin": "edb4a6bc27666918f9a3272c0fced4003e794a8ae22f755e2f640d875ade37c3",
+     "sha256_v4.8.1": "edb4a6bc27666918f9a3272c0fced4003e794a8ae22f755e2f640d875ade37c3"
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "42ff53571ba1fb926fa6063108806d9a2f8ff5fdd1fa2ecfc1fdde60f2bf65fb",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_physics_addtendc.F": {
+     "sha256_pin": "824929ccaf29d99670545cf5cea3e20f4344f06604d1d778cbdbdc2dd445fe44",
+     "sha256_v4.8.1": "80e0746ab83c1c12585f781580bbdf98ebf253bb7ae2fe828379ab971dfad8cc",
+     "delta": {
+      "changed": [
+       "phy_cu_ten",
+       "phy_fr_ten"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "phys/module_physics_init.F": {
+     "sha256_pin": "f48cf9793f782a72c3969e986eef24746252f030cd33cfba71cc82b81d128d90",
+     "sha256_v4.8.1": "df49fe763e3458f5c01a6e29504fd77bb2419d267527a89092ae9623fb664ff1",
+     "delta": {
+      "changed": [
+       "bl_init",
+       "cu_init",
+       "mp_init",
+       "phy_init"
+      ],
+      "added": [
+       "cdxwrf_init"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "share/module_check_a_mundo.F": {
+     "sha256_pin": "c66b3ef802da58e2a453b62fc00a04542c66ea93d752aa49bbd981fe00d40784",
+     "sha256_v4.8.1": "1af80bd0b608746401ce2a34ccd1b9b6259d93518ad76b08f695df643974a469",
+     "delta": {
+      "changed": [
+       "check_nml_consistency",
+       "set_physics_rconfigs",
+       "setup_physics_suite"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/ysu_generations_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {}
+  },
+  "tools/ysu_wrf461_oracle": {
+   "family": "F4",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bl_ysu_run",
+    "frh2o",
+    "get_pblh",
+    "redprm",
+    "sflx",
+    "tridi2n",
+    "tridin_ysu"
+   ],
+   "exercised_changed_routines": {
+    "phys/physics_mmm/bl_ysu.F90:bl_ysu_run": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "phys/ccpp_kind_types.F": {
+     "sha256_pin": "a76e1e5b52fc7cd40be9ccb506fde28b1ef2486b812d518f7f1c882766d484db",
+     "sha256_v4.8.1": "0cc7b2d71d8a93ff1f2b401324de8fd1ee70ba598f83d89254d6dbe8c31d0e4b",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_sf_noahlsm.F": {
+     "sha256_pin": "034bf1d5f48b0b734702f200e3bcefe67db441b170cdcec8592992eb7d358e8c",
+     "sha256_v4.8.1": "034bf1d5f48b0b734702f200e3bcefe67db441b170cdcec8592992eb7d358e8c"
+    },
+    "phys/physics_mmm/bl_ysu.F90": {
+     "sha256_pin": "a695daa712591b30fa72b8f24eac003e8e7016531283d29443bcc04ce3ea77d8",
+     "sha256_v4.8.1": "15d76892fc6ffa5c9f8f7ebecfeb6eaa5c23d71b44e8c53a8832f49ff711ea7e",
+     "delta": {
+      "changed": [
+       "bl_ysu_run"
       ],
       "added": [],
       "removed": [],

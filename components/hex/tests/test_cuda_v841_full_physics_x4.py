@@ -273,7 +273,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # stack below the smallest anchored timestep); the rationale lives
         # beside the runner's pin.
         "src/hexcore/cuda_compensated_recovery.py": (
-            "4a2a31e9e64107d899f3fe76224fdf08ce771f463bdd189a54fe806054e22f69"
+            "e46a6d668a9c10f77d7ef883a842139aecb2f1e1a6aa9ff9759fd60d3c5e9e74"
         ),
         "src/hexcore/cuda_horizontal.py": (
             "97b3ec1656518db03bccfe14c4fbf562dd7a407994ca31c8e2d4462943881b9c"

@@ -1288,6 +1288,12 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF 4.8.1's BouLac/k-epsilon downward length sign: read by the
     # forecast's bl_pbl_physics = 8 and 17 kernels alone (core/physics.py).
     "run.boulac_generation",
+    # WRF 4.8.1's fog settling: read by the forecast's bl_fogdes kernel alone
+    # (core/fog_settling.py).
+    "run.fogdes_version",
+    # WRF 4.8.1's RUC thin-snow ilnb: names the reference generation of the
+    # sf_surface_physics = 3 column alone (core/ruc_runtime.py).
+    "run.ruc_generation",
     "run.shinhong_nonlocal_flux",
     "run.shinhong_scu_mixing",
     "run.shinhong_ke_dissipation",

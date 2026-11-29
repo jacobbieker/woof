@@ -828,3 +828,29 @@ reproduces with no residue and the LSMRUC one differs only in `chklowq` and
 in run-2 `znt`/`z0` that the current harness seeds differently, so replacing
 them is a fixture regeneration for the fork lineage, not done here
 (`tests/test_ruc_fork_oracle.py` pins their measured maps).
+
+## The WRF 4.8.1 arm: thin-snow `ilnb` (P12)
+
+WRF 4.8.1 sets `ilnb=1` before the snow-layer branch in SNOWSEAICE and
+SNOWTEMP (`phys/module_sf_ruclsm.F` sha256
+`2e4e94255a841c72459522bb4d7462280b295f6a7ddb7622611a35cdb753666e`; 4.6.1,
+4.7.1 and 4.8.0 ship the byte-identical
+`3265f810d08dcbddfaf198371dc7f652e78e8d3a788f703a515c555a3bbb2a12`).
+`tools/ruc_wrf461_oracle/build_wrf481.sh` pins both sources, compiles each one
+unmodified and runs `run_lsmruc.F90` and `run_lsmruc_ilnb.F90` against it,
+each with a zeroed and a stack-filled stack.
+
+- Under 4.8.1 the stack-filled runs are byte-identical to the zeroed runs: the
+  fix removes the only uninitialised read these fixtures reach.
+- `lsmruc.csv` is the same file under both releases, and the same as the
+  pinned one here: its thin-snow columns inherit `ilnb <= 1` under 4.7.1 too.
+- `run_lsmruc_ilnb.F90` is `run_lsmruc.F90` with a thin pack on the sea-ice
+  column and the columns reordered so that both thin columns (land through
+  SNOWTEMP, sea ice through SNOWSEAICE) follow the deep two-layer pack in the
+  same LSMRUC call.  The two releases differ there in `tsnav` (and its step-2
+  entry copy `tsnav_i`) on those columns and nowhere else.
+
+The two `lsmruc_ilnb` fixtures are in `tests/data/oracles/ruc481/` (xz, with a
+manifest).  `tests/test_ruc_wrf481_ilnb.py` grades
+`woof.core.ruc_runtime.ruc_ilnb_rule` per generation against them, on the host
+and on the device driver.
