@@ -2635,6 +2635,12 @@ SCRATCH_SLOT_REGISTRY_MP8 = {
     'integration_health_status_bits': (2048,),
     'integration_health_validation': (4,),
     'moist_pd_q0': (4, 6, 8),
+    # moist._SpeciesBatch (woof/core/moist_batch.py): per-species tendency
+    # and fold planes of the batched coupled update, one row per transported
+    # species, bounded by WOOF_MOIST_SPECIES_BATCH_MB.  Neither aliases a
+    # Thompson buffer.
+    'moist_pd_q0_species': (8, 4, 6, 8),
+    'moist_rq_species': (8, 4, 6, 8),
     'moist_rq_t': (4, 6, 8),
     'mp_dz8w': (4, 6, 8),
     'mp_graupelnc': (6, 8),
@@ -2720,8 +2726,11 @@ STATE_ARRAY_SHAPES_DIGEST = (
 # diagnostics (hailcast_opt = -1, automatic) add 21 slots of their own
 # (woof/core/hail.py scratch_shapes), named hail_* / hailcast_*.  None aliases
 # a Thompson buffer; every existing slot keeps its shape.  Was 9cd991b5.
+# RE-PINNED for the moist species batch: two moist_*_species slots of
+# (rows, nz, ny, nx), neither aliased; every existing slot keeps its shape.
+# Was e1d103fd.
 SCRATCH_SLOT_REGISTRY_DIGEST = (
-    'e1d103fdd69bed32117386bbf6b56910834f17798fa76b95fa0ffe59c566c0b2')
+    '9586ee71d7b25bb4705f84820df2f5a0d672729a76f1e716629c9a74816fbe14')
 ORACLE_FIXTURE_COUNT = 92
 #: RE-PINNED with the corrected oracle, not with an edit.  The Thompson
 #: oracle lane found that five committed fixtures were the output of a

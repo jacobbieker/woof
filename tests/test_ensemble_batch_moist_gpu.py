@@ -6,6 +6,16 @@ import pytest
 
 from conftest import requires_gpu
 
+
+@pytest.fixture(autouse=True)
+def _per_species_reference(monkeypatch):
+    """The scalar reference runs advance_scalars_stage's per-species loop,
+    whose live moist_rq_t / moist_pd_q0 scratch these tests compare word
+    for word.  The default route's batched update (moist._SpeciesBatch)
+    writes its own planes instead and is pinned to the same species words
+    by tests/test_moist_species_batch.py."""
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")
+
 pytestmark = [pytest.mark.gpu, requires_gpu]
 
 
