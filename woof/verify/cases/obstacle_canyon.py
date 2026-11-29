@@ -26,7 +26,24 @@ Liu and Leung 2008, LES at H/W = 2, 3 and 5; Sini, Anquetin and Mestayer
 * ``vortices``: the number of stacked recirculation cells, from the sign
   changes of the mean along-street wind up the canyon's centre column
   (below the roof);
-* ``nan``: whether anything went non-finite.
+* ``nan``: whether anything went non-finite;
+* ``vortex_psi``: the in-canyon streamfunction minimum, over u_ref H (the
+  primary vortex's strength).
+
+``heat`` (``"leeward"``, ``"windward"``, ``"walls"`` or ``"all"``) turns on
+the obstacle heat exchange (obstacle_heat_opt = 1) with the named surfaces
+``delta_t`` K warmer than the air beside them at the start: the leeward wall
+is the canyon's upstream wall (x = 0), the windward wall its downstream one
+(x = W), ``"all"`` adds the roofs.  The run then also returns the mean
+surface heat flux (``wall_flux_w_m2``, W m-2 of real heat, hc (T_s - T)),
+the canyon's mean potential-temperature rise ``canyon_theta_rise`` (K) and
+the heat budget: ``budget_air_j`` (cp times the change of the domain's
+mass-weighted potential temperature, J per metre of street) against
+``budget_surface_j`` (the surfaces' heat in the same theta units, summed
+over the steps), with ``budget_closure`` their ratio.  With heat, a leeward
+wall's buoyancy rises with the vortex's upward branch and strengthens it; a
+windward wall's opposes the downward branch and weakens it (Kim and Baik
+1999, 2001; Sini, Anquetin and Mestayer 1996).
 
 The gates are deliberately wide bands around those published values.
 """
@@ -69,10 +86,18 @@ def floor_drag(dz: float, z0: float = 0.01) -> float:
     return (0.4 / np.log(0.5 * dz / z0)) ** 2
 
 
-def default_config(*, minutes: float = 10.0, aspect: float = 1.0
-                   ) -> RunConfig:
+#: The canyon's heatable surfaces (woof.core.obstacles.HEAT_FACES slots).
+HEAT_SURFACES = {"leeward": (0,), "windward": (1,), "walls": (0, 1),
+                 "all": (0, 1, 4)}
+
+
+def default_config(*, minutes: float = 10.0, aspect: float = 1.0,
+                   heat: str | None = None) -> RunConfig:
     nx = int(round((W + B) / DX))
     height = aspect * W
+    heated = {} if heat is None else dict(
+        obstacle_heat_opt=1, obstacle_wall_temperature=300.0,
+        obstacle_roof_temperature=300.0)
     return RunConfig(
         nx=nx, ny=4, nz=int(round(5 * height / DX)), dx=DX, dy=DX,
         ztop=5 * height, dt=0.1,
@@ -80,7 +105,8 @@ def default_config(*, minutes: float = 10.0, aspect: float = 1.0
         bl_pbl_physics=0, sf_sfclay_physics=0, moist=False, mp_physics=0,
         isfflx=0, tke_heat_flux=0.0,
         tke_drag_coefficient=float(floor_drag(DX)),
-        time_step_sound=40, obstacle_opt=1, case="obstacle_canyon")
+        time_step_sound=40, obstacle_opt=1, case="obstacle_canyon",
+        **heated)
 
 
 def _height(cfg: RunConfig) -> float:
@@ -144,6 +170,7 @@ def _metrics(u, w, z_mass, z_w, cfg, nan, *, u_sq=None) -> dict:
     column = um[in_canyon, centre_col]
     vortices = int(np.count_nonzero(np.diff(np.sign(column)) != 0))
     return dict(vortex_x=float(x[ix] / W), vortex_z=float(zc[kz] / H),
+                vortex_psi=float(-sub[kz, ix] / (ref * H)),
                 floor_u=floor_u, roof_u=roof_u, leak=leak, u_ref=ref,
                 vortices=vortices, centre_u=(column / ref).tolist(),
                 nan=bool(nan))
@@ -159,15 +186,77 @@ def sample_steps(n_total: int, n_avg: int, every: int = 10) -> range:
     return range(n_total - n_avg, n_total, every)
 
 
-def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
-        aspect: float = 1.0) -> dict:
+def heat_surfaces(state, heat: str, delta_t: float) -> np.ndarray:
+    """Hold the ``heat`` surfaces ``delta_t`` K above the air beside them
+    (its initial temperature) and switch every other surface off; returns
+    the heated cells' Exner function (host, float64)."""
     import cupy as cp
 
+    from woof.core import constants as c
+    cells = state._obstacle_heat
+    flat = cells.cell.astype(np.int64)
+    theta = cp.asnumpy(state.prognostic_theta()).astype(np.float64).ravel()
+    # The state starts at rest, so its pressure is the base state's (the
+    # diagnosed state.p is still unset before the first step).
+    pb = cp.asnumpy(state.pb).astype(np.float64)
+    if pb.ndim == 1:
+        pb = np.broadcast_to(pb[:, None, None], state.thp.shape)
+    exner = (pb.ravel()[flat] / c.P0) ** c.RCP
+    ts = np.zeros_like(cells.ts)
+    for slot in HEAT_SURFACES[heat]:
+        on = cells.ts[:, slot] > 0
+        ts[on, slot] = theta[flat[on]] * exner[on] + delta_t
+    cells.ts = ts
+    cells.upload()
+    cells.flux_out = cp.zeros((cells.count, 5), cp.float32)
+    return exner
+
+
+def _theta_content(state, cfg) -> float:
+    """The domain's mass-weighted potential temperature (K kg per metre of
+    street per y row), float64 on the host."""
+    import cupy as cp
+
+    from woof.core import constants as c
+    mut = cp.asnumpy(state.total_mu()).astype(np.float64)
+    c1h = cp.asnumpy(state.c1h).astype(np.float64)
+    c2h = cp.asnumpy(state.c2h).astype(np.float64)
+    dnw = np.abs(cp.asnumpy(state.dnw).astype(np.float64))
+    theta = cp.asnumpy(state.prognostic_theta()).astype(np.float64)
+    mass = (c1h[:, None, None] * mut[None] + c2h[:, None, None]) \
+        * dnw[:, None, None] * cfg.dx * cfg.dy / c.G
+    return float((mass * theta).sum()) / (cfg.ny * cfg.dy)
+
+
+def _surface_theta_watts(cells, cfg) -> float:
+    """The surfaces' heat into the air this step (theta units, W per metre
+    of street per y row): -sum(sf A) from the kernel's last stage."""
+    import cupy as cp
+    sf = cp.asnumpy(cells.flux_out).astype(np.float64)
+    dz = cells.dz.astype(np.float64)
+    area = (sf[:, 0:2].sum(axis=1) * dz * cfg.dy
+            + sf[:, 2:4].sum(axis=1) * dz * cfg.dx + sf[:, 4] * cfg.dx * cfg.dy)
+    return float(-area.sum()) / (cfg.ny * cfg.dy)
+
+
+def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
+        aspect: float = 1.0, heat: str | None = None,
+        delta_t: float = 10.0) -> dict:
+    import cupy as cp
+
+    from woof.core import constants as c
     from woof.core.dycore import run_steps, stability_report
     from woof.core.obstacles import layer_heights
 
-    cfg = default_config(minutes=minutes, aspect=aspect)
+    cfg = default_config(minutes=minutes, aspect=aspect, heat=heat)
     state = build(cfg)
+    if heat is not None:
+        exner = heat_surfaces(state, heat, delta_t)
+        cells = state._obstacle_heat
+        content0 = _theta_content(state, cfg)
+        surface = 0.0
+        flux_sum = 0.0
+        theta0 = cp.asnumpy(state.prognostic_theta()).astype(np.float64)
     z_w = layer_heights(state)[:, 0, 0]
     z_mass = 0.5 * (z_w[1:] + z_w[:-1])
     upper = cp.asarray(np.flatnonzero(z_mass > 2 * _height(cfg)))
@@ -180,6 +269,13 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
     for step in range(n_total):
         run_steps(state, cfg, n=1)
         _drive(state, upper, cfg)
+        if heat is not None:
+            surface += cfg.dt * _surface_theta_watts(cells, cfg)
+            if step in sampled:
+                sf = cp.asnumpy(cells.flux_out).astype(np.float64)
+                on = cells.ts > 0
+                # Real heat: -pi sf = hc (T_s - T), W m-2 per surface.
+                flux_sum += float((-sf * exner[:, None])[on].mean())
         if step in sampled:
             u = cp.asnumpy(state.u).astype(np.float64)
             u_sum += u.mean(axis=1)
@@ -191,4 +287,17 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
                        stability_report(state)["nan"],
                        u_sq=u_sq / samples)
     metrics["obstacles"] = getattr(state, "_obstacles_receipt", None)
+    if heat is not None:
+        air = c.CP * (_theta_content(state, cfg) - content0)
+        theta = cp.asnumpy(state.prognostic_theta()).astype(np.float64)
+        x = (np.arange(cfg.nx) + 0.5) * cfg.dx
+        zc = z_mass
+        in_canyon = (zc < _height(cfg))[:, None, None] & (x < W)[None, None]
+        in_canyon = np.broadcast_to(in_canyon, theta.shape)
+        metrics.update(
+            heat=heat, delta_t=delta_t,
+            wall_flux_w_m2=flux_sum / max(samples, 1),
+            canyon_theta_rise=float((theta - theta0)[in_canyon].mean()),
+            budget_air_j=air, budget_surface_j=surface,
+            budget_closure=air / surface if surface else float("nan"))
     return metrics

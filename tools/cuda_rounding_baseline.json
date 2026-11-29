@@ -4212,6 +4212,10 @@
     "sha256": "8d267bf826a42f2737397864eb190b3a6c1c34ad7f63d2e3c787698e32088598"
    },
    {
+    "file": "woof/core/kernels/obstacle_heat.cu",
+    "sha256": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73"
+   },
+   {
     "file": "woof/core/kernels/oml.cu",
     "sha256": "ce97181b17e72439ceb7cab26a9e088013669bb94e42b786b1b14293e4241728"
    },
@@ -5715,7 +5719,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "061918d5f2031018ba8b7f5e2e14ac6e74ebc01afcb6a92510f32cc7d23ac54e"
+    "sha256": "fd356256bfcbf87c2c9267c783386992a9be5e7b8097a8987bc1d995cec98d77"
    },
    {
     "file": "woof/core/etanew.py",
@@ -5763,11 +5767,11 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "ea9e497e75e6afb78e3d32c849673beab4660672f455477b17b137b7516d821d"
+    "sha256": "2c201158d521aa24dd0c1cc8075270d25318616c37e52cee62e28192ce590332"
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "1f5c465a8b4900d155eca08f2d6668a8a868ca0852824a6b83fe56bc6e1c3a40"
+    "sha256": "19812f97abc7b75c737f9bb29ab1ca4422440a4063191de3e52b523502e7b778"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -5903,7 +5907,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "961092de451107bb5202f5a2fb788fdf310ee0452c45c0da87ead82164880a1a"
+    "sha256": "86bcffdbcb1d89f91ff7eb0943a1befeb81bf8e17e4b284efed3591b4da2087b"
    },
    {
     "file": "woof/core/refl.py",
@@ -22104,6 +22108,53 @@
     ]
    },
    "source_sha256": "93472745bb9f9aa5791edb8966d67db8d24062a1401ca94e467da542a0e677ca"
+  },
+  "kernels:obstacle_heat": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "dfdaed79821a1c22d2d7a4c5ecaaa53408d840462f3c7adc3bc1fe844c120e09",
+    "sites": {
+     "100": 28
+    }
+   },
+   "native_differences": {
+    "sha256": "c27ad9090985a330c138d555b1abc8dfed47163b4038a19b0a86d6eb309615bf",
+    "sites": {
+     "100": 11
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "c63a7ae0b1a47c285b91dceab62507a26b80a9ff87e5615914d7e2eee0f1e458"
   },
   "kernels:oml": {
    "assessment": "static_diagnostic_only",
