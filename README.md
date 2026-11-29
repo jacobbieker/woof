@@ -773,7 +773,13 @@ Notes on the 1.1.7 sync:
   built by `python -m tools.wrf481_source.lanes`). Two are built against
   native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
   record (`tools/sms3dtke_wrf471_oracle`). The other 18 wait for the port
-  that changes their words. Noah-MP 5.2.2 stays excluded on licence
+  that changes their words. Of the 25 radiation and solar lanes, 13 are
+  re-pinned to 4.8.1 and one, the native solar replay, is built against
+  4.8.1. The other 11 stay referees of the code they were built against:
+  the pre-4.8.0 equation of time (`solar_generation = "wrf_461"`), the
+  guard-only RRTMG edits made since 4.6.1, or (for 4.6.1 topographic
+  radiation) the surface-layer routines its case reaches. Five of them cite
+  no WRF file that the ledger can compare. Noah-MP 5.2.2 stays excluded on licence
   grounds.
   The 4.8.1 dycore change R1 is in: on a specified or nested domain, the
   lateral MU relaxation computed on RK stage 1 is now added to the mass
@@ -796,6 +802,26 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  Radiation and solar have no 4.8.1 change: the radiation driver and every
+  scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
+  (the default) is the 4.8.1 code. The only exception is a tile-padding
+  change in fast RRTMG longwave (`ra_lw_physics = 24`), which WOOF-ArWen
+  refuses at import. `tools/wrf480_solar_replay` now also runs against the
+  strict 4.8.1 build's own `radconst` and `calc_coszen`. It is 0 of
+  257,248,756 words different on CUDA, in exact mode and by default.
+  Cumulus has one 4.8.1 change: Grell-Devenyi (`cu_physics = 93`) no
+  longer zeroes its APR_* accumulators on a restart. WOOF-ArWen's restart
+  already carries them, and they are restart-only fields that nothing else
+  reads, so no engine change is needed. Of the 34 cumulus and shallow
+  convection lanes, 21 are re-pinned to 4.8.1. The Grell-Devenyi lane is one
+  of them: its cases start cold, where 4.8.0 and 4.8.1 zero the same
+  fields. The strict 4.8.1 build's own `module_cu_gd.o` reproduces the
+  committed oracle answers byte for byte, and the CUDA kernel matches them
+  at 0 ULP in exact mode and by default. The other 13 lanes are held. GF
+  stays the `cu_gf_version = "wrf_461"` referee, because 4.8.0 replaced GF
+  with GFL. CAM-ZM, CAM-MGMP and UW shallow name `phy_init`, and some
+  routines it calls changed after 4.6.1. Nine cite no WRF file that the
+  ledger can compare.
   The 4.8.1 BouLac and k-epsilon fixes P1 and P2 are in. Both PBL schemes
   (bl_pbl_physics 8 and 17) now use the correct sign for the downward
   mixing length's last step in a layer of constant theta.

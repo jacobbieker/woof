@@ -1,4 +1,5 @@
-"""The F1 lane ledger: which dycore lanes carry to WRF v4.8.1 unchanged.
+"""The lane ledger: which F1 (dycore), F3 (cumulus) and F6 (radiation,
+solar) lanes carry to WRF v4.8.1 unchanged.
 
 Breakage prevented: a lane re-pinned to 4.8.1 that cites a file the 4.8.1
 pin does not hold, a re-pinned lane whose cited files differ from its pin in
@@ -15,14 +16,16 @@ LEDGER = lanes.load()["lanes"]
 PINNED = json.loads(manifest.MANIFEST.read_text(encoding="utf-8"))["files"]
 
 
-def test_every_f1_lane_present_in_the_repository_is_in_the_ledger():
-    present = {lane for lane in lanes.F1_LANES if (lanes.ROOT / lane).exists()}
+def test_every_ledger_lane_present_in_the_repository_is_in_the_ledger():
+    present = {lane for lane in lanes.LANES if (lanes.ROOT / lane).exists()}
     assert present == set(LEDGER)
 
 
 def test_ledger_pins_match_the_lane_table():
     assert {lane: row["pin"] for lane, row in LEDGER.items()} == {
-        lane: lanes.F1_LANES[lane] for lane in LEDGER}
+        lane: lanes.LANES[lane] for lane in LEDGER}
+    assert {lane: row["family"] for lane, row in LEDGER.items()} == {
+        lane: lanes.FAMILY[lane] for lane in LEDGER}
 
 
 def test_a_held_lane_names_why():
@@ -71,3 +74,38 @@ def test_a_lane_built_at_481_says_against_what():
         row = LEDGER[lane]
         assert row["pin"] == "4.8.1" and row["built_because"], lane
         assert not row["held_because"] and not row["exercised_changed_routines"], lane
+
+
+def test_the_radiation_lanes_hold_only_for_the_older_sun_or_the_guards():
+    # F6: every radiation scheme file is byte-identical 4.8.0 -> 4.8.1 but
+    # module_ra_rrtmg_lwf.F (P14, which no lane runs).  A held F6 lane is
+    # held for the 4.7.1 -> 4.8.0 equation of time (calc_coszen, S13: its
+    # 4.8.1 referee is wrf480_solar_replay), the 4.6.1 -> 4.7.1 guard-only
+    # edits (lw_kgb*, oznini), a surface routine, or for citing no file.
+    for lane in lanes.F6_LANES:
+        row = LEDGER[lane]
+        assert row["family"] == "F6", lane
+        for hit in row["exercised_changed_routines"]:
+            assert not hit.startswith("phys/module_ra_rrtmg_lwf.F"), (lane, hit)
+    assert LEDGER["tools/wrf480_solar_replay"]["verdict"] == "built 4.8.1"
+    for lane in ("tools/swint_wrf461_oracle", "tools/rrtmg_k_column_oracle",
+                 "tools/analytic_clear_sky_oracle"):
+        assert "phys/module_radiation_driver.F:calc_coszen" in (
+            LEDGER[lane]["exercised_changed_routines"]), lane
+    for lane in ("tools/dudhia_sw_wrf461_oracle", "tools/rrtm_lw_wrf461_oracle",
+                 "tools/gsfcsw_wrf461_oracle", "tools/flg_wrf461_oracle",
+                 "tools/cam_wrf461_oracle"):
+        assert LEDGER[lane]["verdict"] == "re-pinned 4.8.1", lane
+
+
+def test_an_inert_hit_is_declared_and_still_changed():
+    for lane, row in LEDGER.items():
+        declared = lanes.INERT_HITS.get(lane, {})
+        assert set(row["inert_changed_routines"]) <= set(declared), lane
+        for hit, spec in row["inert_changed_routines"].items():
+            # The reason and the 4.8.1 code it was read from, as declared.
+            assert spec == declared[hit], (lane, hit)
+    # gdinit's change (P5) is restart-only; the GD lane starts cold.
+    gd = LEDGER["tools/gd_wrf461_oracle"]
+    assert gd["verdict"] == "re-pinned 4.8.1"
+    assert "phys/module_cu_gd.F:gdinit" in gd["inert_changed_routines"]
