@@ -848,6 +848,14 @@ Notes on the 1.1.7 sync:
   routine is unchanged in 4.8.1, so ML1's MYNN key is unchanged. BouLac and
   k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
   Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
+  Of the 48 PBL, surface-layer and drag lanes, 17 are re-pinned to 4.8.1,
+  and the BouLac and k-epsilon lanes that carry those 4.8.1 records count as
+  built. The other 29 are held. Some keep the older generations' referees
+  (BouLac 4.7.1, k-epsilon 4.6.1, km_opt 5). Some wait on their 4.8.1 ports
+  (Shin-Hong P3, KIM GWD P4, the surface layer's sea ice), or pin the
+  sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
+  MYNN start-up code that changed in 4.7.1 or 4.8.0. Nine cite no WRF file
+  that the ledger can compare.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
