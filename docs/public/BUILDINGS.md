@@ -51,6 +51,9 @@ own mass grid. woof then does what WRF 4.7.1 does with `URB_PARAM`
   displacement, and the sky-view factor. It is transcribed into the CUDA
   and Metal kernel and matches a gfortran build of WRF's own routine bit for
   bit (`tests/test_urban_ucm_nudapt_parity.py`).
+  The coupled `after_lsm` path (Noah and Noah-MP) is also compared word
+  for word against the compiled CPU twin of the same source, with and
+  without a file (`tests/test_urban_ucm_coupled_twin.py`).
 - **BEP and BEP+BEM** already carried WRF's gridded-morphology branches
   (`param`, `icBEPHI_XY`). They now receive the file's LP/LB/HGT/HI.
 
