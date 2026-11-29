@@ -529,10 +529,19 @@ def _morph_table(state, params):
     return int(nudapt), table
 
 
-def _pointer_table(arrays):
-    """One device uint64 array of data pointers (built once per identity)."""
+def _pointer_table(arrays, *, cache=True):
+    """One device uint64 array of data pointers (built once per identity).
+
+    ``cache=False`` is for per-call transient arrays (the column oracle
+    entry): their addresses never repeat, so caching them would pin every
+    call's arrays in ``_PTR_CACHE`` for the life of the process.  The
+    caller keeps ``arrays`` alive until its launch has been read back.
+    """
     import cupy as cp
 
+    if not cache:
+        return cp.asarray(np.asarray([int(a.data.ptr) for a in arrays],
+                                     dtype=np.uint64))
     key = tuple(int(a.data.ptr) for a in arrays)
     held = _PTR_CACHE.get(key)
     if held is None:
@@ -861,7 +870,7 @@ def _run_columns480(params, inputs, state):
     for required in ("declin", "cosz", "xlat"):
         if required not in inputs:
             raise ValueError(f"wrf_480 column requires {required} for solar shading")
-    pointers = _pointer_table(list(values.values()))
+    pointers = _pointer_table(list(values.values()), cache=False)
     codes = cp.zeros(n, dtype=cp.int32)
     tab, glob, sw = _device_params(params)
     get_kernel("urban_ucm480", "urban480_columns")(((n+_TPB-1)//_TPB,), (_TPB,),
