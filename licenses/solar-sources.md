@@ -18,3 +18,5 @@ from the NOAA NODD bucket, not third-party forecast code. Terms at
 https://registry.opendata.aws/noaa-hrrr-pds/ say: "NOAA data disseminated through NODD are open to the public and can be used as desired."
 NOAA attribution is retained in the acquisition receipt; derived solar output
 is identified as a calculation and does not imply NOAA endorsement.
+
+- NREL National Solar Radiation Database (NSRDB), read by `woof solar nsrdb` from the public Icechunk store at https://data.source.coop/bkr/nsrdb/ (virtual references into s3://nrel-pds-nsrdb/). Data are public NREL data, open on the AWS Open Data registry (https://registry.opendata.aws/nrel-pds-nsrdb/); attribution: "National Solar Radiation Database (NSRDB), National Renewable Energy Laboratory, Alliance for Sustainable Energy, LLC". Reference: Sengupta et al. 2018, doi:10.1016/j.rser.2018.03.003. No NSRDB data or code are redistributed in this repository; the fetched series carry their source in the `source` attribute.
