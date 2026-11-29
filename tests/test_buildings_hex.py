@@ -205,3 +205,29 @@ def test_a_regional_product_attaches_through_the_padded_column(tmp_path):
     # a product of neither width is still refused
     with pytest.raises(ValueError, match=r"needs a hex product of shape \(1, %d\)" % n):
         build_coefficients(host, b.scatter_cells(morph, np.arange(n), n + 2), ObstacleSettings())
+
+
+def test_overture_building_parts_follow_overture_on_the_hex_door_too(tmp_path, monkeypatch):
+    """Same default as the WRF door: --overture fetches the building_part rows of the same release; opt out with
+    overture_parts=False; parts without overture are refused."""
+    pytest.importorskip("rasterio")
+    from woof.static import overture
+
+    patch, ring, _ = _patch()
+    fp = _footprints(tmp_path, patch, ring)
+    calls = []
+
+    def fake(box, root, *, release, offline, filesystem, parts=False):
+        calls.append((release, parts))
+        return fp, {"release": "2026-01-01.0", "parts": parts}
+
+    monkeypatch.setattr(overture, "fetch_overture_buildings", fake)
+    kw = dict(footprints=[], gem15=False, overture="latest", cache_root=tmp_path / "cache")
+    _, receipt = bd.build_hex_buildings(patch, tmp_path / "a.nc", **kw)
+    assert calls == [("latest", False), ("2026-01-01.0", True)] and "overture_parts" in receipt
+    calls.clear()
+    _, receipt = bd.build_hex_buildings(patch, tmp_path / "b.nc", overture_parts=False, **kw)
+    assert calls == [("latest", False)] and "overture_parts" not in receipt
+    with pytest.raises(ValueError, match="overture_parts needs overture"):
+        bd.build_hex_buildings(patch, tmp_path / "c.nc", footprints=[(fp, "osm")], gem15=False,
+                               overture_parts=True)

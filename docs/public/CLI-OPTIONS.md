@@ -175,11 +175,13 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 | `--min-area M2` | GEM-15 alone: drop nDSM objects smaller than this (default 200) |
 | `--namelist NAMELIST_WPS` | WPS namelist whose domain gets the product (one of --namelist and --hex-mesh) |
 | `--no-gem15` | do not read GEM-15: heights then come from the footprints' own attributes or storeys only |
+| `--no-overture-parts, --overture-parts` | with --overture, also fetch Overture's building_part rows and let them replace the building rows beneath them, so towers keep setbacks, crowns and spires (default: on with --overture; --no-overture-parts keeps the buildings-only product) |
 | `--offline` | read GEM-15 and Overture from the cache only |
 | `--output NC` | buildings product to write (NetCDF); name it in [[domain]] obstacle_file |
 | `--overture RELEASE` | fetch the Overture Maps buildings under the domain plus a halo (anonymous S3, ODbL 1.0) into --cache; RELEASE is a release id or latest (the default when given bare); combines with --footprints |
 | `--resolution M` | footprint lattice spacing in metres (default: a quarter of the grid spacing, at most 5) |
 | `--storey-height M` | metres per storey for footprints with only a storey count (default 3) |
+| `--tall-bins` | 20 m height bins from 300 to 600 m (and 800, 1000 m) instead of one 300-400 m bin, so tower crowns and masts keep their own heights (default off) |
 
 ## `woof case-catalog`
 

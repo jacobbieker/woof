@@ -52,6 +52,15 @@ LES_BIN_EDGES = np.array(
     [*range(0, 20, 2), *range(20, 100, 5), *range(100, 300, 10), 300, 400],
     dtype=np.float64)
 
+#: Edges for city cores with towers (``woof buildings --tall-bins``): the
+#: default edges to 300 m, then 20 m bins to 600 m and one each to 800 and
+#: 1000 m.  Each bin's mean height is exact, but the default last bin
+#: (300 to 400 m, everything taller clipped into it) averages a tower's
+#: crown and mast with its roof, which is what flattens a spire to the mean
+#: of the bin; 20 m bins keep a 417 m roof and a 541 m mast apart.
+TALL_BIN_EDGES = np.array(
+    [*LES_BIN_EDGES[:-2], *range(300, 601, 20), 800, 1000], dtype=np.float64)
+
 #: WRF's BEP height classes: ``hb_u(k) = 5 k`` m, k = 1..15
 #: (module_sf_bep.F:3450-3453); a building goes to the nearest class.
 HI_CLASS_HEIGHTS = 5.0 * np.arange(1, 16, dtype=np.float64)
@@ -787,7 +796,8 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
                          ndsm_sources: tuple[str, ...] = ("gem15-ndsm",),
                          storey_height_m: float = 3.0,
                          default_height_m: float | None = None,
-                         ndsm_medians: Sequence[float] | None = None
+                         ndsm_medians: Sequence[float] | None = None,
+                         parts: Sequence[Footprint] = (), parts_crs=None
                          ) -> tuple[HeightRaster, dict]:
     """Burn footprints into ``like``'s raster (pixel-centre rule).
 
@@ -803,6 +813,19 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
     (one value per footprint, NaN for none) gives those medians already
     read elsewhere, e.g. from GEM-15 windows on their own lattices, in
     place of ``ndsm``.
+
+    ``parts`` (e.g. Overture ``building_part`` rows, in ``parts_crs``, by
+    default ``footprint_crs``) are a second layer that *replaces* the
+    buildings beneath it: where a part shows, its own height (attribute,
+    else storeys x ``storey_height_m``; a part with neither is ignored,
+    never given an nDSM or default height) is the pixel's height, taller
+    part winning where parts overlap, and a building keeps its own height
+    only on the pixels no part covers.  This is how a tower's setbacks,
+    crown and spire (separate parts in OSM / Overture) reach the product
+    instead of one box at the building row's height, or at the GEM-15
+    median that under-reads tall buildings.  A part burns as a column
+    from the ground (its ``min_height`` is not used: the stacked parts
+    of one tower are the common case, a floating part is rare).
     """
     from rasterio import features
     from rasterio.transform import from_origin
@@ -866,11 +889,42 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
             [(footprints[k].geojson(), int(k) + 1) for k in order
              if heights[k + 1] > 0], out_shape=(rows, cols),
             transform=transform, fill=0, dtype="int32")
-        shown = np.unique(index[index > 0]) - 1
     else:
         burnt = np.zeros((rows, cols), np.float32)
-        shown = np.zeros(0, np.int64)
-    used = {footprints[int(k)].source for k in shown}
+        index = np.zeros((rows, cols), np.int32)
+    part_receipt = None
+    used_parts: set[str] = set()
+    if len(parts):
+        parts = _transform_footprints(
+            list(parts), footprint_crs if parts_crs is None else parts_crs,
+            like.crs)
+        ph = np.array([p.height if not math.isnan(p.height)
+                       else (p.levels * storey_height_m
+                             if not math.isnan(p.levels) else 0.0)
+                       for p in parts])
+        ph = np.where(ph > 0, ph, 0.0)
+        porder = np.argsort(ph, kind="stable")
+        pshapes = [(parts[k].geojson(), float(ph[k])) for k in porder
+                   if ph[k] > 0]
+        pshown = np.zeros(0, np.int64)
+        if pshapes:
+            pburnt = features.rasterize(
+                pshapes, out_shape=(rows, cols), transform=transform,
+                fill=0.0, dtype="float32")
+            pindex = features.rasterize(
+                [(parts[k].geojson(), int(k) + 1) for k in porder
+                 if ph[k] > 0], out_shape=(rows, cols), transform=transform,
+                fill=0, dtype="int32")
+            covered = pburnt > 0
+            burnt = np.where(covered, pburnt, burnt).astype(np.float32)
+            index = np.where(covered, 0, index)
+            pshown = np.unique(pindex[pindex > 0]) - 1
+            used_parts = {parts[int(k)].source for k in pshown}
+        part_receipt = dict(parts=len(parts), parts_with_height=int(
+            (ph > 0).sum()), parts_shown=int(pshown.size),
+            parts_ignored_no_height=int((ph <= 0).sum()))
+    shown = np.unique(index[index > 0]) - 1
+    used = {footprints[int(k)].source for k in shown} | used_parts
     if any(keys[int(k)] == "ndsm_median" for k in shown):
         used.update(ndsm_sources)
     used = sorted(used)
@@ -879,6 +933,8 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
     receipt = dict(footprints=len(footprints), height_from=provenance,
                    storey_height_m=float(storey_height_m),
                    default_height_m=default_height_m, sources=used)
+    if part_receipt is not None:
+        receipt["parts"] = part_receipt
     return raster, receipt
 
 
@@ -1396,6 +1452,7 @@ def gem15_building_rasters(dsm_windows, dtm_windows, **filters):
 __all__ = [
     "BUILDING_SOURCES", "BuildingMorphology", "CartesianGrid", "Footprint",
     "HI_CLASS_HEIGHTS", "HeightRaster", "LES_BIN_EDGES", "ProjectionGrid",
+    "TALL_BIN_EDGES",
     "SCHEMA", "URB_PARAM_INDEX", "URB_PARAM_SIZE", "aggregate",
     "block_raster", "clear_cells", "gem15_building_rasters", "mesh_identity", "ndsm_heights", "parse_wkb",
     "rasterize_footprints", "read_footprints", "read_product", "scatter_cells",

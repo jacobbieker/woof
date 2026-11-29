@@ -25,6 +25,7 @@ licence and attribution go into the product (``BUILDING_SOURCES``).
 """
 from __future__ import annotations
 
+import argparse
 import math
 from pathlib import Path
 from typing import Sequence
@@ -32,8 +33,8 @@ from typing import Sequence
 import numpy as np
 
 from woof.static.buildings import (BUILDING_SOURCES, HeightRaster,
-                                   ProjectionGrid, aggregate,
-                                   gem15_building_rasters,
+                                   ProjectionGrid, TALL_BIN_EDGES,
+                                   aggregate, gem15_building_rasters,
                                    rasterize_footprints, read_footprints,
                                    utm_raster, write_product)
 
@@ -202,7 +203,9 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                            min_area_m2: float = 200.0,
                            grid_note: str = "", urlopen=None, index=None,
                            overture: str | None = None,
-                           overture_filesystem=None
+                           overture_filesystem=None,
+                           overture_parts: bool | None = None,
+                           tall_bins: bool = False
                            ) -> tuple[Path, dict]:
     """Write the buildings product of one WRF domain (``grid``, a
     :class:`woof.static.projection.ProjectedGrid`) to ``output``.
@@ -216,7 +219,16 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
     ``overture`` (a release id or ``"latest"``) first fetches the Overture
     Maps buildings under the domain plus a halo into ``cache_root`` (see
     :mod:`woof.static.overture`) and adds them as an ``overture`` file;
-    its provenance sidecar goes into the receipt.
+    its provenance sidecar goes into the receipt.  ``overture_parts`` also
+    fetches the ``building_part`` rows and burns them as a layer that
+    replaces the buildings beneath it (see :func:`rasterize_footprints`), so
+    towers keep their setbacks, crowns and spires.  ``None`` (the default)
+    follows ``overture``: on whenever Overture is fetched; ``False`` keeps
+    the buildings-only product of earlier releases; ``True`` needs
+    ``overture``.  ``tall_bins``
+    keeps 20 m height bins from 300 to 600 m (:data:`TALL_BIN_EDGES`) so a
+    crown or mast above 300 m is not averaged into one 300-400 m bin; off
+    by default (the product keeps the default 47 bins).
     """
     model = ProjectionGrid(grid)
     receipt = {"grid": dict(nx=model.nx, ny=model.ny, dx=model.dx, dy=model.dy)}
@@ -227,18 +239,25 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                   resolution_m=resolution_m, storey_height_m=storey_height_m,
                   default_height_m=default_height_m, min_area_m2=min_area_m2,
                   grid_note=grid_note, urlopen=urlopen, index=index,
-                  overture=overture, overture_filesystem=overture_filesystem)
+                  overture=overture, overture_filesystem=overture_filesystem,
+                  overture_parts=overture_parts, tall_bins=tall_bins)
 
 
 def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
            cache_root, offline, resolution_m, storey_height_m,
            default_height_m, min_area_m2, grid_note, urlopen, index,
-           overture, overture_filesystem, post=None):
+           overture, overture_filesystem, overture_parts=None,
+           tall_bins=False, post=None):
     """The model-independent part of a product build: heights from GEM-15
     and footprints over ``bbox`` (lon/lat), aggregated onto ``model``.
     ``fetch_box`` is the Overture request box (``bbox`` plus a halo);
     ``post`` may rewrite the aggregated morphology before it is written."""
     footprints = list(footprints)
+    if overture_parts is None:
+        overture_parts = overture is not None
+    if overture_parts and overture is None:
+        raise ValueError("overture_parts needs overture (a release id or "
+                         "'latest')")
     if not gem15 and not footprints and overture is None:
         raise ValueError("nothing to build from: give footprint files "
                          "(--footprints, --overture), or leave GEM-15 on")
@@ -262,6 +281,12 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
             filesystem=overture_filesystem)
         footprints.append((got, "overture"))
         receipt["overture"] = sidecar
+        if overture_parts:
+            # The same release as the buildings just fetched (or cached).
+            part_path, part_side = fetch_overture_buildings(
+                fetch_box, root / "overture", release=sidecar["release"],
+                offline=offline, filesystem=overture_filesystem, parts=True)
+            receipt["overture_parts"] = part_side
     windows: list[HeightRaster] = []
     if gem15:
         from woof.static import gem15 as g15
@@ -298,6 +323,10 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
                 "(footprints much smaller than it are lost or grown to a "
                 "pixel) or build the product for a smaller domain")
         rasters, files = [], []
+        part_fps, part_crs = [], None
+        if overture_parts:
+            part_fps, part_crs = _read_in_box(Path(part_path), "overture",
+                                              bbox)
         for path, source in footprints:
             fps, crs = _read_in_box(Path(path), source, bbox)
             medians = (_ndsm_medians_for(fps, crs, windows, resolution_m)
@@ -306,12 +335,14 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
             # gave shows on the lattice (rasterize_footprints decides).
             burnt, burn = rasterize_footprints(
                 fps, crs, like, storey_height_m=storey_height_m,
-                default_height_m=default_height_m, ndsm_medians=medians)
+                default_height_m=default_height_m, ndsm_medians=medians,
+                parts=part_fps, parts_crs=part_crs)
             rasters.append(burnt)
             files.append(dict(burn, file=Path(path).name, source=source,
                               crs=str(crs)))
         receipt["footprint_files"] = files
-    morph = aggregate(rasters, model)
+    morph = (aggregate(rasters, model, bin_edges=TALL_BIN_EDGES) if tall_bins
+             else aggregate(rasters, model))
     if post is not None:
         morph = post(morph, receipt)
     path = write_product(output, morph, grid_note=grid_note,
@@ -360,7 +391,9 @@ def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
                         min_area_m2: float = 200.0, grid_note: str = "",
                         urlopen=None, index=None,
                         overture: str | None = None,
-                        overture_filesystem=None) -> tuple[Path, dict]:
+                        overture_filesystem=None,
+                        overture_parts: bool | None = None,
+                        tall_bins: bool = False) -> tuple[Path, dict]:
     """Write the ``(1, nCells)`` buildings product of a hex mesh to ``output``.
 
     ``mesh`` is a :class:`woof.hex.mesh.Mesh` (MPAS names in ``arrays``,
@@ -376,6 +409,9 @@ def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
     mesh's open edge free of obstacles (the run's own mask would ignore them
     anyway).  The product records the mesh's identity, so another mesh of the
     same size is refused at attach time.
+
+    ``overture_parts`` and ``tall_bins`` are those of
+    :func:`build_domain_buildings` (parts follow ``overture`` by default).
 
     ``bbox`` is a :class:`woof.static.highres_fetch.FootprintBBox`.
     """
@@ -453,6 +489,7 @@ def build_hex_buildings(mesh, output, *, bbox=None, halo_cells: float = 2.0,
                   default_height_m=default_height_m, min_area_m2=min_area_m2,
                   grid_note=grid_note, urlopen=urlopen, index=index,
                   overture=overture, overture_filesystem=overture_filesystem,
+                  overture_parts=overture_parts, tall_bins=tall_bins,
                   post=place)
 
 
@@ -496,6 +533,19 @@ def _arguments(parser) -> None:
                              "into --cache; RELEASE is a release id or "
                              "latest (the default when given bare); "
                              "combines with --footprints")
+    parser.add_argument("--overture-parts",
+                        action=argparse.BooleanOptionalAction, default=None,
+                        help="with --overture, also fetch Overture's "
+                             "building_part rows and let them replace the "
+                             "building rows beneath them, so towers keep "
+                             "setbacks, crowns and spires (default: on "
+                             "with --overture; --no-overture-parts keeps "
+                             "the buildings-only product)")
+    parser.add_argument("--tall-bins", action="store_true",
+                        help="20 m height bins from 300 to 600 m (and 800, "
+                             "1000 m) instead of one 300-400 m bin, so "
+                             "tower crowns and masts keep their own "
+                             "heights (default off)")
     parser.add_argument("--no-gem15", action="store_true",
                         help="do not read GEM-15: heights then come from "
                              "the footprints' own attributes or storeys "
@@ -576,6 +626,7 @@ def _run(args) -> int:
             storey_height_m=args.storey_height,
             default_height_m=args.default_height,
             min_area_m2=args.min_area, overture=args.overture,
+            overture_parts=args.overture_parts, tall_bins=args.tall_bins,
             grid_note=f"{args.namelist.name} d{number:02d}")
     except (ValueError, KeyError, OSError, HighresRefusal) as exc:
         # PreparationRefusal (a ValueError) carries its own remedy line.
@@ -618,6 +669,7 @@ def _run_hex(args) -> int:
             storey_height_m=args.storey_height,
             default_height_m=args.default_height,
             min_area_m2=args.min_area, overture=args.overture,
+            overture_parts=args.overture_parts, tall_bins=args.tall_bins,
             grid_note=f"hex mesh {args.hex_mesh.name}")
     except (ValueError, KeyError, OSError, HighresRefusal) as exc:
         print(f"woof buildings: {exc}", file=sys.stderr)
