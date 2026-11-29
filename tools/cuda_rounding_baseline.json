@@ -6391,7 +6391,7 @@
    },
    {
     "file": "woof/hex/cuda_solve_region_v841.py",
-    "sha256": "fb236c119f2bf5c493c259a764688a25c1bc51e3e5f8455c4e4a13b5363b2987"
+    "sha256": "0f757e89808568abb21dda211b846d76e9fc034f603e70fbb1a995379120dc9c"
    },
    {
     "file": "woof/hex/cuda_transport.py",
