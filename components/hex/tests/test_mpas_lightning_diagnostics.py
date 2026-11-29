@@ -6,6 +6,9 @@ fields.  Here:
 * the options resolve (off by default, WRF's defaults), and option 11, iccg_method 4, cldtop_adjustment, PR92 without
   a radar operator, LPI without graupel, and every option on the RRFS fork route are refused by name; the Registry,
   default streams and driver receipt carry the fields only with the option (the off state is pinned by digest);
+* PR92 on WSM6 reads WSM6's own refl10cm_wsm6 (MPAS v8.4.2, wsm6_refl_start_v842) with the run's native constants,
+  word for word, and that operator's dBZ equal the WRF route's refl10cm_wsm6 (woof.core.refl, graded against WRF
+  4.6.1) on the same columns, so the flash words equal the WRF route's launcher fed the WRF route's reflectivity;
 * the mesh columns handed to the WRF route's launcher are WRF's columns (theta*exner, mid-layer heights, layer
   depths, the top memory level, xland, lat/lon in degrees), built here independently with numpy;
 * over several steps, with WRF's activation clock (lightning_start_seconds, lightning_dt), every published word
@@ -62,7 +65,7 @@ def test_options_default_off_and_resolve():
     ({"config_lightning_dt": 60.0}, (), "while config_lightning_option is 0"),
     ({"config_lightning_option": 1, "config_iccg_prescribed_num": 0.0, "config_iccg_prescribed_den": 0.0}, (), "0/0"),
     ({"config_lightning_option": ".true."}, (), "is an integer"),
-    ({"config_lightning_option": 1}, (" config_microp_scheme='mp_wsm6'",), "PR92.*'mp_wsm6'"),
+    ({"config_lightning_option": 1}, (" config_microp_scheme='mp_kessler'",), "PR92.*'mp_kessler'"),
     ({"config_lightning_option": 3}, (" config_microp_scheme='mp_kessler'",), "needs a graupel.*'mp_kessler'"),
 ])
 def test_unavailable_options_are_refused(extra, physics, message):
@@ -72,6 +75,13 @@ def test_unavailable_options_are_refused(extra, physics, message):
 
 def test_lpi_resolves_for_wsm6():
     assert _resolve({"config_lightning_option": 3}, (" config_microp_scheme='mp_wsm6'",)).lightning_diagnostics.option == 3
+
+
+@pytest.mark.parametrize("option", [1, 2])
+def test_pr92_resolves_for_wsm6(option):
+    """WSM6's own radar operator (wsm6_refl_start_v842) feeds PR92 (it was refused before it was on this route)."""
+    config = _resolve({"config_lightning_option": option}, (" config_microp_scheme='mp_wsm6'",))
+    assert config.lightning_diagnostics.option == option
 
 
 def test_rrfs_fork_route_refuses_the_options():
@@ -343,3 +353,86 @@ def test_lightning_is_refused_on_a_multi_rank_mesh(cp):
     owner.halo = object()
     with pytest.raises(ValueError, match="multi-rank"):
         ltng.LightningModule(owner, ltng.LightningConfig(option=3)).setup(_Utils())
+
+
+# ---------------------------------------------------------------------------
+# PR92 on WSM6: the scheme's own radar operator
+# ---------------------------------------------------------------------------
+def _wsm6_constants():
+    """mpas_atmphys_constants.F words in wsm6_v842.NATIVE_CONSTANT_NAMES order (as test_gfs_hydrometeors_f000)."""
+    from woof.hex.mpasphys.wsm6_v842 import NATIVE_CONSTANT_NAMES
+    f = np.float32
+    words = dict(zip(NATIVE_CONSTANT_NAMES, np.array(
+        [9.80616, 1004.5, 1846.4, 287, 461.6, 273.15, f(461.6) / f(287) - f(1), f(287) / f(461.6), 0, 0, 0, 1e-15,
+         2.85e6, 2.5e6, 3.5e5, 1.28, 1000, 4190, 2106, 610.78, 2.49e-6, 4.99e-6, 9.99e-6, 50e-6, 125e-6, 999e-6], f)))
+    words.pop(None, None)
+    return words
+
+
+def _wsm6_owner(cp, cols):
+    """The owner of :func:`_owner` on mp_wsm6, with a hydrostatic-ish pressure (p from exner) and the run's native
+    WSM6 constants in the session's device pools (mpas_atmphys_constants.F words)."""
+    owner = _owner(cp, cols, scheme="mp_wsm6")
+    pressure = (1.0e5 * cols["exner"].astype(np.float64) ** (1004.5 / 287.0)).astype(np.float32)
+    fields = {("diag", "pressure_base"): cp.asarray(np.concatenate([pressure, pressure[:, :1]], axis=-1)),
+              ("diag", "pressure_p"): cp.zeros((NL, NC + 1), dtype=cp.float32)}
+    previous = owner.authority
+    owner.authority = lambda pool, name: fields.get((pool, name)) if (pool, name) in fields else previous(pool, name)
+    owner.session.device_pools = {"constants": _wsm6_constants()}
+    return owner, pressure
+
+
+@pytest.mark.gpu
+def test_wsm6_pr92_reads_wsm6s_own_radar_operator_and_it_is_wrfs(cp):
+    """The module's reflectivity on mp_wsm6 is wsm6_refl_start_v842.radar on the end state (MPAS v8.4.2's
+    refl10cm_wsm6, native constants), word for word; on the same columns that operator equals the WRF route's
+    refl10cm_wsm6 (woof.core.refl.launch_refl10cm_wsm6 with Blahak melting, as WRF), so PR92 on WSM6 identifies the
+    same storms as the WRF route."""
+    from woof.core.refl import launch_refl10cm_wsm6
+    from woof.hex.mpasphys import wsm6_refl_start_v842 as wsm6_start
+    cols = _columns()
+    owner, pressure = _wsm6_owner(cp, cols)
+    module = ltng.LightningModule(owner, ltng.LightningConfig(option=1))
+    module.setup(_Utils())
+    theta, zgrid = cp.asarray(cols["theta"]), cp.asarray(cols["zgrid"])
+    got = cp.asnumpy(module.reflectivity(theta, zgrid))
+    sp = {n: cp.asarray(cols["species"][n]) for n in ("qv", "qr", "qs", "qg")}
+    want = wsm6_start.radar(dict(sp, theta=theta, p=cp.asarray(pressure)), zgrid,
+                            constants=wsm6_start.host_constants(_wsm6_constants()), cp=cp)["refl10cm"]
+    np.testing.assert_array_equal(got.view(np.uint32), cp.asnumpy(want).view(np.uint32))
+    # the WRF route's operator on the same t (theta * (p / p0) ** (rgas / cp), formed as the MPAS operator forms it)
+    pii = ((pressure.astype(np.float64) / 1.0e5) ** (287.0 / 1004.5)).astype(np.float32)
+    t = (cols["theta"] * pii).astype(np.float32)
+    shape = (NL, 1, NC)
+    wrf = cp.zeros(shape, dtype=cp.float32)
+    launch_refl10cm_wsm6(*(cp.asarray(cols["species"][n].reshape(shape)) for n in ("qv", "qr", "qs", "qg")),
+                         cp.asarray(t.reshape(shape)), cp.asarray(pressure.reshape(shape)), wrf)
+    wrf = np.maximum(cp.asnumpy(wrf).reshape(NL, NC), np.float32(-35.0))
+    assert (got > 20.0).any() and (got <= 20.0).any()       # storms and quiet columns both present
+    # word for word (CUDA on the A6000 and Metal): PR92 sees the same storms as the WRF route
+    np.testing.assert_array_equal(got.view(np.uint32), wrf.view(np.uint32))
+
+
+@pytest.mark.gpu
+def test_wsm6_pr92_every_word_equals_the_wrf_routes_launcher(cp):
+    """Option 1 on mp_wsm6, the radar operator not mocked: three steps of the module equal launch_lightning on WRF's
+    columns carrying the WSM6 operator's dBZ (top memory level -35), word for word."""
+    from woof.core.lightning import launch_lightning
+    cols = _columns()
+    owner, _ = _wsm6_owner(cp, cols)
+    config = ltng.LightningConfig(option=1)
+    module = ltng.LightningModule(owner, config)
+    module.setup(_Utils(ltng.NAMES))
+    refl = cp.asnumpy(module.reflectivity(cp.asarray(cols["theta"]), cp.asarray(cols["zgrid"])))
+    fields = {k: cp.asarray(v) for k, v in _wrf_columns(dict(cols, refl=refl), True).items()}
+    want = {name: cp.zeros((1, NC), dtype=cp.float32) for name in ltng.NAMES}
+    spacing = float(np.sqrt(np.mean(cols["area"].astype(np.float64))))
+    for step in range(1, 4):
+        module.begin(step, None)
+        module.update()
+        launch_lightning(fields, want, option=1, method=0, cellcount_method=0, dx=spacing, dy=spacing,
+                         interval=DT, factor=1.0, num=0.0, den=1.0, adjust=0.0, month=1)
+        for name in config.names:
+            np.testing.assert_array_equal(cp.asnumpy(module.out[name]).view(np.uint32),
+                                          cp.asnumpy(want[name]).view(np.uint32), err_msg=f"{name} step {step}")
+    assert (cp.asnumpy(want["ic_flashcount"]) > 0).any()

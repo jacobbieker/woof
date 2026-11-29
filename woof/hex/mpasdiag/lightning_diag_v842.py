@@ -38,8 +38,9 @@ hands over a WRF column, every field with WRF's extra top memory level:
 * ``land`` = ``xland`` (WRF's 1 land / 2 water), ``lat``/``lon`` = ``latCell``/``lonCell`` in degrees on
   (-180, 180] (the IC:CG climatology box of iccg_method 0/2);
 * options 1 and 2 read the 10 cm reflectivity of the step's end state, formed by the scheme's own radar operator
-  (thompson_refl_start_v842.radar: MPAS module_mp_thompson calc_refl10cm, the kernel the microphysics' diagnostics
-  step launches), top memory level -35 dBZ, as the WRF route forms refl_10cm on every lightning step.
+  (Thompson: thompson_refl_start_v842.radar, MPAS module_mp_thompson calc_refl10cm; WSM6: wsm6_refl_start_v842.radar,
+  MPAS mp_wsm6.F90 refl10cm_wsm6 with the run's native WSM6 constants; each the kernel the microphysics'
+  diagnostics step launches), top memory level -35 dBZ, as the WRF route forms refl_10cm on every lightning step.
 
 Timing.  The WRF route folds lightning after each step's microphysics, on the step's end state, when the activation
 clock (``ltngacttime``) falls in [step start, step start + dt]; the clock then advances by ``lightning_dt`` (every
@@ -55,7 +56,7 @@ grid column (WRF's own convention, independent of the column's area).
 
 Refused by name: ``config_lightning_option = 11`` (PR92 on a cumulus scheme's deep-cloud top: the route's Grell-Freitas
 does not publish ``ktop_deep``); options 1 and 2 with microphysics whose radar operator this module does not carry
-(only mp_thompson and mp_thompson_aerosols here; mp_wsm6's operator needs its native constants); option 3 without
+(mp_thompson, mp_thompson_aerosols and mp_wsm6 here; mp_kessler forms no reflectivity on this route); option 3 without
 graupel (mp_kessler, off); ``config_iccg_method = 4`` (held on the WRF route too: WRF's Registry allocates
 ICCG_IN_NUM/DEN with one plane while module_ltng_iccg.F reads twelve); ``config_cldtop_adjustment`` (read only by
 option 11).
@@ -94,8 +95,9 @@ FLASH_NAMES = ("ic_flashcount", "cg_flashcount", "ic_flashrate", "cg_flashrate")
 NAMES = (*FLASH_NAMES, "lpi")
 #: MPAS config_microp_scheme -> WRF mp_physics (woof.lightning_contract's admission reads it)
 MP_PHYSICS = {"mp_thompson": 8, "mp_thompson_aerosols": 28, "mp_wsm6": 6, "mp_kessler": 1}
-#: the schemes whose radar operator options 1 and 2 read (thompson_refl_start_v842.SCHEMES)
-REFLECTIVITY_SCHEMES = ("mp_thompson", "mp_thompson_aerosols")
+#: the schemes whose radar operator options 1 and 2 read (thompson_refl_start_v842.SCHEMES and
+#: wsm6_refl_start_v842.SCHEMES)
+REFLECTIVITY_SCHEMES = ("mp_thompson", "mp_thompson_aerosols", "mp_wsm6")
 #: the schemes that carry graupel for option 3 (woof.lightning_contract.GRAUPEL_PROVIDERS on this route)
 GRAUPEL_SCHEMES = ("mp_thompson", "mp_thompson_aerosols", "mp_wsm6")
 SPECIES = ("qc", "qr", "qi", "qs", "qg")
@@ -328,7 +330,10 @@ class LightningModule:
         return self._latlon
 
     def reflectivity(self, theta, zgrid):
-        """The step's 10 cm reflectivity (nl, nCells), dBZ: the scheme's own calc_refl10cm on the end state."""
+        """The step's 10 cm reflectivity (nl, nCells), dBZ: the scheme's own radar operator on the end state
+        (Thompson's calc_refl10cm, or WSM6's refl10cm_wsm6)."""
+        if self.scheme == "mp_wsm6":
+            return self._reflectivity_wsm6(theta, zgrid)
         from woof.hex.mpasphys.thompson_refl_start_v842 import device_math_source, radar
         cp = self.cp
         if getattr(self, "_maths", None) is None:
@@ -339,6 +344,24 @@ class LightningModule:
         state["theta"] = theta
         state["p"] = cp.add(self._levels("diag", "pressure_base", self.nl), self._levels("diag", "pressure_p", self.nl))
         return radar(state, zgrid, maths=self._maths, cp=cp)["refl10cm"]
+
+    def _reflectivity_wsm6(self, theta, zgrid):
+        """WSM6's refl10cm_wsm6 (MPAS mp_wsm6.F90:2275-2442) on the end state, with the run's native WSM6 constants
+        (rho_a, rho_w, cliq, cpv, ...; wsm6_v842.bind_native reads the same words), temperature
+        theta * (p / p0) ** (rgas / cp) as the microphysics' diagnostics step forms it."""
+        from woof.hex.mpasphys import wsm6_refl_start_v842 as wsm6_radar
+        cp = self.cp
+        if getattr(self, "_wsm6_constants", None) is None:
+            pools = getattr(self.owner.session, "device_pools", None)
+            if pools is None:
+                raise RuntimeError(f"&{GROUP} config_lightning_option = {self.config.option} on mp_wsm6 needs the "
+                                   "native WSM6 constants (the session's device pools)")
+            self._wsm6_constants = wsm6_radar.host_constants(pools["constants"])
+        zero = cp.zeros((self.nl, self.nc), dtype=cp.float32)
+        state = {n: (self._scalar(n) if self._scalar(n) is not None else zero) for n in ("qv", "qr", "qs", "qg")}
+        state["theta"] = theta
+        state["p"] = cp.add(self._levels("diag", "pressure_base", self.nl), self._levels("diag", "pressure_p", self.nl))
+        return wsm6_radar.radar(state, zgrid, constants=self._wsm6_constants, cp=cp)["refl10cm"]
 
     # -- the per-step fold ------------------------------------------------------------------------------
     def begin(self, step, when):
