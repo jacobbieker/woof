@@ -1,5 +1,5 @@
-"""The lane ledger: which F1 (dycore) and F6 (radiation, solar) lanes carry
-to WRF v4.8.1 unchanged.
+"""The lane ledger: which F1 (dycore), F3 (cumulus) and F6 (radiation,
+solar) lanes carry to WRF v4.8.1 unchanged.
 
 Breakage prevented: a lane re-pinned to 4.8.1 that cites a file the 4.8.1
 pin does not hold, a re-pinned lane whose cited files differ from its pin in
@@ -96,3 +96,16 @@ def test_the_radiation_lanes_hold_only_for_the_older_sun_or_the_guards():
                  "tools/gsfcsw_wrf461_oracle", "tools/flg_wrf461_oracle",
                  "tools/cam_wrf461_oracle"):
         assert LEDGER[lane]["verdict"] == "re-pinned 4.8.1", lane
+
+
+def test_an_inert_hit_is_declared_and_still_changed():
+    for lane, row in LEDGER.items():
+        declared = lanes.INERT_HITS.get(lane, {})
+        assert set(row["inert_changed_routines"]) <= set(declared), lane
+        for hit, spec in row["inert_changed_routines"].items():
+            # The reason and the 4.8.1 code it was read from, as declared.
+            assert spec == declared[hit], (lane, hit)
+    # gdinit's change (P5) is restart-only; the GD lane starts cold.
+    gd = LEDGER["tools/gd_wrf461_oracle"]
+    assert gd["verdict"] == "re-pinned 4.8.1"
+    assert "phys/module_cu_gd.F:gdinit" in gd["inert_changed_routines"]

@@ -116,8 +116,48 @@ F6_LANES = {
     "tools/wrfsolar_eps_wrf471_oracle": "4.7.1",
 }
 
+#: The F3 lanes (cumulus and shallow convection) of WRF-4.8.0-PLAN.md, as
+#: that table lists them (gfs_pbl_wrf461_oracle included).  4.8.1 changes
+#: one cumulus routine, module_cu_gd.F gdinit (P5, restart only).
+F3_LANES = {
+    "tools/bmj_wrf461_oracle": "4.6.1",
+    "tools/cammgmp_wrf461_oracle": "4.6.1",
+    "tools/camzm_wrf461_oracle": "4.6.1",
+    "tools/fog_kfeta_wrf471": "4.7.1",
+    "tools/g3_wrf461_oracle": "4.6.1",
+    "tools/gd_wrf461_oracle": "4.6.1",
+    "tools/generate_kf_lutab.py": "4.6.1",
+    "tools/gf_wrf461_oracle": "4.6.1",
+    "tools/gfdleta_wrf461_oracle": "4.6.1",
+    "tools/gfl_873b414": "4.8.0",
+    "tools/gfs_pbl_wrf461_oracle": "4.6.1",
+    "tools/kf_adaptive_wrf471_oracle": "4.7.1",
+    "tools/kf_lutab_oracle.F90": "4.6.1",
+    "tools/kf_old_wrf461_oracle": "4.6.1",
+    "tools/kf_wrf461_oracle": "4.6.1",
+    "tools/kfcup_wrf461_oracle": "4.6.1",
+    "tools/ksas_wrf461_oracle": "4.6.1",
+    "tools/mskf_wrf461_oracle": "4.6.1",
+    "tools/nsas_wrf461_oracle": "4.6.1",
+    "tools/ntiedtke_column_oracle": "4.6.1",
+    "tools/ntiedtke_wrf461_oracle": "4.6.1",
+    "tools/osas_wrf461_oracle": "4.6.1",
+    "tools/sas_wrf461_oracle": "4.6.1",
+    "tools/sas_wrf471_capture": "4.7.1",
+    "tools/shallow_wrf471_aot_check.py": "4.7.1",
+    "tools/shallow_wrf471_capture.py": "4.7.1",
+    "tools/shallow_wrf471_compare.py": "4.7.1",
+    "tools/shallow_wrf471_frames.py": "4.7.1",
+    "tools/shallow_wrf471_nscv_witness.F90": "4.7.1",
+    "tools/shallow_wrf471_nscv_witness.py": "4.7.1",
+    "tools/shallow_wrf471_replay.py": "4.7.1",
+    "tools/shallow_wrf471_timed_go.py": "4.7.1",
+    "tools/tiedtke_wrf461_oracle": "4.6.1",
+    "tools/uwshcu_wrf461_oracle": "4.6.1",
+}
+
 #: Every ledger lane, with its family.
-FAMILIES = {"F1": F1_LANES, "F6": F6_LANES}
+FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F6": F6_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
@@ -341,6 +381,29 @@ BUILT_481 = {
                                  "WRF 4.8.1 serial build (P2, S13 carried "
                                  "as solar_generation=wrf_480)",
 }
+#: Changed routines a lane reaches only through a branch 4.8.1 did not
+#: change, by lane, with the reason and the sha256 of the routine's 4.8.1
+#: code (comments stripped) the reason was read from.  A hit is inert only
+#: while that code is unchanged, so a later edit to the routine holds the
+#: lane again.  A lane whose every hit is inert is re-pinned; the hits are
+#: kept as ``inert_changed_routines``.
+INERT_HITS = {
+    "tools/gd_wrf461_oracle": {
+        "phys/module_cu_gd.F:gdinit": {
+            "why": ("P5 moves the APR_* zeroing under IF (.NOT. restart); the "
+                    "lane starts from gdinit's restart = .false. state "
+                    "(run_gd.F90:101), where 4.8.0 and 4.8.1 zero the same "
+                    "fields"),
+            "code_sha256_481": "a33a156b184222a0ae37e8518c34657a2f2ef2d83f4746732dc280a7bcbcf01f",
+        },
+    },
+}
+
+
+def _code_sha(index: TreeIndex, hit: str) -> str | None:
+    rel, name = hit.rsplit(":", 1)
+    body = index.defs.get((rel, name))
+    return None if body is None else hashlib.sha256(body.encode()).hexdigest()
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")
 
@@ -387,6 +450,10 @@ def build(trees: dict[str, Path]) -> dict:
         pin_changed = changed.get(pin, {})
         hits = {f"{rel}:{name}": pin_changed[rel, name]
                 for rel, name in sorted(exercised & set(pin_changed))}
+        inert = {hit: spec for hit, spec in INERT_HITS.get(lane, {}).items()
+                 if hit in hits
+                 and _code_sha(index["4.8.1"], hit) == spec["code_sha256_481"]}
+        hits = {hit: why for hit, why in hits.items() if hit not in inert}
         hold = FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
         if lane in BUILT_481:
             verdict, hold = "built 4.8.1", None
@@ -400,6 +467,7 @@ def build(trees: dict[str, Path]) -> dict:
                        "whole_model": WHOLE_MODEL.get(lane),
                        "named_routines": sorted(named),
                        "exercised_changed_routines": hits,
+                       "inert_changed_routines": inert,
                        "files": files}
     return {"schema": "woof.wrf481-lanes.v1",
             "meaning": ("A lane is re-pinned to WRF 4.8.1 when no routine it "

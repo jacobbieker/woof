@@ -809,6 +809,19 @@ Notes on the 1.1.7 sync:
   refuses at import. `tools/wrf480_solar_replay` now also runs against the
   strict 4.8.1 build's own `radconst` and `calc_coszen`. It is 0 of
   257,248,756 words different on CUDA, in exact mode and by default.
+  Cumulus has one 4.8.1 change: Grell-Devenyi (`cu_physics = 93`) no
+  longer zeroes its APR_* accumulators on a restart. WOOF-ArWen's restart
+  already carries them, and they are restart-only fields that nothing else
+  reads, so no engine change is needed. Of the 34 cumulus and shallow
+  convection lanes, 21 are re-pinned to 4.8.1. The Grell-Devenyi lane is one
+  of them: its cases start cold, where 4.8.0 and 4.8.1 zero the same
+  fields. The strict 4.8.1 build's own `module_cu_gd.o` reproduces the
+  committed oracle answers byte for byte, and the CUDA kernel matches them
+  at 0 ULP in exact mode and by default. The other 13 lanes are held. GF
+  stays the `cu_gf_version = "wrf_461"` referee, because 4.8.0 replaced GF
+  with GFL. CAM-ZM, CAM-MGMP and UW shallow name `phy_init`, and some
+  routines it calls changed after 4.6.1. Nine cite no WRF file that the
+  ledger can compare.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
