@@ -201,13 +201,16 @@ def wrf_reference_receipt(cfg) -> dict:
 #: APR_* (gd_sfc), as 4.8.1 does, and APR_* are restart-only Registry state
 #: (io "r") that only accumulate into themselves.  WOOF writes them to
 #: history as read-only diagnostics; no physics term or tendency reads them.
+#: P6 (HAILCAST's
+#: icefactor divisor 7.) is ``hailcast_version = "wrf_481"``, selectable
+#: beside the default operational-HRRR stone (which, like WRF 4.6.1,
+#: divides by 5.), and P7 (bl_fogdes's upwind settling flux) is
+#: ``fogdes_version``, default ``"wrf_481"``.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
     "P3": "Shin-Hong PBL restructure, MMM-physics 20261118 (P5b)",
     "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
-    "P6": "HAILCAST icefactor divisor (P3)",
-    "P7": "fog deposition gravitational settling flux (P3)",
     "P8": "NSSL two-moment microphysics (P3b)",
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
     "P10": "UDM rain sedimentation (P3)",

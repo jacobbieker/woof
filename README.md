@@ -856,6 +856,26 @@ Notes on the 1.1.7 sync:
   sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
   MYNN start-up code that changed in 4.7.1 or 4.8.0. Nine cite no WRF file
   that the ledger can compare.
+  The 4.8.1 physics fixes P6 and P7 are in. P6 is HAILCAST's ice factor,
+  which 4.8.1 divides by 7 where 4.6.1 divided by 5.
+  `hailcast_version = "wrf_481"` selects it, generated from the 4.8.1 Fortran
+  like the other two stone models. Its libm calls use the referee's float
+  and double routines, so it matches its gfortran oracle word for word in
+  exact mode on CUDA and Metal. The default stays `wrf_39_noaa`, the
+  operational HRRR stone, which divides by 5. The hex MPAS diagnostic
+  defaults to `wrf_481`.
+  Hex MPAS runs that enable HAILCAST without naming a version now get
+  `wrf_481` (was `wrf_461`), and the state carries no version, so there is no
+  restart guard.
+  P7 is the fog settling flux under `grav_settling`
+  1 or 2: 4.8.1 settles the layer above each interface (upwind) where
+  4.7.1 and 4.8.0 used the two layers' mean. `fogdes_version = "wrf_481"`
+  is the default, and `"wrf_471"` keeps the older form. Inputs from an older
+  real.exe select `"wrf_471"` automatically. Both generations are word-exact
+  against their WRF release on CUDA and Metal
+  (`tools/fogdes_wrf461_oracle`, now built for 4.6.1 and 4.8.1).
+  The surface FogDES change in 4.7.1 (land-use categories read from MMINLU)
+  was already in.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

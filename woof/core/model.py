@@ -1050,6 +1050,11 @@ def restart_identity_payload(exp) -> dict:
         if (run.get("bl_pbl_physics", 0) not in (8, 17)
                 or run.get("boulac_generation", "wrf_471") == "wrf_471"):
             run.pop("boulac_generation", None)
+        # WRF 4.8.1's fog settling (P7): absent unless grav_settling reads
+        # it, and at wrf_471, what every earlier header ran.
+        if (not run.get("grav_settling", 0)
+                or run.get("fogdes_version", "wrf_471") == "wrf_471"):
+            run.pop("fogdes_version", None)
         # Headers before this selector ran TEMPO v3.0.3 (no hail switch).
         if (run.get("mp_physics", 0) != 900
                 or run.get("tempo_version", "v3.0.3") == "v3.0.3"):
