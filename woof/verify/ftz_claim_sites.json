@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6894,
+  "site_count": 6895,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6827
+    "prose": 6828
   },
   "sites": [
     {
@@ -15925,7 +15925,7 @@
     },
     {
       "file": "tests/test_gsfcsw_columns.py",
-      "line": 25,
+      "line": 47,
       "kind": "prose",
       "anchor": "assert module_options('gsfcsw') == ('-std=c++17','--fmad=false','--ftz=false')",
       "anchor_sha256": "5ead6fb632197438501bd3399efa4809fa2c19de57eab0e5d83ec326d5c6eac6",
@@ -18114,7 +18114,7 @@
     },
     {
       "file": "tests/test_kfcup_column_oracle.py",
-      "line": 91,
+      "line": 104,
       "kind": "prose",
       "anchor": "assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')",
       "anchor_sha256": "7adec9fa4f4b6b07a01fe7401fb6625da969609b466f5fb8879aa5e63bc8e40b",
@@ -18125,7 +18125,18 @@
     },
     {
       "file": "tests/test_kfcup_column_oracle.py",
-      "line": 95,
+      "line": 106,
+      "kind": "prose",
+      "anchor": "assert module_options('kfcup') == ('-std=c++17','--fmad=true','--ftz=false')",
+      "anchor_sha256": "747f0f590c5e495135b6b7e91f904456c3c07d2a56a3f7e37a109ccde8a33e33",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kfcup_column_oracle.py",
+      "line": 110,
       "kind": "prose",
       "anchor": "def test_kfcup_history_preserves_subnormal_rounding():",
       "anchor_sha256": "35c014a52bde1fd581df563e94ea25d0663d6862e6dc4468c26383d4751dcfe9",
@@ -18136,7 +18147,7 @@
     },
     {
       "file": "tests/test_kfcup_column_oracle.py",
-      "line": 100,
+      "line": 115,
       "kind": "prose",
       "anchor": "# 3 units of the least positive subnormal, divided by two, ties to 2.",
       "anchor_sha256": "ba48618cb3c0bd0e50ac547f00218e5dbb579aa624e4bd112082cf01ac682d6f",
@@ -18147,7 +18158,7 @@
     },
     {
       "file": "tests/test_kfcup_cuda_oracle.py",
-      "line": 89,
+      "line": 99,
       "kind": "prose",
       "anchor": "def test_cuda_kfcup_default_route_preserves_subnormal_rounding():",
       "anchor_sha256": "68da7b8c5e81724845de22ad96a30c3b3bb78ece1b386eccffc95eaffd1e11e2",
