@@ -1532,8 +1532,18 @@ def run_slot(call):
     packet = call.pools["mynn_v842"]
     provider, driver = packet["provider"], packet["driver"]
     fields = packet["arguments"]
-    errors = driver.run(fields, packet["constants"], options=MynnOptions.from_namelist(call.options),
+    options = MynnOptions.from_namelist(call.options)
+    # WOOF-only WRF-Solar EPS (wrfsolar_eps_v842, config_pert_mynn): WRF's Add_/Remove_multi_perturb_pbl_
+    # pair around the MYNN driver (module_pbl_driver.F:2334-2435) on the driver's arguments.
+    eps_pair = None
+    if getattr(getattr(provider, "session", None), "wrfsolar_eps", None) is not None:
+        from .wrfsolar_eps_v842 import mynn_pair
+        eps_pair = mynn_pair(provider.session, tkeadvect=bool(options.tkeadvect))
+    eps_saved = None if eps_pair is None else eps_pair[0](fields)
+    errors = driver.run(fields, packet["constants"], options=options,
                         corrections=getattr(call, "corrections", frozenset()))
+    if eps_pair is not None:
+        eps_pair[1](fields, eps_saved)
     if getattr(provider, 'wind_farm', None) is not None:
         from ..wind_farm import apply_native
         apply_native(provider, fields)

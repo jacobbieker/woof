@@ -131,7 +131,7 @@ from woof.config import (CORRECT_MODE_RESTART_BREAK_NOTICE, P3_MP_PHYSICS,
                           MIX_ISOTROPIC_RESTART_BREAK_NOTICE,
                           TERRAIN_CLOCK_PINNED_RESTART_NOTICE,
                           TERRAIN_CLOCK_RESTART_BREAK_NOTICE,
-                          MULTI_PERTURB_RUN_DEFAULTS,
+                          MULTI_PERTURB_ALL_RUN_DEFAULTS,
                           radiation_scheme_ids)
 from woof.supervisor import _fsync_directory, fsync_file, unique_temp_path
 from woof.correct_mode import (CORRECTION_KEYS as _CORRECTION_KEYS,
@@ -3435,7 +3435,7 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # WRF-Solar EPS (multi_perturb and its pert_* keys): each at its WRF
     # Registry default is every earlier header.  Moved, they are physics
     # and stay in the digest.
-    for key, default in MULTI_PERTURB_RUN_DEFAULTS.items():
+    for key, default in MULTI_PERTURB_ALL_RUN_DEFAULTS.items():
         if key in values and values[key] == default:
             values.pop(key, None)
     if not values.get("scalar_pblmix", 0):
@@ -3622,6 +3622,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # which every earlier header ran.
     if values.get("pd_adv_west_courant", False) is False:
         values.pop("pd_adv_west_courant", None)
+    # WRF-Solar EPS's Deng w factor (FQ16): absent while off, which every
+    # earlier header ran.
+    if values.get("eps_deng_w_factor", False) is False:
+        values.pop("eps_deng_w_factor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -5922,6 +5926,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'diff_metrics_seam_slope': False,
     'mynn_sfclay_q2_land_cap': False,
     'pd_adv_west_courant': False,
+    'eps_deng_w_factor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -6402,10 +6407,10 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
             default = TERRAIN_DRAG_RUN_DEFAULTS[key]
             stored = default if stored is absent else stored
             live = default if live is absent else live
-        if key in MULTI_PERTURB_RUN_DEFAULTS:
+        if key in MULTI_PERTURB_ALL_RUN_DEFAULTS:
             # Absent is the Registry default (_drop_default_off_run_keys);
             # a moved WRF-Solar EPS key still refuses below.
-            default = MULTI_PERTURB_RUN_DEFAULTS[key]
+            default = MULTI_PERTURB_ALL_RUN_DEFAULTS[key]
             stored = default if stored is absent else stored
             live = default if live is absent else live
         if key in TOPO_RADIATION_RUN_DEFAULTS:
@@ -6641,6 +6646,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "diff_metrics_seam_slope": False,
                           "mynn_sfclay_q2_land_cap": False,
                           "pd_adv_west_courant": False,
+                          "eps_deng_w_factor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

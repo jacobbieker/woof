@@ -7,6 +7,22 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Solar EPS covers every WRF 4.8.1 multiplicative perturbation:
+  `pert_mynn` (MYNN, `bl_pbl_physics = 5`; `qke_adv` under
+  `bl_mynn_tkeadvect`) and `pert_noah` (Noah, `sf_surface_physics = 2`) join
+  `pert_farms`, `pert_deng`, `pert_thom` and `pert_cld3`, and the FARMS,
+  Deng and `icloud = 3` hooks run on the WRF route's own schemes instead of
+  being refused. Each Add/Remove is held word for word to compiled WRF
+  4.8.1 with the pattern injected (`tests/test_wrfsolar_eps_wrf481_oracle.py`;
+  the v4.7.1 record reproduces byte for byte on the v4.8.1 tree). `pert_noah`
+  with `sf_surface_mosaic = 1` is refused (WRF's Remove sits outside the
+  mosaic branch). Hex adds MYNN and Noah seats. New correction
+  `eps_deng_w_factor` (FQ16, default on): WRF's Deng Add scales w by
+  `pert_deng_t`; exact mode keeps it. Ensemble member `m` runs
+  `nens = cfg.nens + m`; `python -m tools.wrfsolar_eps_ensemble` writes and
+  runs N members of one trajectory. With `multi_perturb = 0` nothing new is
+  built or launched.
+
 - The Pixi model environments (`default`, `cuda12`, `mlx`, `cpu`) run on
   free-threaded CPython 3.14t (conda-forge) and set `PYTHON_GIL=0`. The
   standard-CPython environments become `default-gil`, `cuda12-gil`,

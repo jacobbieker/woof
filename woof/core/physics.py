@@ -5500,6 +5500,19 @@ class PhysicsDriver:
         # microphysics_scheme_sr_available (which cites the WRF driver arm
         # per scheme) rather than a literal tuple repeated three times.
         use_scheme_sr = microphysics_scheme_sr_available(self.mp_physics)
+        # WRF-Solar EPS (pert_noah): Add_multi_perturb_lsm_perturbations on
+        # the lowest-level qv and t_phy and on the soil moisture and
+        # temperature, just before CALL lsm (module_surface_driver.F
+        # :2898-2906), so the forcing copies below read the perturbed
+        # values.  Off, nothing here runs.
+        eps_fac = (None if self.multi_perturb is None
+                   else self.multi_perturb.factors("pert_noah"))
+        if eps_fac is not None:
+            from woof.core import wrfsolar_eps as _eps
+            eps_pats = self.multi_perturb.patterns()
+            eps_saved = _eps.noah_add(
+                eps_pats, eps_fac, qv1=atmosphere["qv"][0],
+                t1=atmosphere["temperature"][0], smois=f["smois"], tslb=f["tslb"])
         p_interface = atmosphere["p_interface"]
         sr_scheme = self.microphysics.sr if use_scheme_sr else None
         fused = noah_forcing.device_arrays(
@@ -5559,6 +5572,15 @@ class PhysicsDriver:
                     **hydro)
         if self.noah_myj:
             noah_chklowq_myj(f)
+        if eps_fac is not None:
+            # Remove_ after the LSM and before seaice_noah (:2999-3006), which
+            # reads t_phy and qv_curr: its forcing copies take the restored
+            # values.
+            _eps.noah_remove(
+                eps_pats, eps_fac, eps_saved, qv1=atmosphere["qv"][0],
+                t1=atmosphere["temperature"][0], smois=f["smois"], tslb=f["tslb"])
+            f["sfctmp"][...] = atmosphere["temperature"][0]
+            f["qv1"][...] = atmosphere["qv"][0]
         # Sea ice after lsm, as the surface driver orders them, and before
         # the urban coupling, which reads the surface flux of every column.
         self._run_noah_seaice(cfg, use_scheme_sr,
@@ -6110,6 +6132,19 @@ class PhysicsDriver:
         column_chunk = getattr(self.state, "_mynn_rank_column_chunk", None)
         if column_chunk is None and getattr(self.state, "_tile_buffer", False):
             column_chunk = resolve_mynn_tile_column_chunk(int(cfg.nz), walking=True)
+        # WRF-Solar EPS (pert_mynn): Add_multi_perturb_pbl_perturbations on
+        # th_phy, qv, qc and the TKE MYNN reads (qke_adv under
+        # bl_mynn_tkeadvect), around mynnedmf_driver (module_pbl_driver.F
+        # :1683-1691, :1763-1771).  Off, nothing here runs.
+        eps_fac = (None if self.multi_perturb is None
+                   else self.multi_perturb.factors("pert_mynn"))
+        if eps_fac is not None:
+            from woof.core import wrfsolar_eps as _eps
+            eps_pats = self.multi_perturb.patterns()
+            eps_qke_tmp = _eps.mynn_add(
+                eps_pats, eps_fac, th=atmosphere["theta"], qv=atmosphere["qv"],
+                qc=atmosphere["qc"],
+                qke=f["qke_adv"] if cfg.bl_mynn_tkeadvect else f["qke"])
         out = mynn_pbl_step(
             atmosphere, f, w=self.state.w, dx=cfg.dx,
             delt=self.bldt_seconds, itimestep=itimestep,
@@ -6162,6 +6197,15 @@ class PhysicsDriver:
                     cfg.bl_mynn_gsd41_unsquared_qtke,
                 "bl_mynn_cloud_tendency_form": cfg.bl_mynn_cloud_tendency_form}
                if cfg.bl_mynn_version != "wrf_461" else {}))
+        if eps_fac is not None:
+            _eps.mynn_remove(
+                eps_pats, eps_fac, eps_qke_tmp, th=atmosphere["theta"],
+                qv=atmosphere["qv"], qc=atmosphere["qc"],
+                qke=f["qke_adv"] if cfg.bl_mynn_tkeadvect else f["qke"])
+            if cfg.bl_mynn_tkeadvect:
+                # Remove_'s qke = qke_adv (module_pbl_driver.F:2421)
+                nz_ = atmosphere["qv"].shape[0]
+                f["qke"][:nz_] = f["qke_adv"][:nz_]
         validate_mynn_tendencies(out)
         if self.wind_farm is not None:
             # The turbines (wind_farm_scheme) right after MYNN and BEFORE the

@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -150,6 +150,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the positive-definite transport's west face of a bounded x axis forms its Courant number "
         "in every other face's order, ru*dt/dx/mu, not WRF's (ru/mu)*dt/dx",
         active=lambda get: int(get("moist_adv_opt")) == 1),
+    QuirkCorrection(
+        "eps_deng_w_factor", "wrf", False, True, "shcu_physics = 5 under multi_perturb = 1 and pert_deng",
+        "WRF-Solar EPS's Deng hook perturbs w with pert_deng_w on the way in, as it divides on the way "
+        "out, not with the theta factor pert_deng_t",
+        active=lambda get: (int(get("shcu_physics")) == 5 and int(get("multi_perturb")) == 1
+                            and bool(get("pert_deng")))),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

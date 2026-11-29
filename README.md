@@ -770,7 +770,21 @@ Notes on the 1.1.7 sync:
     RRTMG-family domain under `ghg_input = 1` refuses at import. Hex runs it on its generic column seam (R1), bit for
     bit with the WRF route's adapter on the same columns; a 1 h forecast on
     the `edi-vr` variable-resolution mesh takes 0.184 s/step on CUDA (A6000)
-    and 0.282 s/step on Metal (M3 Max).
+    and 0.282 s/step on Metal (M3 Max);
+  - every WRF-Solar EPS perturbation of WRF 4.8.1 (`multi_perturb = 1`):
+    `pert_farms` (FARMS, `swint_opt = 2`), `pert_deng` (Deng,
+    `shcu_physics = 5`), `pert_thom` (Thompson), `pert_cld3`
+    (`icloud = 3`), `pert_mynn` (MYNN) and `pert_noah` (Noah), each hook's
+    Add/Remove held word for word to compiled WRF 4.8.1 with the pattern
+    injected (`tests/test_wrfsolar_eps_wrf471_oracle.py`,
+    `tests/test_wrfsolar_eps_wrf481_oracle.py`). The same six run on hex's
+    FARMS, Deng, Thompson, cloudiness, MYNN and Noah seats. Member `m` of
+    an ensemble runs `nens = cfg.nens + m`, so member 0 is the
+    single-member run; `python -m tools.wrfsolar_eps_ensemble CONFIG
+    --members N --out DIR [--run]` writes and runs the members of one
+    trajectory. Off, no EPS kernel is built or launched. WRF's Deng Add
+    scales w by `pert_deng_t`; correct mode reads `pert_deng_w`
+    (`eps_deng_w_factor`, FQ16).
 - **WRF 4.8.1 as the reference (in progress).** `wrf_reference` accepts
   `"4.8.1"` (the default), `"4.8.0"` and `"4.7.1"`. The 4.8.1 pin is the
   `v4.8.1` tag commit plus its submodule commits, because the release
@@ -904,15 +918,15 @@ Notes on the 1.1.7 sync:
     turns every one on / off whatever the mode (the hex door takes
     `--quirk-corrections all|none`); a key set false next to `"all"` is
     refused by name, and a key set next to `"none"` wins. On the WRF route
-    the keys are correct-mode findings FQ1-FQ13, so the run receipt's
+    the keys are correct-mode findings FQ1-FQ13 and FQ16, so the run receipt's
     `correct_mode` block names them.
     It covers `gf_deep_rain_evaporation_booking`, `ysu_surface_heat_exner`,
     `mynn_sfclay_psih_zolzt`, `noah_smc_floor_booking`,
     `thompson_rain_snow_closure`, `rrtmg_lw_model_top`,
     `thompson_lamc_updated_rc`, `noah_land_ice_rain_runoff`,
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
-    `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope` and
-    `pd_adv_west_courant` (WRF route);
+    `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
+    `pd_adv_west_courant` and `eps_deng_w_factor` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1018,6 +1032,13 @@ Notes on the 1.1.7 sync:
     WRFPLUS PD TL/AD together; off (exact mode) the face is WRF's word for
     word (finding FQ13). The default build's face never carried WRF's
     order.
+  - `eps_deng_w_factor` (WRF-Solar EPS `pert_deng` with Deng's shallow
+    cumulus, `shcu_physics = 5`, WRF route). WRF's
+    `Add_multi_perturb_shcu_perturbations` scales w by `pert_deng_t`
+    (`module_shallowcu_driver.F:724`) while the Remove reads `pert_deng_w`
+    (`:760`). The option reads `pert_deng_w` in both; off (exact mode) the
+    Add is WRF's (finding FQ16). The hex Deng seat follows
+    `config_physics_mode`.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).

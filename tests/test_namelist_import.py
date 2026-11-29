@@ -2077,7 +2077,6 @@ def test_disabled_stochastic_parameters_do_not_enable_any_scheme(tmp_path):
     # with the fields it would leave unperturbed and the key that set it
     # (2.9.0 stochastic admission: the blanket uncalibrated-spread refusal
     # named no breakage); an unknown key keeps its own answer.
-    ("pert_mynn = .true.", "&stoch pert_mynn = .*no runtime consumer.*would remain unperturbed"),
     ("perturb_bdy = 1", "&stoch perturb_bdy = .*no runtime consumer.*would remain unperturbed"),
     ("unknown_noise = 0", "unmapped key")])
 def test_disabled_parameter_handling_does_not_drop_active_or_unknown_settings(tmp_path, setting, reason):

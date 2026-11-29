@@ -257,6 +257,11 @@ class PreparedEnsembleSession:
         selected = any(getattr(domain.run, f"spp_{name}", 0)
                        for domain in getattr(experiment, "domains", ()) or ()
                        for name in ("conv", "pbl", "lsm"))
+        # WRF-Solar EPS: each member draws its own seeded patterns
+        # (woof.ensemble.wrfsolar_eps_members).
+        from woof.ensemble.wrfsolar_eps_members import eps_active
+        if eps_active(experiment):
+            return True
         provider = self.stochastic_provider
         if provider is None:
             # Native selectors in the prepared configuration bind their own
@@ -331,6 +336,11 @@ class PreparedEnsembleSession:
                 if self.member_roster is not None else inputs if self.input_provider is None else
                 self.input_provider(shared_inputs=inputs, member_id=member, request=self.request))
             member_inputs_by_id[member] = self._configured_member_inputs(prepared)
+        # WRF-Solar EPS: member m runs nens = cfg.nens + m (member 0 is the
+        # single-member run of the same TOML; woof.ensemble.wrfsolar_eps_members).
+        from woof.ensemble.wrfsolar_eps_members import bind_member_inputs
+        member_inputs_by_id = {member: bind_member_inputs(prepared, self.member_order.index(member))
+                               for member, prepared in member_inputs_by_id.items()}
         # Native selectors belong to each original member configuration. An
         # automatic owner preserves off variants while owning active variants.
         if self.stochastic_provider is None and any(

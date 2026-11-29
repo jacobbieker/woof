@@ -8,7 +8,8 @@ import tomllib
 
 import pytest
 
-from woof.config import (MULTI_PERTURB_RUN_DEFAULTS, RunConfig,
+from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS,
+                         MULTI_PERTURB_RUN_DEFAULTS, RunConfig,
                          multi_perturb_refusal)
 from woof.namelist_import import NamelistRefusal, import_namelists
 from test_namelist_import import INPUT_TEXT, WPS_TEXT, _pair
@@ -34,7 +35,7 @@ EPS = (" multi_perturb = 1, 1,\n pert_thom = .true., .true.,\n"
 
 def test_the_keys_are_appended_off_and_keyword_only():
     fields = {f.name: f for f in dataclasses.fields(RunConfig)}
-    for key, default in MULTI_PERTURB_RUN_DEFAULTS.items():
+    for key, default in MULTI_PERTURB_ALL_RUN_DEFAULTS.items():
         assert fields[key].default == default and fields[key].kw_only, key
     assert multi_perturb_refusal(_cfg()) is None
 
@@ -42,11 +43,15 @@ def test_the_keys_are_appended_off_and_keyword_only():
 @pytest.mark.parametrize("kw, words", [
     (dict(pert_thom=True), "without multi_perturb = 1 does nothing"),
     (dict(multi_perturb=1), "every pert_<scheme> switch off"),
-    # 1.1.6: the WRF engine's FARMS, Deng and cal_cldfra3 are upstream's.
-    (dict(multi_perturb=1, pert_farms=True), "carry no WRF-Solar EPS hook"),
-    (dict(multi_perturb=1, pert_deng=True), "carry no WRF-Solar EPS hook"),
+    # each switch needs the scheme its WRF hook sits in
+    (dict(multi_perturb=1, pert_farms=True), "the swint_opt = 2 branch"),
+    (dict(multi_perturb=1, pert_deng=True), "shcu_physics = 5"),
     (dict(multi_perturb=1, pert_thom=True, mp_physics=6), "mp_physics 28 and 8"),
-    (dict(multi_perturb=1, pert_cld3=True), "carry no WRF-Solar EPS hook"),
+    (dict(multi_perturb=1, pert_cld3=True, icloud=1), "icloud = 3"),
+    (dict(multi_perturb=1, pert_mynn=True, bl_pbl_physics=1), "the MYNNPBL case"),
+    (dict(multi_perturb=1, pert_noah=True, sf_surface_physics=1), "sf_surface_physics = 2"),
+    (dict(multi_perturb=1, pert_noah=True, sf_surface_physics=2, sf_surface_mosaic=1),
+     "refused in both modes"),
     (dict(multi_perturb=1, pert_thom=True, use_adaptive_time_step=True), "adpative time step"),
     (dict(multi_perturb=1, pert_thom=True, num_pert_3d=16), "num_pert_3d=16"),
     (dict(multi_perturb=2), "must be 0 or 1"),
@@ -60,14 +65,25 @@ def test_eps_admits_a_wrf_solar_thompson_run():
                                       pert_thom_qv=1.0)) is None
 
 
+@pytest.mark.parametrize("kw", [
+    dict(pert_farms=True, pert_farms_albedo=1.0, swint_opt=2),
+    dict(pert_deng=True, pert_deng_t=1.0, shcu_physics=5),
+    dict(pert_cld3=True, pert_cld3_t=1.0, icloud=3),
+    dict(pert_mynn=True, pert_mynn_qke=1.0, bl_pbl_physics=5),
+    dict(pert_noah=True, pert_noah_smois=1.0, sf_surface_physics=2),
+])
+def test_eps_admits_every_hooked_scheme(kw):
+    assert multi_perturb_refusal(_cfg(multi_perturb=1, **kw)) is None
+
+
 # ---- the restart digest ------------------------------------------------------
 
 def test_restart_digest_drops_the_defaults_and_keeps_a_moved_key():
     from woof.io.restart import _drop_default_off_run_keys
-    values = dict(MULTI_PERTURB_RUN_DEFAULTS)
+    values = dict(MULTI_PERTURB_ALL_RUN_DEFAULTS)
     _drop_default_off_run_keys(values)
-    assert not set(values) & set(MULTI_PERTURB_RUN_DEFAULTS)
-    values = {**MULTI_PERTURB_RUN_DEFAULTS, "multi_perturb": 1}
+    assert not set(values) & set(MULTI_PERTURB_ALL_RUN_DEFAULTS)
+    values = {**MULTI_PERTURB_ALL_RUN_DEFAULTS, "multi_perturb": 1}
     _drop_default_off_run_keys(values)
     assert values == {"multi_perturb": 1}
 

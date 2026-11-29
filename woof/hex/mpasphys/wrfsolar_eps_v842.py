@@ -6,7 +6,7 @@ physics inputs.  The WOOF namelist group ``&wrfsolar_eps`` carries WRF's
 ``&stoch`` multi_perturb keys under MPAS-style names (:data:`OPTIONS`):
 ``config_multi_perturb`` and, per scheme, a switch and its factors.  The
 per-scheme statements are WRF's own drivers' (woof/core/wrfsolar_eps.py,
-every word held to compiled WRF v4.7.1), at the MPAS seats of the same
+every word held to compiled WRF v4.8.1), at the MPAS seats of the same
 schemes:
 
 =====================  =============================================  ==================================
@@ -23,7 +23,21 @@ config_pert_thom       the microphysics slot, mp_thompson and           the driv
                                                                        in WRF
 config_pert_cld3       the cloudiness slot, cld_fraction_thompson      its copies of t and qv
                        (MPAS's cal_cldfra3)
+config_pert_mynn       the PBL slot, bl_mynn (bl_mynn_v842)            the driver's th, qv, qc and qke
+                                                                       (qke_adv under bl_mynn_tkeadvect)
+                                                                       around the MYNN call
+config_pert_noah       the land-surface slot, sf_noah (noah_v842)      the slot's lowest-level qv and t,
+                                                                       smois and tslb around Noah
 =====================  =============================================  ==================================
+
+On the PBL and land-surface seats the pair works on the arrays the slot
+reads and writes, so the Remove step's residue stays in them as in WRF.
+The pattern is constant in height, so Noah's soil layers all read the
+lowest pattern value (WRF reads pattern level k at soil layer k).
+
+Deng's Add_ perturbs w with pert_deng_t in WRF (module_shallowcu_driver.F
+:724, FQ16).  Exact mode (the hex default) keeps it; config_physics_mode =
+'correct' reads pert_deng_w.
 
 On the FARMS, Deng and cloudiness seats the MPAS services read copies of
 the prepared state, so the WRF round trip's residue (the Remove step's
@@ -132,9 +146,6 @@ def resolve(groups: Mapping[str, Mapping[str, Any]]) -> EpsOptions | None:
         return None
     unknown = sorted(set(supplied) - set(OPTIONS))
     if unknown:
-        if any(k.startswith(("config_pert_mynn", "config_pert_noah")) for k in unknown):
-            raise ValueError(f"&{GROUP} {unknown[0]}: WRF-Solar EPS's MYNN and Noah hooks "
-                             "are not ported (woof ports FARMS, Deng, Thompson and icloud = 3)")
         raise ValueError(f"&{GROUP} has no option {unknown[0]!r}; its options are "
                          + ", ".join(OPTIONS))
     values = {}
@@ -187,8 +198,15 @@ def check(config: Any) -> None:
     if "pert_cld3" in o.switches and sel.get("cloudiness") != "cld_fraction_thompson":
         raise ValueError("config_pert_cld3 perturbs cal_cldfra3's t and qv: it needs "
                          "config_radt_cld_scheme = 'cld_fraction_thompson'")
+    if "pert_mynn" in o.switches and sel.get("pbl") != "bl_mynn":
+        raise ValueError("config_pert_mynn perturbs MYNN's inputs (WRF bl_pbl_physics = 5): it "
+                         "needs config_pbl_scheme = 'bl_mynn'")
+    if "pert_noah" in o.switches and sel.get("land_surface") != "sf_noah":
+        raise ValueError("config_pert_noah perturbs Noah's inputs (WRF sf_surface_physics = 2): it "
+                         "needs config_lsm_scheme = 'sf_noah'")
     from .driver_v842 import Backend
-    for slot, needed in (("microphysics", "pert_thom"), ("cloudiness", "pert_cld3")):
+    for slot, needed in (("microphysics", "pert_thom"), ("cloudiness", "pert_cld3"),
+                         ("pbl", "pert_mynn"), ("land_surface", "pert_noah")):
         if needed in o.switches and config.backends.get(slot) != Backend.HEX_CUDA:
             raise ValueError(f"config_{needed} runs inside the {slot} slot's GPU port; put the "
                              f"slot on hex-cuda")
@@ -198,12 +216,15 @@ class MpasMultiPerturb:
     """The STOCHPERT.TBL fields of one MPAS run, (nCellsSolve,) each."""
 
     def __init__(self, options: EpsOptions, mesh, *, dt: float, n_solve: int,
-                 resource=None):
+                 resource=None, w_factor_fix: bool = False):
         import cupy as cp
         from woof.hex.stochastic import (MeshHarmonics, SphericalPattern,
                                          StochasticConfig)
         self.options = options
         self.n_solve = int(n_solve)
+        # correct mode: Deng's w read against pert_deng_w (FQ16; exact mode
+        # keeps WRF's pert_deng_t, module_shallowcu_driver.F:724)
+        self.w_factor_fix = bool(w_factor_fix)
         self.stepsp = eps.stepsp(options.get("spdt"), dt)
         table = eps.load_stochpert_table(options.get("stochpert_tbl"),
                                          num_pert_3d=options.get("num_pert_3d"))
@@ -320,7 +341,7 @@ def deng_inputs(session, *, qv, qc, w):
     import cupy as cp
     pats = p.level_patterns()
     dummy = cp.zeros_like(qv)
-    eps.deng_add(pats, fac, th=dummy, qv=qv, qc=qc, w=w)
+    eps.deng_add(pats, fac, th=dummy, qv=qv, qc=qc, w=w, w_factor_fix=p.w_factor_fix)
 
 
 def thompson_pair(session):
@@ -351,3 +372,69 @@ def cld3_perturb(session, profiles):
     t, qv = eps.cld3_inputs(profiles["t"], profiles["qv"], p.column_grid("TH", nz),
                             p.column_grid("QVAPOR", nz), fac[0], fac[1])
     return {**profiles, "t": t, "qv": qv}
+
+
+def _columns_last(a, what):
+    """[cell, level] Fortran-ordered driver array -> (level, 1, cell) view."""
+    t = a.T
+    if not t.flags.c_contiguous:
+        raise ValueError(f"pert_{what} needs Fortran-ordered [cell, level] driver arrays")
+    return t.reshape(t.shape[0], 1, t.shape[1])
+
+
+def mynn_pair(session, *, tkeadvect):
+    """(add, remove) callables around the MYNN driver call on its [cell,
+    level] arguments (th, sqv, sqc and qke, or qke_adv under
+    bl_mynn_tkeadvect), or None.  As WRF's pbl driver (module_pbl_driver.F
+    :2334-2435) the round trip's residue stays in the arrays, and qke ends
+    as qke_adv under bl_mynn_tkeadvect (:2421)."""
+    p = provider_of(session)
+    fac = None if p is None else p.options.factors("pert_mynn")
+    if fac is None:
+        return None
+    tke = "qke_adv" if tkeadvect else "qke"
+
+    def views(fields):
+        return {k: _columns_last(fields[n], "mynn")
+                for k, n in (("th", "th"), ("qv", "sqv"), ("qc", "sqc"), ("qke", tke))}
+
+    def add(fields):
+        v = views(fields)
+        return eps.mynn_add(p.level_patterns(v["qv"].shape[-1]), fac, **v)
+
+    def remove(fields, saved):
+        v = views(fields)
+        eps.mynn_remove(p.level_patterns(v["qv"].shape[-1]), fac, saved, **v)
+        if tkeadvect:
+            nz = v["qv"].shape[0]
+            q = _columns_last(fields["qke"], "mynn")
+            q[:nz] = v["qke"][:nz]
+    return add, remove
+
+
+def noah_pair(session):
+    """(add, remove) callables around the Noah slot on its level-first
+    (level, cell) qv and t (lowest level) and (soil layer, cell) smois and
+    tslb, or None (module_surface_driver.F:7358-7430)."""
+    p = provider_of(session)
+    fac = None if p is None else p.options.factors("pert_noah")
+    if fac is None:
+        return None
+
+    def views(fields):
+        out = {}
+        for k, n in (("qv1", "qv"), ("t1", "t"), ("smois", "smois"), ("tslb", "tslb")):
+            a = fields[n]
+            if a.ndim != 2 or not a.flags.c_contiguous:
+                raise ValueError("pert_noah needs Noah's contiguous level-first matrices")
+            out[k] = a[0] if k in ("qv1", "t1") else a.reshape(a.shape[0], 1, a.shape[1])
+        return out
+
+    def add(fields):
+        v = views(fields)
+        return eps.noah_add(p.level_patterns(v["qv1"].shape[-1]), fac, **v)
+
+    def remove(fields, saved):
+        v = views(fields)
+        eps.noah_remove(p.level_patterns(v["qv1"].shape[-1]), fac, saved, **v)
+    return add, remove

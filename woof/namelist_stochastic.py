@@ -9,22 +9,26 @@ SUPPORTED_SELECTORS = frozenset({"sppt", "skebs", "stoch_force_opt", "spp",
                                "spp_conv", "spp_pbl", "spp_lsm"})
 #: WRF-Solar EPS (woof/core/wrfsolar_eps.py): RunConfig keys of their own,
 #: imported by :func:`_import_multi_perturb`, not ensemble-door processes.
-EPS_SELECTORS = ("multi_perturb", "pert_farms", "pert_deng", "pert_thom", "pert_cld3")
+EPS_SELECTORS = ("multi_perturb", "pert_farms", "pert_deng", "pert_thom", "pert_cld3",
+                 "pert_mynn", "pert_noah")
 EPS_FACTORS = ("pert_farms_albedo", "pert_farms_aod", "pert_farms_angexp",
                "pert_farms_aerasy", "pert_farms_qv", "pert_farms_qc",
                "pert_farms_qs", "pert_deng_qv", "pert_deng_qc", "pert_deng_t",
                "pert_deng_w", "pert_thom_qv", "pert_thom_qc", "pert_thom_qi",
-               "pert_thom_qs", "pert_thom_ni", "pert_cld3_qv", "pert_cld3_t")
+               "pert_thom_qs", "pert_thom_ni", "pert_cld3_qv", "pert_cld3_t",
+               "pert_mynn_qv", "pert_mynn_qc", "pert_mynn_t", "pert_mynn_qke",
+               "pert_noah_qv", "pert_noah_t", "pert_noah_smois", "pert_noah_tslb")
 #: Emitted only where they leave WRF's Registry default.
 EPS_DEFAULTS = {"multi_perturb": 0, "pert_farms": False, "pert_deng": False,
-                "pert_thom": False, "pert_cld3": False,
+                "pert_thom": False, "pert_cld3": False, "pert_mynn": False,
+                "pert_noah": False,
                 **{key: 0.0 for key in EPS_FACTORS}, "spdt": -1.0,
                 "num_pert_3d": 15, "nens": 1}
 UNSUPPORTED_SELECTORS = frozenset({"rand_perturb", "perturb_bdy",
-    "perturb_chem_bdy", "pert_mynn", "pert_noah"})
+    "perturb_chem_bdy"})
 #: What WRF v4.7.1 does under each selector the engine has no consumer for
 #: (Registry/registry.stoch, registry.bdy_perturb), so the refusal says which
-#: operation would be lost rather than one sentence for all ten.  A row
+#: operation would be lost rather than one sentence for all of them.  A row
 #: leaves this table, and UNSUPPORTED_SELECTORS, when its consumer lands.
 UNSUPPORTED_SELECTOR_OPERATION = {
     "rand_perturb": "WRF fills the RAND_PERT random-pattern array and "
@@ -35,15 +39,6 @@ UNSUPPORTED_SELECTOR_OPERATION = {
     "perturb_chem_bdy": "WRF perturbs the lateral boundaries of chemical "
                         "tracers with the RAND_PERT pattern "
                         "(registry.bdy_perturb:10)",
-    "pert_mynn": "WRF-Solar EPS perturbs MYNN's qv, qc, theta and qke "
-                 "around the PBL scheme (registry.stoch:112, "
-                 "module_pbl_driver.F:1647-1725); woof ports the FARMS, "
-                 "Deng, Thompson and icloud = 3 hooks only",
-    "pert_noah": "WRF-Solar EPS perturbs Noah's qv, theta, soil moisture "
-                 "and soil temperature around the land surface "
-                 "(registry.stoch:117, module_surface_driver.F:2810-2915); "
-                 "woof ports the FARMS, Deng, Thompson and icloud = 3 hooks "
-                 "only",
 }
 assert set(UNSUPPORTED_SELECTOR_OPERATION) == UNSUPPORTED_SELECTORS
 SEED_NOTICE = ("Stochastic physics uses engine keyed Philox and cuFFT, not WRF's "
@@ -114,11 +109,6 @@ def _import_multi_perturb(section, *, max_dom, registry, fix, drop, error):
                         "Registry default; a moved band is not ported")
         if values is not None:
             fix("stoch", key, values, default(key), "the multi_perturb forcing band")
-    for key in ("pert_mynn", "pert_noah"):
-        values = section.entries.get(key)
-        if values is not None and any(bool(v) for v in values):
-            raise error("stoch", key, values,
-                        UNSUPPORTED_SELECTOR_OPERATION[key])
     return out
 
 

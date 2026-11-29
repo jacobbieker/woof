@@ -2505,7 +2505,8 @@ class RunConfig:
     # the clamps).  ``nens`` is WRF's ensemble-member seed label;
     # ``stochpert_tbl`` names the STOCHPERT.TBL ("" is WRF v4.7.1's
     # run/STOCHPERT.TBL) and ``num_pert_3d`` how many of its rows WRF reads
-    # (plus one).  MYNN's and Noah's (pert_mynn, pert_noah) are not ported.
+    # (plus one).  MYNN's and Noah's (pert_mynn, pert_noah) are appended
+    # below, after the 4.8.1 generation keys.
     # Max_domains in WRF except num_pert_3d, nens and the table.  All off
     # by default.  Appended last, keyword-only.
     multi_perturb: int = 0
@@ -2855,6 +2856,39 @@ class RunConfig:
     #: ``wrf_481`` under RUC, never part of the restart identity or the
     #: resume match, because it moves no forecast word.
     ruc_generation: str = _config_field(default="wrf_481", kw_only=True)
+
+    # WRF-Solar EPS's MYNN and Noah perturbations (WRF v4.8.1 &stoch,
+    # Registry/registry.stoch:98-130; woof/core/wrfsolar_eps.py), appended
+    # last, keyword-only, off at WRF's Registry defaults like the EPS block
+    # above.  ``pert_mynn`` wraps MYNN (bl_pbl_physics = 5) in
+    # Add_/Remove_multi_perturb_pbl_perturbations (qv, qc, theta and the TKE
+    # MYNN reads; module_pbl_driver.F:1683-1691, :1763-1771); ``pert_noah``
+    # wraps Noah (sf_surface_physics = 2, sf_surface_mosaic = 0) in
+    # Add_/Remove_multi_perturb_lsm_perturbations (lowest-level qv and t,
+    # soil moisture and temperature; module_surface_driver.F:2898-2906,
+    # :2999-3006).  Max_domains in WRF.
+    pert_mynn: bool = _config_field(default=False, kw_only=True)
+    pert_mynn_qv: float = _config_field(default=0.0, kw_only=True)
+    pert_mynn_qc: float = _config_field(default=0.0, kw_only=True)
+    pert_mynn_t: float = _config_field(default=0.0, kw_only=True)
+    pert_mynn_qke: float = _config_field(default=0.0, kw_only=True)
+    pert_noah: bool = _config_field(default=False, kw_only=True)
+    pert_noah_qv: float = _config_field(default=0.0, kw_only=True)
+    pert_noah_t: float = _config_field(default=0.0, kw_only=True)
+    pert_noah_smois: float = _config_field(default=0.0, kw_only=True)
+    pert_noah_tslb: float = _config_field(default=0.0, kw_only=True)
+
+    # Correction of a WRF 4.8.1 quirk (the WRF-Solar EPS task, 2026-11-29),
+    # appended.  Add_multi_perturb_shcu_perturbations multiplies Deng's w by
+    # (1 + perts_w*pert_deng_t) (module_shallowcu_driver.F:724, the theta
+    # factor) while Remove_ divides by (1 + perts_w*pert_deng_w) (:760), so
+    # pert_deng_w does not set the perturbation Deng sees and any pair of
+    # unequal factors leaves w scaled by their ratio.  True perturbs w with
+    # pert_deng_w both ways; False is WRF's arithmetic word for word.  Read
+    # only where pert_deng runs (multi_perturb = 1, shcu_physics = 5).
+    # Correct-mode finding FQ16: on by default, off in physics.mode = 'exact'.
+    eps_deng_w_factor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -9049,15 +9083,19 @@ def shcu_refusal(cfg) -> str | None:
 
 
 #: The WRF-Solar EPS keys (RunConfig names = WRF &stoch names).
-MULTI_PERTURB_SWITCHES = ("pert_farms", "pert_deng", "pert_thom", "pert_cld3")
+MULTI_PERTURB_SWITCHES = ("pert_farms", "pert_deng", "pert_thom", "pert_cld3",
+                          "pert_mynn", "pert_noah")
 MULTI_PERTURB_FACTORS = (
     "pert_farms_albedo", "pert_farms_aod", "pert_farms_angexp",
     "pert_farms_aerasy", "pert_farms_qv", "pert_farms_qc", "pert_farms_qs",
     "pert_deng_qv", "pert_deng_qc", "pert_deng_t", "pert_deng_w",
     "pert_thom_qv", "pert_thom_qc", "pert_thom_qi", "pert_thom_qs",
-    "pert_thom_ni", "pert_cld3_qv", "pert_cld3_t")
+    "pert_thom_ni", "pert_cld3_qv", "pert_cld3_t",
+    "pert_mynn_qv", "pert_mynn_qc", "pert_mynn_t", "pert_mynn_qke",
+    "pert_noah_qv", "pert_noah_t", "pert_noah_smois", "pert_noah_tslb")
 #: Absent = WRF's Registry default; the checkpoint echo drops them there.
-#: In RunConfig's field order (each switch before its factors).
+#: In RunConfig's field order (each switch before its factors): the EPS
+#: block as it first landed.
 MULTI_PERTURB_RUN_DEFAULTS = {
     "multi_perturb": 0,
     "pert_farms": False, **{k: 0.0 for k in MULTI_PERTURB_FACTORS if k.startswith("pert_farms_")},
@@ -9065,6 +9103,14 @@ MULTI_PERTURB_RUN_DEFAULTS = {
     "pert_thom": False, **{k: 0.0 for k in MULTI_PERTURB_FACTORS if k.startswith("pert_thom_")},
     "pert_cld3": False, **{k: 0.0 for k in MULTI_PERTURB_FACTORS if k.startswith("pert_cld3_")},
     "spdt": -1.0, "num_pert_3d": 15, "nens": 1, "stochpert_tbl": ""}
+#: MYNN's and Noah's switches and factors, appended later as their own
+#: block (RunConfig's field order); absent = WRF's Registry default.
+MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS = {
+    "pert_mynn": False, **{k: 0.0 for k in MULTI_PERTURB_FACTORS if k.startswith("pert_mynn_")},
+    "pert_noah": False, **{k: 0.0 for k in MULTI_PERTURB_FACTORS if k.startswith("pert_noah_")}}
+#: Every WRF-Solar EPS key at its Registry default.
+MULTI_PERTURB_ALL_RUN_DEFAULTS = {**MULTI_PERTURB_RUN_DEFAULTS,
+                                  **MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS}
 
 
 def multi_perturb_refusal(cfg) -> str | None:
@@ -9100,19 +9146,36 @@ def multi_perturb_refusal(cfg) -> str | None:
     if not any(getattr(cfg, k) for k in MULTI_PERTURB_SWITCHES):
         return ("multi_perturb = 1 with every pert_<scheme> switch off: WRF "
                 "only writes the perturbation fields to history, which woof "
-                "does not; switch on pert_farms, pert_deng, pert_thom or "
-                "pert_cld3")
-    # Since the 1.1.6 sync the WRF engine runs upstream's FARMS, Deng and
-    # cal_cldfra3, which carry no EPS hooks; the fork's hooked
-    # transcriptions run on the MPAS lane only (woof.hex.mpasphys
-    # wrfsolar_eps_v842).  Refused by name rather than run unperturbed.
-    unhooked = [key for key in ("pert_farms", "pert_deng", "pert_cld3")
-                if getattr(cfg, key)]
-    if unhooked:
-        return (f"{', '.join(unhooked)}: the WRF engine's FARMS, Deng and "
-                "cal_cldfra3 are upstream's and carry no WRF-Solar EPS hook "
-                "yet; pert_thom runs here, and every switch runs on the MPAS "
-                "lane (woof hex, &wrfsolar_eps)")
+                "does not; switch on pert_farms, pert_deng, pert_thom, "
+                "pert_cld3, pert_mynn or pert_noah")
+    if cfg.pert_farms and int(getattr(cfg, "swint_opt", 0)) != 2:
+        return ("pert_farms perturbs FARMS' inputs (module_radiation_driver.F"
+                ":3052-3082, the swint_opt = 2 branch); got swint_opt = "
+                f"{getattr(cfg, 'swint_opt', 0)}")
+    if cfg.pert_deng and int(getattr(cfg, "shcu_physics", 0)) != 5:
+        return ("pert_deng perturbs Deng's inputs (module_shallowcu_driver.F"
+                ":632-672, shcu_physics = 5); got shcu_physics = "
+                f"{getattr(cfg, 'shcu_physics', 0)}")
+    if cfg.pert_cld3 and int(getattr(cfg, "icloud", 1)) != 3:
+        return ("pert_cld3 perturbs cal_cldfra3's t and qv "
+                "(module_radiation_driver.F:1472-1474, icloud = 3); got "
+                f"icloud = {getattr(cfg, 'icloud', 1)}")
+    if cfg.pert_mynn and int(cfg.bl_pbl_physics) != 5:
+        return ("pert_mynn perturbs MYNN's inputs (module_pbl_driver.F"
+                ":1683-1691, :1763-1771, the MYNNPBL case); got "
+                f"bl_pbl_physics = {cfg.bl_pbl_physics}")
+    if cfg.pert_noah and int(cfg.sf_surface_physics) != 2:
+        return ("pert_noah perturbs Noah's inputs (module_surface_driver.F"
+                ":2898-2906, :2999-3006, sf_surface_physics = 2); got "
+                f"sf_surface_physics = {cfg.sf_surface_physics}")
+    if cfg.pert_noah and int(getattr(cfg, "sf_surface_mosaic", 0)) != 0:
+        return ("pert_noah with sf_surface_mosaic = 1: WRF calls "
+                "Add_multi_perturb_lsm_perturbations only in the "
+                "sf_surface_mosaic = 0 branch (module_surface_driver.F:2898) "
+                "but Remove_ after the branch closes (:2999), on qv, t, soil "
+                "moisture and temperature never perturbed, with saved "
+                "smois_tmp/tslb_tmp never allocated -- undefined in WRF, so "
+                "refused in both modes")
     if cfg.pert_thom and int(cfg.mp_physics) not in (8, 28):
         return ("pert_thom perturbs Thompson's inputs (module_microphysics_"
                 "driver.F:1120-1213, :1314-1381, mp_physics 28 and 8); got "
@@ -10465,9 +10528,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("noah_snow_series_conductivity must be true or false")
     if type(cfg.pd_adv_west_courant) is not bool:
         raise ConfigurationRefused("pd_adv_west_courant must be true or false")
+    if type(cfg.eps_deng_w_factor) is not bool:
+        raise ConfigurationRefused("eps_deng_w_factor must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

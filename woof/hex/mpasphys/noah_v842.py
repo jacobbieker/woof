@@ -3728,7 +3728,13 @@ def bind_native_pools(provider, call):
         if name == 'raincv' and call.options['config_convection_scheme'] == 'off':
             continue
         fields[name] = _native_device_input(provider, pool, native_name)
-    return dict(fields=fields, tables=resources['tables'], level_first=True,
+    eps = {}
+    if getattr(getattr(provider, 'session', None), 'wrfsolar_eps', None) is not None:
+        from .wrfsolar_eps_v842 import noah_pair
+        pair = noah_pair(provider.session)
+        if pair is not None:
+            eps['eps_pair'] = pair
+    return dict(fields=fields, tables=resources['tables'], level_first=True, **eps,
                 start=0, count=provider.session.layout.dimensions['nCellsSolve'],
                 dt_pbl=provider['scalar_state']['dt_pbl'],
                 xice_threshold=provider['scalar_state']['xice_threshold'],
@@ -3747,7 +3753,13 @@ def run_slot(call):
                      config_sfc_albedo=call.options['config_sfc_albedo'],
                      microphysics_enabled=call.options['config_microp_scheme'] != 'off',
                      convection_enabled=call.options['config_convection_scheme'] != 'off')
+    # WOOF-only WRF-Solar EPS (wrfsolar_eps_v842, config_pert_noah): WRF's Add_/Remove_multi_perturb_lsm_
+    # pair around Noah (module_surface_driver.F:7358-7430) on the slot's level-first fields.
+    eps_pair = arguments.pop('eps_pair', None)
+    eps_saved = None if eps_pair is None else eps_pair[0](arguments['fields'])
     status = run_mpas_surface(**arguments)
+    if eps_pair is not None:
+        eps_pair[1](arguments['fields'], eps_saved)
     if status.size:
         import cupy as cp
         from .deferred_checks_v842 import defer

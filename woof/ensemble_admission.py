@@ -34,9 +34,11 @@ IMPLEMENTED_RANDOM_SELECTORS = frozenset({
     "sppt", "skebs", "stoch_force_opt", "spp", "spp_conv", "spp_pbl", "spp_lsm",
     # WRF-Solar EPS (woof/core/wrfsolar_eps.py): a RunConfig field each,
     # validated by woof.config.multi_perturb_refusal.
-    "multi_perturb", "pert_farms", "pert_deng", "pert_thom", "pert_cld3"})
+    "multi_perturb", "pert_farms", "pert_deng", "pert_thom", "pert_cld3",
+    "pert_mynn", "pert_noah"})
 #: The factors of the implemented pert_* switches, RunConfig fields too.
-IMPLEMENTED_PERT_PREFIXES = ("pert_farms_", "pert_deng_", "pert_thom_", "pert_cld3_")
+IMPLEMENTED_PERT_PREFIXES = ("pert_farms_", "pert_deng_", "pert_thom_", "pert_cld3_",
+                             "pert_mynn_", "pert_noah_")
 RANDOM_SELECTORS = frozenset({
     "sppt", "skebs", "stoch_force_opt", "spp", "spp_conv", "spp_pbl", "spp_lsm",
     "rand_perturb", "multi_perturb", "perturb_bdy", "perturb_chem_bdy",
