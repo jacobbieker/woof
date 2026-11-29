@@ -4470,6 +4470,9 @@ def write_snapshot_netcdf(
             "snow": "kg m^{-2}",
             "snowh": "m",
             "power": "W",
+            # --physics solar_history=1 (woof.hex.solar_sites).
+            "swddir": "W m^{-2}",
+            "swdownc": "W m^{-2}",
             # woof.hex.uh_layers running maxima (written only when the run asks for them).
             "updraft_helicity_max": "m2 s-2",
             "updraft_helicity_max_01": "m2 s-2",
@@ -4483,6 +4486,8 @@ def write_snapshot_netcdf(
             "coszr": "cosine of the solar zenith angle, last radiation call",
             "power": "wind-farm power per cell at the hub-height wind, last "
                      "PBL call (WRF POWER, windfarm_opt = 1)",
+            "swddir": "surface direct-beam shortwave on the horizontal (WRF SWDDIR)",
+            "swdownc": "clear-sky downward shortwave flux at the surface (WRF SWDOWNC)",
         }
         if zgrid_array is not None:
             variable = dataset.createVariable(

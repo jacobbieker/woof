@@ -1,4 +1,5 @@
-"""grav_settling = 1, 2: the device port against WRF v4.6.1's own Fortran.
+"""grav_settling = 1, 2: the device port against WRF v4.6.1's and v4.8.1's
+own Fortran.
 
 The fixture is ``tools/fogdes_wrf461_oracle/build.sh``: WRF's
 ``phys/module_sf_fogdes.F`` and ``phys/module_bl_fogdes.F``, byte-unmodified
@@ -18,6 +19,13 @@ Graded per field, per step, in ULP:
 * RQCBLTEN: 0 ULP at every mass level, including WRF's unchanged top.
 
 A planted one-bit change in a kernel constant must be caught.
+
+The same cases built against WRF v4.8.1 (``FOGDES_RELEASE=4.8.1 build.sh``,
+tests/data/oracles/fogdes_wrf481/: bl_fogdes's upwind single-layer flux,
+the 4.7.1 sf_fogdes that takes MMINLU, and the 4.8.1 referee wrf.exe's own
+objects byte-identical) grade ``fogdes_version = "wrf_481"``; the 4.6.1
+fixture grades ``"wrf_471"`` (4.6.1 = 4.7.1 = 4.8.0 bl_fogdes).  Each
+generation against the other release's fixture must differ.
 """
 from __future__ import annotations
 
@@ -30,14 +38,18 @@ from tests.conftest import requires_gpu
 
 ORACLE = (Path(__file__).resolve().parents[1] / "woof" / "data" / "fogdes"
           / "oracle")
+ORACLE_WRF481 = (Path(__file__).resolve().parent / "data" / "oracles"
+                 / "fogdes_wrf481")
+#: fogdes_version -> the fixture of the WRF release it reproduces.
+ORACLES = {"wrf_471": ORACLE, "wrf_481": ORACLE_WRF481}
 CASES = ("modis20_gs1", "modis21_gs2", "usgs24_gs1", "usgs24_gs2",
          "usgs28_gs2")
 QCGMIN = np.float32(1.0e-8)
 
 
-def _case(name: str) -> dict[str, np.ndarray]:
+def _case(name: str, version: str = "wrf_471") -> dict[str, np.ndarray]:
     from woof.verify.urban_oracle import load_case
-    return load_case(ORACLE / name)
+    return load_case(ORACLES[version] / name)
 
 
 def _ulp(a, b) -> np.ndarray:
@@ -46,7 +58,8 @@ def _ulp(a, b) -> np.ndarray:
                                         np.asarray(b, np.float32)))
 
 
-def run_port(case: dict[str, np.ndarray], *, module=None) -> dict[str, np.ndarray]:
+def run_port(case: dict[str, np.ndarray], *, module=None,
+             version: str = "wrf_471") -> dict[str, np.ndarray]:
     """The port over every recorded step of one oracle case, on the device.
 
     Each step starts from the oracle's recorded cloud water and recorded
@@ -85,7 +98,7 @@ def run_port(case: dict[str, np.ndarray], *, module=None) -> dict[str, np.ndarra
             ivgtyp=ivgtyp, lai=lai, wspd=wspd, vdfg=vdfg, fgdp=fgdp,
             dfgdp=dfgdp, dtbl=dtbl, categories=categories, module=module)
         fog.settling_tendency(grav_settling=gs, qc=qc, dz=dz, vdfg=vdfg,
-                              dqc=dqc, module=module)
+                              dqc=dqc, module=module, version=version)
         out["vdfg"][:, step] = cp.asnumpy(vdfg)
         out["dfgdp"][:, step] = cp.asnumpy(dfgdp)
         out["fgdp"][:, step] = cp.asnumpy(fgdp)
@@ -102,10 +115,11 @@ def top_interface_flux_active(case) -> np.ndarray:
 
 
 @requires_gpu
+@pytest.mark.parametrize("version", sorted(ORACLES))
 @pytest.mark.parametrize("name", CASES)
-def test_surface_fields_match_wrf_bit_for_bit(name):
-    case = _case(name)
-    port = run_port(case)
+def test_surface_fields_match_wrf_bit_for_bit(name, version):
+    case = _case(name, version)
+    port = run_port(case, version=version)
     for field in ("vdfg", "dfgdp", "fgdp"):
         ulp = _ulp(port[field], case[field])
         assert int(ulp.max()) == 0, (name, field, int(ulp.max()),
@@ -113,15 +127,41 @@ def test_surface_fields_match_wrf_bit_for_bit(name):
 
 
 @requires_gpu
+@pytest.mark.parametrize("version", sorted(ORACLES))
 @pytest.mark.parametrize("name", CASES)
-def test_rqcblten_matches_wrf_at_every_mass_level(name):
-    case = _case(name)
+def test_rqcblten_matches_wrf_at_every_mass_level(name, version):
+    case = _case(name, version)
     kte = int(case["kte"])
-    port = run_port(case)["rqcblten"]
+    port = run_port(case, version=version)["rqcblten"]
     wrf = case["rqcblten"][:, :kte, :]
     ulp = _ulp(port, wrf)
     assert int(ulp.max()) == 0, (name, int(ulp.max()),
                                  np.argwhere(ulp > 0)[:5].tolist())
+
+
+@requires_gpu
+def test_each_generation_misses_the_other_releases_fixture():
+    """The discrimination arm: wrf_471 against WRF 4.8.1's fixture, and
+    wrf_481 against WRF 4.6.1's, must each differ in RQCBLTEN."""
+    for version, other in (("wrf_471", "wrf_481"), ("wrf_481", "wrf_471")):
+        missed = 0
+        for name in CASES:
+            case = _case(name, other)
+            kte = int(case["kte"])
+            port = run_port(case, version=version)["rqcblten"]
+            missed += int((_ulp(port, case["rqcblten"][:, :kte, :]) > 0).sum())
+        assert missed > 0, (version, other)
+
+
+def test_the_wrf481_fixture_is_the_pinned_release():
+    """The 4.8.1 fixture records the byte-unmodified WRF v4.8.1 sources and
+    the referee build's objects (FOGDES_RELEASE=4.8.1 build.sh)."""
+    sources = (ORACLE_WRF481 / "SOURCES.sha256").read_text()
+    assert "32ae3720d97796b54ce660d7e685c9ddc620a1ddcee314adf02faa14ac54009a  phys/module_bl_fogdes.F" in sources
+    assert "a44dfbd9cb910edc47239dfbe592e597cbc3a42c887408e3e61e6677a82b3aab  phys/module_sf_fogdes.F" in sources
+    toolchain = (ORACLE_WRF481 / "TOOLCHAIN.txt").read_text()
+    assert "arms: O0 wrfopt wrfexe (byte-identical)" in toolchain
+    assert "release: 4.8.1" in toolchain
 
 
 @requires_gpu
@@ -160,7 +200,7 @@ def test_production_frames():
     frames = {name: int(cp.cuda.driver.funcGetAttribute(
         cp.cuda.driver.CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES,
         module.get_function(name).ptr))
-        for name in ("fogdes_surface", "fogdes_column")}
+        for name in ("fogdes_surface", "fogdes_column", "fogdes_column_wrf481")}
     assert max(frames.values()) <= CHAINED_TRANSLATION_UNIT_FRAMES[
         "fogdes_composed"].max_local_size_bytes, frames
 

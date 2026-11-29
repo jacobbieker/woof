@@ -663,6 +663,9 @@ UPSTREAM_TOKENS = {
     "WRF": "public domain",
     "UPP": "NOAA EMC Unified Post Processor (UPP)",
     "TEMPO": "NCAR/TEMPO",
+    # Noah-MP v5 (UCAR terms, NOTICE section 4).  Cited by file name only;
+    # the port is withheld, so the NOTICE must keep naming it.
+    "NOAHMP_V5": "Noah-MP v5.0 (UCAR)",
 }
 
 #: TEMPO's sources as rw-tempo cites them: the src/module_mp_tempo_*.F90
@@ -708,6 +711,12 @@ _TEMPO = frozenset({"driver.F90", "params.F90", "utils.F90"})
 #: tools/tempo_ref, which the crate reads the records of.  No upstream.
 _FIRST_PARTY_FORTRAN = frozenset({"tempo_ref_driver.F90"})
 
+#: Noah-MP v5 sources (WRF 4.8.1 phys/noahmp, MPAS 8.4.2 physics_noahmp):
+#: NoahmpInitMainMod.F90 and its NoahmpXxxMod.F90 siblings.  UCAR's Noah-MP
+#: terms govern them (NOTICE section 4), so a first-party crate may cite one
+#: for a constant but must not transcribe v5 physics.
+_NOAHMP_V5 = re.compile(r"^Noahmp[A-Za-z0-9]*Mod\.F90$")
+
 _FORTRAN_CITATION = re.compile(r"\b([A-Za-z0-9_]+\.(?:F90|F))\b")
 
 
@@ -734,6 +743,8 @@ def test_every_upstream_a_first_party_crate_transcribes_is_notified() -> None:
             projects.add("TEMPO")
         elif name in {"INITPOST.F", "MDL2P.F", "params.F"}:
             projects.add("UPP")
+        elif _NOAHMP_V5.match(name):
+            projects.add("NOAHMP_V5")
         elif name in _WPS_ONLY:
             projects.add("WPS")
         elif name in _TEMPO or name.startswith("module_mp_tempo"):
