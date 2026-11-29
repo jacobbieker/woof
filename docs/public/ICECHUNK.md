@@ -28,7 +28,40 @@ Each history directory gains `icechunk/d01`, `icechunk/d02`, and so on. Native h
 
 `--icechunk-store /data/stores` or `--icechunk-store s3://bucket/prefix` sets a base. The writer appends relative member and segment directories, then the domain. Intermediate directory names `run`, `history`, `wrfout` and `chain` are omitted. The receipt lists the exact repository URLs, so consumers need not reconstruct the directory layout. A simple `run --outdir run --icechunk-store /data/stores` writes `/data/stores/d01`.
 
-All native numeric fields retain their names, precision, units, grid staggering and level dimensions. There is no interpolation. Native `Time` becomes `time`; static fields also gain `time` so a moving domain keeps each frame's own coordinates. Native character arrays become uint8 character bytes. The derived time coordinate has CF epoch units and a calendar; projected WRF output gains a CF `crs` grid mapping. Original global attributes and field inventories for each frame are retained in the root's `icechunk_output.frames` metadata. A field absent at an intermediate output time has an unwritten fill chunk.
+All native numeric fields retain their values, precision, grid staggering and level dimensions. There is no interpolation. Native `Time` becomes `time`; static fields also gain `time` so a moving domain keeps each frame's own coordinates. Native character arrays become uint8 character bytes. The derived time coordinate has CF epoch units and a calendar; projected WRF output gains a CF `crs` grid mapping. Original global attributes and field inventories for each frame are retained in the root's `icechunk_output.frames` metadata. A field absent at an intermediate output time has an unwritten fill chunk.
+
+## Variable names
+
+A store's arrays have ERA5-style names, the convention planetary-datasets uses for its stores (ARCO-ERA5's names, `planetary_datasets/common/naming.py`): a variable is named for what it is in lower snake case, a single-level field's height leading, and a field on model levels is named for the quantity alone, its levels a dimension. The netCDF history keeps WRF's and MPAS's names.
+
+| Native | Store | Native | Store |
+|---|---|---|---|
+| `T2` | `2m_temperature` | `U`, `V` | `u_component_of_wind`, `v_component_of_wind` |
+| `U10`, `V10` | `10m_u_component_of_wind`, `10m_v_component_of_wind` | `W` | `geometric_vertical_velocity` |
+| `Q2` | `2m_water_vapor_mixing_ratio` | `T` | `perturbation_potential_temperature` |
+| `PSFC` | `surface_pressure` | `QVAPOR` | `water_vapor_mixing_ratio` |
+| `TSK` | `skin_temperature` | `PH`, `PHB` | `perturbation_geopotential`, `base_state_geopotential` |
+| `HGT` | `geopotential_at_surface` | `RAINNC` | `accumulated_total_grid_scale_precipitation` |
+| `XLAT`, `XLONG` | `latitude`, `longitude` | `AFWA_MSLP` | `mean_sea_level_pressure` |
+| hex `theta` | `potential_temperature` | hex `pressure` | `air_pressure` |
+| hex `t2`, `u10` | `2m_temperature`, `10m_u_component_of_wind` | hex `u_zonal` | `u_component_of_wind` |
+
+The full table, for every WRF history field and the hex frame's arrays, is `woof/data/icechunk_names.json` (written by `tools/icechunk_names.py`). A field ERA5 has no name for is named from its WRF description as planetary-datasets names it (`HFX` is `upward_heat_flux_at_the_surface`); a field the table does not know keeps its native name. Every renamed array records its native name in a `source_name` attribute and has a `long_name` and `units`. WRF's `U`, `V`, `U10` and `V10` are grid-relative, and say so with `standard_name` `x_wind` and `y_wind`.
+
+WRF's dimensions are renamed as planetary-datasets renames them: `west_east` `x`, `south_north` `y`, `west_east_stag` `x_staggered`, `south_north_stag` `y_staggered`, `bottom_top` `model_level`, `bottom_top_stag` `model_half_level`, `soil_layers_stag` `soil_level`. Hex cell, edge and level dimensions keep MPAS's names, and so do the mesh coordinates (`latCell`, `lonCell`, in radians).
+
+`HGT` (and hex `ter`) are stored in metres and decode as geopotential: the array carries `scale_factor = 9.80665` and `units = "m**2 s**-2"`. `mask_and_scale=False` reads the metres.
+
+The store's root attribute `variable_names = "woof.icechunk-names/v1"` says the store is named this way. A store without it was written with the native names; a run that resumes into it keeps them, and a writer asked to add native names to a renamed store (or the reverse) refuses. `woof.io.icechunk_names` reads either kind with either set of names:
+
+```python
+from woof.io.icechunk_names import open_history
+
+ds = open_history("run/icechunk/d01")                    # 2m_temperature, x, y ...
+native = open_history("run/icechunk/d01", names="native")  # T2, west_east, south_north ...
+```
+
+`open_history` takes the store's path or an `icechunk.Storage`, `snapshot_id=` or `tag=`, and `xarray.open_zarr` keywords. `era5_view(ds)` and `native_view(ds)` do the same to a dataset already open.
 
 Compression is lossless zstd level 3. Time chunks contain one frame; spatial and vertical chunk sizes come from the table, clipped to each array's dimensions. Keep the same policy when resuming a repository.
 
@@ -45,9 +78,9 @@ repo = icechunk.Repository.open(
 )
 session = repo.readonly_session("main")
 ds = xr.open_zarr(session.store, consolidated=False, mask_and_scale=False)
-# Native model levels and grid dimensions:
-map_field = ds["T"].isel(time=0, bottom_top=0)
-ml_tile = ds["T"].isel(time=0, south_north=slice(0, 64), west_east=slice(0, 64))
+# Model levels and grid dimensions:
+map_field = ds["perturbation_potential_temperature"].isel(time=0, model_level=0)
+t2_tile = ds["2m_temperature"].isel(time=0, y=slice(0, 64), x=slice(0, 64))
 ```
 
 `mask_and_scale=False` preserves the native stored numbers, including integer flags and fill values. Omit it when CF masking and scale decoding are wanted. Coordinates and time still decode normally. For a raw numeric comparison to netCDF, also pass `decode_times=False`. Independent aligned members can be combined with `xr.concat(member_datasets, dim="member")`.

@@ -633,11 +633,12 @@ def _rebind_soil_levels(levels: int) -> None:
 
 def _windfarm_interior_columns(mesh: Any, *, is_regional: bool, physics: Any):
     """The physics columns a wind farm may stand in, or ``None`` with the
-    wind farm off (woof.hex.wind_farm.interior_columns, fitch_wrf)."""
+    wind farm off (woof.hex.wind_farm.interior_columns: fitch_wrf, mav and
+    fitch_legacy)."""
 
     engine = getattr(physics, "engine_physics", None) or {}
-    from woof.hex.wind_farm import interior_columns, wrf_fitch_physics
-    if not wrf_fitch_physics(engine):
+    from woof.hex.wind_farm import cell_wind_farm_physics, interior_columns
+    if not cell_wind_farm_physics(engine):
         return None
 
     return interior_columns(mesh, is_regional=is_regional)
@@ -3380,7 +3381,7 @@ def download_forecast_checkpoint(
             "time_seconds": float(dynamics_tendencies.time_seconds),
         }
     backend_state = backend.restart_state()
-    return {
+    payload = {
         "schema": CHECKPOINT_SCHEMA,
         "step": int(step),
         "label": label,
@@ -3397,6 +3398,12 @@ def download_forecast_checkpoint(
         "atmosphere_fingerprint": fingerprint_atmosphere(driver.atmosphere),
         "backend_fingerprint": proof.fingerprint_nested_arrays(backend_state),
     }
+    if getattr(driver, "obstacles", None) is not None:
+        # woof's obstacle_opt = 1: the settings and the product's sha256, so a restart cannot resume under
+        # other obstacles.  The key exists only when obstacles are attached; an off checkpoint is unchanged.
+        from woof.hex.obstacles import checkpoint_identity
+        payload["obstacles"] = checkpoint_identity(driver)
+    return payload
 
 
 def _seam_leaf_fields(backend_state: Mapping[str, Any]) -> dict[str, np.ndarray]:
@@ -3900,6 +3907,11 @@ def execute_forecast(
     capability = require_cuda(min_compute=(12, 0), cache_dir=images)
     import cupy as cp
 
+    if host.get("obstacles") is not None:
+        # A product built on another mesh is refused before the device upload, by name.
+        from woof.hex.obstacles import preflight_product
+        preflight_product(host["obstacles"], host["prepared"].mesh)
+
     # ``required_free_bytes`` is the forecast door's own admission sum,
     # forwarded so this floor and the door's verdict are one number enforced
     # twice: without it, a card admitted at the door on its OWN measured row
@@ -4013,11 +4025,13 @@ def execute_forecast(
                                                       else float(Fraction(adaptive_restart["elapsed"]))))
         stochastic_restart = checkpoint.get("stochastic")
         obs_nudging_carried = checkpoint.get("obs_nudging")
+        obstacles_carried = checkpoint.get("obstacles")
         del checkpoint
     else:
         restart_gf = None
         adaptive_restart = None
         obs_nudging_carried = None
+        obstacles_carried = None
     time_ledger.emit("prep.device_upload", "begin")
     stack = proof._construct_device_stack(
         host=host,
@@ -4064,6 +4078,11 @@ def execute_forecast(
         (output_root / "obstacles-receipt.json").write_text(
             json.dumps(obstacle_receipt, indent=2, sort_keys=True, default=str) + "\n",
             encoding="utf-8", newline="\n")
+    if cycling is not None and cycling.get("restart_from") is not None:
+        # A restart continues the run the checkpoint was written by: same obstacles (or none), same product bytes.
+        if obstacles_carried is not None or getattr(stack["driver"], "obstacles", None) is not None:
+            from woof.hex.obstacles import check_restart_identity
+            check_restart_identity(stack["driver"], obstacles_carried)
     # --wrf-hydro (woof.wrf_hydro_route): the routing on its own LSM grid through the conservative cell <-> grid
     # exchange (woof.hex.wrf_hydro_hex); returns at once unless the launch asked for it.
     from woof.hex.wrf_hydro_hex import attach_host as attach_wrf_hydro
