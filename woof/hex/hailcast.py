@@ -528,6 +528,11 @@ def attach_mpas(diagnostics: Any, output: Any, *, halo: Any = None, suite_mp: st
     """
     if mode() == "off":
         return None
+    if getattr(diagnostics, "hailcast", None) is not None:
+        # &diagnostics config_hailcast_opt already runs WRF's HAILCAST on this run (mpasdiag.hailcast_diag_v842, which
+        # owns ``diagnostics.hailcast`` and the 'hailcast:' carry words); one HAILCAST per run.  Every rank has the
+        # same config, so every rank returns here and no collective is left half-entered.
+        return {"enabled": False, "reason": "config_hailcast_opt runs WRF's HAILCAST (mpasdiag.hailcast_diag_v842)"}
     try:
         armed = _prepare_mpas(diagnostics, output, halo=halo, suite_mp=suite_mp)
     except Exception as error:  # noqa: BLE001 -- an optional diagnostic never stops the forecast
@@ -694,4 +699,6 @@ def _arm_mpas(diagnostics, output, hail, *, execution, indices, psd):
             return original_resume({k: v for k, v in words.items() if not k.startswith(CARRY)})
 
         diagnostics.resume_accumulators = resume_accumulators
-    diagnostics.hailcast = hail
+    # Not ``diagnostics.hailcast``: that is the &diagnostics config_hailcast_opt module's seat
+    # (resident_output_diagnostics_v842), whose begin/update/compute the writer calls.
+    diagnostics.hex_hailcast = hail
