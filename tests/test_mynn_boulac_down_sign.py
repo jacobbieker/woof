@@ -134,15 +134,23 @@ def test_receipts_say_where_ml1_did_not_reach():
     """WRF 4.7.1/4.8.0 MYNN carries the same downward loop with no build of
     the fix: a correct-mode run on it lists ML1 as uncorrected, never as
     applied.  WRF's own BouLac (8) and k-epsilon (17) PBL carry it too and,
-    from ML1's second key (pbl_boulac_down_sign), are corrected."""
+    from ML1's second key (pbl_boulac_down_sign), are corrected on the
+    WRF 4.6.1 to 4.8.0 generation; WRF 4.8.1 fixed them itself, so at
+    boulac_generation "wrf_481" ML1 is neither applied nor uncorrected."""
     base = dict(nx=8, ny=6, nz=4, dx=1000.0, dy=1000.0, ztop=10000.0,
                 dt=1.0, run_seconds=10.0, moist=True, mp_physics=0)
     correct = correct_mode.resolve("correct").settings
-    for extra in ({"bl_pbl_physics": 5}, {"bl_pbl_physics": 8},
-                  {"bl_pbl_physics": 17}):
+    for extra in ({"bl_pbl_physics": 5},
+                  {"bl_pbl_physics": 8, "boulac_generation": "wrf_471"},
+                  {"bl_pbl_physics": 17, "boulac_generation": "wrf_471"}):
         on = RunConfig(**{**base, **extra}, **correct)
         block = correct_mode.run_receipt({1: on})["domains"]["1"]
         assert "ML1" in block["applied_findings"] and block["uncorrected"] == [], extra
+    for scheme in (8, 17):
+        on = RunConfig(**base, bl_pbl_physics=scheme, **correct)
+        block = correct_mode.run_receipt({1: on})["domains"]["1"]
+        assert "ML1" not in block["applied_findings"], scheme
+        assert block["uncorrected"] == [], scheme
     cfg = RunConfig(**base, bl_pbl_physics=5, bl_mynn_version="wrf_480", **correct)
     block = correct_mode.run_receipt({1: cfg})["domains"]["1"]
     assert "ML1" not in block["applied_findings"]

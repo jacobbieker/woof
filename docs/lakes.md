@@ -52,17 +52,21 @@ Caveats:
 - **The Great Lakes cool too fast.** Over 48 h the CLM lake cools Erie by
   3.3 K where GLSEA shows 1.5 K (2.2 times as fast), and Ontario by 2.9 K
   against 1.0 K (2.9 times). This is WRF's CLM lake behaviour, confirmed
-  against native WRF 4.8.1 (dmpar gfortran build, `sf_lake_physics = 1`, same
-  GFS met_em, same namelist physics, dt 18 s, lake TSK started from woof's
-  initial lake skin temperature): lake mean TSK in C at +0/+12/+24 h is
-  Erie 10.09/8.71/8.03 native against 10.09/8.68/7.99 woof, Ontario
-  10.38/8.84/8.28 against 10.38/8.85/8.28 (GLSEA Erie 10.22/-/9.37, Ontario
-  10.60/-/10.14). Lee precipitation to +26 h agrees too (Erie lee mean 17.1
-  against 17.25 mm, Ontario 12.19 against 12.38 mm, spatial correlation
-  .99-1.0). The native run covers +26 h only (the shared host ran out of
-  memory); `module_sf_lake.F` and the lake call in `module_surface_driver.F`
-  are identical in WRF 4.7.1 and 4.8.1, so the result holds for both. The
-  native run uses RRTMG where woof uses RTE+RRTMGP, and a fixed 18 s step.
+  over the full 48 h against native WRF 4.8.1 (dmpar gfortran build,
+  `sf_lake_physics = 1`, same GFS met_em, same namelist physics, dt 18 s,
+  lake TSK started from woof's initial lake skin temperature). Lake mean TSK
+  in C at +0/+24/+48 h: Erie 10.09/8.03/6.85 native against 10.09/7.99/6.76
+  woof, Ontario 10.38/8.28/7.49 against 10.38/8.28/7.48 (GLSEA Erie
+  10.22/9.37/8.71, Ontario 10.60/10.14/9.57). Against MRMS the native run
+  scores like woof's `--lakes clm` run: Erie lee mean 31.7 against 31.9 mm,
+  Ontario 35.0 against 35.6 mm (MRMS 27.9 and 31.0), max 127/152 against
+  127/148 mm, Ontario max offset 12.2 km both, band latitude MAE/bias Erie
+  11.7/-8.7 against 11.5/-8.6 km, Ontario 8.2/-2.8 against 8.4/-2.9 km, 50 mm
+  FSS .69/.81/.87 against .70/.82/.87 at 9/27/51 km, domain mean 4.28 against
+  4.25 mm (MRMS 4.53). Spatial correlation of the 48 h totals is .997-.999.
+  `module_sf_lake.F` and the lake call in `module_surface_driver.F` are
+  identical in WRF 4.7.1 and 4.8.1, so the result holds for both. The native
+  run uses RRTMG where woof uses RTE+RRTMGP, and a fixed 18 s step.
 - **Lake-effect cores are over-intense.** The 50 mm FSS falls from
   .81/.89/.94 to .70/.82/.88 at 9/27/51 km, and the Erie lee band sits
   8.6 km south of MRMS (7.5 km with the defaults). The 10 mm FSS improves

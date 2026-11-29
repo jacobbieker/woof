@@ -208,6 +208,9 @@ WRF_RELEASE_GENERATIONS = (
     # three SMS-3DTKE fixes (horizontal_diffusion, free_atmos_length,
     # nonlocal_flux).
     ("diffusion_generation", (4, 8, 1), "wrf_471"),
+    # bl_pbl_physics = 8 / 17: WRF 4.8.1's BouLac and k-epsilon downward
+    # length sign (module_bl_boulac.F, module_bl_keps.F boulac_length).
+    ("boulac_generation", (4, 8, 1), "wrf_471"),
 )
 
 

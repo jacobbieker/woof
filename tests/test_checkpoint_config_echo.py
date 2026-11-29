@@ -222,9 +222,15 @@ MOVED = {
                        {"mynn_fixes_v61", "mynn_boulac_down_sign",
                         "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
     # ML1's second key (3.0.3): on by default, echoed only where the BouLac
-    # (8) or k-epsilon (17) PBL reads it.
-    "pbl_boulac_down_sign": (dict(bl_pbl_physics=8, sf_sfclay_physics=1),
+    # (8) or k-epsilon (17) PBL reads it, which from WRF 4.8.1 is the
+    # wrf_471 generation alone (4.8.1 carries the fix itself).
+    "pbl_boulac_down_sign": (dict(bl_pbl_physics=8, sf_sfclay_physics=1,
+                                  boulac_generation="wrf_471"),
                              {"pbl_boulac_down_sign"}),
+    # WRF 4.8.1's BouLac/k-epsilon generation: echoed under those PBLs at
+    # 'wrf_481', where ML1's second key is not read.
+    "boulac_generation": (dict(bl_pbl_physics=17, sf_sfclay_physics=1),
+                          {"boulac_generation"}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),
@@ -456,6 +462,9 @@ DEFAULT_OFF = frozenset({
     # 3.0.3 ML1's second key (BouLac and k-epsilon PBL length sign): read by
     # those PBLs only, so absent here.
     "pbl_boulac_down_sign",
+    # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), absent unless
+    # bl_pbl_physics = 8 or 17 reads it.
+    "boulac_generation",
     # 2.9.7 tc/nest: the nest accumulation archive is echoed only on a nested
     # domain with the archive on (restart._drop_inert_nest_archive); this
     # fixture is not nested, so it is absent, as in a 2.9.6 header.

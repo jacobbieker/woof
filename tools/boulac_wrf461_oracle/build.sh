@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Build and run the BouLac column oracle (bl_pbl_physics = 8) against the
-# byte-unmodified WRF v4.6.1 phys/module_bl_boulac.F.
+# byte-unmodified WRF v4.6.1 phys/module_bl_boulac.F (v4.7.1 and v4.8.0 are
+# byte-identical), or against WRF v4.8.1's, whose only change is the
+# downward length's constant-theta sign (P1, wrf-model/WRF PR 2431); with
+# WRF_SCALAR_BUILD_ROOT the scalar build must be of the same release.
 #
 #   bash build.sh WRF_SOURCE_ROOT BUILD_DIR [WRF_SCALAR_BUILD_ROOT]
 #
@@ -34,11 +37,21 @@ scalar_root=${3:-}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 src="${source_root}/phys/module_bl_boulac.F"
 pinned_sha256="68285f1457fe62e37ad1d76680d3c69e4a48a6baca93348f6f8a15c5fb40d871"
+# WRF v4.8.1 (git e209f84a1a811424990a8f2f373a0b77c0d35f0d).
+pinned_481_sha256="8ce2335f3ecaef0d532d92f7adf6a779af2ea6714e7059c59f62ee008c6fccd4"
 
 actual=$(sha256sum "${src}" | awk '{print $1}')
-if [[ "${actual}" != "${pinned_sha256}" ]]; then
-    echo "module_bl_boulac.F is ${actual}, not the pinned ${pinned_sha256}" >&2
+if [[ "${actual}" != "${pinned_sha256}" && "${actual}" != "${pinned_481_sha256}" ]]; then
+    echo "module_bl_boulac.F is ${actual}, not the pinned ${pinned_sha256}" \
+         "(v4.6.1-v4.8.0) or ${pinned_481_sha256} (v4.8.1)" >&2
     exit 3
+fi
+if [[ -n "${3:-}" ]]; then
+    scalar_sum=$(sha256sum "$3/phys/module_bl_boulac.F" | awk '{print $1}')
+    if [[ "${scalar_sum}" != "${actual}" ]]; then
+        echo "the scalar build's module_bl_boulac.F is ${scalar_sum}, not ${actual}" >&2
+        exit 3
+    fi
 fi
 
 wrf_flags="-O2 -fno-fast-math -ffp-contract=off -fno-tree-vectorize"

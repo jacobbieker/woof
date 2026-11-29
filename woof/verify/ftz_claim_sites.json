@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6895,
+  "site_count": 6897,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6828
+    "prose": 6830
   },
   "sites": [
     {
@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1382,
+      "line": 1449,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -657,7 +657,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 27,
+      "line": 30,
       "kind": "prose",
       "anchor": "| `woof/backend/metal/f32s.h` | Binary32 that keeps subnormals, for `--ftz=false` units. |",
       "anchor_sha256": "75ed76386942ba9d67296641ef9079e23121d7a019823c4e3961dca01c4a6179",
@@ -668,7 +668,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 40,
+      "line": 43,
       "kind": "prose",
       "anchor": "| `-ftz=true` (CuPy's default) | Metal flushes on arithmetic. CUDA also flushes in places where Metal keeps the value, and the prelude adds those flushes: the result of binary64→binary32 conversion, and the operands of `fabsf`, negation, `copysignf`, `fminf` and `fmaxf`. |",
       "anchor_sha256": "6406b3daadfeb5884ad78a461eeefe2ad7b83f50055f0438d8fc6827827d795e",
@@ -679,7 +679,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 41,
+      "line": 44,
       "kind": "prose",
       "anchor": "| `--ftz=false` units | `float` becomes `f32s`: a hardware fast path, with an exact slow path when an operand or result is subnormal. |",
       "anchor_sha256": "b18b275e06343c11ff2d7a6b4c598611a5f5c5fcd0dff106324fcef2e3cc667a",
@@ -690,7 +690,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 42,
+      "line": 45,
       "kind": "prose",
       "anchor": "| inline PTX without `.ftz` (`add.rn.f32` …) | `__woof_ieee_*`, which keeps subnormals in any unit, as CUDA does. |",
       "anchor_sha256": "5f61960384cd2da11d1ec6c9c40dfbd6ee2eaa226c3cf66dbda9cb7fce7c60db",
@@ -701,7 +701,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 79,
+      "line": 82,
       "kind": "prose",
       "anchor": "nothing overflows or flushes in binary32, and subnormal arguments and",
       "anchor_sha256": "ae3b29f4272afcac542efe8e4f8779378777dbb082b62fac28216d13377e9419",
@@ -712,7 +712,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 103,
+      "line": 106,
       "kind": "prose",
       "anchor": "else (special operands, subnormal results, near-ties) goes to `*_soft`.",
       "anchor_sha256": "1c9d3673379c5c2edc2f813eb6ebdd73d99bed162c0559d784df6d1e63f98aed",
@@ -723,7 +723,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 106,
+      "line": 109,
       "kind": "prose",
       "anchor": "random powf pairs, with and without FTZ: none differ. The constants",
       "anchor_sha256": "dbc2771a3321e922a0659950a77433c9613e215109254eb43eb7c0d504688efb",
@@ -734,7 +734,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 199,
+      "line": 202,
       "kind": "prose",
       "anchor": "* **A `float` literal argument in an `--ftz=false` unit** becomes `f32s(...)`",
       "anchor_sha256": "ac5197aac04643a4c3e3efe66bdb1564e43d3e0473ad651b73c1ba7c97a22fb1",
@@ -745,7 +745,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 203,
+      "line": 206,
       "kind": "prose",
       "anchor": "* **Float vectors in an `--ftz=false` unit** keep `float` components (Metal",
       "anchor_sha256": "f27e60e967870ab4694078c584602f583c62478fa24d42189933e74328e37731",
@@ -756,7 +756,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 648,
+      "line": 651,
       "kind": "prose",
       "anchor": "`.ftz`);",
       "anchor_sha256": "527adfd4b49e44eb59dad37456dfe6dc5874dc4b97390be37d7e0162a40973e3",
@@ -13846,7 +13846,7 @@
     },
     {
       "file": "tests/test_boulac_wrf461_parity.py",
-      "line": 187,
+      "line": 194,
       "kind": "prose",
       "anchor": "from woof.core.kernels import module_source, compile_noftz_module",
       "anchor_sha256": "e2c7b6bd60c0513d1b7af232c4077f378197cd82e95d651aa1b3cb2839cfe627",
@@ -13857,7 +13857,7 @@
     },
     {
       "file": "tests/test_boulac_wrf461_parity.py",
-      "line": 195,
+      "line": 202,
       "kind": "prose",
       "anchor": "module = compile_noftz_module(",
       "anchor_sha256": "a8edc8f686204b6fc3cac9e2d4faf0c84f668b9837245f5593f58acac70ca755",
@@ -61387,6 +61387,28 @@
       "attribution": "unattributed"
     },
     {
+      "file": "tools/wrf481_source/lanes-v4.8.1.json",
+      "line": 11688,
+      "kind": "prose",
+      "anchor": "\"tools/sfclay_noftz_check\": {",
+      "anchor_sha256": "2ec2376b701bbc0bb06ef0e0b815530c8e6495cc5067ae643a8eed0ef1b8abdc",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tools/wrf481_source/lanes.py",
+      "line": 196,
+      "kind": "prose",
+      "anchor": "\"tools/sfclay_noftz_check\": \"4.6.1\",",
+      "anchor_sha256": "4598fc2c4779bfa689983b01d4fb20eee7cf023fec98499dc7b09d40920e51be",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "tools/wrf_diffusion_oracle/diff6_wrf461_cases.py",
       "line": 23,
       "kind": "prose",
@@ -65667,7 +65689,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1286,
+      "line": 1291,
       "kind": "prose",
       "anchor": "'ftz_probe': 0,",
       "anchor_sha256": "a1a9eb8246a47d262a99c056c9cfa0a5bce9eb78500d054222ef04380c6c150c",
@@ -65678,7 +65700,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1522,
+      "line": 1527,
       "kind": "prose",
       "anchor": "'ftz_probe': 0,",
       "anchor_sha256": "a1a9eb8246a47d262a99c056c9cfa0a5bce9eb78500d054222ef04380c6c150c",
@@ -65689,7 +65711,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1715,
+      "line": 1720,
       "kind": "prose",
       "anchor": "# bytes under C++17, fmad=false and ftz=false (lane",
       "anchor_sha256": "5217807fadf3ec266136dbee991cbf8c196d2f67aae72132c6c29ed6cfbcfaed",
@@ -65700,7 +65722,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1797,
+      "line": 1802,
       "kind": "prose",
       "anchor": "# Old KF measured through the shared no-FTZ loader on G2.",
       "anchor_sha256": "57b4795bdfda0093e6971ad28e43b31dccfedbddeb52f021b001c6b137408b1a",
@@ -65711,7 +65733,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 1872,
+      "line": 1877,
       "kind": "prose",
       "anchor": "'ftz_probe': 0,",
       "anchor_sha256": "a1a9eb8246a47d262a99c056c9cfa0a5bce9eb78500d054222ef04380c6c150c",
@@ -65722,7 +65744,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2116,
+      "line": 2121,
       "kind": "prose",
       "anchor": "\"-fmad=false --ftz=false; the follower fails standalone.  Read on an \"",
       "anchor_sha256": "1f5cdf2bed698946d5cf8edbf65476dd4d4b04c39c94e986f00d03fe708e8e65",
@@ -65733,7 +65755,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2135,
+      "line": 2140,
       "kind": "prose",
       "anchor": "\"through the shared no-FTZ loader; this is the unit a grav_settling \"",
       "anchor_sha256": "e29573d6962b84882cce2e980668ab080f4dfb996a3745d6f0310907523d0677",
@@ -65744,7 +65766,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2145,
+      "line": 2150,
       "kind": "prose",
       "anchor": "\"math header through the shared no-FTZ route. \"",
       "anchor_sha256": "5ca034fe0786595857446e56d0a7c7035d7d42dc0a4cc98277c85ea2e708b539",
@@ -65755,7 +65777,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2149,
+      "line": 2154,
       "kind": "prose",
       "anchor": "'etanew': 'woof/core/etanew.py composes its math header and etanew.cu through the direct no-FTZ loader. Both V12 arithmetic modes read zero local bytes on sm_120 NVRTC 12.8.93; the stored source-sealed receipts audit that ceiling. Other compiler platforms have no standalone row for this composed source.',",
       "anchor_sha256": "4dcd891d5cb42f30bf83aa7377bb01da1a3068202260997b026bf8b82aa5e570",
@@ -65766,7 +65788,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2246,
+      "line": 2251,
       "kind": "prose",
       "anchor": "\"urban_bep_bem.cu compiled as one unit with -fmad=false --ftz=false \"",
       "anchor_sha256": "045071aa817635adfff7559c2848d880406a2ec7f0a7c72331cca593e888f831",
@@ -65777,7 +65799,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2269,
+      "line": 2274,
       "kind": "prose",
       "anchor": "\"with -fmad=false --ftz=false; terrain_drag.cu fails standalone. \"",
       "anchor_sha256": "bac2624eea795c4379e8946cd9d513873473329c9d7c2468285882f72c5a452d",
@@ -65788,7 +65810,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2351,
+      "line": 2356,
       "kind": "prose",
       "anchor": "TERRAIN_DRAG_COMPOSED_OPTIONS = (\"-std=c++17\", \"-fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "299d9dbc5730a2ebd290c006e60c308d70f7ce2e74750ef501fafe23462b56a9",
@@ -65799,7 +65821,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2466,
+      "line": 2471,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -65810,7 +65832,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2551,
+      "line": 2556,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -65821,7 +65843,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2652,
+      "line": 2657,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -65832,7 +65854,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2758,
+      "line": 2763,
       "kind": "prose",
       "anchor": "# describes these units (the --ftz=false / night-aging change moved",
       "anchor_sha256": "14eec97a34b1483225c785d71bc3eccee834d87a5e3b3120a54a488348b1fdfb",
@@ -65843,7 +65865,7 @@
     },
     {
       "file": "woof/core/kernel_frame_recordings.py",
-      "line": 2789,
+      "line": 2794,
       "kind": "prose",
       "anchor": "# port compiles every unit with --ftz=false and adds the night-aging",
       "anchor_sha256": "5f75a3de63495832c68567c9e4744cfea3d3d4c9b8446a995bf30a55caca88b7",
@@ -72311,7 +72333,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 3827,
+      "line": 3871,
       "kind": "prose",
       "anchor": "# Direct no-FTZ units compose their math and radar headers. The column",
       "anchor_sha256": "184948054ba022bbad69bebea2f81b001a2e7b7ecb87d70239779c61b7c82b7a",
@@ -72322,7 +72344,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 3845,
+      "line": 3889,
       "kind": "prose",
       "anchor": "# Strict -std=c++17 --fmad=false --ftz=false: acm2_pbl_column keeps scalars",
       "anchor_sha256": "9e2c3aa7d94671e8f147fc58dbf1a25417824d5ce144d07fe2b7ca715d74fb41",
@@ -72333,7 +72355,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4339,
+      "line": 4383,
       "kind": "prose",
       "anchor": "# the direct NVRTC route (--ftz=false); the column arrays live in a",
       "anchor_sha256": "f2e5728c42b24c29e0cdbaee8dae62e5470b144a7383f39941bdf8b4959d8e1e",
@@ -72344,7 +72366,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4345,
+      "line": 4389,
       "kind": "prose",
       "anchor": "# --ftz=false and strict-only --fmad=false, priced as acm2pbl_composed. Its column",
       "anchor_sha256": "8c902ee0768eea050e9eb4c49a9c618660b542f690745a745db2cbb4e0f91960",
@@ -72355,7 +72377,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4352,
+      "line": 4396,
       "kind": "prose",
       "anchor": "# MRF's column unit uses the direct no-FTZ compiler; the separate",
       "anchor_sha256": "c58e3c51ed2580a30a90a625ada80e2683a99b24f0ab860af67502df588d0d58",
