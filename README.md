@@ -1260,7 +1260,9 @@ Notes on the 1.1.7 sync:
 - **PV power conversion (opt-in, non-WRF).** `woof.solarfarm` turns forecast
   irradiance into per-site DC/AC power (Perez, IAM, SAPM/Faiman, PVWatts or
   CEC single diode, trackers with backtracking, row shading, bifacial, snow),
-  word for word with pvlib 0.13.1 on darwin-arm64 and linux-x86_64 fixtures.
+  word for word with pvlib 0.13.1 on darwin-arm64 and linux-x86_64 fixtures,
+  plus one domain guard: zero light (GHI exactly 0) gives exactly 0 POA, DC
+  and AC where pvlib's Perez returns NaN.
   `[output] solar_sites = "sites.csv"` runs it inside a forecast: every step
   gathers the model's GHI/DNI/DHI and weather at each site, and each history
   write adds a `solar_d0N_<time>.nc` sidecar of per-site and farm power.
