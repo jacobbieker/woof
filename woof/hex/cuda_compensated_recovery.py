@@ -406,7 +406,11 @@ class CompensatedRecoveryAttachment:
         stage: int,
         acoustic_steps: int,
         scalars: Any,
+        **recovery: Any,
     ) -> Any:
+        # ``recovery``: the stock recovery's keywords (the lagged diabatic
+        # theta and the large timestep of a v8.4.2 physics run, the acoustic
+        # ownership flag), passed through untouched.
         final = int(stage) == 3
         owners_saved = {"diag": saved_diag, "state": saved_state}
         folded: dict[str, Any] = {}
@@ -433,7 +437,8 @@ class CompensatedRecoveryAttachment:
             replacements[pert_attr] = folded[name]
         effective = dataclasses.replace(acoustic, **replacements) if replacements else acoustic
         result = self.original_recover(
-            saved_state, saved_diag, effective, stage, acoustic_steps, scalars
+            saved_state, saved_diag, effective, stage, acoustic_steps, scalars,
+            **recovery,
         )
         self.stage_recoveries += 1
         if not final:

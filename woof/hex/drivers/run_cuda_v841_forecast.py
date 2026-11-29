@@ -2235,11 +2235,8 @@ def build_forecast_constructor_values(
         "meshDensity": np.asarray(proof._mesh_value(mesh, "meshDensity")),
         "nominalMinDc": np.asarray(NOMINAL_DX_M),
     }
-    for name in ("var2d", "con", "oa1", "oa2", "oa3", "oa4", "ol1", "ol2", "ol3", "ol4"):
-        with Dataset(init_path, "r") as dataset:
-            static_for_gwdo[name] = read(
-                dataset, name, dtype=np.float32, dimensions=("nCells",)
-            )
+    with Dataset(init_path, "r") as dataset:
+        static_for_gwdo.update(proof._read_gwdo_statics(dataset))
     return values, receipt, static_for_gwdo, surface_classification
 
 

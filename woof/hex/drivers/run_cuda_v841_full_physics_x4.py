@@ -950,8 +950,13 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # outputs, when no *_out buffer is passed, come from scratch_like (a full
     # write by compensated_fold_f32 / compensated_residual_f32).  Same evidence
     # as the recovery.py re-freeze above; the x4 proof was not re-run.
+    # Re-frozen 2026-11-29: recover_candidate passes the stock recovery's
+    # keywords (diabatic_theta, large_timestep, consume_acoustic) through; the
+    # sub-anchor lane raised TypeError on its first stage without them.  No
+    # launch or arithmetic line moved; the x4 recorded schedule is anchored
+    # and never attaches the wrapper.
     "src/hexcore/cuda_compensated_recovery.py": (
-        "4a2a31e9e64107d899f3fe76224fdf08ce771f463bdd189a54fe806054e22f69"
+        "e46a6d668a9c10f77d7ef883a842139aecb2f1e1a6aa9ff9759fd60d3c5e9e74"
     ),
     "src/hexcore/cuda_horizontal.py": (
         "97b3ec1656518db03bccfe14c4fbf562dd7a407994ca31c8e2d4462943881b9c"
@@ -1955,6 +1960,7 @@ def _read_exact_variable(
     *,
     dtype: Any,
     dimensions: tuple[str, ...],
+    finite: bool = True,
 ) -> np.ndarray:
     if name not in dataset.variables:
         raise ValueError(f"official init is missing required variable {name!r}")
@@ -1965,9 +1971,52 @@ def _read_exact_variable(
         raise ValueError(f"{name} dimensions {variable.dimensions} != {dimensions}")
     variable.set_auto_maskandscale(False)
     value = np.ascontiguousarray(np.asarray(variable[...]))
-    if value.dtype.kind == "f" and not np.all(np.isfinite(value)):
+    if finite and value.dtype.kind == "f" and not np.all(np.isfinite(value)):
         raise FloatingPointError(f"{name} contains non-finite values")
     return value
+
+
+#: The YSU orographic-GWD statics, in the order the v8.4.1 driver reads them.
+GWDO_STATIC_FIELDS = ("var2d", "con", "oa1", "oa2", "oa3", "oa4",
+                      "ol1", "ol2", "ol3", "ol4")
+
+
+def _read_gwdo_statics(dataset: Any) -> dict[str, np.ndarray]:
+    """The ten GWDO statics, with MPAS's 0/0 effective lengths made 0.
+
+    ``get_ol4`` (mpas_init_atm_gwd.F:1226-1253, v8.4.2) divides the
+    above-critical count by the size of two diagonal quadrants, and on a
+    one-pixel box (``nx = ny = 1``: a cell whose mean ``dcEdge`` is under one
+    30-arc-second pixel, about 700 m east-west at 40 N) both quadrant loops
+    are empty, so native writes 0/0 = NaN.  ``rw_mpas_static`` reproduces that
+    word.  A one-pixel box has ``var2d = 0``, and ``bl_gwdo.F90:547`` sets
+    ``ldrag`` wherever ``var <= 0``, so native never reads the OL word there
+    (``ol``/``olp``/``od`` feed only the ``.not. ldrag`` branches); this
+    driver's kernel ends the same way (cuda_gwdo_v841 ``ldrag``).  The NaN is
+    therefore replaced by +0.0 exactly where ``var2d == 0``: the tendencies
+    are the words native computes, and the kernel's finite-input gate, which
+    native does not have, no longer refuses the mesh.  A non-finite OL where
+    ``var2d > 0`` would reach the drag and is still refused.
+    """
+    out = {name: _read_exact_variable(dataset, name, dtype=np.float32,
+                                      dimensions=("nCells",))
+           for name in GWDO_STATIC_FIELDS[:6]}
+    calm = out["var2d"] == np.float32(0.0)
+    for name in GWDO_STATIC_FIELDS[6:]:
+        value = _read_exact_variable(dataset, name, dtype=np.float32,
+                                     dimensions=("nCells",), finite=False)
+        bad = ~np.isfinite(value)
+        if np.any(bad & ~calm):
+            cells = np.flatnonzero(bad & ~calm)
+            raise FloatingPointError(
+                f"{name} contains non-finite values at {cells.size} cell(s) "
+                f"with var2d > 0 (first {cells[:5].tolist()}): the drag "
+                "would read them")
+        if np.any(bad):
+            value = value.copy()
+            value[bad] = np.float32(0.0)
+        out[name] = value
+    return out
 
 
 
@@ -2948,13 +2997,10 @@ def build_arwen_constructor_values(
         "meshDensity": np.asarray(_mesh_value(mesh, "meshDensity")),
         "nominalMinDc": np.asarray(NOMINAL_DX_M),
     }
-    for name in ("var2d", "con", "oa1", "oa2", "oa3", "oa4", "ol1", "ol2", "ol3", "ol4"):
-        # These exact initialized statics are not necessarily retained on the
-        # precision-preserving grid/static overlay, so read them from init.
-        with Dataset(init_path, "r") as dataset:
-            static_for_gwdo[name] = _read_exact_variable(
-                dataset, name, dtype=np.float32, dimensions=("nCells",)
-            )
+    # These exact initialized statics are not necessarily retained on the
+    # precision-preserving grid/static overlay, so read them from init.
+    with Dataset(init_path, "r") as dataset:
+        static_for_gwdo.update(_read_gwdo_statics(dataset))
     return values, receipt, static_for_gwdo
 
 
