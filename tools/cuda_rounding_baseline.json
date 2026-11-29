@@ -5069,7 +5069,7 @@
    },
    {
     "file": "woof/core/kernels/wind_mav.cu",
-    "sha256": "fb1270bb9b1d5b846dabd131c426a177e3e4b41411061bc1e92a729561d040f9"
+    "sha256": "2424bc346437b499cae45fe8c87eb6de0501d695fb13a18e3b5b3c5f712cca61"
    },
    {
     "file": "woof/core/kernels/windfarm_fitch.cu",
@@ -28123,13 +28123,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "bf9602555b5902781fe5185989eae45e0450cb65b9da1bd339faf936adb78148",
+    "sha256": "fec8dd51aca13f3fd199dd3c6830e28a5b0c1a29ea3fa3dc6a8e57e1cdf7877f",
     "sites": {
      "100": 145
     }
    },
    "native_differences": {
-    "sha256": "70eeaebfd7651372676f10fa2ff9155ae4406045be844f0e5bcf6d67979891cf",
+    "sha256": "d68e15fd6f2b81fde0d2c9190067c342206ed89eb2b26521edae8f5c551495dd",
     "sites": {
      "100": 15
     }
@@ -28151,7 +28151,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "65c63cec18acb7c4588e8bd179c9cd0bf3d3357e0cac3f5f3fc3df73af780b34"
+   "source_sha256": "3d2bd1d588d7e7b202a25e8c5d4530c9df450a6196a39e6ae71855d690d72857"
   },
   "kernels:wrf_cold_start_w": {
    "assessment": "static_diagnostic_only",
