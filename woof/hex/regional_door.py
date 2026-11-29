@@ -482,6 +482,7 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
     from .mesh_point import drawn_shape, parse_point
 
     row, data_dir = load_row(args.row, args.table)
+    _row_grading(args, row)
     asked = _mesh_row(args)
     from . import mesh_ask as _mesh_ask
 
@@ -648,7 +649,7 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
     first_guess = source["first_guess"]
     switches = table["run_switches"]
     from .global_door import forecast_arg_physics
-    physics_flags = _physics_default_flags(args, source=source["id"], cold=parent is None)
+    physics_flags = _physics_default_flags(args, source=source["id"], cold=parent is None, row=row)
     from .mpasphys.forecast_v842 import forecast_args_slot_refusal
     slot_refusal = forecast_args_slot_refusal(physics_flags)
     if slot_refusal is not None:
@@ -1458,13 +1459,57 @@ def _blend_over_init(args, value, status, init: Path, suite_argv: list[str]) -> 
                                        "receipt": str(out_dir / "init-source-receipt.json")}}
 
 
-def _physics_default_flags(args, *, source=None, cold=True) -> list[str]:
-    """The caller's --forecast-arg flags, plus the hex default MPAS suite when they name no physics."""
+def _physics_default_flags(args, *, source=None, cold=True, row=None) -> list[str]:
+    """The caller's --forecast-arg flags, plus the hex default MPAS suite when they name no physics.
+
+    A row that declares ``forecast_args`` (the wind-farm rows) puts them first, so the caller's own
+    --forecast-arg flags follow them; a row without the key leaves the flags exactly as given."""
     from .physics_default import ensure
 
-    return ensure([str(item) for item in (getattr(args, "forecast_arg", None) or ())],
+    return ensure([*_row_forecast_args(row, args), *(str(item) for item in (getattr(args, "forecast_arg", None) or ()))],
                   context={"geometry": "limited-area", "source": source,
                            "start": "cold" if cold else "warm"})
+
+
+def _row_grading(args: argparse.Namespace, row: Mapping[str, Any]) -> None:
+    """A row's ``grading`` (the --transition-factor / --ring-factor / --cull-pad-scale words) and ``geometry``
+    (--geometry), under the caller's.
+
+    Only a row that declares the key changes anything: a flag the caller gave wins, and a row without it leaves
+    the mesh request exactly as the flags make it."""
+    for key, number in (row.get("grading") or {}).items():
+        if key not in GRADING_FLAGS:
+            raise RegionalRefusal(f"limited-area row {row.get('id')!r} grading names {key!r}; the grading words are "
+                                  f"{sorted(GRADING_FLAGS)}")
+        if getattr(args, key, None) is None:
+            setattr(args, key, float(number))
+    if row.get("geometry") is not None and getattr(args, "geometry", None) is None:
+        # The row's generator geometry; set before the grading words would select geometry 1 by default.
+        args.geometry = int(row["geometry"])
+
+
+def _row_forecast_args(row: Mapping[str, Any] | None, args: argparse.Namespace) -> list[str]:
+    """A row's ``forecast_args``, after checking the caller named every ``--physics`` key the row requires.
+
+    THE BREAKAGE ``requires_physics`` PREVENTS: a wind-farm row selects ``wind_farm_scheme=fitch_wrf``, and the
+    turbine table is the caller's; without it the region would build its mesh, fetch and initialise before the
+    forecast door refused the missing table."""
+    if not row:
+        return []
+    flags = [str(item) for item in (row.get("forecast_args") or ())]
+    required = row.get("requires_physics") or {}
+    if required:
+        from .physics_default import physics_overrides
+
+        named = {item.split("=", 1)[0].strip() for item in
+                 physics_overrides([*flags, *(str(item) for item in (getattr(args, "forecast_arg", None) or ()))])}
+        missing = [key for key in required if key not in named]
+        if missing:
+            raise RegionalRefusal(
+                f"limited-area row {row.get('id')!r} needs "
+                + "; ".join(f"--forecast-arg=--physics={key}=... ({required[key]})" for key in missing)
+                + ". Nothing was built or downloaded.")
+    return flags
 
 
 def _init_suite_argv(value: Mapping[str, Any]) -> list[str]:
