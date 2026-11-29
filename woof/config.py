@@ -2780,6 +2780,16 @@ class RunConfig:
     # finding FQ13: on by default, off in physics.mode = 'exact'.
     pd_adv_west_courant: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Appended last.  Heat exchange of the resolved obstacles
+    # (woof.core.obstacles, obstacle_opt = 1; docs/public/BUILDINGS.md),
+    # woof's own option, default OFF: 0 runs no heat code at all.  1 = the
+    # fluid cells beside solid facades and on roofs exchange sensible heat
+    # with surfaces held at obstacle_wall_temperature and
+    # obstacle_roof_temperature (K; 0 = unset), through WRF BEP+BEM's
+    # flux_wall (McAdams hc) and flux_flat (Louis) laws.
+    obstacle_heat_opt: int = _config_field(default=0, kw_only=True)
+    obstacle_wall_temperature: float = _config_field(default=0.0, kw_only=True)
+    obstacle_roof_temperature: float = _config_field(default=0.0, kw_only=True)
 
     #: Lateral MU relaxation generation (WRF 4.8.1 change R1: solve_em.F and
     #: module_small_step_em.F advance_mu_t).  ``wrf_481`` (default): the
@@ -9069,9 +9079,53 @@ OBSTACLE_RUN_DEFAULTS = {
     "obstacle_relax_factor": 10.0, "obstacle_drag_coefficient": 0.4,
     "obstacle_wall_z0": 0.01}
 
+#: The obstacle heat-exchange keys at their defaults (appended last, off).
+OBSTACLE_HEAT_RUN_DEFAULTS = {
+    "obstacle_heat_opt": 0, "obstacle_wall_temperature": 0.0,
+    "obstacle_roof_temperature": 0.0}
+
+#: A prescribed obstacle surface temperature must lie in this range (K).
+OBSTACLE_SURFACE_TEMPERATURE_K = (150.0, 400.0)
+
+
+def _validate_obstacle_heat(cfg: RunConfig) -> None:
+    """The opt-in obstacle heat exchange's refusals (woof.core.obstacles)."""
+    option = cfg.obstacle_heat_opt
+    if type(option) is not int or option not in (0, 1):
+        raise ConfigurationRefused(
+            f"obstacle_heat_opt must be 0 (off) or 1 (prescribed facade and "
+            f"roof temperatures), got {option!r}")
+    names = ("obstacle_wall_temperature", "obstacle_roof_temperature")
+    for name in names:
+        value = getattr(cfg, name)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value)):
+            raise ConfigurationRefused(f"{name} must be a number (K), "
+                                       f"got {value!r}")
+    if not option:
+        named = [name for name in names if getattr(cfg, name) != 0.0]
+        if named:
+            raise ConfigurationRefused(
+                f"{', '.join(named)} set but obstacle_heat_opt = 0: the "
+                "temperature would be silently ignored; set "
+                "obstacle_heat_opt = 1 or drop it")
+        return
+    if cfg.obstacle_opt != 1:
+        raise ConfigurationRefused(
+            "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
+            "which needs obstacle_opt = 1")
+    low, high = OBSTACLE_SURFACE_TEMPERATURE_K
+    for name in names:
+        value = getattr(cfg, name)
+        if not low <= value <= high:
+            raise ConfigurationRefused(
+                f"obstacle_heat_opt = 1 needs {name} in [{low:g}, {high:g}] "
+                f"K, got {value!r}")
+
 
 def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
+    _validate_obstacle_heat(cfg)
     option = cfg.obstacle_opt
     if type(option) is not int or option not in (0, 1):
         raise ConfigurationRefused(

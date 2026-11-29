@@ -51,7 +51,10 @@ option's maps, on every view, whenever its last frame (or that frame's
 HAILCAST maximum, mean and run-maximum diameter and the PSD hail diameters
 (`nwp_diagnostics`) on the renderer's hail recipes; the -10 C reflectivity
 maximum (`REFDM10C_MAX`, written by `nwp_diagnostics` when a stream carries it, from
-the WRF route's gsd kernel run on the mesh columns); IC/CG flash counts and
+the WRF route's gsd kernel run on the mesh columns); the 0-2 and 0-1 km
+maximum relative vertical vorticity (`REL_VORT_MAX`, `REL_VORT_MAX01`, written
+by `nwp_diagnostics` when a stream carries them: WRF's fold on MPAS's
+kite-averaged cell vorticity); IC/CG flash counts and
 rates and LPI (`lightning_option`); and AFWA hail, tornado wind, 0-2000 ft
 shear, column ice, graupel flux, updraft/downdraft and 10 m wind maxima, echo
 top, VIL, composite reflectivity, CAPE/CIN/lifted index, heat index, wind

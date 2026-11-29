@@ -118,6 +118,11 @@ __all__ = [
 ]
 
 #: Selector rows.  Each value is the RunConfig assignment the row makes.
+#: The wind-farm schemes that place turbines on an unstructured mesh's
+#: columns (woof.windfarm.cells.CellPlacement): WRF's Fitch word for word,
+#: MAV and the V3.5 legacy scheme.
+CELL_WINDFARM_SCHEMES = ("fitch_wrf", "mav", "fitch_legacy")
+
 RADIATION_SCHEMES = MappingProxyType({
     "rrtmg_legacy": {"ra_physics": 4, "ra_rrtmg_variant": "legacy"},
 })
@@ -1504,7 +1509,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
 
         ``interior_column`` (one bool per column, default all True) says
         which columns a limited-area caller models; it is read only by
-        ``wind_farm_scheme = "fitch_wrf"``, which places each turbine in the column whose
+        ``wind_farm_scheme`` fitch_wrf, mav and fitch_legacy, which place each turbine in the column whose
         cell centre is nearest (:mod:`woof.windfarm.cells`) and refuses one
         in a column that is not interior.  The wind farm divides its drag
         by each column's own ``cell_area_m2`` (WRF's ``dx*dx``), which it
@@ -1662,14 +1667,16 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                 "they would be accepted and never read")
         znu = _nominal_znu(z_interface_nominal_m, p_top)
         windfarm_grid = None
-        if getattr(cfg, "wind_farm_scheme", "off") == "fitch_wrf":
-            # WRF's windfarm_opt = 1 (fitch_wrf) on an unstructured mesh: the turbines go
+        windfarm_scheme = getattr(cfg, "wind_farm_scheme", "off")
+        if windfarm_scheme in CELL_WINDFARM_SCHEMES:
+            # WRF's windfarm_opt = 1 (fitch_wrf), MAV (windfarm_opt = 2) and
+            # the V3.5 legacy scheme on an unstructured mesh: the turbines go
             # to the nearest cell centre and each column's drag is divided
             # by its own volume, so the seam needs every column's area.
             from woof.windfarm.cells import CellPlacement
             if area is None:
                 raise ValueError(
-                    'wind_farm_scheme = "fitch_wrf" on the column seam needs cell_area_m2: '
+                    f'wind_farm_scheme = "{windfarm_scheme}" on the column seam needs cell_area_m2: '
                     "the Fitch drag is divided by each column's volume "
                     "(area * dz), WRF's dx*dx on its own grid, and these "
                     "columns have no uniform dx")
@@ -1684,7 +1691,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                 interior=interior, nominal_dx_m=dx)
         elif interior_column is not None:
             raise ValueError(
-                'interior_column is read only by wind_farm_scheme = "fitch_wrf"; with the '
+                'interior_column is read only by wind_farm_scheme = "fitch_wrf", "mav" or "fitch_legacy"; with the '
                 "wind farm off it would be accepted and never read")
         znw = _nominal_znw(z_interface_nominal_m, p_top)
         if 99 in radiation_scheme_ids(cfg) and not (
