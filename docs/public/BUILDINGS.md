@@ -335,6 +335,15 @@ partitioned executor; local time stepping and partial nests (the obstacles
 would never be applied); the RRFS fork dycore and the pre-v8.4.1 step loop.
 A regional mesh keeps buildings out of its boundary rings.
 
+A hex checkpoint (`--checkpoint-hours`) written with obstacles attached
+carries their identity: the five settings and the sha256 of the product
+file (not its path). `--restart-from` refuses by name, as `obstacle_opt`,
+a run whose obstacles differ from the checkpoint's: obstacles on to off, off
+to on, another product or another setting. The obstacles hold no state of
+their own, so a restart with the same product continues word for word like
+the unbroken run (tested on CUDA and Metal). A checkpoint of a run with no
+obstacles has no such entry and is byte- and key-identical to before.
+
 **Benchmarks** (`woof.verify.cases.hex_obstacles`). There is no planar
 periodic hex mesh, so the cases run on a small icosahedral sphere whose
 equator is 12 H long (H = 20 m). The flow is a solid-body rotation held at
