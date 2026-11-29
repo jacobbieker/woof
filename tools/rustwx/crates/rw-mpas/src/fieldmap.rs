@@ -289,6 +289,8 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("HAIL_MAXK1", Some("hail_maxk1"), Rank::Surface, "m", "Maximum PSD hail diameter at lowest level", FieldSource::History, SEVERE_OPTION),
     f("HAIL_MAX2D", Some("hail_max2d"), Rank::Surface, "m", "Maximum PSD hail diameter in column", FieldSource::History, SEVERE_OPTION),
     f("REFDM10C_MAX", Some("refdm10c_max"), Rank::Surface, "dBZ", "Maximum reflectivity at the -10 C level", FieldSource::History, SEVERE_OPTION),
+    f("REL_VORT_MAX", Some("rel_vort_max"), Rank::Surface, "s-1", "Maximum relative vertical vorticity below 2 km AGL", FieldSource::History, SEVERE_OPTION),
+    f("REL_VORT_MAX01", Some("rel_vort_max01"), Rank::Surface, "s-1", "Maximum relative vertical vorticity below 1 km AGL", FieldSource::History, SEVERE_OPTION),
 ];
 
 /// WRF variables some catalogue product wants that the port's history stream
@@ -488,7 +490,7 @@ mod tests {
     #[test]
     fn severe_option_rows_ride_the_render_sets_and_are_optional() {
         for name in ["HAILCAST_DIAM_MAX", "HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
-                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "HAIL_MAXK1"] {
+                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "HAIL_MAXK1", "REL_VORT_MAX", "REL_VORT_MAX01"] {
             let row = FIELD_MAP.iter().find(|m| m.wrf_name == name && m.note == SEVERE_OPTION)
                 .unwrap_or_else(|| panic!("{name} has no severe-option row"));
             assert!(is_optional(row));

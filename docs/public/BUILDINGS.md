@@ -223,6 +223,89 @@ GEM-15 windows, and for each footprint file where every height came from
 (attribute, GEM-15 median, storeys, default, or dropped). GEM-15 is named
 as a source only when a building whose height it gave shows in the domain.
 
+**Towers, crowns and spires (`--overture-parts`, on by default with
+`--overture`; `--tall-bins`, off by default).** Since parts became the
+default, a product built with `--overture` differs from (and hashes
+differently to) one built before; `--no-overture-parts` builds the earlier
+buildings-only product. Overture splits a tall
+building into a `building` row and `building_part` rows. In midtown Manhattan
+the building row is often only the podium: Penn 1 is tagged 6.6 m and has a
+229 m part; 30 Rockefeller Plaza is 10 m with a 260 m part; the Chrysler
+Building row has no height at all, and GEM-15 reads about 10 m over its
+footprint because its 15 m pixels average the tower with the street. The
+spires are in the parts (Chrysler 319 m, a 1 m2 part; Empire State 443.2 m,
+55 m2; One World Trade 541 m, 26 m2), not in the building rows.
+
+- `--overture-parts` (implied by `--overture`) also fetches the `building_part` type for the same box
+  and release (`overture-building-parts-<release>-<box hash>.parquet`, its
+  own cache entry; the buildings entry is untouched; receipt key
+  `overture_parts`). The parts are a second layer that replaces the
+  buildings under it: where a part shows, its own `height` (else storeys x
+  `--storey-height`; a part with neither is ignored, never given a GEM-15 or
+  default height) is the pixel's height, the tallest part wins where parts
+  overlap, and the building keeps its own height only where no part covers
+  it. A part is burnt as a column from the ground (`min_height` is not
+  used; the parts of one tower stack). The receipt of each footprint file
+  gets a `parts` entry (parts, with height, shown, ignored).
+- `--tall-bins` replaces the default top bin (300 to 400 m, with everything
+  taller clipped into it) by 20 m bins to 600 m and one each to 800 and
+  1000 m. Each bin's mean height is exact, but a bin's cells share that
+  mean, so without it a 541 m mast is averaged into the roof beside it
+  and disappears. The product has 63 height bins instead of 47.
+- A GEM-15 hole is already treated as missing, not as zero: NaN pixels are
+  left out of a footprint's median and a footprint with no known pixel falls
+  through to storeys. The Empire State footprint has a 2-pixel hole at its
+  core; that does not matter once it has an attribute or parts.
+
+What a spire is in the product: the 5 m footprint lattice counts a pixel by
+its centre, so a part under a pixel (the 1 m2 Chrysler tip) is not
+resolved, and the rest is a few pixels of plan area in a high bin. In a 50 m
+cell (2,500 m2) the mast of One World Trade is 1% of the plan area at
+541 m, and the Empire State mast 1% at 443 m; the 282 m crown of the
+Chrysler Building is 8%. The solid test is plan fraction >= 0.5 of the
+layer, so a spire stays porous: the layer carries 1-8% volume, and form
+drag from the frontal area index of its walls (`Cd a_f |U|`), with no face
+blocked. That is the right answer for the method: a spire is mostly air,
+and blocking a whole 50 m column to 541 m for a 3 m mast would be wrong by
+a factor of 100 in volume. The tower itself, which fills the cell, is solid
+up to its roof.
+
+Midtown and downtown Manhattan (a 6 x 7 km box, Overture 2026-11-18.0, GEM-15
+on), the highest layer holding any building volume within 75 m of each
+tower (porous: plan fraction above 0; solid: at least 0.5):
+
+| tower (known top) | | buildings only (`--no-overture-parts`) | parts + `--tall-bins` |
+|---|---|---|---|
+| Chrysler (319 m) | 50 m, porous / solid top | 250 / 140 m | 290 / 170 m |
+| Chrysler (319 m) | 25 m, porous / solid top | 210 / 200 m | 290 / 220 m |
+| Empire State (381 m roof, 443 m mast) | 50 m | 450 / 440 m | 450 / 110 m |
+| Empire State | 25 m | 450 / 440 m | 450 / 330 m |
+| One World Trade (417 m roof, 541 m spire) | 50 m | 420 / 410 m | 550 / 420 m |
+| One World Trade | 25 m | 420 / 420 m | 550 / 420 m |
+
+The buildings-only Empire State and One World Trade tops are the building rows'
+attributes (443.2 m and 417 m, over the whole footprint), which also
+overstates the volume: the buildings-only Empire State is a 443 m box over its
+whole 14,000 m2 footprint, while the parts give its setbacks (320 m over 1,150 m2,
+330 m over 770 m2, 390 m over 143 m2, 443 m over 55 m2). The parts solid top
+of 110 m at 50 m is the cell-mean effect: the 0.5 threshold is reached only
+where setbacks fill half a 50 m cell, and the 330 m flat part fills about a
+quarter of the central cell. Taken over the whole box the parts remove 4% of the
+building volume (427 against 444 million m3 at 50 m, 25 m alike), and
+have fewer solid cells aloft and more porous ones (50 m: solid cells in the
+100-110 m layer 209 to 114, porous 1,360 to 1,474). The Chrysler remains
+at 290 m, not 319: the 319 m part is 1 m2 and the next part is the 282 m
+pyramid; the stepped crown is 8% of a 50 m cell.
+
+The older check, solid-cell tops against the building rows' height tags
+(r 0.88, bias -12 m at 50 m; r 0.98, bias -1.3 m at 25 m, 1,577 and 1,622
+footprints of at least 2,500 m2), is not the right yardstick for a building
+with parts, because the tag can be the podium. For buildings with no
+parts it is unchanged to within the neighbouring-parts effect (50 m: r 0.89
+against 0.86, bias -7.8 against -8.2 m; 25 m: r 0.96 against 0.93, bias
+-0.7 against -0.8 m); for those with parts, the tops now follow the parts
+(25 m: r 0.84 against the tallest part, from 0.73).
+
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
 On an LES or other high-resolution domain (grid spacing up to 500 m;

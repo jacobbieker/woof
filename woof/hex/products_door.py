@@ -160,6 +160,8 @@ SEVERE_OPTION_PRODUCTS = (
     ("hail_maxk1", "hail_max_surface"),
     ("hail_max2d", "hail_max_column"),
     ("refdm10c_max", "var:wrf_refdm10c_max"),
+    ("rel_vort_max", "var:wrf_rel_vort_max"),
+    ("rel_vort_max01", "var:wrf_rel_vort_max01"),
     ("ic_flashcount", "var:wrf_ic_flashcount"),
     ("cg_flashcount", "var:wrf_cg_flashcount"),
     ("ic_flashrate", "var:wrf_ic_flashrate"),

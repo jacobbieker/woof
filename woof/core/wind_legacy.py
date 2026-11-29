@@ -10,11 +10,18 @@ from woof.wind_legacy import read_spec, DEFAULTS
 class LegacyFarm:
     scheme='fitch_legacy'
 
-    def __init__(self,cfg,shape,*,static=None,phb=None,**kwargs):
+    def __init__(self,cfg,shape,*,static=None,phb=None,placement=None,**kwargs):
         self.shape=tuple(shape);nz,ny,nx=self.shape;self.nc=nx*ny
         self.dx=np.float32(cfg.dx);self.dt=np.float32(cfg.dt)
         self.advect=np.int32(cfg.bl_mynn_tkeadvect)
-        if cfg.windturbines_spec=='ideal':
+        #: None on a WRF grid; on an unstructured mesh each column's own
+        #: float32 td_turbpercell/area (legacy_drag_cells).
+        self.cell_density=None
+        if placement is not None:
+            data,rows,col=self._place_on_cells(cfg,placement)
+            self.table_sha256=self._spec_sha256
+            self.density=np.float32(1.)
+        elif cfg.windturbines_spec=='ideal':
             # The rectangular row expansion is a Rust data path as well.
             import subprocess
             from woof.wind_inputs import table_binary
@@ -58,9 +65,19 @@ class LegacyFarm:
         self.active_columns=cp.ascontiguousarray(cp.flatnonzero(counts),cp.int32)
         self.grid=(int(self.active_columns.size),);self.block=(max(32,1<<(nz-1).bit_length()),)
         if self.block[0]>1024:raise ValueError('legacy turbine CUDA supports at most 1024 mass levels')
+        self.tke_rate=cp.zeros(shape,cp.float32);self.tke_increment=cp.zeros_like(self.tke_rate)
+        if placement is not None:
+            # The mesh's own interface heights (MPAS's height coordinate is
+            # fixed) take the base geopotential's place, read each call.
+            from woof.core.windfarm_fitch import cell_wfdensity
+            self.phb=None
+            self.cell_density=cell_wfdensity(cp.asarray(placement.area_m2))
+            self.kernel=get_kernel('wind_legacy','legacy_drag_cells')
+            self.prefix=(self.active_columns,self.ptr,self.members,self.params)
+            self.calls=0
+            return
         if phb is None:raise ValueError('legacy turbine physics requires the native base geopotential PHB')
         self.phb=cp.ascontiguousarray(cp.broadcast_to(cp.asarray(phb,cp.float32), (nz+1,ny,nx)))
-        self.tke_rate=cp.zeros(shape,cp.float32);self.tke_increment=cp.zeros_like(self.tke_rate)
         self.kernel=get_kernel('wind_legacy','legacy_drag')
         self.prefix=(self.active_columns,self.ptr,self.members,self.params)
         self.calls=0
@@ -68,7 +85,12 @@ class LegacyFarm:
     def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None,cfg=None):
         self.calls+=1
         if step_seconds is not None:self.dt=np.float32(step_seconds)
-        if self.nt:
+        if self.nt and self.cell_density is not None:
+            self.kernel(self.grid,self.block,self.prefix+(atmosphere['u'],atmosphere['v'],atmosphere['dz'],
+                atmosphere['z_interface'],rates['du'],rates['dv'],fields['qke'],fields.get('qke_adv',fields['qke']),
+                self.tke_rate,self.tke_increment,np.int32(self.nc),np.int32(self.shape[0]),self.cell_density,
+                self.dt,self.advect))
+        elif self.nt:
             self.kernel(self.grid,self.block,self.prefix+(atmosphere['u'],atmosphere['v'],atmosphere['dz'],self.phb,
                 rates['du'],rates['dv'],fields['qke'],fields.get('qke_adv',fields['qke']),self.tke_rate,self.tke_increment,
                 np.int32(self.nc),np.int32(self.shape[0]),self.dx,self.dt,self.density,self.advect))
@@ -76,6 +98,29 @@ class LegacyFarm:
         # without turbines. This device copy never waits on the host.
         if self.advect and 'qke_adv' in fields:
             cp.copyto(fields['qke_adv'],fields['qke'])
+
+    def _place_on_cells(self,cfg,placement):
+        """A windspec file's turbines on an unstructured mesh's columns.
+
+        Each turbine of this ``grid_id`` goes to the column whose centre is
+        nearest (:func:`woof.windfarm.cells.place_on_cells`), refused by name
+        outside the mesh or in its boundary columns.  ``ideal`` is refused:
+        it expands a rectangular farm over the WRF grid's i/j.
+        """
+        from woof.windfarm.cells import place_on_cells
+        if cfg.windturbines_spec=='ideal':
+            raise ValueError('windturbines_spec = "ideal" on an unstructured mesh: the ideal farm is '
+                             "laid out over the WRF grid's i/j (td_ewfx/td_ewfy, td_pwfx/td_pwfy), "
+                             'and a mesh has no i/j; give a windspec file of latitude/longitude rows')
+        if tuple(placement.shape)!=tuple(self.shape[1:]):
+            raise ValueError(f'the mesh placement holds {tuple(placement.shape)} columns and this state {tuple(self.shape[1:])}')
+        data,self._spec_sha256=read_spec(cfg.windturbines_spec)
+        rows=[r for r in data['turbines'] if r['grid_id']==cfg.grid_id]
+        if not rows:
+            return data,rows,cp.empty(0,cp.int32)
+        columns=place_on_cells(placement,np.array([r['latitude'] for r in rows],np.float64),
+                               np.array([r['longitude'] for r in rows],np.float64),[r['id'] for r in rows])
+        return data,rows,cp.asarray(columns,cp.int32)
 
     def history_fields(self):
         return {'TKE_WINDFARM':self.tke_increment,'WIND_TKE_SOURCE':self.tke_rate,

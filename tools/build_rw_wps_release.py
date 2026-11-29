@@ -874,7 +874,11 @@ _IO_MODULES = {"__init__.py", "classic_product.py", "classic_tape.py",
                "netcdf_serialization.py",
                "wrf_output_schema.py", "sfire_schema.py",
                # Import-free WRF registry data used by input and output schemas.
-               "wrf_input_history_schema.py"}
+               "wrf_input_history_schema.py",
+               # The Icechunk store's ERA5-style names: woof.output_formats puts the
+               # table in every writer request.  Module scope is stdlib; it reads
+               # data/icechunk_names.json (copied below) on first use.
+               "icechunk_names.py"}
 _ROOT_DATA = {
     # woof.fetch_pool sizes its transfer pool from this table at import (2.8.9).
     "fetch-width-rows.json",
@@ -1999,6 +2003,7 @@ woof = [
   "data/noah_tables/*.md",
   "data/surface_ocean.json",
   "data/output_formats.json",
+  "data/icechunk_names.json",
   "data/chem/*.json",
   "data/chem/*.md",
   "data/chem/species/*.json",
@@ -2161,6 +2166,9 @@ def _stage_rw_wps_python_project(destination: Path) -> dict[str, object]:
     # does; without it the staged package could not load a configuration.
     _copy_source(REPO / "woof" / "data" / "output_formats.json",
                  package / "data" / "output_formats.json")
+    # The Icechunk store's naming table, which woof.output_formats sends the writer.
+    _copy_source(REPO / "woof" / "data" / "icechunk_names.json",
+                 package / "data" / "icechunk_names.json")
     # The ocean product rows (2.9.4 ocean lanes): woof.io.wrf_output_schema
     # merges them into the history vocabulary at import, so reading any
     # config with an [output] block reads this file.
