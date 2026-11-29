@@ -57,11 +57,13 @@ WRF_471_GENERATIONS = {"solar_generation": "wrf_461",
                        "gwdo_version": "wrf_471",
                        "windfarm_fitch_version": "wrf_471",
                        "mu_relax_generation": "wrf_471",
-                       "diffusion_generation": "wrf_471"}
+                       "diffusion_generation": "wrf_471",
+                       "boulac_generation": "wrf_471"}
 #: What 4.8.0 still runs of the 4.7.1 code: the 4.8.1 dycore (R1) and
-#: diffusion (R2, R3) changes.
+#: diffusion (R2, R3) changes, and the BouLac/KEPS sign (P1, P2).
 WRF_480_GENERATIONS = {"mu_relax_generation": "wrf_471",
-                       "diffusion_generation": "wrf_471"}
+                       "diffusion_generation": "wrf_471",
+                       "boulac_generation": "wrf_471"}
 
 
 def _import(wps, inp, version):
