@@ -189,7 +189,12 @@ def wrf_reference_receipt(cfg) -> dict:
 #: column for the i-1/j-1 ghost on a non-periodic edge (dycore.cu's
 #: boundary clamp, lbc_state.cu), which is the copy 4.8.1 now writes.
 #: R2 (diff_opt = 1's mass-weighted v row) and R3 (the three km_opt = 5
-#: fixes) are ported behind ``diffusion_generation``.
+#: fixes) are ported behind ``diffusion_generation``.  Radiation and solar
+#: carry no 4.8.1 change: module_radiation_driver.F and every scheme file
+#: are byte-identical 4.8.0 -> 4.8.1, so ``solar_generation = "wrf_480"`` is
+#: the 4.8.1 sun (tools/wrf480_solar_replay, native 4.8.1).  P14 (fast
+#: RRTMG LW tile padding) only sizes an array, and ra_lw_physics = 24 is
+#: refused at import.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",

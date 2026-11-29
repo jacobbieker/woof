@@ -83,6 +83,44 @@ F1_LANES = {
     "tools/wrf_instrumented": "4.6.1",
 }
 
+#: The F6 lanes (radiation and solar) of WRF-4.8.0-PLAN.md.  Every radiation
+#: scheme file is byte-identical 4.8.0 -> 4.8.1 except module_ra_rrtmg_lwf.F
+#: (P14, tile padding; no lane runs ra_lw_physics=24); the driver's equation
+#: of time changed 4.7.1 -> 4.8.0 (S13, ``solar_generation=wrf_480``).
+F6_LANES = {
+    "tools/aer_opt2_wrf461_oracle": "4.6.1",
+    "tools/analytic_clear_sky_oracle": "4.6.1",
+    "tools/build_rrtm_lw_statics.py": "4.6.1",
+    "tools/cam_wrf461_oracle": "4.6.1",
+    "tools/cldfra2_wrf461_oracle": "4.6.1",
+    "tools/cldfra3_wrf471_oracle": "4.7.1",
+    "tools/cu_rad_feedback_oracle": "4.7.1",
+    "tools/dudhia_sw_wrf461_oracle": "4.6.1",
+    "tools/flg_wrf461_oracle": "4.6.1",
+    "tools/gsfcsw_wrf461_oracle": "4.6.1",
+    "tools/hrrr_radiation_driver_oracle": "4.6.1",
+    "tools/misc_radiation_wrf471": "4.7.1",
+    "tools/radiation_call_wrf471": "4.7.1",
+    "tools/rrtm_lw_wrf461_oracle": "4.6.1",
+    "tools/rrtmg_k_column_oracle": "4.7.1",
+    "tools/rrtmg_legacy_column_oracle": "4.6.1",
+    "tools/rrtmg_wrf461_oracle": "4.6.1",
+    "tools/solar_diag_wrf471_oracle": "4.7.1",
+    "tools/solar_geometry_oracle": "4.8.0",
+    "tools/swint_wrf461_oracle": "4.6.1",
+    # Records native 4.8.1 as well since P2 (README, "WRF 4.8.1").
+    "tools/wrf480_solar_replay": "4.8.1",
+    "tools/wrf_rrtmg_snow_probe": "4.6.1",
+    "tools/wrf_topo_radiation_v461_oracle": "4.6.1",
+    "tools/wrf_topo_radiation_v471_oracle": "4.7.1",
+    "tools/wrfsolar_eps_wrf471_oracle": "4.7.1",
+}
+
+#: Every ledger lane, with its family.
+FAMILIES = {"F1": F1_LANES, "F6": F6_LANES}
+LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
+FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
+
 #: Where routines are looked up for the call closure (Noah-MP v5 is never
 #: read: tools/noahmp_options_wrf461_oracle/source_pin.json).
 SCANNED = ("dyn_em", "share", "frame", "phys", "main")
@@ -298,6 +336,10 @@ BUILT_481 = {
     "tools/sms3dtke_wrf471_oracle": "a second tile record from byte-unmodified "
                                     "WRF 4.8.1 (SMS_WRF_RELEASE=4.8.1) beside "
                                     "the 4.7.1 one, same cases (P1c, R3)",
+    "tools/wrf480_solar_replay": "the same calls through the radconst and "
+                                 "calc_coszen object code of the strict "
+                                 "WRF 4.8.1 serial build (P2, S13 carried "
+                                 "as solar_generation=wrf_480)",
 }
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")
@@ -312,7 +354,7 @@ def build(trees: dict[str, Path]) -> dict:
     changed = {release: changed_routines(index[release], index["4.8.1"])
                for release in trees if release != "4.8.1"}
     lanes = {}
-    for lane, pin in F1_LANES.items():
+    for lane, pin in LANES.items():
         if not (ROOT / lane).exists():
             continue
         words = lane_words(lane)
@@ -350,7 +392,8 @@ def build(trees: dict[str, Path]) -> dict:
             verdict, hold = "built 4.8.1", None
         else:
             verdict = "held" if hits or hold else "re-pinned 4.8.1"
-        lanes[lane] = {"pin": pin,
+        lanes[lane] = {"family": FAMILY[lane],
+                       "pin": pin,
                        "verdict": verdict,
                        "built_because": BUILT_481.get(lane),
                        "held_because": hold,
