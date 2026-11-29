@@ -1208,8 +1208,13 @@ DYCORE_FRAME_MEASURED_SOURCE_SHA256 = MappingProxyType({
     # (dad6c8c0...); re-read 2026-11-22 on the RTX A6000 (sm_86, NVRTC
     # 13.4.92, CuPy 14.2.0), both GPUWM_WRF_EXACT modes: 0 B on pd_fluxes,
     # pd_renorm_apply and pd_vertical_sl.  The sm_120 card was not available
-    # to re-read it; the recorded frame stays 0 B.
-    "pd_vertical_sl": "c66b49f1baa3411bcb736473b11cdb5e447dcff43f8a2b639e7f80a1ec515e07",
+    # to re-read it; the recorded frame stays 0 B.  Re-read again
+    # 2026-11-29 after FQ13 (4801054e8, pd_adv_west_courant) edited
+    # pd_advection.cu: RTX A6000 (sm_86, NVRTC 13.4.92, CuPy 14.2.0), the
+    # production module_source/load_module path with an empty CuPy cache,
+    # fast and strict numerics, both GPUWM_WRF_EXACT modes: 0 B on
+    # pd_fluxes, pd_renorm_apply and pd_vertical_sl.  Previously c66b49f1.
+    "pd_vertical_sl": "e70f21223bf6ae9b7bfc6128899554f0757966feda54ceed819471ac41c3da90",
     "upper_wind_limiter": "8b3208d53826688a69566b1bbe71a5ffa6a492b918d0bf77d9e59c9077f40286",
 })
 
