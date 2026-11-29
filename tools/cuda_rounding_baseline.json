@@ -2758,6 +2758,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "f318627cc1bdaabc356353229db5d821ad46174f340c6447cc702083a8a76257",
+    "constructor": "RawKernel",
+    "factory": "__init__",
+    "factory_sha256": "996667a3b58ede71bba45bb7390f3c52db1b6791c73d7769cba05256c15dc122",
+    "file": "woof/hex/mpasdiag/nwp_diag_v842.py",
+    "status": "resolved_literal"
+   },
+   {
     "call_sha256": "f33b1c08fe4d4685aacdce406075227262b16d3215ec6f5a898cfe4c0c62f729",
     "constructor": "compile_using_nvrtc",
     "factory": "_module_on",
@@ -6658,6 +6666,10 @@
     "sha256": "39839e5ef37b00b9c5d244d97d8260681903f0ae07d8cb726271e39dfefaf928"
    },
    {
+    "file": "woof/hex/mpasdiag/nwp_diag_v842.py",
+    "sha256": "b598c25e149384db3a9085729175f7fdca59d1304f246865a4670f2876cfa867"
+   },
+   {
     "file": "woof/hex/mpasdiag/pv_v842.py",
     "sha256": "a95b1b128ad8e34d196402944a3aaac8a76352cd5adde032a630b0bd2d54b71c"
    },
@@ -8262,6 +8274,10 @@
    {
     "file": "woof/hex/mpasdiag/convective_v842.py",
     "sha256": "3a721ab9be95f751eee56f6b61ddc04d476a951d66e6bbff075182dfb8074ad0"
+   },
+   {
+    "file": "woof/hex/mpasdiag/nwp_diag_v842.py",
+    "sha256": "d5aa7706430d5770cb9372e622dddd2dfe82f9ea8322343b22e5a0f3c2196aba"
    },
    {
     "file": "woof/hex/mpasdiag/pv_v842.py",
@@ -30233,6 +30249,51 @@
     ]
    },
    "source_sha256": "16645f8b80b86bda06131bdf1cffc4269b79a35cda489d433ba08cb67ba43aa4"
+  },
+  "literal:woof/hex/mpasdiag/nwp_diag_v842.py:183": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "3e08f0162e6f8b0e279d7914356baad34289c2613cbf1b5fc90004229aae269d",
+    "sites": {
+     "100": 2
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "d5aa7706430d5770cb9372e622dddd2dfe82f9ea8322343b22e5a0f3c2196aba"
   },
   "literal:woof/hex/mpasphys/mcica_seed_rule.py:80": {
    "assessment": "static_diagnostic_only",
