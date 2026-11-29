@@ -1143,6 +1143,15 @@ Notes on the 1.1.7 sync:
   (`[output] icechunk_delete_after_commit`, `icechunk_domains`), and
   store-only S3 credentials for a store in another account
   (`WOOF_ICECHUNK_AWS_*`, read by the writer alone).
+- **ERA5-style names in the Icechunk store.** `--output-format icechunk`
+  names a new store's arrays as planetary-datasets names its stores
+  (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`
+  `10m_u_component_of_wind`, `PSFC` `surface_pressure`, MPAS's `theta`
+  `potential_temperature`. Each renamed array keeps its native name in
+  `source_name`; WRF's grid dimensions become `x`, `y`, `model_level`. The
+  table is `woof/data/icechunk_names.json`. A store written before keeps its
+  native names on resume, and `woof.io.icechunk_names.open_history` reads
+  either kind with either set of names. The netCDF wrfout keeps WRF's names.
 - **Radar ducting diagnostic.** `woof ducting PATH... --out DIR` reads
   `wrfout` frames and writes per-frame NetCDF fields of duct type
   (surface-based or elevated), base, top and strength from modified
