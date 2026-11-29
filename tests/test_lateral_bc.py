@@ -1031,16 +1031,26 @@ def test_spec_bdy_cuda_matches_mirror_in_specified_and_relaxation_zones():
 
 @requires_gpu
 @pytest.mark.gpu
-def test_state_lbc_holds_dry_relaxation_across_rk_stages_but_not_mu():
+@pytest.mark.parametrize("generation", ("wrf_471", "wrf_481"))
+def test_state_lbc_holds_dry_relaxation_across_rk_stages_but_not_mu(generation):
+    """u, v, theta and phi hold their stage-1 relaxation on every RK stage.
+
+    MU: under ``wrf_471`` (WRF 4.7.1/4.8.0) the relaxation goes into
+    ``rmu_t`` on stage 1 only.  Under ``wrf_481`` (R1) ``rmu_t`` takes only
+    the specified rows' tendency on every stage, and the stage-1 relaxation
+    is held in its own slot for all three stages, so ``rmu_t`` plus the held
+    slot on stage 1 is the 4.7.1 stage-1 tendency.
+    """
     import cupy as cp
 
     from woof.config import RunConfig
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.state import init_at_rest
+    from woof.ingest.lateral_bc import MU_RELAX_SLOT
 
     cfg = RunConfig(nx=12, ny=10, nz=6, dx=12000.0, dy=12000.0,
                     ztop=12000.0, dt=60.0, run_seconds=60.0,
-                    specified=True)
+                    specified=True, mu_relax_generation=generation)
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: np.full_like(z, 300.0),
                            cfg.p_surf, cfg.ztop)
@@ -1072,12 +1082,16 @@ def test_state_lbc_holds_dry_relaxation_across_rk_stages_but_not_mu():
         for name, target in targets.items()
     }
     actual = {name: [] for name in targets}
+    held = []
     for rk_stage in range(3):
         for name, target in targets.items():
             target[...] = cp.asarray(inputs[name][rk_stage])
         apply_state_lateral_boundaries(state, cfg, rk_stage=rk_stage)
         for name, target in targets.items():
             actual[name].append(cp.asnumpy(target).copy())
+        if generation == "wrf_481":
+            held.append(cp.asnumpy(
+                state.scratch(state.mup.shape, MU_RELAX_SLOT))[None].copy())
 
     for name in ("u", "v", "theta", "phi", "mu"):
         expected = np_rk_specified_relaxation(
@@ -1086,10 +1100,18 @@ def test_state_lbc_holds_dry_relaxation_across_rk_stages_but_not_mu():
             spec_zone=cfg.spec_zone, relax_zone=cfg.relax_zone,
             spec_exp=cfg.spec_exp)
         for rk_stage in range(3):
-            np.testing.assert_allclose(actual[name][rk_stage],
+            got = actual[name][rk_stage]
+            if name == "mu" and generation == "wrf_481" and rk_stage == 0:
+                got = got + held[0]
+            np.testing.assert_allclose(got,
                                        expected[rk_stage],
                                        rtol=8.0e-5, atol=2.0e-5,
                                        err_msg=f"{name} RK stage {rk_stage + 1}")
+    if generation == "wrf_481":
+        assert np.any(held[0] != 0.0)
+        for rk_stage in (1, 2):
+            np.testing.assert_array_equal(held[rk_stage].view(np.uint32),
+                                          held[0].view(np.uint32))
 
 
 @requires_gpu

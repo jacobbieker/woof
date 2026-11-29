@@ -272,8 +272,12 @@ BASELINE_PINNED: dict[str, str] = {
     # meso_length_scale, tke_km/tke_rhs's km_opt = 5 arms and
     # vertical_diffusion_implicit, 1,768,262 output words over 19 3-D tiles
     # equal word for word to the gfortran -O0 / glibc 2.43 record
-    # (tests/test_sms3dtke_wrf471_parity.py) on Metal and CUDA.
-    "sms3dtke": "7a6544f7eafd1b2f4955a5b37f684826aacafddbf4f0ff981cad68503dd94ab5",
+    # (tests/test_sms3dtke_wrf471_parity.py) on Metal and CUDA.  WRF 4.8.1
+    # P1c (R3): nonlocal_flux and free_atmos_length take gen481 (gamu/gamv
+    # zeroed outside convective columns, hfxpbl scaled by pth1 once, the
+    # downward linear length's sign); the 4.7.1 record at gen481 = 0 and a
+    # byte-unmodified WRF 4.8.1 record at gen481 = 1 are both word-exact.
+    "sms3dtke": "f19dce51427f351d0877d2e553f4c9086620f3447b224f7088b14625d21fc3c6",
     # WRF-Solar EPS (multi_perturb): the drivers' Add_/Remove_ hooks, 634,368
     # words equal to the gfortran -O0 x86-64 record, and module_stoch's
     # pattern arithmetic (tests/test_wrfsolar_eps_wrf471_oracle.py,
@@ -401,8 +405,11 @@ BASELINE_PINNED: dict[str, str] = {
     # Re-measured after the merged diffusion oracle's boundary-donor fix:
     # the coordinate translation unit is unchanged. Both exports' driver
     # attributes are recorded through the production loader on sm_120.
+    # WRF 4.8.1 P1c (R2): the stag == 2 (v) arm takes v_mass, the 4.8.1 mass
+    # term; v_mass = 0 keeps the 4.7.1 words.  wrf481_dycore_confirm's
+    # diff_opt 1 arms are word-exact against native 4.8.1 and 4.7.1.
     "diff_opt1":
-        "bbe1360f8ea5249270a89a11f5f2cd77f3fdc573d66d57755a37852ddacaa161",
+        "bcd766f2de6fe2a4da56054c481871ad3c1f57f4c36c4d710dcdfbce48df8ade",
     # 6c974973d: native cold-start soil liquid water reuses frozen Noah FRH2O.
     # test_wrfinput_cold_start.py drives real kernels against WRF-order
     # startup mirrors; test_kernel_loader_inert.py preserves forecast Noah.

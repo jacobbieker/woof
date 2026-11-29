@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1359,
+      "line": 1382,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -17608,7 +17608,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 365,
+      "line": 369,
       "kind": "prose",
       "anchor": "# Native bulk source/units bridge, both GPU receipts; FTZ disabled.",
       "anchor_sha256": "9c5b1bfcad7d5bf11f4f32b966fd7da5524c05ee6f2123afa2fca3c1d512c6b1",
@@ -17619,7 +17619,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 398,
+      "line": 402,
       "kind": "prose",
       "anchor": "# gp-closure: gathered seeding with explicit subnormal rounding.",
       "anchor_sha256": "a3be39cfd747d4d6336b7e46a3764a0f3bfc687e1a9643c90a4367ed28a58e78",
@@ -17630,7 +17630,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 421,
+      "line": 428,
       "kind": "prose",
       "anchor": "# 6106e4e31 feat(ftz): measure FP32 subnormal handling on all five compile routes",
       "anchor_sha256": "aeaff2cf5e0a44ed514211a378f7df40b0f2453a2b53ec4e24eaab150458f236",
@@ -17641,7 +17641,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 422,
+      "line": 429,
       "kind": "prose",
       "anchor": "\"ftz_probe\":",
       "anchor_sha256": "d634ad37cf3c8eaa3dcd7b71893f4029a557b07e1fbce46b4225d8cc5d02a20c",
@@ -17652,7 +17652,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 696,
+      "line": 703,
       "kind": "prose",
       "anchor": "# 72 flushed subnormal tendencies (du 93207, dv 46603, tke 2022, el 13,",
       "anchor_sha256": "2704b2207eb63b10f2bb455dfea093eeb02848e87adea80abe16b78821ac4f0f",
@@ -17663,7 +17663,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1080,
+      "line": 1087,
       "kind": "prose",
       "anchor": "# rounded reciprocal for sm_120 under -ftz=true.  sm_89 compiles the",
       "anchor_sha256": "65f7d7b6e8716f3e9287b3d322e8d89e411873d4f1bee04bc9503db47a459d66",
@@ -17674,7 +17674,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1094,
+      "line": 1101,
       "kind": "prose",
       "anchor": "# NVRTC loader (woof/core/terrain_drag.py), -fmad=false --ftz=false.",
       "anchor_sha256": "e093e01f408f7a852f2f5bfc26ed2f57fe4ebe5d5032920e0f87d002484e083b",
@@ -17685,7 +17685,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1120,
+      "line": 1127,
       "kind": "prose",
       "anchor": "# loader (woof/fire/_device.py), -fmad=false --ftz=false, with",
       "anchor_sha256": "256f4c889b78910d886d5711bc73e3d4345ec08490f8b807a1a14afc818f50dc",
@@ -17696,7 +17696,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1187,
+      "line": 1194,
       "kind": "prose",
       "anchor": "# NaNs, subnormals, division extremes, broadcasts and alias fallbacks.",
       "anchor_sha256": "1b0d625ba8d6bc1e98db90ae7b14aec3b184597d8343edb3656aae8e265f4ddd",
@@ -17707,7 +17707,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1335,
+      "line": 1342,
       "kind": "prose",
       "anchor": "# WRF column oracle at every non-FTZ word",
       "anchor_sha256": "3e0b346ebd3c9373d111fd292b13931a5c2794a4eb90d89d17d0da08eaddcd53",
@@ -17718,7 +17718,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1666,
+      "line": 1673,
       "kind": "prose",
       "anchor": "# ABS sign clearing includes negative zero, subnormals and signed NaNs;",
       "anchor_sha256": "2316c8314eaf19a4219ba9b29a5d5fe8a4c63479e275c556b00b09c1d0319d02",
@@ -17729,7 +17729,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1792,
+      "line": 1799,
       "kind": "prose",
       "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
       "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
@@ -17740,29 +17740,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1795,
-      "kind": "prose",
-      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
-      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
-      "route": null,
-      "mechanism": null,
-      "asserted_token": null,
-      "attribution": "unattributed"
-    },
-    {
-      "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1798,
-      "kind": "prose",
-      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
-      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
-      "route": null,
-      "mechanism": null,
-      "asserted_token": null,
-      "attribution": "unattributed"
-    },
-    {
-      "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1803,
+      "line": 1802,
       "kind": "prose",
       "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
       "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
@@ -17775,6 +17753,28 @@
       "file": "tests/test_kernel_source_freeze_per_module.py",
       "line": 1805,
       "kind": "prose",
+      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
+      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_source_freeze_per_module.py",
+      "line": 1810,
+      "kind": "prose",
+      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
+      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_source_freeze_per_module.py",
+      "line": 1812,
+      "kind": "prose",
       "anchor": "'surface_subnormal.cuh': '99d0aaf80b1de9e243c11cbdcebbb16198b76bd40c8207847d9284718f8021d4',",
       "anchor_sha256": "55f7e59c312ffb7b640f7e4aad2ed72ddae5b6424cba333511568e37c2fe0b80",
       "route": null,
@@ -17784,7 +17784,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 2081,
+      "line": 2088,
       "kind": "prose",
       "anchor": "# WRF 4.8 water balance and the inherited source-scoped no-FTZ loader.",
       "anchor_sha256": "da8870c403912a185f3cfcf9234acb9ee838c784530fb527bddf8bad7038caa7",
@@ -19896,7 +19896,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 888,
+      "line": 894,
       "kind": "prose",
       "anchor": "# own --fmad=false --ftz=false route with WOOF's own float32 libm",
       "anchor_sha256": "eabbd24885a2d3dd1d2fdc797bad8cff52a41659ee24cf39bab150771e10fc64",
@@ -19907,7 +19907,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 1813,
+      "line": 1819,
       "kind": "prose",
       "anchor": "# Re-pinned for the one-instruction subnormal armor (65944605a,",
       "anchor_sha256": "f8669ccb776ae32a1bc06678d0045a43d1465f465da35be7c6e383b9632bc3a2",
@@ -19918,7 +19918,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2019,
+      "line": 2025,
       "kind": "prose",
       "anchor": "# subnormals, misaligned slices, tails and exact in-place output.",
       "anchor_sha256": "b81f8ee6a167229a59dd7d16414845f21621126cbcd777abf86a64c7add693ac",
@@ -19929,7 +19929,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2349,
+      "line": 2355,
       "kind": "prose",
       "anchor": "# columns whose WRF words are subnormal.  Previously 0028b0c2/d6798c07",
       "anchor_sha256": "2273552ce8c301938067130e83c1fde912e3fbce040eb3053f36ad2882d078e0",
@@ -19940,7 +19940,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2440,
+      "line": 2446,
       "kind": "prose",
       "anchor": "# number: the registry and the FTZ claim census cite them).  Reading:",
       "anchor_sha256": "4a90007bd681f41f447080bf160abb38d140001fc74d06e1c068d6c1b24682f2",
@@ -19951,7 +19951,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2442,
+      "line": 2448,
       "kind": "prose",
       "anchor": "# and after (compute_120 and compute_89, -std=c++17 -ftz=true, the",
       "anchor_sha256": "912c01b4eba12ceb0b9a38e7e12f2d6be4678c197ef8beb37531d3bad6e96fda",
@@ -19962,7 +19962,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2451,
+      "line": 2457,
       "kind": "prose",
       "anchor": "# (ysu_topo.cuh), because sm_120 DAZes a positive subnormal br in a",
       "anchor_sha256": "95213682b1f4ff47858a38971c980c067c00293727981d421601d9355547e059",
@@ -19973,7 +19973,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2473,
+      "line": 2479,
       "kind": "prose",
       "anchor": "# 11 FTZ-flushed subnormal tendencies; the BEP table and the topo_wind",
       "anchor_sha256": "1f3263dcf2348d5c9cc210e13e4f0207ed41f6aadff8aae306ad531d26843353",
@@ -19984,7 +19984,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3553,
+      "line": 3559,
       "kind": "prose",
       "anchor": "\"mynn_surface\": (\"mynn_libm.cuh\", \"surface_subnormal.cuh\"),",
       "anchor_sha256": "24b08eabb0e45d67c39c2086348cd5c3537c319c8eafd2b64b5f5d177974101b",
@@ -29136,7 +29136,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 475,
+      "line": 483,
       "kind": "prose",
       "anchor": "\"factory\": \"load_module_no_ftz\",",
       "anchor_sha256": "b0421ca3cd3bd385c26b85a05030a47384adf627d8ff1b368af865eae647bfa8",
@@ -29147,7 +29147,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 547,
+      "line": 555,
       "kind": "prose",
       "anchor": "\"factory\": \"compile_no_ftz\",",
       "anchor_sha256": "2b225ec73e2c05639325a6bde9f87631f669feca9c207c3ffcbf7d0023e37a6f",
@@ -29158,7 +29158,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 995,
+      "line": 1003,
       "kind": "prose",
       "anchor": "\"factory\": \"_load_module_preserving_subnormals\",",
       "anchor_sha256": "9d136622beb9503e39268623e256ca1742422b90f0f8813969de5cb1b7508ef2",
@@ -29169,7 +29169,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 1075,
+      "line": 1083,
       "kind": "prose",
       "anchor": "\"factory\": \"compile_noftz_module\",",
       "anchor_sha256": "901303867d2adb97021d9c0f4e6fea5c89e03c04be4223a66cea1805f6bcfc0d",
@@ -29180,7 +29180,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 1275,
+      "line": 1283,
       "kind": "prose",
       "anchor": "\"factory\": \"load_module_no_ftz\",",
       "anchor_sha256": "b0421ca3cd3bd385c26b85a05030a47384adf627d8ff1b368af865eae647bfa8",
@@ -29191,7 +29191,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 1277,
+      "line": 1285,
       "kind": "prose",
       "anchor": "\"file\": \"woof/core/kernels/no_ftz.py\",",
       "anchor_sha256": "49e696c34493b8f7aceb70e54266067dfd6ce7130465924b65be77ede7460451",
@@ -29202,7 +29202,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 1915,
+      "line": 1923,
       "kind": "prose",
       "anchor": "\"factory\": \"compile_cam_module_no_ftz\",",
       "anchor_sha256": "6d7b417340c11bb8da7a87759b2082beeb41c2e4052dcab0f34849564d65b0b1",
@@ -29213,7 +29213,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 1923,
+      "line": 1931,
       "kind": "prose",
       "anchor": "\"factory\": \"compile_ishmael_no_ftz\",",
       "anchor_sha256": "0878ef123b253b6305e7c8e56de1049c1515cd441166258feafaf73e6161dfee",
@@ -29224,7 +29224,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 2163,
+      "line": 2171,
       "kind": "prose",
       "anchor": "\"factory\": \"_subnormal_arith\",",
       "anchor_sha256": "6d86c898bd7196485815fda472a7fed15879a82a033ac9352931e09354e4ddee",
@@ -29235,7 +29235,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 2555,
+      "line": 2563,
       "kind": "prose",
       "anchor": "\"factory\": \"_load_urban_module_without_ftz\",",
       "anchor_sha256": "d26e165000e1af659a39e72f4e877222fbe7b19c77500ef9c03921de27713999",
@@ -29246,7 +29246,7 @@
     },
     {
       "file": "tools/cuda_rounding_baseline.json",
-      "line": 3419,
+      "line": 3427,
       "kind": "prose",
       "anchor": "\"file\": \"woof/core/kernels/ftz_probe.cu\",",
       "anchor_sha256": "b949f4a849f7d7408cfac7cbcad714fb8a968f1841ca595ae58a3c915b39e7a6",
@@ -64875,7 +64875,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 6227,
+      "line": 6236,
       "kind": "prose",
       "anchor": "from woof.core.kernels import load_module_no_ftz",
       "anchor_sha256": "f591a05bab906b8405ad74ecab52ea21be6c5078f3e4dc681c7f7521fcbcca4e",
@@ -64886,7 +64886,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 6235,
+      "line": 6244,
       "kind": "prose",
       "anchor": "module = load_module_no_ftz('idealized_forcing', no_fmad=True)",
       "anchor_sha256": "f73ecac069e97465419378b1b58a0fbab99cd2742b7d3fb12c9972aadf67d76f",
