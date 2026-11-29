@@ -1,0 +1,62 @@
+"""WOOF-ArWen strict replay of the native 4.8.1 dycore case (Kessler, everything else off).
+
+Uses the verify-exact door and integrator: real.exe handoff -> resolve_wrfinput_run ->
+exact (every correction key false) -> integrate with history at every step.
+
+    replay_dycore.py ENGINE HANDOFF WORK [MU_RELAX_GENERATION]
+
+The door pins the generations from the wrfinput's real.exe release (4.8.1 here, so
+``mu_relax_generation = "wrf_481"``); a fourth argument sets the key, ``wrf_471``
+for the arm faced with native 4.7.1.
+"""
+import os, re, sys, time, json
+from pathlib import Path
+
+
+def run_seconds(namelist: Path) -> float:
+    """The handoff namelist's run length (run_hours/minutes/seconds)."""
+    text = namelist.read_text()
+    def get(key):
+        m = re.search(rf"\b{key}\s*=\s*(\d+)", text)
+        return int(m.group(1)) if m else 0
+    return float(get("run_hours") * 3600 + get("run_minutes") * 60 + get("run_seconds"))
+
+
+def main():
+    engine, handoff, work = map(Path, sys.argv[1:4])
+    generation = sys.argv[4] if len(sys.argv) > 4 else None
+    sys.path.insert(0, str(engine))
+    assert os.environ.get("GPUWM_WRF_EXACT") == "1"
+    from woof.wrfinput_door import resolve_wrfinput_run
+    from woof.correct_mode import CORRECTION_KEYS
+    from woof.experiment import build_experiment
+    from woof.verify_exact.replay import set_toml_key, integrate
+    import dataclasses, tomllib
+
+    resolved = resolve_wrfinput_run(handoff)
+    text = resolved.toml_text
+    # real.exe ran with this case's own namelist (Kessler, everything else off), so
+    # the door's wrfinput identity check passes; the keys are set again so the run
+    # cannot inherit a producer's physics.
+    for key, value in (("mp_physics", 1), ("sf_sfclay_physics", 0), ("sf_surface_physics", 0),
+                       ("bl_pbl_physics", 0), ("ra_physics", 0), ("do_radar_ref", 0),
+                       ("wrf_rrtmg_compatibility", "none")):
+        text = set_toml_key(text, key, value)
+    for key in CORRECTION_KEYS:
+        text = set_toml_key(text, key, False)
+    if generation is not None:
+        text = set_toml_key(text, "mu_relax_generation", generation)
+    if text != resolved.toml_text:
+        resolved = dataclasses.replace(resolved, toml_text=text,
+                                       experiment=build_experiment(tomllib.loads(text), source=f"{handoff}:wrf481"))
+    work.mkdir(parents=True, exist_ok=True)
+    if os.environ.get("L15_CHECK_ONLY"):
+        print(resolved.toml_text); return
+    (work / "resolved.toml").write_text(resolved.toml_text)
+    t0 = time.perf_counter()
+    integrate(resolved, work / "out", run_seconds=run_seconds(handoff / "namelist.input"))
+    print(json.dumps(dict(integrate_wall_s=round(time.perf_counter() - t0, 2))))
+
+
+if __name__ == "__main__":  # spawned pool workers re-import this file
+    main()

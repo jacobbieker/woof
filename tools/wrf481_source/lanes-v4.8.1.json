@@ -5,6 +5,7 @@
   "tools/advect_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -36,6 +37,7 @@
   "tools/bigstep_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -146,6 +148,7 @@
   "tools/deng_wrf471": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -183,6 +186,7 @@
   "tools/dfi_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1058,6 +1062,7 @@
   "tools/dfi_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1078,6 +1083,7 @@
   "tools/diffopt1_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1154,6 +1160,7 @@
   "tools/farms_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1172,6 +1179,7 @@
   "tools/madwrf_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1258,6 +1266,7 @@
   "tools/ndown_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1322,6 +1331,7 @@
   "tools/partial_nest_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1363,6 +1373,7 @@
   "tools/relaxation_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1385,6 +1396,7 @@
   "tools/relaxation_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1406,6 +1418,7 @@
   "tools/sbu_ylin_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1426,6 +1439,7 @@
   "tools/sfc_irr_seaice_wrf471": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1517,6 +1531,7 @@
   "tools/shcu_deng_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1576,6 +1591,7 @@
   "tools/smag2d_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1627,6 +1643,7 @@
   "tools/smallstep_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1667,6 +1684,7 @@
   "tools/sms3dtke_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1747,6 +1765,7 @@
   "tools/tke_km2_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -1817,6 +1836,7 @@
   "tools/tracer_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -2614,6 +2634,7 @@
   "tools/trajectory_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -2685,6 +2706,7 @@
   "tools/uh_wrf461_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -2760,6 +2782,7 @@
   "tools/vert_nest_wrf471_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -2800,6 +2823,7 @@
   "tools/wrf461_km3_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -2880,6 +2904,7 @@
   "tools/wrf461_nest_initial": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
    "whole_model": "compares a native wrf.exe nest history frame",
    "named_routines": [
@@ -3719,6 +3744,7 @@
   "tools/wrf480_capture": {
    "pin": "4.8.0",
    "verdict": "held",
+   "built_because": null,
    "held_because": "its dumps come from a solve_em hook instrumented into a 4.8.0 tree (instrument.py, targets-480.json) of a native 4.8.0 run: relabelling would claim a 4.8.1 capture; rebuild it with the dycore ports",
    "whole_model": null,
    "named_routines": [
@@ -3770,6 +3796,7 @@
   "tools/wrf480_dycore_confirm": {
    "pin": "4.8.0",
    "verdict": "held",
+   "built_because": null,
    "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
    "whole_model": "replays the dycore of a native wrf.exe run",
    "named_routines": [
@@ -3852,6 +3879,7 @@
   "tools/wrf480_gate": {
    "pin": "4.8.0",
    "verdict": "held",
+   "built_because": null,
    "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
    "whole_model": "compares a whole native wrf.exe forecast",
    "named_routines": [
@@ -3931,9 +3959,27 @@
    },
    "files": {}
   },
+  "tools/wrf481_dycore_confirm": {
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "native WRF 4.8.1 and 4.7.1 scalar wrf.exe runs of one real.exe 4.8.1 case (P1b, R1)",
+   "held_because": null,
+   "whole_model": "replays the dycore of a native wrf.exe run",
+   "named_routines": [
+    "integrate",
+    "med_initialdata_input",
+    "solve_interface",
+    "start_domain",
+    "wrf_init",
+    "wrf_run"
+   ],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
   "tools/advect_wrf_exact": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -3950,6 +3996,7 @@
   "tools/advect_wrf_legacy_oracle": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -3983,6 +4030,7 @@
   "tools/fork_forms_oracle": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -4846,6 +4894,7 @@
   "tools/generate_grims_tables.py": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -4871,6 +4920,7 @@
   "tools/hrrr_single_domain_benchmark.py": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [],
@@ -4880,6 +4930,7 @@
   "tools/ieva_wrf_oracle": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [],
@@ -4889,6 +4940,7 @@
   "tools/port_dyn_options": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -5566,6 +5618,7 @@
   "tools/port_gecros": {
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -5609,6 +5662,7 @@
   "tools/wrf_diffopt1_oracle": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -5672,6 +5726,7 @@
   "tools/wrf_diffusion_oracle": {
    "pin": "4.7.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -6380,6 +6435,7 @@
   "tools/wrf_em_les_oracle": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -6416,6 +6472,7 @@
   "tools/wrf_eta_oracle.py": {
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -6444,6 +6501,7 @@
   "tools/wrf_exact_localize": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -7226,6 +7284,7 @@
   "tools/wrf_instrumented": {
    "pin": "4.6.1",
    "verdict": "held",
+   "built_because": null,
    "held_because": null,
    "whole_model": null,
    "named_routines": [

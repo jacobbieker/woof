@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1359,
+      "line": 1370,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -19896,7 +19896,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 888,
+      "line": 894,
       "kind": "prose",
       "anchor": "# own --fmad=false --ftz=false route with WOOF's own float32 libm",
       "anchor_sha256": "eabbd24885a2d3dd1d2fdc797bad8cff52a41659ee24cf39bab150771e10fc64",
@@ -19907,7 +19907,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 1813,
+      "line": 1819,
       "kind": "prose",
       "anchor": "# Re-pinned for the one-instruction subnormal armor (65944605a,",
       "anchor_sha256": "f8669ccb776ae32a1bc06678d0045a43d1465f465da35be7c6e383b9632bc3a2",
@@ -19918,7 +19918,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2019,
+      "line": 2025,
       "kind": "prose",
       "anchor": "# subnormals, misaligned slices, tails and exact in-place output.",
       "anchor_sha256": "b81f8ee6a167229a59dd7d16414845f21621126cbcd777abf86a64c7add693ac",
@@ -19929,7 +19929,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2349,
+      "line": 2355,
       "kind": "prose",
       "anchor": "# columns whose WRF words are subnormal.  Previously 0028b0c2/d6798c07",
       "anchor_sha256": "2273552ce8c301938067130e83c1fde912e3fbce040eb3053f36ad2882d078e0",
@@ -19940,7 +19940,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2440,
+      "line": 2446,
       "kind": "prose",
       "anchor": "# number: the registry and the FTZ claim census cite them).  Reading:",
       "anchor_sha256": "4a90007bd681f41f447080bf160abb38d140001fc74d06e1c068d6c1b24682f2",
@@ -19951,7 +19951,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2442,
+      "line": 2448,
       "kind": "prose",
       "anchor": "# and after (compute_120 and compute_89, -std=c++17 -ftz=true, the",
       "anchor_sha256": "912c01b4eba12ceb0b9a38e7e12f2d6be4678c197ef8beb37531d3bad6e96fda",
@@ -19962,7 +19962,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2451,
+      "line": 2457,
       "kind": "prose",
       "anchor": "# (ysu_topo.cuh), because sm_120 DAZes a positive subnormal br in a",
       "anchor_sha256": "95213682b1f4ff47858a38971c980c067c00293727981d421601d9355547e059",
@@ -19973,7 +19973,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2473,
+      "line": 2479,
       "kind": "prose",
       "anchor": "# 11 FTZ-flushed subnormal tendencies; the BEP table and the topo_wind",
       "anchor_sha256": "1f3263dcf2348d5c9cc210e13e4f0207ed41f6aadff8aae306ad531d26843353",
@@ -19984,7 +19984,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3553,
+      "line": 3559,
       "kind": "prose",
       "anchor": "\"mynn_surface\": (\"mynn_libm.cuh\", \"surface_subnormal.cuh\"),",
       "anchor_sha256": "24b08eabb0e45d67c39c2086348cd5c3537c319c8eafd2b64b5f5d177974101b",

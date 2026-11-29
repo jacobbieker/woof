@@ -2985,7 +2985,7 @@
    },
    {
     "file": "woof/core/kernels/acoustic.cu",
-    "sha256": "4d9d324788e875c15524219bed9a24ec17579cb8b0219a0618b7deecc9128591"
+    "sha256": "5fe3b0b3b65100e201f7e6a7bf2f86f33bfb045511f9c78821941e6fd25b2abd"
    },
    {
     "file": "woof/core/kernels/advection.cu",
@@ -3885,7 +3885,7 @@
    },
    {
     "file": "woof/core/kernels/nest_top.cu",
-    "sha256": "11d9d413071fd2755a089805bd470bfb33b0aad441d1ad0e92a79fb7ec41c94e"
+    "sha256": "08e54f8fed555cf97c2d1ca0e7f43a064b74523328c8009be5182924905c6b24"
    },
    {
     "file": "woof/core/kernels/nest_vertical.cu",
@@ -5907,7 +5907,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "86bcffdbcb1d89f91ff7eb0943a1befeb81bf8e17e4b284efed3591b4da2087b"
+    "sha256": "9c2a03e8aa43869f10f43c9376ba31801686108e2d6eceab28404891272c8556"
    },
    {
     "file": "woof/core/refl.py",
@@ -6083,7 +6083,7 @@
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",
-    "sha256": "c8e9143f3ed7935d28a9bf8bbf6d6c7edde83869ed68c9a0a8844062acdc7ae6"
+    "sha256": "2139a0e0cfc783e2a04eb57a7cd6c145e0344fccbff00dda0619e986d130a28b"
    },
    {
     "file": "woof/ensemble/batch_fluxes.py",
@@ -12205,13 +12205,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "b8ed699cdb8e5095c68ee25d930c1a3c87d41839ee712764d91ab677a439f6b9",
+    "sha256": "5587056402728b4f5a923bad54b417efa74188c8c770bba8e4f05add74c7525d",
     "sites": {
      "100": 196
     }
    },
    "native_differences": {
-    "sha256": "6fe2485d1921f71f2e27a279ea6b5c6bb0204837a7fbd0972e23544bab9e392a",
+    "sha256": "ae4de579b7f96b75a5cc06d9f33f9b5f2b1f5db8a1464e9635f4b9f2dd38fe1b",
     "sites": {
      "100": 68
     }
@@ -12233,7 +12233,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "49b42f2600ac7d45783bca1348c4f552716c611cb318c5eabc83a2e81f0e8790"
+   "source_sha256": "abad8c469b8bc4991b7e6e5a5d0c61063c79b528ddf70c64a9617bb1ca11f181"
   },
   "kernels:advection": {
    "assessment": "static_diagnostic_only",
@@ -20108,15 +20108,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "2449f27334b170171ce212e26c30c1f264585f505c59ff21b6b36afbb102df27",
+    "sha256": "3df505b1ab6feedba0bf5c1890ea62ff7244615d72389228ec50c9835bd441b6",
     "sites": {
      "100": 313
     }
    },
    "native_differences": {
-    "sha256": "6c2a111df7da6d3849cdd71682963dfdf09454a415690ec4f88ba485eef29639",
+    "sha256": "4592383ae412b8fd309dbab1675a04652b6d18f0134126279492a6e5bd2e4d06",
     "sites": {
-     "100": 104
+     "100": 101
     }
    },
    "native_errors": {},
@@ -20136,7 +20136,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "44fb2052e33feba892d3bad9b2e0efad4b39615d0c683af0eccd471c0806a348"
+   "source_sha256": "104d0c82393c65edb9588e7c8959da785eed7f115c3493fe49da5fe9dbd0a730"
   },
   "kernels:nextgen_inundation": {
    "assessment": "static_diagnostic_only",

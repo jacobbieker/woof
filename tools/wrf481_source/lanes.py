@@ -65,6 +65,7 @@ F1_LANES = {
     "tools/wrf480_capture": "4.8.0",
     "tools/wrf480_dycore_confirm": "4.8.0",
     "tools/wrf480_gate": "4.8.0",
+    "tools/wrf481_dycore_confirm": "4.8.1",
     "tools/advect_wrf_exact": "4.7.1",
     "tools/advect_wrf_legacy_oracle": "4.7.1",
     "tools/fork_forms_oracle": "4.6.1",
@@ -273,6 +274,7 @@ def file_delta(old: Path, new: Path) -> dict:
 WHOLE_MODEL = {
     "tools/wrf480_gate": "compares a whole native wrf.exe forecast",
     "tools/wrf480_dycore_confirm": "replays the dycore of a native wrf.exe run",
+    "tools/wrf481_dycore_confirm": "replays the dycore of a native wrf.exe run",
     "tools/wrf461_nest_initial": "compares a native wrf.exe nest history frame",
 }
 #: Cited files the path scan misses (a leading slash in a json audit).
@@ -284,6 +286,13 @@ FORCED_HOLD = {
                             "into a 4.8.0 tree (instrument.py, targets-480.json) "
                             "of a native 4.8.0 run: relabelling would claim a "
                             "4.8.1 capture; rebuild it with the dycore ports",
+}
+#: Lanes whose referee is WRF 4.8.1 itself (fixtures and native runs made
+#: from the pinned 4.8.1 builds), so nothing has to carry over: the verdict
+#: is "built 4.8.1" whatever the routine comparison would say.
+BUILT_481 = {
+    "tools/wrf481_dycore_confirm": "native WRF 4.8.1 and 4.7.1 scalar wrf.exe "
+                                   "runs of one real.exe 4.8.1 case (P1b, R1)",
 }
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")
@@ -328,11 +337,17 @@ def build(trees: dict[str, Path]) -> dict:
                           if key[1] in WHOLE_MODEL_SEEDS}
         named = {name for _rel, name in start}
         exercised = (closure(start, graphs[pin]) | closure(start, graphs["4.8.1"]))
-        hits = {f"{rel}:{name}": changed[pin][rel, name]
-                for rel, name in sorted(exercised & set(changed[pin]))}
+        pin_changed = changed.get(pin, {})
+        hits = {f"{rel}:{name}": pin_changed[rel, name]
+                for rel, name in sorted(exercised & set(pin_changed))}
         hold = FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
+        if lane in BUILT_481:
+            verdict, hold = "built 4.8.1", None
+        else:
+            verdict = "held" if hits or hold else "re-pinned 4.8.1"
         lanes[lane] = {"pin": pin,
-                       "verdict": "held" if hits or hold else "re-pinned 4.8.1",
+                       "verdict": verdict,
+                       "built_because": BUILT_481.get(lane),
                        "held_because": hold,
                        "whole_model": WHOLE_MODEL.get(lane),
                        "named_routines": sorted(named),

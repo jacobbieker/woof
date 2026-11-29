@@ -22,6 +22,7 @@ from woof.wrf_exact import ENABLED as WRF_EXACT
 from woof.core.kernels import (get_kernel, get_kernel_int_defines,
                                 module_source, module_source_int_defines)
 from woof.core.state import DTYPE, DomainState
+from woof.ingest.lateral_bc import mu_relax_kernel_args
 from woof.microphysics_schemes import mass_loading_species as _mass_loading_species
 from woof.core.mp_column_schemes import (SIX_MASS_TABLE_SCHEMES,
                                          TABLE_SCHEMES)
@@ -400,6 +401,7 @@ def acoustic_substep_explicit(state: DomainState, cfg: RunConfig,
         kernel((blocks,), (_THREADS,),
                (state.u_pp, state.v_pp, state.u, state.v,
                  state.mup, state.mu_pp, mu_old, state.rmu_t,
+                 *mu_relax_kernel_args(state, cfg),
                  mudf_arg, write_mudf,
                  state.thp, state.thb, state.th_pp, th_old, state.rth_t,
                  state.ww_pp,
@@ -418,6 +420,7 @@ def acoustic_substep_explicit(state: DomainState, cfg: RunConfig,
         kernel((blocks,), (_THREADS,),
                (state.u_pp, state.v_pp, state.u, state.v,
                  state.mup, state.mu_pp, mu_old, state.rmu_t,
+                 *mu_relax_kernel_args(state, cfg),
                  mudf_arg, write_mudf,
                  state.thp, state.thb, state.th_pp, th_old, state.rth_t,
                  state.ww_pp,
@@ -630,6 +633,7 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
     mu_args = (
         state.u_pp, state.v_pp, state.u, state.v,
         state.mup, state.mu_pp, mu_old, state.rmu_t,
+        *mu_relax_kernel_args(state, cfg),
         mudf_arg, write_mudf,
         state.thp, state.thb, state.th_pp, th_old, state.rth_t,
         state.ww_pp,
