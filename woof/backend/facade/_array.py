@@ -246,8 +246,19 @@ class Storage:
             with _ADDRESS_LOCK:               # one check-and-set against _forget_address
                 current = _ADDRESSES.get(base)
                 if current is None or current() is not self:
-                    _ADDRESSES[base] = weakref.ref(self)
-                    _ADDRESS_INDEX[0] = None  # the index is stale
+                    ref = _ADDRESSES[base] = weakref.ref(self)
+                    if _ADDRESS_INDEX[0] is not None:
+                        # Keep a built index current instead of discarding it: a registration used to clear it, and
+                        # the next storages_holding re-sorted every live address (the hex Great Lakes 3 km case
+                        # registers thousands of new addresses a step on Metal).
+                        import bisect
+                        bases = _ADDRESS_INDEX[1]
+                        at = bisect.bisect_left(bases, base)
+                        if at < len(bases) and bases[at] == base:
+                            _ADDRESS_INDEX[2][at] = ref
+                        else:
+                            bases.insert(at, base)
+                            _ADDRESS_INDEX[2].insert(at, ref)
         return base
 
 

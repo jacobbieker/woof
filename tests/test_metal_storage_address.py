@@ -64,3 +64,20 @@ def test_the_address_table_drops_dead_storages_when_it_rebuilds():
     word = keep.data.ptr
     assert _array.storages_holding({word}) == [keep._st]
     assert all(ref() is not None for ref in _array._ADDRESSES.values())
+
+
+def test_a_registration_keeps_the_built_index_current():
+    from woof import backend
+    if backend.active() != "mlx":
+        pytest.skip("runs under WOOF_BACKEND=mlx")
+    import cupy as cp
+    from woof.backend.facade import _array
+
+    first = cp.zeros(1024, dtype=cp.float32)
+    assert _array.storages_holding({first.data.ptr}) == [first._st]
+    built = _array._ADDRESS_INDEX
+    later = cp.zeros(2048, dtype=cp.float32)
+    word = later.data.ptr                               # registers `later`
+    assert built[0] is not None                         # not cleared by the registration
+    assert built[1] == sorted(built[1])
+    assert _array.storages_holding({word}) == [later._st]
