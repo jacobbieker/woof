@@ -578,6 +578,23 @@ coverage and the snowfall increment carry across windows; both restart
 on a resume. `[tiles]`-streamed domains, ensemble capture and nest
 relocation are refused by name.
 
+On hex (`woof hex forecast --physics solar_sites=FILE`, or the
+`solarfarm-1km`/`solarfarm-3km` rows of `woof hex regional`) the same
+diagnostic runs on the engine's generic column seam and writes the same
+`solar_d01_<time>.nc` sidecar beside every history frame. Each site goes
+to the cell whose centre is nearest; a site off the mesh or in a
+limited-area mesh's boundary cells is refused by name. `grid_j` is 0 and
+`grid_i` is the cell index. A step is sampled after phase one of the
+column physics (radiation, swint, surface layer, land surface), and a
+step the backend rolls back is dropped. The window's last sample is the
+frame's own `swdown`/`swddni`/`swddif`. `--physics solar_history=1` also
+writes the hex frame fields `swddir` (W m-2, the surface direct beam on
+the horizontal, WRF's `SWDDIR`), `coszr` (the radiation call's zenith
+cosine) and `swdownc` (W m-2, the clear-sky surface downward shortwave
+RRTMG and RTE+RRTMGP compute, WRF's `SWDOWNC`). It is off by default
+because it adds output bytes. Same-host multi-card runs and local time
+stepping are refused by name.
+
 ## Wind maxima and gusts
 
 With `nwp_diagnostics = 1` (`&time_control`, or the RunConfig key of the
