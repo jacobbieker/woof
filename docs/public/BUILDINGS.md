@@ -51,6 +51,9 @@ own mass grid. woof then does what WRF 4.7.1 does with `URB_PARAM`
   displacement, and the sky-view factor. It is transcribed into the CUDA
   and Metal kernel and matches a gfortran build of WRF's own routine bit for
   bit (`tests/test_urban_ucm_nudapt_parity.py`).
+  The coupled `after_lsm` path (Noah and Noah-MP) is also compared word
+  for word against the compiled CPU twin of the same source, with and
+  without a file (`tests/test_urban_ucm_coupled_twin.py`).
 - **BEP and BEP+BEM** already carried WRF's gridded-morphology branches
   (`param`, `icBEPHI_XY`). They now receive the file's LP/LB/HGT/HI.
 
@@ -401,6 +404,15 @@ obstacle cells with spacing over 500 m; the MPAS suite route; the
 partitioned executor; local time stepping and partial nests (the obstacles
 would never be applied); the RRFS fork dycore and the pre-v8.4.1 step loop.
 A regional mesh keeps buildings out of its boundary rings.
+
+A hex checkpoint (`--checkpoint-hours`) written with obstacles attached
+carries their identity: the five settings and the sha256 of the product
+file (not its path). `--restart-from` refuses by name, as `obstacle_opt`,
+a run whose obstacles differ from the checkpoint's: obstacles on to off, off
+to on, another product or another setting. The obstacles hold no state of
+their own, so a restart with the same product continues word for word like
+the unbroken run (tested on CUDA and Metal). A checkpoint of a run with no
+obstacles has no such entry and is byte- and key-identical to before.
 
 **Benchmarks** (`woof.verify.cases.hex_obstacles`). There is no planar
 periodic hex mesh, so the cases run on a small icosahedral sphere whose

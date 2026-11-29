@@ -7409,6 +7409,10 @@ def scratch_slot_registry(cfg: RunConfig, *,
         # dycore.step accumulates them for a chem state even when dry).
         slots.update(rk_ru_m=xs, rk_rv_m=ys, rk_ww_m=fl)
         slots["moist_rq_t"] = m                     # moist.py:247
+        # moist._SpeciesBatch: per-species tendency and fold planes of the
+        # batched coupled update, bounded by moist_batch.budget_bytes().
+        from woof.core.moist_batch import scratch_shapes as moist_batch_shapes
+        slots.update(moist_batch_shapes(cfg))
         allocated = state_array_shapes(cfg)
         if "qi" in allocated and ("qs" not in allocated or "qg" not in allocated):
             # woof/core/moist.py::absent_mass_plane.  The two fused
@@ -8809,10 +8813,13 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "implicit flux"),
     ScratchSlotLifetime(
         ("moist_pd_q0", "moist_rq_t", "moist_absent_mass",
+         "moist_rq_species", "moist_pd_q0_species",
          "pd_fxl", "pd_fxc", "pd_fyl",
          "pd_fyc", "pd_fzl", "pd_fzc"), "write_before_read",
         "woof/core/moist.py:197-203,247-308; "
-        "woof/core/moist.py::absent_mass_plane",
+        "woof/core/moist.py::absent_mass_plane; "
+        "woof/core/moist.py::_SpeciesBatch (each plane written by its "
+        "species' advection or fold and read by the same stage's flush)",
         "source copies, tendencies, and six PD fluxes are filled before "
         "use; the absent-mass plane is zeroed inside the same call that "
         "hands it to calc_cq or slow_buoyancy, immediately before the "
