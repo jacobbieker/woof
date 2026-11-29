@@ -968,7 +968,10 @@ Notes on the 1.1.7 sync:
   - CCPP TKE-EDMF on the column seam;
   - diagnostics: `nwp_diagnostics` maxima, `p_lev`/`z_lev` levels, `tslist`
     station series, `prec_acc_dt` windows and `acc_phy_tend`, AFWA
-    (icing and some radar/VIL/visibility options are refused), CLWRF, and
+    (some radar/VIL/visibility options are refused; icing only through the
+    non-WRF opt-in `config_afwa_icing_thompson_aerosols`, which runs WRF's
+    droplet-number icing on `mp_thompson_aerosols`' `nc` and is marked
+    non-WRF in the receipt), CLWRF, and
     RASM and surface-energy reductions. `afwa_ptype` keeps its intended
     logic rather than WRF's literal operator precedence; the module
     documents the difference;

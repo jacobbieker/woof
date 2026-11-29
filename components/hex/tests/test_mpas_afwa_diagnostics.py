@@ -16,6 +16,9 @@
   updraft helicity, and its maxima and tornado state reset after a frame and ride a checkpoint;
 * the WOOF opt-in config_afwa_severe_ignore_qng_gate (off by default, not WRF) runs the column part without ``ng``,
   giving, word for word, the fields a run with an ``ng`` carrier writes;
+* the WOOF opt-in config_afwa_icing_thompson_aerosols (off by default, not WRF, recorded as such in the receipt) runs
+  WRF's droplet-number icing on mp_thompson_aerosols' ``nc``: every icing word equals the WRF route's icing kernels
+  (WRF's icing_opt 6) fed the same ``nc``; any other microphysics is refused by name;
 * ptype accumulates every step and rides a checkpoint, the t = 0 frame computes the instantaneous packages on the
   initial state, and a run whose microphysics lacks WRF's required hydrometeors is refused.
 """
@@ -77,6 +80,9 @@ def test_options_default_off_and_resolve():
     ({"config_afwa_severe_ignore_qng_gate": ".true."}, "ignore_qng_gate is set while config_afwa_severe_opt is off"),
     ({"config_afwa_diag_opt": ".true.", "config_afwa_severe_ignore_qng_gate": ".true."}, "read by nothing"),
     ({"config_afwa_severe_opt": ".true.", "config_afwa_severe_ignore_qng_gate": 1}, "logical"),
+    ({"config_afwa_icing_thompson_aerosols": ".true."}, "icing_thompson_aerosols is set while config_afwa_icing_opt is off"),
+    ({"config_afwa_diag_opt": ".true.", "config_afwa_icing_thompson_aerosols": ".true."}, "read by nothing"),
+    ({"config_afwa_icing_opt": ".true.", "config_afwa_icing_thompson_aerosols": 1}, "logical"),
 ])
 def test_inconsistent_or_unavailable_options_are_refused(extra, message):
     with pytest.raises(ValueError, match=message):
@@ -103,6 +109,31 @@ def test_the_qng_gate_opt_in_is_refused_without_the_six_carriers(scheme):
                  (f" config_microp_scheme='{scheme}'",))
 
 
+ICING_ON = {"config_afwa_icing_opt": ".true.", "config_afwa_icing_thompson_aerosols": ".true."}
+AEROSOLS = (" config_microp_scheme='mp_thompson_aerosols'",)
+
+
+def test_the_icing_opt_in_is_off_by_default_and_recorded_as_non_wrf_only_when_on():
+    base = _resolve({"config_afwa_diag_opt": ".true."}, AEROSOLS)
+    assert base.afwa_diagnostics.icing_thompson_aerosols is False
+    assert "icing_thompson_aerosols" not in base.receipt()["afwa_diagnostics"]
+    assert _resolve({"config_afwa_diag_opt": ".true.", "config_afwa_icing_opt": ".false.",
+                     "config_afwa_icing_thompson_aerosols": ".false."}, AEROSOLS).receipt() == base.receipt()
+    on = _resolve(ICING_ON, AEROSOLS)
+    assert on.afwa_diagnostics.icing_thompson_aerosols is True
+    assert on.afwa_diagnostics.options == ("afwa_diag_opt", afwa.ICING_SELECTOR)
+    assert afwa.packages(on) == {"afwa_diag_opt", afwa.ICING_SELECTOR}
+    receipt = on.receipt()["afwa_diagnostics"]
+    assert receipt["icing_thompson_aerosols"] == afwa.ICING_RECEIPT and receipt["icing_thompson_aerosols"].startswith("non-WRF")
+    assert afwa.ICING_OPT_IN not in on.options and afwa.OPTION[afwa.ICING_SELECTOR] not in on.options
+
+
+@pytest.mark.parametrize("scheme", ["mp_thompson", "mp_wsm6", "mp_kessler", "off"])
+def test_the_icing_opt_in_is_refused_by_name_on_any_other_microphysics(scheme):
+    with pytest.raises(ValueError, match=f"icing_thompson_aerosols runs WRF's droplet-number icing.*'{scheme}'"):
+        _resolve(ICING_ON, (f" config_microp_scheme='{scheme}'",))
+
+
 def test_rrfs_fork_route_refuses_the_options():
     from woof.hex.mpasphys.rrfs.driver_rrfs import resolve_namelist as resolve_rrfs
     text = "&physics\n config_physics_suite='hrrrv5'\n/\n&diagnostics\n config_afwa_diag_opt=.true.\n/\n"
@@ -110,10 +141,10 @@ def test_rrfs_fork_route_refuses_the_options():
         resolve_rrfs(text)
 
 
-def _layout(extra):
+def _layout(extra, physics=()):
     from woof.hex.mpasphys.framework_backend_v842 import registry_source
     from woof.hex.mpasphys.pool_v842 import RegistryLayout
-    text = _namelist(extra)
+    text = _namelist(extra, physics)
     config = resolve_namelist(text, default_backend="hex-cuda")
     dims = dict(nCells=10, nEdges=30, nVertices=20, nVertLevels=12, maxEdges=6, maxEdges2=12,
                 vertexDegree=3, nSoilLevels=4, nOznLevels=59, nAerLevels=1, nMonths=12)
@@ -155,11 +186,24 @@ def test_pools_and_streams_only_with_the_options(tmp_path):
     assert set(afwa.SELECTORS) <= _all_packages()
 
 
+def test_the_icing_fields_ride_the_registry_and_streams_only_with_the_opt_in(tmp_path):
+    from woof.hex.mpasphys.forecast_v842 import read_streams, write_default_streams
+    base, on = _layout({"config_afwa_diag_opt": ".true."}, AEROSOLS), _layout(ICING_ON, AEROSOLS)
+    rows = lambda layout: {r["name"]: r for r in layout.fields if r["pool"] == "diag"}
+    assert not set(afwa.ICING_NAMES) & set(rows(base))
+    assert set(afwa.ICING_NAMES) <= set(rows(on)) and afwa.ICING_SELECTOR in on.packages
+    assert [r for r in on.fields if r["name"] not in afwa.ICING_NAMES] == list(base.fields)
+    write_default_streams(on, tmp_path / "streams")
+    streams = {s.name: s for s in read_streams(tmp_path / "streams", on)}
+    assert set(afwa.ICING_NAMES) <= set(streams["diagnostics"].fields)
+    assert not set(afwa.ICING_NAMES) & set(afwa.NAMES)
+
+
 def test_the_field_rows_are_the_wrf_routes_rows():
     from woof.core.output_diagnostics import HISTORY as OUTPUT
     from woof.core.afwa_diagnostics import HISTORY
     assert set(afwa.NAMES) <= set(OUTPUT)
-    for name in afwa.NAMES:
+    for name in (*afwa.NAMES, *afwa.ICING_NAMES):
         # (the route's output table carries WSPD10MAX with the wind-gust package's text; the AFWA table's is WRF's)
         wrf, units, text = HISTORY[name]
         a = afwa.FIELDS[name]["attrs"]
@@ -276,7 +320,8 @@ def _module(cp, options=afwa.SELECTORS, seed=11, scalars=("qv", "qc", "qi", "qr"
 # ---------------------------------------------------------------------------
 # the WRF route's own afwa_diagnostics.update on the same columns, as a structured (nz, 1, nc) grid
 # ---------------------------------------------------------------------------
-def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, steps=((0.0, 12.0),)):
+def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, steps=((0.0, 12.0),), number=None,
+               progn=0):
     """The WRF route on the columns; ``steps`` are (elapsed_seconds, output_interval_s) per update (the route derives
     its history reset and output step from them), the scratch after the last is returned."""
     from woof.core import afwa_diagnostics as wrf
@@ -285,7 +330,8 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
     w, uh = MAKE.severe_columns()
     cfg = SimpleNamespace(
         nz=nl, ny=1, nx=nc, mp_physics=mp_physics, moist=True, dt=12.0, output_interval_s=3600.0, afwa_bad_data_check=0,
-        afwa_diag_opt=1, afwa_icing_opt=0, afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt,
+        afwa_diag_opt=1, afwa_icing_opt=int(afwa.ICING_SELECTOR in options), progn=progn,
+        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt,
         specified=False, nested=False, open_x=False, open_y=False,
         **{s: int(s in options) for s in afwa.SELECTORS if s != "afwa_diag_opt"})
     scratch = {name: cp.zeros(shape, dtype=cp.float32) for name, shape in wrf.scratch_shapes(cfg).items()}
@@ -301,7 +347,8 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
                     u10=plane(surface["u10"]), v10=plane(surface["v10"]), swdown=plane(surface["swdnb"])))
     state = SimpleNamespace(
         elapsed_seconds=3588.0, domain_start_offset=0.0, qv=cube(mass["qv"]), qr=cube(mass["qr"]), qs=cube(mass["qs"]),
-        qg=cube(mass["qg"]), qc=cube(mass["qc"]), qi=cube(mass["qi"]), nc=cube(mass["qc"]), p=cube(mass["p"]),
+        qg=cube(mass["qg"]), qc=cube(mass["qc"]), qi=cube(mass["qi"]),
+        nc=cube(mass["qc"] if number is None else number), p=cube(mass["p"]),
         w=g(w, (nl + 1, 1, nc)),
         alt=cube(alt), php=g(np.zeros((nl + 1, nc), f), (nl + 1, 1, nc)), phb=g((zgrid * f(9.81)).astype(f), (nl + 1, 1, nc)),
         ht=plane(zgrid[0]), physics=physics,
@@ -316,8 +363,8 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
         wrf.capture_atmosphere(state, cfg, atmosphere)
         wrf.prepare_microphysics(state, cfg)
         wrf.update(state, cfg)
-        every.append({name: cp.asnumpy(scratch[name]).reshape(-1)[:nc].copy() for name in (*afwa.NAMES, *wrf.SEVERE_STATE)
-                      if name in scratch})
+        every.append({name: cp.asnumpy(scratch[name]).reshape(-1)[:nc].copy()
+                      for name in (*afwa.NAMES, *afwa.ICING_NAMES, *wrf.SEVERE_STATE) if name in scratch})
     return every[-1] if len(steps) == 1 else every
 
 
@@ -354,6 +401,57 @@ def test_every_field_equals_the_wrf_routes_kernels_on_the_same_columns(cp, optio
         assert (expected["afwa_vis"] < 999999.0).any() and (expected["afwa_vis"] > 0).all()
     if "afwa_therm_opt" in options:
         assert (expected["afwa_heatidx"] > 295).any() and (expected["afwa_wchill"] < 273).any()
+
+
+def _droplet_number(mass, seed=5):
+    """A cloud droplet number (kg-1) for the columns: 1e7 to 1e9 where there is cloud water, 0 elsewhere, and
+    two cloudy cells without droplets (WRF's nc > 1e-12 guard)."""
+    rng = np.random.default_rng(seed)
+    number = np.where(mass["qc"] > 0, 10.0 ** rng.uniform(7.0, 9.0, mass["qc"].shape), 0.0).astype(np.float32)
+    number[:, 3:5] = 0.0
+    return number
+
+
+ICING_SCALARS = ("qv", "qc", "qi", "qr", "qs", "qg", "nc")
+
+
+@pytest.mark.gpu
+def test_icing_equals_the_wrf_routes_icing_kernels_fed_the_same_nc(cp):
+    """config_afwa_icing_thompson_aerosols (WOOF, not WRF): every icing word is the WRF route's launch_icing on WRF's
+    droplet-number branch (mp_physics 40 with progn, WRF's icing_opt 6) given the same nc, qc, qr and columns."""
+    options = ("afwa_diag_opt", afwa.ICING_SELECTOR)
+    mass, surface = columns(11)
+    number = _droplet_number(mass)
+    owner = _owner(cp, mass, {**surface}, ICING_SCALARS)
+    owner.fields["state", "scalars"][ICING_SCALARS.index("nc"), :, :NC] = cp.asarray(number)
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(options, icing_thompson_aerosols=True))
+    utils = _Utils((*afwa.NAMES, *afwa.ICING_NAMES))
+    module.setup(utils)
+    module.begin(1, owner.start + dt.timedelta(seconds=12))
+    module.update()
+    module.compute()
+    expected = _wrf_route(cp, mass, surface, options, mp_physics=40, progn=1, number=number)
+    from woof.core.afwa_diagnostics import icing_option
+    assert icing_option(SimpleNamespace(mp_physics=40, progn=1)) == afwa.ICING_BRANCH
+    for name in (*afwa.ICING_NAMES, *afwa.BASE_NAMES):
+        got = cp.asnumpy(owner.buffers["diag", name])[:NC]
+        np.testing.assert_array_equal(got.view(np.uint32), expected[name].view(np.uint32), err_msg=name)
+    # the columns exercise the branches: a freezing level, both drop sizes, an icing layer with a top and a bottom
+    assert (expected["afwa_fzlev"] > -999).any() and (expected["afwa_icing_lg"] > 0).any()
+    assert (expected["afwa_icing_sm"] > 0).any() and (expected["afwa_icingtop"] > -999).any()
+    assert (expected["afwa_icingbot"] > -999).any()
+    # nc carries the large-drop fraction: the same columns with ten times the droplets give other words
+    owner.fields["state", "scalars"][ICING_SCALARS.index("nc"), :, :NC] = cp.asarray(number * np.float32(10))
+    module.compute()
+    assert not np.array_equal(cp.asnumpy(owner.buffers["diag", "afwa_icing_sm"])[:NC], expected["afwa_icing_sm"])
+
+
+@pytest.mark.gpu
+def test_the_icing_opt_in_is_refused_at_setup_without_droplet_number(cp):
+    owner = _owner(cp, *columns(), ("qv", "qc", "qi", "qr", "qs", "qg"))
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(("afwa_diag_opt", afwa.ICING_SELECTOR), icing_thompson_aerosols=True))
+    with pytest.raises(ValueError, match="icing_thompson_aerosols runs WRF's icing .* has no nc"):
+        module.setup(_Utils((*afwa.NAMES, *afwa.ICING_NAMES)))
 
 
 # ---------------------------------------------------------------------------
