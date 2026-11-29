@@ -3710,6 +3710,21 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"obstacle_drag": 0}),
 ),)
 
+# The opt-in obstacle heat exchange (kernels/obstacle_heat.cu), production
+# loader (no contraction), default and strict (GPUWM_WRF_EXACT=1) numerics,
+# read 2026-11-28 on the RTX A6000 CUDA host with kernel_local_size_bytes:
+# obstacle_heat 0 B (its oracle probe obstacle_heat_flux_probe 0 B too).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False)
+    if "obstacle_heat" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="pb", device="NVIDIA RTX A6000",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-11-28", complete=False,
+    frames=MappingProxyType({"obstacle_heat": 0}),
+),)
+
 # The Fitch wind-farm unit (labs/windfarm, 2.9.11), through the production
 # loader on test host A's RTX 4090 with fast and strict numerics, 2026-10-30:
 # widest kernel wind_wake 56 B (wind_locate_cells 40, wind_gad 32, wind_locate

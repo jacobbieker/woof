@@ -376,6 +376,92 @@ def test_identity_holds_under_each_numerics(numerics, exact):
                                    "test_the_kernels_match_a_float32_replay"], numerics, exact)
 
 
+# --------------------------------------------------------------------------- mesh identity
+
+
+def test_a_product_names_its_mesh_and_a_same_size_mesh_is_refused(tmp_path):
+    from woof.hex.obstacles import ObstacleSettings, build_coefficients
+    from woof.static.buildings import VoronoiGrid, mesh_identity, read_product, write_product
+
+    mesh = _mesh()
+    a = mesh.arrays
+    ident = mesh_identity(a["latCell"], a["lonCell"], a["areaCell"])
+    assert VoronoiGrid.from_mesh(mesh).mesh_identity == ident
+    # float32 round-off of the same cells (a resident mesh) is the same mesh
+    assert mesh_identity(np.asarray(a["latCell"], np.float32), np.asarray(a["lonCell"], np.float32),
+                         np.asarray(a["areaCell"], np.float32)) == ident
+    product = _column(mesh, 7, 20.0)
+    assert product.receipt["mesh_identity"] == ident
+    back = read_product(write_product(tmp_path / "p.nc", product))
+    assert back.receipt["mesh_identity"] == ident
+    host = _host(mesh)
+    host.mesh_identity = ident
+    _, _, receipt = build_coefficients(host, product, ObstacleSettings())
+    assert receipt["mesh_identity_verified"] is True
+    # another mesh with the same nCells: same topology, another radius or another grading
+    for other in (_mesh(radius=2.0 * float(mesh.attrs["sphere_radius"])),
+                  _mesh_zoomed()):
+        assert other.dimensions["nCells"] == mesh.dimensions["nCells"]
+        with pytest.raises(ValueError, match="built on another mesh"):
+            build_coefficients(host, _column(other, 7, 20.0), ObstacleSettings())
+
+
+def _mesh_zoomed():
+    from woof.verify.cases import hex_obstacles as case
+
+    return case.sphere_mesh(2, 2.0)
+
+
+def test_a_product_without_an_identity_is_accepted_with_a_warning_and_marked_unverified():
+    from woof.hex.obstacles import ObstacleSettings, build_coefficients
+
+    mesh = _mesh()
+    product = _column(mesh, 7, 20.0)
+    del product.receipt["mesh_identity"]
+    host = _host(mesh)
+    host.mesh_identity = "a" * 64
+    with pytest.warns(UserWarning, match="records no mesh identity"):
+        _, _, receipt = build_coefficients(host, product, ObstacleSettings())
+    assert receipt["mesh_identity_verified"] is False and receipt["solid_cells"] == 4
+    # a host with no cell centres (hand-built) has nothing to compare
+    host.mesh_identity = None
+    _, _, receipt = build_coefficients(host, _column(mesh, 7, 20.0), ObstacleSettings())
+    assert receipt["mesh_identity_verified"] is False
+
+
+def test_projected_grid_products_carry_no_mesh_identity():
+    from woof.static.buildings import CartesianGrid, aggregate, block_raster
+
+    grid = CartesianGrid(4, 4, 10.0, 10.0)
+    morph = aggregate([block_raster(4, 4, 10.0, 10.0, [(10, 20, 10, 20, 15.0)])], grid)
+    assert "mesh_identity" not in morph.receipt
+
+
+def test_the_preflight_refuses_a_product_for_another_mesh_before_the_device(tmp_path):
+    from woof.hex.obstacles import preflight_product
+    from woof.static.buildings import write_product
+
+    mesh, other = _mesh(), _mesh_zoomed()
+    path = write_product(tmp_path / "p.nc", _column(other, 7, 20.0))
+    with pytest.raises(ValueError, match=r"--obstacle-file .*built on another mesh"):
+        preflight_product({"obstacle_file": str(path)}, mesh)
+    preflight_product({"obstacle_file": str(path)}, other)
+    with pytest.raises(FileNotFoundError):
+        preflight_product({"obstacle_file": str(tmp_path / "missing.nc")}, mesh)
+
+
+def test_the_resident_mesh_identity_is_the_files(tmp_path):
+    cp = _cp()
+    from woof.hex.obstacles import host_mesh_from_driver
+    from woof.static.buildings import mesh_identity
+    from woof.verify.cases import hex_obstacles as case
+
+    mesh, driver, _ = case.build(2, 1.0, nz=10, ztop=50.0, dt=0.2, sub_steps=4)
+    a = mesh.arrays
+    assert host_mesh_from_driver(driver).mesh_identity == mesh_identity(
+        a["latCell"], a["lonCell"], a["areaCell"])
+
+
 # --------------------------------------------------------------------------- checkpoint identity
 
 
