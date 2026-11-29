@@ -28,6 +28,11 @@
 #
 # The fixture published is O0's; BUILD_DIR/fixtures, copied to
 # woof/data/fogdes/oracle/.
+#
+# FOGDES_RELEASE=4.8.1 builds the same cases against a WRF v4.8.1 tree
+# instead (SOURCES-v4.8.1.sha256): bl_fogdes's upwind settling flux and the
+# 4.7.1 sf_fogdes, which takes MMINLU (the driver is compiled with
+# -DWRF_MMINLU).  Its fixture is copied to tests/data/oracles/fogdes_wrf481/.
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
@@ -38,8 +43,14 @@ source_root=$(realpath "$1")
 build_dir=$(realpath -m "$2")
 wrf_build=${3:+$(realpath "$3")}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+release=${FOGDES_RELEASE:-4.6.1}
+case "${release}" in
+    4.6.1) sources="${script_dir}/SOURCES.sha256"; driver_defs=() ;;
+    4.8.1) sources="${script_dir}/SOURCES-v4.8.1.sha256"; driver_defs=(-DWRF_MMINLU) ;;
+    *) echo "FOGDES_RELEASE must be 4.6.1 or 4.8.1" >&2; exit 2 ;;
+esac
 
-( cd "${source_root}" && grep -v '^#' "${script_dir}/SOURCES.sha256" \
+( cd "${source_root}" && grep -v '^#' "${sources}" \
     | sha256sum -c --quiet - ) || {
     echo "a WRF source differs from SOURCES.sha256; refusing to build" >&2
     exit 3
@@ -74,7 +85,7 @@ build_arm() {
         done
         gfortran -c -O0 "${ff[@]}" "${script_dir}/stub_wrf.F90"
         gfortran -c -O0 "${ff[@]}" "${script_dir}/../urban_wrf471_oracle/oracle_io.F90"
-        gfortran -c -O0 "${ff[@]}" "${script_dir}/run_fogdes.F90"
+        gfortran -c -O0 "${ff[@]}" "${driver_defs[@]}" "${script_dir}/run_fogdes.F90"
         gfortran -o run_fogdes run_fogdes.o module_bl_fogdes.o \
             module_sf_fogdes.o module_model_constants.o stub_wrf.o oracle_io.o
         mkdir -p fixtures
@@ -103,7 +114,7 @@ if [[ -n "${wrf_build}" ]]; then
         cp ../O0/*.mod .
         gfortran -c -O0 "${ff[@]}" "${script_dir}/stub_wrf.F90"
         gfortran -c -O0 "${ff[@]}" "${script_dir}/../urban_wrf471_oracle/oracle_io.F90"
-        gfortran -c -O0 "${ff[@]}" "${script_dir}/run_fogdes.F90"
+        gfortran -c -O0 "${ff[@]}" "${driver_defs[@]}" "${script_dir}/run_fogdes.F90"
         gfortran -o run_fogdes run_fogdes.o module_bl_fogdes.o \
             module_sf_fogdes.o module_model_constants.o stub_wrf.o oracle_io.o
         mkdir -p fixtures
@@ -125,9 +136,10 @@ cp -r O0/fixtures fixtures
     echo "glibc: $(ldd --version | head -1)"
     echo "host: $(uname -srm)"
     echo "arms: O0 wrfopt${wrf_build:+ wrfexe} (byte-identical)"
+    echo "release: ${release}"
 } > fixtures/TOOLCHAIN.txt
 cp libm-report.txt fixtures/
-( cd "${source_root}" && grep -v '^#' "${script_dir}/SOURCES.sha256" ) \
+( cd "${source_root}" && grep -v '^#' "${sources}" ) \
     > fixtures/SOURCES.sha256
 ( cd "${script_dir}" && sha256sum build.sh run_fogdes.F90 stub_wrf.F90 \
     ../urban_wrf471_oracle/oracle_io.F90 ) > fixtures/HARNESS.sha256
