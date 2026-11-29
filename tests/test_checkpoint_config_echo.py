@@ -86,9 +86,13 @@ MOVED = {
                              "mosaic_urban_canopy", "noah_smc_floor_booking",
                              "noah_land_ice_rain_runoff",
                              "noah_snow_series_conductivity", *_SEAICE_BOUND}),
-    "diff_opt": (dict(diff_opt=1), {"diff_opt", "mix_full_fields"}),
+    # diff_opt = 1 also echoes WRF 4.8.1's diffusion generation (R2).
+    "diff_opt": (dict(diff_opt=1),
+                 {"diff_opt", "mix_full_fields", "diffusion_generation"}),
     "mix_full_fields": (dict(diff_opt=1, mix_full_fields=False),
-                        {"diff_opt", "mix_full_fields"}),
+                        {"diff_opt", "mix_full_fields", "diffusion_generation"}),
+    "diffusion_generation": (dict(diff_opt=1),
+                             {"diff_opt", "mix_full_fields", "diffusion_generation"}),
     "scalar_pblmix": (dict(scalar_pblmix=1), {"scalar_pblmix"}),
     "use_rap_aero_icbc": (dict(use_rap_aero_icbc=True), {"use_rap_aero_icbc"}),
     "sf_lake_physics": (dict(sf_lake_physics=1),
@@ -176,7 +180,11 @@ MOVED = {
     # transport runs on a specified or nested domain.
     "pd_adv_west_courant": (
         dict(pd_adv_west_courant=True, specified=True),
-        {"pd_adv_west_courant"}),
+        {"pd_adv_west_courant", "mu_relax_generation"}),
+    # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
+    "mu_relax_generation": (
+        dict(specified=True),
+        {"mu_relax_generation", "pd_adv_west_courant"}),
     # The gridded urban morphology rides the single-layer UCM.
     "urban_param_file": (dict(sf_surface_physics=2, sf_urban_physics=1,
                               urban_param_file="geo_em.d01.nc"),
@@ -214,9 +222,15 @@ MOVED = {
                        {"mynn_fixes_v61", "mynn_boulac_down_sign",
                         "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
     # ML1's second key (3.0.3): on by default, echoed only where the BouLac
-    # (8) or k-epsilon (17) PBL reads it.
-    "pbl_boulac_down_sign": (dict(bl_pbl_physics=8, sf_sfclay_physics=1),
+    # (8) or k-epsilon (17) PBL reads it, which from WRF 4.8.1 is the
+    # wrf_471 generation alone (4.8.1 carries the fix itself).
+    "pbl_boulac_down_sign": (dict(bl_pbl_physics=8, sf_sfclay_physics=1,
+                                  boulac_generation="wrf_471"),
                              {"pbl_boulac_down_sign"}),
+    # WRF 4.8.1's BouLac/k-epsilon generation: echoed under those PBLs at
+    # 'wrf_481', where ML1's second key is not read.
+    "boulac_generation": (dict(bl_pbl_physics=17, sf_sfclay_physics=1),
+                          {"boulac_generation"}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),
@@ -362,6 +376,12 @@ DEFAULT_OFF = frozenset({
     # The PD transport's west-face Courant order (FQ13), absent while off
     # or while no PD moisture transport meets a west boundary.
     "pd_adv_west_courant",
+    # WRF 4.8.1's MU relaxation generation (R1), absent on a domain with
+    # no lateral relaxation (neither specified nor nested).
+    "mu_relax_generation",
+    # WRF 4.8.1's diffusion generation (R2, R3), absent unless diff_opt = 1
+    # or km_opt = 5 reads it.
+    "diffusion_generation",
     # WRF v4.8.0 MYNN-SFC roughness keys, absent at their Registry defaults.
     "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
     # The upstream MYNN v6.1 fixes (correct-mode MY1): default on, echoed
@@ -442,6 +462,9 @@ DEFAULT_OFF = frozenset({
     # 3.0.3 ML1's second key (BouLac and k-epsilon PBL length sign): read by
     # those PBLs only, so absent here.
     "pbl_boulac_down_sign",
+    # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), absent unless
+    # bl_pbl_physics = 8 or 17 reads it.
+    "boulac_generation",
     # 2.9.7 tc/nest: the nest accumulation archive is echoed only on a nested
     # domain with the archive on (restart._drop_inert_nest_archive); this
     # fixture is not nested, so it is absent, as in a 2.9.6 header.

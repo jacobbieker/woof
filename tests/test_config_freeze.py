@@ -369,6 +369,21 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # (multi_perturb and its pert_* keys, the table) off at WRF's Registry
     # defaults (tests/test_wrfsolar_eps_madwrf_config.py).
     from woof.config import MULTI_PERTURB_RUN_DEFAULTS
+    # WRF 4.8.1's lateral MU relaxation generation (R1), appended
+    # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
+    # WRF 4.8.1's diffusion generation (R2, R3), appended keyword-only at
+    # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
+    # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), appended
+    # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
+    assert names.pop() == "boulac_generation"
+    assert RunConfig.__dataclass_fields__["boulac_generation"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["boulac_generation"].kw_only
+    assert names.pop() == "diffusion_generation"
+    assert RunConfig.__dataclass_fields__["diffusion_generation"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["diffusion_generation"].kw_only
+    assert names.pop() == "mu_relax_generation"
+    assert RunConfig.__dataclass_fields__["mu_relax_generation"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["mu_relax_generation"].kw_only
     # The opt-in obstacle heat exchange (woof.core.obstacles), appended off.
     from woof.config import OBSTACLE_HEAT_RUN_DEFAULTS
     for name in reversed([*OBSTACLE_HEAT_RUN_DEFAULTS]):
@@ -1200,6 +1215,12 @@ def _check_frozen_defaults(actual):
         assert actual.pop(field) == RunConfig.__dataclass_fields__[field].default
     # WRF 4.7/4.8 upstream fixes, default-on (declared default changes).
     assert actual.pop("solar_generation") == "wrf_480"
+    # WRF 4.8.1 lateral MU relaxation held on every RK stage (R1).
+    assert actual.pop("mu_relax_generation") == "wrf_481"
+    # WRF 4.8.1 diff_opt = 1 v mass and the km_opt = 5 fixes (R2, R3).
+    assert actual.pop("diffusion_generation") == "wrf_481"
+    # WRF 4.8.1 BouLac/k-epsilon downward length sign (P1, P2).
+    assert actual.pop("boulac_generation") == "wrf_481"
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"

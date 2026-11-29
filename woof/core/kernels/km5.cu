@@ -66,7 +66,7 @@ extern "C" __global__ void km5_nonlocal(
     const float* qv,const float* rho,const float* ust,float* hfx,
     const float* br,const float* msftx,const float* msfty,const float* wspd,
     float* nlflux,float* gamu,float* gamv,float* hpbl,int* kpbl,
-    float dx,float dy,float ep1,float karman,int isfflx,float heat_flux,K5DIMS) {
+    float dx,float dy,float ep1,float karman,int isfflx,float heat_flux,int gen481,K5DIMS) {
     K5COL;
     for(int k=0;k<nz;k++)K5(nlflux,k)=0.0f;
     float cpm=CP*(1.0f+0.8f*K5(qv,0));
@@ -101,8 +101,12 @@ extern "C" __global__ void km5_nonlocal(
         float brint=-10.9f*us*us*ws3/(hp*(w2*w2));
         gamu[col]=pu*brint*K5(up,0)/wspd[col];
         gamv[col]=pu*brint*K5(vp,0)/wspd[col];
-    } else pblflg=false;
-    // WRF does not overwrite GAMU/GAMV in the stable arm. Retain state.
+    } else {
+        pblflg=false;
+        // WRF 4.8.1 (gen481) clears GAMU/GAMV in a column that is not
+        // convective; 4.7.1 and 4.8.0 leave the previous step's value.
+        if(gen481){gamu[col]=0.0f;gamv[col]=0.0f;}
+    }
     if(!pblflg)return;
     int k=kp-2;
     float wm3=ws3+5.0f*us3,wm2=K5POW(wm3,0.6666667f);
@@ -132,7 +136,9 @@ extern "C" __global__ void km5_nonlocal(
     float amf1=snlflux0/sfcfracn,amf2=-snlflux0/(mlfrac-sfcfracn);
     float bmf2=-mlfrac*amf2;
     float amf3=snlflux0*enlfrac2/delta_ratio,bmf3=-amf3*mlfrac;
-    float pth=km5_partial(delxy,hp,0),hfxpbl=(amf3+bmf3)*pth;
+    // WRF 4.8.1 (gen481) applies P_NL once, to the whole flux below;
+    // 4.7.1 and 4.8.0 also scale the entrainment part here.
+    float pth=km5_partial(delxy,hp,0),hfxpbl=gen481?(amf3+bmf3):(amf3+bmf3)*pth;
     for(k=0;k<nz;k++) {
         zfac=fmaxf(K5(zfull,k+1)/hp,1.e-8f);
         if(k+1<kp) {
@@ -148,7 +154,7 @@ extern "C" __global__ void km5_nonlocal(
 
 extern "C" __global__ void km5_free_length(
     const float* zfull,const float* rdzw,const float* theta,const float* tke,
-    float* elmin,K5DIMS) {
+    float* elmin,int gen481,K5DIMS) {
     K5COL;
     int k=blockIdx.z;if(k>=nz)return;
     float beta=G/300.0f, th=K5(theta,k), e=K5(tke,k);
@@ -173,7 +179,12 @@ extern "C" __global__ void km5_free_length(
                     float bt=beta*(K5(theta,iz)-th);
                     float root=sqrtf(fmaxf(0.0f,(bt*bt)+2.0f*bbb*beta*(e-prev)));
                     tl=((dir>0 ? -beta*(K5(theta,iz)-th) : bt)+root)/bbb/beta;
-                } else if(K5(theta,iz)!=th)tl=(e-prev)/(beta*(K5(theta,iz)-th));
+                } else if(K5(theta,iz)!=th) {
+                    // WRF 4.8.1 (gen481) divides the downward linear step by
+                    // theta(k) - theta(izz); 4.7.1 and 4.8.0 by the reverse.
+                    float dth=(gen481&&dir<0)?th-K5(theta,iz):K5(theta,iz)-th;
+                    tl=(e-prev)/(beta*dth);
+                }
                 else tl=0.0f;
                 if(dir>0)dlu=zzz-dz+tl;else dld=zzz-dz+tl;
                 break;

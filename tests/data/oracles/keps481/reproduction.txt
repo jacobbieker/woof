@@ -1,0 +1,36 @@
+# gfortran: GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+# glibc:    ldd (Ubuntu GLIBC 2.39-0ubuntu8.9) 2.39
+a79058405affcd293740b15137002e788d168a5eba51586d14cee41342ffc204  /f/src/WRF-4.7.1-dl/git-v4.7.1/phys/module_bl_keps.F
+4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7  /f/src/WRF-4.8.1-dl/git-v4.8.1/phys/module_bl_keps.F
+471-original reproduces committed keps-000001.bin: yes
+471-original reproduces committed keps-000002.bin: yes
+471-original reproduces committed keps-000003.bin: yes
+471-original reproduces committed keps-000004.bin: yes
+471-original reproduces committed keps-000060.bin: yes
+471-original reproduces committed keps-000120.bin: yes
+471-original reproduces committed keps-000180.bin: yes
+471-defined reproduces committed keps-000001.bin: yes
+471-defined reproduces committed keps-000002.bin: yes
+471-defined reproduces committed keps-000003.bin: yes
+471-defined reproduces committed keps-000004.bin: yes
+471-defined reproduces committed keps-000060.bin: yes
+471-defined reproduces committed keps-000120.bin: yes
+471-defined reproduces committed keps-000180.bin: yes
+real/keps-000001.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000001.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000002.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000002.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000003.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000003.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000004.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000004.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000060.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000060.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000120.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000120.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000180.bin original: 4.8.1 byte-identical to 4.7.1: yes
+real/keps-000180.bin defined: 4.8.1 byte-identical to 4.7.1: yes
+constant/keps-constant-2431.bin original: 4.8.1 byte-identical to 4.7.1: no
+constant/keps-constant-2431.bin defined: 4.8.1 byte-identical to 4.7.1: no
+constant/keps-control-2431.bin original: 4.8.1 byte-identical to 4.7.1: yes
+constant/keps-control-2431.bin defined: 4.8.1 byte-identical to 4.7.1: yes
