@@ -246,6 +246,29 @@ class ProjectionGrid:
         return -math.atan2(float(gy[1] - gy[0]), float(gx[1] - gx[0]))
 
 
+def mesh_identity(lat_cell, lon_cell, area_cell) -> str:
+    """Digest that names a hex mesh's cells: ``nCells`` and the cell centres
+    (radians, longitude wrapped to [-pi, pi)) and areas rounded to float32, the same bytes whether the arrays
+    come from the mesh file (float64) or a resident device mesh (float32 or
+    float64).  A product records it so it cannot be attached to another mesh
+    that happens to have the same cell count.
+    """
+    import hashlib
+
+    lon = np.asarray(lon_cell, np.float64).ravel()
+    # longitudes wrapped to [-pi, pi): a mesh re-expressed in the other
+    # convention is the same mesh
+    lon = (lon + math.pi) % (2.0 * math.pi) - math.pi
+    arrays = [np.ascontiguousarray(np.asarray(a, np.float64).ravel().astype(np.float32))
+              for a in (lat_cell, lon, area_cell)]
+    if not (arrays[0].size == arrays[1].size == arrays[2].size):
+        raise ValueError("cell latitude, longitude and area differ in length")
+    h = hashlib.sha256(f"woof-hex-mesh.v1:{arrays[0].size}".encode())
+    for a in arrays:
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
 class VoronoiGrid:
     """The cells of an MPAS (hex) mesh as a one-row grid, shape (1, nCells).
 
@@ -273,6 +296,8 @@ class VoronoiGrid:
         area = np.asarray(area_cell, np.float64)
         self.n_cells = int(lat.size)
         self.nx, self.ny = self.n_cells, 1
+        #: recorded in the product's receipt (:func:`aggregate`)
+        self.mesh_identity = mesh_identity(lat, lon, area)
         self.radius = float(radius)
         spacing = float(np.sqrt(np.mean(area)))
         self.dx = self.dy = spacing
@@ -1228,7 +1253,10 @@ def aggregate(rasters: Iterable[HeightRaster], grid, *,
         bin_edges=edges, sources=tuple(sorted(sources)),
         receipt=dict(supersample_factors=factors,
                      cells_sampled=int((area > 0).sum()),
-                     cells_with_buildings=int((sums.bldg > 0).sum())))
+                     cells_with_buildings=int((sums.bldg > 0).sum()),
+                     # a hex product names its mesh; projected (WRF) grids carry none
+                     **({"mesh_identity": grid.mesh_identity}
+                        if getattr(grid, "mesh_identity", None) else {})))
 
 
 def urb_param(morph: BuildingMorphology) -> np.ndarray:
@@ -1385,7 +1413,7 @@ __all__ = [
     "HI_CLASS_HEIGHTS", "HeightRaster", "LES_BIN_EDGES", "ProjectionGrid",
     "TALL_BIN_EDGES",
     "SCHEMA", "URB_PARAM_INDEX", "URB_PARAM_SIZE", "aggregate",
-    "block_raster", "gem15_building_rasters", "ndsm_heights", "parse_wkb",
+    "block_raster", "gem15_building_rasters", "mesh_identity", "ndsm_heights", "parse_wkb",
     "rasterize_footprints", "read_footprints", "read_product", "urb_param",
     "utm_raster", "VoronoiGrid", "write_product",
 ]

@@ -465,6 +465,19 @@ mesh's own cells: `aggregate(rasters, VoronoiGrid.from_mesh(mesh))` in
 `woof.static.buildings` gives shape `(1, nCells)`. `woof buildings` makes
 products for WRF grids only, so for now a hex product is made from Python.
 
+A hex product records the identity of the mesh it was built on
+(`mesh_identity` in its receipt: the sha256 of `nCells` and the cell centres
+and areas rounded to float32, so the file's binary64 and a resident float32
+mesh give the same digest; on a limited-area mesh, the cells without the
+padded column). `woof hex forecast` reads it before the device upload, and
+the attach step checks it again against the resident mesh: a product built
+on another mesh, even one with the same number of cells, is refused by name.
+A product with no recorded identity (made before products carried one, or
+by hand) is accepted on its shape alone with a warning, and the run's
+`obstacles-receipt.json` says `mesh_identity_verified: false`; rebuild it
+through `VoronoiGrid` to get the check. Products of projected (WRF) grids
+carry no mesh identity and are unaffected.
+
 The method is the one above, moved onto the C-grid. The Voronoi edges carry
 the normal momentum `rho_u` and the cells' w faces carry `rho_w`. An edge
 is blocked when either of its two cells is solid in that layer, and a w face

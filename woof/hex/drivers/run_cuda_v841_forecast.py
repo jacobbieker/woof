@@ -3907,6 +3907,11 @@ def execute_forecast(
     capability = require_cuda(min_compute=(12, 0), cache_dir=images)
     import cupy as cp
 
+    if host.get("obstacles") is not None:
+        # A product built on another mesh is refused before the device upload, by name.
+        from woof.hex.obstacles import preflight_product
+        preflight_product(host["obstacles"], host["prepared"].mesh)
+
     # ``required_free_bytes`` is the forecast door's own admission sum,
     # forwarded so this floor and the door's verdict are one number enforced
     # twice: without it, a card admitted at the door on its OWN measured row
