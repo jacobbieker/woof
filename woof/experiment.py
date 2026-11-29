@@ -6452,6 +6452,10 @@ def _public_config_value(value):
                 and value.windfarm_power is None):
             # Wind-farm power likewise: absent stays absent.
             document.pop("windfarm_power", None)
+        if (isinstance(value, history_selection_module.HistorySelection)
+                and value.solar_sites is None):
+            # Solar sites likewise.
+            document.pop("solar_sites", None)
         from woof.io.history_selection import HistorySelection
         if isinstance(value, HistorySelection):
             if value.formats == ("netcdf",):

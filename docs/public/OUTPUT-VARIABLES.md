@@ -532,6 +532,52 @@ frame's own `u_zonal`, `v_meridional`, `theta`, `pressure` and `qv`, at
 the turbine's own cell. `grid_j` is 0 and `grid_i` is the cell index. The
 first frame of a run or of a resume reports its own instant as the window.
 
+## Solar-site PV power (non-WRF)
+
+Off by default. `[output] solar_sites = "sites.csv"` names a CSV of PV
+systems, one per row, read by `woof.solarfarm.read_sites`:
+
+```csv
+name,lat,lon,dc_kw,ac_kw,mount,tilt,azimuth
+pv-a,35.02,-106.02,5000,4000,single_axis,,
+pv-b,35.03,-106.04,2000,1600,fixed,25,180
+```
+
+Only `name`, `lat`, `lon` and `dc_kw` are required. Every other column
+(tracker geometry, ground coverage ratio, bifaciality, transposition,
+IAM, cell-temperature model, PVWatts or CEC single-diode DC, losses,
+inverter, NREL snow, row shading) takes the utility default documented
+in `woof/solarfarm/system.py` and `woof/solarfarm/data/pv_systems.v1.json`.
+A bad row is refused with its line number when the config is read. A
+relative path is read beside the config file.
+
+After every model step the diagnostic gathers, at each site's nearest
+mass cell (the `hub_sites` placement rule), the model's own float32
+`SWDOWN`, `SWDDNI`, `SWDDIF` (the per-step interpolated pair under
+`swint_opt = 1`), `T2`, `U10`, `V10`, `ALBEDO` and `SNOWNC`, plus
+`SWDOWNC`/`SWDDNIC` and the FARMS trio `SWDOWN2`/`SWDDNI2`/`SWDDIF2`
+when the run computes them. The device work is gathers only, so CUDA,
+Metal and the CPU record the same words. At each history write the
+window's series is turned into power on the host by
+`woof.solarfarm.simulate` (float64, word for word with pvlib 0.13.1),
+each sample stamped with its step's start. It needs a direct/diffuse
+split from the scheme (`ra_sw_physics = 4`, RTE+RRTMGP or legacy
+RRTMG), and is refused by name without one.
+
+Nothing is added to the wrfout. A `solar_d0N_<time>.nc` sidecar is
+written per history write with dimensions `site` and `sample`: per-site
+name, placement and nameplates; `time` and `step_seconds`; the sampled
+fields (`float`); the PV series `SOLAR_ZENITH`, `SURFACE_TILT`,
+`SURFACE_AZIMUTH`, `AOI`, `POA_GLOBAL`, `POA_DIRECT`, `POA_BACK`,
+`EFFECTIVE_IRRADIANCE`, `CELL_T`, `PDC`, `PAC`, `PCLIP` (`double`); the
+step-weighted window means `GHI_MEAN`, `DNI_MEAN`, `DHI_MEAN`,
+`POA_GLOBAL_MEAN`, `PAC_MEAN`; `ENERGY_AC` (Wh); and the domain's
+`PAC_FARM`, `PAC_FARM_MEAN` and `ENERGY_AC_FARM`. Its
+`wrf_equivalent` attribute says `none`: WRF has no PV conversion. Snow
+coverage and the snowfall increment carry across windows; both restart
+on a resume. `[tiles]`-streamed domains, ensemble capture and nest
+relocation are refused by name.
+
 ## Wind maxima and gusts
 
 With `nwp_diagnostics = 1` (`&time_control`, or the RunConfig key of the
