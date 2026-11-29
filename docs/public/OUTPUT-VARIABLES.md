@@ -560,7 +560,14 @@ when the run computes them. The device work is gathers only, so CUDA,
 Metal and the CPU record the same words. At each history write the
 window's series is turned into power on the host by
 `woof.solarfarm.simulate` (float64, word for word with pvlib 0.13.1),
-each sample stamped with its step's start. It needs a direct/diffuse
+each sample stamped with its step's start. One domain guard sits on
+top of pvlib. pvlib's Perez transposition divides by DHI, so a sample
+with GHI = DHI = 0 while the sun is still up (zenith 89-90 degrees, just
+after sunrise or before sunset) gives NaN POA in pvlib itself. Where GHI
+is exactly 0 and DNI and DHI are finite, woof sets the plane-of-array
+irradiance to exactly 0, so DC and AC power are 0 and the window means
+stay finite. This does not change pvlib's physics. Any other NaN, such as a
+NaN irradiance or air temperature, still reaches the power and the means. It needs a direct/diffuse
 split from the scheme (`ra_sw_physics = 4`, RTE+RRTMGP or legacy
 RRTMG), and is refused by name without one.
 

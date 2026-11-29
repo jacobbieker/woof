@@ -258,3 +258,78 @@ def test_snow_state_chains_across_windows():
     two = simulate(s, t, ghi, None, None, -5.0, 2.0, snowfall=np.zeros(n),
                    snow_state=one["snow_state"])
     assert two["snow_coverage"][0] == one["snow_state"]
+
+
+# -- zero-light domain guard ------------------------------------------------
+
+_ZL_ZEN = np.array([89.0, 89.3, 89.6, 89.9, 89.99])
+_GUARDED = ("poa_global", "poa_direct", "poa_sky_diffuse",
+            "poa_ground_diffuse", "poa_back", "effective_irradiance", "dc_w",
+            "ac_w", "clipping_w")
+
+
+def _zl_run(system, ghi, dni, dhi, temp_air=20.0):
+    n = _ZL_ZEN.size
+    t = np.full(n, np.datetime64("2026-06-21T03:00", "ns"))
+    sp = {"apparent_zenith": _ZL_ZEN, "zenith": _ZL_ZEN,
+          "azimuth": np.full(n, 300.0)}
+    return simulate(system, t, ghi, dni, dhi, temp_air, 2.0,
+                    solar_position=sp)
+
+
+def test_pvlib_perez_is_nan_at_zero_light_sun_up():
+    """The transcription keeps pvlib 0.13.1's Perez: it divides by DHI, so
+    GHI = DHI = 0 with the sun at 89-90 deg gives NaN POA (pvlib itself
+    returns NaN there; Hay-Davies and isotropic give 0)."""
+    n = _ZL_ZEN.size
+    z = np.zeros(n)
+    am = pv.relative_airmass(_ZL_ZEN)
+    kw = dict(dni_extra=np.full(n, 1321.0), airmass=am, albedo=0.25)
+    perez = pv.get_total_irradiance(0.0, 90.0, _ZL_ZEN, np.full(n, 300.0),
+                                    z, z, z, model="perez", **kw)
+    assert np.isnan(perez["poa_global"]).all()
+    for model in ("haydavies", "isotropic"):
+        r = pv.get_total_irradiance(0.0, 90.0, _ZL_ZEN, np.full(n, 300.0),
+                                    z, z, z, model=model, **kw)
+        assert (r["poa_global"] == 0).all()
+
+
+@pytest.mark.parametrize("kw", [
+    {}, {"mount": "fixed"}, {"bifaciality": 0.7}, {"dc_model": "cec"},
+    {"transposition": "haydavies"}, {"transposition": "isotropic"},
+    {"row_shading": True}, {"iam": "martin_ruiz"},
+], ids=lambda kw: ",".join(f"{k}={v}" for k, v in kw.items()) or "default")
+def test_zero_light_guard_gives_exact_zero_power(kw):
+    """GHI = DHI = DNI = 0 at zenith 89-90 deg: POA, DC and AC are exactly
+    0 (the zero-light domain guard), not NaN."""
+    s = PVSystem("zl", 39.7, -104.3, 1000.0, **kw)
+    z = np.zeros(_ZL_ZEN.size)
+    out = _zl_run(s, z, z, z)
+    for key in _GUARDED:
+        assert (out[key] == 0).all(), (key, out[key])
+    assert np.isfinite(out["cell_temperature"]).all()
+    # Erbs path (dni/dhi from ghi = 0) is zero light too.
+    out = _zl_run(s, z, None, None)
+    for key in _GUARDED:
+        assert (out[key] == 0).all(), (key, out[key])
+
+
+def test_zero_light_guard_leaves_other_nans():
+    s = PVSystem("zl", 39.7, -104.3, 1000.0)
+    n = _ZL_ZEN.size
+    z = np.zeros(n)
+    nan = np.full(n, np.nan)
+    # NaN GHI is not zero light.
+    assert np.isnan(_zl_run(s, nan, z, z)["ac_w"]).all()
+    # GHI 0 with a NaN DHI or DNI is not zero light.
+    assert np.isnan(_zl_run(s, z, z, nan)["poa_global"]).all()
+    assert np.isnan(_zl_run(s, z, nan, z)["poa_global"]).all()
+    # Zero light with a NaN air temperature: the POA is 0 but the power,
+    # which needs the cell temperature, stays NaN.
+    out = _zl_run(s, z, z, z, temp_air=np.nan)
+    assert (out["poa_global"] == 0).all()
+    assert np.isnan(out["dc_w"]).all()
+    # Lit samples are not zero light: GHI > 0 with DHI = 0 is the beam
+    # alone, and the POA is positive.
+    g = np.full(n, 5.0)
+    assert (_zl_run(s, g, np.full(n, 300.0), z)["poa_global"] > 0).all()

@@ -636,6 +636,12 @@ def pvlib_chain(sysd, cec_rows, times, ghi, dni, dhi, temp_air, wind_speed,
     poa = irradiance.get_total_irradiance(
         surface_tilt, surface_azimuth, app_zen, azi, dni, ghi, dhi,
         dni_extra=dni_extra, airmass=airmass, albedo=alb, model=model)
+    # woof's zero-light domain guard (woof.solarfarm.system docstring):
+    # GHI exactly 0 with finite DNI/DHI -> plane-of-array irradiance 0
+    # (pvlib's Perez gives NaN there: it divides by DHI).
+    dark = (np.asarray(ghi, dtype=np.float64) == 0) & np.isfinite(dni) \
+        & np.isfinite(dhi)
+    poa = {k: np.where(dark, 0.0, np.asarray(v)) for k, v in poa.items()}
     aoi = irradiance.aoi(surface_tilt, surface_azimuth, app_zen, azi)
     if model == "isotropic":
         sky_iso = poa["poa_sky_diffuse"]
@@ -647,6 +653,7 @@ def pvlib_chain(sysd, cec_rows, times, ghi, dni, dhi, temp_air, wind_speed,
         sky_iso = irradiance.perez(surface_tilt, surface_azimuth, dhi, dni,
                                    dni_extra, app_zen, azi, airmass,
                                    return_components=True)["isotropic"]
+    sky_iso = np.where(dark, 0.0, np.asarray(sky_iso))
     if sysd["row_shading"]:
         sf = shading.shaded_fraction1d(
             app_zen, azi, row_axis_azimuth, rotation,
@@ -693,7 +700,7 @@ def pvlib_chain(sysd, cec_rows, times, ghi, dni, dhi, temp_air, wind_speed,
             model=bmodel, dni_extra=dni_extra,
             bifaciality=sysd["bifaciality"], shade_factor=-0.02,
             transmission_factor=0.0)
-        poa_back = sh["poa_back"]
+        poa_back = np.where(dark, 0.0, np.asarray(sh["poa_back"]))
         effects = (1 + -0.02) * (1 + 0.0)
         effective = front + poa_back * sysd["bifaciality"] * effects
     else:
