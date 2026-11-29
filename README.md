@@ -741,7 +741,9 @@ Notes on the 1.1.7 sync:
     `wind_farm_scheme = "fitch_wrf"` beside upstream's `fitch`, also on hex's
     unequal-area cells. MAV (with its wake graph from the turbines'
     physical positions) and the V3.5 `windturbines_spec` scheme also run on
-    hex's cells;
+    hex's cells; `woof windfarm standard` writes the standard operational
+    wind-farm power forecast config, with its choices and measured costs in
+    [WIND-POWER-FORECASTING.md](docs/public/WIND-POWER-FORECASTING.md);
   - coupled fire spread and smoke;
   - Morrison with CESM aerosol (`mp_physics = 40`, `aercu_opt = 0`);
   - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
