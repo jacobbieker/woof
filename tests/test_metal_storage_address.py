@@ -51,22 +51,26 @@ def test_the_address_survives_in_place_launches_without_evaluating(monkeypatch):
     assert x.data.ptr == int(ext.load().gpu_address(st.arr))
 
 
-def test_the_address_table_drops_dead_storages_when_it_rebuilds():
+def test_the_address_table_drops_dead_storages():
     from woof import backend
     if backend.active() != "mlx":
         pytest.skip("runs under WOOF_BACKEND=mlx")
+    import gc
+
     import cupy as cp
     from woof.backend.facade import _array
 
     for _ in range(50):
         cp.zeros(1024, dtype=cp.float32).data.ptr       # registered, then freed
+    gc.collect()
     keep = cp.zeros(1024, dtype=cp.float32)
-    word = keep.data.ptr
-    assert _array.storages_holding({word}) == [keep._st]
+    word = keep.data.ptr                                # a registration reaps the dead ones
     assert all(ref() is not None for ref in _array._ADDRESSES.values())
+    assert _array.storages_holding({word}) == [keep._st]
+    assert _array.storage_at(word + 8) == (keep._st, 8)
 
 
-def test_a_registration_keeps_the_built_index_current():
+def test_a_registration_keeps_the_index_current():
     from woof import backend
     if backend.active() != "mlx":
         pytest.skip("runs under WOOF_BACKEND=mlx")
@@ -75,9 +79,9 @@ def test_a_registration_keeps_the_built_index_current():
 
     first = cp.zeros(1024, dtype=cp.float32)
     assert _array.storages_holding({first.data.ptr}) == [first._st]
-    built = _array._ADDRESS_INDEX
     later = cp.zeros(2048, dtype=cp.float32)
     word = later.data.ptr                               # registers `later`
-    assert built[0] is not None                         # not cleared by the registration
-    assert built[1] == sorted(built[1])
+    bases, refs = _array._INDEX
+    assert bases == sorted(bases) and len(bases) == len(refs)
+    assert word in bases
     assert _array.storages_holding({word}) == [later._st]

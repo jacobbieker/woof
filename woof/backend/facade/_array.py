@@ -31,6 +31,8 @@ float64's does.
 
 from __future__ import annotations
 
+import bisect
+import collections
 import operator
 import os
 import threading
@@ -181,7 +183,9 @@ class Storage:
         if _capture.recording() is not None:
             _capture.refuse("a facade array allocation or operation")
         self.arr = _materialize(arr)
-        self._address = None          # a new buffer
+        old, self._address = self._address, None    # a new buffer
+        if old is not None:
+            _forget_storage(old, self)
         PENDING.append(self)
 
     def rebind_written(self, out):
@@ -246,19 +250,7 @@ class Storage:
             with _ADDRESS_LOCK:               # one check-and-set against _forget_address
                 current = _ADDRESSES.get(base)
                 if current is None or current() is not self:
-                    ref = _ADDRESSES[base] = weakref.ref(self)
-                    if _ADDRESS_INDEX[0] is not None:
-                        # Keep a built index current instead of discarding it: a registration used to clear it, and
-                        # the next storages_holding re-sorted every live address (the hex Great Lakes 3 km case
-                        # registers thousands of new addresses a step on Metal).
-                        import bisect
-                        bases = _ADDRESS_INDEX[1]
-                        at = bisect.bisect_left(bases, base)
-                        if at < len(bases) and bases[at] == base:
-                            _ADDRESS_INDEX[2][at] = ref
-                        else:
-                            bases.insert(at, base)
-                            _ADDRESS_INDEX[2].insert(at, ref)
+                    _register_locked(base, self)
         return base
 
 
@@ -344,16 +336,78 @@ def _isolated_eval(out) -> None:
     ext.raw("synchronize")()
 
 
-#: GPU base address -> the storage that handed it out (Storage.address)
+#: GPU base address -> the registration (_AddressRef) of the storage that handed it out (Storage.address)
 _ADDRESSES: dict = {}
 
-#: Serializes a registration (Storage.address) against a removal (_forget_address), so a removal never drops a
-#: storage registered at the same base in between.
+#: Serializes every change to _ADDRESSES and _INDEX (a registration, a removal, a lookup that drops a stale entry).
+#: THE BREAKAGE IT PREVENTS (Milton 2024 hex moving on Metal, 2026-11-16): two threads (an LTS class thread and the
+#: history writer) found the same dead entry and both deleted it; the second ``del`` raised KeyError and aborted
+#: the segment.
 _ADDRESS_LOCK = threading.Lock()
 
-#: _ADDRESSES as [built, sorted bases, their references]; every change to
-#: _ADDRESSES clears ``built`` (a dead entry dropped, a base registered)
-_ADDRESS_INDEX: list = [None, [], []]
+#: _ADDRESSES as [sorted bases, their registrations], kept current by every registration and removal (bisect).
+_INDEX: list = [[], []]
+
+#: Registrations whose storage has died, queued by the weak reference's callback and dropped under the lock by the
+#: next registration or lookup (_reap_locked).  The callback takes no lock: it can run inside a collection that a
+#: thread holding _ADDRESS_LOCK triggered.
+_DEAD: "collections.deque" = collections.deque()
+
+
+class _AddressRef(weakref.ref):
+    """A storage's registration at ``base``: a weak reference queued on _DEAD when the storage dies.
+
+    THE SLOWDOWN THIS FIXES (hex Great Lakes 3 km VR case on Metal, 2026-11-29): registrations were plain weak
+    references that only a lookup landing on them removed, and every registration discarded the sorted index, so
+    each storages_holding call after one re-sorted every address ever handed out (sorted() and the collector
+    dominated a sample(1) profile).  Registrations now leave the index as their storage dies, and a registration
+    inserts into the index in place.
+    """
+
+    __slots__ = ("base",)
+
+    def __new__(cls, st, base):
+        return super().__new__(cls, st, _DEAD.append)
+
+    def __init__(self, st, base):
+        super().__init__(st, _DEAD.append)
+        self.base = base
+
+
+def _drop_locked(base: int, ref) -> None:
+    """Remove ``base``'s entry if it is still ``ref`` (a base registered again since keeps its new entry)."""
+    if _ADDRESSES.get(base) is ref:
+        del _ADDRESSES[base]
+    bases, refs = _INDEX
+    at = bisect.bisect_left(bases, base)
+    if at < len(bases) and bases[at] == base and refs[at] is ref:
+        del bases[at]
+        del refs[at]
+
+
+def _reap_locked() -> None:
+    while _DEAD:
+        ref = _DEAD.popleft()
+        _drop_locked(ref.base, ref)
+
+
+def _register_locked(base: int, st) -> None:
+    _reap_locked()
+    ref = _ADDRESSES[base] = _AddressRef(st, base)
+    bases, refs = _INDEX
+    at = bisect.bisect_left(bases, base)
+    if at < len(bases) and bases[at] == base:
+        refs[at] = ref
+    else:
+        bases.insert(at, base)
+        refs.insert(at, ref)
+
+
+def _entry_at_locked(address: int):
+    """(base, registration) of the nearest registered base at or below ``address``, or None."""
+    bases, refs = _INDEX
+    at = bisect.bisect_right(bases, address) - 1
+    return None if at < 0 else (bases[at], refs[at])
 
 
 def storages_holding(words) -> list:
@@ -361,64 +415,56 @@ def storages_holding(words) -> list:
     (64-bit values, most of them not addresses), each once.  A word that is
     no storage's address names none.  For kernels handed a by-value table of
     addresses (rk_copy_words): their targets, for MLX to track."""
-    import bisect
     found = {}
-    for attempt in (0, 1):
-        if attempt or _ADDRESS_INDEX[0] is None:
-            # Drop the entries whose storage is gone while rebuilding.  THE BREAKAGE THIS FIXES: nothing else
-            # removed them (a registration is a weakref with no callback), so on a long forecast _ADDRESSES grew
-            # by every storage ever handed an address and each rebuild sorted all of them: the hex Great Lakes
-            # 3 km case's dycore step went from 0.55 s to 3 s over its first 4.7 model hours.
-            with _ADDRESS_LOCK:
-                for base, ref in list(_ADDRESSES.items()):
-                    if ref() is None and _ADDRESSES.get(base) is ref:
-                        del _ADDRESSES[base]
-                live = sorted(((base, ref) for base, ref in _ADDRESSES.items() if ref() is not None),
-                              key=lambda row: row[0])
-            _ADDRESS_INDEX[:] = [True, [b for b, _ in live], [r for _, r in live]]
-        bases, refs = _ADDRESS_INDEX[1], _ADDRESS_INDEX[2]
-        found.clear()
-        stale = False
+    with _ADDRESS_LOCK:
+        _reap_locked()
         for word in words:
-            at = bisect.bisect_right(bases, word) - 1
-            if at < 0:
-                continue
-            st = refs[at]()
-            if st is None or st._address != bases[at]:
-                stale = True                  # freed or rebound since the index
-                continue
-            if word < bases[at] + max(st.nbytes, 1):
-                found[id(st)] = st
-        if not stale:
-            break
+            while True:
+                entry = _entry_at_locked(word)
+                if entry is None:
+                    break
+                base, ref = entry
+                st = ref()
+                if st is None or st._address != base:
+                    _drop_locked(base, ref)   # freed or rebound since: look again below it
+                    continue
+                if word < base + max(st.nbytes, 1):
+                    found[id(st)] = st
+                break
     return list(found.values())
 
 
 def _forget_address(base: int, ref) -> None:
-    """Drop ``base``'s entry if it is still ``ref``.  THE BREAKAGE THIS PREVENTS (Milton 2024 hex moving on
-    Metal, 2026-11-16): two threads (an LTS class thread and the history writer) found the same dead entry and
-    both deleted it; the second ``del`` raised KeyError and aborted the segment.  A base registered again in
-    between (a new storage at a reused address) keeps its new entry."""
+    """Drop ``base``'s entry if it is still ``ref``."""
     with _ADDRESS_LOCK:
-        if _ADDRESSES.get(base) is ref:
-            del _ADDRESSES[base]
-        _ADDRESS_INDEX[0] = None
+        _drop_locked(base, ref)
+
+
+def _forget_storage(base: int, st) -> None:
+    """Drop ``base``'s entry if it is ``st``'s (rebind: the storage now holds another buffer)."""
+    with _ADDRESS_LOCK:
+        ref = _ADDRESSES.get(base)
+        if ref is not None and ref() is st:
+            _drop_locked(base, ref)
 
 
 def storage_at(address: int):
     """(storage, byte offset) of a GPU address a storage handed out, or None."""
     from woof.backend.metal import ext
-    for base, ref in list(_ADDRESSES.items()):
-        st = ref()
-        if st is None:
-            _forget_address(base, ref)
-            continue
-        if base <= address < base + max(st.nbytes, 1):
-            if int(ext.load().gpu_address(st.arr)) != base:   # rebound since
-                _forget_address(base, ref)
+    with _ADDRESS_LOCK:
+        _reap_locked()
+        while True:
+            entry = _entry_at_locked(address)
+            if entry is None:
+                return None
+            base, ref = entry
+            st = ref()
+            if st is None or int(ext.load().gpu_address(st.arr)) != base:   # freed or rebound since
+                _drop_locked(base, ref)
                 continue
-            return st, address - base
-    return None
+            if address < base + max(st.nbytes, 1):
+                return st, address - base
+            return None
 
 
 def _materialize(arr):
