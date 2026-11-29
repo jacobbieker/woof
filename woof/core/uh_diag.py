@@ -508,6 +508,31 @@ def _tracker_windows(state):
                  if window is not None)
 
 
+def boundary_copies(*targets) -> None:
+    """``t[:, 0] = t[:, 1]; t[0, :] = t[1, :]`` (:7541-7557) on each target,
+    up to four contiguous FP32 ``(ny, nx)`` maxima of one shape in one
+    launch (uh_diag.cu uh_edge_copies; the same words as the slice copies).
+    Any other set takes the slice copies."""
+    import cupy as cp
+    first = targets[0]
+    ny, nx = first.shape[-2:] if first.ndim == 2 else (0, 0)
+    if (len(targets) <= 4 and ny >= 2 and nx >= 2
+            and all(isinstance(t, cp.ndarray) and t.dtype == np.float32
+                    and t.shape == (ny, nx) and t.flags.c_contiguous
+                    for t in targets)
+            and len({t.data.ptr for t in targets}) == len(targets)):
+        from woof.core.kernels import get_kernel
+        total = (ny - 1 + nx) * len(targets)
+        slots = list(targets) + [targets[0]] * (4 - len(targets))
+        get_kernel("uh_diag", "uh_edge_copies")(
+            ((total + _THREADS - 1) // _THREADS,), (_THREADS,),
+            (*slots, np.int32(len(targets)), np.int32(ny), np.int32(nx)))
+        return
+    for target in targets:
+        target[:, 0] = target[:, 1]
+        target[0, :] = target[1, :]
+
+
 def device_fold_window(uh, use, window) -> None:
     """Fold already-computed columns into one more running max on device.
 
@@ -522,8 +547,7 @@ def device_fold_window(uh, use, window) -> None:
     get_kernel("uh_diag", "uh_smooth_max")(
         (blocks,), (_THREADS,),
         (uh, use, window, np.int32(ny), np.int32(nx)))
-    window[:, 0] = window[:, 1]
-    window[0, :] = window[1, :]
+    boundary_copies(window)
 
 
 def reset_tracker_window(state, slot: str) -> None:
@@ -566,8 +590,7 @@ def device_uh_step(u, v, w, ph, phb, msfu, msfv, ht, dn, dnw, fnm, fnp,
         (blocks,), (_THREADS,),
         (uh, use, up_heli_max, np.int32(ny), np.int32(nx)))
     # Boundary copies, x then y (:7541-7557).
-    up_heli_max[:, 0] = up_heli_max[:, 1]
-    up_heli_max[0, :] = up_heli_max[1, :]
+    boundary_copies(up_heli_max)
 
 
 def _to_host(arr):

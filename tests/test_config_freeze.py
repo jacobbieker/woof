@@ -379,6 +379,12 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.pop() == "mu_relax_generation"
     assert RunConfig.__dataclass_fields__["mu_relax_generation"].default == "wrf_481"
     assert RunConfig.__dataclass_fields__["mu_relax_generation"].kw_only
+    # The opt-in obstacle heat exchange (woof.core.obstacles), appended off.
+    from woof.config import OBSTACLE_HEAT_RUN_DEFAULTS
+    for name in reversed([*OBSTACLE_HEAT_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == OBSTACLE_HEAT_RUN_DEFAULTS[name]
     # The PD transport's west-face Courant order (finding FQ13), appended.
     assert names.pop() == "pd_adv_west_courant"
     assert RunConfig.__dataclass_fields__["pd_adv_west_courant"].default is _cm.CORRECT_KEYS_DEFAULT
@@ -1192,7 +1198,9 @@ def _check_frozen_defaults(actual):
                          # the PD transport's west-face Courant order (FQ13)
                          ("pd_adv_west_courant", __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT),
                          # the opt-in resolved obstacles, off
-                         *__import__("woof.config", fromlist=["x"]).OBSTACLE_RUN_DEFAULTS.items()):
+                         *__import__("woof.config", fromlist=["x"]).OBSTACLE_RUN_DEFAULTS.items(),
+                         # the opt-in obstacle heat exchange, off
+                         *__import__("woof.config", fromlist=["x"]).OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         assert actual.pop(field) == value, field
     for field,value in (("urban_ucm_generation","wrf_471"),("urban_treeoption",-1),
                         ("urban_ttscheme",-1),("urban_fvg",-1.),("urban_table_dir","")):

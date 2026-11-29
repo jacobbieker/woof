@@ -107,6 +107,36 @@ each Voronoi column's own area taking WRF's `dx*dx`; there POWER is the
 history field `power`, and a woof turbine table also writes per-turbine
 power beside every frame.
 
+## MAV and the V3.5 legacy scheme on hex
+
+Hex also runs MAV and WRF V3.5's `windturbines_spec` scheme on the same
+generic column seam, with MYNN as the PBL:
+
+```sh
+woof hex ... --physics-suite rrfs_v2_dev \
+  --physics wind_farm_scheme=mav --physics wind_farm_table=windturbines.txt \
+  --physics windfarm_ij=2 --physics windfarm_wake_model=2
+woof hex ... --physics-suite rrfs_v2_dev --physics windturbines_spec=windspec.txt
+```
+
+Each turbine goes to the cell whose centre is nearest. A turbine outside the
+mesh or in a boundary column is refused by name. Each column divides the
+drag by its own area, in the place of WRF's `dx*dx`. At `area = dx*dx` the
+cell kernels give the WRF kernels' words, so a square-grid farm and the
+same farm on a hexagonal lattice of equal cell area give the same
+per-turbine power.
+
+MAV's wake graph comes from the turbines' physical positions, as in WRF:
+each farm's UTM east/north, with hub winds earth-relative. So the wake
+geometry does not depend on the mesh. MAV needs latitude/longitude rows
+(`windfarm_ij = 2`), with `wind-turbine-N.tbl` beside the list. MAV writes
+`power` and a per-turbine `windfarm_mav_d0N_<time>.nc` beside each frame.
+
+The legacy scheme reads a `windspec` file and writes no POWER, as V3.5
+does. Its heights are the mesh's own interface heights. Two things are
+refused by name because a mesh has no i/j: `windturbines_spec = ideal` with
+its `td_*` keys, and MAV with `windfarm_ij = 1`.
+
 ## History and interpretation
 
 `POWER` is grid-cell power in W. `TURBINE_POWER`, `TURBINE_HUB_WIND`,

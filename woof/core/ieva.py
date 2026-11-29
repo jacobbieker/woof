@@ -96,7 +96,8 @@ from woof.core.acoustic import _boundary_forced as _forced
 from woof.wrf_exact import ENABLED as WRF_EXACT
 from woof.core.ieva_constants import IEVA_LEVEL_TIERS, level_tier  # noqa: F401
 from woof.core.kernels import get_kernel_int_defines
-from woof.core.state import DTYPE, mu_at_u_faces, mu_at_v_faces
+from woof.core.state import (DTYPE, mu_at_u_faces, mu_at_v_faces,
+                             stage_mass_faces_device)
 
 #: module_ieva_em.F:7-9 and WW_SPLIT's own PARAMETERs.
 ALPHA_MAX = np.float32(1.1)
@@ -192,6 +193,10 @@ def stage_face_masses(state, cfg, mu):
     if WRF_EXACT:
         # calc_mu_uv adds the two perturbations before the two base words.
         mp, mb = state.mup, state.mub2d
+        faces = stage_mass_faces_device(mp, not _periodic_x(cfg),
+                                        not _periodic_y(cfg), base=mb)
+        if faces is not None:
+            return faces
         mux0 = DTYPE(0.5) * (((mp + cp.roll(mp, 1, axis=1)) + mb)
                              + cp.roll(mb, 1, axis=1))
         muy0 = DTYPE(0.5) * (((mp + cp.roll(mp, 1, axis=0)) + mb)
@@ -207,9 +212,12 @@ def stage_face_masses(state, cfg, mu):
                 m, b = mp[row], mb[row]
                 muy[face] = DTYPE(0.5) * (((m + m) + b) + b)
         return mux, muy
-    else:
-        mux = mu_at_u_faces(mu)
-        muy = mu_at_v_faces(mu)
+    faces = stage_mass_faces_device(mu, not _periodic_x(cfg),
+                                    not _periodic_y(cfg))
+    if faces is not None:
+        return faces
+    mux = mu_at_u_faces(mu)
+    muy = mu_at_v_faces(mu)
     if not _periodic_x(cfg):
         mux[:, 0] = mu[:, 0]
         mux[:, -1] = mu[:, -1]

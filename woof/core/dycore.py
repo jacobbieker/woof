@@ -5481,6 +5481,12 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
             # matches the once-per-step capture convention h_diabatic and
             # the qv lateral tendency already use.
             capture_advective_theta_forcing(state, cfg=cfg)
+        if cfg.obstacle_heat_opt:
+            # Opt-in obstacle heat exchange (woof.core.obstacles): every RK
+            # stage, after the RTHFTEN export so that stays pure advection;
+            # off, nothing is imported.
+            from woof.core.obstacles import apply_heat as apply_obstacle_heat
+            apply_obstacle_heat(state, cfg)
         if WRF_EXACT:
             # WRF solve_em order: rk_tendency (w_damp inside, see
             # _add_slow_tendencies), relax_bdy_dry folded into the held
