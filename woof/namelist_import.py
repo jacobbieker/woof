@@ -211,6 +211,9 @@ WRF_RELEASE_GENERATIONS = (
     # bl_pbl_physics = 8 / 17: WRF 4.8.1's BouLac and k-epsilon downward
     # length sign (module_bl_boulac.F, module_bl_keps.F boulac_length).
     ("boulac_generation", (4, 8, 1), "wrf_471"),
+    # grav_settling = 1/2: WRF 4.8.1's bl_fogdes settles the layer above
+    # each interface (upwind) instead of the two layers' mean.
+    ("fogdes_version", (4, 8, 1), "wrf_471"),
 )
 
 
