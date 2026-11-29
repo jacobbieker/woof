@@ -41,7 +41,17 @@ Rust writer reproduces those observed bytes. The Fortran format test retains
 the original string and substring assignment, including this compiler
 extension, rather than testing a repaired format.
 
-The Rust writer implements the non-solar, non-WRF-Chem eight-file layout.
+The Rust writer implements the non-WRF-Chem eight-file layout, with and
+without WRF-Solar's 36 extra `.TS` values (`process_time_series = 2`, set by
+`share/module_check_a_mundo.F` 4.7.1:2268-2278, sha256
+`c66b3ef802da58e2a453b62fc00a04542c66ea93d752aa49bbd981fe00d40784`, when a
+tslist exists and `solar_diagnostics = 1`). WRF 4.7.1 and 4.8.0 write those
+50 values under `49(f13.5,1x)` (`wrf_timeseries.F:910`), so format reversion
+puts the 50th, SWDDNIC2, on a record of its own; WRF v4.8.1
+(`e209f84a1a81`, `share/wrf_timeseries.F` sha256
+`01d011ffef929885758b93f10f2862664a0dc7ea8e1e578a4d6464cfc28aa10e`, which
+differs from 4.7.1's only there) writes `50(f13.5,1x)`, one record. Both are
+graded against gfortran's formatted WRITE in `tests/native_format.f90`.
 The production owner is `woof/core/tslist.py`, with committed-step hooks in
 `woof/core/model.py`, live-carrier sampling in CUDA, and buffered Rust I/O.
 See `../tslist_wrf471_oracle/README.md` for stock-namelist admission,

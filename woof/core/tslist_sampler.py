@@ -9,6 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+#: WRF-Solar's 36 extra .TS values (tools/tslist_bridge SOLAR_FIELDS).
+SOLAR_FIELDS = 36
+
 
 class TslistSampler:
     """Sample every call; copy and write once per ts_buf_size samples.
@@ -21,7 +24,8 @@ class TslistSampler:
     """
     def __init__(self, *, ij, surface, moisture, u, v, w, phb, ph, theta,
                  pressure, cosa, sina, fnm, fnp, levels, buffer_size,
-                 unstagger, theta_m, writer, theta_base=None, staged_winds=False):
+                 unstagger, theta_m, writer, theta_base=None, staged_winds=False,
+                 solar=None):
         import cupy as cp
         from woof.core.kernels import get_kernel
 
@@ -83,6 +87,23 @@ class TslistSampler:
         self.carriers = (u, v, w, phb, ph, theta, pressure, cosa, sina, fnm, fnp)
         self.selectors = tuple(np.int32(i) for i in (unstagger and not staged_winds, phb.ndim == 1, theta_m))
         self.kernel = get_kernel("tslist", "tslist_gather")
+        # WRF-Solar (process_time_series = 2): 36 surface planes in .TS
+        # order, None where WRF writes MISSING. Sampled beside the row
+        # above into a second [sample][station][36] slot.
+        self.solar_ptrs = None
+        if solar is not None:
+            if len(solar) != SOLAR_FIELDS:
+                raise ValueError(f"tslist WRF-Solar output needs {SOLAR_FIELDS} planes")
+            for array in solar:
+                if array is not None and (
+                        not isinstance(array, cp.ndarray) or array.shape != (ny, nx)
+                        or array.dtype != cp.float32 or not array.flags.c_contiguous
+                        or array.device.id != device):
+                    raise ValueError(f"tslist requires contiguous float32 carriers of shape {(ny, nx)} on one device")
+            self.references.extend(a for a in solar if a is not None)
+            self.solar_ptrs = cp.asarray([0 if a is None else a.data.ptr for a in solar],
+                                         dtype=cp.uint64)
+            self.solar_kernel = get_kernel("tslist", "tslist_solar_gather")
         self._allocate()
 
     @classmethod
@@ -97,6 +118,7 @@ class TslistSampler:
         self.stride = 15 + 7 * levels
         self.device = cp.cuda.Device().id
         self.kernel = get_kernel("tslist", "tslist_gather")
+        self.solar_ptrs = None
         self._allocate()
         return self
 
@@ -112,6 +134,13 @@ class TslistSampler:
             pinned = cp.cuda.alloc_pinned_memory(device_array.nbytes)
             host_array = np.ndarray(shape, dtype=np.float32, buffer=pinned)
             self.slots.append((device_array, host_array, pinned))
+        self.solar_slots = []
+        for _ in range(2 if self.solar_ptrs is not None else 0):
+            shape = (self.buffer_size, self.points, SOLAR_FIELDS)
+            device_array = cp.empty(shape, dtype=cp.float32)
+            pinned = cp.cuda.alloc_pinned_memory(device_array.nbytes)
+            host_array = np.ndarray(shape, dtype=np.float32, buffer=pinned)
+            self.solar_slots.append((device_array, host_array, pinned))
         self.pending = [None, None]
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tslist-output")
         self.slot = 0
@@ -131,10 +160,21 @@ class TslistSampler:
                 host_array.ctypes.data, device_array.data.ptr,
                 count * self.points * self.stride * 4,
                 cp.cuda.runtime.memcpyDeviceToHost, stream.ptr)
+            solar = None
+            if self.solar_slots:
+                solar_device, solar_host, _ = self.solar_slots[slot]
+                cp.cuda.runtime.memcpyAsync(
+                    solar_host.ctypes.data, solar_device.data.ptr,
+                    count * self.points * SOLAR_FIELDS * 4,
+                    cp.cuda.runtime.memcpyDeviceToHost, stream.ptr)
+                solar = solar_host[:count]
             # This wait belongs to the worker. sample() can enqueue the next
             # batch while Rust formats and writes the preceding one.
             stream.synchronize()
-            self.writer.write_batch(host_array[:count], count)
+            if solar is None:
+                self.writer.write_batch(host_array[:count], count)
+            else:
+                self.writer.write_batch(host_array[:count], count, solar=solar)
             if self.measure:
                 gpu_seconds = sum(cp.cuda.get_elapsed_time(a, b)
                                   for a, b in self.timings[slot]) / 1000
@@ -189,6 +229,10 @@ class TslistSampler:
             begin, end = cp.cuda.Event(), cp.cuda.Event()
             begin.record()
         self.kernel((points,), (128,), arguments, shared_mem=4 * (nz + 1))
+        if self.solar_ptrs is not None:
+            self.solar_kernel(((points * SOLAR_FIELDS + 127) // 128,), (128,),
+                (self.ij, self.solar_ptrs, self.solar_slots[self.slot][0], np.int32(nx),
+                 np.int32(self.points), np.int32(self.count), np.uint64(0), np.int32(points)))
         if self.measure:
             end.record()
             self.timings[self.slot].append((begin, end))
@@ -229,6 +273,7 @@ class TslistSampler:
             self.references = ()
             self.carriers = ()
             self.theta_base = None
-            self.ij = self.surface_ptrs = self.moisture_ptrs = None
+            self.ij = self.surface_ptrs = self.moisture_ptrs = self.solar_ptrs = None
             self.slots.clear()
+            self.solar_slots.clear()
             self.closed = True
