@@ -373,16 +373,6 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
     # WRF 4.8.1's diffusion generation (R2, R3), appended keyword-only at
     # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
-    # WRF 4.8.1's RUC generation (P12, thin-snow ilnb=1), appended
-    # keyword-only at the 4.8.1 default; 'wrf_471' names 4.6.1-4.8.0's.
-    assert names.pop() == "ruc_generation"
-    assert RunConfig.__dataclass_fields__["ruc_generation"].default == "wrf_481"
-    assert RunConfig.__dataclass_fields__["ruc_generation"].kw_only
-    # WRF 4.8.1's fog settling generation (P7), appended keyword-only at the
-    # 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
-    assert names.pop() == "fogdes_version"
-    assert RunConfig.__dataclass_fields__["fogdes_version"].default == "wrf_481"
-    assert RunConfig.__dataclass_fields__["fogdes_version"].kw_only
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), appended
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
     # WRF-Solar EPS's MYNN and Noah hooks (pert_mynn*, pert_noah*) off at
@@ -395,6 +385,16 @@ def test_new_fields_are_reviewed_defaults_appended_last():
         assert names.pop() == name
         field = RunConfig.__dataclass_fields__[name]
         assert field.kw_only and field.default == MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS[name], name
+    # WRF 4.8.1's RUC generation (P12, thin-snow ilnb=1), appended
+    # keyword-only at the 4.8.1 default; 'wrf_471' names 4.6.1-4.8.0's.
+    assert names.pop() == "ruc_generation"
+    assert RunConfig.__dataclass_fields__["ruc_generation"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["ruc_generation"].kw_only
+    # WRF 4.8.1's fog settling generation (P7), appended keyword-only at the
+    # 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
+    assert names.pop() == "fogdes_version"
+    assert RunConfig.__dataclass_fields__["fogdes_version"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["fogdes_version"].kw_only
     assert names.pop() == "boulac_generation"
     assert RunConfig.__dataclass_fields__["boulac_generation"].default == "wrf_481"
     assert RunConfig.__dataclass_fields__["boulac_generation"].kw_only
