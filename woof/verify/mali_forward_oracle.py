@@ -34,6 +34,7 @@ import numpy as np
 from woof.hex.mpas_ice import analysis_v842
 from woof.verify import mali_hexmesh
 from woof.verify import mali_time_integration_fe_oracle as fe_oracle
+from woof.verify.measure_common import measure_report
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mali_forward"
 PRECISIONS = {"r4": np.float32, "r8": np.float64}
@@ -598,9 +599,4 @@ def run_gpu(case: dict, config: dict | None = None) -> dict[str, np.ndarray]:
 def measure(reference: dict | None = None, precision: str = "r4") -> dict[str, dict[str, int]]:
     """Per case and field, the GPU words at ``precision`` that differ from the oracle's."""
     reference = load_fixture(precision) if reference is None else reference
-    report: dict[str, dict[str, int]] = {}
-    for case in cases(precision):
-        got = run_gpu(case)
-        want = reference[case["name"]]
-        report[case["name"]] = {name: word_mismatches(got[name], want[name]) for name in got}
-    return report
+    return measure_report(cases(precision), run_gpu, word_mismatches, reference, over="got")

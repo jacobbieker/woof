@@ -460,3 +460,137 @@ def test_the_resident_mesh_identity_is_the_files(tmp_path):
     a = mesh.arrays
     assert host_mesh_from_driver(driver).mesh_identity == mesh_identity(
         a["latCell"], a["lonCell"], a["areaCell"])
+
+
+# --------------------------------------------------------------------------- checkpoint identity
+
+
+def _carrying(**kw):
+    """A driver stand-in whose attached obstacles carry the receipt attach() writes."""
+    receipt = dict(obstacle_opt=1, obstacle_file="/a/b.nc", obstacle_solid_fraction=0.5,
+                   obstacle_relax_factor=10.0, obstacle_drag_coefficient=0.4,
+                   obstacle_wall_z0=0.01, product_sha256="a" * 64, faces=[3, 1])
+    receipt.update(kw)
+    return SimpleNamespace(obstacles=SimpleNamespace(receipt=receipt))
+
+
+def test_checkpoint_identity_is_settings_plus_product_bytes_and_absent_when_off():
+    from woof.hex import obstacles
+
+    assert obstacles.checkpoint_identity(SimpleNamespace(obstacles=None)) is None
+    ident = obstacles.checkpoint_identity(_carrying())
+    assert set(ident) == set(obstacles.IDENTITY_KEYS) and ident["product_sha256"] == "a" * 64
+    # the product's path and the face counts are not identity; its bytes are
+    assert obstacles.checkpoint_identity(_carrying(obstacle_file="/moved.nc", faces=[9, 9])) == ident
+    assert obstacles.checkpoint_identity(_carrying(product_sha256="b" * 64)) != ident
+
+
+def test_a_restart_refuses_other_obstacles_by_name_in_every_direction():
+    from woof.hex import obstacles
+    from woof.hex.errors import ConfigurationRefusal
+
+    off = SimpleNamespace(obstacles=None)
+    on = _carrying()
+    carried = obstacles.checkpoint_identity(on)
+    obstacles.check_restart_identity(off, None)            # off to off
+    obstacles.check_restart_identity(on, carried)          # same obstacles
+    obstacles.check_restart_identity(_carrying(obstacle_file="/moved.nc"), carried)
+    for run, was, match in ((off, carried, "obstacles off"),      # on to off
+                            (on, None, "obstacles off"),          # off to on
+                            (_carrying(product_sha256="b" * 64), carried, "product_sha256"),
+                            (_carrying(obstacle_relax_factor=4.0), carried, "obstacle_relax_factor=4.0"),
+                            (_carrying(obstacle_wall_z0=0.1), carried, "obstacle_wall_z0")):
+        with pytest.raises(ConfigurationRefusal, match=match) as info:
+            obstacles.check_restart_identity(run, was)
+        assert info.value.knob == "obstacle_opt"
+
+
+def _host_snapshot(driver):
+    """What a checkpoint holds of the dycore: host copies of the state and the saved diagnostics."""
+    cp = driver.cp
+    atmosphere = driver.atmosphere
+    state = {name: cp.asnumpy(getattr(atmosphere.state, name)).copy()
+             for name in ("rho", "rho_theta", "rho_u", "rho_w", "scalars")}
+    saved = {name: cp.asnumpy(getattr(atmosphere.saved, name)).copy()
+             for name in ("theta_m", "exner", "density_perturbation", "rho_theta_perturbation",
+                          "pressure_perturbation", "normal_velocity", "vertical_velocity")}
+    return state, saved, float(atmosphere.state.time_seconds)
+
+
+def _restore(driver, snapshot):
+    cp = driver.cp
+    state, saved, seconds = snapshot
+    for name, value in state.items():
+        setattr(driver.atmosphere.state, name, cp.asarray(value))
+    for name, value in saved.items():
+        setattr(driver.atmosphere.saved, name, cp.asarray(value))
+    driver.atmosphere.state.time_seconds = seconds
+
+
+def test_a_restart_continues_bitwise_with_the_same_obstacles_and_is_refused_otherwise():
+    """Obstacles hold no state of their own: a checkpoint (state, saved diagnostics, obstacle identity) restored into a
+    fresh driver with the same product attached continues word for word like the unbroken run; a restart with the
+    obstacles off, on a run that had none, or under other settings is refused before a step is taken."""
+    _cp()
+    from woof.hex import obstacles
+    from woof.hex.errors import ConfigurationRefusal
+    from woof.verify.cases import hex_obstacles as case
+
+    def make(settings=None):
+        mesh, driver, _ = case.build(2, 1.0, nz=10, ztop=50.0, dt=0.2, sub_steps=4)
+        if settings is not None:
+            obstacles.attach(driver, settings, _column(mesh, 7, 20.0))
+        return driver
+
+    def advance(driver, steps):
+        for _ in range(steps):
+            driver.atmosphere = driver.step_device().atmosphere
+
+    on = obstacles.ObstacleSettings()
+    unbroken = make(on)
+    advance(unbroken, 6)
+    first = make(on)
+    advance(first, 3)
+    snapshot = _host_snapshot(first)
+    carried = obstacles.checkpoint_identity(first)
+    assert carried is not None and carried["obstacle_relax_factor"] == 10.0
+    resumed = make(on)
+    obstacles.check_restart_identity(resumed, carried)
+    _restore(resumed, snapshot)
+    advance(resumed, 3)
+    assert case._state_sha256(resumed) == case._state_sha256(unbroken)
+    assert resumed.obstacles.launches == first.obstacles.launches
+    # on to off, off to on, and other settings
+    with pytest.raises(ConfigurationRefusal, match="obstacle_opt"):
+        obstacles.check_restart_identity(make(None), carried)
+    with pytest.raises(ConfigurationRefusal, match="obstacle_opt"):
+        obstacles.check_restart_identity(resumed, obstacles.checkpoint_identity(make(None)))
+    with pytest.raises(ConfigurationRefusal, match="obstacle_drag_coefficient=0.8"):
+        obstacles.check_restart_identity(make(obstacles.ObstacleSettings(obstacle_drag_coefficient=0.8)), carried)
+
+
+def test_the_forecast_checkpoint_carries_the_obstacle_identity_only_when_attached(monkeypatch):
+    """download_forecast_checkpoint: the 'obstacles' key exists only on an obstacle run; an off checkpoint keeps its keys."""
+    _cp()
+    from types import SimpleNamespace
+
+    from woof.hex import obstacles
+    from woof.hex.drivers import run_cuda_v841_forecast as forecast
+    from woof.verify.cases import hex_obstacles as case
+
+    def checkpoint(attached):
+        mesh, driver, _ = case.build(2, 1.0, nz=10, ztop=50.0, dt=0.2, sub_steps=4)
+        if attached:
+            obstacles.attach(driver, obstacles.ObstacleSettings(), _column(mesh, 7, 20.0))
+        monkeypatch.setattr(forecast, "N_CELLS", mesh.dimensions["nCells"])
+        monkeypatch.setattr(forecast, "N_EDGES", mesh.dimensions["nEdges"])
+        monkeypatch.setattr(forecast, "DT_SECONDS", 0.2)
+        stack = {"driver": driver, "backend": SimpleNamespace(restart_state=lambda: {})}
+        return forecast.download_forecast_checkpoint(stack, step=0, label="f000", valid_time="2000-01-01_00:00:00",
+                                                     dynamics_tendencies=None), driver
+
+    off, _ = checkpoint(False)
+    on, driver = checkpoint(True)
+    assert "obstacles" not in off
+    assert set(on) == set(off) | {"obstacles"}
+    assert on["obstacles"] == obstacles.checkpoint_identity(driver)

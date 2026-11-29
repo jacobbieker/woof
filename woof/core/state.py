@@ -432,6 +432,42 @@ def _mass_faces_device(mu, *, yface):
     return out
 
 
+def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None):
+    """``(mu_at_u_faces(mu), mu_at_v_faces(mu))`` with, on a bounded axis,
+    the two boundary faces set to the boundary cell's mass, in one launch
+    (face_mass.cu stage_mass_faces; the same words as the two averaging
+    launches and the four slice copies).
+
+    With ``base`` (strict WRF, calc_mu_uv) ``mu`` is the perturbation mass
+    and the faces are ``0.5*(((mp + mp') + mb) + mb')`` with
+    ``0.5*(((m + m) + b) + b)`` on the bounded faces (stage_mass_faces_wrf,
+    the words of ieva.stage_face_masses' roll/concatenate chain).
+
+    None for an operand the kernel does not take; the caller then builds
+    the faces itself."""
+    operands = (mu,) if base is None else (mu, base)
+    if cp is None or any(
+            isinstance(a, np.ndarray) or not isinstance(a, cp.ndarray)
+            or a.dtype != np.dtype(np.float32) or a.ndim != 2
+            or not a.flags.c_contiguous or not all(a.shape)
+            or a.shape != mu.shape for a in operands):
+        return None
+    from woof.core.kernels import get_kernel
+    ny, nx = mu.shape
+    mux = cp.empty((ny, nx + 1), dtype=mu.dtype)
+    muy = cp.empty((ny + 1, nx), dtype=mu.dtype)
+    total = mux.size + muy.size
+    tail = (mux, muy, np.int32(ny), np.int32(nx), np.int32(bool(edge_x)),
+            np.int32(bool(edge_y)))
+    if base is None:
+        get_kernel('face_mass', 'stage_mass_faces')(
+            ((total + 127) // 128,), (128,), (mu,) + tail)
+    else:
+        get_kernel('face_mass', 'stage_mass_faces_wrf')(
+            ((total + 127) // 128,), (128,), (mu, base) + tail)
+    return mux, muy
+
+
 def _column_kernel_row(mp_physics):
     """The registry ``column_kernel`` row for ``mp_physics``, or None."""
     from woof.physics_registry import consumer_row_for_selector

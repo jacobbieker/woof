@@ -3380,7 +3380,7 @@ def download_forecast_checkpoint(
             "time_seconds": float(dynamics_tendencies.time_seconds),
         }
     backend_state = backend.restart_state()
-    return {
+    payload = {
         "schema": CHECKPOINT_SCHEMA,
         "step": int(step),
         "label": label,
@@ -3397,6 +3397,12 @@ def download_forecast_checkpoint(
         "atmosphere_fingerprint": fingerprint_atmosphere(driver.atmosphere),
         "backend_fingerprint": proof.fingerprint_nested_arrays(backend_state),
     }
+    if getattr(driver, "obstacles", None) is not None:
+        # woof's obstacle_opt = 1: the settings and the product's sha256, so a restart cannot resume under
+        # other obstacles.  The key exists only when obstacles are attached; an off checkpoint is unchanged.
+        from woof.hex.obstacles import checkpoint_identity
+        payload["obstacles"] = checkpoint_identity(driver)
+    return payload
 
 
 def _seam_leaf_fields(backend_state: Mapping[str, Any]) -> dict[str, np.ndarray]:
@@ -4018,11 +4024,13 @@ def execute_forecast(
                                                       else float(Fraction(adaptive_restart["elapsed"]))))
         stochastic_restart = checkpoint.get("stochastic")
         obs_nudging_carried = checkpoint.get("obs_nudging")
+        obstacles_carried = checkpoint.get("obstacles")
         del checkpoint
     else:
         restart_gf = None
         adaptive_restart = None
         obs_nudging_carried = None
+        obstacles_carried = None
     time_ledger.emit("prep.device_upload", "begin")
     stack = proof._construct_device_stack(
         host=host,
@@ -4069,6 +4077,11 @@ def execute_forecast(
         (output_root / "obstacles-receipt.json").write_text(
             json.dumps(obstacle_receipt, indent=2, sort_keys=True, default=str) + "\n",
             encoding="utf-8", newline="\n")
+    if cycling is not None and cycling.get("restart_from") is not None:
+        # A restart continues the run the checkpoint was written by: same obstacles (or none), same product bytes.
+        if obstacles_carried is not None or getattr(stack["driver"], "obstacles", None) is not None:
+            from woof.hex.obstacles import check_restart_identity
+            check_restart_identity(stack["driver"], obstacles_carried)
     # --wrf-hydro (woof.wrf_hydro_route): the routing on its own LSM grid through the conservative cell <-> grid
     # exchange (woof.hex.wrf_hydro_hex); returns at once unless the launch asked for it.
     from woof.hex.wrf_hydro_hex import attach_host as attach_wrf_hydro

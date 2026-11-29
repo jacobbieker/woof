@@ -65,7 +65,7 @@ class LegacyFarm:
         self.prefix=(self.active_columns,self.ptr,self.members,self.params)
         self.calls=0
 
-    def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None):
+    def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None,cfg=None):
         self.calls+=1
         if step_seconds is not None:self.dt=np.float32(step_seconds)
         if self.nt:
