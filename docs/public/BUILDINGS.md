@@ -380,6 +380,76 @@ runs a surface layer on the ground. Eight cells per H under-resolve the
 horseshoe; Martinuzzi and Tropea's 1.0 H is a channel flow at
 Re_H = 4e4.
 
+### Heat from the obstacles (`obstacle_heat_opt = 1`)
+
+By default the obstacles are momentum only. Setting
+`obstacle_heat_opt = 1` (with `obstacle_opt = 1`) lets their surfaces
+exchange sensible heat with the air:
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 1
+obstacle_wall_temperature = 300.0   # K, every resolved facade
+obstacle_roof_temperature = 310.0   # K, every resolved roof
+```
+
+A heated surface is a face between a fluid cell and a solid cell beside it
+(x-, x+, y-, y+: a facade) or below it (a roof). The ground, ceilings and
+the porous sub-grid facades of partly built cells are not heated. Each
+surface uses WRF BEP+BEM's flux law (`phys/module_sf_bep_bem.F`, the same
+in v4.7.1 and v4.8.1):
+
+- facades use `flux_wall`. The McAdams convective coefficient
+  `hc = 5.678 (1.09 + 0.23 |U|/0.3048)` below 4.88 m/s (a power law
+  above) is capped at `rho cp / dt`, and the flux is `hc (theta - theta_s)`;
+- roofs use the sensible part of `flux_flat`: Louis (1979) stability
+  functions over the roof's half-cell height with roughness
+  `obstacle_wall_z0`.
+
+The air cell's wind, density and potential temperature drive the flux, and
+the surface temperature becomes a potential temperature with the cell's
+Exner function. Each RK stage adds the surfaces' heat, times its area
+(`dz dy` for an x facade, `dz dx` for a y facade, `dx dy` for a roof), to
+that cell's coupled theta tendency, after advection. The column mass
+cancels from that tendency, so whatever heat the surfaces give up the
+cell's air gains. The surface temperatures are fixed for the run (v1):
+there are no wall layers, indoor air, radiation or shading. That is the
+heated-canyon setup of the LES literature and a bound for a real city.
+There is no extra restart state. One kernel (`kernels/obstacle_heat.cu`,
+CUDA and Metal, rounding to nearest with no contraction) runs one thread
+per heated cell. Off, or with no buildings, nothing is built or launched,
+and a run steps to the same bits as before (fast and strict numerics, and
+with `GPUWM_WRF_EXACT=1`).
+
+**Checks** (`tests/test_obstacle_heat.py`):
+
+- Both flux laws match WRF's `flux_wall` and `flux_flat` word for word on
+  800 samples, against gfortran on glibc 2.39
+  (`tools/obstacle_heat_bep_oracle`), in fast and strict numerics.
+- One launch matches a float64 host reference with map factors, and the
+  heat closes cell by cell.
+- Heat off, heat on with no buildings, and heat on with every surface at
+  zero all step to the words of the run without heat.
+
+The heated canyon (`obstacle_canyon.run(heat=...)`, H/W = 1, 10 minutes,
+one wall held 10 K above the starting air, RTX A6000) gives:
+
+| heated wall | wall flux (W m-2) | canyon warming (K) | heat budget (air / surfaces) | vortex strength psi / (U H) |
+|---|---|---|---|---|
+| none | | | | 0.041 |
+| leeward (upstream) | 58 | 0.69 | 0.995 | 0.047 |
+| windward (downstream) | 59 | 0.95 | 1.000 | 0.032 |
+
+At canyon wind speeds (0.2 to 1 m/s) the McAdams coefficient is 6 to
+9 W m-2 K-1. Times a wall-air difference that falls below 10 K as the
+canyon warms, that gives the measured flux. A heated leeward wall drives its buoyancy
+up the vortex's rising branch and strengthens it. A heated windward wall
+opposes the sinking branch and weakens it, and the near-floor flow turns
+forward. Kim and Baik (1999, 2001) and Sini, Anquetin and Mestayer (1996)
+report the same.
+
 ### On the hex (MPAS) dycore
 
 `woof hex forecast` takes the same option on the WOOF-physics route:
@@ -392,8 +462,21 @@ woof hex forecast ... --obstacle-opt 1 --obstacle-file buildings_hex.nc
 `--obstacle-drag-coefficient` and `--obstacle-wall-z0` take the same names
 and defaults as above. The product is a `woof-buildings.v1` file made on the
 mesh's own cells: `aggregate(rasters, VoronoiGrid.from_mesh(mesh))` in
-`woof.static.buildings` gives shape `(1, nCells)`. `woof buildings` makes
-products for WRF grids only, so for now a hex product is made from Python.
+`woof.static.buildings` gives shape `(1, nCells)`, and `woof buildings
+--hex-mesh` makes it (next section).
+
+A hex product records the identity of the mesh it was built on
+(`mesh_identity` in its receipt: the sha256 of `nCells` and the cell centres
+and areas rounded to float32, so the file's binary64 and a resident float32
+mesh give the same digest; on a limited-area mesh, the cells without the
+padded column). `woof hex forecast` reads it before the device upload, and
+the attach step checks it again against the resident mesh: a product built
+on another mesh, even one with the same number of cells, is refused by name.
+A product with no recorded identity (made before products carried one, or
+by hand) is accepted on its shape alone with a warning, and the run's
+`obstacles-receipt.json` says `mesh_identity_verified: false`; rebuild it
+through `VoronoiGrid` to get the check. Products of projected (WRF) grids
+carry no mesh identity and are unaffected.
 
 The method is the one above, moved onto the C-grid. The Voronoi edges carry
 the normal momentum `rho_u` and the cells' w faces carry `rho_w`. An edge
@@ -465,6 +548,42 @@ The test sphere (`graded_sphere_mesh` in the hex tests) ships zero
 vorticity flux, Coriolis and tangential wind. The case fills in Thuburn
 weights and orients each edge as MPAS does. With both in place a balanced
 solid body holds to 0.01 m/s.
+
+#### Building the product for a hex mesh (`woof buildings --hex-mesh`)
+
+```bash
+woof buildings --hex-mesh grid.nc --hex-static static.nc \
+    --overture --output buildings_hex.nc
+```
+
+`--hex-mesh` takes the grid the forecast reads and `--hex-static` its
+Earth-scaled static (as `woof hex` does; a unit-sphere grid alone is
+refused, it carries no metres). The footprint pipeline is the one above:
+`--overture`, `--footprints`, GEM-15 (`--no-gem15`), `--resolution`,
+`--cache`, `--offline`. The cells it works on depend on the mesh:
+
+- A limited-area mesh (`bdyMaskCell > 0` rings) builds over the
+  `bdyMaskCell == 0` cells. The boundary rings, the cells beside them and the
+  mesh's open edge are cleared in the product, which is the set the run keeps
+  free of obstacles anyway; the receipt counts the cleared cells that held
+  buildings. A run attaches the `(1, nCells)` product through its padded
+  column, which never holds an obstacle.
+- A global mesh needs `--bbox LON_MIN,LAT_MIN,LON_MAX,LAT_MAX`; only cells
+  inside it get buildings.
+
+Only the cells under the footprint box (the cells above plus two mean spacings)
+take part in the aggregation, on a `VoronoiGrid` of that subset, so a big mesh
+costs what its box costs. The box must not cross the antimeridian or reach
+84 degrees latitude, and the usual lattice limit (150 million pixels) applies;
+coarsen `--resolution` or shrink the box. The mesh identity of the whole mesh
+goes into the product (see above).
+
+A real-data smoke: a synthetic 50 m hex patch (limited-area, 7 boundary rings,
+4921 cells) over midtown Manhattan with the Overture release of 2026-11-18
+(4458 footprints, 64 dropped for want of a height) built in 64 s: 910 cells hold
+buildings (mean plan fraction 0.54, tallest 443 m), none in the boundary
+zone, and the 677 cells with buildings in the cleared rings and halo were
+cleared.
 
 ## Terrain under buildings
 
@@ -785,10 +904,13 @@ The runs are not bit-identical, and should not be expected to be:
   0.27 m/s on the 50 m domain and 0.52 m/s on the 25 m domain, against
   field rms values of about 4.8 m/s.
 
-`woof go` refuses a forecast on Metal, because its readiness gate probes
-NVRTC. To run one, prepare with `woof go --prepare-only`, then run
-`woof sim --experiment-config <prepared>/experiment.toml --wps-namelist
-<prepared>/namelist.wps <prepared>`.
+At the time of the phase 2 run, `woof go` refused a forecast on Metal because
+its readiness gate probed NVRTC; the workaround was `woof go --prepare-only`
+then `woof sim --experiment-config <prepared>/experiment.toml --wps-namelist
+<prepared>/namelist.wps <prepared>`. Since #909 the gate no longer refuses on
+Metal: a buildings `woof go` (4-domain tree with `obstacle_opt = 1` on the 50 m
+nest) passed the plan, fetch and root preparation on the Mac. The forecast
+stage of that case has not yet been run end to end (see the PR).
 
 **Cost, phase 2.** The two-hour buildings run with the 25 m nest took
 34,800 s of integration on an A6000 that other jobs were also using. That
@@ -796,6 +918,93 @@ is about 17,400 s per simulated hour, in line with phase 1. The mean step
 was 0.40 s on the 50 m domain and 0.38 s on the 25 m domain. Wall time
 was 593 minutes for the two hours. The no-buildings rerun (4 domains, no
 nest) took 241 minutes on the same GPU.
+
+### URB_PARAM on a real city: table morphology against `urban_param_file`
+
+This runs the `urban_param_file` ingest on real data. The question is
+whether a `woof buildings` product feeds BEP and BEP+BEM and changes the
+urban answer.
+
+**Setup.**
+- A two-domain tree from `woof domain --source hrrr-native`: a 3 km
+  parent (58 x 60) and a 1 km nest (48 x 54, 48 x 54 km) over New York
+  City and Newark. HRRR native levels from 2026-11-02 19 UTC, four hours,
+  60 levels, the Thompson / YSU / Noah / RRTMGP profile.
+- The product comes from `woof buildings` on the 1 km domain: Overture
+  release 2026-11-18.0 and GEM-15 heights, 10 m lattice (the default 5 m
+  lattice is over the 150 M pixel limit at 1 km). `URB_PARAM` has
+  `HGT_URB2D` above zero in 2,032 of 2,592 cells; the largest cell mean
+  height is 114 m and the largest plan fraction 0.61.
+- Each run is the same tree with `sf_urban_physics` = 2 (BEP) or 3
+  (BEP+BEM), once without a file (URBPARM table morphology) and once with
+  `urban_param_file` on the 1 km domain (`urban_param_file = ".../bld_1km.nc"`).
+- Source `hrrr` cannot run this: its certified raw namelist pins
+  `sf_urban_physics = 0`, and `woof go` refuses with the reason and names
+  `hrrr-native` / `hrrr-prs` as the sources that read the configuration
+  themselves.
+
+**What the file bound.** Each run prints a `[urban_param]` line (and so
+into its `launch.log`) with the columns that kept the file and the ones
+that did not:
+
+```
+{"grid_id": null, "option": 3, "sha256": "df5142...", "urban_columns": 1663,
+ "kept": 1655, "zeroed_urban": 8, "dropped_nonurban": 377,
+ "frc_urb2d_from_file": false, "lp_kept_mean": 0.1746,
+ "lb_kept_mean": 0.479, "hgt_kept_mean": 8.97}
+```
+
+Of the 1,663 urban (MODIS class 13) cells, 1,655 keep the file's
+morphology; 8 have `HGT_URB2D = 0` and run on the table (urban_var_init's
+rule); 377 cells carry buildings in a non-urban land-use category, and their
+morphology is dropped, as in WRF. The product has no `FRC_URB2D`, so the
+route's urban fraction stays.
+
+**Difference from the table, kept urban cells, hourly means of 15 minute
+frames (file minus table, 19-23 UTC, so 14:00-18:00 local, sunset at about
+21:30 UTC):**
+
+| field | BEP | BEP+BEM |
+|---|---|---|
+| T2 | -0.02, -0.08, -0.20, -0.49, -0.47 K | 0.00, -0.05, -0.20, -0.52, -0.57 K |
+| TSK | +0.34, +0.18, -0.10, -0.52, -0.65 K | +0.44, +0.25, -0.27, -0.86, -1.06 K |
+| UST | -0.05, -0.07, -0.03, +0.01, +0.01 m/s | -0.08, -0.10, -0.06, -0.02, -0.02 m/s |
+| HFX | +2.2, -4.2, -4.4, -1.0, -1.1 W/m2 | +4.6, -3.7, -4.4, -0.1, -0.3 W/m2 |
+| 10 m wind | +0.58, +0.74, +0.50, +0.47, +0.44 m/s | +0.59, +0.72, +0.35, +0.30, +0.28 m/s |
+
+Over the whole four hours the urban-cell mean 10 m wind goes from 1.95 to
+2.52 m/s (BEP) and from 1.16 to 1.64 m/s (BEP+BEM); T2 from 291.57 to
+291.36 K and from 291.75 to 291.54 K. The largest single-cell T2 change is
+2.1 K (BEP) and 1.8 K (BEP+BEM). Non-urban cells move by 0.1 m/s in wind
+and 0.03 K or less in T2 (through the shared surface and boundary layer).
+The cause (the kept cells' mean height is 9 m and mean plan fraction 0.17) was not isolated further here.
+
+**Stations** (`source.coop` `bkr/obs`, nearest cell, hourly METAR within
+the four hours; only three stations in the domain reported in the window,
+so these are 1, 1 and 4 reports, a sanity check and not a skill score):
+
+| station | reports | T2 bias table / file (BEP) | wind bias table / file (BEP) |
+|---|---|---|---|
+| 72503 (LaGuardia) | 1 | +1.23 / +1.12 K | -2.09 / -1.90 m/s |
+| 72506 | 1 | +4.25 / +4.20 K | -5.51 / -6.66 m/s |
+| KJRB (Manhattan heliport) | 4 | -1.80 / -1.87 K | -0.59 / -0.49 m/s |
+
+BEP+BEM moves the three stations' T2 by the same size, within 0.1 K, and
+their wind by 0.1 to 0.8 m/s. The file changes the 1 km urban answer by
+a few tenths of a kelvin and a few tenths of a metre per second, well
+below the model's bias against these reports, so it does not show a score
+gain at this resolution, only that morphology drives the urban fluxes in
+the expected direction.
+
+**Single-layer UCM (option 1).** With the table (`urban_param_file`
+unset) the SLUCM run completes once the first model level is high enough
+(a lowest layer 50 m deep, `woof domain --dzbot 50`; the default
+60-level ladder is refused at plan time with the remedy). With the file it
+stops at step 1: the file's `MH_URB2D` reaches 114 m in the Manhattan core,
+and the NUDAPT arm's `ZDC + Z0C + 2 m` then exceeds the first model level,
+which WRF stops on in `module_sf_urban.F:825`. The run reports that WRF
+check by name. Use option 2 or 3 where the product has tall buildings,
+or give option 1 a product whose heights stay below the first level.
 
 ## Licences
 
@@ -812,10 +1021,12 @@ footprints is a Produced Work and must carry the attribution. A derived
 database you share publicly must itself be under ODbL.
 
 ## Limitations
-- Resolved obstacles (`obstacle_opt = 1`) act on momentum only. Scalars are
+- Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
+  `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. Buildings exchange no heat or
-  moisture.
+  sub-grid diffusion across a wall does not. Buildings exchange no
+  moisture. Their surface temperatures are prescribed, with no wall layers,
+  indoor air, radiation or shading, and the hex route has no heat yet.
 - Buildings in the specified or nested boundary ring of a domain, or
   within two cells of an open edge, are dropped, so the boundary update
   and the obstacles never fight. A periodic axis keeps every cell.

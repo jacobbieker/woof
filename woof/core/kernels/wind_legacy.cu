@@ -56,15 +56,16 @@ extern "C" __global__ void legacy_locate(const float* ll,const float* latv,const
            && lonu[j*(nx+1)+i]<=ll[2*t+1] && ll[2*t+1]<lonu[j*(nx+1)+i+1]) found=j*nx+i;
     col[t]=found;
 }
-extern "C" __global__ void legacy_drag(const int* columns,const int* ptr,const int* members,
-    const float* params,const float* u,const float* v,const float* dz,const float* phb,
+// The column body, shared by legacy_drag (WRF: base geopotential PHB over
+// 9.81, density td_turbpercell/(dx*dx)) and legacy_drag_cells (an
+// unstructured mesh: fixed interface heights over 1, each column's own
+// density).  The wrappers differ only in what they hand the body.
+__device__ __forceinline__ void legacy_drag_body(int c,int k,const int* ptr,const int* members,
+    const float* params,const float* u,const float* v,const float* dz,const float* phb,float height_scale,
     float* du,float* dv,float* qke,float* qadv,float* tke_rate,float* tke_increment,
-    int nc,int nz,float dx,float dt,float percell,int advect) {
-    int c=columns[blockIdx.x],k=threadIdx.x;
-    if(k>=nz) return;
+    int nc,int nz,float dt,float density,int advect) {
     int n=k*nc+c;
     float before=qke[n];
-    float density=percell/(dx*dx);
     for(int pos=ptr[c];pos<ptr[c+1];++pos) {
         const float* p=params+6*members[pos];
         float bottom=p[0]-p[1]/2.0f,top=p[0]+p[1]/2.0f;
@@ -76,8 +77,8 @@ extern "C" __global__ void legacy_drag(const int* columns,const int* ptr,const i
             lower=upper;
         }
         if(kt<0 || k<kb || k>kt) continue;
-        float z1=phb[n]/9.81f-bottom-phb[c]/9.81f;
-        float z2=phb[n+nc]/9.81f-bottom-phb[c]/9.81f;
+        float z1=phb[n]/height_scale-bottom-phb[c]/height_scale;
+        float z2=phb[n+nc]/height_scale-bottom-phb[c]/height_scale;
         z1=fmaxf(z1,0.0f); z2=fminf(z2,p[1]);
         float speed=sqrtf(u[n]*u[n]+v[n]*v[n]),tk,th;
         legacy_coeff(speed,p,tk,th);
@@ -89,4 +90,26 @@ extern "C" __global__ void legacy_drag(const int* columns,const int* ptr,const i
     float inc=0.5f*(qke[n]-before);
     tke_increment[n]=inc; tke_rate[n]=inc/dt;
     if(advect) qadv[n]=qke[n];
+}
+extern "C" __global__ void legacy_drag(const int* columns,const int* ptr,const int* members,
+    const float* params,const float* u,const float* v,const float* dz,const float* phb,
+    float* du,float* dv,float* qke,float* qadv,float* tke_rate,float* tke_increment,
+    int nc,int nz,float dx,float dt,float percell,int advect) {
+    int c=columns[blockIdx.x],k=threadIdx.x;
+    if(k>=nz) return;
+    float density=percell/(dx*dx);
+    legacy_drag_body(c,k,ptr,members,params,u,v,dz,phb,9.81f,du,dv,qke,qadv,
+                     tke_rate,tke_increment,nc,nz,dt,density,advect);
+}
+// Unequal-area columns (hex's Voronoi cells): zw holds the interface heights
+// above sea level (m, fixed on MPAS's height coordinate) in PHB/9.81's place,
+// and density[c] = td_turbpercell/area of the column in percell/(dx*dx)'s.
+extern "C" __global__ void legacy_drag_cells(const int* columns,const int* ptr,const int* members,
+    const float* params,const float* u,const float* v,const float* dz,const float* zw,
+    float* du,float* dv,float* qke,float* qadv,float* tke_rate,float* tke_increment,
+    int nc,int nz,const float* density,float dt,int advect) {
+    int c=columns[blockIdx.x],k=threadIdx.x;
+    if(k>=nz) return;
+    legacy_drag_body(c,k,ptr,members,params,u,v,dz,zw,1.0f,du,dv,qke,qadv,
+                     tke_rate,tke_increment,nc,nz,dt,density[c],advect);
 }

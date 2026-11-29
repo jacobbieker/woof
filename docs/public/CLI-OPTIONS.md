@@ -164,13 +164,16 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 
 | option | what it does |
 |---|---|
+| `--bbox LON_MIN,LAT_MIN,LON_MAX,LAT_MAX` | --hex-mesh: only cells inside this lon/lat box get buildings (required on a global mesh) |
 | `--cache DIR` | GEM-15 and Overture cache root (default: the high-resolution terrain cache) |
 | `--default-height M` | height of footprints with no height, storeys or GEM-15 value (default: such footprints are left out) |
 | `--domain N` | 1-based domain number (default: the innermost, the last one in the namelist) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--footprints PATH[:SOURCE]` | footprint file (GeoJSON or GeoParquet) and its source, one of gem15-ndsm, google-open-buildings, microsoft, osm, overture, user (default user); repeat for more files |
+| `--hex-mesh GRID` | build the (1, nCells) product of a hex (MPAS) mesh instead: the grid file the forecast reads; pass the Earth-scaled static with --hex-static. A limited-area mesh (bdyMaskCell > 0 rings) builds over its interior and keeps the boundary rings free; a global mesh needs --bbox. Name the product in --obstacle-file |
+| `--hex-static STATIC` | the mesh's static file, overlaid on --hex-mesh as the forecast does (its Earth-scaled metrics) |
 | `--min-area M2` | GEM-15 alone: drop nDSM objects smaller than this (default 200) |
-| `--namelist NAMELIST_WPS` | WPS namelist whose domain gets the product |
+| `--namelist NAMELIST_WPS` | WPS namelist whose domain gets the product (one of --namelist and --hex-mesh) |
 | `--no-gem15` | do not read GEM-15: heights then come from the footprints' own attributes or storeys only |
 | `--no-overture-parts, --overture-parts` | with --overture, also fetch Overture's building_part rows and let them replace the building rows beneath them, so towers keep setbacks, crowns and spires (default: on with --overture; --no-overture-parts keeps the buildings-only product) |
 | `--offline` | read GEM-15 and Overture from the cache only |
@@ -4716,6 +4719,24 @@ Takes no options of its own.
 | `--grid-id N` | domain to place the turbines on (default: 1) |
 | `--json` | print the summary as one JSON document instead of a table |
 | `--library FILE` | turbine library JSON (default: the bundled woof/data/energy/turbine_library.json) |
+
+## `woof windfarm standard`
+
+| argument | what it does |
+|---|---|
+| `TURBINES` | turbine CSV: name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type [, rated_kw] |
+
+| option | what it does |
+|---|---|
+| `--card` | GPU to size for, passed to woof domain |
+| `--cycle YYYY-MM-DDTHH\|latest` | forcing cycle, passed to woof domain |
+| `--hours` | forecast length in hours (default 48) |
+| `--out TOML` | forecast TOML to write; the turbine lists go to farm/ beside it |
+| `--scheme {mav,fitch_wrf,off}` | wake scheme on the farm nest (default mav) |
+| `--source` | forcing source (hrrr, gfs, ecmwf-open-data, ...) |
+| `--tke-factor` | windfarm_tke_factor (default 0.25, WRF's) |
+| `--variant {cheap,heavy,standard}` | nest ladder and column: standard 12-3-1 km x 70 levels (default), cheap 12-3 x 49, heavy 12-3-1-0.5 x 80 |
+| `--vram-gib` | VRAM budget, passed to woof domain |
 
 ## `woof-carried-channel`
 

@@ -65,3 +65,18 @@ On S4 (2026-10-08) all three are byte-identical to wrfobj
 NaN through the whole U and V columns (RUBLTEN, RVBLTEN, WU_TUR, WV_TUR).
 The port writes the drag's limit, -0., and is finite there; every other
 word of that column is WRF's.
+
+## WRF 4.8.1 arm
+
+`build.sh` also takes the WRF v4.8.1 `module_bl_boulac.F` (sha256
+`8ce2335f3ecaef0d532d92f7adf6a779af2ea6714e7059c59f62ee008c6fccd4`). Its only
+change is the downward length's constant-theta step, which divides by
+`beta*(th(iz)-th(izz))` (P1, wrf-model/WRF PR 2431). With a scalar build root,
+that build's `module_bl_boulac.F` must be the same file. Its records, made
+from the 4.8.1 scalar `wrf.exe`'s own object over the same grids, are in
+`tests/data/oracles/boulac/wrf481`. The inputs are this deck's. Four grids
+(rural40, rural61, bep40, idiff40) reach the branch, so their records
+differ from 4.7.1's. calmprobe40 does not reach it and is byte-identical.
+`tests/test_boulac_keps_wrf481_parity.py` grades `boulac_generation =
+"wrf_481"` against them. It also checks that each sign misses the other
+release's records.

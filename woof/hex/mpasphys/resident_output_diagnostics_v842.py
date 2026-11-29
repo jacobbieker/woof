@@ -153,8 +153,10 @@ class ResidentOutputDiagnostics:
             fields |= set(_acc.NAMES)
         if set(_reduce.PACKAGES) & packages:
             fields |= set(_reduce.NAMES)
-        if set(_afwa.SELECTORS) & packages:
+        if set(_afwa.PACKAGES) & packages:
             fields |= set(_afwa.NAMES)
+        if _afwa.ICING_SELECTOR in packages:
+            fields |= set(_afwa.ICING_NAMES)
         if set(_lightning.PACKAGES.values()) & packages:
             fields |= set(_lightning.NAMES)
         if _hailcast.PACKAGE in packages:
@@ -308,9 +310,11 @@ class ResidentOutputDiagnostics:
             self.produced = self.produced | frozenset(_reduce.NAMES)
             self.reduction.setup(self.utils, self.dycore.config.config_dt)
             self.accumulates = self.accumulates or self.reduction.accumulates
-        if set(_afwa.SELECTORS) & set(self.session.layout.packages):
+        if set(_afwa.PACKAGES) & set(self.session.layout.packages):
             self.afwa = _afwa.AfwaModule(self, self.session.config.afwa_diagnostics)
             self.produced = self.produced | frozenset(_afwa.NAMES)
+            if _afwa.ICING_SELECTOR in self.session.layout.packages:
+                self.produced = self.produced | frozenset(_afwa.ICING_NAMES)
             self.afwa.setup(self.utils)
             self.accumulates = self.accumulates or self.afwa.accumulates
         if set(_lightning.PACKAGES.values()) & set(self.session.layout.packages):

@@ -47,18 +47,24 @@ def _bits(a):
     return np.ascontiguousarray(a, dtype=np.float32).view(np.uint32)
 
 
-def run_grid(name, *, kernel=None):
+def run_grid(name, *, kernel=None, down_sign=False, record_dir=None):
     """Run every step of one grid; return ``(index, record, results)``.
 
     ``results[s]`` maps each compared output (and ``pblh``/``dlg_bep``) to
     the port's ``(nz, ncol)`` / ``(ncol,)`` words at step ``s``.  ``kernel``
     replaces the compiled kernel (the planted-constant check).
+    ``down_sign`` compiles WRF 4.8.1's downward length sign and
+    ``record_dir`` reads the record from another release's fixtures (the
+    same inputs; tests/test_boulac_keps_wrf481_parity.py).
     """
     import cupy as cp
 
     from woof.core import boulac
+    from woof.verify.boulac_oracle import read_record
 
     inp, rec = load_grid(name)
+    if record_dir is not None:
+        rec = read_record(record_dir / f"{name}.rec.bin")
     nz, nc = inp["nz"], inp["ncol"]
 
     def dev(a):
@@ -101,7 +107,8 @@ def run_grid(name, *, kernel=None):
                 columns, surface, tke, dt=float(inp["dt"]),
                 cp_air=float(inp["cp"]), g=float(inp["g"]),
                 outputs=outputs, bep=bep, frc_urb2d=frc,
-                idiff=int(inp["idiff"]))
+                idiff=int(inp["idiff"]),
+                **({"down_sign": True} if down_sign else {}))
             got = {key: cp.asnumpy(out[key])[:, 0, :]
                    for key in COMPARED if key != "tke"}
             got["tke"] = cp.asnumpy(tke)[:, 0, :]

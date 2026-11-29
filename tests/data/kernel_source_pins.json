@@ -32,7 +32,7 @@
     "sas_fast.cuh": "f966b0fb610f42d835b173814c8001bad6bded634cbebc2166a9ae9e533c8f76"
   },
   "headers": {
-    "acoustic.cu": "4d9d324788e875c15524219bed9a24ec17579cb8b0219a0618b7deecc9128591",
+    "acoustic.cu": "5fe3b0b3b65100e201f7e6a7bf2f86f33bfb045511f9c78821941e6fd25b2abd",
     "cam5_error_function.cuh": "84dc6bbd775ca002b91243849eca0912df66fcfed1a3a747f3c07e851c4d0e89",
     "cam5_support.cuh": "5e8e1dbf0719d8caff7870cba086cf9115ae28d1970ffdba8f6577b4fec75482",
     "cammgmp_aero.cuh": "de3188f43a8cb8c879c89bcc5521ea0e6bd85758016c324b0fa00e171293cf1f",
@@ -332,6 +332,9 @@
     "oml": [
       "glibc_flt32.cuh"
     ],
+    "obstacle_heat": [
+      "glibc_flt32.cuh"
+    ],
     "pxlsm_driver": [
       "glibc_flt32.cuh"
     ],
@@ -552,7 +555,7 @@
     "keps": "84dac7a4d54c68ffba641977e9482bf1f77769bf024134461bb1f29599fc749f",
     "kf_old": "50df6aae51975eb6a8705744fa4091d07fe9926bb0766c468cf359590469e51c",
     "kfcup": "0de29106a1ecef3f6e63416b449108859a22a0dc2c39d90ec936319fb2c6e08f",
-    "km5": "cf985470ddee3ea81d8541fbd528556d933e7e32143046cb587ff62430ec8d08",
+    "km5": "6f153ef19324f75b44738d74aad1d2ddae19fb7f11244161737ec12b1fcfcdd7",
     "km5_geometry": "f911474824adf48fb97ed58cb2f07519514663d114373c2b6c7a03ba821744ed",
     "level_diagnostics": "d58db6345189f47eb5767d85dcad224fcdd0906cc9ede9d4227cbb6a84756bd2",
     "lin": "54224a77822a0bd0c5ded4a2857a03f24ecb535658aeef0be7564e79775e63ca",
@@ -564,7 +567,7 @@
     "mskf": "fd4cc745a7b6962eaa1e61a9459085b2979b9069a796e64ce0b3073b0d14c893",
     "mskf_aerosol_replay": "cbfeceb88fab96b4d8a4f0d6538b6e8143703316d5f129d00cb69ab1ee5e4777",
     "native_surface_diagnostics": "da5c1263f717f477ba139744f658043ce0460d8842ccf5a098b9cef5dfbe9aa7",
-    "nest_top": "11d9d413071fd2755a089805bd470bfb33b0aad441d1ad0e92a79fb7ec41c94e",
+    "nest_top": "08e54f8fed555cf97c2d1ca0e7f43a064b74523328c8009be5182924905c6b24",
     "nextgen_cfe": "0c8ab0a815548f9aa15f9028d1f6d53e9a54dfc6126a0d156d1d565e9807dcf5",
     "nextgen_inundation": "c30539e05eb6aacda729654bf4999dfc0b3e876e06d1e4baeb8a6bb0d50e1662",
     "nextgen_reservoirs": "18ee3d675bcc67d626b8191f2950644fb82530cb68fe2dad1cdd3e37c3613f0b",
@@ -599,6 +602,7 @@
     "smag2d_uv_faces": "dc9828ca72bc7c7b6acb02b382c7326f33fd3f9eb16ab365e7f3e19a400dabfd",
     "smag2d_tke_faces": "36b322176076c25c1d14bb2512af740c635fe21a820495be183c39642f067d8e",
     "obstacle_drag": "8d267bf826a42f2737397864eb190b3a6c1c34ad7f63d2e3c787698e32088598",
+    "obstacle_heat": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73",
     "soil_points": "50ec337be67c7f2d15bd031608622ccb72c503523cc8eeeb0040243eb31b888b",
     "solar_diag": "20ab14d004c6edb77d27426eee7a151a8634f442b1c40158f7979bda07ce6d5b",
     "solar_eclipse": "61705513ff6b75df038761c71206e8d36f2d692a271a729f56c695ca5d5be5f4",
@@ -625,8 +629,8 @@
     "wdm7": "97f97be71498cd0353e609a1d9f404f335e36b2b1a2eaaf48e608db5f82525fd",
     "wdm7_refl": "11408c5f9950e0ca13c5508eacac834a811d3fd84eeba2420b44c2adc423440f",
     "wind_gust_diag": "da9beaa15e0bc7d7fa7530042cc77440e345f91499eeb53a7d85d563f3e47b06",
-    "wind_legacy": "eb84aa81b09309f3854436c447e2196729d5c19ba5d0afb83845e8d99d3288b8",
-    "wind_mav": "7b4a48ce249945de80b0bec0514ad463673154ecd0809d08a199b2306a5ab3fb",
+    "wind_legacy": "8f7a3a740c1051e6a7ea3b91e0f330871021199557d2ec02ea0fc3e90e70bb57",
+    "wind_mav": "fb1270bb9b1d5b846dabd131c426a177e3e4b41411061bc1e92a729561d040f9",
     "wrf_stock_aer3": "b6b0f8a3ea265bf539b494cd0dfd905fce4cd8147e2b883063148335c3063a36",
     "wrfsolar_eps": "c312b1fba916461bac63332e911d1e2d9968924adf5466c562649a790dfda58d",
     "wsm3": "df13c530aac2f4a2f44d3ddc42ed8e1a09d1424f0a920934b37c586286ead2b0",

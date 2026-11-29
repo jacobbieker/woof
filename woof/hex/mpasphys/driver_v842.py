@@ -555,6 +555,8 @@ class DriverConfig:
                                               ptype_tot_melt=o.ptype_tot_melt)
             if o.severe_ignore_qng_gate:
                 result["afwa_diagnostics"]["severe_ignore_qng_gate"] = True
+            if o.icing_thompson_aerosols:
+                result["afwa_diagnostics"]["icing_thompson_aerosols"] = _afwa.ICING_RECEIPT
         if self.lightning_diagnostics is not None:
             result["lightning_diagnostics"] = self.lightning_diagnostics.receipt()
         if self.hailcast_diagnostics is not None:

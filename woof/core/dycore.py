@@ -2349,14 +2349,22 @@ def _couple_dry_mixing_map_factor(state: DomainState, specs) -> None:
                 state.scratch(f0.shape, slot)[:] /= msf[stag][None]
 
 
+def diff_opt1_v_mass(cfg) -> bool:
+    """Whether diff_opt 1's v row carries the column mass (WRF 4.8.1, R2)."""
+    return getattr(cfg, "diffusion_generation", "wrf_481") == "wrf_481"
+
+
 def launch_coordinate_horizontal(field, xk, mut, c1, c2, msft, msfu,
                                  msfv, dx, dy, tendency, *, stagger="",
                                  boundary_x=False, boundary_y=False,
-                                 theta_initial=None) -> None:
+                                 theta_initial=None, v_mass=False) -> None:
     """Add WRF's coordinate-surface flux operator with explicit REAL order.
 
     ``theta_initial`` selects ``horizontal_diffusion_3dmp``. WRF uses
     that initial thermal field for both values of mix_full_fields.
+    ``v_mass`` weights the v row's meridional coefficients by the column
+    mass, as WRF 4.8.1 does (``diffusion_generation = "wrf_481"``); off is
+    WRF 4.7.1/4.8.0, whose v row omits it.
     """
     nz, ny, nx = xk.shape
     nlev, nys, nxs = field.shape
@@ -2368,7 +2376,7 @@ def launch_coordinate_horizontal(field, xk, mut, c1, c2, msft, msfu,
          msft, msfu, msfv, DTYPE(1.0 / dx), DTYPE(1.0 / dy), tendency,
          np.int32(nz), np.int32(ny), np.int32(nx), np.int32(stag),
          np.int32(boundary_x), np.int32(boundary_y),
-         np.int32(theta_initial is not None)))
+         np.int32(theta_initial is not None), np.int32(bool(v_mass))))
 
 
 def coordinate_reference_missing(state, cfg) -> bool:
@@ -2453,7 +2461,8 @@ def _compute_coordinate_tendencies(state, cfg, km, kh, specs, *, time_t,
             mut, c1, c2, state.msft, state.msfu, state.msfv,
             cfg.dx, cfg.dy, buf, stagger=stag,
             boundary_x=_boundary_x(cfg), boundary_y=_boundary_y(cfg),
-            theta_initial=initial if is_theta else None)
+            theta_initial=initial if is_theta else None,
+            v_mass=diff_opt1_v_mass(cfg))
     if (cfg.km_opt == 2 and not getattr(cfg, "tke_mix2_off", False)
             and not (WRF_EXACT and time_t)):
         tke = getattr(state, "tke" + suffix)
@@ -5472,6 +5481,12 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
             # matches the once-per-step capture convention h_diabatic and
             # the qv lateral tendency already use.
             capture_advective_theta_forcing(state, cfg=cfg)
+        if cfg.obstacle_heat_opt:
+            # Opt-in obstacle heat exchange (woof.core.obstacles): every RK
+            # stage, after the RTHFTEN export so that stays pure advection;
+            # off, nothing is imported.
+            from woof.core.obstacles import apply_heat as apply_obstacle_heat
+            apply_obstacle_heat(state, cfg)
         if WRF_EXACT:
             # WRF solve_em order: rk_tendency (w_damp inside, see
             # _add_slow_tendencies), relax_bdy_dry folded into the held

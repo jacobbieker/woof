@@ -19,7 +19,7 @@ formats = ["netcdf", "icechunk"]
 # icechunk_store = "s3://bucket/forecast"
 ```
 
-Pass it with `--output-config outputs.toml`; CLI values override the file. Native MPAS arrays keep their cell, edge and vertical dimensions, names and numeric precision. Static coordinates gain time so each moving frame retains its location. There is one atomic commit per complete output time. Resume skips identical committed times and successful completion tags the final snapshot.
+Pass it with `--output-config outputs.toml`; CLI values override the file. Native MPAS arrays keep their cell, edge and vertical dimensions and numeric precision. Their names are ERA5-style, as planetary-datasets names its stores: `theta` is `potential_temperature`, `pressure` `air_pressure`, `t2` `2m_temperature`, `u10` `10m_u_component_of_wind`, `u_zonal` `u_component_of_wind`, `qv` `water_vapor_mixing_ratio`; each keeps its native name in `source_name`. The mesh coordinates (`latCell`, `lonCell`, ...) keep their names. `woof.io.icechunk_names.open_history(path, names="native")` reads a store with the native names, and reads a store written before the renaming with the new ones. The full table is in the woof manual's `ICECHUNK.md`. Static coordinates gain time so each moving frame retains its location. There is one atomic commit per complete output time. Resume skips identical committed times and successful completion tags the final snapshot.
 
 ```python
 import icechunk

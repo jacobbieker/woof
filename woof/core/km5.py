@@ -8,6 +8,14 @@ import numpy as np
 from woof.core.kernels import get_kernel, get_kernel_int_defines
 
 
+def km5_wrf481(cfg) -> bool:
+    """WRF 4.8.1's three km_opt = 5 fixes (change R3, ``diffusion_generation``):
+    free_atmos_length's downward linear step takes theta(k) - theta(izz),
+    nonlocal_flux clears GAMU/GAMV in a column that is not convective, and
+    P_NL scales the entrainment flux once.  ``wrf_471`` is 4.7.1/4.8.0."""
+    return getattr(cfg, "diffusion_generation", "wrf_481") == "wrf_481"
+
+
 def compute(state, cfg, km, kh, specs, *, time_t, physics_tendencies=None):
     from woof.core import dycore as d
     nz, ny, nx = state.p.shape
@@ -105,8 +113,10 @@ def compute(state, cfg, km, kh, specs, *, time_t, physics_tendencies=None):
     call("km5_heights_gradient", ["rdzw", "rdz", "theta", "p8w", "t8w", "zfull", "grad"])
     call("km5_nonlocal", ["zfull", "theta", "up", "vp", "qv", "rho", "ust", "hfx", "br"]
          + maps + ["wspd", "nlflux", "gamu", "gamv", "hpbl", "kpbl", f(cfg.dx), f(cfg.dy),
-                   f(461.6) / f(287.0) - f(1), f(0.4), integer(cfg.isfflx), f(cfg.tke_heat_flux)])
-    call("km5_free_length", ["zfull", "rdzw", "theta", "tke", "elmin"], cells=True)
+                   f(461.6) / f(287.0) - f(1), f(0.4), integer(cfg.isfflx), f(cfg.tke_heat_flux),
+                   integer(km5_wrf481(cfg))])
+    call("km5_free_length", ["zfull", "rdzw", "theta", "tke", "elmin",
+                             integer(km5_wrf481(cfg))], cells=True)
     call("km5_meso_length", ["zfull", "rdzw", "grad", "tke", "qv", "rho", "rmol", "hpbl",
          "elmin", "hfx", "dlk", integer(cfg.isfflx), f(cfg.tke_heat_flux), f(0.4)])
     call("km5_coefficients", ["theta", "tke", "grad", "rdzw", "d11", "d22", "d12", "zx", "zy"]
