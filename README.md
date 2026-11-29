@@ -773,7 +773,13 @@ Notes on the 1.1.7 sync:
   built by `python -m tools.wrf481_source.lanes`). Two are built against
   native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
   record (`tools/sms3dtke_wrf471_oracle`). The other 18 wait for the port
-  that changes their words. Noah-MP 5.2.2 stays excluded on licence
+  that changes their words. Of the 25 radiation and solar lanes, 13 are
+  re-pinned to 4.8.1 and one, the native solar replay, is built against
+  4.8.1. The other 11 stay referees of the code they were built against:
+  the pre-4.8.0 equation of time (`solar_generation = "wrf_461"`), the
+  guard-only RRTMG edits made since 4.6.1, or (for 4.6.1 topographic
+  radiation) the surface-layer routines its case reaches. Five of them cite
+  no WRF file that the ledger can compare. Noah-MP 5.2.2 stays excluded on licence
   grounds.
   The 4.8.1 dycore change R1 is in: on a specified or nested domain, the
   lateral MU relaxation computed on RK stage 1 is now added to the mass
@@ -796,6 +802,13 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  Radiation and solar have no 4.8.1 change: the radiation driver and every
+  scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
+  (the default) is the 4.8.1 code. The only exception is a tile-padding
+  change in fast RRTMG longwave (`ra_lw_physics = 24`), which WOOF-ArWen
+  refuses at import. `tools/wrf480_solar_replay` now also runs against the
+  strict 4.8.1 build's own `radconst` and `calc_coszen`. It is 0 of
+  257,248,756 words different on CUDA, in exact mode and by default.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

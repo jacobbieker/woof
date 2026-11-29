@@ -3,6 +3,7 @@
  "meaning": "A lane is re-pinned to WRF 4.8.1 when no routine it names, nor any routine those can call, has different code (comments aside) at 4.8.1 than at its pin; its fixtures are kept.  Any other lane is held for the phase that ports the change.",
  "lanes": {
   "tools/advect_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -35,6 +36,7 @@
    }
   },
   "tools/bigstep_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -146,6 +148,7 @@
    }
   },
   "tools/deng_wrf471": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -184,6 +187,7 @@
    }
   },
   "tools/dfi_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -1060,6 +1064,7 @@
    }
   },
   "tools/dfi_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1081,6 +1086,7 @@
    }
   },
   "tools/diffopt1_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -1158,6 +1164,7 @@
    }
   },
   "tools/farms_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1177,6 +1184,7 @@
    }
   },
   "tools/madwrf_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1264,6 +1272,7 @@
    }
   },
   "tools/ndown_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1329,6 +1338,7 @@
    }
   },
   "tools/partial_nest_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1371,6 +1381,7 @@
    }
   },
   "tools/relaxation_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1394,6 +1405,7 @@
    }
   },
   "tools/relaxation_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1416,6 +1428,7 @@
    }
   },
   "tools/sbu_ylin_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1437,6 +1450,7 @@
    }
   },
   "tools/sfc_irr_seaice_wrf471": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -1529,6 +1543,7 @@
    }
   },
   "tools/shcu_deng_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1589,6 +1604,7 @@
    }
   },
   "tools/smag2d_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1641,6 +1657,7 @@
    }
   },
   "tools/smallstep_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -1682,6 +1699,7 @@
    }
   },
   "tools/sms3dtke_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.8.1",
    "verdict": "built 4.8.1",
    "built_because": "a second tile record from byte-unmodified WRF 4.8.1 (SMS_WRF_RELEASE=4.8.1) beside the 4.7.1 one, same cases (P1c, R3)",
@@ -1736,6 +1754,7 @@
    }
   },
   "tools/tke_km2_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -1807,6 +1826,7 @@
    }
   },
   "tools/tracer_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -2605,6 +2625,7 @@
    }
   },
   "tools/trajectory_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -2677,6 +2698,7 @@
    }
   },
   "tools/uh_wrf461_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -2753,6 +2775,7 @@
    }
   },
   "tools/vert_nest_wrf471_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -2794,6 +2817,7 @@
    }
   },
   "tools/wrf461_km3_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -2875,6 +2899,7 @@
    }
   },
   "tools/wrf461_nest_initial": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -3715,6 +3740,7 @@
    "files": {}
   },
   "tools/wrf480_capture": {
+   "family": "F1",
    "pin": "4.8.0",
    "verdict": "held",
    "built_because": null,
@@ -3767,6 +3793,7 @@
    }
   },
   "tools/wrf480_dycore_confirm": {
+   "family": "F1",
    "pin": "4.8.0",
    "verdict": "held",
    "built_because": null,
@@ -3850,6 +3877,7 @@
    "files": {}
   },
   "tools/wrf480_gate": {
+   "family": "F1",
    "pin": "4.8.0",
    "verdict": "held",
    "built_because": null,
@@ -3933,23 +3961,52 @@
    "files": {}
   },
   "tools/wrf481_dycore_confirm": {
+   "family": "F1",
    "pin": "4.8.1",
    "verdict": "built 4.8.1",
    "built_because": "native WRF 4.8.1 and 4.7.1 scalar wrf.exe runs of one real.exe 4.8.1 case (P1b, R1; P1c diff_opt 1 and km_opt 5 arms, R2/R3)",
    "held_because": null,
    "whole_model": "replays the dycore of a native wrf.exe run",
    "named_routines": [
+    "advance_mu_t",
+    "couple_or_uncouple_em",
+    "free_atmos_length",
+    "horizontal_diffusion_v_2",
     "integrate",
     "med_initialdata_input",
+    "relax_bdy_dry",
+    "solve_em",
     "solve_interface",
     "start_domain",
     "wrf_init",
     "wrf_run"
    ],
    "exercised_changed_routines": {},
-   "files": {}
+   "files": {
+    "dyn_em/couple_or_uncouple_em.F": {
+     "sha256_pin": "24e9ff7bfe6acb17d89af3e8192825bb0cac2da37ff95b9fb8cae617aea06544",
+     "sha256_v4.8.1": "24e9ff7bfe6acb17d89af3e8192825bb0cac2da37ff95b9fb8cae617aea06544"
+    },
+    "dyn_em/module_bc_em.F": {
+     "sha256_pin": "6cfb52b849e3dd0b24769709cf502faa75886da454d9b668af725cccdc56d47f",
+     "sha256_v4.8.1": "6cfb52b849e3dd0b24769709cf502faa75886da454d9b668af725cccdc56d47f"
+    },
+    "dyn_em/module_diffusion_em.F": {
+     "sha256_pin": "9b67188623d0f7c45edf4e3a3c57d297bd32c0b92e17804cc226e628a0fce6a4",
+     "sha256_v4.8.1": "9b67188623d0f7c45edf4e3a3c57d297bd32c0b92e17804cc226e628a0fce6a4"
+    },
+    "dyn_em/module_small_step_em.F": {
+     "sha256_pin": "e75f672441fcaaf559352da711ab17738e482ec270059bbed980b2fff0918cd2",
+     "sha256_v4.8.1": "e75f672441fcaaf559352da711ab17738e482ec270059bbed980b2fff0918cd2"
+    },
+    "dyn_em/solve_em.F": {
+     "sha256_pin": "f990560c173b557ec7ce60a1635050eb015bbcb03e6700deaf8bde78a648b20e",
+     "sha256_v4.8.1": "f990560c173b557ec7ce60a1635050eb015bbcb03e6700deaf8bde78a648b20e"
+    }
+   }
   },
   "tools/advect_wrf_exact": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -3967,6 +4024,7 @@
    }
   },
   "tools/advect_wrf_legacy_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -4001,6 +4059,7 @@
    }
   },
   "tools/fork_forms_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -4865,6 +4924,7 @@
    }
   },
   "tools/generate_grims_tables.py": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -4891,6 +4951,7 @@
    }
   },
   "tools/hrrr_single_domain_benchmark.py": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -4901,6 +4962,7 @@
    "files": {}
   },
   "tools/ieva_wrf_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -4911,6 +4973,7 @@
    "files": {}
   },
   "tools/port_dyn_options": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -5589,6 +5652,7 @@
    }
   },
   "tools/port_gecros": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -5633,6 +5697,7 @@
    }
   },
   "tools/wrf_diffopt1_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -5697,6 +5762,7 @@
    }
   },
   "tools/wrf_diffusion_oracle": {
+   "family": "F1",
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
@@ -6406,6 +6472,7 @@
    }
   },
   "tools/wrf_em_les_oracle": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -6443,6 +6510,7 @@
    }
   },
   "tools/wrf_eta_oracle.py": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "re-pinned 4.8.1",
    "built_because": null,
@@ -6472,6 +6540,7 @@
    }
   },
   "tools/wrf_exact_localize": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -7255,6 +7324,7 @@
    }
   },
   "tools/wrf_instrumented": {
+   "family": "F1",
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
@@ -8010,6 +8080,1257 @@
     "share/mediation_force_domain.F": {
      "sha256_pin": "aaef43f69eb810809eb890688b840ce894aea9ae1ae99f8266e4fa8c3b9f5518",
      "sha256_v4.8.1": "aaef43f69eb810809eb890688b840ce894aea9ae1ae99f8266e4fa8c3b9f5518"
+    }
+   }
+  },
+  "tools/aer_opt2_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
+  "tools/analytic_clear_sky_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "calc_coszen",
+    "domain_setgmtetc",
+    "radconst"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_radiation_driver.F:calc_coszen": "changed"
+   },
+   "files": {
+    "frame/module_domain.F": {
+     "sha256_pin": "765a469f2ba8b09cf6d7d53f90f7bca339eef007f70301a0b990393f6d9420b3",
+     "sha256_v4.8.1": "765a469f2ba8b09cf6d7d53f90f7bca339eef007f70301a0b990393f6d9420b3"
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/build_rrtm_lw_statics.py": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "mm5atm",
+    "o3data",
+    "rrtm",
+    "taugb2",
+    "taugb3",
+    "taugb8",
+    "taugb9"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_ra_rrtm.F": {
+     "sha256_pin": "9f54e70db6258a521921d89ada864857a45c7b0cd134e25f498350f5aa49428e",
+     "sha256_v4.8.1": "9f54e70db6258a521921d89ada864857a45c7b0cd134e25f498350f5aa49428e"
+    }
+   }
+  },
+  "tools/cam_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "aer_optics_initialize",
+    "aer_pth",
+    "aer_trn",
+    "aerosol_indirect",
+    "aqsat",
+    "background",
+    "camrad",
+    "cldefr",
+    "cldems",
+    "cldovrlap",
+    "esinti",
+    "estblf",
+    "fh2oself",
+    "findvalue",
+    "get_aerosol",
+    "get_int_scales",
+    "get_rf_scales",
+    "getfactors",
+    "oznint",
+    "param_cldoptics_calc",
+    "phi",
+    "psi",
+    "radabs",
+    "radclwmx",
+    "radcswmx",
+    "radctl",
+    "raddedmx",
+    "radems",
+    "radini",
+    "radinp",
+    "radoz2",
+    "radozn",
+    "radtpl",
+    "read_camgases",
+    "reitab",
+    "reltab",
+    "scale_aerosols",
+    "sortarray",
+    "trcab",
+    "trcabn",
+    "trcems",
+    "trcmix",
+    "trcmix_clwrf",
+    "trcplk",
+    "trcpth",
+    "validfactors",
+    "vert_interpolate"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_ra_cam.F": {
+     "sha256_pin": "b0484d38338d9c7925d8011889f5a57280870febe451cfdce843b1e9ae669e32",
+     "sha256_v4.8.1": "b0484d38338d9c7925d8011889f5a57280870febe451cfdce843b1e9ae669e32"
+    },
+    "phys/module_ra_cam_support.F": {
+     "sha256_pin": "a7f12628b075ed4c2d45e6f3a933149007a5d1a8a0d628111e48b3b7ff394aa5",
+     "sha256_v4.8.1": "005291e1c1da8d58045fbdedbfe0eb7309a7c6f8b5e5670816a95ea6028df6aa",
+     "delta": {
+      "changed": [
+       "oznini"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_clWRF_support.F": {
+     "sha256_pin": "b249f472550dd2d8e594fb5d2474e280f423e5e339a9ff393d42c261098d5182",
+     "sha256_v4.8.1": "b249f472550dd2d8e594fb5d2474e280f423e5e339a9ff393d42c261098d5182"
+    }
+   }
+  },
+  "tools/cldfra2_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "cal_cldfra2"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/cldfra3_wrf471_oracle": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "adjust_cloudfinal",
+    "adjust_cloudh2o",
+    "adjust_cloudice",
+    "cal_cldfra3",
+    "find_cloudlayers",
+    "rsif",
+    "rslf"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_mp_thompson.F": {
+     "sha256_pin": "fabf19e2a9073cff886e882b187080bfdf089d3fd40c0fce1d19bc93b1e5e802",
+     "sha256_v4.8.1": "fabf19e2a9073cff886e882b187080bfdf089d3fd40c0fce1d19bc93b1e5e802"
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/cu_rad_feedback_oracle": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "cal_cldfra1",
+    "cal_cldfra2"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    }
+   }
+  },
+  "tools/dudhia_sw_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "swinit",
+    "swpara",
+    "swrad"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_ra_sw.F": {
+     "sha256_pin": "cd7e1c89a962c9b62f042a8f24ee7d8892c0428866f7a44ec36df0d06705a4c0",
+     "sha256_v4.8.1": "cd7e1c89a962c9b62f042a8f24ee7d8892c0428866f7a44ec36df0d06705a4c0"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/flg_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "adjust",
+    "aer_scale_hgt",
+    "aerosol_init",
+    "aerosolxy",
+    "cfgts",
+    "cfgts0",
+    "coeff1",
+    "coeff2",
+    "coeff4",
+    "coeffl",
+    "coefft",
+    "coefft0",
+    "comscp_aero_cld",
+    "gascon",
+    "gases",
+    "gases_new",
+    "graup",
+    "ice",
+    "ice_98",
+    "ice_new_comb",
+    "ice_new_midlat",
+    "ice_new_single",
+    "ice_new_trop",
+    "ice_new_zf",
+    "ice_singleice",
+    "o3prof",
+    "planck",
+    "qccgts",
+    "qcfe",
+    "qcfel",
+    "qfti",
+    "qftisf",
+    "qfts",
+    "qftsts",
+    "qki",
+    "qkio3",
+    "qks",
+    "qopcfc11",
+    "qopcfc12",
+    "qopch3cl",
+    "qopch4",
+    "qopco",
+    "qopco2",
+    "qopcon",
+    "qoph2o",
+    "qophc",
+    "qopn2o",
+    "qopno",
+    "qopo2",
+    "qopo3i",
+    "qopo3s",
+    "qopso2",
+    "rad_all",
+    "rad_flg",
+    "rain",
+    "rayle",
+    "rayle2",
+    "thicks",
+    "tridag",
+    "water_fl"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_ra_flg.F": {
+     "sha256_pin": "c4977cdf2ddf3f2279c9be7e1fc659ef23bbb37376e5cf11f9a98a73d33b0266",
+     "sha256_v4.8.1": "c4977cdf2ddf3f2279c9be7e1fc659ef23bbb37376e5cf11f9a98a73d33b0266"
+    }
+   }
+  },
+  "tools/gsfcsw_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "cldflx",
+    "gsfc_swinit",
+    "gsfcswrad",
+    "sorad"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_ra_gsfcsw.F": {
+     "sha256_pin": "da257cf060c385c3aa4d6c3a737ec8c10773bd52034786d954bab0a0dc290766",
+     "sha256_v4.8.1": "da257cf060c385c3aa4d6c3a737ec8c10773bd52034786d954bab0a0dc290766"
+    }
+   }
+  },
+  "tools/hrrr_radiation_driver_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
+  "tools/misc_radiation_wrf471": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
+  "tools/radiation_call_wrf471": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
+  "tools/rrtm_lw_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "cmbgb1",
+    "gasabs",
+    "inirad",
+    "mm5atm",
+    "o3data",
+    "rrtm",
+    "rrtm_lookuptable",
+    "rrtminit",
+    "rrtmlwrad",
+    "rtrn",
+    "setcoef",
+    "taugb1"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_ra_rrtm.F": {
+     "sha256_pin": "9f54e70db6258a521921d89ada864857a45c7b0cd134e25f498350f5aa49428e",
+     "sha256_v4.8.1": "9f54e70db6258a521921d89ada864857a45c7b0cd134e25f498350f5aa49428e"
+    }
+   }
+  },
+  "tools/rrtmg_k_column_oracle": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "cal_cldfra1",
+    "calc_coszen",
+    "effectrad",
+    "get_aerosol_optics_rrtmg_sw",
+    "ozn_p_int",
+    "ozn_time_int",
+    "phy_prep",
+    "rad_rrtmg_driver",
+    "radconst",
+    "rgmma",
+    "rrtmg_lwinit_k",
+    "rrtmg_swinit_k",
+    "swcldpr"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_radiation_driver.F:calc_coszen": "changed"
+   },
+   "files": {
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "6f3ee02175b76487c5c6c046ff2fb4c5d41980b86c0f06eb2e09e34dacc9623a",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "dyn_em/module_big_step_utilities_em.F": {
+     "sha256_pin": "bd177b6b5ba7949cf9e694d7ad654fd9ae2f07d39d85802f0716c5318889a815",
+     "sha256_v4.8.1": "838f735699db2f6b2a5e8f61873c29da52a2742dcdede8cd7523261c6f8a28de",
+     "delta": {
+      "changed": [
+       "horizontal_diffusion",
+       "phy_prep_part2"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "R2"
+     ]
+    },
+    "phys/module_ra_effective_radius.F": {
+     "sha256_pin": "67a09fa42b2d00ca76d8aa65405a5f1891a7ce21d859c579d577679de00032a5",
+     "sha256_v4.8.1": "67a09fa42b2d00ca76d8aa65405a5f1891a7ce21d859c579d577679de00032a5"
+    },
+    "phys/module_ra_rrtmg_aero_optical_util_cmaq.F": {
+     "sha256_pin": "0c721b0d0195ddc62f36a84987f121aad12408f29bec91ca29e667254d350d8e",
+     "sha256_v4.8.1": "0c721b0d0195ddc62f36a84987f121aad12408f29bec91ca29e667254d350d8e"
+    },
+    "phys/module_ra_rrtmg_lwk.F": {
+     "sha256_pin": "088cb30e7b113ac97e300592ed15159b183421029c453ab61974fdb6c9ff007f",
+     "sha256_v4.8.1": "088cb30e7b113ac97e300592ed15159b183421029c453ab61974fdb6c9ff007f"
+    },
+    "phys/module_ra_rrtmg_swk.F": {
+     "sha256_pin": "30f9eb5f03f5208517b91851ddc7ee205733c56e462b82779126c7a7bd3b59eb",
+     "sha256_v4.8.1": "30f9eb5f03f5208517b91851ddc7ee205733c56e462b82779126c7a7bd3b59eb"
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/rrtmg_legacy_column_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "background",
+    "cal_cldfra1",
+    "calc_aerosol_rrtmg_sw",
+    "calc_coszen",
+    "get_aerosol_optics_rrtmg_sw",
+    "gt_aod",
+    "lin_interpol2",
+    "o3data",
+    "ozn_p_int",
+    "ozn_time_int",
+    "oznini",
+    "phy_prep",
+    "radconst",
+    "rrtmg_lwinit",
+    "rrtmg_lwrad",
+    "rrtmg_swinit",
+    "rrtmg_swrad",
+    "rslf"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_ra_cam_support.F:oznini": "changed",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb01": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb02": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb03": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb04": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb05": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb06": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb07": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb08": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb09": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb10": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb11": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb12": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb13": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb14": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb15": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb16": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_radiation_driver.F:calc_coszen": "changed"
+   },
+   "files": {
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "28cf7a2d369e898217d7231f4ed19310af7f0bec920f3cb57831e3dc4c80beec",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "dyn_em/module_big_step_utilities_em.F": {
+     "sha256_pin": "8f0649b458fceabd5c31c87ec9f266840fb164e2629322904a3f6ee04c72331a",
+     "sha256_v4.8.1": "838f735699db2f6b2a5e8f61873c29da52a2742dcdede8cd7523261c6f8a28de",
+     "delta": {
+      "changed": [
+       "horizontal_diffusion",
+       "phy_prep_part2"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "R2"
+     ]
+    },
+    "phys/module_mp_thompson.F": {
+     "sha256_pin": "fabf19e2a9073cff886e882b187080bfdf089d3fd40c0fce1d19bc93b1e5e802",
+     "sha256_v4.8.1": "fabf19e2a9073cff886e882b187080bfdf089d3fd40c0fce1d19bc93b1e5e802"
+    },
+    "phys/module_ra_aerosol.F": {
+     "sha256_pin": "57c7e7e50a2be0a6ab169fa376da077b2b4251bf9c20fa6a06446934379c8870",
+     "sha256_v4.8.1": "57c7e7e50a2be0a6ab169fa376da077b2b4251bf9c20fa6a06446934379c8870"
+    },
+    "phys/module_ra_cam_support.F": {
+     "sha256_pin": "a7f12628b075ed4c2d45e6f3a933149007a5d1a8a0d628111e48b3b7ff394aa5",
+     "sha256_v4.8.1": "005291e1c1da8d58045fbdedbfe0eb7309a7c6f8b5e5670816a95ea6028df6aa",
+     "delta": {
+      "changed": [
+       "oznini"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_aero_optical_util_cmaq.F": {
+     "sha256_pin": "766d8b00ea236a25ac7d20c95c490b6e8ef6ec0799470f9f7dd690dc9716ce47",
+     "sha256_v4.8.1": "0c721b0d0195ddc62f36a84987f121aad12408f29bec91ca29e667254d350d8e",
+     "delta": {
+      "changed": [
+       "bhcoat"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_lw.F": {
+     "sha256_pin": "97950adb65a67ab8bb460cbd2efade8a225e655ba48fd4cc5227569aa9764088",
+     "sha256_v4.8.1": "c7a5238612aa8a4213c8d3af6708ec6a5248e6701e19758a80e563905d306de3",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_sw.F": {
+     "sha256_pin": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59",
+     "sha256_v4.8.1": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59"
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/rrtmg_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "aer_p_int",
+    "aer_time_int",
+    "cldprmc",
+    "cldprmc_sw",
+    "get_aerosol_optics_rrtmg_sw",
+    "inatm",
+    "inatm_sw",
+    "inirad",
+    "lin_interpol2",
+    "lw_kgb01",
+    "lwatmref",
+    "lwavplank",
+    "lwcldpr",
+    "mcica_subcol_lw",
+    "mcica_subcol_sw",
+    "o3data",
+    "ozn_p_int",
+    "ozn_time_int",
+    "oznini",
+    "radconst",
+    "reftra_sw",
+    "reicalc",
+    "relcalc",
+    "rrtmg_lw",
+    "rrtmg_lw_ini",
+    "rrtmg_lwinit",
+    "rrtmg_lwlookuptable",
+    "rrtmg_lwrad",
+    "rrtmg_sw",
+    "rrtmg_sw_ini",
+    "rrtmg_swinit",
+    "rrtmg_swlookuptable",
+    "rrtmg_swrad",
+    "rtrnmc",
+    "setcoef",
+    "setcoef_sw",
+    "spcvmc_sw",
+    "swaerpr",
+    "swatmref",
+    "swcldpr",
+    "taumol",
+    "taumol_sw",
+    "vrtqdr_sw"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_ra_cam_support.F:oznini": "changed",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb01": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb02": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb03": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb04": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb05": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb06": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb07": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb08": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb09": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb10": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb11": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb12": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb13": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb14": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb15": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)",
+    "phys/module_ra_rrtmg_lw.F:lw_kgb16": "module-level code of phys/module_ra_rrtmg_lw.F changed (rwordsize)"
+   },
+   "files": {
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "28cf7a2d369e898217d7231f4ed19310af7f0bec920f3cb57831e3dc4c80beec",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "phys/module_ra_cam_support.F": {
+     "sha256_pin": "a7f12628b075ed4c2d45e6f3a933149007a5d1a8a0d628111e48b3b7ff394aa5",
+     "sha256_v4.8.1": "005291e1c1da8d58045fbdedbfe0eb7309a7c6f8b5e5670816a95ea6028df6aa",
+     "delta": {
+      "changed": [
+       "oznini"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_aero_optical_util_cmaq.F": {
+     "sha256_pin": "766d8b00ea236a25ac7d20c95c490b6e8ef6ec0799470f9f7dd690dc9716ce47",
+     "sha256_v4.8.1": "0c721b0d0195ddc62f36a84987f121aad12408f29bec91ca29e667254d350d8e",
+     "delta": {
+      "changed": [
+       "bhcoat"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_lw.F": {
+     "sha256_pin": "97950adb65a67ab8bb460cbd2efade8a225e655ba48fd4cc5227569aa9764088",
+     "sha256_v4.8.1": "c7a5238612aa8a4213c8d3af6708ec6a5248e6701e19758a80e563905d306de3",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_sw.F": {
+     "sha256_pin": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59",
+     "sha256_v4.8.1": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59"
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/solar_diag_wrf471_oracle": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "solar_diag"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "phys/module_diag_solar.F": {
+     "sha256_pin": "95fca753e8874b8b74da533317771a840f0d9694290a2dab1879c9756128adf6",
+     "sha256_v4.8.1": "95fca753e8874b8b74da533317771a840f0d9694290a2dab1879c9756128adf6"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/solar_geometry_oracle": {
+   "family": "F6",
+   "pin": "4.8.0",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "calc_coszen",
+    "radconst"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "78aa665d0488da08b7441b8a7802c5c774cb21b24f64e99b8ef6cf805c84b0eb",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/swint_wrf461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "calc_coszen",
+    "interp_sw_radiation",
+    "radconst",
+    "update_swinterp_parameters"
+   ],
+   "exercised_changed_routines": {
+    "phys/module_radiation_driver.F:calc_coszen": "changed"
+   },
+   "files": {
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/wrf480_solar_replay": {
+   "family": "F6",
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "the same calls through the radconst and calc_coszen object code of the strict WRF 4.8.1 serial build (P2, S13 carried as solar_generation=wrf_480)",
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
+  "tools/wrf_rrtmg_snow_probe": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "whole_model": null,
+   "named_routines": [],
+   "exercised_changed_routines": {},
+   "files": {}
+  },
+  "tools/wrf_topo_radiation_v461_oracle": {
+   "family": "F6",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "calc_coszen",
+    "radconst",
+    "surface_driver",
+    "topo_rad_adj",
+    "topo_rad_adj_drvr",
+    "toposhad",
+    "toposhad_init"
+   ],
+   "exercised_changed_routines": {
+    "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
+    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:mynnsfc_ice": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:zolrib": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:garratt_1992": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:gfs_z0_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:gfs_zt_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:mynnsfc_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:yang_2008": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:zilitinkevich_1995": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:zolrib": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:coare30_znt": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:davis_etal_2008": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:depth_dependent_z0": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:edson_etal_2013": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:fairall_etal_2003": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:fairall_etal_2014": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:garratt_1992": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:gfs_z0_wat": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:gfs_zt_wat": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:mynnsfc_water": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:taylor_yelland_2001": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_m_v6": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_m_v7": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_t_v6": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_t_v7": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:zolrib": "added",
+    "phys/module_radiation_driver.F:calc_coszen": "changed",
+    "phys/module_sf_bep_bem.F:bep1d": "changed",
+    "phys/module_sf_clm.F:clmdrv": "changed",
+    "phys/module_sf_clm.F:driver": "changed",
+    "phys/module_sf_clm.F:initimevar": "changed",
+    "phys/module_sf_clm.F:surfacealbedo": "removed",
+    "phys/module_sf_clm.F:surfacealbedoclm": "added",
+    "phys/module_sf_clm.F:surfaceradiation": "removed",
+    "phys/module_sf_clm.F:surfaceradiationclm": "added",
+    "phys/module_sf_fogdes.F:sf_fogdes": "changed",
+    "phys/module_sf_mynn.F:andreas_2002": "removed",
+    "phys/module_sf_mynn.F:charnock_1955": "removed",
+    "phys/module_sf_mynn.F:davis_etal_2008": "removed",
+    "phys/module_sf_mynn.F:edson_etal_2013": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2003": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2014": "removed",
+    "phys/module_sf_mynn.F:garratt_1992": "removed",
+    "phys/module_sf_mynn.F:li_etal_2010": "removed",
+    "phys/module_sf_mynn.F:psih_stable": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:sfclay1d_mynn": "removed",
+    "phys/module_sf_mynn.F:sfclay_mynn": "removed",
+    "phys/module_sf_mynn.F:taylor_yelland_2001": "removed",
+    "phys/module_sf_mynn.F:yang_2008": "removed",
+    "phys/module_sf_mynn.F:zilitinkevich_1995": "removed",
+    "phys/module_sf_mynn.F:zolrib": "removed",
+    "phys/module_sf_noahdrv.F:lsm": "changed",
+    "phys/module_sf_noahdrv.F:lsm_mosaic": "changed",
+    "phys/module_sf_ruclsm.F:snowseaice": "changed",
+    "phys/module_sf_ruclsm.F:snowtemp": "changed",
+    "phys/module_sf_sfclayrev.F:sfclayrev": "changed",
+    "phys/module_sf_urban.F:cdf2d_vf": "added",
+    "phys/module_sf_urban.F:force_restore_tree": "added",
+    "phys/module_sf_urban.F:kanda_kawai_svf": "changed",
+    "phys/module_sf_urban.F:leleaf": "added",
+    "phys/module_sf_urban.F:read_param": "changed",
+    "phys/module_sf_urban.F:root_uptake": "added",
+    "phys/module_sf_urban.F:sfcdif_urb": "changed",
+    "phys/module_sf_urban.F:shadow_tree": "added",
+    "phys/module_sf_urban.F:smflx": "changed",
+    "phys/module_sf_urban.F:srt": "changed",
+    "phys/module_sf_urban.F:sstep": "changed",
+    "phys/module_sf_urban.F:stomatal": "added",
+    "phys/module_sf_urban.F:transp": "changed",
+    "phys/module_sf_urban.F:urban": "changed",
+    "phys/module_sf_urban.F:vf_tree_analytical": "added",
+    "phys/module_surface_driver.F:mynn_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:sfclay_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:sfclayrev_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:surface_driver": "changed",
+    "phys/physics_mmm/sf_sfclayrev.F90:sf_sfclayrev_run": "changed"
+   },
+   "files": {
+    "dyn_em/nest_init_utils.F": {
+     "sha256_pin": "07db287108ab031f89e8bb80d830871daf8ba962f60d394e1ff31c845c1b4a14",
+     "sha256_v4.8.1": "07db287108ab031f89e8bb80d830871daf8ba962f60d394e1ff31c845c1b4a14"
+    },
+    "dyn_em/start_em.F": {
+     "sha256_pin": "ff3a590a5e5228d3def988b9e50aa60fe1544c0bcf9fabce2c10a3cd9b6d33b0",
+     "sha256_v4.8.1": "fd929ded82a60c1c8c281394f113a3f98a742b739bf394a873e5f0a77b7122ae",
+     "delta": {
+      "changed": [
+       "start_domain_em"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R5"
+     ]
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/wrf_topo_radiation_v471_oracle": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "blend_terrain",
+    "pre_radiation_driver",
+    "topo_rad_adj",
+    "topo_rad_adj_drvr",
+    "toposhad",
+    "toposhad_init"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "dyn_em/nest_init_utils.F": {
+     "sha256_pin": "07db287108ab031f89e8bb80d830871daf8ba962f60d394e1ff31c845c1b4a14",
+     "sha256_v4.8.1": "07db287108ab031f89e8bb80d830871daf8ba962f60d394e1ff31c845c1b4a14"
+    },
+    "dyn_em/start_em.F": {
+     "sha256_pin": "4b6c98a06fb2b2c4472af73415099e311502747dc5543d9e9b1323497d83ddb4",
+     "sha256_v4.8.1": "fd929ded82a60c1c8c281394f113a3f98a742b739bf394a873e5f0a77b7122ae",
+     "delta": {
+      "changed": [
+       "start_domain_em"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R5"
+     ]
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "a653965f9ffd1db5e4c42aa79e41b4d111755b6fca0f1a3b91f3a93455813ffd",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper",
+       "surface_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/wrfsolar_eps_wrf471_oracle": {
+   "family": "F6",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "add_multi_perturb_mp_perturbations",
+    "add_multi_perturb_shcu_perturbations",
+    "add_multi_perturb_swrad_perturbations",
+    "cal_cldfra3",
+    "do_fftback_along_x",
+    "do_fftback_along_y",
+    "findindex",
+    "initialize_stoch",
+    "rand_pert_update",
+    "remove_multi_perturb_mp_perturbations",
+    "remove_multi_perturb_shcu_perturbations",
+    "remove_multi_perturb_swrad_perturbations",
+    "setup_rand_perturb",
+    "update_stoch"
+   ],
+   "exercised_changed_routines": {},
+   "files": {
+    "dyn_em/module_stoch.F": {
+     "sha256_pin": "e28c912fa69aebdfd9d27fef5e75bd2ab84018767f5a0e7c642aeeae31190ae2",
+     "sha256_v4.8.1": "e28c912fa69aebdfd9d27fef5e75bd2ab84018767f5a0e7c642aeeae31190ae2"
+    },
+    "phys/module_microphysics_driver.F": {
+     "sha256_pin": "3a840534acbb42cb723e53f60ea3e9f20f284daa4c095ab106a2c0aa5ca70f72",
+     "sha256_v4.8.1": "c0e6f7da92336b37446b43fc99c9f31a4bb6c5273ae384be8020ed853cdf067c",
+     "delta": {
+      "changed": [
+       "microphysics_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_shallowcu_driver.F": {
+     "sha256_pin": "068cf22b8c93cfac74a6223a72d61f4a2f890bc44e212da5d2c2a131c5ae271a",
+     "sha256_v4.8.1": "068cf22b8c93cfac74a6223a72d61f4a2f890bc44e212da5d2c2a131c5ae271a"
     }
    }
   }

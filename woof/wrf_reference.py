@@ -150,9 +150,9 @@ def wrf_reference_receipt(cfg) -> dict:
     ``wrf_reference`` names the newest reference whose every generation
     row ``cfg`` runs, or ``"custom"`` when the keys mix releases;
     ``scheme_generations`` lists the keys themselves.  When the keys match
-    more than one reference (4.8.1 and 4.8.0 have the same generation rows
-    until a 4.8.1 family lands its row), ``wrf_reference_matches`` lists
-    every one, newest first, so a run pinned to 4.8.0 is still named.
+    more than one reference (two releases with the same generation rows),
+    ``wrf_reference_matches`` lists every one, newest first.  4.8.1 and
+    4.8.0 differ in ``mu_relax_generation`` and ``diffusion_generation``.
     """
     from dataclasses import fields
 
@@ -189,7 +189,12 @@ def wrf_reference_receipt(cfg) -> dict:
 #: column for the i-1/j-1 ghost on a non-periodic edge (dycore.cu's
 #: boundary clamp, lbc_state.cu), which is the copy 4.8.1 now writes.
 #: R2 (diff_opt = 1's mass-weighted v row) and R3 (the three km_opt = 5
-#: fixes) are ported behind ``diffusion_generation``.
+#: fixes) are ported behind ``diffusion_generation``.  Radiation and solar
+#: carry no 4.8.1 change: module_radiation_driver.F and every scheme file
+#: are byte-identical 4.8.0 -> 4.8.1, so ``solar_generation = "wrf_480"`` is
+#: the 4.8.1 sun (tools/wrf480_solar_replay, native 4.8.1).  P14 (fast
+#: RRTMG LW tile padding) only sizes an array, and ra_lw_physics = 24 is
+#: refused at import.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
