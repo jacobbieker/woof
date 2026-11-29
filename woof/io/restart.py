@@ -3542,6 +3542,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (not (values.get("diff_opt", 0) == 1 or values.get("km_opt", 0) == 5)
             or values.get("diffusion_generation", "wrf_471") == "wrf_471"):
         values.pop("diffusion_generation", None)
+    # WRF 4.8.1's BouLac/k-epsilon downward length sign (P1, P2): read only
+    # under bl_pbl_physics = 8 or 17; a header without it ran wrf_471.
+    if (values.get("bl_pbl_physics", 0) not in (8, 17)
+            or values.get("boulac_generation", "wrf_471") == "wrf_471"):
+        values.pop("boulac_generation", None)
     # gwd_opt = 1's generation and its two WRF 4.8.0 keys (WRF-480 L08):
     # read only under gwd_opt = 1 and inert under "wrf_471", the scheme every
     # header written before they existed ran (the same rule as
@@ -6285,6 +6290,14 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
+        if key == "boulac_generation":
+            # A header without the selector ran WRF 4.7.1's BouLac/k-epsilon
+            # length; only bl_pbl_physics = 8 and 17 read it.
+            if not any(config.get("bl_pbl_physics", 0) in (8, 17)
+                       for config in (stored_config, live_config)):
+                continue
+            stored = "wrf_471" if stored is absent else stored
+            live = "wrf_471" if live is absent else live
         if key in ("shinhong_nonlocal_flux", "shinhong_scu_mixing",
                    "shinhong_ke_dissipation"):
             if stored_config.get("bl_pbl_physics", 0) != 11 and live_config.get("bl_pbl_physics", 0) != 11:
@@ -6572,6 +6585,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "shinhong_version": "wrf_461",
                           "mu_relax_generation": "wrf_471",
                           "diffusion_generation": "wrf_471",
+                          "boulac_generation": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,
                           "shinhong_ke_dissipation": False,

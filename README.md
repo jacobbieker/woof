@@ -822,10 +822,24 @@ Notes on the 1.1.7 sync:
   with GFL. CAM-ZM, CAM-MGMP and UW shallow name `phy_init`, and some
   routines it calls changed after 4.6.1. Nine cite no WRF file that the
   ledger can compare.
+  The 4.8.1 BouLac and k-epsilon fixes P1 and P2 are in. Both PBL schemes
+  (bl_pbl_physics 8 and 17) now use the correct sign for the downward
+  mixing length's last step in a layer of constant theta.
+  `boulac_generation = "wrf_481"` is the default, and `"wrf_471"` keeps
+  the older arithmetic of 4.6.1 to 4.8.0. Inputs from an older real.exe
+  select `"wrf_471"` automatically. This fix was already the second key of
+  correction ML1, `pbl_boulac_down_sign`. So the default words do not move.
+  At `"wrf_481"` the fixed sign is WRF's own arithmetic, so exact mode uses
+  it too, and the key is read only at `"wrf_471"`. MYNN's copy of the
+  routine is unchanged in 4.8.1, so ML1's MYNN key is unchanged. BouLac and
+  k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
+  Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
-  oracle word for word; parity tests run in exact mode. Exact mode is a
+  oracle word for word (BouLac and k-epsilon at the default
+  `boulac_generation = "wrf_481"` are WRF 4.8.1's words, which carry ML1's
+  BouLac sign); parity tests run in exact mode. Exact mode is a
   strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
   (WRF route), `--physics-mode exact` (hex door), or
   `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config

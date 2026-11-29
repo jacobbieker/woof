@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1408,
+      "line": 1422,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -13846,7 +13846,7 @@
     },
     {
       "file": "tests/test_boulac_wrf461_parity.py",
-      "line": 187,
+      "line": 194,
       "kind": "prose",
       "anchor": "from woof.core.kernels import module_source, compile_noftz_module",
       "anchor_sha256": "e2c7b6bd60c0513d1b7af232c4077f378197cd82e95d651aa1b3cb2839cfe627",
@@ -13857,7 +13857,7 @@
     },
     {
       "file": "tests/test_boulac_wrf461_parity.py",
-      "line": 195,
+      "line": 202,
       "kind": "prose",
       "anchor": "module = compile_noftz_module(",
       "anchor_sha256": "a8edc8f686204b6fc3cac9e2d4faf0c84f668b9837245f5593f58acac70ca755",

@@ -1,0 +1,58 @@
+{
+  "schema": "keps-native-wrf481-arm-v1",
+  "compiler": "GNU Fortran 13.3.0, glibc 2.39, -O2 -fno-fast-math -ffp-contract=off -fno-tree-vectorize",
+  "harness": "tools/keps_wrf471_oracle/native_replay.py (single call of WRF keps); tools/keps_wrf471_oracle/wrf481.sh",
+  "sources": {
+    "4.7.1": "a79058405affcd293740b15137002e788d168a5eba51586d14cee41342ffc204",
+    "4.8.1": "4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7"
+  },
+  "variants": {
+    "original": "byte-unmodified module_bl_keps.F",
+    "defined": "only ttke -> tke in GET_PBLH and radsum=0 in surface_bl_pra_ri (the two native undefined reads), as woof/data/keps/wrf471/defined"
+  },
+  "entries": {
+    "keps-constant-2431": "constant_theta.py --seed 2431: three equal-theta levels per column, reaches boulac_length's linear branch",
+    "keps-control-2431": "constant_theta.py --seed 2431 --control: no equal adjacent theta words (4.7.1 output byte-identical to 4.8.1, so only the 4.8.1 files are kept)"
+  },
+  "real_captures_481_byte_identical_to_471": {
+    "keps-000001.bin": true,
+    "keps-000002.bin": true,
+    "keps-000003.bin": true,
+    "keps-000004.bin": true,
+    "keps-000060.bin": true,
+    "keps-000120.bin": true,
+    "keps-000180.bin": true
+  },
+  "captures": [
+    {
+      "name": "keps-constant-2431-471-defined.bin",
+      "bytes": 263708,
+      "sha256": "9162a7080e26b7791251669ffee50f76244d4ea2c6042628ab8421e73fa6cff6"
+    },
+    {
+      "name": "keps-constant-2431-471-original.bin",
+      "bytes": 263708,
+      "sha256": "a9bef744b69ae9bbd0c605b8d1f1ad9a0e63dbe5641f44cf4f5ea260b97c093a"
+    },
+    {
+      "name": "keps-constant-2431-481-defined.bin",
+      "bytes": 263708,
+      "sha256": "b6fcf8f10f321d2b6451a0667de251f33354147bc09b997dd7d7a54f188db88f"
+    },
+    {
+      "name": "keps-constant-2431-481-original.bin",
+      "bytes": 263708,
+      "sha256": "2e2e1164109ccb1a150770a35dc158c7cbf7606ed3c7931cdff5b01644637522"
+    },
+    {
+      "name": "keps-control-2431-481-defined.bin",
+      "bytes": 263708,
+      "sha256": "6bf1667f776cf7b44e18eda6aa749ef231c935efa7b3527f1d373d8120655ab3"
+    },
+    {
+      "name": "keps-control-2431-481-original.bin",
+      "bytes": 263708,
+      "sha256": "c8c94b6e5da889fc3954ef06ef3ca35fd911eb8093c2f000f9735fa48412822d"
+    }
+  ]
+}

@@ -1285,6 +1285,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF 4.8.1's diffusion fixes: read by the forecast's diff_opt = 1 and
     # km_opt = 5 kernels alone (core/dycore.py, core/km5.py).
     "run.diffusion_generation",
+    # WRF 4.8.1's BouLac/k-epsilon downward length sign: read by the
+    # forecast's bl_pbl_physics = 8 and 17 kernels alone (core/physics.py).
+    "run.boulac_generation",
     "run.shinhong_nonlocal_flux",
     "run.shinhong_scu_mixing",
     "run.shinhong_ke_dissipation",

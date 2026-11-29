@@ -30,7 +30,8 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
            "cu_gf_version": "wrf_461", "gwdo_version": "wrf_471",
            "windfarm_fitch_version": "wrf_471",
            "mu_relax_generation": "wrf_471",
-           "diffusion_generation": "wrf_471"}
+           "diffusion_generation": "wrf_471",
+           "boulac_generation": "wrf_471"}
 
 
 @pytest.mark.parametrize("version, expected", [
@@ -39,7 +40,8 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
     ("4.7.1", {k: v for k, v in WRF_461.items() if k != "noahmp_snow_age"}),
     # WRF 4.8.0 still runs the 4.7.1 lateral MU relaxation (4.8.1, R1).
     ("4.8", {"mu_relax_generation": "wrf_471",
-             "diffusion_generation": "wrf_471"}),
+             "diffusion_generation": "wrf_471",
+             "boulac_generation": "wrf_471"}),
     ("4.9.1", {}),
     ("4", {}),
     ("3", {}),
