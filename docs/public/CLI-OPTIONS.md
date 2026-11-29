@@ -3840,6 +3840,16 @@ Takes no options of its own.
 | `--out` | _(the parser declares no help text for this option)_ |
 | `--prefix` | _(the parser declares no help text for this option)_ |
 
+## `woof solar nsrdb`
+
+| option | what it does |
+|---|---|
+| `--end` | _(the parser declares no help text for this option)_ |
+| `--out` | _(the parser declares no help text for this option)_ |
+| `--sites` | CSV with columns name,lat,lon |
+| `--start` | _(the parser declares no help text for this option)_ |
+| `--store` | _(the parser declares no help text for this option)_ |
+
 ## `woof solar products`
 
 | option | what it does |
@@ -3849,6 +3859,15 @@ Takes no options of its own.
 | `--request` | _(the parser declares no help text for this option)_ |
 | `--systems` | _(the parser declares no help text for this option)_ |
 | `--wrfout` | _(the parser declares no help text for this option)_ |
+
+## `woof solar score`
+
+| option | what it does |
+|---|---|
+| `--mode {instant,interval_mean}` | _(the parser declares no help text for this option)_ |
+| `--model` | _(the parser declares no help text for this option)_ |
+| `--obs` | _(the parser declares no help text for this option)_ |
+| `--out` | _(the parser declares no help text for this option)_ |
 
 ## `woof soundings`
 

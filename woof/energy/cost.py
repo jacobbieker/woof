@@ -350,9 +350,10 @@ DEFAULT_STORE_HUB_HEIGHTS = 6
 #: frame: the time string (19 bytes, padded to 20 as the disk planner
 #: does), the eta columns (nz and nz + 1 values), the scalars and the hub
 #: coordinate (n_hub values), and the wind-farm power rows: three scalars
-#: and three per-TURBINE vectors, which are priced at nothing here because
-#: the job names no turbine list and a few bytes per turbine per frame do
-#: not register beside one plane.  Every other member is a 2-D plane, or
+#: and three per-TURBINE vectors, plus the in-model scheme's per-turbine
+#: and per-farm power rows, which are priced at nothing here because the
+#: job names no turbine list and a few bytes per turbine per frame do not
+#: register beside one plane.  Every other member is a 2-D plane, or
 #: n_hub planes when it is on the hub_height axis.
 _WINDFARM_NON_PLANES = {"Times": "time string", "ZNU": "column",
                         "ZNW": "column", "P_TOP": "scalar",
@@ -362,7 +363,9 @@ _WINDFARM_NON_PLANES = {"Times": "time string", "ZNU": "column",
                         "POWER_FARM_MEAN": "scalar",
                         "REWS_TURBINE": "turbine row",
                         "POWER_TURBINE": "turbine row",
-                        "CT_TURBINE": "turbine row"}
+                        "CT_TURBINE": "turbine row",
+                        "TURBINE_POWER": "turbine row",
+                        "FARM_POWER": "turbine row"}
 
 #: Default lossless compression ratio (stored/raw) of an Icechunk/Zarr
 #: store of float32 model fields with zstd + byte shuffle.  An assumption:

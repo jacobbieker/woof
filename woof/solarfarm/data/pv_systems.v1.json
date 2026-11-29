@@ -1,0 +1,38 @@
+{
+  "schema": "woof.solarfarm.pv_systems.v1",
+  "about": "Default PV system templates for woof.solarfarm.system.PVSystem. Generic utility practice, no real site. Rationale in woof/solarfarm/system.py.",
+  "common": {
+    "dc_ac_ratio": 1.3,
+    "height_m": 1.5,
+    "collector_width_m": 2.0,
+    "cross_axis_tilt": 0.0,
+    "bifaciality": 0.0,
+    "albedo": null,
+    "transposition": "perez",
+    "iam": "physical",
+    "temperature_model": "sapm",
+    "racking": "open_rack_glass_polymer",
+    "gamma_pdc": -0.0037,
+    "losses_percent": null,
+    "eta_inv_nom": 0.96,
+    "dc_model": "pvwatts",
+    "cec_module": "Canadian_Solar_Inc__CS6U_330M",
+    "snow": "none",
+    "snow_num_strings": 1,
+    "row_shading": true
+  },
+  "mounts": {
+    "single_axis": {
+      "axis_tilt": 0.0,
+      "axis_azimuth": 180.0,
+      "max_angle": 60.0,
+      "backtrack": true,
+      "gcr": 0.35
+    },
+    "fixed": {
+      "tilt_min": 20.0,
+      "tilt_max": 30.0,
+      "gcr": 0.4
+    }
+  }
+}

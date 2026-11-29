@@ -6452,6 +6452,10 @@ def _public_config_value(value):
                 and value.windfarm_power is None):
             # Wind-farm power likewise: absent stays absent.
             document.pop("windfarm_power", None)
+        if (isinstance(value, history_selection_module.HistorySelection)
+                and value.solar_sites is None):
+            # Solar sites likewise.
+            document.pop("solar_sites", None)
         from woof.io.history_selection import HistorySelection
         if isinstance(value, HistorySelection):
             if value.formats == ("netcdf",):
@@ -6578,7 +6582,9 @@ def _public_config_value(value):
                                   ("urban_water_balance", "wrf_471"),
                                   ("mu_relax_generation", "wrf_471"),
                                   ("diffusion_generation", "wrf_471"),
-                                  ("boulac_generation", "wrf_471")):
+                                  ("boulac_generation", "wrf_471"),
+                                  ("fogdes_version", "wrf_471"),
+                                  ("ruc_generation", "wrf_471")):
                 if run_document.get(name, default) == default:
                     run_document.pop(name, None)
             # The keys appended since, each at its default as in a document
@@ -6654,6 +6660,10 @@ def _public_config_value(value):
                 run_document.pop("diffusion_generation", None)
             if run_document.get("bl_pbl_physics", 0) not in (8, 17):
                 run_document.pop("boulac_generation", None)
+            if not run_document.get("grav_settling", 0):
+                run_document.pop("fogdes_version", None)
+            if run_document.get("sf_surface_physics", 0) != 3:
+                run_document.pop("ruc_generation", None)
             # The TEMPO generation: a document written before it ran v3.0.3,
             # and the keys reach nothing while TEMPO is off.
             if (run_document.get("mp_physics", 0) != 900

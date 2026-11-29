@@ -156,8 +156,65 @@ F3_LANES = {
     "tools/uwshcu_wrf461_oracle": "4.6.1",
 }
 
+#: The F4 lanes (PBL, surface layer, gravity-wave and terrain drag) of
+#: WRF-4.8.0-PLAN.md, as that table lists them, but for the BouLac 4.6.1
+#: and k-epsilon 4.7.1 lanes, which carry 4.8.1 records and so pin 4.8.1.  4.8.1 changes BouLac and
+#: k-epsilon (P1, P2, ported in P5a), Shin-Hong (P3) and KIM GWD (P4).
+F4_LANES = {
+    "tools/acm2_wrf461_oracle": "4.6.1",
+    # Records both releases since P5a (boulac/wrf481, change P1).
+    "tools/boulac_wrf461_oracle": "4.8.1",
+    "tools/boulac_wrf471_oracle": "4.7.1",
+    "tools/ccpp_column_oracle": "4.7.1",
+    "tools/gbmpbl_wrf461_oracle": "4.6.1",
+    "tools/gsl_drag_wrf461_oracle": "4.6.1",
+    "tools/gwdo_kim_wrf461_oracle": "4.6.1",
+    "tools/gwdo_kim_wrf480_oracle": "4.8.0",
+    "tools/idealscm_wrf471_oracle": "4.7.1",
+    "tools/keps_wrf461_oracle": "4.6.1",
+    # Records both releases since P5a (wrf481.sh, change P2).
+    "tools/keps_wrf471_oracle": "4.8.1",
+    "tools/km5_wrf461_capture": "4.6.1",
+    "tools/mrf_wrf461_oracle": "4.6.1",
+    "tools/myj_wrf461_capture": "4.6.1",
+    "tools/myjpbl_wrf461_oracle": "4.6.1",
+    "tools/myjsfc_wrf461_oracle": "4.6.1",
+    "tools/mynn_gsl_wrf39_oracle": "4.6.1",
+    "tools/mynn_pbl_gsd41_oracle": "4.6.1",
+    "tools/mynn_pbl_wrf461_oracle": "4.6.1",
+    "tools/mynn_sfclay_wrf461_column_oracle": "4.6.1",
+    "tools/mynn_surface_pairing_wrf461_oracle": "4.6.1",
+    "tools/mynn_tkeadvect_oracles.sh": "4.7.1",
+    "tools/mynn_wrf461_oracle": "4.6.1",
+    "tools/mynn_wrf471_port": "4.7.1",
+    "tools/mynn_wrf480_port": "4.8.0",
+    "tools/mynnsfc_wrf480_oracle": "4.8.0",
+    "tools/pxsfclay_wrf461_oracle": "4.6.1",
+    "tools/qnse_wrf461_oracle": "4.6.1",
+    "tools/qnsesfc_wrf461_oracle": "4.6.1",
+    "tools/sfclay_classic_wrf461_oracle": "4.6.1",
+    "tools/sfclay_noftz_check": "4.6.1",
+    "tools/sfclayrev_wrf461_oracle": "4.6.1",
+    "tools/sfclayrev_wrf480_oracle": "4.8.0",
+    "tools/sfgfs_wrf461_oracle": "4.6.1",
+    "tools/shinhong480_oracle": "4.8.0",
+    "tools/shinhong_column_oracle": "4.6.1",
+    "tools/shinhong_wrf461_oracle": "4.6.1",
+    "tools/spp_wrf461_column_oracle": "4.6.1",
+    "tools/spp_wrf461_oracle": "4.6.1",
+    "tools/temf_sfclay_wrf461_oracle": "4.6.1",
+    "tools/temf_wrf461_oracle": "4.6.1",
+    "tools/terrain_drag_wrf471_oracle": "4.7.1",
+    "tools/topo_wind_wrf461_oracle": "4.6.1",
+    "tools/upper_damping_wrf461_oracle": "4.6.1",
+    "tools/uwpbl_wrf461_verify": "4.6.1",
+    "tools/uwpbl_wrf471_oracle": "4.7.1",
+    "tools/ysu_generations_oracle": "4.6.1",
+    "tools/ysu_wrf461_oracle": "4.6.1",
+}
+
 #: Every ledger lane, with its family.
-FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F6": F6_LANES}
+FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
@@ -376,6 +433,13 @@ BUILT_481 = {
     "tools/sms3dtke_wrf471_oracle": "a second tile record from byte-unmodified "
                                     "WRF 4.8.1 (SMS_WRF_RELEASE=4.8.1) beside "
                                     "the 4.7.1 one, same cases (P1c, R3)",
+    "tools/boulac_wrf461_oracle": "a WRF 4.8.1 record (tests/data/oracles/boulac/"
+                                   "wrf481) built against the strict 4.8.1 "
+                                   "wrf.exe's own module_bl_boulac object, beside "
+                                   "the 4.6.1 one (P5a, P1)",
+    "tools/keps_wrf471_oracle": "a WRF 4.8.1 record (tests/data/oracles/keps481, "
+                                 "wrf481.sh) from byte-unmodified 4.8.1 "
+                                 "module_bl_keps.F beside the 4.7.1 one (P5a, P2)",
     "tools/wrf480_solar_replay": "the same calls through the radconst and "
                                  "calc_coszen object code of the strict "
                                  "WRF 4.8.1 serial build (P2, S13 carried "
@@ -383,9 +447,10 @@ BUILT_481 = {
 }
 #: Changed routines a lane reaches only through a branch 4.8.1 did not
 #: change, by lane, with the reason and the sha256 of the routine's 4.8.1
-#: code (comments stripped) the reason was read from.  A hit is inert only
-#: while that code is unchanged, so a later edit to the routine holds the
-#: lane again.  A lane whose every hit is inert is re-pinned; the hits are
+#: code (comments stripped) the reason was read from, and the ledger's own
+#: reason for the hit.  A hit is inert only while both are unchanged, so a
+#: later edit to the routine, or a module-level change in another word it
+#: uses, holds the lane again.  A lane whose every hit is inert is re-pinned; the hits are
 #: kept as ``inert_changed_routines``.
 INERT_HITS = {
     "tools/gd_wrf461_oracle": {
@@ -394,7 +459,22 @@ INERT_HITS = {
                     "lane starts from gdinit's restart = .false. state "
                     "(run_gd.F90:101), where 4.8.0 and 4.8.1 zero the same "
                     "fields"),
+            "hit": "changed",
             "code_sha256_481": "a33a156b184222a0ae37e8518c34657a2f2ef2d83f4746732dc280a7bcbcf01f",
+        },
+    },
+    "tools/upper_damping_wrf461_oracle": {
+        "dyn_em/module_big_step_utilities_em.F:w_damp": {
+            "why": ("the module-level code differs 4.6.1 -> 4.8.1 in two "
+                    "lines: 4.7.1's VPOW/VPOWX guard, #if (RWORDSIZE == 4) -> "
+                    "#ifndef DOUBLE_PRECISION, which picks the same "
+                    "single-precision routines, and the USE list's gfscheme "
+                    "-> gflscheme (4.8.0 GFL); w_damp shares only the word "
+                    "ifndef (its own OPTIMIZE_CFL_TEST guard) and calls "
+                    "neither VPOW nor VPOWX"),
+            "hit": "module-level code of dyn_em/module_big_step_utilities_em.F "
+                   "changed (ifndef)",
+            "code_sha256_481": "28beea2e12cbdfbee30281fa4d9db5c397941ee0511b2a0836b4b69e78304124",
         },
     },
 }
@@ -451,7 +531,7 @@ def build(trees: dict[str, Path]) -> dict:
         hits = {f"{rel}:{name}": pin_changed[rel, name]
                 for rel, name in sorted(exercised & set(pin_changed))}
         inert = {hit: spec for hit, spec in INERT_HITS.get(lane, {}).items()
-                 if hit in hits
+                 if hits.get(hit) == spec["hit"]
                  and _code_sha(index["4.8.1"], hit) == spec["code_sha256_481"]}
         hits = {hit: why for hit, why in hits.items() if hit not in inert}
         hold = FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)

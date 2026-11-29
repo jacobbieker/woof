@@ -98,6 +98,32 @@ def test_the_radiation_lanes_hold_only_for_the_older_sun_or_the_guards():
         assert LEDGER[lane]["verdict"] == "re-pinned 4.8.1", lane
 
 
+def test_the_pbl_lanes_hold_the_schemes_481_changed():
+    # F4: 4.8.1 changes BouLac and k-epsilon (P1, P2: their 4.8.1 records
+    # make boulac_wrf461 and keps_wrf471 built), Shin-Hong (P3) and KIM GWD
+    # (P4).  The older-generation referees of those schemes stay held.
+    for lane in lanes.F4_LANES:
+        assert LEDGER[lane]["family"] == "F4", lane
+    for lane in ("tools/boulac_wrf461_oracle", "tools/keps_wrf471_oracle"):
+        assert LEDGER[lane]["verdict"] == "built 4.8.1", lane
+    for lane, hit in (
+            ("tools/boulac_wrf471_oracle", "phys/module_bl_boulac.F:dissip_bougeault"),
+            ("tools/keps_wrf461_oracle", "phys/module_bl_keps.F:length_bougeault"),
+            ("tools/shinhong_wrf461_oracle", "phys/module_bl_shinhong.F:mixlen"),
+            ("tools/gwdo_kim_wrf480_oracle", "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run")):
+        assert LEDGER[lane]["verdict"] == "held", lane
+        assert hit in LEDGER[lane]["exercised_changed_routines"], lane
+    # w_damp reaches the file's module-level delta only through the word
+    # ifndef (4.7.1's VPOW guard), declared inert.
+    damp = LEDGER["tools/upper_damping_wrf461_oracle"]
+    assert damp["verdict"] == "re-pinned 4.8.1"
+    assert "dyn_em/module_big_step_utilities_em.F:w_damp" in damp["inert_changed_routines"]
+    counts = {}
+    for lane in lanes.F4_LANES:
+        counts[LEDGER[lane]["verdict"]] = counts.get(LEDGER[lane]["verdict"], 0) + 1
+    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 2, "held": 29}  # README
+
+
 def test_an_inert_hit_is_declared_and_still_changed():
     for lane, row in LEDGER.items():
         declared = lanes.INERT_HITS.get(lane, {})

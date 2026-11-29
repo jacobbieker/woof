@@ -2,8 +2,10 @@
 Reuses the repository's checked Fortran expression parser. Unknown statements
 fail generation. Every emitted statement names its upstream line.
 
-Two generations (woof.core.hail, ``hailcast_version``):
+Three generations (woof.core.hail, ``hailcast_version``):
   wrf_461      WRF v4.6.1 phys/module_diag_hailcast.F (upstream/).
+  wrf_481      WRF v4.8.1 phys/module_diag_hailcast.F (upstream_wrf481/):
+               4.6.1 with the icefactor divisor 7. at line 650.
   wrf_39_noaa  The operational HRRR v4 branch, NOAA-EMC/HRRR tag v4.1.21
                (commit 40ee6058c2fc6624cbfbbe8cf1c20c59e6a45827),
                sorc/hrrr_wrfarw.fd/WRFV3.9/phys/module_diag_hailcast.F
@@ -37,6 +39,18 @@ FORMS = {
                         struct="HailColumnWrf39", header="hailcast_wrf39.cuh",
                         title="NOAA-EMC/HRRR v4.1.21 (WRFV3.9) HAILCAST",
                         notice="tools/hail_wrf461/upstream/LICENSE.txt"),
+    # WRF v4.8.1 (tag v4.8.1): byte-for-byte the 4.6.1 file except line 650,
+    # the icefactor ramp's divisor 5. -> 7. (242.155-235.155 K is 7 K wide).
+    # libm="glibc": its intrinsics are the referee libm's words
+    # (woof/core/kernels/hailcast_libm.cuh), so the kernel equals gfortran's
+    # build word for word; the two older forms keep CUDA's libm.
+    "wrf_481": dict(source=Path(__file__).parent/"upstream_wrf481/module_diag_hailcast.F",
+                    pin="21f99c1b9200a18c7ba4b0bdb07fa48941d5e2d3df0c21f55e1792b98ee18920",
+                    lines=(472, 1601), vimp_after=1244,
+                    struct="HailColumnWrf481", header="hailcast_wrf481.cuh",
+                    title="WRF v4.8.1 HAILCAST",
+                    notice="tools/hail_wrf461/upstream/LICENSE.txt",
+                    libm="glibc"),
 }
 def statements(form="wrf_461"):
     f = FORMS[form]; first, last = f["lines"]
@@ -137,7 +151,11 @@ def generate(form="wrf_461"):
                 out.append("if(ifout) { dhails(i)=0; continue; }")
         out.append("}")
     out.append("};")
-    return "\n".join(out)+"\n"
+    text="\n".join(out)+"\n"
+    if f.get("libm")=="glibc":
+        for name in ("pow","exp","log10","log","sin"):
+            text=text.replace("lake_"+name+"(","hailcast_glibc_"+name+"(")
+    return text
 if __name__=="__main__":
     for form, f in FORMS.items():
         (ROOT/"woof/core/kernels"/f["header"]).write_bytes(generate(form).encode())
