@@ -84,6 +84,11 @@ def main(args):
     return 0
 
 
+def _nsrdb_cli(name, args):
+    from woof import solar_nsrdb
+    return getattr(solar_nsrdb, name)(args)
+
+
 def register_cli(sub):
     parser = sub.add_parser("solar", help="irradiance, PVWatts power, ramps, daily energy and NOAA verification")
     commands = parser.add_subparsers(dest="solar_command", required=True)
@@ -102,3 +107,16 @@ def register_cli(sub):
     products.add_argument('--systems', type=Path)
     products.add_argument('--products', help="comma-separated solar slugs; default all")
     products.set_defaults(func=main)
+    nsrdb = commands.add_parser("nsrdb", help="fetch NREL NSRDB irradiance observations at sites (public Icechunk store)")
+    nsrdb.add_argument('--sites', type=Path, required=True, help="CSV with columns name,lat,lon")
+    nsrdb.add_argument('--start', required=True)
+    nsrdb.add_argument('--end', required=True)
+    nsrdb.add_argument('--out', type=Path, required=True)
+    nsrdb.add_argument('--store', default='goes_full_disc_v4')
+    nsrdb.set_defaults(func=lambda a: _nsrdb_cli("cli_nsrdb", a))
+    score = commands.add_parser("score", help="score a woof-solar.series.v1 model series against observations")
+    score.add_argument('--model', type=Path, required=True)
+    score.add_argument('--obs', type=Path, required=True)
+    score.add_argument('--out', type=Path, required=True)
+    score.add_argument('--mode', choices=('instant', 'interval_mean'))
+    score.set_defaults(func=lambda a: _nsrdb_cli("cli_score", a))
