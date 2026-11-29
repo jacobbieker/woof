@@ -576,6 +576,7 @@ def resolve_physics(
     """
 
     from . import engine_registry
+    from .solar_sites import SOLAR_KEYS, requested as solar_requested, solar_value
 
     table = load_table()
     options = table["options"]
@@ -618,6 +619,14 @@ def resolve_physics(
                                               f"{key}=true or false"))
             else:
                 recorded[key] = value
+        elif key in SOLAR_KEYS:
+            # Hex's own output switches (woof.hex.solar_sites): recorded,
+            # never handed to the engine, whose RunConfig has no such field.
+            typed, refused = solar_value(key, value)
+            if refused is not None:
+                refusals.append(OptionRefusal(key, value, *refused))
+                continue
+            recorded[key] = typed
         elif key in owned:
             refusals.append(OptionRefusal(
                 key, value, str(table["engine_selectors"]["seam_owned_reason"]),
@@ -859,6 +868,17 @@ def resolve_physics(
             if profile is not None:
                 backend = profile["backend_row"]
                 notes.extend(engine_notes)
+    solar = solar_requested(recorded)
+    if solar and not refusals and seam != "engine":
+        for key in solar:
+            refusals.append(OptionRefusal(
+                key, recorded[key],
+                "it reads the engine driver's per-step surface fields, and "
+                f"this selection runs on the {seam} seam, which carries no "
+                "such driver",
+                "add --physics swint_opt=1 (WRF's every-step shortwave; or "
+                "swint_opt=0 to hold it between radiation calls), which runs "
+                "the selection on the engine's generic seam"))
 
     if refusals:
         raise PhysicsSelectionRefusal(refusals, context=name)

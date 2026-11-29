@@ -506,7 +506,7 @@ PRODUCT_COUNT_BASIS = (
 OUTPUT_KEYS: frozenset[str] = frozenset(
     {"formats", "icechunk_store", "preset", "history_vars", "history_drop",
      "hub_wind", "hub_heights_m", "hub_sample_interval_s", "hub_sites",
-     "windfarm_turbines",
+     "windfarm_turbines", "solar_sites",
      "async_checkpoints", "history_queue_depth",
      "icechunk_delete_after_commit", "icechunk_domains",
      "full_history_interval_s", "between_preset", "between_history_add"})
@@ -722,6 +722,10 @@ def output_key_rows(*, tree_wide: bool = True):
                "CSV of turbines (name, lat, lon, hub_height_m, "
                "rotor_diameter_m, turbine_type) whose power, thrust and "
                "rotor-equivalent wind are diagnosed every step."),
+        KeyRow("solar_sites", "string", None,
+               "CSV of PV systems (name, lat, lon, dc_kw, ...; "
+               "woof.solarfarm.system.read_sites) whose irradiance is sampled "
+               "every step and converted to PV power (non-WRF)."),
         KeyRow("async_checkpoints", "boolean", True,
                "Write checkpoints in the background from a pinned snapshot "
                "(default); false writes them synchronously.  Tree-wide; "
@@ -889,6 +893,61 @@ def parse_windfarm_power(table, *, source: str = "<config>", base_dir=None
     return WindfarmPowerRequest(turbines=turbines, source=str(path))
 
 
+class SolarSitesConfigError(ValueError):
+    """An ``[output] solar_sites`` value the diagnostic cannot honour."""
+
+
+@dataclass(frozen=True)
+class SolarSitesRequest:
+    """The validated ``[output] solar_sites`` of one domain.
+
+    PINNED: ``systems`` is the file's rows in file order, each a
+    :class:`woof.solarfarm.system.PVSystem` (plain floats, strings and
+    booleans, so ``dataclasses.asdict`` serialises it unchanged); names
+    are unique.  ``source`` is the resolved file path.  The diagnostic it
+    drives (:mod:`woof.core.solar_sites_diag`) is NOT WRF: WRF has no PV
+    conversion.
+    """
+
+    systems: tuple = ()
+    source: str | None = None
+
+    def spelling(self) -> str:
+        return f"solar_sites={len(self.systems)}"
+
+
+def parse_solar_sites(table, *, source: str = "<config>", base_dir=None
+                      ) -> SolarSitesRequest | None:
+    """``[output] solar_sites`` of one table, or ``None`` (off).
+
+    Off unless asked; the CSV is read and validated at config time by
+    :func:`woof.solarfarm.system.read_sites`, imported only when the key is
+    present.
+    """
+    if "solar_sites" not in table:
+        return None
+    value = table["solar_sites"]
+    if not isinstance(value, str) or not value.strip():
+        raise SolarSitesConfigError(
+            f"[output] solar_sites of {source} must be the path of a PV "
+            f"system CSV, got {value!r}.  Delete the key to turn the "
+            "solar-site diagnostic off.")
+    found, candidates = _beside_config(value.strip(), base_dir)
+    if found is None:
+        raise SolarSitesConfigError(
+            f"[output] solar_sites of {source} names {value!r}, which is "
+            f"not a file (looked at {[str(c) for c in candidates]}).  "
+            "solar_sites is a CSV with at least the header name, lat, lon, "
+            "dc_kw (woof.solarfarm.system.read_sites).")
+    from woof.solarfarm import read_sites
+    try:
+        systems = read_sites(found)
+    except ValueError as err:
+        raise SolarSitesConfigError(
+            f"[output] solar_sites of {source}: {err}") from None
+    return SolarSitesRequest(systems=tuple(systems), source=str(found))
+
+
 #: How many dropped names the plan-time warning spells out before it
 #: switches to a count.  See :meth:`HistorySelection.warn_lost_products`.
 _NAMED_DROP_LIMIT = 12
@@ -1028,6 +1087,10 @@ class HistorySelection:
     #: identity and public-document walk pops it when ``None``, so an
     #: [output] block that does not ask keeps its pre-feature bytes.
     windfarm_power: WindfarmPowerRequest | None = None
+    #: The PV solar-site diagnostic (``[output] solar_sites``), or ``None``
+    #: (the default); ``hub_wind``'s law (output only, popped from every
+    #: identity and public-document walk when ``None``).
+    solar_sites: SolarSitesRequest | None = None
 
     #: ``[output] async_checkpoints`` as written, or ``None`` (unset: the
     #: asynchronous default).  DELIBERATELY NOT A FIELD: it chooses how a
@@ -1282,6 +1345,8 @@ class HistorySelection:
             hub_wind=parse_hub_wind(table, source=source, base_dir=base_dir),
             windfarm_power=parse_windfarm_power(table, source=source,
                                                 base_dir=base_dir),
+            solar_sites=parse_solar_sites(table, source=source,
+                                          base_dir=base_dir),
         )
         if async_checkpoints is not None:
             object.__setattr__(selection, "async_checkpoints",
@@ -1402,6 +1467,8 @@ class HistorySelection:
             parts.append(self.hub_wind.spelling())
         if self.windfarm_power is not None:
             parts.append(self.windfarm_power.spelling())
+        if self.solar_sites is not None:
+            parts.append(self.solar_sites.spelling())
         return " ".join(parts)
 
     def product_cost(self) -> tuple[int, int, bool]:
@@ -1667,11 +1734,14 @@ __all__ = [
     "WINDFARM_STRUCTURAL_EXEMPT",
     "WindfarmConfigError",
     "WindfarmPowerRequest",
+    "SolarSitesConfigError",
+    "SolarSitesRequest",
     "QUICKLOOK_UNFORCED_FIELDS",
     "QuickLookSelection",
     "STATIC_FRAME_ATTR",
     "lost_products",
     "parse_hub_wind",
     "parse_windfarm_power",
+    "parse_solar_sites",
     "resolve",
 ]

@@ -460,9 +460,23 @@ def test_every_registered_source_resolves_latest_or_says_what_it_lacks():
         # The window a bare [fetch] opens: the route's first published
         # lead (the GEFSv12 reforecast publishes no f000).
         first = fetch_routes.first_published_lead(source)
+        # A route that declares a selector with no default (HAFS: the ATCF
+        # storm ID) cannot name an object without one, so the question is
+        # asked with a value of the declared shape.
+        route = fetch_routes.table_route(source)
+        required = {key: row for key, row in (route.parameters or {}).items()
+                    if "default" not in row} if route is not None else {}
+        examples = {"STORM": "09l"}
+        assert set(required) <= set(examples), (
+            f"{source} declares required selectors {sorted(required)}; "
+            "give this gate an example value of the declared pattern")
+        for key, row in required.items():
+            assert re.fullmatch(row["pattern"], examples[key]), (source, key)
+        parameters = ",".join(f"{key}={examples[key]}" for key in required) or None
         try:
             cycle = fetch.resolve_latest_cycle(
-                source, first, start_hour=first, now=now, probe=lambda url: True)
+                source, first, start_hour=first, now=now,
+                probe=lambda url: True, source_parameters=parameters)
         except ValueError as refusal:
             route = fetch_routes.table_route(source)
             if (route is not None and route.publication_eras

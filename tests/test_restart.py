@@ -3242,9 +3242,22 @@ def _member_names(path) -> list[str]:
 #: dropping that key recovers the previous pair (_PRE_FQ13_*), and every
 #: older reconstruction unwinds it (_digest_without_config_keys
 #: unwind_pd_west_courant).
+#:
+#: RE-PINNED for WRF 4.8.1 P1b's mu_relax_generation echo key (350a63746): the
+#: root and the nested child both carry it at the default "wrf_481", so both
+#: digests move.  The attribution is
+#: test_the_checkpoint_pins_moved_for_the_mu_relax_generation_key_and_nothing_else:
+#: dropping that key recovers the previous pair (_PRE_MU_RELAX_*), and every
+#: older reconstruction unwinds it (_digest_without_config_keys
+#: unwind_mu_relax).
 _LIFECYCLE_FREE_ROOT_DIGEST = \
-    "2d637847c4530551e68477c4d4d14bea92dde6e43a33c521acc81ecb600f2941"
+    "707034f8b71e59f80a143f3afeac27cc9d091f0545483b28d5da70434f8ae543"
 _LIFECYCLE_FREE_CHILD_DIGEST = \
+    "7c403b509e7d8cba83c36df74c1b72631ad4d92ef585e0d7a94e629a4d0f324d"
+#: The pair above before WRF 4.8.1 P1b's mu_relax_generation echo key.
+_PRE_MU_RELAX_ROOT_DIGEST = \
+    "2d637847c4530551e68477c4d4d14bea92dde6e43a33c521acc81ecb600f2941"
+_PRE_MU_RELAX_CHILD_DIGEST = \
     "06f963868073e95cbd7f50c0e561d3df8affb6e53d5210b017d3ae9e3c690e75"
 #: The pair above before the hailcast_version header key.
 _PRE_HAILCAST_VERSION_ROOT_DIGEST = \
@@ -3351,7 +3364,8 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
                                 unwind_hailcast=True,
                                 unwind_nest_archive=True,
                                 unwind_hailcast_version=True,
-                                unwind_pd_west_courant=True) -> str:
+                                unwind_pd_west_courant=True,
+                                unwind_mu_relax=True) -> str:
     """The canonical member digest as it would read WITHOUT ``keys``.
 
     Same construction as :func:`_canonical_member_digest`, with exactly
@@ -3387,6 +3401,10 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
     specified or nested domain with moist_adv_opt == 1 writes at its
     correct-mode default True.
 
+    ``unwind_mu_relax`` (default on: every digest this reconstructs
+    predates WRF 4.8.1 P1b, 350a63746) drops ``mu_relax_generation`` from the
+    echo, which a domain writes at its default ``wrf_481``.
+
     ``algorithm_overrides`` reconstructs a declared scheme identity move
     (``physics_setup.algorithms``) the same way: the named components take
     their previous identity and the fingerprint is recomputed; nothing
@@ -3414,6 +3432,8 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
             header["config"].pop("nest_accumulation_archive", None)
         if unwind_pd_west_courant:
             header["config"].pop("pd_adv_west_courant", None)
+        if unwind_mu_relax:
+            header["config"].pop("mu_relax_generation", None)
         for key, value in (config_overrides or {}).items():
             assert key in header["config"], key
             header["config"][key] = value
@@ -3652,12 +3672,11 @@ def test_the_checkpoint_pins_moved_for_the_pd_west_courant_key_and_nothing_else(
         tmp_path, source, start + timedelta(seconds=3600))
     child_path = next(p for p in tmp_path.glob("gpuwmrst_d02_*.npz"))
     for path, old_digest, current_digest in (
-            (root_path, _PRE_FQ13_ROOT_DIGEST, _LIFECYCLE_FREE_ROOT_DIGEST),
+            (root_path, _PRE_FQ13_ROOT_DIGEST, _PRE_MU_RELAX_ROOT_DIGEST),
             (child_path, _PRE_FQ13_CHILD_DIGEST,
-             _LIFECYCLE_FREE_CHILD_DIGEST)):
+             _PRE_MU_RELAX_CHILD_DIGEST)):
         assert restart.read_restart_header(path)["config"][
             "pd_adv_west_courant"] is True
-        assert _canonical_member_digest(path) == current_digest
         assert current_digest != old_digest
         assert _digest_without_config_keys(
             path, (), unwind_hailcast=False, unwind_nest_archive=False,
@@ -3667,6 +3686,40 @@ def test_the_checkpoint_pins_moved_for_the_pd_west_courant_key_and_nothing_else(
             path, ("pd_adv_west_courant",), unwind_hailcast=False,
             unwind_nest_archive=False, unwind_hailcast_version=False,
             unwind_pd_west_courant=False) == old_digest
+
+
+def test_the_checkpoint_pins_moved_for_the_mu_relax_generation_key_and_nothing_else(
+        monkeypatch, tmp_path):
+    """WRF 4.8.1 P1b's echo key moved the echoes, not the format.
+
+    Dropping exactly mu_relax_generation from the current checkpoints must
+    land on the previous pair; anything else that moved leaves the
+    reconstruction short.
+    """
+    source, start = _sealed_tree_fixture(
+        monkeypatch, forcing_count=2, run_seconds=3600.0, payload_seed=31,
+        run_overrides=_PINNED_UNDER_MEASURED_CLOCK)
+    root_path = restart.write_tree_restart(
+        tmp_path, source, start + timedelta(seconds=3600))
+    child_path = next(p for p in tmp_path.glob("gpuwmrst_d02_*.npz"))
+    for path, old_digest, current_digest in (
+            (root_path, _PRE_MU_RELAX_ROOT_DIGEST,
+             _LIFECYCLE_FREE_ROOT_DIGEST),
+            (child_path, _PRE_MU_RELAX_CHILD_DIGEST,
+             _LIFECYCLE_FREE_CHILD_DIGEST)):
+        assert restart.read_restart_header(path)["config"][
+            "mu_relax_generation"] == "wrf_481"
+        assert _canonical_member_digest(path) == current_digest
+        assert current_digest != old_digest
+        assert _digest_without_config_keys(
+            path, (), unwind_hailcast=False, unwind_nest_archive=False,
+            unwind_hailcast_version=False, unwind_pd_west_courant=False,
+            unwind_mu_relax=False) == current_digest
+        assert _digest_without_config_keys(
+            path, ("mu_relax_generation",), unwind_hailcast=False,
+            unwind_nest_archive=False, unwind_hailcast_version=False,
+            unwind_pd_west_courant=False, unwind_mu_relax=False
+        ) == old_digest
 
 
 def test_the_checkpoint_pins_moved_for_the_moist_cq_default_and_nothing_else(

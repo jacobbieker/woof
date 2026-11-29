@@ -24,7 +24,7 @@ haildt) and the window.
 
 Words.  ``WOOF_HEX_HAILCAST``: unset or ``auto`` = on where the mesh has cells finer than 4 km (nothing is built
 on a coarser mesh); ``0``/``off`` = none of these fields; ``1``/``on`` = HAILCAST in every cell whatever its size.
-``WOOF_HEX_HAILCAST_VERSION``: ``wrf_39_noaa`` (default, HRRR v4's stone model) or ``wrf_461``.
+``WOOF_HEX_HAILCAST_VERSION``: ``wrf_39_noaa`` (default, HRRR v4's stone model), ``wrf_461`` or ``wrf_481``.
 
 Multi-rank runs (same-host thread or process ranks, ``halo`` set).  Each rank counts its owned cells; the 3x3
 neighbourhood reads the previous step's mask and count of halo cells from their owners (one halo exchange of the two
@@ -57,16 +57,24 @@ HAILDT = 60.0
 #: WRF/HRRR: a column is integrated once an updraft of 10 m/s has persisted longer than this (s).
 DURATION_S = 900.0
 #: hailcast_version -> woof kernel (woof.core.hail.HAILCAST_KERNELS).
-KERNELS = {"wrf_39_noaa": "hailcast_columns_wrf39", "wrf_461": "hailcast_columns"}
+KERNELS = {"wrf_39_noaa": "hailcast_columns_wrf39", "wrf_461": "hailcast_columns",
+           "wrf_481": "hailcast_columns_wrf481"}
 DEFAULT_VERSION = "wrf_39_noaa"
 #: The woof files whose stone model and PSD were checked against WRF's and HRRR's Fortran (woof fix/hailcast
 #: 7bb4db932d; the same bytes in gpuwm 2.9.12, 3.0.3 and 3.0.4).  THE BREAKAGE THIS PREVENTS: an installed woof
 #: whose stone model differs would write hail sizes no Fortran comparison stands behind, under the same names.
+#: hail.cu re-pinned and hailcast_wrf481.cuh / hailcast_libm.cuh added by the WRF 4.8.1 P6 port (the
+#: hailcast_columns_wrf481 entry, word for word with WRF 4.8.1's Fortran in exact mode; the two older
+#: stone models' bytes are unchanged), with the glibc headers wrf_481's intrinsics compile from.
 SHARED_SHA256 = {
-    "hail.cu": "eaa6302d020f5c8b",
+    "hail.cu": "3a295ebc45f0a952",
     "hailcast_support.cuh": "a6b82a22fc3d4a80",
     "hailcast_wrf.cuh": "4cf483057a46b815",
     "hailcast_wrf39.cuh": "1057e2bde6bebbc2",
+    "hailcast_wrf481.cuh": "f3acee877f6aecb2",
+    "hailcast_libm.cuh": "557019115aba6e0a",
+    "glibc_flt32.cuh": "a8676c8fe5c52073", "glibc_flt32_extra.cuh": "aaec88d638b359b6",
+    "glibc_flt64.cuh": "a14aff39d4acc74d", "glibc_trig_flt32.cuh": "bbdb54c85d361d20",
 }
 HAILCAST_FIELDS = ("HAILCAST_DIAM_MAX", "HAILCAST_DIAM_MEAN", "HAILCAST_DIAM_STD",
                    *(f"HAILCAST_DHAIL{i}" for i in range(1, 6)))
