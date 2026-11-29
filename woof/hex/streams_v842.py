@@ -444,7 +444,7 @@ def _all_packages() -> frozenset[str]:
     from .mpasdiag.nwp_diag_v842 import PACKAGE as NWP_PACKAGE
     from .mpasdiag.plevel_diag_v842 import P_PACKAGE, Z_PACKAGE
     from .mpasdiag.acc_diag_v842 import PREC_PACKAGE, TEND_PACKAGE
-    from .mpasdiag.afwa_diag_v842 import SELECTORS as AFWA_PACKAGES
+    from .mpasdiag.afwa_diag_v842 import PACKAGES as AFWA_PACKAGES
     from .mpasdiag.reduction_diag_v842 import PACKAGES as REDUCTION_PACKAGES
     from .mpasdiag.lightning_diag_v842 import PACKAGES as LIGHTNING_PACKAGES
     from .mpasdiag.hailcast_diag_v842 import PACKAGE as HAILCAST_PACKAGE

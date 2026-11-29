@@ -244,3 +244,22 @@ def test_aerosol_initialization_matches_recorded_wrf_words():
     ws=cp.empty(512*42*32,cp.float64)
     get_kernel('mskf_aerosol_replay','mskf_aero_constants')((1,),(32,),(got,ws))
     np.testing.assert_array_equal(got.get().view('u8'),ref.view('u8'))
+
+
+def test_source_pin_is_the_wrf481_manifest_digest_of_every_file():
+    import json
+    pin = json.loads(Path('tools/mskf_wrf461_oracle/source-pin.json').read_text())
+    man = json.loads(Path('tools/wrf481_source/source-v4.8.1.json').read_text())
+    assert pin['native_version'] == 'WRF v4.8.1'
+    assert pin['native_commit'] == man['commit']
+    files = man['files']
+    assert pin['source_sha256'] == files['phys/module_cu_mskf.F']['sha256']
+    # the retained column oracle was built from 4.6.1; the source is unchanged
+    assert pin['source_sha256'] == files['phys/module_cu_mskf.F']['sha256_v4.8.0']
+    recorded = Path('tests/data/oracles/mskf/source-sha256.txt').read_text()
+    assert pin['source_sha256'] in recorded
+    for dep in pin['dependency_sources']:
+        row = files['phys/' + dep['file']]
+        assert dep['sha256'] == row['sha256'] == row['sha256_v4.8.0']
+        assert '/v4.8.1/' in dep['url']
+        assert dep['sha256'] in recorded or dep['file'] == 'module_cu_kfeta.F'

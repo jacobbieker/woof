@@ -396,4 +396,27 @@ __global__ void uh_smooth_max(
   }
 }
 
+// WRF's boundary copies after the smoother (:7541-7557), x then y, on up to
+// four (ny, nx) maxima in one launch (count of t0..t3 used): t(y,0) =
+// t(y,1) for every row and then t(0,x) = t(1,x) for every column, so t(0,0)
+// ends as t(1,1).  Each thread stores one boundary element and reads only
+// row 1 / column 1 words at x, y >= 1, which no thread stores.
+__global__ void uh_edge_copies(
+    real* __restrict__ t0, real* __restrict__ t1, real* __restrict__ t2,
+    real* __restrict__ t3, const int count, const int ny, const int nx) {
+  const int at = blockIdx.x * blockDim.x + threadIdx.x;
+  const int per = ny - 1 + nx;
+  if (at >= per * count) return;
+  const int which = at / per;
+  const int r = at - which * per;
+  real* t = which == 0 ? t0 : which == 1 ? t1 : which == 2 ? t2 : t3;
+  if (r < ny - 1) {
+    const int y = r + 1;
+    t[y * nx] = t[y * nx + 1];
+  } else {
+    const int x = r - (ny - 1);
+    t[x] = t[nx + (x == 0 ? 1 : x)];
+  }
+}
+
 }  // extern "C"

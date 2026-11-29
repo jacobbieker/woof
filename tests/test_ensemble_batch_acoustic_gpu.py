@@ -24,6 +24,7 @@ def _pack_physical(members, *, moist=False, mapped=False, boundary="periodic",
     from woof.verify.npref import random_acoustic_state
     from woof.core.acoustic import WRF_EXACT
     from woof.ensemble.batch_diagnostics import diagnostics_specs
+    from woof.ingest.lateral_bc import MU_RELAX_SLOT, mu_relaxation_held
     # The force-time mass halo exists only in the strict scratch inventory.
     mu_halo = bool(mu_halo and WRF_EXACT)
 
@@ -65,6 +66,12 @@ def _pack_physical(members, *, moist=False, mapped=False, boundary="periodic",
             from woof.core.dycore import WRF_MU_HALO_SLOT
             halo = state.scratch((ny, nx), WRF_MU_HALO_SLOT)
             halo[...] = state.mup + np.float32(13.25 * (member + 1))
+        if mu_relaxation_held(cfg):
+            # WRF 4.8.1's held lateral MU relaxation, read by every stage's
+            # mass update: distinct nonzero words per member.
+            held = state.scratch((ny, nx), MU_RELAX_SLOT)
+            held[...] = cp.asarray(np.random.default_rng(907 + member).uniform(
+                -0.5, 0.5, (ny, nx)).astype(np.float32))
         shapes = state_array_shapes(cfg)
         extras = diagnostics_specs(cfg)
         arrays = {name: cp.asnumpy(getattr(state, name)) for name in shapes}
@@ -87,6 +94,8 @@ def _pack_physical(members, *, moist=False, mapped=False, boundary="periodic",
     if mu_halo:
         from woof.core.dycore import WRF_MU_HALO_SLOT
         slots.append(WRF_MU_HALO_SLOT)
+    if mu_relaxation_held(cfg):
+        slots.append(MU_RELAX_SLOT)
     shared = tuple(sorted(SHARED_STATE_CANDIDATES & state_array_shapes(cfg).keys()))
     packed = BatchedDomainState.from_prepared(
         prepared, array_module=cp, available_bytes=2**30,

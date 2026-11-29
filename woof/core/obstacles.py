@@ -109,6 +109,28 @@ def layer_heights(state) -> np.ndarray:
     return phb / c.G - ht[None]
 
 
+def _solid_cells(morph, z_w, cfg, ring):
+    """``(phi, solid, keep)``: each layer's building fraction, the solid
+    mask (float 0/1) and the kept (non-ring) columns, None when no ring."""
+    nzp1, ny, nx = z_w.shape
+    nz = nzp1 - 1
+    if morph.shape != (ny, nx):
+        raise ValueError(f"buildings product is {morph.shape}, the domain "
+                         f"mass grid is {(ny, nx)}")
+    phi = np.zeros((nz, ny, nx))
+    for k in range(nz):
+        phi[k] = morph.solid_fraction(z_w[k], z_w[k + 1])
+    ring_y, ring_x = (ring, ring) if np.isscalar(ring) else ring
+    keep = None
+    if ring_y > 0 or ring_x > 0:
+        keep = np.zeros((ny, nx), bool)
+        keep[ring_y:ny - ring_y, ring_x:nx - ring_x] = True
+        phi *= keep[None]
+    phi = np.clip(phi, 0.0, 1.0)
+    solid = (phi >= float(cfg.obstacle_solid_fraction)).astype(np.float64)
+    return phi, solid, keep
+
+
 def build_coefficients(morph, z_w, cfg, *, periodic_x: bool,
                        periodic_y: bool, ring=0):
     """Host face coefficients from a morphology and level heights.
@@ -122,21 +144,9 @@ def build_coefficients(morph, z_w, cfg, *, periodic_x: bool,
     """
     nzp1, ny, nx = z_w.shape
     nz = nzp1 - 1
-    if morph.shape != (ny, nx):
-        raise ValueError(f"buildings product is {morph.shape}, the domain "
-                         f"mass grid is {(ny, nx)}")
+    phi, solid, keep = _solid_cells(morph, z_w, cfg, ring)
     dz = np.diff(z_w, axis=0)
-    phi = np.zeros((nz, ny, nx))
-    for k in range(nz):
-        phi[k] = morph.solid_fraction(z_w[k], z_w[k + 1])
-    ring_y, ring_x = (ring, ring) if np.isscalar(ring) else ring
-    trimmed = ring_y > 0 or ring_x > 0
-    if trimmed:
-        keep = np.zeros((ny, nx), bool)
-        keep[ring_y:ny - ring_y, ring_x:nx - ring_x] = True
-        phi *= keep[None]
-    phi = np.clip(phi, 0.0, 1.0)
-    solid = (phi >= float(cfg.obstacle_solid_fraction)).astype(np.float64)
+    trimmed = keep is not None
     # Frontal area density of the open (porous) part: the cell's frontal
     # area index spread over its building volume profile.
     volume = (phi * dz).sum(axis=0)
@@ -247,6 +257,7 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
 
     if not getattr(cfg, "obstacle_opt", 0):
         state._obstacles = None
+        state._obstacle_heat = None
         return None
     digest = None
     if morph is None:
@@ -270,8 +281,9 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
             f"with (sha256 {digest} != {expected})")
     periodic_x = not (cfg.open_x or cfg.specified or cfg.nested)
     periodic_y = not (cfg.open_y or cfg.specified or cfg.nested)
+    z_w = layer_heights(state)
     fu, fv, fw, receipt = build_coefficients(
-        morph, layer_heights(state), cfg, periodic_x=periodic_x,
+        morph, z_w, cfg, periodic_x=periodic_x,
         periodic_y=periodic_y, ring=_boundary_ring(cfg))
     counts = (fu[0].size, fv[0].size, fw[0].size)
     # product_sha256 is the bytes of the product this domain loaded (None
@@ -279,10 +291,18 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     # (woof.io.restart.physics_setup_identity).
     receipt.update(sources=list(getattr(morph, "sources", ())),
                    option=int(cfg.obstacle_opt), product_sha256=digest)
+    state._obstacle_heat = None
     if sum(counts) == 0:
         state._obstacles = None
         state._obstacles_receipt = receipt
         return None
+    if getattr(cfg, "obstacle_heat_opt", 0):
+        cells = build_heat_cells(
+            morph, z_w, cfg, periodic_x=periodic_x, periodic_y=periodic_y,
+            ring=_boundary_ring(cfg))
+        receipt["heat"] = cells.receipt
+        if cells.count:
+            state._obstacle_heat = cells.upload()
     cat = lambda n: cp.asarray(np.concatenate([fu[n], fv[n], fw[n]]))
     faces = ObstacleFaces(face=cat(0), a=cat(1), b=cat(2), counts=counts,
                           receipt=receipt)
@@ -328,5 +348,137 @@ def apply(state, cfg, ru, rv) -> None:
         state.rw_t))
 
 
-__all__ = ["KARMAN", "OBSTACLE_OPTIONS", "ObstacleFaces", "apply", "attach",
-           "build_coefficients", "layer_heights"]
+# ---- Heat exchange (obstacle_heat_opt = 1) ---------------------------------
+
+#: The surfaces of one heated cell, in the kernel's order: the facades to
+#: the -x, +x, -y and +y sides, then the roof below.
+HEAT_FACES = ("x-", "x+", "y-", "y+", "roof")
+
+
+@dataclass
+class HeatCells:
+    """The fluid cells that exchange heat with obstacle surfaces.
+
+    ``cell`` holds flat mass-grid indices ``(k*ny + j)*nx + i``; ``ts`` the
+    surface temperatures (K), five per cell in :data:`HEAT_FACES` order, 0
+    where that side has no surface; ``dz`` the cell's base-state layer
+    thickness.  The host arrays are the truth: edit ``ts`` (an idealised
+    case heating one wall) and call :meth:`upload`.
+    """
+
+    cell: np.ndarray
+    ts: np.ndarray
+    dz: np.ndarray
+    receipt: dict = field(default_factory=dict)
+    device: tuple | None = None
+    #: A device (count, 5) array the kernel writes each face's flux into
+    #: (W m-2, BEP's sign: positive into the surface) when set.
+    flux_out: object = None
+
+    @property
+    def count(self) -> int:
+        return int(self.cell.size)
+
+    def upload(self) -> "HeatCells":
+        import cupy as cp
+        self.device = (cp.asarray(self.cell.astype(np.int32)),
+                       cp.asarray(np.ascontiguousarray(self.ts, np.float32)),
+                       cp.asarray(self.dz.astype(np.float32)))
+        return self
+
+
+def build_heat_cells(morph, z_w, cfg, *, periodic_x: bool, periodic_y: bool,
+                     ring=0) -> HeatCells:
+    """Host list of heated cells: fluid cells with a solid neighbour across
+    an x or y face (a facade) or directly below (a roof).
+
+    The ground, ceilings under overhangs and the sub-grid facades inside
+    porous cells exchange nothing.  Facades take
+    ``cfg.obstacle_wall_temperature``, roofs ``cfg.obstacle_roof_temperature``.
+    """
+    nzp1, ny, nx = z_w.shape
+    _, solid, _ = _solid_cells(morph, z_w, cfg, ring)
+    dz = np.diff(z_w, axis=0)
+    fluid = solid == 0
+    sides = np.stack([
+        _shift(solid, -1, 2, periodic_x), _shift(solid, 1, 2, periodic_x),
+        _shift(solid, -1, 1, periodic_y), _shift(solid, 1, 1, periodic_y),
+        _shift(solid, -1, 0, False)], axis=-1) > 0
+    sides &= fluid[..., None]
+    hit = sides.any(axis=-1)
+    cell = np.flatnonzero(hit.ravel())
+    faces = sides.reshape(-1, len(HEAT_FACES))[cell]
+    temperature = np.array([cfg.obstacle_wall_temperature] * 4
+                           + [cfg.obstacle_roof_temperature], np.float64)
+    ts = np.where(faces, temperature[None], 0.0).astype(np.float32)
+    dzc = dz.ravel()[cell].astype(np.float32)
+    k = cell // (ny * nx)
+    layer = dz.ravel()[cell]
+    wall_x = float((faces[:, 0:2].sum(axis=1) * layer).sum()) * cfg.dy
+    wall_y = float((faces[:, 2:4].sum(axis=1) * layer).sum()) * cfg.dx
+    receipt = dict(
+        heated_cells=int(cell.size),
+        facade_faces=int(faces[:, :4].sum()), roof_faces=int(faces[:, 4].sum()),
+        facade_area_m2=float(wall_x + wall_y),
+        roof_area_m2=float(faces[:, 4].sum() * cfg.dx * cfg.dy),
+        wall_temperature_k=float(cfg.obstacle_wall_temperature),
+        roof_temperature_k=float(cfg.obstacle_roof_temperature),
+        levels=[int(k.min()), int(k.max())] if cell.size else [])
+    return HeatCells(cell=cell.astype(np.int32), ts=ts, dz=dzc,
+                     receipt=receipt)
+
+
+@cuda_cache(maxsize=None)
+def _heat_module():
+    from woof.core.kernels import load_module_no_ftz
+    return load_module_no_ftz("obstacle_heat", no_fmad=True)
+
+
+def apply_heat(state, cfg) -> None:
+    """Add the obstacle surfaces' sensible heat to this RK stage's
+    ``rth_t`` (after the stage's advection; see the kernel's header)."""
+    if not getattr(cfg, "obstacle_heat_opt", 0):
+        return
+    cells = getattr(state, "_obstacle_heat", False)
+    if cells is False:
+        attach(state, cfg)
+        cells = state._obstacle_heat
+    if cells is None:
+        return
+    nz, ny, nx = state.p.shape
+    cell, ts, dzc = cells.device
+    thb = state.thb
+    theta_m = bool(getattr(state, "use_theta_m", 0)) and state.qv is not None
+    qv = state.qv if theta_m else state.thp
+    divides = bool(state.has_msf)
+    flux_out = cells.flux_out
+    _heat_module().get_function("obstacle_heat")(
+        ((cells.count + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
+            np.int32(cells.count), np.int32(nx), np.int32(ny),
+            np.int32(thb.ndim == 3), np.int32(theta_m),
+            np.float32(cfg.dx), np.float32(cfg.dy), np.float32(cfg.dt),
+            np.float32(cfg.obstacle_wall_z0), cell, ts, dzc, thb, state.thp,
+            qv, state.p, state.alt, state.u, state.v, state.dnw, state.msft,
+            np.int32(divides), state.rth_t,
+            0 if flux_out is None else flux_out))
+
+
+def heat_flux_probe(kind, dz, z0, ua, va, pt, ps, da, dt):
+    """The kernel's two BEP flux laws on device, element by element (the
+    Fortran oracle test): kind 0 = flux_wall, 1 = flux_flat (W m-2)."""
+    import cupy as cp
+    arrays = [cp.asarray(np.ascontiguousarray(a, np.float32))
+              for a in (dz, z0, ua, va, pt, ps, da, dt)]
+    kind = cp.asarray(np.ascontiguousarray(kind, np.int32))
+    n = int(kind.size)
+    out = cp.zeros(n, cp.float32)
+    _heat_module().get_function("obstacle_heat_flux_probe")(
+        ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
+        (np.int32(n), kind, *arrays, out))
+    return cp.asnumpy(out)
+
+
+__all__ = ["HEAT_FACES", "HeatCells", "KARMAN", "OBSTACLE_OPTIONS",
+           "ObstacleFaces", "apply", "apply_heat", "attach",
+           "build_coefficients", "build_heat_cells", "heat_flux_probe",
+           "layer_heights"]

@@ -16,6 +16,7 @@ from woof.core.mp_column_schemes import (SIX_MASS_TABLE_SCHEMES,
                                          TABLE_SCHEMES)
 from woof.ensemble.batch_kernel import KernelSpec, PointerSpec, prepare_batch_kernel_launch
 from woof.ensemble.batch_state import BatchedDomainState, BatchStateUnsupported
+from woof.ingest.lateral_bc import MU_RELAX_SLOT, mu_relax_mode
 from woof.microphysics_schemes import mass_loading_species as _mass_loading_species
 
 _THREADS = 256
@@ -252,7 +253,10 @@ def prepare_acoustic_substep_launch(state, cfg, dtau, coefficients, *, mudf=None
     uv_later = bindings.bind("advance_uv", uv_prefix + (_F32(cfg.smdiv),) + uv_suffix,
                              uv_pointers, uv_grid)
 
-    mu_head = _fields(state, "u_pp v_pp u v mup mu_pp") + (mu_old, state.rmu_t, mudf_arg)
+    mode = mu_relax_mode(cfg)
+    mu_relax = ((state.scratch((ny, nx), MU_RELAX_SLOT), _I32(1)) if mode == 1
+                else (state.rmu_t, _I32(mode)))
+    mu_head = _fields(state, "u_pp v_pp u v mup mu_pp") + (mu_old, state.rmu_t, mu_relax[0], mudf_arg)
     # The strict source reads the stage's full eta mass flux after ww_pp.
     # This is an admitted member scratch carrier, exactly as the scalar bind.
     ww_ref = (state.scratch((nz + 1, ny, nx), "rk_ww"),) if original.WRF_EXACT else ()
@@ -262,9 +266,9 @@ def prepare_acoustic_substep_launch(state, cfg, dtau, coefficients, *, mudf=None
     mu_maps = ((state.msft, state.msfu, state.msfv_inv if original.WRF_EXACT else state.msfv)
                if state.has_msf else ())
     mu_arrays = mu_head + mu_tail_arrays + mu_maps
-    mu_args = mu_head + (write_mudf,) + mu_tail_arrays + mu_maps + (
+    mu_args = mu_head[:-1] + (mu_relax[1], mudf_arg, write_mudf) + mu_tail_arrays + mu_maps + (
         rdx, rdy, dt, base3d, nz_i, ny_i, nx_i, bx, by, mass_w_zone)
-    mu_names = "u_pp v_pp u v mup mu_pp mu_pp_old rmu_t mudf thp thb th_pp th_pp_old rth_t ww_pp"
+    mu_names = "u_pp v_pp u v mup mu_pp mu_pp_old rmu_t rmu_relax mudf thp thb th_pp th_pp_old rth_t ww_pp"
     if original.WRF_EXACT:
         mu_names += " ww_ref"
     mu_names += " p_pp p_pp_old dnw rdnw fnm fnp c1h c2h mub2d"

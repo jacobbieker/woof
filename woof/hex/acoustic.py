@@ -19,19 +19,10 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from .mesh_array import _mesh_array
 from .errors import ConfigurationRefusal
 
 FloatArray = NDArray[np.floating[Any]]
-
-
-def _mesh_array(mesh: object, name: str) -> NDArray[Any]:
-    try:
-        return np.asarray(getattr(mesh, name))
-    except AttributeError:
-        arrays = getattr(mesh, "arrays", None)
-        if arrays is None or name not in arrays:
-            raise AttributeError(f"mesh has no MPAS field {name!r}") from None
-        return np.asarray(arrays[name])
 
 
 def _require_same_shape(reference: FloatArray, **arrays: FloatArray) -> None:

@@ -94,21 +94,23 @@ def prepare(*, u, v, php, phb, thp, thb, alt, qv, p, rdx, rdy, bx, by, out):
 
 def nonlocal_flux(*, rdzw, th, qv, u_phy, v_phy, rho, ust, br, wspd, msft,
                   hfx, dx, dy, isfflx, tke_heat_flux, nlflux, gamu, gamv,
-                  hpbl, kpbl, bx, by):
+                  hpbl, kpbl, bx, by, gen481=False):
+    """``gen481``: WRF 4.8.1's GAMU/GAMV clear and single P_NL (R3)."""
     nz, ny, nx = th.shape
     grid, block = _cols(nx, ny)
     _k("sms_nonlocal_flux")(grid, block, (
         rdzw, th, qv if qv is not None else th, np.int32(qv is not None),
         u_phy, v_phy, rho, ust, br, wspd, msft, hfx, F32(dx), F32(dy),
         np.int32(isfflx), F32(tke_heat_flux), nlflux, gamu, gamv, hpbl,
-        kpbl, *_dims(nz, ny, nx, bx, by)))
+        kpbl, *_dims(nz, ny, nx, bx, by), np.int32(bool(gen481))))
 
 
-def free_atmos_length(*, rdzw, tke, th, elmin, bx, by):
+def free_atmos_length(*, rdzw, tke, th, elmin, bx, by, gen481=False):
+    """``gen481``: WRF 4.8.1's downward linear-step sign (R3)."""
     nz, ny, nx = th.shape
     grid, block = _cols(nx, ny)
     _k("sms_free_atmos_length")(grid, block, (
-        rdzw, tke, th, elmin, *_dims(nz, ny, nx, bx, by)))
+        rdzw, tke, th, elmin, *_dims(nz, ny, nx, bx, by), np.int32(bool(gen481))))
 
 
 def meso_length_scale(*, rdzw, rdz, tke, th, p8w1, t8w1, p8wt, t8wt, hpbl,

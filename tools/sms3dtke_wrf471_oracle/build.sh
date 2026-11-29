@@ -28,7 +28,15 @@ mkdir -p "$2"
 out=$(realpath "$2")
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 python=${PYTHON:-python3}
-pinned=f52c197ed39d12e087d02c50f412d90d418f6186
+# SMS_WRF_RELEASE=4.8.1 records WRF 4.8.1 (change R3) instead, against
+# wrf481_sha256.txt; the default is the 4.7.1 record.
+release=${SMS_WRF_RELEASE:-4.7.1}
+case "$release" in
+    4.7.1) pinned=f52c197ed39d12e087d02c50f412d90d418f6186 ;;
+    4.8.1) pinned=e209f84a1a811424990a8f2f373a0b77c0d35f0d ;;
+    *) echo "SMS_WRF_RELEASE must be 4.7.1 or 4.8.1" >&2; exit 2 ;;
+esac
+export SMS_WRF_RELEASE=$release
 
 if [[ "${SMS_ALLOW_ANY_LIBM:-0}" != 1 ]]; then
     glibc=$(ldd --version | sed -n 1p)
@@ -56,7 +64,7 @@ if [[ -n "$nm" ]]; then
 fi
 ./run_sms3dtke
 {
-    echo "wrf v4.7.1 commit $pinned"
+    echo "wrf v$release commit $pinned"
     gfortran --version | sed -n 1p
     echo "flags: $flags"
     echo "$glibc"

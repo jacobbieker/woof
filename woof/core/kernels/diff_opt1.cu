@@ -44,7 +44,7 @@ extern "C" __global__ void wrf_diff_opt1_horizontal(
     const float* field,const float* km,const float* mu,const float* c1,const float* c2,
     const float* base,const float* msft,const float* msfu,const float* msfv,
     float rdx,float rdy,float* tendency,int nz,int ny,int nx,
-    int stag,int bx,int by,int perturb)
+    int stag,int bx,int by,int perturb,int v_mass)
 {
     int i=blockIdx.x*blockDim.x+threadIdx.x,j=blockIdx.y,k=blockIdx.z;
     int nxs=nx+(stag==1),nys=ny+(stag==2),nzs=nz+(stag==3);
@@ -65,9 +65,16 @@ extern "C" __global__ void wrf_diff_opt1_horizontal(
                       d1four(q.kval(k,j,i),q.kval(k,j-1,i),q.kval(k,j-1,i-1),q.kval(k,j,i-1))),rdx);
         xp=d1mul(d1mul(d1four(q.mass(k,j,i),q.mass(k,j-1,i),q.mass(k,j-1,i+1),q.mass(k,j,i+1)),
                       d1four(q.kval(k,j,i),q.kval(k,j-1,i),q.kval(k,j-1,i+1),q.kval(k,j,i+1))),rdx);
-        // This WRF v4.7.1 coordinate-v meridional row omits dry mass.
-        ym=d1mul(q.kval(k,j-1,i),rdy);
-        yp=d1mul(q.kval(k,j,i),rdy);
+        // The coordinate-v meridional row: WRF 4.8.1 (v_mass) weights it by
+        // the column mass, (c1*MUT+c2)*xkmhd*rdy, like every other row;
+        // WRF 4.7.1 and 4.8.0 omit the dry mass.
+        if(v_mass){
+            ym=d1mul(d1mul(q.mass(k,j-1,i),q.kval(k,j-1,i)),rdy);
+            yp=d1mul(d1mul(q.mass(k,j,i),q.kval(k,j,i)),rdy);
+        }else{
+            ym=d1mul(q.kval(k,j-1,i),rdy);
+            yp=d1mul(q.kval(k,j,i),rdy);
+        }
     }else if(stag==3){
         xm=d1mul(d1mul(d1four(q.mass(k,j,i),q.mass(k,j,i-1),q.mass(k,j,i),q.mass(k,j,i-1)),
                       d1four(q.kval(k,j,i),q.kval(k,j,i-1),q.kval(k-1,j,i),q.kval(k-1,j,i-1))),rdx);

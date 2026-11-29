@@ -262,6 +262,24 @@ _TOP_LEVEL_EXCLUDES = {
     # and both import executor modules deliberately absent from this wheel.
     "multi_run.py",
     "stream.py",
+    # `woof pack-plan` (#875) and `woof estimate`: forecast run-time and
+    # card-packing planners.  pack_plan reaches woof.multi_run's packed
+    # admission (excluded directly above) and runner_cards reaches
+    # woof.gpu_packing (excluded below); runtime_estimate and
+    # runtime_calibration price forecasts on those cards.  Their importers
+    # are each other, woof/cli.py and woof/go_cli.py, all excluded; staged,
+    # the multi_run and gpu_packing imports refused this builder's
+    # unresolved-import scan and with it the whole staging.  A
+    # preprocessing wheel estimates and packs no forecasts.
+    "pack_plan.py", "runner_cards.py", "runtime_estimate.py",
+    "runtime_calibration.py",
+    # `woof var` (3D-/4D-Var analysis, woof/var_cli.py): its one importer is
+    # woof/cli.py, excluded at the top of this list, and it reaches
+    # woof.da.var.analysis, whose analysis bundle repairs moments through
+    # woof.verify.npref, the verification package RW-WPS omits.  Staged, that
+    # import refused this builder's unresolved-import scan.  A preprocessing
+    # wheel runs no analysis.
+    "var_cli.py",
     "downscale.py",
     "offline_child.py",
     # Own-geography preparation belongs to the offline forecast child;
@@ -874,7 +892,11 @@ _IO_MODULES = {"__init__.py", "classic_product.py", "classic_tape.py",
                "netcdf_serialization.py",
                "wrf_output_schema.py", "sfire_schema.py",
                # Import-free WRF registry data used by input and output schemas.
-               "wrf_input_history_schema.py"}
+               "wrf_input_history_schema.py",
+               # The Icechunk store's ERA5-style names: woof.output_formats puts the
+               # table in every writer request.  Module scope is stdlib; it reads
+               # data/icechunk_names.json (copied below) on first use.
+               "icechunk_names.py"}
 _ROOT_DATA = {
     # woof.fetch_pool sizes its transfer pool from this table at import (2.8.9).
     "fetch-width-rows.json",
@@ -1999,6 +2021,7 @@ woof = [
   "data/noah_tables/*.md",
   "data/surface_ocean.json",
   "data/output_formats.json",
+  "data/icechunk_names.json",
   "data/chem/*.json",
   "data/chem/*.md",
   "data/chem/species/*.json",
@@ -2161,6 +2184,9 @@ def _stage_rw_wps_python_project(destination: Path) -> dict[str, object]:
     # does; without it the staged package could not load a configuration.
     _copy_source(REPO / "woof" / "data" / "output_formats.json",
                  package / "data" / "output_formats.json")
+    # The Icechunk store's naming table, which woof.output_formats sends the writer.
+    _copy_source(REPO / "woof" / "data" / "icechunk_names.json",
+                 package / "data" / "icechunk_names.json")
     # The ocean product rows (2.9.4 ocean lanes): woof.io.wrf_output_schema
     # merges them into the history vocabulary at import, so reading any
     # config with an [output] block reads this file.

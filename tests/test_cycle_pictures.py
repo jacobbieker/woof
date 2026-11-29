@@ -189,8 +189,10 @@ def test_every_boundary_the_cycle_keeps_is_drawn(tmp_path, renderer):
     assert [Path(event["frame"]).name for event in ready] == frames
     assert all(event["pictures"] == 1 and event["domain"] == 1
                for event in ready)
-    # Each drawn as it landed: the finalize stage had nothing left.
-    assert renderer.frames == _two_passes(frames)
+    # Each drawn as it landed: the finalize stage had nothing left.  (Two
+    # frames admitted back to back may start their renders in either order:
+    # the live pass draws up to three at once.)
+    assert sorted(renderer.frames) == _two_passes(frames)
     pngs = sorted((root / "png").rglob("*.png"))
     assert len(pngs) == 3
 
@@ -429,7 +431,11 @@ def _finalize_on_an_hourly_cycle(tmp_path, monkeypatch, *, window_status):
                             "--parent-state", _hourly_series(tmp_path)],
                  root=root)
     assert cycle_main(args) == 0
-    assert renderer.frames == _two_passes([_hour_name(k) for k in (1, 2, 3)])
+    # Every boundary drawn, both passes each.  The live pass admits frames
+    # in queue order but draws up to three at once, so two frames admitted
+    # back to back may start their render processes in either order (a
+    # free-threaded build on a loaded host shows it).
+    assert sorted(renderer.frames) == _two_passes([_hour_name(k) for k in (1, 2, 3)])
     return staged, asked
 
 

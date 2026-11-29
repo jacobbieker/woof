@@ -253,7 +253,12 @@ def test_the_builder_corrects_a_single_changed_byte_it_owns(
 def test_every_citation_the_builder_owns_resolves(name: str) -> None:
     """A citation this builder claims must satisfy the shipped claim gate."""
 
-    citation = physics_registry()["parameters"][name].get("consuming_read")
+    row = physics_registry()["parameters"][name]
+    citation = row.get("consuming_read")
+    if row.get("implemented") is False:
+        # A ledger row claims no read; its unimplemented_reason says why.
+        assert citation is None, f"{name}: implemented=false must not cite a read"
+        return
     assert isinstance(citation, str) and citation, (
         f"{name}: the builder claims this row, so it must cite a read")
     assert reads_knob(citation, name), (

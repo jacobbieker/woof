@@ -264,6 +264,9 @@ def engine_state(arrays, meta, arm, seam_slope=None):
                     c_s=C_S, c_k=C_K, mix_isotropic=c["isotropic"], isfflx=c["isfflx"],
                     bl_pbl_physics=c["pbl"], mix_upper_bound=MIX_UPPER_BOUND,
                     tke_drag_coefficient=0.0013, tke_heat_flux=0.24,
+                    # The sealed words are WRF 4.6.1's: the v row without the
+                    # 4.8.1 mass term (R2).
+                    diffusion_generation="wrf_471",
                     **({} if seam_slope is None else {"diff_metrics_seam_slope": bool(seam_slope)}))
     return state, cfg
 

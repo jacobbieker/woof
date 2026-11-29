@@ -121,7 +121,8 @@ BRIDGE_ABI_MARKERS = {
     "rw_history_grib2": (b"table=woof.grib2-parameters/v1 receipt=woof.history-grib2.receipt/v1 "
                          b"packing=ieee32,exact-integer verify=every-message grids=3.30,3.20,3.10,3.0"),
     "rw_icechunk": (b"rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 "
-                    b"modes=run,append,finalize progress=jsonl native-arrays=v1"),
+                    b"modes=run,append,finalize progress=jsonl native-arrays=v1 "
+                    b"names=woof.icechunk-names/v1"),
     "rw_ice_verify": b"gpuwm-ice-observation-binding.v1",
     "rw_fire_indices": b"GPUWM_FIRE_INDICES_V1",
     "rw_ocean": b"gpuwm.ocean.prepared/v1",

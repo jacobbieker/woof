@@ -18,6 +18,8 @@ Fields (MPAS style lower case of WRF's name)::
     hail_maxk1 HAIL_MAXK1  m       max PSD hail diameter at the lowest level
     hail_max2d HAIL_MAX2D  m       max PSD hail diameter in the column
     refdm10c_max REFDM10C_MAX dBZ  max reflectivity at the -10 C level (HRRR gsd diagnostics)
+    rel_vort_max   REL_VORT_MAX   s-1  max relative vertical vorticity below 2 km AGL (HRRR gsd diagnostics)
+    rel_vort_max01 REL_VORT_MAX01 s-1  the same below 1 km AGL
     t2max      T2MAX       K       max 2 m temperature
     t2min      T2MIN       K       min 2 m temperature
 
@@ -57,8 +59,20 @@ Definitional differences from the WRF route:
   to the highest crossing of 263.15 K by the kernel's own temperature ((theta * (p / 1e5)^0.2859), theta the dry
   potential temperature, ``PHB`` as above).  It is computed only when a stream due in the run carries the field,
   every other output of that kernel (lightning, winds, cloud paths) is discarded, and a column that never
-  crosses -10 C stays 0.  It needs ``qr`` (``qs``, ``qg`` are zero where the scheme has none).  MAX vertical
-  vorticity (REL_VORT_MAX) is not repeated: it needs WRF's grid stencil.
+  crosses -10 C stays 0.  It needs ``qr`` (``qs``, ``qg`` are zero where the scheme has none).
+* REL_VORT_MAX / REL_VORT_MAX01 keep WRF's fold (HRRR cal_helicity, woof/core/kernels/gsd_helicity.cu
+  ``gsd_vorticity_fold``) but not WRF's vorticity: WRF's ``gsd_vorticity`` is a finite difference of the staggered
+  C-grid winds with map factors and terrain metrics, which a Voronoi mesh does not have.  The vorticity here is
+  MPAS's own: the vertex relative vorticity the dycore solves (circulation about the dual triangle, ``diag
+  vorticity``), kite-averaged to the cell (sum of kiteAreasOnVertex * vorticity over the cell's vertices in its
+  ``verticesOnCell`` order, over areaCell; the same average MPAS's updraft_helicity_max and woof.hex.uh_layers use).
+  So the field is evidence-graded (E2: both discretisations converge to the same analytic vorticity), not word
+  for word.  The fold is WRF's, literally: on every step, for each level from the second up whose mid-layer
+  height ``(zgrid(k) + zgrid(k+1)) / 2 - zgrid(1)`` is below 2001 m (1001 m for REL_VORT_MAX01) the field is
+  overwritten with ``max(that level's vorticity, the previous step's REL_VORT_MAX)``, so the highest such level
+  wins and REL_VORT_MAX01 is compared with the previous 0-2 km value (the HRRR fork's ordering; QUIRKS.md
+  candidate, kept so a hex field means what the WRF route's means).  Computed only when a stream due in the run
+  carries one of the two fields.
 * REFD_MAX reads ``refl10cm`` (``diag_physics``; Thompson/WSM6 packages); without it the field stays 0, as WRF's does without
   reflectivity.  HAIL_* run for Thompson (mp 8), Thompson-aerosol (28) and WSM6 (6) and stay 0 for the other
   schemes, WRF's no-PSD branch.
@@ -90,6 +104,8 @@ _ROWS = (
     ("grpl_max", "GRPL_MAX", "kg m-2", "Maximum column integrated graupel"),
     ("refd_max", "REFD_MAX", "dBZ", "Maximum lowest-level derived radar reflectivity"),
     ("refdm10c_max", "REFDM10C_MAX", "dBZ", "Maximum reflectivity at the -10 C level"),
+    ("rel_vort_max", "REL_VORT_MAX", "s-1", "Maximum relative vertical vorticity below 2 km AGL"),
+    ("rel_vort_max01", "REL_VORT_MAX01", "s-1", "Maximum relative vertical vorticity below 1 km AGL"),
     ("hail_maxk1", "HAIL_MAXK1", "m", "Maximum PSD hail diameter at lowest level"),
     ("hail_max2d", "HAIL_MAX2D", "m", "Maximum PSD hail diameter in column"),
     ("t2max", "T2MAX", "K", "Maximum 2 m temperature in history interval"),
@@ -111,6 +127,72 @@ STATE_PREFIX = "nwp:"
 #: Held beyond any step count so the WRF kernels' own history reset never fires (see the module docstring).
 _NO_RESET_MINUTES = 1_000_000
 _G = np.float32(9.81)
+#: The fields of the relative-vorticity fold (WRF's two outputs of gsd_vorticity_fold).
+REL_VORT_NAMES = ("rel_vort_max", "rel_vort_max01")
+
+# gsd_vorticity_fold (woof/core/kernels/gsd_helicity.cu, HRRR cal_helicity) on MPAS's cell vorticity: the vertex
+# relative vorticity kite-averaged to the cell (woof.hex.uh_layers' average, its CSR plan), then WRF's fold with
+# its overwrite ordering (module docstring).  Heights rise with k, so the levels above 2001 m end the loop.
+REL_VORT_SOURCE = r'''
+extern "C" __global__ void nwp_rel_vort_fold(
+    const int n, const int nl, const int degree,
+    const int* __restrict__ offsets, const int* __restrict__ entries, const float* __restrict__ kite,
+    const float* __restrict__ vort, const long long vstride,
+    const float* __restrict__ z, const long long zstride, const float* __restrict__ area,
+    float* __restrict__ max02, float* __restrict__ max01)
+{
+    const int c = blockDim.x * blockIdx.x + threadIdx.x;
+    if (c >= n) return;
+    const float old = max02[c];
+    const float ht = z[c];
+    const int e0 = offsets[c], e1 = offsets[c + 1];
+    for (int k = 1; k < nl; k++) {
+        const float zm = __fsub_rn(__fmul_rn(0.5f, __fadd_rn(z[(long long)k * zstride + c],
+                                                              z[(long long)(k + 1) * zstride + c])), ht);
+        if (!(zm < 2001.0f)) break;
+        float s = 0.0f;
+        for (int e = e0; e < e1; e++) {
+            const int ix = entries[e];
+            s = __fadd_rn(s, __fmul_rn(kite[ix], vort[(long long)k * vstride + ix / degree]));
+        }
+        const float rv = __fdiv_rn(s, area[c]);
+        max02[c] = fmaxf(rv, old);
+        if (zm < 1001.0f) max01[c] = fmaxf(rv, old);
+    }
+}
+'''
+
+
+class RelativeVorticityFold:
+    """REL_VORT_MAX / REL_VORT_MAX01 on the mesh (module docstring): the cell plan built once from the mesh, one
+    kernel launch per fold.  ``cells_on_vertex`` (nVertices, degree), ``vertices_on_cell`` (nCells, maxEdges), both
+    zero-based (MPAS's nCells+1 sentinel then reads as nCells and is dropped)."""
+
+    def __init__(self, cp, *, cells_on_vertex, kite_areas_on_vertex, area_cell, n_cells, vertices_on_cell=None,
+                 n_edges_on_cell=None):
+        from woof.hex.uh_layers import _plan
+        cov = np.asarray(cells_on_vertex)
+        kite = np.asarray(kite_areas_on_vertex, dtype=np.float32)
+        if cov.ndim != 2 or kite.shape != cov.shape:
+            raise ValueError(f"cellsOnVertex {cov.shape} and kiteAreasOnVertex {kite.shape} must be (nVertices, degree)")
+        self.cp, self.n, self.degree = cp, int(n_cells), int(cov.shape[1])
+        offsets, entries = _plan(cov, self.n, vertices_on_cell, n_edges_on_cell)
+        self.offsets, self.entries = cp.asarray(offsets), cp.asarray(entries)
+        self.kite = cp.asarray(np.ascontiguousarray(kite.ravel()))
+        self.area = cp.asarray(np.ascontiguousarray(np.asarray(area_cell, dtype=np.float32).reshape(-1)[:self.n]))
+        self.kernel = cp.RawKernel(REL_VORT_SOURCE, "nwp_rel_vort_fold")
+
+    def fold(self, vorticity, zgrid, max02, max01):
+        """Fold one step: ``vorticity`` (nl, >= nVertices) and ``zgrid`` (nl + 1, >= nCells) float32, level-major."""
+        cp = self.cp
+        vort = cp.ascontiguousarray(vorticity, dtype=cp.float32)
+        z = cp.ascontiguousarray(zgrid, dtype=cp.float32)
+        nl = int(vort.shape[0])
+        if z.shape[0] < nl + 1 or z.shape[1] < self.n:
+            raise ValueError(f"zgrid {z.shape} does not cover {nl + 1} levels of {self.n} cells")
+        self.kernel(((self.n + 127) // 128,), (128,), (
+            np.int32(self.n), np.int32(nl), np.int32(self.degree), self.offsets, self.entries, self.kite,
+            vort, np.int64(vort.shape[1]), z, np.int64(z.shape[1]), self.area, max02, max01))
 
 
 def field_definition(name: str) -> dict[str, Any]:
@@ -197,6 +279,21 @@ class NwpDiagnosticsModule:
             self.gsd_msft = cp.ones(nc, dtype=f32)
             self.gsd_pw = cp.zeros((self.nl + 1, nc), dtype=f32)
             self.gsd_out = [cp.zeros(nc, dtype=f32) for _ in range(21)]
+        self.rel_vort = None
+        if any(utils.stream_inclusion_count(n, Direction.OUTPUT) > 0 for n in REL_VORT_NAMES):
+            self.rel_vort = self._rel_vort_fold()
+
+    def _rel_vort_fold(self):
+        """The mesh's cell plan for the vorticity fold (native one-based (degree, nVertices) connectivity)."""
+        cp, dims = self.cp, self.owner.session.layout.dimensions
+        host = lambda name: np.asarray(cp.asnumpy(self._get("mesh", name)))
+        nv = int(dims.get("nVertices", host("cellsOnVertex").shape[-1]))
+        cov = host("cellsOnVertex")[:, :nv].T.astype(np.int64) - 1
+        voc = host("verticesOnCell")[:, :self.nc].T.astype(np.int64) - 1
+        count = host("nEdgesOnCell").reshape(-1)[:self.nc]
+        return RelativeVorticityFold(cp, cells_on_vertex=cov, kite_areas_on_vertex=host("kiteAreasOnVertex")[:, :nv].T,
+                                     area_cell=host("areaCell").reshape(-1)[:self.nc], n_cells=self.nc,
+                                     vertices_on_cell=voc, n_edges_on_cell=count)
 
     # -- inputs ----------------------------------------------------------------------------------------
     def _has(self, pool, name):
@@ -285,6 +382,10 @@ class NwpDiagnosticsModule:
                        **{k: v.reshape(nl, 1, nc) for k, v in kw.items() if v is not None})
         if self.m10:
             self._minus10c(w, phb, p, alt, qv, u10, v10)
+        if self.rel_vort is not None:
+            # the step's vertex vorticity: the owner solves it before every fold (flush / before_write)
+            self.rel_vort.fold(self.owner.buffer("diag", "vorticity")[:nl], zgrid, acc["rel_vort_max"],
+                               acc["rel_vort_max01"])
         if self._has("diag_physics", "t2m"):
             # clwrf_six on t2 - 273 (Celsius, as WRF accumulates), extremes seeded by the first sample.
             c = cp.subtract(self._plane("diag_physics", "t2m"), f32(273))

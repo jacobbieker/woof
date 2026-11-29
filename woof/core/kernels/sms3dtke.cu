@@ -206,7 +206,7 @@ void sms_nonlocal_flux(const float* rdzw, const float* th, const float* qv,
                        float dx, float dy, int isfflx, float tke_heat_flux,
                        float* nlflux, float* gamu, float* gamv,
                        float* hpbl, int* kpbl,
-                       int nz, int ny, int nx, int bx, int by)
+                       int nz, int ny, int nx, int bx, int by, int gen481)
 {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     int j = blockIdx.y * blockDim.y + threadIdx.y;
@@ -292,6 +292,12 @@ void sms_nonlocal_flux(const float* rdzw, const float* th, const float* qv,
                           / SMS_P(wspd, j, i);
     } else {
         pblflg = false;
+        // WRF 4.8.1 (gen481) clears GAMU/GAMV in a column that is not
+        // convective; 4.7.1 and 4.8.0 leave the previous step's value.
+        if (gen481) {
+            SMS_P(gamu, j, i) = 0.0f;
+            SMS_P(gamv, j, i) = 0.0f;
+        }
     }
 
     SMS_P(hpbl, j, i) = hp;
@@ -348,7 +354,8 @@ void sms_nonlocal_flux(const float* rdzw, const float* th, const float* qv,
     float bmf3 = -amf3 * mlfrac;
     hfxpbl = amf3 + bmf3;
     float pth1 = sms_pthnl(delxy, hp);
-    hfxpbl = hfxpbl * pth1;
+    // WRF 4.8.1 (gen481) applies pth1 once, to the whole flux below.
+    if (!gen481) hfxpbl = hfxpbl * pth1;
 
     float zq_k = 0.0f;
     for (int k = 1; k <= ktf; ++k) {
@@ -379,7 +386,7 @@ void sms_nonlocal_flux(const float* rdzw, const float* th, const float* qv,
 extern "C" __global__
 void sms_free_atmos_length(const float* rdzw, const float* tke,
                            const float* th, float* elmin,
-                           int nz, int ny, int nx, int bx, int by)
+                           int nz, int ny, int nx, int bx, int by, int gen481)
 {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     int j = blockIdx.y * blockDim.y + threadIdx.y;
@@ -455,7 +462,9 @@ void sms_free_atmos_length(const float* rdzw, const float* tke,
                                  / bbb / beta;
                         } else {
                             if (TH(izz) != TH(k)) {
-                                tl = (tk - zdo_sup) / (beta * (TH(izz) - TH(k)));
+                                // WRF 4.8.1 (gen481): theta(k) - theta(izz).
+                                tl = (tk - zdo_sup) / (beta * (gen481 ? TH(k) - TH(izz)
+                                                                      : TH(izz) - TH(k)));
                             } else {
                                 tl = 0.0f;
                             }

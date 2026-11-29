@@ -395,6 +395,7 @@ static __device__
 void wrf_advance_mu_theta(const real* u_pp, const real* v_pp,
                           const real* u, const real* v, const real* mup,
                           real* mu_pp, real* mu_old, const real* rmu_t,
+                          const real* rmu_relax, int mu_relax,
                           real* mudf, int write_mudf, const real* theta,
                           real* th_pp, real* th_old, const real* rth_t,
                           real* ww_pp, const real* ww_ref,
@@ -441,8 +442,15 @@ void wrf_advance_mu_theta(const real* u_pp, const real* v_pp,
                               muw,mue,mus,mun,uxw,uxe,vys,vyn,mc,rdx,rdy);
         dmdt=dmdt+dnw[k]*dvdxi;
     }
-    mu_pp[c]=mu_pp[c]+dtau*(dmdt+rmu_t[c]);
-    if (write_mudf) mudf[c]=dmdt+rmu_t[c];
+    // WRF 4.8.1 advance_mu_t: DMDT+MU_TEND+MU_RELAX_TEND, left to right;
+    // Omega below keeps MU_TEND alone.  mu_relax: 0 is WRF 4.7.1/4.8.0
+    // (no third term), 1 adds the held relaxation, 2 adds WRF 4.8.1's
+    // zero MU_RELAX_TEND on a domain without lateral relaxation (+0
+    // turns a -0 sum into +0, as WRF's does).
+    real mass=dmdt+rmu_t[c];
+    if (mu_relax) mass=mass+(mu_relax==1 ? rmu_relax[c] : (real)0);
+    mu_pp[c]=mu_pp[c]+dtau*mass;
+    if (write_mudf) mudf[c]=mass;
     real total_ww=0.0f;
     ww_pp[c]=total_ww-ww_ref[c];
     for (int kk=1;kk<nz;++kk) {
@@ -527,6 +535,7 @@ void advance_mu_th(const real* __restrict__ u_pp,
                    real* __restrict__ mu_pp,
                    real* __restrict__ mu_pp_old,
                    const real* __restrict__ rmu_t,
+                   const real* __restrict__ rmu_relax, int mu_relax,
                    real* __restrict__ mudf, int write_mudf,
                    const real* __restrict__ thp,
                    const real* __restrict__ thb,
@@ -550,7 +559,7 @@ void advance_mu_th(const real* __restrict__ u_pp,
                    int open_x, int open_y, int spec_zone)
 {
 #if GPUWM_WRF_EXACT
-    wrf_advance_mu_theta(u_pp,v_pp,u,v,mup,mu_pp,mu_pp_old,rmu_t,
+    wrf_advance_mu_theta(u_pp,v_pp,u,v,mup,mu_pp,mu_pp_old,rmu_t,rmu_relax,mu_relax,
                          mudf,write_mudf,thp,th_pp,th_pp_old,rth_t,
                          ww_pp,ww_ref,p_pp,p_pp_old,dnw,rdnw,fnm,fnp,
                          c1h,c2h,mub2d,mub2d, mub2d, mub2d,0,rdx,rdy,dtau,
@@ -614,6 +623,7 @@ void advance_mu_th(const real* __restrict__ u_pp,
     }
     real rmu = rmu_t[c];
     real mass_tendency = arn_add(arn_add(dmdt_pp, dmdt_rf), rmu);
+    if (mu_relax) mass_tendency = arn_add(mass_tendency, mu_relax == 1 ? rmu_relax[c] : (real)0);
     if (write_mudf) mudf[c] = mass_tendency;
     mu_pp[c] = arn_add(mu_pp[c], arn_mul(dtau, mass_tendency));
 
@@ -682,6 +692,7 @@ void advance_mu_th_msf(const real* __restrict__ u_pp,
                        real* __restrict__ mu_pp,
                        real* __restrict__ mu_pp_old,
                        const real* __restrict__ rmu_t,
+                       const real* __restrict__ rmu_relax, int mu_relax,
                        real* __restrict__ mudf, int write_mudf,
                        const real* __restrict__ thp,
                        const real* __restrict__ thb,
@@ -710,7 +721,7 @@ void advance_mu_th_msf(const real* __restrict__ u_pp,
 {
 #if GPUWM_WRF_EXACT || GPUWM_WRF_EXACT_C_BIGSTEP || GPUWM_WRF_EXACT_C_ADVECTION || GPUWM_WRF_EXACT_C_DIFFUSION || GPUWM_WRF_EXACT_D_DIAGNOSTICS
 #if GPUWM_WRF_EXACT
-    wrf_advance_mu_theta(u_pp,v_pp,u,v,mup,mu_pp,mu_pp_old,rmu_t,
+    wrf_advance_mu_theta(u_pp,v_pp,u,v,mup,mu_pp,mu_pp_old,rmu_t,rmu_relax,mu_relax,
                          mudf,write_mudf,thp,th_pp,th_pp_old,rth_t,
                          ww_pp,ww_ref,p_pp,p_pp_old,dnw,rdnw,fnm,fnp,
                          c1h,c2h,mub2d,msft, msfu, msfv,1,rdx,rdy,dtau,
@@ -773,6 +784,7 @@ void advance_mu_th_msf(const real* __restrict__ u_pp,
     }
     real rmu = rmu_t[c];
     real mass_tendency = arn_add(arn_add(dmdt_pp, dmdt_rf), rmu);
+    if (mu_relax) mass_tendency = arn_add(mass_tendency, mu_relax == 1 ? rmu_relax[c] : (real)0);
     if (write_mudf) mudf[c] = mass_tendency;
     mu_pp[c] = arn_add(mu_pp[c], arn_mul(dtau, mass_tendency));
 
@@ -876,6 +888,7 @@ void advance_mu_th_msf(const real* __restrict__ u_pp,
     }
     real rmu = rmu_t[c];
     real mass_tendency = arn_add(arn_add(dmdt_pp, dmdt_rf), rmu);
+    if (mu_relax) mass_tendency = arn_add(mass_tendency, mu_relax == 1 ? rmu_relax[c] : (real)0);
     if (write_mudf) mudf[c] = mass_tendency;
     mu_pp[c] = arn_add(mu_pp[c], arn_mul(dtau, mass_tendency));
 

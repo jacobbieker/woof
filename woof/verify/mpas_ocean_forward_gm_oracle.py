@@ -23,6 +23,7 @@ from woof.verify import mpas_ocean_forward_oracle as _fw
 from woof.verify import mpas_ocean_split_step_gm_oracle as _ssgm
 from woof.verify import mpas_ocean_stream as _stream
 from woof.verify import mpas_ocean_tend_oracle as _tend
+from woof.verify.measure_common import measure_report
 from woof.verify.mpas_ocean_tend_oracle import PRECISIONS  # noqa: F401  (make_fixture reads it)
 
 FIXTURE_DIR = (Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mpas_ocean_forward_gm")
@@ -99,11 +100,4 @@ def runs(case: dict) -> bool:
 
 def measure(precision: str, reference: dict | None = None) -> dict[str, dict[str, int]]:
     reference = load_fixture(precision) if reference is None else reference
-    report: dict[str, dict[str, int]] = {}
-    for case in cases(precision):
-        if not runs(case):
-            continue
-        got = run_gpu(case)
-        want = reference[case["name"]]
-        report[case["name"]] = {name: word_mismatches(got[name], want[name]) for name in want}
-    return report
+    return measure_report(cases(precision), run_gpu, word_mismatches, reference, runs=runs)

@@ -526,6 +526,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     gwdo_explicit = {}
     from .rrfs import closures as _closures
     closures_explicit = {}
+    from . import clm_lake_v842 as _clm_lake
+    lake_state_explicit = {}
     if config is not None and overrides:
         # Reconstruct one native physics group so parse_fortran_namelist never
         # discards a repeated group. WOOF-only selectors have no Registry row.
@@ -559,6 +561,10 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 # each its own key, never a Registry option.
                 closures_explicit[option] = value.strip()
                 continue
+            if option in _clm_lake.KEYS:
+                # Engine extension (clm_lake_v842): the CLM lake's initial-state source, never a Registry key.
+                lake_state_explicit[option] = value.strip()
+                continue
             if option in _gwdo.KEYS:
                 # Engine extension (gwdo_version.py): the drag generation and the PR #1409 knobs, which enter the
                 # Registry only when the run selects bl_kim_gwdo (kim_gwdo_2026.prepare_registry).
@@ -588,6 +594,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     if config is not None:
         config = _mmm.configure(config, mmm_explicit)
         config = _gwdo.configure(config, gwdo_explicit, text)
+        config = _clm_lake.configure(config, lake_state_explicit)
         init_soil_refusal(getattr(arguments, 'init', None), config, selected or getattr(config, 'suite', None))
     # The closures (off unless a --physics key or a GPUWM_HEX_* word names one; refused by name otherwise).
     config = _closures.configure(config, closures_explicit)

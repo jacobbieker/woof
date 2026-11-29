@@ -31,6 +31,7 @@ from typing import Any, Literal, Mapping, Sequence
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from .mesh_array import _mesh_array
 from .errors import ConfigurationRefusal
 from .state import PrognosticState
 from .vertical import VerticalGrid
@@ -52,16 +53,6 @@ REFERENCE_TEMPERATURE = 250.0
 
 def _refuse(knob: str, value: object, reason: str, declaration: str) -> None:
     raise ConfigurationRefusal(knob, value, reason, declaration)
-
-
-def _mesh_array(mesh: object, name: str) -> NDArray[Any]:
-    try:
-        return np.asarray(getattr(mesh, name))
-    except AttributeError:
-        arrays = getattr(mesh, "arrays", None)
-        if arrays is None or name not in arrays:
-            raise AttributeError(f"mesh has no MPAS field {name!r}") from None
-        return np.asarray(arrays[name])
 
 
 def _canonical_units(value: object) -> str:

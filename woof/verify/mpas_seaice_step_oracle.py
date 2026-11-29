@@ -27,6 +27,7 @@ from woof.verify import mpas_ocean_stream as _stream
 from woof.verify import mpas_ocean_tend_oracle as _tend
 from woof.verify.mpas_ocean_hexmesh import hex_mesh
 from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
+from woof.verify.measure_common import measure_report
 
 FIXTURE_DIR = (Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mpas_seaice_step")
 CASES_PER_PRECISION = True
@@ -228,9 +229,4 @@ def run_gpu(case: dict, n_steps: int | None = None) -> dict[str, np.ndarray]:
 
 def measure(precision: str, reference: dict | None = None) -> dict[str, dict[str, int]]:
     reference = load_fixture(precision) if reference is None else reference
-    report: dict[str, dict[str, int]] = {}
-    for case in cases(precision):
-        got = run_gpu(case)
-        want = reference[case["name"]]
-        report[case["name"]] = {name: word_mismatches(got[name], want[name]) for name in want}
-    return report
+    return measure_report(cases(precision), run_gpu, word_mismatches, reference)

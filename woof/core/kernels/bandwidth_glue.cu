@@ -185,3 +185,44 @@ extern "C" __global__ void glue_zero_frames(
     }
     ((unsigned int*)row[1])[plane * (unsigned int)ny * w + y * w + x] = 0u;
 }
+
+// moist._update_scalar_kernel's coupled scalar update for up to 32 species
+// in one launch, one species per blockIdx.y over two table rows:
+//   rows[2s]   = (q0, tend, q)
+//   rows[2s+1] = (physics or 0, fixed or 0, flags)
+// flags: 1 msft, 2 clamp, 4 the specified ring (cells within sz of an edge)
+// takes a +0 tendency, the word _exclude_specified_ring_advection stored.
+// The operation order and every rounding are the elementwise kernel's:
+// ((tend*msft) + physics) + fixed, chm0*q0 + dt*t, over chm, clamped.
+#ifndef NAN
+#define NAN __int_as_float(0x7fffffff)
+#endif
+extern "C" __global__ void glue_update_scalars(
+    GLUE_TABLE_PARAM table, const float* c1h, const float* c2h,
+    const float* mu0, const float* mu, const float* msft, float dt_eff,
+    int ncol, int n, int nx, int ny, int sz) {
+    const unsigned long long* a = table.rows[2 * blockIdx.y];
+    const unsigned long long* b = table.rows[2 * blockIdx.y + 1];
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const unsigned int flags = (unsigned int)b[2];
+    const int lev = i / ncol;
+    const int col = i % ncol;
+    float t = ((const float*)a[1])[i];
+    if (flags & 4u) {
+        const int y = col / nx;
+        const int x = col - y * nx;
+        if (y < sz || y >= ny - sz || x < sz || x >= nx - sz) t = 0.0f;
+    }
+    if (flags & 1u) t = __fmul_rn(t, msft[col]);
+    if (b[0]) t = __fadd_rn(t, ((const float*)b[0])[i]);
+    if (b[1]) t = __fadd_rn(t, ((const float*)b[1])[i]);
+    const float chm0 = __fadd_rn(__fmul_rn(c1h[lev], mu0[col]), c2h[lev]);
+    const float chm = __fadd_rn(__fmul_rn(c1h[lev], mu[col]), c2h[lev]);
+    float v = __fmul_rn(chm0, ((const float*)a[0])[i]);
+    t = __fmul_rn(dt_eff, t);
+    v = __fadd_rn(v, t);
+    v = __fdiv_rn(v, chm);
+    if (flags & 2u) v = isnan(v) ? float(NAN) : float(max(v, float(0)));
+    ((float*)a[2])[i] = v;
+}

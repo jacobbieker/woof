@@ -487,15 +487,15 @@ def constructor_values_for(
         mapped["physics"] = dict(suite["physics"])
         if cell_area_m2 is not None:
             mapped["cell_area_m2"] = np.asarray(cell_area_m2, dtype=np.float64)
-        from .wind_farm import wrf_fitch_physics
-        if wrf_fitch_physics(mapped["physics"]):
-            # wind_farm_scheme = "fitch_wrf" (woof.hex.wind_farm): the turbines go to
+        from .wind_farm import cell_wind_farm_physics
+        if cell_wind_farm_physics(mapped["physics"]):
+            # wind_farm_scheme fitch_wrf / mav / fitch_legacy (woof.hex.wind_farm): the turbines go to
             # the nearest MODELLED column, so the seam is told which columns
             # a limited-area mesh models.  Only with the wind farm on, so
             # every other run's mapping (and its identity) is unchanged.
             if interior_column is None:
                 raise ValueError(
-                    'wind_farm_scheme = "fitch_wrf" needs interior_column, the '
+                    'a wind farm on the mesh (fitch_wrf, mav, fitch_legacy) needs interior_column, the '
                     "physics columns a turbine may stand in "
                     "(woof.hex.wind_farm.interior_columns); without it a "
                     "limited-area mesh's boundary columns would take turbines")
@@ -894,16 +894,16 @@ class SealedSuiteConstructorV841:
             if np.any(area <= 0):
                 raise ValueError("cell_area_m2 must be positive")
             arrays["cell_area_m2"] = area
-        from .wind_farm import wrf_fitch_physics
-        windfarm = wrf_fitch_physics(physics)
+        from .wind_farm import cell_wind_farm_physics
+        windfarm = cell_wind_farm_physics(physics)
         if (values.get("interior_column") is not None) != bool(windfarm):
             raise ValueError(
-                'interior_column is sealed exactly when wind_farm_scheme = "fitch_wrf" '
+                'interior_column is sealed exactly when a wind farm (fitch_wrf, mav, fitch_legacy) '
                 "places turbines on the mesh's modelled columns")
         if windfarm:
             if values.get("cell_area_m2") is None:
                 raise ValueError(
-                    'wind_farm_scheme = "fitch_wrf" divides each column\'s drag by its own '
+                    'a wind farm on the mesh divides each column\'s drag by its own '
                     "volume and needs the mesh's cell_area_m2")
             arrays["interior_column"] = _host_exact_array(
                 values, "interior_column", dtype=np.dtype(np.bool_), shape=(ncol,))
@@ -1576,13 +1576,20 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         # phase two.  None with the wind farm off, which builds nothing.
         self.windfarm_power = None
         physics = constructor.physics or {}
-        from .wind_farm import wrf_fitch_physics, wrf_fitch_turbine_file
+        from .wind_farm import (cell_wind_farm_physics, wrf_fitch_physics,
+                                wrf_fitch_turbine_file)
         if wrf_fitch_physics(physics):
             from .wind_farm import attach_power
 
             self.windfarm_power = attach_power(
                 self._seam, turbine_file=wrf_fitch_turbine_file(physics),
                 placement=self._seam.windfarm_placement)
+        elif cell_wind_farm_physics(physics) == "mav":
+            # MAV's own per-turbine and per-farm power and hub wind (its
+            # wake-reduced speeds), published beside every history frame.
+            from .wind_farm import HexMavTurbines
+
+            self.windfarm_power = HexMavTurbines(lambda: self._seam)
         self._phase = "boundary"
         self._boundary_snapshot = None
         self._step_start = None
@@ -1904,8 +1911,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         cloud_names = (arwen_cloud_fields(pbl)
                        if include_native_cloud else ())
         names = (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS, *cloud_names)
-        from .wind_farm import wrf_fitch_physics
-        if wrf_fitch_physics(self._constructor.physics):
+        from .wind_farm import cell_wind_farm_physics
+        if cell_wind_farm_physics(self._constructor.physics) in ("fitch_wrf", "mav"):
             # WRF's POWER (W per cell), the history field ``power``.
             names = (*names, "power")
         exported, export_inventory = diagnostic_export(self._seam, names, selective=selective, resident=resident)

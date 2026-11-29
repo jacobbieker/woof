@@ -58,16 +58,21 @@ def test_native_cell_history_roundtrip(tmp_path):
         f.createVariable('lonCell', 'f8', ('nCells',))[:] = np.arange(7)*0.2
     store = tmp_path/'store'
     request = tmp_path/'request.json'
-    request.write_text(json.dumps(dict(schema=row['request_schema'], mode='run', store=str(store),
-                                      inputs=[str(source)], chunks=row['chunks'])))
+    request.write_text(json.dumps(output_formats.writer_request(row, 'run', str(store), [source])))
     proc = subprocess.run([str(binary), '--request', str(request)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     events = list(map(json.loads, proc.stdout.splitlines()))
     assert [e['event'] for e in events] == ['committed', 'committed', 'finalized']
     repo = icechunk.Repository.open(icechunk.local_filesystem_storage(str(store)))
     with xr.open_zarr(repo.readonly_session('main').store, consolidated=False, mask_and_scale=False) as ds:
-        np.testing.assert_array_equal(ds.theta, np.arange(42, dtype='f8').reshape(2, 7, 3)+280)
-        assert ds.theta.dtype == np.dtype('float64')
+        # MPAS theta is ERA5's potential_temperature; cell dimensions keep MPAS's names.
+        theta = ds.potential_temperature
+        np.testing.assert_array_equal(theta, np.arange(42, dtype='f8').reshape(2, 7, 3)+280)
+        assert theta.dtype == np.dtype('float64')
+        assert theta.dims == ('time', 'nCells', 'nVertLevels')
+        assert theta.attrs['source_name'] == 'theta' and theta.attrs['units'] == 'K'
+        assert ds.attrs['variable_names'] == 'woof.icechunk-names/v1'
+        assert 'theta' not in ds
         for t in range(2):
             np.testing.assert_array_equal(ds.latCell.isel(time=t), np.arange(7)*0.1)
         assert ds.sizes['time'] == 2
@@ -76,6 +81,7 @@ def test_native_cell_history_roundtrip(tmp_path):
         assert initial.sizes['time'] == 1
 
 def test_real_history_excerpt(tmp_path):
+    from woof.io import icechunk_names
     nc = pytest.importorskip('netCDF4')
     np = pytest.importorskip('numpy')
     icechunk = pytest.importorskip('icechunk')
@@ -87,8 +93,7 @@ def test_real_history_excerpt(tmp_path):
     source = Path(__file__).parent/'fixtures/icechunk/native-history.nc'
     store = tmp_path/'store'
     request = tmp_path/'request.json'
-    request.write_text(json.dumps(dict(schema=row['request_schema'], mode='run',
-        inputs=[str(source)], store=str(store), chunks=row['chunks'])))
+    request.write_text(json.dumps(output_formats.writer_request(row, 'run', str(store), [source])))
     result = subprocess.run([str(binary), '--request', str(request)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     repo = icechunk.Repository.open(icechunk.local_filesystem_storage(str(store)))
@@ -101,5 +106,13 @@ def test_real_history_excerpt(tmp_path):
                 expected = np.take(expected, 0, axis=variable.dimensions.index('Time'))
             if expected.dtype.kind == 'S':
                 expected = expected.view('u1')
-            np.testing.assert_array_equal(ds[name].isel(time=0).values, expected)
+            stored = icechunk_names.era5_name(name, 'hex')
+            np.testing.assert_array_equal(ds[stored].isel(time=0).values, expected)
+            if stored != name:
+                assert ds[stored].attrs['source_name'] == name
         assert ds.sizes['time'] == 1
+        for name in ('2m_temperature', '10m_u_component_of_wind', 'u_component_of_wind',
+                     'potential_temperature', 'air_pressure', 'water_vapor_mixing_ratio',
+                     'skin_temperature', 'surface_pressure', 'relative_humidity'):
+            assert name in ds, name
+        assert ds['u_component_of_wind'].attrs['standard_name'] == 'eastward_wind'

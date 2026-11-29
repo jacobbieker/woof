@@ -10702,6 +10702,12 @@ def build(registry: dict) -> dict:
         spec = params.get(name)
         if not isinstance(spec, dict):
             continue
+        if spec.get("implemented") is False:
+            # A ledger row claims no read (check_parameter_claims refuses
+            # one that cites a consuming read): its reason says why nothing
+            # carries the value.
+            spec.pop("consuming_read", None)
+            continue
         before = prior_citations.get(name)
         citation = find_consuming_read(name, before or spec.get("consuming_read"))
         if citation is None:

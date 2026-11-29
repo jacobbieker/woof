@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 
 import numpy as np
@@ -184,7 +185,7 @@ class _Provider:
             a = np.full(n, np.nan, np.float32) if dtype == np.float32 else np.full(n, -9, dtype)
             a[:NC] = rng.uniform(lo, hi, NC).astype(dtype) if dtype == np.float32 else rng.integers(lo, hi, NC)
             return cp.asarray(a.astype(dtype))
-        self.sfc = {"skintemp": vec(275.0, 295.0), "snow": vec(0.0, 0.0), "xice": vec(0.0, 0.0),
+        self.sfc = {"skintemp": vec(275.0, 295.0), "sst": vec(275.0, 295.0), "snow": vec(0.0, 0.0), "xice": vec(0.0, 0.0),
                     "xland": vec(1.0, 1.0), "isltyp": vec(1, 15, np.int32), "ivgtyp": vec(1, 15, np.int32)}
         host = {k: cp.asnumpy(v) for k, v in self.sfc.items()}
         lake = LAKES == 1
@@ -197,10 +198,12 @@ class _Provider:
         host["snow"][FROZEN] = 3.0
         self.sfc = {k: cp.asarray(v) for k, v in host.items()}
         self.diag = {}
-        self.mesh = {"latCell": cp.asarray(np.radians(rng.uniform(20.0, 60.0, n)).astype(np.float32))}
+        self.mesh = {"latCell": cp.asarray(np.radians(rng.uniform(20.0, 60.0, n)).astype(np.float32)),
+                     "lonCell": cp.asarray(np.radians(rng.uniform(-90.0, -70.0, n)).astype(np.float32))}
         self.rng = rng
         self.refresh()
         self.session = SimpleNamespace(
+            config=SimpleNamespace(lake_state=None), start_time=datetime(2022, 11, 17, 12),
             layout=SimpleNamespace(dimensions={"nVertLevels": NL, "nCellsSolve": NC}),
             native=SimpleNamespace(clm_lake_statics=dict(lakemask=LAKES.copy(), lake_depth=DEPTH.copy(),
                                                          lake_depth_flag=1, lake_mask_flag=1)))
@@ -519,3 +522,148 @@ def test_a_refused_lake_step_commits_nothing_and_the_next_step_restarts_from_the
     b.step(pb, call)
     np.testing.assert_array_equal(_words(_host(cp, a.fields["lake_columns"])),
                                   _words(_host(cp, b.fields["lake_columns"])))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# lake_state_source on R2: lakeini starts from the bound lake state.
+# ---------------------------------------------------------------------------------------------------------------
+def _fake_source(monkeypatch, asked):
+    """A deterministic source row behind woof.ingest.lake_state.load_state (the R1 evidence test's)."""
+    from woof.ingest import lake_state
+    targets = int(LAKES.sum())
+    icy = 1                                       # the second lake cell: forcing ice below xice_threshold
+    ramp = np.arange(targets, dtype=np.float64)
+    source = {"water_temperature": 279.25 + 1.25 * ramp, "bottom_temperature": 277.5 - 0.25 * ramp,
+              "mixed_layer_depth": 8.0 + 2.5 * ramp, "temperature_shape_factor": 0.6 + 0.05 * ramp,
+              "ice_thickness": np.where(ramp == icy, 0.25, 0.0), "ice_fraction": np.where(ramp == icy, 1.0, 0.0),
+              "ice_temperature": np.where(ramp == icy, 270.5, 273.16)}
+
+    def fake(name, valid_time, lat, lon, *, forcing_ice=None, **kwargs):
+        asked.append((name, valid_time, np.asarray(lat).copy(), np.asarray(lon).copy(),
+                      None if forcing_ice is None else np.asarray(forcing_ice).copy()))
+        values = {k: v.copy() for k, v in source.items()}
+        counts = lake_state.apply_ice_authority(values, forcing_ice)
+        return values, dict(schema="gpuwm.lake-init.v1", status="bound", source=name,
+                            ice_authority=dict(rule="forcing", **counts))
+    monkeypatch.setattr(lake_state, "load_state", fake)
+    return source, icy
+
+
+def test_lakeini_from_the_bound_state_is_wrf_lakeini_from_the_same_source(monkeypatch, tmp_path):
+    """lake_state_source on R2: the service binds the source through the WRF route's initialize_surface on the
+    lake cells and lakeini starts from it; the columns, the lake skin and the ice are WRF's from the same bound
+    state, bit for bit, and the bound skin reaches MPAS's skintemp and sst."""
+    import cupy as cp
+    from woof.core.lake import initialize_lake
+    from woof.hex.mpasphys.clm_lake_v842 import lake_init_step
+    from woof.ingest import lake_state
+    monkeypatch.setenv("WOOF_LAKE_RECEIPT_DIR", str(tmp_path))
+    asked = []
+    source, icy = _fake_source(monkeypatch, asked)
+    provider = _Provider(cp, np.random.default_rng(11))
+    provider.session.config = SimpleNamespace(lake_state=dict(source="era5", path="", accept_licence=""))
+    # the forcing ice on the second lake cell (MPAS's sfc xice, below the threshold)
+    host = {name: _host(cp, provider.sfc[name]) for name in provider.sfc}
+    lake_cells = np.flatnonzero(LAKES == 1)
+    host["xice"][lake_cells[icy]] = 0.3
+    host["xice"][FROZEN] = 0.0
+    host["xland"][FROZEN], host["ivgtyp"][FROZEN], host["isltyp"][FROZEN], host["snow"][FROZEN] = 2.0, ISWATER, 14, 0.0
+    provider.sfc = {k: cp.asarray(v) for k, v in host.items()}
+    initial = {name: _host(cp, v) for name, v in provider.sfc.items()}
+    lat = _host(cp, provider.mesh["latCell"])
+    lon = _host(cp, provider.mesh["lonCell"])
+    call = SimpleNamespace(dt=60.0, options={"config_microp_scheme": "off", "config_convection_scheme": "off"})
+    columns = lake_init_step(provider, call)
+    assert [(a[0], a[1]) for a in asked] == [("era5", datetime(2022, 11, 17, 12))]
+    assert asked[0][2].size == int(LAKES.sum())
+    assert columns.lake_state_receipt["status"] == "bound"
+
+    def grid(values):
+        values = np.asarray(values)
+        return cp.asarray(np.ascontiguousarray(values[..., :NC]).reshape(values.shape[:-1] + GRID))
+    wrf = {"tsk": grid(initial["skintemp"]), "sst": grid(initial["sst"]), "isltyp": grid(initial["isltyp"]),
+           "snow": grid(initial["snow"]), "xice": grid(initial["xice"]), "xicem": grid(initial["xice"]),
+           "xland": grid(initial["xland"]), "ivgtyp": grid(initial["ivgtyp"]), "lakemask": grid(LAKES)}
+    degrees = np.degrees(lat.astype(np.float64)).astype(np.float32)
+    state, _ = lake_state.initialize_surface(
+        wrf, SimpleNamespace(lake_state_source="era5"), valid_time=datetime(2022, 11, 17, 12),
+        latitude=grid(np.degrees(lat.astype(np.float64))), longitude=grid(np.degrees(lon.astype(np.float64))))
+    assert state is not None
+    initialize_lake(wrf, latitude=grid(degrees), lake_depth=grid(DEPTH), lake_depth_flag=1, use_lakedepth=1,
+                    lakedepth_default=50.0, iswater=ISWATER, xice_threshold=0.5, initial_state=state)
+    for name in ("lake_columns", "lake_static", "lake_latitude"):
+        got = _host(cp, columns.fields[name])
+        np.testing.assert_array_equal(_words(_host(cp, wrf[name])), _words(got.reshape(got.shape[:-1] + GRID)),
+                                      err_msg=name)
+    for name, pool in (("tsk", "skintemp"), ("sst", "sst"), ("xice", "xice")):
+        np.testing.assert_array_equal(_words(_host(cp, provider.sfc[pool])[:NC]),
+                                      _words(_host(cp, wrf[name]).reshape(-1)), err_msg=name)
+        np.testing.assert_array_equal(_words(_host(cp, provider.sfc[pool])[NC:]), _words(initial[pool][NC:]))
+    bound = _host(cp, provider.sfc["skintemp"])[:NC][lake_cells]
+    ice = np.arange(lake_cells.size) == icy
+    np.testing.assert_array_equal(bound[~ice], source["water_temperature"][~ice].astype(np.float32))
+    # the skin differs from the skin start on the lake cells, and non-lake cells keep MPAS's words
+    assert (bound != initial["skintemp"][:NC][lake_cells]).any()
+    np.testing.assert_array_equal(_host(cp, provider.sfc["skintemp"])[:NC][LAKES == 0],
+                                  initial["skintemp"][:NC][LAKES == 0])
+    assert columns.receipt()["lake_state"]["status"] == "bound"
+
+
+def test_without_a_source_lakeini_never_reads_one(monkeypatch):
+    """The key not given: no loader call, no sst or skintemp write at init, no lake_state in the receipt."""
+    import cupy as cp
+    from woof.hex.mpasphys.clm_lake_v842 import lake_init_step
+    from woof.ingest import lake_state
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("lake state fetched with no lake_state_source")
+    monkeypatch.setattr(lake_state, "load_state", refuse)
+    monkeypatch.setattr(lake_state, "load_chain", refuse)
+    provider = _Provider(cp, np.random.default_rng(13))
+    before = {name: _host(cp, v) for name, v in provider.sfc.items()}
+    columns = lake_init_step(provider, SimpleNamespace(dt=60.0, options={}))
+    assert columns.lake_state_receipt is None and "lake_state" not in columns.receipt()
+    for name in ("skintemp", "sst"):
+        np.testing.assert_array_equal(_words(_host(cp, provider.sfc[name])), _words(before[name]))
+
+
+def test_the_lake_state_keys_are_configured_by_name():
+    from woof.hex.mpasphys.clm_lake_v842 import configure
+    on = resolve_namelist(deck() + ON)
+    off = resolve_namelist(deck())
+    assert configure(on, {}) is on and configure(off, None) is off       # nothing named: the same object
+    chosen = configure(on, {"lake_state_source": "auto+era5"})
+    assert dict(chosen.lake_state) == dict(source="auto+era5", path="", accept_licence="")
+    assert chosen.receipt()["lake_state"]["source"] == "auto+era5"
+    assert "lake_state" not in on.receipt()
+    assert configure(off, {"lake_state_source": "forcing"}) is off        # the skin start, as with no key
+    for explicit, match in [({"lake_state_source": "era5"}, "has no lake"),
+                            ({"lake_state_source": "forcing", "lake_state_path": "x"}, "has no lake"),
+                            ({"lake_state_source": "nonsense"}, "is unknown"),
+                            ({"lake_state_path": "x"}, "never read"),
+                            ({"lake_state_bogus": "x"}, "unknown lake initial-state")]:
+        with pytest.raises(ValueError, match=match):
+            configure(off if "has no lake" in match else on, explicit)
+    with pytest.raises(ValueError, match="no MPAS physics suite"):
+        configure(None, {"lake_state_source": "era5"})
+    from woof.ingest.lake_state import source_rows
+    restricted = next((r for r in source_rows().values() if r.get("research_only")), None)
+    if restricted is not None:
+        with pytest.raises(ValueError, match="lake_state_accept_licence"):
+            configure(on, {"lake_state_source": restricted["id"]})
+
+
+def test_the_physics_flag_reaches_the_service_config_and_names_no_physics():
+    from woof.hex.mpasphys.forecast_v842 import _native_route
+    from woof.hex.physics_default import names_physics
+    flags = ["--physics=config_clm_lake_backend=hex-cuda", "--physics=lake_state_source=era5"]
+    assert not names_physics(flags)
+    arguments = SimpleNamespace(physics=["config_clm_lake_backend=hex-cuda", "lake_state_source=era5"],
+                                physics_suite="mesoscale_reference", physics_namelist=None, physics_mode=None,
+                                physics_correct_skip=None, physics_backend=None, physics_default_backend=None,
+                                physics_profile=None, physics_pin_set=None, init=None)
+    config, _ = _native_route(arguments)
+    assert config.lake_state["source"] == "era5" and config.service_backends["clm_lake"] == "hex-cuda"
+    arguments.physics = ["lake_state_source=era5"]
+    with pytest.raises(ValueError, match="has no lake"):
+        _native_route(arguments)

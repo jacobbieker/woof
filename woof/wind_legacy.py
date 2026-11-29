@@ -23,7 +23,8 @@ def read_spec(path):
 
 
 def validate_config(cfg):
-    if cfg.bl_pbl_physics != 5 or cfg.bldt != 0:
+    from woof.wind_table import pbl_every_step
+    if cfg.bl_pbl_physics != 5 or not pbl_every_step(cfg):
         raise ValueError('windturbines_spec requires every-step MYNN (bl_pbl_physics=5, bldt=0)')
     if cfg.windturbines_spec == 'none':
         raise ValueError('fitch_legacy requires windturbines_spec=ideal or a native windspec filename')

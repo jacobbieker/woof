@@ -31,6 +31,7 @@ from woof.verify import mpas_ocean_tend_tracer_oracle as _tt
 from woof.verify import mpas_ocean_vert_transport_oracle as _vt
 from woof.verify import mpas_ocean_vmix_oracle as _vm
 from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
+from woof.verify.measure_common import measure_report
 
 FIXTURE_DIR = (Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mpas_ocean_split_step")
 CASES_PER_PRECISION = True
@@ -399,11 +400,4 @@ def runs(case: dict) -> bool:
 def measure(precision: str, reference: dict | None = None) -> dict[str, dict[str, int]]:
     """Word mismatches per case and field, over the cases this checkout runs."""
     reference = load_fixture(precision) if reference is None else reference
-    report: dict[str, dict[str, int]] = {}
-    for case in cases(precision):
-        if not runs(case):
-            continue
-        got = run_gpu(case)
-        want = reference[case["name"]]
-        report[case["name"]] = {name: word_mismatches(got[name], want[name]) for name in want}
-    return report
+    return measure_report(cases(precision), run_gpu, word_mismatches, reference, runs=runs)

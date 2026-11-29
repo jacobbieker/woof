@@ -167,6 +167,7 @@ def update(state, cfg) -> None:
          rv, i(nz), i(ny), i(nx)))
     grid = ((n + _THREADS - 1) // _THREADS,)
     smooth = get_kernel("uh_diag", "uh_smooth_max")
+    targets = []
     for index, (suffix, bottom, top) in enumerate(bands):
         column, use = cols[index], uses[index]
         # nz = levels: the loop stops below the cached top; a band layer at
@@ -177,9 +178,12 @@ def update(state, cfg) -> None:
              column, use, f(bottom), f(top), i(levels), i(ny), i(nx)))
         target = state.existing_scratch(f"up_heli_max{suffix}")
         smooth(grid, block, (column, use, target, i(ny), i(nx)))
-        # WRF's boundary copies (:7541-7557), as for UP_HELI_MAX.
-        target[:, 0] = target[:, 1]
-        target[0, :] = target[1, :]
+        targets.append(target)
+    # WRF's boundary copies (:7541-7557), as for UP_HELI_MAX, after every
+    # band's running max: each band's copies read only its own target.
+    from woof.core.uh_diag import boundary_copies
+    for start in range(0, len(targets), 4):
+        boundary_copies(*targets[start:start + 4])
 
 
 def reset(state) -> None:

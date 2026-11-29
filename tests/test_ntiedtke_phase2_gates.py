@@ -547,7 +547,9 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
              "spacewx_aurora_opt": 0, "spacewx_kp_source": "",
              "solar_ssi_opt": 0, "solar_ssi_source": "",
              "spacewx_epp_opt": 0, "spacewx_epp_source": "",
-             "urban_param_file": "", "woof_quirk_corrections": None}
+             "urban_param_file": "", "woof_quirk_corrections": None,
+             "obstacle_heat_opt": 0, "obstacle_wall_temperature": 0.0,
+             "obstacle_roof_temperature": 0.0}
     for name, default in later.items():
         assert expected_run.pop(name) == default, name
     # 2.9.7 tc/nest: the fixed-frame archive is read only on a nested domain;

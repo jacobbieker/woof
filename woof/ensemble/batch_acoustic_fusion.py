@@ -18,6 +18,7 @@ from woof.ensemble.batch_kernel import (
     prepare_batch_source_launch,
 )
 from woof.ensemble.batch_state import BatchedDomainState, BatchStateUnsupported
+from woof.ingest.lateral_bc import mu_relax_mode
 
 ENTRY = "ensemble_acoustic_mu_w"
 F = np.float32
@@ -189,7 +190,10 @@ def prepare_acoustic_substep_launch(state, cfg, dtau, coefficients, *, mudf=None
                   dtau=F(dtau), epssm=F(cfg.epssm),
                   dampmag=original.damp_magnitude(cfg, dtau), zdamp=F(cfg.zdamp),
                   boundary_x=I(0), boundary_y=I(0), open_x=I(0), open_y=I(0),
-                  spec_zone=I(0), base3d=bindings.base3d, nz=I(nz), ny=I(ny), nx=I(nx))
+                  spec_zone=I(0), base3d=bindings.base3d, nz=I(nz), ny=I(ny), nx=I(nx),
+                  # Periodic: no held lateral MU relaxation; rmu_t is the
+                  # never-read sentinel (lateral_bc.mu_relax_kernel_args).
+                  rmu_relax=state.rmu_t, mu_relax=I(mu_relax_mode(cfg)))
     # Signature authority is the installed original CUDA source, not a copied
     # list of argument positions. Pointer ownership still comes from admission.
     from woof.core.kernels import module_source, module_source_int_defines

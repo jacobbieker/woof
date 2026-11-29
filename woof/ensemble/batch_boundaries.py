@@ -457,8 +457,19 @@ def prepare_dry_lateral_tendencies(state, cfg, tables, clock, *, rk_stage):
         apply = _relax(state, cfg, tables, selection, evaluated, name, tendency, held,
                        apply_relax=False, add_held=True)
         calls.append((None, apply))
-    mu = _relax(state, cfg, tables, selection, evaluated, "mu", state.rmu_t, state.rmu_t,
-                apply_relax=rk_stage == 0)
+    if original.mu_relaxation_held(cfg):
+        # WRF 4.8.1: the stage-1 MU relaxation is held for every stage
+        # (lateral_bc._mu_relaxation_rows); rmu_t takes the specified rows.
+        if rk_stage == 0:
+            mu_held = state.scratch((cfg.ny, cfg.nx), original.MU_RELAX_SLOT)
+            calls.append((mu_held, _relax(
+                state, cfg, tables, selection, evaluated, "mu", mu_held, mu_held,
+                apply_relax=True, clear_specified=True)))
+        mu = _relax(state, cfg, tables, selection, evaluated, "mu", state.rmu_t, state.rmu_t,
+                    apply_relax=False)
+    else:
+        mu = _relax(state, cfg, tables, selection, evaluated, "mu", state.rmu_t, state.rmu_t,
+                    apply_relax=rk_stage == 0)
 
     def launch():
         for clear, operation in calls:

@@ -52,6 +52,15 @@ LES_BIN_EDGES = np.array(
     [*range(0, 20, 2), *range(20, 100, 5), *range(100, 300, 10), 300, 400],
     dtype=np.float64)
 
+#: Edges for city cores with towers (``woof buildings --tall-bins``): the
+#: default edges to 300 m, then 20 m bins to 600 m and one each to 800 and
+#: 1000 m.  Each bin's mean height is exact, but the default last bin
+#: (300 to 400 m, everything taller clipped into it) averages a tower's
+#: crown and mast with its roof, which is what flattens a spire to the mean
+#: of the bin; 20 m bins keep a 417 m roof and a 541 m mast apart.
+TALL_BIN_EDGES = np.array(
+    [*LES_BIN_EDGES[:-2], *range(300, 601, 20), 800, 1000], dtype=np.float64)
+
 #: WRF's BEP height classes: ``hb_u(k) = 5 k`` m, k = 1..15
 #: (module_sf_bep.F:3450-3453); a building goes to the nearest class.
 HI_CLASS_HEIGHTS = 5.0 * np.arange(1, 16, dtype=np.float64)
@@ -237,6 +246,29 @@ class ProjectionGrid:
         return -math.atan2(float(gy[1] - gy[0]), float(gx[1] - gx[0]))
 
 
+def mesh_identity(lat_cell, lon_cell, area_cell) -> str:
+    """Digest that names a hex mesh's cells: ``nCells`` and the cell centres
+    (radians, longitude wrapped to [-pi, pi)) and areas rounded to float32, the same bytes whether the arrays
+    come from the mesh file (float64) or a resident device mesh (float32 or
+    float64).  A product records it so it cannot be attached to another mesh
+    that happens to have the same cell count.
+    """
+    import hashlib
+
+    lon = np.asarray(lon_cell, np.float64).ravel()
+    # longitudes wrapped to [-pi, pi): a mesh re-expressed in the other
+    # convention is the same mesh
+    lon = (lon + math.pi) % (2.0 * math.pi) - math.pi
+    arrays = [np.ascontiguousarray(np.asarray(a, np.float64).ravel().astype(np.float32))
+              for a in (lat_cell, lon, area_cell)]
+    if not (arrays[0].size == arrays[1].size == arrays[2].size):
+        raise ValueError("cell latitude, longitude and area differ in length")
+    h = hashlib.sha256(f"woof-hex-mesh.v1:{arrays[0].size}".encode())
+    for a in arrays:
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
 class VoronoiGrid:
     """The cells of an MPAS (hex) mesh as a one-row grid, shape (1, nCells).
 
@@ -264,6 +296,8 @@ class VoronoiGrid:
         area = np.asarray(area_cell, np.float64)
         self.n_cells = int(lat.size)
         self.nx, self.ny = self.n_cells, 1
+        #: recorded in the product's receipt (:func:`aggregate`)
+        self.mesh_identity = mesh_identity(lat, lon, area)
         self.radius = float(radius)
         spacing = float(np.sqrt(np.mean(area)))
         self.dx = self.dy = spacing
@@ -762,7 +796,8 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
                          ndsm_sources: tuple[str, ...] = ("gem15-ndsm",),
                          storey_height_m: float = 3.0,
                          default_height_m: float | None = None,
-                         ndsm_medians: Sequence[float] | None = None
+                         ndsm_medians: Sequence[float] | None = None,
+                         parts: Sequence[Footprint] = (), parts_crs=None
                          ) -> tuple[HeightRaster, dict]:
     """Burn footprints into ``like``'s raster (pixel-centre rule).
 
@@ -778,6 +813,19 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
     (one value per footprint, NaN for none) gives those medians already
     read elsewhere, e.g. from GEM-15 windows on their own lattices, in
     place of ``ndsm``.
+
+    ``parts`` (e.g. Overture ``building_part`` rows, in ``parts_crs``, by
+    default ``footprint_crs``) are a second layer that *replaces* the
+    buildings beneath it: where a part shows, its own height (attribute,
+    else storeys x ``storey_height_m``; a part with neither is ignored,
+    never given an nDSM or default height) is the pixel's height, taller
+    part winning where parts overlap, and a building keeps its own height
+    only on the pixels no part covers.  This is how a tower's setbacks,
+    crown and spire (separate parts in OSM / Overture) reach the product
+    instead of one box at the building row's height, or at the GEM-15
+    median that under-reads tall buildings.  A part burns as a column
+    from the ground (its ``min_height`` is not used: the stacked parts
+    of one tower are the common case, a floating part is rare).
     """
     from rasterio import features
     from rasterio.transform import from_origin
@@ -841,11 +889,42 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
             [(footprints[k].geojson(), int(k) + 1) for k in order
              if heights[k + 1] > 0], out_shape=(rows, cols),
             transform=transform, fill=0, dtype="int32")
-        shown = np.unique(index[index > 0]) - 1
     else:
         burnt = np.zeros((rows, cols), np.float32)
-        shown = np.zeros(0, np.int64)
-    used = {footprints[int(k)].source for k in shown}
+        index = np.zeros((rows, cols), np.int32)
+    part_receipt = None
+    used_parts: set[str] = set()
+    if len(parts):
+        parts = _transform_footprints(
+            list(parts), footprint_crs if parts_crs is None else parts_crs,
+            like.crs)
+        ph = np.array([p.height if not math.isnan(p.height)
+                       else (p.levels * storey_height_m
+                             if not math.isnan(p.levels) else 0.0)
+                       for p in parts])
+        ph = np.where(ph > 0, ph, 0.0)
+        porder = np.argsort(ph, kind="stable")
+        pshapes = [(parts[k].geojson(), float(ph[k])) for k in porder
+                   if ph[k] > 0]
+        pshown = np.zeros(0, np.int64)
+        if pshapes:
+            pburnt = features.rasterize(
+                pshapes, out_shape=(rows, cols), transform=transform,
+                fill=0.0, dtype="float32")
+            pindex = features.rasterize(
+                [(parts[k].geojson(), int(k) + 1) for k in porder
+                 if ph[k] > 0], out_shape=(rows, cols), transform=transform,
+                fill=0, dtype="int32")
+            covered = pburnt > 0
+            burnt = np.where(covered, pburnt, burnt).astype(np.float32)
+            index = np.where(covered, 0, index)
+            pshown = np.unique(pindex[pindex > 0]) - 1
+            used_parts = {parts[int(k)].source for k in pshown}
+        part_receipt = dict(parts=len(parts), parts_with_height=int(
+            (ph > 0).sum()), parts_shown=int(pshown.size),
+            parts_ignored_no_height=int((ph <= 0).sum()))
+    shown = np.unique(index[index > 0]) - 1
+    used = {footprints[int(k)].source for k in shown} | used_parts
     if any(keys[int(k)] == "ndsm_median" for k in shown):
         used.update(ndsm_sources)
     used = sorted(used)
@@ -854,6 +933,8 @@ def rasterize_footprints(footprints: Sequence[Footprint], footprint_crs,
     receipt = dict(footprints=len(footprints), height_from=provenance,
                    storey_height_m=float(storey_height_m),
                    default_height_m=default_height_m, sources=used)
+    if part_receipt is not None:
+        receipt["parts"] = part_receipt
     return raster, receipt
 
 
@@ -1172,7 +1253,51 @@ def aggregate(rasters: Iterable[HeightRaster], grid, *,
         bin_edges=edges, sources=tuple(sorted(sources)),
         receipt=dict(supersample_factors=factors,
                      cells_sampled=int((area > 0).sum()),
-                     cells_with_buildings=int((sums.bldg > 0).sum())))
+                     cells_with_buildings=int((sums.bldg > 0).sum()),
+                     # a hex product names its mesh; projected (WRF) grids carry none
+                     **({"mesh_identity": grid.mesh_identity}
+                        if getattr(grid, "mesh_identity", None) else {})))
+
+
+_CELL_FIELDS = ("sampled_area", "lambda_p", "mean_height", "std_height",
+                "lambda_b", "frontal_x", "frontal_y", "frontal_d45",
+                "frontal_d135", "hi", "bldg_hist", "bldg_hbin")
+
+
+def scatter_cells(morph: BuildingMorphology, index, n_cells: int, *,
+                  receipt: dict | None = None) -> BuildingMorphology:
+    """A hex product on the cells ``index`` (a subset's own order) placed
+    into an ``(1, n_cells)`` product, zero (no ground sampled, no building)
+    on every other cell.  ``receipt`` entries replace the product's own."""
+    index = np.asarray(index, np.int64)
+    if morph.shape != (1, index.size):
+        raise ValueError(f"product {morph.shape} is not one row of the "
+                         f"{index.size} cells it is placed on")
+    out = {}
+    for name in _CELL_FIELDS:
+        a = getattr(morph, name)
+        full = np.zeros(a.shape[:-1] + (n_cells,), a.dtype)
+        full[..., index] = a[..., :]
+        out[name] = full
+    return BuildingMorphology(**out, bin_edges=morph.bin_edges,
+                              sources=morph.sources,
+                              receipt=dict(morph.receipt, **(receipt or {})))
+
+
+def clear_cells(morph: BuildingMorphology, clear) -> BuildingMorphology:
+    """``morph`` with every cell where ``clear`` ((1, nCells) or (nCells,)
+    bool) set back to nothing sampled, no building."""
+    clear = np.asarray(clear, bool).reshape(1, -1)
+    if clear.shape != morph.shape:
+        raise ValueError(f"mask {clear.shape} does not fit product {morph.shape}")
+    out = {}
+    for name in _CELL_FIELDS:
+        a = getattr(morph, name).copy()
+        a[..., clear[0]] = 0
+        out[name] = a
+    return BuildingMorphology(**out, bin_edges=morph.bin_edges,
+                              sources=morph.sources,
+                              receipt=dict(morph.receipt))
 
 
 def urb_param(morph: BuildingMorphology) -> np.ndarray:
@@ -1327,8 +1452,10 @@ def gem15_building_rasters(dsm_windows, dtm_windows, **filters):
 __all__ = [
     "BUILDING_SOURCES", "BuildingMorphology", "CartesianGrid", "Footprint",
     "HI_CLASS_HEIGHTS", "HeightRaster", "LES_BIN_EDGES", "ProjectionGrid",
+    "TALL_BIN_EDGES",
     "SCHEMA", "URB_PARAM_INDEX", "URB_PARAM_SIZE", "aggregate",
-    "block_raster", "gem15_building_rasters", "ndsm_heights", "parse_wkb",
-    "rasterize_footprints", "read_footprints", "read_product", "urb_param",
+    "block_raster", "clear_cells", "gem15_building_rasters", "mesh_identity", "ndsm_heights", "parse_wkb",
+    "rasterize_footprints", "read_footprints", "read_product", "scatter_cells",
+    "urb_param",
     "utm_raster", "VoronoiGrid", "write_product",
 ]

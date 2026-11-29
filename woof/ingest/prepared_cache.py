@@ -1154,6 +1154,10 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.obstacle_opt", "run.obstacle_file", "run.obstacle_solid_fraction",
     "run.obstacle_relax_factor", "run.obstacle_drag_coefficient",
     "run.obstacle_wall_z0",
+    # The opt-in obstacle heat exchange, on the same terms: attached with
+    # the obstacles when the forecast starts, never read by preparation.
+    "run.obstacle_heat_opt", "run.obstacle_wall_temperature",
+    "run.obstacle_roof_temperature",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart
@@ -1275,6 +1279,15 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF-480 L09: the Shin-Hong generation and its three WRF 4.8.0
     # logicals select the PBL kernel alone (core/shinhong_generations.py).
     "run.shinhong_version",
+    # WRF 4.8.1's held lateral MU relaxation: read by the forecast's
+    # acoustic mass update alone (ingest/lateral_bc.py).
+    "run.mu_relax_generation",
+    # WRF 4.8.1's diffusion fixes: read by the forecast's diff_opt = 1 and
+    # km_opt = 5 kernels alone (core/dycore.py, core/km5.py).
+    "run.diffusion_generation",
+    # WRF 4.8.1's BouLac/k-epsilon downward length sign: read by the
+    # forecast's bl_pbl_physics = 8 and 17 kernels alone (core/physics.py).
+    "run.boulac_generation",
     "run.shinhong_nonlocal_flux",
     "run.shinhong_scu_mixing",
     "run.shinhong_ke_dissipation",

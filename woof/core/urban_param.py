@@ -58,6 +58,7 @@ __all__ = [
     "real_ivgtyp_promotion",
     "check_nudapt_columns",
     "load_urban_morphology",
+    "urban_param_receipt",
 ]
 
 #: 1-based URB_PARAM slots real.exe reads (module_initialize_real.F:3189-3215).
@@ -297,6 +298,32 @@ def _check_grid(grid: dict, path, *, latitude=None, longitude=None,
                     f"is {float(value):g} m")
 
 
+def urban_param_receipt(morph: UrbanMorphology, urban, *, option: int,
+                        grid_id=None) -> dict:
+    """What the file bound: which urban columns kept it and which zeroed.
+
+    ``urban`` is the UTYPE_URB2D > 0 mask.  A column keeps the file's
+    morphology when it is urban and ``HGT_URB2D > 0`` (urban_var_init); an
+    urban column with HGT 0 or masked is zeroed and runs on the URBPARM
+    table; a non-urban column's morphology is dropped.
+    """
+    urban = np.asarray(urban, bool)
+    has = np.asarray(morph.hgt) > 0
+    kept = urban & has
+    out = {
+        "grid_id": grid_id, "option": int(option), "source": morph.source,
+        "sha256": morph.sha256, "urban_columns": int(urban.sum()),
+        "kept": int(kept.sum()), "zeroed_urban": int((urban & ~has).sum()),
+        "dropped_nonurban": int((~urban & has).sum()),
+        "frc_urb2d_from_file": morph.frc is not None,
+    }
+    if kept.any():
+        for key in ("lp", "lb", "hgt"):
+            v = np.asarray(getattr(morph, key))[kept]
+            out[key + "_kept_mean"] = round(float(v.mean()), 4)
+    return out
+
+
 def load_urban_morphology(path, *, option: int, ivgtyp, urban, mminlu: str,
                           latitude=None, longitude=None, dx=None,
                           dy=None) -> UrbanMorphology:
@@ -357,4 +384,8 @@ def load_urban_morphology(path, *, option: int, ivgtyp, urban, mminlu: str,
                 "wrfinput real.exe made from this geo_em, or give a file "
                 "without FRC_URB2D (the route's urban fraction is then kept)")
         frc = real_frc_fill(frc, ivgtyp, mminlu)
-    return UrbanMorphology(frc=frc, source=str(path), sha256=digest, **morph)
+    out = UrbanMorphology(frc=frc, source=str(path), sha256=digest, **morph)
+    import json
+    print("[urban_param] " + json.dumps(urban_param_receipt(
+        out, urban, option=option)), flush=True)
+    return out

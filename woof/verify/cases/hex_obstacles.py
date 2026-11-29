@@ -372,7 +372,7 @@ def canyon_morphology(mesh, *, width=H, building=H, height=H, lat_extent=60.0):
     """Street canyons: bars of ``building`` metres (along the equator) every
     ``width + building``, spanning |lat| < lat_extent, as solid cells by
     centre (a hex product with no porous drag)."""
-    from woof.static.buildings import BuildingMorphology
+    from woof.static.buildings import BuildingMorphology, mesh_identity
     a = mesh.arrays
     nc = int(np.asarray(a["areaCell"]).size)
     lon = np.asarray(a["lonCell"], np.float64)
@@ -395,7 +395,8 @@ def canyon_morphology(mesh, *, width=H, building=H, height=H, lat_extent=60.0):
         mean_height=one(built * height), std_height=zero, lambda_b=one(built),
         frontal_x=zero, frontal_y=zero, frontal_d45=zero, frontal_d135=zero,
         hi=np.zeros((15, 1, nc), np.float32), bldg_hist=hist, bldg_hbin=hbin,
-        bin_edges=np.array([0.0, 400.0]))
+        bin_edges=np.array([0.0, 400.0]),
+        receipt=dict(mesh_identity=mesh_identity(a["latCell"], a["lonCell"], a["areaCell"])))
 
 
 def _crossings(x, u, x_lee, x_wind):

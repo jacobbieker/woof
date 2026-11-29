@@ -721,3 +721,14 @@ def test_urban_param_file_is_read_from_the_toml(tmp_path):
               urban_param_file=str(tmp_path / "geo_em.d01.nc"))
     assert "sf_urban_physics" in str(caught.value)
     assert "urban_param_file" not in str(caught.value)
+
+
+def test_obstacle_heat_is_read_from_the_toml(tmp_path):
+    """obstacle_heat_opt and its temperatures have no WRF spelling either."""
+    exp, paths = _emit(tmp_path, "obstacle_heat", obstacle_opt=1,
+                       obstacle_file=str(tmp_path / "bld.nc"),
+                       obstacle_heat_opt=1, obstacle_wall_temperature=300.0,
+                       obstacle_roof_temperature=305.0)
+    assert {"obstacle_heat_opt", "obstacle_wall_temperature",
+            "obstacle_roof_temperature"} <= set(ROUTE_FORECAST_TOML_FIELDS)
+    verify_round_trip(exp, paths["wps_namelist"], paths["namelist_input"])

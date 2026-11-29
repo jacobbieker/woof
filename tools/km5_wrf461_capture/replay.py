@@ -69,9 +69,9 @@ def replay(path):
     if routine in ('nonlocal_flux','free_atmos_length','meso_length_scale','tke_km'):
         call('km5_heights_gradient',['rdzw',a.get('rdz',dummy),theta,a.get('p8w',dummy),a.get('t8w',dummy),'zfull','grad'])
     if routine=='nonlocal_flux':
-        call('km5_nonlocal',['zfull',theta,'u_phy','v_phy','qv','rho','ust','hfx','br','msftx','msfty','wspd','nlflux','gamu','gamv','hpbl','kpbl','dx','dy','ep1','karman','isfflx','tke_heat_flux'])
+        call('km5_nonlocal',['zfull',theta,'u_phy','v_phy','qv','rho','ust','hfx','br','msftx','msfty','wspd','nlflux','gamu','gamv','hpbl','kpbl','dx','dy','ep1','karman','isfflx','tke_heat_flux',i(0)])  # gen481 off: a WRF 4.6.1 capture
     elif routine=='free_atmos_length':
-        call('km5_free_length',['zfull','rdzw',theta,'tke','elmin'],cells=True)
+        call('km5_free_length',['zfull','rdzw',theta,'tke','elmin',i(0)],cells=True)
     elif routine=='meso_length_scale':
         call('km5_meso_length',['zfull','rdzw','grad','tke','qv','rho','rmol','hpbl','elmin','hfx','dlk','isfflx','tke_heat_flux',f(0.4)])
     elif routine=='tke_km':

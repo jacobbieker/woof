@@ -129,6 +129,9 @@ WRF_461_REFERENCE_GENERATIONS = {
     "cu_gf_version": "wrf_461",
     "gwdo_version": "wrf_471",
     "windfarm_fitch_version": "wrf_471",
+    "mu_relax_generation": "wrf_471",
+    "diffusion_generation": "wrf_471",
+    "boulac_generation": "wrf_471",
 }
 
 

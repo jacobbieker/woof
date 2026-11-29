@@ -565,7 +565,7 @@ def launch_pd_renorm_apply(q0, mu_old, fxl, fxc, fyl, fyc, fzl, fzc,
 
 def _pd_fold_sources(state: DomainState, cfg: RunConfig, name: str,
                      q0, chm0, dt_eff: float, physics_tendencies,
-                     fixed_tendency=None, lbc_held=None):
+                     fixed_tendency=None, lbc_held=None, out=None):
     """WRF ``rk_update_scalar_pd`` (module_em.F:1803-1916): on the final
     RK step with PD advection, fold the accumulated physics tendency into
     the TIME-T scalar with the time-t mass (mu_old = mu_new = mu_1 in the
@@ -596,13 +596,17 @@ def _pd_fold_sources(state: DomainState, cfg: RunConfig, name: str,
     copy with the source applied (the caller must use it for the upwind
     fluxes, ph_low, AND the coupled update, and must NOT re-add the
     physics tendency afterwards).
+
+    ``out`` (the species' own plane of a deferred batched update) replaces
+    the shared ``moist_pd_q0`` copy.
     """
     physics = (physics_tendencies.scalar_for(name)
                if physics_tendencies is not None else None)
     if physics is None and fixed_tendency is None and lbc_held is None:
         return q0
     nz, ny, nx = q0.shape
-    q0_eff = state.scratch((nz, ny, nx), "moist_pd_q0")
+    q0_eff = (state.scratch((nz, ny, nx), "moist_pd_q0") if out is None
+              else out)
     sources = tuple(source for source in (fixed_tendency, physics, lbc_held)
                     if source is not None)
     if _pd_fold_joinable(q0, chm0, sources):
@@ -784,6 +788,107 @@ def _update_scalar_in_place(q, q0, tend, c1h, c2h, mu0, mu, dt_eff: float,
             args.append(optional)
     args += [DTYPE(dt_eff), np.int32(mu.size), q]
     kern(*args)
+
+
+_UPDATE_SCALAR_IN_PLACE = _update_scalar_in_place
+
+#: Flags of a glue_update_scalars row (bandwidth_glue.cu).
+_ROW_MSFT, _ROW_CLAMP, _ROW_RING = 1, 2, 4
+
+
+class _SpeciesBatch:
+    """Deferred coupled updates of one stage's species, one launch per set.
+
+    Each deferred species takes its own tendency plane (and on a
+    positive-definite stage its own folded time-t copy) from the
+    ``moist_batch`` slots instead of the shared ``moist_rq_t`` /
+    ``moist_pd_q0``, so its update can wait: no species' advection reads
+    another's field, and the update of a species writes only that species.
+    :meth:`flush` runs every pending row as one ``glue_update_scalars``
+    launch with the operation order, rounding and ring exclusion of
+    :func:`_update_scalar_in_place` and
+    :func:`_exclude_specified_ring_advection`; a row the table cannot take
+    runs those two itself, so deferral moves no word, only the launch.
+    """
+
+    def __init__(self, state, cfg, rows: int, *, c1h, c2h, mu0_row, mu_row,
+                 msft_row, dt_eff: float, spec_zone: int):
+        from woof.core.moist_batch import FOLD_SLOT, TEND_SLOT, fold_planes
+        nz, ny, nx = state.p.shape
+        self.tends = state.scratch((rows, nz, ny, nx), TEND_SLOT)
+        self.folds = (state.scratch((rows, nz, ny, nx), FOLD_SLOT)
+                      if fold_planes(cfg) else None)
+        self.rows = rows
+        self.pending = []
+        self.shape = (nz, ny, nx)
+        self.args = (c1h, c2h, mu0_row, mu_row, msft_row)
+        self.dt_eff = dt_eff
+        self.spec_zone = int(spec_zone)
+
+    def reserve(self, *, fold: bool):
+        """The next row's (tendency, fold) planes; None when this species
+        cannot be deferred.  A full set is flushed first."""
+        if fold and self.folds is None:
+            return None
+        if len(self.pending) == self.rows:
+            self.flush()
+        k = len(self.pending)
+        return self.tends[k], (self.folds[k] if fold else None)
+
+    def add(self, q, q0, tend, *, msft: bool, physics=None, fixed=None,
+            clamp: bool, ring: bool) -> None:
+        operands = tuple(a for a in (q, q0, tend, physics, fixed)
+                         if a is not None)
+        if not all(isinstance(a, _DEVICE_ARRAY) and a.dtype == np.float32
+                   and a.shape == self.shape and a.flags.c_contiguous
+                   for a in operands):
+            c1h, c2h, mu0_row, mu_row, msft_row = self.args
+            if ring:
+                _exclude_specified_ring_advection(tend, self.spec_zone)
+            _update_scalar_in_place(
+                q, q0, tend, c1h, c2h, mu0_row, mu_row, self.dt_eff,
+                msft=(msft_row if msft else None), physics=physics,
+                fixed=fixed, clamp=clamp)
+            # The plane was handed out by reserve(): keep its row taken.
+            self.pending.append(None)
+            return
+        flags = ((_ROW_MSFT if msft else 0) | (_ROW_CLAMP if clamp else 0)
+                 | (_ROW_RING if ring and self.spec_zone > 0 else 0))
+        self.pending.append((q, q0, tend, physics, fixed, flags))
+
+    def flush(self) -> None:
+        rows = [row for row in self.pending if row is not None]
+        self.pending = []
+        if not rows:
+            return
+        from woof.core.kernels import get_kernel
+        nz, ny, nx = self.shape
+        table = np.zeros((64, 3), dtype=np.uint64)
+        for s, (q, q0, tend, physics, fixed, flags) in enumerate(rows):
+            table[2 * s] = (q0.data.ptr, tend.data.ptr, q.data.ptr)
+            table[2 * s + 1] = (physics.data.ptr if physics is not None else 0,
+                                fixed.data.ptr if fixed is not None else 0,
+                                flags)
+        n = nz * ny * nx
+        c1h, c2h, mu0_row, mu_row, msft_row = self.args
+        get_kernel("bandwidth_glue", "glue_update_scalars")(
+            ((n + 255) // 256, len(rows)), (256,),
+            (table.reshape(-1).view(np.dtype(("V", table.nbytes))),
+             c1h, c2h, mu0_row, mu_row, msft_row, DTYPE(self.dt_eff),
+             np.int32(ny * nx), np.int32(n), np.int32(nx), np.int32(ny),
+             np.int32(self.spec_zone)))
+
+
+def _species_batch(state, cfg, **kwargs):
+    """A :class:`_SpeciesBatch` for this stage, or None for the
+    per-species loop (WRF-exact, no slot rows, a substituted update)."""
+    if WRF_EXACT or _update_scalar_in_place is not _UPDATE_SCALAR_IN_PLACE:
+        return None
+    from woof.core.moist_batch import species_batch_rows
+    rows = species_batch_rows(cfg)
+    if not rows or not isinstance(state.p, _DEVICE_ARRAY):
+        return None
+    return _SpeciesBatch(state, cfg, rows, **kwargs)
 
 
 def _capture_advective_qv_forcing(state: DomainState, tend, mu0, *, cfg=None) -> None:
@@ -1108,10 +1213,18 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                 state.scratch((nz, ny + 1, nx), "pd_fyc"),
                 state.scratch((nz + 1, ny, nx), "pd_fzl"),
                 state.scratch((nz + 1, ny, nx), "pd_fzc"))
+    # Deferred coupled updates (default route): each deferred species
+    # advects into its own plane and every update of the stage runs as one
+    # launch (_SpeciesBatch); None keeps the per-species loop.
+    shared_tend = tend
+    batch = _species_batch(state, cfg, c1h=state.c1h, c2h=state.c2h,
+                           mu0_row=mu0_row, mu_row=mu_row, msft_row=msft_row,
+                           dt_eff=dt_eff, spec_zone=cfg.spec_zone)
     for name in (("qv",) if getattr(state, "etanew_restart_state", None) is not None
                  else (name for name in getattr(state, "_scheme_base_fields", SPECIES) if getattr(state, name, None) is not None)):
         q = getattr(state, name)
         q0 = getattr(state, name + "0")
+        tend = shared_tend
         if WRF_EXACT:
             _advance_species_wrf(
                 state, cfg, name, q, q0, tend, held_lbc.get(name), ru=ru,
@@ -1131,7 +1244,13 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
         # dead full-field writes per step on non-nested lanes.  Only the
         # nested lateral fold reads ``tend`` before that second zeroing.
         recompute = name in recomputed_lbc
+        lbc_recomputed = ((cfg.nested or recompute)
+                          and apply_scalar_lbc is not None)
         if pd:
+            planes = (batch.reserve(fold=True)
+                      if batch is not None and not lbc_recomputed else None)
+            if planes is not None:
+                tend = planes[0]
             nested_held = None
             if (cfg.nested or recompute) and apply_scalar_lbc is not None:
                 tend[...] = 0
@@ -1143,7 +1262,8 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                 fixed_tendency=(fixed_tendencies.get(name)
                                 if fixed_tendencies is not None else None),
                 lbc_held=(nested_held if nested_held is not None
-                          else held_lbc.get(name)))
+                          else held_lbc.get(name)),
+                out=(planes[1] if planes is not None else None))
             # WRF module_em.F:1889-1894 folds sc_tend into the time-t
             # scalar and then clears it before advect_scalar_pd accumulates
             # the advective tendency.  Nested forcing aliases ``tend`` here,
@@ -1167,15 +1287,27 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                 _ieva_scalar(state, tend, q0_eff, implicit, mu0, mu, dt_eff)
             if name == "qv" and cfg.cu_physics == 16:
                 _capture_advective_qv_forcing(state, tend, mu0, cfg=cfg)
-            if boundary_forced:
-                _exclude_specified_ring_advection(tend, cfg.spec_zone)
-            # ``msft`` carries WRF rk_update_scalar's
-            # tendency = advect_tend*msfty, now inside the fused update.
-            _update_scalar_in_place(
-                q, q0_eff, tend, state.c1h, state.c2h, mu0_row, mu_row,
-                dt_eff, msft=(msft_row if state.has_msf else None),
-                clamp=True)
+            if planes is not None:
+                # The ring exclusion and the update, deferred to the batch.
+                batch.add(q, q0_eff, tend, msft=state.has_msf, clamp=True,
+                          ring=boundary_forced)
+            else:
+                if boundary_forced:
+                    _exclude_specified_ring_advection(tend, cfg.spec_zone)
+                # ``msft`` carries WRF rk_update_scalar's
+                # tendency = advect_tend*msfty, now inside the fused update.
+                _update_scalar_in_place(
+                    q, q0_eff, tend, state.c1h, state.c2h, mu0_row, mu_row,
+                    dt_eff, msft=(msft_row if state.has_msf else None),
+                    clamp=True)
         else:
+            # A species with a lateral tendency to fold keeps the shared
+            # buffer and its own update; the rest defer theirs.
+            planes = (batch.reserve(fold=False)
+                      if batch is not None and not lbc_recomputed
+                      and held_lbc.get(name) is None else None)
+            if planes is not None:
+                tend = planes[0]
             # flux_div_scalar accumulates into ``tend``; zero_first starts
             # it from the clean buffer the fill used to write (the same
             # words, one launch fewer per species).
@@ -1229,15 +1361,20 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                     tend[:, sz:ny - sz, :sz] = held[:, sz:ny - sz, :sz]
                     tend[:, sz:ny - sz, nx - sz:] = (
                         held[:, sz:ny - sz, nx - sz:])
-            _update_scalar_in_place(
-                q, q0, tend, state.c1h, state.c2h, mu0_row, mu_row, dt_eff,
-                msft=(msft_row if state.has_msf and not lbc_after_msf
-                      else None),
-                physics=(physics_tendencies.scalar_for(name)
-                         if physics_tendencies is not None else None),
-                fixed=(fixed_tendencies.get(name)
-                       if fixed_tendencies is not None else None),
-                clamp=final)
+            physics = (physics_tendencies.scalar_for(name)
+                       if physics_tendencies is not None else None)
+            fixed = (fixed_tendencies.get(name)
+                     if fixed_tendencies is not None else None)
+            if planes is not None:
+                batch.add(q, q0, tend, msft=state.has_msf, physics=physics,
+                          fixed=fixed, clamp=final, ring=False)
+            else:
+                _update_scalar_in_place(
+                    q, q0, tend, state.c1h, state.c2h, mu0_row, mu_row,
+                    dt_eff,
+                    msft=(msft_row if state.has_msf and not lbc_after_msf
+                          else None),
+                    physics=physics, fixed=fixed, clamp=final)
 
     # () for a state with neither qi nor mp=95's qt.
     if extra_moist_species(state):
@@ -1251,6 +1388,7 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                    and not (cfg.open_x or cfg.open_y)))
             q = getattr(state, name)
             q0 = getattr(state, name + "0")
+            tend = shared_tend
             if WRF_EXACT:
                 _advance_species_wrf(
                     state, cfg, name, q, q0, tend, held_lbc.get(name), ru=ru,
@@ -1267,7 +1405,13 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
             # See the qv/qc/qr loop: zeroing moved onto the branches that
             # consume it, dropping the dead prologue memset on the pd path.
             recompute = name in recomputed_lbc
+            lbc_recomputed = ((cfg.nested or recompute)
+                              and apply_scalar_lbc is not None)
             if pd:
+                planes = (batch.reserve(fold=True)
+                          if batch is not None and not lbc_recomputed else None)
+                if planes is not None:
+                    tend = planes[0]
                 nested_held = None
                 if (cfg.nested or recompute) and apply_scalar_lbc is not None:
                     tend[...] = 0
@@ -1280,7 +1424,8 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                     fixed_tendency=(fixed_tendencies.get(name)
                                     if fixed_tendencies is not None else None),
                     lbc_held=(nested_held if nested_held is not None
-                              else held_lbc.get(name)))
+                              else held_lbc.get(name)),
+                    out=(planes[1] if planes is not None else None))
                 # See the qv/qc/qr loop above: WRF clears sc_tend after the
                 # positive-definite source fold and before advection
                 # (zero_first on the renorm launch below).
@@ -1300,19 +1445,30 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                 if implicit is not None:
                     _ieva_scalar(state, tend, q0_eff, implicit, mu0, mu,
                                  dt_eff)
-                if boundary_forced:
-                    _exclude_specified_ring_advection(tend, cfg.spec_zone)
-                _update_scalar_in_place(
-                    q, q0_eff, tend, state.c1h, state.c2h, mu0_row, mu_row,
-                    dt_eff,
-                    msft=(msft_row if state.has_msf else None),
-                    # Fast water-carrying MAD tracers use the same
-                    # nonnegative rounding-residual floor as hydrometeors.
-                    # The strict _advance_species_wrf path above retains
-                    # native signed tracer words for exact replay.
-                    clamp=(name not in TR17_NAMES
-                           and name not in DYN_LIGHTNING_SCALARS))
+                # Fast water-carrying MAD tracers use the same
+                # nonnegative rounding-residual floor as hydrometeors.
+                # The strict _advance_species_wrf path above retains
+                # native signed tracer words for exact replay.
+                clamp = (name not in TR17_NAMES
+                         and name not in DYN_LIGHTNING_SCALARS)
+                if planes is not None:
+                    batch.add(q, q0_eff, tend, msft=state.has_msf,
+                              clamp=clamp, ring=boundary_forced)
+                else:
+                    if boundary_forced:
+                        _exclude_specified_ring_advection(tend,
+                                                          cfg.spec_zone)
+                    _update_scalar_in_place(
+                        q, q0_eff, tend, state.c1h, state.c2h, mu0_row,
+                        mu_row, dt_eff,
+                        msft=(msft_row if state.has_msf else None),
+                        clamp=clamp)
             else:
+                planes = (batch.reserve(fold=False)
+                          if batch is not None and not lbc_recomputed
+                          and held_lbc.get(name) is None else None)
+                if planes is not None:
+                    tend = planes[0]
                 # flux_div_scalar accumulates; zero_first is the clean
                 # buffer (the same words as a fill followed by the launch).
                 launch_flux_div_scalar(q, ru, rv, ww_explicit, tend, state,
@@ -1346,17 +1502,25 @@ def advance_scalars_stage(state: DomainState, cfg: RunConfig,
                         tend[:, sz:ny - sz, :sz] = held[:, sz:ny - sz, :sz]
                         tend[:, sz:ny - sz, nx - sz:] = (
                             held[:, sz:ny - sz, nx - sz:])
-                _update_scalar_in_place(
-                    q, q0, tend, state.c1h, state.c2h, mu0_row, mu_row,
-                    dt_eff,
-                    msft=(msft_row if state.has_msf and not lbc_after_msf
-                          else None),
-                    physics=(physics_tendencies.scalar_for(name)
-                             if physics_tendencies is not None else None),
-                    fixed=(fixed_tendencies.get(name)
-                           if fixed_tendencies is not None else None),
-                    clamp=(final and name not in TR17_NAMES
-                           and name not in DYN_LIGHTNING_SCALARS))
+                physics = (physics_tendencies.scalar_for(name)
+                           if physics_tendencies is not None else None)
+                fixed = (fixed_tendencies.get(name)
+                         if fixed_tendencies is not None else None)
+                clamp = (final and name not in TR17_NAMES
+                         and name not in DYN_LIGHTNING_SCALARS)
+                if planes is not None:
+                    batch.add(q, q0, tend, msft=state.has_msf,
+                              physics=physics, fixed=fixed, clamp=clamp,
+                              ring=False)
+                else:
+                    _update_scalar_in_place(
+                        q, q0, tend, state.c1h, state.c2h, mu0_row, mu_row,
+                        dt_eff,
+                        msft=(msft_row if state.has_msf and not lbc_after_msf
+                              else None),
+                        physics=physics, fixed=fixed, clamp=clamp)
+    if batch is not None:
+        batch.flush()
     if cfg.specified:
         _apply_specified_scalar_flow_boundaries(
             state, cfg, ru, rv, {*held_lbc, *recomputed_lbc})

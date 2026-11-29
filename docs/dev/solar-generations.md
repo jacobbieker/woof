@@ -102,3 +102,15 @@ uses. Inside the build container (glibc 2.39) native's own ASIN rounds
 DECLIN differently on some calls; the same binary on the two libms differs
 by exactly the residue (1,227,093 words; 4 DECLIN words in 82 A071/HRRR-
 recipe calls), so that gap is the maths library, not the port.
+
+## WRF 4.8.1 (2026-11-29)
+
+WRF 4.8.1 (`v4.8.1`, e209f84a1a811424990a8f2f373a0b77c0d35f0d) leaves
+`module_radiation_driver.F` byte-identical to 4.8.0, so `wrf_480` is the
+4.8.1 sun, and no 4.8.1 generation is added. The native replay above was
+rerun against the strict 4.8.1 serial build's own object code (the same
+flags and compiler). `wrf_480` is 0 of 257,248,756 words different on the
+host's glibc 2.44 libm on CUDA, on both the `solar` and `geometry_at`
+paths, in exact mode and by default. In the build container (glibc 2.39),
+the gap is the same ASIN residue as at 4.8.0. See
+`tools/wrf480_solar_replay/README.md`.

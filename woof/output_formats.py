@@ -33,7 +33,7 @@ import tomllib
 
 TABLE = Path(__file__).with_name("data") / "output_formats.json"
 ABI_MARKER = ("rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 "
-              "modes=run,append,finalize progress=jsonl native-arrays=v1")
+              "modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1")
 
 
 def table():
@@ -233,6 +233,14 @@ def options(arguments):
     return rows, store
 
 
+def writer_request(row, mode, store, inputs):
+    """The writer's request: a new store gets ERA5-style names (woof.io.icechunk_names)."""
+    from woof.io.icechunk_names import request_names
+    return {"schema": row["request_schema"], "mode": mode, "store": store,
+            "inputs": [str(p) for p in inputs], "chunks": row["chunks"],
+            "names": request_names()}
+
+
 def writer_launch(row, command):
     """Give background writers a bounded CPU share without forking Python hooks.
 
@@ -354,8 +362,7 @@ class HistoryOutputs:
     def _invoke(self, row, binary, store, inputs, mode):
         receipt_dir = self.root / "output-formats"
         receipt_dir.mkdir(parents=True, exist_ok=True)
-        request = {"schema": row["request_schema"], "mode": mode, "store": store,
-                   "inputs": [str(p) for p in inputs], "chunks": row["chunks"]}
+        request = writer_request(row, mode, store, inputs)
         with tempfile.TemporaryDirectory(prefix="request-", dir=receipt_dir) as directory:
             path = Path(directory) / "request.json"
             path.write_text(json.dumps(request), encoding="utf-8")

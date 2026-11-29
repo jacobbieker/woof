@@ -28,6 +28,32 @@ from woof.config import (ACM2_PBL_SCHEME, BOULAC_PBL_SCHEME, P3_MP_PHYSICS, KEPS
                           RunConfig, SASE_PBL_SCHEME, UW_PBL_SCHEME, radiation_enabled)
 
 
+#: Driver allocations the VRAM inventory deliberately does NOT price, by
+#: path prefix (as tests/physics_allocation_census.py names them), each with
+#: its land-surface selector and the reason.  A decision, not a gap: the
+#: census test exempts exactly these, only for that selector, and fails if
+#: an exemption stops matching or matches anything else.
+UNPRICED_ALLOCATION_EXEMPTIONS = MappingProxyType({
+    "noahmp_params/_device_parameter_pools/": (
+        4,  # sf_surface_physics: Noah-MP
+        "Noah-MP parameter pools (noahmp_surface_device.parameter_pool): "
+        "per-category table rows uploaded once per process and table "
+        "identity, sized by the vegetation and soil class counts rather "
+        "than the grid (a few KiB), so they are exempt from the per-domain "
+        "inventory by decision (2026-11-28), not priced."),
+})
+
+
+def unpriced_allocation_exemption(path: str, sf_surface_physics: int):
+    """The exemption key of :data:`UNPRICED_ALLOCATION_EXEMPTIONS` covering
+    allocation ``path`` under land-surface selector ``sf_surface_physics``,
+    or None when the inventory must price it."""
+    for prefix, (scheme, _reason) in UNPRICED_ALLOCATION_EXEMPTIONS.items():
+        if path.startswith(prefix) and int(sf_surface_physics) == scheme:
+            return prefix
+    return None
+
+
 RADIATION_BOUNDARY_FLUXES = tuple(
     side+suffix for side in ("sw","lw")
     for suffix in ("upt","uptc","dnt","dntc","upb","upbc","dnb","dnbc"))

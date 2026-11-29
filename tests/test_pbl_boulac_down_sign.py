@@ -63,6 +63,51 @@ def test_the_second_key_is_ml1_scoped_to_boulac_and_keps():
     assert not correct_mode.key_in_scope("mynn_boulac_down_sign", {"bl_pbl_physics": 8})
 
 
+def test_wrf_481_carries_the_fix_so_the_key_is_read_only_at_wrf_471():
+    """WRF 4.8.1 fixed the sign in both modules (wrf-model/WRF PR 2431): at
+    boulac_generation "wrf_481" exact and correct mode compile the same
+    fixed sign and the key is not read; at "wrf_471" (4.6.1 to 4.8.0) the
+    key is ML1's correction as before, and a header without the selector
+    ran that generation.  MYNN's key is untouched: 4.8.1's MYNN-EDMF keeps
+    the old sign."""
+    from woof.core.boulac import boulac_down_sign
+    assert correct_mode.KEY_FIXED_UPSTREAM == {
+        "pbl_boulac_down_sign": ("boulac_generation", "wrf_471", ("wrf_481",))}
+    assert "boulac_generation" in correct_mode.SCOPE_SELECTORS
+    for scheme in (8, 17):
+        for generation, read in (("wrf_481", False), ("wrf_471", True),
+                                 (None, True)):
+            values = {"bl_pbl_physics": scheme}
+            if generation is not None:
+                values["boulac_generation"] = generation
+            assert correct_mode.key_in_scope(
+                "pbl_boulac_down_sign", values) is read, (scheme, generation)
+    for generation in ("wrf_481", "wrf_471"):
+        assert correct_mode.key_in_scope(
+            "mynn_boulac_down_sign",
+            {"bl_pbl_physics": 5, "boulac_generation": generation})
+    base = dict(nx=8, ny=6, nz=4, dx=1000.0, dy=1000.0, ztop=10000.0,
+                dt=1.0, run_seconds=10.0, moist=True, mp_physics=0)
+    for mode in ("exact", "correct"):
+        settings = correct_mode.resolve(mode).settings
+        for scheme in (8, 17):
+            for generation in ("wrf_481", "wrf_471"):
+                cfg = RunConfig(**base, bl_pbl_physics=scheme,
+                                boulac_generation=generation, **settings)
+                fixed = generation == "wrf_481" or mode == "correct"
+                assert boulac_down_sign(cfg) is fixed, (mode, scheme, generation)
+                block = correct_mode.run_receipt({1: cfg})["domains"]["1"]
+                assert block["uncorrected"] == []
+                applied = mode == "correct" and generation == "wrf_471"
+                assert ("ML1" in block["applied_findings"]) is applied
+                assert ("pbl_boulac_down_sign" in block["in_effect"]["keys"]) \
+                    is applied
+    with pytest.raises(Exception, match="boulac_generation"):
+        from woof.config import validate_run_config
+        validate_run_config(RunConfig(**base, bl_pbl_physics=8, sf_sfclay_physics=1,
+                                      boulac_generation="wrf_480"))
+
+
 def test_a_one_key_arm_reads_as_itself():
     """An arm that turns off only the BouLac/k-epsilon key keeps ML1 applied
     on MYNN and not on a BouLac domain.  As for a one-key arm of WB5, the
@@ -201,10 +246,12 @@ def test_boulac_length_grows_where_the_sign_moves_it():
 
 
 @requires_gpu
-def test_the_driver_hands_the_key_to_both_launchers(monkeypatch):
-    """The physics driver passes ``down_sign`` only when the key is on, so a
-    default run compiles the define and an exact run calls each launcher
-    exactly as before the key existed."""
+def test_the_driver_hands_the_sign_to_both_launchers(monkeypatch):
+    """The physics driver passes ``down_sign`` only when the fixed sign is
+    compiled: at boulac_generation "wrf_481" (the default) in either mode,
+    since it is WRF 4.8.1's own arithmetic; at "wrf_471" only when ML1's
+    second key is on, so a 4.7.1 exact run calls each launcher exactly as
+    before the key existed."""
     import woof.core.boulac as boulac
     import woof.core.keps as keps
     from woof.core.dycore import run_steps
@@ -218,17 +265,21 @@ def test_the_driver_hands_the_key_to_both_launchers(monkeypatch):
     monkeypatch.setattr(keps, "keps_step", lambda *a, **k: seen.append(
         ("keps", k.get("down_sign"))) or real_keps(*a, **k))
     import cupy as cp
-    expected_default = True if correct_mode.CORRECT_KEYS_DEFAULT else None
     state, cfg, _ = boulac_state(cp)
     assert cfg.pbl_boulac_down_sign is correct_mode.CORRECT_KEYS_DEFAULT
+    assert cfg.boulac_generation == "wrf_481"
     run_steps(state, cfg, 2)
-    assert seen and set(seen) == {("boulac", expected_default)}
-    for exact in (False, True):
-        seen.clear()
-        overrides = correct_mode.resolve("exact").settings if exact else {}
-        kcfg = _driver_cfg(**overrides)
-        kstate = _driver_state(kcfg)
-        initialize_physics(kstate, kcfg, landmask=1.0, tsk=310.0,
-                           glw=DECLARED_CONSTANT_GLW_WM2, swdown=600.0)
-        run_steps(kstate, kcfg, 3)
-        assert seen and set(seen) == {("keps", None if exact else expected_default)}, exact
+    assert seen and set(seen) == {("boulac", True)}
+    for generation in ("wrf_481", "wrf_471"):
+        for exact in (False, True):
+            seen.clear()
+            overrides = correct_mode.resolve("exact").settings if exact else {}
+            kcfg = _driver_cfg(**overrides, boulac_generation=generation)
+            kstate = _driver_state(kcfg)
+            initialize_physics(kstate, kcfg, landmask=1.0, tsk=310.0,
+                               glw=DECLARED_CONSTANT_GLW_WM2, swdown=600.0)
+            run_steps(kstate, kcfg, 3)
+            fixed = (generation == "wrf_481"
+                     or (not exact and correct_mode.CORRECT_KEYS_DEFAULT))
+            assert seen and set(seen) == {("keps", True if fixed else None)}, (
+                generation, exact)

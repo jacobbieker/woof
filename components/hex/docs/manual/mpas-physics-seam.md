@@ -101,7 +101,12 @@ defaults `use_lakedepth = 1`, `lakedepth_default = 50`; `--surface-statics`, els
 real.exe leaves them with the lake model on. `clm_lake_init` (WRF's lakeini) runs once at the
 start of the first step, before any surface scheme, from the run's `skintemp`, `isltyp`, `snow`
 and `xice`; a frozen lake goes back from MPAS's land-ice branch to lake water (`ivgtyp = iswater`,
-`xland = 2`, `xice = 0`), as lakeini does. `clm_lake` then runs on every land-surface step after
+`xland = 2`, `xice = 0`), as lakeini does. With `--physics lake_state_source=...` (and
+`lake_state_path`, `lake_state_accept_licence`; `clm_lake_v842.KEYS`, `config.lake_state`) the lakes'
+water temperature, ice and profile are bound first by `woof.ingest.lake_state.initialize_surface`
+on the LAKEMASK cells (the call the WRF route and hex R1 make), lakeini starts from that
+`initial_state`, and the bound skin reaches `skintemp` and `sst`; no key, nothing is read. The key is
+refused without the service, and the service refuses restarts, so nothing is re-fetched on a resume. `clm_lake` then runs on every land-surface step after
 the land surface, sea ice, `atmphys_sfc_diagnostics` and the TC spray and before the PBL, as WRF's
 surface driver runs Lake after its LSM blocks (`module_surface_driver.F:4394-4426`). Its inputs are
 the words MPAS's land-surface driver hands Noah (`mpas_atmphys_driver_lsm.F:357-480,704-726`):

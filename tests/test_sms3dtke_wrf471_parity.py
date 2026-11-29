@@ -1,4 +1,4 @@
-"""km_opt = 5 (SMS-3DTKE) against compiled WRF v4.7.1, word for word.
+"""km_opt = 5 (SMS-3DTKE) against compiled WRF v4.7.1 and v4.8.1, word for word.
 
 tests/data/oracles/sms3dtke is tools/sms3dtke_wrf471_oracle's record: the
 unmodified WRF routines (phy_prep, compute_diff_metrics, cal_deform_and_div,
@@ -9,6 +9,10 @@ neutral and stable boundary layers and edge columns, flat ground and a
 hill, periodic and specified boundaries, isfflx 0/1/2, dx from 50 m to
 9 km.  Each woof kernel is fed WRF's own operands for its stage and every
 output word must be equal, under both arithmetic selections.
+
+The same cases have a second record from WRF v4.8.1 (oracle-v4.8.1.bin,
+receipt-v4.8.1.txt; ``SMS_WRF_RELEASE=4.8.1``), whose free_atmos_length and
+nonlocal_flux carry change R3: the woof kernels run it with ``gen481``.
 """
 from __future__ import annotations
 
@@ -29,18 +33,28 @@ from records import read_cases  # noqa: E402
 from woof.core import sms3dtke  # noqa: E402
 
 
-def _cases():
-    receipt = (DATA / "receipt.txt").read_text()
-    for name in ("cases.bin", "oracle.bin"):
+#: release -> (oracle file, receipt file, woof's gen481 flag)
+RECORDS = {"4.7.1": ("oracle.bin", "receipt.txt", False),
+           "4.8.1": ("oracle-v4.8.1.bin", "receipt-v4.8.1.txt", True)}
+
+
+def _cases(release="4.7.1"):
+    oracle, receipt_name, gen481 = RECORDS[release]
+    receipt = (DATA / receipt_name).read_text()
+    assert f"wrf v{release} commit" in receipt
+    for name, recorded in (("cases.bin", "cases.bin"), (oracle, "oracle.bin")):
         digest = hashlib.sha256((DATA / name).read_bytes()).hexdigest()
-        assert f"{digest}  {name}" in receipt, name
+        assert f"{digest}  {recorded}" in receipt, name
     assert "glibc 2.43" in receipt or "GLIBC 2.43" in receipt
-    return read_cases(DATA / "cases.bin", DATA / "oracle.bin")
+    out = read_cases(DATA / "cases.bin", DATA / oracle)
+    for c in out:
+        c["gen481"] = gen481
+    return out
 
 
-@pytest.fixture(scope="module")
-def cases():
-    return _cases()
+@pytest.fixture(scope="module", params=sorted(RECORDS))
+def cases(request):
+    return _cases(request.param)
 
 
 def _d(a, dtype=np.float32):
@@ -91,14 +105,15 @@ def run_case(c):
         rdzw=rdzw, th=th, qv=qv, u_phy=_d(W["u_phy"]), v_phy=_d(W["v_phy"]),
         rho=rho, ust=_d(c["ust"]), br=_d(c["br"]), wspd=_d(c["wspd"]),
         msft=msft, hfx=hfx, dx=dx, dy=dy, isfflx=isfflx, tke_heat_flux=heat,
-        nlflux=nlflux, gamu=gamu, gamv=gamv, hpbl=hpbl, kpbl=kpbl, bx=bx, by=by)
+        nlflux=nlflux, gamu=gamu, gamv=gamv, hpbl=hpbl, kpbl=kpbl, bx=bx, by=by,
+        gen481=c.get("gen481", False))
     for name, got in (("nlflux", nlflux), ("gamu", gamu), ("gamv", gamv),
                       ("pblh", hpbl), ("kpbl", kpbl), ("hfx_nonlocal", hfx)):
         out["nonlocal:" + name] = (got, W[name])
 
     elmin = cp.zeros((nz, ny, nx), cp.float32)
     sms3dtke.free_atmos_length(rdzw=rdzw, tke=tke, th=th, elmin=elmin,
-                               bx=bx, by=by)
+                               bx=bx, by=by, gen481=c.get("gen481", False))
     out["free_atmos:elmin"] = (elmin, W["elmin"])
 
     dlk = cp.zeros((nz, ny, nx), cp.float32)

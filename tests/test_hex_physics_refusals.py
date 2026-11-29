@@ -26,12 +26,10 @@ from woof.hex.cli import main
 REFUSED = [
     ({"ifire": 1}, "ifire", "fire grid", "biomass_burn_opt"),
     ({"ifire": 2, "sr_x": 2, "sr_y": 2}, "ifire", "fire grid", "biomass_burn_opt"),
-    ({"wind_farm_scheme": "mav", "wind_farms": "farm.csv"}, "wind_farm_scheme",
-     "CellPlacement", "fitch_wrf"),
-    ({"wind_farm_scheme": "fitch_legacy"}, "wind_farm_scheme", "CellPlacement", "fitch_wrf"),
-    ({"windturbines_spec": "windturbines.txt"}, "windturbines_spec", "legacy turbine list",
-     "fitch_wrf"),
-    ({"windfarm_opt": 1}, "windfarm_opt", "legacy turbine list", "fitch_wrf"),
+    ({"wind_farm_scheme": "fitch", "wind_farms": "farm.csv"}, "wind_farm_scheme",
+     "--wind-farms", "--wind-farms"),
+    ({"windturbines_spec": "ideal"}, "windturbines_spec", "no i/j", "windspec"),
+    ({"windfarm_opt": 1}, "windfarm_opt", "namelist switch", "wind_farm_scheme=mav"),
     ({"sf_surf_irr_scheme": 2, "irr_num_hours": 4, "irr_ph": 1}, "irr_ph",
      "grid index", "irr_ph=0"),
     ({"sf_surf_irr_scheme": 2, "irr_num_hours": 4, "irr_ph": 2}, "irr_ph",
@@ -59,7 +57,10 @@ def test_off_values_are_not_refused():
                       {"sf_surf_irr_scheme": 0}, {"irr_ph": 0},
                       {"windturbines_spec": "none"},
                       {"windfarm_opt": 0}, {"wind_farm_scheme": "off"},
-                      {"wind_farm_scheme": "fitch_wrf", "wind_farms": "off"}):
+                      {"wind_farm_scheme": "fitch_wrf", "wind_farms": "off"},
+                      # placed on the mesh's columns since 6.7 (woof.hex.wind_farm)
+                      {"wind_farm_scheme": "mav", "windfarm_ij": 2, "wind_farms": "f.txt"},
+                      {"windturbines_spec": "windspec.txt"}):
         try:
             ps.resolve_physics(None, overrides)
         except ps.PhysicsSelectionRefusal as refusal:

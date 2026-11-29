@@ -717,6 +717,8 @@ class _Run:
     inflow_perturbation_seed: int = 0
     inflow_perturbation_amplitude_scale: float = 1.0
     inflow_perturbation_faces: str = "inflow"
+    km_opt: int = 4
+    ysu_surface_heat_exner: bool = False
 
 
 @dataclass(frozen=True)
@@ -1021,6 +1023,21 @@ def test_public_gate_admits_mixed_p3_edges_under_the_named_policy():
                 mixed.domains[1].run,
                 nest_microphysics_transition="same-scheme-only"))))
         _slice(unnamed, _target())
+
+
+def test_public_gate_accepts_a_pbl_off_les_child_of_a_ysu_parent():
+    """The loader turns ysu_surface_heat_exner off on a non-YSU child of a
+    YSU tree; the drift check refused it after the download and the root
+    preparation ("d03 ... {'ysu_surface_heat_exner': (False, True)}")."""
+    base = _native()
+    root_run = replace(base.domains[0].run, bl_pbl_physics=1,
+                       ysu_surface_heat_exner=True)
+    child_run = replace(base.domains[1].run, bl_pbl_physics=0, km_opt=3,
+                        ysu_surface_heat_exner=False)
+    exp = replace(base, domains=(
+        replace(base.domains[0], run=root_run),
+        replace(base.domains[1], run=child_run)))
+    _slice(exp, _target())
 
 
 def test_public_gate_accepts_short_ohio_z80_sealed_root():
