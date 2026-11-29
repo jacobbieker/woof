@@ -6304,13 +6304,10 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
         if key == "ruc_generation":
-            # A header without the selector ran WRF 4.7.1's RUC; only
-            # sf_surface_physics = 3 reads it.
-            if not any(config.get("sf_surface_physics", 0) == 3
-                       for config in (stored_config, live_config)):
-                continue
-            stored = "wrf_471" if stored is absent else stored
-            live = "wrf_471" if live is absent else live
+            # Echoed, never matched: the forecast RUC column runs ilnb=1 at
+            # both generations (woof.core.ruc_runtime.DEFINED_ILNB), so a
+            # RUC checkpoint resumes across them with the same words.
+            continue
         if key in ("shinhong_nonlocal_flux", "shinhong_scu_mixing",
                    "shinhong_ke_dissipation"):
             if stored_config.get("bl_pbl_physics", 0) != 11 and live_config.get("bl_pbl_physics", 0) != 11:

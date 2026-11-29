@@ -2841,8 +2841,9 @@ class RunConfig:
     #: no data-parallel lane can reproduce (woof.physics_mode L2,
     #: woof.core.ruc_runtime.DEFINED_ILNB).  The 4.7.1 column chain is the
     #: host oracle's (woof.core.ruc_runtime.ruc_ilnb_rule).  Read only under
-    #: sf_surface_physics = 3.  Appended last, keyword-only; absent from the
-    #: restart identity at ``wrf_471`` and where nothing reads it.
+    #: sf_surface_physics = 3.  Appended last, keyword-only; echoed at
+    #: ``wrf_481`` under RUC, never part of the restart identity or the
+    #: resume match, because it moves no forecast word.
     ruc_generation: str = _config_field(default="wrf_481", kw_only=True)
 
 

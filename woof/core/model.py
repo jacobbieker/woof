@@ -1050,11 +1050,10 @@ def restart_identity_payload(exp) -> dict:
         if (run.get("bl_pbl_physics", 0) not in (8, 17)
                 or run.get("boulac_generation", "wrf_471") == "wrf_471"):
             run.pop("boulac_generation", None)
-        # WRF 4.8.1's RUC thin-snow ilnb: absent unless sf_surface_physics
-        # = 3 reads it, and at wrf_471.
-        if (run.get("sf_surface_physics", 0) != 3
-                or run.get("ruc_generation", "wrf_471") == "wrf_471"):
-            run.pop("ruc_generation", None)
+        # WRF 4.8.1's RUC thin-snow ilnb: never in the identity.  The
+        # forecast RUC column runs ilnb=1 at both generations
+        # (woof.core.ruc_runtime.DEFINED_ILNB), so it moves no word.
+        run.pop("ruc_generation", None)
         # Headers before this selector ran TEMPO v3.0.3 (no hail switch).
         if (run.get("mp_physics", 0) != 900
                 or run.get("tempo_version", "v3.0.3") == "v3.0.3"):

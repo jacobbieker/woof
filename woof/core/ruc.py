@@ -9413,6 +9413,8 @@ def ruc_land_surface_step(
         raise TypeError("rdlai2d must be bool")
     if type(ktau) is not int or ktau < 1:
         raise ValueError("RUC driver ktau must be a positive int")
+    if isinstance(ilnb, _NUMPY.integer):
+        ilnb = int(ilnb)
     if type(ilnb) is not int:
         if ilnb_chain:
             raise TypeError(
@@ -9423,6 +9425,11 @@ def ruc_land_surface_step(
             raise TypeError(
                 "RUC driver ilnb must be an int or an integer array of "
                 "per-column seeds")
+        if seeds_host.ndim == 0 or seeds_host.size and (
+                int(seeds_host.min()) < 0 or int(seeds_host.max()) > 2):
+            raise ValueError(
+                "RUC driver ilnb seeds must be a per-column array of snow "
+                "layer counts in 0..2")
     if type(ilnb_chain) is not bool:
         raise TypeError("RUC driver ilnb_chain must be bool")
     if isncovr_opt not in (1, 2, 3):
