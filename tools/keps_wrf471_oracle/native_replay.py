@@ -10,6 +10,11 @@ import argparse
 import hashlib
 from instrument import SOURCE_SHA256
 
+#: WRF v4.8.1 (git e209f84a1a811424990a8f2f373a0b77c0d35f0d): the 4.7.1 file
+#: with boulac_length's downward constant-theta step divided by
+#: beta*(th(iz)-th(izz)) (P2, wrf-model/WRF PR 2431), and nothing else.
+SOURCE_SHA256_481 = '4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7'
+
 MASS = ('u', 'v', 'th', 'qv', 'qc', 'rho', 'dz', 'pi', 'raten')
 SURFACE = ('ust', 'hfx', 'qfx', 'br', 'znt', 'psim', 'psih')
 STATE = ('tke', 'diss', 'tpe', 'pr', 'tkea', 'dissa', 'tpea')
@@ -17,7 +22,7 @@ OUTPUT = ('rub', 'rvb', 'rthb', 'rqvb', 'rqcb', 'wu', 'wv', 'wt', 'exch_h', 'exc
 
 def generate(source, directory, defined=False):
     raw = source.read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == SOURCE_SHA256
+    assert hashlib.sha256(raw).hexdigest() in (SOURCE_SHA256, SOURCE_SHA256_481)
     text = raw.decode()
     if defined:
         assert text.count('maxtke < ttke') == text.count('maxtke = ttke') == 1

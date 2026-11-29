@@ -6534,7 +6534,7 @@ class PhysicsDriver:
           SASE closure uses (woof.core.terrain_drag.pbl_top_from_height),
           so those readers see this scheme's boundary-layer top.
         """
-        from woof.core.boulac import launch_boulac
+        from woof.core.boulac import boulac_down_sign, launch_boulac
         from woof.core.physics_inventory import (
             BOULAC_COLUMN_OUTPUTS, BOULAC_FLUX_FIELDS)
         from woof.core.terrain_drag import pbl_top_from_height
@@ -6564,9 +6564,10 @@ class PhysicsDriver:
         out = launch_boulac(
             columns, surface, f["tke_pbl"], dt=float(cfg.dt),
             cp_air=float(c.CP), g=float(c.G), outputs=outputs, **urban,
-            # Correct-mode ML1 (woof/correct_mode.py), passed only when on,
-            # so an exact run's call is unchanged.
-            **({"down_sign": True} if cfg.pbl_boulac_down_sign else {}))
+            # WRF 4.8.1's downward length sign (boulac_generation), or
+            # correct-mode ML1 on the 4.7.1 generation; passed only when on,
+            # so a 4.7.1 exact run's call is unchanged.
+            **({"down_sign": True} if boulac_down_sign(cfg) else {}))
         f["kpbl"][...] = pbl_top_from_height(atmosphere["dz"], f["pblh"])
         self.pbl_tendencies = self._couple_pbl_slot(
             cfg, out, atmosphere=atmosphere)
@@ -6910,6 +6911,7 @@ class PhysicsDriver:
           would read it.  WQ_TUR is WRF's never-assigned INTENT(OUT) and
           stays zero.  RQIBLTEN is the pbl_driver's zeroed row.
         """
+        from woof.core.boulac import boulac_down_sign
         from woof.core.keps import keps_step
         f = self.fields
         state = self.state
@@ -6937,8 +6939,9 @@ class PhysicsDriver:
         carried["pblh"] = f["pblh"]
         out = keps_step(inputs, carried, dt=float(cfg.dt),
                         itimestep=itimestep,
-                        # Correct-mode ML1, passed only when on.
-                        **({"down_sign": True} if cfg.pbl_boulac_down_sign else {}))
+                        # WRF 4.8.1's sign, or correct-mode ML1 on the
+                        # 4.7.1 generation (boulac_down_sign); only when on.
+                        **({"down_sign": True} if boulac_down_sign(cfg) else {}))
         f["exch_h"][...] = out["exch_h"]
         f["exch_m"][...] = out["exch_m"]
         for name in ("wu_tur", "wv_tur", "wt_tur"):

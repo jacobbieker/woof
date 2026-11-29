@@ -19,3 +19,26 @@ python -m tools.wrf480_solar_replay.replay compare RUN host480 gpu-wrf_480-solar
 The native binary is dynamically linked. Its ASIN result depends on the
 runtime glibc, so say which libm it ran on. `timing.py` times one radiation
 call's calendar plus kernel on the A071 grid.
+
+## WRF 4.8.1
+
+`radconst` and `calc_coszen` are byte-identical in 4.8.0 and 4.8.1
+(`module_radiation_driver.F` is unchanged), so `solar_generation =
+"wrf_480"` is the 4.8.1 code. The lane also records the strict 4.8.1
+serial build (`v4.8.1` e209f84a1a81, `FCOPTIM = -O2 -fno-fast-math
+-ffp-contract=off -fno-tree-vectorize`, GNU Fortran 13.3.0, built by
+`tools/wrf481_source/build481.sh scalar481`):
+
+```
+docker run --rm -v $F:/f -v $PWD:/r -w /r wrf-oracle:u2404 \
+  bash /r/tools/wrf480_solar_replay/build_native.sh /f/src/WRF-4.8.1-scalar /r/native-481
+```
+
+The result is 0 of 257,248,756 words different for `wrf_480` against
+`native-481` on the host's glibc 2.44 libm. This holds on CUDA (A6000) for
+the `solar` and `geometry_at` paths, both in exact mode and by default.
+Metal (M3 Max) is pending. Inside the build container (glibc 2.39), the
+gap is the same 1,227,093-word ASIN residue as at 4.8.0 (129 DECLIN words).
+The host and container runs of the same `native-481` differ by exactly
+that residue. `native-481` sha256 69e4babe90788f62; its
+`module_radiation_driver.o` a957072fea4f4007.

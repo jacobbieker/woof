@@ -7,6 +7,12 @@ RMSE from 1.589 to 1.345 m/s against AWAKEN observations. Afternoon power
 remained too low, and the upper rotor-layer shear was still wrong. This is
 one case, not a general forecast-skill claim.
 
+For an operational farm-power forecast, start from
+[the standard configuration](public/WIND-POWER-FORECASTING.md):
+`woof windfarm standard turbines.csv` writes it, with the nest ladder,
+rotor-resolving column, TKE corrections, wake scheme and outputs chosen and
+measured there.
+
 ## Run
 
 Use an existing forecast configuration with MYNN (`bl_pbl_physics = 5`) and

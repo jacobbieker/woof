@@ -83,6 +83,141 @@ F1_LANES = {
     "tools/wrf_instrumented": "4.6.1",
 }
 
+#: The F6 lanes (radiation and solar) of WRF-4.8.0-PLAN.md.  Every radiation
+#: scheme file is byte-identical 4.8.0 -> 4.8.1 except module_ra_rrtmg_lwf.F
+#: (P14, tile padding; no lane runs ra_lw_physics=24); the driver's equation
+#: of time changed 4.7.1 -> 4.8.0 (S13, ``solar_generation=wrf_480``).
+F6_LANES = {
+    "tools/aer_opt2_wrf461_oracle": "4.6.1",
+    "tools/analytic_clear_sky_oracle": "4.6.1",
+    "tools/build_rrtm_lw_statics.py": "4.6.1",
+    "tools/cam_wrf461_oracle": "4.6.1",
+    "tools/cldfra2_wrf461_oracle": "4.6.1",
+    "tools/cldfra3_wrf471_oracle": "4.7.1",
+    "tools/cu_rad_feedback_oracle": "4.7.1",
+    "tools/dudhia_sw_wrf461_oracle": "4.6.1",
+    "tools/flg_wrf461_oracle": "4.6.1",
+    "tools/gsfcsw_wrf461_oracle": "4.6.1",
+    "tools/hrrr_radiation_driver_oracle": "4.6.1",
+    "tools/misc_radiation_wrf471": "4.7.1",
+    "tools/radiation_call_wrf471": "4.7.1",
+    "tools/rrtm_lw_wrf461_oracle": "4.6.1",
+    "tools/rrtmg_k_column_oracle": "4.7.1",
+    "tools/rrtmg_legacy_column_oracle": "4.6.1",
+    "tools/rrtmg_wrf461_oracle": "4.6.1",
+    "tools/solar_diag_wrf471_oracle": "4.7.1",
+    "tools/solar_geometry_oracle": "4.8.0",
+    "tools/swint_wrf461_oracle": "4.6.1",
+    # Records native 4.8.1 as well since P2 (README, "WRF 4.8.1").
+    "tools/wrf480_solar_replay": "4.8.1",
+    "tools/wrf_rrtmg_snow_probe": "4.6.1",
+    "tools/wrf_topo_radiation_v461_oracle": "4.6.1",
+    "tools/wrf_topo_radiation_v471_oracle": "4.7.1",
+    "tools/wrfsolar_eps_wrf471_oracle": "4.7.1",
+}
+
+#: The F3 lanes (cumulus and shallow convection) of WRF-4.8.0-PLAN.md, as
+#: that table lists them (gfs_pbl_wrf461_oracle included).  4.8.1 changes
+#: one cumulus routine, module_cu_gd.F gdinit (P5, restart only).
+F3_LANES = {
+    "tools/bmj_wrf461_oracle": "4.6.1",
+    "tools/cammgmp_wrf461_oracle": "4.6.1",
+    "tools/camzm_wrf461_oracle": "4.6.1",
+    "tools/fog_kfeta_wrf471": "4.7.1",
+    "tools/g3_wrf461_oracle": "4.6.1",
+    "tools/gd_wrf461_oracle": "4.6.1",
+    "tools/generate_kf_lutab.py": "4.6.1",
+    "tools/gf_wrf461_oracle": "4.6.1",
+    "tools/gfdleta_wrf461_oracle": "4.6.1",
+    "tools/gfl_873b414": "4.8.0",
+    "tools/gfs_pbl_wrf461_oracle": "4.6.1",
+    "tools/kf_adaptive_wrf471_oracle": "4.7.1",
+    "tools/kf_lutab_oracle.F90": "4.6.1",
+    "tools/kf_old_wrf461_oracle": "4.6.1",
+    "tools/kf_wrf461_oracle": "4.6.1",
+    "tools/kfcup_wrf461_oracle": "4.6.1",
+    "tools/ksas_wrf461_oracle": "4.6.1",
+    "tools/mskf_wrf461_oracle": "4.6.1",
+    "tools/nsas_wrf461_oracle": "4.6.1",
+    "tools/ntiedtke_column_oracle": "4.6.1",
+    "tools/ntiedtke_wrf461_oracle": "4.6.1",
+    "tools/osas_wrf461_oracle": "4.6.1",
+    "tools/sas_wrf461_oracle": "4.6.1",
+    "tools/sas_wrf471_capture": "4.7.1",
+    "tools/shallow_wrf471_aot_check.py": "4.7.1",
+    "tools/shallow_wrf471_capture.py": "4.7.1",
+    "tools/shallow_wrf471_compare.py": "4.7.1",
+    "tools/shallow_wrf471_frames.py": "4.7.1",
+    "tools/shallow_wrf471_nscv_witness.F90": "4.7.1",
+    "tools/shallow_wrf471_nscv_witness.py": "4.7.1",
+    "tools/shallow_wrf471_replay.py": "4.7.1",
+    "tools/shallow_wrf471_timed_go.py": "4.7.1",
+    "tools/tiedtke_wrf461_oracle": "4.6.1",
+    "tools/uwshcu_wrf461_oracle": "4.6.1",
+}
+
+#: The F4 lanes (PBL, surface layer, gravity-wave and terrain drag) of
+#: WRF-4.8.0-PLAN.md, as that table lists them, but for the BouLac 4.6.1
+#: and k-epsilon 4.7.1 lanes, which carry 4.8.1 records and so pin 4.8.1.  4.8.1 changes BouLac and
+#: k-epsilon (P1, P2, ported in P5a), Shin-Hong (P3) and KIM GWD (P4).
+F4_LANES = {
+    "tools/acm2_wrf461_oracle": "4.6.1",
+    # Records both releases since P5a (boulac/wrf481, change P1).
+    "tools/boulac_wrf461_oracle": "4.8.1",
+    "tools/boulac_wrf471_oracle": "4.7.1",
+    "tools/ccpp_column_oracle": "4.7.1",
+    "tools/gbmpbl_wrf461_oracle": "4.6.1",
+    "tools/gsl_drag_wrf461_oracle": "4.6.1",
+    "tools/gwdo_kim_wrf461_oracle": "4.6.1",
+    "tools/gwdo_kim_wrf480_oracle": "4.8.0",
+    "tools/idealscm_wrf471_oracle": "4.7.1",
+    "tools/keps_wrf461_oracle": "4.6.1",
+    # Records both releases since P5a (wrf481.sh, change P2).
+    "tools/keps_wrf471_oracle": "4.8.1",
+    "tools/km5_wrf461_capture": "4.6.1",
+    "tools/mrf_wrf461_oracle": "4.6.1",
+    "tools/myj_wrf461_capture": "4.6.1",
+    "tools/myjpbl_wrf461_oracle": "4.6.1",
+    "tools/myjsfc_wrf461_oracle": "4.6.1",
+    "tools/mynn_gsl_wrf39_oracle": "4.6.1",
+    "tools/mynn_pbl_gsd41_oracle": "4.6.1",
+    "tools/mynn_pbl_wrf461_oracle": "4.6.1",
+    "tools/mynn_sfclay_wrf461_column_oracle": "4.6.1",
+    "tools/mynn_surface_pairing_wrf461_oracle": "4.6.1",
+    "tools/mynn_tkeadvect_oracles.sh": "4.7.1",
+    "tools/mynn_wrf461_oracle": "4.6.1",
+    "tools/mynn_wrf471_port": "4.7.1",
+    "tools/mynn_wrf480_port": "4.8.0",
+    "tools/mynnsfc_wrf480_oracle": "4.8.0",
+    "tools/pxsfclay_wrf461_oracle": "4.6.1",
+    "tools/qnse_wrf461_oracle": "4.6.1",
+    "tools/qnsesfc_wrf461_oracle": "4.6.1",
+    "tools/sfclay_classic_wrf461_oracle": "4.6.1",
+    "tools/sfclay_noftz_check": "4.6.1",
+    "tools/sfclayrev_wrf461_oracle": "4.6.1",
+    "tools/sfclayrev_wrf480_oracle": "4.8.0",
+    "tools/sfgfs_wrf461_oracle": "4.6.1",
+    "tools/shinhong480_oracle": "4.8.0",
+    "tools/shinhong_column_oracle": "4.6.1",
+    "tools/shinhong_wrf461_oracle": "4.6.1",
+    "tools/spp_wrf461_column_oracle": "4.6.1",
+    "tools/spp_wrf461_oracle": "4.6.1",
+    "tools/temf_sfclay_wrf461_oracle": "4.6.1",
+    "tools/temf_wrf461_oracle": "4.6.1",
+    "tools/terrain_drag_wrf471_oracle": "4.7.1",
+    "tools/topo_wind_wrf461_oracle": "4.6.1",
+    "tools/upper_damping_wrf461_oracle": "4.6.1",
+    "tools/uwpbl_wrf461_verify": "4.6.1",
+    "tools/uwpbl_wrf471_oracle": "4.7.1",
+    "tools/ysu_generations_oracle": "4.6.1",
+    "tools/ysu_wrf461_oracle": "4.6.1",
+}
+
+#: Every ledger lane, with its family.
+FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES}
+LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
+FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
+
 #: Where routines are looked up for the call closure (Noah-MP v5 is never
 #: read: tools/noahmp_options_wrf461_oracle/source_pin.json).
 SCANNED = ("dyn_em", "share", "frame", "phys", "main")
@@ -298,7 +433,57 @@ BUILT_481 = {
     "tools/sms3dtke_wrf471_oracle": "a second tile record from byte-unmodified "
                                     "WRF 4.8.1 (SMS_WRF_RELEASE=4.8.1) beside "
                                     "the 4.7.1 one, same cases (P1c, R3)",
+    "tools/boulac_wrf461_oracle": "a WRF 4.8.1 record (tests/data/oracles/boulac/"
+                                   "wrf481) built against the strict 4.8.1 "
+                                   "wrf.exe's own module_bl_boulac object, beside "
+                                   "the 4.6.1 one (P5a, P1)",
+    "tools/keps_wrf471_oracle": "a WRF 4.8.1 record (tests/data/oracles/keps481, "
+                                 "wrf481.sh) from byte-unmodified 4.8.1 "
+                                 "module_bl_keps.F beside the 4.7.1 one (P5a, P2)",
+    "tools/wrf480_solar_replay": "the same calls through the radconst and "
+                                 "calc_coszen object code of the strict "
+                                 "WRF 4.8.1 serial build (P2, S13 carried "
+                                 "as solar_generation=wrf_480)",
 }
+#: Changed routines a lane reaches only through a branch 4.8.1 did not
+#: change, by lane, with the reason and the sha256 of the routine's 4.8.1
+#: code (comments stripped) the reason was read from, and the ledger's own
+#: reason for the hit.  A hit is inert only while both are unchanged, so a
+#: later edit to the routine, or a module-level change in another word it
+#: uses, holds the lane again.  A lane whose every hit is inert is re-pinned; the hits are
+#: kept as ``inert_changed_routines``.
+INERT_HITS = {
+    "tools/gd_wrf461_oracle": {
+        "phys/module_cu_gd.F:gdinit": {
+            "why": ("P5 moves the APR_* zeroing under IF (.NOT. restart); the "
+                    "lane starts from gdinit's restart = .false. state "
+                    "(run_gd.F90:101), where 4.8.0 and 4.8.1 zero the same "
+                    "fields"),
+            "hit": "changed",
+            "code_sha256_481": "a33a156b184222a0ae37e8518c34657a2f2ef2d83f4746732dc280a7bcbcf01f",
+        },
+    },
+    "tools/upper_damping_wrf461_oracle": {
+        "dyn_em/module_big_step_utilities_em.F:w_damp": {
+            "why": ("the module-level code differs 4.6.1 -> 4.8.1 in two "
+                    "lines: 4.7.1's VPOW/VPOWX guard, #if (RWORDSIZE == 4) -> "
+                    "#ifndef DOUBLE_PRECISION, which picks the same "
+                    "single-precision routines, and the USE list's gfscheme "
+                    "-> gflscheme (4.8.0 GFL); w_damp shares only the word "
+                    "ifndef (its own OPTIMIZE_CFL_TEST guard) and calls "
+                    "neither VPOW nor VPOWX"),
+            "hit": "module-level code of dyn_em/module_big_step_utilities_em.F "
+                   "changed (ifndef)",
+            "code_sha256_481": "28beea2e12cbdfbee30281fa4d9db5c397941ee0511b2a0836b4b69e78304124",
+        },
+    },
+}
+
+
+def _code_sha(index: TreeIndex, hit: str) -> str | None:
+    rel, name = hit.rsplit(":", 1)
+    body = index.defs.get((rel, name))
+    return None if body is None else hashlib.sha256(body.encode()).hexdigest()
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")
 
@@ -312,7 +497,7 @@ def build(trees: dict[str, Path]) -> dict:
     changed = {release: changed_routines(index[release], index["4.8.1"])
                for release in trees if release != "4.8.1"}
     lanes = {}
-    for lane, pin in F1_LANES.items():
+    for lane, pin in LANES.items():
         if not (ROOT / lane).exists():
             continue
         words = lane_words(lane)
@@ -345,18 +530,24 @@ def build(trees: dict[str, Path]) -> dict:
         pin_changed = changed.get(pin, {})
         hits = {f"{rel}:{name}": pin_changed[rel, name]
                 for rel, name in sorted(exercised & set(pin_changed))}
+        inert = {hit: spec for hit, spec in INERT_HITS.get(lane, {}).items()
+                 if hits.get(hit) == spec["hit"]
+                 and _code_sha(index["4.8.1"], hit) == spec["code_sha256_481"]}
+        hits = {hit: why for hit, why in hits.items() if hit not in inert}
         hold = FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
         if lane in BUILT_481:
             verdict, hold = "built 4.8.1", None
         else:
             verdict = "held" if hits or hold else "re-pinned 4.8.1"
-        lanes[lane] = {"pin": pin,
+        lanes[lane] = {"family": FAMILY[lane],
+                       "pin": pin,
                        "verdict": verdict,
                        "built_because": BUILT_481.get(lane),
                        "held_because": hold,
                        "whole_model": WHOLE_MODEL.get(lane),
                        "named_routines": sorted(named),
                        "exercised_changed_routines": hits,
+                       "inert_changed_routines": inert,
                        "files": files}
     return {"schema": "woof.wrf481-lanes.v1",
             "meaning": ("A lane is re-pinned to WRF 4.8.1 when no routine it "

@@ -3840,6 +3840,16 @@ Takes no options of its own.
 | `--out` | _(the parser declares no help text for this option)_ |
 | `--prefix` | _(the parser declares no help text for this option)_ |
 
+## `woof solar nsrdb`
+
+| option | what it does |
+|---|---|
+| `--end` | _(the parser declares no help text for this option)_ |
+| `--out` | _(the parser declares no help text for this option)_ |
+| `--sites` | CSV with columns name,lat,lon |
+| `--start` | _(the parser declares no help text for this option)_ |
+| `--store` | _(the parser declares no help text for this option)_ |
+
 ## `woof solar products`
 
 | option | what it does |
@@ -3849,6 +3859,15 @@ Takes no options of its own.
 | `--request` | _(the parser declares no help text for this option)_ |
 | `--systems` | _(the parser declares no help text for this option)_ |
 | `--wrfout` | _(the parser declares no help text for this option)_ |
+
+## `woof solar score`
+
+| option | what it does |
+|---|---|
+| `--mode {instant,interval_mean}` | _(the parser declares no help text for this option)_ |
+| `--model` | _(the parser declares no help text for this option)_ |
+| `--obs` | _(the parser declares no help text for this option)_ |
+| `--out` | _(the parser declares no help text for this option)_ |
 
 ## `woof soundings`
 
@@ -4719,6 +4738,24 @@ Takes no options of its own.
 | `--grid-id N` | domain to place the turbines on (default: 1) |
 | `--json` | print the summary as one JSON document instead of a table |
 | `--library FILE` | turbine library JSON (default: the bundled woof/data/energy/turbine_library.json) |
+
+## `woof windfarm standard`
+
+| argument | what it does |
+|---|---|
+| `TURBINES` | turbine CSV: name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type [, rated_kw] |
+
+| option | what it does |
+|---|---|
+| `--card` | GPU to size for, passed to woof domain |
+| `--cycle YYYY-MM-DDTHH\|latest` | forcing cycle, passed to woof domain |
+| `--hours` | forecast length in hours (default 48) |
+| `--out TOML` | forecast TOML to write; the turbine lists go to farm/ beside it |
+| `--scheme {mav,fitch_wrf,off}` | wake scheme on the farm nest (default mav) |
+| `--source` | forcing source (hrrr, gfs, ecmwf-open-data, ...) |
+| `--tke-factor` | windfarm_tke_factor (default 0.25, WRF's) |
+| `--variant {cheap,heavy,standard}` | nest ladder and column: standard 12-3-1 km x 70 levels (default), cheap 12-3 x 49, heavy 12-3-1-0.5 x 80 |
+| `--vram-gib` | VRAM budget, passed to woof domain |
 
 ## `woof-carried-channel`
 

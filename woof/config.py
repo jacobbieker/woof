@@ -1600,7 +1600,9 @@ class RunConfig:
     # module_bl_boulac.F) and the k-epsilon PBL (17, module_bl_keps.F) carry
     # the same downward length loop with the same sign (wrf-model/WRF PR 2431);
     # on, both compile the bbb -> 0 limit's sign (kernels/boulac.cu,
-    # kernels/keps.cu, BOULAC_DOWN_SIGN).  Off is WRF's arithmetic.
+    # kernels/keps.cu, BOULAC_DOWN_SIGN).  Off is WRF 4.7.1's arithmetic.
+    # WRF 4.8.1 fixed the sign itself, so the key is read only at
+    # boulac_generation = "wrf_471"; at "wrf_481" both modes compile it.
     pbl_boulac_down_sign: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     # WRF's Pollard and three-dimensional PWP oceans. New PWP controls
@@ -2817,6 +2819,18 @@ class RunConfig:
     #: identity at ``wrf_471`` and where nothing reads it.
     diffusion_generation: str = _config_field(default="wrf_481", kw_only=True)
 
+    #: BouLac / k-epsilon generation (WRF 4.8.1 changes P1 and P2,
+    #: wrf-model/WRF PR 2431).  ``wrf_481`` (default): the downward length
+    #: search of module_bl_boulac.F (bl_pbl_physics = 8) and of
+    #: module_bl_keps.F's boulac_length (17) divides its last, constant-theta
+    #: step by beta*(theta(iz) - theta(izz)), WRF 4.8.1's own arithmetic,
+    #: in exact and correct mode alike.  ``wrf_471``: WRF 4.6.1 to 4.8.0,
+    #: whose opposite sign stays the matched arithmetic in exact mode and is
+    #: corrected by ML1's second key, ``pbl_boulac_down_sign``, in correct
+    #: mode (woof.correct_mode.KEY_FIXED_UPSTREAM).  Read only under
+    #: bl_pbl_physics = 8 or 17.  Appended last, keyword-only; absent from
+    #: the restart identity at ``wrf_471`` and where nothing reads it.
+    boulac_generation: str = _config_field(default="wrf_481", kw_only=True)
     #: Fog settling generation (WRF 4.8.1 change P7, phys/module_bl_fogdes.F).
     #: ``wrf_481`` (default): grav_settling's interface flux settles the
     #: cloud water of the layer above it (upwind, single layer).
@@ -7387,6 +7401,10 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
                              "'wrf_481' (WRF 4.8.1: diff_opt 1's mass-weighted "
                              "v row and km_opt 5's three fixes) or 'wrf_471' "
                              "(WRF 4.7.1/4.8.0)"),
+    "boulac_generation": (("wrf_481", "wrf_471"),
+                          "'wrf_481' (WRF 4.8.1: the BouLac and k-epsilon "
+                          "downward length's fixed sign) or 'wrf_471' (WRF "
+                          "4.6.1 to 4.8.0)"),
     "fogdes_version": (("wrf_481", "wrf_471"),
                        "'wrf_481' (WRF 4.8.1: grav_settling's upwind "
                        "single-layer flux) or 'wrf_471' (WRF 4.6.1-4.8.0: "

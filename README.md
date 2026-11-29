@@ -300,6 +300,18 @@ Notes on the 1.1.7 sync:
   `import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
   selected by default. Design and measurements:
   [docs/dev/host-backend.md](docs/dev/host-backend.md).
+- **Free-threaded Pixi environments.** The model environments (`default`,
+  `cuda12`, `mlx`, `cpu`) run on conda-forge's free-threaded CPython 3.14t
+  and set `PYTHON_GIL=0`. Their standard-CPython twins are `default-gil`,
+  `cuda12-gil`, `mlx-gil` and `cpu-gil`, which lock the same package
+  versions. Every dependency resolves to a cp314t build, and nothing is left
+  out: `wrf-rust` has no cp314t wheel and builds from its sdist with the
+  environment's Rust. The Metal launcher (`woof.backend.metal.ext`) declares
+  free-threading support, and importing `woof` leaves the GIL off even
+  without `PYTHON_GIL`. Importing netCDF4, cftime, numcodecs (and so xarray
+  and zarr), icechunk, rapidgzip or google-crc32c would switch it back on,
+  which is why the environments set it. Details:
+  [docs/install.md](docs/install.md), "Free-threaded Pixi environments".
 - **WRF-Chem gas and aerosol chemistry,** each piece held word for word to
   WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
   gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
@@ -741,7 +753,9 @@ Notes on the 1.1.7 sync:
     `wind_farm_scheme = "fitch_wrf"` beside upstream's `fitch`, also on hex's
     unequal-area cells. MAV (with its wake graph from the turbines'
     physical positions) and the V3.5 `windturbines_spec` scheme also run on
-    hex's cells;
+    hex's cells; `woof windfarm standard` writes the standard operational
+    wind-farm power forecast config, with its choices and measured costs in
+    [WIND-POWER-FORECASTING.md](docs/public/WIND-POWER-FORECASTING.md);
   - coupled fire spread and smoke;
   - Morrison with CESM aerosol (`mp_physics = 40`, `aercu_opt = 0`);
   - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
@@ -773,7 +787,13 @@ Notes on the 1.1.7 sync:
   built by `python -m tools.wrf481_source.lanes`). Two are built against
   native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
   record (`tools/sms3dtke_wrf471_oracle`). The other 18 wait for the port
-  that changes their words. Noah-MP 5.2.2 stays excluded on licence
+  that changes their words. Of the 25 radiation and solar lanes, 13 are
+  re-pinned to 4.8.1 and one, the native solar replay, is built against
+  4.8.1. The other 11 stay referees of the code they were built against:
+  the pre-4.8.0 equation of time (`solar_generation = "wrf_461"`), the
+  guard-only RRTMG edits made since 4.6.1, or (for 4.6.1 topographic
+  radiation) the surface-layer routines its case reaches. Five of them cite
+  no WRF file that the ledger can compare. Noah-MP 5.2.2 stays excluded on licence
   grounds.
   The 4.8.1 dycore change R1 is in: on a specified or nested domain, the
   lateral MU relaxation computed on RK stage 1 is now added to the mass
@@ -796,6 +816,46 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  Radiation and solar have no 4.8.1 change: the radiation driver and every
+  scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
+  (the default) is the 4.8.1 code. The only exception is a tile-padding
+  change in fast RRTMG longwave (`ra_lw_physics = 24`), which WOOF-ArWen
+  refuses at import. `tools/wrf480_solar_replay` now also runs against the
+  strict 4.8.1 build's own `radconst` and `calc_coszen`. It is 0 of
+  257,248,756 words different on CUDA, in exact mode and by default.
+  Cumulus has one 4.8.1 change: Grell-Devenyi (`cu_physics = 93`) no
+  longer zeroes its APR_* accumulators on a restart. WOOF-ArWen's restart
+  already carries them, and they are restart-only fields that nothing else
+  reads, so no engine change is needed. Of the 34 cumulus and shallow
+  convection lanes, 21 are re-pinned to 4.8.1. The Grell-Devenyi lane is one
+  of them: its cases start cold, where 4.8.0 and 4.8.1 zero the same
+  fields. The strict 4.8.1 build's own `module_cu_gd.o` reproduces the
+  committed oracle answers byte for byte, and the CUDA kernel matches them
+  at 0 ULP in exact mode and by default. The other 13 lanes are held. GF
+  stays the `cu_gf_version = "wrf_461"` referee, because 4.8.0 replaced GF
+  with GFL. CAM-ZM, CAM-MGMP and UW shallow name `phy_init`, and some
+  routines it calls changed after 4.6.1. Nine cite no WRF file that the
+  ledger can compare.
+  The 4.8.1 BouLac and k-epsilon fixes P1 and P2 are in. Both PBL schemes
+  (bl_pbl_physics 8 and 17) now use the correct sign for the downward
+  mixing length's last step in a layer of constant theta.
+  `boulac_generation = "wrf_481"` is the default, and `"wrf_471"` keeps
+  the older arithmetic of 4.6.1 to 4.8.0. Inputs from an older real.exe
+  select `"wrf_471"` automatically. This fix was already the second key of
+  correction ML1, `pbl_boulac_down_sign`. So the default words do not move.
+  At `"wrf_481"` the fixed sign is WRF's own arithmetic, so exact mode uses
+  it too, and the key is read only at `"wrf_471"`. MYNN's copy of the
+  routine is unchanged in 4.8.1, so ML1's MYNN key is unchanged. BouLac and
+  k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
+  Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
+  Of the 48 PBL, surface-layer and drag lanes, 17 are re-pinned to 4.8.1,
+  and the BouLac and k-epsilon lanes that carry those 4.8.1 records count as
+  built. The other 29 are held. Some keep the older generations' referees
+  (BouLac 4.7.1, k-epsilon 4.6.1, km_opt 5). Some wait on their 4.8.1 ports
+  (Shin-Hong P3, KIM GWD P4, the surface layer's sea ice), or pin the
+  sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
+  MYNN start-up code that changed in 4.7.1 or 4.8.0. Nine cite no WRF file
+  that the ledger can compare.
   The 4.8.1 physics fixes P6 and P7 are in. P6 is HAILCAST's ice factor,
   which 4.8.1 divides by 7 where 4.6.1 divided by 5.
   `hailcast_version = "wrf_481"` selects it, generated from the 4.8.1 Fortran
@@ -803,7 +863,11 @@ Notes on the 1.1.7 sync:
   and double routines, so it matches its gfortran oracle word for word in
   exact mode on CUDA and Metal. The default stays `wrf_39_noaa`, the
   operational HRRR stone, which divides by 5. The hex MPAS diagnostic
-  defaults to `wrf_481`. P7 is the fog settling flux under `grav_settling`
+  defaults to `wrf_481`.
+  Hex MPAS runs that enable HAILCAST without naming a version now get
+  `wrf_481` (was `wrf_461`), and the state carries no version, so there is no
+  restart guard.
+  P7 is the fog settling flux under `grav_settling`
   1 or 2: 4.8.1 settles the layer above each interface (upwind) where
   4.7.1 and 4.8.0 used the two layers' mean. `fogdes_version = "wrf_481"`
   is the default, and `"wrf_471"` keeps the older form. Inputs from an older
@@ -815,7 +879,9 @@ Notes on the 1.1.7 sync:
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
-  oracle word for word; parity tests run in exact mode. Exact mode is a
+  oracle word for word (BouLac and k-epsilon at the default
+  `boulac_generation = "wrf_481"` are WRF 4.8.1's words, which carry ML1's
+  BouLac sign); parity tests run in exact mode. Exact mode is a
   strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
   (WRF route), `--physics-mode exact` (hex door), or
   `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config
@@ -1503,6 +1569,7 @@ Notes on the 1.1.7 sync:
   from the bound GLSEA/ERA5 lake state as hex R1 does. It is refused with SST updates, OML, restarts, checkpoints, moving regions and
   multi-rank or LTS runs
   ([mpas-physics-seam.md](components/hex/docs/manual/mpas-physics-seam.md)).
+- **Irradiance verification against NREL NSRDB.** `woof solar nsrdb` reads 10-minute GHI/DNI/DHI and clear-sky series at sites from the public source.coop Icechunk store (anonymous, no download of whole files), and `woof solar score` scores a model series (instant or interval-mean) with bias/MAE/RMSE, correlation, ramps and skill against smart persistence ([solar-products.md](docs/solar-products.md)). Observations only; the NSRDB 10-minute timestamp convention is inferred, not stated by NREL.
 - **Space weather (opt-in, beyond WRF/MPAS).** `solar_tsi_opt = 1` drives
   every shortwave scheme with a time-varying total solar irradiance (the NOAA
   NRLSSI2 CDR with `solar_tsi_source = "nrlssi2"`, or your own CSV/netCDF)

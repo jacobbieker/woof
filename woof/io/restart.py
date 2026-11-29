@@ -3542,6 +3542,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (not (values.get("diff_opt", 0) == 1 or values.get("km_opt", 0) == 5)
             or values.get("diffusion_generation", "wrf_471") == "wrf_471"):
         values.pop("diffusion_generation", None)
+    # WRF 4.8.1's BouLac/k-epsilon downward length sign (P1, P2): read only
+    # under bl_pbl_physics = 8 or 17; a header without it ran wrf_471.
+    if (values.get("bl_pbl_physics", 0) not in (8, 17)
+            or values.get("boulac_generation", "wrf_471") == "wrf_471"):
+        values.pop("boulac_generation", None)
     # WRF 4.8.1's upwind fog settling (P7): read only under grav_settling
     # 1 or 2; a header without it ran wrf_471.
     if (not values.get("grav_settling", 0)
@@ -6290,6 +6295,14 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
+        if key == "boulac_generation":
+            # A header without the selector ran WRF 4.7.1's BouLac/k-epsilon
+            # length; only bl_pbl_physics = 8 and 17 read it.
+            if not any(config.get("bl_pbl_physics", 0) in (8, 17)
+                       for config in (stored_config, live_config)):
+                continue
+            stored = "wrf_471" if stored is absent else stored
+            live = "wrf_471" if live is absent else live
         if key == "fogdes_version":
             # A header without the selector ran WRF 4.7.1's bl_fogdes; only
             # grav_settling 1 and 2 read it.
@@ -6585,6 +6598,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "shinhong_version": "wrf_461",
                           "mu_relax_generation": "wrf_471",
                           "diffusion_generation": "wrf_471",
+                          "boulac_generation": "wrf_471",
                           "fogdes_version": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,

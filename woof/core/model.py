@@ -1045,6 +1045,11 @@ def restart_identity_payload(exp) -> dict:
         if (not (run.get("diff_opt", 0) == 1 or run.get("km_opt", 0) == 5)
                 or run.get("diffusion_generation", "wrf_471") == "wrf_471"):
             run.pop("diffusion_generation", None)
+        # WRF 4.8.1's BouLac/k-epsilon downward length sign: absent unless
+        # bl_pbl_physics = 8 or 17 reads it, and at wrf_471.
+        if (run.get("bl_pbl_physics", 0) not in (8, 17)
+                or run.get("boulac_generation", "wrf_471") == "wrf_471"):
+            run.pop("boulac_generation", None)
         # WRF 4.8.1's fog settling (P7): absent unless grav_settling reads
         # it, and at wrf_471, what every earlier header ran.
         if (not run.get("grav_settling", 0)

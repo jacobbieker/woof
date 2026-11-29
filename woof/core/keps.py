@@ -79,8 +79,9 @@ def load_keps_module(source: str | None = None, *, nz: int | None = None,
                      down_sign: bool = False):
     """Use the shared loader for normal calls and the planted control.
 
-    ``down_sign`` is correct-mode ML1 (RunConfig.pbl_boulac_down_sign): the
-    module is compiled with ``BOULAC_DOWN_SIGN``.  Off, the image and options
+    ``down_sign`` (woof.core.boulac.boulac_down_sign: WRF 4.8.1, or
+    correct-mode ML1 on the older generation): the module is compiled with
+    ``BOULAC_DOWN_SIGN``.  Off, the image and options
     are exactly those before the key existed."""
     import cupy as cp
     from woof.core.boulac import BOULAC_DOWN_SIGN_DEFINE
@@ -126,8 +127,9 @@ def keps_step(inputs, state, *, dt: float, itimestep: int,
               source: str | None = None, down_sign: bool = False) -> dict:
     """Run one ``keps`` call over every column.
 
-    ``down_sign`` is correct-mode ML1 (RunConfig.pbl_boulac_down_sign), the
-    BouLac downward length's constant-theta sign; off is WRF's arithmetic.
+    ``down_sign`` (woof.core.boulac.boulac_down_sign: WRF 4.8.1, or
+    correct-mode ML1 on the older generation) is the BouLac downward
+    length's constant-theta sign; off is WRF 4.7.1 / 4.8.0's arithmetic.
 
     ``inputs`` holds :data:`KEPS_MASS_INPUTS` ``(nz, ny, nx)``, ``p8w``
     ``(nz+1, ny, nx)`` and :data:`KEPS_SURFACE_INPUTS` ``(ny, nx)``, float32,

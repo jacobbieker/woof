@@ -6578,6 +6578,7 @@ def _public_config_value(value):
                                   ("urban_water_balance", "wrf_471"),
                                   ("mu_relax_generation", "wrf_471"),
                                   ("diffusion_generation", "wrf_471"),
+                                  ("boulac_generation", "wrf_471"),
                                   ("fogdes_version", "wrf_471")):
                 if run_document.get(name, default) == default:
                     run_document.pop(name, None)
@@ -6652,6 +6653,8 @@ def _public_config_value(value):
             if not (run_document.get("diff_opt", 0) == 1
                     or run_document.get("km_opt", 0) == 5):
                 run_document.pop("diffusion_generation", None)
+            if run_document.get("bl_pbl_physics", 0) not in (8, 17):
+                run_document.pop("boulac_generation", None)
             if not run_document.get("grav_settling", 0):
                 run_document.pop("fogdes_version", None)
             # The TEMPO generation: a document written before it ran v3.0.3,
