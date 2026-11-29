@@ -157,6 +157,11 @@ _DOMAIN_PREPARATION_OVERRIDES = frozenset({
     "mix_isotropic", "mix_upper_bound", "isfflx",
     "tke_heat_flux", "tke_drag_coefficient", "tke_upper_bound",
     "tke_adv_opt", "tke_mix2_off", "tke_mix6_off", "sfs_opt", "m_opt",
+    # ysu_surface_heat_exner rides with bl_pbl_physics: the experiment
+    # loader sets it False on every domain that is not on YSU in a tree that
+    # runs YSU, so a YSU parent with a PBL-off LES child differs here.  It is
+    # preparation-inert (prepared_cache.PREPARATION_INERT_RUN_FIELDS).
+    "ysu_surface_heat_exner",
     # The P3 inflow-seeding keys, for the third time the same finding:
     # preparation never reads them, and this drift check refused them
     # AFTER the expensive preparation.  The ruling that they are
