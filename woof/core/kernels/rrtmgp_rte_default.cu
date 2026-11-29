@@ -840,7 +840,7 @@ extern "C" __global__ void rrtmgp_sw_2stream_pair(
     const float* tau, const float* ssa,
     const float* mu0, const float* sfc_alb_dir, const float* sfc_alb_dif,
     const float* inc_flux, float* part_up, float* part_dn, float* part_dir,
-    float* clr_up, float* clr_dn,
+    float* clr_up, float* clr_dn, float* clr_dir, int clr_dir_on,
     int ncol, int nlay, int ngpt, int gpt0, int gpt_tile,
     const float* fz_cld_tau, const float* fz_cld_ssa,
     const float* fz_cld_asy, const int* fz_gpt_bands,
@@ -971,6 +971,13 @@ extern "C" __global__ void rrtmgp_sw_2stream_pair(
     if (lev == sfc) {
       rte_fold_emit(clr_up, col, nlev, lev, upv_c, 1.0f,
                     gl, gpt_tile, gpt0, fold_group, fold_count);
+      // The clear-sky surface direct beam (SWDDIRC), on request only: one
+      // more row in the same ascending g-point fold.  clr_dir_on is a
+      // launch argument, uniform over the block, so the fold barriers stay
+      // matched; every other target's sum is unchanged.
+      if (clr_dir_on)
+        rte_fold_emit(clr_dir, col, nlev, lev, direct_c, 1.0f,
+                      gl, gpt_tile, gpt0, fold_group, fold_count);
       rte_fold_emit(clr_dn, col, nlev, lev, dnv_c + direct_c, 1.0f,
                     gl, gpt_tile, gpt0, fold_group, fold_count, true);
     }

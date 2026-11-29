@@ -3636,6 +3636,12 @@ class RRTMGPRadiation:
     #: shortwave-active adapter has a solve to read them from.  The driver
     #: answers by setting ``surface_direct_requested``.
     supplies_surface_direct = True
+    #: Whether this adapter can hand the driver the clear-sky surface
+    #: global and direct shortwave of its clear-sky solve, WRF's
+    #: SWDOWNC/SWDDIRC (and from them SWDDNIC), on the terms of
+    #: ``supplies_surface_direct``.  The driver answers by setting
+    #: ``surface_clearsky_requested``.
+    supplies_surface_clearsky = True
     #: The icloud=1 cloud fraction is built for every call whichever
     #: spectra run, so the driver's held CLDFRA output buffer exists for
     #: every RTE+RRTMGP configuration.  Class constant, as above.
@@ -3675,6 +3681,7 @@ class RRTMGPRadiation:
             raise ValueError("radiation adapter needs at least one spectrum")
         self.publishes_olr = bool(self.longwave)
         self.supplies_surface_direct = bool(self.shortwave)
+        self.supplies_surface_clearsky = bool(self.shortwave)
         if not isinstance(self.start_time, datetime):
             raise TypeError("radiation_start_time must be a datetime")
         self.latitude_deg = cp.ascontiguousarray(
@@ -4679,6 +4686,15 @@ class RRTMGPRadiation:
                       if want_swddir or (self.shortwave and getattr(
                           self, "surface_diffuse_requested", False))
                       else None)
+        # The clear-sky surface direct beam (SWDDIRC) of the clear-sky
+        # solve, for the driver's clear-sky history trio; SWDOWNC is the
+        # boundary row ``swdnbc``.  Only the clear solve's own outputs
+        # change: the paired kernel folds one more surface row.
+        sw_dirc_sfc = (cp.zeros(lw_up.shape[0], dtype=DTYPE)
+                       if self.shortwave and getattr(
+                           self, "surface_clearsky_requested", False)
+                       else None)
+        want_clear_direct = sw_dirc_sfc is not None
         for start in range(0, sw_ncol, self.column_chunk):
             stop = min(start + self.column_chunk, sw_ncol)
             sl = (slice(start, stop) if sw_columns is None
@@ -4745,7 +4761,7 @@ class RRTMGPRadiation:
                         fused_cloud=FusedCloudOptics(
                             tables=self.sw_tables, cloud=cld_sw,
                             mask=mask_sw),
-                        with_clear=True)
+                        with_clear=True, clear_direct=want_clear_direct)
                 del mask_sw
             else:
                 work = workspace.phase("sw_optics", chunk_ncol)
@@ -4797,6 +4813,12 @@ class RRTMGPRadiation:
                 boundary_rows, "sw", sl, flux, clear,
                 daylight=(daylight.reshape(-1)[sl] if sw_columns is None
                           else None), xp=cp)
+            if sw_dirc_sfc is not None:
+                direct_c = clear.flux_dir[:, 0]
+                sw_dirc_sfc[sl] = (direct_c if sw_columns is not None else
+                                   cp.where(daylight.reshape(-1)[sl],
+                                            direct_c, DTYPE(0.0)))
+                del direct_c
             del clear
             if sw_columns is None:
                 _store_model_flux_pair(
@@ -4840,6 +4862,11 @@ class RRTMGPRadiation:
                     sw_dir_sfc.reshape(ny, nx))
             result.swddif = cp.ascontiguousarray(
                 (sw_dn[:, 0] - sw_dir_sfc).reshape(ny, nx))
+        if sw_dirc_sfc is not None:
+            result.swdownc = cp.ascontiguousarray(
+                boundary_rows["swdnbc"].reshape(ny, nx))
+            result.swddirc = cp.ascontiguousarray(
+                sw_dirc_sfc.reshape(ny, nx))
         if not self.longwave:
             result.glw = fields["glw"]
             result.olr = None
@@ -5686,7 +5713,8 @@ def sw_rte(tau, ssa, g, mu0, sfc_alb_dir, sfc_alb_dif, inc_flux_dir,
 
 def _sw_rte(tau, ssa, g, mu0, sfc_alb_dir, sfc_alb_dif, inc_flux_dir,
             *, top_at_1: bool, out, fused_cloud=None,
-            _fold_columns=1, with_clear: bool = False):
+            _fold_columns=1, with_clear: bool = False,
+            clear_direct: bool = False):
     import cupy as cp
 
     tau = cp.ascontiguousarray(cp.asarray(tau, dtype=DTYPE))
@@ -5761,16 +5789,22 @@ def _sw_rte(tau, ssa, g, mu0, sfc_alb_dir, sfc_alb_dif, inc_flux_dir,
         pair = _rte_kernel("rrtmgp_sw_2stream_pair", nlay)
         clr_up = cp.empty(flux_shape, dtype=DTYPE)
         clr_dn = cp.empty_like(clr_up)
+        # ``clear_direct``: the clear-sky direct beam as well, folded at the
+        # surface only (SWDDIRC); off, the kernel never touches the dummy.
+        clr_dir = cp.empty_like(clr_up) if clear_direct else None
         # fz minus its trailing fz_on flag, then the runtime zero the clear
         # combine takes for tc, wc and gc (the zero band arrays' words).
         for gpt0 in range(0, ngpt, tile):
             pair((stage_blocks,), (threads,), (
                 tau, ssa, mu0, alb_dir, alb_dif, inc,
                 up, down, direct, clr_up, clr_dn,
+                clr_dn if clr_dir is None else clr_dir,
+                np.int32(clr_dir is not None),
                 np.int32(ncol), np.int32(nlay), np.int32(ngpt),
                 np.int32(gpt0), np.int32(tile)) + fz[:-1] + (DTYPE(0.0),),
                 shared_mem=shared)
-        return FluxResult(up, down, direct), FluxResult(clr_up, clr_dn)
+        return (FluxResult(up, down, direct),
+                FluxResult(clr_up, clr_dn, clr_dir))
     for gpt0 in range(0, ngpt, tile):
         stage((stage_blocks,), (threads,), (
             tau, ssa, g, mu0, alb_dir, alb_dif, inc,

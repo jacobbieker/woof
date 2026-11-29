@@ -19,6 +19,8 @@
 !   RRTMG_LWRAD(RTHRATENLW=RTHRATEN) :2048-2094, RTHRATENLW = RTHRATEN :2256
 !   RRTMG_SWRAD :2574-2682, RTHRATEN += RTHRATENSW :2690-2696
 !   RTHRATENSW = RTHRATEN - RTHRATENLW, SWDOWN = GSW/(1-ALBEDO) :2866-2879
+!   SWDDNI, and the clear-sky SWDOWNC/SWDDIRC/SWDDNIC RRTMG_SWRAD writes
+!   (module_ra_rrtmg_sw.F:11523-11527), recorded as the wrapper left them
 !
 ! Input (little-endian stream): see read section.  Output: named records
 ! (char*32 name, int32 count, float32 data) until EOF.
@@ -380,7 +382,7 @@ program rad_column_oracle
   call put2('swcf', swcf); call put2('swupt', swupt); call put2('swuptc', swuptc)
   call put2('swdnt', swdnt); call put2('swdntc', swdntc); call put2('swupb', swupb)
   call put2('swupbc', swupbc); call put2('swdnb', swdnb); call put2('swdnbc', swdnbc)
-  call put2('swdownc', swdownc)
+  call put2('swdownc', swdownc); call put2('swddirc', swddirc); call put2('swddnic', swddnic)
   close(ou)
   write(*,'(A,I0,A)') 'rad_column_oracle: OK (', ncol, ' columns)'
 

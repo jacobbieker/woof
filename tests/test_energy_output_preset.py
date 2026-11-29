@@ -155,6 +155,13 @@ def test_energy_warning_states_its_own_basis_not_the_ladder(capsys):
      "W m-2", "Registry.EM_COMMON:1723", False),
     ("COSZEN", "COS of SOLAR ZENITH ANGLE", "dimensionless",
      "Registry.EM_COMMON:997", True),
+    ("SWDOWNC", "DOWNWARD CLEAR-SKY SHORT WAVE FLUX AT GROUND SURFACE",
+     "W m-2", "Registry.EM_COMMON:1709", False),
+    ("SWDDIRC", "Clear-sky Shortwave surface downward direct irradiance",
+     "W m-2", "Registry.EM_COMMON:1718", False),
+    ("SWDDNIC",
+     "Clear-sky Shortwave surface downward direct normal irradiance",
+     "W m-2", "Registry.EM_COMMON:1721", False),
 ])
 def test_surface_solar_schema_rows(name, description, units, registry,
                                    history):
@@ -168,7 +175,7 @@ def test_surface_solar_schema_rows(name, description, units, registry,
     # Model-state rows: the selector-driven inventory is untouched -- except
     # COSZEN, which upstream 1.1.0's own solar history (cap-solar) also
     # declares there; the history vocabulary still resolves to this row.
-    if name != "COSZEN":
+    if name not in ("COSZEN", "SWDOWNC"):
         assert name not in OUTPUT_FIELDS_BY_NETCDF_NAME
     assert name in hs.HISTORY_VOCABULARY
 
@@ -177,7 +184,8 @@ def test_surface_solar_schema_rows(name, description, units, registry,
 
 def _physics(**attrs):
     base = dict(fields={}, surface_dni=None, surface_dif=None,
-                radiation_coszen=None, swint=None)
+                radiation_coszen=None, swint=None, surface_swdownc=None,
+                surface_swddirc=None, surface_swddnic=None)
     base.update(attrs)
     return SimpleNamespace(**base)
 
@@ -193,6 +201,28 @@ def test_solar_trio_is_published_exactly_when_produced():
     assert set(out) == {"COSZEN"}
     # No producer at all.
     assert surface_solar_history_fields(_physics()) == {}
+
+
+def test_clear_sky_trio_is_published_exactly_when_produced():
+    down, direct, normal = (np.full((2, 3), v, np.float32) for v in (4, 5, 6))
+    out = surface_solar_history_fields(_physics(
+        surface_swdownc=down, surface_swddirc=direct, surface_swddnic=normal))
+    assert out == {"SWDOWNC": down, "SWDDIRC": direct, "SWDDNIC": normal}
+    # Never part of a trio.
+    assert surface_solar_history_fields(_physics(surface_swdownc=down)) == {}
+
+
+def test_swint_leaves_the_clear_sky_trio_at_the_radiation_call():
+    # WRF's interp_sw_radiation rewrites only the all-sky fluxes; the
+    # clear-sky words stay the radiation call's (held buffers), whatever
+    # per-step arrays the fields carry.
+    held = np.zeros((2, 3), np.float32)
+    per_step = {"swdownc": np.ones((2, 3), np.float32),
+                "swddnic": np.ones((2, 3), np.float32)}
+    out = surface_solar_history_fields(_physics(
+        surface_swdownc=held, surface_swddirc=held, surface_swddnic=held,
+        swint=object(), fields=per_step))
+    assert all(out[name] is held for name in ("SWDOWNC", "SWDDIRC", "SWDDNIC"))
 
 
 def test_half_a_direct_diffuse_pair_publishes_neither():
@@ -243,12 +273,15 @@ def test_physics_history_carries_the_trio_only_while_radiation_runs():
 
 # ------------------------------------------- planner and allocation rows
 
+_CLEAR = {"SWDOWNC", "SWDDIRC", "SWDDNIC"}
+
+
 @pytest.mark.parametrize("ra_lw, ra_sw, expected", [
-    (4, 4, {"SWDDNI", "SWDDIF", "COSZEN"}),
+    (4, 4, {"SWDDNI", "SWDDIF", "COSZEN"} | _CLEAR),
     (1, 1, {"COSZEN"}),
     (0, 1, {"COSZEN"}),
     (4, 1, {"COSZEN"}),
-    (1, 4, {"SWDDNI", "SWDDIF", "COSZEN"}),
+    (1, 4, {"SWDDNI", "SWDDIF", "COSZEN"} | _CLEAR),
     (0, 0, set()),
 ])
 def test_planner_prices_the_trio_per_radiation_selector(ra_lw, ra_sw,
@@ -257,12 +290,13 @@ def test_planner_prices_the_trio_per_radiation_selector(ra_lw, ra_sw,
 
     cfg = _cfg(ra_lw, ra_sw)
     shapes = produced_history_shapes(cfg)
-    assert {"SWDDNI", "SWDDIF", "COSZEN"} & set(shapes) == expected
+    assert ({"SWDDNI", "SWDDIF", "COSZEN"} | _CLEAR) & set(shapes) == expected
     for name in expected:
         assert shapes[name] == (cfg.ny, cfg.nx)
     allocated = physics_array_shapes(cfg)
     rows = {"surface_dni": "SWDDNI", "surface_dif": "SWDDIF",
-            "radiation_coszen": "COSZEN"}
+            "radiation_coszen": "COSZEN", "surface_swdownc": "SWDOWNC",
+            "surface_swddirc": "SWDDIRC", "surface_swddnic": "SWDDNIC"}
     assert {rows[key] for key in rows if key in allocated} == expected
 
 
@@ -283,7 +317,8 @@ def test_driver_buffers_are_checkpoint_carried_and_tile_scattered():
     from woof.io import restart
     from tilestream.physics_inventory import OUTPUT_ONLY_DRIVER_ATTRS
 
-    for name in ("surface_dni", "surface_dif", "radiation_coszen"):
+    for name in ("surface_dni", "surface_dif", "radiation_coszen",
+                 "surface_swdownc", "surface_swddirc", "surface_swddnic"):
         assert name in restart.DRIVER_CHECKPOINT_ONLY_ATTRS
         assert name not in restart.DRIVER_REBUILT_ATTRS
         assert name not in restart.DRIVER_SERIALIZED_ATTRS
