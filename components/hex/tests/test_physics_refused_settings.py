@@ -9,13 +9,14 @@ import pytest
 from woof.hex.physics_suites import PhysicsSelectionRefusal, load_table, resolve_physics
 
 
-@pytest.mark.parametrize("overrides", [{"topo_shading": "1"}, {"shadlen": "25000"}])
+# topo_shading and shadlen were the rows here; they resolve on R1 since d7cef21e2 (woof.hex.topo_shading).
+@pytest.mark.parametrize("overrides", [{"irr_ph": "1"}, {"ifire": "2"}])
 def test_a_setting_hex_cannot_honour_is_refused_by_name(overrides):
     with pytest.raises(PhysicsSelectionRefusal) as caught:
         resolve_physics("arwen_mpas_column", overrides)
     (key,) = overrides
     assert key in str(caught.value)
-    assert "neighbour terrain" in str(caught.value) or "topo_shading" in str(caught.value)
+    assert "Voronoi" in str(caught.value)
 
 
 @pytest.mark.parametrize("overrides", [{"slope_rad": "0"}, {"topo_shading": "0"}])

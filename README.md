@@ -971,10 +971,12 @@ Notes on the 1.1.7 sync:
     logic rather than WRF's literal operator precedence; the module
     documents the difference;
   - severe weather on the MPAS v8.4.2 suite route (R2): lightning
-    (`lightning_option = 1, 2, 3`, flash counts, rates and LPI) and HAILCAST.
-    The WOOF column route (R1) refuses `lightning_option`, `hailcast_opt`,
-    `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt` by name and
-    points at R2, because R1 never runs WRF's end-of-step diagnostics.
+    (`lightning_option = 1, 2, 3, 11`, flash counts, rates and LPI; PR92 on
+    Thompson and WSM6, option 11 on Grell-Freitas' deep-cloud top) and
+    HAILCAST. The WOOF column route (R1) refuses `lightning_option`,
+    `hailcast_opt`, `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt`
+    by name and points at R2, because R1 never runs WRF's end-of-step
+    diagnostics.
     `woof hex products` draws these, the AFWA fields and the PSD hail sizes
     whenever a run writes them (HAILCAST and PSD hail on the renderer's hail
     maps; lightning and AFWA as plain field maps with generic colour scales),
@@ -1078,7 +1080,11 @@ Notes on the 1.1.7 sync:
   domain of a WPS namelist. Footprints are read from local files, or
   fetched for the domain from the public Overture Maps release
   (`--overture`, anonymous S3, cached, ODbL-1.0 with per-record source
-  licences recorded; `--offline` uses the cache only). With
+  licences recorded; `--offline` uses the cache only). `--overture` also
+  fetches Overture's `building_part` rows (`--no-overture-parts` to skip),
+  which carry the setbacks, crowns and spires that a podium-height building
+  row lacks, and `--tall-bins` keeps 20 m height bins above 300 m (off by
+  default). With
   `urban_param_file` set, the SLUCM, BEP and BEP+BEM read that file's
   `URB_PARAM` (or a `geo_em`'s) as WRF 4.7.1's real.exe and
   `urban_var_init` do. This includes the SLUCM's NUDAPT arm, which matches
@@ -1427,11 +1433,12 @@ Notes on the 1.1.7 sync:
   over-intense (50 mm FSS .81 to .70 at 9 km on Buffalo, Nov 2022),
   `woof go` downloads `lake_depth` itself (2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
   R2 lakes start about 1.4 K
-  cold.
+  cold unless `lake_state_source` is named.
   On the hex MPAS-suite route, `--physics config_clm_lake_backend=hex-cuda`
   (opt-in) runs WRF's CLM lake on the LAKEMASK cells of `--surface-statics`,
-  bitwise to WRF's lake kernel on the same inputs. It starts from lakeini and
-  is refused with SST updates, OML, restarts, checkpoints, moving regions and
+  bitwise to WRF's lake kernel on the same inputs. It starts from lakeini on
+  the skin temperature, or, with `--physics lake_state_source=auto|era5|...`,
+  from the bound GLSEA/ERA5 lake state as hex R1 does. It is refused with SST updates, OML, restarts, checkpoints, moving regions and
   multi-rank or LTS runs
   ([mpas-physics-seam.md](components/hex/docs/manual/mpas-physics-seam.md)).
 - **Space weather (opt-in, beyond WRF/MPAS).** `solar_tsi_opt = 1` drives
