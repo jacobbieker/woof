@@ -194,6 +194,9 @@ WRF_RELEASE_GENERATIONS = (
     ("urban_water_balance", (4, 8), "wrf_471"),
     ("ntu_version", (4, 8), "wrf_471"),
     ("udm_version", (4, 8), "wrf_471"),
+    # mp_physics = 27: WRF 4.8.1 loads and stores every rainy level in the
+    # UDM rain fall (P10); 4.8.0 runs the 4.8.0 statements alone.
+    ("udm_version", (4, 8, 1), "wrf_480"),
     ("noahmp_snow_age", (4, 7), "wrf_461"),
     # cu_physics=3: WRF 4.8 replaced GFDRV with Grell-Freitas-Li.
     ("cu_gf_version", (4, 8), "wrf_461"),
@@ -208,6 +211,9 @@ WRF_RELEASE_GENERATIONS = (
     # three SMS-3DTKE fixes (horizontal_diffusion, free_atmos_length,
     # nonlocal_flux).
     ("diffusion_generation", (4, 8, 1), "wrf_471"),
+    # mp_physics = 26: WRF 4.8.1's mass-limited WDM7 rain fall and wet-growth
+    # density switch (P11); 4.6.1 through 4.8.0 ship one module_mp_wdm7.F.
+    ("wdm7_version", (4, 8, 1), "wrf_461"),
 )
 
 
@@ -248,10 +254,17 @@ def wrf_release_generations(wrf_version) -> dict[str, str]:
     if release is None or release[0] != 4:
         return {}
     # A row's ``since`` may name a patch release (4.8.1); a release spelled
-    # without one ("4.8") is its .0.
+    # without one ("4.8") is its .0.  A key with two rows (udm_version:
+    # wrf_471 before 4.8, wrf_480 before 4.8.1) takes the row with the
+    # earliest ``since`` the release precedes, whatever the table's order.
     release = (release + (0,))[:3]
-    return {key: generation for key, since, generation
-            in WRF_RELEASE_GENERATIONS if release < since}
+    selected = {}
+    for key, since, generation in sorted(
+            WRF_RELEASE_GENERATIONS,
+            key=lambda row: (row[1] + (0,))[:3], reverse=True):
+        if release < (since + (0,))[:3]:
+            selected[key] = generation
+    return selected
 
 def active_nudging_selectors(fdda: dict) -> list[tuple[str, list]]:
     """Every &fdda selector in ``fdda`` that asks for nudging.

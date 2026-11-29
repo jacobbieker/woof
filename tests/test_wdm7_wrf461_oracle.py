@@ -65,33 +65,95 @@ def test_wdm7_uses_its_own_translation_unit():
     assert "#define WDM_HAIL 1" in source
 
 
-@pytest.mark.gpu
-@requires_gpu
-@pytest.mark.parametrize("config", ("dt20", "native_step2"))
-def test_wdm7_matches_stock_fixture(tmp_path, config):
+def _replay(tmp_path, config, version):
     import gzip
-    from woof.numerics import is_strict
-    if not is_strict():
-        pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
     data = ROOT / "tests/data/oracles/wdm7"
     inp = tmp_path / f"{config}.in"
-    ref = tmp_path / "reference.out"
     inp.write_bytes(gzip.decompress((data / f"{config}.in.gz").read_bytes()))
-    ref.write_bytes(gzip.decompress((data / f"{config}.stock.out.gz").read_bytes()))
-    run = tool("run_woof")
-    out = tmp_path / "gpu.out"
-    run.run(inp, out)
+    out = tmp_path / f"{config}.{version}.out"
+    tool("run_woof").run(inp, out, version=version)
     io = tool("oracle_io")
     case = io.read_input(inp)
-    got = io.read_output(out, case.ncol, case.nz, case.nsteps)
-    want = io.read_output(ref, case.ncol, case.nz, case.nsteps)
+    return io, case, io.read_output(out, case.ncol, case.nz, case.nsteps)
+
+
+def _reference(tmp_path, io, case, name):
+    import gzip
+    ref = tmp_path / name
+    ref.write_bytes(gzip.decompress(
+        (ROOT / "tests/data/oracles/wdm7" / f"{name}.gz").read_bytes()))
+    return io.read_output(ref, case.ncol, case.nz, case.nsteps)
+
+
+def _word_deltas(got, want):
+    """Per-field differing words, and the refl words that are native NaN.
+
+    Where qr > 0 and nr == 0, native reflectivity is MAX(-35., 0*Inf) = NaN
+    (module_mp_wdm7.F:328) and WOOF's fmaxf gives -35; that pre-existing
+    word is counted apart so every other word must be exact.
+    """
+    deltas, nan_refl = {}, 0
     for (gl, gs), (wl, ws) in zip(got, want):
         for level, other in ((gl, wl), (gs, ws)):
             for name, value in level.items():
                 expected = other[name]
                 if name in ("re_cloud", "re_ice", "re_snow"):
                     expected = (expected * np.float32(1e6)).astype(np.float32)
-                assert np.array_equal(value.view(np.uint32), expected.view(np.uint32)), name
+                bad = value.view(np.uint32) != expected.view(np.uint32)
+                if name == "refl_10cm":
+                    nan = (bad & np.isnan(expected) & (value == np.float32(-35.0))
+                           & (gl["qr"] > 0) & (gl["nr"] == 0))
+                    nan_refl += int(nan.sum())
+                    bad &= ~nan
+                if bad.any():
+                    deltas[name] = int(bad.sum())
+    return deltas, nan_refl
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("config", ("dt20", "native_step2"))
+def test_wdm7_matches_stock_fixture(tmp_path, config):
+    from woof.numerics import is_strict
+    if not is_strict():
+        pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
+    io, case, got = _replay(tmp_path, config, "wrf_461")
+    want = _reference(tmp_path, io, case, f"{config}.stock.out")
+    assert _word_deltas(got, want) == ({}, 0)
+
+
+# WRF 4.8.1 arm (P11): the reference is the fresh-ghw native build (FQ15,
+# tests/data/oracles/wdm7/provenance_wrf481.json); the only other word is
+# the pre-existing NaN reflectivity, counted exactly. dt20 hits the rain
+# mass limiter on 27 levels and both wet-growth switches; dt150_x3 adds the
+# number limiter (97 events on 55 levels).
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("config,nan_refl", (("dt20", 1), ("dt150_x3", 444)))
+def test_wdm7_wrf481_matches_native_fresh_ghw(tmp_path, config, nan_refl):
+    from woof.numerics import is_strict
+    if not is_strict():
+        pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
+    io, case, got = _replay(tmp_path, config, "wrf_481")
+    want = _reference(tmp_path, io, case, f"{config}.wrf481.out")
+    assert _word_deltas(got, want) == ({}, nan_refl)
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_wdm7_generations_are_distinguished_by_their_references(tmp_path):
+    from woof.numerics import is_strict
+    if not is_strict():
+        pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
+    io, case, old = _replay(tmp_path, "dt20", "wrf_461")
+    _, _, new = _replay(tmp_path, "dt20", "wrf_481")
+    ref481 = _reference(tmp_path, io, case, "dt20.wrf481.out")
+    ref461 = _reference(tmp_path, io, case, "dt20.stock.out")
+    old_vs_481, _ = _word_deltas(old, ref481)
+    new_vs_461, _ = _word_deltas(new, ref461)
+    assert sum(old_vs_481.values()) > 8000
+    assert sum(new_vs_461.values()) > 8000
+    assert {"qr", "nr", "qg", "qh"} <= set(old_vs_481) & set(new_vs_461)
 
 
 @pytest.mark.gpu

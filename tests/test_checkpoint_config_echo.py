@@ -435,9 +435,9 @@ DEFAULT_OFF = frozenset({
     "scalar_adv_opt", "urban_ucm_generation", "urban_treeoption",
     "urban_ttscheme", "urban_fvg", "urban_table_dir", "ysu_version",
     "noahmp_snow_age", "urban_water_balance",
-    # The NTU/UDM source generations (woof.mp_generations) are scheme-scoped
-    # too; this fixture runs neither scheme.
-    "ntu_version", "udm_version",
+    # The NTU/UDM/WDM7 source generations (woof.mp_generations) are
+    # scheme-scoped too; this fixture runs none of those schemes.
+    "ntu_version", "udm_version", "wdm7_version",
     # 2.9.0 correct mode (woof/correct_mode.py): default on, but echoed only
     # where its scheme reads it; this fixture runs neither WSM6 nor New
     # Tiedtke, so both are absent, as in a 2.8.9 header.

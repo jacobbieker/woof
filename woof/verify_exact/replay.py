@@ -131,6 +131,7 @@ WRF_461_REFERENCE_GENERATIONS = {
     "windfarm_fitch_version": "wrf_471",
     "mu_relax_generation": "wrf_471",
     "diffusion_generation": "wrf_471",
+    "wdm7_version": "wrf_461",
 }
 
 

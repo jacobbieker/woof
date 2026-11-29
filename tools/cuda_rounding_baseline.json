@@ -5033,7 +5033,7 @@
    },
    {
     "file": "woof/core/kernels/wdm7.cu",
-    "sha256": "97f97be71498cd0353e609a1d9f404f335e36b2b1a2eaaf48e608db5f82525fd"
+    "sha256": "ca1ce4c94cf48ca4f1bfcea3197c74a26d192f6cc6468e2520029e9fa67a85d9"
    },
    {
     "file": "woof/core/kernels/wdm7_refl.cu",
@@ -27841,13 +27841,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "9f0c60ed8d051a12de4bb93faf520a84e066e88941f7fe14981e6c084e9aa886",
+    "sha256": "1ece484bfd634a98bb10ed7075e93da3f74c2b367174ba4f0d420b1400caad41",
     "sites": {
      "100": 557
     }
    },
    "native_differences": {
-    "sha256": "186586c2f5897154abb28730f2a89441387ff81d50c16990ca59b84daa96335b",
+    "sha256": "ed943c2da808eaa0770abec74891b7119a19882e6d5501b10f180da027465daf",
     "sites": {
      "100": 19
     }
@@ -27869,7 +27869,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "91cefb9bf281acb8c5ca53927070a0174138e4f3667077f91f95845916f65084"
+   "source_sha256": "aa18b63cd4000d222eeb2fc9c501a71fbae730376fa1755207e73bbced47abb9"
   },
   "kernels:wdm7_refl": {
    "assessment": "static_diagnostic_only",

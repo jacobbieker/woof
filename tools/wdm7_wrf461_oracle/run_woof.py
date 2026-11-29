@@ -1,6 +1,10 @@
 """Run WOOF's WDM7 GPU kernel on an oracle input file.
 
-usage: python3 run_woof.py INPUT OUTPUT [INPUT OUTPUT ...]
+usage: python3 run_woof.py [--wdm7-version V] INPUT OUTPUT [INPUT OUTPUT ...]
+
+``--wdm7-version`` (default ``wrf_461``, the module this oracle was built
+from) selects the kernel generation (woof.mp_generations): ``wrf_481`` is
+WRF v4.8.1's (build.sh with WDM7_WRF_RELEASE=4.8.1 builds its reference).
 
 Drives the production launcher ``woof.core.wdm6.launch_wdm7`` (the call
 ``woof.core.wdm6.apply`` makes every microphysics step at mp_physics = 26)
@@ -38,7 +42,7 @@ _io_spec.loader.exec_module(_io)
 read_input, write_output = _io.read_input, _io.write_output
 
 
-def run(inp: Path, out: Path) -> dict:
+def run(inp: Path, out: Path, version: str = "wrf_461") -> dict:
     import cupy as cp
     from woof.wrf_exact import ENABLED, install
     install()
@@ -80,7 +84,8 @@ def run(inp: Path, out: Path) -> dict:
         launch_wdm7(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr, rho, pii,
                     p, dz, xland, rainnc, rainncv, snownc, snowncv,
                     graupelnc, graupelncv, hailnc, hailncv, sr,
-                    float(case.delt), effc=effc, effi=effi, effs=effs)
+                    float(case.delt), effc=effc, effi=effi, effs=effs,
+                    version=version)
         # The WRF driver's t1d = th*pii (module_mp_wdm7.F:566), as
         # woof.core.wdm6.apply forms refl_t.
         t[...] = theta * pii
@@ -113,14 +118,18 @@ def run(inp: Path, out: Path) -> dict:
             "device": dev_props["name"].decode(),
             "cc": f"{dev_props['major']}.{dev_props['minor']}",
             "nvrtc": ".".join(map(str, cp.cuda.nvrtc.getVersion())),
-            "cupy": cp.__version__}
+            "cupy": cp.__version__, "wdm7_version": version}
 
 
 def main(argv):
+    version = "wrf_461"
+    if len(argv) > 2 and argv[1] == "--wdm7-version":
+        version = argv[2]
+        argv = argv[:1] + argv[3:]
     if len(argv) < 3 or len(argv) % 2 != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    receipts = [run(Path(argv[i]), Path(argv[i + 1]))
+    receipts = [run(Path(argv[i]), Path(argv[i + 1]), version)
                 for i in range(1, len(argv), 2)]
     print(json.dumps(receipts, indent=1))
     return 0

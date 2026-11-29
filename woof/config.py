@@ -363,11 +363,12 @@ class RunConfig:
     # continental, 3 average continental, 4 urban (Whitby 1978).
     ntu_ccnty: int = _config_field(default=2, kw_only=True)
     # WRF source generations of NTU (56) and UDM (27), woof.mp_generations.
-    # ``wrf_480`` (default) runs WRF 4.8.0's statement fixes; ``wrf_471``
+    # ``wrf_480`` runs WRF 4.8.0's statement fixes (NTU's default);
+    # ``wrf_481`` (UDM's default) adds WRF 4.8.1's UDM rain fall; ``wrf_471``
     # reproduces the 4.7.1 transcription.  Keyword-only, so no positional
     # index moves; a header without the key ran wrf_471.
     ntu_version: str = _config_field(default="wrf_480", kw_only=True)
-    udm_version: str = _config_field(default="wrf_480", kw_only=True)
+    udm_version: str = _config_field(default="wrf_481", kw_only=True)
     # WRF-native split radiation selection.  ``-1/-1`` preserves the
     # historical woof ``ra_physics`` aggregate exactly; new configurations
     # set BOTH values explicitly and leave ra_physics=0, or restate the
@@ -2814,6 +2815,15 @@ class RunConfig:
     #: km_opt = 5.  Appended last, keyword-only; absent from the restart
     #: identity at ``wrf_471`` and where nothing reads it.
     diffusion_generation: str = _config_field(default="wrf_481", kw_only=True)
+
+    #: WDM7 (mp_physics = 26) source generation (WRF 4.8.1 change P11,
+    #: woof.mp_generations).  ``wrf_481`` (default): rain mass and number
+    #: sedimentation move at most the mass a level holds, and graupel and
+    #: hail stop collecting ice and snow (and hail graupel) at wet growth.
+    #: ``wrf_461``: WRF 4.6.1 through 4.8.0.  Read only under mp_physics =
+    #: 26.  Appended last, keyword-only; absent from the restart identity
+    #: at ``wrf_461`` and where nothing reads it.
+    wdm7_version: str = _config_field(default="wrf_481", kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):

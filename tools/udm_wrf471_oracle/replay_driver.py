@@ -1,4 +1,9 @@
-"""Compare all UDM native driver words, including incoming held diagnostics."""
+"""Compare all UDM native driver words, including incoming held diagnostics.
+
+usage: replay_driver.py CAPTURE_ROOT TABLE_ROOT GENERATED OUT [UDM_VERSION]
+UDM_VERSION (woof.mp_generations udm_version) defaults to the production
+default; pass the generation the captures' native module belongs to.
+"""
 from pathlib import Path
 import json
 import os
@@ -11,11 +16,13 @@ from woof.core.kernels import _preamble,kernel_local_size_bytes
 from woof import nvrtc_ptx_cache
 
 root,table_root,generated,out=map(Path,sys.argv[1:5])
+version=sys.argv[5] if len(sys.argv)>5 else None
 s=json.loads((root/"evidence/driver-schema.json").read_text())
 tables=json.loads((table_root/"table-schema.json").read_text())
 kdir=Path(__file__).resolve().parents[2]/"woof/core/kernels"
-from woof.core.udm import launch_driver
-print(json.dumps(dict(route="production-udm-driver",mode="strict")),flush=True)
+from woof.core.udm import launch_driver,DEFAULT_GENERATION
+version=version or DEFAULT_GENERATION
+print(json.dumps(dict(route="production-udm-driver",mode="strict",udm_version=version)),flush=True)
 rows=[]
 for path in sorted((root/"captures").glob("udm-driver-*.input")):
     raw=path.read_bytes();offset=0
@@ -42,7 +49,8 @@ for path in sorted((root/"captures").glob("udm-driver-*.input")):
     assert offset==len(raw)
     from woof.core.udm import tables as production_tables
     launch_driver(fields,cp.asnumpy(scalars),first=h["itimestep"]==1,
-                  radar=bool(opts.get("diagflag",0)) and opts.get("do_radar_ref",0)==1)
+                  radar=bool(opts.get("diagflag",0)) and opts.get("do_radar_ref",0)==1,
+                  version=version)
     raw=path.with_suffix(".output").read_bytes();offset=0
     row=dict(capture=path.name,words=0,different=0,fields={})
     for name in s["written_volume"]+s["written_surface"]+s["optional_volume"]+s["optional_surface"]:
@@ -51,6 +59,10 @@ for path in sorted((root/"captures").glob("udm-driver-*.input")):
         expected=(a.reshape((ni,nz,nj),order="F").transpose(1,2,0) if vol else a.reshape((ni,nj),order="F").T).copy().ravel()
         actual=cp.asnumpy(fields[name]).view("u4").ravel();bad=actual!=expected
         result=dict(words=count,different=int(bad.sum()))
+        # NaN on both sides with another payload (x86 ffc00000, CUDA 7fffffff).
+        nan=lambda w:((w&0x7f800000)==0x7f800000)&((w&0x007fffff)!=0)
+        both_nan=int((bad&nan(expected)&nan(actual)).sum())
+        if both_nan:result["both_nan"]=both_nan
         if bad.any():result["first"]=[dict(index=int(i),native=f"{expected[i]:08x}",gpu=f"{actual[i]:08x}") for i in np.flatnonzero(bad)[:4]]
         row["fields"][name]=result;row["words"]+=count;row["different"]+=int(bad.sum())
     assert offset==len(raw)

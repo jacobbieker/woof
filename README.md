@@ -796,6 +796,23 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  The 4.8.1 microphysics changes P10 and P11 are in. In UDM (mp_physics
+  27), the rain fall now loads every level with positive rain and writes
+  every level back after the semi-Lagrangian step, so rain below 1e-9 kg/kg
+  is no longer zeroed there. `udm_version = "wrf_481"` is the default;
+  `"wrf_480"` and `"wrf_471"` keep the older releases. In WDM7 (mp_physics
+  26), the rain fall limits each level's outflow and inflow to the mass and
+  number present, and graupel and hail wet growth now switch off their ice
+  and snow collection, using 4.8.1's new wet-growth constants.
+  `wdm7_version = "wrf_481"` is the default, and `"wrf_461"` keeps the
+  4.6.1-4.8.0 module. Namelists from older releases select the older
+  generation. This changes the words of every UDM and WDM7 run. UDM is
+  word-exact against native 4.8.1 and 4.8.0 on CUDA and Metal. WRF 4.8.1's
+  WDM7 reads wet-growth terms left over from another grid point, or never
+  set, so its output can change from one run to the next (finding FQ15).
+  WOOF computes each point's own terms. It is word-exact against native
+  4.8.1 with that one guard removed, except for one reflectivity word that
+  is NaN in WRF and -35 dBZ in WOOF; 4.6.1 has the same reflectivity word.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

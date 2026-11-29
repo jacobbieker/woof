@@ -201,8 +201,6 @@ WRF481_PENDING: dict[str, str] = {
     "P7": "fog deposition gravitational settling flux (P3)",
     "P8": "NSSL two-moment microphysics (P3b)",
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
-    "P10": "UDM rain sedimentation (P3)",
-    "P11": "WDM7 sedimentation and wet growth (P3)",
     "P12": "RUC LSM thin-snow layer count (P6)",
     "P13": "fractional sea-ice surface-layer USTM (P5c)",
     "P15": "SFIRE fire_upwind_split = 1 x-advection (P7)",

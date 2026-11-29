@@ -5937,6 +5937,8 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     # the key ran the WRF 4.7.1 transcription.
     'ntu_version': 'wrf_471',
     'udm_version': 'wrf_471',
+    # WDM7's (mp_physics = 26) generation: a header without it ran WRF 4.6.1's.
+    'wdm7_version': 'wrf_461',
     'urban_table_dir': '',
     'urban_param_file': '',
     'use_rap_aero_icbc': False,
@@ -6613,6 +6615,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "urban_param_file": "",
                           "ntu_version": "wrf_471",
                           "udm_version": "wrf_471",
+                          "wdm7_version": "wrf_461",
                           # The correct-mode keys (2.9.0): the default is
                           # on, the echo drops off, so a header without
                           # the key ran the exact arithmetic -- except a key

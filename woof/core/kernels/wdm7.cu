@@ -77,6 +77,12 @@ static inline float __fdiv_rn(float a, float b) { return a / b; }
 #define WDM7_PRECH1  196035.375f      // wdm7:2465            0x483F70D8
 #define WDM7_PRECH2  2402510.0f       // wdm7:2466            0x4A12A338
 #define WDM7_PIDN0H  114605304.0f     // wdm7:2468            0x4CDA979F
+#ifdef WDM7_WRF481
+// The wet-growth coefficients WRF v4.8.1 reads (precg3 :2477, prech3
+// :2490), as its wdm7init leaves them (run_wdm7.F90's constants dump).
+#define WDM7_PRECG3  7.232036e+07f    // wdm7:2477            0x4C89F0AD
+#define WDM7_PRECH3  840459.56f       // wdm7:2490            0x494D30B9
+#endif
 #define WDM7_RSLOPEHMAX  5.0e-05f        // wdm7:2474         0x3851B717
 #define WDM7_RSLOPEHBMAX 0.00036238978f  // wdm7:2478         0x39BDFF22
 #define WDM7_RSLOPEH2MAX 2.4999998e-09f  // wdm7:2483         0x312BCC76
@@ -655,10 +661,24 @@ __device__ unsigned int wdm6_column_impl(
                     qr[k] = fmaxf(qr[k] - mass * dtcld / den[k], 0.0f);
                     nr[k] = fmaxf(nr[k] - number * dtcld, 0.0f);
                 } else {
+#ifdef WDM7_WRF481
+                    // WRF v4.8.1 (wdm7:834-841): each flux is limited by the
+                    // mass it moves, the arrival by the level above as that
+                    // level now stands (updated earlier in this sweep).
+                    float dqr = fminf(mass * dtcld / den[k], qr[k]);
+                    float dqr_above = fminf(above_mass * delz[k+1] / delz[k]
+                                            * dtcld / den[k], qr[k+1]);
+                    float dnr = fminf(number * dtcld, nr[k]);
+                    float dnr_above = fminf(above_number * delz[k+1] / delz[k]
+                                            * dtcld, nr[k+1]);
+                    qr[k] = fmaxf(qr[k] - dqr + dqr_above, 0.0f);
+                    nr[k] = fmaxf(nr[k] - dnr + dnr_above, 0.0f);
+#else
                     qr[k] = fmaxf(qr[k] - (mass - above_mass * delz[k+1]
                                / delz[k]) * dtcld / den[k], 0.0f);
                     nr[k] = fmaxf(nr[k] - (number - above_number * delz[k+1]
                                / delz[k]) * dtcld, 0.0f);
+#endif
                 }
                 above_mass = mass; above_number = number;
             }
@@ -932,8 +952,9 @@ __device__ unsigned int wdm6_column_impl(
             float phacg=0, pracg=0, pheml=0, phevp=0;
             float nhacw=0, nhacr=0, nheml=0;
             // wdm7:720-722: zeroed every minor loop and never assigned again
-            // (the wet-growth rates pgwet/phwet at wdm7:1635-1672 that would
-            // have fed them are computed and never read).  They stay in the
+            // (in 4.6.1 the wet-growth rates pgwet/phwet at wdm7:1635-1672
+            // that would have fed them are computed and never read; 4.8.1's
+            // switches, under WDM7_WRF481 below, feed other rates).  They stay in the
             // sums below because WRF adds them there, and a zero added to a
             // sum can still decide the sign of a zero result.
             const float pvapg = 0.0f, pvaph = 0.0f, primh = 0.0f;
@@ -1209,6 +1230,57 @@ __device__ unsigned int wdm6_column_impl(
                       * fabsf(vt2h - vt2ave) * (gcn.deng / den[k]) * acrfac;
                 phacg = fminf(phacg, qg[k] / dtcld);
             }
+#ifdef WDM7_WRF481
+            {
+                // WRF v4.8.1 wet growth (wdm7:1640-1696).  ghw1-ghw4 are
+                // this point's own values.  WRF 4.8.1 assigns them only
+                // when hail and graupel both exceed qcrmin (:1643) but
+                // reads them at every point, so elsewhere it reads the
+                // last point that assigned them (k-major across the
+                // tile's columns) or, before any did, an undefined value.
+                // A column kernel cannot follow its neighbours' order;
+                // the values are those 4.8.1 assigns wherever it assigns
+                // them, and 4.6.1 assigned everywhere.
+                // rs0 is fpvs at t0c over water (:1644-1647).
+                float rs0 = wdm6_qsat(273.15f, p[id], false);
+                float ghw1 = den[k] * 2.5e6f * wdm6_diffus(t[k], p[id])
+                           * (rs0 - qv[k]) - wdm6_xka(t[k], den[k]) * (-supcol);
+                float ghw2 = den[k] * (3.5e5f + 4190.0f * (-supcol));
+                float ghw3 = wdm6_venfac(p[id], t[k], den[k])
+                           * sqrtf(sqrtf(9.81f * den[k] / 1.28f));
+                float ghw4 = den[k] * (3.5e5f - 4190.0f * supcol
+                                       + 2106.0f * supcol);
+                // rslope(i,k,4)**(2.75) in both rates, as WRF writes it.
+                float hail_275 = gfk_pow(hh.r, 2.75f);
+                float pgwet = 0.0f;                        // :724
+                if (qg[k] > 1.0e-9f) {                     // pgwet (:1654-1665)
+                    float pgaci_w = pgaci > 0.0f
+                                  ? pgaci / gfk_exp(0.07f * (-supcol)) : 0.0f;
+                    pgwet = ghw1 / ghw2 * (gcn.precg1 * gg.r2
+                            + WDM7_PRECG3 * ghw3 * hail_275
+                            + ghw4 * (pgaci_w + pgacs));
+                    pgwet = fmaxf(pgwet, 0.0f);
+                }
+                // Graupel densifies at wet growth (:1669-1672).
+                if (pgacw + pgacr < 0.95f * pgwet) {
+                    pgaci = 0.0f;
+                    pgacs = 0.0f;
+                }
+                float phaci_w = 0.0f;                      // :727, :1676-1683
+                if (qh[k] > 1.0e-9f && phaci > 0.0f)
+                    phaci_w = phaci / gfk_exp(0.07f * (-supcol));
+                float phwet = ghw1 / ghw2 * (WDM7_PRECH1 * hh.r2
+                              + WDM7_PRECH3 * ghw3 * hail_275
+                              + ghw4 * (phaci_w + phacs));  // :1684-1687
+                phwet = fmaxf(phwet, 0.0f);
+                // Hail densifies at wet growth (:1691-1695).
+                if (phacw + phacr < 0.95f * phwet) {
+                    phaci = 0.0f;
+                    phacs = 0.0f;
+                    phacg = 0.0f;
+                }
+            }
+#endif
 #endif
             if (supcol <= 0.0f) {                          // pseml/pgeml
                 float xlf = 3.5e5f;

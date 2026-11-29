@@ -1291,6 +1291,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The NTU/UDM source generations select kernel statements alone.
     "run.ntu_version",
     "run.udm_version",
+    "run.wdm7_version",
     "run.urban_ucm_generation",
     "run.urban_treeoption",
     "run.urban_ttscheme",

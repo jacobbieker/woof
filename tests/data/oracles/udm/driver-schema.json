@@ -1,0 +1,123 @@
+{
+  "bounds_i4": [
+    "ids",
+    "ide",
+    "jds",
+    "jde",
+    "kds",
+    "kde",
+    "ims",
+    "ime",
+    "jms",
+    "jme",
+    "kms",
+    "kme",
+    "its",
+    "ite",
+    "jts",
+    "jte",
+    "kts",
+    "kte",
+    "itimestep"
+  ],
+  "scalars_f4": [
+    "delt",
+    "g",
+    "cpd",
+    "cpv",
+    "ccn0",
+    "rd",
+    "rv",
+    "t0c",
+    "ep1",
+    "ep2",
+    "qmin",
+    "xls",
+    "xlv0",
+    "xlf0",
+    "den0",
+    "denr",
+    "cliq",
+    "cice",
+    "psat"
+  ],
+  "flags_i4": [
+    "has_reqc",
+    "has_reqi",
+    "has_reqs"
+  ],
+  "volume": [
+    "th",
+    "q",
+    "qc",
+    "qr",
+    "qi",
+    "qs",
+    "qg",
+    "qh",
+    "nn",
+    "nc",
+    "nr",
+    "den",
+    "pii",
+    "p",
+    "delz",
+    "re_cloud",
+    "re_ice",
+    "re_snow"
+  ],
+  "surface": [
+    "xland",
+    "xice",
+    "rain",
+    "rainncv",
+    "sr"
+  ],
+  "optional_volume": [
+    "refl_10cm"
+  ],
+  "optional_surface": [
+    "snow",
+    "snowncv",
+    "graupel",
+    "graupelncv",
+    "hail",
+    "hailncv"
+  ],
+  "present_i4": [
+    "refl_10cm",
+    "snow",
+    "snowncv",
+    "graupel",
+    "graupelncv",
+    "hail",
+    "hailncv",
+    "diagflag",
+    "do_radar_ref"
+  ],
+  "optional_scalars": [
+    "diagflag",
+    "do_radar_ref"
+  ],
+  "written_volume": [
+    "th",
+    "q",
+    "qc",
+    "qr",
+    "qi",
+    "qs",
+    "qg",
+    "qh",
+    "nn",
+    "nc",
+    "nr",
+    "re_cloud",
+    "re_ice",
+    "re_snow"
+  ],
+  "written_surface": [
+    "rain",
+    "rainncv",
+    "sr"
+  ]
+}
