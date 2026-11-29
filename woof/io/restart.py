@@ -1437,6 +1437,12 @@ DRIVER_SERIALIZED_ATTRS = frozenset({
 #: they existed still restores.  As with any new ``diag/`` member, a build
 #: that predates them refuses a checkpoint that carries them.
 #:
+#: ``surface_swdownc``, ``surface_swddirc`` and ``surface_swddnic``
+#: (history's clear-sky SWDOWNC, SWDDIRC and SWDDNIC) join on the same
+#: terms: WRF restart-carries SWDDIRC and SWDDNIC (``rd``,
+#: Registry.EM_COMMON:1718, :1721) and holds SWDOWNC between calls; the
+#: fork carries all three so a resumed run publishes the held words.
+#:
 #: ``cldfra`` joins it on the same measured terms: the radiation cloud
 #: fraction is written on radiation's cadence, published into every
 #: history frame, and WRF flags its own CLDFRA row ``irh``
@@ -1448,7 +1454,9 @@ DRIVER_CHECKPOINT_ONLY_ATTRS = frozenset({"olr", "cldfra", "radiation_flux_diagn
                                           "aod5503d", "aodtot",
                                           "_wrf_rthraten", "rthraten",
                                           "surface_dni", "surface_dif",
-                                          "radiation_coszen"})
+                                          "radiation_coszen",
+                                          "surface_swdownc", "surface_swddirc",
+                                          "surface_swddnic"})
 
 #: Raw PBL rates read by GF and New Tiedtke between producer calls.
 #: WRF Registry RTHBLTEN/RQVBLTEN are restart-carried for the same reason.

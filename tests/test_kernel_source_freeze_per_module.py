@@ -1547,7 +1547,9 @@ BASELINE_PINNED: dict[str, str] = {
     # RE-PINNED at the 1.1.0 upstream merge: the same Planck window applied to the default-mode unit.
     # Previously d13b914a.
     "rrtmgp_gas_default": "66557cb1680e4ee29c86845f408dbf0cf3108ae0e158e830554e5b15b5b2c3ba",
-    "rrtmgp_rte_default": "731bd84717398320a1710b2c151a466b9e5bf1a30b633d858fd31d7162dbd173",
+    # RE-PINNED 2026-11-29 (solar/clearsky-publish): rrtmgp_sw_2stream_pair gains the optional clear-sky
+    # direct-beam fold (clr_dir, clr_dir_on); off, the kernel emits the same words (tests/test_energy_output_preset_gpu.py).
+    "rrtmgp_rte_default": "87739565485ef21a0dfb9e6de5496338e0b7269cf277521921546391c0984ff3",
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
     "thompson_classic": '060b73dd839faf37a330bc180dcc2acc429bbd22bd0018a18179512cf7107426',
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).

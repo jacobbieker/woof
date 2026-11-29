@@ -2288,3 +2288,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/gf.py']['__call__'] = 25
 # initialization planes make 81.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py'].update(
     {'__init__': 29, 'initialize_physics': 81})
+# Clear-sky SWDOWNC/SWDDIRC/SWDDNIC (2026-11-29): the driver's three
+# persistent surface planes, RTE-RRTMGP's clear-sky direct surface column
+# and the paired kernel's clr_dir fold row.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py']['__init__'] += 3
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['__call__'] += 1
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['_sw_rte'] += 1

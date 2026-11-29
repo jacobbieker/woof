@@ -2162,6 +2162,17 @@ Notes on the 1.1.7 sync:
   shipped words at 64 levels), and a deeper mesh prepends a 256 define.
   Past 256 is refused by name. A 200-level resampling of the PI reference
   sounding gives the reference PI to within 0.4 m/s.
+- **Clear-sky surface shortwave in history.** RRTMG and RTE+RRTMGP
+  (`ra_sw_physics = 4`) publish `SWDOWNC`, `SWDDIRC` and `SWDDNIC`, the
+  clear-sky surface global, direct and direct-normal irradiance that
+  `RRTMG_SWRAD` computes (`module_ra_rrtmg_sw.F:11522-11527`; zero at
+  night). WRF keeps them in state but not in history, so, like `SWDDNI`,
+  they are additions to its history. They hold the radiation call's value
+  between calls, as WRF's do under `swint_opt = 1`. The legacy RRTMG words
+  match WRF 4.6.1's Fortran bit for bit
+  (`tests/test_rrtmg_legacy_column_oracle.py`). On RTE+RRTMGP the paired
+  all-sky/clear-sky kernel folds one more surface row, the clear direct
+  beam; every other output keeps its words.
 
 ### Licensing and opt-ins
 

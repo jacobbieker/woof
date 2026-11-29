@@ -27,7 +27,7 @@ import numpy as np
 
 F = np.float32
 WOOF_OUTPUTS = ("rthratenlw", "rthratensw", "glw", "olr", "gsw", "swdown",
-                "coszen", "cldfra", "swddir", "swddif")
+                "coszen", "cldfra", "swddir", "swddif", "swdownc", "swddirc")
 
 
 def run_regime(cols_dir: Path, meta: dict, name: str) -> dict:
@@ -83,12 +83,18 @@ def run_regime(cols_dir: Path, meta: dict, name: str) -> dict:
                           rrtmg_cloud_optics_form=os.environ.get(
                               "RRTMG_CLOUD_OPTICS_FORM", "wrf_461"),
                           rrtmg_smoke_manifest="", dt=20.0,
+                          use_theta_m=False,
+                          # thompson28_aer3 is the HRRR-fork generation.
+                          rrtmg_aer3_source="operational_fork",
                           # The referee is WRF v4.6.1: its sun.
                           solar_generation="wrf_461")
     start = datetime.fromisoformat(meta["start"])
     adapter = RRTMGLegacyRadiation(
         start, g["xlat"].reshape(ny, nx), g["xlong"].reshape(ny, nx),
         p_top=float(g["p_top"][0]), o3input=r["o3input"], aer_opt=r["aer_opt"])
+    # As the forecast's driver asks for them (PhysicsDriver.__init__): the
+    # clear-sky SWDOWNC/SWDDIRC of the same call.
+    adapter.surface_clearsky_requested = True
     res = adapter(atmosphere=atmosphere, fields=fields, state=state, cfg=cfg)
     out = {}
     for key in WOOF_OUTPUTS:
@@ -96,6 +102,10 @@ def run_regime(cols_dir: Path, meta: dict, name: str) -> dict:
         v = cp.asnumpy(v)
         out[key] = (v.reshape(nz, ncol).T.copy() if v.ndim == 3 else v.reshape(ncol))
     out["rthraten"] = cp.asnumpy(res.rthratenlw + res.rthratensw).reshape(nz, ncol).T.copy()
+    # SWDDNI and SWDDNIC as the driver publishes them, from this result.
+    from woof.core.physics import surface_direct_normal
+    for name, beam in (("swddni", res.swddir), ("swddnic", res.swddirc)):
+        out[name] = cp.asnumpy(surface_direct_normal(beam, res.coszen)).reshape(ncol)
     o3 = adapter._o33d_grid
     if o3 is not None:
         out["o3rad"] = np.asarray(o3, F).reshape(nz, ncol).T.copy()

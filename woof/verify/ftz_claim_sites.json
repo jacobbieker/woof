@@ -17740,7 +17740,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1675,
+      "line": 1677,
       "kind": "prose",
       "anchor": "# ABS sign clearing includes negative zero, subnormals and signed NaNs;",
       "anchor_sha256": "2316c8314eaf19a4219ba9b29a5d5fe8a4c63479e275c556b00b09c1d0319d02",
@@ -17751,7 +17751,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1801,
+      "line": 1803,
       "kind": "prose",
       "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
       "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
@@ -17762,7 +17762,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1804,
+      "line": 1806,
       "kind": "prose",
       "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
       "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
@@ -17773,18 +17773,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1807,
-      "kind": "prose",
-      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
-      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
-      "route": null,
-      "mechanism": null,
-      "asserted_token": null,
-      "attribution": "unattributed"
-    },
-    {
-      "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1812,
+      "line": 1809,
       "kind": "prose",
       "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
       "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
@@ -17797,6 +17786,17 @@
       "file": "tests/test_kernel_source_freeze_per_module.py",
       "line": 1814,
       "kind": "prose",
+      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
+      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_source_freeze_per_module.py",
+      "line": 1816,
+      "kind": "prose",
       "anchor": "'surface_subnormal.cuh': '99d0aaf80b1de9e243c11cbdcebbb16198b76bd40c8207847d9284718f8021d4',",
       "anchor_sha256": "55f7e59c312ffb7b640f7e4aad2ed72ddae5b6424cba333511568e37c2fe0b80",
       "route": null,
@@ -17806,7 +17806,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 2093,
+      "line": 2095,
       "kind": "prose",
       "anchor": "# WRF 4.8 water balance and the inherited source-scoped no-FTZ loader.",
       "anchor_sha256": "da8870c403912a185f3cfcf9234acb9ee838c784530fb527bddf8bad7038caa7",
@@ -72322,7 +72322,7 @@
     },
     {
       "file": "woof/core/physics.py",
-      "line": 1903,
+      "line": 1923,
       "kind": "prose",
       "anchor": "#: subnormal flushing as the ufuncs it replaces.",
       "anchor_sha256": "2396772d9c20a586c331ba249e7b235d5d68a43bccf195922601452e8c83b938",
@@ -72465,7 +72465,7 @@
     },
     {
       "file": "woof/core/radiation_composition.py",
-      "line": 684,
+      "line": 688,
       "kind": "prose",
       "anchor": "from woof.core.kernels import load_module_no_ftz",
       "anchor_sha256": "f591a05bab906b8405ad74ecab52ea21be6c5078f3e4dc681c7f7521fcbcca4e",
@@ -72476,7 +72476,7 @@
     },
     {
       "file": "woof/core/radiation_composition.py",
-      "line": 701,
+      "line": 705,
       "kind": "prose",
       "anchor": "kernel = load_module_no_ftz('idealized_forcing', no_fmad=True).get_function('relax_temperature')",
       "anchor_sha256": "c2c97b741761e76f42ff41cfeed6397489a78b148485e487a059924390e738c4",
@@ -72564,7 +72564,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1996,
+      "line": 2003,
       "kind": "prose",
       "anchor": "so a subnormal counts) and the same verdict, with one host read.",
       "anchor_sha256": "1553c0631097d4add002ecd37b95fb96e8944b9f5a6a650764694fcae5ed6438",

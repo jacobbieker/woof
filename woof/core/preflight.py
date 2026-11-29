@@ -7124,6 +7124,12 @@ def physics_array_shapes(cfg: RunConfig, *, cam_ozone: bool = False,
         # ``supplies_surface_direct`` -- both 4-shortwave variants do.
         shapes["surface_dni"] = s2
         shapes["surface_dif"] = s2
+        # History's clear-sky SWDOWNC/SWDDIRC/SWDDNIC buffers
+        # (PhysicsDriver.surface_swdownc/_swddirc/_swddnic): both
+        # 4-shortwave variants declare ``supplies_surface_clearsky``.
+        shapes["surface_swdownc"] = s2
+        shapes["surface_swddirc"] = s2
+        shapes["surface_swddnic"] = s2
     if int(cfg.aer_opt) == 2 or (int(cfg.aer_opt) == 3 and cfg.rrtmg_aer3_source == "wrf_461"):
         shapes["aod5503d"] = m
         for key in ("AOD5502D", "ANGEXP2D", "AERSSA2D", "AERASY2D"):
