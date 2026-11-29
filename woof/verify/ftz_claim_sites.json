@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6895,
+  "site_count": 6897,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6828
+    "prose": 6830
   },
   "sites": [
     {
@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1436,
+      "line": 1444,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -61381,6 +61381,28 @@
       "kind": "prose",
       "anchor": "report.append(f\"{name}: {plane.shape}, {subnormal} subnormal \"",
       "anchor_sha256": "dc69c8d286d84ac9565246e3cae0f3a39db0d8069574bc67bd3888b1bdead00c",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tools/wrf481_source/lanes-v4.8.1.json",
+      "line": 11688,
+      "kind": "prose",
+      "anchor": "\"tools/sfclay_noftz_check\": {",
+      "anchor_sha256": "2ec2376b701bbc0bb06ef0e0b815530c8e6495cc5067ae643a8eed0ef1b8abdc",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tools/wrf481_source/lanes.py",
+      "line": 196,
+      "kind": "prose",
+      "anchor": "\"tools/sfclay_noftz_check\": \"4.6.1\",",
+      "anchor_sha256": "4598fc2c4779bfa689983b01d4fb20eee7cf023fec98499dc7b09d40920e51be",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
