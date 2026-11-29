@@ -525,8 +525,14 @@ FROZEN_MODULE_DIGESTS = {
         # equal advance_specified_phi_w's / advance_nested_phi_w's in fast
         # and strict numerics on CUDA (A6000) and Metal
         # (tests/test_acoustic_frame_ring.py).  Previously 02d25ba4/e3a2b71e.
-        '4d9d324788e875c15524219bed9a24ec17579cb8b0219a0618b7deecc9128591',
-        '49b42f2600ac7d45783bca1348c4f552716c611cb318c5eabc83a2e81f0e8790'),
+        # Re-pinned for WRF 4.8.1 P1b (R1): the mass update takes
+        # (rmu_relax, mu_relax) and adds the stage-1 lateral MU relaxation on
+        # every RK stage (MUDF carries it; omega keeps mu_tend alone);
+        # mu_relax = 0 keeps the 4.7.1 words.  Reading: wrf481_dycore_confirm,
+        # 0 different against native WRF 4.8.1 and 4.7.1 in exact mode on
+        # CUDA (A6000) and Metal.  Previously 4d9d3247/49b42f26.
+        '5fe3b0b3b65100e201f7e6a7bf2f86f33bfb045511f9c78821941e6fd25b2abd',
+        'abad8c469b8bc4991b7e6e5a5d0c61063c79b528ddf70c64a9617bb1ca11f181'),
     # Re-pinned for the WOOF 1.0.0 text scrub: comments only (punctuation, host
     # labels), proven equal with comments stripped; the preprocessor drops
     # comments, so the compiled binary does not move.
@@ -2253,8 +2259,13 @@ FROZEN_MODULE_DIGESTS = {
         '0eab875d9757311f1bbed3b66b28e067535e1eec8fd30bdbb93d8e05ee746042',
         '1bcf40d8a40da3e754abd72fc2a6f2579caffa61c24856ccb46359b9592e2ca4'),
     'uh_diag': (
-        'cbfc98e8d025a4511fd7f8a41ca4bd163c261da4a48dec22bb979ec5a496b14e',
-        '9dc88c6e14b2aaaa4249a9f844dc231f105431623375c988a2894e322de2f3ea'),
+        # RE-FROZEN 2026-11-28 for uh_edge_copies (one launch for the x-then-y
+        # boundary copies of up to four running maxima).  Reading: an added
+        # kernel only, every existing kernel's text unchanged; its words equal
+        # the slice copies (tests/test_stage_face_masses.py).
+        # Previously cbfc98e8/9dc88c6e.
+        '0eea37b07cbd6a16e721546d0301a193504183d3cc929338373f4332b14ba7c8',
+        '51b5e7a518f769ef9c860b5a4e03cb40c144446aede54c0b3e8816ad13f34b73'),
     'vert_interp': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -2635,6 +2646,12 @@ SCRATCH_SLOT_REGISTRY_MP8 = {
     'integration_health_status_bits': (2048,),
     'integration_health_validation': (4,),
     'moist_pd_q0': (4, 6, 8),
+    # moist._SpeciesBatch (woof/core/moist_batch.py): per-species tendency
+    # and fold planes of the batched coupled update, one row per transported
+    # species, bounded by WOOF_MOIST_SPECIES_BATCH_MB.  Neither aliases a
+    # Thompson buffer.
+    'moist_pd_q0_species': (8, 4, 6, 8),
+    'moist_rq_species': (8, 4, 6, 8),
     'moist_rq_t': (4, 6, 8),
     'mp_dz8w': (4, 6, 8),
     'mp_graupelnc': (6, 8),
@@ -2720,8 +2737,11 @@ STATE_ARRAY_SHAPES_DIGEST = (
 # diagnostics (hailcast_opt = -1, automatic) add 21 slots of their own
 # (woof/core/hail.py scratch_shapes), named hail_* / hailcast_*.  None aliases
 # a Thompson buffer; every existing slot keeps its shape.  Was 9cd991b5.
+# RE-PINNED for the moist species batch: two moist_*_species slots of
+# (rows, nz, ny, nx), neither aliased; every existing slot keeps its shape.
+# Was e1d103fd.
 SCRATCH_SLOT_REGISTRY_DIGEST = (
-    'e1d103fdd69bed32117386bbf6b56910834f17798fa76b95fa0ffe59c566c0b2')
+    '9586ee71d7b25bb4705f84820df2f5a0d672729a76f1e716629c9a74816fbe14')
 ORACLE_FIXTURE_COUNT = 92
 #: RE-PINNED with the corrected oracle, not with an edit.  The Thompson
 #: oracle lane found that five committed fixtures were the output of a

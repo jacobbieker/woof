@@ -373,6 +373,8 @@ _DOMAIN_RUN_OVERRIDES = (
     "urban_param_file",
     "obstacle_opt", "obstacle_file", "obstacle_solid_fraction",
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
+    "obstacle_heat_opt", "obstacle_wall_temperature",
+    "obstacle_roof_temperature",
     "kf_edrates",
     "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "convtrans_avglen_m",
     # The SAS-family keys, on the Grell keys' terms (tree_runs_sas below):
@@ -6573,7 +6575,10 @@ def _public_config_value(value):
                                   ("shinhong_ke_dissipation", False),
                                   ("cu_gf_version", "wrf_461"),
                                   ("noahmp_snow_age", "wrf_461"),
-                                  ("urban_water_balance", "wrf_471")):
+                                  ("urban_water_balance", "wrf_471"),
+                                  ("mu_relax_generation", "wrf_471"),
+                                  ("diffusion_generation", "wrf_471"),
+                                  ("boulac_generation", "wrf_471")):
                 if run_document.get(name, default) == default:
                     run_document.pop(name, None)
             # The keys appended since, each at its default as in a document
@@ -6583,7 +6588,8 @@ def _public_config_value(value):
             # to radiation, the solar diagnostics, use_theta_m and
             # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
             # stays and binds.
-            from woof.config import MULTI_PERTURB_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS
+            from woof.config import (MULTI_PERTURB_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
+                                     OBSTACLE_RUN_DEFAULTS)
             for name, default in (("rrtmg_spectral_output", "none"),
                                   ("radtran_wavelengths", ()),
                                   ("radtran_interval_s", 3600.0),
@@ -6623,7 +6629,8 @@ def _public_config_value(value):
                                   ("mynn_sfclay_q2_land_cap", False),
                                   ("noah_snow_series_conductivity", False),
                                   ("pd_adv_west_courant", False),
-                                  *OBSTACLE_RUN_DEFAULTS.items()):
+                                  *OBSTACLE_RUN_DEFAULTS.items(),
+                                  *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)
                 if isinstance(value, list):
                     value = tuple(value)
@@ -6639,6 +6646,14 @@ def _public_config_value(value):
                     run_document.pop(_key, None)
             if run_document.get("cu_physics", 0) != 3:
                 run_document.pop("cu_gf_version", None)
+            if not (run_document.get("specified", False)
+                    or run_document.get("nested", False)):
+                run_document.pop("mu_relax_generation", None)
+            if not (run_document.get("diff_opt", 0) == 1
+                    or run_document.get("km_opt", 0) == 5):
+                run_document.pop("diffusion_generation", None)
+            if run_document.get("bl_pbl_physics", 0) not in (8, 17):
+                run_document.pop("boulac_generation", None)
             # The TEMPO generation: a document written before it ran v3.0.3,
             # and the keys reach nothing while TEMPO is off.
             if (run_document.get("mp_physics", 0) != 900

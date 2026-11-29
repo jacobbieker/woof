@@ -199,6 +199,7 @@ void advance_mu_th_top(const real* __restrict__ u_pp,
                        real* __restrict__ mu_pp,
                        real* __restrict__ mu_pp_old,
                        const real* __restrict__ rmu_t,
+                       const real* __restrict__ rmu_relax, int mu_relax,
                        real* __restrict__ mudf, int write_mudf,
                        const real* __restrict__ thp,
                        const real* __restrict__ thb,
@@ -281,6 +282,7 @@ void advance_mu_th_top(const real* __restrict__ u_pp,
     dmdt_rf = arn_add(arn_add(dmdt_rf, ww_top_rf[c]), dmdt_adj_rf[c]);
     real rmu = rmu_t[c];
     real mass_tendency = arn_add(arn_add(dmdt_pp, dmdt_rf), rmu);
+    if (mu_relax) mass_tendency = arn_add(mass_tendency, mu_relax == 1 ? rmu_relax[c] : (real)0);
     if (write_mudf) mudf[c] = mass_tendency;
     mu_pp[c] = arn_add(mu_pp[c], arn_mul(dtau, mass_tendency));
 
@@ -757,6 +759,7 @@ void advance_mu_th_top_msf(const real* __restrict__ u_pp,
                            real* __restrict__ mu_pp,
                            real* __restrict__ mu_pp_old,
                            const real* __restrict__ rmu_t,
+                           const real* __restrict__ rmu_relax, int mu_relax,
                            real* __restrict__ mudf, int write_mudf,
                            const real* __restrict__ thp,
                            const real* __restrict__ thb,
@@ -848,6 +851,7 @@ void advance_mu_th_top_msf(const real* __restrict__ u_pp,
                       dmdt_adj_rf[c]);
     real rmu = rmu_t[c];
     real mass_tendency = arn_add(arn_add(dmdt_pp, dmdt_rf), rmu);
+    if (mu_relax) mass_tendency = arn_add(mass_tendency, mu_relax == 1 ? rmu_relax[c] : (real)0);
     if (write_mudf) mudf[c] = mass_tendency;
     mu_pp[c] = arn_add(mu_pp[c], arn_mul(dtau, mass_tendency));
 

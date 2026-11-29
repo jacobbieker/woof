@@ -51,8 +51,22 @@ Caveats:
 
 - **The Great Lakes cool too fast.** Over 48 h the CLM lake cools Erie by
   3.3 K where GLSEA shows 1.5 K (2.2 times as fast), and Ontario by 2.9 K
-  against 1.0 K (2.9 times). This is WRF's CLM lake behaviour: the kernel is
-  bitwise WRF's.
+  against 1.0 K (2.9 times). This is WRF's CLM lake behaviour, confirmed
+  over the full 48 h against native WRF 4.8.1 (dmpar gfortran build,
+  `sf_lake_physics = 1`, same GFS met_em, same namelist physics, dt 18 s,
+  lake TSK started from woof's initial lake skin temperature). Lake mean TSK
+  in C at +0/+24/+48 h: Erie 10.09/8.03/6.85 native against 10.09/7.99/6.76
+  woof, Ontario 10.38/8.28/7.49 against 10.38/8.28/7.48 (GLSEA Erie
+  10.22/9.37/8.71, Ontario 10.60/10.14/9.57). Against MRMS the native run
+  scores like woof's `--lakes clm` run: Erie lee mean 31.7 against 31.9 mm,
+  Ontario 35.0 against 35.6 mm (MRMS 27.9 and 31.0), max 127/152 against
+  127/148 mm, Ontario max offset 12.2 km both, band latitude MAE/bias Erie
+  11.7/-8.7 against 11.5/-8.6 km, Ontario 8.2/-2.8 against 8.4/-2.9 km, 50 mm
+  FSS .69/.81/.87 against .70/.82/.87 at 9/27/51 km, domain mean 4.28 against
+  4.25 mm (MRMS 4.53). Spatial correlation of the 48 h totals is .997-.999.
+  `module_sf_lake.F` and the lake call in `module_surface_driver.F` are
+  identical in WRF 4.7.1 and 4.8.1, so the result holds for both. The native
+  run uses RRTMG where woof uses RTE+RRTMGP, and a fixed 18 s step.
 - **Lake-effect cores are over-intense.** The 50 mm FSS falls from
   .81/.89/.94 to .70/.82/.88 at 9/27/51 km, and the Erie lee band sits
   8.6 km south of MRMS (7.5 km with the defaults). The 10 mm FSS improves
@@ -63,10 +77,10 @@ Caveats:
   `woof fetch-geog --datasets lake_depth --source ncar` (`--root DIR` for a
   non-default tree), or set `use_lakedepth = 0` to run on the uniform
   `lakedepth_default` and need none.
-- **Hex R2 starts too cold.** On the hex MPAS-suite route
+- **Hex R2 starts too cold unless asked.** On the hex MPAS-suite route
   (`config_clm_lake_backend`), lakes start from the forcing's skin
   temperature (lakeini), about 1.4 K colder than GLSEA on the Great Lakes
-  case; `lake_state_source` is not bound there.
+  case, unless you name `--physics lake_state_source=...` (below).
 
 ## `woof go --lakes`
 
@@ -114,9 +128,28 @@ replayed bitwise against WRF's kernel on CUDA and Metal.
 
 On the MPAS-suite route (R2), `--physics config_clm_lake_backend=hex-cuda`
 runs the same kernel on the LAKEMASK cells of `--surface-statics`. It starts
-every lake from the forcing's skin temperature (lakeini) and does not bind
-`lake_state_source`, so on the Great Lakes case its lakes start about 1.4 K
-colder than GLSEA ([mpas-physics-seam.md](../components/hex/docs/manual/mpas-physics-seam.md)).
+every lake from the forcing's skin temperature (lakeini) unless you also name
+`--physics lake_state_source=auto|auto+era5|era5|<row>` (with
+`lake_state_path` / `lake_state_accept_licence` for a restricted row). Then
+the lake water temperature, ice and profile come from the same
+`initialize_surface` the WRF route and hex R1 run, and lakeini starts from
+that bound state (bitwise WRF lakeini from the same state, CUDA and Metal).
+Without the key the run is word for word what it was, on the Great Lakes case
+about 1.4 K colder than GLSEA. Unlike R1, `auto` is not the default here: a
+source is bound only when named. The key is refused by name without the lake
+service (`forcing` is the skin start and is accepted as a no-op). R2 lake runs
+refuse restarts, so a resume never re-fetches the state
+([mpas-physics-seam.md](../components/hex/docs/manual/mpas-physics-seam.md)).
+
+Cost on R2, measured with 400k cells of which 15,925 are lake columns: about
+50 ms per lake call on Metal (M-series, strict and fast) and 6.5 ms on CUDA
+(RTX A6000). On Metal, 46 ms of that is the lake kernel. Metal keeps each
+column's WRF work arrays in thread-private memory: about 10 KB per thread,
+with no device arena like CUDA's. Strict numerics (soft binary64) and fast
+(df64) take the same time, so the double-precision emulation is not what
+limits the kernel. Threadgroups of 64 to 256 threads instead of 32 gave the
+same words and no gain. Scattering the work copy into `lake_columns` costs
+0.8 ms, and deferring it saved nothing measurable.
 
 ## Lake extent
 

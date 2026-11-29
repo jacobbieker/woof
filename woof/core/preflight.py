@@ -2948,6 +2948,9 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # The opt-in porous immersed obstacles (kernels/obstacle_drag.cu), RTX
     # A6000, default and strict numerics, 2026-11-17: 0 B.
     "obstacle_drag": 0,
+    # The opt-in obstacle heat exchange (kernels/obstacle_heat.cu), RTX
+    # A6000, default and strict numerics, 2026-11-28: 0 B.
+    "obstacle_heat": 0,
     # The partial-depth nest's coupling (Phase D3, kernels/partial_nest.cu),
     # RTX A6000 sm_86, NVRTC 12.9, 2026-10-30: all eight entry points 0 B.
     "partial_nest": 0,
@@ -3025,6 +3028,20 @@ if dict(KERNEL_MAX_LOCAL_SIZE_BYTES) != _kernel_frame_recordings.frame_ceiling()
         "under-charges the local-memory backing store on the platform "
         "that measured it")
 
+#: Architecture-scoped readings
+#: (:data:`woof.core.kernel_frame_recordings.ARCHITECTURE_FRAME_RECORDINGS`)
+#: raise a row only on a card of their own compute capability
+#: (:func:`priced_kernel_frames`), so they may name only modules this table
+#: already prices: a module only one architecture knew about would be a row
+#: every other architecture is missing.
+_architecture_only = sorted(
+    _kernel_frame_recordings.architecture_frame_modules()
+    - set(KERNEL_MAX_LOCAL_SIZE_BYTES))
+if _architecture_only:
+    raise RuntimeError(
+        "architecture-scoped frame recordings name modules with no "
+        f"KERNEL_MAX_LOCAL_SIZE_BYTES row: {', '.join(_architecture_only)}")
+
 
 def kernel_frame_recording_for(fingerprint) -> "KernelFrameRecording | None":
     """The frame recording taken on THIS compile platform, or ``None``.
@@ -3056,10 +3073,39 @@ class UnderPricedKernelFrame:
     unpriced_device_bytes: int
 
 
+def priced_kernel_frames(
+        profile: "DeviceLocalMemoryProfile | None" = None) -> dict[str, int]:
+    """The frame each module is priced at on ``profile``'s card.
+
+    :data:`KERNEL_MAX_LOCAL_SIZE_BYTES` -- the ceiling over every
+    cross-platform recording -- raised, module by module, to the widest
+    ARCHITECTURE-SCOPED reading of the card's own compute capability
+    (:func:`woof.core.kernel_frame_recordings.architecture_frame_ceiling`;
+    user decision 2026-11-28, PERF-QUEUE L175).  Those readings price only
+    their own architecture: a CUDA card of another compute capability, a
+    card whose compile platform could not be read, the absent-card
+    reference profile, Metal and HIP are all priced from the ceiling alone,
+    exactly as before any architecture-scoped reading existed.
+    """
+    if (profile is None or profile.backend != "cuda"
+            or profile.compile_platform is None):
+        return KERNEL_MAX_LOCAL_SIZE_BYTES
+    raised = _kernel_frame_recordings.architecture_frame_ceiling(
+        profile.compile_platform[0])
+    if not raised:
+        return KERNEL_MAX_LOCAL_SIZE_BYTES
+    table = dict(KERNEL_MAX_LOCAL_SIZE_BYTES)
+    for module, frame in raised.items():
+        table[module] = max(table[module], int(frame))
+    return table
+
+
 def under_priced_kernel_frames(
         observed, *, profile: "DeviceLocalMemoryProfile | None" = None
 ) -> dict[str, UnderPricedKernelFrame]:
-    """Modules this compiler emits WIDER than :data:`KERNEL_MAX_LOCAL_SIZE_BYTES`.
+    """Modules this compiler emits WIDER than ``profile`` is priced at
+    (:func:`priced_kernel_frames`: :data:`KERNEL_MAX_LOCAL_SIZE_BYTES`, raised
+    by the readings of the profile's own architecture).
 
     Empty is the only acceptable answer on any machine: over-pricing
     costs headroom, under-pricing breaches the rail.  A module the
@@ -3069,9 +3115,10 @@ def under_priced_kernel_frames(
 
     profile = MEASURED_LOCAL_MEMORY_PROFILE if profile is None else profile
     capacity = profile.resident_thread_capacity
+    priced = priced_kernel_frames(profile)
     over: dict[str, UnderPricedKernelFrame] = {}
     for module, frame in dict(observed).items():
-        shipped = int(KERNEL_MAX_LOCAL_SIZE_BYTES.get(module, 0))
+        shipped = int(priced.get(module, 0))
         if int(frame) <= shipped:
             continue
         over[module] = UnderPricedKernelFrame(
@@ -4810,6 +4857,7 @@ def kernel_local_frame_bytes(
     modules = physics_kernel_modules(exp)
     assumed = assumed_bound_modules(modules)
     assumed_bound = _kernel_frame_recordings.assumed_frame_bound()
+    priced_rows = priced_kernel_frames(profile)
 
     from woof.core.noahmp_frame_provenance import noahmp_frames as _noahmp
 
@@ -4821,7 +4869,7 @@ def kernel_local_frame_bytes(
                   noahmp_frames[module] if module in noahmp_frames else
                   CHAINED_TRANSLATION_UNIT_FRAMES[module].max_local_size_bytes
                   if module in CHAINED_TRANSLATION_UNIT_FRAMES
-                  else KERNEL_MAX_LOCAL_SIZE_BYTES[module])
+                  else priced_rows[module])
               for module in modules
               if module not in LEVEL_SPECIALIZED_KERNEL_FRAMES}
     from woof.core.noahmp_selected_frames import selected_experiment, selected_frames
@@ -5032,7 +5080,10 @@ def kernel_local_frame_bytes(
             capacity = next((k for k in (64, 128, 256) if int(dc.run.nz) <= k), None)
             if capacity is None:
                 raise ValueError("UDM private column arrays support at most 256 levels")
-            frames["udm"] = max(frames.get("udm", 0), 38896 * (capacity // 64))
+            # The 64-level reading scaled to the capacity tier: 38,896 B on
+            # every architecture without its own reading (the row).
+            frames["udm"] = max(frames.get("udm", 0),
+                                priced_rows["udm"] * (capacity // 64))
         if int(dc.run.mp_physics) == 29:
             capacity = next((k for k in (64, 128, 256) if int(dc.run.nz) <= k), None)
             if capacity is None:
@@ -7406,6 +7457,10 @@ def scratch_slot_registry(cfg: RunConfig, *,
         # dycore.step accumulates them for a chem state even when dry).
         slots.update(rk_ru_m=xs, rk_rv_m=ys, rk_ww_m=fl)
         slots["moist_rq_t"] = m                     # moist.py:247
+        # moist._SpeciesBatch: per-species tendency and fold planes of the
+        # batched coupled update, bounded by moist_batch.budget_bytes().
+        from woof.core.moist_batch import scratch_shapes as moist_batch_shapes
+        slots.update(moist_batch_shapes(cfg))
         allocated = state_array_shapes(cfg)
         if "qi" in allocated and ("qs" not in allocated or "qg" not in allocated):
             # woof/core/moist.py::absent_mass_plane.  The two fused
@@ -8293,12 +8348,16 @@ def scratch_slot_registry(cfg: RunConfig, *,
         if cfg.cu_physics == 11:
             slots.update(cu_rucuten=m,cu_rvcuten=m)
 
+    from woof.ingest.lateral_bc import MU_RELAX_SLOT, mu_relaxation_held
     if cfg.specified:
         # lateral_bc.py resident attachment: held relax tendencies (:612),
         # Davies weights (:294), the MU boundary frame (:664), and the
         # packed eager forcing tables (:545) when interval count is known.
         slots.update(lbc_relax_u=xs, lbc_relax_v=ys, lbc_relax_theta=m,
                      lbc_relax_phi=fl)
+        if mu_relaxation_held(cfg):
+            # WRF 4.8.1's held MU relaxation (lateral_bc._mu_relaxation_rows).
+            slots[MU_RELAX_SLOT] = s2
         if getattr(cfg, "relax_w", False) and not cfg.nested:
             # The held w relaxation of a specified domain that relaxes w
             # (lateral_bc.apply_state_lateral_boundaries, relax_w).
@@ -8340,6 +8399,9 @@ def scratch_slot_registry(cfg: RunConfig, *,
         # largest field only when horizontal extents exceed nz; retain the
         # true maximum so valid skinny/high-top grids remain capacity-safe.
         slots["lbc_nested_relax"] = _full_field_capacity(cfg)
+        if mu_relaxation_held(cfg):
+            # WRF 4.8.1's held MU relaxation, held across the RK stages.
+            slots[MU_RELAX_SLOT] = s2
         if WRF_EXACT:
             # Strict mode takes WRF's solve_em order on a nest too
             # (dycore._wrf_relaxation_fold: specified OR nested):
@@ -8806,10 +8868,13 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "implicit flux"),
     ScratchSlotLifetime(
         ("moist_pd_q0", "moist_rq_t", "moist_absent_mass",
+         "moist_rq_species", "moist_pd_q0_species",
          "pd_fxl", "pd_fxc", "pd_fyl",
          "pd_fyc", "pd_fzl", "pd_fzc"), "write_before_read",
         "woof/core/moist.py:197-203,247-308; "
-        "woof/core/moist.py::absent_mass_plane",
+        "woof/core/moist.py::absent_mass_plane; "
+        "woof/core/moist.py::_SpeciesBatch (each plane written by its "
+        "species' advection or fold and read by the same stage's flush)",
         "source copies, tendencies, and six PD fluxes are filled before "
         "use; the absent-mass plane is zeroed inside the same call that "
         "hands it to calc_cq or slow_buoyancy, immediately before the "
@@ -9118,7 +9183,7 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "next sequential domain can reuse the shared-arena word"),
     ScratchSlotLifetime(
         ("lbc_qv_held", "lbc_nwfa_held", "lbc_nifa_held", "lbc_relax_u", "lbc_relax_v",
-         "lbc_relax_theta", "lbc_relax_phi", "lbc_relax_w"),
+         "lbc_relax_theta", "lbc_relax_phi", "lbc_relax_w", "lbc_relax_mu"),
         "write_before_read",
         "woof/core/moist.py:263-281; woof/ingest/lateral_bc.py:611-628",
         "RK stage 1 captures held tendencies before later stages consume them"),

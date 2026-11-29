@@ -161,9 +161,17 @@ def service_backend_keys() -> frozenset[str]:
     return frozenset(keys)
 
 
+#: The R2 CLM lake service's initial-state keys (woof.hex.mpasphys.clm_lake_v842.KEYS); service_backend_keys
+#: counts only keys the default route's service rows list.  On a run that names no lake service they are refused
+#: by name at configuration, never read as physics.
+LAKE_SERVICE_KEYS = frozenset({"lake_state_source", "lake_state_path", "lake_state_accept_licence"})
+
+
 def override_names_physics(text: Any) -> bool:
     """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector does."""
-    return str(text).split("=", 1)[0].strip().casefold() not in service_backend_keys()
+    key = str(text).split("=", 1)[0].strip().casefold()
+    # The CLM lake service's initial-state keys ride on it the same way (clm_lake_v842.KEYS): they choose no scheme.
+    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS
 
 
 def _flag_value(items: Sequence[str], index: int) -> str:

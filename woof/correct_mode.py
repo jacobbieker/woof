@@ -65,11 +65,17 @@ ML1  MYNN's BouLac downward length (boulac_length, used by mym_length
      MYNN_BOULAC_DOWN_SIGN).  The WRF 4.7.1 and 4.8.0 MYNN sources carry it
      too and are listed as uncorrected (:data:`KEY_UNREAD`).  WRF's own
      BouLac (8) and k-epsilon (17) PBL schemes carry the same loop with the
-     same sign (module_bl_boulac.F:606, module_bl_keps.F boulac_length;
-     fixed by WRF in wrf-model/WRF PR 2431, release-v4.8.1, not yet
-     released); ML1's second key, ``pbl_boulac_down_sign``, compiles the
-     same sign into both kernels (kernels/boulac.cu, kernels/keps.cu,
-     BOULAC_DOWN_SIGN).
+     same sign (module_bl_boulac.F:606, module_bl_keps.F boulac_length);
+     ML1's second key, ``pbl_boulac_down_sign``, compiles the same sign
+     into both kernels (kernels/boulac.cu, kernels/keps.cu,
+     BOULAC_DOWN_SIGN).  WRF 4.8.1 fixed both modules itself
+     (wrf-model/WRF PR 2431), so at ``boulac_generation = "wrf_481"`` (the
+     default) the fixed sign is the reference's own arithmetic: exact mode
+     compiles it too and the second key is not read
+     (:data:`KEY_FIXED_UPSTREAM`).  The key corrects the 4.6.1 to 4.8.0
+     generation (``"wrf_471"``) only.  WRF 4.8.1's MYNN-EDMF is
+     byte-identical to 4.8.0's and keeps the old sign, so the first key is
+     unchanged.
 
 HN1  A hydrometeor mass handed from one model to another (prep from a
      hex or other parent, ``woof downscale``, a specified ring) arrives
@@ -541,6 +547,28 @@ KEY_UNREAD: Mapping[str, tuple[str, tuple[object, ...]]] = {
 }
 
 
+#: Key -> ``(selector, absent value, values)``: reference generations whose
+#: own arithmetic already is the key's correction, because WRF fixed the
+#: defect upstream.  Under them the key is not read (exact and correct mode
+#: compile the same fixed form, the reference's own), the key's schemes do
+#: not carry the finding (:func:`uncorrected`), and the key leaves the echo.
+#: An absent selector is the older generation: a header written before the
+#: selector ran it.
+KEY_FIXED_UPSTREAM: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
+    # ML1's second key: WRF 4.8.1 (wrf-model/WRF PR 2431) fixed the BouLac
+    # (8) and k-epsilon (17) downward length sign.  MYNN's copy is not fixed
+    # in 4.8.1, so mynn_boulac_down_sign has no row.
+    "pbl_boulac_down_sign": ("boulac_generation", "wrf_471", ("wrf_481",)),
+}
+
+
+def fixed_upstream(key: str, values: Mapping) -> bool:
+    """Does the reference generation selected in ``values`` already carry
+    correction ``key``'s arithmetic (:data:`KEY_FIXED_UPSTREAM`)?"""
+    rule = KEY_FIXED_UPSTREAM.get(key)
+    return rule is not None and _generation_matches(rule, values)
+
+
 def _key_unread(key: str, values) -> bool:
     unread = KEY_UNREAD.get(key)
     if unread is None:
@@ -626,7 +654,7 @@ def key_in_scope(key: str, values: Mapping) -> bool:
             return False
     except (TypeError, ValueError):
         return True
-    if _key_unread(key, values):
+    if _key_unread(key, values) or fixed_upstream(key, values):
         return False
     read_when = KEY_READ_WHEN.get(key)
     if read_when is not None and not read_when(values):
@@ -640,6 +668,7 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     [selector for selector, _ in KEY_SCOPE.values()]
     + [rule[0] for rule in KEY_GENERATIONS.values()]
     + [rule[0] for rule in CARRIER_GENERATIONS.values()]
+    + [rule[0] for rule in KEY_FIXED_UPSTREAM.values()]
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
@@ -884,6 +913,11 @@ def uncorrected(cfg) -> list[str]:
             value = _selector_value(cfg, selector)
             if value not in schemes:
                 continue
+            # The scheme's reference generation carries the fix itself.
+            if any(KEY_SCOPE[key][0] == selector
+                   and value in KEY_SCOPE[key][1]
+                   and fixed_upstream(key, values) for key in c.keys):
+                continue
             if not any(KEY_SCOPE[key][0] == selector
                        and value in KEY_SCOPE[key][1]
                        and key_in_scope(key, values) for key in c.keys):
@@ -962,12 +996,13 @@ __all__ = [
     "CARRIER_GENERATIONS", "CORRECTIONS", "CORRECTIONS_BY_FINDING",
     "CORRECTION_KEYS",
     "CORRECT_KEYS_DEFAULT", "Correction", "CorrectModeResolution", "EXACT",
-    "FINDING_BY_KEY", "KEY_ABSENT_ON", "KEY_GENERATIONS", "KEY_SCOPE",
-    "KEY_UNREAD",
+    "FINDING_BY_KEY", "KEY_ABSENT_ON", "KEY_FIXED_UPSTREAM",
+    "KEY_GENERATIONS", "KEY_SCOPE", "KEY_UNREAD",
     "OUTPUT_ONLY_KEYS", "PHYSICS_MODES", "SCOPE_SELECTORS",
     "PHYSICS_MODE_CORRECT",
     "PHYSICS_MODE_DEFAULT", "PHYSICS_MODE_EXACT", "STRICT",
-    "STRICT_FORCED_BY", "absent_value", "in_effect", "key_echoes",
+    "STRICT_FORCED_BY", "absent_value", "fixed_upstream", "in_effect",
+    "key_echoes",
     "key_in_scope", "resolution_of",
     "resolve",
     "run_receipt", "uncorrected", "uncorrected_notice",

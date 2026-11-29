@@ -272,8 +272,12 @@ BASELINE_PINNED: dict[str, str] = {
     # meso_length_scale, tke_km/tke_rhs's km_opt = 5 arms and
     # vertical_diffusion_implicit, 1,768,262 output words over 19 3-D tiles
     # equal word for word to the gfortran -O0 / glibc 2.43 record
-    # (tests/test_sms3dtke_wrf471_parity.py) on Metal and CUDA.
-    "sms3dtke": "7a6544f7eafd1b2f4955a5b37f684826aacafddbf4f0ff981cad68503dd94ab5",
+    # (tests/test_sms3dtke_wrf471_parity.py) on Metal and CUDA.  WRF 4.8.1
+    # P1c (R3): nonlocal_flux and free_atmos_length take gen481 (gamu/gamv
+    # zeroed outside convective columns, hfxpbl scaled by pth1 once, the
+    # downward linear length's sign); the 4.7.1 record at gen481 = 0 and a
+    # byte-unmodified WRF 4.8.1 record at gen481 = 1 are both word-exact.
+    "sms3dtke": "f19dce51427f351d0877d2e553f4c9086620f3447b224f7088b14625d21fc3c6",
     # WRF-Solar EPS (multi_perturb): the drivers' Add_/Remove_ hooks, 634,368
     # words equal to the gfortran -O0 x86-64 record, and module_stoch's
     # pattern arithmetic (tests/test_wrfsolar_eps_wrf471_oracle.py,
@@ -305,6 +309,10 @@ BASELINE_PINNED: dict[str, str] = {
     # beyond WRF): a new unit, launched only when a domain has buildings
     # (tests/test_obstacles.py; off and zero-obstacle runs never load it).
     "obstacle_drag": "8d267bf826a42f2737397864eb190b3a6c1c34ad7f63d2e3c787698e32088598",
+    # The opt-in obstacle heat exchange (obstacle_heat_opt = 1, woof's own):
+    # a new unit, BEP+BEM's flux_wall/flux_flat word for word against a
+    # gfortran oracle (tests/test_obstacle_heat.py); off, never loaded.
+    "obstacle_heat": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73",
     # e677dccb6: active table edits multiply binary64 values on the GPU,
     # round once to REAL, and reject non-positive crop roughness.
     "physics_params":
@@ -397,8 +405,11 @@ BASELINE_PINNED: dict[str, str] = {
     # Re-measured after the merged diffusion oracle's boundary-donor fix:
     # the coordinate translation unit is unchanged. Both exports' driver
     # attributes are recorded through the production loader on sm_120.
+    # WRF 4.8.1 P1c (R2): the stag == 2 (v) arm takes v_mass, the 4.8.1 mass
+    # term; v_mass = 0 keeps the 4.7.1 words.  wrf481_dycore_confirm's
+    # diff_opt 1 arms are word-exact against native 4.8.1 and 4.7.1.
     "diff_opt1":
-        "bbe1360f8ea5249270a89a11f5f2cd77f3fdc573d66d57755a37852ddacaa161",
+        "bcd766f2de6fe2a4da56054c481871ad3c1f57f4c36c4d710dcdfbce48df8ade",
     # 6c974973d: native cold-start soil liquid water reuses frozen Noah FRH2O.
     # test_wrfinput_cold_start.py drives real kernels against WRF-order
     # startup mirrors; test_kernel_loader_inert.py preserves forecast Noah.
@@ -1159,8 +1170,15 @@ BASELINE_PINNED: dict[str, str] = {
     # and surface w, face mass and held heating each run as one point-local
     # launch (tests/test_rk_bookkeeping.py, test_surface_w_fused.py,
     # test_face_mass_fused.py, test_held_heating_fused.py).
+    # #917 (perf/stage-face-masses): stage_mass_faces and
+    # stage_mass_faces_wrf store mux/muy with the boundary faces in one
+    # launch, keeping average_mass_faces' and calc_mu_uv's rounding; no
+    # physics changes.  tests/test_stage_face_masses.py holds every word to
+    # the replaced chains in fast, strict and WRF-exact (Metal and the
+    # A6000), and the edi-3km-s 6 h wrfout digests equal main's in all three
+    # modes on both backends.
     "face_mass":
-        "e68a95a475c3b2b958cf0e40805537bac5c0c075600b2b2ef81dae4261010ec0",
+        "0a941cd1349c19b947148691625a7d962660a772630004dc9521b6b2bacf145e",
     "held_heating":
         "9228ead79c478bf4c8c7dd15dec9b917dcbd6a46cff0478dee51c97c25881c89",
     # 2.8.2: four words per thread, aligned uint4 transactions, and scalar
@@ -1178,8 +1196,15 @@ BASELINE_PINNED: dict[str, str] = {
     # theta construction. test_dycore_advective_forcing_export.py exercises
     # the export through a real Grell-Freitas step. These array operators
     # have no dedicated WRF Fortran oracle.
+    # #892 (glue_zero_frames / glue_accumulate_*: the Smagorinsky open
+    # strips and per-step flux accumulators in one by-value-table launch
+    # each) and #916 (glue_update_scalars: one launch per stage's deferred
+    # coupled species updates): word moves and adds only, no physics
+    # changes.  tests/test_batched_glue.py and tests/test_moist_species_batch.py
+    # hold the words to the replaced launches, and the edi-3km-s 6 h wrfout
+    # digests equal main's in fast, strict and WRF-exact on Metal and CUDA.
     "bandwidth_glue":
-        "8ca05bd9653f73aa06b90ab25bfaf10468517b410f01d09725cc5de376458f12",
+        "e5c2e6aed3cb4e280d6241ed0143c337a6b68d6476a6c63c381e2a12592d6b18",
     # WRF module_bc_em.F clamps outside terrain donors on nonperiodic
     # edges. The former inside-slope copies doubled the normal component.
     # test_surface_w_fused.py checks both launch paths against the WRF
