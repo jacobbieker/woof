@@ -265,7 +265,24 @@ pub unsafe extern "C" fn gpuwm_tslist_open(
     start: *const c_char,
     saved: *const c_char,
 ) -> *mut Writer {
+    unsafe { gpuwm_tslist_open_solar(directory, placements, geographic, domain, levels, start, saved, 0) }
+}
+
+/// The WRF-Solar record (process_time_series = 2) is additive to ABI 1:
+/// `solar` is 0 (none), 471 (WRF 4.7.1/4.8.0's wrapped record) or 481.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpuwm_tslist_open_solar(
+    directory: *const c_char,
+    placements: *const c_char,
+    geographic: u32,
+    domain: u8,
+    levels: usize,
+    start: *const c_char,
+    saved: *const c_char,
+    solar: u32,
+) -> *mut Writer {
     guarded(ptr::null_mut(), || {
+        let solar = SolarRecord::from_code(solar)?;
         let directory = Path::new(unsafe { text(directory)? });
         let stations = plan(unsafe { text(placements)? })?;
         let coordinates = match geographic {
@@ -275,9 +292,9 @@ pub unsafe extern "C" fn gpuwm_tslist_open(
         };
         let start = unsafe { text(start)? };
         let writer = if saved.is_null() {
-            Writer::create(directory, stations, coordinates, domain, levels, start)?
+            Writer::create_with(directory, stations, coordinates, domain, levels, start, solar)?
         } else {
-            Writer::resume(
+            Writer::resume_with(
                 directory,
                 stations,
                 coordinates,
@@ -285,6 +302,7 @@ pub unsafe extern "C" fn gpuwm_tslist_open(
                 levels,
                 start,
                 &snapshot_parse(unsafe { text(saved)? })?,
+                solar,
             )?
         };
         Ok(Box::into_raw(Box::new(writer)))
@@ -301,19 +319,33 @@ pub unsafe extern "C" fn gpuwm_tslist_rewind_initial(
     levels: usize,
     start: *const c_char,
 ) -> *mut Writer {
+    unsafe { gpuwm_tslist_rewind_initial_solar(directory, placements, geographic, domain, levels, start, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpuwm_tslist_rewind_initial_solar(
+    directory: *const c_char,
+    placements: *const c_char,
+    geographic: u32,
+    domain: u8,
+    levels: usize,
+    start: *const c_char,
+    solar: u32,
+) -> *mut Writer {
     guarded(ptr::null_mut(), || {
         let coordinates = match geographic {
             0 => Coordinates::Grid,
             1 => Coordinates::Geographic,
             _ => return Err(invalid("bad tslist coordinate mode")),
         };
-        let writer = Writer::rewind_initial(
+        let writer = Writer::rewind_initial_with(
             Path::new(unsafe { text(directory)? }),
             plan(unsafe { text(placements)? })?,
             coordinates,
             domain,
             levels,
             unsafe { text(start)? },
+            SolarRecord::from_code(solar)?,
         )?;
         Ok(Box::into_raw(Box::new(writer)))
     })
@@ -331,8 +363,22 @@ pub unsafe extern "C" fn gpuwm_tslist_validate(
     start: *const c_char,
     saved: *const c_char,
 ) -> i32 {
+    unsafe { gpuwm_tslist_validate_solar(directory, placements, geographic, domain, levels, start, saved, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpuwm_tslist_validate_solar(
+    directory: *const c_char,
+    placements: *const c_char,
+    geographic: u32,
+    domain: u8,
+    levels: usize,
+    start: *const c_char,
+    saved: *const c_char,
+    solar: u32,
+) -> i32 {
     guarded(-1, || {
-        Writer::validate_resume(
+        Writer::validate_resume_with(
             Path::new(unsafe { text(directory)? }),
             plan(unsafe { text(placements)? })?,
             if geographic != 0 {
@@ -344,6 +390,7 @@ pub unsafe extern "C" fn gpuwm_tslist_validate(
             levels,
             unsafe { text(start)? },
             &snapshot_parse(unsafe { text(saved)? })?,
+            SolarRecord::from_code(solar)?,
         )?;
         Ok(0)
     })
@@ -361,6 +408,36 @@ pub unsafe extern "C" fn gpuwm_tslist_write(
             return Err(invalid("bad tslist batch pointer"));
         }
         unsafe { (&mut *handle).write_batch(std::slice::from_raw_parts(values, length), samples) }?;
+        Ok(0)
+    })
+}
+
+/// process_time_series = 2: `solar` is [sample][station][SOLAR_FIELDS].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gpuwm_tslist_write_solar(
+    handle: *mut Writer,
+    values: *const f32,
+    length: usize,
+    solar: *const f32,
+    solar_length: usize,
+    samples: usize,
+) -> i32 {
+    guarded(-1, || {
+        if handle.is_null()
+            || values.is_null()
+            || solar.is_null()
+            || length > isize::MAX as usize / 4
+            || solar_length > isize::MAX as usize / 4
+        {
+            return Err(invalid("bad tslist batch pointer"));
+        }
+        unsafe {
+            (&mut *handle).write_batch_solar(
+                std::slice::from_raw_parts(values, length),
+                std::slice::from_raw_parts(solar, solar_length),
+                samples,
+            )
+        }?;
         Ok(0)
     })
 }

@@ -1,7 +1,11 @@
 # Native WRF station time series
 
 CUDA samples each committed domain step and Rust writes the native eight-file,
-non-solar, non-WRF-Chem layout. Stock `&domains` controls are `ts_buf_size`,
+non-WRF-Chem layout. With `solar_diagnostics = 1` the `.TS` rows carry
+WRF-Solar's 36 extra values (`process_time_series = 2`), as WRF 4.8.1 writes
+them (one record) or, with `WOOF_TSLIST_SOLAR_RECORD=wrf_471`, as WRF 4.7.1
+and 4.8.0 do (the 50th value wrapped onto its own line). That mode needs
+`ra_sw_physics = 4` and an unstreamed domain; this replay does not cover it. Stock `&domains` controls are `ts_buf_size`,
 `max_ts_locs`, `max_ts_level`, and `tslist_unstagger_winds`. The adjacent fixed-name
 `tslist` activates output. A missing file or zero maximum locations disables it.
 The native pin is WRF v4.7.1, `f52c197ed39d12e087d02c50f412d90d418f6186`.

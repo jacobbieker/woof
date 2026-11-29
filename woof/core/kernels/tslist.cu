@@ -1,6 +1,7 @@
 // WRF v4.7.1 f52c197ed39d share/wrf_timeseries.F:331-527,1160-1210.
 // Public-domain source notice: tools/tslist_bridge/SOURCE.md.
-// Layout: [sample][station][hour,14 surface fields,7 profiles of nlevel].
+// Layout: [sample][station][hour,14 surface fields,7 profiles of nlevel];
+// WRF-Solar's 36 values go to their own [sample][station][36] slot.
 // This kernel writes only its output. No atomics or host reads are required.
 #ifndef TSLIST_LOG
 #define TSLIST_LOG logf
@@ -163,4 +164,20 @@ extern "C" __global__ void tslist_gather(
         }
         row[14]=clw/9.81f;
     }
+}
+
+// WRF-Solar station values (process_time_series = 2), wrf_timeseries.F
+// 4.7.1:487-545: 36 surface planes in the .TS WRITE order, one thread per
+// station and plane, into [sample][station][36]. A null plane is a field
+// WRF sets to MISSING (-999.0) for this configuration. A copy, no arithmetic.
+extern "C" __global__ void tslist_solar_gather(
+    const int* ij, const float* const* planes, float* output, int nx,
+    int nstation, int sample, const int* output_indices, int npoint) {
+    int index=blockIdx.x*blockDim.x+threadIdx.x;
+    if(index>=npoint*36) return;
+    int point=index/36, field=index-point*36;
+    int station=output_indices ? output_indices[point] : point;
+    const float* plane=planes[field];
+    output[(sample*nstation+station)*36+field]=
+        plane ? plane[ij[point*2+1]*nx+ij[point*2]] : -999.0f;
 }

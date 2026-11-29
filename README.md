@@ -2173,6 +2173,17 @@ Notes on the 1.1.7 sync:
   (`tests/test_rrtmg_legacy_column_oracle.py`). On RTE+RRTMGP the paired
   all-sky/clear-sky kernel folds one more surface row, the clear direct
   beam; every other output keeps its words.
+- **WRF-Solar station rows.** With a `tslist` and `solar_diagnostics = 1`,
+  WRF sets `process_time_series = 2` and each `.TS` row carries 36 more
+  values: the 26 solar diagnostics, `SWDOWN`, `SWDDNI`, `SWDDIF`, the
+  clear-sky `SWDOWNC`/`SWDDNIC`, and the five FARMS `*2` fields
+  (`share/wrf_timeseries.F`). `-999.0` is written where WRF writes MISSING.
+  The text matches gfortran's own formatted WRITE byte for byte. WRF 4.8.1
+  writes one 50-value line (the default); 4.7.1 and 4.8.0 wrap the 50th
+  value onto a line of its own, selected with
+  `WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs `ra_sw_physics = 4` and an
+  untiled domain; other shortwave schemes are refused, because WRF fills
+  their `SWDDNI`/`SWDDIF` with a Ruiz-Arias split that is not ported.
 
 ### Licensing and opt-ins
 

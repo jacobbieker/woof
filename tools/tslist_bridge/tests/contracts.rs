@@ -83,6 +83,23 @@ fn native_fortran_formatted_write() {
         "native text proof artifacts: {}",
         dir.display()
     );
+    // process_time_series = 2: both native WRITE formats, two samples each.
+    let data = fs::read(dir.join("native-solar-values.bin")).unwrap();
+    let values: Vec<f32> = data
+        .chunks_exact(4)
+        .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+        .collect();
+    let (row, solar) = values.split_at(1 + SURFACE_FIELDS);
+    for (record, file) in [
+        (SolarRecord::Wrf471, "native-solar-471.txt"),
+        (SolarRecord::Wrf481, "native-solar-481.txt"),
+    ] {
+        let one = solar_surface_row(2, &station(), row, solar, record).unwrap();
+        let actual = one.repeat(2);
+        fs::write(dir.join(format!("rust-{file}")), &actual).unwrap();
+        let expected = fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(actual, expected, "{file}: {}", dir.display());
+    }
     let fields = [
         "12345-6", " 12D-2 ", "-1.2+1 ", "3 51 25", "1.25E-3", "  -0   ",
     ];

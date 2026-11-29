@@ -14,6 +14,10 @@ import sys
 
 BRIDGE_ENV = "WOOF_TSLIST_LIBRARY"
 ABI_VERSION = 1
+#: WRF-Solar's .TS record (process_time_series = 2) -> the bridge's code.
+#: "wrf_471" is WRF 4.7.1 and 4.8.0 (50 values under 49(f13.5,1x), so the
+#: 50th wraps onto a record of its own); "wrf_481" is WRF 4.8.1's one record.
+SOLAR_RECORDS = {"wrf_471": 471, "wrf_481": 481}
 
 
 def library_name():
@@ -60,7 +64,33 @@ def load(path=None):
     library.gpuwm_tslist_place.argtypes = [ct.c_char_p, ct.c_void_p, ct.c_void_p,
         ct.c_size_t, ct.c_int32, ct.c_int32, ct.c_void_p, ct.c_size_t]
     library.gpuwm_tslist_place.restype = ct.c_ssize_t
+    # The WRF-Solar entry points are additive to ABI 1: a library built
+    # before them still serves process_time_series = 1.
+    if hasattr(library, "gpuwm_tslist_open_solar"):
+        library.gpuwm_tslist_open_solar.argtypes = [*library.gpuwm_tslist_open.argtypes, ct.c_uint32]
+        library.gpuwm_tslist_open_solar.restype = ct.c_void_p
+        library.gpuwm_tslist_rewind_initial_solar.argtypes = [
+            *library.gpuwm_tslist_rewind_initial.argtypes, ct.c_uint32]
+        library.gpuwm_tslist_rewind_initial_solar.restype = ct.c_void_p
+        library.gpuwm_tslist_validate_solar.argtypes = [
+            *library.gpuwm_tslist_validate.argtypes, ct.c_uint32]
+        library.gpuwm_tslist_validate_solar.restype = ct.c_int32
+        library.gpuwm_tslist_write_solar.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_size_t,
+            ct.c_void_p, ct.c_size_t, ct.c_size_t]
+        library.gpuwm_tslist_write_solar.restype = ct.c_int32
     return library
+
+
+def _solar_code(library, solar):
+    if solar is None:
+        return 0
+    if solar not in SOLAR_RECORDS:
+        raise ValueError(f"tslist solar record must be one of {sorted(SOLAR_RECORDS)}")
+    if not hasattr(library, "gpuwm_tslist_open_solar"):
+        raise RuntimeError(
+            "this Rust tslist writer predates the WRF-Solar record "
+            "(process_time_series = 2); rebuild tools/tslist_bridge")
+    return SOLAR_RECORDS[solar]
 
 
 def _error(library):
@@ -99,17 +129,21 @@ def place_stations(plan, x, y, nx, ny, *, library=None):
 
 def validate_files(saved):
     library = load()
-    if library.gpuwm_tslist_validate(os.fsencode(saved["directory"]),
+    args = (os.fsencode(saved["directory"]),
             saved["plan"].encode("ascii"), bool(saved["geographic"]),
             saved["domain"], saved["levels"], saved["start"].encode("ascii"),
-            saved["files"].encode("ascii")):
+            saved["files"].encode("ascii"))
+    solar = _solar_code(library, saved.get("solar"))
+    status = (library.gpuwm_tslist_validate_solar(*args, solar) if solar
+              else library.gpuwm_tslist_validate(*args))
+    if status:
         raise _error(library)
 
 
 class RustTslistWriter:
     """One serialized worker owns write_batch; drain before receipt or close."""
     def __init__(self, directory, placements, *, geographic, domain, levels,
-                 start, saved=None, library=None, rewind_initial=False):
+                 start, saved=None, library=None, rewind_initial=False, solar=None):
         if type(domain) is not int or not 1 <= domain <= 99:
             raise ValueError("tslist domain must be 1-99")
         if type(levels) is not int or not 1 <= levels <= 999:
@@ -120,21 +154,37 @@ class RustTslistWriter:
         args = (
             os.fsencode(directory), placements.encode("ascii"), bool(geographic),
             domain, levels, start.encode("ascii"))
-        if rewind_initial:
+        self.solar = _solar_code(self.library, solar)
+        if rewind_initial and self.solar:
+            self.handle = self.library.gpuwm_tslist_rewind_initial_solar(*args, self.solar)
+        elif rewind_initial:
             self.handle = self.library.gpuwm_tslist_rewind_initial(*args)
+        elif self.solar:
+            self.handle = self.library.gpuwm_tslist_open_solar(*args,
+                None if saved is None else saved.encode("ascii"), self.solar)
         else:
             self.handle = self.library.gpuwm_tslist_open(*args,
                 None if saved is None else saved.encode("ascii"))
         if not self.handle:
             raise _error(self.library)
 
-    def write_batch(self, values, samples):
+    def write_batch(self, values, samples, solar=None):
+        """``solar``: the WRF-Solar batch [sample][station][36], given
+        exactly when the writer was opened with a solar record."""
         if not self.handle:
             raise RuntimeError("Rust tslist writer is closed")
-        if (str(values.dtype) != "float32" or not values.flags.c_contiguous
-                or type(samples) is not int or samples < 0):
-            raise ValueError("tslist writer requires a contiguous float32 batch")
-        if self.library.gpuwm_tslist_write(self.handle, values.ctypes.data, values.size, samples):
+        for array in (values,) if solar is None else (values, solar):
+            if (str(array.dtype) != "float32" or not array.flags.c_contiguous
+                    or type(samples) is not int or samples < 0):
+                raise ValueError("tslist writer requires a contiguous float32 batch")
+        if solar is not None:
+            status = self.library.gpuwm_tslist_write_solar(
+                self.handle, values.ctypes.data, values.size,
+                solar.ctypes.data, solar.size, samples)
+        else:
+            status = self.library.gpuwm_tslist_write(
+                self.handle, values.ctypes.data, values.size, samples)
+        if status:
             raise _error(self.library)
 
     def checkpoint(self):
