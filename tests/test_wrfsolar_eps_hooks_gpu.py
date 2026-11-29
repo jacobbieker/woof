@@ -32,7 +32,7 @@ _FACTORS = dict(
 
 
 def _deng(**kw):
-    base = dict(nx=16, ny=16, swint_opt=2, multi_perturb=1, pert_farms=True,
+    base = dict(nx=16, ny=16, icloud=1, icloud_bl=0, swint_opt=2, multi_perturb=1, pert_farms=True,
                 pert_deng=True, pert_thom=True, pert_noah=True, spdt=1.0, use_mp_re=0,
                 **_FACTORS)
     base.update(kw)

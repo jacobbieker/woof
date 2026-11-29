@@ -114,12 +114,14 @@ def test_the_hex_deng_seat_takes_the_mode_w_factor(fix):
     ncell, nl = 21, 6
     session = _session(cp, ncell, "pert_deng", w_factor_fix=fix)
     p = session.wrfsolar_eps.values["W"]
-    w = cp.ones((nl + 1, ncell), cp.float32)
-    hexeps.deng_inputs(session, qv=cp.full((nl, ncell), 0.01, cp.float32),
-                       qc=cp.zeros((nl, ncell), cp.float32), w=w)
+    # the Deng service's (level, 1, cell) copies (shcu_deng_v842.deng_mpas)
+    w = cp.ones((nl + 1, 1, ncell), cp.float32)
+    hexeps.deng_inputs(session, qv=cp.full((nl, 1, ncell), 0.01, cp.float32),
+                       qc=cp.zeros((nl, 1, ncell), cp.float32), w=w)
     f = np.float32(FAC["pert_deng"][3] if fix else FAC["pert_deng"][2])
     want = np.float32(1) + cp.asnumpy(p) * f
-    assert np.array_equal(cp.asnumpy(w[1:nl]), np.broadcast_to(want, (nl - 1, ncell)))
+    assert np.array_equal(cp.asnumpy(w[1:nl, 0]), np.broadcast_to(want, (nl - 1, ncell)))
+    assert np.all(cp.asnumpy(w[[0, nl]]) == 1)
 
 
 def test_no_switch_no_seat():
