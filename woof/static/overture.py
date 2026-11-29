@@ -34,6 +34,14 @@ from pathlib import Path
 OVERTURE_RELEASE_BASE = "overturemaps-us-west-2/release"
 OVERTURE_REGION = "us-west-2"
 THEME_PATH = "theme=buildings/type=building"
+#: The 3-D parts of a building (``--overture-parts``): same theme, type
+#: ``building_part``; each row carries its own ``height`` / ``min_height`` /
+#: ``num_floors`` and the ``building_id`` of its building.
+PARTS_THEME_PATH = "theme=buildings/type=building_part"
+PARTS_COLUMNS = ("id", "geometry", "height", "min_height", "num_floors",
+                 "building_id", "sources")
+PARTS_FILE_COLUMNS = ("id", "geometry", "height", "min_height", "num_floors",
+                      "building_id")
 #: Columns read from the release (``bbox`` is only used for the filter).
 #: ``sources`` is read for the provenance counts only; the cached file
 #: drops it (the sidecar holds the provenance).
@@ -109,21 +117,24 @@ def _box_key(box, base) -> str:
                           ).hexdigest()[:12]
 
 
-def _cache_names(cache_dir: Path, release: str, key: str):
-    stem = f"overture-buildings-{release}-{key}"
+def _cache_names(cache_dir: Path, release: str, key: str,
+                 prefix: str = "overture-buildings"):
+    stem = f"{prefix}-{release}-{key}"
     return cache_dir / f"{stem}.parquet", cache_dir / f"{stem}.json"
 
 
-def _cached(cache_dir: Path, release: str, key: str):
+def _cached(cache_dir: Path, release: str, key: str,
+            prefix: str = "overture-buildings"):
     """(parquet, sidecar) when both are cached, else None."""
-    data, side = _cache_names(cache_dir, release, key)
+    data, side = _cache_names(cache_dir, release, key, prefix)
     return (data, side) if data.is_file() and side.is_file() else None
 
 
-def _newest_cached(cache_dir: Path, key: str):
+def _newest_cached(cache_dir: Path, key: str,
+                   prefix: str = "overture-buildings"):
     best = None
-    for data in cache_dir.glob(f"overture-buildings-*-{key}.parquet"):
-        release = data.name[len("overture-buildings-"):-len(f"-{key}.parquet")]
+    for data in cache_dir.glob(f"{prefix}-*-{key}.parquet"):
+        release = data.name[len(prefix) + 1:-len(f"-{key}.parquet")]
         if not _RELEASE.match(release) or not data.with_suffix(".json").is_file():
             continue
         rank = (release.split(".")[0], int(release.split(".")[1]))
@@ -187,8 +198,8 @@ def _replace_atomic(path: Path, write) -> None:
 
 def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
                              offline: bool = False, filesystem=None,
-                             base: str = OVERTURE_RELEASE_BASE
-                             ) -> tuple[Path, dict]:
+                             base: str = OVERTURE_RELEASE_BASE,
+                             parts: bool = False) -> tuple[Path, dict]:
     """GeoParquet of the Overture buildings meeting ``bbox``, cached.
 
     ``bbox`` has ``lon_min/lat_min/lon_max/lat_max``.  ``release`` is an
@@ -197,13 +208,21 @@ def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
     ``base`` replace the anonymous S3 bucket (tests).  Returns
     ``(parquet path, sidecar dict)``; a second call for the same release,
     box and source reads the cache (an explicit release touches no network).
+    ``parts=True`` reads the ``building_part`` type instead (the 3-D parts
+    of buildings, with ``min_height`` and ``building_id``) into its own
+    cache entry, ``overture-building-parts-...``; the building cache is
+    untouched.
     """
     cache_dir = Path(cache_dir)
     box = _box(bbox)
     key = _box_key(box, base)
+    prefix = "overture-building-parts" if parts else "overture-buildings"
+    theme_path = PARTS_THEME_PATH if parts else THEME_PATH
+    columns = PARTS_COLUMNS if parts else COLUMNS
+    file_columns = PARTS_FILE_COLUMNS if parts else FILE_COLUMNS
 
     def cached(rel):
-        hit = _cached(cache_dir, rel, key)
+        hit = _cached(cache_dir, rel, key, prefix)
         return (hit[0], json.loads(hit[1].read_text(encoding="utf-8"))
                 ) if hit else None
 
@@ -211,7 +230,7 @@ def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
         raise OvertureRefusal(f"bad Overture release id {release!r}")
     if offline:
         if release == "latest":
-            release = _newest_cached(cache_dir, key)
+            release = _newest_cached(cache_dir, key, prefix)
         got = release and cached(release)
         if not got:
             raise OvertureRefusal(
@@ -222,7 +241,7 @@ def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
         try:
             release = latest_release(filesystem, base)
         except OvertureRefusal as exc:
-            newest = _newest_cached(cache_dir, key)
+            newest = _newest_cached(cache_dir, key, prefix)
             if newest is None:
                 raise
             print(f"woof buildings: cannot list Overture releases ({exc}); "
@@ -239,7 +258,7 @@ def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
         raise OvertureRefusal(_NO_PYARROW) from exc
 
     fs = filesystem if filesystem is not None else _s3()
-    location = f"{base}/{release}/{THEME_PATH}/"
+    location = f"{base}/{release}/{theme_path}/"
     xmin, ymin, xmax, ymax = box
     flt = ((ds.field("bbox", "xmin") <= xmax)
            & (ds.field("bbox", "xmax") >= xmin)
@@ -247,7 +266,7 @@ def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
            & (ds.field("bbox", "ymax") >= ymin))
     try:
         dataset = ds.dataset(location, filesystem=fs, format="parquet")
-        table = dataset.to_table(filter=flt, columns=list(COLUMNS))
+        table = dataset.to_table(filter=flt, columns=list(columns))
     except OSError as exc:
         raise OvertureRefusal(
             f"cannot read Overture release {release!r} at {location}: "
@@ -262,17 +281,19 @@ def fetch_overture_buildings(bbox, cache_dir, *, release: str = "latest",
         "fetched_utc": datetime.datetime.now(datetime.timezone.utc)
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
         "n_footprints": int(table.num_rows),
-        "columns": list(COLUMNS),
+        "columns": list(columns),
         "sources_by_dataset": datasets,
         "sources_by_license": licenses,
         "theme_license": THEME_LICENSE,
         "attribution": ATTRIBUTION,
         "attribution_url": "https://docs.overturemaps.org/attribution/",
     }
-    table = table.select(list(FILE_COLUMNS)).replace_schema_metadata(
+    if parts:
+        sidecar["type"] = "building_part"
+    table = table.select(list(file_columns)).replace_schema_metadata(
         {b"geo": _geo_metadata()})
     cache_dir.mkdir(parents=True, exist_ok=True)
-    data, side = _cache_names(cache_dir, release, key)
+    data, side = _cache_names(cache_dir, release, key, prefix)
     # Sidecar first: a parquet file is only a cache hit once its sidecar
     # exists, so an interrupted fetch never leaves a half entry.
     _replace_atomic(side, lambda p: p.write_text(

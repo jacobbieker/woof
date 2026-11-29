@@ -51,6 +51,9 @@ own mass grid. woof then does what WRF 4.7.1 does with `URB_PARAM`
   displacement, and the sky-view factor. It is transcribed into the CUDA
   and Metal kernel and matches a gfortran build of WRF's own routine bit for
   bit (`tests/test_urban_ucm_nudapt_parity.py`).
+  The coupled `after_lsm` path (Noah and Noah-MP) is also compared word
+  for word against the compiled CPU twin of the same source, with and
+  without a file (`tests/test_urban_ucm_coupled_twin.py`).
 - **BEP and BEP+BEM** already carried WRF's gridded-morphology branches
   (`param`, `icBEPHI_XY`). They now receive the file's LP/LB/HGT/HI.
 
@@ -220,6 +223,89 @@ GEM-15 windows, and for each footprint file where every height came from
 (attribute, GEM-15 median, storeys, default, or dropped). GEM-15 is named
 as a source only when a building whose height it gave shows in the domain.
 
+**Towers, crowns and spires (`--overture-parts`, on by default with
+`--overture`; `--tall-bins`, off by default).** Since parts became the
+default, a product built with `--overture` differs from (and hashes
+differently to) one built before; `--no-overture-parts` builds the earlier
+buildings-only product. Overture splits a tall
+building into a `building` row and `building_part` rows. In midtown Manhattan
+the building row is often only the podium: Penn 1 is tagged 6.6 m and has a
+229 m part; 30 Rockefeller Plaza is 10 m with a 260 m part; the Chrysler
+Building row has no height at all, and GEM-15 reads about 10 m over its
+footprint because its 15 m pixels average the tower with the street. The
+spires are in the parts (Chrysler 319 m, a 1 m2 part; Empire State 443.2 m,
+55 m2; One World Trade 541 m, 26 m2), not in the building rows.
+
+- `--overture-parts` (implied by `--overture`) also fetches the `building_part` type for the same box
+  and release (`overture-building-parts-<release>-<box hash>.parquet`, its
+  own cache entry; the buildings entry is untouched; receipt key
+  `overture_parts`). The parts are a second layer that replaces the
+  buildings under it: where a part shows, its own `height` (else storeys x
+  `--storey-height`; a part with neither is ignored, never given a GEM-15 or
+  default height) is the pixel's height, the tallest part wins where parts
+  overlap, and the building keeps its own height only where no part covers
+  it. A part is burnt as a column from the ground (`min_height` is not
+  used; the parts of one tower stack). The receipt of each footprint file
+  gets a `parts` entry (parts, with height, shown, ignored).
+- `--tall-bins` replaces the default top bin (300 to 400 m, with everything
+  taller clipped into it) by 20 m bins to 600 m and one each to 800 and
+  1000 m. Each bin's mean height is exact, but a bin's cells share that
+  mean, so without it a 541 m mast is averaged into the roof beside it
+  and disappears. The product has 63 height bins instead of 47.
+- A GEM-15 hole is already treated as missing, not as zero: NaN pixels are
+  left out of a footprint's median and a footprint with no known pixel falls
+  through to storeys. The Empire State footprint has a 2-pixel hole at its
+  core; that does not matter once it has an attribute or parts.
+
+What a spire is in the product: the 5 m footprint lattice counts a pixel by
+its centre, so a part under a pixel (the 1 m2 Chrysler tip) is not
+resolved, and the rest is a few pixels of plan area in a high bin. In a 50 m
+cell (2,500 m2) the mast of One World Trade is 1% of the plan area at
+541 m, and the Empire State mast 1% at 443 m; the 282 m crown of the
+Chrysler Building is 8%. The solid test is plan fraction >= 0.5 of the
+layer, so a spire stays porous: the layer carries 1-8% volume, and form
+drag from the frontal area index of its walls (`Cd a_f |U|`), with no face
+blocked. That is the right answer for the method: a spire is mostly air,
+and blocking a whole 50 m column to 541 m for a 3 m mast would be wrong by
+a factor of 100 in volume. The tower itself, which fills the cell, is solid
+up to its roof.
+
+Midtown and downtown Manhattan (a 6 x 7 km box, Overture 2026-11-18.0, GEM-15
+on), the highest layer holding any building volume within 75 m of each
+tower (porous: plan fraction above 0; solid: at least 0.5):
+
+| tower (known top) | | buildings only (`--no-overture-parts`) | parts + `--tall-bins` |
+|---|---|---|---|
+| Chrysler (319 m) | 50 m, porous / solid top | 250 / 140 m | 290 / 170 m |
+| Chrysler (319 m) | 25 m, porous / solid top | 210 / 200 m | 290 / 220 m |
+| Empire State (381 m roof, 443 m mast) | 50 m | 450 / 440 m | 450 / 110 m |
+| Empire State | 25 m | 450 / 440 m | 450 / 330 m |
+| One World Trade (417 m roof, 541 m spire) | 50 m | 420 / 410 m | 550 / 420 m |
+| One World Trade | 25 m | 420 / 420 m | 550 / 420 m |
+
+The buildings-only Empire State and One World Trade tops are the building rows'
+attributes (443.2 m and 417 m, over the whole footprint), which also
+overstates the volume: the buildings-only Empire State is a 443 m box over its
+whole 14,000 m2 footprint, while the parts give its setbacks (320 m over 1,150 m2,
+330 m over 770 m2, 390 m over 143 m2, 443 m over 55 m2). The parts solid top
+of 110 m at 50 m is the cell-mean effect: the 0.5 threshold is reached only
+where setbacks fill half a 50 m cell, and the 330 m flat part fills about a
+quarter of the central cell. Taken over the whole box the parts remove 4% of the
+building volume (427 against 444 million m3 at 50 m, 25 m alike), and
+have fewer solid cells aloft and more porous ones (50 m: solid cells in the
+100-110 m layer 209 to 114, porous 1,360 to 1,474). The Chrysler remains
+at 290 m, not 319: the 319 m part is 1 m2 and the next part is the 282 m
+pyramid; the stepped crown is 8% of a 50 m cell.
+
+The older check, solid-cell tops against the building rows' height tags
+(r 0.88, bias -12 m at 50 m; r 0.98, bias -1.3 m at 25 m, 1,577 and 1,622
+footprints of at least 2,500 m2), is not the right yardstick for a building
+with parts, because the tag can be the podium. For buildings with no
+parts it is unchanged to within the neighbouring-parts effect (50 m: r 0.89
+against 0.86, bias -7.8 against -8.2 m; 25 m: r 0.96 against 0.93, bias
+-0.7 against -0.8 m); for those with parts, the tops now follow the parts
+(25 m: r 0.84 against the tallest part, from 0.73).
+
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
 On an LES or other high-resolution domain (grid spacing up to 500 m;
@@ -294,6 +380,76 @@ runs a surface layer on the ground. Eight cells per H under-resolve the
 horseshoe; Martinuzzi and Tropea's 1.0 H is a channel flow at
 Re_H = 4e4.
 
+### Heat from the obstacles (`obstacle_heat_opt = 1`)
+
+By default the obstacles are momentum only. Setting
+`obstacle_heat_opt = 1` (with `obstacle_opt = 1`) lets their surfaces
+exchange sensible heat with the air:
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 1
+obstacle_wall_temperature = 300.0   # K, every resolved facade
+obstacle_roof_temperature = 310.0   # K, every resolved roof
+```
+
+A heated surface is a face between a fluid cell and a solid cell beside it
+(x-, x+, y-, y+: a facade) or below it (a roof). The ground, ceilings and
+the porous sub-grid facades of partly built cells are not heated. Each
+surface uses WRF BEP+BEM's flux law (`phys/module_sf_bep_bem.F`, the same
+in v4.7.1 and v4.8.1):
+
+- facades use `flux_wall`. The McAdams convective coefficient
+  `hc = 5.678 (1.09 + 0.23 |U|/0.3048)` below 4.88 m/s (a power law
+  above) is capped at `rho cp / dt`, and the flux is `hc (theta - theta_s)`;
+- roofs use the sensible part of `flux_flat`: Louis (1979) stability
+  functions over the roof's half-cell height with roughness
+  `obstacle_wall_z0`.
+
+The air cell's wind, density and potential temperature drive the flux, and
+the surface temperature becomes a potential temperature with the cell's
+Exner function. Each RK stage adds the surfaces' heat, times its area
+(`dz dy` for an x facade, `dz dx` for a y facade, `dx dy` for a roof), to
+that cell's coupled theta tendency, after advection. The column mass
+cancels from that tendency, so whatever heat the surfaces give up the
+cell's air gains. The surface temperatures are fixed for the run (v1):
+there are no wall layers, indoor air, radiation or shading. That is the
+heated-canyon setup of the LES literature and a bound for a real city.
+There is no extra restart state. One kernel (`kernels/obstacle_heat.cu`,
+CUDA and Metal, rounding to nearest with no contraction) runs one thread
+per heated cell. Off, or with no buildings, nothing is built or launched,
+and a run steps to the same bits as before (fast and strict numerics, and
+with `GPUWM_WRF_EXACT=1`).
+
+**Checks** (`tests/test_obstacle_heat.py`):
+
+- Both flux laws match WRF's `flux_wall` and `flux_flat` word for word on
+  800 samples, against gfortran on glibc 2.39
+  (`tools/obstacle_heat_bep_oracle`), in fast and strict numerics.
+- One launch matches a float64 host reference with map factors, and the
+  heat closes cell by cell.
+- Heat off, heat on with no buildings, and heat on with every surface at
+  zero all step to the words of the run without heat.
+
+The heated canyon (`obstacle_canyon.run(heat=...)`, H/W = 1, 10 minutes,
+one wall held 10 K above the starting air, RTX A6000) gives:
+
+| heated wall | wall flux (W m-2) | canyon warming (K) | heat budget (air / surfaces) | vortex strength psi / (U H) |
+|---|---|---|---|---|
+| none | | | | 0.041 |
+| leeward (upstream) | 58 | 0.69 | 0.995 | 0.047 |
+| windward (downstream) | 59 | 0.95 | 1.000 | 0.032 |
+
+At canyon wind speeds (0.2 to 1 m/s) the McAdams coefficient is 6 to
+9 W m-2 K-1. Times a wall-air difference that falls below 10 K as the
+canyon warms, that gives the measured flux. A heated leeward wall drives its buoyancy
+up the vortex's rising branch and strengthens it. A heated windward wall
+opposes the sinking branch and weakens it, and the near-floor flow turns
+forward. Kim and Baik (1999, 2001) and Sini, Anquetin and Mestayer (1996)
+report the same.
+
 ### On the hex (MPAS) dycore
 
 `woof hex forecast` takes the same option on the WOOF-physics route:
@@ -306,8 +462,21 @@ woof hex forecast ... --obstacle-opt 1 --obstacle-file buildings_hex.nc
 `--obstacle-drag-coefficient` and `--obstacle-wall-z0` take the same names
 and defaults as above. The product is a `woof-buildings.v1` file made on the
 mesh's own cells: `aggregate(rasters, VoronoiGrid.from_mesh(mesh))` in
-`woof.static.buildings` gives shape `(1, nCells)`. `woof buildings` makes
-products for WRF grids only, so for now a hex product is made from Python.
+`woof.static.buildings` gives shape `(1, nCells)`, and `woof buildings
+--hex-mesh` makes it (next section).
+
+A hex product records the identity of the mesh it was built on
+(`mesh_identity` in its receipt: the sha256 of `nCells` and the cell centres
+and areas rounded to float32, so the file's binary64 and a resident float32
+mesh give the same digest; on a limited-area mesh, the cells without the
+padded column). `woof hex forecast` reads it before the device upload, and
+the attach step checks it again against the resident mesh: a product built
+on another mesh, even one with the same number of cells, is refused by name.
+A product with no recorded identity (made before products carried one, or
+by hand) is accepted on its shape alone with a warning, and the run's
+`obstacles-receipt.json` says `mesh_identity_verified: false`; rebuild it
+through `VoronoiGrid` to get the check. Products of projected (WRF) grids
+carry no mesh identity and are unaffected.
 
 The method is the one above, moved onto the C-grid. The Voronoi edges carry
 the normal momentum `rho_u` and the cells' w faces carry `rho_w`. An edge
@@ -331,6 +500,15 @@ obstacle cells with spacing over 500 m; the MPAS suite route; the
 partitioned executor; local time stepping and partial nests (the obstacles
 would never be applied); the RRFS fork dycore and the pre-v8.4.1 step loop.
 A regional mesh keeps buildings out of its boundary rings.
+
+A hex checkpoint (`--checkpoint-hours`) written with obstacles attached
+carries their identity: the five settings and the sha256 of the product
+file (not its path). `--restart-from` refuses by name, as `obstacle_opt`,
+a run whose obstacles differ from the checkpoint's: obstacles on to off, off
+to on, another product or another setting. The obstacles hold no state of
+their own, so a restart with the same product continues word for word like
+the unbroken run (tested on CUDA and Metal). A checkpoint of a run with no
+obstacles has no such entry and is byte- and key-identical to before.
 
 **Benchmarks** (`woof.verify.cases.hex_obstacles`). There is no planar
 periodic hex mesh, so the cases run on a small icosahedral sphere whose
@@ -370,6 +548,42 @@ The test sphere (`graded_sphere_mesh` in the hex tests) ships zero
 vorticity flux, Coriolis and tangential wind. The case fills in Thuburn
 weights and orients each edge as MPAS does. With both in place a balanced
 solid body holds to 0.01 m/s.
+
+#### Building the product for a hex mesh (`woof buildings --hex-mesh`)
+
+```bash
+woof buildings --hex-mesh grid.nc --hex-static static.nc \
+    --overture --output buildings_hex.nc
+```
+
+`--hex-mesh` takes the grid the forecast reads and `--hex-static` its
+Earth-scaled static (as `woof hex` does; a unit-sphere grid alone is
+refused, it carries no metres). The footprint pipeline is the one above:
+`--overture`, `--footprints`, GEM-15 (`--no-gem15`), `--resolution`,
+`--cache`, `--offline`. The cells it works on depend on the mesh:
+
+- A limited-area mesh (`bdyMaskCell > 0` rings) builds over the
+  `bdyMaskCell == 0` cells. The boundary rings, the cells beside them and the
+  mesh's open edge are cleared in the product, which is the set the run keeps
+  free of obstacles anyway; the receipt counts the cleared cells that held
+  buildings. A run attaches the `(1, nCells)` product through its padded
+  column, which never holds an obstacle.
+- A global mesh needs `--bbox LON_MIN,LAT_MIN,LON_MAX,LAT_MAX`; only cells
+  inside it get buildings.
+
+Only the cells under the footprint box (the cells above plus two mean spacings)
+take part in the aggregation, on a `VoronoiGrid` of that subset, so a big mesh
+costs what its box costs. The box must not cross the antimeridian or reach
+84 degrees latitude, and the usual lattice limit (150 million pixels) applies;
+coarsen `--resolution` or shrink the box. The mesh identity of the whole mesh
+goes into the product (see above).
+
+A real-data smoke: a synthetic 50 m hex patch (limited-area, 7 boundary rings,
+4921 cells) over midtown Manhattan with the Overture release of 2026-11-18
+(4458 footprints, 64 dropped for want of a height) built in 64 s: 910 cells hold
+buildings (mean plan fraction 0.54, tallest 443 m), none in the boundary
+zone, and the 677 cells with buildings in the cleared rings and halo were
+cleared.
 
 ## Terrain under buildings
 
@@ -804,10 +1018,12 @@ footprints is a Produced Work and must carry the attribution. A derived
 database you share publicly must itself be under ODbL.
 
 ## Limitations
-- Resolved obstacles (`obstacle_opt = 1`) act on momentum only. Scalars are
+- Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
+  `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. Buildings exchange no heat or
-  moisture.
+  sub-grid diffusion across a wall does not. Buildings exchange no
+  moisture. Their surface temperatures are prescribed, with no wall layers,
+  indoor air, radiation or shading, and the hex route has no heat yet.
 - Buildings in the specified or nested boundary ring of a domain, or
   within two cells of an open edge, are dropped, so the boundary update
   and the obstacles never fight. A periodic axis keeps every cell.

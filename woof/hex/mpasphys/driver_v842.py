@@ -408,6 +408,10 @@ class DriverConfig:
     #: .configure); None, every option off, is the plain model.  Engine extension; never written into the native
     #: Registry.
     closure: Mapping[str, Any] | None = None
+    #: The lake initial-state source the run names for the CLM lake service (clm_lake_v842.configure: source,
+    #: path, accept_licence); None, nothing named, is lakeini from the skin temperature.  Engine extension;
+    #: never written into the native Registry.
+    lake_state: Mapping[str, Any] | None = None
 
     def cpu_warning(self) -> str | None:
         """The loud start-up lines naming each active slot that runs on the CPU, or None when none does."""
@@ -514,6 +518,9 @@ class DriverConfig:
         if self.gwdo:
             # Only KIM runs carry it: a v8.4.2-drag receipt is word for word what it was before the knob existed.
             result["gwdo"] = dict(self.gwdo)
+        if self.lake_state:
+            # Only runs that name a source carry it: every other receipt is word for word what it was.
+            result["lake_state"] = dict(self.lake_state)
         if self.closure:
             # Only runs with a closure on carry it: an off receipt is word for word what it was before the options.
             result["closure"] = dict(self.closure)
@@ -548,6 +555,8 @@ class DriverConfig:
                                               ptype_tot_melt=o.ptype_tot_melt)
             if o.severe_ignore_qng_gate:
                 result["afwa_diagnostics"]["severe_ignore_qng_gate"] = True
+            if o.icing_thompson_aerosols:
+                result["afwa_diagnostics"]["icing_thompson_aerosols"] = _afwa.ICING_RECEIPT
         if self.lightning_diagnostics is not None:
             result["lightning_diagnostics"] = self.lightning_diagnostics.receipt()
         if self.hailcast_diagnostics is not None:

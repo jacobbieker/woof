@@ -38,6 +38,7 @@ import numpy as np
 from netCDF4 import Dataset, Variable
 from numpy.typing import NDArray
 
+from .mesh_array import _mesh_array
 from .acoustic import (
     AcousticStepForcing,
     AcousticStepState,
@@ -136,16 +137,6 @@ NATIVE_SPLIT3_SOURCE = (
     "MPAS-A v8.2.3 mpas_atm_time_integration.F:638-1268,5971-6057"
 )
 SPLIT_FLUX_REDUCTION = "RKIND:first-copy,current-plus-accumulator,times-reciprocal"
-
-
-def _mesh_array(mesh: object, name: str) -> NDArray[Any]:
-    try:
-        return np.asarray(getattr(mesh, name))
-    except AttributeError:
-        arrays = getattr(mesh, "arrays", None)
-        if arrays is None or name not in arrays:
-            raise AttributeError(f"mesh has no MPAS field {name!r}") from None
-        return np.asarray(arrays[name])
 
 
 def _refuse(knob: str, value: object, reason: str, declaration: str) -> None:
