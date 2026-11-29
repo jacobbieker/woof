@@ -24,7 +24,8 @@
 #   tree-<name>    for each WRF_BUILD_TREE given: that tree's own
 #                  phys/module_cu_gd.o, the object its wrf.exe links.  The
 #                  harness refuses a tree whose module_cu_gd.F is not the
-#                  pinned source.
+#                  pinned source or WRF v4.8.1's (whose only change, P5,
+#                  is gdinit's restart branch, which no arm runs).
 #
 # validate_arms.py then requires stock-strict == stock-scalar == every tree
 # arm and fixed-strict == fixed-scalar, word for word.
@@ -42,6 +43,9 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # WRF v4.6.1 (git d66e442fccc04111067e29274c9f9eaccc3cef28)
 pinned=14948e3b6e82ba2d1529c2b31ff89c2e40e1596018d01898123bc2baa8eb81df
+# WRF v4.8.1 (git e209f84a1a811424990a8f2f373a0b77c0d35f0d): gdinit zeroes
+# APR_* only when not restarting (P5); a tree arm may be this source.
+pinned_481=2120494257cb7b580926af548a933d95e3a67c5bc422bb0a322cc46ef76c5f16
 src="${source_root}/phys/module_cu_gd.F"
 actual=$(sha256sum "${src}" | awk '{print $1}')
 if [[ "${actual}" != "${pinned}" ]]; then
@@ -105,10 +109,16 @@ for variant in stock fixed; do
         link_arm "${variant}-${flags}" "${d}/module_cu_gd.o" "${d}"
     done
 done
+declare -A tree_names=()
 for tree in "${trees[@]}"; do
     name=$(basename "$(dirname "${tree}")")       # .../build/<name>/WRF-4.6.1
+    # Names taken in this run (not on disk: a reused build dir keeps old arms).
+    [[ -n "${tree_names[${name}]:-}" ]] && name="${name}-$(basename "${tree}")"
+    n=2; base="${name}"
+    while [[ -n "${tree_names[${name}]:-}" ]]; do name="${base}-${n}"; n=$((n + 1)); done
+    tree_names[${name}]=1
     tsum=$(sha256sum "${tree}/phys/module_cu_gd.F" | awk '{print $1}')
-    if [[ "${tsum}" != "${pinned}" ]]; then
+    if [[ "${tsum}" != "${pinned}" && "${tsum}" != "${pinned_481}" ]]; then
         echo "${tree}/phys/module_cu_gd.F is not the pinned source" >&2
         exit 3
     fi

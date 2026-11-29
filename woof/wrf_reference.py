@@ -194,14 +194,17 @@ def wrf_reference_receipt(cfg) -> dict:
 #: are byte-identical 4.8.0 -> 4.8.1, so ``solar_generation = "wrf_480"`` is
 #: the 4.8.1 sun (tools/wrf480_solar_replay, native 4.8.1).  P14 (fast
 #: RRTMG LW tile padding) only sizes an array, and ra_lw_physics = 24 is
-#: refused at import.
+#: refused at import.  P5 (Grell-Devenyi gdinit no longer zeroes APR_* on
+#: a restart) needs no engine change: the restart inventory already carries
+#: APR_* (gd_sfc), as 4.8.1 does, and APR_* are restart-only Registry state
+#: (io "r") that only accumulate into themselves.  WOOF writes them to
+#: history as read-only diagnostics; no physics term or tendency reads them.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
     "P1/P2": "BouLac and k-epsilon downward length sign (P5a)",
     "P3": "Shin-Hong PBL restructure, MMM-physics 20261118 (P5b)",
     "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
-    "P5": "Grell-Devenyi gdinit APR fields on restart (P4)",
     "P6": "HAILCAST icefactor divisor (P3)",
     "P7": "fog deposition gravitational settling flux (P3)",
     "P8": "NSSL two-moment microphysics (P3b)",
