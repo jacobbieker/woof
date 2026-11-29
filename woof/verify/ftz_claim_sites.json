@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6900,
+  "site_count": 6901,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6833
+    "prose": 6834
   },
   "sites": [
     {
@@ -26027,6 +26027,17 @@
       "kind": "prose",
       "anchor": "# subnormal in the implicit solve), as on the YSU wide oracle.",
       "anchor_sha256": "cf83f48828a98c4a74f35321fec8eba50aebd957fe173cc841ac43c8cbedff52",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_tslist_solar_gpu.py",
+      "line": 78,
+      "kind": "prose",
+      "anchor": "planes[3][...] = np.float32(1.e-39)        # subnormal words pass untouched",
+      "anchor_sha256": "e1a01c08dbc74bcf037104968755233495341c12af64798c31963e87f55c8563",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
