@@ -231,6 +231,10 @@ MOVED = {
     # 'wrf_481', where ML1's second key is not read.
     "boulac_generation": (dict(bl_pbl_physics=17, sf_sfclay_physics=1),
                           {"boulac_generation"}),
+    # WRF 4.8.1's RUC generation: echoed under sf_surface_physics = 3 at
+    # 'wrf_481', with the prognostic sea ice that land surface binds.
+    "ruc_generation": (dict(sf_surface_physics=3),
+                       {"ruc_generation", *_SEAICE_BOUND}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),
@@ -465,6 +469,9 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), absent unless
     # bl_pbl_physics = 8 or 17 reads it.
     "boulac_generation",
+    # WRF 4.8.1's RUC generation (P12), absent unless sf_surface_physics = 3
+    # reads it.
+    "ruc_generation",
     # 2.9.7 tc/nest: the nest accumulation archive is echoed only on a nested
     # domain with the archive on (restart._drop_inert_nest_archive); this
     # fixture is not nested, so it is absent, as in a 2.9.6 header.

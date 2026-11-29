@@ -836,6 +836,18 @@ Notes on the 1.1.7 sync:
   routine is unchanged in 4.8.1, so ML1's MYNN key is unchanged. BouLac and
   k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
   Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
+  The 4.8.1 RUC LSM fix P12 is in. WRF 4.8.1 sets `ilnb=1` before the
+  snow-layer branch, so a thin snow pack no longer reads the previous
+  column's layer count. `ruc_generation = "wrf_481"` is the default, and
+  `"wrf_471"` names the 4.6.1 to 4.8.0 module. Inputs from an older
+  real.exe select `"wrf_471"` automatically. The forecast RUC column
+  already used `ilnb=1` (ledger L2), so no forecast words move at either
+  value. The old read is undefined and depends on column order, so it is
+  reproduced only on the host oracle path and with per-column seeds.
+  Against byte-unmodified Fortran on a thin-snow fixture (land and sea
+  ice), both generations are word-exact on the host, CUDA and Metal
+  (`tools/ruc_wrf461_oracle/build_wrf481.sh`,
+  `tests/test_ruc_wrf481_ilnb.py`).
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

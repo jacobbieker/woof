@@ -191,6 +191,8 @@ def wrf_reference_receipt(cfg) -> dict:
 #: R2 (diff_opt = 1's mass-weighted v row) and R3 (the three km_opt = 5
 #: fixes) are ported behind ``diffusion_generation``, and P1/P2 (the BouLac
 #: and k-epsilon downward length sign) behind ``boulac_generation``.
+#: P12 (RUC's thin-snow ``ilnb=1``) is recorded behind ``ruc_generation``;
+#: the forecast column already ran ilnb=1 (woof.core.ruc_runtime.DEFINED_ILNB).
 #: Radiation and solar
 #: carry no 4.8.1 change: module_radiation_driver.F and every scheme file
 #: are byte-identical 4.8.0 -> 4.8.1, so ``solar_generation = "wrf_480"`` is
@@ -212,7 +214,6 @@ WRF481_PENDING: dict[str, str] = {
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
     "P10": "UDM rain sedimentation (P3)",
     "P11": "WDM7 sedimentation and wet growth (P3)",
-    "P12": "RUC LSM thin-snow layer count (P6)",
     "P13": "fractional sea-ice surface-layer USTM (P5c)",
     "P15": "SFIRE fire_upwind_split = 1 x-advection (P7)",
     "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "

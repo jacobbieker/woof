@@ -9211,7 +9211,7 @@ def ruc_land_surface_step(
     iswater: int | None = None,
     isice: int | None = None,
     xice_threshold: float = 0.5,
-    ilnb: int = 1,
+    ilnb: "int | object" = 1,
     ilnb_chain: bool = True,
     c1sn: float = 0.026,
     c2sn: float = 21.0,
@@ -9314,6 +9314,18 @@ def ruc_land_surface_step(
     the unmodified module and therefore encodes the chain; a fixture test
     must be able to reproduce what WRF actually did.
 
+    WRF 4.8.1 (change P12) sets ``ilnb=1`` in SNOWSEAICE and SNOWTEMP before
+    the snow-layer branch, so ``ilnb=1, ilnb_chain=False`` is word-exact to
+    the 4.8.1 module, and the chain is the 4.6.1 to 4.8.0 generation only
+    (:func:`woof.core.ruc_runtime.ruc_ilnb_rule`).
+
+    ``ilnb`` may also be one integer seed PER COLUMN (an array of the
+    horizontal shape) under ``ilnb_chain=False``.  The chain's only
+    dependence is the seed, and a column either assigns its own count or
+    passes its seed through, so a caller that already knows each column's
+    chained seed (``tests/test_ruc_wrf481_ilnb.py`` takes them from the host
+    chain) replays WRF 4.6.1's answer in one batched call, on the device too.
+
     ``snoh``, ``snflx``, ``s``, ``sublim`` and ``evapl``
     (:data:`RUC_DRIVER_STALE_LOCALS`) are driver automatic arrays that
     ``SFCTMP`` reads.  WRF zeroes them in the ``ktau==1`` block and on every
@@ -9402,7 +9414,15 @@ def ruc_land_surface_step(
     if type(ktau) is not int or ktau < 1:
         raise ValueError("RUC driver ktau must be a positive int")
     if type(ilnb) is not int:
-        raise TypeError("RUC driver ilnb seed must be an int")
+        if ilnb_chain:
+            raise TypeError(
+                "RUC driver ilnb seed must be an int under ilnb_chain=True")
+        seeds_host = _NUMPY.asarray(
+            ilnb.get() if hasattr(ilnb, "get") else ilnb)
+        if seeds_host.dtype.kind not in "iu":
+            raise TypeError(
+                "RUC driver ilnb must be an int or an integer array of "
+                "per-column seeds")
     if type(ilnb_chain) is not bool:
         raise TypeError("RUC driver ilnb_chain must be bool")
     if isncovr_opt not in (1, 2, 3):
@@ -9633,7 +9653,17 @@ def ruc_land_surface_step(
     # ``:577-1172``, over the whole column axis.  See the docstring: this is
     # WRF's ``DO i`` batched, not a different formulation of it.
     # ----------------------------------------------------------------------
-    ilnb_seed = np.int32(ilnb)
+    if type(ilnb) is int:
+        ilnb_seed = np.int32(ilnb)
+        column_seeds = None
+    else:
+        if seeds_host.size != ncolumn:
+            raise ValueError(
+                f"RUC driver ilnb seeds have {seeds_host.size} values for "
+                f"{ncolumn} columns")
+        column_seeds = np.asarray(
+            seeds_host.reshape(-1).astype(_NUMPY.int32))
+        ilnb_seed = np.int32(int(seeds_host.reshape(-1)[-1]))
     index = np.arange(ncolumn)
 
     tabs = columns["t3d"]
@@ -9983,7 +10013,8 @@ def ruc_land_surface_step(
             # uninitialised snow-layer count, so every column is seeded from
             # ``ilnb`` and the whole field is one call.  See the docstring.
             surface_step = _dispatch(
-                run, np.full(run.size, ilnb_seed, dtype=np.int32))
+                run, np.full(run.size, ilnb_seed, dtype=np.int32)
+                if column_seeds is None else column_seeds[run])
             # ``int()`` first: on a device namespace ``ilnb[-1]`` is a 0-d
             # device array and ``np.int32`` of one is not defined, while the
             # value itself is a scalar the caller reads on the host anyway.

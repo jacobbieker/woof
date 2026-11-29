@@ -132,6 +132,7 @@ WRF_461_REFERENCE_GENERATIONS = {
     "mu_relax_generation": "wrf_471",
     "diffusion_generation": "wrf_471",
     "boulac_generation": "wrf_471",
+    "ruc_generation": "wrf_471",
 }
 
 

@@ -375,6 +375,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), appended
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
+    # WRF 4.8.1's RUC generation (P12, thin-snow ilnb=1), appended
+    # keyword-only at the 4.8.1 default; 'wrf_471' names 4.6.1-4.8.0's.
+    assert names.pop() == "ruc_generation"
+    assert RunConfig.__dataclass_fields__["ruc_generation"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["ruc_generation"].kw_only
     assert names.pop() == "boulac_generation"
     assert RunConfig.__dataclass_fields__["boulac_generation"].default == "wrf_481"
     assert RunConfig.__dataclass_fields__["boulac_generation"].kw_only
@@ -1221,6 +1226,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("diffusion_generation") == "wrf_481"
     # WRF 4.8.1 BouLac/k-epsilon downward length sign (P1, P2).
     assert actual.pop("boulac_generation") == "wrf_481"
+    # WRF 4.8.1 RUC thin-snow ilnb=1 (P12).
+    assert actual.pop("ruc_generation") == "wrf_481"
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"
