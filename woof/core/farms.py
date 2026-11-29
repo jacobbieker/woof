@@ -193,6 +193,25 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         else:
             raise ValueError('FARMS aer_opt=3 needs stock WRF gt_aod diagnostics')
         julian, _, _ = calendar_scalars(self.start_time,state.elapsed_seconds,generation=getattr(cfg,'solar_generation','wrf_480'))
+        # WRF-Solar EPS (pert_farms): Add_multi_perturb_swrad_perturbations
+        # around farms_driver (module_radiation_driver.F:3052-3082) on the
+        # albedo, the 2-D aerosol fields FARMS reads (WRF's aod5502d,
+        # angexp2d, aerasy2d: own arrays, so aer_opt 0 and 1 get fresh ones
+        # here, never AODTOT) and the qv, qc, qs FARMS reads.  Off, nothing
+        # here runs and the fused path above is taken where it applies.
+        provider = getattr(driver, 'multi_perturb', None)
+        eps_fac = None if provider is None else provider.factors('pert_farms')
+        if eps_fac is not None:
+            from woof.core import wrfsolar_eps as _eps
+            if cfg.aer_opt in (0, 1):
+                asy, aod, ang = (cp.array(x, dtype=cp.float32, copy=True) for x in (asy, aod, ang))
+            eps_pats = provider.patterns()
+            eps_fields = dict(albedo=driver.fields['albedo'], aod=aod.reshape(ny, nx),
+                              angexp=ang.reshape(ny, nx), aerasy=asy.reshape(ny, nx),
+                              qv=atmosphere['qv'], qc=cp.ascontiguousarray(qc, dtype=cp.float32),
+                              qs=atmosphere['qs'])
+            qc = eps_fields['qc']
+            eps_saved = _eps.farms_add(eps_pats, eps_fac, **eps_fields)
         fluxes = farms_surface_columns(
             column(atmosphere['p_interface']), column(atmosphere['rho']),
             column(atmosphere['dz']), surface(driver.fields['albedo']),
@@ -200,6 +219,8 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
             column(atmosphere['qv']), column(qi), column(atmosphere['qs']),
             column(qc), *radii, column(cf), julian=julian,
             has_reqc=int(flags[0]), has_reqi=int(flags[1]), has_reqs=int(flags[2]))
+        if eps_fac is not None:
+            _eps.farms_remove(eps_pats, eps_fac, eps_saved, **eps_fields)
         for name, value in zip(FARMS_FIELDS,fluxes):
             driver.fields[name][...] = value.reshape(ny,nx)
         if cfg.couple_farms:
@@ -223,6 +244,10 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         if int(cfg.icloud) != 1 or cfg.cu_rad_feedback or int(cfg.mp_physics) == 95:
             return None
         if int(getattr(cfg, 'shcu_physics', 0)) == 5:
+            return None
+        provider = getattr(driver, 'multi_perturb', None)
+        if provider is not None and provider.factors('pert_farms') is not None:
+            # WRF-Solar EPS wraps FARMS: the per-step path above carries it.
             return None
         mynn = mynn_bl_cloud_active(cfg.bl_pbl_physics, cfg.icloud_bl)
         if mynn and getattr(cfg, 'bl_mynn_version', 'wrf_461') == 'gsd_41':

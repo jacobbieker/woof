@@ -1,8 +1,12 @@
 """WRF-Solar EPS: ``multi_perturb = 1`` and its per-scheme perturbations.
 
-WRF v4.7.1 (f52c197ed) perturbs inputs of four WRF-Solar schemes with
+WRF v4.8.1 (e209f84) perturbs inputs of six WRF-Solar schemes with
 spatially and temporally correlated random fields (Registry/registry.stoch
-:92-130, :174-188; Kim et al. 2022, the WRF-Solar EPS):
+:92-130, :174-188; Kim et al. 2022, the WRF-Solar EPS).  Every EPS line --
+the registry, STOCHPERT.TBL, dyn_em/module_stoch.F, first_rk_step_part2.F,
+the shallow-cumulus driver -- is byte-identical to v4.7.1 (f52c197ed), and
+the radiation, microphysics, PBL and surface drivers differ from it only
+outside the hooks (tools/wrfsolar_eps_wrf481_oracle).
 
 * the fields: one per row of run/STOCHPERT.TBL, read by INITIALIZE_STOCH
   (dyn_em/module_stoch.F:273-446) -- ALBEDO, AOD, ANGSTROM, ASSYMFAC,
@@ -20,37 +24,40 @@ spatially and temporally correlated random fields (Registry/registry.stoch
   factor scales its field (0 leaves the input as it is, up to the clamps):
 
   ===========  ==============================================  ===========================
-  switch       perturbed (factor x field)                       WRF
+  switch       perturbed (factor x field)                       WRF v4.8.1
   ===========  ==============================================  ===========================
   pert_farms   albedo, AOD, Angstrom exponent, asymmetry        module_radiation_driver.F
                (lowest pattern level); qv, qc, qs               :3052-3082, :5623-5708
   pert_deng    qv, qc, theta; w above the surface (with         module_shallowcu_driver.F
                ``pert_deng_t`` on the way in and                :632-672, :695-765
-               ``pert_deng_w`` on the way out -- WRF's own)
+               ``pert_deng_w`` on the way out -- WRF's own;
+               corrected by default, FQ16)
   pert_thom    qv, qc, qi, qs, ni (mp_physics 8 and 28)        module_microphysics_driver.F
-                                                                :1120-1213, :1314-1381, :2937-3008
+                                                                :1147/1228, :1341/1396, :3134-3199
   pert_cld3    cal_cldfra3's t and qv (icloud = 3)              module_radiation_driver.F :1472-1474
+  pert_mynn    qv, qc, theta, the TKE MYNN reads (qke, or       module_pbl_driver.F
+               qke_adv under bl_mynn_tkeadvect)                 :1683-1691, :1763-1771, :2334-2435
+  pert_noah    qv and t at the lowest level; soil moisture      module_surface_driver.F
+               and temperature on every soil layer              :2898-2906, :2999-3006, :7358-7430
   ===========  ==============================================  ===========================
 
-  The "Remove" is not an inverse: FARMS and Thompson subtract
-  ``pert*factor*saved`` from the post-scheme value, FARMS' 2-D fields and
-  Deng divide, and each result is clamped (qv >= 0, Thompson's 1e-12 and
-  1e-6 floors, albedo and asymmetry inside [0, 1] and [-1, 1]).  What the
-  round trip leaves behind stays in the model state, as it does in WRF.
+  The "Remove" is not an inverse: FARMS, Thompson, MYNN's TKE and Noah's
+  soil subtract ``pert*factor*saved`` from the post-scheme value, the other
+  fields are divided, and each result is clamped (qv >= 0, Thompson's 1e-12
+  and 1e-6 floors, MYNN's QKE_MIN = 1e-4, albedo and soil moisture inside
+  [0, 1], asymmetry inside [-1, 1]).  What the round trip leaves behind
+  stays in the model state, as it does in WRF.
 
 Words: every hook statement is the kernel ``eps_apply`` in
 woof/core/kernels/wrfsolar_eps.cu, held word for word to the drivers'
-routines compiled from WRF v4.7.1 (tools/wrfsolar_eps_wrf471_oracle,
-tests/test_wrfsolar_eps_wrf471_oracle.py).  The pattern arithmetic --
-SP_AMP and ALPH, the AR(1) update, the vertical structure and the clip --
-is WRF's word for word given the same Gaussian draws; the draws are
-counter-based Philox, not the compiler's RANDOM_NUMBER (woof's stochastic
-policy, woof/ensemble/stochastic.py), and the backward FFT is cuFFT or
-pocketfft rather than FFTPACK5 (graded to a tolerance).
-
-WRF-Solar EPS also perturbs MYNN (``pert_mynn``: qv, qc, theta, qke) and
-Noah (``pert_noah``: qv, theta, soil moisture and temperature).  Those two
-are not ported and are refused by name (woof/namelist_stochastic.py).
+routines compiled from WRF v4.8.1 (tools/wrfsolar_eps_wrf481_oracle,
+tests/test_wrfsolar_eps_wrf481_oracle.py; the v4.7.1 record,
+tests/test_wrfsolar_eps_wrf471_oracle.py, is the same words).  The pattern
+arithmetic -- SP_AMP and ALPH, the AR(1) update, the vertical structure and
+the clip -- is WRF's word for word given the same Gaussian draws; the draws
+are counter-based Philox, not the compiler's RANDOM_NUMBER (woof's
+stochastic policy, woof/ensemble/stochastic.py), and the backward FFT is
+cuFFT or pocketfft rather than FFTPACK5 (graded to a tolerance).
 """
 
 from __future__ import annotations
@@ -70,7 +77,7 @@ FIELDS: tuple[str, ...] = ("ALBEDO", "AOD", "ANGSTROM", "ASSYMFAC", "QVAPOR",
                            "QCLOUD", "QICE", "QSNOW", "NI", "TH", "TKE",
                            "SMOIS", "TSOIL", "W")
 
-#: WRF v4.7.1 run/STOCHPERT.TBL, verbatim (sha256 below).
+#: WRF v4.8.1 run/STOCHPERT.TBL (byte-identical to v4.7.1), verbatim (sha256 below).
 WRF_STOCHPERT_TBL = """\
   Change only the magnitude of the values
    Name     Std   Lengthscale  Decorrelation Std cutoff  Seed  2d pert (0)
@@ -93,14 +100,17 @@ WRF_STOCHPERT_TBL = """\
 WRF_STOCHPERT_TBL_SHA256 = (
     "e0e6f147628f91ab3e7f3f4be6fc27296a43e1da8ded404b7fe06501fb42559e")
 
-#: The fields each scheme reads (the drivers' perts_* arguments,
-#: first_rk_step_part1.F:331-351, :1653-1662, solve_em.F:3975-3986).
+#: The fields each scheme reads (the drivers' perts_* arguments, WRF
+#: v4.8.1 first_rk_step_part1.F:341-361, :1133-1142, :1347-1356, :1861-1870,
+#: solve_em.F:4149-4160).
 CONSUMED: dict[str, tuple[str, ...]] = {
     "pert_farms": ("ALBEDO", "AOD", "ANGSTROM", "ASSYMFAC", "QVAPOR",
                    "QCLOUD", "QSNOW"),
     "pert_deng": ("QVAPOR", "QCLOUD", "TH", "W"),
     "pert_thom": ("QVAPOR", "QCLOUD", "QICE", "QSNOW", "NI"),
     "pert_cld3": ("TH", "QVAPOR"),
+    "pert_mynn": ("QVAPOR", "QCLOUD", "TH", "TKE"),
+    "pert_noah": ("QVAPOR", "TH", "SMOIS", "TSOIL"),
 }
 
 #: The factors of each switch, in WRF's argument order.
@@ -112,6 +122,8 @@ FACTORS: dict[str, tuple[str, ...]] = {
     "pert_thom": ("pert_thom_qv", "pert_thom_qc", "pert_thom_qi",
                   "pert_thom_qs", "pert_thom_ni"),
     "pert_cld3": ("pert_cld3_qv", "pert_cld3_t"),
+    "pert_mynn": ("pert_mynn_qv", "pert_mynn_qc", "pert_mynn_t", "pert_mynn_qke"),
+    "pert_noah": ("pert_noah_qv", "pert_noah_t", "pert_noah_smois", "pert_noah_tslb"),
 }
 SWITCHES: tuple[str, ...] = tuple(FACTORS)
 
@@ -121,12 +133,19 @@ _RAD = dict(ALBEDO_MIN=F(0.0), ALBEDO_MAX=F(1.0), ANGEXP_MIN=F(0.0),
             QVAPOR_MIN=F(0.0), QCLOUD_MIN=F(0.0), QSNOW_MIN=F(0.0))
 _SHCU = dict(QCLOUD_MIN=F(0.0), QVAPOR_MIN=F(0.0))
 _MP = dict(QX_MIN=F(1.e-12), NI_MIN=F(1.e-6))
+_PBL = dict(QCLOUD_MIN=F(0.0), QVAPOR_MIN=F(0.0), QKE_MIN=F(1.e-4))
+_LSM = dict(QVAPOR_MIN=F(0.0), SMOIS_MIN=F(0.0), SMOIS_MAX=F(1.0))
 
 _OP_MUL, _OP_DIV, _OP_SUB = 0, 1, 2
 # Clamp forms (woof/core/kernels/wrfsolar_eps.cu): which operand a
 # signed-zero tie keeps is GCC's choice per statement; each statement below
 # names the form the x86-64 record shows.
 _CLAMP_NONE, _KEEP_Y, _KEEP_LO, _RANGE_KEEP_Y, _RANGE_KEEP_LO = 0, 1, 2, 3, 4
+
+
+# Remove_'s soil-moisture statement, ``min(SMOIS_MAX, max(SMOIS_MIN,
+# smois - pert*fac*smois_tmp))``: the form the x86-64 record shows.
+_LSM_SMOIS_REMOVE = _RANGE_KEEP_Y
 
 
 class StochpertTableError(ValueError):
@@ -204,7 +223,7 @@ def parse_stochpert_table(text: str, *, num_pert_3d: int = 15) -> dict[str, Stoc
 
 
 def load_stochpert_table(path: str, *, num_pert_3d: int = 15) -> dict[str, StochpertRow]:
-    """``""`` is WRF v4.7.1's shipped run/STOCHPERT.TBL."""
+    """``""`` is WRF v4.8.1's (= v4.7.1's) shipped run/STOCHPERT.TBL."""
     text = WRF_STOCHPERT_TBL if not path else Path(path).read_text()
     return parse_stochpert_table(text, num_pert_3d=num_pert_3d)
 
@@ -386,16 +405,19 @@ def farms_remove(perts, fac, saved, *, albedo, aod, angexp, aerasy, qv, qc, qs):
 
 # -- Deng ---------------------------------------------------------------------
 
-def deng_add(perts, fac, *, th, qv, qc, w):
+def deng_add(perts, fac, *, th, qv, qc, w, w_factor_fix=False):
     """Add_multi_perturb_shcu_perturbations.  ``w`` is (nz+1, ny, nx); its
-    levels 2..nz (kts+1..kte) take ``pert_deng_t`` -- WRF's own argument."""
+    levels 2..nz (kts+1..kte) take ``pert_deng_t`` -- WRF's own argument
+    (module_shallowcu_driver.F:724), while Remove_ divides by ``pert_deng_w``
+    (:760).  ``w_factor_fix`` (the ``eps_deng_w_factor`` correction, FQ16)
+    perturbs w with ``pert_deng_w`` on the way in too."""
     f_qv, f_qc, f_t, f_w = (F(v) for v in fac)
     apply(qc, perts["QCLOUD"].values, f_qc, op=_OP_MUL, clamp=_KEEP_Y,
           lo=_SHCU["QCLOUD_MIN"], **perts["QCLOUD"].level_args(qc.shape))
     apply(qv, perts["QVAPOR"].values, f_qv, op=_OP_MUL, clamp=_KEEP_Y,
           lo=_SHCU["QVAPOR_MIN"], **perts["QVAPOR"].level_args(qv.shape))
     apply(th, perts["TH"].values, f_t, op=_OP_MUL, **perts["TH"].level_args(th.shape))
-    _deng_w(perts, f_t, w, qv.shape, op=_OP_MUL)
+    _deng_w(perts, f_w if w_factor_fix else f_t, w, qv.shape, op=_OP_MUL)
 
 
 def deng_remove(perts, fac, *, th, qv, qc, w):
@@ -416,6 +438,92 @@ def _deng_w(perts, f, w, mass_shape, *, op):
         return
     args = perts["W"].level_args(mass_shape, k0=1)
     apply(w, perts["W"].values, f, op=op, n=(nz - 1) * plane, x_off=plane, **args)
+
+
+# -- MYNN -----------------------------------------------------------------------
+
+def mynn_add(perts, fac, *, th, qv, qc, qke):
+    """Add_multi_perturb_pbl_perturbations (module_pbl_driver.F:2334-2384):
+    qc, qv (floored at 0) and theta over every mass level, then the TKE
+    field MYNN reads -- ``qke_adv`` under bl_mynn_tkeadvect, else ``qke``;
+    the caller passes that one -- floored at QKE_MIN.  ``fac`` is
+    (pert_mynn_qv, pert_mynn_qc, pert_mynn_t, pert_mynn_qke).  Returns Add_'s
+    qke_tmp."""
+    f_qv, f_qc, f_t, f_qke = (F(v) for v in fac)
+    apply(qc, perts["QCLOUD"].values, f_qc, op=_OP_MUL, clamp=_KEEP_Y,
+          lo=_PBL["QCLOUD_MIN"], **perts["QCLOUD"].level_args(qc.shape))
+    apply(qv, perts["QVAPOR"].values, f_qv, op=_OP_MUL, clamp=_KEEP_Y,
+          lo=_PBL["QVAPOR_MIN"], **perts["QVAPOR"].level_args(qv.shape))
+    apply(th, perts["TH"].values, f_t, op=_OP_MUL, **perts["TH"].level_args(th.shape))
+    nz = qv.shape[0]
+    return apply(qke, perts["TKE"].values, f_qke, op=_OP_MUL, clamp=_KEEP_Y,
+                 lo=_PBL["QKE_MIN"], save=True, n=nz * _plane_of(qv.shape),
+                 **perts["TKE"].level_args(qv.shape))
+
+
+def mynn_remove(perts, fac, qke_tmp, *, th, qv, qc, qke):
+    """Remove_multi_perturb_pbl_perturbations (:2386-2435) on MYNN's output:
+    qc and qv divided (floored at 0), theta divided, the TKE field
+    ``max(QKE_MIN, qke - pert*fac*qke_tmp)``.  Under bl_mynn_tkeadvect WRF
+    then copies qke_adv into qke; the caller does that."""
+    f_qv, f_qc, f_t, f_qke = (F(v) for v in fac)
+    apply(qc, perts["QCLOUD"].values, f_qc, op=_OP_DIV, clamp=_KEEP_LO,
+          lo=_PBL["QCLOUD_MIN"], **perts["QCLOUD"].level_args(qc.shape))
+    apply(qv, perts["QVAPOR"].values, f_qv, op=_OP_DIV, clamp=_KEEP_LO,
+          lo=_PBL["QVAPOR_MIN"], **perts["QVAPOR"].level_args(qv.shape))
+    apply(th, perts["TH"].values, f_t, op=_OP_DIV, **perts["TH"].level_args(th.shape))
+    nz = qv.shape[0]
+    apply(qke, perts["TKE"].values, f_qke, op=_OP_SUB, clamp=_KEEP_LO,
+          lo=_PBL["QKE_MIN"], tmp=qke_tmp, n=nz * _plane_of(qv.shape),
+          **perts["TKE"].level_args(qv.shape))
+
+
+# -- Noah -----------------------------------------------------------------------
+
+def noah_add(perts, fac, *, qv1, t1, smois, tslb):
+    """Add_multi_perturb_lsm_perturbations (module_surface_driver.F
+    :7358-7393): qv and t at the lowest mass level (``qv1``, ``t1``: (ny, nx)
+    or (1, ny, nx) views of it; pattern level 1), then soil moisture -- held
+    inside [SMOIS_MIN, SMOIS_MAX] = [0, 1] -- and soil temperature on every
+    soil layer k, read against pattern level k.  ``smois`` and ``tslb`` are
+    (nsoil, ny, nx).  ``fac`` is (pert_noah_qv, pert_noah_t,
+    pert_noah_smois, pert_noah_tslb).  Returns Add_'s (smois_tmp, tslb_tmp)."""
+    f_qv, f_t, f_sm, f_ts = (F(v) for v in fac)
+    plane = _plane_of(smois.shape)
+    for x, name, f, clamp in ((qv1, "QVAPOR", f_qv, _KEEP_Y), (t1, "TH", f_t, _CLAMP_NONE)):
+        apply(x, perts[name].values, f, op=_OP_MUL, clamp=clamp,
+              lo=_LSM["QVAPOR_MIN"], n=plane, **perts[name].level_args(x.shape))
+    nsoil = smois.shape[0]
+    _soil_levels(perts, nsoil)
+    sm_tmp = apply(smois, perts["SMOIS"].values, f_sm, op=_OP_MUL,
+                   clamp=_RANGE_KEEP_LO, lo=_LSM["SMOIS_MIN"], hi=_LSM["SMOIS_MAX"],
+                   save=True, **perts["SMOIS"].level_args(smois.shape))
+    ts_tmp = apply(tslb, perts["TSOIL"].values, f_ts, op=_OP_MUL, save=True,
+                   **perts["TSOIL"].level_args(tslb.shape))
+    return sm_tmp, ts_tmp
+
+
+def noah_remove(perts, fac, saved, *, qv1, t1, smois, tslb):
+    """Remove_multi_perturb_lsm_perturbations (:7395-7430) after the LSM."""
+    f_qv, f_t, f_sm, f_ts = (F(v) for v in fac)
+    sm_tmp, ts_tmp = saved
+    plane = _plane_of(smois.shape)
+    for x, name, f, clamp in ((qv1, "QVAPOR", f_qv, _KEEP_LO), (t1, "TH", f_t, _CLAMP_NONE)):
+        apply(x, perts[name].values, f, op=_OP_DIV, clamp=clamp,
+              lo=_LSM["QVAPOR_MIN"], n=plane, **perts[name].level_args(x.shape))
+    apply(smois, perts["SMOIS"].values, f_sm, op=_OP_SUB, clamp=_LSM_SMOIS_REMOVE,
+          lo=_LSM["SMOIS_MIN"], hi=_LSM["SMOIS_MAX"], tmp=sm_tmp,
+          **perts["SMOIS"].level_args(smois.shape))
+    apply(tslb, perts["TSOIL"].values, f_ts, op=_OP_SUB, tmp=ts_tmp,
+          **perts["TSOIL"].level_args(tslb.shape))
+
+
+def _soil_levels(perts, nsoil):
+    for name in ("SMOIS", "TSOIL"):
+        v = perts[name].values
+        if v.shape[0] != 1 and v.shape[0] < nsoil:
+            raise ValueError(f"pert_noah: {nsoil} soil layers read pattern levels "
+                             f"1..{nsoil}; {name} holds {v.shape[0]}")
 
 
 # -- Thompson -------------------------------------------------------------------

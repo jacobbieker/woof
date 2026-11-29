@@ -375,6 +375,16 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), appended
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
+    # WRF-Solar EPS's MYNN and Noah hooks (pert_mynn*, pert_noah*) off at
+    # WRF's Registry defaults, then the Deng w factor correction (FQ16).
+    from woof.config import MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS
+    assert names.pop() == "eps_deng_w_factor"
+    assert RunConfig.__dataclass_fields__["eps_deng_w_factor"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["eps_deng_w_factor"].kw_only
+    for name in reversed([*MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS[name], name
     assert names.pop() == "boulac_generation"
     assert RunConfig.__dataclass_fields__["boulac_generation"].default == "wrf_481"
     assert RunConfig.__dataclass_fields__["boulac_generation"].kw_only
@@ -1221,6 +1231,10 @@ def _check_frozen_defaults(actual):
     assert actual.pop("diffusion_generation") == "wrf_481"
     # WRF 4.8.1 BouLac/k-epsilon downward length sign (P1, P2).
     assert actual.pop("boulac_generation") == "wrf_481"
+    # WRF-Solar EPS's MYNN and Noah hooks, off; the Deng w factor (FQ16).
+    for field, default in __import__("woof.config", fromlist=["x"]).MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS.items():
+        assert actual.pop(field) == default, field
+    assert actual.pop("eps_deng_w_factor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"

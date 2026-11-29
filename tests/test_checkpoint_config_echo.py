@@ -181,6 +181,12 @@ MOVED = {
     "pd_adv_west_courant": (
         dict(pd_adv_west_courant=True, specified=True),
         {"pd_adv_west_courant", "mu_relax_generation"}),
+    # Correct-mode FQ16 (on by default): echoed where WRF-Solar EPS
+    # perturbs Deng's inputs, beside the EPS keys that moved.
+    "eps_deng_w_factor": (
+        dict(shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
+             multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
+        {"eps_deng_w_factor", "multi_perturb", "pert_deng", "pert_deng_w", "shcu_physics"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -550,7 +556,9 @@ DEFAULT_OFF = frozenset({
     # The fork's keys, each dropped while off (woof/io/restart.py): WRF-Solar
     # EPS at its Registry defaults, RRTMG spectral output and the
     # woof.radtran diagnostic's keys.
-    *__import__("woof.config", fromlist=["x"]).MULTI_PERTURB_RUN_DEFAULTS,
+    *__import__("woof.config", fromlist=["x"]).MULTI_PERTURB_ALL_RUN_DEFAULTS,
+    # The Deng w factor correction (FQ16), absent unless pert_deng runs.
+    "eps_deng_w_factor",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

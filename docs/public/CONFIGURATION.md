@@ -411,7 +411,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     thompson_lamc_updated_rc  noah_land_ice_rain_runoff
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
-    woof_quirk_corrections
+    eps_deng_w_factor  woof_quirk_corrections
     mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
     obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
     obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
@@ -435,7 +435,9 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     pert_farms_aod  pert_farms_angexp  pert_farms_aerasy  pert_farms_qv
     pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv  pert_deng_qc  pert_deng_t
     pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc  pert_thom_qi  pert_thom_qs
-    pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t  spdt  inflow_perturbation
+    pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t  pert_mynn  pert_mynn_qv
+    pert_mynn_qc  pert_mynn_t  pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t
+    pert_noah_smois  pert_noah_tslb  spdt  inflow_perturbation
     inflow_perturbation_seed  inflow_perturbation_amplitude_scale
     inflow_perturbation_faces  target_cfl  target_hcfl  max_step_increase_pct
     starting_time_step  starting_time_step_den  max_time_step  max_time_step_den
@@ -659,6 +661,15 @@ word for word. The default build's face never carried WRF's order, so only
 a strict `GPUWM_WRF_EXACT=1` build and the TL/AD move. A periodic x axis
 does not read it. It is not a WRF namelist key; set it in the TOML.
 
+`eps_deng_w_factor` (default `true`; finding FQ16) is a correction to
+WRF-Solar EPS's Deng hook (`multi_perturb = 1`, `pert_deng`,
+`shcu_physics = 5`), per domain on the same terms. WRF's
+`Add_multi_perturb_shcu_perturbations` scales w by `pert_deng_t`
+(`module_shallowcu_driver.F:724`), while the matching Remove divides it by
+`pert_deng_w` (`:760`), so `pert_deng_w` alone never perturbs the w Deng
+reads. With `true` the Add reads `pert_deng_w`; off, and in exact mode, it
+is WRF's word for word. It is not a WRF namelist key; set it in the TOML.
+
 `thompson_lamc_updated_rc` (default `true`; finding FQ7) is a correction to
 the aerosol-aware Thompson's cloud-water balance (`mp_physics = 28` or `38`,
 every `thompson_version`), per domain on the same terms. WRF's
@@ -760,8 +771,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`sf_sfclay_physics = 5` with `mynn_sfclay_variant = "wrf_461"`),
   `kf_capped_downdraft_rain_floor = true`
   (`cu_physics = 1`, `10` or `11`), `diff_metrics_seam_slope = true`
-  (where WRF's mixing package runs on a periodic axis) and
-  `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested).
+  (where WRF's mixing package runs on a periodic axis),
+  `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested)
+  and `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1053,6 +1065,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `kf_capped_downdraft_rain_floor` | Kain-Fritsch eta, KF-CuP and MSKF (`cu_physics = 1, 10, 11`) | FQ11 | the capped downdraft's rain flux `TRPPT - TDER` is floored at zero, so `RAINCV` is never negative |
 | `diff_metrics_seam_slope` | WRF's mixing package on a periodic axis | FQ12 | the top w level's coordinate slope at a periodic seam is filled like every other column's, not left at zero |
 | `pd_adv_west_courant` | positive-definite transport (`moist_adv_opt = 1`) on a specified or nested domain | FQ13 | the second-order west face forms its Courant number as `ru*dt/dx/mu`, as every other face does, not `(ru/mu)*dt/dx` |
+| `eps_deng_w_factor` | WRF-Solar EPS `pert_deng` with Deng's shallow cumulus (`shcu_physics = 5`) | FQ16 | the Add scales the w Deng reads by `pert_deng_w`, the factor its Remove divides by, not `pert_deng_t` |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.
@@ -1501,7 +1514,7 @@ stale. SST skin and mixed-layer ocean evolution belong to their separate ports.
 | `kfeta_trigger` | 1 | KF-eta trigger: 1 vertical velocity; 2 moisture-advection temperature perturbations; 3 relative humidity. Values 2/3 require `cu_physics=1`; other cumulus schemes do not consume them. Trigger 2 retains the real RQVFTEN forcing and adds its native horizontal/vertical prepass (`phys/module_cu_kfeta.F:254-398,991-1017`) |
 | `interp_method_type` | 2 | SINT nest interpolation only |
 | `input_from_file` | .true. | per-domain real init is the T branch |
-| `&stoch` selectors (`sppt`, `skebs`, `spp`, `spp_conv`, `spp_pbl`, `spp_lsm`) | 0 | connected consumers run with `uncalibrated spread, WRF default amplitudes` in logs and receipts; SPP requires GF, WRF MYNN or RUC as appropriate. All-off controls preserve ordinary forecast bytes. `rand_perturb`, `multi_perturb`, boundary and `pert_*` switches refuse because their missing runtime consumers would leave requested fields unperturbed. The ensemble also accepts `perturbation = {kind = "uniform-wind", amplitude = 0.5}` in m/s, labelled as an illustrative engine IC amplitude. See [stochastic import](../ensemble-wrf-stochastic-import.md) |
+| `&stoch` selectors (`sppt`, `skebs`, `spp`, `spp_conv`, `spp_pbl`, `spp_lsm`) | 0 | connected consumers run with `uncalibrated spread, WRF default amplitudes` in logs and receipts; SPP requires GF, WRF MYNN or RUC as appropriate. All-off controls preserve ordinary forecast bytes. `rand_perturb` and the boundary switches refuse because their missing runtime consumers would leave requested fields unperturbed. WRF-Solar EPS (`multi_perturb = 1` with `pert_farms`, `pert_deng`, `pert_thom`, `pert_cld3`, `pert_mynn`, `pert_noah` and their factors) imports to `[shared]` keys; each switch needs its scheme (`swint_opt = 2`, `shcu_physics = 5`, `mp_physics = 8/28`, `icloud = 3`, `bl_pbl_physics = 5`, `sf_surface_physics = 2` without `sf_surface_mosaic`) and is refused by name otherwise. Member `m` runs `nens = cfg.nens + m`. The ensemble also accepts `perturbation = {kind = "uniform-wind", amplitude = 0.5}` in m/s, labelled as an illustrative engine IC amplitude. See [stochastic import](../ensemble-wrf-stochastic-import.md) |
 
 KF's trigger is global across a domain tree. The planner offers
 `thompson-mp8-ysu-mm5-noah-kf-trigger2-rte-rrtmgp-v1` and

@@ -360,6 +360,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # The PD transport's west-face Courant order (FQ13), on the same terms:
     # a [shared] value reaches the moist_adv_opt = 1 domains only.
     "pd_adv_west_courant",
+    # WRF-Solar EPS's Deng w factor (FQ16), on the same terms: a [shared]
+    # value reaches the shcu_physics = 5 domains only.
+    "eps_deng_w_factor",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -476,6 +479,9 @@ _DOMAIN_RUN_OVERRIDES = (
     "pert_deng_qc", "pert_deng_t", "pert_deng_w", "pert_thom",
     "pert_thom_qv", "pert_thom_qc", "pert_thom_qi", "pert_thom_qs",
     "pert_thom_ni", "pert_cld3", "pert_cld3_qv", "pert_cld3_t", "spdt",
+    "pert_mynn", "pert_mynn_qv", "pert_mynn_qc", "pert_mynn_t",
+    "pert_mynn_qke", "pert_noah", "pert_noah_qv", "pert_noah_t",
+    "pert_noah_smois", "pert_noah_tslb",
     # LES-nest inflow seeding (P3): per-domain because the mechanism IS
     # per-edge -- it perturbs one child's rolling nest-boundary tables,
     # validate_run_config refuses it on a non-nested domain, and like
@@ -4542,6 +4548,14 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("moist_adv_opt",
                     shared.get("moist_adv_opt", RunConfig.moist_adv_opt))) == 1
         for dom in domain_tables)
+    # WRF-Solar EPS's Deng w factor is read only where Deng runs
+    # (shcu_physics = 5), on the same terms.
+    tree_runs_deng = any(
+        physics_mode.settings.get(
+            "shcu_physics",
+            dom.get("shcu_physics",
+                    shared.get("shcu_physics", RunConfig.shcu_physics))) == 5
+        for dom in domain_tables)
     # The same rule for the Grell-family keys.  clos_choice and ishallow
     # are read only where cu_physics = 3, and the wizard writes them in
     # [shared]; on a tree whose cumulus-off child sits under a
@@ -5201,6 +5215,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("moist_adv_opt", RunConfig.moist_adv_opt) != 1
                 and "pd_adv_west_courant" not in dom):
             kw["pd_adv_west_courant"] = False
+        if (tree_runs_deng
+                and kw.get("shcu_physics", RunConfig.shcu_physics) != 5
+                and "eps_deng_w_factor" not in dom):
+            kw["eps_deng_w_factor"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -6588,7 +6606,7 @@ def _public_config_value(value):
             # to radiation, the solar diagnostics, use_theta_m and
             # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
             # stays and binds.
-            from woof.config import (MULTI_PERTURB_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
+            from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
                                      OBSTACLE_RUN_DEFAULTS)
             for name, default in (("rrtmg_spectral_output", "none"),
                                   ("radtran_wavelengths", ()),
@@ -6603,7 +6621,7 @@ def _public_config_value(value):
                                   ("cu_rad_feedback", False),
                                   ("solar_diagnostics", 0),
                                   ("use_theta_m", 0), ("do_avgflx_em", 0),
-                                  *MULTI_PERTURB_RUN_DEFAULTS.items(),
+                                  *MULTI_PERTURB_ALL_RUN_DEFAULTS.items(),
                                   ("madwrf_opt", 0), ("madwrf_dt_relax", 60.0),
                                   ("madwrf_dt_nudge", 60.0), ("madwrf_cldinit", 0),
                                   ("gf_deep_rain_evaporation_booking", False),
@@ -6629,6 +6647,7 @@ def _public_config_value(value):
                                   ("mynn_sfclay_q2_land_cap", False),
                                   ("noah_snow_series_conductivity", False),
                                   ("pd_adv_west_courant", False),
+                                  ("eps_deng_w_factor", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)

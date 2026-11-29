@@ -168,7 +168,8 @@ def test_the_docs_list_every_correction():
 # --- exact mode turns every correction off -------------------------------
 
 def _base(**kw):
-    return RunConfig(nx=8, ny=8, nz=12, dx=3000.0, dy=3000.0, ztop=12000.0, dt=10.0, run_seconds=60.0, **kw)
+    kw = {"nx": 8, "ny": 8, **kw}
+    return RunConfig(nz=12, dx=3000.0, dy=3000.0, ztop=12000.0, dt=10.0, run_seconds=60.0, **kw)
 
 
 #: one run per WRF-route correction, selecting the scheme it corrects
@@ -186,6 +187,8 @@ _WRF_SCHEMES = {
     "diff_metrics_seam_slope": dict(diff_opt=2, km_opt=2),
     "mynn_sfclay_q2_land_cap": dict(bl_pbl_physics=5, sf_sfclay_physics=5),
     "pd_adv_west_courant": dict(moist_adv_opt=1, moist=True, specified=True),
+    "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
+                              multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }
 
 

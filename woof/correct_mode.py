@@ -102,7 +102,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -172,6 +172,14 @@ FQ13 WRF's advect_scalar_pd (moist_adv_opt = 1) forms the Courant number of
      there (``pd_adv_west_courant``).  Inert on a periodic x axis; the
      default build's face never carried WRF's order, so the words it moves
      are a strict build's and the WRFPLUS PD TL/AD's.
+FQ16 WRF-Solar EPS's Deng hook (multi_perturb = 1, pert_deng) multiplies w
+     by (1 + perts_w*pert_deng_t), the theta factor
+     (module_shallowcu_driver.F:724), and divides it by (1 +
+     perts_w*pert_deng_w) on the way out (:760), so pert_deng_w does not set
+     the perturbation Deng sees and unequal factors leave w scaled.  The key
+     perturbs w with pert_deng_w both ways (``eps_deng_w_factor``).  Read
+     only where pert_deng runs.  (FQ14 and FQ15 are MPAS-Ocean's and
+     WDM7's.)
 
 WHICH SCHEMES CARRY EACH FINDING is data too (:attr:`Correction.carriers`),
 separate from which schemes a key corrects (:data:`KEY_SCOPE`).  A domain
@@ -438,6 +446,15 @@ CORRECTIONS: tuple[Correction, ...] = (
             "ru*dt/dx/mu, not WRF's (ru/mu)*dt/dx"),
         carriers=(("moist_adv_opt", (1,)),),
     ),
+    Correction(
+        finding="FQ16",
+        keys=("eps_deng_w_factor",),
+        summary=(
+            "WRF-Solar EPS's Deng hook perturbs w with pert_deng_w on the way "
+            "in, as it divides on the way out, not with the theta factor "
+            "pert_deng_t"),
+        carriers=(("shcu_physics", (5,)),),
+    ),
 )
 
 #: Finding -> ``(selector, absent value, values)``: a carrier that is a
@@ -520,6 +537,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "diff_metrics_seam_slope": ("diff_opt", (1, 2)),
     # FQ13: advect_scalar_pd, the positive-definite moisture transport.
     "pd_adv_west_courant": ("moist_adv_opt", (1,)),
+    # FQ16: WRF-Solar EPS's Deng hook (read under pert_deng, KEY_READ_WHEN).
+    "eps_deng_w_factor": ("shcu_physics", (5,)),
 }
 
 #: A launch setting, not a RunConfig field, that :data:`KEY_UNREAD` reads
@@ -629,10 +648,21 @@ def _pd_west_courant_read(values: Mapping) -> bool:
     return bool(view.specified or view.nested) and not (view.open_x or view.open_y)
 
 
+def _eps_deng_read(values: Mapping) -> bool:
+    """FQ16 is read where WRF-Solar EPS wraps Deng: multi_perturb = 1 with
+    pert_deng."""
+    view = _FieldView(values)
+    try:
+        return int(view.multi_perturb or 0) == 1 and bool(view.pert_deng)
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"diff_metrics_seam_slope": _diff_metrics_seam_read,
-                 "pd_adv_west_courant": _pd_west_courant_read}
+                 "pd_adv_west_courant": _pd_west_courant_read,
+                 "eps_deng_w_factor": _eps_deng_read}
 
 
 def _selector_int(selector: str, values: Mapping) -> int:
@@ -672,8 +702,8 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's and FQ13's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS)))
+    # FQ12's, FQ13's and FQ16's read predicates (KEY_READ_WHEN)
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng"]))
 
 
 def launch_values(cfg) -> dict:

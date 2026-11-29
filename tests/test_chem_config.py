@@ -10,7 +10,7 @@ import dataclasses
 
 import pytest
 
-from woof.config import MULTI_PERTURB_RUN_DEFAULTS
+from woof.config import MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS, MULTI_PERTURB_RUN_DEFAULTS
 NEW_TAIL = [*MULTI_PERTURB_RUN_DEFAULTS]
 
 from woof.config import (RunConfig, load_config, validate_chem_config,
@@ -193,7 +193,8 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "pd_adv_west_courant", "obstacle_heat_opt",
             "obstacle_wall_temperature", "obstacle_roof_temperature",
             "mu_relax_generation", "diffusion_generation",
-            "boulac_generation"]
+            "boulac_generation", *MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS,
+            "eps_deng_w_factor"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

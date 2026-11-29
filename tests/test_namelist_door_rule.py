@@ -441,11 +441,8 @@ def test_dfi_off_keeps_its_companions_out_of_forecast_identity(tmp_path):
     ("rand_perturb = 1, 1,", "RAND_PERT random-pattern array"),
     ("perturb_bdy = 1,", "lateral boundary tendencies of U, V and T"),
     ("perturb_chem_bdy = 1,", "lateral boundaries of chemical tracers"),
-    # WRF-Solar EPS's MYNN and Noah hooks; multi_perturb and the FARMS,
-    # Deng, Thompson and icloud = 3 hooks are ported
-    # (tests/test_wrfsolar_eps_import.py).
-    ("pert_mynn = .true., .true.,", "MYNN's qv, qc, theta and qke"),
-    ("pert_noah = .true., .true.,", "Noah's qv, theta, soil moisture"),
+    # WRF-Solar EPS's multi_perturb and every pert_<scheme> hook are ported
+    # (woof/core/wrfsolar_eps.py), so none of them is refused here.
 ])
 def test_unconsumed_stochastic_selector_names_the_lost_operation(
         tmp_path, line, operation):
