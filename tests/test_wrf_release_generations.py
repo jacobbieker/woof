@@ -24,8 +24,13 @@ from woof.namelist_import import (WRF_RELEASE_GENERATIONS,
 from woof.verify_exact.replay import WRF_461_REFERENCE_GENERATIONS
 
 WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
-           "urban_water_balance": "wrf_471", "noahmp_snow_age": "wrf_461",
-           "cu_gf_version": "wrf_461"}
+           "shinhong_version": "wrf_461",
+           "urban_water_balance": "wrf_471", "ntu_version": "wrf_471",
+           "udm_version": "wrf_471", "noahmp_snow_age": "wrf_461",
+           "cu_gf_version": "wrf_461", "gwdo_version": "wrf_471",
+           "windfarm_fitch_version": "wrf_471",
+           "mu_relax_generation": "wrf_471",
+           "diffusion_generation": "wrf_471"}
 
 
 @pytest.mark.parametrize("version, expected", [
@@ -45,8 +50,8 @@ def test_a_release_names_the_generations_its_code_runs(version, expected):
 
 
 def test_the_replay_table_and_the_release_table_agree_on_461():
-    """The verify-exact replay pinned these four by hand; the importer
-    now derives the same four from the release."""
+    """The verify-exact replay pins these by hand; the importer derives
+    the same keys from the release."""
     assert wrf_release_generations("4.6.1") == WRF_461_REFERENCE_GENERATIONS
     assert {row[0] for row in WRF_RELEASE_GENERATIONS} == set(WRF_461)
 

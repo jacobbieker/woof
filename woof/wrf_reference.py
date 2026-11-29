@@ -150,9 +150,9 @@ def wrf_reference_receipt(cfg) -> dict:
     ``wrf_reference`` names the newest reference whose every generation
     row ``cfg`` runs, or ``"custom"`` when the keys mix releases;
     ``scheme_generations`` lists the keys themselves.  When the keys match
-    more than one reference (4.8.1 and 4.8.0 have the same generation rows
-    until a 4.8.1 family lands its row), ``wrf_reference_matches`` lists
-    every one, newest first, so a run pinned to 4.8.0 is still named.
+    more than one reference (two releases with the same generation rows),
+    ``wrf_reference_matches`` lists every one, newest first.  4.8.1 and
+    4.8.0 differ in ``mu_relax_generation`` and ``diffusion_generation``.
     """
     from dataclasses import fields
 
