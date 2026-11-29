@@ -7477,7 +7477,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "5d0d2a8379420ab36056470b79b686661fe142dd8ded237cc7209d356557897f"
+    "sha256": "b9242895991635190719da937af4ec8045741a5793dcebc0ab87fe92876de90b"
    },
    {
     "file": "woof/core/kernels/__init__.py",
