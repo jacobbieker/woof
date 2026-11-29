@@ -2253,8 +2253,13 @@ FROZEN_MODULE_DIGESTS = {
         '0eab875d9757311f1bbed3b66b28e067535e1eec8fd30bdbb93d8e05ee746042',
         '1bcf40d8a40da3e754abd72fc2a6f2579caffa61c24856ccb46359b9592e2ca4'),
     'uh_diag': (
-        'cbfc98e8d025a4511fd7f8a41ca4bd163c261da4a48dec22bb979ec5a496b14e',
-        '9dc88c6e14b2aaaa4249a9f844dc231f105431623375c988a2894e322de2f3ea'),
+        # RE-FROZEN 2026-11-28 for uh_edge_copies (one launch for the x-then-y
+        # boundary copies of up to four running maxima).  Reading: an added
+        # kernel only, every existing kernel's text unchanged; its words equal
+        # the slice copies (tests/test_stage_face_masses.py).
+        # Previously cbfc98e8/9dc88c6e.
+        '0eea37b07cbd6a16e721546d0301a193504183d3cc929338373f4332b14ba7c8',
+        '51b5e7a518f769ef9c860b5a4e03cb40c144446aede54c0b3e8816ad13f34b73'),
     'vert_interp': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,

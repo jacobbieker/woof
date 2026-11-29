@@ -3305,7 +3305,7 @@
    },
    {
     "file": "woof/core/kernels/face_mass.cu",
-    "sha256": "e68a95a475c3b2b958cf0e40805537bac5c0c075600b2b2ef81dae4261010ec0"
+    "sha256": "0a941cd1349c19b947148691625a7d962660a772630004dc9521b6b2bacf145e"
    },
    {
     "file": "woof/core/kernels/farms.cu",
@@ -4909,7 +4909,7 @@
    },
    {
     "file": "woof/core/kernels/uh_diag.cu",
-    "sha256": "cbfc98e8d025a4511fd7f8a41ca4bd163c261da4a48dec22bb979ec5a496b14e"
+    "sha256": "0eea37b07cbd6a16e721546d0301a193504183d3cc929338373f4332b14ba7c8"
    },
    {
     "file": "woof/core/kernels/upper_wind_limiter.cu",
@@ -15330,7 +15330,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "506efbce8528e1c4a3fd5022fe9b831d78d66abc9a28ca9d7a6bd0af9dcd229a"
+   "source_sha256": "8c22f9a1a5aae26e6018e498db033f5468cd9484c54f30fb916cbb944b8a104d"
   },
   "kernels:farms": {
    "assessment": "static_diagnostic_only",
@@ -27222,7 +27222,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "9dc88c6e14b2aaaa4249a9f844dc231f105431623375c988a2894e322de2f3ea"
+   "source_sha256": "51b5e7a518f769ef9c860b5a4e03cb40c144446aede54c0b3e8816ad13f34b73"
   },
   "kernels:upper_wind_limiter": {
    "assessment": "static_diagnostic_only",

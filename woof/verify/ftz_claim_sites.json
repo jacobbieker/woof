@@ -19918,7 +19918,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2344,
+      "line": 2349,
       "kind": "prose",
       "anchor": "# columns whose WRF words are subnormal.  Previously 0028b0c2/d6798c07",
       "anchor_sha256": "2273552ce8c301938067130e83c1fde912e3fbce040eb3053f36ad2882d078e0",
@@ -19929,7 +19929,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2435,
+      "line": 2440,
       "kind": "prose",
       "anchor": "# number: the registry and the FTZ claim census cite them).  Reading:",
       "anchor_sha256": "4a90007bd681f41f447080bf160abb38d140001fc74d06e1c068d6c1b24682f2",
@@ -19940,7 +19940,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2437,
+      "line": 2442,
       "kind": "prose",
       "anchor": "# and after (compute_120 and compute_89, -std=c++17 -ftz=true, the",
       "anchor_sha256": "912c01b4eba12ceb0b9a38e7e12f2d6be4678c197ef8beb37531d3bad6e96fda",
@@ -19951,7 +19951,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2446,
+      "line": 2451,
       "kind": "prose",
       "anchor": "# (ysu_topo.cuh), because sm_120 DAZes a positive subnormal br in a",
       "anchor_sha256": "95213682b1f4ff47858a38971c980c067c00293727981d421601d9355547e059",
@@ -19962,7 +19962,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2468,
+      "line": 2473,
       "kind": "prose",
       "anchor": "# 11 FTZ-flushed subnormal tendencies; the BEP table and the topo_wind",
       "anchor_sha256": "1f3263dcf2348d5c9cc210e13e4f0207ed41f6aadff8aae306ad531d26843353",
@@ -19973,7 +19973,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3548,
+      "line": 3553,
       "kind": "prose",
       "anchor": "\"mynn_surface\": (\"mynn_libm.cuh\", \"surface_subnormal.cuh\"),",
       "anchor_sha256": "24b08eabb0e45d67c39c2086348cd5c3537c319c8eafd2b64b5f5d177974101b",
