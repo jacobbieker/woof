@@ -43,6 +43,7 @@ read_input, write_output = _io.read_input, _io.write_output
 
 
 def run(inp: Path, out: Path, version: str = "wrf_461") -> dict:
+    import woof  # noqa: F401  (a non-CUDA backend owns `import cupy`)
     import cupy as cp
     from woof.wrf_exact import ENABLED, install
     install()

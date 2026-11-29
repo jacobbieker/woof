@@ -10,6 +10,7 @@ import os
 import sys
 os.environ["GPUWM_WRF_EXACT"]="1"
 os.environ["GPUWM_NUMERICS"]="strict"
+import woof  # noqa: F401  (a non-CUDA backend owns `import cupy`)
 import cupy as cp
 import numpy as np
 from woof.core.kernels import _preamble,kernel_local_size_bytes

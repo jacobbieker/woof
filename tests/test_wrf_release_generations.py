@@ -31,7 +31,8 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
            "windfarm_fitch_version": "wrf_471",
            "mu_relax_generation": "wrf_471",
            "diffusion_generation": "wrf_471",
-           "boulac_generation": "wrf_471"}
+           "boulac_generation": "wrf_471",
+           "wdm7_version": "wrf_461"}
 
 
 @pytest.mark.parametrize("version, expected", [
