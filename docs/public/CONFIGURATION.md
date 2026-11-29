@@ -1019,6 +1019,41 @@ runs through `woof go --wrfinput CASE --outdir OUTPUT`; see the
 [GBM oracle and replay guide](../../tools/gbmpbl_wrf461_oracle/README.md)
 for the retained proof and the limits of the forecast evidence.
 
+#### Solar sites on hex
+
+On hex, `swint_opt` is a `--physics` key of WOOF's physics (`woof hex
+forecast --physics swint_opt=1`). It is an engine setting, so it moves the
+selection onto the engine's generic column seam, whose `PhysicsDriver`
+builds the same swint carrier the WRF-like core does on the mesh's
+columns. The seam's per-step SWDOWN, SWDDIR, SWDDNI, SWDDIF and GSW are
+bitwise the WRF route's on the same inputs
+(`tests/test_hex_solar_gpu.py`). Two more `--physics` keys belong to hex
+and are never handed to the engine:
+
+| key | default | values | meaning |
+|---|---|---|---|
+| `solar_sites` | off | a PV-system CSV path | the `[output] solar_sites` window and its `solar_d01_<time>.nc` sidecar on the mesh's cells (see [OUTPUT-VARIABLES.md](OUTPUT-VARIABLES.md#solar-site-pv-power-non-wrf)) |
+| `solar_history` | 0 | 0, 1 | 1 adds `swddir`, `coszr` and `swdownc` to every history frame |
+
+Both need the generic seam. With no engine setting in the selection they
+are refused by name, and the refusal names `swint_opt` as the remedy. The
+MPAS suite route (`--physics-backend mpasphys`), same-host multi-card runs
+and local time stepping refuse them too. The `woof hex regional` rows
+`solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
+variable-resolution cut centred on the point:
+- Thompson microphysics;
+- MYNN-EDMF with its subgrid clouds handed to radiation;
+- Noah-MP;
+- RTE+RRTMGP every 300 s on the 1 km row and every 540 s on the 3 km row;
+- `swint_opt = 1`, `solar_history = 1` and no cumulus.
+
+Each row needs `--forecast-arg=--physics=solar_sites=/abs/sites.csv`:
+
+```
+woof hex regional --row solarfarm-3km --point 35.00,-106.00 --cycle 2026-06-21T00 \
+    --forecast-arg=--physics=solar_sites=/abs/sites.csv
+```
+
 ### Correct mode (`[shared]`)
 
 Correct mode is the default. It fixes defects that WRF itself carries

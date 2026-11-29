@@ -1244,6 +1244,12 @@ Notes on the 1.1.7 sync:
   `[output] solar_sites = "sites.csv"` runs it inside a forecast: every step
   gathers the model's GHI/DNI/DHI and weather at each site, and each history
   write adds a `solar_d0N_<time>.nc` sidecar of per-site and farm power.
+  On hex, `--physics solar_sites=FILE` writes the same sidecar from the
+  mesh's cells, and `--physics swint_opt=1` runs WRF's every-step shortwave
+  on the generic column seam, bitwise the WRF route's on the same inputs.
+  `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
+  history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+  run WRF-Solar's physics on a variable-resolution mesh.
 - **ERA5-style names in the Icechunk store.** `--output-format icechunk`
   names a new store's arrays as planetary-datasets names its stores
   (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`

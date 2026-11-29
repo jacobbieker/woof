@@ -519,6 +519,10 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         refusal = mpas_route_refusal(named)
         if refusal is not None:
             raise ValueError(refusal)
+        from ..solar_sites import mpas_route_refusal as solar_route_refusal
+        refusal = solar_route_refusal(named)
+        if refusal is not None:
+            raise ValueError(refusal)
     spacewx = {}
     from . import mmm_version as _mmm
     mmm_explicit = {}
