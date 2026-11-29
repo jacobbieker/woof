@@ -1529,6 +1529,7 @@ Notes on the 1.1.7 sync:
   from the bound GLSEA/ERA5 lake state as hex R1 does. It is refused with SST updates, OML, restarts, checkpoints, moving regions and
   multi-rank or LTS runs
   ([mpas-physics-seam.md](components/hex/docs/manual/mpas-physics-seam.md)).
+- **Irradiance verification against NREL NSRDB.** `woof solar nsrdb` reads 10-minute GHI/DNI/DHI and clear-sky series at sites from the public source.coop Icechunk store (anonymous, no download of whole files), and `woof solar score` scores a model series (instant or interval-mean) with bias/MAE/RMSE, correlation, ramps and skill against smart persistence ([solar-products.md](docs/solar-products.md)). Observations only; the NSRDB 10-minute timestamp convention is inferred, not stated by NREL.
 - **Space weather (opt-in, beyond WRF/MPAS).** `solar_tsi_opt = 1` drives
   every shortwave scheme with a time-varying total solar irradiance (the NOAA
   NRLSSI2 CDR with `solar_tsi_source = "nrlssi2"`, or your own CSV/netCDF)
