@@ -6979,7 +6979,7 @@
    },
    {
     "file": "woof/hex/obstacles.py",
-    "sha256": "bfa53f5abddaeb0841f9c77c29c9e3141eb72e89d74c7a337a63bf1e2d3f6286"
+    "sha256": "8744f155fe5cae8bedfb85e84e1d250c6f7b9455abc2cd159a5861dc860b7b87"
    },
    {
     "file": "woof/hex/ocean_mixed_layer.py",

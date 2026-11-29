@@ -164,13 +164,16 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 
 | option | what it does |
 |---|---|
+| `--bbox LON_MIN,LAT_MIN,LON_MAX,LAT_MAX` | --hex-mesh: only cells inside this lon/lat box get buildings (required on a global mesh) |
 | `--cache DIR` | GEM-15 and Overture cache root (default: the high-resolution terrain cache) |
 | `--default-height M` | height of footprints with no height, storeys or GEM-15 value (default: such footprints are left out) |
 | `--domain N` | 1-based domain number (default: the innermost, the last one in the namelist) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--footprints PATH[:SOURCE]` | footprint file (GeoJSON or GeoParquet) and its source, one of gem15-ndsm, google-open-buildings, microsoft, osm, overture, user (default user); repeat for more files |
+| `--hex-mesh GRID` | build the (1, nCells) product of a hex (MPAS) mesh instead: the grid file the forecast reads; pass the Earth-scaled static with --hex-static. A limited-area mesh (bdyMaskCell > 0 rings) builds over its interior and keeps the boundary rings free; a global mesh needs --bbox. Name the product in --obstacle-file |
+| `--hex-static STATIC` | the mesh's static file, overlaid on --hex-mesh as the forecast does (its Earth-scaled metrics) |
 | `--min-area M2` | GEM-15 alone: drop nDSM objects smaller than this (default 200) |
-| `--namelist NAMELIST_WPS` | WPS namelist whose domain gets the product |
+| `--namelist NAMELIST_WPS` | WPS namelist whose domain gets the product (one of --namelist and --hex-mesh) |
 | `--no-gem15` | do not read GEM-15: heights then come from the footprints' own attributes or storeys only |
 | `--no-overture-parts, --overture-parts` | with --overture, also fetch Overture's building_part rows and let them replace the building rows beneath them, so towers keep setbacks, crowns and spires (default: on with --overture; --no-overture-parts keeps the buildings-only product) |
 | `--offline` | read GEM-15 and Overture from the cache only |

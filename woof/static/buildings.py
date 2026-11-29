@@ -1259,6 +1259,47 @@ def aggregate(rasters: Iterable[HeightRaster], grid, *,
                         if getattr(grid, "mesh_identity", None) else {})))
 
 
+_CELL_FIELDS = ("sampled_area", "lambda_p", "mean_height", "std_height",
+                "lambda_b", "frontal_x", "frontal_y", "frontal_d45",
+                "frontal_d135", "hi", "bldg_hist", "bldg_hbin")
+
+
+def scatter_cells(morph: BuildingMorphology, index, n_cells: int, *,
+                  receipt: dict | None = None) -> BuildingMorphology:
+    """A hex product on the cells ``index`` (a subset's own order) placed
+    into an ``(1, n_cells)`` product, zero (no ground sampled, no building)
+    on every other cell.  ``receipt`` entries replace the product's own."""
+    index = np.asarray(index, np.int64)
+    if morph.shape != (1, index.size):
+        raise ValueError(f"product {morph.shape} is not one row of the "
+                         f"{index.size} cells it is placed on")
+    out = {}
+    for name in _CELL_FIELDS:
+        a = getattr(morph, name)
+        full = np.zeros(a.shape[:-1] + (n_cells,), a.dtype)
+        full[..., index] = a[..., :]
+        out[name] = full
+    return BuildingMorphology(**out, bin_edges=morph.bin_edges,
+                              sources=morph.sources,
+                              receipt=dict(morph.receipt, **(receipt or {})))
+
+
+def clear_cells(morph: BuildingMorphology, clear) -> BuildingMorphology:
+    """``morph`` with every cell where ``clear`` ((1, nCells) or (nCells,)
+    bool) set back to nothing sampled, no building."""
+    clear = np.asarray(clear, bool).reshape(1, -1)
+    if clear.shape != morph.shape:
+        raise ValueError(f"mask {clear.shape} does not fit product {morph.shape}")
+    out = {}
+    for name in _CELL_FIELDS:
+        a = getattr(morph, name).copy()
+        a[..., clear[0]] = 0
+        out[name] = a
+    return BuildingMorphology(**out, bin_edges=morph.bin_edges,
+                              sources=morph.sources,
+                              receipt=dict(morph.receipt))
+
+
 def urb_param(morph: BuildingMorphology) -> np.ndarray:
     """The (132, ny, nx) NUDAPT URB_PARAM block WRF 4.7.1's real init reads.
 
@@ -1413,7 +1454,8 @@ __all__ = [
     "HI_CLASS_HEIGHTS", "HeightRaster", "LES_BIN_EDGES", "ProjectionGrid",
     "TALL_BIN_EDGES",
     "SCHEMA", "URB_PARAM_INDEX", "URB_PARAM_SIZE", "aggregate",
-    "block_raster", "gem15_building_rasters", "mesh_identity", "ndsm_heights", "parse_wkb",
-    "rasterize_footprints", "read_footprints", "read_product", "urb_param",
+    "block_raster", "clear_cells", "gem15_building_rasters", "mesh_identity", "ndsm_heights", "parse_wkb",
+    "rasterize_footprints", "read_footprints", "read_product", "scatter_cells",
+    "urb_param",
     "utm_raster", "VoronoiGrid", "write_product",
 ]
