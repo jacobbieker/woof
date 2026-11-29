@@ -481,7 +481,8 @@ def test_the_flag_reader_finds_flags_and_not_other_dashes():
     assert _FLAG.findall("woof run C.toml --case-data foo") == \
         ["--case-data"]
     assert _FLAG.findall("--a --b-c") == ["--a", "--b-c"]
-    assert _FLAG.findall("a -- b") == []
+    assert _FLAG.findall("woof var --4dvar") == ["--4dvar"]
+    assert _FLAG.findall("a -- b and --4") == []
     assert _FLAG.findall("value=-3.5 and x--y") == []
 
 
