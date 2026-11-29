@@ -62,9 +62,11 @@ def test_the_481_boulac_records_are_pinned_and_reach_the_branch():
         new = (BOULAC_481 / f"{grid}.rec.bin").read_bytes()
         assert len(old) == len(new)
         assert (old != new) is (grid in BOULAC_REACHED), grid
-        # Every step's inputs are the same words; only outputs move.
+        # The first step's inputs are the same words (later steps carry the
+        # state the sign moved, so only step 1's entry is shared).
         a, b = read_record(FIXTURE_DIR / f"{grid}.rec.bin"), \
             read_record(BOULAC_481 / f"{grid}.rec.bin")
+        assert len(a["steps"]) == len(b["steps"])
         for sa, sb in zip(a["steps"][:1], b["steps"][:1]):
             for key in sa["in"]:
                 assert np.array_equal(sa["in"][key].view(np.uint32),

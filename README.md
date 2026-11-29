@@ -811,7 +811,9 @@ Notes on the 1.1.7 sync:
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
-  oracle word for word; parity tests run in exact mode. Exact mode is a
+  oracle word for word (BouLac and k-epsilon at the default
+  `boulac_generation = "wrf_481"` are WRF 4.8.1's words, which carry ML1's
+  BouLac sign); parity tests run in exact mode. Exact mode is a
   strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
   (WRF route), `--physics-mode exact` (hex door), or
   `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config
