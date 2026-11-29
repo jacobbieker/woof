@@ -135,14 +135,19 @@ def test_a_row_without_the_keys_plans_as_before(tmp_path):
 @pytest.mark.parametrize("name", ROWS)
 def test_the_row_physics_is_the_wrf_standard_on_the_generic_seam(name):
     from woof.hex.physics_default import physics_overrides
-    from woof.hex.physics_suites import parse_override, resolve_physics
+    from woof.hex.physics_suites import PhysicsSelectionRefusal, parse_override, resolve_physics
 
     row, _ = _row(name)
     flags = row["forecast_args"]
     suite = [item.split("=", 1)[1] for item in flags if item.startswith("--physics-suite=")]
     overrides = dict(parse_override(item) for item in
                      physics_overrides([*flags, f"--physics=wind_farms={FARM}"]))
-    resolved = resolve_physics(suite[0], overrides)
+    try:
+        resolved = resolve_physics(suite[0], overrides)
+    except PhysicsSelectionRefusal as error:
+        if "could not be imported" not in str(error):
+            raise
+        pytest.skip("the engine's generic column seam is not importable on this backend")
     assert resolved.seam == "engine"
     engine = dict(resolved.engine_physics)
     assert {key: engine[key] for key in ("mp_physics", "bl_pbl_physics", "sf_sfclay_physics",
