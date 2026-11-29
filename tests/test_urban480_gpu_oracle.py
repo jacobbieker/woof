@@ -74,3 +74,30 @@ def test_full_release_column_words(tmp_path,table,arm):
     result=json.loads(receipt.read_text())
     assert result['words']==result['rows']*77
     assert result['differing_words']==0
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_column_oracle_entry_does_not_grow_the_pointer_cache():
+    """``_run_columns480`` builds fresh device arrays every call; their
+    pointer tables must not accumulate in the address-keyed cache, and the
+    words must not depend on whether a table was cached."""
+    import numpy as np
+    from woof.core import urban_ucm
+    from woof.core.urban_tables import load_urban_params
+    from woof.core.urban_ucm import run_columns
+    root = Path(__file__).resolve().parents[1]
+    params = load_urban_params(1, False, tbl_dir=root / 'woof/data/urban/wrf480',
+                               generation='wrf_480')
+    n = 4
+    inputs = {name: np.full(n, value, np.float32) for name, value in (
+        ('ta', 290.0), ('qa', 0.008), ('ua', 3.0), ('pa', 1000.0), ('declin', 0.1),
+        ('cosz', 0.5), ('xlat', 0.9), ('znt_in', 0.1))}
+    state = {}
+    before = len(urban_ucm._PTR_CACHE)
+    first = run_columns(params, inputs, state)
+    for _ in range(5):
+        again = run_columns(params, inputs, state)
+        for a, b in zip(first[0].values(), again[0].values()):
+            np.testing.assert_array_equal(a, b)
+    assert len(urban_ucm._PTR_CACHE) == before
