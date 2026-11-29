@@ -73,15 +73,29 @@ BOULAC_TKE_COLD_START = 1.0e-4
 BOULAC_DOWN_SIGN_DEFINE = (("BOULAC_DOWN_SIGN", 1),)
 
 
+def boulac_down_sign(cfg) -> bool:
+    """Whether a run's BouLac (8) and k-epsilon (17) kernels compile the
+    fixed downward length sign (:data:`BOULAC_DOWN_SIGN_DEFINE`).
+
+    At ``boulac_generation = "wrf_481"`` (the default) the fixed sign is WRF
+    4.8.1's own arithmetic (wrf-model/WRF PR 2431), so exact mode compiles it
+    as well.  At ``"wrf_471"`` (WRF 4.6.1 to 4.8.0) it is correct-mode ML1's
+    second key, ``pbl_boulac_down_sign``; exact mode keeps WRF's old sign.
+    """
+    return (getattr(cfg, "boulac_generation", "wrf_481") == "wrf_481"
+            or getattr(cfg, "pbl_boulac_down_sign", False) is True)
+
+
 def launch_boulac(columns: Mapping, surface: Mapping, tke, *, dt: float,
                   cp_air: float, g: float, outputs: Mapping | None = None,
                   bep: Mapping | None = None, frc_urb2d=None,
                   idiff: int = 0, down_sign: bool = False) -> dict:
     """Run one BouLac step and return its outputs (allocated if not given).
 
-    ``down_sign`` is correct-mode ML1 (RunConfig.pbl_boulac_down_sign): the
-    downward length's constant-theta branch with the sign of its bbb -> 0
-    limit.  Off (the launcher default) is WRF v4.6.1's arithmetic.
+    ``down_sign`` (:func:`boulac_down_sign`: WRF 4.8.1, or correct-mode
+    ML1 on the older generation) is the downward length's constant-theta
+    branch with the sign of its bbb -> 0 limit.  Off (the launcher default)
+    is WRF v4.6.1 to v4.8.0's arithmetic.
 
     ``tke`` is the carried TKE_PBL column, rewritten in place.  ``bep`` is
     the urban PBL handoff (:data:`BOULAC_BEP_INPUTS`, ``sf_bep`` with nz+1

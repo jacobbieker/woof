@@ -80,3 +80,24 @@ The lane report records the whole forecast, the initial-history handoff
 needed after the shared original input was removed, timing, figures,
 observations and any unfinished qualification. Module replay alone does
 not establish forecast skill or complete qualification.
+
+## WRF 4.8.1 arm
+
+WRF v4.8.1's `module_bl_keps.F` (sha256
+`4a77469d16415ac87ee7edf13bcd139b6afa81e03ebbe3990fd5dabaa8e858d7`) is the
+4.7.1 file with one change. boulac_length's downward constant-theta step
+divides by `beta*(th(iz)-th(izz))` (P2, wrf-model/WRF PR 2431).
+`native_replay.py` accepts either source. `wrf481.sh WRF471 WRF481 BUILD`
+builds the single-call harness from each source, in both variants: the
+original, and the defined copy with ttke and radsum set. It runs every
+entry state through all four. The 4.7.1 harness reproduces the committed
+captures byte for byte. On the seven real entry states, 4.8.1 is
+byte-identical to 4.7.1, because no real column stops in an exactly constant
+layer. `constant_theta.py` writes columns that do stop there, plus a control
+whose columns do not. Those captures are in `tests/data/oracles/keps481`,
+with a manifest. `replay.py --down-sign` grades `boulac_generation =
+"wrf_481"` (`tests/test_boulac_keps_wrf481_parity.py`).
+
+The KEPS zol1 scaling fix of WRF 4.7.1 (`zol1 = zz*min(zol1,-zfmin)`, with
+phim/phih/phieps no longer multiplied by zz) is in `keps.cu` and is graded
+by this lane. It is not in 4.6.1, which is why `keps_wrf461_oracle` differs.

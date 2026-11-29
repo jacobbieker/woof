@@ -796,6 +796,18 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  The 4.8.1 BouLac and k-epsilon fixes P1 and P2 are in. Both PBL schemes
+  (bl_pbl_physics 8 and 17) now use the correct sign for the downward
+  mixing length's last step in a layer of constant theta.
+  `boulac_generation = "wrf_481"` is the default, and `"wrf_471"` keeps
+  the older arithmetic of 4.6.1 to 4.8.0. Inputs from an older real.exe
+  select `"wrf_471"` automatically. This fix was already the second key of
+  correction ML1, `pbl_boulac_down_sign`. So the default words do not move.
+  At `"wrf_481"` the fixed sign is WRF's own arithmetic, so exact mode uses
+  it too, and the key is read only at `"wrf_471"`. MYNN's copy of the
+  routine is unchanged in 4.8.1, so ML1's MYNN key is unchanged. BouLac and
+  k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
+  Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

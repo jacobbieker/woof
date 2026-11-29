@@ -52,7 +52,9 @@ def read_capture(path):
         shape=list(s3), itimestep=step, dt=dt, cp_air=cp_air, g=gravity)
 
 
-def replay(path):
+def replay(path, *, down_sign=False):
+    """``down_sign``: compile WRF 4.8.1's downward length sign (graded
+    against a 4.8.1 capture; RunConfig.boulac_generation = "wrf_481")."""
     import cupy as cp
     from woof.core.keps import keps_step
 
@@ -60,7 +62,9 @@ def replay(path):
     inputs = {k: cp.asarray(v) for k, v in inputs.items()}
     state = {k: cp.asarray(v) for k, v in initial.items()}
     out = keps_step(inputs, state, dt=receipt['dt'], itimestep=receipt['itimestep'],
-                    cp_air=receipt['cp_air'], g=receipt['g'])
+                    cp_air=receipt['cp_air'], g=receipt['g'],
+                    **({'down_sign': True} if down_sign else {}))
+    receipt['down_sign'] = bool(down_sign)
     result = {**out, **state}
     receipt['fields'] = {}
     for name, want in expected.items():
@@ -86,11 +90,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('captures', type=Path, nargs='+')
     parser.add_argument('--receipt', required=True, type=Path)
+    parser.add_argument('--down-sign', action='store_true',
+                        help="WRF 4.8.1's downward length sign (4.8.1 captures)")
     args = parser.parse_args()
     from woof.wrf_exact import ENABLED, compile_receipt
     if not ENABLED:
         parser.error('GPUWM_WRF_EXACT=1 must be set before import')
-    rows = [replay(path) for path in args.captures]
+    rows = [replay(path, down_sign=args.down_sign) for path in args.captures]
     result = dict(schema='gpuwm-keps-wrf471-real-replay-v1', captures=rows,
                   words=sum(row['words'] for row in rows),
                   differing_words=sum(row['differing_words'] for row in rows),

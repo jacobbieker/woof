@@ -192,7 +192,8 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "mynn_sfclay_q2_land_cap", "noah_snow_series_conductivity",
             "pd_adv_west_courant", "obstacle_heat_opt",
             "obstacle_wall_temperature", "obstacle_roof_temperature",
-            "mu_relax_generation", "diffusion_generation"]
+            "mu_relax_generation", "diffusion_generation",
+            "boulac_generation"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

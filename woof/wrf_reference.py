@@ -189,11 +189,11 @@ def wrf_reference_receipt(cfg) -> dict:
 #: column for the i-1/j-1 ghost on a non-periodic edge (dycore.cu's
 #: boundary clamp, lbc_state.cu), which is the copy 4.8.1 now writes.
 #: R2 (diff_opt = 1's mass-weighted v row) and R3 (the three km_opt = 5
-#: fixes) are ported behind ``diffusion_generation``.
+#: fixes) are ported behind ``diffusion_generation``, and P1/P2 (the BouLac
+#: and k-epsilon downward length sign) behind ``boulac_generation``.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
-    "P1/P2": "BouLac and k-epsilon downward length sign (P5a)",
     "P3": "Shin-Hong PBL restructure, MMM-physics 20261118 (P5b)",
     "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
     "P5": "Grell-Devenyi gdinit APR fields on restart (P4)",
