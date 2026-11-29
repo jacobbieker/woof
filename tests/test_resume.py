@@ -202,14 +202,27 @@ def _parse(argv):
     return captured["args"]
 
 
-def test_cli_resume_resolves_then_dispatches_as_run(tmp_path, monkeypatch,
-                                                    capsys):
-    """End-to-end through cli.main up to the (stubbed) run dispatch."""
-    from woof import capabilities
+def _pretend_a_forecast_runtime(monkeypatch):
+    """These tests are about what resume resolves and refuses, not about
+    the card: pass the front-door runtime preflight on any install.
+
+    Both halves of it are answered: the capability check (``cupy`` is
+    installed) and the device check that follows it, which a CPU-only
+    install -- no CuPy, backend ``cpu`` -- would otherwise refuse before
+    the door under test was reached.
+    """
+    from woof import capabilities, forecast_gpu
 
     installed = capabilities.is_installed
     monkeypatch.setattr(capabilities, "is_installed",
                         lambda module: module == "cupy" or installed(module))
+    monkeypatch.setattr(forecast_gpu, "require_forecast_gpu", lambda: None)
+
+
+def test_cli_resume_resolves_then_dispatches_as_run(tmp_path, monkeypatch,
+                                                    capsys):
+    """End-to-end through cli.main up to the (stubbed) run dispatch."""
+    _pretend_a_forecast_runtime(monkeypatch)
     _single(tmp_path, "1974-04-03_13_00_00")
     tree = _tree(tmp_path, "1974-04-03_15_00_00", "abc123",
                  written_mode={"mode": "resident", "shape": [2, 3]})
@@ -951,11 +964,7 @@ def test_the_refusal_names_why_a_child_cannot_be_continued(tmp_path):
 def test_cli_resume_loads_the_config_the_run_recorded(tmp_path, monkeypatch,
                                                       capsys):
     """THE REPORTED INVOCATION, end to end, to the (stubbed) run dispatch."""
-    from woof import capabilities
-
-    installed = capabilities.is_installed
-    monkeypatch.setattr(capabilities, "is_installed",
-                        lambda module: module == "cupy" or installed(module))
+    _pretend_a_forecast_runtime(monkeypatch)
     _single(tmp_path, "1974-04-03_13_00_00")
     install = tmp_path / "install"
     install.mkdir()
@@ -993,11 +1002,7 @@ def test_cli_resume_loads_the_config_the_run_recorded(tmp_path, monkeypatch,
 def test_cli_resume_refuses_a_child_run_directory(tmp_path, monkeypatch,
                                                   capsys):
     """And the run directory is asked before the argument is judged."""
-    from woof import capabilities
-
-    installed = capabilities.is_installed
-    monkeypatch.setattr(capabilities, "is_installed",
-                        lambda module: module == "cupy" or installed(module))
+    _pretend_a_forecast_runtime(monkeypatch)
     outdir = _child_run(tmp_path / "child-run", finished=True, frames=3)
     _single(outdir, "1974-04-03_13_00_00")
 
@@ -1020,6 +1025,7 @@ def test_cli_resume_refuses_a_blown_up_child_that_recorded_no_config(
     the checkpoint resolution, which answered "no gpuwmrst_d*.npz
     checkpoint files" -- true, and not what happened to the run.
     """
+    _pretend_a_forecast_runtime(monkeypatch)
     outdir = _child_run(tmp_path / "child-run", finished=False, frames=1,
                         records_config=False)
     _blown_up_report(outdir)
