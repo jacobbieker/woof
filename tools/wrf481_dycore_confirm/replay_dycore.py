@@ -3,11 +3,13 @@
 Uses the verify-exact door and integrator: real.exe handoff -> resolve_wrfinput_run ->
 exact (every correction key false) -> integrate with history at every step.
 
-    replay_dycore.py ENGINE HANDOFF WORK [MU_RELAX_GENERATION]
+    replay_dycore.py ENGINE HANDOFF WORK [GENERATION]
 
 The door pins the generations from the wrfinput's real.exe release (4.8.1 here, so
-``mu_relax_generation = "wrf_481"``); a fourth argument sets the key, ``wrf_471``
-for the arm faced with native 4.7.1.
+``mu_relax_generation`` and ``diffusion_generation`` are ``"wrf_481"``); a fourth
+argument sets both keys, ``wrf_471`` for the arm faced with native 4.7.1, or
+``KEY=VALUE[,KEY=VALUE]`` sets keys one by one (``diffusion_generation=wrf_471`` alone
+shows R2/R3 change words on the diff_opt 1 and km_opt 5 arms).
 """
 import os, re, sys, time, json
 from pathlib import Path
@@ -38,14 +40,24 @@ def main():
     # real.exe ran with this case's own namelist (Kessler, everything else off), so
     # the door's wrfinput identity check passes; the keys are set again so the run
     # cannot inherit a producer's physics.
-    for key, value in (("mp_physics", 1), ("sf_sfclay_physics", 0), ("sf_surface_physics", 0),
+    # The surface pair follows the case namelist (0/0, or the km_opt 5 arm's 1/1).
+    nml = (handoff / "namelist.input").read_text()
+    def nml_int(key):
+        m = re.search(rf"\b{key}\s*=\s*(\d+)", nml)
+        return int(m.group(1)) if m else 0
+    for key, value in (("mp_physics", 1), ("sf_sfclay_physics", nml_int("sf_sfclay_physics")),
+                       ("sf_surface_physics", nml_int("sf_surface_physics")),
                        ("bl_pbl_physics", 0), ("ra_physics", 0), ("do_radar_ref", 0),
                        ("wrf_rrtmg_compatibility", "none")):
         text = set_toml_key(text, key, value)
     for key in CORRECTION_KEYS:
         text = set_toml_key(text, key, False)
     if generation is not None:
-        text = set_toml_key(text, "mu_relax_generation", generation)
+        # GENERATION, or KEY=VALUE[,KEY=VALUE] to set one key alone.
+        pairs = ([tuple(p.split("=", 1)) for p in generation.split(",")] if "=" in generation
+                 else [(k, generation) for k in ("mu_relax_generation", "diffusion_generation")])
+        for key, value in pairs:
+            text = set_toml_key(text, key, value)
     if text != resolved.toml_text:
         resolved = dataclasses.replace(resolved, toml_text=text,
                                        experiment=build_experiment(tomllib.loads(text), source=f"{handoff}:wrf481"))

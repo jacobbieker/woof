@@ -54,7 +54,8 @@ F1_LANES = {
     "tools/shcu_deng_wrf471_oracle": "4.7.1",
     "tools/smag2d_wrf461_oracle": "4.6.1",
     "tools/smallstep_wrf471_oracle": "4.7.1",
-    "tools/sms3dtke_wrf471_oracle": "4.7.1",
+    # Records both releases since P1c (SMS_WRF_RELEASE=4.8.1, change R3).
+    "tools/sms3dtke_wrf471_oracle": "4.8.1",
     "tools/tke_km2_wrf461_oracle": "4.6.1",
     "tools/tracer_wrf461_oracle": "4.6.1",
     "tools/trajectory_wrf461_oracle": "4.6.1",
@@ -292,7 +293,11 @@ FORCED_HOLD = {
 #: is "built 4.8.1" whatever the routine comparison would say.
 BUILT_481 = {
     "tools/wrf481_dycore_confirm": "native WRF 4.8.1 and 4.7.1 scalar wrf.exe "
-                                   "runs of one real.exe 4.8.1 case (P1b, R1)",
+                                   "runs of one real.exe 4.8.1 case (P1b, R1; "
+                                   "P1c diff_opt 1 and km_opt 5 arms, R2/R3)",
+    "tools/sms3dtke_wrf471_oracle": "a second tile record from byte-unmodified "
+                                    "WRF 4.8.1 (SMS_WRF_RELEASE=4.8.1) beside "
+                                    "the 4.7.1 one, same cases (P1c, R3)",
 }
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")

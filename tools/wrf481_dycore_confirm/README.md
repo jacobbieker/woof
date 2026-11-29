@@ -52,3 +52,36 @@ is a separate engine defect, not a 4.8.1 change.
 Native 4.8.1 and native 4.7.1 differ from frame 1 in MU, U, V, W, PH, T, P, QVAPOR and
 QCLOUD. The remaining non-prognostic differences (P_HYD, PSFC, ALBBCK) and the fields woof
 does not write are the same, word for word, at the `wrf_471` arm and on main.
+
+## P1c arms (R2, R3)
+
+Two more cases on the same real.exe pair and grid; each namelist is the one native WRF ran:
+
+- `namelist-diffopt1.input`: diff_opt 1, km_opt 4 (no khdif/kvdif). This tests R2, the v
+  row's mass term in the 4.8.1 coordinate-surface horizontal mixing
+  (`dyn_em/module_diffusion_em.F` horizontal_diffusion_v_2).
+- `namelist-km5.input`: diff_opt 2, km_opt 5 (SMS-3DTKE), sf_sfclay_physics 1, no land
+  model. This tests R3: the free_atmos_length sign, gamu/gamv zeroed in non-convective
+  columns, and hfxpbl scaled by pth1 once.
+
+`replay_dycore.py`'s GEN sets both `mu_relax_generation` and `diffusion_generation`. A
+`KEY=VALUE[,KEY=VALUE]` form sets one of them alone. 10 steps, history every step, step 45 s.
+
+| arm | CUDA (A6000) | Metal (M-series) |
+|---|---|---|
+| diff_opt 1, `wrf_481` vs native 4.8.1 | 0 of 39,169,020 differ | 0 of 39,169,020 differ |
+| diff_opt 1, `wrf_471` vs native 4.7.1 | 0 of 39,169,020 differ | 0 of 39,169,020 differ |
+| km_opt 5, `wrf_481` vs native 4.8.1 | 0 of 39,169,020 differ | 0 of 39,169,020 differ |
+| km_opt 5, `wrf_471` vs native 4.7.1 | 0 of 39,169,020 differ | 0 of 39,169,020 differ |
+| diff_opt 1, `wrf_481` vs native 4.7.1 (discrimination) | 25,016,940 differ | 25,016,940 differ |
+| km_opt 5, `wrf_481` vs native 4.7.1 (discrimination) | 20,983,799 differ | 20,983,799 differ |
+| diff_opt 1, only `diffusion_generation = wrf_471`, vs native 4.8.1 | 24,653,580 differ | |
+| km_opt 5, only `diffusion_generation = wrf_471`, vs native 4.8.1 | 14,697,977 differ | |
+
+The last two rows keep R1 at 4.8.1 and turn back only R2 or R3. They show that the diffusion
+change, on its own, moves words in each case.
+
+The km_opt 5 case has no PBL scheme and no land model, so a whole-model run does not reach
+every R3 branch. All three branches are covered word for word by the SMS-3DTKE tile record
+taken from byte-unmodified WRF 4.8.1 (`tests/data/oracles/sms3dtke/oracle-v4.8.1.bin`,
+`tests/test_sms3dtke_wrf471_parity.py`).

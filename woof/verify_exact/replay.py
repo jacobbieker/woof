@@ -130,6 +130,7 @@ WRF_461_REFERENCE_GENERATIONS = {
     "gwdo_version": "wrf_471",
     "windfarm_fitch_version": "wrf_471",
     "mu_relax_generation": "wrf_471",
+    "diffusion_generation": "wrf_471",
 }
 
 

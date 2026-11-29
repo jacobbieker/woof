@@ -1040,6 +1040,11 @@ def restart_identity_payload(exp) -> dict:
         if (not (run.get("specified", False) or run.get("nested", False))
                 or run.get("mu_relax_generation", "wrf_471") == "wrf_471"):
             run.pop("mu_relax_generation", None)
+        # WRF 4.8.1's diffusion fixes: absent unless diff_opt = 1 or km_opt
+        # = 5 reads them, and at wrf_471, what every earlier header ran.
+        if (not (run.get("diff_opt", 0) == 1 or run.get("km_opt", 0) == 5)
+                or run.get("diffusion_generation", "wrf_471") == "wrf_471"):
+            run.pop("diffusion_generation", None)
         # Headers before this selector ran TEMPO v3.0.3 (no hail switch).
         if (run.get("mp_physics", 0) != 900
                 or run.get("tempo_version", "v3.0.3") == "v3.0.3"):

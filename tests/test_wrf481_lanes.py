@@ -54,10 +54,11 @@ def test_a_differing_file_of_a_repinned_lane_carries_its_routine_delta():
 
 
 def test_the_dycore_ports_stay_held():
-    # R1-R4 reach these lanes.  R2/R3 wait for P1c (WRF-4.8.1-PLAN.md); the
-    # 4.8.0 whole-model lanes and the 4.7.1 smallstep fixtures keep their
-    # recorded referees, and the R1 evidence is wrf481_dycore_confirm's.
-    for lane in ("tools/smallstep_wrf471_oracle", "tools/sms3dtke_wrf471_oracle",
+    # R1-R4 reach these lanes.  Their fixtures stay the 4.6.1/4.7.1/4.8.0
+    # referees of the selectable older generations; the 4.8.1 evidence for
+    # R1 and R2 is wrf481_dycore_confirm's, and R3 has its own 4.8.1 record
+    # in sms3dtke_wrf471_oracle (built, not held).
+    for lane in ("tools/smallstep_wrf471_oracle",
                  "tools/diffopt1_wrf461_oracle", "tools/wrf_diffopt1_oracle",
                  "tools/wrf480_gate", "tools/wrf480_dycore_confirm"):
         assert LEDGER[lane]["verdict"] == "held", lane

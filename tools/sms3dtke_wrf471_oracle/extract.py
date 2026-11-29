@@ -24,6 +24,7 @@ here.  Every cut's line range and sha256 go to OUT_DIR/cut-receipt.json.
 """
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
@@ -42,8 +43,11 @@ CUTS = (("dyn_em/module_diffusion_em.F", DIFFUSION),
 
 
 def pins():
+    # SMS_WRF_RELEASE=4.8.1 cuts WRF 4.8.1 (change R3) against its own pins.
+    release = os.environ.get("SMS_WRF_RELEASE", "4.7.1")
+    name = {"4.7.1": "wrf471_sha256.txt", "4.8.1": "wrf481_sha256.txt"}[release]
     out = {}
-    for line in (HERE / "wrf471_sha256.txt").read_text().splitlines():
+    for line in (HERE / name).read_text().splitlines():
         digest, rel = line.split("  ", 1)
         out[rel] = digest
     return out
@@ -78,7 +82,7 @@ def main():
         raw = (root / rel).read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         if digest != want[rel]:
-            raise SystemExit(f"{rel} is not WRF v4.7.1 ({digest})")
+            raise SystemExit(f"{rel} is not the pinned WRF v{os.environ.get('SMS_WRF_RELEASE', '4.7.1')} ({digest})")
         receipt["sources"][rel] = digest
         for name in names:
             body, first, last = cut(raw, name)

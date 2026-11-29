@@ -204,6 +204,10 @@ WRF_RELEASE_GENERATIONS = (
     # specified/nested domains: WRF 4.8.1 holds the stage-1 lateral MU
     # relaxation and adds it on every RK stage (solve_em/advance_mu_t).
     ("mu_relax_generation", (4, 8, 1), "wrf_471"),
+    # diff_opt = 1 / km_opt = 5: WRF 4.8.1's v-row column mass and the
+    # three SMS-3DTKE fixes (horizontal_diffusion, free_atmos_length,
+    # nonlocal_flux).
+    ("diffusion_generation", (4, 8, 1), "wrf_471"),
 )
 
 

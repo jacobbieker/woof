@@ -770,9 +770,10 @@ Notes on the 1.1.7 sync:
   dycore, advection, nesting and diffusion oracle lanes, 23 are re-pinned to
   4.8.1 with their fixtures as they are: no routine they exercise differs
   from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
-  built by `python -m tools.wrf481_source.lanes`). One is built new against
-  native 4.8.1 (`tools/wrf481_dycore_confirm`). The other 19 wait for the
-  port that changes their words. Noah-MP 5.2.2 stays excluded on licence
+  built by `python -m tools.wrf481_source.lanes`). Two are built against
+  native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
+  record (`tools/sms3dtke_wrf471_oracle`). The other 18 wait for the port
+  that changes their words. Noah-MP 5.2.2 stays excluded on licence
   grounds.
   The 4.8.1 dycore change R1 is in: on a specified or nested domain, the
   lateral MU relaxation computed on RK stage 1 is now added to the mass
@@ -784,6 +785,17 @@ Notes on the 1.1.7 sync:
   already read the boundary column there. The new lane
   `tools/wrf481_dycore_confirm` is word-exact in exact mode against native
   4.8.1 and 4.7.1 on CUDA and Metal.
+  The 4.8.1 diffusion changes R2 and R3 are in. Under diff_opt 1, the v
+  row of the horizontal mixing now carries the mass term, as u already did.
+  Under km_opt 5 (SMS-3DTKE), three fixes apply: the downward free-atmosphere
+  length uses the right sign, gamu and gamv are zeroed in non-convective
+  columns, and hfxpbl is scaled by pth1 only once.
+  `diffusion_generation = "wrf_481"` is the default, and `"wrf_471"` keeps
+  the older arithmetic. Inputs from an older real.exe select `"wrf_471"`
+  automatically. This changes the words of every diff_opt 1 run and every
+  km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
+  word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
+  taken from byte-unmodified WRF 4.8.1, is word-exact as well.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

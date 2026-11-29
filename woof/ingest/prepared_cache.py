@@ -1282,6 +1282,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF 4.8.1's held lateral MU relaxation: read by the forecast's
     # acoustic mass update alone (ingest/lateral_bc.py).
     "run.mu_relax_generation",
+    # WRF 4.8.1's diffusion fixes: read by the forecast's diff_opt = 1 and
+    # km_opt = 5 kernels alone (core/dycore.py, core/km5.py).
+    "run.diffusion_generation",
     "run.shinhong_nonlocal_flux",
     "run.shinhong_scu_mixing",
     "run.shinhong_ke_dissipation",
