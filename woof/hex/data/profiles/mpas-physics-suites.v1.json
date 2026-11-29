@@ -549,6 +549,26 @@
         "reason": "the lightning flash-rate fields are computed on the column state but no hex history stream writes them and no lightning_inputs are staged, so the flash rates would be computed and discarded",
         "follow_up": "lightning_option=0 on this route; the MPAS-A v8.4.2 suite route writes WRF's flash rates, counts and LPI (&diagnostics config_lightning_option 1-3, woof.hex.mpasdiag.lightning_diag_v842)"
       },
+      "hailcast_opt": {
+        "inactive_values": ["0"],
+        "reason": "the column seam calls the engine's physics, not WRF's end-of-step diagnostics (woof.core.dycore _post_step_diagnostics), and no hex history stream on this route writes the HAILCAST fields, so hail sizes would never be computed: WRF's hail_duration also reads a 3x3 i/j neighbourhood, which a one-row column layout zeroes",
+        "follow_up": "hailcast_opt=0 on this route; the MPAS-A v8.4.2 suite route runs WRF's HAILCAST per cell with the updraft duration over cellsOnCell (&diagnostics config_hailcast_opt, woof.hex.mpasdiag.hailcast_diag_v842)"
+      },
+      "nwp_diagnostics": {
+        "inactive_values": ["0"],
+        "reason": "the column seam calls the engine's physics, not WRF's end-of-step diagnostics (woof.core.dycore _post_step_diagnostics), and no hex history stream on this route writes the nwp_diagnostics maxima, so the request would be accepted and nothing produced",
+        "follow_up": "nwp_diagnostics=0 on this route; the MPAS-A v8.4.2 suite route writes them (&diagnostics config_nwp_diagnostics, woof.hex.mpasdiag.nwp_diag_v842)"
+      },
+      "gsd_diagnostics": {
+        "inactive_values": ["0"],
+        "reason": "the column seam calls the engine's physics, not WRF's end-of-step diagnostics (woof.core.dycore _post_step_diagnostics), and no hex history stream on this route writes the HRRR (GSD) diagnostics, so the request would be accepted and nothing produced",
+        "follow_up": "gsd_diagnostics=0 on this route; on the MPAS-A v8.4.2 suite route &diagnostics config_nwp_diagnostics writes the HRRR fields it carries (REFDM10C_MAX among them), and updraft_helicity_max plus woof.hex.uh_layers the layer helicities"
+      },
+      "afwa_diag_opt": {
+        "inactive_values": ["0"],
+        "reason": "the column seam calls the engine's physics, not WRF's end-of-step diagnostics (woof.core.dycore _post_step_diagnostics), and no hex history stream on this route writes the AFWA fields, so the request would be accepted and nothing produced",
+        "follow_up": "afwa_diag_opt=0 on this route; the MPAS-A v8.4.2 suite route writes them (&diagnostics config_afwa_diag_opt and its sub-options, woof.hex.mpasdiag.afwa_diag_v842)"
+      },
       "spacewx_epp_opt": {
         "inactive_values": ["0"],
         "reason": "the solar-proton NOx/HOx source (woof.spacewx.epp_chem) feeds the RADM2 rows, which hex's chemistry config declares; the column physics is judged before those rows join it, so the key is the chemistry config's, not the physics selection's",

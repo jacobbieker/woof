@@ -973,7 +973,10 @@ Notes on the 1.1.7 sync:
   - severe weather on the MPAS v8.4.2 suite route (R2): lightning
     (`lightning_option = 1, 2, 3, 11`, flash counts, rates and LPI; PR92 on
     Thompson and WSM6, option 11 on Grell-Freitas' deep-cloud top) and
-    HAILCAST.
+    HAILCAST. The WOOF column route (R1) refuses `lightning_option`,
+    `hailcast_opt`, `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt`
+    by name and points at R2, because R1 never runs WRF's end-of-step
+    diagnostics.
     `woof hex products` draws these, the AFWA fields and the PSD hail sizes
     whenever a run writes them (HAILCAST and PSD hail on the renderer's hail
     maps; lightning and AFWA as plain field maps with generic colour scales),

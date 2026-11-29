@@ -31,3 +31,21 @@ def test_every_row_says_why_and_what_runs_instead():
     for key, row in load_table()["refused_settings"]["settings"].items():
         assert row["reason"].strip() and row["follow_up"].strip(), key
         assert ("refused_values" in row) != ("inactive_values" in row), key
+
+
+@pytest.mark.parametrize("key,route", [("hailcast_opt", "hailcast_diag_v842"), ("nwp_diagnostics", "nwp_diag_v842"),
+                                       ("gsd_diagnostics", "uh_layers"), ("afwa_diag_opt", "afwa_diag_v842")])
+@pytest.mark.parametrize("value", ["1", "-1"])
+def test_wrfs_end_of_step_diagnostics_are_refused_on_the_column_route_and_point_at_r2(key, route, value):
+    # The column seam never calls WRF's end-of-step diagnostics and no R1 stream writes them: accepted, they were inert.
+    if key != "hailcast_opt" and value == "-1":
+        pytest.skip("-1 is HAILCAST's automatic selector only")
+    with pytest.raises(PhysicsSelectionRefusal) as caught:
+        resolve_physics("arwen_thompson_column", {key: value})
+    assert key in str(caught.value) and route in str(caught.value)
+
+
+@pytest.mark.parametrize("key", ["hailcast_opt", "nwp_diagnostics", "gsd_diagnostics", "afwa_diag_opt"])
+def test_wrfs_end_of_step_diagnostics_off_passes_on_the_column_route(key):
+    pytest.importorskip("woof.core.mpas_column_suite")
+    resolve_physics("arwen_thompson_column", {key: "0"})
