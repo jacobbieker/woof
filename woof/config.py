@@ -2791,6 +2791,30 @@ class RunConfig:
     obstacle_wall_temperature: float = _config_field(default=0.0, kw_only=True)
     obstacle_roof_temperature: float = _config_field(default=0.0, kw_only=True)
 
+    #: Lateral MU relaxation generation (WRF 4.8.1 change R1: solve_em.F and
+    #: module_small_step_em.F advance_mu_t).  ``wrf_481`` (default): the
+    #: relaxation relax_bdy_dry computes on RK stage 1 is held in its own
+    #: ``mu_relax_tend`` and every RK stage's mass update adds it,
+    #: ``MU + dts*(DMDT + MU_TEND + MU_RELAX_TEND)``, while Omega keeps
+    #: ``MU_TEND`` alone.  ``wrf_471``: WRF 4.7.1 and 4.8.0, where the
+    #: relaxation is folded into ``mu_tend`` on stage 1 only (and so into
+    #: Omega there).  Read only by a specified or nested domain.  Appended
+    #: last, keyword-only; absent from the restart identity at ``wrf_471``
+    #: and on a domain without lateral forcing.
+    mu_relax_generation: str = _config_field(default="wrf_481", kw_only=True)
+
+    #: Diffusion generation (WRF 4.8.1 changes R2 and R3).  ``wrf_481``
+    #: (default): diff_opt = 1's v row weights its meridional coefficients
+    #: by the column mass, ``(c1*MUT+c2)*xkmhd*rdy``
+    #: (module_big_step_utilities_em.F horizontal_diffusion), and km_opt =
+    #: 5 (module_diffusion_em.F) takes free_atmos_length's downward linear
+    #: step as theta(k) - theta(izz), clears GAMU/GAMV in a column that is
+    #: not convective, and scales the entrainment flux by P_NL once.
+    #: ``wrf_471``: WRF 4.7.1 and 4.8.0.  Read only under diff_opt = 1 or
+    #: km_opt = 5.  Appended last, keyword-only; absent from the restart
+    #: identity at ``wrf_471`` and where nothing reads it.
+    diffusion_generation: str = _config_field(default="wrf_481", kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -7344,6 +7368,14 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
                         "WRFV3.9 fork always does)"),
     "solar_generation": (("wrf_480", "wrf_461"),
                          "WRF 4.8 corrected solar phase or WRF 4.6.1 reproduction; unknown phases change COSZEN"),
+    "mu_relax_generation": (("wrf_481", "wrf_471"),
+                            "'wrf_481' (WRF 4.8.1: the stage-1 lateral MU "
+                            "relaxation held and added on every RK stage) "
+                            "or 'wrf_471' (WRF 4.7.1/4.8.0: stage 1 only)"),
+    "diffusion_generation": (("wrf_481", "wrf_471"),
+                             "'wrf_481' (WRF 4.8.1: diff_opt 1's mass-weighted "
+                             "v row and km_opt 5's three fixes) or 'wrf_471' "
+                             "(WRF 4.7.1/4.8.0)"),
     "zadvect_implicit_variant": (("wrf_471", "wrf_legacy"),
                                  "'wrf_471' (module_ieva_em) or "
                                  "'wrf_legacy' (module_advect_em); the "

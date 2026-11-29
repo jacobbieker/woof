@@ -29,6 +29,8 @@ def test_a_held_lane_names_why():
     for lane, row in LEDGER.items():
         if row["verdict"] == "held":
             assert row["exercised_changed_routines"] or row["held_because"], lane
+        elif row["verdict"] == "built 4.8.1":
+            continue
         else:
             assert row["verdict"] == "re-pinned 4.8.1"
             assert not row["exercised_changed_routines"], lane
@@ -52,8 +54,20 @@ def test_a_differing_file_of_a_repinned_lane_carries_its_routine_delta():
 
 
 def test_the_dycore_ports_stay_held():
-    # R1-R4 reach these lanes; they wait for P1b/P1c (WRF-4.8.1-PLAN.md).
-    for lane in ("tools/smallstep_wrf471_oracle", "tools/sms3dtke_wrf471_oracle",
+    # R1-R4 reach these lanes.  Their fixtures stay the 4.6.1/4.7.1/4.8.0
+    # referees of the selectable older generations; the 4.8.1 evidence for
+    # R1 and R2 is wrf481_dycore_confirm's, and R3 has its own 4.8.1 record
+    # in sms3dtke_wrf471_oracle (built, not held).
+    for lane in ("tools/smallstep_wrf471_oracle",
                  "tools/diffopt1_wrf461_oracle", "tools/wrf_diffopt1_oracle",
                  "tools/wrf480_gate", "tools/wrf480_dycore_confirm"):
         assert LEDGER[lane]["verdict"] == "held", lane
+
+
+def test_a_lane_built_at_481_says_against_what():
+    built = {lane for lane, row in LEDGER.items() if row["verdict"] == "built 4.8.1"}
+    assert built == set(lanes.BUILT_481)
+    for lane in built:
+        row = LEDGER[lane]
+        assert row["pin"] == "4.8.1" and row["built_because"], lane
+        assert not row["held_because"] and not row["exercised_changed_routines"], lane

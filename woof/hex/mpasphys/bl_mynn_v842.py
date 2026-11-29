@@ -954,6 +954,11 @@ def _compact_workers(ncol, stride, processors, free_bytes, *, metal):
     import os
     budget = max(64 * stride, free_bytes // 8)
     affordable = max(64, (budget // stride // 64) * 64)
+    if metal:
+        # MLX sizes an array with int32: the arena (workers * stride bytes) stays under 2**31 - 1 elements.  THE
+        # BREAKAGE THIS FIXES: a 28,309-cell, 55-level mesh asked for a 2.8 GB arena and stopped at the first MYNN
+        # call with "past the mlx backend's 2147483647-element limit per allocation".
+        affordable = min(affordable, max(64, ((2**31 - 1) // stride // 64) * 64))
     columns = ((ncol + 63) // 64) * 64
     override = os.environ.get('WOOF_HEX_MYNN_WORKERS_PER_PROCESSOR', '').strip()
     if override:

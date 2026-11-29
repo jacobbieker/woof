@@ -8348,12 +8348,16 @@ def scratch_slot_registry(cfg: RunConfig, *,
         if cfg.cu_physics == 11:
             slots.update(cu_rucuten=m,cu_rvcuten=m)
 
+    from woof.ingest.lateral_bc import MU_RELAX_SLOT, mu_relaxation_held
     if cfg.specified:
         # lateral_bc.py resident attachment: held relax tendencies (:612),
         # Davies weights (:294), the MU boundary frame (:664), and the
         # packed eager forcing tables (:545) when interval count is known.
         slots.update(lbc_relax_u=xs, lbc_relax_v=ys, lbc_relax_theta=m,
                      lbc_relax_phi=fl)
+        if mu_relaxation_held(cfg):
+            # WRF 4.8.1's held MU relaxation (lateral_bc._mu_relaxation_rows).
+            slots[MU_RELAX_SLOT] = s2
         if getattr(cfg, "relax_w", False) and not cfg.nested:
             # The held w relaxation of a specified domain that relaxes w
             # (lateral_bc.apply_state_lateral_boundaries, relax_w).
@@ -8395,6 +8399,9 @@ def scratch_slot_registry(cfg: RunConfig, *,
         # largest field only when horizontal extents exceed nz; retain the
         # true maximum so valid skinny/high-top grids remain capacity-safe.
         slots["lbc_nested_relax"] = _full_field_capacity(cfg)
+        if mu_relaxation_held(cfg):
+            # WRF 4.8.1's held MU relaxation, held across the RK stages.
+            slots[MU_RELAX_SLOT] = s2
         if WRF_EXACT:
             # Strict mode takes WRF's solve_em order on a nest too
             # (dycore._wrf_relaxation_fold: specified OR nested):
@@ -9176,7 +9183,7 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         "next sequential domain can reuse the shared-arena word"),
     ScratchSlotLifetime(
         ("lbc_qv_held", "lbc_nwfa_held", "lbc_nifa_held", "lbc_relax_u", "lbc_relax_v",
-         "lbc_relax_theta", "lbc_relax_phi", "lbc_relax_w"),
+         "lbc_relax_theta", "lbc_relax_phi", "lbc_relax_w", "lbc_relax_mu"),
         "write_before_read",
         "woof/core/moist.py:263-281; woof/ingest/lateral_bc.py:611-628",
         "RK stage 1 captures held tendencies before later stages consume them"),

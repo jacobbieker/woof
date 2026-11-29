@@ -557,6 +557,73 @@ def relax_timescale_seconds(cfg) -> float:
     return float(getattr(cfg, "relax_timescale_s", 0.0) or 0.0)
 
 
+#: The held lateral MU relaxation's scratch slot (WRF 4.8.1 ``mu_relax_tend``).
+MU_RELAX_SLOT = "lbc_relax_mu"
+
+
+def mu_relaxation_held(cfg) -> bool:
+    """Whether this domain holds its stage-1 MU relaxation for every RK stage.
+
+    WRF 4.8.1 (change R1, ``mu_relax_generation = "wrf_481"``): solve_em
+    zeroes ``mu_relax_tend`` on RK stage 1, relax_bdy_dry writes the MU
+    relaxation there instead of into ``mu_tend``, and advance_mu_t adds it
+    to the mass update on all three stages, ``MU + dts*(DMDT + MU_TEND +
+    MU_RELAX_TEND)``, while Omega keeps ``MU_TEND`` alone.  WRF 4.7.1 and
+    4.8.0 (``"wrf_471"``) fold it into ``mu_tend`` on stage 1 only.  Only a
+    specified or nested domain relaxes.
+    """
+    return (bool(getattr(cfg, "specified", False) or getattr(cfg, "nested", False))
+            and getattr(cfg, "mu_relax_generation", "wrf_481") == "wrf_481")
+
+
+def mu_relax_mode(cfg) -> int:
+    """The acoustic mass kernels' ``mu_relax`` flag.
+
+    1 adds the held relaxation (:func:`mu_relaxation_held`); 2 adds WRF
+    4.8.1's ``MU_RELAX_TEND`` where nothing writes it (zero, which still
+    turns a -0 mass tendency into +0); 0 is WRF 4.7.1/4.8.0, which has no
+    third term.
+    """
+    if mu_relaxation_held(cfg):
+        return 1
+    return 2 if getattr(cfg, "mu_relax_generation", "wrf_481") == "wrf_481" else 0
+
+
+def mu_relax_kernel_args(state, cfg) -> tuple:
+    """``(rmu_relax, mu_relax)`` for the acoustic mass kernels.
+
+    The held relaxation where :func:`mu_relax_mode` is 1; else ``rmu_t``
+    as a never-read sentinel (CUDA arguments cannot be null).
+    """
+    mode = mu_relax_mode(cfg)
+    if mode == 1:
+        return state.scratch(state.mup.shape, MU_RELAX_SLOT), np.int32(1)
+    return state.rmu_t, np.int32(mode)
+
+
+def _mu_relaxation_rows(state, cfg, boundary, rk_stage) -> list:
+    """The MU rows of one RK stage's dry lateral boundary work.
+
+    ``wrf_471``: the relaxation goes into ``rmu_t`` on stage 1 only
+    (``relax_bdytend(mu, mu_tend)``).  ``wrf_481``: stage 1 zeroes the held
+    row (solve_em's ``zero_tend2d(mu_relax_tend)``; the interior stays
+    zero for the kernels' all-column read) and relaxes into it, and
+    ``rmu_t`` takes only the specified rows' tendency on every stage.
+    """
+    if not mu_relaxation_held(cfg):
+        return [_RelaxRow("mu", boundary, target=state.rmu_t[None],
+                          apply_relax=(rk_stage == 0))]
+    rows = []
+    if rk_stage == 0:
+        held = state.scratch(state.mup.shape, MU_RELAX_SLOT)
+        held.fill(np.float32(0.0))
+        rows.append(_RelaxRow("mu", boundary, held=held[None],
+                              held_mode="compute"))
+    rows.append(_RelaxRow("mu", boundary, target=state.rmu_t[None],
+                          apply_relax=False))
+    return rows
+
+
 def specified_relaxes_w(cfg) -> bool:
     """Whether a SPECIFIED domain relaxes and specifies ``w`` from its table.
 
@@ -3137,9 +3204,8 @@ def _apply_state_lateral_boundaries_wrf(state, cfg, rk_stage,
         plan.append(_RelaxRow(
             "phi", device_interval.fields["phi"], target=state.rph_t,
             held=held, held_mode="read"))
-    plan.append(_RelaxRow(
-        "mu", device_interval.fields["mu"], target=state.rmu_t[None],
-        apply_relax=(rk_stage == 0)))
+    plan.extend(_mu_relaxation_rows(state, cfg, device_interval.fields["mu"],
+                                    rk_stage))
     _run_relaxation_rows(state, plan, common, weights)
 
 
@@ -3165,7 +3231,8 @@ def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
 
     WRF computes u/v/theta/phi relaxation once on stage 1 into held
     ``*_save`` tendencies and adds those fixed increments on all three RK
-    stages.  Mu relaxation is stage-1-only.  ``spec_bdytend`` still replaces
+    stages.  Mu relaxation is stage-1-only at WRF 4.7.1/4.8.0 and held for
+    all three stages at 4.8.1 (:func:`mu_relaxation_held`).  ``spec_bdytend`` still replaces
     the outer specified-zone tendency on every stage for every dry field.
     """
     boundaries = state.lateral_boundaries
@@ -3246,9 +3313,8 @@ def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
                 source_field=sources[name], source_mup=state.mup0,
                 divide_msf=(state.has_msf and name in ("theta", "phi"))))
 
-    plan.append(_RelaxRow(
-        "mu", device_interval.fields["mu"], target=state.rmu_t[None],
-        apply_relax=(rk_stage == 0)))
+    plan.extend(_mu_relaxation_rows(state, cfg, device_interval.fields["mu"],
+                                    rk_stage))
     _run_relaxation_rows(state, plan, common, weights)
 
 
@@ -3828,7 +3894,8 @@ __all__ = ["BoundaryInterval", "FieldBoundary", "LateralBoundaries",
            "couple_nest_field", "domain_boundary_snapshot",
            "lateral_boundary_clock_dt", "lateral_boundary_reload_count",
            "lateral_boundary_resident_bytes", "record_built_end_frame",
-           "relax_timescale_seconds",
+           "relax_timescale_seconds", "MU_RELAX_SLOT",
+           "mu_relaxation_held", "mu_relax_kernel_args", "mu_relax_mode",
            "ring_envelope_km", "ring_cell_radius", "hold_ring_tables",
            "hydrometeor_ring_receipt", "reset_hydrometeor_ring_ledger",
            "hydrometeor_ring_plan",
