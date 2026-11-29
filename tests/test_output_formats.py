@@ -116,7 +116,8 @@ def write_history(path, hour, *, cells=False, fmt='NETCDF3_64BIT_OFFSET'):
         f.frame_number = hour
 
 
-def exercise_writer(tmp_path, *, cells=False, fmt='NETCDF3_64BIT_OFFSET'):
+def exercise_writer(tmp_path, *, cells=False, fmt='NETCDF3_64BIT_OFFSET', names=True):
+    from woof.io import icechunk_names
     np = pytest.importorskip('numpy')
     icechunk = pytest.importorskip('icechunk')
     xr = pytest.importorskip('xarray')
@@ -128,10 +129,14 @@ def exercise_writer(tmp_path, *, cells=False, fmt='NETCDF3_64BIT_OFFSET'):
     for i, path in enumerate(files):
         write_history(path, i, cells=cells, fmt=fmt)
     store = tmp_path/'store'
+    route = 'hex' if cells else 'wrf'
+    stored = (lambda n: icechunk_names.era5_name(n, route)) if names else (lambda n: n)
     def invoke(inputs, mode='append'):
         path = tmp_path/'request.json'
-        path.write_text(json.dumps(dict(schema=row['request_schema'], mode=mode,
-                                       inputs=list(map(str, inputs)), store=str(store), chunks=row['chunks'])))
+        request = formats.writer_request(row, mode, str(store), inputs)
+        if not names:
+            del request['names']
+        path.write_text(json.dumps(request))
         return subprocess.run([str(binary), '--request', str(path)], capture_output=True, text=True)
     first = invoke(files[:1])
     assert first.returncode == 0, first.stderr
@@ -140,9 +145,21 @@ def exercise_writer(tmp_path, *, cells=False, fmt='NETCDF3_64BIT_OFFSET'):
     assert second.returncode == 0, second.stderr
     events = list(map(json.loads, second.stdout.splitlines()))
     assert [e['event'] for e in events] == ['kept', 'committed', 'finalized']
+    assert events[1]['names'] == (icechunk_names.SCHEMA if names else 'native')
     repo = icechunk.Repository.open(icechunk.local_filesystem_storage(str(store)))
     ds = xr.open_zarr(repo.readonly_session('main').store, consolidated=False, mask_and_scale=False)
     assert ds.sizes['time'] == 2
+    assert icechunk_names.store_naming(ds.attrs) == (icechunk_names.SCHEMA if names else None)
+    if names and not cells:
+        # WRF's T is theta - 300 K; its ERA5-style name says so, and keeps the native one.
+        field = ds['perturbation_potential_temperature']
+        assert field.attrs['source_name'] == 'T'
+        assert field.attrs['long_name'] == 'native temperature field'
+        assert field.attrs['units'] == 'K'
+        assert field.dims == ('time', 'model_level', 'y', 'x')
+        assert {'latitude', 'longitude'} <= set(field.coords)
+        assert ds['latitude'].attrs['source_name'] == 'XLAT'
+        assert 'T' not in ds and 'XLAT' not in ds
     with xr.open_zarr(repo.readonly_session(snapshot_id=snapshot).store,
                       consolidated=False, mask_and_scale=False) as initial:
         assert initial.sizes['time'] == 1
@@ -156,7 +173,7 @@ def exercise_writer(tmp_path, *, cells=False, fmt='NETCDF3_64BIT_OFFSET'):
                     expected = expected[0]
                 if expected.dtype.kind == 'S':
                     expected = expected.view('u1')
-                np.testing.assert_array_equal(ds[name].isel(time=i).values, expected)
+                np.testing.assert_array_equal(ds[stored(name)].isel(time=i).values, expected)
     tagged = xr.open_zarr(repo.readonly_session(tag=events[-1]['tag']).store,
                           consolidated=False, mask_and_scale=False)
     assert tagged.sizes['time'] == 2
@@ -171,6 +188,10 @@ def exercise_writer(tmp_path, *, cells=False, fmt='NETCDF3_64BIT_OFFSET'):
 
 def test_native_roundtrip_atomic_resume(tmp_path):
     exercise_writer(tmp_path)
+
+
+def test_request_without_names_keeps_native_names(tmp_path):
+    exercise_writer(tmp_path, names=False)
 
 
 @pytest.mark.parametrize('fmt', ['NETCDF4_CLASSIC', 'NETCDF4'])
@@ -270,6 +291,7 @@ def test_restart_inherits_existing_local_store(tmp_path, monkeypatch):
 
 
 def test_real_history_excerpt(tmp_path):
+    from woof.io import icechunk_names
     nc = pytest.importorskip('netCDF4')
     np = pytest.importorskip('numpy')
     icechunk = pytest.importorskip('icechunk')
@@ -281,8 +303,7 @@ def test_real_history_excerpt(tmp_path):
     source = Path(__file__).parent/'fixtures/icechunk/native-history.nc'
     store = tmp_path/'store'
     request = tmp_path/'request.json'
-    request.write_text(json.dumps(dict(schema=row['request_schema'], mode='run',
-        inputs=[str(source)], store=str(store), chunks=row['chunks'])))
+    request.write_text(json.dumps(formats.writer_request(row, 'run', str(store), [source])))
     result = subprocess.run([str(binary), '--request', str(request)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     repo = icechunk.Repository.open(icechunk.local_filesystem_storage(str(store)))
@@ -295,5 +316,25 @@ def test_real_history_excerpt(tmp_path):
                 expected = np.take(expected, 0, axis=variable.dimensions.index('Time'))
             if expected.dtype.kind == 'S':
                 expected = expected.view('u1')
-            np.testing.assert_array_equal(ds[name].isel(time=0).values, expected)
+            stored = icechunk_names.era5_name(name, 'wrf')
+            np.testing.assert_array_equal(ds[stored].isel(time=0).values, expected)
+            if stored != name:
+                assert ds[stored].attrs['source_name'] == name
+                assert ds[stored].attrs['long_name']
         assert ds.sizes['time'] == 1
+        assert icechunk_names.store_naming(ds.attrs) == icechunk_names.SCHEMA
+        for name in ('2m_temperature', '10m_u_component_of_wind', '10m_v_component_of_wind',
+                     'surface_pressure', 'skin_temperature', 'water_vapor_mixing_ratio',
+                     'accumulated_total_grid_scale_precipitation', 'geopotential_at_surface',
+                     'u_component_of_wind', 'perturbation_geopotential', 'latitude'):
+            assert name in ds, name
+        assert ds['2m_temperature'].attrs['units'] == 'K'
+        assert ds['u_component_of_wind'].dims == ('time', 'model_level', 'y', 'x_staggered')
+        assert ds['u_component_of_wind'].attrs['standard_name'] == 'x_wind'
+        # HGT is stored in metres and decodes as geopotential, as planetary-datasets converts it.
+        height = ds['geopotential_at_surface']
+        assert height.attrs['units'] == 'm**2 s**-2' and height.attrs['scale_factor'] == 9.80665
+        assert height.attrs['standard_name'] == 'surface_geopotential'
+    with xr.open_zarr(session.store, consolidated=False, decode_times=False) as decoded, nc.Dataset(source) as native:
+        np.testing.assert_allclose(decoded['geopotential_at_surface'].isel(time=0).values,
+                                   native['HGT'][0] * 9.80665, rtol=1e-6)

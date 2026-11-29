@@ -86,9 +86,17 @@ which this route does not carry), the OML1D/PWP ocean slot, config_pbl_interval
 and moving regions, and a correct-mode deck whose streams write a native restart
 (correct mode seals a checkpoint continuation beside each restart file; the lake
 columns have no carrier yet), same-host ranks,
-local time stepping and DA cycling.  The ERA5/GLSEA lake initial state
-(lake_state_source) is not bound on this route: lakeini starts every column from
-the run's skin temperature, WRF's default.
+local time stepping and DA cycling.
+
+Initial state.  Left alone, lakeini starts every column from the run's skin temperature, WRF's default.
+``--physics lake_state_source=auto|auto+era5|era5|<row>`` (with ``lake_state_path`` and
+``lake_state_accept_licence`` for a restricted row) binds the lakes' water temperature, ice and ice
+temperature first, through the same ``woof.ingest.lake_state.initialize_surface`` the WRF route and hex R1
+run on their lake cells, and lakeini starts from that bound state (the columns are WRF lakeini's from
+the same bound state, bit for bit).  A run that names no source is word for word what it was.  Unlike R1,
+where ``auto`` is the default, R2's default stays the skin start, so a source is bound only when named.
+The key needs this service (it is refused by name beside no lake), and a restart is refused above, so no
+resume ever re-fetches the state.
 """
 from __future__ import annotations
 
@@ -116,6 +124,56 @@ CONVERTED = ("ivgtyp", "xland", "xice")
 def enabled(config) -> bool:
     """The service is selected (``config_clm_lake_backend = 'hex-cuda'``)."""
     return str(getattr(config, "service_backends", {}).get(SERVICE, "off")) != "off"
+
+
+#: ``--physics`` keys that choose the lake's initial state (woof.ingest.lake_state); engine extension, never a Registry key.
+KEYS = ("lake_state_source", "lake_state_path", "lake_state_accept_licence")
+
+
+def configure(config, explicit):
+    """The route's DriverConfig with the run's lake initial-state source laid on (``config.lake_state``).
+
+    Nothing named returns ``config`` itself, so every run that gives no key is word for word what it was.
+    A source needs the lake service (R2 folds lakes to water otherwise, and nothing would read it) and is
+    validated by the WRF route's own rules (woof.config: the source table, the licence and file a restricted
+    row needs).  ``forcing`` is the skin start the service has without the key, so it is accepted beside no
+    lake as a no-op."""
+    explicit = {k: str(v).strip().strip("\"'") for k, v in dict(explicit or {}).items()}
+    if not explicit:
+        return config
+    unknown = sorted(set(explicit) - set(KEYS))
+    if unknown:
+        raise ValueError(f"unknown lake initial-state options {unknown}; known: {list(KEYS)}")
+    if config is None:
+        raise ValueError(f"{sorted(explicit)} apply to the MPAS-physics route with config_clm_lake_backend = "
+                         "'hex-cuda'; this run has no MPAS physics suite")
+    source = explicit.get("lake_state_source")
+    if source is None:
+        raise ValueError(f"{sorted(explicit)} without lake_state_source: the path and licence would be accepted "
+                         "and never read")
+    from woof.ingest.lake_state import CHAINS, source_rows
+    rows = source_rows()
+    if source not in ("auto", "forcing", *CHAINS, *rows):
+        raise ValueError(f"lake_state_source={source!r} is unknown; choices: auto, forcing, "
+                         f"{', '.join([*CHAINS, *rows])}")
+    row = rows.get(source)
+    if row is not None and row.get("research_only"):
+        if explicit.get("lake_state_accept_licence", "") != row["licence"]:
+            raise ValueError(f"lake source {row['id']} requires lake_state_accept_licence={row['licence']!r}; "
+                             "restricted data cannot become a default")
+        if not explicit.get("lake_state_path"):
+            raise ValueError(f"lake source {row['id']} requires lake_state_path to its acquired CF NetCDF file")
+    if not enabled(config):
+        if source == "forcing" and len(explicit) == 1:
+            return config
+        raise ValueError(f"lake_state_source={source} binds lake cells, and this run has no lake: MPAS-A has no "
+                         "lake model and its lakes are water cells, so the source would be accepted and never "
+                         "read.  Add --physics config_clm_lake_backend=hex-cuda (with --surface-statics)")
+    from dataclasses import replace
+    from types import MappingProxyType
+    chosen = dict(source=source, path=explicit.get("lake_state_path", ""),
+                  accept_licence=explicit.get("lake_state_accept_licence", ""))
+    return replace(config, lake_state=MappingProxyType(chosen))
 
 
 def check(config) -> None:
@@ -221,7 +279,7 @@ def statics_path(arguments):
     return next((path for path in candidates if path.is_file()), candidates[0] if candidates else None)
 
 
-def bind_statics(native, mesh, layout, arguments) -> dict:
+def bind_statics(native, mesh, layout, arguments, config=None) -> dict:
     """Read LAKEMASK/LAKE_DEPTH and their flags for this run onto ``native.clm_lake_statics``.
 
     The reader is the WOOF column route's (woof.hex.surface_inputs.bind, CLM lake with WRF's defaults): the
@@ -248,10 +306,12 @@ def bind_statics(native, mesh, layout, arguments) -> dict:
                    lake_depth_flag=int(inputs["lake_depth_flag"]),
                    lake_mask_flag=int(inputs["lake_mask_flag"]))
     native.clm_lake_statics = statics
+    chosen = getattr(config, "lake_state", None)
     return dict(path=receipt.get("path"), file_sha256=receipt.get("file_sha256"),
                 lake_cells=int(np.count_nonzero(statics["lakemask"] == 1)),
                 use_lakedepth=USE_LAKEDEPTH, lakedepth_default=LAKEDEPTH_DEFAULT,
-                initial_state="lakeini from the run's skin temperature (lake_state_source not bound)")
+                initial_state=(f"lake_state_source={chosen['source']} bound before lakeini" if chosen
+                               else "lakeini from the run's skin temperature"))
 
 
 def _owned(cp, array, nc):
@@ -290,6 +350,7 @@ class LakeColumns:
         self.model = None
         self._swdown = self._rain = None
         self.steps = 0
+        self.lake_state_receipt = None
 
     @property
     def column_count(self) -> int:
@@ -319,22 +380,55 @@ class LakeColumns:
             raise ValueError(f"the surface statics' LAKEMASK marks {int(land.sum())} cells this run holds as "
                              "land (xland = 1, xice not above xice_threshold); a lake is a water cell (real.exe's "
                              "ISLAKE -> ISWATER), so the sidecar was built for another land use")
+        initial_state = self._bind_lake_state(provider, fields)
         self.model = initialize_lake(
             fields, latitude=latitude, lake_depth=cp.asarray(self.statics["lake_depth"]),
             lake_depth_flag=int(self.statics["lake_depth_flag"]), use_lakedepth=USE_LAKEDEPTH,
-            lakedepth_default=LAKEDEPTH_DEFAULT, iswater=iswater, xice_threshold=threshold)
+            lakedepth_default=LAKEDEPTH_DEFAULT, iswater=iswater, xice_threshold=threshold,
+            initial_state=initial_state)
         # R2 steps the lake from this service alone (restart, moving regions and rank tiles are refused), so
         # the lake's work copy of its columns stays resident between calls instead of being re-gathered.
         self.model.resident = True
         for name in CONVERTED:
             target = sfc[name]
             target[:nc] = fields[name]
+        if self.lake_state_receipt is not None:
+            # The bound water temperature and ice temperature are the lakes' skin, as on the WRF route, where
+            # initialize_surface wrote the same planes; MPAS's surface layer reads them next step.
+            for name, target in (("tsk", sfc["skintemp"]), ("sst", sfc["sst"])):
+                target[:nc] = fields[name]
         self.fields = {name: fields[name] for name in ("lakemask", "lake_columns", "lake_static",
                                                        "lake_latitude")}
         self.lake_indices = cp.asarray(self.indices.astype(np.int32))
         self._swdown = cp.zeros(nc, cp.float32)
         self._rain = cp.zeros(nc, cp.float32)
         return self.model
+
+    def _bind_lake_state(self, provider, fields):
+        """The bound lake state for lakeini (``initial_state``), or None when the run names no source.
+
+        The WRF route's own ``woof.ingest.lake_state.initialize_surface`` on the lake cells (the seam of hex R1
+        runs it the same way): it writes the bound water temperature into ``fields['tsk']``/``['sst']`` and the
+        ice into ``['xice']`` (the source row's ice authority against the xice MPAS's init holds) and returns the
+        lake profile state lakeini reads."""
+        selection = getattr(getattr(provider.session, "config", None), "lake_state", None)
+        if not selection:
+            return None
+        from types import SimpleNamespace
+        from woof.ingest.lake_state import initialize_surface
+        cp, nc = self.cp, self.nc
+        fields["sst"] = _owned(cp, provider["sfc_input"]["sst"], nc)
+        fields["xicem"] = fields["xice"].copy()
+        mesh = provider["mesh"]
+        latitude = cp.asarray(np.degrees(cp.asnumpy(cp.asarray(mesh["latCell"])[:nc]).astype(np.float64)))
+        longitude = np.degrees(cp.asnumpy(cp.asarray(mesh["lonCell"])[:nc]).astype(np.float64))
+        longitude = cp.asarray(((longitude + 180.0) % 360.0) - 180.0)
+        cfg = SimpleNamespace(lake_state_source=selection["source"], lake_state_path=selection["path"],
+                              lake_state_accept_licence=selection["accept_licence"])
+        initial_state, receipt = initialize_surface(
+            fields, cfg, valid_time=provider.session.start_time, latitude=latitude, longitude=longitude)
+        self.lake_state_receipt = receipt
+        return initial_state
 
     def forcing(self, provider, call):
         """MPAS's own SWDOWN and RAINBL for its land surface (lsm_from_MPAS), on the lake cells, in single
@@ -385,9 +479,12 @@ class LakeColumns:
         return fields
 
     def receipt(self):
-        return dict(service=SERVICE, lake_columns=self.column_count, steps=self.steps,
-                    use_lakedepth=USE_LAKEDEPTH, lakedepth_default=LAKEDEPTH_DEFAULT,
-                    source="WRF v4.7.1 phys/module_sf_lake.F through woof.core.lake")
+        result = dict(service=SERVICE, lake_columns=self.column_count, steps=self.steps,
+                      use_lakedepth=USE_LAKEDEPTH, lakedepth_default=LAKEDEPTH_DEFAULT,
+                      source="WRF v4.7.1 phys/module_sf_lake.F through woof.core.lake")
+        if self.lake_state_receipt is not None:
+            result["lake_state"] = self.lake_state_receipt
+        return result
 
 
 def lake_init_step(provider, call):

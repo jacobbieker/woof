@@ -22,7 +22,7 @@ use std::{
 };
 use tokio::sync::RwLock;
 
-const ABI: &str = "rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 modes=run,append,finalize progress=jsonl native-arrays=v1";
+const ABI: &str = "rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1";
 const SOURCE_REV: &str = concat!("GPUWM_BRIDGE_SOURCE_REV=", env!("GPUWM_BRIDGE_SOURCE_REV"));
 #[derive(Deserialize)]
 struct Request {
@@ -33,6 +33,42 @@ struct Request {
     inputs: Vec<PathBuf>,
     #[serde(default = "default_chunks")]
     chunks: BTreeMap<String, usize>,
+    /// ERA5-style names for a new store (woof/data/icechunk_names.json). Absent, a new
+    /// store keeps the native history names.
+    #[serde(default)]
+    names: Option<Names>,
+}
+/// Native name -> ERA5-style name for one history layout (`wrf` or `hex`).
+#[derive(Deserialize, Default)]
+struct Route {
+    #[serde(default)]
+    dimensions: BTreeMap<String, String>,
+    #[serde(default)]
+    variables: BTreeMap<String, String>,
+    #[serde(default)]
+    conversions: BTreeMap<String, Conversion>,
+    #[serde(default)]
+    standard_names: BTreeMap<String, String>,
+}
+/// CF decoding from the native units to ERA5's; the stored values stay native.
+#[derive(Deserialize)]
+struct Conversion {
+    scale_factor: f64,
+    add_offset: f64,
+    units: String,
+    #[serde(default)]
+    from_units: String,
+}
+#[derive(Deserialize)]
+struct Names {
+    schema: String,
+    #[serde(default = "default_source_attribute")]
+    source_name_attribute: String,
+    #[serde(default)]
+    routes: BTreeMap<String, Route>,
+}
+fn default_source_attribute() -> String {
+    "source_name".into()
 }
 fn default_chunks() -> BTreeMap<String, usize> {
     [
@@ -54,10 +90,16 @@ struct State {
     arrays: BTreeMap<String, Value>,
     #[serde(default)]
     frames: Vec<Value>,
+    /// The naming table's schema; absent in a store of native names (before
+    /// woof.icechunk-names/v1), which keeps them on resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    names: Option<String>,
 }
 struct Array {
     name: String,
     dims: Vec<String>,
+    /// The history file's own dimension names, which pick the chunk policy.
+    native_dims: Vec<String>,
     shape: Vec<usize>,
     dtype: String,
     width: usize,
@@ -262,6 +304,7 @@ fn read_array(file: &NcFile, v: &netcdf_reader::NcVariable, frame: usize) -> Res
     }
     Ok(Array {
         name: v.name.clone(),
+        native_dims: dims.clone(),
         dims,
         shape,
         dtype,
@@ -269,6 +312,93 @@ fn read_array(file: &NcFile, v: &netcdf_reader::NcVariable, frame: usize) -> Res
         attrs,
         bytes,
     })
+}
+/// Which naming route a history file takes: MPAS-style cell history is `hex`.
+fn route_of(arrays: &[Array]) -> &'static str {
+    if arrays
+        .iter()
+        .any(|a| a.native_dims.iter().any(|d| d == "nCells"))
+    {
+        "hex"
+    } else {
+        "wrf"
+    }
+}
+/// Give one frame's native arrays their ERA5-style names (planetary-datasets'
+/// convention): each renamed array records its native name in `source_name`,
+/// gains a long name if it had none, a CF standard name where the table has
+/// one, and the table's unit conversion as `scale_factor`/`add_offset` over its
+/// unchanged native values when its units are the ones the conversion is from.
+/// Two arrays of one frame the table would give one name both keep their
+/// native names. Returns the colliding native names.
+fn rename(arrays: &mut [Array], route: &Route, source_attribute: &str) -> Vec<String> {
+    let mut wanted: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, a) in arrays.iter().enumerate() {
+        let new = route.variables.get(&a.name).unwrap_or(&a.name);
+        wanted.entry(new.clone()).or_default().push(i);
+    }
+    let mut finals: BTreeMap<String, String> = BTreeMap::new();
+    let mut collided = Vec::new();
+    for (new, members) in &wanted {
+        for &i in members {
+            let native = arrays[i].name.clone();
+            if members.len() > 1 {
+                if *new != native {
+                    collided.push(native.clone());
+                }
+                finals.insert(native.clone(), native);
+            } else {
+                finals.insert(native, new.clone());
+            }
+        }
+    }
+    for a in arrays.iter_mut() {
+        let native = a.name.clone();
+        let new = finals[&native].clone();
+        let attrs = a
+            .attrs
+            .as_object_mut()
+            .expect("array attributes are an object");
+        if new != native {
+            attrs.insert(source_attribute.into(), json!(native));
+            if attrs
+                .get("long_name")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                attrs.insert("long_name".into(), json!(new.replace('_', " ")));
+            }
+            if let Some(standard) = route.standard_names.get(&native) {
+                attrs.insert("standard_name".into(), json!(standard));
+            }
+            if let Some(c) = route.conversions.get(&native) {
+                let units = attrs
+                    .get("units")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if units.is_empty() || units == c.from_units {
+                    attrs.insert("scale_factor".into(), json!(c.scale_factor));
+                    attrs.insert("add_offset".into(), json!(c.add_offset));
+                    attrs.insert("units".into(), json!(c.units));
+                }
+            }
+        }
+        if let Some(coordinates) = attrs.get("coordinates").and_then(Value::as_str) {
+            let renamed: Vec<&str> = coordinates
+                .split_whitespace()
+                .map(|t| finals.get(t).map(String::as_str).unwrap_or(t))
+                .collect();
+            attrs.insert("coordinates".into(), json!(renamed.join(" ")));
+        }
+        a.name = new;
+        a.dims = a
+            .native_dims
+            .iter()
+            .map(|d| route.dimensions.get(d).unwrap_or(d).clone())
+            .collect();
+    }
+    collided
 }
 fn projection(file: &NcFile) -> Option<Value> {
     let a = attributes(file.global_attributes().ok()?);
@@ -292,7 +422,7 @@ fn projection(file: &NcFile) -> Option<Value> {
 }
 fn chunk_shape(a: &Array, policy: &BTreeMap<String, usize>) -> Vec<usize> {
     let mut c = vec![1];
-    for (d, n) in a.dims.iter().zip(&a.shape) {
+    for (d, n) in a.native_dims.iter().zip(&a.shape) {
         let k = if d.starts_with("west_east") {
             "x"
         } else if d.starts_with("south_north") {
@@ -519,6 +649,23 @@ async fn run(req: Request) -> Result<()> {
     } else {
         State::default()
     };
+    // A new store takes the request's names; a store keeps the names it was
+    // started with, so a resumed store of native names stays native.
+    if state.times.is_empty() {
+        state.names = req.names.as_ref().map(|n| n.schema.clone());
+    }
+    let names = match (&state.names, &req.names) {
+        (None, _) => None,
+        (Some(have), Some(n)) if *have == n.schema => Some(n),
+        (Some(have), other) => bail!(
+            "store names its variables by {have}; this request {}, refusing to mix names",
+            other.as_ref().map_or("names none".to_string(), |n| format!(
+                "names them by {}",
+                n.schema
+            ))
+        ),
+    };
+    let naming = names.map_or("native", |n| n.schema.as_str()).to_string();
     for path in &req.inputs {
         let file = NcFile::open(path).with_context(|| format!("read {}", path.display()))?;
         let valid = times(&file)?;
@@ -531,15 +678,28 @@ async fn run(req: Request) -> Result<()> {
                 .map(|v| read_array(&file, v, frame))
                 .collect::<Result<_>>()?;
             let native_fields = arrays.len();
+            if let Some(names) = names {
+                let route = route_of(&arrays);
+                if let Some(table) = names.routes.get(route) {
+                    let collided = rename(&mut arrays, table, &names.source_name_attribute);
+                    if !collided.is_empty() {
+                        println!(
+                            "{}",
+                            json!({"event":"names-collided","route":route,"kept_native":collided,"path":path})
+                        );
+                    }
+                }
+            }
             ensure!(
                 !arrays.iter().any(|a| a.name == "time" || a.name == "crs"),
                 "native variable collides with derived time or crs coordinate"
             );
-            arrays.push(Array{name:"time".into(),dims:vec![],shape:vec![],dtype:"int64".into(),width:8,attrs:json!({"standard_name":"time","units":"seconds since 1970-01-01 00:00:00","calendar":"proleptic_gregorian"}),bytes:t.to_le_bytes().to_vec()});
+            arrays.push(Array{name:"time".into(),dims:vec![],native_dims:vec![],shape:vec![],dtype:"int64".into(),width:8,attrs:json!({"standard_name":"time","units":"seconds since 1970-01-01 00:00:00","calendar":"proleptic_gregorian"}),bytes:t.to_le_bytes().to_vec()});
             if let Some(attrs) = projection(&file) {
                 arrays.push(Array {
                     name: "crs".into(),
                     dims: vec![],
+                    native_dims: vec![],
                     shape: vec![],
                     dtype: "int32".into(),
                     width: 4,
@@ -617,6 +777,9 @@ async fn run(req: Request) -> Result<()> {
                 "variables":arrays.iter().map(|a|(&a.name,&a.attrs)).collect::<BTreeMap<_,_>>() }));
             let mut attrs = native_attrs;
             attrs["Conventions"] = json!("CF-1.11");
+            if let Some(schema) = &state.names {
+                attrs["variable_names"] = json!(schema);
+            }
             attrs["icechunk_output"] = serde_json::to_value(&state)?;
             store
                 .set(
@@ -637,7 +800,7 @@ async fn run(req: Request) -> Result<()> {
                 .await?;
             println!(
                 "{}",
-                json!({"event":"committed","valid_time":label,"time":t,"snapshot":snapshot.to_string(),"fields":native_fields,"wall_seconds":started.elapsed().as_secs_f64(),"cpu_seconds":cpu_seconds().zip(cpu_started).map(|(end,start)|end-start),"source":path,"store":req.store})
+                json!({"event":"committed","valid_time":label,"time":t,"snapshot":snapshot.to_string(),"fields":native_fields,"names":naming,"wall_seconds":started.elapsed().as_secs_f64(),"cpu_seconds":cpu_seconds().zip(cpu_started).map(|(end,start)|end-start),"source":path,"store":req.store})
             );
         }
     }
@@ -771,6 +934,81 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("tok\""), "{err}");
+    }
+
+    fn array(name: &str, dims: &[&str], attrs: Value) -> Array {
+        let dims: Vec<String> = dims.iter().map(|d| d.to_string()).collect();
+        Array {
+            name: name.into(),
+            native_dims: dims.clone(),
+            dims,
+            shape: vec![],
+            dtype: "float32".into(),
+            width: 4,
+            attrs,
+            bytes: vec![],
+        }
+    }
+
+    fn route() -> Route {
+        serde_json::from_value(json!({
+            "dimensions": {"south_north": "y", "west_east": "x"},
+            "variables": {"T2": "2m_temperature", "HGT": "geopotential_at_surface",
+                          "XLAT": "latitude", "XLONG": "longitude",
+                          "A": "same", "B": "same"},
+            "conversions": {"HGT": {"scale_factor": 9.80665, "add_offset": 0.0,
+                                    "units": "m**2 s**-2", "from_units": "m"}},
+            "standard_names": {"HGT": "surface_geopotential"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn rename_keeps_the_native_name_and_converts_units() {
+        let dims = ["south_north", "west_east"];
+        let mut arrays = vec![
+            array(
+                "T2",
+                &dims,
+                json!({"units": "K", "long_name": "TEMP at 2 M", "coordinates": "XLAT XLONG"}),
+            ),
+            array("HGT", &dims, json!({"units": "m", "long_name": ""})),
+            array("XLAT", &dims, json!({})),
+            array("XLONG", &dims, json!({})),
+            array("QKEEP", &dims, json!({"units": "1"})),
+        ];
+        assert!(rename(&mut arrays, &route(), "source_name").is_empty());
+        let t2 = &arrays[0];
+        assert_eq!(t2.name, "2m_temperature");
+        assert_eq!(t2.dims, ["y", "x"]);
+        assert_eq!(t2.native_dims, ["south_north", "west_east"]);
+        assert_eq!(t2.attrs["source_name"], "T2");
+        assert_eq!(t2.attrs["long_name"], "TEMP at 2 M");
+        assert_eq!(t2.attrs["coordinates"], "latitude longitude");
+        let hgt = &arrays[1];
+        assert_eq!(hgt.attrs["units"], "m**2 s**-2");
+        assert_eq!(hgt.attrs["scale_factor"], 9.80665);
+        assert_eq!(hgt.attrs["long_name"], "geopotential at surface");
+        assert_eq!(hgt.attrs["standard_name"], "surface_geopotential");
+        assert_eq!(arrays[4].name, "QKEEP");
+        assert!(arrays[4].attrs.get("source_name").is_none());
+    }
+
+    #[test]
+    fn rename_leaves_a_collision_native_and_a_foreign_unit_unconverted() {
+        let mut arrays = vec![
+            array("A", &[], json!({})),
+            array("B", &[], json!({})),
+            array("HGT", &[], json!({"units": "km"})),
+        ];
+        let collided = rename(&mut arrays, &route(), "source_name");
+        assert_eq!(collided, ["A", "B"]);
+        assert_eq!(
+            (arrays[0].name.as_str(), arrays[1].name.as_str()),
+            ("A", "B")
+        );
+        assert_eq!(arrays[2].attrs["units"], "km");
+        assert!(arrays[2].attrs.get("scale_factor").is_none());
     }
 
     #[test]
