@@ -904,10 +904,13 @@ The runs are not bit-identical, and should not be expected to be:
   0.27 m/s on the 50 m domain and 0.52 m/s on the 25 m domain, against
   field rms values of about 4.8 m/s.
 
-`woof go` refuses a forecast on Metal, because its readiness gate probes
-NVRTC. To run one, prepare with `woof go --prepare-only`, then run
-`woof sim --experiment-config <prepared>/experiment.toml --wps-namelist
-<prepared>/namelist.wps <prepared>`.
+At the time of the phase 2 run, `woof go` refused a forecast on Metal because
+its readiness gate probed NVRTC; the workaround was `woof go --prepare-only`
+then `woof sim --experiment-config <prepared>/experiment.toml --wps-namelist
+<prepared>/namelist.wps <prepared>`. Since #909 the gate no longer refuses on
+Metal: a buildings `woof go` (4-domain tree with `obstacle_opt = 1` on the 50 m
+nest) passed the plan, fetch and root preparation on the Mac. The forecast
+stage of that case has not yet been run end to end (see the PR).
 
 **Cost, phase 2.** The two-hour buildings run with the 25 m nest took
 34,800 s of integration on an A6000 that other jobs were also using. That
@@ -915,6 +918,93 @@ is about 17,400 s per simulated hour, in line with phase 1. The mean step
 was 0.40 s on the 50 m domain and 0.38 s on the 25 m domain. Wall time
 was 593 minutes for the two hours. The no-buildings rerun (4 domains, no
 nest) took 241 minutes on the same GPU.
+
+### URB_PARAM on a real city: table morphology against `urban_param_file`
+
+This runs the `urban_param_file` ingest on real data. The question is
+whether a `woof buildings` product feeds BEP and BEP+BEM and changes the
+urban answer.
+
+**Setup.**
+- A two-domain tree from `woof domain --source hrrr-native`: a 3 km
+  parent (58 x 60) and a 1 km nest (48 x 54, 48 x 54 km) over New York
+  City and Newark. HRRR native levels from 2026-11-02 19 UTC, four hours,
+  60 levels, the Thompson / YSU / Noah / RRTMGP profile.
+- The product comes from `woof buildings` on the 1 km domain: Overture
+  release 2026-11-18.0 and GEM-15 heights, 10 m lattice (the default 5 m
+  lattice is over the 150 M pixel limit at 1 km). `URB_PARAM` has
+  `HGT_URB2D` above zero in 2,032 of 2,592 cells; the largest cell mean
+  height is 114 m and the largest plan fraction 0.61.
+- Each run is the same tree with `sf_urban_physics` = 2 (BEP) or 3
+  (BEP+BEM), once without a file (URBPARM table morphology) and once with
+  `urban_param_file` on the 1 km domain (`urban_param_file = ".../bld_1km.nc"`).
+- Source `hrrr` cannot run this: its certified raw namelist pins
+  `sf_urban_physics = 0`, and `woof go` refuses with the reason and names
+  `hrrr-native` / `hrrr-prs` as the sources that read the configuration
+  themselves.
+
+**What the file bound.** Each run prints a `[urban_param]` line (and so
+into its `launch.log`) with the columns that kept the file and the ones
+that did not:
+
+```
+{"grid_id": null, "option": 3, "sha256": "df5142...", "urban_columns": 1663,
+ "kept": 1655, "zeroed_urban": 8, "dropped_nonurban": 377,
+ "frc_urb2d_from_file": false, "lp_kept_mean": 0.1746,
+ "lb_kept_mean": 0.479, "hgt_kept_mean": 8.97}
+```
+
+Of the 1,663 urban (MODIS class 13) cells, 1,655 keep the file's
+morphology; 8 have `HGT_URB2D = 0` and run on the table (urban_var_init's
+rule); 377 cells carry buildings in a non-urban land-use category, and their
+morphology is dropped, as in WRF. The product has no `FRC_URB2D`, so the
+route's urban fraction stays.
+
+**Difference from the table, kept urban cells, hourly means of 15 minute
+frames (file minus table, 19-23 UTC, so 14:00-18:00 local, sunset at about
+21:30 UTC):**
+
+| field | BEP | BEP+BEM |
+|---|---|---|
+| T2 | -0.02, -0.08, -0.20, -0.49, -0.47 K | 0.00, -0.05, -0.20, -0.52, -0.57 K |
+| TSK | +0.34, +0.18, -0.10, -0.52, -0.65 K | +0.44, +0.25, -0.27, -0.86, -1.06 K |
+| UST | -0.05, -0.07, -0.03, +0.01, +0.01 m/s | -0.08, -0.10, -0.06, -0.02, -0.02 m/s |
+| HFX | +2.2, -4.2, -4.4, -1.0, -1.1 W/m2 | +4.6, -3.7, -4.4, -0.1, -0.3 W/m2 |
+| 10 m wind | +0.58, +0.74, +0.50, +0.47, +0.44 m/s | +0.59, +0.72, +0.35, +0.30, +0.28 m/s |
+
+Over the whole four hours the urban-cell mean 10 m wind goes from 1.95 to
+2.52 m/s (BEP) and from 1.16 to 1.64 m/s (BEP+BEM); T2 from 291.57 to
+291.36 K and from 291.75 to 291.54 K. The largest single-cell T2 change is
+2.1 K (BEP) and 1.8 K (BEP+BEM). Non-urban cells move by 0.1 m/s in wind
+and 0.03 K or less in T2 (through the shared surface and boundary layer).
+The cause (the kept cells' mean height is 9 m and mean plan fraction 0.17) was not isolated further here.
+
+**Stations** (`source.coop` `bkr/obs`, nearest cell, hourly METAR within
+the four hours; only three stations in the domain reported in the window,
+so these are 1, 1 and 4 reports, a sanity check and not a skill score):
+
+| station | reports | T2 bias table / file (BEP) | wind bias table / file (BEP) |
+|---|---|---|---|
+| 72503 (LaGuardia) | 1 | +1.23 / +1.12 K | -2.09 / -1.90 m/s |
+| 72506 | 1 | +4.25 / +4.20 K | -5.51 / -6.66 m/s |
+| KJRB (Manhattan heliport) | 4 | -1.80 / -1.87 K | -0.59 / -0.49 m/s |
+
+BEP+BEM moves the three stations' T2 by the same size, within 0.1 K, and
+their wind by 0.1 to 0.8 m/s. The file changes the 1 km urban answer by
+a few tenths of a kelvin and a few tenths of a metre per second, well
+below the model's bias against these reports, so it does not show a score
+gain at this resolution, only that morphology drives the urban fluxes in
+the expected direction.
+
+**Single-layer UCM (option 1).** With the table (`urban_param_file`
+unset) the SLUCM run completes once the first model level is high enough
+(a lowest layer 50 m deep, `woof domain --dzbot 50`; the default
+60-level ladder is refused at plan time with the remedy). With the file it
+stops at step 1: the file's `MH_URB2D` reaches 114 m in the Manhattan core,
+and the NUDAPT arm's `ZDC + Z0C + 2 m` then exceeds the first model level,
+which WRF stops on in `module_sf_urban.F:825`. The run reports that WRF
+check by name. Use option 2 or 3 where the product has tall buildings,
+or give option 1 a product whose heights stay below the first level.
 
 ## Licences
 
