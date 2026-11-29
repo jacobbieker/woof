@@ -1257,6 +1257,11 @@ Notes on the 1.1.7 sync:
   (`[output] icechunk_delete_after_commit`, `icechunk_domains`), and
   store-only S3 credentials for a store in another account
   (`WOOF_ICECHUNK_AWS_*`, read by the writer alone).
+- **PV power conversion (opt-in, non-WRF).** `woof.solarfarm` turns forecast
+  irradiance into per-site DC/AC power (Perez, IAM, SAPM/Faiman, PVWatts or
+  CEC single diode, trackers with backtracking, row shading, bifacial, snow),
+  word for word with pvlib 0.13.1 on darwin-arm64 and linux-x86_64 fixtures;
+  not yet wired into a forecast.
 - **ERA5-style names in the Icechunk store.** `--output-format icechunk`
   names a new store's arrays as planetary-datasets names its stores
   (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`
