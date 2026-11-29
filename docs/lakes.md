@@ -63,10 +63,10 @@ Caveats:
   `woof fetch-geog --datasets lake_depth --source ncar` (`--root DIR` for a
   non-default tree), or set `use_lakedepth = 0` to run on the uniform
   `lakedepth_default` and need none.
-- **Hex R2 starts too cold.** On the hex MPAS-suite route
+- **Hex R2 starts too cold unless asked.** On the hex MPAS-suite route
   (`config_clm_lake_backend`), lakes start from the forcing's skin
   temperature (lakeini), about 1.4 K colder than GLSEA on the Great Lakes
-  case; `lake_state_source` is not bound there.
+  case, unless you name `--physics lake_state_source=...` (below).
 
 ## `woof go --lakes`
 
@@ -114,9 +114,18 @@ replayed bitwise against WRF's kernel on CUDA and Metal.
 
 On the MPAS-suite route (R2), `--physics config_clm_lake_backend=hex-cuda`
 runs the same kernel on the LAKEMASK cells of `--surface-statics`. It starts
-every lake from the forcing's skin temperature (lakeini) and does not bind
-`lake_state_source`, so on the Great Lakes case its lakes start about 1.4 K
-colder than GLSEA ([mpas-physics-seam.md](../components/hex/docs/manual/mpas-physics-seam.md)).
+every lake from the forcing's skin temperature (lakeini) unless you also name
+`--physics lake_state_source=auto|auto+era5|era5|<row>` (with
+`lake_state_path` / `lake_state_accept_licence` for a restricted row). Then
+the lake water temperature, ice and profile come from the same
+`initialize_surface` the WRF route and hex R1 run, and lakeini starts from
+that bound state (bitwise WRF lakeini from the same state, CUDA and Metal).
+Without the key the run is word for word what it was, on the Great Lakes case
+about 1.4 K colder than GLSEA. Unlike R1, `auto` is not the default here: a
+source is bound only when named. The key is refused by name without the lake
+service (`forcing` is the skin start and is accepted as a no-op). R2 lake runs
+refuse restarts, so a resume never re-fetches the state
+([mpas-physics-seam.md](../components/hex/docs/manual/mpas-physics-seam.md)).
 
 ## Lake extent
 
