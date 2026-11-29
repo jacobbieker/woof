@@ -739,7 +739,9 @@ Notes on the 1.1.7 sync:
   - `do_avgflx_em`;
   - WRF v4.7.1's Fitch wind-farm scheme word for word, as
     `wind_farm_scheme = "fitch_wrf"` beside upstream's `fitch`, also on hex's
-    unequal-area cells;
+    unequal-area cells. MAV (with its wake graph from the turbines'
+    physical positions) and the V3.5 `windturbines_spec` scheme also run on
+    hex's cells;
   - coupled fire spread and smoke;
   - Morrison with CESM aerosol (`mp_physics = 40`, `aercu_opt = 0`);
   - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
