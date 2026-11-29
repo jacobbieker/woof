@@ -55,7 +55,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPT = re.compile(r"^\s*(?:\$|>|PS[^>]*>)\s+")
 
 #: A long option, not counting a bare ``--`` or a negative number.
-FLAG = re.compile(r"(?<![\w-])(--[A-Za-z][\w-]*)")
+#: A name may open with digits if it goes on to a letter (``--4dvar``).
+FLAG = re.compile(r"(?<![\w-])(--\d*[A-Za-z][\w-]*)")
 
 #: How a document spells a door argparse knows by another name.
 DOC_SPELLINGS = {

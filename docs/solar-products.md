@@ -203,3 +203,33 @@ Solar equations and their source notices, including the BSD-3-Clause pvlib
 reference notice, are listed in [solar sources](../licenses/solar-sources.md).
 No new optical equation, third-party code or model weight is introduced by
 the smoke-radiation option.
+
+## Verification against NREL NSRDB
+
+`woof solar nsrdb --sites SITES.csv --start 2023-06-15 --end 2023-06-16 --out obs.nc [--store goes_full_disc_v4]`
+reads the public NSRDB Icechunk store on source.coop (anonymous; the chunks are byte
+ranges into NREL's files) and writes a `woof-solar.series.v1` NetCDF. `SITES.csv` has
+columns `name,lat,lon`. Each site takes its nearest 2 km pixel (refused beyond 5 km). The
+first call downloads the 9.5 million-pixel latitude/longitude table once into
+`~/.cache/woof/nsrdb/` (`WOOF_NSRDB_CACHE` overrides it); later calls read only the chunks
+for the requested times. A two-day, two-site request took 46 s cold and 20 s warm.
+A date-only `--end` includes that whole day. Other stores (`msg_v4`, `himawari8`, ...)
+share the layout.
+
+`woof solar score --model model.nc --obs obs.nc --out score.json [--mode instant|interval_mean]`
+aligns a model series (any cadence) to the observations. The series contract is
+documented in `woof/solar_nsrdb.py`: dims `(time, site)`, UTC times, W m-2 variables
+`ghi`, `dni`, `dhi`, optional `*_clear`, `air_temperature`, `wind_speed`, `power_ac`, and the
+attribute `time_semantics` (`instant` or `interval_mean_ending`). Interval-mean
+models are compared with the observations averaged over `(t - dt, t]`. Scores are for
+daylight only (cos zenith >= 0.1) and give n, bias, MAE, RMSE (also normalised by the mean
+observation), correlation, the RMSE of first differences (ramps), per site and pooled; with
+clear-sky series and an issue time, the skill against smart persistence is added.
+
+NSRDB time stamps are, per NREL's documentation of the 30-minute product, the middle
+of the averaging interval. NREL does not state the convention for the 10-minute GOES v4
+files, so it is taken to be the same and is not verified; no shift is applied (a
+clear-sky peak at Boulder in June falls at 19:00 UTC, within one step of solar noon).
+`score(..., obs_time_offset=...)` shifts the observations if you want to test another reading.
+NSRDB is satellite-derived, so it is a reference with its own error, not ground truth;
+use SURFRAD/SOLRAD for ground checks.

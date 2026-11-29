@@ -283,6 +283,8 @@ def _experiment_identity(exp):
             selection.pop('hub_wind', None)
         if selection.get('windfarm_power') is None:
             selection.pop('windfarm_power', None)
+        if selection.get('solar_sites') is None:
+            selection.pop('solar_sites', None)
         output.append(dict(history_interval_s=domain.history_interval_s, selection=selection,
                            tiles=(domain.tiles or exp.tiles or streaming.OFF).to_mapping()))
     return dict(start_time=exp.start_time.isoformat(), run_seconds=exp.run_seconds,

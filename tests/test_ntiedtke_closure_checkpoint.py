@@ -110,7 +110,9 @@ _KEYS_APPENDED_SINCE: tuple[str, ...] = (
        # tc/nest's fixed-frame archive, echoed on a nested domain (2.9.7)
        "nest_accumulation_archive",
        # FQ13's PD west-face Courant order (specified or nested domain)
-       "pd_adv_west_courant"))
+       "pd_adv_west_courant",
+       # WRF 4.8.1 P1b lateral MU relaxation generation (350a63746)
+       "mu_relax_generation"))
 
 
 def _write(monkeypatch, tmp_path):
