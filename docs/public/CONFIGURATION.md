@@ -553,8 +553,9 @@ the [legacy oracle](../../tools/wind_legacy_wrf35_oracle/README.md).
 
 `hailcast_opt` and `haildt` select the GPU WRF HAILCAST hail diameter per
 domain (see the physics table below), and `hailcast_version` its stone
-model: `wrf_39_noaa` (default, the HAILCAST in NOAA's operational HRRR v4)
-or `wrf_461` (WRF v4.6.1's). `lake_state_source` picks the lake
+model: `wrf_39_noaa` (default, the HAILCAST in NOAA's operational HRRR v4),
+`wrf_461` (WRF v4.6.1's) or `wrf_481` (WRF v4.8.1's: the ice-factor ramp
+divides by 7 where the other two divide by 5). `lake_state_source` picks the lake
 initial-state row from `woof/data/surface_obs/lake-state-sources.v1.toml`
 (`auto` and `forcing` are the two built-in choices; `era5` reads ERA5's
 FLake lake state keylessly from the Google ARCO mirror, and `auto+era5` uses
@@ -1019,6 +1020,41 @@ runs through `woof go --wrfinput CASE --outdir OUTPUT`; see the
 [GBM oracle and replay guide](../../tools/gbmpbl_wrf461_oracle/README.md)
 for the retained proof and the limits of the forecast evidence.
 
+#### Solar sites on hex
+
+On hex, `swint_opt` is a `--physics` key of WOOF's physics (`woof hex
+forecast --physics swint_opt=1`). It is an engine setting, so it moves the
+selection onto the engine's generic column seam, whose `PhysicsDriver`
+builds the same swint carrier the WRF-like core does on the mesh's
+columns. The seam's per-step SWDOWN, SWDDIR, SWDDNI, SWDDIF and GSW are
+bitwise the WRF route's on the same inputs
+(`tests/test_hex_solar_gpu.py`). Two more `--physics` keys belong to hex
+and are never handed to the engine:
+
+| key | default | values | meaning |
+|---|---|---|---|
+| `solar_sites` | off | a PV-system CSV path | the `[output] solar_sites` window and its `solar_d01_<time>.nc` sidecar on the mesh's cells (see [OUTPUT-VARIABLES.md](OUTPUT-VARIABLES.md#solar-site-pv-power-non-wrf)) |
+| `solar_history` | 0 | 0, 1 | 1 adds `swddir`, `coszr` and `swdownc` to every history frame |
+
+Both need the generic seam. With no engine setting in the selection they
+are refused by name, and the refusal names `swint_opt` as the remedy. The
+MPAS suite route (`--physics-backend mpasphys`), same-host multi-card runs
+and local time stepping refuse them too. The `woof hex regional` rows
+`solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
+variable-resolution cut centred on the point:
+- Thompson microphysics;
+- MYNN-EDMF with its subgrid clouds handed to radiation;
+- Noah-MP;
+- RTE+RRTMGP every 300 s on the 1 km row and every 540 s on the 3 km row;
+- `swint_opt = 1`, `solar_history = 1` and no cumulus.
+
+Each row needs `--forecast-arg=--physics=solar_sites=/abs/sites.csv`:
+
+```
+woof hex regional --row solarfarm-3km --point 35.00,-106.00 --cycle 2026-06-21T00 \
+    --forecast-arg=--physics=solar_sites=/abs/sites.csv
+```
+
 ### Correct mode (`[shared]`)
 
 Correct mode is the default. It fixes defects that WRF itself carries
@@ -1430,6 +1466,7 @@ namelist uses the Registry default for its WRF line when the key is omitted.
 | `isfflx` | 1 | surface fluxes on |
 | `sf_lake_physics`, `mosaic_lu/soil` | 0 (default), 1 | CLM lake columns and RUC weighted land-use/soil parameters; lake bathymetry and mosaic source fractions must be supplied |
 | `solar_generation` | `"wrf_480"` (default), `"wrf_461"` | woof key, `[shared]`: every WRF radiation, terrain, solar albedo, urban, Noah-MP and solar interpolation consumer takes this generation. `wrf_480` uses WRF 4.8 equation of time with julian minus 0.5 and sine coefficient 0.040849. It is also WRF 4.8.1's code: `radconst` and `calc_coszen` did not change in 4.8.1. `wrf_461` retains the old julian minus 1 and 0.04089 calculations for reproduction. A plain WRF namelist takes the corrected default; an explicit selector comment carries either generation. Restart refuses a generation change; older headers without the key mean `wrf_461`. The analytic flux proxy retains its separately declared NOAA formula. |
+| `fogdes_version` | `"wrf_481"` (default), `"wrf_471"` | woof key, `[shared]`, read only with `grav_settling` 1 or 2: which generation of WRF's fog-droplet settling in the PBL pass (`module_bl_fogdes.F`) runs. `wrf_481` is WRF v4.8.1's upwind flux: each interface settles the cloud water of the layer above it. `wrf_471` keeps the two-layer mean of WRF v4.6.1 through v4.8.0. A WRF namelist whose `wrf_reference` predates 4.8.1 selects `wrf_471`, and so does an older real.exe input. Both match their WRF release word for word in exact mode on CUDA and Metal (woof/data/fogdes/oracle, tests/data/oracles/fogdes_wrf481). A flip is refused on restart; older headers without the key mean `wrf_471` |
 | `noahmp_snow_age` | `"wrf_470"` (default), `"wrf_461"` | `[shared]` selects snow-aging call placement for Noah-MP (`sf_surface_physics = 4`). The default calls SNOW_AGE and SNOW_AGE_GLACIER before testing COSZ, as WRF v4.7.0 and v4.7.1 do. Solar calculations remain inside the daylight branch. `wrf_461` explicitly reproduces daylight-only aging. This does not select the complete Noah-MP 5.1.2 model. Ordinary namelist imports retain the corrected default; an explicit physics-selector comment preserves reproduction. Restart refuses a flip, including an old header without the key resumed under the corrected default. BATS albedo remains refused because SNOWALB_BATS and SNOWALB_BATS_GLACIER are not implemented. |
 | `mynn_sfclay_variant` | `"wrf_461"` (global default), `"gsl_wrf39"` | woof key, `[shared]`: which generation of the MYNN surface layer (`sf_sfclay_physics = 5`) runs. `wrf_461` is WRF v4.6.1 `module_sf_mynn.F`. `gsl_wrf39` uses the GSL WRF 3.9 fork's 5-pass secant z/L search, 5 Ri / 8 Ri fallback, cap and Richardson clamp at 50, thermal log numerators and psih lower limit. Imports named `hrrr_wrf.nl` or `hrrr_wrf.nl.*`, newly authored HRRR recipes, and shipped HRRR templates select `gsl_wrf39` explicitly. Other requests retain the global default. Explicit TOML selections are preserved, and a flip is refused on restart. This does not claim exact HRRR forecast parity |
 | `ruc_soilprop` | `"wrf_45"` (default), `"wrf_461"` | woof key, `[shared]`: which WRF lineage's LSMRUC SOILPROP sets soil-water diffusivity and hydraulic conductivity. `wrf_45` (WRF v4.0-4.5, also the operational RAP/HRRR branch) normalises both by the moisture above the residual, (theta - qmin)/(theta_sat - qmin), with mineral conductivity 2.0 at every quartz fraction. `wrf_461` (WRF v4.6.1) uses total moisture over porosity and 3.0 below 20 percent quartz; in dry soil its water diffusivity is 2.5 to 8 times larger, measured to raise a 3 km afternoon top soil level from 0.161 to 0.187 m3/m3 in one hour from the levels below. Select it by name for WRF v4.6.1 parity. Every RUC configuration changes answers with this key; a flip is refused on restart |
@@ -1497,7 +1534,7 @@ stale. SST skin and mixed-layer ocean evolution belong to their separate ports.
 | `qna_update` | 0 | no auxiliary `wrfqnainp` input stream |
 | `wif_fire_emit`, `wif_fire_inj` | .false. / unused | no biomass-burning aerosol emission inventory |
 | `dust_emis` | 0 | no non-chem dust source; `nifa2d` stays exactly zero, matching `thompson_init` |
-| `grav_settling` | 0 | 1 Duynkerke fog settling; 2 FogDES canopy deposition and settling. Both use the shared surface/PBL paths for all native PBL schemes. The surface pass requires MMINLU `USGS` or `MODIFIED_IGBP_MODIS_NOAH`; with `sf_sfclay_physics=0` only the land-use-independent PBL pass runs. Native WRF disables the separate pass under MP 28 and 29 (`share/module_check_a_mundo.F:2474-2487`); a nonzero request there is refused by name |
+| `grav_settling` | 0 | 1 Duynkerke fog settling; 2 FogDES canopy deposition and settling. Both use the shared surface/PBL paths for all native PBL schemes. The surface pass requires MMINLU `USGS` or `MODIFIED_IGBP_MODIS_NOAH`; with `sf_sfclay_physics=0` only the land-use-independent PBL pass runs. Native WRF disables the separate pass under MP 28 and 29 (`share/module_check_a_mundo.F:2474-2487`); a nonzero request there is refused by name. `fogdes_version` picks the PBL settling flux (below) |
 | `kfeta_trigger` | 1 | KF-eta trigger: 1 vertical velocity; 2 moisture-advection temperature perturbations; 3 relative humidity. Values 2/3 require `cu_physics=1`; other cumulus schemes do not consume them. Trigger 2 retains the real RQVFTEN forcing and adds its native horizontal/vertical prepass (`phys/module_cu_kfeta.F:254-398,991-1017`) |
 | `interp_method_type` | 2 | SINT nest interpolation only |
 | `input_from_file` | .true. | per-domain real init is the T branch |
@@ -1867,7 +1904,7 @@ keeps the count of keys consumed with no record at zero.
 | `&chem` with `chem_opt` on | mapped onto WOOF-ArWen's chemistry (`chem_sets`, `chem_sources`, the carried `&chem` keys) or refused key by key; never run with no chemistry |
 | a `&stoch` selector with no consumer | refused, naming the WRF operation that would be lost |
 | `fractional_seaice = 1` with Noah (2) or Noah-MP (4) | WRF 4.7.1 ice/open-water surface calls and post-land blend; named opt-in with measured extra native work. Noah surface plus land: 1.526x; Noah-MP surface layer: 1.958x, shared-card measurements. See [surface options](PHYSICS.md#wrf-471-noah-and-sea-ice-options). |
-| `hailcast_opt = 1` | GPU WRF HAILCAST and PSD hail diameter; automatic at spacing up to 4 km by default. `haildt` is seconds (60 by default, 0 means every step); `hailcast_version` picks operational HRRR v4's stone model (`wrf_39_noaa`, default) or WRF v4.6.1's (`wrf_461`); [hail diameter products](HAIL-DIAMETER.md) |
+| `hailcast_opt = 1` | GPU WRF HAILCAST and PSD hail diameter; automatic at spacing up to 4 km by default. `haildt` is seconds (60 by default, 0 means every step); `hailcast_version` picks operational HRRR v4's stone model (`wrf_39_noaa`, default), WRF v4.6.1's (`wrf_461`) or WRF v4.8.1's (`wrf_481`); [hail diameter products](HAIL-DIAMETER.md) |
 | `dfi_opt = 1..3` | GPU digital filter initialization with native startup passes and Rust coefficient/output paths; filters 0..7 retain native arithmetic. Filter 8 is opt-in: "native WRF 4.7.1 fails here; this fixes it, not bitwise to WRF". See [DFI startup](PHYSICS.md#digital-filter-initialization) for supported controls and limits. |
 
 The unmodified operational 3 km namelist (NOAA-EMC/HRRR v4.1.21

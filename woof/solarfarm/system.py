@@ -57,7 +57,18 @@ The chain in :func:`simulate`, in order:
 13. AC: :func:`pv.inverter_pvwatts` with pdc0 = ac_kw / eta_inv_nom;
     clipping_w = max(eta * pdc - eta_inv_nom * pdc0, 0).
 
-NaN inputs give NaN outputs (no fill).  ``times`` are the instants at which
+Zero-light domain guard: where GHI is exactly 0 and DNI and DHI are finite
+(:func:`zero_light`), the plane-of-array irradiance from step 6 (and its
+isotropic sky part, and poa_back in step 10) is set to exactly 0, so cell
+temperature, DC and AC follow from zero light.  This is a guard on the
+domain of the transposition, not a change to pvlib's physics: pvlib 0.13.1's
+Perez divides by DHI, so with GHI = DHI = 0 it returns NaN plane-of-array
+irradiance at every zenith (the sun just above the horizon at 89-90 deg is
+where a model gives it), and that NaN reached the window means.  Hay-Davies
+and isotropic already give 0 there, so the guard changes nothing for them.
+tools/solar_pv/pvlib_reference.py applies the same guard to pvlib's output.
+
+Any other NaN input gives NaN outputs (no fill).  ``times`` are the instants at which
 the irradiance applies: a caller whose irradiance is an interval mean passes
 the interval midpoints.
 """
@@ -385,6 +396,15 @@ def _series(name, value, n):
     return arr
 
 
+def zero_light(ghi, dni, dhi):
+    """The zero-light domain guard's mask: GHI exactly 0 with finite DNI and
+    DHI.  Where it holds, :func:`simulate` sets the plane-of-array
+    irradiance (front, back and every component) to exactly 0, so DC and AC
+    power are 0.  NaN GHI, DNI or DHI is not zero light and stays NaN."""
+    ghi = np.asarray(ghi, dtype=np.float64)
+    return (ghi == 0) & np.isfinite(dni) & np.isfinite(dhi)
+
+
 def simulate(system, times, ghi, dni, dhi, temp_air, wind_speed, *,
              pressure=None, albedo=None, snowfall=None, dni_extra=None,
              solar_position=None, snow_state=None):
@@ -488,6 +508,12 @@ def simulate(system, times, ghi, dni, dhi, temp_air, wind_speed, *,
     methods["transposition"] = system.transposition + (
         " allsitescomposite1990" if system.transposition == "perez" else "")
 
+    # Zero-light domain guard (module docstring): pvlib's Perez divides by
+    # dhi, so GHI = DHI = 0 gives NaN plane-of-array irradiance (pvlib 0.13.1
+    # does the same); with no light at all the POA is exactly 0.
+    dark = zero_light(ghi, dni, dhi)
+    poa = {k: np.where(dark, 0.0, v) for k, v in poa.items()}
+
     if system.transposition == "isotropic":
         sky_iso = poa["poa_sky_diffuse"]
     elif system.transposition == "haydavies":
@@ -498,6 +524,7 @@ def simulate(system, times, ghi, dni, dhi, temp_air, wind_speed, *,
         sky_iso = pv.perez(surface_tilt, surface_azimuth, dhi, dni, dni_extra,
                            app_zen, azi, airmass,
                            return_components=True)["isotropic"]
+    sky_iso = np.where(dark, 0.0, sky_iso)
 
     if system.row_shading:
         sf = pv.shaded_fraction1d(app_zen, azi, row_axis_azimuth, rotation,
@@ -560,7 +587,7 @@ def simulate(system, times, ghi, dni, dhi, temp_air, wind_speed, *,
             dni_extra=dni_extra, bifaciality=system.bifaciality,
             shade_factor=BIFACIAL_SHADE_FACTOR,
             transmission_factor=BIFACIAL_TRANSMISSION_FACTOR)
-        poa_back = sheds["poa_back"]
+        poa_back = np.where(dark, 0.0, sheds["poa_back"])
         effects = (1 + BIFACIAL_SHADE_FACTOR) * (1 + BIFACIAL_TRANSMISSION_FACTOR)
         effective = front + poa_back * system.bifaciality * effects
         methods["bifacial"] = (f"infinite_sheds {model}, bifaciality "

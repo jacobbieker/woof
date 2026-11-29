@@ -2084,7 +2084,9 @@ class RunConfig:
     # the operational HRRR v4.1.21 branch's HAILCAST (WRFV3.9), what NOAA's
     # HRRR posts as surface HAIL; "wrf_461": WRF v4.6.1's, whose 2019-2022
     # ventilation and melting changes melt most stones before they reach the
-    # ground.  Output-only (it reads the state and writes its own fields);
+    # ground; "wrf_481": WRF v4.8.1's, 4.6.1's with the icefactor ramp
+    # divisor 7. (module_diag_hailcast.F:650; 4.6.1 and HRRR v4 divide by 5.).
+    # Output-only (it reads the state and writes its own fields);
     # keyword-only, appended last, absent from documents and checkpoints at
     # its default (woof.checkpoint_identity.HAILCAST_DEFAULT_RUN_KEYS).
     hailcast_version: str = _config_field(default="wrf_39_noaa", kw_only=True)
@@ -2829,6 +2831,14 @@ class RunConfig:
     #: bl_pbl_physics = 8 or 17.  Appended last, keyword-only; absent from
     #: the restart identity at ``wrf_471`` and where nothing reads it.
     boulac_generation: str = _config_field(default="wrf_481", kw_only=True)
+    #: Fog settling generation (WRF 4.8.1 change P7, phys/module_bl_fogdes.F).
+    #: ``wrf_481`` (default): grav_settling's interface flux settles the
+    #: cloud water of the layer above it (upwind, single layer).
+    #: ``wrf_471``: WRF 4.6.1, 4.7.1 and 4.8.0, which settle the two layers'
+    #: mean.  Read only under grav_settling = 1 or 2.  Appended last,
+    #: keyword-only; absent from the restart identity at ``wrf_471`` and
+    #: where nothing reads it.
+    fogdes_version: str = _config_field(default="wrf_481", kw_only=True)
 
     #: RUC LSM generation (WRF 4.8.1 change P12, phys/module_sf_ruclsm.F).
     #: ``wrf_481`` (default): SNOWSEAICE and SNOWTEMP set ``ilnb=1`` before
@@ -7411,6 +7421,10 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
                           "'wrf_481' (WRF 4.8.1: the BouLac and k-epsilon "
                           "downward length's fixed sign) or 'wrf_471' (WRF "
                           "4.6.1 to 4.8.0)"),
+    "fogdes_version": (("wrf_481", "wrf_471"),
+                       "'wrf_481' (WRF 4.8.1: grav_settling's upwind "
+                       "single-layer flux) or 'wrf_471' (WRF 4.6.1-4.8.0: "
+                       "the two layers' mean)"),
     "ruc_generation": (("wrf_481", "wrf_471"),
                        "'wrf_481' (WRF 4.8.1: RUC's thin-snow ilnb=1) or "
                        "'wrf_471' (WRF 4.6.1 to 4.8.0)"),
@@ -9292,10 +9306,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("hailcast_opt must be -1 (automatic), 0 or 1")
     if not math.isfinite(cfg.haildt) or not 0 <= cfg.haildt <= 60:
         raise ConfigurationRefused("haildt must be between 0 (every step) and 60 seconds")
-    if cfg.hailcast_version not in ("wrf_39_noaa", "wrf_461"):
+    if cfg.hailcast_version not in ("wrf_39_noaa", "wrf_461", "wrf_481"):
         raise ConfigurationRefused(
             f"hailcast_version={cfg.hailcast_version!r} must be 'wrf_39_noaa' "
-            "(operational HRRR v4) or 'wrf_461' (WRF v4.6.1)")
+            "(operational HRRR v4), 'wrf_461' (WRF v4.6.1) or 'wrf_481' "
+            "(WRF v4.8.1)")
     validate_fire_config(cfg)
     if not isinstance(cfg.ocean_config, str):
         raise ValueError("ocean_config must name a TOML ocean contract")

@@ -94,6 +94,9 @@ def _digest_without_the_adaptive_config_keys(
                 # WRF 4.8.1's BouLac/k-epsilon generation, echoed under
                 # bl_pbl_physics = 8 or 17 at 'wrf_481'.
                 "boulac_generation",
+                # WRF 4.8.1's fog settling generation, echoed under
+                # grav_settling = 1 or 2 at 'wrf_481'.
+                "fogdes_version",
                 # WRF 4.8.1's RUC generation, echoed under
                 # sf_surface_physics = 3 at 'wrf_481'.
                 "ruc_generation"):

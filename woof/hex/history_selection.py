@@ -70,6 +70,9 @@ FRAME_NAMES = (
     # WRF's POWER, written only by a wind_farm_scheme = "fitch_wrf" run
     # (woof.hex.wind_farm).
     "power",
+    # The surface direct beam and the clear-sky GHI, written only by a
+    # --physics solar_history=1 run (woof.hex.solar_sites).
+    "swddir", "swdownc",
     "rainc",
     "dusfcg", "dvsfcg", "dtaux3d", "dtauy3d", "rubldiff", "rvbldiff",
 )

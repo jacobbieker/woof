@@ -856,6 +856,26 @@ Notes on the 1.1.7 sync:
   sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
   MYNN start-up code that changed in 4.7.1 or 4.8.0. Nine cite no WRF file
   that the ledger can compare.
+  The 4.8.1 physics fixes P6 and P7 are in. P6 is HAILCAST's ice factor,
+  which 4.8.1 divides by 7 where 4.6.1 divided by 5.
+  `hailcast_version = "wrf_481"` selects it, generated from the 4.8.1 Fortran
+  like the other two stone models. Its libm calls use the referee's float
+  and double routines, so it matches its gfortran oracle word for word in
+  exact mode on CUDA and Metal. The default stays `wrf_39_noaa`, the
+  operational HRRR stone, which divides by 5. The hex MPAS diagnostic
+  defaults to `wrf_481`.
+  Hex MPAS runs that enable HAILCAST without naming a version now get
+  `wrf_481` (was `wrf_461`), and the state carries no version, so there is no
+  restart guard.
+  P7 is the fog settling flux under `grav_settling`
+  1 or 2: 4.8.1 settles the layer above each interface (upwind) where
+  4.7.1 and 4.8.0 used the two layers' mean. `fogdes_version = "wrf_481"`
+  is the default, and `"wrf_471"` keeps the older form. Inputs from an older
+  real.exe select `"wrf_471"` automatically. Both generations are word-exact
+  against their WRF release on CUDA and Metal
+  (`tools/fogdes_wrf461_oracle`, now built for 4.6.1 and 4.8.1).
+  The surface FogDES change in 4.7.1 (land-use categories read from MMINLU)
+  was already in.
   The 4.8.1 RUC LSM fix P12 is in. WRF 4.8.1 sets `ilnb=1` before the
   snow-layer branch, so a thin snow pack no longer reads the previous
   column's layer count. `ruc_generation = "wrf_481"` is the default, and
@@ -1252,8 +1272,18 @@ Notes on the 1.1.7 sync:
 - **PV power conversion (opt-in, non-WRF).** `woof.solarfarm` turns forecast
   irradiance into per-site DC/AC power (Perez, IAM, SAPM/Faiman, PVWatts or
   CEC single diode, trackers with backtracking, row shading, bifacial, snow),
-  word for word with pvlib 0.13.1 on darwin-arm64 and linux-x86_64 fixtures;
-  not yet wired into a forecast.
+  word for word with pvlib 0.13.1 on darwin-arm64 and linux-x86_64 fixtures,
+  plus one domain guard: zero light (GHI exactly 0) gives exactly 0 POA, DC
+  and AC where pvlib's Perez returns NaN.
+  `[output] solar_sites = "sites.csv"` runs it inside a forecast: every step
+  gathers the model's GHI/DNI/DHI and weather at each site, and each history
+  write adds a `solar_d0N_<time>.nc` sidecar of per-site and farm power.
+  On hex, `--physics solar_sites=FILE` writes the same sidecar from the
+  mesh's cells, and `--physics swint_opt=1` runs WRF's every-step shortwave
+  on the generic column seam, bitwise the WRF route's on the same inputs.
+  `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
+  history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+  run WRF-Solar's physics on a variable-resolution mesh.
 - **ERA5-style names in the Icechunk store.** `--output-format icechunk`
   names a new store's arrays as planetary-datasets names its stores
   (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`

@@ -74,6 +74,70 @@
       "requires_physics": {
         "wind_farms": "the absolute path of a woof turbine table (turbine_id or name, lat, lon, hub_height_m, rotor_diameter_m, turbine_type or curve): the turbines fitch_wrf places on the mesh and HexWindfarmPower reports"
       }
+    },
+    {
+      "id": "solarfarm-1km",
+      "about": "Operational solar-farm power forecast on a variable-resolution mesh centred on the plant (docs/public/CONFIGURATION.md, Solar sites on hex), with the WRF-Solar physics the WRF route runs: 1 km held 60 km round the point on the halving ladder (geometry 1: 1, 2, 4, 8, 16 km rungs, ramp 18x, ring 3x) out to a cut at 480 km (pad 8); the 70-level column of the wind rows (10 layers below 250 m, top 5500 Pa); Thompson, MYNN-EDMF over the MYNN surface layer with its subgrid clouds handed to radiation, Noah-MP, RTE-RRTMGP (its own direct/diffuse split) every 5 min with swint_opt = 1 filling every step between, no cumulus; per-site PV power from --forecast-arg=--physics=solar_sites=/abs/sites.csv and the solar history fields (swddir, coszr, swdownc); 24 h from ERA5 with hourly boundaries, 15 min history (the market period) and a solar_d01 sidecar per frame.",
+      "init_source": "era5",
+      "fine_dx_m": 1000.0,
+      "background_km": 128.0,
+      "radius_km": 60.0,
+      "geometry": 1,
+      "grading": {
+        "cull_pad_scale": 8.0
+      },
+      "vertical_spec": "countries/windfarm-l70-v1.json",
+      "hours": 24,
+      "history_every_minutes": 15,
+      "forecast_args": [
+        "--physics-suite=arwen_thompson_column",
+        "--physics=config_microp_scheme=mp_thompson",
+        "--physics=config_convection_scheme=off",
+        "--physics=config_pbl_scheme=bl_mynnedmf",
+        "--physics=config_sfclayer_scheme=sf_mynnsfclay",
+        "--physics=config_radt_cld_scheme=cld_fraction_mynn",
+        "--physics=config_gwdo_scheme=off",
+        "--physics=config_radt_lw_scheme=rrtmgp_lw",
+        "--physics=config_radt_sw_scheme=rrtmgp_sw",
+        "--physics=swint_opt=1",
+        "--physics=solar_history=1",
+        "--radiation-seconds=300"
+      ],
+      "requires_physics": {
+        "solar_sites": "the absolute path of a PV-system CSV (name, lat, lon, dc_kw and the optional system columns of woof.solarfarm.read_sites): the sites whose columns the solar_d01 sidecar samples every step and converts to PV power"
+      }
+    },
+    {
+      "id": "solarfarm-3km",
+      "about": "The cheaper solar-farm row: solarfarm-1km at 3 km (held 60 km round the point on the 96 km ladder, cut at 480 km) on the 49-level column; same physics and sites, radiation every 540 s (30 of the 3 km cut's 18 s steps; 300 s is not a whole number of them), swint_opt = 1 filling every step between.",
+      "init_source": "era5",
+      "fine_dx_m": 3000.0,
+      "background_km": 96.0,
+      "radius_km": 60.0,
+      "geometry": 1,
+      "grading": {
+        "cull_pad_scale": 8.0
+      },
+      "vertical_spec": "countries/windfarm-l49-v1.json",
+      "hours": 24,
+      "history_every_minutes": 15,
+      "forecast_args": [
+        "--physics-suite=arwen_thompson_column",
+        "--physics=config_microp_scheme=mp_thompson",
+        "--physics=config_convection_scheme=off",
+        "--physics=config_pbl_scheme=bl_mynnedmf",
+        "--physics=config_sfclayer_scheme=sf_mynnsfclay",
+        "--physics=config_radt_cld_scheme=cld_fraction_mynn",
+        "--physics=config_gwdo_scheme=off",
+        "--physics=config_radt_lw_scheme=rrtmgp_lw",
+        "--physics=config_radt_sw_scheme=rrtmgp_sw",
+        "--physics=swint_opt=1",
+        "--physics=solar_history=1",
+        "--radiation-seconds=540"
+      ],
+      "requires_physics": {
+        "solar_sites": "the absolute path of a PV-system CSV (name, lat, lon, dc_kw and the optional system columns of woof.solarfarm.read_sites): the sites whose columns the solar_d01 sidecar samples every step and converts to PV power"
+      }
     }
   ],
   "schema": "gpuwm-hex.countries/v1",

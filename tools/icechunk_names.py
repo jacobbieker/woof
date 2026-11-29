@@ -116,6 +116,8 @@ HEX = {
     "swddni": "@SWDDNI",
     "swddif": "@SWDDIF",
     "coszr": "@COSZEN",
+    "swddir": "@SWDDIR",
+    "swdownc": "@SWDOWNC",
     "xice": "sea_ice_cover",
     "snow": "@SNOW",
     "snowh": "@SNOWH",

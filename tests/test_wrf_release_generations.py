@@ -32,6 +32,7 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
            "mu_relax_generation": "wrf_471",
            "diffusion_generation": "wrf_471",
            "boulac_generation": "wrf_471",
+           "fogdes_version": "wrf_471",
            "ruc_generation": "wrf_471"}
 
 
@@ -43,6 +44,7 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
     ("4.8", {"mu_relax_generation": "wrf_471",
              "diffusion_generation": "wrf_471",
              "boulac_generation": "wrf_471",
+             "fogdes_version": "wrf_471",
              "ruc_generation": "wrf_471"}),
     ("4.9.1", {}),
     ("4", {}),
