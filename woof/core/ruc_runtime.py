@@ -136,6 +136,35 @@ C2SN = 21.0
 #: so no column inherits another column's value either.
 DEFINED_ILNB = 1
 
+#: WRF 4.8.1 (change P12) made this the reference's own arithmetic: SNOWSEAICE
+#: and SNOWTEMP now set ``ilnb=1`` before the snow-layer branch.  So
+#: ``ruc_generation = "wrf_481"`` is word-exact to WRF with the column above,
+#: and ``"wrf_471"`` names the 4.6.1 to 4.8.0 module, whose read the forecast
+#: still defines as 1 (woof.physics_mode L2).  Both generations, on the host
+#: oracle path, are :func:`ruc_ilnb_rule`.
+RUC_GENERATIONS = ("wrf_481", "wrf_471")
+
+
+def ruc_ilnb_rule(generation: str) -> tuple[int, bool]:
+    """``(ilnb, ilnb_chain)`` that makes ``woof.core.ruc.ruc_land_surface_step``
+    reproduce the unmodified module of RUC generation ``generation``.
+
+    ``"wrf_481"``: ``(1, False)``.  WRF 4.8.1 sets ``ilnb=1`` in SNOWSEAICE and
+    SNOWTEMP before the snow-layer branch, so no column inherits another's
+    count; this is also the forecast runtime's rule at either generation.
+    ``"wrf_471"``: ``(0, True)``.  WRF 4.6.1 to 4.8.0 leave SFCTMP's ``ilnb``
+    uninitialised on 0 < snhei < snth, so it carries the previous column's
+    count through one LSMRUC call; the oracle harnesses zero the stack before
+    each call, which seeds the first column at 0.  Host only: the chain is a
+    sequential dependence over columns and the device driver refuses it.
+    """
+    if generation == "wrf_481":
+        return DEFINED_ILNB, False
+    if generation == "wrf_471":
+        return 0, True
+    raise ValueError(
+        f"ruc_generation={generation!r} must be one of {RUC_GENERATIONS}")
+
 #: RUC's persistent per-column state that woof's generic surface field set
 #: does not already carry.  Seven of these are the Registry's own RUC package
 #: line (``Registry.EM_COMMON:3147``,
@@ -336,12 +365,13 @@ RUC_RUNTIME_RESTRICTIONS: tuple[tuple[str, str, str], ...] = (
     (
         "ilnb_is_defined_not_reproduced",
         f"ilnb={DEFINED_ILNB} for every column, with ilnb_chain=False.",
-        "WRF reads ilnb uninitialised on 0 < snhei < snth and gets the "
-        "previous column's value, which makes tsnav depend on grid "
+        "WRF 4.6.1 to 4.8.0 read ilnb uninitialised on 0 < snhei < snth and "
+        "get the previous column's value, which makes tsnav depend on grid "
         "traversal order.  woof implements the defined behaviour instead "
         "and does not reproduce the bug; see DEFINED_ILNB for why 1 is the "
-        "defined answer.  oracle/lsmruc.csv still pins WRF's chained "
-        "answer, because that is what WRF did.",
+        "defined answer.  WRF 4.8.1 sets ilnb=1 itself (ruc_generation "
+        "wrf_481), so there the rule is WRF's own.  oracle/lsmruc.csv still "
+        "pins the 4.6.1 chained answer, because that is what WRF did.",
     ),
     (
         "five_driver_stale_locals_are_zero",
@@ -1259,7 +1289,7 @@ __all__ = [
     "RUC_FRACTIONAL_SEAICE_FIELDS",
     "RUC_PACKAGE_STATE_FIELDS",
     "RUC_PROFILE_BINDING",
-    "RUC_RUNTIME_RESTRICTIONS",
+    "RUC_GENERATIONS", "RUC_RUNTIME_RESTRICTIONS", "ruc_ilnb_rule",
     "RUC_STATE_2D",
     "RUC_STATE_3D",
     "RUC_STATE_BINDING",

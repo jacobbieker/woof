@@ -21,6 +21,43 @@ fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
 pub const ENDINGS: [&str; 8] = ["TS", "UU", "VV", "WW", "PH", "TH", "QV", "PR"];
 pub const SURFACE_FIELDS: usize = 14;
 pub const PROFILE_FIELDS: usize = 7;
+/// WRF-Solar's 36 extra .TS values (process_time_series = 2), in WRITE order:
+/// CLDFRAC2D WVP LWP IWP SWP WP_SUM LWP_TOT IWP_TOT WP_TOT_SUM RE_QC RE_QI
+/// RE_QS RE_QC_TOT RE_QI_TOT TAU_QC TAU_QI TAU_QS TAU_QC_TOT TAU_QI_TOT
+/// CBASEHT CTOPHT CBASEHT_TOT CTOPHT_TOT CLRNIDX SZA GHI_ACCUM SWDOWN SWDDNI
+/// SWDDIF SWDOWNC SWDDNIC SWDOWN2 SWDDNI2 SWDDIF2 SWDOWNC2 SWDDNIC2.
+pub const SOLAR_FIELDS: usize = 36;
+
+/// The .TS record of a station sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolarRecord {
+    /// process_time_series = 1: the 14 surface values.
+    Off,
+    /// WRF 4.7.1 and 4.8.0 (wrf_timeseries.F:910): 50 values under
+    /// `49(f13.5,1x)`. Format reversion puts the 50th, SWDDNIC2, on a
+    /// record of its own.
+    Wrf471,
+    /// WRF 4.8.1: `50(f13.5,1x)`, one record.
+    Wrf481,
+}
+
+impl SolarRecord {
+    pub fn from_code(code: u32) -> io::Result<Self> {
+        match code {
+            0 => Ok(Self::Off),
+            471 => Ok(Self::Wrf471),
+            481 => Ok(Self::Wrf481),
+            _ => Err(invalid("tslist solar record must be 0, 471 or 481")),
+        }
+    }
+    fn tag(self) -> &'static [u8] {
+        match self {
+            Self::Off => b"",
+            Self::Wrf471 => b"wrf-solar-471",
+            Self::Wrf481 => b"wrf-solar-481",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coordinates {
@@ -333,6 +370,45 @@ pub fn surface_row(domain: u8, station: &PlacedStation, row: &[f32]) -> io::Resu
     Ok(out)
 }
 
+/// process_time_series = 2: the surface row's 14 values, then the 36 of
+/// [`SOLAR_FIELDS`]. `row` holds the hour and the 14; `solar` the 36.
+pub fn solar_surface_row(
+    domain: u8,
+    station: &PlacedStation,
+    row: &[f32],
+    solar: &[f32],
+    record: SolarRecord,
+) -> io::Result<String> {
+    if row.len() < 1 + SURFACE_FIELDS || solar.len() != SOLAR_FIELDS {
+        return Err(invalid("short tslist solar record"));
+    }
+    let first = match record {
+        SolarRecord::Off => return Err(invalid("tslist solar row without a solar record")),
+        SolarRecord::Wrf471 => 49,
+        SolarRecord::Wrf481 => SURFACE_FIELDS + SOLAR_FIELDS,
+    };
+    let mut out = integer(domain, 2)
+        + &real(row[0], 13, 6)
+        + &integer(station.station.id, 5)
+        + &integer(station.i, 5)
+        + &integer(station.j, 5)
+        + " ";
+    let values = row[1..=SURFACE_FIELDS].iter().chain(solar);
+    for (index, value) in values.enumerate() {
+        if index == first {
+            // Format reversion: a new record restarts at the f13.5 group.
+            out.pop();
+            out.push('\n');
+        }
+        out.push_str(&real(*value, 13, 5));
+        out.push(' ');
+    }
+    // Each record's terminal 1X does not extend it (see surface_row).
+    out.pop();
+    out.push('\n');
+    Ok(out)
+}
+
 pub fn profile_row(hour: f32, profile: &[f32]) -> String {
     let mut out = real(hour, 13, 6) + " ";
     for value in profile {
@@ -403,6 +479,7 @@ pub struct Writer {
     last_hour: Option<f32>,
     layout_hash: u64,
     failed: bool,
+    pub solar: SolarRecord,
 }
 
 fn layout_hash(
@@ -411,8 +488,11 @@ fn layout_hash(
     domain: u8,
     levels: usize,
     start: &str,
+    solar: SolarRecord,
 ) -> io::Result<u64> {
     let mut hash = hash_bytes(HASH_INITIAL, &(levels as u64).to_le_bytes());
+    // Off adds nothing, so a process_time_series = 1 receipt is unchanged.
+    hash = hash_bytes(hash, solar.tag());
     for station in stations {
         hash = hash_bytes(
             hash,
@@ -430,6 +510,18 @@ impl Writer {
         domain: u8,
         levels: usize,
         start: &str,
+    ) -> io::Result<Self> {
+        Self::create_with(directory, stations, coordinates, domain, levels, start, SolarRecord::Off)
+    }
+
+    pub fn create_with(
+        directory: &Path,
+        stations: Vec<PlacedStation>,
+        coordinates: Coordinates,
+        domain: u8,
+        levels: usize,
+        start: &str,
+        solar: SolarRecord,
     ) -> io::Result<Self> {
         if domain == 0 || domain > 99 || levels == 0 || levels > 999 {
             return Err(invalid("WRF tslist needs domain 1-99 and levels 1-999"));
@@ -504,7 +596,7 @@ impl Writer {
             }
             return Err(error);
         }
-        let layout_hash = layout_hash(&stations, coordinates, domain, levels, start)?;
+        let layout_hash = layout_hash(&stations, coordinates, domain, levels, start, solar)?;
         Ok(Self {
             stations,
             files,
@@ -514,6 +606,7 @@ impl Writer {
             last_hour: None,
             layout_hash,
             failed: false,
+            solar,
         })
     }
 
@@ -528,6 +621,26 @@ impl Writer {
         levels: usize,
         start: &str,
     ) -> io::Result<Self> {
+        Self::rewind_initial_with(
+            directory,
+            stations,
+            coordinates,
+            domain,
+            levels,
+            start,
+            SolarRecord::Off,
+        )
+    }
+
+    pub fn rewind_initial_with(
+        directory: &Path,
+        stations: Vec<PlacedStation>,
+        coordinates: Coordinates,
+        domain: u8,
+        levels: usize,
+        start: &str,
+        solar: SolarRecord,
+    ) -> io::Result<Self> {
         let any_existing = stations.iter().any(|station| {
             ENDINGS.iter().any(|ending| {
                 directory
@@ -537,7 +650,7 @@ impl Writer {
             })
         });
         if !any_existing {
-            return Self::create(directory, stations, coordinates, domain, levels, start);
+            return Self::create_with(directory, stations, coordinates, domain, levels, start, solar);
         }
         let mut files = Vec::new();
         for station in &stations {
@@ -551,10 +664,10 @@ impl Writer {
         }
         let snapshot = Snapshot {
             files,
-            layout_hash: layout_hash(&stations, coordinates, domain, levels, start)?,
+            layout_hash: layout_hash(&stations, coordinates, domain, levels, start, solar)?,
             last_hour_bits: None,
         };
-        Self::resume(
+        Self::resume_mode(
             directory,
             stations,
             coordinates,
@@ -562,6 +675,8 @@ impl Writer {
             levels,
             start,
             &snapshot,
+            true,
+            solar,
         )
     }
 
@@ -586,6 +701,30 @@ impl Writer {
             start,
             snapshot,
             true,
+            SolarRecord::Off,
+        )
+    }
+
+    pub fn resume_with(
+        directory: &Path,
+        stations: Vec<PlacedStation>,
+        coordinates: Coordinates,
+        domain: u8,
+        levels: usize,
+        start: &str,
+        snapshot: &Snapshot,
+        solar: SolarRecord,
+    ) -> io::Result<Self> {
+        Self::resume_mode(
+            directory,
+            stations,
+            coordinates,
+            domain,
+            levels,
+            start,
+            snapshot,
+            true,
+            solar,
         )
     }
 
@@ -598,6 +737,28 @@ impl Writer {
         start: &str,
         snapshot: &Snapshot,
     ) -> io::Result<()> {
+        Self::validate_resume_with(
+            directory,
+            stations,
+            coordinates,
+            domain,
+            levels,
+            start,
+            snapshot,
+            SolarRecord::Off,
+        )
+    }
+
+    pub fn validate_resume_with(
+        directory: &Path,
+        stations: Vec<PlacedStation>,
+        coordinates: Coordinates,
+        domain: u8,
+        levels: usize,
+        start: &str,
+        snapshot: &Snapshot,
+        solar: SolarRecord,
+    ) -> io::Result<()> {
         Self::resume_mode(
             directory,
             stations,
@@ -607,6 +768,7 @@ impl Writer {
             start,
             snapshot,
             false,
+            solar,
         )
         .map(|_| ())
     }
@@ -620,11 +782,12 @@ impl Writer {
         start: &str,
         snapshot: &Snapshot,
         truncate: bool,
+        solar: SolarRecord,
     ) -> io::Result<Self> {
         if domain == 0 || domain > 99 || levels == 0 || levels > 999 {
             return Err(invalid("invalid tslist resume layout"));
         }
-        let layout_hash = layout_hash(&stations, coordinates, domain, levels, start)?;
+        let layout_hash = layout_hash(&stations, coordinates, domain, levels, start, solar)?;
         if layout_hash != snapshot.layout_hash || snapshot.files.len() != stations.len() * 8 {
             return Err(invalid("tslist checkpoint layout mismatch"));
         }
@@ -694,12 +857,41 @@ impl Writer {
             last_hour,
             layout_hash,
             failed: false,
+            solar,
         })
     }
 
     /// No CUDA call occurs here. The caller must wait on its batch copy event
     /// off the forecast thread before supplying the pinned host slice.
     pub fn write_batch(&mut self, values: &[f32], samples: usize) -> io::Result<()> {
+        if self.solar != SolarRecord::Off {
+            return Err(invalid("a WRF-Solar tslist writer needs write_batch_solar"));
+        }
+        self.write_rows(values, None, samples)
+    }
+
+    /// process_time_series = 2: `solar` is [sample][station][SOLAR_FIELDS],
+    /// beside the usual `values` batch.
+    pub fn write_batch_solar(
+        &mut self,
+        values: &[f32],
+        solar: &[f32],
+        samples: usize,
+    ) -> io::Result<()> {
+        if self.solar == SolarRecord::Off {
+            return Err(invalid("this tslist writer has no WRF-Solar record"));
+        }
+        let expected = samples
+            .checked_mul(self.stations.len())
+            .and_then(|n| n.checked_mul(SOLAR_FIELDS))
+            .ok_or_else(|| invalid("tslist batch size overflow"))?;
+        if solar.len() != expected {
+            return Err(invalid("tslist solar batch shape mismatch"));
+        }
+        self.write_rows(values, Some(solar), samples)
+    }
+
+    fn write_rows(&mut self, values: &[f32], solar: Option<&[f32]>, samples: usize) -> io::Result<()> {
         if self.failed {
             return Err(invalid(
                 "tslist writer failed; restore a durable checkpoint before reuse",
@@ -732,6 +924,7 @@ impl Writer {
         }
         let domain = self.domain;
         let levels = self.levels;
+        let record = self.solar;
         let stations = &self.stations;
         let workers = std::thread::available_parallelism()
             .map_or(1, usize::from)
@@ -749,7 +942,19 @@ impl Writer {
                         for sample in 0..samples {
                             let start = (sample * points + point) * stride;
                             let row = &values[start..start + stride];
-                            text[0].push_str(&surface_row(domain, &stations[point], row)?);
+                            text[0].push_str(&match solar {
+                                None => surface_row(domain, &stations[point], row)?,
+                                Some(solar) => {
+                                    let at = (sample * points + point) * SOLAR_FIELDS;
+                                    solar_surface_row(
+                                        domain,
+                                        &stations[point],
+                                        row,
+                                        &solar[at..at + SOLAR_FIELDS],
+                                        record,
+                                    )?
+                                }
+                            });
                             for profile in 0..PROFILE_FIELDS {
                                 let start = 1 + SURFACE_FIELDS + profile * levels;
                                 text[profile + 1]

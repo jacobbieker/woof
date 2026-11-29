@@ -316,6 +316,7 @@ tests/test_hex_option_matrix_smoke.py  needs WOOF_HEX_OPTION_MATRIX_CASE naming 
 
 # A short hex forecast on a variable-resolution mesh (tools/hex_varres.py cases).
 tests/test_hex_varres_gpu.py  needs WOOF_HEX_VARRES_CASE naming a work dir prepared by `tools/hex_varres.py prep` (mesh, static, init and LBCs generated there, not committed) and a GPU backend; pb (CUDA) and the mac (Metal) ran it on edi-vr for the change that added it, and tests/test_hex_varres_tool.py covers the recipes and the diagnostics host-only.
+tests/test_hex_solar_varres_gpu.py  needs WOOF_HEX_VARRES_CASE naming a work dir prepared by `tools/hex_varres.py prep` and a GPU backend (an hour of pdx-vr with --physics solar_sites on); pb (CUDA) ran it for the change that added it, and tests/test_hex_solar_sites.py and tests/test_hex_solar_gpu.py cover the window, the refusals and swint without a case.
 
 # Module-level skips added 2026-11-17/18 without an entry here (cleanup, 2026-11-19).
 tests/test_metal_facade_scatter_inplace.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (fc67696d8).

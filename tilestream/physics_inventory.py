@@ -752,6 +752,8 @@ OUTPUT_ONLY_DRIVER_ATTRS: tuple[str, ...] = (
     # History's SWDDNI/SWDDIF/COSZEN, on OLR's terms (the restart carries
     # them checkpoint-only; the trajectory never reads them back).
     "surface_dni", "surface_dif", "radiation_coszen",
+    # History's clear-sky SWDOWNC/SWDDIRC/SWDDNIC, on the same terms.
+    "surface_swdownc", "surface_swddirc", "surface_swddnic",
     # The exact chain's RTHRATEN rows (restart.DRIVER_CHECKPOINT_ONLY_ATTRS):
     # the output-only total, and the strict coupled producer that exists
     # only under GPUWM_WRF_EXACT=1.  Swept so each tile's window reaches

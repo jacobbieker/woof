@@ -839,6 +839,19 @@ def _checked_array(value, shape: tuple[int, ...], name: str) -> cp.ndarray:
     return _validated_array(value, shape, name).copy()
 
 
+def surface_direct_normal(direct, cosine):
+    """WRF's direct-normal surface shortwave from the horizontal beam.
+
+    RRTMG_SWRAD's ``swddni = swddir / coszrs`` and ``swddnic = swddirc /
+    coszrs`` (module_ra_rrtmg_sw.F:11523, :11527), one binary32 division
+    on a day column (``coszrs > 0``, the wrapper's own gate :10590) and
+    zero on a night one (:11591, :11594).  FP32 device arrays in and out.
+    """
+    day = cosine > DTYPE(0.0)
+    return cp.where(
+        day, direct / cp.where(day, cosine, DTYPE(1.0)), DTYPE(0.0))
+
+
 def _native_microphysics_diagnostics(
         result: MicrophysicsDiagnostics,
         targets: MicrophysicsDiagnostics,
@@ -1268,6 +1281,13 @@ class RadiationResult:
     # (woof.core.topo_radiation.request_surface_diffuse).
     swddir: cp.ndarray | None = None
     swddif: cp.ndarray | None = None
+    # SWDOWNC/SWDDIRC, the clear-sky surface global and direct (horizontal)
+    # shortwave of the same call: RRTMG_SWRAD's swdflxc(1,1) and
+    # swdkdirc(1,1) (module_ra_rrtmg_sw.F:11525-11526, zero on a night
+    # column :11593-11595), RTE+RRTMGP's clear-sky solve.  Produced only
+    # when the driver asks (``surface_clearsky_requested``).
+    swdownc: cp.ndarray | None = None
+    swddirc: cp.ndarray | None = None
     # CLDFRA, the cloud fraction this radiation call radiated through
     # (Registry.EM_COMMON:1699, ``irh``: WRF writes it to history and
     # restart).  (nz, ny, nx), 0-1: the driver's icloud=1 cal_cldfra1
@@ -2755,6 +2775,29 @@ class PhysicsDriver:
                             if direct_leaves else None)
         self.surface_dif = (cp.zeros(surface, dtype=DTYPE)
                             if direct_leaves else None)
+        # WRF's clear-sky surface trio SWDOWNC/SWDDIRC/SWDDNIC
+        # (Registry.EM_COMMON:1709/:1718/:1721 in v4.6.1, :1711/:1720/:1723
+        # in v4.7.1), on the same terms: a leaf that declares
+        # ``supplies_surface_clearsky`` (legacy RRTMG, RTE+RRTMGP) is asked
+        # for them, the driver holds them between radiation calls -- WRF's
+        # swint_opt = 1 interpolation rewrites only the all-sky
+        # SWDOWN/SWDDIR/SWDDNI/SWDDIF/GSW (interp_sw_radiation,
+        # module_radiation_driver.F:2964-2980), so the clear-sky words are
+        # the radiation call's in every mode -- and a checkpoint carries
+        # them.  Zero before the first call and on night columns.
+        clear_leaves = (
+            tuple(leaf for leaf in radiation_adapters(self.radiation_callable)
+                  if getattr(leaf, "supplies_surface_clearsky", False))
+            if self.radiation_active else ())
+        for target in ((self.radiation_callable,) + clear_leaves
+                       if clear_leaves else ()):
+            target.surface_clearsky_requested = True
+        self.surface_swdownc = (cp.zeros(surface, dtype=DTYPE)
+                                if clear_leaves else None)
+        self.surface_swddirc = (cp.zeros(surface, dtype=DTYPE)
+                                if clear_leaves else None)
+        self.surface_swddnic = (cp.zeros(surface, dtype=DTYPE)
+                                if clear_leaves else None)
         self.radiation_coszen = (
             cp.zeros(surface, dtype=DTYPE)
             if self.radiation_active and getattr(
@@ -3557,6 +3600,28 @@ class PhysicsDriver:
                     "publishes_coszen but returned no COSZEN")
             coszen_out[...] = _checked_array(
                 result.coszen, (ny, nx), "radiation COSZEN")
+        if getattr(self, "surface_swdownc", None) is not None:
+            # SWDOWNC/SWDDIRC as the scheme returned them, SWDDNIC as WRF's
+            # ``swddirc / coszrs`` (module_ra_rrtmg_sw.F:11527), by the same
+            # day-gated division as SWDDNI below.
+            missing = [name for name, value in (("SWDOWNC", result.swdownc),
+                                                ("SWDDIRC", result.swddirc),
+                                                ("COSZEN", result.coszen))
+                       if value is None]
+            if missing:
+                raise ValueError(
+                    "the attached radiation callable declares "
+                    "supplies_surface_clearsky and was asked for the "
+                    "clear-sky surface shortwave, but returned no "
+                    f"{', '.join(missing)}; SWDOWNC, SWDDIRC and SWDDNIC "
+                    "cannot be published from this call")
+            self.surface_swdownc[...] = _checked_array(
+                result.swdownc, (ny, nx), "radiation SWDOWNC")
+            self.surface_swddirc[...] = _checked_array(
+                result.swddirc, (ny, nx), "radiation SWDDIRC")
+            self.surface_swddnic[...] = surface_direct_normal(
+                self.surface_swddirc, _checked_array(
+                    result.coszen, (ny, nx), "radiation COSZEN"))
         if (getattr(self, "surface_dni", None) is None
                 or getattr(self, "surface_dif", None) is None):
             return
@@ -3573,9 +3638,7 @@ class PhysicsDriver:
                 "cannot be published from this call")
         direct = _checked_array(result.swddir, (ny, nx), "radiation SWDDIR")
         cosine = _checked_array(result.coszen, (ny, nx), "radiation COSZEN")
-        day = cosine > DTYPE(0.0)
-        self.surface_dni[...] = cp.where(
-            day, direct / cp.where(day, cosine, DTYPE(1.0)), DTYPE(0.0))
+        self.surface_dni[...] = surface_direct_normal(direct, cosine)
         self.surface_dif[...] = _checked_array(
             result.swddif, (ny, nx), "radiation SWDDIF")
 

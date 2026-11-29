@@ -2161,7 +2161,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/ssib_nesting.py'] = {'feedback': 1}
 # two (points,2,levels) wind packets; a job table matching static wind jobs.
 # Weather fallbacks are one surface and one mass field, only if absent.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/tslist.py'] = {'_bind_winds': 1, '_bind_tiles': 1, '_weather': 2}
-_PHYSICS_ALLOCATION_INVENTORY['woof/core/tslist_sampler.py'] = {'_allocate': 1}
+# WRF-Solar stations (process_time_series = 2) add one (buffer_size,points,36)
+# device slot pair, allocated only when the solar planes are bound.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/tslist_sampler.py'] = {'_allocate': 2}
 # Wind lookup adds one int32 turbine index, allocated once at attach.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_farm.py']['attach_wind_farm'] = 2
 # 3.0 port folds (seal 4).  Modules with no site keep an empty row, so a
@@ -2288,3 +2290,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/gf.py']['__call__'] = 25
 # initialization planes make 81.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py'].update(
     {'__init__': 29, 'initialize_physics': 81})
+# Clear-sky SWDOWNC/SWDDIRC/SWDDNIC (2026-11-29): the driver's three
+# persistent surface planes, RTE-RRTMGP's clear-sky direct surface column
+# and the paired kernel's clr_dir fold row.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py']['__init__'] += 3
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['__call__'] += 1
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['_sw_rte'] += 1

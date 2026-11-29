@@ -427,3 +427,56 @@ def test_the_seam_restart_carries_the_turbine_state(tmp_path, scheme):
     for name, value in seam._driver.wind_farm.history_fields().items():
         assert np.array_equal(cp.asnumpy(value).view(np.uint32),
                               cp.asnumpy(resumed._driver.wind_farm.history_fields()[name]).view(np.uint32)), name
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_mav_accumulate_keeps_every_level_word_on_every_launch():
+    """mav_accumulate's default (fast) arm reduces the level sums and the
+    column power through shared memory.  They shared one array, and warps
+    1-3 wrote their column power over partials[1..3] while thread 0 was still
+    reading the level sums: dv and the TKE increment lost warp 0's words on
+    some launches (the hex seam restart test failed 2 of ~5 cold Metal runs).
+    Exact power-of-two rotor words make every reduction order give the same
+    sum, so every launch must give the same words."""
+    import cupy as cp
+    from woof.core.kernels import get_kernel
+    from woof.wrf_exact import ENABLED
+
+    nz, nc, nt, models = 6, 2, 3, 2
+    arms = 7 * models
+    cols = cp.asarray([0, 1], cp.int32)
+    ptr = cp.asarray([0, 1, 3], cp.int32)
+    ids = cp.asarray([0, 1, 2], cp.int32)
+    rotor = np.empty((arms, nt, nz, 3), F)
+    rotor[..., 0], rotor[..., 1], rotor[..., 2] = F(-0.25), F(-0.5), F(0.125)
+    rotor = cp.asarray(rotor)
+    powers = cp.zeros((2, arms, nt), cp.float32)
+    ul = cp.ones((arms, nt), cp.float32)
+    ui = cp.ones((arms, nt), cp.float32)
+    weights = cp.full(arms, 1.0 / 7.0, cp.float32)
+    hub = cp.zeros((nt, 10), cp.float32)
+    turbine = cp.zeros(nt, cp.float32)
+    power = cp.zeros(nc, cp.float32)
+    qke = cp.zeros((nz, nc), cp.float32)
+    block = max(32, 1 << (nz - 1).bit_length()) if ENABLED else 128
+    grid = (nc,) if ENABLED else (nc, nz)
+    dt = F(2.0)
+    per_turbine = arms / models
+    count = np.array([1, 2], F)
+    want_du = np.broadcast_to(F(-0.25) * F(per_turbine) * count, (nz, nc)).astype(F)
+    want_dv = np.broadcast_to(F(-0.5) * F(per_turbine) * count, (nz, nc)).astype(F)
+    want_tk = np.broadcast_to(F(0.125) * F(per_turbine) * count, (nz, nc)).astype(F)
+    kernel = get_kernel("wind_mav", "mav_accumulate")
+    for launch in range(300):
+        du = cp.zeros((nz, nc), cp.float32)
+        dv = cp.zeros((nz, nc), cp.float32)
+        tke = cp.zeros((nz, nc), cp.float32)
+        increment = cp.zeros((nz, nc), cp.float32)
+        kernel(grid, (block,),
+               (cols, ptr, ids, rotor, powers, du, dv, qke, qke, tke, increment, power, turbine,
+                ul, ui, weights, hub, np.int32(nc), np.int32(nz), np.int32(nt), np.int32(arms),
+                np.int32(models), np.int32(0), dt))
+        assert np.array_equal(cp.asnumpy(du), want_du), launch
+        assert np.array_equal(cp.asnumpy(dv), want_dv), launch
+        assert np.array_equal(cp.asnumpy(increment), want_tk), launch

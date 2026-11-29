@@ -464,7 +464,11 @@ int nc,int nz,int nt,int arms,int models,int tkeadvect,float dt){
  // in just one block for the entire vertical column. Strict mode retains
  // WRF's left fold below for the bitwise oracle.
  int k=blockIdx.y,lane=threadIdx.x&31,warp=threadIdx.x>>5;
- __shared__ float partials[12];
+ // The level sums and the column power reduce through separate arrays:
+ // with one shared array, warps 1-3 wrote their column power over
+ // partials[1..3] while thread 0 was still reading the level sums (no
+ // barrier between), dropping warp 0's dv and TKE words at random.
+ __shared__ float partials[12],column_partials[4];
  float a=0.f,b=0.f,d=0.f;
  int count=ptr[c+1]-ptr[c];
  for(int j=threadIdx.x;j<arms*count;j+=blockDim.x){
@@ -505,9 +509,9 @@ int nc,int nz,int nt,int arms,int models,int tkeadvect,float dt){
    for(int d=16;d;d>>=1){p+=__shfl_down_sync(0xffffffff,p,d);p2+=__shfl_down_sync(0xffffffff,p2,d);w+=__shfl_down_sync(0xffffffff,w,d);}
    if(lane==0){turbine[t]=p/float(models);hub[10*t]=w/float(models);hub[10*t+1]=p/float(models);column_power+=p2;}
   }
-  if(lane==0)partials[warp]=column_power;
+  if(lane==0)column_partials[warp]=column_power;
   __syncthreads();
-  if(threadIdx.x==0)power[c]=(partials[0]+partials[1]+partials[2]+partials[3])/float(models);
+  if(threadIdx.x==0)power[c]=(column_partials[0]+column_partials[1]+column_partials[2]+column_partials[3])/float(models);
  }
 #else
  if(k==0 && threadIdx.x==0){

@@ -98,9 +98,11 @@ def _read_grid(path: Path):
 
 def cmd_gpu(out: Path, generation: str, path: str):
     import time
-    import cupy as cp
+    # woof first: its import installs the selected backend, so on Metal
+    # (WOOF_BACKEND=mlx) `cupy` below is woof's facade, not CuPy.
     from woof.core.swint import calendar_scalars
     from woof.core.solar import solar_geometry_device
+    import cupy as cp
     meta = json.loads((out / "meta.json").read_text())
     timing = {}
     for name in meta:

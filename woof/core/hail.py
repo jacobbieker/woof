@@ -21,11 +21,15 @@ for _index in range(1, 6):
         f"HAILCAST_DHAIL{_index}", "mm", f"HAILCAST embryo {_index} diameter")
 EMBRYOS = tuple(f"hailcast_dhail{i}" for i in range(1, 6))
 PERSISTENT = (*HISTORY, "hailcast_wup_mask", "hailcast_wdur")
-# hailcast_version -> column kernel (woof/core/kernels/hail.cu).  Both are
-# closed translations of the stone integration (tools/hail_wrf461/translate.py);
+# hailcast_version -> column kernel (woof/core/kernels/hail.cu).  Each is a
+# closed translation of the stone integration (tools/hail_wrf461/translate.py);
 # the eligibility mask, cadence and window accumulation are shared.
+# "wrf_481" is stock WRF 4.8.1: 4.6.1 with the icefactor ramp's divisor 7.
+# (module_diag_hailcast.F:650); "wrf_39_noaa" (the default) and "wrf_461"
+# keep the older divisor 5.
 HAILCAST_KERNELS = {"wrf_39_noaa": "hailcast_columns_wrf39",
-                    "wrf_461": "hailcast_columns"}
+                    "wrf_461": "hailcast_columns",
+                    "wrf_481": "hailcast_columns_wrf481"}
 # The generation follows the RUN, not the resume: a restored state carries the
 # one its checkpoint integrated (woof.io.restart.resume_hailcast_version), so
 # one forecast never splices two stone models into HAILCAST_RUNMAX.

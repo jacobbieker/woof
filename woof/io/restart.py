@@ -1437,6 +1437,12 @@ DRIVER_SERIALIZED_ATTRS = frozenset({
 #: they existed still restores.  As with any new ``diag/`` member, a build
 #: that predates them refuses a checkpoint that carries them.
 #:
+#: ``surface_swdownc``, ``surface_swddirc`` and ``surface_swddnic``
+#: (history's clear-sky SWDOWNC, SWDDIRC and SWDDNIC) join on the same
+#: terms: WRF restart-carries SWDDIRC and SWDDNIC (``rd``,
+#: Registry.EM_COMMON:1718, :1721) and holds SWDOWNC between calls; the
+#: fork carries all three so a resumed run publishes the held words.
+#:
 #: ``cldfra`` joins it on the same measured terms: the radiation cloud
 #: fraction is written on radiation's cadence, published into every
 #: history frame, and WRF flags its own CLDFRA row ``irh``
@@ -1448,7 +1454,9 @@ DRIVER_CHECKPOINT_ONLY_ATTRS = frozenset({"olr", "cldfra", "radiation_flux_diagn
                                           "aod5503d", "aodtot",
                                           "_wrf_rthraten", "rthraten",
                                           "surface_dni", "surface_dif",
-                                          "radiation_coszen"})
+                                          "radiation_coszen",
+                                          "surface_swdownc", "surface_swddirc",
+                                          "surface_swddnic"})
 
 #: Raw PBL rates read by GF and New Tiedtke between producer calls.
 #: WRF Registry RTHBLTEN/RQVBLTEN are restart-carried for the same reason.
@@ -3547,6 +3555,16 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (values.get("bl_pbl_physics", 0) not in (8, 17)
             or values.get("boulac_generation", "wrf_471") == "wrf_471"):
         values.pop("boulac_generation", None)
+    # WRF 4.8.1's upwind fog settling (P7): read only under grav_settling
+    # 1 or 2; a header without it ran wrf_471.
+    if (not values.get("grav_settling", 0)
+            or values.get("fogdes_version", "wrf_471") == "wrf_471"):
+        values.pop("fogdes_version", None)
+    # WRF 4.8.1's RUC thin-snow ilnb (P12): read only under
+    # sf_surface_physics = 3; a header without it ran wrf_471.
+    if (values.get("sf_surface_physics", 0) != 3
+            or values.get("ruc_generation", "wrf_471") == "wrf_471"):
+        values.pop("ruc_generation", None)
     # gwd_opt = 1's generation and its two WRF 4.8.0 keys (WRF-480 L08):
     # read only under gwd_opt = 1 and inert under "wrf_471", the scheme every
     # header written before they existed ran (the same rule as
@@ -6303,6 +6321,19 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
+        if key == "fogdes_version":
+            # A header without the selector ran WRF 4.7.1's bl_fogdes; only
+            # grav_settling 1 and 2 read it.
+            if not any(config.get("grav_settling", 0)
+                       for config in (stored_config, live_config)):
+                continue
+            stored = "wrf_471" if stored is absent else stored
+            live = "wrf_471" if live is absent else live
+        if key == "ruc_generation":
+            # Echoed, never matched: the forecast RUC column runs ilnb=1 at
+            # both generations (woof.core.ruc_runtime.DEFINED_ILNB), so a
+            # RUC checkpoint resumes across them with the same words.
+            continue
         if key in ("shinhong_nonlocal_flux", "shinhong_scu_mixing",
                    "shinhong_ke_dissipation"):
             if stored_config.get("bl_pbl_physics", 0) != 11 and live_config.get("bl_pbl_physics", 0) != 11:
@@ -6591,6 +6622,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "mu_relax_generation": "wrf_471",
                           "diffusion_generation": "wrf_471",
                           "boulac_generation": "wrf_471",
+                          "fogdes_version": "wrf_471",
+                          "ruc_generation": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,
                           "shinhong_ke_dissipation": False,
