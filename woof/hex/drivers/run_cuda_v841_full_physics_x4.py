@@ -950,8 +950,13 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # outputs, when no *_out buffer is passed, come from scratch_like (a full
     # write by compensated_fold_f32 / compensated_residual_f32).  Same evidence
     # as the recovery.py re-freeze above; the x4 proof was not re-run.
+    # Re-frozen 2026-11-29: recover_candidate passes the stock recovery's
+    # keywords (diabatic_theta, large_timestep, consume_acoustic) through; the
+    # sub-anchor lane raised TypeError on its first stage without them.  No
+    # launch or arithmetic line moved; the x4 recorded schedule is anchored
+    # and never attaches the wrapper.
     "src/hexcore/cuda_compensated_recovery.py": (
-        "4a2a31e9e64107d899f3fe76224fdf08ce771f463bdd189a54fe806054e22f69"
+        "e46a6d668a9c10f77d7ef883a842139aecb2f1e1a6aa9ff9759fd60d3c5e9e74"
     ),
     "src/hexcore/cuda_horizontal.py": (
         "97b3ec1656518db03bccfe14c4fbf562dd7a407994ca31c8e2d4462943881b9c"

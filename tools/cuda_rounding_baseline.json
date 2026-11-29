@@ -6295,7 +6295,7 @@
    },
    {
     "file": "woof/hex/cuda_compensated_recovery.py",
-    "sha256": "4a2a31e9e64107d899f3fe76224fdf08ce771f463bdd189a54fe806054e22f69"
+    "sha256": "e46a6d668a9c10f77d7ef883a842139aecb2f1e1a6aa9ff9759fd60d3c5e9e74"
    },
    {
     "file": "woof/hex/cuda_compile_rrfs.py",
