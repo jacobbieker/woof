@@ -4,8 +4,9 @@ A WOOF-only output; MPAS-A v8.4.2 has none.  The WOOF namelist group ``&diagnost
 
     config_hailcast_opt      logical  WRF hailcast_opt (default false)
     config_haildt            real     WRF haildt, s between HAILCAST calls (WRF's default 0: every step; 0..60)
-    config_hailcast_version  string   the stone model: 'wrf_461' (WRF's public module_diag_hailcast.F, the default
-                                      here) or 'wrf_39_noaa' (operational HRRR v4.1.21), woof.core.hail.HAILCAST_KERNELS
+    config_hailcast_version  string   the stone model: 'wrf_481' (WRF 4.8.1's public module_diag_hailcast.F, the
+                                      default here), 'wrf_461' (WRF 4.6.1's, icefactor divisor 5. at line 650) or
+                                      'wrf_39_noaa' (operational HRRR v4.1.21), woof.core.hail.HAILCAST_KERNELS
 
 The fields are ``diag`` fields [nCells] in the ``diagnostics`` stream (package ``hailcast``) with the WRF route's
 names, units (mm) and text (woof.core.hail.HISTORY)::
@@ -61,7 +62,7 @@ WINDOW = tuple(n for n in NAMES if n != "hailcast_runmax")
 STATE = ("hailcast_wup_mask", "hailcast_wdur")
 SPECIES = ("qv", "qi", "qc", "qr", "qs", "qg")
 STATE_PREFIX = "hailcast:"
-DEFAULT_VERSION = "wrf_461"
+DEFAULT_VERSION = "wrf_481"
 _G = np.float32(9.81)
 #: the updraft that marks a column (hail.cu hail_prepare) and the duration HAILCAST needs (hailcast_column)
 UPDRAFT_MS, DURATION_S = 10.0, 900.0

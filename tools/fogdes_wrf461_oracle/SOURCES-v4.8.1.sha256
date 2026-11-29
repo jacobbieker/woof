@@ -1,0 +1,4 @@
+# WRF v4.8.1 (tag v4.8.1) files the FogDES oracle compiles, byte-unmodified.
+5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062  share/module_model_constants.F
+32ae3720d97796b54ce660d7e685c9ddc620a1ddcee314adf02faa14ac54009a  phys/module_bl_fogdes.F
+a44dfbd9cb910edc47239dfbe592e597cbc3a42c887408e3e61e6677a82b3aab  phys/module_sf_fogdes.F

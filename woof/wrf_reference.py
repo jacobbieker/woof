@@ -189,7 +189,11 @@ def wrf_reference_receipt(cfg) -> dict:
 #: column for the i-1/j-1 ghost on a non-periodic edge (dycore.cu's
 #: boundary clamp, lbc_state.cu), which is the copy 4.8.1 now writes.
 #: R2 (diff_opt = 1's mass-weighted v row) and R3 (the three km_opt = 5
-#: fixes) are ported behind ``diffusion_generation``.
+#: fixes) are ported behind ``diffusion_generation``.  P6 (HAILCAST's
+#: icefactor divisor 7.) is ``hailcast_version = "wrf_481"``, selectable
+#: beside the default operational-HRRR stone (which, like WRF 4.6.1,
+#: divides by 5.), and P7 (bl_fogdes's upwind settling flux) is
+#: ``fogdes_version``, default ``"wrf_481"``.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
@@ -197,8 +201,6 @@ WRF481_PENDING: dict[str, str] = {
     "P3": "Shin-Hong PBL restructure, MMM-physics 20261118 (P5b)",
     "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
     "P5": "Grell-Devenyi gdinit APR fields on restart (P4)",
-    "P6": "HAILCAST icefactor divisor (P3)",
-    "P7": "fog deposition gravitational settling flux (P3)",
     "P8": "NSSL two-moment microphysics (P3b)",
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
     "P10": "UDM rain sedimentation (P3)",

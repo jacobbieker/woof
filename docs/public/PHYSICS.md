@@ -3699,7 +3699,8 @@ emission; see [analyzed aerosol inputs](ANALYZED-AEROSOL-INPUT.md).
 MYJ, MYNN, UW and Shin-Hong, and is WRF's no-op with no PBL scheme.
 The other surrounding options (`qna_update`, `dust_emis`, `wif_fire_emit`,
 `wif_fire_inj`) retain their declared refusals. Fog settling 1/2 uses the
-shared surface/PBL paths. WRF 4.7.1 forces `grav_settling` to 0 for MP28/29
+shared surface/PBL paths; the PBL settling flux is WRF 4.8.1's upwind form
+by default (`fogdes_version`, `"wrf_471"` for the older two-layer mean). WRF 4.7.1 forces `grav_settling` to 0 for MP28/29
 (`share/module_check_a_mundo.F:2474-2487`); a positive request there is
 refused with that native reason. In the older source cited by the aerosol port,
 `scalar_pblmix` is forced to 1 **only** when `use_aero_icbc` or
@@ -4032,7 +4033,7 @@ without `cu_grell_freitas`, PR92 without a radar operator (`mp_kessler`), LPI wi
 meshes are refused by name.
 
 `&diagnostics config_hailcast_opt` (with `config_haildt`, WRF's default 0 =
-every step, and `config_hailcast_version`, `wrf_461` by default) runs the WRF
+every step, and `config_hailcast_version`, `wrf_481` by default, `wrf_461` and `wrf_39_noaa` selectable) runs the WRF
 route's HAILCAST kernels per mesh column
 (`woof/hex/mpasdiag/hailcast_diag_v842.py`) and writes the `hailcast_*`
 fields (mm) to the diagnostics stream. The 10 m/s updraft duration that gates

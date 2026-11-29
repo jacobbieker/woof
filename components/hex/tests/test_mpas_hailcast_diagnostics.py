@@ -44,9 +44,10 @@ def _resolve(extra=None):
 def test_options_default_off_and_resolve():
     assert _resolve().hailcast_diagnostics is None and "hailcast_diagnostics" not in _resolve().receipt()
     config = _resolve({"config_hailcast_opt": ".true."})
-    assert config.hailcast_diagnostics == hc.HailcastConfig(0.0, "wrf_461")
+    # The stock-WRF stone model is the default here: WRF 4.8.1's.
+    assert config.hailcast_diagnostics == hc.HailcastConfig(0.0, "wrf_481")
     assert hc.packages(config) == {"hailcast"}
-    assert config.receipt()["hailcast_diagnostics"] == {"haildt": 0.0, "version": "wrf_461"}
+    assert config.receipt()["hailcast_diagnostics"] == {"haildt": 0.0, "version": "wrf_481"}
     other = _resolve({"config_hailcast_opt": 1, "config_haildt": 60, "config_hailcast_version": "'wrf_39_noaa'"})
     assert other.hailcast_diagnostics == hc.HailcastConfig(60.0, "wrf_39_noaa")
     for key in hc.OPTIONS:
@@ -218,7 +219,7 @@ CHECKED = (*hc.NAMES, "hailcast_wup_mask", "hailcast_wdur")
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("version, haildt", [("wrf_461", 0.0), ("wrf_39_noaa", 60.0)])
+@pytest.mark.parametrize("version, haildt", [("wrf_461", 0.0), ("wrf_481", 0.0), ("wrf_39_noaa", 60.0)])
 def test_every_word_equals_the_wrf_routes_hail_update_on_a_ring(cp, version, haildt):
     from woof.core import hail
     cols = _real_columns()

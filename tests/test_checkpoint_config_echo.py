@@ -93,6 +93,10 @@ MOVED = {
                         {"diff_opt", "mix_full_fields", "diffusion_generation"}),
     "diffusion_generation": (dict(diff_opt=1),
                              {"diff_opt", "mix_full_fields", "diffusion_generation"}),
+    # grav_settling = 1 or 2 echoes WRF 4.8.1's fog settling generation (P7).
+    "grav_settling": (dict(grav_settling=1), {"grav_settling", "fogdes_version"}),
+    "fogdes_version": (dict(grav_settling=2, fogdes_version="wrf_471"),
+                       {"grav_settling"}),
     "scalar_pblmix": (dict(scalar_pblmix=1), {"scalar_pblmix"}),
     "use_rap_aero_icbc": (dict(use_rap_aero_icbc=True), {"use_rap_aero_icbc"}),
     "sf_lake_physics": (dict(sf_lake_physics=1),
@@ -376,6 +380,9 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's diffusion generation (R2, R3), absent unless diff_opt = 1
     # or km_opt = 5 reads it.
     "diffusion_generation",
+    # WRF 4.8.1's fog settling generation (P7), absent unless grav_settling
+    # = 1 or 2 reads it.
+    "fogdes_version",
     # WRF v4.8.0 MYNN-SFC roughness keys, absent at their Registry defaults.
     "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
     # The upstream MYNN v6.1 fixes (correct-mode MY1): default on, echoed

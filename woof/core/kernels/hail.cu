@@ -36,7 +36,8 @@ extern "C" __global__ void hail_duration(
     if(seen==1.f) dur[c]=longest+dt;
 }
 // One column of HAILCAST; Column is the generation (hailcast_wrf.cuh = WRF
-// v4.6.1, hailcast_wrf39.cuh = operational HRRR v4.1.21, gpuwm.core.hail).
+// v4.6.1, hailcast_wrf481.cuh = WRF v4.8.1, hailcast_wrf39.cuh = operational
+// HRRR v4.1.21, gpuwm.core.hail).
 template<class Column> __device__ void hailcast_column(
     float* t,float* z,float* p,float* rho,float* qv,
     float* qi,float* qc,float* qr,float* qs,float* qg,float* w,
@@ -85,6 +86,15 @@ extern "C" __global__ void hailcast_columns_wrf39(
     float* maximum,float* mean,float* sd,float* runmax,
     int nx,int ny,int nz) {
     hailcast_column<HailColumnWrf39<256>>(t,z,p,rho,qv,qi,qc,qr,qs,qg,w,ht,dur,
+        e1,e2,e3,e4,e5,maximum,mean,sd,runmax,nx,ny,nz);
+}
+extern "C" __global__ void hailcast_columns_wrf481(
+    float* t,float* z,float* p,float* rho,float* qv,
+    float* qi,float* qc,float* qr,float* qs,float* qg,float* w,
+    const float* ht,const float* dur,float* e1,float* e2,float* e3,float* e4,float* e5,
+    float* maximum,float* mean,float* sd,float* runmax,
+    int nx,int ny,int nz) {
+    hailcast_column<HailColumnWrf481<256>>(t,z,p,rho,qv,qi,qc,qr,qs,qg,w,ht,dur,
         e1,e2,e3,e4,e5,maximum,mean,sd,runmax,nx,ny,nz);
 }
 // N*Q(alpha+1,lambda*D) = 0.0005 m^-3, WRF HAILMAXD criterion.

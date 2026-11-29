@@ -16,7 +16,12 @@ by ``tools/fog_kfeta_wrf471/replay.py``:
 * ``bl_fogdes`` (phys/module_bl_fogdes.F), called by the PBL driver right
   after the PBL scheme (phys/module_pbl_driver.F:2195-2205): the settling flux
   divergence of cloud water, added to RQCBLTEN, with the deposition flux
-  qc*VDFG leaving the lowest level.
+  qc*VDFG leaving the lowest level.  ``fogdes_version`` picks its generation
+  (:data:`FOGDES_VERSIONS`): ``"wrf_481"`` (default, WRF 4.8.1) settles the
+  layer above each interface (upwind); ``"wrf_471"`` (WRF 4.6.1, 4.7.1 and
+  4.8.0, whose module_bl_fogdes.F are byte-identical) settles the two layers'
+  mean.  sf_fogdes is the same in both (4.7.1 = 4.8.0 = 4.8.1: the land-use
+  classes by MMINLU, :func:`categories_for_landuse`).
 
 Both run on the surface/PBL cadence (``bldt``) with ``dtbl`` in seconds, from
 the PBL slot and surface seams every PBL and surface-layer scheme shares in
@@ -48,6 +53,12 @@ GRAV_SETTLING_VALUES = (0, 1, 2)
 #: .EM_COMMON:1150-1152), carried in ``PhysicsDriver.fields`` and so
 #: restart-carried with the rest of the surface inventory.
 STATE_FIELDS = ("vdfg", "fgdp", "dfgdp")
+
+#: ``fogdes_version`` -> bl_fogdes kernel (kernels/fogdes.cu).  The default
+#: is stock WRF 4.8.1's; ``"wrf_471"`` is WRF 4.6.1-4.8.0's.
+FOGDES_VERSIONS = {"wrf_481": "fogdes_column_wrf481",
+                   "wrf_471": "fogdes_column"}
+DEFAULT_FOGDES_VERSION = "wrf_481"
 
 #: Strict module options; default fast numerics permits FMA contraction.
 MODULE_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false")
@@ -354,13 +365,18 @@ def surface_deposition(*, grav_settling: int, qc1, rho1, dz1, ivgtyp, lai,
 
 
 def settling_tendency(*, grav_settling: int, qc, dz, vdfg, dqc,
-                      module=None) -> None:
+                      module=None, version: str = DEFAULT_FOGDES_VERSION) -> None:
     """WRF's bl_fogdes: add the settling flux divergence to ``dqc`` in place.
 
     ``qc``, ``dz`` and ``dqc`` are (nz, ...) on the mass levels, ``kts`` at
     index 0 and ``kte`` last; ``vdfg`` is this step's deposition velocity.
+    ``version`` is the ``fogdes_version`` generation (:data:`FOGDES_VERSIONS`).
     """
     import cupy as cp
+
+    if version not in FOGDES_VERSIONS:
+        raise ValueError(f"fogdes_version {version!r} is not one of "
+                         f"{tuple(FOGDES_VERSIONS)}")
 
     if int(grav_settling) not in (1, 2):
         raise ValueError(
@@ -379,7 +395,7 @@ def settling_tendency(*, grav_settling: int, qc, dz, vdfg, dqc,
         raise ValueError("qc, dz, dqc and vdfg disagree on the column count")
     if ncol == 0:
         return
-    _kernel("fogdes_column", module)(
+    _kernel(FOGDES_VERSIONS[version], module)(
         ((ncol + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
         (qc_, dz_, vdfg_, out, np.int32(nz), np.int64(ncol)))
 
@@ -398,17 +414,22 @@ class FogSettling:
     """
 
     def __init__(self, grav_settling: int,
-                 categories: FogdesCategories | None) -> None:
+                 categories: FogdesCategories | None,
+                 version: str = DEFAULT_FOGDES_VERSION) -> None:
         if int(grav_settling) not in (1, 2):
             raise ValueError(
                 f"FogSettling is the carrier for grav_settling 1 and 2, not "
                 f"{grav_settling}")
+        if version not in FOGDES_VERSIONS:
+            raise ValueError(f"fogdes_version {version!r} is not one of "
+                             f"{tuple(FOGDES_VERSIONS)}")
         self.grav_settling = int(grav_settling)
         self.categories = categories
+        self.version = version
 
     def setup_identity(self) -> dict:
         """Bind source, arithmetic and active coefficient bytes to restarts."""
-        return {
+        identity = {
             "algorithm": "wrf-4.7.1-fogdes-v1",
             "source_sha256": hashlib.sha256(module_source().encode()).hexdigest(),
             "compile_options": list(MODULE_OPTIONS),
@@ -416,6 +437,11 @@ class FogSettling:
             "landuse": None if self.categories is None else self.categories.dataset,
             "table_sha256": None if self.categories is None else self.categories.sha256,
         }
+        # WRF 4.8.1's upwind bl_fogdes binds by name; wrf_471 adds no key
+        # (source_sha256 above still moves with fogdes.cu's bytes).
+        if self.version != "wrf_471":
+            identity["fogdes_version"] = self.version
+        return identity
 
     def surface(self, fields, atmosphere, *, dtbl: float, rainbl=None) -> None:
         """sf_fogdes after the surface layer, before the land surface."""
@@ -441,7 +467,7 @@ class FogSettling:
                else cp.array(source, dtype=cp.float32, order="C", copy=True))
         settling_tendency(grav_settling=self.grav_settling,
                           qc=atmosphere["qc"], dz=atmosphere["dz"],
-                          vdfg=vdfg, dqc=dqc)
+                          vdfg=vdfg, dqc=dqc, version=self.version)
         return {**rates, "dqc": dqc}
 
 
@@ -466,10 +492,12 @@ def build_fog_settling(cfg, landuse_dataset: str | None) -> FogSettling | None:
     # bl_fogdes still runs and never reads the land-use categories.
     categories = (categories_for_landuse(landuse_dataset)
                   if cfg.sf_sfclay_physics else None)
-    return FogSettling(gs, categories)
+    return FogSettling(gs, categories,
+                       getattr(cfg, "fogdes_version", DEFAULT_FOGDES_VERSION))
 
 
 __all__ = [
+    "DEFAULT_FOGDES_VERSION", "FOGDES_VERSIONS",
     "FogSettling", "FogSettlingRefusal", "FogdesCategories", "FogdesTableError",
     "GRAV_SETTLING_VALUES", "MODULE_KEY", "MODULE_OPTIONS", "REFUSED_WHEN",
     "STATE_FIELDS", "TABLE_PATH", "TABLE_SHA256", "build_fog_settling",

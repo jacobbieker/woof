@@ -1,0 +1,8 @@
+# O0 module_bl_fogdes.o: 1 powf import(s); calls: 3
+# O0 module_sf_fogdes.o: 1 powf import(s); calls: 5
+# wrfopt module_bl_fogdes.o: 1 powf import(s); calls: 3
+# wrfopt module_sf_fogdes.o: 1 powf import(s); calls: 3
+# wrfexe: /f/src/WRF-4.8.1-scalar objects agree byte for byte
+# 3afc374d91c5c8776bf52bbf40400043c68168e21978419c2b3ed9e11532fc78  module_bl_fogdes.o
+# b4094dac1c4305dc6c88823a44db80420cde00e0ec3cfbb5aac8f778b2bd3c5e  module_sf_fogdes.o
+# 085fcabbfe011e8f0f650b820dfa6d65d41ab3cae0fd6b767fe871aff23d3c87  module_model_constants.o

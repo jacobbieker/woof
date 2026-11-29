@@ -208,6 +208,9 @@ WRF_RELEASE_GENERATIONS = (
     # three SMS-3DTKE fixes (horizontal_diffusion, free_atmos_length,
     # nonlocal_flux).
     ("diffusion_generation", (4, 8, 1), "wrf_471"),
+    # grav_settling = 1/2: WRF 4.8.1's bl_fogdes settles the layer above
+    # each interface (upwind) instead of the two layers' mean.
+    ("fogdes_version", (4, 8, 1), "wrf_471"),
 )
 
 

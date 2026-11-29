@@ -1,4 +1,6 @@
 ! FogDES column oracle: WRF v4.6.1 grav_settling = 1 and 2, byte-unmodified.
+! Compiled with -DWRF_MMINLU, the same cases drive WRF v4.8.1's routines,
+! whose sf_fogdes also takes MMINLU (build.sh, FOGDES_RELEASE=4.8.1).
 !
 ! Each case is one call shape of WRF's own two routines, in the order the
 ! drivers run them on a surface/PBL step:
@@ -141,9 +143,17 @@ contains
       dqc_in(:, :, s) = dqc(:, :, 1)
       fgdp_in(:, s) = fgdp(:, 1)
       dfgdp = 0.
+#ifdef WRF_MMINLU
+      ! WRF 4.7.1 and later pick the FogDES classes by MMINLU (module
+      ! _sf_fogdes.F:115-121); the surface driver passes the domain's.
+      call sf_fogdes(vdfg, fgdp, dfgdp, ivgtyp, lai, wspd, qc,          &
+                     dtbl, rho, dz8w, gs, nlcat, mminlu_of(nlcat),    &
+                     1, ncol, 1, 1, 1, nk,                            &
+#else
       call sf_fogdes(vdfg, fgdp, dfgdp, ivgtyp, lai, wspd, qc,          &
                      dtbl, rho, dz8w, gs, nlcat,                      &
                      1, ncol, 1, 1, 1, nk,                            &
+#endif
                      1, ncol, 1, 1, 1, nk,                            &
                      1, ncol, 1, 1, 1, nz)
       call bl_fogdes(vdfg, qc, dtbl, rho, dz8w, gs, dqc,                &
@@ -180,6 +190,20 @@ contains
     call oracle_put('rqcblten', dqc_out)
     call oracle_close()
   end subroutine run_case
+
+  ! The MMINLU of each case's land-use table (WRF 4.7.1+ sf_fogdes).
+  function mminlu_of(nlcat) result(name)
+    integer, intent(in) :: nlcat
+    character(len=24) :: name
+    select case (nlcat)
+    case (20, 21)
+      name = 'MODIFIED_IGBP_MODIS_NOAH'
+    case (24, 28)
+      name = 'USGS'
+    case default
+      error stop 'run_fogdes: no MMINLU for this nlcat'
+    end select
+  end function mminlu_of
 
   ! Cloud water profiles (kg/kg), k = 1 at the surface.
   real function profile(kind, k)

@@ -1444,8 +1444,16 @@ sorc/hrrr_wrfarw.fd/WRFV3.9/phys/module_diag_hailcast.F (sha256
 4c43129a05b9a4686be08682ddf2d6b664e7c22bcf588e70acc58208baa491b1,
 kept byte for byte in tools/hail_wrf461/upstream_hrrr_v4121). That
 branch's WRFV3.9/README opens with the same WRF public-domain notice and
-the file carries no other terms. WRF's public-domain notice for this code
-ships in licenses/WRF-HAILCAST.txt.
+the file carries no other terms. woof/core/kernels/hailcast_wrf481.cuh is
+generated the same way from WRF v4.8.1 phys/module_diag_hailcast.F (sha256
+21f99c1b9200a18c7ba4b0bdb07fa48941d5e2d3df0c21f55e1792b98ee18920, kept
+byte for byte in tools/hail_wrf461/upstream_wrf481), under the same
+public-domain notice; its intrinsics route through
+woof/core/kernels/hailcast_libm.cuh to the libm headers described
+above (glibc_flt32.cuh, glibc_flt32_extra.cuh, glibc_flt64.cuh,
+glibc_trig_flt32.cuh: Arm and CORE-MATH work under MIT, and WOOF's own
+log10f), and carry no LGPL code. WRF's
+public-domain notice for this code ships in licenses/WRF-HAILCAST.txt.
 
 Solar products
 --------------

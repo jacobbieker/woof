@@ -12,6 +12,12 @@
 //   fogdes_column   bl_fogdes: the settling flux divergence added to the
 //                   RQCBLTEN the PBL scheme just wrote
 //                   (module_pbl_driver.F:2195-2205).  One thread per column.
+//                   WRF 4.6.1-4.8.0 (fogdes_version = "wrf_471"): the flux
+//                   through each interface settles the two layers' mean.
+//   fogdes_column_wrf481
+//                   bl_fogdes as WRF 4.8.1 has it (fogdes_version =
+//                   "wrf_481"): the flux through each interface settles the
+//                   layer above it alone (upwind).
 //
 // Compiled by gpuwm.core.fog_settling after the float32 math header
 // (gfk_pow), with --fmad=false and --ftz=false: gfortran contracts nothing
@@ -147,5 +153,42 @@ extern "C" __global__ void fogdes_column(
         dqc[FOGDES_AT(k)] = dqc[FOGDES_AT(k)] + (gfluxp - gfluxm) / dz[FOGDES_AT(k)];
     }
     // kte is untouched, as in WRF module_bl_fogdes.F:155-158.
+#undef FOGDES_AT
+}
+
+// WRF v4.8.1 phys/module_bl_fogdes.F:114-152 (public domain).  The 4.6.1
+// file's interface means 0.5*(qc(k+1)+qc(k)) and 0.5*(qc(k-1)+qc(k)) become
+// the upwind layer's own qc(k+1) and qc(k); everything else is unchanged.
+extern "C" __global__ void fogdes_column_wrf481(
+    const float* __restrict__ qc,        // (nz, ncol): cloud water (kg/kg)
+    const float* __restrict__ dz,        // (nz, ncol): dz8w (m)
+    const float* __restrict__ vdfg,      // (ncol): this step's VDFG
+    float* __restrict__ dqc,             // (nz, ncol): RQCBLTEN, in place
+    const int nz,                        // kte - kts + 1, at least 2
+    const long long ncol)
+{
+    const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= ncol) return;
+#define FOGDES_AT(k) ((size_t)(k) * (size_t)ncol + (size_t)c)
+    // grav_settling2 and gno are 1 (see fogdes_column); gpw = 5./3.
+    // k = kts (:114-129):
+    //   gfluxm = grav_settling2*qc(kts)*vdfg       where qc(kts) > qcgmin
+    //   gfluxp = grav_settling2*gno*qc(kts+1)**gpw where qc(kts+1) > qcgmin
+    const float q0 = qc[FOGDES_AT(0)];
+    const float gfluxm0 = (q0 > FOGDES_QCGMIN) ? q0 * vdfg[c] : 0.0f;
+    const float q1 = qc[FOGDES_AT(1)];
+    const float gfluxp0 = (q1 > FOGDES_QCGMIN) ? gfk_pow(q1, 1.6666666f) : 0.0f;
+    dqc[FOGDES_AT(0)] = dqc[FOGDES_AT(0)] + (gfluxp0 - gfluxm0) / dz[FOGDES_AT(0)];
+    // kts+1 .. kte-1 (:135-152):
+    //   gfluxp = grav_settling2*gno*qc(k+1)**gpw where qc(k+1) > qcgmin
+    //   gfluxm = grav_settling2*gno*qc(k)**gpw   where qc(k) > qcgmin
+    for (int k = 1; k < nz - 1; ++k) {
+        const float qp = qc[FOGDES_AT(k + 1)];
+        const float gfluxp = (qp > FOGDES_QCGMIN) ? gfk_pow(qp, 1.6666666f) : 0.0f;
+        const float qk = qc[FOGDES_AT(k)];
+        const float gfluxm = (qk > FOGDES_QCGMIN) ? gfk_pow(qk, 1.6666666f) : 0.0f;
+        dqc[FOGDES_AT(k)] = dqc[FOGDES_AT(k)] + (gfluxp - gfluxm) / dz[FOGDES_AT(k)];
+    }
+    // kte is untouched (WRF 4.8.1 module_bl_fogdes.F:154 is a comment).
 #undef FOGDES_AT
 }

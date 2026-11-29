@@ -1584,7 +1584,9 @@ BASELINE_PINNED: dict[str, str] = {
     'etanew': 'c4aaeb0613aac95fd3cdef789dbdd24bf899a56b557775a5e8af80499584a477',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # r290 exact-chain intake: source identity, numerical gates separate.
-    'fogdes': '19cce60331165aed1359613b25d772ba176d67b56e742902dc0669510f2a4a62',
+    # wrf481-p3a: fogdes_column_wrf481, WRF v4.8.1 bl_fogdes upwind settling flux
+    # (fogdes_version, default wrf_481); fogdes_column (wrf_471) unchanged.
+    'fogdes': 'a62125613f36203fe15071a65a700d83d5433998abde2a0214c9d248745364d6',
     'irrigation': '671ebb3a94a85f04d07df09dfa581ad5df7181fef4dcbaafe48fa0ad84810d47',
     'madwrf': 'b3aa225f9a7ac218eaeeb1f310f266d522600317fd6f535c3423dec0581075cc',
     'noah_fractional': '689a6872e9bdf9cdd50b2c5dbd3e2a2893e22c4fb1c769f3820435830687a01b',
@@ -1851,9 +1853,12 @@ PINNED_HEADERS = {
     'gsd_helicity_helpers.cuh': 'eb6d91d8bdd75752779ce17eb113b953767ada4d0a26e87799abcb9ce84325ce',
     'gsfcgce4ice.cu': 'a2e623b5f60bc5c540a23dc651807292faa874e35703605a0c10aaa59326c793',
     'gsfcgce4ice_log10.cuh': '3b28046f0ffd034df487ec69ee6a030c9e7f385dedecbd404f8de79b07694acc',
+    # wrf481-p3a: HAILCAST wrf_481's glibc intrinsics and v4.8.1 column header.
+    'hailcast_libm.cuh': '557019115aba6e0a54e144fc1818b04c41b43bc239c5b3d100021c263d4fabad',
     'hailcast_support.cuh': 'a6b82a22fc3d4a8071e1fcd83c3d39ed2d7e17c97f59878cc8dfd68e8787a817',
     'hailcast_wrf.cuh': '4cf483057a46b81514c2df4c0c0bc6d15a93a7a163b3a6cc308a825a226e9e73',
     'hailcast_wrf39.cuh': '1057e2bde6bebbc2632ad1921afd2246d6f35753e74b12c30b085529160ebc1b',
+    'hailcast_wrf481.cuh': 'f3acee877f6aecb26ff6f969304a1cc8b8f7da5985b5bda1569c2018e28b2bef',
     'ishmael_folded.cuh': 'fa2681465449ab28fca850e4481ce7dd7d9bed2c6fcae30cc9cd95357371871f',
     'km5_math.cuh': 'd3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab',
     'lin_support.cuh': 'b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c',

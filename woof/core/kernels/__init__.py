@@ -108,7 +108,11 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "wind_legacy": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
     "gsd_helicity": ("gsd_helicity_helpers.cuh",),
     "gsd_diagnostics": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_flt64.cuh", "gsd_hail_bins.cuh"),
-    "hail": ("hailcast_support.cuh", "hailcast_wrf.cuh", "hailcast_wrf39.cuh"),
+    # hailcast_version = "wrf_481" calls the glibc transcriptions
+    # (hailcast_libm.cuh); wrf_461 and wrf_39_noaa keep CUDA's libm.
+    "hail": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_flt64.cuh",
+             "glibc_trig_flt32.cuh", "hailcast_support.cuh", "hailcast_libm.cuh",
+             "hailcast_wrf.cuh", "hailcast_wrf39.cuh", "hailcast_wrf481.cuh"),
     "thompson_column": ("glibc_flt32.cuh", "glibc_flt64.cuh",
                         "thompson_aerosol_libm.cuh", "thompson_column_support.cuh", "thompson_column_radar.cuh",
                         "thompson_column_generated.cuh"),

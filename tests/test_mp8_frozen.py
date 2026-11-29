@@ -3573,7 +3573,13 @@ def test_loader_hook_is_inert_for_every_frozen_module(r1):
     # prepended to the hail unit only, pinned in kernel_source_pins.json.
     # fix/hailcast: the operational HRRR v4.1.21 HAILCAST column header
     # (hailcast_version = "wrf_39_noaa"), pinned in kernel_source_pins.json.
-    _EXPECTED_HEADERS.update({'hail': ('hailcast_support.cuh', 'hailcast_wrf.cuh', 'hailcast_wrf39.cuh')})
+    # wrf481-p3a: the WRF v4.8.1 HAILCAST column (hailcast_version = "wrf_481")
+    # and its glibc-libm intrinsics (hailcast_libm.cuh over the glibc headers).
+    _EXPECTED_HEADERS.update({'hail': ('glibc_flt32.cuh', 'glibc_flt32_extra.cuh',
+                                       'glibc_flt64.cuh', 'glibc_trig_flt32.cuh',
+                                       'hailcast_support.cuh', 'hailcast_libm.cuh',
+                                       'hailcast_wrf.cuh', 'hailcast_wrf39.cuh',
+                                       'hailcast_wrf481.cuh')})
     # GSD output diagnostics (f80ac46aeb, 328ce7233b): raw sources and the
     # helper-only helicity header are pinned in kernel_source_pins.json.
     # uh_diag.cu remains its own frozen translation unit, never a header.

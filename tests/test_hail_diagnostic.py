@@ -204,7 +204,8 @@ def test_hrrr_generation_is_reproducible_and_selected_by_version():
     spec=importlib.util.spec_from_file_location('hail_translate_hrrr',root/'tools/hail_wrf461/translate.py')
     mod=importlib.util.module_from_spec(spec);sys.modules[spec.name]=mod;spec.loader.exec_module(mod)
     assert mod.generate('wrf_39_noaa')==(root/'woof/core/kernels/hailcast_wrf39.cuh').read_text()
-    assert hail.HAILCAST_KERNELS=={'wrf_39_noaa':'hailcast_columns_wrf39','wrf_461':'hailcast_columns'}
+    assert hail.HAILCAST_KERNELS=={'wrf_39_noaa':'hailcast_columns_wrf39','wrf_461':'hailcast_columns',
+                                   'wrf_481':'hailcast_columns_wrf481'}
     from woof.config import validate_run_config, ConfigurationRefused
     cfg=_cfg(mp_physics=8, moist=True, dx=3000, dy=3000)
     assert cfg.hailcast_version=='wrf_39_noaa'
@@ -236,3 +237,79 @@ def test_both_generations_match_their_fortran_on_real_storm_columns(version):
     assert np.array_equal(actual.max(1) > 0, want.max(1) > 0)
     landed = (want.max(1) > 0).sum()
     assert (landed == n) if version == 'wrf_39_noaa' else (0 < landed < n // 2)
+
+
+# --- WRF 4.8.1 (hailcast_version = "wrf_481") -------------------------------
+WRF481 = Path(__file__).parent / 'data/oracles/hailcast/wrf481'
+
+
+def _compare_words():
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location('hail_compare_words', root/'tools/hail_wrf461/compare_words.py')
+    mod = importlib.util.module_from_spec(spec); sys.modules[spec.name] = mod; spec.loader.exec_module(mod)
+    return mod
+
+
+def _wrf481_inputs():
+    """(name, profiles[11, column, nz], ht, wdur, {form: oracle words})."""
+    cw = _compare_words()
+    synthetic = cw._read(WRF481 / 'synthetic.bin')
+    fx = np.load(Path(__file__).parent / 'data/oracles/hailcast/real_columns.npz')
+    real = (fx['profiles'].astype(np.float32), fx['ht'].astype(np.float32), fx['wdur'].astype(np.float32))
+    read = lambda name, n: np.fromfile(WRF481 / name, np.float32).reshape(n, 5)
+    return [('synthetic', *synthetic, {'wrf_481': read('synthetic.wrf_481.bin', 256),
+                                        'wrf_461': read('synthetic.wrf_461.bin', 256)}),
+            ('real', *real, {'wrf_481': read('real.wrf_481.bin', 94),
+                             'wrf_461': fx['wrf_461'].astype(np.float32)})]
+
+
+def test_wrf481_generation_is_the_461_translation_with_the_481_divisor():
+    """P6: WRF 4.8.1's module_diag_hailcast.F is 4.6.1's with line 650's
+    icefactor divisor 7.; the generated header differs from 4.6.1's there,
+    in its name and pin, and in calling the glibc transcriptions
+    (hailcast_libm.cuh) for its intrinsics.  wrf_39_noaa keeps 5."""
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location('hail_translate_481', root/'tools/hail_wrf461/translate.py')
+    mod = importlib.util.module_from_spec(spec); sys.modules[spec.name] = mod; spec.loader.exec_module(mod)
+    new = mod.generate('wrf_481')
+    assert new == (root/'woof/core/kernels/hailcast_wrf481.cuh').read_text()
+    old = (root/'woof/core/kernels/hailcast_wrf.cuh').read_text()
+    assert 'lake_div(((242.155f-tca(k))),7.f)' in new and 'lake_div(((242.155f-tca(k))),5.f)' in old
+    assert 'lake_div(((242.155f-tca(k))),5.f)' in (root/'woof/core/kernels/hailcast_wrf39.cuh').read_text()
+    for name in ('pow', 'exp', 'log10', 'log', 'sin'):
+        new = new.replace('hailcast_glibc_'+name+'(', 'lake_'+name+'(')
+    new = new.replace('7.f)));', '5.f)));').replace('HailColumnWrf481', 'HailColumn')
+    assert new.splitlines()[4:] == old.splitlines()[4:]
+    from woof.config import validate_run_config
+    validate_run_config(replace(_cfg(mp_physics=8, moist=True, dx=3000, dy=3000), hailcast_version='wrf_481'))
+
+
+def test_wrf481_fortran_differs_from_wrf461_fortran():
+    """The two releases' own Fortran disagree on these columns (the divisor
+    is the only change), so a 4.8.1 lane cannot pass on 4.6.1 words."""
+    for name, *_rest, oracles in _wrf481_inputs():
+        assert (oracles['wrf_481'].view(np.uint32) != oracles['wrf_461'].view(np.uint32)).any(), name
+
+
+@requires_gpu
+@pytest.mark.parametrize('arm', ['wrf_481', 'divisor_5'])
+def test_wrf481_kernel_matches_its_fortran_word_for_word(arm):
+    """P6 evidence.  The wrf_481 kernel against tools/hail_wrf461/oracle.py
+    --form wrf_481 built from byte-unmodified WRF 4.8.1; the divisor_5 arm
+    is the same kernel with 4.6.1's divisor put back, against the 4.6.1
+    Fortran.  Exact mode (GPUWM_WRF_EXACT=1: no FTZ) agrees word for word
+    and each arm misses the other release's words; default numerics flush
+    subnormals, so there the comparison is compare_gpu.py's tolerance."""
+    from woof.wrf_exact import ENABLED
+    cw = _compare_words()
+    divisor = 5 if arm == 'divisor_5' else None
+    want, other = ('wrf_461', 'wrf_481') if divisor else ('wrf_481', 'wrf_461')
+    for name, profiles, ht, dur, oracles in _wrf481_inputs():
+        got = cw.run_kernel('wrf_481', profiles, ht, dur, divisor)
+        if ENABLED:
+            assert np.array_equal(got.view(np.uint32), oracles[want].view(np.uint32)), \
+                (name, int((got.view(np.uint32) != oracles[want].view(np.uint32)).sum()))
+            assert (got.view(np.uint32) != oracles[other].view(np.uint32)).any(), name
+        else:
+            np.testing.assert_allclose(got, oracles[want], rtol=.005, atol=.1)
+            assert np.array_equal(got.max(1) > 0, oracles[want].max(1) > 0), name

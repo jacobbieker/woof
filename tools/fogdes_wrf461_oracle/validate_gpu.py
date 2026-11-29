@@ -11,10 +11,15 @@ from woof.certify.compile_platform import compile_platform_fingerprint
 from woof.certify.kernel_manifest import kernel_manifest
 from woof.wrf_exact import ENABLED
 
-p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True); args=p.parse_args()
-receipt={'strict':bool(ENABLED),'platform':compile_platform_fingerprint(),'cases':{},'mutations':{},'tolerance':{'vdfg':0,'fgdp':0,'dfgdp':0,'rqcblten':0}}
+p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True)
+# --version wrf_481 grades fogdes_version "wrf_481" against the WRF 4.8.1
+# fixture (tests/data/oracles/fogdes_wrf481), and adds the discrimination arm:
+# "wrf_471" against that fixture must differ.
+p.add_argument('--version',default='wrf_471',choices=('wrf_471','wrf_481')); args=p.parse_args()
+V=args.version
+receipt={'fogdes_version':V,'strict':bool(ENABLED),'platform':compile_platform_fingerprint(),'cases':{},'mutations':{},'tolerance':{'vdfg':0,'fgdp':0,'dfgdp':0,'rqcblten':0}}
 for name in CASES:
- c=_case(name); out=run_port(c); fields={}
+ c=_case(name,V); out=run_port(c,version=V); fields={}
  for field,value in out.items():
   ref=c[field] if field!='rqcblten' else c[field][:,:int(c['kte']),:]
   delta=_ulp(value,ref)
@@ -26,12 +31,19 @@ for constant in ('17.03f','0.0164f','1.6666666f'):
  module=fog.compile_module(fog.module_source().replace(constant,float(new).hex()+'f'))
  misses=0
  for name in CASES:
-  c=_case(name)
-  for field,value in run_port(c,module=module).items():
+  c=_case(name,V)
+  for field,value in run_port(c,module=module,version=V).items():
    ref=c[field] if field!='rqcblten' else c[field][:,:int(c['kte']),:]
    misses+=int((_ulp(value,ref)>0).sum())
  assert misses>0,constant
  receipt['mutations'][constant]={'bit_xor':1,'different_words':misses}
+other='wrf_481' if V=='wrf_471' else 'wrf_471'; missed=0; words=0
+for name in CASES:
+ c=_case(name,V); kte=int(c['kte']); port=run_port(c,version=other)['rqcblten']
+ delta=_ulp(port,c['rqcblten'][:,:kte,:]); missed+=int((delta>0).sum()); words+=int(delta.size)
+assert missed>0,other
+receipt['discrimination']={'kernel':other,'fixture':V,'rqcblten_words':words,'different_words':missed}
 receipt['kernel_manifest']=kernel_manifest()
 args.output.write_text(json.dumps(receipt,indent=2,default=str)+'\n')
-print('PASS',sum(c['columns'] for c in receipt['cases'].values()),'columns; 0 ULP in all fields; mutations caught')
+print('PASS',V,sum(c['columns'] for c in receipt['cases'].values()),'columns; 0 ULP in all fields; mutations caught;',
+      receipt['discrimination']['different_words'],'of',receipt['discrimination']['rqcblten_words'],'RQCBLTEN words differ under',other)

@@ -90,7 +90,10 @@ def _digest_without_the_adaptive_config_keys(
                 "mu_relax_generation",
                 # WRF 4.8.1's diffusion generation, echoed under diff_opt
                 # = 1 or km_opt = 5 at 'wrf_481'.
-                "diffusion_generation"):
+                "diffusion_generation",
+                # WRF 4.8.1's fog settling generation, echoed under
+                # grav_settling = 1 or 2 at 'wrf_481'.
+                "fogdes_version"):
             header["config"].pop(key, None)
         # The historical anchor predates the e13fa45c0 / 59f7e280f
         # moist_cq default flip. Retain the key and unwind only its value.

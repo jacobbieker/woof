@@ -20,7 +20,7 @@ PSDs do not emit PSD diameter fields. HAILCAST remains available with other
 moist schemes and reads their available hydrometeor categories. A missing
 hydrometeor category supplies zero concentration.
 
-HAILCAST has two stone models, chosen per domain with `hailcast_version`:
+HAILCAST has three stone models, chosen per domain with `hailcast_version`:
 
 - `wrf_39_noaa` (the default) is the HAILCAST in NOAA's operational HRRR v4
   (NOAA-EMC/HRRR v4.1.21, WRF 3.9 based), the field HRRR posts as surface hail.
@@ -29,9 +29,18 @@ HAILCAST has two stone models, chosen per domain with `hailcast_version`:
   updraft columns from 3 km HRRR-configuration forecasts it lands a stone in
   8% of columns and 1 inch or more in 0.8%; `wrf_39_noaa` lands a stone in
   99% and 1 inch or more in 4.9%.
+- `wrf_481` is WRF v4.8.1's: `wrf_461` with one change, the ice-factor ramp
+  `icefactor = 1-(242.155-T)/7.` (`module_diag_hailcast.F:650`), which
+  4.6.1 and the HRRR copy (`wrf_39_noaa`, line 676) both divide by 5. The
+  ramp now runs over its full 7 K width (235.155 to 242.155 K). On the real
+  storm columns it moves 63 of 470 embryo diameters. Its intrinsics use
+  the referee's libm words, so in exact mode (`GPUWM_WRF_EXACT=1`) it
+  matches its gfortran oracle word for word on CUDA and Metal
+  (tests/data/oracles/hailcast/wrf481). `wrf_39_noaa` stays the default,
+  divisor 5 included, because it is the operational HRRR field.
 
 Each GPU stone model matches its own Fortran on real storm columns
-(tests/data/oracles/hailcast). Both contain WRF's five-embryo growth,
+(tests/data/oracles/hailcast). All three contain WRF's five-embryo growth,
 fall-speed, wet/dry growth, melting and shedding integrations, and share the
 rules below. A column becomes eligible after an updraft
 of at least 10 m/s has persisted in its three-by-three neighborhood for more

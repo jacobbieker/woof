@@ -414,19 +414,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/core/dycore.py",
+    "call_sha256": "1173c94313c4ec8f9dd541bbc8bb2282d46f3b547e3d14fca605a399244000fa",
     "constructor": "ElementwiseKernel",
     "factory": "_couple_momentum_kernel",
-    "call_sha256": "1173c94313c4ec8f9dd541bbc8bb2282d46f3b547e3d14fca605a399244000fa",
     "factory_sha256": "06850258f29f47fb7cb39b4c8531dcd7e386ac7e8b58a98e7bcb26e261848cdd",
-    "status": "unresolved"
-   },
-   {
     "file": "woof/core/dycore.py",
-    "constructor": "ElementwiseKernel",
-    "factory": "_omega_column_kernel",
-    "call_sha256": "f6bacb8f7278993793545febf2ba731d35fc29d2fc4baf5156c2968d9134d2a4",
-    "factory_sha256": "881f494f567f719369ad6f88070ecc70e53b2ab8ce96a51f5b81b0e8a55c3277",
     "status": "unresolved"
    },
    {
@@ -2854,6 +2846,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "f6bacb8f7278993793545febf2ba731d35fc29d2fc4baf5156c2968d9134d2a4",
+    "constructor": "ElementwiseKernel",
+    "factory": "_omega_column_kernel",
+    "factory_sha256": "881f494f567f719369ad6f88070ecc70e53b2ab8ce96a51f5b81b0e8a55c3277",
+    "file": "woof/core/dycore.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "f6be8f27d3364b391609299f52308c13370270857ac286b8a865531d5a96ac29",
     "constructor": "RawModule",
     "factory": "__init__",
@@ -3276,14 +3276,6 @@
     "sha256": "bcd766f2de6fe2a4da56054c481871ad3c1f57f4c36c4d710dcdfbce48df8ade"
    },
    {
-    "file": "woof/core/kernels/km5.cu",
-    "sha256": "6f153ef19324f75b44738d74aad1d2ddae19fb7f11244161737ec12b1fcfcdd7"
-   },
-   {
-    "file": "woof/core/kernels/sms3dtke.cu",
-    "sha256": "f19dce51427f351d0877d2e553f4c9086620f3447b224f7088b14625d21fc3c6"
-   },
-   {
     "file": "woof/core/kernels/diffusion.cu",
     "sha256": "00fb2e5d5550680fef154b4f67c7e282ad7ca1b170df59abdea89f888dad91ef"
    },
@@ -3421,7 +3413,7 @@
    },
    {
     "file": "woof/core/kernels/fogdes.cu",
-    "sha256": "19cce60331165aed1359613b25d772ba176d67b56e742902dc0669510f2a4a62"
+    "sha256": "a62125613f36203fe15071a65a700d83d5433998abde2a0214c9d248745364d6"
    },
    {
     "file": "woof/core/kernels/ftz_probe.cu",
@@ -3629,7 +3621,11 @@
    },
    {
     "file": "woof/core/kernels/hail.cu",
-    "sha256": "eaa6302d020f5c8b3a4985d627347612fde055a1d34a30ec8f385ac8098318c9"
+    "sha256": "3a295ebc45f0a952448763296f5f6de9110e40e82d0d0865fd8e747a2690213f"
+   },
+   {
+    "file": "woof/core/kernels/hailcast_libm.cuh",
+    "sha256": "557019115aba6e0a54e144fc1818b04c41b43bc239c5b3d100021c263d4fabad"
    },
    {
     "file": "woof/core/kernels/hailcast_support.cuh",
@@ -3642,6 +3638,10 @@
    {
     "file": "woof/core/kernels/hailcast_wrf39.cuh",
     "sha256": "1057e2bde6bebbc2632ad1921afd2246d6f35753e74b12c30b085529160ebc1b"
+   },
+   {
+    "file": "woof/core/kernels/hailcast_wrf481.cuh",
+    "sha256": "f3acee877f6aecb26ff6f969304a1cc8b8f7da5985b5bda1569c2018e28b2bef"
    },
    {
     "file": "woof/core/kernels/health.cu",
@@ -3718,6 +3718,10 @@
    {
     "file": "woof/core/kernels/kfcup.cu",
     "sha256": "0de29106a1ecef3f6e63416b449108859a22a0dc2c39d90ec936319fb2c6e08f"
+   },
+   {
+    "file": "woof/core/kernels/km5.cu",
+    "sha256": "6f153ef19324f75b44738d74aad1d2ddae19fb7f11244161737ec12b1fcfcdd7"
    },
    {
     "file": "woof/core/kernels/km5_geometry.cu",
@@ -4642,6 +4646,10 @@
    {
     "file": "woof/core/kernels/smag2d_w_faces.cu",
     "sha256": "09a35fbd19ac813b0bbc73c6eab5bc513dc5b565de8abdb13f19787ca00b4060"
+   },
+   {
+    "file": "woof/core/kernels/sms3dtke.cu",
+    "sha256": "f19dce51427f351d0877d2e553f4c9086620f3447b224f7088b14625d21fc3c6"
    },
    {
     "file": "woof/core/kernels/snow_lap.cu",
@@ -5771,7 +5779,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "19812f97abc7b75c737f9bb29ab1ca4422440a4063191de3e52b523502e7b778"
+    "sha256": "5440bc05e21d3c4c4025ff4b1754593f050da151d7be95167e1e04448910a368"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6423,7 +6431,7 @@
    },
    {
     "file": "woof/hex/hailcast.py",
-    "sha256": "8623acd5fada1a99f658bb0385b0eb6f7955b4b776ddb781000938a749099c0f"
+    "sha256": "44c30d43c66c8dc3cdbdcb506b16a748e4c2d9a6273c6353e577edcbfb71fe42"
    },
    {
     "file": "woof/hex/hydro_remap_gpu.py",
@@ -15757,13 +15765,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "8642067eb49f7bdfb46df672ae68ef51cb5b44db224120633e11faf0e7d75ebc",
+    "sha256": "b4a3b4ed8f35a4cd230e35b6dd2cfae8fae600245904e1e4fa024d62ccb70abd",
     "sites": {
-     "100": 9
+     "100": 12
     }
    },
    "native_differences": {
-    "sha256": "6b6f1fbb023b5ff0891c27e8cbe6ceecb719c6feae98f327bbaf1d42cf928386",
+    "sha256": "fdc53917816c2f5d6c8c0627614e032137fdf5c979c37240038845b14ec1fd9e",
     "sites": {
      "100": 1
     }
@@ -15787,7 +15795,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "71e7deb36179e1752c321426def499d97d868e49f87ae41726cd712b7bc89405"
+   "source_sha256": "0bf6c01df9dceed23a5c091f89ad57a27e6d194118993412ce9538d6629525f3"
   },
   "kernels:ftz_probe": {
    "assessment": "static_diagnostic_only",
@@ -17416,15 +17424,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "3e28c95bb80bd00a6319274a4fdd5a22ed255b11683aa8c8ccf22b098146d8b8",
+    "sha256": "88aba6a55af7fa8ea189e7a07335f267c56362f687f1f323675a3160d8f1cd44",
     "sites": {
-     "100": 246
+     "100": 392
     }
    },
    "native_differences": {
-    "sha256": "ac082d20c492f4606233a600aeaaf4b0a08261ad77bfba7e2bf3fb6af65101db",
+    "sha256": "f6575479c524d4a77652b2b980696816ff7cf2032ef73c59c4f56121040073ed",
     "sites": {
-     "100": 43
+     "100": 58
     }
    },
    "native_errors": {},
@@ -17446,7 +17454,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "b8bf3d0786cc73a69bcc14aa386e33013462b1b1f4cbdd388826f66667332aec"
+   "source_sha256": "b0bbdb4f03d7c7b0f71f45795504bedf35be56b1996ab856d8695f042eaf5dae"
   },
   "kernels:health": {
    "assessment": "static_diagnostic_only",
@@ -29790,7 +29798,7 @@
    },
    "source_sha256": "02fe73519b28ecb2f32c49a8260650abeac8f96313f382f03a5a09ea6183c1ed"
   },
-  "literal:woof/hex/hailcast.py:257": {
+  "literal:woof/hex/hailcast.py:265": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {

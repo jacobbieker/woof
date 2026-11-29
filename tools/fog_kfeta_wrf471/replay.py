@@ -39,7 +39,7 @@ def fog(directory, landuse):
         rows += [compare(p.name+':'+name,a,b) for name,a,b in zip(('vdfg','fgdp','dfgdp'),ref,outs)]
     for p in sorted(directory.glob('bl.*.bin')):
         r=Reader(p);nx,nz,ny,gs=r.get(4,'i4');qc,dz=[r.three(nx,nz,ny) for _ in range(2)];vd=r.get(nx*ny,shape=(ny,nx));dqc=r.three(nx,nz,ny);ref=r.three(nx,nz,ny);r.end()
-        out=cp.asarray(dqc);settling_tendency(grav_settling=gs,qc=cp.asarray(qc),dz=cp.asarray(dz),vdfg=cp.asarray(vd),dqc=out)
+        out=cp.asarray(dqc);settling_tendency(grav_settling=gs,qc=cp.asarray(qc),dz=cp.asarray(dz),vdfg=cp.asarray(vd),dqc=out,version="wrf_471")  # native WRF 4.7.1 captures
         rows.append(compare(p.name+':dqc',ref,out))
     return rows
 
