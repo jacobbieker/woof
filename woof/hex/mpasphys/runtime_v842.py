@@ -2237,7 +2237,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             receipt['tc_lake_mask'] = bind_tc_lake_mask(native, mesh, layout)
         if _clm_lake.enabled(config):
             # The lake mask and bathymetry from the mesh's surface statics (woof hex surface-statics).
-            receipt['clm_lake'] = _clm_lake.bind_statics(native, mesh, layout, arguments)
+            receipt['clm_lake'] = _clm_lake.bind_statics(native, mesh, layout, arguments, config)
         if limited_area:
             receipt['limited_area_sentinels']=remap_limited_area_sentinels(native,layout)
         from .streams_output_v842 import PhysicsStreams, output_inventory

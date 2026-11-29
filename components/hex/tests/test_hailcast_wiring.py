@@ -91,7 +91,7 @@ def test_arms_on_the_fine_zone_and_writes_through_the_diagnostics_stream(monkeyp
     assert d.accumulates
     d.when = datetime(2024, 5, 21, 19, 0, 20)
     d._update_convective()
-    names, seconds, dt = d.hailcast.updates[-1]
+    names, seconds, dt = d.hex_hailcast.updates[-1]
     assert calls == ["convective"] and dt == 20.0
     assert seconds == (datetime(2024, 5, 21, 19, 0, 20) - datetime(1970, 1, 1)).total_seconds()
     assert {"theta_m", "exner", "pressure_base", "pressure_p", "rho_zz", "zz", "zgrid", "w", "qv", "qg",
@@ -100,17 +100,17 @@ def test_arms_on_the_fine_zone_and_writes_through_the_diagnostics_stream(monkeyp
     d.when = datetime(2024, 5, 21, 19, 15)
     assert "HAILCAST_DIAM_MAX" in output.extra_diagnostics()
     d.after_snapshot()
-    assert d.hailcast.resets == 0
+    assert d.hex_hailcast.resets == 0
     d.when = datetime(2024, 5, 21, 20, 0)
     output.extra_diagnostics()
     d.after_snapshot()
-    assert d.hailcast.resets == 1 and calls[-1] == "snapshot"
+    assert d.hex_hailcast.resets == 1 and calls[-1] == "snapshot"
 
 
 def test_thompson_route_uses_gpuwm_hail_psd(monkeypatch):
     monkeypatch.delenv(hailcast.ENV, raising=False)
     d, calls, output, row = _attach(monkeypatch, [3000.], tempo=False, scheme="mp_thompson")
-    assert row["psd"] == "arwen" and d.hailcast.kw["psd_row"]["thompson"] == 1
+    assert row["psd"] == "arwen" and d.hex_hailcast.kw["psd_row"]["thompson"] == 1
 
 
 def test_coarse_mesh_and_off_word_build_nothing(monkeypatch):
@@ -123,6 +123,35 @@ def test_coarse_mesh_and_off_word_build_nothing(monkeypatch):
     monkeypatch.setenv(hailcast.ENV, "0")
     d, calls, output, row = _attach(monkeypatch, [3000.])
     assert row is None
+
+
+
+def test_the_config_hailcast_opt_seat_is_left_to_the_diagnostics_module(monkeypatch):
+    # resident_output_diagnostics_v842 seats its &diagnostics config_hailcast_opt module at ``diagnostics.hailcast``
+    # (None when off) and calls begin/update/compute on it at every write.  Arming here used to overwrite that seat
+    # with this module's Hailcast, so a fine-mesh R2 run died at its first frame ("'Hailcast' object has no
+    # attribute 'begin'").
+    monkeypatch.delenv(hailcast.ENV, raising=False)
+    monkeypatch.setattr(hailcast, "Hailcast", _Stub)
+    monkeypatch.setattr(hailcast, "check_shared", lambda: None)
+    d, _ = _diagnostics([3000., 3000.])
+    d.hailcast = None
+    row = hailcast.attach_mpas(d, SimpleNamespace(streams={}))
+    assert row["enabled"] and d.hailcast is None and isinstance(d.hex_hailcast, _Stub)
+
+
+def test_a_run_with_config_hailcast_opt_runs_one_hailcast(monkeypatch):
+    # With WRF's HAILCAST on (mpasdiag.hailcast_diag_v842) this module stands down: one HAILCAST per run, and the
+    # 'hailcast:' carry words stay that module's.
+    monkeypatch.delenv(hailcast.ENV, raising=False)
+    monkeypatch.setattr(hailcast, "Hailcast", _Stub)
+    monkeypatch.setattr(hailcast, "check_shared", lambda: None)
+    d, _ = _diagnostics([3000., 3000.])
+    module = d.hailcast = object()
+    output = SimpleNamespace(streams={})
+    row = hailcast.attach_mpas(d, output)
+    assert not row["enabled"] and "config_hailcast_opt" in row["reason"]
+    assert d.hailcast is module and not hasattr(d, "hex_hailcast") and not hasattr(output, "extra_diagnostics")
 
 
 class _Comm:
@@ -183,7 +212,7 @@ def test_multi_rank_arms_every_rank_or_none(monkeypatch, capsys):
     d, _ = _diagnostics([3000., 3000., 3000.])
     output = SimpleNamespace(streams={})
     row = hailcast.attach_mpas(d, output, halo=_rank_halo(_Comm([(True, False, None)]), 3))
-    assert row["enabled"] and d.hailcast.kw["n_ext"] == 5 and d.hailcast.kw["halo"] is not None
+    assert row["enabled"] and d.hex_hailcast.kw["n_ext"] == 5 and d.hex_hailcast.kw["halo"] is not None
     assert "on rank 0 (2 halo cells exchanged" in capsys.readouterr().err
     # A rank with no fine cell still arms when another has them (it has nothing to count, but takes part).
     d, _ = _diagnostics([15000., 15000., 15000.])
@@ -205,5 +234,5 @@ def test_the_seal_carries_the_count_and_a_resume_takes_it(monkeypatch, capsys):
     words = d.accumulator_state()
     assert sorted(words) == [hailcast.CARRY + "dur", "updraft_helicity_max"]
     d.resume_accumulators(words)
-    assert resumed == [["updraft_helicity_max"]] and d.hailcast.resumed == [hailcast.CARRY + "dur"]
+    assert resumed == [["updraft_helicity_max"]] and d.hex_hailcast.resumed == [hailcast.CARRY + "dur"]
     assert "hailcast: resumed from the seal (dur)" in capsys.readouterr().err

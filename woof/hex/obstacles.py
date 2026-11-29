@@ -466,6 +466,50 @@ def host_mesh_from_driver(driver) -> HostMesh:
         z_w=zgrid - zgrid[0][None], valid_cell=valid)
 
 
+#: Receipt keys that make up a checkpoint's obstacle identity: the physics
+#: settings and the product's bytes.  The product's path is not identity (the
+#: sha256 binds the content), as obs_nudging leaves its input path out.
+IDENTITY_KEYS = ("obstacle_opt", "obstacle_solid_fraction", "obstacle_relax_factor",
+                 "obstacle_drag_coefficient", "obstacle_wall_z0", "product_sha256")
+
+
+def checkpoint_identity(driver) -> dict | None:
+    """The obstacle identity of ``driver``'s run, or None when none is applied.
+
+    An attached product with no obstacle face leaves ``driver.obstacles``
+    None (bitwise the off run), so it carries no identity either.
+    """
+    attached = getattr(driver, "obstacles", None)
+    if attached is None:
+        return None
+    return {key: attached.receipt.get(key) for key in IDENTITY_KEYS}
+
+
+def check_restart_identity(driver, carried) -> None:
+    """Refuse a restart whose obstacles differ from the checkpoint's.
+
+    ``carried`` is the checkpoint's ``obstacles`` entry (None: written with
+    none).  On to off, off to on, another product or other settings all
+    refuse by name: the continuation would not be the run the checkpoint
+    started.
+    """
+    from woof.hex.errors import ConfigurationRefusal
+
+    run = checkpoint_identity(driver)
+    if run == carried:
+        return
+    def describe(identity):
+        if identity is None:
+            return "obstacles off"
+        return ", ".join(f"{k}={identity.get(k)!r}" for k in IDENTITY_KEYS[1:])
+    raise ConfigurationRefusal(
+        "obstacle_opt", 0 if run is None else 1,
+        f"the checkpoint was written with {describe(carried)} and this run has {describe(run)}; "
+        "a restart continues the run it was written by",
+        "--obstacle-opt/--obstacle-file and the obstacle settings the checkpoint was written with "
+        "(or none, for a checkpoint written without obstacles)")
+
+
 def refuse_driver(driver) -> None:
     """Name a driver whose RK stage loop is not the shared one."""
     from .cuda_driver import CudaDryDycoreDriver
@@ -538,5 +582,5 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
 
 
 __all__ = ["DEFAULTS", "HexObstacles", "HostMesh", "ObstacleSettings", "attach",
-           "build_coefficients", "check_mesh_identity", "host_mesh_from_driver", "preflight_product",
-           "refuse_driver"]
+           "IDENTITY_KEYS", "build_coefficients", "check_mesh_identity", "check_restart_identity",
+           "checkpoint_identity", "host_mesh_from_driver", "preflight_product", "refuse_driver"]

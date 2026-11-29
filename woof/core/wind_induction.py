@@ -28,7 +28,7 @@ class InductionFarm(WindFarm):
                             *self.native_curves,self.stc,self.stc2)
         self.native_suffix=(np.int32(self.nc),np.int32(shape[0]),np.int32(nt),self.dx,self.dt,
                             np.float32(self.options['tke_factor']))
-    def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None):
+    def apply_mynn(self,atmosphere,fields,rates,*,step_seconds=None,cfg=None):
         self.cost.begin();nz=self.shape[0]
         if step_seconds is not None and step_seconds!=self.dt:
             self.dt=np.float32(step_seconds)
