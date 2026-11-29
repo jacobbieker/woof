@@ -10135,9 +10135,26 @@ def initialize_physics(
         driver.wind_farm, driver.wind_farm_detection = attach_wrf_fitch(
             state, cfg, f, windfarm_grid)
     elif cfg.wind_farm_scheme != "off":
+        # An unstructured mesh's columns (woof.windfarm.cells.CellPlacement,
+        # hex's generic column seam) carry MAV and the V3.5 legacy scheme:
+        # each turbine in its nearest column, each column's own area.
+        from woof.core.windfarm_coupling import _is_cells
+        windfarm_cells = windfarm_grid if (windfarm_grid is not None and _is_cells(windfarm_grid)) else None
         if getattr(state, "_tile_buffer", False) or state.p.shape != (cfg.nz, cfg.ny, cfg.nx):
             raise ValueError("wind farms currently require a resident whole domain; tiled/ranked turbine ownership is not implemented")
-        if cfg.wind_farm_scheme == "fitch_legacy":
+        if windfarm_cells is not None and cfg.wind_farm_scheme not in ("mav", "fitch_legacy"):
+            raise ValueError(
+                f'wind_farm_scheme = "{cfg.wind_farm_scheme}" on an unstructured mesh: only fitch_wrf, '
+                "mav and fitch_legacy place turbines on its columns")
+        if cfg.wind_farm_scheme == "fitch_legacy" and windfarm_cells is not None:
+            from woof.core.wind_legacy import LegacyFarm
+            driver.wind_farm = LegacyFarm(cfg, state.p.shape, placement=windfarm_cells)
+            driver.wind_farm_detection = dict(requested="fitch_legacy", enabled=True,
+                turbine_count=driver.wind_farm.nt, table_sha256=driver.wind_farm.table_sha256,
+                placement="unstructured mesh columns")
+            for name in ("tke_rate", "tke_increment"):
+                f["wind_legacy_" + name] = getattr(driver.wind_farm, name)
+        elif cfg.wind_farm_scheme == "fitch_legacy":
             from woof.core.wind_legacy import LegacyFarm
             if wind_legacy_static is None and hydro_parent_geometry is not None:
                 latu, lonu = hydro_parent_geometry.latlon_u()
@@ -10151,7 +10168,8 @@ def initialize_physics(
                 f["wind_legacy_" + name] = getattr(driver.wind_farm, name)
         else:
             from woof.core.wind_farm import attach_wind_farm
-            driver.wind_farm, driver.wind_farm_detection = attach_wind_farm(cfg, state.p.shape,
+            cells_kwargs = {} if windfarm_cells is None else {"placement": windfarm_cells}
+            driver.wind_farm, driver.wind_farm_detection = attach_wind_farm(cfg, state.p.shape, **cells_kwargs,
                 latitude=radiation_latitude, longitude=radiation_longitude,
                 msf=state.msft if state.has_msf else None,
                 projection=hydro_parent_geometry,
@@ -10166,6 +10184,9 @@ def initialize_physics(
             driver.wind_farm.si = state.sina
             for name in ("power", "tke_rate", "tke_increment", "hub", "turbine_power"):
                 f["wind_mav_" + name] = getattr(driver.wind_farm, name)
+            if windfarm_cells is not None:
+                # hex's history field ``power`` (WRF's POWER), as fitch_wrf's.
+                f["power"] = driver.wind_farm.power
             if native_fitch:
                 f["wind_fitch_thrust"] = driver.wind_farm.thrust
         import json as _wind_json
@@ -10330,11 +10351,16 @@ def initialize_physics(
             latitude=radiation_latitude if radiation_latitude is not None else noahmp_latitude,
             longitude=radiation_longitude if radiation_longitude is not None else noahmp_longitude,
             state=state,start_time=radiation_start_time if radiation_start_time is not None else noahmp_start_time)
-    if driver.wind_farm is not None and driver.wind_farm.scheme != "fitch_wrf":
+    if driver.wind_farm is not None and windfarm_grid is not None:
+        from woof.core.windfarm_coupling import _is_cells as _windfarm_on_cells
+    if driver.wind_farm is not None and driver.wind_farm.scheme != "fitch_wrf" and not (
+            windfarm_grid is not None and _windfarm_on_cells(windfarm_grid)):
         # Initial-time power and hub wind are diagnostics of the initial state.
         # Sampling applies no momentum or TKE tendency before the first step.
         # (fitch_wrf writes POWER only inside dragforce, as WRF does, and the
-        # generic column seam's state carries no staggered winds to sample.)
+        # generic column seam's state carries no staggered winds to sample:
+        # MAV and the legacy scheme on its cells write theirs at the first
+        # PBL step.)
         driver.wind_farm.sample(_prepare_atmosphere(state), f)
     if driver.tc_surface is not None and driver.tc_surface.waves is not None:
         driver.tc_surface.waves.bind(getattr(driver, "ocean", None))
