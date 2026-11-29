@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1424,
+      "line": 1436,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -657,7 +657,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 27,
+      "line": 30,
       "kind": "prose",
       "anchor": "| `woof/backend/metal/f32s.h` | Binary32 that keeps subnormals, for `--ftz=false` units. |",
       "anchor_sha256": "75ed76386942ba9d67296641ef9079e23121d7a019823c4e3961dca01c4a6179",
@@ -668,7 +668,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 40,
+      "line": 43,
       "kind": "prose",
       "anchor": "| `-ftz=true` (CuPy's default) | Metal flushes on arithmetic. CUDA also flushes in places where Metal keeps the value, and the prelude adds those flushes: the result of binary64→binary32 conversion, and the operands of `fabsf`, negation, `copysignf`, `fminf` and `fmaxf`. |",
       "anchor_sha256": "6406b3daadfeb5884ad78a461eeefe2ad7b83f50055f0438d8fc6827827d795e",
@@ -679,7 +679,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 41,
+      "line": 44,
       "kind": "prose",
       "anchor": "| `--ftz=false` units | `float` becomes `f32s`: a hardware fast path, with an exact slow path when an operand or result is subnormal. |",
       "anchor_sha256": "b18b275e06343c11ff2d7a6b4c598611a5f5c5fcd0dff106324fcef2e3cc667a",
@@ -690,7 +690,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 42,
+      "line": 45,
       "kind": "prose",
       "anchor": "| inline PTX without `.ftz` (`add.rn.f32` …) | `__woof_ieee_*`, which keeps subnormals in any unit, as CUDA does. |",
       "anchor_sha256": "5f61960384cd2da11d1ec6c9c40dfbd6ee2eaa226c3cf66dbda9cb7fce7c60db",
@@ -701,7 +701,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 79,
+      "line": 82,
       "kind": "prose",
       "anchor": "nothing overflows or flushes in binary32, and subnormal arguments and",
       "anchor_sha256": "ae3b29f4272afcac542efe8e4f8779378777dbb082b62fac28216d13377e9419",
@@ -712,7 +712,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 103,
+      "line": 106,
       "kind": "prose",
       "anchor": "else (special operands, subnormal results, near-ties) goes to `*_soft`.",
       "anchor_sha256": "1c9d3673379c5c2edc2f813eb6ebdd73d99bed162c0559d784df6d1e63f98aed",
@@ -723,7 +723,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 106,
+      "line": 109,
       "kind": "prose",
       "anchor": "random powf pairs, with and without FTZ: none differ. The constants",
       "anchor_sha256": "dbc2771a3321e922a0659950a77433c9613e215109254eb43eb7c0d504688efb",
@@ -734,7 +734,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 199,
+      "line": 202,
       "kind": "prose",
       "anchor": "* **A `float` literal argument in an `--ftz=false` unit** becomes `f32s(...)`",
       "anchor_sha256": "ac5197aac04643a4c3e3efe66bdb1564e43d3e0473ad651b73c1ba7c97a22fb1",
@@ -745,7 +745,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 203,
+      "line": 206,
       "kind": "prose",
       "anchor": "* **Float vectors in an `--ftz=false` unit** keep `float` components (Metal",
       "anchor_sha256": "f27e60e967870ab4694078c584602f583c62478fa24d42189933e74328e37731",
@@ -756,7 +756,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 648,
+      "line": 651,
       "kind": "prose",
       "anchor": "`.ftz`);",
       "anchor_sha256": "527adfd4b49e44eb59dad37456dfe6dc5874dc4b97390be37d7e0162a40973e3",
