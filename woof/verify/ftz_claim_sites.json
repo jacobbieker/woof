@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6887,
+  "site_count": 6888,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6820
+    "prose": 6821
   },
   "sites": [
     {
@@ -19807,6 +19807,17 @@
       "attribution": "unattributed"
     },
     {
+      "file": "tests/test_moist_species_batch.py",
+      "line": 35,
+      "kind": "prose",
+      "anchor": "fixed tendencies, over hostile words (subnormals, signed zeros, NaN",
+      "anchor_sha256": "310cddb33bcec59cd81f313dae8f5d50bcf57d9756a540b52debaec7cd195005",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "tests/test_morrison_speed_prepare.py",
       "line": 1,
       "kind": "prose",
@@ -19962,7 +19973,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3544,
+      "line": 3553,
       "kind": "prose",
       "anchor": "\"mynn_surface\": (\"mynn_libm.cuh\", \"surface_subnormal.cuh\"),",
       "anchor_sha256": "24b08eabb0e45d67c39c2086348cd5c3537c319c8eafd2b64b5f5d177974101b",
@@ -71343,7 +71354,7 @@
     },
     {
       "file": "woof/core/moist.py",
-      "line": 718,
+      "line": 722,
       "kind": "prose",
       "anchor": "``-ftz=true`` after these options for this kernel and for the ufuncs",
       "anchor_sha256": "765e4fcd61c7df4d9134d12428d3dc38f37e71788e7e2aec8ef47f2e593ff5e0",
@@ -71354,7 +71365,7 @@
     },
     {
       "file": "woof/core/moist.py",
-      "line": 719,
+      "line": 723,
       "kind": "prose",
       "anchor": "alike, so the subnormal band matches as well; both halves are pinned by",
       "anchor_sha256": "7f96abc1d657d4d8624b26d21079fa3211b4bea877eb3dfcf0f92212611f59f5",
