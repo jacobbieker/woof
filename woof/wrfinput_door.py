@@ -499,7 +499,8 @@ SCHEME_SELECTORS = frozenset({
     "solar_generation", "ysu_version", "shinhong_version", "cu_gf_version",
     "bl_mynn_version", "mynn_sfclay_variant", "gwdo_version",
     "windfarm_fitch_version", "ntu_version", "udm_version",
-    "urban_water_balance", "noahmp_snow_age", "ruc_soilprop"})
+    "urban_water_balance", "noahmp_snow_age", "ruc_soilprop",
+    "mu_relax_generation", "diffusion_generation"})
 
 
 def check_scheme_selectors(selectors) -> None:
