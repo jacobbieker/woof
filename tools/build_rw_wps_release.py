@@ -262,6 +262,24 @@ _TOP_LEVEL_EXCLUDES = {
     # and both import executor modules deliberately absent from this wheel.
     "multi_run.py",
     "stream.py",
+    # `woof pack-plan` (#875) and `woof estimate`: forecast run-time and
+    # card-packing planners.  pack_plan reaches woof.multi_run's packed
+    # admission (excluded directly above) and runner_cards reaches
+    # woof.gpu_packing (excluded below); runtime_estimate and
+    # runtime_calibration price forecasts on those cards.  Their importers
+    # are each other, woof/cli.py and woof/go_cli.py, all excluded; staged,
+    # the multi_run and gpu_packing imports refused this builder's
+    # unresolved-import scan and with it the whole staging.  A
+    # preprocessing wheel estimates and packs no forecasts.
+    "pack_plan.py", "runner_cards.py", "runtime_estimate.py",
+    "runtime_calibration.py",
+    # `woof var` (3D-/4D-Var analysis, woof/var_cli.py): its one importer is
+    # woof/cli.py, excluded at the top of this list, and it reaches
+    # woof.da.var.analysis, whose analysis bundle repairs moments through
+    # woof.verify.npref, the verification package RW-WPS omits.  Staged, that
+    # import refused this builder's unresolved-import scan.  A preprocessing
+    # wheel runs no analysis.
+    "var_cli.py",
     "downscale.py",
     "offline_child.py",
     # Own-geography preparation belongs to the offline forecast child;
