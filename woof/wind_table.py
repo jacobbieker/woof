@@ -155,6 +155,17 @@ def fitch_induction(cfg, native_tables=True):
                and getattr(cfg, "windfarm_fitch_version", "wrf_471") == "wrf_480")
 
 
+def pbl_every_step(cfg):
+    """True when every model step is a PBL step: ``bldt = 0``, or a fixed
+    clock whose WRF STEPBL (``MAX(NINT(bldt*60/dt),1)``) is 1 -- the form
+    the MPAS column seams spell (a positive bldt equal to the step, as
+    woof.config's MYNN number-species rule already admits)."""
+    if cfg.bldt == 0:
+        return True
+    return (not getattr(cfg, "use_adaptive_time_step", False) and cfg.bldt > 0
+            and max(int(math.floor(cfg.bldt * 60.0 / cfg.dt + 0.5)), 1) == 1)
+
+
 def validate_config(cfg):
     scheme = cfg.wind_farm_scheme
     if scheme not in ("off", "fitch", "mav", "fitch_legacy", WRF_FITCH_SCHEME):
@@ -186,7 +197,11 @@ def validate_config(cfg):
         if type(cfg.windfarm_overlap_method) is not int or cfg.windfarm_overlap_method not in range(1, 5):
             raise ValueError("MAV windfarm_overlap_method must be 1..4")
         _number(cfg.windfarm_deg, "windfarm_deg")
-        if cfg.windfarm_ij == 2 and cfg.map_proj not in (1,2,3):
+        # map_proj = 0 is a domain without a projection: an ideal WRF case,
+        # which MavFarm refuses when it finds no projection, or an
+        # unstructured mesh, whose columns take turbines by latitude and
+        # longitude directly (woof.core.wind_mav.cell_columns).
+        if cfg.windfarm_ij == 2 and cfg.map_proj not in (0,1,2,3):
             raise ValueError("Native MAV geographic input requires Lambert, polar stereographic or Mercator projection")
     if scheme == "auto":
         _number(cfg.wind_farm_max_dx_m, "wind_farm_max_dx_m", positive=True)
@@ -196,7 +211,7 @@ def validate_config(cfg):
         return
     if not cfg.wind_farm_table:
         raise ValueError("wind_farm_table is required when farm physics is enabled")
-    if cfg.bldt != 0:
+    if not pbl_every_step(cfg):
         raise ValueError("Wind farms require bldt=0: a held PBL tendency would repeat turbine momentum drag without its TKE source")
     _number(getattr(cfg, "windfarm_tke_factor", .25), "windfarm_tke_factor", nonnegative=True)
     if cfg.bl_pbl_physics != 5:

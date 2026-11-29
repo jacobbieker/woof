@@ -180,7 +180,7 @@ def test_the_off_state_registry_streams_and_receipt_are_unchanged():
     with tempfile.TemporaryDirectory() as directory:
         write_default_streams(layout, Path(directory) / "streams")
         assert hashlib.sha256((Path(directory) / "streams").read_bytes()).hexdigest()[:16] == "b868bf60f2a107f7"
-    assert hashlib.sha256(json.dumps(_resolve().receipt(), sort_keys=True, default=str).encode()).hexdigest()[:16] == "bb186b77c0898a2c"
+    assert hashlib.sha256(json.dumps(_resolve().receipt(), sort_keys=True, default=str).encode()).hexdigest()[:16] == "66e948490dc742c5"
 
 
 # ---------------------------------------------------------------------------

@@ -8,6 +8,9 @@ GRPL_MAX, REFD_MAX and the PSD hail maxima as ``diag`` fields.  Here:
 * per mesh column, the module's words equal the WRF route's kernels on identical columns: the NWP windows
   (nwp_windows.cu replay entry, bitwise), the gust and 10 m wind peak (the NumPy mirror pinned to wind_gust_diag.cu),
   the PSD hail leaf (nwp_hail.py) and the CLWRF T2 extremes (clwrf.cu);
+* REL_VORT_MAX/REL_VORT_MAX01 are WRF's gsd_vorticity_fold, word for word, on MPAS's kite-averaged cell vorticity
+  (a float32 NumPy mirror on a planar hexagon patch); and (E2) on an analytic Gaussian vortex the hex field and the
+  WRF route's own gsd_vorticity kernel on a C-grid both converge to the analytic peak, second order;
 * a maximum is zeroed after the frame that carries it and its next interval starts clean, a maximum no due
   stream carries is left alone, and a checkpoint's accumulators resume.
 """
@@ -122,7 +125,57 @@ def _step_inputs(rng, nl=NL, nc=NC):
         u=rng.uniform(-20, 30, (nl, nc)).astype(f), v=rng.uniform(-25, 25, (nl, nc)).astype(f),
         u10=rng.uniform(-15, 15, nc).astype(f), v10=rng.uniform(-15, 15, nc).astype(f),
         t2m=rng.uniform(260, 310, nc).astype(f), hpbl=rng.uniform(0, 4000, nc).astype(f),
-        refl=rng.uniform(-30, 60, (nl, nc)).astype(f))
+        refl=rng.uniform(-30, 60, (nl, nc)).astype(f),
+        vort=rng.normal(0, 4e-3, (nl, _PATCH["cov"].shape[0])).astype(f))
+
+
+def _hex_patch(ni, nj, dc):
+    """A planar Voronoi patch of regular hexagons (cells on a triangular lattice, spacing ``dc``) as MPAS's mesh
+    arrays, zero-based: cellsOnVertex (nVertices, 3), kiteAreasOnVertex, areaCell, verticesOnCell (nCells, 6; -1
+    unused, each cell's vertices counter-clockwise), nEdgesOnCell.  Edge cells keep only their own vertices."""
+    jj, ii = np.divmod(np.arange(ni * nj), ni)
+    xc, yc = dc * (ii + 0.5 * jj), dc * np.sqrt(3.0) / 2 * jj
+    tris = []
+    for j in range(nj - 1):
+        for i in range(ni - 1):
+            c = j * ni + i
+            tris += [(c, c + 1, c + ni), (c + 1, c + ni + 1, c + ni)]        # up and down triangles, ccw
+    cov = np.array(tris, np.int64)
+    xv, yv = xc[cov].mean(axis=1), yc[cov].mean(axis=1)
+    atri = np.sqrt(3.0) / 4 * dc * dc
+    voc, count = -np.ones((ni * nj, 6), np.int64), np.zeros(ni * nj, np.int64)
+    owner = np.argsort(cov.ravel(), kind="stable")
+    for c, start in zip(*np.unique(cov.ravel()[owner], return_index=True)):
+        stop = np.searchsorted(cov.ravel()[owner], c, side="right")
+        vs = owner[start:stop] // 3
+        vs = vs[np.argsort(np.arctan2(yv[vs] - yc[c], xv[vs] - xc[c]))]
+        voc[c, :len(vs)], count[c] = vs, len(vs)
+    return dict(xc=xc, yc=yc, cov=cov, kite=np.full(cov.shape, atri / 3), area=np.full(ni * nj, 2 * atri),
+                voc=voc, count=count, atri=atri)
+
+
+#: the stand-in owner's mesh: NC = 15 cells as a 5 x 3 patch
+_PATCH = _hex_patch(5, 3, 3000.0)
+
+
+def _cell_vorticity_and_fold(patch, vort, zgrid, max02, max01):
+    """Float32 NumPy mirror of nwp_rel_vort_fold: the kite average in verticesOnCell order, then WRF's fold."""
+    f = np.float32
+    nl, nc = vort.shape[0], len(patch["area"])
+    for c in range(nc):
+        old, ht = max02[c], zgrid[0, c]
+        for k in range(1, nl):
+            zm = f(f(f(0.5) * f(zgrid[k, c] + zgrid[k + 1, c])) - ht)
+            if not zm < f(2001.0):
+                break
+            s = f(0.0)
+            for v in patch["voc"][c, :patch["count"][c]]:
+                slot = list(patch["cov"][v]).index(c)
+                s = f(s + f(f(patch["kite"][v, slot]) * vort[k, v]))
+            rv = f(s / f(patch["area"][c]))
+            max02[c] = max(rv, old)
+            if zm < f(1001.0):
+                max01[c] = max(rv, old)
 
 
 class _Utils:
@@ -145,6 +198,12 @@ def _owner(cp, col, mp="mp_thompson", scalars=("qv", "qr", "qg", "nr", "qs")):
 
     for name in ("zgrid", "fzm", "fzp", "zz"):
         put("mesh", name, col[name])
+    # native one-based (degree, nVertices) / (maxEdges, nCells) connectivity, MPAS's 0 for an unused slot
+    put("mesh", "cellsOnVertex", (_PATCH["cov"] + 1).T.astype(np.int32))
+    put("mesh", "kiteAreasOnVertex", _PATCH["kite"].T.astype(np.float32))
+    put("mesh", "verticesOnCell", (_PATCH["voc"] + 1).T.astype(np.int32))
+    put("mesh", "nEdgesOnCell", _PATCH["count"].astype(np.int32))
+    put("mesh", "areaCell", _PATCH["area"].astype(np.float32))
     put("state", "rho_zz", col["rho_zz"])
     put("diag", "theta", col["theta"])
     put("diag", "pressure_base", col["p"] - np.float32(37.0))
@@ -157,7 +216,8 @@ def _owner(cp, col, mp="mp_thompson", scalars=("qv", "qr", "qg", "nr", "qs")):
     fields["state", "scalars"] = stack
     indices = {("state", "index_" + n): i + 1 for i, n in enumerate(names)}
     session = SimpleNamespace(
-        layout=SimpleNamespace(dimensions=dict(nCellsSolve=NC, nVertLevels=NL), fields=layout_fields,
+        layout=SimpleNamespace(dimensions=dict(nCellsSolve=NC, nVertLevels=NL, nVertices=len(_PATCH["cov"])),
+                               fields=layout_fields,
                                indices=indices),
         config=SimpleNamespace(execution_options={"config_microp_scheme": mp}))
 
@@ -166,6 +226,8 @@ def _owner(cp, col, mp="mp_thompson", scalars=("qv", "qr", "qg", "nr", "qs")):
 
     owner = SimpleNamespace(cp=cp, session=session, authority=lambda pool, name: fields[pool, name],
                             buffer=buffer, fields=fields, buffers=buffers, put=put)
+    # the step's vertex vorticity, as the owner solves it before every fold
+    buffers["diag", "vorticity"] = cp.zeros((NL, len(_PATCH["cov"])), dtype=cp.float32)
     return owner
 
 
@@ -179,6 +241,7 @@ def _feed(owner, inputs):
     for name in ("u10", "v10", "t2m", "hpbl"):
         owner.put("diag_physics", name, pad(inputs[name]))
     owner.put("diag_physics", "refl10cm", pad(inputs["refl"]))
+    owner.buffers["diag", "vorticity"][...] = cp.asarray(inputs["vort"])
 
 
 @pytest.fixture
@@ -478,3 +541,115 @@ def test_minus10c_is_off_unless_a_stream_carries_it_and_needs_rain(cp):
     _feed(n_owner, _step_inputs(np.random.default_rng(4)))
     norain.update()
     assert not cp.asnumpy(norain.acc["refdm10c_max"]).any()
+
+
+# ---------------------------------------------------------------------------
+# REL_VORT_MAX / REL_VORT_MAX01: WRF's fold on MPAS's cell vorticity
+# ---------------------------------------------------------------------------
+@pytest.mark.gpu
+def test_rel_vort_max_is_wrfs_fold_on_the_kite_averaged_cell_vorticity(cp):
+    """Three steps of random vertex vorticity: both fields equal the float32 mirror of WRF's gsd_vorticity_fold on
+    the kite-averaged cell vorticity, word for word; published when a due stream carries them, zeroed after."""
+    module, owner, utils, col = _module(cp)
+    assert module.rel_vort is not None
+    want = {n: np.zeros(NC, np.float32) for n in nwp.REL_VORT_NAMES}
+    rng = np.random.default_rng(21)
+    for step in range(3):
+        inputs = _step_inputs(rng)
+        _feed(owner, inputs)
+        module.update()
+        _cell_vorticity_and_fold(_PATCH, inputs["vort"], col["zgrid"], want["rel_vort_max"], want["rel_vort_max01"])
+        for name in nwp.REL_VORT_NAMES:
+            np.testing.assert_array_equal(cp.asnumpy(module.acc[name]).view(np.uint32), want[name].view(np.uint32),
+                                          err_msg=f"{name} step {step}")
+    assert (want["rel_vort_max"] > 0).sum() > NC // 2 and (want["rel_vort_max01"] > 0).sum() > NC // 2
+    utils.written = set(nwp.REL_VORT_NAMES)
+    module.compute()
+    for name in nwp.REL_VORT_NAMES:
+        np.testing.assert_array_equal(cp.asnumpy(owner.buffers["diag", name])[:NC], want[name])
+    module.reset()
+    assert not any(cp.asnumpy(module.acc[n]).any() for n in nwp.REL_VORT_NAMES)
+
+
+@pytest.mark.gpu
+def test_rel_vort_max_is_off_unless_a_stream_carries_it(cp):
+    module, owner, utils, col = _module(cp)
+    quiet = _Utils()
+    quiet.stream_inclusion_count = lambda name, direction=None, **kw: 0 if name in nwp.REL_VORT_NAMES else 1
+    off = nwp.NwpDiagnosticsModule(owner)
+    off.setup(quiet)
+    assert off.rel_vort is None
+    _feed(owner, _step_inputs(np.random.default_rng(4)))
+    off.update()
+    assert not any(cp.asnumpy(off.acc[n]).any() for n in nwp.REL_VORT_NAMES)
+
+
+def _gaussian_vortex(x0, y0, length=20000.0, amplitude=-2.0e6):
+    """Streamfunction A exp(-r^2/L^2): winds and the analytic peak vorticity -4A/L^2 (0.02 s-1 here)."""
+    def wind(x, y):
+        e = amplitude * np.exp(-((x - x0) ** 2 + (y - y0) ** 2) / length ** 2)
+        return e * 2 * (y - y0) / length ** 2, -e * 2 * (x - x0) / length ** 2
+    return wind, -4 * amplitude / length ** 2
+
+
+def _hex_peak(cp, dc, levels=12):
+    """REL_VORT_MAX of the vortex on a hexagon patch: MPAS's vertex vorticity (circulation of the edge-normal wind
+    at the edge midpoints about the dual triangle, over its area), then nwp_rel_vort_fold; the interior maximum."""
+    n = int(round(8 * 20000.0 / dc))
+    patch = _hex_patch(n, n, dc)
+    centre = (n // 2) * n + n // 2
+    wind, peak = _gaussian_vortex(patch["xc"][centre], patch["yc"][centre])
+    xc, yc, cov = patch["xc"], patch["yc"], patch["cov"]
+    circulation = np.zeros(len(cov))
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        A, B = cov[:, a], cov[:, b]
+        u, v = wind(0.5 * (xc[A] + xc[B]), 0.5 * (yc[A] + yc[B]))
+        circulation += u * (xc[B] - xc[A]) + v * (yc[B] - yc[A])
+    vort = np.repeat((circulation / patch["atri"]).astype(np.float32)[None, :], levels, axis=0)
+    zgrid = np.repeat(np.linspace(0.0, 6000.0, levels + 1, dtype=np.float32)[:, None], n * n, axis=1)
+    fold = nwp.RelativeVorticityFold(cp, cells_on_vertex=cov, kite_areas_on_vertex=patch["kite"],
+                                     area_cell=patch["area"], n_cells=n * n, vertices_on_cell=patch["voc"],
+                                     n_edges_on_cell=patch["count"])
+    out = [cp.zeros(n * n, dtype=cp.float32) for _ in range(2)]
+    fold.fold(cp.asarray(vort), cp.asarray(zgrid), *out)
+    interior = patch["count"] == 6
+    return [float(cp.asnumpy(o)[interior].max()) for o in out], peak
+
+
+def _wrf_peak(cp, dx, levels=12):
+    """The WRF route's gsd_vorticity (HRRR cal_helicity, woof/core/kernels/gsd_helicity.cu) on a flat C-grid with
+    map factors 1, the vortex centred on a corner point; the interior maximum."""
+    from woof.core.kernels import get_kernel
+    n = int(round(8 * 20000.0 / dx))
+    wind, peak = _gaussian_vortex(n // 2 * dx, n // 2 * dx)
+    f = np.float32
+    yu, xu = np.meshgrid((np.arange(n) + 0.5) * dx, np.arange(n + 1) * dx, indexing="ij")
+    yv, xv = np.meshgrid(np.arange(n + 1) * dx, (np.arange(n) + 0.5) * dx, indexing="ij")
+    u = np.repeat(wind(xu, yu)[0].astype(f)[None], levels, axis=0)
+    v = np.repeat(wind(xv, yv)[1].astype(f)[None], levels, axis=0)
+    phb = np.repeat((9.81 * np.linspace(0.0, 6000.0, levels + 1)).astype(f)[:, None, None], n, axis=1)
+    phb = np.repeat(phb, n, axis=2)
+    D = lambda a: cp.asarray(np.ascontiguousarray(a, dtype=f))
+    eta = np.full(levels, -1.0 / levels, f)
+    rv = cp.zeros((levels, n, n), dtype=cp.float32)
+    get_kernel("gsd_helicity", "gsd_vorticity")(((levels * n * n + 127) // 128,), (128,),
+        (D(u), D(v), D(np.zeros_like(phb)), D(phb), np.int32(1), D(np.ones((n, n + 1))), D(np.ones((n + 1, n))),
+         D(eta), D(eta), D(np.full(levels, 0.5)), D(np.full(levels, 0.5)), f(1.5), f(-0.6), f(0.1),
+         f(1.0 / dx), f(1.0 / dx), rv, np.int32(levels), np.int32(n), np.int32(n)))
+    return float(cp.asnumpy(rv)[2, 2:-2, 2:-2].max()), peak
+
+
+@pytest.mark.gpu
+def test_rel_vort_max_e2_hex_and_the_wrf_route_converge_to_the_analytic_vortex(cp):
+    """E2 evidence (REL_VORT_MAX is not word-for-word WRF's: the stencils differ).  A Gaussian vortex (L = 20 km,
+    peak 0.02 s-1): at 2 km spacing the hex field (MPAS's vertex vorticity, kite-averaged, WRF's fold) and the WRF
+    route's own vorticity kernel on a C-grid each hold the analytic peak to 1 %, agree with each other to 1 %, and
+    the hex error falls by about 4 when the spacing halves (second order)."""
+    (coarse, _), peak = _hex_peak(cp, 4000.0)
+    (fine, fine01), _ = _hex_peak(cp, 2000.0)
+    wrf, _ = _wrf_peak(cp, 2000.0)
+    assert fine01 == fine                       # the vortex is height-uniform: both bands hold the same peak
+    assert abs(fine / peak - 1) < 0.01, (fine, peak)
+    assert abs(wrf / peak - 1) < 0.01, (wrf, peak)
+    assert abs(fine / wrf - 1) < 0.01, (fine, wrf)
+    assert abs(coarse - peak) / abs(fine - peak) > 3.0, (coarse, fine, peak)
