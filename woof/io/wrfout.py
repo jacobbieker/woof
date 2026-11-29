@@ -3340,6 +3340,20 @@ def _attach_windfarm_power(node, case, selection, grid):
         streamed=getattr(case, "streamed_store", None) is not None)
 
 
+def _attach_solar_sites(node, case, selection, grid):
+    """Attach the solar-site window a domain's [output] asks for
+    (``solar_sites``; :mod:`woof.core.solar_sites_diag`), or ``None``."""
+    if getattr(selection, "solar_sites", None) is None:
+        return None
+    from woof.core.solar_sites_diag import attach_solar_sites
+
+    run = node.cfg.run
+    return attach_solar_sites(
+        node.state, selection, nx=run.nx, ny=run.ny, dx=run.dx, dy=run.dy,
+        grid_id=node.cfg.grid_id, latlon=grid.latlon_mass,
+        streamed=getattr(case, "streamed_store", None) is not None)
+
+
 class HistoryDurabilityBarrier:
     """The history frames a checkpoint is ordered after (see
     :meth:`PerDomainWrfoutWriters.durability_barrier`).
@@ -3444,6 +3458,10 @@ class PerDomainWrfoutWriters:
         #: a domain with no turbines is placed once per state, not per frame.
         self._windfarm_power_by_grid_id = {}
         self._windfarm_power_state_by_grid_id = {}
+        #: grid_id -> the solar-site window (or None), and its state: the
+        #: wind-farm tables' rule.
+        self._solar_sites_by_grid_id = {}
+        self._solar_sites_state_by_grid_id = {}
         self._abort_event = threading.Event()
         self._output_observer = None
         self._simulated_radar = None
@@ -3496,6 +3514,12 @@ class PerDomainWrfoutWriters:
                                        self._selection_for(node.cfg),
                                        node.grid)
             self._windfarm_power_state_by_grid_id[int(node.cfg.grid_id)] = \
+                node.state
+            self._solar_sites_by_grid_id[int(node.cfg.grid_id)] = \
+                _attach_solar_sites(node, case,
+                                    self._selection_for(node.cfg),
+                                    node.grid)
+            self._solar_sites_state_by_grid_id[int(node.cfg.grid_id)] = \
                 node.state
         from woof.io.level_output import LevelOutputWriters
         self._auxiliary = LevelOutputWriters(self, restored_checkpoint=restored_checkpoint)
@@ -3762,6 +3786,10 @@ class PerDomainWrfoutWriters:
             _attach_windfarm_power(node, case, self._selection_for(node.cfg), grid)
         self.__dict__.setdefault(
             "_windfarm_power_state_by_grid_id", {})[grid_id] = node.state
+        self.__dict__.setdefault("_solar_sites_by_grid_id", {})[grid_id] = \
+            _attach_solar_sites(node, case, self._selection_for(node.cfg), grid)
+        self.__dict__.setdefault(
+            "_solar_sites_state_by_grid_id", {})[grid_id] = node.state
 
     def _ensure_hub_wind(self, node) -> None:
         """The domain's hub-wind window is on the state it publishes NOW.
@@ -3827,6 +3855,35 @@ class PerDomainWrfoutWriters:
             node, case, selection, node.grid)
         self._windfarm_power_state_by_grid_id[grid_id] = node.state
 
+    def _ensure_solar_sites(self, node) -> None:
+        """The domain's solar-site window is on the state it publishes NOW
+        -- :meth:`_ensure_windfarm_power`'s rule for a replaced state."""
+        selection = self._selection_for(node.cfg)
+        if getattr(selection, "solar_sites", None) is None:
+            return
+        from woof.core import interval_diagnostics
+        from woof.core.solar_sites_diag import (DIAGNOSTIC_NAME,
+                                                SolarSitesError)
+
+        if interval_diagnostics.get(node.state, DIAGNOSTIC_NAME) is not None:
+            return
+        grid_id = int(node.cfg.grid_id)
+        attached = self.__dict__.setdefault("_solar_sites_by_grid_id", {})
+        states = self.__dict__.setdefault("_solar_sites_state_by_grid_id", {})
+        if states.get(grid_id) is node.state:
+            # Placed on this very state already, and no site was inside.
+            return
+        previous = attached.get(grid_id)
+        if previous is not None and previous.window_steps > 0:
+            raise SolarSitesError(
+                f"d{grid_id:02d}'s model state was replaced after its "
+                f"solar-site window had folded {previous.window_steps} "
+                "step(s); the window would restart mid-interval")
+        case = self.model._prepared_by_grid_id[grid_id]
+        attached[grid_id] = _attach_solar_sites(node, case, selection,
+                                                node.grid)
+        states[grid_id] = node.state
+
     def remove_domain(self, grid_id: int) -> None:
         """Drain and close one retired episode without losing its paths."""
         grid_id = int(grid_id)
@@ -3888,6 +3945,14 @@ class PerDomainWrfoutWriters:
                 "belong to the footprint it no longer covers.  Remove "
                 "windfarm_turbines from this domain's [output], or do not "
                 "move it.")
+        if getattr(self, "_solar_sites_by_grid_id", {}).get(
+                grid_id) is not None:
+            from woof.core.solar_sites_diag import SolarSitesUnsupportedRoad
+            raise SolarSitesUnsupportedRoad(
+                f"[output] solar_sites is configured on d{grid_id:02d}, "
+                "which was relocated: its sites' cells belong to the "
+                "footprint it no longer covers.  Remove solar_sites from "
+                "this domain's [output], or do not move it.")
         from woof.runtime import _global_wrf_attrs, _metadata_frame
 
         configured_start = getattr(node.cfg, "start_time", None)
@@ -4042,6 +4107,7 @@ class PerDomainWrfoutWriters:
         capture = current_capture()
         self._ensure_hub_wind(node)
         self._ensure_windfarm_power(node)
+        self._ensure_solar_sites(node)
         if capture is not None:
             interval_diagnostics.refuse_unsupported_publisher(
                 node.state, "this run captures ensemble members, whose "
