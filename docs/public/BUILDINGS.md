@@ -904,10 +904,13 @@ The runs are not bit-identical, and should not be expected to be:
   0.27 m/s on the 50 m domain and 0.52 m/s on the 25 m domain, against
   field rms values of about 4.8 m/s.
 
-`woof go` refuses a forecast on Metal, because its readiness gate probes
-NVRTC. To run one, prepare with `woof go --prepare-only`, then run
-`woof sim --experiment-config <prepared>/experiment.toml --wps-namelist
-<prepared>/namelist.wps <prepared>`.
+At the time of the phase 2 run, `woof go` refused a forecast on Metal because
+its readiness gate probed NVRTC; the workaround was `woof go --prepare-only`
+then `woof sim --experiment-config <prepared>/experiment.toml --wps-namelist
+<prepared>/namelist.wps <prepared>`. Since #909 the gate no longer refuses on
+Metal: a buildings `woof go` (4-domain tree with `obstacle_opt = 1` on the 50 m
+nest) passed the plan, fetch and root preparation on the Mac. The forecast
+stage of that case has not yet been run end to end (see the PR).
 
 **Cost, phase 2.** The two-hour buildings run with the 25 m nest took
 34,800 s of integration on an A6000 that other jobs were also using. That
