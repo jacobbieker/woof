@@ -895,9 +895,13 @@ def _with_handover(cfg, kept):
 #: MOVED rows that run a cumulus scheme, which the fake checkpoint state
 #: here carries no callable for; the digest test still covers their echo.
 _NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
+#: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
+#: bundle initialize_physics builds; the digest test still covers their echo.
+_NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
 
 
-@pytest.mark.parametrize("field", sorted(set(MOVED) - _NEEDS_CUMULUS_CALLABLE))
+@pytest.mark.parametrize("field", sorted(
+    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
     overrides, kept = MOVED[field]
     if overrides.get("obstacle_file"):
