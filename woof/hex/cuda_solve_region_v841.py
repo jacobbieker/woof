@@ -56,6 +56,18 @@ _VALIDATE_THREADS = 256
 _VALIDATE_MAX_BLOCKS = 512
 _SCRUB_THREADS = 128
 _TABLE_CACHE_LIMIT = 256
+#: WOOF_HEX_HALO_TABLE_CACHE on Metal: tables kept (least recently used evicted).  THE LEAK THIS BOUNDS (hex Great
+#: Lakes 3 km VR case on Metal, 2026-11-29): a table is keyed by the addresses it holds, and MLX hands a step's new
+#: arrays new addresses, so across steps the key almost never repeats; at CUDA's 8192 the cache only filled, each
+#: entry keeping its device table and its pinned staging block (two facade storages), and every storage handed an
+#: address lengthened the facade's address table.  256 is the bound the cache had before the LRU word.
+_METAL_TABLE_CACHE_ENTRIES = 256
+
+
+def _table_cache_entries() -> int:
+    from woof import backend
+    from .speed_words import TABLE_CACHE_ENTRIES
+    return _METAL_TABLE_CACHE_ENTRIES if backend.active() == "mlx" else TABLE_CACHE_ENTRIES
 
 #: A field descriptor is five int64: base pointer, rows, stride, n_solve and
 #: a per-kernel fifth word (mode for validate, pool bits for scrub, unused
@@ -489,7 +501,8 @@ class SolveRegionKernels:
         return found
 
     def _table_lru(self, key: tuple[tuple[int, ...], ...]) -> Any:
-        """WOOF_HEX_HALO_TABLE_CACHE: the same tables, least recently used evicted one at a time (8192 kept).
+        """WOOF_HEX_HALO_TABLE_CACHE: the same tables, least recently used evicted one at a time (8192 kept; 256 on
+        Metal, _METAL_TABLE_CACHE_ENTRIES).
 
         THE COST THIS REMOVES (8 ranks of the 2.5-million-column CONUS globe, the audit of 19 Nov 2026): a regional
         garbage discipline's tables outnumber 256 within a step, so the whole cache was cleared about three times a
@@ -498,10 +511,11 @@ class SolveRegionKernels:
         from pinned memory; an evicted entry whose copy has not run yet is waited for before its block goes.
         """
         from collections import OrderedDict
-        from .speed_words import TABLE_CACHE_ENTRIES, pinned_upload_int64
+        from .speed_words import pinned_upload_int64
         lru = getattr(self, "_lru", None)
         if lru is None:
             lru = self._lru = OrderedDict()
+            self._lru_entries = _table_cache_entries()
         found = lru.get(key)
         if found is not None:
             lru.move_to_end(key)
@@ -514,7 +528,7 @@ class SolveRegionKernels:
             done = cp.cuda.Event(disable_timing=True)
             done.record()
         lru[key] = (table, pinned, done)
-        while len(lru) > TABLE_CACHE_ENTRIES:
+        while len(lru) > self._lru_entries:
             _, (_, _, old) = lru.popitem(last=False)
             if old is not None and not old.done:
                 old.synchronize()
