@@ -380,6 +380,76 @@ runs a surface layer on the ground. Eight cells per H under-resolve the
 horseshoe; Martinuzzi and Tropea's 1.0 H is a channel flow at
 Re_H = 4e4.
 
+### Heat from the obstacles (`obstacle_heat_opt = 1`)
+
+By default the obstacles are momentum only. Setting
+`obstacle_heat_opt = 1` (with `obstacle_opt = 1`) lets their surfaces
+exchange sensible heat with the air:
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 1
+obstacle_wall_temperature = 300.0   # K, every resolved facade
+obstacle_roof_temperature = 310.0   # K, every resolved roof
+```
+
+A heated surface is a face between a fluid cell and a solid cell beside it
+(x-, x+, y-, y+: a facade) or below it (a roof). The ground, ceilings and
+the porous sub-grid facades of partly built cells are not heated. Each
+surface uses WRF BEP+BEM's flux law (`phys/module_sf_bep_bem.F`, the same
+in v4.7.1 and v4.8.1):
+
+- facades use `flux_wall`. The McAdams convective coefficient
+  `hc = 5.678 (1.09 + 0.23 |U|/0.3048)` below 4.88 m/s (a power law
+  above) is capped at `rho cp / dt`, and the flux is `hc (theta - theta_s)`;
+- roofs use the sensible part of `flux_flat`: Louis (1979) stability
+  functions over the roof's half-cell height with roughness
+  `obstacle_wall_z0`.
+
+The air cell's wind, density and potential temperature drive the flux, and
+the surface temperature becomes a potential temperature with the cell's
+Exner function. Each RK stage adds the surfaces' heat, times its area
+(`dz dy` for an x facade, `dz dx` for a y facade, `dx dy` for a roof), to
+that cell's coupled theta tendency, after advection. The column mass
+cancels from that tendency, so whatever heat the surfaces give up the
+cell's air gains. The surface temperatures are fixed for the run (v1):
+there are no wall layers, indoor air, radiation or shading. That is the
+heated-canyon setup of the LES literature and a bound for a real city.
+There is no extra restart state. One kernel (`kernels/obstacle_heat.cu`,
+CUDA and Metal, rounding to nearest with no contraction) runs one thread
+per heated cell. Off, or with no buildings, nothing is built or launched,
+and a run steps to the same bits as before (fast and strict numerics, and
+with `GPUWM_WRF_EXACT=1`).
+
+**Checks** (`tests/test_obstacle_heat.py`):
+
+- Both flux laws match WRF's `flux_wall` and `flux_flat` word for word on
+  800 samples, against gfortran on glibc 2.39
+  (`tools/obstacle_heat_bep_oracle`), in fast and strict numerics.
+- One launch matches a float64 host reference with map factors, and the
+  heat closes cell by cell.
+- Heat off, heat on with no buildings, and heat on with every surface at
+  zero all step to the words of the run without heat.
+
+The heated canyon (`obstacle_canyon.run(heat=...)`, H/W = 1, 10 minutes,
+one wall held 10 K above the starting air, RTX A6000) gives:
+
+| heated wall | wall flux (W m-2) | canyon warming (K) | heat budget (air / surfaces) | vortex strength psi / (U H) |
+|---|---|---|---|---|
+| none | | | | 0.041 |
+| leeward (upstream) | 58 | 0.69 | 0.995 | 0.047 |
+| windward (downstream) | 59 | 0.95 | 1.000 | 0.032 |
+
+At canyon wind speeds (0.2 to 1 m/s) the McAdams coefficient is 6 to
+9 W m-2 K-1. Times a wall-air difference that falls below 10 K as the
+canyon warms, that gives the measured flux. A heated leeward wall drives its buoyancy
+up the vortex's rising branch and strengthens it. A heated windward wall
+opposes the sinking branch and weakens it, and the near-floor flow turns
+forward. Kim and Baik (1999, 2001) and Sini, Anquetin and Mestayer (1996)
+report the same.
+
 ### On the hex (MPAS) dycore
 
 `woof hex forecast` takes the same option on the WOOF-physics route:
@@ -861,10 +931,12 @@ footprints is a Produced Work and must carry the attribution. A derived
 database you share publicly must itself be under ODbL.
 
 ## Limitations
-- Resolved obstacles (`obstacle_opt = 1`) act on momentum only. Scalars are
+- Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
+  `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. Buildings exchange no heat or
-  moisture.
+  sub-grid diffusion across a wall does not. Buildings exchange no
+  moisture. Their surface temperatures are prescribed, with no wall layers,
+  indoor air, radiation or shading, and the hex route has no heat yet.
 - Buildings in the specified or nested boundary ring of a domain, or
   within two cells of an open edge, are dropped, so the boundary update
   and the obstacles never fight. A periodic axis keeps every cell.
