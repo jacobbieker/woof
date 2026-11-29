@@ -1,7 +1,12 @@
 # MSKF native source and proof tools
 
-`source-pin.json` pins WRF v4.7.1 `phys/module_cu_mskf.F`. It is byte
-identical to the v4.6.1 module used by the retained column oracle. The
+`source-pin.json` pins WRF v4.8.1 `phys/module_cu_mskf.F` and its three
+dependencies (`module_cam_shr_kind_mod.F`, `module_cam_error_function.F`,
+`module_cu_kfeta.F`), digests as in `tools/wrf481_source/source-v4.8.1.json`.
+All four files are byte identical in v4.6.1, v4.7.1, v4.8.0 and v4.8.1, so the
+retained column oracle (built from v4.6.1, directory name kept) is the
+4.8.1 oracle word for word, and 4.7.1 and 4.6.1 stay valid labels. The 4.8.1
+release's `LICENSE.txt` differs from 4.7.1's; its digest is recorded. The
 upstream public-domain statement is copied unchanged in `LICENSE.WRF`.
 The module's embedded aerosol-routine permission notice is retained in
 `woof/core/kernels/mskf_aerosol.cuh`. No monthly CESM climatology is
