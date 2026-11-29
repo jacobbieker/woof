@@ -955,9 +955,16 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # launch's 2-D (ny, nx + 1) or (ny + 1, nx) float32 output, one per
     # call, which replaces the roll/add/multiply/concatenate chain's
     # temporaries of the same shape.  Bound: one surface face array.
+    # stage_mass_faces_device (63060e80d) adds the same shape of site: the
+    # two (ny, nx + 1) / (ny + 1, nx) float32 face outputs of the one
+    # stage_mass_faces[_wrf] launch, per call, replacing the roll/
+    # concatenate chain's temporaries.  Bound: two surface face arrays.
     'woof/core/state.py': {
-        '_mass_faces_device': 1,
+        '_mass_faces_device': 1, 'stage_mass_faces_device': 2,
     },
+    # ring_frame (ed4124080) launches kernels but allocates nothing: the
+    # frame kernels write into the caller's buffer in place.
+    'woof/core/ring_frame.py': {},
     # mp7 tables are immutable per-device setup: 512 FP32 words and
     # 269 FP64 radar words. Direct oracle calls can allocate vt (one
     # volume) and err (one word); production passes priced scratch.
@@ -2228,7 +2235,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['cal_cldfra1'] = 1
 # MAV: finite validated arm/turbine tables O(arms*nt**2), one rotor profile,
 # three mass volumes and three surface planes, all initialized once.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_induction.py'] = {'__init__': 4}
-_PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_legacy.py'] = {'__init__': 5}
+# _place_on_cells (00f92c2ae, hex mesh placement): one int32 column-index
+# array of one entry per turbine, built once in __init__ on an unstructured mesh.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_legacy.py'] = {'__init__': 5, '_place_on_cells': 1}
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_mav.py'] = {'__init__': 19}
 # Stock aer3: three 14-band full-level slabs, a pressure halo, one surface
 # default and four diagnostic planes. cloud_farms_transient_shapes includes
