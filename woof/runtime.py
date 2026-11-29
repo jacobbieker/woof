@@ -5251,6 +5251,14 @@ def integrate_prepared_case(
             state, history_selection, nx=cfg.nx, ny=cfg.ny, dx=cfg.dx,
             dy=cfg.dy, grid_id=domain_id,
             latlon=prepared.grid.latlon_mass, streamed=streamed)
+    # The [output] solar-site window (woof/core/solar_sites_diag.py), on
+    # the same terms (non-WRF PV conversion, output only).
+    if getattr(history_selection, "solar_sites", None) is not None:
+        from woof.core.solar_sites_diag import attach_solar_sites
+        attach_solar_sites(
+            state, history_selection, nx=cfg.nx, ny=cfg.ny, dx=cfg.dx,
+            dy=cfg.dy, grid_id=domain_id,
+            latlon=prepared.grid.latlon_mass, streamed=streamed)
     # --nn (woof.nn.launch): the opt-in NN column seat the dycore step
     # calls; without it no seat, tap or model runtime is imported.
     nn_seat = None
