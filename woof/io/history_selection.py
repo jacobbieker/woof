@@ -273,7 +273,9 @@ _ENERGY_FIELDS: frozenset[str] = frozenset({
 #: follows: the gust family needs ``nwp_diagnostics = 1``, the hub planes
 #: need ``[output] hub_wind``/``hub_heights_m``, ``QV/QC/QR_HUB`` a moist
 #: scheme, ``QNC_HUB`` a scheme with a droplet number, ``SNOWNC`` an ice
-#: scheme, the per-turbine power rows ``[output] windfarm_turbines``.
+#: scheme, the per-turbine power rows ``[output] windfarm_turbines``,
+#: ``TURBINE_POWER``/``FARM_POWER`` an in-model scheme that writes them
+#: (``mav`` or native ``fitch``; ``fitch_wrf`` writes only ``POWER``).
 WINDFARM_FIELD_REASONS: dict[str, str] = {
     # Georeference and time (the structural rows a site sampler reads).
     "Times": "valid time of every frame (the sampler's time axis)",
@@ -349,6 +351,13 @@ WINDFARM_FIELD_REASONS: dict[str, str] = {
     # woof/core/wind_farm.py): power per cell, with their wakes.
     "POWER": "per-cell power of the in-model Fitch turbines "
              "(wind_farm_scheme): generation with the farm's own wakes",
+    # The in-model scheme's own per-turbine and per-farm power (mav, and
+    # upstream's native fitch; woof/core/wind_mav.py, woof/core/wind_farm.py):
+    # one value per turbine or farm, ordered by the wind-farm receipt ids.
+    "TURBINE_POWER": "per-turbine power of the in-model scheme (MAV's with "
+                     "the wakes inside a cell): its generation forecast",
+    "FARM_POWER": "per-farm sum of TURBINE_POWER: the scheme's own farm "
+                  "generation",
 }
 
 #: The ``balloon`` preset: what a high-altitude balloon track and the
