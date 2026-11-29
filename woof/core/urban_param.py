@@ -384,4 +384,8 @@ def load_urban_morphology(path, *, option: int, ivgtyp, urban, mminlu: str,
                 "wrfinput real.exe made from this geo_em, or give a file "
                 "without FRC_URB2D (the route's urban fraction is then kept)")
         frc = real_frc_fill(frc, ivgtyp, mminlu)
-    return UrbanMorphology(frc=frc, source=str(path), sha256=digest, **morph)
+    out = UrbanMorphology(frc=frc, source=str(path), sha256=digest, **morph)
+    import json
+    print("[urban_param] " + json.dumps(urban_param_receipt(
+        out, urban, option=option)), flush=True)
+    return out

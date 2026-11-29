@@ -8525,11 +8525,6 @@ def _attach_urban(driver: PhysicsDriver, state: DomainState,
             dx=getattr(cfg, "dx", None), dy=getattr(cfg, "dy", None))
         morphology = {k: getattr(loaded, k)
                       for k in ("lp", "lb", "hgt", "mh", "stdh", "lf", "hi")}
-        import json as _urban_json
-        from woof.core.urban_param import urban_param_receipt
-        print("[urban_param] " + _urban_json.dumps(urban_param_receipt(
-            loaded, urban_types(ivgtyp, categories, int(cfg.use_wudapt_lcz)) > 0,
-            option=option, grid_id=getattr(cfg, "grid_id", None))), flush=True)
         if loaded.frc is not None:
             frc_urb2d = loaded.frc
     urban = init_urban_state(cfg, params, categories, f,

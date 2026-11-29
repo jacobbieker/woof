@@ -945,7 +945,7 @@ into its `launch.log`) with the columns that kept the file and the ones
 that did not:
 
 ```
-{"grid_id": 2, "option": 3, "sha256": "df5142...", "urban_columns": 1663,
+{"grid_id": null, "option": 3, "sha256": "df5142...", "urban_columns": 1663,
  "kept": 1655, "zeroed_urban": 8, "dropped_nonurban": 377,
  "frc_urb2d_from_file": false, "lp_kept_mean": 0.1746,
  "lb_kept_mean": 0.479, "hgt_kept_mean": 8.97}
