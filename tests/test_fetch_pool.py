@@ -134,11 +134,16 @@ class _Gauge:
         self.current = 0
         self.peak = 0
 
-    def action(self, name, hold_s=0.05):
+    def action(self, name, hold_s=0.05, meet=None):
+        # ``meet`` (a Barrier) holds each action until its party is in flight
+        # together, so a pool that does run them in parallel shows it however
+        # late the host wakes a worker; a serial pool breaks the barrier.
         def run():
             with self.lock:
                 self.current += 1
                 self.peak = max(self.peak, self.current)
+            if meet is not None:
+                meet.wait()
             time.sleep(hold_s)
             with self.lock:
                 self.current -= 1
@@ -164,7 +169,38 @@ def test_nomads_jobs_never_exceed_the_politeness_cap():
     assert receipt["host_caps"] == {"nomads.ncep.noaa.gov": 2}
 
 
-def test_a_capped_hosts_files_start_in_submission_order():
+def _record_grants(monkeypatch):
+    """The order a capped host's slots are granted in, recorded under the
+    turn's own (reentrant) condition so the record is the grant order."""
+
+    granted = []
+    acquire = fetch_pool._HostTurns.acquire
+
+    def recording_acquire(self, index, stop):
+        with self._cond:
+            taken = acquire(self, index, stop)
+            if taken:
+                granted.append(index)
+            return taken
+
+    monkeypatch.setattr(fetch_pool._HostTurns, "acquire", recording_acquire)
+    return granted
+
+
+def _assert_started_behind_the_grants(started, count):
+    """Files granted back to back may enter their actions in either order
+    (a free-threaded build on a loaded host shows it), so the action order
+    is held to what in-order grants make certain: a file starts only after
+    every file at least the host's cap ahead of it started, since its slot
+    was freed by one of them."""
+
+    cap = fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 6)
+    assert sorted(started) == list(range(count))
+    for position, index in enumerate(started):
+        assert set(range(index - cap + 1)) <= set(started[:position]), started
+
+
+def test_a_capped_hosts_files_start_in_submission_order(monkeypatch):
     """A worker that frees a capped host's slot never takes it past an
     earlier file of that host still waiting for it.
 
@@ -176,6 +212,7 @@ def test_a_capped_hosts_files_start_in_submission_order():
     only once the whole window was in.
     """
 
+    granted = _record_grants(monkeypatch)
     started = []
     lock = threading.Lock()
     url = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/x"
@@ -190,15 +227,17 @@ def test_a_capped_hosts_files_start_in_submission_order():
 
     jobs = [_job(f"n{i}", make(i), url=url) for i in range(18)]
     entries, _receipt = fetch_pool.run_transfers(jobs, workers=6)
-    assert started == list(range(18))
+    assert granted == list(range(18))
+    _assert_started_behind_the_grants(started, 18)
     assert [entry["name"] for entry in entries] == [f"n{i}" for i in range(18)]
 
 
-def test_a_file_waiting_inside_its_slot_keeps_earlier_files_first():
+def test_a_file_waiting_inside_its_slot_keeps_earlier_files_first(monkeypatch):
     """A file whose action waits (the as-posted gate, a lead not posted
     yet) holds its slot, and the files behind it wait their turn; the
     ones ahead of it still go first."""
 
+    granted = _record_grants(monkeypatch)
     started = []
     lock = threading.Lock()
     posted = threading.Event()
@@ -222,7 +261,8 @@ def test_a_file_waiting_inside_its_slot_keeps_earlier_files_first():
         fetch_pool.run_transfers(jobs, workers=6)
     finally:
         timer.cancel()
-    assert started == list(range(10))
+    assert granted == list(range(10))
+    _assert_started_behind_the_grants(started, 10)
 
 
 def test_a_stop_ends_files_still_waiting_for_their_turn():
@@ -254,10 +294,10 @@ def test_a_stop_ends_files_still_waiting_for_their_turn():
 def test_other_hosts_keep_the_requested_worker_count():
     gauge = _Gauge()
     url = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.t00z.f000"
-    jobs = [_job(f"s{i}", gauge.action(f"s{i}"), url=url) for i in range(6)]
-    barrier_gauge = gauge  # same gauge; peak proves >2 ran together
+    meet = threading.Barrier(3, timeout=10.0)   # six jobs: two parties of three
+    jobs = [_job(f"s{i}", gauge.action(f"s{i}", meet=meet), url=url) for i in range(6)]
     _entries, receipt = fetch_pool.run_transfers(jobs, workers=4)
-    assert barrier_gauge.peak >= 3   # genuinely parallel beyond the NOMADS cap
+    assert gauge.peak >= 3   # genuinely parallel beyond the NOMADS cap
     assert receipt["host_caps"] == {}
 
 
@@ -267,21 +307,24 @@ def test_other_hosts_keep_the_requested_worker_count():
 
 def test_a_failed_file_fails_the_request_and_keeps_the_refusal_text():
     admitted = []
-    landed = threading.Event()
+    landed = {"f000": threading.Event(), "f003": threading.Event()}
 
     def good(name):
         def action():
-            if name == "f003":
-                landed.set()
+            if name in landed:
+                landed[name].set()
             return _entry(name)
         return action
 
     def bad():
-        # f006 fails once f003 has started, the order this test pins: a
-        # failure before f003 began would cancel it unstarted (measured
-        # on a loaded test host 4: 7 of 60 runs), which is the pool's rule for
-        # a file not yet started, not the prefix asserted here.
-        landed.wait(timeout=10.0)
+        # f006 fails once f000 and f003 have both started, the order this
+        # test pins: a failure before either began would cancel it unstarted
+        # (measured on a loaded test host 4: 7 of 60 runs for f003; f000's
+        # worker can be the late one on a free-threaded build, 1 of 174),
+        # which is the pool's rule for a file not yet started, not the
+        # prefix asserted here.
+        for event in landed.values():
+            event.wait(timeout=10.0)
         raise ValueError("downloaded f006 carries 3 GRIB2 messages, "
                          "expected 124")
 
@@ -331,8 +374,12 @@ def test_keyboard_interrupt_propagates_for_the_callers_own_handling():
 # ---------------------------------------------------------------------------
 
 def test_receipt_records_files_bytes_workers_wall_and_speedup():
-    jobs = [_job(f"j{i}", (lambda i=i: (time.sleep(0.05),
-                                        _entry(f"j{i}", size=100 + i))[1]))
+    # The four jobs meet before their 50 ms, so they overlap however late a
+    # loaded host wakes each worker (a free-threaded build hands a lock over
+    # slowly on an oversubscribed runner); a serial pool breaks the barrier.
+    meet = threading.Barrier(4, timeout=10.0)
+    jobs = [_job(f"j{i}", (lambda i=i: (meet.wait(), time.sleep(0.05),
+                                        _entry(f"j{i}", size=100 + i))[2]))
             for i in range(4)]
     _entries, receipt = fetch_pool.run_transfers(jobs, workers=4)
     assert receipt["schema"] == fetch_pool.POOL_RECEIPT_SCHEMA

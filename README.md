@@ -300,6 +300,18 @@ Notes on the 1.1.7 sync:
   `import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
   selected by default. Design and measurements:
   [docs/dev/host-backend.md](docs/dev/host-backend.md).
+- **Free-threaded Pixi environments.** The model environments (`default`,
+  `cuda12`, `mlx`, `cpu`) run on conda-forge's free-threaded CPython 3.14t
+  and set `PYTHON_GIL=0`. Their standard-CPython twins are `default-gil`,
+  `cuda12-gil`, `mlx-gil` and `cpu-gil`, which lock the same package
+  versions. Every dependency resolves to a cp314t build, and nothing is left
+  out: `wrf-rust` has no cp314t wheel and builds from its sdist with the
+  environment's Rust. The Metal launcher (`woof.backend.metal.ext`) declares
+  free-threading support, and importing `woof` leaves the GIL off even
+  without `PYTHON_GIL`. Importing netCDF4, cftime, numcodecs (and so xarray
+  and zarr), icechunk, rapidgzip or google-crc32c would switch it back on,
+  which is why the environments set it. Details:
+  [docs/install.md](docs/install.md), "Free-threaded Pixi environments".
 - **WRF-Chem gas and aerosol chemistry,** each piece held word for word to
   WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
   gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
@@ -1537,6 +1549,7 @@ Notes on the 1.1.7 sync:
   from the bound GLSEA/ERA5 lake state as hex R1 does. It is refused with SST updates, OML, restarts, checkpoints, moving regions and
   multi-rank or LTS runs
   ([mpas-physics-seam.md](components/hex/docs/manual/mpas-physics-seam.md)).
+- **Irradiance verification against NREL NSRDB.** `woof solar nsrdb` reads 10-minute GHI/DNI/DHI and clear-sky series at sites from the public source.coop Icechunk store (anonymous, no download of whole files), and `woof solar score` scores a model series (instant or interval-mean) with bias/MAE/RMSE, correlation, ramps and skill against smart persistence ([solar-products.md](docs/solar-products.md)). Observations only; the NSRDB 10-minute timestamp convention is inferred, not stated by NREL.
 - **Space weather (opt-in, beyond WRF/MPAS).** `solar_tsi_opt = 1` drives
   every shortwave scheme with a time-varying total solar irradiance (the NOAA
   NRLSSI2 CDR with `solar_tsi_source = "nrlssi2"`, or your own CSV/netCDF)
