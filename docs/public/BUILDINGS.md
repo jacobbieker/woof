@@ -220,8 +220,11 @@ GEM-15 windows, and for each footprint file where every height came from
 (attribute, GEM-15 median, storeys, default, or dropped). GEM-15 is named
 as a source only when a building whose height it gave shows in the domain.
 
-**Towers, crowns and spires (`--overture-parts`, `--tall-bins`; both off by
-default, so existing products are unchanged).** Overture splits a tall
+**Towers, crowns and spires (`--overture-parts`, on by default with
+`--overture`; `--tall-bins`, off by default).** Since parts became the
+default, a product built with `--overture` differs from (and hashes
+differently to) one built before; `--no-overture-parts` builds the earlier
+buildings-only product. Overture splits a tall
 building into a `building` row and `building_part` rows. In midtown Manhattan
 the building row is often only the podium: Penn 1 is tagged 6.6 m and has a
 229 m part; 30 Rockefeller Plaza is 10 m with a 260 m part; the Chrysler
@@ -230,7 +233,7 @@ footprint because its 15 m pixels average the tower with the street. The
 spires are in the parts (Chrysler 319 m, a 1 m2 part; Empire State 443.2 m,
 55 m2; One World Trade 541 m, 26 m2), not in the building rows.
 
-- `--overture-parts` also fetches the `building_part` type for the same box
+- `--overture-parts` (implied by `--overture`) also fetches the `building_part` type for the same box
   and release (`overture-building-parts-<release>-<box hash>.parquet`, its
   own cache entry; the buildings entry is untouched; receipt key
   `overture_parts`). The parts are a second layer that replaces the
@@ -268,7 +271,7 @@ Midtown and downtown Manhattan (a 6 x 7 km box, Overture 2026-11-18.0, GEM-15
 on), the highest layer holding any building volume within 75 m of each
 tower (porous: plan fraction above 0; solid: at least 0.5):
 
-| tower (known top) | | default | `--overture-parts --tall-bins` |
+| tower (known top) | | buildings only (`--no-overture-parts`) | parts + `--tall-bins` |
 |---|---|---|---|
 | Chrysler (319 m) | 50 m, porous / solid top | 250 / 140 m | 290 / 170 m |
 | Chrysler (319 m) | 25 m, porous / solid top | 210 / 200 m | 290 / 220 m |
@@ -277,9 +280,9 @@ tower (porous: plan fraction above 0; solid: at least 0.5):
 | One World Trade (417 m roof, 541 m spire) | 50 m | 420 / 410 m | 550 / 420 m |
 | One World Trade | 25 m | 420 / 420 m | 550 / 420 m |
 
-The default's Empire State and One World Trade tops are the building rows'
+The buildings-only Empire State and One World Trade tops are the building rows'
 attributes (443.2 m and 417 m, over the whole footprint), which also
-overstates the volume: the default Empire State is a 443 m box over its
+overstates the volume: the buildings-only Empire State is a 443 m box over its
 whole 14,000 m2 footprint, while the parts give its setbacks (320 m over 1,150 m2,
 330 m over 770 m2, 390 m over 143 m2, 443 m over 55 m2). The parts solid top
 of 110 m at 50 m is the cell-mean effect: the 0.5 threshold is reached only

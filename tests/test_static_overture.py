@@ -259,7 +259,8 @@ def test_domain_build_carries_the_overture_receipt(tmp_path, monkeypatch):
     monkeypatch.setattr(ov, "fetch_overture_buildings", fetch)
     _, receipt = bd.build_domain_buildings(
         grid, out, gem15=False, cache_root=tmp_path / "c",
-        overture="latest", overture_filesystem=pafs.LocalFileSystem())
+        overture="latest", overture_filesystem=pafs.LocalFileSystem(),
+        overture_parts=False)
     assert receipt["overture"]["release"] == "2026-11-18.0"
     assert receipt["overture"]["n_footprints"] == 1
     assert b.read_product(out).sources == ("overture",)
@@ -380,12 +381,12 @@ def test_domain_build_with_parts(tmp_path, monkeypatch):
     plain = tmp_path / "plain.nc"
     bd.build_domain_buildings(grid, plain, gem15=False,
                               cache_root=tmp_path / "c", overture="latest",
-                              overture_filesystem=fs)
+                              overture_filesystem=fs, overture_parts=False)
     withp = tmp_path / "parts.nc"
+    # Parts are on by default whenever Overture is fetched.
     _, receipt = bd.build_domain_buildings(
         grid, withp, gem15=False, cache_root=tmp_path / "c",
-        overture="latest", overture_filesystem=fs, overture_parts=True,
-        tall_bins=True)
+        overture="latest", overture_filesystem=fs, tall_bins=True)
     a, c = b.read_product(plain), b.read_product(withp)
     assert np.nanmax(a.mean_height) == pytest.approx(30.0)
     assert np.nanmax(c.mean_height) > 100.0       # the tower reaches the cell
@@ -396,6 +397,17 @@ def test_domain_build_with_parts(tmp_path, monkeypatch):
     # The same footprint area either way: parts only change heights.
     assert (a.lambda_p * a.sampled_area).sum() == pytest.approx(
         (c.lambda_p * c.sampled_area).sum(), rel=1e-5)
+
+
+def test_cli_overture_parts_default_and_opt_out():
+    import argparse
+    from woof.static import buildings_domain as bd
+    parser = argparse.ArgumentParser()
+    bd._arguments(parser)
+    base = ["--namelist", "n", "--output", "o"]
+    assert parser.parse_args(base).overture_parts is None
+    assert parser.parse_args(base + ["--overture-parts"]).overture_parts is True
+    assert parser.parse_args(base + ["--no-overture-parts"]).overture_parts is False
 
 
 def test_parts_need_overture(tmp_path):

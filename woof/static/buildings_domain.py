@@ -25,6 +25,7 @@ licence and attribution go into the product (``BUILDING_SOURCES``).
 """
 from __future__ import annotations
 
+import argparse
 import math
 from pathlib import Path
 from typing import Sequence
@@ -203,7 +204,7 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                            grid_note: str = "", urlopen=None, index=None,
                            overture: str | None = None,
                            overture_filesystem=None,
-                           overture_parts: bool = False,
+                           overture_parts: bool | None = None,
                            tall_bins: bool = False
                            ) -> tuple[Path, dict]:
     """Write the buildings product of one WRF domain (``grid``, a
@@ -218,16 +219,20 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
     ``overture`` (a release id or ``"latest"``) first fetches the Overture
     Maps buildings under the domain plus a halo into ``cache_root`` (see
     :mod:`woof.static.overture`) and adds them as an ``overture`` file;
-    its provenance sidecar goes into the receipt.  ``overture_parts`` (needs
-    ``overture``) also fetches the ``building_part`` rows and burns them as a
-    layer that replaces the buildings beneath it (see
-    :func:`rasterize_footprints`), so towers keep their setbacks, crowns
-    and spires; off by default, a product is then unchanged.  ``tall_bins``
+    its provenance sidecar goes into the receipt.  ``overture_parts`` also
+    fetches the ``building_part`` rows and burns them as a layer that
+    replaces the buildings beneath it (see :func:`rasterize_footprints`), so
+    towers keep their setbacks, crowns and spires.  ``None`` (the default)
+    follows ``overture``: on whenever Overture is fetched; ``False`` keeps
+    the buildings-only product of earlier releases; ``True`` needs
+    ``overture``.  ``tall_bins``
     keeps 20 m height bins from 300 to 600 m (:data:`TALL_BIN_EDGES`) so a
     crown or mast above 300 m is not averaged into one 300-400 m bin; off
     by default (the product keeps the default 47 bins).
     """
     footprints = list(footprints)
+    if overture_parts is None:
+        overture_parts = overture is not None
     if overture_parts and overture is None:
         raise ValueError("overture_parts needs overture (a release id or "
                          "'latest')")
@@ -352,11 +357,14 @@ def _arguments(parser) -> None:
                              "into --cache; RELEASE is a release id or "
                              "latest (the default when given bare); "
                              "combines with --footprints")
-    parser.add_argument("--overture-parts", action="store_true",
+    parser.add_argument("--overture-parts",
+                        action=argparse.BooleanOptionalAction, default=None,
                         help="with --overture, also fetch Overture's "
                              "building_part rows and let them replace the "
                              "building rows beneath them, so towers keep "
-                             "setbacks, crowns and spires (default off)")
+                             "setbacks, crowns and spires (default: on "
+                             "with --overture; --no-overture-parts keeps "
+                             "the buildings-only product)")
     parser.add_argument("--tall-bins", action="store_true",
                         help="20 m height bins from 300 to 600 m (and 800, "
                              "1000 m) instead of one 300-400 m bin, so "
