@@ -624,6 +624,9 @@ STATE_INFRA_ATTRS = frozenset({
     # physics setup identity; the expected digest is that binding, pinned
     # by the restore for the attach to check.
     "_obstacles", "_obstacles_receipt", "_obstacles_expected_sha256",
+    # The opt-in obstacle heat exchange's heated-cell list (same attach,
+    # same product binding; prescribed temperatures, no prognostic state).
+    "_obstacle_heat",
     # Config binds speed; restored U/V already use this frame (see restore).
     "_moving_frame_velocity", "_moving_frame_initialized",
     # The HAILCAST generation a resumed run keeps (woof.core.hail
@@ -3589,8 +3592,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
-    from woof.config import OBSTACLE_RUN_DEFAULTS
-    for key, default in OBSTACLE_RUN_DEFAULTS.items():
+    from woof.config import OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS
+    for key, default in (*OBSTACLE_RUN_DEFAULTS.items(),
+                         *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         if values.get(key, default) == default:
             values.pop(key, None)
     # The opt-in TSI forcing (woof.spacewx): off is what every earlier
@@ -5891,6 +5895,9 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'obstacle_relax_factor': 10.0,
     'obstacle_drag_coefficient': 0.4,
     'obstacle_wall_z0': 0.01,
+    'obstacle_heat_opt': 0,
+    'obstacle_wall_temperature': 0.0,
+    'obstacle_roof_temperature': 0.0,
     'solar_tsi_opt': 0,
     'solar_tsi_source': '',
     'solar_tsi_mode': 'absolute',
@@ -6563,6 +6570,9 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "obstacle_relax_factor": 10.0,
                           "obstacle_drag_coefficient": 0.4,
                           "obstacle_wall_z0": 0.01,
+                          "obstacle_heat_opt": 0,
+                          "obstacle_wall_temperature": 0.0,
+                          "obstacle_roof_temperature": 0.0,
                           "solar_tsi_opt": 0, "solar_tsi_source": "",
                           "solar_tsi_mode": "absolute",
                           "spacewx_ionosphere_opt": 0, "spacewx_f107_source": "",

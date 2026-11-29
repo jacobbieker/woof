@@ -93,6 +93,24 @@ def wrf_fitch_physics(physics) -> bool:
     return wrf_fitch_selected(dict(physics or {}))
 
 
+def cell_wind_farm_physics(physics) -> str | None:
+    """The wind-farm scheme a hex ``--physics`` mapping places on the mesh's
+    columns (``fitch_wrf``, ``mav`` or ``fitch_legacy``), else ``None``.
+
+    The V3.5 legacy scheme is selected by ``windturbines_spec`` alone, as
+    RunConfig resolves it."""
+    from woof.core.mpas_column_suite import CELL_WINDFARM_SCHEMES
+
+    values = dict(physics or {})
+    spec = str(values.get("windturbines_spec", "none") or "none").strip()
+    if spec.casefold() != "none":
+        return "fitch_legacy"
+    if str(values.get("wind_farms", "") or "").strip().casefold() == "off":
+        return None     # RunConfig turns the scheme off with its turbines
+    scheme = str(values.get("wind_farm_scheme", "off") or "off").strip().casefold()
+    return scheme if scheme in CELL_WINDFARM_SCHEMES else None
+
+
 def wrf_fitch_turbine_file(physics) -> str:
     """The ``fitch_wrf`` turbine file a hex ``--physics`` mapping names."""
     from woof.core.windfarm_coupling import turbine_file_of
@@ -519,6 +537,98 @@ class HexWindfarmPower:
             valid_time=when, output_dir=output_dir, grid_id=self.grid_id)
 
 
+class HexMavTurbines:
+    """MAV's per-turbine and per-farm values on hex, beside each history frame.
+
+    MAV (``wind_farm_scheme = "mav"``) computes each turbine's wake-reduced
+    hub wind and power inside its own drag (:class:`woof.core.wind_mav.
+    MavFarm`, the WRF-like core's ``TURBINE_POWER``, ``TURBINE_HUB_WIND``,
+    ``FARM_POWER`` and ``FARM_HUB_WIND``): values of the last PBL call, as
+    WRF's ``POWER`` is.  This publishes them in ``windfarm_mav_d01_<valid
+    time>.nc`` with the turbines' ids and columns.  It has the forecast
+    loop's power-window interface (:class:`HexWindfarmPower`) but folds no
+    window: nothing is integrated between frames.  The seam is looked up at
+    each frame, because the backend builds a fresh one on a resume and on a
+    rollback.
+    """
+
+    def __init__(self, seam_of, *, grid_id: int = 1):
+        self._seam_of = seam_of
+        self.grid_id = int(grid_id)
+
+    def _farm(self):
+        farm = getattr(getattr(self._seam_of(), "_driver", None), "wind_farm", None)
+        if farm is None or getattr(farm, "scheme", None) != "mav":
+            raise RuntimeError("the physics seam carries no MAV wind farm")
+        return farm
+
+    # The power window's step hooks: MAV integrates nothing between frames.
+    def observe(self, seam) -> None:
+        return None
+
+    def commit(self) -> None:
+        return None
+
+    def discard(self) -> None:
+        return None
+
+    def take_window(self) -> dict:
+        return {"steps": 0, "seconds": 0.0}
+
+    def frame_values(self, arrays, *, zgrid=None, terrain=None) -> dict:
+        """The farm's turbine and farm series at this frame (host)."""
+        import cupy as cp
+
+        farm = self._farm()
+        values = {name: cp.asnumpy(value) for name, value in farm.history_fields().items()
+                  if name.startswith(("TURBINE_", "FARM_"))}
+        values["TURBINE_COLUMN"] = cp.asnumpy(farm.col).astype(np.int32)
+        values["turbine_ids"] = list(farm.ids)
+        values["farm_ids"] = list(farm.farm_ids)
+        values["table_sha256"] = farm.table_sha256
+        return values
+
+    def write_frame(self, now, window, *, valid_time: str, output_dir) -> Path:
+        """``windfarm_mav_d0N_<valid time>.nc``, written atomically."""
+        import os
+
+        import netCDF4
+
+        from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
+
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        path = output_dir / f"windfarm_mav_d{self.grid_id:02d}_{valid_time}.nc"
+        temp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+        units = {"TURBINE_POWER": "W", "FARM_POWER": "W", "TURBINE_HUB_WIND": "m s-1",
+                 "FARM_HUB_WIND": "m s-1", "TURBINE_HUB_HEIGHT": "m",
+                 "TURBINE_FARM_INDEX": "1", "TURBINE_COLUMN": "1"}
+        with NETCDF4_IO_LOCK:
+            with netCDF4.Dataset(temp, "w", format="NETCDF4") as ds:
+                ds.createDimension("turbine", len(now["turbine_ids"]))
+                ds.createDimension("farm", len(now["farm_ids"]))
+                for name, dim, values in (("turbine_id", "turbine", now["turbine_ids"]),
+                                          ("farm_id", "farm", now["farm_ids"])):
+                    var = ds.createVariable(name, str, (dim,))
+                    for index, value in enumerate(values):
+                        var[index] = str(value)
+                for name, unit in units.items():
+                    if name not in now:
+                        continue
+                    value = np.asarray(now[name])
+                    var = ds.createVariable(name, value.dtype.str.lstrip("<>="),
+                                            ("farm" if name.startswith("FARM_") else "turbine",))
+                    var[:] = value
+                    var.units = unit
+                ds.scheme = "mav"
+                ds.valid_time = str(valid_time)
+                ds.table_sha256 = str(now["table_sha256"])
+                ds.description = ("WRF MAV (windfarm_opt = 2) turbine values of the last PBL call "
+                                  "on hex's columns (woof.hex.wind_farm.HexMavTurbines)")
+        temp.replace(path)
+        return path
+
+
 @dataclass
 class _PseudoState:
     """The WRF state fields :mod:`woof.core.windfarm_power_diag` reads."""
@@ -565,8 +675,9 @@ def hook(seam, power) -> None:
         seam.phase2_observers = observers + (power.observe,)
 
 
-__all__ = ["HexWindfarmPower", "WINDFARM_KEYS", "WindFarm", "WindFarmConfig",
+__all__ = ["HexMavTurbines", "HexWindfarmPower", "WINDFARM_KEYS", "WindFarm", "WindFarmConfig",
            "apply_native", "attach_arwen", "attach_native", "attach_power",
+           "cell_wind_farm_physics",
            "hook", "interior_columns", "mpas_route_refusal", "power_turbines",
            "require_mynn", "source_table", "wrf_fitch_physics",
            "wrf_fitch_turbine_file"]

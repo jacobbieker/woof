@@ -388,13 +388,16 @@ float* all_ui,float* all_ul,float* work,int* iwork,int* status,int nc,int nz,int
  }
 }
 // A block owns one rotor in one arm; all rotor layers participate concurrently.
-extern "C" __global__ void mav_rotor(
+// The rotor body, shared by mav_rotor (WRF's scalar density 1/(dx*dx)) and
+// mav_rotor_cells (an unstructured mesh: each column's own 1/area); the
+// wrappers differ only in where density is read, so the arithmetic is one.
+__device__ __forceinline__ void mav_rotor_body(
 const float* u,const float* v,const float* dz,const float* zw,const float* ui,const float* ul,
 const float* diameter,const float* hub,const float* area,const int* col,const int* nv,
 const float* ws,const float* tc,const float* pc,const float* stc,const float* stc2,const float* weights,
-float* rotor,float* turbine_power,int* status,int nc,int nz,int nt,float dt,float density,float correction){
+float* rotor,float* turbine_power,int* status,int nc,int nz,int nt,float dt,float density,float correction,
+float* powerz){
  int t=blockIdx.x,arm=blockIdx.y,c=col[t],k=threadIdx.x;
- extern __shared__ float values[];float* powerz=values;
  float tk,pw,th;mav_drag(ul[arm*nt+t],ws,tc,pc,nv,stc,stc2,nt,t,correction,tk,pw,th);
  float sp=ul[arm*nt+t],power1=.5f*1.23f*((sp*sp)*sp)*area[t],weight=weights[arm];power1=power1*pw;
  if(k==0)turbine_power[arm*nt+t]=(c>=0 && c<nc)?power1*weight:0.f;
@@ -426,6 +429,28 @@ float* rotor,float* turbine_power,int* status,int nc,int nz,int nt,float dt,floa
   int p=((arm*nt+t)*nz+k)*3;rotor[p]=a;rotor[p+1]=b;rotor[p+2]=d;
  }
  if(k==0)turbine_power[nt*gridDim.y+arm*nt+t]=power2*weight;
+}
+extern "C" __global__ void mav_rotor(
+const float* u,const float* v,const float* dz,const float* zw,const float* ui,const float* ul,
+const float* diameter,const float* hub,const float* area,const int* col,const int* nv,
+const float* ws,const float* tc,const float* pc,const float* stc,const float* stc2,const float* weights,
+float* rotor,float* turbine_power,int* status,int nc,int nz,int nt,float dt,float density,float correction){
+ extern __shared__ float values[];
+ mav_rotor_body(u,v,dz,zw,ui,ul,diameter,hub,area,col,nv,ws,tc,pc,stc,stc2,weights,
+  rotor,turbine_power,status,nc,nz,nt,dt,density,correction,values);
+}
+// Unequal-area columns (hex's Voronoi cells): WRF's density 1/(dx*dx) is the
+// turbine column's own 1/area (density[c]); a column whose density word is
+// WRF's gets every output word of mav_rotor.
+extern "C" __global__ void mav_rotor_cells(
+const float* u,const float* v,const float* dz,const float* zw,const float* ui,const float* ul,
+const float* diameter,const float* hub,const float* area,const int* col,const int* nv,
+const float* ws,const float* tc,const float* pc,const float* stc,const float* stc2,const float* weights,
+float* rotor,float* turbine_power,int* status,int nc,int nz,int nt,float dt,const float* density,float correction){
+ extern __shared__ float values[];
+ int c=col[blockIdx.x];
+ mav_rotor_body(u,v,dz,zw,ui,ul,diameter,hub,area,col,nv,ws,tc,pc,stc,stc2,weights,
+  rotor,turbine_power,status,nc,nz,nt,dt,(c>=0 && c<nc)?density[c]:0.f,correction,values);
 }
 extern "C" __global__ void mav_accumulate(
 const int* cols,const int* ptr,const int* ids,const float* rotor,const float* powers,

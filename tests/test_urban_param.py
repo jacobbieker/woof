@@ -18,6 +18,7 @@ from woof.core.urban_param import (
     real_frc_fill,
     real_ivgtyp_promotion,
     split_urb_param,
+    urban_param_receipt,
 )
 
 NY, NX = 3, 4
@@ -262,6 +263,25 @@ def test_a_file_without_frc_keeps_the_routes(tmp_path):
     out = _load(_write(tmp_path / "u.nc", _morph_block(), time_axis=False))
     assert out.frc is None
     assert out.mh.dtype == np.float32 and out.lf.shape == (4, NY, NX)
+
+
+def test_receipt_counts_kept_zeroed_and_dropped_columns():
+    from woof.core.urban_param import UrbanMorphology
+    z = np.zeros((NY, NX), np.float32)
+    hgt = z.copy()
+    hgt[0, :3] = 10.0            # urban, kept (cols 0-2); col 3 masked/zero
+    hgt[2, 0] = 7.0              # not urban: dropped
+    m = UrbanMorphology(lp=z + 0.3, lb=z + 1.0, hgt=hgt, mh=hgt, stdh=z,
+                        lf=np.zeros((4, NY, NX), np.float32),
+                        hi=np.zeros((15, NY, NX), np.float32), frc=None,
+                        source="x.nc", sha256="ab")
+    urban = np.zeros((NY, NX), bool)
+    urban[0, :] = True           # 4 urban columns, 3 with HGT > 0
+    r = urban_param_receipt(m, urban, option=2, grid_id=2)
+    assert (r["urban_columns"], r["kept"], r["zeroed_urban"],
+            r["dropped_nonurban"]) == (4, 3, 1, 1)
+    assert r["frc_urb2d_from_file"] is False and r["hgt_kept_mean"] == 10.0
+    assert r["sha256"] == "ab" and r["option"] == 2
 
 
 def test_nudapt_refusals_name_what_wrf_would_do():

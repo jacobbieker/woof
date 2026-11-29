@@ -579,3 +579,130 @@ def test_ndsm_lattice_accepts_an_equivalent_crs_spelling():
                          (2.0, 2.0)),),)))
     raster, rec = b.rasterize_footprints([fp], "EPSG:32630", like, ndsm=ndsm)
     assert rec["height_from"]["ndsm_median"] == 1
+
+
+# --------------------------------------------------------------------------
+# Building parts (Overture building_part) and tall height bins
+# --------------------------------------------------------------------------
+
+def _sq(x0, y0, s):
+    return (((((x0, y0), (x0 + s, y0), (x0 + s, y0 + s), (x0, y0 + s),
+               (x0, y0)),),))
+
+
+def _plane():
+    return b.HeightRaster(np.zeros((60, 60), np.float32), 0.0, 60.0, 1.0,
+                          1.0, "EPSG:32630")
+
+
+def test_parts_replace_the_building_beneath_them():
+    like = _plane()
+    # A 40 m square podium row tagged 20 m, a 10 m tower part of 100 m, a
+    # lower part (8 m) and a 3 m spire part of 150 m on the tower, plus a
+    # part that overlaps the tower but is shorter.
+    parent = b.Footprint(_sq(5.0, 5.0, 40.0), height=20.0)
+    parts = [b.Footprint(_sq(10.0, 10.0, 10.0), height=100.0),
+             b.Footprint(_sq(30.0, 30.0, 10.0), height=8.0),
+             b.Footprint(_sq(14.0, 14.0, 3.0), height=150.0),
+             b.Footprint(_sq(12.0, 12.0, 6.0), height=60.0)]
+    raster, rec = b.rasterize_footprints([parent], "EPSG:32630", like,
+                                         parts=parts)
+    h = raster.height
+    at = lambda x, y: h[59 - y, x]          # pixel (x, y) of the lattice
+    assert at(10, 10) == 100.0              # tower
+    assert at(15, 15) == 150.0              # spire: the tallest part wins
+    assert at(12, 12) == 100.0              # a shorter part under it loses
+    assert at(35, 35) == 8.0                # a part replaces, even lower
+    assert at(40, 10) == 20.0               # the parent where no part is
+    assert at(3, 3) == 0.0
+    assert rec["parts"] == dict(parts=4, parts_with_height=4, parts_shown=3,
+                                parts_ignored_no_height=0)
+
+
+def test_part_without_height_is_ignored_and_storeys_count():
+    like = _plane()
+    parent = b.Footprint(_sq(5.0, 5.0, 40.0), height=20.0)
+    parts = [b.Footprint(_sq(10.0, 10.0, 10.0)),                  # nothing
+             b.Footprint(_sq(30.0, 30.0, 10.0), levels=10.0)]    # 30 m
+    raster, rec = b.rasterize_footprints([parent], "EPSG:32630", like,
+                                         parts=parts, storey_height_m=3.0,
+                                         default_height_m=99.0)
+    assert raster.height[59 - 12, 12] == 20.0       # not the default 99
+    assert raster.height[59 - 35, 35] == 30.0
+    assert rec["parts"]["parts_ignored_no_height"] == 1
+
+
+def test_parts_never_take_an_ndsm_height_and_hide_the_parent_source():
+    like = _plane()
+    # A height-less building read from the nDSM (an under-reading 10 m)
+    # fully covered by a part with its own height.
+    nd = b.HeightRaster(np.full((60, 60), 10.0, np.float32), 0.0, 60.0, 1.0,
+                        1.0, "EPSG:32630", ("gem15-ndsm",))
+    parent = b.Footprint(_sq(5.0, 5.0, 20.0), source="overture")
+    part = b.Footprint(_sq(4.0, 4.0, 22.0), height=200.0, source="overture")
+    raster, rec = b.rasterize_footprints([parent], "EPSG:32630", like,
+                                         ndsm=nd, parts=[part])
+    assert raster.height.max() == 200.0 and (raster.height > 0).sum() == 484
+    # The nDSM supplied the parent's height but no pixel of it shows.
+    assert raster.sources == ("overture",)
+    assert rec["height_from"]["ndsm_median"] == 1
+
+
+def test_no_parts_is_byte_identical_to_the_old_call():
+    like = _plane()
+    fps = [b.Footprint(_sq(5.0, 5.0, 20.0), height=30.0),
+           b.Footprint(_sq(15.0, 15.0, 20.0), height=12.0),
+           b.Footprint(_sq(40.0, 40.0, 10.0), levels=4.0)]
+    old, rec_old = b.rasterize_footprints(fps, "EPSG:32630", like)
+    new, rec_new = b.rasterize_footprints(fps, "EPSG:32630", like, parts=())
+    assert np.array_equal(old.height, new.height) and old.sources == new.sources
+    assert rec_old == rec_new and "parts" not in rec_new
+
+
+def test_gem15_hole_is_missing_not_zero():
+    like = _plane()
+    nd = np.full((60, 60), 40.0)
+    nd[8:12, 8:12] = np.nan                   # a nodata hole inside the roof
+    fp = b.Footprint(_sq(5.0, 5.0, 20.0), levels=5.0)
+    raster, rec = b.rasterize_footprints([fp], "EPSG:32630", like, ndsm=nd)
+    assert raster.height.max() == 40.0        # the median of what is known
+    assert rec["height_from"]["ndsm_median"] == 1
+    # Nothing known under the footprint: the precedence falls through.
+    nd[:] = np.nan
+    raster, rec = b.rasterize_footprints([fp], "EPSG:32630", like, ndsm=nd)
+    assert raster.height.max() == 15.0        # 5 storeys x 3 m
+    assert rec["height_from"]["storeys"] == 1
+
+
+def test_ndsm_hole_stays_unknown_in_the_height_raster():
+    dsm = np.full((6, 6), 30.0)
+    dtm = np.zeros((6, 6))
+    dsm[2, 2] = np.nan
+    h, rec = b.ndsm_heights(dsm, dtm, pixel_area_m2=225.0, min_area_m2=0.0)
+    assert np.isnan(h[2, 2]) and rec["holes"] == 1
+    assert np.count_nonzero(h[np.isfinite(h)]) == 35
+
+
+def test_tall_bins_keep_a_mast_apart_from_its_roof():
+    # One 50 m cell: a 40 x 40 m roof at 330 m and a 3 x 3 m mast of 541 m.
+    raster = b.block_raster(10, 10, 5.0, 5.0,
+                           [(0.0, 40.0, 0.0, 40.0, 330.0),
+                            (20.0, 23.0, 20.0, 23.0, 541.0)])
+    grid = _cart(1, 1, 50.0)
+    flat = b.aggregate([raster], grid, min_samples=1)
+    tall = b.aggregate([raster], grid, bin_edges=b.TALL_BIN_EDGES,
+                       min_samples=1)
+    assert flat.bldg_hist.shape[0] == len(b.LES_BIN_EDGES) - 1
+    assert np.all(np.diff(b.TALL_BIN_EDGES) > 0)
+    assert tall.bldg_hist.shape[0] == len(b.TALL_BIN_EDGES) - 1
+    assert tall.bldg_hbin.max() == pytest.approx(541.0)
+    # Default bins: the mast is averaged into the roof's 300-400 m bin.
+    assert flat.bldg_hbin.max() < 340.0
+    # Plan area is conserved; only the height split differs.
+    assert flat.lambda_p[0, 0] == pytest.approx(tall.lambda_p[0, 0])
+    # The mast is a sliver of the cell: porous (far under the 0.5 solid
+    # threshold) up to its tip, and the layer above the roof sees only it.
+    above = tall.solid_fraction(400.0, 410.0)[0, 0]
+    assert 0.0 < above < 0.05
+    assert flat.solid_fraction(400.0, 410.0)[0, 0] == 0.0
+    assert tall.solid_fraction(0.0, 10.0)[0, 0] > 0.5
