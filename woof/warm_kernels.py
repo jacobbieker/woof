@@ -316,7 +316,9 @@ def forecast_column_config(run):
     # synthetic bundle (:func:`_synthetic_fire_static`); sr_x/sr_y, spacing
     # and the fuel table are the run's own.
     if int(getattr(run, "ifire", 0)) == 2:
-        common.update(fire_static="", fire_is_real_perim=False)
+        # Inherited ignition slots are metric (0, 0) lines here: a wide one would
+        # burn the column's guard band (FireBoundaryReached), so none is expanded.
+        common.update(fire_static="", fire_is_real_perim=False, fire_num_ignitions=0)
         for index in range(1, 6):
             for name in ("start_lon", "start_lat", "end_lon", "end_lat"):
                 key = f"fire_ignition_{name}{index}"

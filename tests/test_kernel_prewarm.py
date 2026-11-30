@@ -848,6 +848,7 @@ def test_forecast_column_of_a_fire_run_drops_the_real_static_bundle():
         fire_ignition_radius1=30.))
     column = forecast_column_config(run)
     assert column.fire_static == "" and not column.fire_is_real_perim
+    assert column.fire_num_ignitions == 0
     assert (column.sr_x, column.sr_y) == (3, 3) and column.ifire == 2
     assert column.fire_ignition_start_lon1 == column.fire_ignition_start_lat1 == 0.0
     assert _synthetic_fire_static(column)["fire_static_data"]["NFUEL_CAT"] == 3.0
