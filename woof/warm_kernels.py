@@ -308,6 +308,20 @@ def forecast_column_config(run):
     if getattr(run, "nest_microphysics_transition",
                "same-scheme-only") != "same-scheme-only":
         common["nest_microphysics_transition"] = "same-scheme-only"
+    # A real fire's static bundle (fine terrain/fuel, observed perimeter,
+    # geographic ignitions) belongs to its real grid: its refinement/fine shape
+    # cannot match this 16 x 16 column, and FireCoupler refused it ("SFIRE
+    # static bundle grid/refinement differs from the atmospheric domain"), so
+    # no column kernel was warmed.  The column runs the same fire options on a
+    # synthetic bundle (:func:`_synthetic_fire_static`); sr_x/sr_y, spacing
+    # and the fuel table are the run's own.
+    if int(getattr(run, "ifire", 0)) == 2:
+        common.update(fire_static="", fire_is_real_perim=False)
+        for index in range(1, 6):
+            for name in ("start_lon", "start_lat", "end_lon", "end_lat"):
+                key = f"fire_ignition_{name}{index}"
+                if hasattr(run, key):
+                    common[key] = 0.0
     if bool(getattr(run, "specified", False) or getattr(run, "nested", False)):
         extent = max(_NX, 2 * int(run.spec_bdy_width) + 4)
         return validate_run_config(replace(
@@ -373,6 +387,7 @@ def run_column(cfg, *, reflectivity: bool = False) -> str:
         noahmp_longitude=np.full(grid, _LONGITUDE),
         **_synthetic_mosaic_fractions(cfg, grid),
         **_synthetic_orographic_static(cfg, grid),
+        **_synthetic_fire_static(cfg),
         **({} if glw is None else {"glw": glw}))
     _seed_monthly_leaf_area(driver, cfg, grid)
     if cfg.specified:
@@ -381,6 +396,21 @@ def run_column(cfg, *, reflectivity: bool = False) -> str:
         step(state, cfg, refl_10cm_due=reflectivity and index == _STEPS - 1)
     cp.cuda.runtime.deviceSynchronize()
     return longwave
+
+
+def _synthetic_fire_static(cfg) -> dict:
+    """The column's own SFIRE static fields: flat terrain, one fuel category.
+
+    Scalars broadcast over the column's fine grid (``sr_x`` x ``sr_y`` times
+    the coarse extent).  Empty for a run without the coupled fire.
+    """
+
+    if int(getattr(cfg, "ifire", 0)) != 2:
+        return {}
+    static = {"NFUEL_CAT": float(cfg.fire_fuel_cat)}
+    if not cfg.fire_topo_from_atm:
+        static["ZSF"] = 0.0
+    return {"fire_static_data": static}
 
 
 def _initialize_column_physics(*args, **kwargs):
