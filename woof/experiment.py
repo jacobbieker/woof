@@ -3065,6 +3065,12 @@ def _refuse_child_terrain_drag(domains, relocation, source) -> None:
             and (getattr(relocation, "moves", ())
                  or getattr(relocation, "follow", None) is not None):
         rebuilt[int(relocation.grid_id)] = "moves"
+    # [relocation.containment] slides an ancestor of the mover, which is
+    # rebuilt at its new placement just as the mover is.
+    containment = getattr(relocation, "containment", None)
+    if relocation is not None and getattr(relocation, "enabled", False) \
+            and containment is not None:
+        rebuilt[int(containment.grid_id)] = "moves"
     for dc in domains:
         if getattr(dc, "follow", None) is not None:
             rebuilt[int(dc.grid_id)] = "moves"

@@ -295,3 +295,27 @@ def test_the_namelist_kim_tofd_column_reaches_each_domain(tmp_path):
     exp = build_experiment(tomllib.loads(text), source="test")
     assert exp.domains[0].run.kim_tofd is True
     assert all(d.run.kim_tofd is False for d in exp.domains[1:])
+
+
+def test_a_containment_slid_ancestor_is_refused_like_the_mover():
+    from woof.experiment import _refuse_child_terrain_drag
+
+    ancestor = SimpleNamespace(grid_id=2, parent_id=1, run=_run(kim_tofd=True),
+                               follow=None, spawn=None)
+    relocation = SimpleNamespace(enabled=True, grid_id=3, moves=(object(),),
+                                 follow=None,
+                                 containment=SimpleNamespace(grid_id=2))
+    with pytest.raises(ValueError, match="grid_id = 2 .* moves.*kim_tofd"):
+        _refuse_child_terrain_drag([ancestor], relocation, "slide.toml")
+    relocation.containment = None
+    _refuse_child_terrain_drag([ancestor], relocation, "still.toml")
+
+
+def test_fetch_geog_plans_elvmax_terrain_for_a_wrf_480_child(tmp_path):
+    from woof.geog_assets import geography_for_run
+
+    path = tmp_path / "nest-drag.toml"
+    path.write_text(_TREE.format(shared="",
+                                 child='gwd_opt = 1\ngwdo_version = "wrf_480"'))
+    datasets = set(geography_for_run(path)["datasets"])
+    assert {"orogwd_10m", "topo_gmted2010_30s"} <= datasets

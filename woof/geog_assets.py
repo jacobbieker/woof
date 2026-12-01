@@ -2118,6 +2118,12 @@ def geography_for_run(config_path: Path) -> dict:
             paths = orographic_paths(drag, selection.root, selection.resolution_tokens)
             required.update(path.relative_to(selection.root).as_posix() for path in paths.values())
             required.add(selection.landuse)
+        if any(name in GWDO_480_EXTRA_FIELDS and name not in served
+               for name in required_static_fields_for(cfg)):
+            # gwdo_version wrf_480 builds ELVMAX (and its gwd_opt = 1 set)
+            # from the 30" terrain whatever the static source serves.
+            from woof.static.orographic import GWDO_480_TOPO_DATASET
+            required.add(GWDO_480_TOPO_DATASET)
     required = archive_names_for_paths(required)
     datasets = [a.dataset for a in GEOG_ARCHIVES if a.dataset in required]
     from woof.static.external_source import static_source_row
