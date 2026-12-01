@@ -2109,8 +2109,11 @@ def geography_for_run(config_path: Path) -> dict:
         if (with_lake_statics(_replace(selection, lake_depth=False), cfg).lake_depth
                 and "LAKE_DEPTH" not in served):
             required.add("lake_depth")
-        from woof.static.orographic import required_static_fields_for, orographic_paths
-        drag = tuple(name for name in required_static_fields_for(cfg) if name not in served)
+        from woof.static.orographic import (GWDO_480_EXTRA_FIELDS,
+                                            required_static_fields_for, orographic_paths)
+        # ELVMAX is built from the baseline 30" terrain, not a table dataset.
+        drag = tuple(name for name in required_static_fields_for(cfg)
+                     if name not in served and name not in GWDO_480_EXTRA_FIELDS)
         if drag:
             paths = orographic_paths(drag, selection.root, selection.resolution_tokens)
             required.update(path.relative_to(selection.root).as_posix() for path in paths.values())

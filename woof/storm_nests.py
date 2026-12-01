@@ -268,10 +268,11 @@ def _slot_domain(grid_id: int, shape: dict, placement, options: dict, *, spawn: 
         # woof.experiment._refuse_rebuilt_nest_lake refuses; storm nests run
         # without the lake model and say so in the receipt.
         "sf_lake_physics": 0,
-        # A child's statics carry no sub-grid orographic statistics, which
-        # the GSL drag suite reads (woof.experiment._refuse_child_terrain_drag);
-        # at 1 km the resolved terrain carries the drag.
-        "gwd_opt": 0,
+        # A spawned nest's rebuild carries no sub-grid orographic
+        # statistics, which the GSL drag suite and the KIM form drag read
+        # (woof.experiment._refuse_child_terrain_drag); at 1 km the
+        # resolved terrain carries the drag.
+        "gwd_opt": 0, "kim_tofd": False,
         "spawn": spawn, "follow": _follow(options, shape), "retire": _retire(options),
     }
     if rearm is not None:

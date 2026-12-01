@@ -528,6 +528,10 @@ _DOMAIN_RUN_OVERRIDES = (
     # (woof.core.terrain_drag); the GSL suite tapers itself with each
     # domain's grid length, so a column is the natural shape.
     "topo_wind", "gwd_opt",
+    # WRF v4.8.0's KIM form drag in the revised MM5 layer is max_domains
+    # too (Registry.EM_COMMON kim_tofd, tofd_factor), and a nest present
+    # from the start builds the VAR it reads (woof.ingest.nest_init).
+    "kim_tofd", "tofd_factor",
     # WRF v4.8.0's gwd_opt = 1 keys are max_domains as well
     # (Registry.EM_COMMON:2902-2903), and so is the generation they go with.
     "gwdo_version", "gwd_dx_factor", "gwd_if_nonhyd",
@@ -3042,30 +3046,51 @@ def _refuse_rebuilt_nest_lake(domains, relocation, source) -> None:
                 "from the start; otherwise its lake state would be reset.")
 
 
-def _refuse_child_terrain_drag(domains, source) -> None:
-    """topo_wind / gwd_opt on a child domain: refused until its statics route
-    builds the orographic statistics.
+def _refuse_child_terrain_drag(domains, relocation, source) -> None:
+    """topo_wind / gwd_opt / kim_tofd on a nest that is rebuilt mid-run.
 
-    The root's preparation adds VAR_SSO, CON, VAR, OA1-4, OL1-4 and the GSL
-    sets to its static build (woof.static.orographic); a child's statics
-    come from the nest initializers (woof.ingest.nest_init and its
-    siblings), which do not ask for them yet, so the child's physics would
-    find no statistics to drag with and the run would stop at the child's
-    birth instead of before the first step.
+    WRF's geogrid writes the sub-grid orographic statistics (VAR_SSO, VAR,
+    CON, OA1-4, OL1-4, the GSL LS/SS sets) for every domain, and a nest
+    present from the start builds them here too: its initializer asks for
+    the statistics its own configuration reads
+    (woof.static.orographic.static_build_kwargs, woof.ingest.nest_init).
+    A nest that moves or is spawned mid-run is different: the move and the
+    spawn rebuild its physics from a land state at the new placement
+    (woof.runtime.rebuild_child_driver_from_land_state), and that rebuild
+    does not carry the statistics, so the nest would stop at its first move
+    or its spawn, hours in.  Refused here, before anything is prepared.
     """
+    rebuilt = {}
+    if relocation is not None and getattr(relocation, "enabled", False) \
+            and (getattr(relocation, "moves", ())
+                 or getattr(relocation, "follow", None) is not None):
+        rebuilt[int(relocation.grid_id)] = "moves"
     for dc in domains:
-        if getattr(dc, "parent_id", None) in (None, 0)                 or int(dc.grid_id) == 1:
+        if getattr(dc, "follow", None) is not None:
+            rebuilt[int(dc.grid_id)] = "moves"
+        elif getattr(dc, "spawn", None) is not None:
+            rebuilt.setdefault(int(dc.grid_id), "is spawned mid-run")
+    for dc in domains:
+        how = rebuilt.get(int(dc.grid_id))
+        if how is None or getattr(dc, "parent_id", None) in (None, 0) \
+                or int(dc.grid_id) == 1:
             continue
-        for name in ("topo_wind", "gwd_opt"):
-            value = int(getattr(dc.run, name, 0) or 0)
-            if value:
-                raise ValueError(
-                    f"[[domain]] grid_id = {int(dc.grid_id)} of {source} "
-                    f"sets {name} = {value}: a child's statics are built by "
-                    "the nest initializer, which does not add the sub-grid "
-                    "orographic statistics the terrain drag reads, so the "
-                    "child would stop at its birth.  Set it on the root "
-                    "(grid_id = 1), or run the child as its own root.")
+        settings = [f"{name} = {int(getattr(dc.run, name, 0) or 0)}"
+                    for name in ("topo_wind", "gwd_opt")
+                    if int(getattr(dc.run, name, 0) or 0)]
+        if (getattr(dc.run, "kim_tofd", False)
+                and int(getattr(dc.run, "sf_sfclay_physics", 0) or 0) == 1):
+            settings.append("kim_tofd = true")
+        if settings:
+            raise ValueError(
+                f"[[domain]] grid_id = {int(dc.grid_id)} of {source} {how} "
+                f"and sets {', '.join(settings)}: a move or a spawn rebuilds "
+                "the nest at its new placement without the sub-grid "
+                "orographic statistics these options read, so the nest "
+                "would stop at the event.  Keep this nest still and present "
+                "from the start (its statics then carry the statistics, as "
+                "WRF's geogrid writes them for every domain), or turn the "
+                "option off on this domain.")
 
 
 def _refuse_windowed_stash_watch(domains, source) -> None:
@@ -5509,7 +5534,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
     _refuse_rebuilt_nest_noah_mosaic(domains, relocation, source)
     _refuse_rebuilt_nest_shortwave_interpolation(domains, relocation, source)
     _refuse_rebuilt_nest_lake(domains, relocation, source)
-    _refuse_child_terrain_drag(domains, source)
+    _refuse_child_terrain_drag(domains, relocation, source)
     from woof.core.attribute_tracking import validate_attribute_domains
     validate_attribute_domains(domains, relocation)
     experiment = ExperimentConfig(
