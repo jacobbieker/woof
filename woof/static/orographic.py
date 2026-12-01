@@ -114,9 +114,31 @@ def elvmax_missing_note(missing) -> str:
             "'wrf_471' runs the WRF v4.7.1 scheme, which does not read it")
 
 
+def static_build_kwargs(cfg) -> dict:
+    """``build_static_for_domain``'s ``cfg`` keyword, when it changes the build.
+
+    WRF's geogrid writes the orographic statistics for every domain, nests
+    included, so every per-domain static route passes the domain's own
+    configuration whenever it reads one: the terrain drag (topo_wind,
+    gwd_opt with ELVMAX under gwdo_version wrf_480), kim_tofd's VAR, or the
+    lake depth.  With every one of them off the keyword is left out and the
+    call is the one these routes always made.
+    """
+    if cfg is None:
+        return {}
+    if (int(getattr(cfg, "sf_lake_physics", 0) or 0)
+            or required_static_fields_for(cfg)):
+        return {"cfg": cfg}
+    return {}
+
+
 def with_terrain_drag_statics(selection, cfg):
     """A GEOG selection also requesting this configuration's drag fields."""
-    names = required_static_fields_for(cfg)
+    # ELVMAX (gwdo_version wrf_480) is not a GEOGRID.TBL row: the gwdo_480
+    # flag below builds it from the 30" terrain, so the row request names
+    # the table's fields only (orographic_request refuses any other name).
+    names = tuple(name for name in required_static_fields_for(cfg)
+                  if name not in GWDO_480_EXTRA_FIELDS)
     from .lake import with_lake_statics
     selected = selection.with_orographic(names) if names else selection
     if int(getattr(cfg, "gwd_opt", 0) or 0) == 1 and gwdo_version_of(cfg) == "wrf_480":
@@ -131,10 +153,10 @@ def require_prepared_terrain_drag(fields, cfg):
     Defect: preparation once requested lake depth alone and omitted the
     terrain-drag statistics despite carrying their enabled physics options.
     """
+    # required_static_fields_for is drag_static_fields (ELVMAX included)
+    # plus kim_tofd's VAR, so a child prepared before nests built these
+    # statistics is refused here, not at its birth on the GPU.
     required = required_static_fields_for(cfg)
-    required = drag_static_fields(getattr(cfg, "topo_wind", 0) or 0,
-                                  getattr(cfg, "gwd_opt", 0) or 0,
-                                  gwdo_version_of(cfg))
     missing = [name for name in required if name not in fields]
     if missing:
         raise ValueError(

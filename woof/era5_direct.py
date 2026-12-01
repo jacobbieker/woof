@@ -307,10 +307,9 @@ def _static_from_geog(
     catalog, receipt = verified_static_catalog(
         Path(wps_namelist), Path(geog_root), (1,),
         **selection_carrier_kwargs(static_highres))
+    from woof.static.orographic import static_build_kwargs
     fields = build_static_for_domain(
-        grid, catalog, 1,
-        **({"cfg": cfg} if any(getattr(cfg, option, 0) for option in
-            ("sf_lake_physics", "topo_wind", "gwd_opt")) else {}))
+        grid, catalog, 1, **static_build_kwargs(cfg))
     # The land-use table's own ISLAKE/ISWATER, from the same GEOG index
     # the statics were built from, so the water-temperature assembly
     # and the statics cannot disagree about what a lake is.

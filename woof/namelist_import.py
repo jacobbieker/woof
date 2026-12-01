@@ -5265,8 +5265,20 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
         "shalwater_z0", *PHYSICS_CHOICES["shalwater_z0"])
     # WRF v4.8.0 KIM turbulent orographic form drag (Registry.EM_COMMON
     # kim_tofd .false., tofd_factor .003), read by the revised MM5 layer.
-    kim_tofd = _optional_scalar_bool("kim_tofd")
-    tofd_factor = _optional_scalar_float("tofd_factor")
+    # Both are max_domains (Registry.EM_COMMON), so a nest's column entry
+    # reaches that nest, and an omitted tail keeps the Registry default as
+    # wrf.exe's namelist read does; a nest present from the start builds
+    # the VAR it reads (woof.ingest.nest_init).
+    form_drag_columns = {}
+    if "kim_tofd" in ph.entries:
+        form_drag_columns["kim_tofd"] = _require_bools(
+            "physics", "kim_tofd", ph.registry_col("kim_tofd", max_dom, False))
+    if "tofd_factor" in ph.entries:
+        _tofd = ph.registry_col("tofd_factor", max_dom, 0.003)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float))
+               for v in _tofd):
+            raise _err("physics", "tofd_factor", _tofd, "must be a real number")
+        form_drag_columns["tofd_factor"] = [float(v) for v in _tofd]
     ua_phys = _optional_scalar_bool("ua_phys")
     # WRF 4.8.0's Shin-Hong logicals (Registry.EM_COMMON, &physics, one
     # value): mapped 1:1 onto the wrf_480 generation's RunConfig knobs.
@@ -5433,7 +5445,7 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
     # byte-identical.
     topo_columns = {}
     terrain_drag_columns: dict[str, list[int]] = {}
-    gwdo_key_columns: dict[str, list] = {}
+    gwdo_key_columns: dict[str, list] = dict(form_drag_columns)
     for key in ("slope_rad", "topo_shading"):
         raw = ph.take(key)
         if raw is None:
@@ -8433,8 +8445,6 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
                        ("sf_mynn_sfcflux_land", sf_mynn_sfcflux_land),
                        ("sf_mynn_sfcflux_water", sf_mynn_sfcflux_water),
                        ("shalwater_z0", shalwater_z0),
-                       ("kim_tofd", kim_tofd),
-                       ("tofd_factor", tofd_factor),
                        ("usemonalb", usemonalb),
                        ("ua_phys", ua_phys),
                        ("rdlai2d", rdlai2d),

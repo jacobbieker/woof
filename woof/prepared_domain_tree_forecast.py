@@ -2633,6 +2633,11 @@ def preflight_prepared_tree(
         static = load_native_static_cache(
             static_path, grid, domain.run.ny, domain.run.nx
         )
+        # Every domain, nests included: a child prepared before nests built
+        # the orographic statistics its drag options read is refused here,
+        # before any GPU, not at its birth.
+        from woof.static.orographic import require_prepared_terrain_drag
+        require_prepared_terrain_drag(static, domain.run)
         from woof.static.terrain_autosmooth import verify_receipt, run_line
         smoothing = verify_receipt(
             geometry_receipt.get("terrain_autosmooth"), static["HGT_M"],

@@ -1173,9 +1173,11 @@ def _prepare_child_input_on_grid_uncached(
             "ERA5-direct child initialization requires terrain_opt != 0")
 
     static_catalog = _static_catalog(catalog)
+    # The child's own drag and lake statics, as geogrid writes them for
+    # every domain (woof.static.orographic.static_build_kwargs).
+    from woof.static.orographic import static_build_kwargs
     static_fields = build_static_for_domain(
-        grid, static_catalog, child_dc.grid_id,
-        **({"cfg": cfg} if getattr(cfg, "sf_lake_physics", 0) else {}))
+        grid, static_catalog, child_dc.grid_id, **static_build_kwargs(cfg))
     source = _initial_snapshot(catalog, _child_snapshot_time(child_dc))
     has_invariant = "SOILGEO" in tuple(getattr(catalog, "inventory", ()))
     catalog_declaration = _catalog_source_declaration(catalog)

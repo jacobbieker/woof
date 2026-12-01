@@ -275,9 +275,15 @@ def test_out_of_range_values_are_refused(tmp_path):
         _import(tmp_path, _with(dynamics=" gwd_opt = 2, 0,\n"))
 
 
-def test_a_child_domain_with_terrain_drag_is_refused_by_name(tmp_path):
-    with pytest.raises(ValueError, match="grid_id = 2.*gwd_opt = 3"):
-        _import(tmp_path, _with(dynamics=" gwd_opt = 3, 3,\n"))
+def test_a_child_domain_present_from_the_start_runs_terrain_drag(tmp_path):
+    # WRF's geogrid writes the statistics for every domain, and a nest
+    # present from the start builds its own (woof.ingest.nest_init); only a
+    # moving or spawned nest is still refused (tests/test_nest_orographic_statics.py).
+    text, _ = _import(tmp_path, _ysu(_with(physics=" topo_wind = 0, 1,\n",
+                                           dynamics=" gwd_opt = 3, 3,\n")))
+    exp = build_experiment(tomllib.loads(text), source="test")
+    assert [d.run.gwd_opt for d in exp.domains] == [3, 3]
+    assert [d.run.topo_wind for d in exp.domains] == [0, 1]
 
 
 def test_an_omitted_key_imports_byte_identically(tmp_path):
