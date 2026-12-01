@@ -265,11 +265,18 @@ def test_fetch_geog_plans_a_childs_drag_datasets(tmp_path):
     path = tmp_path / "nest-drag.toml"
     path.write_text(_TREE.format(shared="", child=_CHILD_DRAG))
     datasets = set(geography_for_run(path)["datasets"])
-    assert {"varsso_10m", "orogwd_10m", "orogwd3_10m"} <= datasets or {
-        "varsso", "orogwd_10m", "orogwd3_10m"} & datasets
     path.write_text(_TREE.format(shared="", child=""))
     plain = set(geography_for_run(path)["datasets"])
-    assert not {"varsso", "varsso_10m", "orogwd_10m", "orogwd3_10m"} & plain
+    # Exactly the child's datasets on top of the plain plan: topo_wind = 1
+    # reads VAR_SSO (varsso_10m), kim_tofd VAR (orogwd_10m), gwd_opt = 3
+    # the GSL LS/SS sets (orogwd3_10m).
+    assert datasets - plain == {"varsso_10m", "orogwd_10m", "orogwd3_10m"}
+    assert plain <= datasets
+    for option, dataset in (("topo_wind = 1", "varsso_10m"),
+                            ("kim_tofd = true", "orogwd_10m"),
+                            ("gwd_opt = 3", "orogwd3_10m")):
+        path.write_text(_TREE.format(shared="", child=option))
+        assert set(geography_for_run(path)["datasets"]) - plain == {dataset}
 
 
 def test_the_namelist_kim_tofd_column_reaches_each_domain(tmp_path):
