@@ -865,13 +865,27 @@ Notes on the 1.1.7 sync:
   k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
   Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
   Of the 48 PBL, surface-layer and drag lanes, 17 are re-pinned to 4.8.1,
-  and the BouLac, k-epsilon and Shin-Hong lanes that carry 4.8.1 records
-  count as built. The other 28 are held. Some keep the older generations'
+  and the BouLac, k-epsilon, Shin-Hong and KIM GWD lanes that carry 4.8.1
+  records count as built. The other 27 are held. Some keep the older generations'
   referees (BouLac 4.7.1, k-epsilon 4.6.1, Shin-Hong 4.6.1, km_opt 5). Some
-  wait on their 4.8.1 ports (KIM GWD P4, the surface layer's sea ice), or pin the
+  wait on a 4.8.1 rebuild (the surface layer's sea ice), or pin the
   sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
   MYNN start-up code that changed in 4.7.1 or 4.8.0. Nine cite no WRF file
   that the ledger can compare.
+  The 4.8.1 KIM drag change P4 is in. 4.8.1 has two changes:
+  - It drops the "no drag where ELVMAX <= 50 m" test.
+  - It takes the nonhydrostatic factor's Froude number from the half width
+    of the sub-grid orography and clips the factor at -1.
+
+  Both are selected with `gwdo_version = "wrf_481"`. Like `"wrf_480"` it
+  is opt-in, and a WRF 4.8.1 namelist with `gwd_opt = 1` imports it. The
+  engine default stays `"wrf_471"` until the static ELVMAX producer lands.
+  Both 4.8 generations are word-exact in exact mode on CUDA and Metal
+  against the native builds (`tools/gwdo_kim_wrf480_oracle/build481.sh`).
+  The 4.8.1 sea-ice change P13 makes the SFCLAY/SFCLAYREV wrappers start
+  their open-water call from the incoming USTM. The Noah/Noah-MP wrapper port
+  already did this, and 4.7.1 and 4.8.0 read the field uninitialised, so no
+  forecast words move.
   The 4.8.1 physics fixes P6 and P7 are in. P6 is HAILCAST's ice factor,
   which 4.8.1 divides by 7 where 4.6.1 divided by 5.
   `hailcast_version = "wrf_481"` selects it, generated from the 4.8.1 Fortran
