@@ -339,6 +339,10 @@ Notes on the 1.1.7 sync:
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
   `variables` list; the default scored variables are unchanged.
+  `woof.verify.obs.openaq` adds opt-in OpenAQ archive observations (PM and
+  O3/NO2/SO2/CO, caller-supplied location ids, no API key) with bias, MAE, RMSE,
+  correlation and 24 h exceedance hit rate; see
+  [docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md).
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
   processes run unchanged on hex columns, bitwise per column against the
