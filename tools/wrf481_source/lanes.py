@@ -449,7 +449,19 @@ WHOLE_MODEL = {
     "tools/wrf461_nest_initial": "compares a native wrf.exe nest history frame",
 }
 #: Cited files the path scan misses (a leading slash in a json audit).
-EXTRA_CITED = {"tools/port_gecros": ("phys/module_sf_gecros.F",)}
+EXTRA_CITED = {
+    "tools/port_gecros": ("phys/module_sf_gecros.F",),
+    # replay_mynnsfc.F90 USEs the MYNN-SFC driver and the surface driver's
+    # mynn_seaice_wrapper by module name only (P5d).
+    "tools/mynnsfc_wrf480_oracle": (
+        "phys/MYNN-SFC/module_sf_mynnsfc.F90",
+        "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90",
+        "phys/MYNN-SFC/module_sf_mynnsfc_land.F90",
+        "phys/MYNN-SFC/module_sf_mynnsfc_water.F90",
+        "phys/MYNN-SFC/WRF/module_sf_mynnsfc_common.F90",
+        "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90",
+        "phys/module_surface_driver.F"),
+}
 
 #: Lanes held whatever the routine comparison says.
 FORCED_HOLD = {
@@ -505,6 +517,17 @@ BUILT_481 = {
 #: uses, holds the lane again.  A lane whose every hit is inert is re-pinned; the hits are
 #: kept as ``inert_changed_routines``.
 INERT_HITS = {
+    "tools/mynnsfc_wrf480_oracle": {
+        "phys/module_surface_driver.F:mynn_seaice_wrapper": {
+            "why": ("P13 makes USTM a required INTENT(INOUT) dummy and drops "
+                    "the IF (PRESENT(USTM)) around its blend; WRF's one call "
+                    "(surface_driver's sf_sfclay_physics = 5 branch) and the "
+                    "replay both pass ustm=, so 4.8.0 already took the blend "
+                    "and the wrapper's words are 4.8.1's"),
+            "hit": "changed",
+            "code_sha256_481": "PENDING",
+        },
+    },
     "tools/gd_wrf461_oracle": {
         "phys/module_cu_gd.F:gdinit": {
             "why": ("P5 moves the APR_* zeroing under IF (.NOT. restart); the "
