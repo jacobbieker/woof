@@ -5201,7 +5201,7 @@
    },
    {
     "file": "woof/grad/wrfplus/kernels/advance_mu_t.cu",
-    "sha256": "29a1251407435cfd066aa53f6699a0df12d39e39e15387e02ea6c29733808697"
+    "sha256": "02ef81442fed84174c843846a5d7f4063611e9a50130b699d979b5cebc0ed3a6"
    },
    {
     "file": "woof/grad/wrfplus/kernels/advance_uv.cu",
@@ -6183,7 +6183,7 @@
    },
    {
     "file": "woof/grad/wrfplus/acoustic.py",
-    "sha256": "79d042a4d50d82af0a5c3631e61b68ede6903c0b1be5b6b54e9641b48e8f1c87"
+    "sha256": "cd147986100da5b8387696642a7adf336ce80875b4d30f15c92f459368421fcc"
    },
    {
     "file": "woof/grad/wrfplus/advect.py",
