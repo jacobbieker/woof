@@ -354,7 +354,10 @@ Notes on the 1.1.7 sync:
   `variables` list; the default scored variables are unchanged.
   `woof.verify.obs.openaq` adds opt-in OpenAQ archive observations (PM and
   O3/NO2/SO2/CO, caller-supplied location ids, no API key) with bias, MAE, RMSE,
-  correlation and 24 h exceedance hit rate; see
+  correlation and 24 h exceedance hit rate. `woof.verify.obs.purpleair` adds
+  opt-in PurpleAir PM2.5 (read key from env or `~/.config/woof/purpleair.key`,
+  A/B screen, optional EPA humidity correction; data stays out of the repo,
+  PurpleAir attribution and terms apply); see
   [docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md).
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
