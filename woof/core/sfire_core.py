@@ -477,9 +477,11 @@ def tign_update(lfn_in, lfn_out, tign, ts, dt, *, boundary_guard=-1, halo=1,
         return bool(hit.item())
     # A resident step defers this word to its end-of-step drain (site
     # "sfire-"; woof.core.health_ledger): a healthy step reads nothing back.
-    # Without a ledger the read is immediate, as before.
+    # Without a ledger the read is immediate and refuses here, as before.
     from woof.core.health_ledger import read_status
-    return bool(read_status(hit, site="sfire-boundary-guard", describe=_boundary_reached))
+    if read_status(hit, site="sfire-boundary-guard", describe=_boundary_reached):
+        _boundary_reached(1)
+    return False
 
 
 def _boundary_reached(flags):

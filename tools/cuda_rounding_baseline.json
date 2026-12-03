@@ -5971,11 +5971,11 @@
    },
    {
     "file": "woof/core/sfire_atm.py",
-    "sha256": "c44ebdd24a70f48ac05bb77e366dd8097fe41e99b28da7b25052ae1332afe9d9"
+    "sha256": "d8df592b4ee36d0b5d0ec8b18470a4eb75d55966d14e707018a6cedb575ff54d"
    },
    {
     "file": "woof/core/sfire_core.py",
-    "sha256": "3905c4e848ad9a0f04aa5a190d29b8f539322da7a9da59658a411aaef7a439aa"
+    "sha256": "3f82926c5e680e1aeff513c8f9cfaeb2c77d5512696e0eefcb12bbf182ad7387"
    },
    {
     "file": "woof/core/sfire_coupler.py",

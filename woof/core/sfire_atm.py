@@ -221,7 +221,8 @@ def fire_tendency(grnhfx, grnqfx, canhfx, canqfx, *, terrain, z_at_w, dz8w,
     # resident step defers it to its end-of-step drain (site "sfire-").
     from woof.core.health_ledger import read_status
     status = (cp.any(~(rho > 0) | ~cp.isfinite(rho)) | cp.any(~(dz > 0) | ~cp.isfinite(dz))).astype(cp.int32).reshape(1)
-    read_status(status, site="sfire-atmosphere-inputs", describe=_bad_fire_atmosphere)
+    if read_status(status, site="sfire-atmosphere-inputs", describe=_bad_fire_atmosphere):
+        _bad_fire_atmosphere(1)
     bounds = _domain((ny, nx), domain)
     prop = cp.zeros_like(rho)
     prop_crown = cp.zeros_like(rho)

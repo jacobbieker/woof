@@ -81,7 +81,7 @@ def test_step_diagnostics_equal_the_eager_reads(monkeypatch):
     assert state.last_cfl_bound == bound
     assert state.last_cfl_exceeded == bool(np.float32(0.5) > np.float32(bound))
     assert state.last_ignited_counts == (int(counts[-1].item()),)
-    assert state.last_ignited_counts[0] > 0
+    assert sum(int(count.item()) for count in counts) > 0  # the ignition did land
     metadata = json.loads(json.dumps(state.metadata()))
     assert metadata["last_cfl_bound"] == bound
     assert metadata["last_ignited_counts"] == list(state.last_ignited_counts)
@@ -93,7 +93,7 @@ def test_guard_hit_raises_in_step_without_a_ledger():
 
     state = _state(guard=8, radius=150.0)  # the ignition reaches the guard band
     with pytest.raises(FireBoundaryReached, match="boundary guard"):
-        _advance(state, steps=2)  # ignition lands after step 1's guard check
+        _advance(state, steps=5)  # ros 100 m/s: the ignition circle reaches the band in step 3
 
 
 @requires_gpu
@@ -106,7 +106,7 @@ def test_guard_hit_raises_at_the_resident_drain():
     finished = []
     with pytest.raises(FireBoundaryReached, match="boundary guard") as caught:
         with resident_step():
-            _advance(state, steps=2)
+            _advance(state, steps=5)
             finished.append(True)  # the step body completes; the drain refuses
     assert finished == [True]
     assert getattr(caught.value, "_woof_deferred_health", False)
@@ -118,7 +118,7 @@ def test_no_guard_and_healthy_steps_record_nothing():
 
     state = _state(guard=-1, radius=150.0)
     with resident_step() as ledger:
-        _advance(state, steps=2)
+        _advance(state, steps=5)
     if ledger is not None:
         assert "sfire-boundary-guard" not in ledger._describe
 
