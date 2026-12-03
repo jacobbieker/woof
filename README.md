@@ -1317,7 +1317,12 @@ Notes on the 1.1.7 sync:
   `woof sim`, about 2.4 times slower than a shared A6000. A domain with
   buildings (or an urban canopy under LES) takes bare-earth 3DEP terrain instead of the sub-km
   GLO-30 default, which has the buildings in it, and is refused outside
-  3DEP unless a terrain source is named.
+  3DEP unless a terrain source is named. At 10 m the LES leaf is bound by
+  GPU memory bandwidth, not by kernel launches. A periodic interior stays
+  stable at a larger dt than a nested campaign could run, so the nest
+  boundary is the likely dt limit (not yet reproduced). The measured cost
+  split and
+  the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
 - **Height-dependent resolution:** a partial-depth two-way nest, fine near
   the ground and coarser aloft, on WRF and (dry dynamics only) on MPAS; and
   WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band

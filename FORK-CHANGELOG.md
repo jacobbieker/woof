@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `tools/profile_launch_overhead.py --suite urban`: a 10 m
+  building-resolving LES leaf (km_opt 2, porous obstacles over a synthetic
+  block city, Thompson, no PBL). `docs/dev/URBAN-LES-SPEED.md` measures it
+  on CUDA and Metal. The leaf is bound by memory bandwidth, not by kernel
+  launches, and the note ranks the dt, depth, microphysics and kernel
+  levers.
+
 - WRF-Solar EPS covers every WRF 4.8.1 multiplicative perturbation:
   `pert_mynn` (MYNN, `bl_pbl_physics = 5`; `qke_adv` under
   `bl_mynn_tkeadvect`) and `pert_noah` (Noah, `sf_surface_physics = 2`) join
