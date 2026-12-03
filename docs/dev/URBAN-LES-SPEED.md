@@ -362,8 +362,49 @@ These are spin-up snapshots. Pointwise differences of a turbulent field grow
 with time whatever the change, so they mostly measure divergence of
 trajectories, not bias. The smdiv change alone is small; the dt change is
 the larger part. Mean wind and theta profiles are unchanged to the noise.
-Time-averaged turbulence statistics against a second-seed noise floor are
-in "Time-averaged statistics" below.
+Time-averaged turbulence statistics against a second-seed noise floor
+follow.
+
+**Time-averaged statistics (urban suite, 64x64, no radiation, 600 s,
+averaged over 300-600 s every 15 s, lowest 60 levels).** Each row is the rms
+difference of the horizontally averaged profile from the dt 0.075 / s6 /
+smdiv 0.1 baseline, relative to the baseline profile's rms. "seed2" is the
+baseline with a different noise seed: it is the noise floor.
+
+| run | ww (sigma_w²) | tt (sigma_theta²) | w'theta' | resolved TKE | u'w' | max mean-u diff | max mean-theta diff |
+|---|---|---|---|---|---|---|---|
+| seed2 (noise floor) | 6.9% | 3.0% | 9.3% | 5.1% | 20.5% | 0.030 m/s | 0.007 K |
+| smdiv 0.2 | 0.9% | 2.0% | 1.6% | 0.3% | 2.2% | 0.003 m/s | 0.003 K |
+| dt 0.125, s8, smdiv 0.2 | 21.9% | 58.0% | 16.9% | 9.8% | 29.0% | 0.054 m/s | 0.033 K |
+| dt 0.15, s10, smdiv 0.2 | 29.3% | 79.1% | 22.9% | 13.1% | 36.2% | 0.069 m/s | 0.041 K |
+| Kessler (mp 1), dt 0.075 | 0.2% | 0.1% | 0.3% | 0.0% | 0.2% | 0.0003 m/s | 0.006 K |
+| dt 0.2, s12, smdiv 0.3 | blew up | | | | | | |
+
+The differences above the noise floor are one-signed, so they are a bias,
+not noise. Averaged over the 60 levels, larger dt makes the resolved
+turbulence **more energetic**:
+
+| run | mean ww | mean tt | mean TKE | ww, lowest 10 levels | tt, lowest 10 levels |
+|---|---|---|---|---|---|
+| baseline | 0.0127 | 0.00312 | 0.0660 | 1.22e-4 | 0.0122 |
+| seed2 | 0.0134 | 0.00315 | 0.0682 | 1.24e-4 | 0.0122 |
+| smdiv 0.2 | 0.0128 | 0.00319 | 0.0661 | 1.21e-4 | 0.0124 |
+| dt 0.125, s8, smdiv 0.2 | 0.0152 (+19%) | 0.00416 (+33%) | 0.0742 (+12%) | 2.31e-4 (+89%) | 0.0184 (+51%) |
+| dt 0.15, s10, smdiv 0.2 | 0.0161 (+26%) | 0.00455 (+46%) | 0.0770 (+17%) | 2.74e-4 (+125%) | 0.0206 (+69%) |
+
+dt 0.2 / s12 / smdiv 0.3 blows up in this 600 s run even though this case
+has no jet (winds of about 4 m/s): the 180 s probes were too short to see
+it. So dt 0.2 s at 10 m is not usable with or without a jet.
+
+So **smdiv 0.2 and Kessler are accuracy-neutral** (inside the noise floor in every
+statistic), but **raising dt is not**. It is stable, the mean profiles stay
+within about 0.07 m/s and 0.04 K, but near-ground w and theta variance grow by
+50-125%. The canopy-level Courant number is small (winds of about 4 m/s), so
+this is not advective truncation. The likely causes are the explicit
+vertical diffusion and surface fluxes on the 2-4 m bottom layers, which
+scale with dt. That was not isolated here.
+
+DT100_ROW
 
 ## Levers, ranked
 
@@ -373,7 +414,7 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 | # | lever | estimated d04/tree speed-up | accuracy / word identity | effort |
 |---|---|---|---|---|
 | 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | **Done (2026-12-03): correct-mode FQ17, `rhs_ph_specified_x_fourth`, on by default.** The cause was WRF's rhs_ph skipping x columns 2/nx-3 on forced domains. dt 0.1/s6 is then a config change. **Extended (2026-12-03):** the remaining interior limit is divergence damping; with `smdiv` 0.2-0.3, dt 0.125/s8 to 0.175/s12 is stable (1.56-1.95x on d04). Not word-identical (a config value); accuracy in "Accuracy of the dt levers" | done (config) |
-| 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **1.6-1.8x on top of lever 1** (3.1-3.5x against the campaign) | Changes results; opt-in. The upper atmosphere comes from d03 | L, 4-5 PRs; see "Design: a partial-depth LES nest". Needs etac about 0.7 on the whole tree for a 2-3 km interface |
+| 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **1.4-1.6x on top of lever 1** (2.7-3.1x against the campaign) | Changes results; opt-in. The upper atmosphere comes from d03 | L, 4-5 PRs; see "Design: a partial-depth LES nest". Needs etac about 0.7 on the whole tree for a 2-3 km interface |
 | 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Kessler measured at **1.32x** on CUDA and **1.62x** on Metal | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion). **Measured:** on the mostly cloud-free suite Kessler differs from Thompson by 0.1-0.6% pointwise and 0.0-0.1% in sigma_w/sigma_theta at 120 s | S (config) |
 | 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | **None measured (2026-12-03).** A rho cache prototype left the smag group at 36.5 ms; the kernels are not bandwidth- or divide-bound | Also not word-identical as prototyped: `smag2d_tke_faces` reads `alt` at k=0 for the surface flux | **dropped** |
 | 5 | Domain split across cards (`[devices] count = 2`) | about **1.7-1.9x** on d04 with two cards (estimate; one halo swap per step on a 3 M-cell leaf) | **Broken with obstacles (2026-12-03):** sequential ranks fail with a shape mismatch (a slab attaches the full-domain faces) and threaded ranks segfault; the `[tiles]` streamed path fails the same way. Both are now **refused by name** with `obstacle_opt` (#1032) | M-L: slab-local face attach, then a byte-identity test against one card |
@@ -447,19 +488,22 @@ Most of the d04 step scales with the number of levels. With the interface at
 3 km, the step cost model above scales to about 51.6 ms plus 1.46 ms per
 acoustic substep. The jet stays in the parent, so the child's dt is limited
 only by the winds below 3 km. Without the jet the suite is stable at dt 0.2 s
-with 16 sound steps and blows up at 0.3 s with 24 ("What limits dt"), so
-0.2 s is the planning figure (0.25 s is untested). Estimated wall time per
+with 16 sound steps over 180 s and blows up at 0.3 s with 24 ("What limits
+dt"), but dt 0.2 / s12 / smdiv 0.3 blew up in a 600 s jet-free run
+("Accuracy of the dt levers"). So 0.2 s is an optimistic planning figure
+that needs its own stability work. At the 0.175 s that is measured stable,
+the band's gain is only the level count (about 1.4x). Estimated wall time per
 simulated hour of d04:
 
 | d04 | ms/step | steps/h | s per simulated h | vs campaign |
 |---|---|---|---|---|
 | full depth, dt 0.075, s6 (campaign) | 92.0 | 48,000 | 4,416 | 1.00x |
 | full depth, dt 0.175, s12, smdiv 0.3 (best measured) | 110.3 | 20,571 | 2,269 | 1.95x |
-| 3 km interface, dt 0.2, s12 | 79.3 | 18,000 | 1,428 | 3.09x |
-| 3 km interface, dt 0.25, s16 (untested) | 88.1 | 14,400 | 1,268 | 3.48x |
+| 3 km interface, dt 0.175, s12 | 79.3 | 20,571 | 1,632 | 2.71x |
+| 3 km interface, dt 0.2, s12 (stability unproven) | 79.3 | 18,000 | 1,428 | 3.09x |
 
 So on top of the dt levers the partial-depth nest is worth another
-1.6-1.8x on d04, not the 2-2.5x estimated before the dt work, because most
+1.4-1.6x on d04, not the 2-2.5x estimated before the dt work, because most
 of the dt part of that estimate is now available to a full-depth leaf too.
 
 ### What exists
@@ -549,9 +593,18 @@ not worth its accuracy campaign; use the cheaper scheme instead.
 1. d04 is GPU-bound, but its diffusion kernels are not DRAM-bound either
    (see the correction under Baseline). Launch-overhead work and metric
    caching do not help this tree.
-2. The largest wins are in dt and domain depth, not in kernels.
-3. Recommended urban LES configuration for a 10 m leaf (all WRF namelist
-   values; none is a default change):
+2. The largest wins are in dt and domain depth, not in kernels. But dt
+   above the campaign's 0.075 s is a **stability** gain that costs
+   **accuracy** in the near-ground turbulence statistics (see "Accuracy of
+   the dt levers": +50-125% near-ground w variance at dt 0.125-0.15). Treat
+   it as a speed/fidelity choice. Validate it against a dt 0.075 run of the
+   same case before relying on near-ground variances or fluxes.
+3. Urban LES configuration for a 10 m leaf when speed matters more than
+   near-ground variance fidelity (all WRF namelist values; none is a default
+   change):
+   - `smdiv = 0.2`: accuracy-neutral on its own (inside the noise floor), and
+     it removes the interior stratospheric instability; use it whenever
+     dt > 0.1;
    - `time_step`: at or below 0.78·dx/U_max with `smdiv = 0.2`, or
      0.91·dx/U_max with `smdiv = 0.3`, where U_max is the strongest wind
      anywhere in the column (usually the jet aloft, not the canopy wind);
@@ -569,7 +622,7 @@ not worth its accuracy campaign; use the cheaper scheme instead.
    - `mp_physics = 1` (Kessler) in the leaf for a dry or nearly dry case,
      or `0` when fully dry (1.32x CUDA, 1.62x Metal, under 1% difference on
      the suite).
-4. Give LES leaves a partial-depth nest (lever 2, 1.6-1.8x more) only after
+4. Give LES leaves a partial-depth nest (lever 2, 1.4-1.6x more) only after
    the etac question is settled on the target terrain.
 5. `[devices]` and `[tiles]` are refused with `obstacle_opt` (#1032). Making
    them work needs slab-local obstacle faces.
