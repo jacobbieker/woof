@@ -525,7 +525,7 @@ INERT_HITS = {
                     "replay both pass ustm=, so 4.8.0 already took the blend "
                     "and the wrapper's words are 4.8.1's"),
             "hit": "changed",
-            "code_sha256_481": "PENDING",
+            "code_sha256_481": "258e7a6a32621a5015df454911ee2c841c7809416bf61cf2dd509944153f7715",
         },
     },
     "tools/gd_wrf461_oracle": {
