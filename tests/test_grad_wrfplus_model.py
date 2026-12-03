@@ -83,8 +83,7 @@ def _run(backend, body, tmp_path):
         "    IN = M.step_inputs(geoms[0])\n"
         "    PROG = [n in M.PROGNOSTICS + M.SPECIES for n in IN]\n"
         "def build(over, warm=2, nx=16, ny=12, nz=10, seed=1, hill=400.0):\n"
-        "    o = dict(h_sca_adv_order=5, terrain_opt=1,\n"
-        "             diffusion_generation='wrf_471'); o.update(over)\n"
+        "    o = dict(h_sca_adv_order=5, terrain_opt=1); o.update(over)\n"
         "    rot = o.pop('_rot', 0)\n"
         "    msf = o.pop('_msf', 0)\n"
         "    if o.pop('_moist', 0):\n"
@@ -298,7 +297,7 @@ cases = {"flat": dict(terrain_opt=0), "open": dict(open_x=True, terrain_opt=1),
          "pd5": dict(terrain_opt=1, moist=True, moist_adv_opt=1, v_sca_adv_order=5),
          "moist": dict(terrain_opt=1, moist=True, moist_adv_opt=0)}
 for key, over in cases.items():
-    cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, diffusion_generation='wrf_471', **over)
+    cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, **over)
     geo = None
     if over.get("terrain_opt"):
         geo = H.make_geography(cfg) if key == "earth" else H.neutral_geography(cfg)
@@ -332,36 +331,3 @@ def test_forecast_path_does_not_import_the_step_adjoint():
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                           env=env, timeout=600)
     assert done.returncode == 0, done.stderr[-3000:]
-
-
-def test_wrf_481_generations_are_refused_by_name():
-    """The TL/AD follows mu_relax_generation in both generations and
-    diffusion_generation wrf_471 only; step_geometry (and so Window and the
-    4D-Var window, which take their geometries from it) refuses the
-    diffusion wrf_481 default by key."""
-    import types
-    from woof.grad.wrfplus import model as M
-
-    ok = types.SimpleNamespace(mu_relax_generation="wrf_471",
-                               diffusion_generation="wrf_471")
-    M._refuse_generations(ok)
-    M._refuse_generations(types.SimpleNamespace(mu_relax_generation="wrf_481",
-                                                diffusion_generation="wrf_471"))
-    key = "diffusion_generation"
-    for mu in ("wrf_471", "wrf_481"):
-        cfg = types.SimpleNamespace(mu_relax_generation=mu, diffusion_generation="wrf_481")
-        with pytest.raises(NotImplementedError) as err:
-            M._refuse_generations(cfg)
-        text = str(err.value)
-        assert key in text and "'wrf_481'" in text
-        assert f'{key} = "wrf_471"' in text
-        assert "mu_relax_generation" not in text
-
-
-def test_step_geometry_refuses_a_default_config():
-    from woof.config import RunConfig
-    from woof.grad.wrfplus import model as M
-    cfg = RunConfig(nx=8, ny=6, nz=6, dx=3000., dy=3000., ztop=20000.,
-                    dt=10., run_seconds=60.)
-    with pytest.raises(NotImplementedError, match="wrf_471"):
-        M.step_geometry(None, cfg)

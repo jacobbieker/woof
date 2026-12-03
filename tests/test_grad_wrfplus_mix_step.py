@@ -44,7 +44,7 @@ NMOIST = (sum(1 for o, _, _ in PERIODIC if o.get("_moist"))
 _PERIODIC_LOOP = f'''
 def cases():
     for i, (over, nstep, warm) in enumerate({PERIODIC!r}):
-        cfg, state = build(over, warm)
+        cfg, state = build(dict(over, diffusion_generation=GEN_D), warm)
         geoms = M.step_geometries(state, cfg, nstep)
         inputs(geoms)
         yield f"periodic{{i}}", cfg, state, geoms, IN, (), PROG
@@ -53,7 +53,8 @@ _SPECIFIED_LOOP = f'''
 def cases():
     for i, (warm, nstep, msf, shift, moist) in enumerate({SPECIFIED!r}):
         cfg, state = build(warm, msf, shift, moist=int(moist > 0),
-                           drop=("qv",) if moist == 2 else (), diff_opt=1, km_opt=4)
+                           drop=("qv",) if moist == 2 else (), diff_opt=1, km_opt=4,
+                           diffusion_generation=GEN_D)
         geoms = M.step_geometries(state, cfg, nstep)
         IN, PAR = M.step_inputs(geoms[0]), M.step_parameters(geoms[0])
         yield (f"specified{{i}}", cfg, state, geoms, IN, PAR,
@@ -61,11 +62,21 @@ def cases():
 '''
 
 
-def _both(backend, body, tmp_path):
+#: diffusion_generation: WRF 4.8.1's v row with the column mass (the
+#: default) and WRF 4.7.1's without.
+GENS = ["wrf_481", "wrf_471"]
+
+
+def _gen(gen):
+    return f"GEN_D = {gen!r}\n"
+
+
+def _both(backend, body, tmp_path, gen):
     """``body`` over the periodic and the specified cases: each yields
     (key, cfg, state, geoms, inputs, parameters, identity mask)."""
-    out = _run_periodic(backend, _PERIODIC_LOOP + body, tmp_path / "periodic")
-    out.update(_run_specified(backend, _SPECIFIED_LOOP + body, tmp_path / "specified"))
+    out = _run_periodic(backend, _gen(gen) + _PERIODIC_LOOP + body, tmp_path / "periodic")
+    out.update(_run_specified(backend, _gen(gen) + _SPECIFIED_LOOP + body,
+                              tmp_path / "specified"))
     return out
 
 
@@ -73,7 +84,7 @@ _WORDS = '''
 for key, cfg, state, geoms, IN, PAR, PROG in cases():
     assert all(g.mix is not None and g.held == ("u", "v", "w", "theta") for g in geoms)
     x = M.run_state(state, cfg, np.float32)
-    nomix = copy(x)
+    nomix, nomass = copy(x), copy(x)
     dx = zeros(x)
     for g in geoms:
         M.step_tl(x, dx, g)
@@ -89,18 +100,28 @@ for key, cfg, state, geoms, IN, PAR, PROG in cases():
     # the mixing must move words, the moist rows each species'
     for n in ("u", "v", "w", "thp") + (M.SPECIES if cfg.moist else ()):
         out[f"nomix/{key}/{n}"] = int((words(nomix[n]) != words(y[n])).sum())
+    if GEN_D == "wrf_481":   # without the v row's column mass v's words move
+        R = dataclasses.replace
+        for g in geoms:
+            M.step_tl(nomass, zeros(nomass), R(g, mix=R(g.mix, rows=tuple(
+                (r, R(h, v_mass=0)) for r, h in g.mix.rows))))
+        out[f"nomass/{key}/v"] = int((words(nomass["v"]) != words(y["v"])).sum())
 '''
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_mixing_step_reproduces_strict_primal_words(backend, tmp_path):
+def test_mixing_step_reproduces_strict_primal_words(backend, gen, tmp_path):
     """The binary32 base is dycore.step's strict step with diff_opt 1 /
     km_opt 4 word for word, on every input and the scratch the next step
     reads; the same step without the mixing moves u, v, w and theta, and
-    on a moist state each species."""
-    out = _both(backend, _WORDS, tmp_path)
+    on a moist state each species; at wrf_481 the v row without its column
+    mass moves v."""
+    out = _both(backend, _WORDS, tmp_path, gen)
     nomix = {k: out.pop(k) for k in list(out) if k.startswith("nomix/")}
+    nomass = {k: out.pop(k) for k in list(out) if k.startswith("nomass/")}
     ncase = len(PERIODIC) + len(SPECIFIED)
+    assert len(nomass) == (ncase if gen == "wrf_481" else 0) and all(nomass.values()), nomass
     assert len(nomix) == 4 * ncase + 3 * NMOIST and all(nomix.values()), nomix
     assert len(out) == len(PERIODIC) * (11 + 4) + len(SPECIFIED) * (12 + 4) + 5 * NMOIST
     bad = {k: v for k, v in out.items() if v}
@@ -135,8 +156,9 @@ for dtn in DTYPES:
 '''
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_mixing_step_dot_product(backend, tmp_path):
+def test_mixing_step_dot_product(backend, gen, tmp_path):
     """<(T - I) dx, dy> == <dx, (T - I)^T dy> over the step's inputs (and
     on a specified domain the boundary tables): 1e-14 in binary64, 1e-5 in
     binary32, both terms-scaled. The cold two-step mapped specified case
@@ -144,7 +166,7 @@ def test_mixing_step_dot_product(backend, tmp_path):
     1.7e5), so a result-scaled bound there measures the cancellation, not
     the transpose (CUDA binary64: 1.7e-12 result-scaled, 5e-17 terms-scaled)."""
     dtypes = ["float32"] if backend == "mlx" else ["float64", "float32"]
-    head = f"DTYPES = {dtypes!r}\n"
+    head = f"DTYPES = {dtypes!r}\n" + _gen(gen)
     out = _run_periodic(backend, _PERIODIC_LOOP + head + _DOT_PERIODIC, tmp_path / "p")
     out.update(_run_specified(backend, _SPECIFIED_LOOP + head + _DOT_SPECIFIED,
                               tmp_path / "s"))
@@ -179,12 +201,13 @@ for dtn in DTYPES:
 '''
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_mixing_base_only_step_is_the_joint_base(backend, tmp_path):
+def test_mixing_base_only_step_is_the_joint_base(backend, gen, tmp_path):
     """step_base advances the mixing step's base to the joint TL build's
     words and tapes the same snapshots."""
     dtypes = ["float32"] if backend == "mlx" else ["float64", "float32"]
-    out = _both(backend, f"DTYPES = {dtypes!r}\n" + _BASE, tmp_path)
+    out = _both(backend, f"DTYPES = {dtypes!r}\n" + _BASE, tmp_path, gen)
     assert len(out) == (len(PERIODIC) + len(SPECIFIED)) * len(dtypes)
     bad = {k: v for k, v in out.items() if v}
     assert not bad, bad
@@ -221,11 +244,13 @@ for key, cfg, state, geoms, IN, PAR, PROG in cases():
 '''
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", NO_MLX)
-def test_mixing_step_tl_matches_finite_differences(backend, tmp_path):
+def test_mixing_step_tl_matches_finite_differences(backend, gen, tmp_path):
     """||NL(x + a dx) - NL(x)|| / ||a TL dx|| -> 1 in binary64."""
-    out = _run_periodic(backend, _PERIODIC_LOOP + _FD_PERIODIC, tmp_path / "p")
-    out.update(_run_specified(backend, _SPECIFIED_LOOP + _FD_SPECIFIED, tmp_path / "s"))
+    out = _run_periodic(backend, _gen(gen) + _PERIODIC_LOOP + _FD_PERIODIC, tmp_path / "p")
+    out.update(_run_specified(backend, _gen(gen) + _SPECIFIED_LOOP + _FD_SPECIFIED,
+                              tmp_path / "s"))
     assert len(out) == len(PERIODIC) + len(SPECIFIED)
     for key, rows in out.items():
         misfits = [abs(r - 1.0) for _, r in rows]
@@ -246,7 +271,7 @@ cases = {"ok": dict(MIX), "diff2": dict(MIX, diff_opt=2), "km3": dict(MIX, km_op
          "tracer": dict(MIX, tracer_opt=2), "resumed": dict(MIX), "carried": dict(MIX)}
 for key, over in cases.items():
     try:
-        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, diffusion_generation='wrf_471', terrain_opt=1, **over)
+        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, **over)
         st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))
         if key in ("resumed", "carried"):   # a restart, with or without WRF's t_init
             D.initialize_coordinate_reference(st, cfg)

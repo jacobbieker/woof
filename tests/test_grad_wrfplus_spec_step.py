@@ -73,7 +73,6 @@ def _run(backend, body, tmp_path, gen="wrf_481"):
         "    if moist:\n"
         "        over.update(moist=True, moist_adv_opt=int(moist == 2))\n"
         "    over.setdefault('mu_relax_generation', GEN)\n"
-        "    over.setdefault('diffusion_generation', 'wrf_471')\n"
         "    cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, specified=True,\n"
         "                        spec_zone=1, relax_zone=relax, spec_bdy_width=relax + 1, **over)\n"
         "    jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing='ij')\n"
@@ -548,7 +547,7 @@ cfg, state = build(0, times=(0.0, 6.0))
 refuse("last_end", lambda: M.step_geometries(state, cfg, 2))
 cfg, state = build(0, times=(0.0, 6.0, 3600.0))
 refuse("next_start", lambda: M.step_geometries(state, cfg, 2))
-cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, diffusion_generation='wrf_471', terrain_opt=1, open_x=True)
+cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, open_x=True)
 refuse("open", lambda: M.step_geometries(H.make_state(cfg, 1, geography=H.neutral_geography(cfg)), cfg, 1))
 ''', tmp_path)
     assert "without attached tables" in out["bare"], out

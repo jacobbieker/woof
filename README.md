@@ -863,6 +863,13 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  The WRFPLUS TL/AD follows both diffusion generations: at `"wrf_481"` its
+  diff_opt 1 v row carries the column mass, as the primal's does. WRFPLUS
+  4.8.1 did not update its own `horizontal_diffusion` TL/AD, so this is the
+  derivative of woof's primal. km_opt 5 stays outside the TL/AD, which
+  refuses the TKE scalar. The TL/AD no longer refuses any 4.8.1 generation;
+  `boulac_generation` never reaches it, because it refuses PBL schemes and
+  `physics = "wrfplus"` swaps them for WRFPLUS's surface drag.
   Radiation and solar have no 4.8.1 change: the radiation driver and every
   scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
   (the default) is the 4.8.1 code. The only exception is a tile-padding
