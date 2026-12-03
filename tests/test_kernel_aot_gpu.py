@@ -1,7 +1,10 @@
 """Real cubin load, template alias preservation, and source-change fallback."""
 import pytest
 
-pytestmark = pytest.mark.gpu
+from woof.kernel_aot import _facade_backend
+
+pytestmark = [pytest.mark.gpu, pytest.mark.skipif(
+    _facade_backend(), reason="needs real CuPy and NVRTC (the Metal and host backends front cupy with a facade that compiles no CUDA)")]
 
 
 def test_real_cupy_bridge_preserves_template_name_mapping(tmp_path, monkeypatch):

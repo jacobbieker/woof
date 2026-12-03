@@ -213,6 +213,7 @@ def test_static_capture_precedes_raw_pack_lookup_and_recording(compiler, tmp_pat
     assert not compiler.calls and not aot._RECORDED and not kernel_plan._flight
 
 
+@pytest.mark.skipif(aot._facade_backend(), reason="the real Pack resolves its rows only behind real CuPy; the Metal and host backends front cupy with a facade")
 @pytest.mark.parametrize("schedule", ["recorded_plan", "static_ahead"])
 @pytest.mark.parametrize("pack_case", ["valid", "metadata_mismatch", "corrupt_image"])
 def test_plan_aot_hint_uses_real_pack_validation_and_single_flight(
