@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6903,
+  "site_count": 6905,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6836
+    "prose": 6838
   },
   "sites": [
     {
@@ -23618,6 +23618,28 @@
       "kind": "prose",
       "anchor": "assert not any(\"ftz=true\" in x for x in kernels.module_options(\"pxlsm\"))",
       "anchor_sha256": "ac02f2c000259380276e671f30a0fddade06636d574e41e8bf75dd638b564bd4",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_pxsfclay_integration.py",
+      "line": 184,
+      "kind": "prose",
+      "anchor": "# The default-mode build keeps FTZ off like every other PBL unit",
+      "anchor_sha256": "6f375ac6af64d1465bffc2cf6e91999ba78557e99733bcebef9165577a134476",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_pxsfclay_integration.py",
+      "line": 186,
+      "kind": "prose",
+      "anchor": "assert module_options(\"pxsfclay\") == MODULE_OPTIONS + (\"--ftz=false\",)",
+      "anchor_sha256": "cb50c09b2d3e1faf297d72bba1649d0517423a798554e5787f73294418d22d15",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
