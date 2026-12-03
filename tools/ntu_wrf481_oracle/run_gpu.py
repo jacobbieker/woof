@@ -16,8 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ntu_wrf461_oracle"))
-from run_gpu import ENGINE, MASS, OUT  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.ntu_wrf461_oracle.run_gpu import ENGINE, MASS, OUT  # noqa: E402
 
 SURFACE = ("rainnc", "rainncv", "snownc", "snowncv", "graupelnc",
            "graupelncv", "hailnc", "hailncv", "sr")
