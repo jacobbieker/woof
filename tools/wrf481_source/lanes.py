@@ -282,6 +282,10 @@ _START = re.compile(
 _END = re.compile(r"^\s*END\s*(SUBROUTINE|FUNCTION)\b", re.I)
 _WORD = re.compile(r"[A-Za-z_]\w*")
 _SOURCE_SUFFIXES = (".F", ".F90", ".f90", ".inc", ".h")
+#: 4.8.1's physics submodules carry an MPAS driver beside the WRF one
+#: (phys/GFL/MPAS, phys/MYNN-EDMF/MPAS, phys/MYNN-SFC/MPAS).  The WRF build
+#: compiles only the WRF side, so the MPAS side is no routine a lane runs.
+_MPAS_ONLY = re.compile(r"^phys/[^/]+/MPAS/")
 
 
 def _code(line: str) -> str:
@@ -374,7 +378,7 @@ class TreeIndex:
             for path in sorted((tree / top).rglob("*")):
                 rel = path.relative_to(tree).as_posix()
                 if (not path.is_file() or path.suffix not in _SOURCE_SUFFIXES
-                        or rel.startswith(EXCLUDED)):
+                        or rel.startswith(EXCLUDED) or _MPAS_ONLY.match(rel)):
                     continue
                 text = _read(path)
                 kinds: dict[str, str] = {}
@@ -639,6 +643,24 @@ def _code_sha(index: TreeIndex, hit: str) -> str | None:
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")
 
+ABSENT_481_HOLD = ("a WRF source path it pins is absent at 4.8.1, so nothing "
+                   "shows its words carry to 4.8.1")
+LANE_PIN_HOLD = ("its own SOURCES*.sha256 pins a cited file to bytes other "
+                 "than the pin tree's, so the ledger compared a tree the "
+                 "lane's build would refuse")
+
+
+def lane_source_pins(lane: str) -> dict[str, str]:
+    """The digests a lane's build enforces: its SOURCES*.sha256 files."""
+    pins = {}
+    for path in sorted((ROOT / lane).glob("SOURCES*.sha256")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                pins[parts[1].lstrip("*")] = parts[0]
+    return pins
+
+
 WHOLE_MODEL_SEEDS = {"wrf_init", "wrf_run", "integrate", "solve_interface",
                      "start_domain", "med_initialdata_input"}
 
@@ -662,12 +684,15 @@ def build(trees: dict[str, Path]) -> dict:
         words = lane_words(lane)
         old_tree, new_tree = trees[pin], trees["4.8.1"]
         files = {}
+        enforced = lane_source_pins(lane)
         for rel in [*cited_paths((lane,)), *EXTRA_CITED.get(lane, ())]:
             old, new = old_tree / rel, new_tree / rel
             sha_old, sha_new = _sha(old), _sha(new)
             if sha_old is None and sha_new is None:
                 continue
             row = {"sha256_pin": sha_old, "sha256_v4.8.1": sha_new}
+            if enforced.get(rel, sha_old) != sha_old:
+                row["sha256_lane_sources"] = enforced[rel]
             if sha_old != sha_new:
                 row["delta"] = (file_delta(old, new) if rel.endswith(_SOURCE_SUFFIXES)
                                 else "not Fortran: compared as bytes only")
@@ -693,7 +718,11 @@ def build(trees: dict[str, Path]) -> dict:
                  if hits.get(hit) == spec["hit"]
                  and _code_sha(index["4.8.1"], hit) == spec["code_sha256_481"]}
         hits = {hit: why for hit, why in hits.items() if hit not in inert}
-        hold = FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
+        hold = (FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
+                or (ABSENT_481_HOLD if any(row["sha256_v4.8.1"] is None
+                                           for row in files.values()) else None)
+                or (LANE_PIN_HOLD if any("sha256_lane_sources" in row
+                                         for row in files.values()) else None))
         if lane in BUILT_481:
             verdict, hold = "built 4.8.1", None
         else:
