@@ -91,3 +91,13 @@ def test_the_suite_qv_row_reaches_the_moist_heat():
     mesh, driver, _ = case.build(2, 1.0, nz=10, ztop=50.0, dt=0.2, sub_steps=4)
     obstacles.attach(driver, heat_tests._heat_settings(), heat_tests._column(mesh, 7, 20.0), qv_index=0)
     heat_tests.moist_heat_check(mesh, driver)
+
+
+def test_the_iau_stage_density_wrapper_carries_the_obstacles_only_over_the_shared_loop():
+    from woof.hex.cuda_driver import CudaDryDycoreDriver
+    from woof.hex.cuda_driver_rrfs import CudaRRFSDycoreDriver
+    from woof.hex.mpasphys.runtime_v842 import with_stage_density
+    wrapped = with_stage_density(CudaDryDycoreDriver)
+    assert wrapped.obstacles_subcycle and wrapped.obstacles_heat_subcycle
+    rrfs = with_stage_density(CudaRRFSDycoreDriver)
+    assert not rrfs.obstacles_subcycle and not rrfs.obstacles_heat_subcycle

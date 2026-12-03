@@ -810,6 +810,12 @@ def with_stage_density(base):
                     state=state, saved=kwargs['time_level_one'], diagnostics=kwargs['initial_diagnostics'])
             return super()._advance_dynamics_subcycle_v841(state, **kwargs)
 
+    # It hands the subcycle to the base class's stage loop, so the obstacle terms (woof.hex.obstacles.refuse_driver)
+    # run wherever the base class carries them.
+    from ..cuda_driver import CudaDryDycoreDriver
+    shared = base._advance_dynamics_subcycle_v841 is CudaDryDycoreDriver._advance_dynamics_subcycle_v841
+    StageDensityDycore.obstacles_subcycle = shared or getattr(base, 'obstacles_subcycle', False)
+    StageDensityDycore.obstacles_heat_subcycle = shared or getattr(base, 'obstacles_heat_subcycle', False)
     StageDensityDycore.__name__ = StageDensityDycore.__qualname__ = base.__name__ + 'StageDensity'
     return StageDensityDycore
 

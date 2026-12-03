@@ -735,9 +735,12 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
     heat_cells = None
     if settings.obstacle_heat_opt:
         from .cuda_driver import CudaDryDycoreDriver
-        if type(driver)._advance_dynamics_subcycle_v841 is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841:
+        if (type(driver)._advance_dynamics_subcycle_v841
+                is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841
+                and not getattr(type(driver), "obstacles_heat_subcycle", False)):
             # A dycore with its own stage loop may carry the momentum terms (obstacles_subcycle) but not the
-            # heat hook, which sits in the shared loop's theta tendency.
+            # heat hook, which sits in the shared loop's theta tendency; one that runs the shared loop
+            # declares obstacles_heat_subcycle.
             raise ValueError(f"obstacle_heat_opt: the {type(driver).__name__} dycore runs its own RK stage loop, "
                              "which does not carry the obstacle heat; run the MPAS-A dycore")
         heat_cells = build_heat_cells(mesh, morph, settings)
