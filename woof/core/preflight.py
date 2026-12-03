@@ -7426,6 +7426,9 @@ def scratch_slot_registry(cfg: RunConfig, *,
                      ieva_mut_old=s2, ieva_mut_new=s2)
     # advection.py:161-163.
     slots.update(adv_ru=xs, adv_rv=ys, adv_rw=fl)
+    # ieva.py:stage_face_masses: the stage face column masses
+    # (stage_mass_faces[_wrf] writes every face of both).
+    slots.update(rk_stage_mux=(ny, nx + 1), rk_stage_muy=(ny + 1, nx))
     # Acoustic coefficients also stage horizontal w diffusion primitives.
     # Diffusion completes before calc_coefs rewrites every consumed element.
     slots.update(acoustic_mu_pp_old=s2, acoustic_th_pp_old=m,
@@ -8721,6 +8724,12 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
         ("adv_ru", "adv_rv", "adv_rw"), "write_before_read",
         "woof/core/advection.py:161-180",
         "the advection-only path fills all three flux arrays before launch"),
+    ScratchSlotLifetime(
+        ("rk_stage_mux", "rk_stage_muy"), "write_before_read",
+        "woof/core/ieva.py:stage_face_masses; woof/core/state.py:"
+        "stage_mass_faces_device",
+        "one stage_mass_faces[_wrf] launch writes every face of both "
+        "before each consumer's launch reads them"),
     ScratchSlotLifetime(
         ("acoustic_mu_pp_old", "acoustic_th_pp_old", "acoustic_c2a",
          "acoustic_a", "acoustic_alpha", "acoustic_gamma", "acoustic_mudf",

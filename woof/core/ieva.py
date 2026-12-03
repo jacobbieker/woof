@@ -188,13 +188,28 @@ def split_omega(state, cfg, ww, u, v, mut, dt: float):
     return wwE, wwI
 
 
+def _stage_face_buffers(state, mu):
+    """The resident ``(mux, muy)`` the face kernel writes, or None."""
+    scratch = getattr(state, "scratch", None)
+    if scratch is None or isinstance(mu, np.ndarray) or mu.ndim != 2:
+        return None
+    ny, nx = mu.shape
+    return (scratch((ny, nx + 1), "rk_stage_mux"),
+            scratch((ny + 1, nx), "rk_stage_muy"))
+
+
 def stage_face_masses(state, cfg, mu):
-    """The stage face column masses ``stage_fluxes`` couples ru/rv with."""
+    """The stage face column masses ``stage_fluxes`` couples ru/rv with.
+
+    The device route writes the state's ``rk_stage_mux``/``_muy`` slots,
+    so a result is valid until the next call on the same state; every
+    consumer launches on it at once."""
     if WRF_EXACT:
         # calc_mu_uv adds the two perturbations before the two base words.
         mp, mb = state.mup, state.mub2d
         faces = stage_mass_faces_device(mp, not _periodic_x(cfg),
-                                        not _periodic_y(cfg), base=mb)
+                                        not _periodic_y(cfg), base=mb,
+                                        out=_stage_face_buffers(state, mp))
         if faces is not None:
             return faces
         mux0 = DTYPE(0.5) * (((mp + cp.roll(mp, 1, axis=1)) + mb)
@@ -213,7 +228,8 @@ def stage_face_masses(state, cfg, mu):
                 muy[face] = DTYPE(0.5) * (((m + m) + b) + b)
         return mux, muy
     faces = stage_mass_faces_device(mu, not _periodic_x(cfg),
-                                    not _periodic_y(cfg))
+                                    not _periodic_y(cfg),
+                                    out=_stage_face_buffers(state, mu))
     if faces is not None:
         return faces
     mux = mu_at_u_faces(mu)

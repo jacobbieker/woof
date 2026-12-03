@@ -959,6 +959,8 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # two (ny, nx + 1) / (ny + 1, nx) float32 face outputs of the one
     # stage_mass_faces[_wrf] launch, per call, replacing the roll/
     # concatenate chain's temporaries.  Bound: two surface face arrays.
+    # The forecast route (ieva.stage_face_masses) hands it the state's
+    # rk_stage_mux/_muy scratch slots, so only direct calls allocate.
     'woof/core/state.py': {
         '_mass_faces_device': 1, 'stage_mass_faces_device': 2,
     },

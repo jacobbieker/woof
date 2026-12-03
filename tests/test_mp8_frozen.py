@@ -2707,6 +2707,8 @@ SCRATCH_SLOT_REGISTRY_MP8 = {
     'rk_ru_m': (4, 6, 9),
     'rk_rv': (4, 7, 8),
     'rk_rv_m': (4, 7, 8),
+    'rk_stage_mux': (6, 9),
+    'rk_stage_muy': (7, 8),
     'rk_ww': (5, 6, 8),
     'rk_ww_m': (5, 6, 8),
 }
@@ -2741,7 +2743,7 @@ STATE_ARRAY_SHAPES_DIGEST = (
 # (rows, nz, ny, nx), neither aliased; every existing slot keeps its shape.
 # Was e1d103fd.
 SCRATCH_SLOT_REGISTRY_DIGEST = (
-    '9586ee71d7b25bb4705f84820df2f5a0d672729a76f1e716629c9a74816fbe14')
+    'e865ae4e973b0e91249734ff9ddeb71034ef32e16321c713a3dc3beba60186d1')
 ORACLE_FIXTURE_COUNT = 92
 #: RE-PINNED with the corrected oracle, not with an edit.  The Thompson
 #: oracle lane found that five committed fixtures were the output of a

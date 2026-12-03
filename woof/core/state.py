@@ -432,7 +432,8 @@ def _mass_faces_device(mu, *, yface):
     return out
 
 
-def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None):
+def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None,
+                            out=None):
     """``(mu_at_u_faces(mu), mu_at_v_faces(mu))`` with, on a bounded axis,
     the two boundary faces set to the boundary cell's mass, in one launch
     (face_mass.cu stage_mass_faces; the same words as the two averaging
@@ -442,6 +443,10 @@ def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None):
     and the faces are ``0.5*(((mp + mp') + mb) + mb')`` with
     ``0.5*(((m + m) + b) + b)`` on the bounded faces (stage_mass_faces_wrf,
     the words of ieva.stage_face_masses' roll/concatenate chain).
+
+    ``out`` is an optional ``(mux, muy)`` pair of resident float32 buffers
+    the kernel writes in full (every face of both), in place of two fresh
+    arrays per call.
 
     None for an operand the kernel does not take; the caller then builds
     the faces itself."""
@@ -454,8 +459,11 @@ def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None):
         return None
     from woof.core.kernels import get_kernel
     ny, nx = mu.shape
-    mux = cp.empty((ny, nx + 1), dtype=mu.dtype)
-    muy = cp.empty((ny + 1, nx), dtype=mu.dtype)
+    if out is None:
+        mux = cp.empty((ny, nx + 1), dtype=mu.dtype)
+        muy = cp.empty((ny + 1, nx), dtype=mu.dtype)
+    else:
+        mux, muy = out
     total = mux.size + muy.size
     tail = (mux, muy, np.int32(ny), np.int32(nx), np.int32(bool(edge_x)),
             np.int32(bool(edge_y)))
