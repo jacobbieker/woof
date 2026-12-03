@@ -160,7 +160,7 @@ F3_LANES = {
 #: WRF-4.8.0-PLAN.md, as that table lists them, but for the BouLac 4.6.1
 #: and k-epsilon 4.7.1 lanes, which carry 4.8.1 records and so pin 4.8.1.  4.8.1 changes BouLac and
 #: k-epsilon (P1, P2, ported in P5a), Shin-Hong (P3, ported in P5b) and KIM
-#: GWD (P4).
+#: GWD (P4, ported in P5c).
 F4_LANES = {
     "tools/acm2_wrf461_oracle": "4.6.1",
     # Records both releases since P5a (boulac/wrf481, change P1).
@@ -170,7 +170,8 @@ F4_LANES = {
     "tools/gbmpbl_wrf461_oracle": "4.6.1",
     "tools/gsl_drag_wrf461_oracle": "4.6.1",
     "tools/gwdo_kim_wrf461_oracle": "4.6.1",
-    "tools/gwdo_kim_wrf480_oracle": "4.8.0",
+    # Records 4.8.1 as well since P5c (gwdo-kim480-wrf481-*, change P4).
+    "tools/gwdo_kim_wrf480_oracle": "4.8.1",
     "tools/idealscm_wrf471_oracle": "4.7.1",
     "tools/keps_wrf461_oracle": "4.6.1",
     # Records both releases since P5a (wrf481.sh, change P2).
@@ -485,6 +486,12 @@ BUILT_481 = {
                                 "wrf.exe's own bl_shinhong and module_bl_shinhong "
                                 "objects on the same 1,161 columns, beside the "
                                 "4.8.0 ones (P5b, P3)",
+    "tools/gwdo_kim_wrf480_oracle": "a WRF 4.8.1 record (gwdo_kim480/"
+                                    "gwdo-kim480-wrf481-*, build481.sh) from "
+                                    "the strict 4.8.1 build's own bl_gwdo "
+                                    "code and module_bl_gwdo object on the "
+                                    "same columns, beside the 4.8.0 ones "
+                                    "(P5c, P4)",
     "tools/wrf480_solar_replay": "the same calls through the radconst and "
                                  "calc_coszen object code of the strict "
                                  "WRF 4.8.1 serial build (P2, S13 carried "

@@ -209,14 +209,23 @@ def wrf_reference_receipt(cfg) -> dict:
 #: divides by 5.), and P7 (bl_fogdes's upwind settling flux) is
 #: ``fogdes_version``, default ``"wrf_481"``.  P3 (the Shin-Hong
 #: stratocumulus-top and velocity-scale revision) is ``shinhong_version``,
-#: default ``"wrf_481"``.
+#: default ``"wrf_481"``.  P4 (MMM-physics 20261118's KIM drag: no ELVMAX
+#: <= 50 m drag-off test, the nonhydrostatic factor from the orography's
+#: half width, clipped at -1) is ``gwdo_version = "wrf_481"``, opt-in like
+#: ``"wrf_480"`` (the engine default stays ``"wrf_471"`` until the static
+#: ELVMAX producer lands); a 4.8.1 namelist with gwd_opt = 1 imports it.
+#: P13 (the SFCLAY/SFCLAYREV sea-ice wrappers start the open-water call
+#: from the pre-wrapper USTM and always blend it) needs no engine change:
+#: the wrapper port (woof.core.noah_fractional_seaice.mm5) already copies
+#: every carrier, USTM included, into its ``*_sea`` hold before the ice
+#: call and blends USTM after the open-water call.  4.7.1 and 4.8.0 read
+#: USTM_SEA before assigning it (tools/sfc_irr_seaice_wrf471/README.md),
+#: so only 4.8.1's form is defined.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
-    "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
     "P8": "NSSL two-moment microphysics (P3b)",
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
-    "P13": "fractional sea-ice surface-layer USTM (P5c)",
     "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
              "wet scavenging density, volcanic emissions (P8)",
 }

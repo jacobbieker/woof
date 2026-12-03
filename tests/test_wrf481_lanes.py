@@ -101,17 +101,18 @@ def test_the_radiation_lanes_hold_only_for_the_older_sun_or_the_guards():
 def test_the_pbl_lanes_hold_the_schemes_481_changed():
     # F4: 4.8.1 changes BouLac and k-epsilon (P1, P2: their 4.8.1 records
     # make boulac_wrf461 and keps_wrf471 built), Shin-Hong (P3: its 4.8.1
-    # record makes shinhong480_oracle built) and KIM GWD (P4).  The older-generation referees of those schemes stay held.
+    # record makes shinhong480_oracle built) and KIM GWD (P4: its 4.8.1
+    # record makes gwdo_kim_wrf480_oracle built).  The older-generation
+    # referees of those schemes stay held.
     for lane in lanes.F4_LANES:
         assert LEDGER[lane]["family"] == "F4", lane
     for lane in ("tools/boulac_wrf461_oracle", "tools/keps_wrf471_oracle",
-                 "tools/shinhong480_oracle"):
+                 "tools/shinhong480_oracle", "tools/gwdo_kim_wrf480_oracle"):
         assert LEDGER[lane]["verdict"] == "built 4.8.1", lane
     for lane, hit in (
             ("tools/boulac_wrf471_oracle", "phys/module_bl_boulac.F:dissip_bougeault"),
             ("tools/keps_wrf461_oracle", "phys/module_bl_keps.F:length_bougeault"),
-            ("tools/shinhong_wrf461_oracle", "phys/module_bl_shinhong.F:mixlen"),
-            ("tools/gwdo_kim_wrf480_oracle", "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run")):
+            ("tools/shinhong_wrf461_oracle", "phys/module_bl_shinhong.F:mixlen")):
         assert LEDGER[lane]["verdict"] == "held", lane
         assert hit in LEDGER[lane]["exercised_changed_routines"], lane
     # w_damp reaches the file's module-level delta only through the word
@@ -122,7 +123,7 @@ def test_the_pbl_lanes_hold_the_schemes_481_changed():
     counts = {}
     for lane in lanes.F4_LANES:
         counts[LEDGER[lane]["verdict"]] = counts.get(LEDGER[lane]["verdict"], 0) + 1
-    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 3, "held": 28}  # README
+    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 4, "held": 27}  # README
 
 
 def test_the_fire_and_diagnostics_lanes_hold_what_481_changed():

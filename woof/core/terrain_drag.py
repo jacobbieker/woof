@@ -22,7 +22,9 @@ Three WRF options, all off by default:
 
   - 1 -- the KIM orographic gravity-wave drag with flow blocking
     (``module_bl_gwdo.F`` -> ``bl_gwdo_run``), in two generations chosen by
-    ``gwdo_version``: ``"wrf_480"`` (the default) is WRF v4.8.0's revision
+    ``gwdo_version``: ``"wrf_481"`` is WRF v4.8.1's (no ELVMAX <= 50 m
+    drag-off test; the nonhydrostatic factor from the orography's half
+    width, clipped at -1), ``"wrf_480"`` (the default) is WRF v4.8.0's revision
     (Hong et al. 2025, Koo and Hong 2025, the nonhydrostatic factor of Xu
     et al. 2024), which also reads ELVMAX, the maximum sub-grid orographic
     height, and the ``gwd_dx_factor``/``gwd_if_nonhyd`` keys;
@@ -69,9 +71,15 @@ TOPO_WIND_OPTIONS = (0, 1, 2)
 #: nEdgesOnCell) for LAP_HGT: :func:`topo_wind_coefficients`.
 MESH_NEIGHBOURS_KEYS = ("CELLS_ON_CELL", "N_EDGES_ON_CELL")
 GWD_OPTIONS = (0, 1, 3)
-#: gwd_opt = 1 generations: WRF v4.8.0's revised KIM drag (the default) and
-#: the WRF v4.6.1/v4.7.1 scheme (bl_gwdo.F90 is byte-identical in the two).
-GWDO_VERSIONS = ("wrf_480", "wrf_471")
+#: gwd_opt = 1 generations: WRF v4.8.1's KIM drag (MMM-physics 20261118: no
+#: ELVMAX <= 50 m drag-off test, the nonhydrostatic factor from the half
+#: width of the sub-grid orography, clipped at -1), WRF v4.8.0's revised
+#: KIM drag (the default of this module) and the WRF v4.6.1/v4.7.1 scheme
+#: (bl_gwdo.F90 is byte-identical in the two).  wrf_481 and wrf_480 share
+#: kernels/terrain_drag_gwdo480.cu (GWDO480_WRF481 selects 4.8.1).
+GWDO_VERSIONS = ("wrf_481", "wrf_480", "wrf_471")
+#: Bit 1 of gwdo480_column's ``if_nonhyd`` word: WRF v4.8.1's statements.
+GWDO480_WRF481 = 2
 DEFAULT_GWDO_VERSION = "wrf_480"
 #: WRF v4.8.0 Registry.EM_COMMON:2902-2903 defaults.
 DEFAULT_GWD_DX_FACTOR = 2.0
@@ -414,20 +422,23 @@ def launch_gwdo(atmosphere: Mapping[str, object], du, dv, *, var, con, oa,
     callers keep the scheme they were proven on) runs WRF v4.6.1/v4.7.1's
     scheme; ``"wrf_480"`` runs WRF v4.8.0's, which also reads ``omax``
     (ELVMAX, (ny, nx), metres above sea level), ``dx_factor``
-    (gwd_dx_factor) and ``if_nonhyd`` (gwd_if_nonhyd).
+    (gwd_dx_factor) and ``if_nonhyd`` (gwd_if_nonhyd); ``"wrf_481"`` runs
+    WRF v4.8.1's, which reads the same fields.
     """
     gwdo_version, dx_factor, if_nonhyd = gwdo_options(
         gwdo_version=gwdo_version, dx_factor=dx_factor, if_nonhyd=if_nonhyd)
-    if gwdo_version == "wrf_480":
+    if gwdo_version != "wrf_471":
         if omax is None:
             raise ValueError(
-                "gwdo_version = 'wrf_480' reads ELVMAX (omax): without it "
-                "WRF v4.8.0 turns the drag off on every column (omax <= "
-                "50 m), so the field is required")
+                f"gwdo_version = {gwdo_version!r} reads ELVMAX (omax): "
+                "without it WRF v4.8.0 turns the drag off on every column "
+                "(omax <= 50 m) and WRF v4.8.1 sets its blocking levels "
+                "from zero heights, so the field is required")
         _launch_gwdo480(atmosphere, du, dv, var=var, con=con, oa=oa, ol=ol,
                         omax=omax, sina=sina, cosa=cosa, dx=dx, dt=dt,
                         dx_factor=dx_factor, if_nonhyd=if_nonhyd,
-                        diagnostics=diagnostics)
+                        diagnostics=diagnostics,
+                        wrf481=gwdo_version == "wrf_481")
         return
     import cupy as cp
 
@@ -461,8 +472,10 @@ def launch_gwdo(atmosphere: Mapping[str, object], du, dv, *, var, con, oa,
 
 
 def _launch_gwdo480(atmosphere, du, dv, *, var, con, oa, ol, omax, sina,
-                    cosa, dx, dt, dx_factor, if_nonhyd, diagnostics):
-    """WRF v4.8.0 gwd_opt = 1 (kernels/terrain_drag_gwdo480.cu)."""
+                    cosa, dx, dt, dx_factor, if_nonhyd, diagnostics,
+                    wrf481=False):
+    """WRF v4.8.0 (or, with ``wrf481``, v4.8.1) gwd_opt = 1
+    (kernels/terrain_drag_gwdo480.cu)."""
     import cupy as cp
 
     nz, ny, nx = du.shape
@@ -495,7 +508,8 @@ def _launch_gwdo480(atmosphere, du, dv, *, var, con, oa, ol, omax, sina,
          dtx if dtx is not None else _NULL, dty if dty is not None else _NULL,
          dsx if dsx is not None else _NULL, dsy if dsy is not None else _NULL,
          np.float32(dx), np.float32(dt), np.float32(dx_factor),
-         np.int32(1 if if_nonhyd else 0), _G, _CP, _R_D, _EP_1, _PI,
+         np.int32((1 if if_nonhyd else 0)
+                  | (GWDO480_WRF481 if wrf481 else 0)), _G, _CP, _R_D, _EP_1, _PI,
          np.int32(nz), np.int32(ny), np.int32(nx)))
     if diagnostics is not None:
         diagnostics.update(DTAUX3D=dtx, DTAUY3D=dty, DUSFCG=dsx, DVSFCG=dsy)

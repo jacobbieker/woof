@@ -267,7 +267,7 @@ class GeogSelection:
     orographic: tuple[str, ...] = ()
     #: The optional WPS depth dataset selected by the lake physics settings.
     lake_depth: bool = False
-    #: WRF v4.8.0's gwd_opt = 1 (gwdo_version "wrf_480"): ELVMAX and the VAR/CON/OA/OL statistics as WPS v4.8's
+    #: WRF v4.8.0's gwd_opt = 1 (gwdo_version "wrf_480"/"wrf_481"): ELVMAX and the VAR/CON/OA/OL statistics as WPS v4.8's
     #: util/compute_gwdo.py writes them (WPS PR #281; :func:`woof.static.orographic.build_gwdo_480_fields`).
     gwdo_480: bool = False
     #: A published static file the configuration takes its geography from

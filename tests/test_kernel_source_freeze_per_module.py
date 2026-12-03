@@ -1136,9 +1136,12 @@ BASELINE_PINNED: dict[str, str] = {
     # gwd_if_nonhyd, per-level limiters), compiled after terrain_drag.cu in
     # its own unit (woof/core/terrain_drag.py _gwdo480_module).  0 of
     # 139,841,832 words differ from the native WRF v4.8.0 strict referee's
-    # objects (tests/test_gwdo_kim_wrf480_parity.py).
+    # objects (tests/test_gwdo_kim_wrf480_parity.py).  Re-pinned wrf481-p5c:
+    # gwdo_version = "wrf_481" (bit 1 of if_nonhyd) adds WRF v4.8.1's
+    # statements (no omax <= 50 m drag-off test, the half-width Froude
+    # number, the -1 clip); 0 differing words against native 4.8.1 and 4.8.0.
     "terrain_drag_gwdo480":
-        '1fe0f01ccf3b9258a403fb52ac2062f64bc23d7916fa8b234063bc1a42507fe6',
+        'f93e667c526a492f4d30539131508501b798547c6b38faa23d6397ee75d7c2aa',
 
     # ebcf4edd2 development branch: the BEP column (sf_urban_physics=2)
     # (tests/test_urban_bep_wrf471_parity.py)
