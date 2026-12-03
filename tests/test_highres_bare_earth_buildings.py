@@ -143,3 +143,40 @@ def test_only_surface_models_carry_the_flag():
                                  "srtm-gl1", "gem15-dtm", "gem15-dsm")
                if terrain_source_coverage(name).surface_model}
     assert flagged == {"copernicus-dem-glo30", "srtm-gl1", "gem15-dsm"}
+
+
+def test_a_root_check_ignores_the_nests_bare_earth_rows():
+    """A declared terrain-only block was refused on the root ("prepared statics
+    do not bind the requested high-resolution settings") because the receipt
+    records the whole tree's bare-earth rows and the root-only sealed echo
+    holds none."""
+    from woof.static.highres_production import (
+        parse_static_table, prepared_highres_settings_match)
+    config = parse_static_table({"highres": {"enabled": True, "fields": "terrain", "cache_root": "/tmp/hr"}},
+                                source="t", base_dir=".")
+    recorded = dict(config.echo(), bare_earth_domains=[[4, "it resolves buildings (obstacle_opt)"]])
+    assert not prepared_highres_settings_match(recorded, config)  # whole echo: unchanged law
+    assert prepared_highres_settings_match(recorded, config, 1)
+    # The domain's own row is still an operand.
+    own = dict(config.echo(), bare_earth_domains=[[1, "it resolves buildings (obstacle_opt)"]])
+    assert not prepared_highres_settings_match(own, config, 1)
+    assert prepared_highres_settings_match(
+        own, replace(config, bare_earth=((1, "it resolves buildings (obstacle_opt)"),)), 1)
+
+
+def test_a_wcs_refusal_body_reaches_the_download_message(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    from woof.static import highres_fetch
+
+    body = (b'<?xml version="1.0"?><ows:ExceptionReport><ows:Exception exceptionCode="InvalidSubsetting">'
+            b'<ows:ExceptionText>Subset out of range</ows:ExceptionText></ows:Exception></ows:ExceptionReport>')
+
+    def refuse(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        highres_fetch._default_urlopen("https://example.invalid/wcs", 0)
+    assert highres_fetch._network_reason(caught.value) == "HTTP 400 (Subset out of range)"

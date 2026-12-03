@@ -66,7 +66,9 @@ pixi run doctor
 ```
 
 The default Pixi environment installs this checkout in editable mode with the
-`all-cu13` extra. CUDA 12 is an explicit choice:
+`all-host` extra: `all-cu13` on Linux, `all-mlx` (the Metal backend) on Apple
+silicon (macOS 14+), where `pixi install` works the same way. CUDA 12 is an
+explicit choice:
 
 ```bash
 pixi install -e cuda12
@@ -902,6 +904,36 @@ Notes on the 1.1.7 sync:
   ice), both generations are word-exact on the host, CUDA and Metal
   (`tools/ruc_wrf461_oracle/build_wrf481.sh`,
   `tests/test_ruc_wrf481_ilnb.py`).
+  The 4.8.1 microphysics changes P10 and P11 are in. In UDM (mp_physics
+  27), the rain fall now loads every level with positive rain and writes
+  every level back after the semi-Lagrangian step, so rain below 1e-9 kg/kg
+  is no longer zeroed there. `udm_version = "wrf_481"` is the default;
+  `"wrf_480"` and `"wrf_471"` keep the older releases. In WDM7 (mp_physics
+  26), the rain fall limits each level's outflow and inflow to the mass and
+  number present, and graupel and hail wet growth now switch off their ice
+  and snow collection, using 4.8.1's new wet-growth constants.
+  `wdm7_version = "wrf_481"` is the default, and `"wrf_461"` keeps the
+  4.6.1-4.8.0 module. Namelists from older releases select the older
+  generation. This changes the words of every UDM and WDM7 run. UDM is
+  word-exact against native 4.8.1 and 4.8.0 on CUDA and Metal. WRF 4.8.1's
+  WDM7 reads wet-growth terms left over from another grid point, or never
+  set, so its output can change from one run to the next (finding FQ15).
+  WOOF computes each point's own terms. It is word-exact against native
+  4.8.1 with that one guard removed, except for one reflectivity word that
+  is NaN in WRF and -35 dBZ in WOOF; 4.6.1 has the same reflectivity word.
+  The 4.8.1 SFIRE fix P15 needs no engine change. Under
+  `fire_upwind_split = 1`, WRF 4.7.1 and 4.8.0 took the x upwind of a
+  negative x wind from the y difference (`diffRy`); 4.8.1 uses `diffRx`.
+  WOOF has always used `diffRx`, as its corrected regime referee did, so
+  the 4.7.1/4.8.0 split-advection arithmetic was never reproduced and is
+  not selectable. The SFIRE oracle now builds against byte-unmodified 4.8.1
+  (`SFIRE_WRF_RELEASE=4.8.1`): its routine corpus is word-identical to
+  4.7.1's, and its regime corpus compiles 4.8.1's own split form.
+  Of the 22 fire, wind-farm, lightning and diagnostics lanes, 7 are
+  re-pinned to 4.8.1 and the SFIRE lane counts as built. The other 14 are
+  held: the Fitch lanes keep their 4.7.1 referee, and the rest reach
+  dycore, radiation, I/O, OASIS coupler or pressure-level routines that
+  changed after their pin, or cite no WRF file the ledger can compare.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

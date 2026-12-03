@@ -2200,14 +2200,16 @@ def load_experiment(path: str | Path, *,
     source = str(authority.source)
     from woof.config import _anchor_config_file_paths
     _anchor_config_file_paths(raw.get("shared", {}), authority.source,
-                              keys=("rrtmg_smoke_manifest", "wind_farm_table", "wind_farms", "windturbines_spec"))
+                              keys=("rrtmg_smoke_manifest", "wind_farm_table", "wind_farms", "windturbines_spec",
+                                    "obstacle_file", "urban_param_file"))
     # The wind-farm files are per domain too (_DOMAIN_RUN_OVERRIDES), so a
     # [[domain]] path resolves beside the config exactly as a [shared] one.
     for table in raw.get("domain", ()) or ():
         if isinstance(table, dict):
             _anchor_config_file_paths(
                 table, authority.source,
-                keys=("wind_farm_table", "wind_farms", "windturbines_spec"))
+                keys=("wind_farm_table", "wind_farms", "windturbines_spec",
+                      "obstacle_file", "urban_param_file"))
     base_dir = Path(authority.source).parent
     experiment = build_experiment_from_config_tables(
         raw, source=source, base_dir=base_dir)

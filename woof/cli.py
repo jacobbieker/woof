@@ -1862,11 +1862,20 @@ def _dispatch_with_outputs(args) -> int:
 
         continuation = tomllib.loads(experiment.path.read_text(encoding="utf-8"))
         if "case_data" not in continuation and is_experiment_toml(experiment.path):
+            from woof.resume import prepared_resume_command
+            try:
+                located = resolve_resume_checkpoint(
+                    args.outdir, args.from_checkpoint, config=experiment.path).checkpoint
+                command = prepared_resume_command(experiment.path, args.outdir, located)
+            except ValueError as reason:
+                command = ("woof sim PREPARED_ROOT --experiment-config CONFIG --restart "
+                           f"CHECKPOINT --outdir FRESH_DIR  # {reason}")
             raise ValueError(
-                "prepared-route forecasts resume with woof go CONFIG --restart CHECKPOINT "
-                "--prepared-root PREPARED --wps-namelist NAMELIST. Use the original prepared "
-                "folder and its bound config and WPS file; resume's declared-input route "
-                "cannot reconstruct that preparation's identity.")
+                "prepared-route forecasts (domain trees, chained preparations) resume from "
+                "their prepared bundle, which resume's declared-input route cannot "
+                "reconstruct. A resume always writes a fresh run folder; the run's own "
+                "folder is never written twice.\nNext, with the checkpoint and bundle found "
+                "in this run's tree:\n  " + command)
         # Locate only; every safety property of the resume (manifest
         # validation, config/setup/physics identity, complete tree set)
         # is the run machinery's own and runs on the path set here.

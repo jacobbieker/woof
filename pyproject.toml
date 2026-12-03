@@ -55,7 +55,10 @@ gpu-cu12 = ["cupy-cuda12x[ctk]>=14.0"]
 # (1.1.6) as engine 2.9.13: NVRTC and nvJitLink stay below 13.5, which has no prebuilt kernel pack or kernel
 # row yet; without the nvJitLink line a fresh install mixed nvJitLink 13.5 with NVRTC 13.4 and the batch
 # kernels refused ("no installed nvJitLink matches NVRTC")
-gpu-cu13 = ["cupy-cuda13x[ctk]>=14.0", "nvidia-cuda-nvrtc>=13.0,<13.5", "nvidia-nvjitlink>=13.0,<13.5"]
+# No CUDA on macOS: the markers let [all-host] resolve on Apple silicon.
+gpu-cu13 = ["cupy-cuda13x[ctk]>=14.0; sys_platform != 'darwin'",
+            "nvidia-cuda-nvrtc>=13.0,<13.5; sys_platform != 'darwin'",
+            "nvidia-nvjitlink>=13.0,<13.5; sys_platform != 'darwin'"]
 gpu = ["recast-woof[gpu-cu13]"]
 # Apple-silicon GPU through MLX (Metal); the forecast's cupy calls run on a
 # facade over mlx.core (woof.backend), its kernels translated to Metal.
@@ -98,6 +101,10 @@ all-cu13 = ["recast-woof[gpu-cu13]", "recast-woof[render]", "recast-woof[obs]",
 all-mlx = ["recast-woof[gpu-mlx]", "recast-woof[render]", "recast-woof[obs]",
            "recast-woof[geog]"]
 all = ["recast-woof[all-cu13]"]
+# The host's own GPU stack: CUDA 13 on Linux, MLX (Metal) on Apple silicon.
+# The default Pixi environments install this, so one entry serves both hosts.
+all-host = ["recast-woof[all-cu13]; sys_platform == 'linux'",
+            "recast-woof[all-mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 # (1.1.7) gpuwm-hex 0.6.1's `ad` extra, for the WOOF-HEX-A derivative commands (`woof hex tangent`, `adjoint-test`,
 # `sensitivity`, `param-grad`): the CuPy and CUDA toolkit versions the examples' recorded plans replay, and CUPTI and
 # the CUDA runtime headers the recorder builds against.  Python 3.14, in an environment of its own: it brings
@@ -300,26 +307,38 @@ pyproj = ">=3.6"
 icechunk = "*"
 pyarrow = ">=15"
 
-# CuPy wheels exist for Linux only; the CUDA environments stay there.
-[tool.pixi.feature.cu12]
-platforms = ["linux-64"]
+# The GPU feature behind the default environments: CUDA 13 on Linux, MLX
+# (Metal) on Apple silicon, so a bare `pixi install` works on either host.
+[tool.pixi.feature.gpu]
+platforms = ["linux-64", "osx-arm64-macos-14-0"]
 
-[tool.pixi.feature.cu13]
-platforms = ["linux-64"]
-
-[tool.pixi.feature.mlx]
-platforms = ["osx-arm64-macos-14-0"]
+[tool.pixi.feature.gpu.pypi-dependencies]
+recast-woof = { path = ".", editable = true, extras = ["all-host", "dev"] }
 
 # The facade backend owns `import cupy` in every process of the environment
 # (woof/backend/startup/sitecustomize.py).  The cpu environment gains the
 # same activation when the cpu facade backend lands.
-[tool.pixi.feature.mlx.activation.env]
+[tool.pixi.feature.gpu.target.osx-arm64-macos-14-0.activation.env]
 WOOF_BACKEND = "mlx"
 PYTHONPATH = "$PIXI_PROJECT_ROOT/woof/backend/startup"
 
 # netCDF4 publishes no cp314 macOS wheel; conda-forge's satisfies the pin.
-[tool.pixi.feature.mlx.dependencies]
+[tool.pixi.feature.gpu.target.osx-arm64-macos-14-0.dependencies]
 netcdf4 = ">=1.6"
+
+[tool.pixi.feature.gpu.target.osx-arm64-macos-14-0.pypi-dependencies]
+# nanobind 3.x carries internals ABI v22, the one mlx 0.32 is built with;
+# woof.backend.metal.ext must share it to pass mx.array across.
+nanobind = ">=3.0,<3.2"
+
+# Pins an environment to Apple silicon (the explicit `-e mlx` ones); the MLX
+# packages and activation come from the gpu feature's osx-arm64 target.
+[tool.pixi.feature.mlx]
+platforms = ["osx-arm64-macos-14-0"]
+
+# CuPy wheels exist for Linux only; the CUDA 12 environments stay there.
+[tool.pixi.feature.cu12]
+platforms = ["linux-64"]
 
 [tool.pixi.feature.cpu.dependencies]
 netcdf4 = ">=1.6"
@@ -327,17 +346,8 @@ netcdf4 = ">=1.6"
 [tool.pixi.feature.cpu.pypi-dependencies]
 recast-woof = { path = ".", editable = true, extras = ["render", "obs", "geog", "dev"] }
 
-[tool.pixi.feature.mlx.pypi-dependencies]
-# nanobind 3.x carries internals ABI v22, the one mlx 0.32 is built with;
-# woof.backend.metal.ext must share it to pass mx.array across.
-nanobind = ">=3.0,<3.2"
-recast-woof = { path = ".", editable = true, extras = ["all-mlx", "dev"] }
-
 [tool.pixi.feature.cu12.pypi-dependencies]
 recast-woof = { path = ".", editable = true, extras = ["all-cu12", "dev"] }
-
-[tool.pixi.feature.cu13.pypi-dependencies]
-recast-woof = { path = ".", editable = true, extras = ["all-cu13", "dev"] }
 
 # libRadtran's uvspec as an ORACLE only (woof/radtran is a clean-room
 # implementation; libRadtran is GPL-2 and never linked or imported by woof).
@@ -402,13 +412,13 @@ PYTHON_CONTEXT_AWARE_WARNINGS = "0"
 python_abi = { version = "3.14.*", build = "*_cp314" }
 
 [tool.pixi.environments]
-default = { features = ["base", "cu13", "freethreaded"], no-default-feature = true }
+default = { features = ["base", "gpu", "freethreaded"], no-default-feature = true }
 cuda12 = { features = ["base", "cu12", "freethreaded"], no-default-feature = true }
-mlx = { features = ["base", "mlx", "freethreaded"], no-default-feature = true }
+mlx = { features = ["base", "gpu", "mlx", "freethreaded"], no-default-feature = true }
 cpu = { features = ["base", "cpu", "freethreaded"], no-default-feature = true }
-default-gil = { features = ["base", "cu13", "gil"], no-default-feature = true }
+default-gil = { features = ["base", "gpu", "gil"], no-default-feature = true }
 cuda12-gil = { features = ["base", "cu12", "gil"], no-default-feature = true }
-mlx-gil = { features = ["base", "mlx", "gil"], no-default-feature = true }
+mlx-gil = { features = ["base", "gpu", "mlx", "gil"], no-default-feature = true }
 cpu-gil = { features = ["base", "cpu", "gil"], no-default-feature = true }
 libradtran = { features = ["libradtran"], no-default-feature = true }
 mpas-oracle = { features = ["mpas-oracle"], no-default-feature = true }

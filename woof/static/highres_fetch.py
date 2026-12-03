@@ -860,7 +860,8 @@ def _network_reason(error: BaseException) -> str:
     if reason is not None:
         return reason
     if isinstance(error, urllib.error.HTTPError):
-        return f"HTTP {error.code}"
+        detail = getattr(error, "woof_body", "")
+        return f"HTTP {error.code}" + (f" ({detail})" if detail else "")
     return f"{type(error).__name__}: {error}"
 
 
@@ -888,6 +889,20 @@ def _default_urlopen(url: str, offset: int):
             if match and int(match.group(1)) == offset:
                 raise RangeExhausted(
                     f"{url} -> HTTP 416 at complete offset {offset}") from error
+        # A WCS/OGC server states why it refused in the body of a 4xx
+        # (SoilGrids answered 400 for a window on 2026-11-29 and the run only
+        # said "HTTP 400"); keep one line of it for the refusal message.
+        try:
+            text = error.read(600).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - the status alone still reports
+            text = ""
+        match = re.search(r"<ows:ExceptionText>(.*?)</ows:ExceptionText>|<ServiceException[^>]*>(.*?)</ServiceException>",
+                          text, re.S)
+        if match:
+            text = match.group(1) or match.group(2)
+        text = " ".join(text.split())[:200]
+        if text and not text.startswith("<"):
+            error.woof_body = text
         raise
 
 
