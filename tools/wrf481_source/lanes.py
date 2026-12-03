@@ -262,8 +262,16 @@ F8_LANES = {
     "tools/chem_wrf481_oracle": "4.8.1",
 }
 
+#: The WRFDA / WRFPLUS lanes (P9).  wrfda_oracle's referee is compiled
+#: WRFDA 3D-Var (da_wrfvar.exe, gen_be, da_tune_obs_desroziers);
+#: wrfplus_oracle's is WRFPLUS's TL/AD and NL dycore routines.
+DA_LANES = {
+    "tools/wrfda_oracle": "4.7.1",
+    "tools/wrfplus_oracle": "4.7.1",
+}
+
 FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES,
-            "F7": F7_LANES, "F8": F8_LANES}
+            "F7": F7_LANES, "F8": F8_LANES, "DA": DA_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
@@ -275,6 +283,10 @@ SCANNED = ("dyn_em", "share", "frame", "phys", "main")
 #: otherwise reach chem_driver through solve_em's #ifdef WRF_CHEM call.
 SCANNED_CHEM = SCANNED + ("chem",)
 CHEM_FAMILIES = ("F8",)
+#: The DA lanes also resolve calls into WRFDA (var/da, var/gen_be) and
+#: WRFPLUS's TL/AD (wrftladj).  var/external (CRTM, BUFR, ...) is not read.
+SCANNED_DA = SCANNED + ("var/da", "var/gen_be", "wrftladj")
+DA_FAMILIES = ("DA",)
 _START = re.compile(
     r"^\s*(?:(?:RECURSIVE|PURE|ELEMENTAL|IMPURE)\s+)*"
     r"(?:(?:REAL|INTEGER|LOGICAL|COMPLEX|DOUBLE\s+PRECISION|CHARACTER)"
@@ -484,6 +496,56 @@ EXTRA_CITED = {
         "phys/MYNN-SFC/WRF/module_sf_mynnsfc_common.F90",
         "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90",
         "phys/module_surface_driver.F"),
+    # WRFDA's sources are cited from woof/da (the port's docstrings), not
+    # from the oracle's scripts; the gen_be programs and da_advance_time are
+    # the executables run_gen_be.sh, run_hybrid.sh and link_gen_be.sh run.
+    "tools/wrfda_oracle": (
+        "var/da/da_main/da_solve.inc",
+        "var/da/da_minimisation/da_minimise_cg.inc",
+        "var/da/da_minimisation/da_transform_vtoy.inc",
+        "var/da/da_obs/da_add_noise_to_ob.inc",
+        "var/da/da_physics/da_pt_to_rho_lin.inc",
+        "var/da/da_physics/da_tp_to_qs.inc",
+        "var/da/da_setup_structures/da_setup_firstguess.inc",
+        "var/da/da_tools/da_add_noise.inc",
+        "var/da/da_tools/da_get_time_slots.inc",
+        "var/da/da_transfer_model/da_transfer_wrftoxb.inc",
+        "var/da/da_transfer_model/da_transfer_xatowrftl.inc",
+        "var/da/da_vtox_transforms/da_transform_xtoxa.inc",
+        "var/da/da_util/da_advance_time.f90",
+        "var/gen_be/gen_be_ep2.f90",
+        "var/gen_be/gen_be_stage0_wrf.f90",
+        "var/gen_be/gen_be_stage1.f90",
+        "var/gen_be/gen_be_stage2.f90",
+        "var/gen_be/gen_be_stage2a.f90",
+        "var/gen_be/gen_be_stage3.f90",
+        "var/gen_be/gen_be_stage4_regional.f90",
+        "var/gen_be/gen_be_diags.f90",
+        "var/gen_be/gen_be_ensmean.f90"),
+    # The WRFPLUS drivers USE the compiled libwrflib modules by name; these
+    # are the files defining every routine they CALL.
+    "tools/wrfplus_oracle": (
+        "dyn_em/module_diffusion_em.F",
+        "wrftladj/module_advect_em_ad.F",
+        "wrftladj/module_advect_em_tl.F",
+        "wrftladj/module_bc_ad.F",
+        "wrftladj/module_bc_em_ad.F",
+        "wrftladj/module_bc_em_tl.F",
+        "wrftladj/module_bc_tl.F",
+        "wrftladj/module_big_step_utilities_em_ad.F",
+        "wrftladj/module_big_step_utilities_em_tl.F",
+        "wrftladj/module_bl_surface_drag_ad.F",
+        "wrftladj/module_bl_surface_drag_tl.F",
+        "wrftladj/module_cu_du_ad.F",
+        "wrftladj/module_cu_du_tl.F",
+        "wrftladj/module_diffusion_em_ad.F",
+        "wrftladj/module_diffusion_em_tl.F",
+        "wrftladj/module_em_ad.F",
+        "wrftladj/module_em_tl.F",
+        "wrftladj/module_mp_mkessler_ad.F",
+        "wrftladj/module_mp_mkessler_tl.F",
+        "wrftladj/module_small_step_em_ad.F",
+        "wrftladj/module_small_step_em_tl.F"),
 }
 
 #: Lanes held whatever the routine comparison says.
@@ -492,6 +554,13 @@ FORCED_HOLD = {
                             "into a 4.8.0 tree (instrument.py, targets-480.json) "
                             "of a native 4.8.0 run: relabelling would claim a "
                             "4.8.1 capture; rebuild it with the dycore ports",
+    "tools/wrfda_oracle": "3D-Var carries: WRFDA 4.8.1's da_wrfvar.exe "
+                          "reproduces the 4.7.1 tutorial word for word "
+                          "(wrf481-3dvar-identity.json).  4D-Var does "
+                          "not: its NL model is WRFPLUS's solve_em, which "
+                          "picks up R1 at 4.8.1 while WRFPLUS's TL/AD stay "
+                          "4.7.1's; rebuild the 4D-Var lanes with WRFPLUS "
+                          "4.8.1 (DA worker)",
 }
 #: Lanes whose referee is WRF 4.8.1 itself (fixtures and native runs made
 #: from the pinned 4.8.1 builds), so nothing has to carry over: the verdict
@@ -577,6 +646,31 @@ INERT_HITS = {
         **{f"chem/module_vash_settling.F:{name}": {
             "why": _GOCART_NOT_VOLCANIC, "hit": hit, "code_sha256_481": sha}
            for name, (hit, sha) in _VASH.items()},
+        # make_gocart_rows.py cites emissions_driver.F's GOCART_SIMPLE
+        # emiss_opt = 6 block, which is the same text at 4.7.1 and 4.8.1.
+        "chem/emissions_driver.F:emissions_driver": {
+            "why": ("C7: 4.8.1 adds DY and the map factors to the argument "
+                    "list (the volcanic cell area), emiss_opt_vol = 3 and the "
+                    "vash PM fractions, all inside the emiss_opt_vol >= 1 "
+                    "block. The CASE (GOCART_SIMPLE) emiss_opt = 6 block "
+                    "the lane reads is the same statements"),
+            "hit": "changed",
+            "code_sha256_481": "e3bf1a7487b74b252e0a4d33522944797792bafe5f8c1a42737334b09108ce9c",
+        },
+        "chem/module_emissions_anthropogenics.F:add_anthropogenics": {
+            "why": ("C7: the HCl/CH3Cl index guards. emissions_driver calls "
+                    "it only from the RADM2-family and GOCARTRACM_KPP/"
+                    "GOCARTRADM2 cases, not from GOCART_SIMPLE"),
+            "hit": "changed",
+            "code_sha256_481": "5b4f2dd051d567886b278e4ebc79edf30e977916403ab0625dfab3dd54a725cf",
+        },
+        "chem/module_uoc_dust.F:uoc_dust_driver": {
+            "why": ("4.8.1 drops the Noah-MP DRYSMC table lookup; reached "
+                    "only under dust_opt = 4 (DUSTUOC), which the lane "
+                    "does not run"),
+            "hit": "changed",
+            "code_sha256_481": "b4120cfa8d6e21807fc0debdd0ec2f635b3864b35c00e61c608bb0b4bd56b50e",
+        },
     },
     "tools/mynnsfc_wrf480_oracle": {
         "phys/module_surface_driver.F:mynn_seaice_wrapper": {
@@ -676,7 +770,8 @@ def build(trees: dict[str, Path]) -> dict:
     for lane, pin in LANES.items():
         if not (ROOT / lane).exists():
             continue
-        tops = SCANNED_CHEM if FAMILY[lane] in CHEM_FAMILIES else SCANNED
+        tops = (SCANNED_CHEM if FAMILY[lane] in CHEM_FAMILIES
+                else SCANNED_DA if FAMILY[lane] in DA_FAMILIES else SCANNED)
         if tops not in scans:
             scans[tops] = scan(tops)
         index, changed = scans[tops]
