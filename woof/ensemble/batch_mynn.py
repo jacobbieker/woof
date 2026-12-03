@@ -142,8 +142,8 @@ def prepare_mynn_surface_column_batch(inputs, *, mol, ustm, outputs=None,
     if array_module is None:
         import cupy as array_module
     from woof.core.mynn_sfclay import (MYNN_SURFACE_INPUTS, MynnSurfaceResult,
-        _TPB, _validate_options, launch_mynn_surface_layer, mynn_surface_kernel,
-        mynn_sfclay_variant_form, mynn_surface_defines)
+        _TPB, _validate_options, launch_mynn_surface_layer, mynn_psi_table,
+        mynn_surface_kernel, mynn_sfclay_variant_form, mynn_surface_defines)
     members, ny, nx = (_positive(value, name) for value, name in
                        ((members, "members"), (ny, "ny"), (nx, "nx")))
     _validate_options(dx, 1, isfflx, isftcflx)
@@ -171,6 +171,8 @@ def prepare_mynn_surface_column_batch(inputs, *, mol, ustm, outputs=None,
     kernel = mynn_surface_kernel(variant, psih_zolzt=psih_zolzt, q2_land_cap=q2_land_cap)
     arrays = tuple(inputs[name] for name in MYNN_SURFACE_INPUTS) + (mol, ustm)
     arrays += tuple(outputs[name] for name in MYNN_SURFACE_OUTPUTS)
+    # The psi tables of the (unshaped) module the column kernel comes from.
+    arrays += (mynn_psi_table(defines),)
     count = members * ny * nx
     result = MynnSurfaceResult(**outputs)
 
