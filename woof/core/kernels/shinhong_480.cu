@@ -53,7 +53,7 @@
 // shinhong_version = "wrf_481": WRF v4.8.1 bl_shinhong.F90 (MMM physics
 // 20261118, sha256 see woof/core/shinhong_generations.py).  4.8.1 revises
 // the stratocumulus-top search and its velocity scales (S.-Y. Hong,
-// 08-15-2026) and touches the shared path in four places, each spelled
+// 08-15-2026) and touches the shared path too; each change is spelled
 // below where it lands under `g481`:
 //   * thlix = thx - xlv*qc/cp - 2.834e6*qi/cp (the condensate terms are no
 //     longer divided by pi), thlvx = thlix*tvcon, thermalli = thlvx(1);

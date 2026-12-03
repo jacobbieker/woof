@@ -744,7 +744,7 @@ BASELINE_PINNED: dict[str, str] = {
     # 0 of 543,816 words different from the native 4.8.1 strict objects on
     # the same corpus, and still 0 from the 4.8.0 ones under wrf_480.
     "shinhong_480":
-        'af49ac30ef955ede56d27b153a3fd7e7a3013b811d361576dd73fc9a21c2825f',
+        '0111b4c96c917ceb0b0e5f80a9bc78876f51039e90e9b2d56dba2cd08baa4d69',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F

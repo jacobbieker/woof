@@ -324,7 +324,10 @@ def _main(argv):
         runs = {
             "wrf_461": lambda: launch_shinhong(*args, dt=dt, dx=dx, dy=dx,
                                                tke_diag=1, **S),
-            "wrf_480": lambda: launch_shinhong_480(*args, dt=dt, dx=dx, **S),
+            "wrf_480": lambda: launch_shinhong_480(*args, dt=dt, dx=dx,
+                                                   generation="wrf_480", **S),
+            "wrf_481": lambda: launch_shinhong_480(*args, dt=dt, dx=dx,
+                                                   generation="wrf_481", **S),
         }
         rep = {"ncol": ncol, "nz": nz, "dt": dt, "dx": dx, "ms": {}}
         for name, fn in runs.items():

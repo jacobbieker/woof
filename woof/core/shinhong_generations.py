@@ -37,6 +37,3 @@ SHINHONG_SOURCES = {
     },
 }
 
-#: The generations kernels/shinhong_480.cu runs.
-SHINHONG_480_UNIT_GENERATIONS = ("wrf_481", "wrf_480")
-
