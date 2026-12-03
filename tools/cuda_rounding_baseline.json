@@ -3001,7 +3001,7 @@
    },
    {
     "file": "woof/core/kernels/afwa_diagnostics.cu",
-    "sha256": "df39d565be7c839db4d05810a40c45a03e77b1abb7f3878772af5fac67bacd2c"
+    "sha256": "355017b8b5e48bae1b5e492171fa9abf9d4c96aa8f5739aeb84641225f2a9ba8"
    },
    {
     "file": "woof/core/kernels/afwa_severe.cu",
@@ -5735,7 +5735,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "a7ad42d3b64329b80fed2045c20c5972f83ae1edebf3667218ef7473ed3f476e"
+    "sha256": "4c3395cd25922870b84f1d1d0940ae8d2c2329cf137ebc1e27b2d02031f38f76"
    },
    {
     "file": "woof/core/etanew.py",

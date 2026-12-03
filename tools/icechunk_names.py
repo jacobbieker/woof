@@ -162,6 +162,14 @@ MPAS = {
 }
 #: Fields woof's wrfout writes outside the history schema, named as planetary-datasets did.
 WRF_EXTRA = {"ITIMESTEP": "itimestep"}
+#: WRF-Chem table diagnostics (woof/data/chem/diagnostics), in their native units.  The
+#: 3-D PM fields are ug m-3 on model levels, so they do not take CAMS' single-level
+#: kg m-3 ``particulate_matter_2.5um`` / ``particulate_matter_10um`` names.
+CHEM = {"PM2_5_DRY": "dry_particulate_matter_2.5um_concentration",
+        "PM10": "dry_particulate_matter_10um_concentration",
+        "DUST_SFC": "near_surface_dust_concentration",
+        "SMOKE_SFC": "near_surface_smoke_concentration",
+        "SMOKE_COLUMN": "total_column_smoke"}
 
 #: Units the hex history writes (woof.hex.drivers.run_cuda_v841_full_physics_x4); the
 #: static terrain carries none, and is metres.
@@ -261,6 +269,8 @@ def build(pd_root: Path) -> dict:
             wrf[name] = N.snake(name)
     wrf = _settle_clashes(wrf, N, precedent)
     wrf.update(WRF_EXTRA)
+    assert not set(CHEM.values()) & set(wrf.values()), "a chem name clashes"
+    wrf.update(CHEM)
     differ = {k: (v, wrf[k]) for k, v in precedent.items() if k in wrf and wrf[k] != v}
     for name, (theirs, ours) in sorted(differ.items()):
         print(f"  {name}: planetary-datasets {theirs}, here {ours} ({rules.get(name)})")

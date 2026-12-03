@@ -97,5 +97,5 @@ def test_missing_native_hydrometeor_and_dust_couplings_are_named():
     from woof.afwa_config import validate
     with pytest.raises(ValueError,match='QR, QS and QG'):
         validate(_cfg(moist=True,mp_physics=1,afwa_diag_opt=1,afwa_radar_opt=1))
-    with pytest.raises(ValueError,match='five-bin dust concentration'):
-        validate(_cfg(moist=True,mp_physics=8,afwa_diag_opt=1,afwa_vis_opt=1,chem_sets='gocart'))
+    with pytest.raises(ValueError,match='five GOCART dust bins'):
+        validate(_cfg(moist=True,mp_physics=8,afwa_diag_opt=1,afwa_vis_opt=1,chem_sets='smoke'))
