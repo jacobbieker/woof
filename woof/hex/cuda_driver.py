@@ -4531,6 +4531,13 @@ class CudaDryDycoreDriver:
                     self._add(tend_rt, saved_euler_theta)
             elif physics_tendencies is not None:
                 self._add(tend_rt, physics_tendencies.rho_theta)
+            if self.obstacles is not None and self.obstacles.heat is not None:
+                # woof.hex.obstacles obstacle_heat_opt = 1: the surfaces'
+                # sensible heat after the stage's dynamics, mixing and
+                # physics (rthdynten above stays the dynamics alone).
+                self.obstacles.apply_heat(
+                    tend_rt, current_state, current_diag,
+                    self.atmosphere.vertical.zz, dt=final_stage.large_timestep)
             tend_rw = self._w_tendency(
                 current_state, current_diag.vertical_velocity
             )
