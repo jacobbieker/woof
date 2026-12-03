@@ -4613,7 +4613,7 @@
    },
    {
     "file": "woof/core/kernels/shinhong_480.cu",
-    "sha256": "7b05d0b412eae48e2fbd6ddddb44766b905eb2bad8af187475ac93b30f4263ff"
+    "sha256": "af49ac30ef955ede56d27b153a3fd7e7a3013b811d361576dd73fc9a21c2825f"
    },
    {
     "file": "woof/core/kernels/shinhong_validation.cu",
@@ -5911,11 +5911,11 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "04e048e110d3e199d5b8adc154e2955f4ba9b29ac2866dc0d10c32d02cac6d19"
+    "sha256": "39e4c7e5ec3e8d6c4dc067232e65b8c3678e84a375dea961f68ba2ba9564139a"
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "be93d94f7a125aec1942268797e50fbd73adad64d1d012138b81b227774ce6a7"
+    "sha256": "67f3c07d8013fdc6424c307bf6204265f63788f96f2c85325e3c40ba54723581"
    },
    {
     "file": "woof/core/refl.py",
@@ -24859,15 +24859,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "982bb0735036cacc708ccdb70b1fd5c26e4b8cdba966a8b50504fce15538c105",
+    "sha256": "74c639173962cde46218b85ccff0398fbde244bcb351260eb686d06998faf0de",
     "sites": {
-     "100": 790
+     "100": 806
     }
    },
    "native_differences": {
-    "sha256": "31ddd376a170512d32f9daa2d7c8c1b11a045620b07d82f7b8da18320da3f1bb",
+    "sha256": "f2a2efad85cbf964f97b38448c33156e8565ff02dcf6f2045c23584c3d4053ed",
     "sites": {
-     "100": 29
+     "100": 42
     }
    },
    "native_errors": {},
@@ -24889,7 +24889,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c8c6723737b51fc61e5427d1395f40a44b084da4c7b65195a4b0e256daa54fcb"
+   "source_sha256": "cf214fcf250a038bf80875832c580ae2ad7f256e3b2fb0e339bd51cbbe85449d"
   },
   "kernels:shinhong_validation": {
    "assessment": "static_diagnostic_only",
