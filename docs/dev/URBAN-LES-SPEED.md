@@ -327,7 +327,10 @@ modes are least damped at smdiv 0.1.
 stable for 120 s at smdiv 0.2 and fails at about 36 s (interior, k 111) at
 smdiv 0.1. Children at 0.15 and 0.175 with ratio 4 fail in the first
 steps because the 40 m parent itself (dt 0.6-0.7 s) is past its own limit;
-use `parent_time_step_ratio` 2 (or a smaller parent dt) for them.
+use `parent_time_step_ratio` 2 (or a smaller parent dt) for them. With
+ratio 2 (parent 6 sound steps), children at dt 0.125 / s8 / smdiv 0.2,
+0.15 / s10 / smdiv 0.2 (120 s) and 0.175 / s12 / smdiv 0.3 (105 s) are all
+stable, with the boundary and interior w the same as at 0.125.
 
 So the practical limits for a 10 m leaf under a jet are:
 
