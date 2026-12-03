@@ -108,7 +108,8 @@ def _site_roots():
     """The install roots CuPy writes into its own ``-I`` options (site-packages)."""
     try:
         import cupy
-    except ImportError:
+        cupy.__file__
+    except (ImportError, AttributeError):
         return ()
     roots = []
     for package in (os.path.dirname(cupy.__file__), os.path.realpath(os.path.dirname(cupy.__file__))):
@@ -138,6 +139,50 @@ def portable_options(options, roots=None):
                 break
         result.append(option)
     return result
+
+
+def relocate_include_options(source, options, roots=None, header_dir=None):
+    """``options`` with every ``-I`` that cannot be opened here made to name this install.
+
+    THE BREAKAGE (AWS ensemble members, 2026-12): ``catastrophic error: cannot
+    open source file "cupy/complex.cuh"``.  A recorded plan row, a warm pack
+    row or a cached request carries the ``-I<site-packages>/cupy/_core/include``
+    of the venv that recorded it; replayed from another venv path (a baked
+    image, another user's home) that directory does not exist and NVRTC finds
+    no CuPy header.  An include directory that exists is never touched, so a
+    healthy host sees the request unchanged and its cache keys stay put.  A
+    missing one under a ``site-packages`` tree is rebased onto this install's
+    own, and a source that includes ``<cupy/...>`` while no ``-I`` reaches a
+    ``cupy`` directory gets CuPy's own header directory appended.
+    """
+    options = tuple(str(option) for option in options)
+    roots = _site_roots() if roots is None else roots
+    result = []
+    for option in options:
+        if option.startswith("-I") and len(option) > 2 and not os.path.isdir(option[2:]):
+            path = option[2:]
+            suffix = None
+            if path.startswith(_SITE_TOKEN):
+                suffix = path[len(_SITE_TOKEN):].lstrip("/")
+            elif "/site-packages/" in path:
+                suffix = path.split("/site-packages/", 1)[1]
+            for root in roots:
+                if suffix is not None and os.path.isdir(os.path.join(root, suffix)):
+                    option = "-I" + os.path.join(root, suffix)
+                    break
+        result.append(option)
+    if isinstance(source, str) and re.search(r'^\s*#\s*include\s*[<"]cupy/', source, re.MULTILINE):
+        if not any(o.startswith("-I") and os.path.isdir(os.path.join(o[2:], "cupy"))
+                   for o in result):
+            if header_dir is None:
+                try:
+                    from cupy._core import core
+                    header_dir = core._get_header_dir_path()
+                except Exception:
+                    header_dir = None
+            if header_dir and os.path.isdir(os.path.join(header_dir, "cupy")):
+                result.append("-I" + str(header_dir))
+    return tuple(result)
 
 
 def local_options(options, roots=None):

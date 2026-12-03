@@ -1,5 +1,5 @@
-"""The lane ledger: which F1 (dycore), F3 (cumulus) and F6 (radiation,
-solar) lanes carry to WRF v4.8.1 unchanged.
+"""The lane ledger: which F1 (dycore), F3 (cumulus), F4 (PBL), F6 (radiation,
+solar) and F7 (fire, diagnostics) lanes carry to WRF v4.8.1 unchanged.
 
 Breakage prevented: a lane re-pinned to 4.8.1 that cites a file the 4.8.1
 pin does not hold, a re-pinned lane whose cited files differ from its pin in
@@ -100,11 +100,12 @@ def test_the_radiation_lanes_hold_only_for_the_older_sun_or_the_guards():
 
 def test_the_pbl_lanes_hold_the_schemes_481_changed():
     # F4: 4.8.1 changes BouLac and k-epsilon (P1, P2: their 4.8.1 records
-    # make boulac_wrf461 and keps_wrf471 built), Shin-Hong (P3) and KIM GWD
-    # (P4).  The older-generation referees of those schemes stay held.
+    # make boulac_wrf461 and keps_wrf471 built), Shin-Hong (P3: its 4.8.1
+    # record makes shinhong480_oracle built) and KIM GWD (P4).  The older-generation referees of those schemes stay held.
     for lane in lanes.F4_LANES:
         assert LEDGER[lane]["family"] == "F4", lane
-    for lane in ("tools/boulac_wrf461_oracle", "tools/keps_wrf471_oracle"):
+    for lane in ("tools/boulac_wrf461_oracle", "tools/keps_wrf471_oracle",
+                 "tools/shinhong480_oracle"):
         assert LEDGER[lane]["verdict"] == "built 4.8.1", lane
     for lane, hit in (
             ("tools/boulac_wrf471_oracle", "phys/module_bl_boulac.F:dissip_bougeault"),
@@ -121,7 +122,30 @@ def test_the_pbl_lanes_hold_the_schemes_481_changed():
     counts = {}
     for lane in lanes.F4_LANES:
         counts[LEDGER[lane]["verdict"]] = counts.get(LEDGER[lane]["verdict"], 0) + 1
-    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 2, "held": 29}  # README
+    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 3, "held": 28}  # README
+
+
+def test_the_fire_and_diagnostics_lanes_hold_what_481_changed():
+    # F7: 4.8.1 changes one F7 routine, the SFIRE level-set tendency's
+    # fire_upwind_split = 1 x upwind (tend_ls, P15).  The SFIRE lane builds
+    # against 4.8.1 since P7; the Fitch lanes keep their 4.7.1 referee
+    # (windfarm_fitch_version = wrf_471), as plevel keeps 4.7.1's pld.
+    for lane in lanes.F7_LANES:
+        assert LEDGER[lane]["family"] == "F7", lane
+    assert LEDGER["tools/sfire_wrf471_oracle"]["verdict"] == "built 4.8.1"
+    assert lanes.F7_LANES["tools/sfire_wrf471_oracle"] == "4.8.1"
+    for lane, hit in (
+            ("tools/windfarm_fitch_wrf471_oracle", "phys/module_wind_fitch.F:dragcof"),
+            ("components/hex/tools/plevel_wrf471_oracle", "phys/module_diag_pld.F:pld")):
+        assert LEDGER[lane]["verdict"] == "held", lane
+        assert hit in LEDGER[lane]["exercised_changed_routines"], lane
+    for lane in ("tools/fire_ros_wrf471_oracle", "tools/lightning_wrf461_oracle",
+                 "components/hex/tools/afwa_wrf471_oracle"):
+        assert LEDGER[lane]["verdict"] == "re-pinned 4.8.1", lane
+    counts = {}
+    for lane in lanes.F7_LANES:
+        counts[LEDGER[lane]["verdict"]] = counts.get(LEDGER[lane]["verdict"], 0) + 1
+    assert counts == {"re-pinned 4.8.1": 7, "built 4.8.1": 1, "held": 14}  # README
 
 
 def test_an_inert_hit_is_declared_and_still_changed():

@@ -2015,6 +2015,15 @@ def prepare_hrrr_hierarchy(
     static_highres = parse_sealed_static_highres(
         declared_highres, source="sealed root preparation",
         base_dir=Path(root_preparation), run_config=native_exp.root.run)
+    if static_highres is not None and not static_highres.bare_earth:
+        # The sealed echo is the root-only configuration's, so it carries no
+        # bare-earth rows; the nests are built from this carrier, and a
+        # building domain needs terrain without the buildings in it.
+        from woof.static.highres_production import _needs_bare_earth
+        bare = tuple((int(dc.grid_id), reason) for dc in native_exp.domains
+                     if (reason := _needs_bare_earth(dc.run)))
+        if bare:
+            static_highres = replace(static_highres, bare_earth=bare)
     target = load_hrrr_target_domain(root_domain_spec)
     _supported_hierarchy_slice(
         native_exp, target, forcing_hours=forcing_hours)

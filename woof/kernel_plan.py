@@ -444,7 +444,8 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
         if getattr(compiler, "__name__", None) == "cupy.cuda.compiler":
             from woof.kernel_aot import effective_options
             from woof.kernel_warm_pack import program_name
-            options = effective_options(options)
+            from woof.kernel_aot import relocate_include_options
+            options = relocate_include_options(source, effective_options(options))
             if isinstance(source, str):
                 filename = program_name(source, filename)
         if isinstance(source, str):
@@ -556,12 +557,62 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
                 _requested[key]["seconds"] = round(seconds, 3)
         return _copy(result)
 
+    inner = funnel
+
+    def funnel(*args, **kwargs):  # noqa: F811 - the guarded entry CuPy calls
+        try:
+            return inner(*args, **kwargs)
+        except BaseException as error:
+            _fail_fast_on_unrecoverable(error)
+            raise
+
     setattr(funnel, _MARK, True)
     funnel.__wrapped__ = original  # type: ignore[attr-defined]
     compiler._compile_using_nvrtc_no_warning = funnel
     _state["installed"] = True
     atexit.register(save)
     return True
+
+
+#: Compiler diagnostics no retry can cure: the toolchain cannot open a header it was told to include.
+_UNRECOVERABLE = ("catastrophic error",)
+FAIL_FAST_ENVIRONMENT = "WOOF_COMPILE_FAIL_FAST"
+#: Exit status of a process ended by an unrecoverable compile failure (EX_SOFTWARE).
+COMPILE_FAILURE_EXIT = 70
+_abort = os._exit
+
+
+def _fail_fast_on_unrecoverable(error: BaseException) -> None:
+    """End the process, non-zero, on a compile failure that cannot be cured.
+
+    THE BREAKAGE (AWS ensemble member, 2026-12): NVRTC refused
+    ``cupy/complex.cuh`` ("catastrophic error: cannot open source file") on a
+    run's own request, the exception surfaced on a thread that nothing joins,
+    and ``woof go`` sat idle for 21 h, a member lost and its spot instance
+    billed.  A missing header is the host's, not the run's, and every later
+    request fails the same way, so the process says what failed and exits
+    instead of waiting for a result that never comes.  A pool thread's
+    warm-up is not the run's own request (the run compiles it again inline,
+    the funnel's ``failed_then_inline``), so only a requesting thread
+    ends the run.  ``WOOF_COMPILE_FAIL_FAST=0`` restores the plain raise.
+    """
+    if os.environ.get(FAIL_FAST_ENVIRONMENT, "1").lower() in ("0", "off", "false", "no"):
+        return
+    if not isinstance(error, Exception) or POOL_PREFIX in threading.current_thread().name:
+        return
+    text = str(error)
+    if not any(marker in text for marker in _UNRECOVERABLE):
+        return
+    try:
+        sys.stderr.write(
+            "woof: GPU kernel compile failed and cannot be retried; ending the run "
+            f"(exit {COMPILE_FAILURE_EXIT}) rather than waiting on it.\n"
+            "woof: the compiler could not open a header; check that the CuPy install "
+            "under this interpreter is complete (cupy/_core/include) and was not "
+            "replaced while the run was live.\n" + text[:2000] + "\n")
+        sys.stderr.flush()
+    finally:
+        _abort(COMPILE_FAILURE_EXIT)
 
 
 def _read(path: Path) -> list[dict[str, Any]]:
@@ -736,13 +787,21 @@ def _retain_subnormals(source, options):
     return retain(source, options) if isinstance(source, str) else tuple(options)
 
 
+def _relocated(source, options):
+    """A recorded request's options with include paths that do not exist here rebased."""
+    from woof.kernel_aot import relocate_include_options
+    return relocate_include_options(source, options)
+
+
 def _submit_compile(arguments, arch, record, *, key=None):
     """Submit identical final options to the isolated compiler processes."""
     from woof.kernel_aot import effective_options
     from woof.kernel_compile_worker import compile_request
 
+    from woof.kernel_aot import relocate_include_options
     arguments = dict(arguments, options=list(_retain_subnormals(
-        arguments["source"], effective_options(arguments["options"]))))
+        arguments["source"], relocate_include_options(
+            arguments["source"], effective_options(arguments["options"])))))
     with _lock:
         if key is not None and key in _flight:
             return _flight[key]
@@ -860,7 +919,8 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
         _use(device)
         started = time.perf_counter()
         try:
-            result = original(arguments["source"], tuple(arguments["options"]),
+            result = original(arguments["source"],
+                              _relocated(arguments["source"], arguments["options"]),
                               arch if arguments["arch"] == "device" else arguments["arch"],
                               arguments["filename"], arguments["name_expressions"], None,
                               arguments["cache_in_memory"], None, arguments["method"])
@@ -1022,7 +1082,8 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
         if _state.get("compiler_pool") is not None and arguments.get("method") is None:
             result = _submit_and_wait(arguments, target, record)
         else:
-            result = _state["original"](arguments["source"], tuple(arguments["options"]),
+            result = _state["original"](arguments["source"],
+                                        _relocated(arguments["source"], arguments["options"]),
                                         target, arguments["filename"], arguments["name_expressions"], None,
                                         arguments["cache_in_memory"], None, arguments["method"])
     except BaseException as error:

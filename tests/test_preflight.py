@@ -7263,3 +7263,16 @@ def test_the_rrtmgp_workspace_admits_256_model_levels_at_any_top():
 
 # Release census replacements (reviewed against the merged sources).
 # Census: test_nwp_diagnostics_prices_exactly_the_uh_planes is covered by test_nwp_diagnostics_prices_native_windows_and_work.
+
+
+@pytest.mark.parametrize("version", ["471", "480"])
+def test_mynn_native_scratch_slots_have_lifetime_rows(version):
+    """`woof check` raised ``KeyError: scratch slot 'mynn471_f32' has no
+    lifetime audit row`` for any config resolving to the native MYNN route."""
+    import importlib
+    mod = importlib.import_module(f"woof.core.mynn{version}_gpu")
+    slots = mod.scratch_shapes(8, 40)
+    assert {f"mynn{version}_f32", f"mynn{version}_i32",
+            f"mynn{version}_work"} <= set(slots)
+    for slot in slots:
+        assert pf.scratch_slot_uses_arena(slot) is True

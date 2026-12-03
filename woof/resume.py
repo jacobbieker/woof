@@ -984,7 +984,44 @@ def declared_prepared_roots(outdir,
     return sorted(set(found))
 
 
-__all__ = ["select_prepared_root", "PREPARED_SEARCH_DEPTH", "RUN_RECEIPT_NAMES",
+def prepared_resume_command(config, outdir, checkpoint) -> str:
+    """The ``woof sim`` line that resumes a prepared-route run from ``checkpoint``.
+
+    A prepared-route forecast (a domain tree, a chained GFS/IFS preparation)
+    holds the original inputs in a prepared bundle, so ``woof resume``'s
+    declared-input route cannot rebuild its identity.  ``woof sim`` is the
+    door that binds any bundle layout, nested ``chain/prep`` included, and
+    resumes into a FRESH run folder: the run's own folder is never written
+    twice (two runs' wrfout frames would merge under one name).  Callers used
+    to be told only to "use the original prepared folder", then called the
+    tree runner by hand into a ``resume-N`` directory.  This names the real
+    command, with the bundle found in the run's own tree.  A bundle that
+    cannot be found is named as a placeholder with the reason, never guessed.
+    """
+    import shlex
+
+    from woof import run_stamp
+
+    outdir = Path(outdir)
+    try:
+        root, _why = select_prepared_root(outdir, checkpoint)
+        root_text = shlex.quote(str(root))
+    except ValueError as reason:
+        root_text = f"PREPARED_ROOT  # {reason}"
+        root = None
+    owning = run_stamp.owning_run(outdir)
+    fresh = owning.parent if owning is not None else outdir
+    parts = ["woof sim", root_text, "--experiment-config", shlex.quote(str(config))]
+    if root is not None:
+        for candidate in (Path(config).with_suffix(".namelist.wps"), root.parent / "authority" / "namelist.wps"):
+            if candidate.is_file():
+                parts += ["--wps-namelist", shlex.quote(str(candidate))]
+                break
+    parts += ["--restart", shlex.quote(str(checkpoint)), "--outdir", shlex.quote(str(fresh))]
+    return " ".join(parts)
+
+
+__all__ = ["prepared_resume_command", "select_prepared_root", "PREPARED_SEARCH_DEPTH", "RUN_RECEIPT_NAMES",
            "discover_prepared_roots", "declared_prepared_roots", "nearest_prepared_root",
            "LATEST", "CheckpointSet", "ExperimentResolution",
            "OfflineChildRun", "RUN_RECORD_GLOB", "RUN_RECORD_NAMES",
