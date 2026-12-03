@@ -97,10 +97,11 @@ def test_guard_hit_raises_in_step_without_a_ledger():
 
 
 @requires_gpu
-def test_guard_hit_raises_at_the_resident_drain():
-    from woof.core.health_ledger import resident_mode, resident_step
+def test_guard_hit_raises_at_the_resident_drain(monkeypatch):
+    from woof.core.health_ledger import RESIDENT_ENV, resident_mode, resident_step
     from woof.core.sfire_core import FireBoundaryReached
 
+    monkeypatch.setenv(RESIDENT_ENV, "deferred")
     state = _state(guard=8, radius=150.0)
     assert resident_mode() == "deferred"
     finished = []
@@ -113,14 +114,24 @@ def test_guard_hit_raises_at_the_resident_drain():
 
 
 @requires_gpu
-def test_no_guard_and_healthy_steps_record_nothing():
-    from woof.core.health_ledger import resident_step
+@pytest.mark.parametrize("guard,recorded", [(-1, False), (8, True)])
+def test_guard_word_is_recorded_only_with_a_guard(guard, recorded, monkeypatch):
+    from woof.core import health_ledger
+    from woof.core.health_ledger import RESIDENT_ENV, resident_step
 
-    state = _state(guard=-1, radius=150.0)
-    with resident_step() as ledger:
-        _advance(state, steps=5)
-    if ledger is not None:
-        assert "sfire-boundary-guard" not in ledger._describe
+    monkeypatch.setenv(RESIDENT_ENV, "deferred")
+    sites = []
+    record = health_ledger.HealthLedger.record
+
+    def spy(self, site, status, describe):
+        sites.append(site)
+        return record(self, site, status, describe)
+
+    monkeypatch.setattr(health_ledger.HealthLedger, "record", spy)
+    state = _state(guard=guard, radius=40.0)  # stays clear of the band: a healthy step
+    with resident_step():
+        _advance(state, steps=3)
+    assert ("sfire-boundary-guard" in sites) is recorded
 
 
 def _tendency(rho):

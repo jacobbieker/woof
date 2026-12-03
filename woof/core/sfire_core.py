@@ -473,6 +473,8 @@ def tign_update(lfn_in, lfn_out, tign, ts, dt, *, boundary_guard=-1, halo=1,
     for tile in _tiles(b,tiles):
         _launch("sfire_tign_update",_size(tile),(before,after,tign,hit,
                 *_ints(before.shape[1],*guard_bounds,*tile),*_floats(ts,dt),np.int32(boundary_guard)))
+    if boundary_guard < 0:
+        return False  # the kernel never sets the word without a guard
     if not raise_boundary:
         return bool(hit.item())
     # A resident step defers this word to its end-of-step drain (site

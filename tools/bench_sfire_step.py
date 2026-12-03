@@ -8,8 +8,11 @@ tendency) the way :class:`woof.core.sfire_coupler.FireCoupler` calls them.
 
     python tools/bench_sfire_step.py --nx 138 --sr 5 --steps 200 [--coupled]
 
-Prints a JSON line: wall ms per step (one device synchronisation at the end
-of the timed window), the same with a synchronisation after every step, and
+Each step runs in its own resident health scope, as in the forecast, so it
+ends with the ledger's one status read when a check recorded into it (the
+guard band, and with ``--coupled`` the exchange-input check).  Prints a JSON
+line: wall ms per step (no other synchronisation until the end of the timed
+window), the same with a synchronisation after every step, and
 a digest of the final level set, ignition time and heat flux so two builds
 can be compared word for word.
 """
