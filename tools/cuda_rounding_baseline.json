@@ -4789,7 +4789,7 @@
    },
    {
     "file": "woof/core/kernels/terrain_drag_gwdo480.cu",
-    "sha256": "f93e667c526a492f4d30539131508501b798547c6b38faa23d6397ee75d7c2aa"
+    "sha256": "1fe0f01ccf3b9258a403fb52ac2062f64bc23d7916fa8b234063bc1a42507fe6"
    },
    {
     "file": "woof/core/kernels/theta_m.cu",
@@ -5823,7 +5823,7 @@
    },
    {
     "file": "woof/core/mynnsfc_b66187f.py",
-    "sha256": "cacf69f5dbfe34bb5f04f9b0e3826cd24d2f40fdf8beeaecc8a85ad14046dbe0"
+    "sha256": "5cbf460a0dd0029fca4d1cc1eee80af9c4573c414efa1cfcc019f163f44c6c1a"
    },
    {
     "file": "woof/core/nest_interp.py",
@@ -5915,7 +5915,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "bb05e7ddc50563650c5615463a39850ea4c0db4a79db7a7f1facfd2c9c701f1b"
+    "sha256": "9e1379a8b057d363aa45f6bebdb90585d02a5ae9c7f73945d8b67d04e9707f50"
    },
    {
     "file": "woof/core/refl.py",
@@ -6035,7 +6035,7 @@
    },
    {
     "file": "woof/core/terrain_drag.py",
-    "sha256": "02c0ced4632715c6e3cad4a5d8dfd0f2376fa6abf8f9ffd106d8ba74a2220f8f"
+    "sha256": "e883708e9afa294064fb96fca4935a439df3c16b1341119bc71d82a6462ebf75"
    },
    {
     "file": "woof/core/theta_m_physics.py",
@@ -11402,13 +11402,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "6074e01740cc8445dbed227b84c383e1f1191467c3c70210beeb8d96b4a0931a",
+    "sha256": "a225d3b13645f1c9b6e7d9be6455b3c1f53e5aa3b909eb5470ddba46b5deab49",
     "sites": {
-     "100": 220
+     "100": 218
     }
    },
    "native_differences": {
-    "sha256": "3cdf388c6f5c9f8f23927cd4cfdf2602bf317c22ffd08477d09ac4dffe9fe818",
+    "sha256": "4c8c4fdeb7f519458d2023666628185646befa9ddeca9454aa098f0ae9e5b511",
     "sites": {
      "100": 21
     }
@@ -11432,7 +11432,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "bab6f0c5f15a5e747ce0b1fa5670078119f8d645de7ffd773676ebc1a48c2c39"
+   "source_sha256": "b713459f4aedaa2854cae52dd7b24ca72dfbb1ddb818549c7362ae3f4ff234cb"
   },
   "composed:urban_bem": {
    "assessment": "static_diagnostic_only",
