@@ -953,6 +953,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 2.3725107245700994e-15,
+     "G2_float32": 1.946078803156095e-07,
+     "G3": "taylor",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -1017,6 +1032,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 2.001871696056748e-16,
+     "G2_float32": 2.2178624562835628e-08,
+     "G3": "taylor",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -1081,6 +1111,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 6.740409959767222e-09,
+     "G3": "first-order",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -1554,6 +1599,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 2.934353294240664e-16,
+     "G2_float32": 3.525072208544458e-07,
+     "G3": "taylor",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -2247,6 +2307,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 3.8099711562125733e-08,
+     "G3": "first-order",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -2905,6 +2980,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.7224422843775458e-15,
+     "G2_float32": 9.092241699080825e-08,
+     "G3": "first-order",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -3081,6 +3171,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 6.26871875494783e-16,
+     "G2_float32": 1.686454022096826e-07,
+     "G3": "taylor",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -3145,6 +3250,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 4.2087733758895125e-16,
+     "G2_float32": 8.75666545088815e-08,
+     "G3": "taylor",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [
@@ -3209,6 +3329,21 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "resync_1_2_0_sm_86": {
+     "verdict": "CORRECT",
+     "seeds": [
+      7,
+      13
+     ],
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 4.7740941633672946e-08,
+     "G3": "taylor",
+     "G4": true,
+     "card": "NVIDIA RTX A6000",
+     "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
     }
    },
    "proven_on": [

@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/diff6.cu",
-  "source_sha256": "be41f8092a63933c6165f67e59f03afaa89bacbd6ffbf1a5ddcef367f38e4bcc",
+  "source_sha256": "eb7092fe35468df087797638e6a562b3d6db92dc8e5f8f6dc91682dc51a00ef5",
   "scalar_type": "real",
   "kernels": [
     {
