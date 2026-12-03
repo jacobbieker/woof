@@ -165,7 +165,10 @@ def _initialize_processes(ctx, processes):
     chem = ctx.state.chem
     if not getattr(chem, "initialized", False):
         for key, module in processes:
-            missing = [name for name in getattr(module, "REQUIRES", ()) if not ctx.has(name)]
+            requires = getattr(module, "requires", None)
+            needed = (requires(ctx.cfg) if requires is not None
+                      else getattr(module, "REQUIRES", ()))
+            missing = [name for name in needed if not ctx.has(name)]
             if missing:
                 raise RuntimeError(f"chem process {key} reads {missing}, which neither "
                     "chem_prep nor this run's physics publishes, so it would act on fields nothing wrote")
@@ -342,6 +345,19 @@ def chem_step(state, cfg, dt: float) -> None:
                 getattr(state, ledger_attr(module.LEDGER))[idx] += (
                     now - mass[idx])
                 mass[idx] = now
+    if getattr(state, "_obstacle_scalars", None) is not None:
+        # obstacle_opt = 2 (woof.core.obstacle_scalars): every solid cell's
+        # chem back to the open air beside it, after transport and every
+        # process (so emissions under a footprint leave the building too).
+        # The move conserves mass; its float32 rounding is transport's.
+        if external:
+            raise ValueError("obstacle_opt = 2 runs on a single-rank chem "
+                             "ledger only")
+        from woof.core.obstacle_scalars import apply as return_solid_chem
+        return_solid_chem(state, fields)
+        now = _masses(state, cfg, rows, fields, state.mup)
+        getattr(state, ledger_attr("transport"))[...] += now - mass
+        mass = now
     current[...] = mass
     for _key, module in processes:
         refresh = getattr(module, "refresh_output", None)

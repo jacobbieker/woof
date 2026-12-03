@@ -26,15 +26,45 @@ def refusal(cfg):
     """Why this configuration cannot run mixing.vertmx, or None.
 
     vertmx takes its eddy diffusivity from the PBL scheme's ``exch_h``
-    (dry_dep_driver.F:686); with no PBL scheme nothing writes it, and every
-    column would mix with the 1e-6 m2 s-1 floor alone -- chem would never
-    leave the surface layer while the configuration claimed it was mixed.
+    (dry_dep_driver.F:686).  With no PBL scheme nothing writes it, and WRF
+    mixes every column with the 1e-6 m2 s-1 floor alone (``ekmfull =
+    max(1e-6, exch_h)``, exch_h zero from start_em).  On a mesoscale grid
+    chem would then never leave the surface layer while the configuration
+    claimed it was mixed, so that is refused.  Under the LES closure
+    (diff_opt = 2, km_opt = 2 or 3) the dycore's sub-grid diffusion mixes
+    chem in the vertical (woof.core.chem_transport), and vertmx is left
+    with WRF's floor and the deposition flux at the ground: that runs, with
+    exch_h zero as in WRF.
     """
-    if int(getattr(cfg, "bl_pbl_physics", 0)) == 0:
+    if int(getattr(cfg, "bl_pbl_physics", 0)) == 0 and not les_mixing(cfg):
         return ("mixing.vertmx needs a PBL scheme's exch_h "
                 "(dry_dep_driver.F:686), and bl_pbl_physics = 0 publishes "
-                "none, so chem would stay in the lowest layer")
+                "none, so chem would stay in the lowest layer; run a PBL "
+                "scheme, or the LES closure (diff_opt = 2, km_opt = 2 or 3), "
+                "whose sub-grid diffusion mixes chem")
     return None
+
+
+def les_mixing(cfg) -> bool:
+    """No PBL scheme, and the dycore's 3-D LES closure mixes chem."""
+    return (int(getattr(cfg, "bl_pbl_physics", 0)) == 0
+            and int(getattr(cfg, "diff_opt", 0)) == 2
+            and int(getattr(cfg, "km_opt", 0)) in (2, 3))
+
+
+def requires(cfg):
+    """REQUIRES, less ``exch_h`` under the LES closure (WRF's zero)."""
+    return tuple(n for n in REQUIRES if n != 'exch_h' or not les_mixing(cfg))
+
+
+def _les_exch_h(ctx):
+    """WRF's exch_h with no PBL scheme: zero (start_em), kept per state."""
+    import cupy as cp
+    zero = getattr(ctx.state, "_vertmx_les_exch_h", None)
+    alt = ctx.met("alt")
+    if zero is None or zero.shape != alt.shape:
+        zero = ctx.state._vertmx_les_exch_h = cp.zeros(alt.shape, cp.float32)
+    return zero
 
 
 def init(ctx):
@@ -120,7 +150,8 @@ def step(ctx, dt, ktau):
         if pair[0] is not None and pair[1] is not None:
             inputs['anth_pm25_pair']=pair
     inputs['sf_urban_physics']=getattr(ctx.cfg,'sf_urban_physics',0)
-    met={name:ctx.met(name) for name in REQUIRES}
+    les=les_mixing(ctx.cfg) and not ctx.has('exch_h')
+    met={name:(_les_exch_h(ctx) if les and name=='exch_h' else ctx.met(name)) for name in REQUIRES}
     if getattr(ctx.cfg,'enh_vermix',False):
         inputs['enh_frp']=ctx.diag['fire_frp_mean']
         inputs['enh_coef']=ctx.diag['fire_coef_bb_dc'][0]

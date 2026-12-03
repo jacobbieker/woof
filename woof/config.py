@@ -9284,10 +9284,10 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 "temperature would be silently ignored; set "
                 "obstacle_heat_opt = 1 or drop it")
         return
-    if cfg.obstacle_opt != 1:
+    if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
             "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1")
+            "which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
@@ -9301,10 +9301,15 @@ def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
     option = cfg.obstacle_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_opt must be 0 (off) or 1 (porous immersed obstacles), "
-            f"got {option!r}")
+            f"obstacle_opt must be 0 (off), 1 (porous immersed obstacles) or "
+            f"2 (1 with chem kept out of the solid cells), got {option!r}")
+    if option == 2 and not getattr(cfg, "chem_sets", ()):
+        raise ConfigurationRefused(
+            "obstacle_opt = 2 keeps chem rows out of the solid cells, but "
+            "chem_sets is empty, so it would mask nothing; use "
+            "obstacle_opt = 1 or name chem sets")
     numbers = {"obstacle_solid_fraction": (0.0, 1.0),
                "obstacle_relax_factor": (0.0, None),
                "obstacle_drag_coefficient": (0.0, None),
