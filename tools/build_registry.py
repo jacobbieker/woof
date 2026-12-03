@@ -10283,7 +10283,9 @@ def build(registry: dict) -> dict:
                 "default": _default,
                 "enum": list(_values),
                 "per_domain": False,
-                "consuming_read": ("woof/core/snow_papers.py:settings" if _name.startswith("snicar_")
+                # The gate wants the repo-relative file whose CODE reads the value.
+                "consuming_read": ("woof/core/snow_papers.py" if _name.startswith("snicar_")
+                                   else "woof/config.py" if _name == "opt_runsrf"
                                    else "woof/core/noahmp_runtime.py"),
             })
             _noahmp_constraints["admitted_setting_values_reasons"][_name] = (
