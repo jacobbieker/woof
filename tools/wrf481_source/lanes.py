@@ -564,8 +564,8 @@ INERT_HITS = {
         "chem/dry_dep_driver.F:dry_dep_driver": {
             "why": ("C7: 4.8.1 renames ash_fall to volc_diags(num_volc_diags), "
                     "adds a CHEM_VOLC arm and excludes CHEM_VOLC from the "
-                    "default Wesely branch; the GOCART branches (chem_opt "
-                    "300-302 gocart_drydep_driver, gocart_settling_driver) "
+                    "default Wesely branch; the GOCART branches (the GOCART chem_opt "
+                    "values: gocart_drydep_driver, gocart_settling_driver) "
                     "are the same statements"),
             "hit": "changed",
             "code_sha256_481": "6db9e163192af93a69757094a08e27009b3a6557c85c8c1ae7ac16642d5ad1f3",
