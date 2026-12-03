@@ -145,15 +145,76 @@ def _classify(params, fields, lookup, nv, ns, urban_on):
                   fields["isltyp"], lookup, np.float32(params.xice_threshold))
 
 
+_GRID_COLUMNS = {}
+
+
+def _grid_columns(shape):
+    """``arange(ny*nx)`` and its row/column split, built once per grid.
+
+    Read-only index arrays that depend on the shape alone; every layout of
+    the same grid on the same device shares them.
+    """
+    import cupy as cp
+    key = (cp.cuda.runtime.getDevice(), tuple(int(n) for n in shape))
+    columns = _GRID_COLUMNS.get(key)
+    if columns is None:
+        nx = int(shape[1])
+        linear = cp.arange(int(shape[0]) * nx, dtype=cp.int64)
+        columns = _GRID_COLUMNS[key] = (linear, linear // nx, linear % nx)
+    return columns
+
+
+_GATHER_KERNELS = {}
+
+
+def _gather_rows(active, mapped, first):
+    """``where(active, c, first)`` split into (j, i), and ``max(mapped, 0)``
+    taken at it: one integer-only launch for what were five."""
+    import cupy as cp
+    n = int(active.size)
+    nx = int(active.shape[1])
+    if (mapped.dtype != cp.int64 or mapped.shape != active.shape
+            or not mapped.flags.c_contiguous or not active.flags.c_contiguous):
+        gather = cp.where(active.reshape(-1), cp.arange(n, dtype=cp.int64),
+                          first.astype(cp.int64))
+        row = cp.maximum(mapped, 0).reshape(-1)
+        return gather // nx, gather % nx, row[gather]
+    out = cp.empty((3, n), dtype=cp.int64)
+    if n:
+        key = cp.cuda.runtime.getDevice()
+        kernel = _GATHER_KERNELS.get(key)
+        if kernel is None:
+            from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+            kernel = _GATHER_KERNELS[key] = compile_generated_slab_kernel(
+                'extern "C" __global__ void noahmp_layout_gather('
+                'const bool* active,const long long* mapped,'
+                'const long long* first,int n,long long nx,'
+                'long long* gather_j,long long* gather_i,long long* row){'
+                'int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;'
+                'const long long g=active[c]?(long long)c:first[0];'
+                'gather_j[c]=g/nx;gather_i[c]=g%nx;'
+                'const long long m=mapped[g];row[c]=m>0?m:0;}',
+                "noahmp_layout_gather")
+        threads = 128
+        kernel(((n + threads - 1) // threads,), (threads,),
+               (active, mapped, first, np.int32(n), np.int64(nx),
+                out[0], out[1], out[2]))
+    return out[0], out[1], out[2]
+
+
 def layout(params, fields, *, nsoil, sf_urban_physics=0):
     import cupy as cp
     from woof.core import health_ledger
+    from woof.core.noahmp_slab_libm import flag_bits
 
     pool, lookup, nv, ns = parameter_pool(params, nsoil)
     sea_ice, water, glacier, active, veg, soil, mapped, invalid, urban = _classify(
         params, fields, lookup, nv, ns, bool(sf_urban_physics))
-    flags = (invalid.any().astype(cp.uint32)
-             | ((glacier.any() & (not params.glacier_path)).astype(cp.uint32) << 1)).reshape(1)
+    # One flag_bits launch for the ``invalid.any() | (glacier.any() &
+    # not glacier_path) << 1`` word: the glacier probe is simply absent when
+    # the glacier path is on, which is the bit that expression clears.
+    flags = flag_bits([(invalid, "!=", 0),
+                       *(() if params.glacier_path else ((glacier, "!=", 0),))])
 
     def refuse(bits):
         if bits & 1:
@@ -170,16 +231,11 @@ def layout(params, fields, *, nsoil, sf_urban_physics=0):
         refuse(int(flags.item()))
     else:
         ledger.record("noahmp.surface.device_identity", flags, refuse)
-    n = int(active.size)
-    linear = cp.arange(n, dtype=cp.int64)
-    first = active.reshape(-1).argmax().astype(cp.int64)
-    gather = cp.where(active.reshape(-1), linear, first)
-    nx = int(active.shape[1])
-    gather_j, gather_i = gather // nx, gather % nx
-    row = cp.maximum(mapped, 0).reshape(-1)
-    row = row[gather]
+    linear, land_j, land_i = _grid_columns(active.shape)
+    first = active.reshape(-1).argmax()
+    gather_j, gather_i, row = _gather_rows(active, mapped, first)
     return dict(sea_ice=sea_ice, glacier=glacier, vegtyp=veg, soiltyp=soil, urban=urban,
-                land_j=linear // nx, land_i=linear % nx,
+                land_j=land_j, land_i=land_i,
                 gather_j=gather_j, gather_i=gather_i, active=active.reshape(-1),
                 pool=pool, row=row,
                 census=dict(land=active.sum(), water=water.sum(),

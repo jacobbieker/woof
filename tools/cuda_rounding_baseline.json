@@ -5867,7 +5867,7 @@
    },
    {
     "file": "woof/core/noahmp_runtime.py",
-    "sha256": "d18385bbb9e3fde753e2b8e46d6e496546582ea009013b3343bfec7ff5734a1f"
+    "sha256": "b34a02e93fdf2461fcc274e5753b0ac91acdf69b574d952c0642b456ce3192be"
    },
    {
     "file": "woof/core/noahmp_slab_libm.py",
@@ -5879,7 +5879,7 @@
    },
    {
     "file": "woof/core/noahmp_surface_device.py",
-    "sha256": "21f5a8c8c32d23f8b9029d48b7501f40e1802f40e938510f44c627af1adbbd9a"
+    "sha256": "8d202f89405254b3d3640a9a2fe1141b1ebb87b53dcb52e180f25f5289ce5f4a"
    },
    {
     "file": "woof/core/noahmp_wetland.py",
@@ -7588,6 +7588,18 @@
     "sha256": "b6b6707d62ab288756166fd9b0c6fbb0edd9ffd9f2ec02bcade25f7cdec69f69"
    },
    {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "1c7423ae67b22d9138dc038d0e09f56ecf83173cd263f9a4d115d52a3da9cc0a"
+   },
+   {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "a437ebe3307fb10ff1fd23b43f01fdbf88e9be4271bf1d25d177d3ba245c0c93"
+   },
+   {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "c677a82ef2925a1bed9bcf5fc6d79505981f3f923ad1c19b694a7390cbbc96d9"
+   },
+   {
     "file": "woof/core/noahmp_slab_libm.py",
     "sha256": "291cd52ecada8efdd86f357dcb47095f2d232957b39d48c4377aecccdf522c53"
    },
@@ -7638,6 +7650,10 @@
    {
     "file": "woof/core/noahmp_snow_tinit.py",
     "sha256": "83f7942327134cc0c0e0b3a2ed8bca95807efc6e8cea8f1f420d8fb7307bf7a7"
+   },
+   {
+    "file": "woof/core/noahmp_surface_device.py",
+    "sha256": "7c8d5b68550a76978738198bf52ae3c103175fbd9bfec2db358ccd5434ae6b34"
    },
    {
     "file": "woof/core/nssl1_coefficients.py",
