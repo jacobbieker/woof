@@ -10,6 +10,12 @@ import pytest
 from woof.kernel_aot import Pack, source_hash
 
 
+def _needs_real_nvrtc():
+    from woof.kernel_aot import _facade_backend
+    if _facade_backend():
+        pytest.skip("needs real CuPy and NVRTC (the Metal and host backends front cupy with a facade that compiles no CUDA)")
+
+
 def row(arch="sm_120"):
     blob = b"\x7fELFtest-image"
     return {"module_key": "hexcore.test", "source": "source", "arch": arch,
@@ -296,6 +302,7 @@ def test_unit_pack_families_merge_mskf_beside_gfdl(tmp_path, monkeypatch, primar
 def test_mskf_catalog_is_the_forecast_loader_request(tmp_path):
     """The pack key is the exact request woof.core.mskf hands NVRTC, both tiers."""
     pytest.importorskip('cupy')
+    _needs_real_nvrtc()
     import importlib.util
     import subprocess
     import sys
@@ -337,6 +344,7 @@ def test_shipped_unit_packs_hold_every_current_loader_request(tmp_path):
     shipped architecture, in every compiler's file.
     """
     pytest.importorskip('cupy')
+    _needs_real_nvrtc()
     import importlib.util
     import subprocess
     import sys
