@@ -544,7 +544,36 @@ _MYNNSFC_REPLAY_ONLY = (
     "locals_unread.py's prose about mynnsfc_driver's call site; "
     "replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper "
     "directly and never runs surface_driver")
+#: Why the volcanic (C7) hits are inert for the GOCART lane.
+_GOCART_NOT_VOLCANIC = (
+    "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH "
+    "branches (vash_settling_select, the new wesely + "
+    "volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt "
+    "takes the gocart_drydep_driver and gocart_settling branches, whose "
+    "routines are byte-identical 4.7.1 -> 4.8.1")
+_VASH = {
+    "dry_depvel_ash_sulf_so2": ("added", "7187dbed02aee61a8daa27d6e7ca4a97ed273b198adc11a68aa57b989895b21f"),
+    "sulf_settling": ("added", "cd31bdaac66547a99b0523b786b02f309babee69aa913ae1c0d6be699dbe07df"),
+    "sulf_settling_driver": ("added", "26f476a8ddf016a65e4ac9dfa9095fce8f54e2cf85080b6fa88b1735a5745417"),
+    "vash_settling_driver": ("changed", "6ebe3b5cf52c44aa1171965e6cd5e9a71b258ebc05a489dd9d8f17ed11dbc266"),
+    "volc_ash_sulf_so2_drydep_driver": ("added", "90a5c0d9dd8ef4633cbaa4b45541ffce0aba6c908054cff974adfed712da7e58"),
+    "vsettling": ("changed", "6ac7dfe47703859583b87e8f413760d2a8798b981a431792ae92082c421f0882"),
+}
 INERT_HITS = {
+    "tools/chem_gocart": {
+        "chem/dry_dep_driver.F:dry_dep_driver": {
+            "why": ("C7: 4.8.1 renames ash_fall to volc_diags(num_volc_diags), "
+                    "adds a CHEM_VOLC arm and excludes CHEM_VOLC from the "
+                    "default Wesely branch; the GOCART branches (chem_opt "
+                    "300-302 gocart_drydep_driver, gocart_settling_driver) "
+                    "are the same statements"),
+            "hit": "changed",
+            "code_sha256_481": "6db9e163192af93a69757094a08e27009b3a6557c85c8c1ae7ac16642d5ad1f3",
+        },
+        **{f"chem/module_vash_settling.F:{name}": {
+            "why": _GOCART_NOT_VOLCANIC, "hit": hit, "code_sha256_481": sha}
+           for name, (hit, sha) in _VASH.items()},
+    },
     "tools/mynnsfc_wrf480_oracle": {
         "phys/module_surface_driver.F:mynn_seaice_wrapper": {
             "why": ("P13 makes USTM a required INTENT(INOUT) dummy and drops "
