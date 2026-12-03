@@ -672,12 +672,12 @@ WRF-Solar EPS's Deng hook (`multi_perturb = 1`, `pert_deng`,
 reads. With `true` the Add reads `pert_deng_w`; off, and in exact mode, it
 is WRF's word for word. It is not a WRF namelist key; set it in the TOML.
 
-`rhs_ph_specified_x_fourth` (default `true`; finding FQ17) is a correction
+`rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
 sixth-order x loop at `ids+3` there and adds the fourth-order pickup at
 `ids+2`/`ide-3` only under `open_xs`/`open_xe`, while the y pickup tests
-`open_ys .or. specified`, so x mass columns 2 and `nx-3` get no horizontal
+`open_ys .or. specified`, so x mass columns 2 and `nx-3` get no x-direction
 geopotential advection. With a fast flow across a nest's west boundary
 that column drives a growing 2-dz u/phi mode in the relaxation zone (a
 10 m nest under a 52 m/s jet: unstable at dt 0.1 s with WRF's form, stable

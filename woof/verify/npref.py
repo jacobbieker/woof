@@ -3934,11 +3934,12 @@ def np_rhs_ph_hadv(meta, cfg):
         out[1:nz + 1] -= hy
         return out
 
-    if order != 5:
-        raise ValueError(f"h_sca_adv_order must be 2 or 5, got {order}")
+    # Orders 5 and 6 share WRF's <=6 rhs_ph branch (the same 6th-order stencil).
+    if order not in (5, 6):
+        raise ValueError(f"h_sca_adv_order must be 2, 5 or 6, got {order}")
     if getattr(cfg, "open_x", False) or getattr(cfg, "open_y", False):
         raise NotImplementedError(
-            "h_sca_adv_order=5 with radiative open boundaries is not "
+            "h_sca_adv_order=5/6 with radiative open boundaries is not "
             "wired (periodic and specified only)")
 
     csx = fcx + np.roll(fcx, -1, axis=2)

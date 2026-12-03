@@ -196,7 +196,7 @@ WRF's sixth-order x loop (h_sca_adv_order 5/6) starts at `ids+3`, and the
 fourth-order pickup at `ids+2`/`ide-3` is gated on `open_xs`/`open_xe` only
 (`module_big_step_utilities_em.F` :1973, :1997). The y pickup is gated on
 `open_ys .or. specified` (:1819, :1850). So mass columns 2 and nx-3 of a
-forced domain get **no horizontal geopotential advection at all** (woof
+forced domain get **no x-direction geopotential advection at all** (woof
 transcribed this word for word). In a fast cross-boundary flow that
 unadvected ph column, which neither the PGF nor the w equation can see in
 the 2-dz pattern, drives the u/ph mode at the inflow edge. WRF's relaxation

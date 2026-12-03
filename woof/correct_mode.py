@@ -181,7 +181,7 @@ FQ16 WRF-Solar EPS's Deng hook (multi_perturb = 1, pert_deng) multiplies w
      only where pert_deng runs.  (FQ14 and FQ15 are MPAS-Ocean's and
      WDM7's.)
 FQ17 WRF's rhs_ph (h_sca_adv_order = 5, 6) on a specified or nested
-     domain gives x mass columns ids+2 / ide-3 no horizontal geopotential
+     domain gives x mass columns ids+2 / ide-3 no x-direction geopotential
      advection: the x fourth-order pickup there tests open_xs / open_xe
      only, where y's tests open_ys .or. specified.  The key gives those
      columns y's fourth-order stencil (``rhs_ph_specified_x_fourth``).

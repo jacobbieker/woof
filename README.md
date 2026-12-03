@@ -1116,7 +1116,7 @@ Notes on the 1.1.7 sync:
     specified or nested domain, WRF route). WRF's `rhs_ph` gates the x
     fourth-order pickup at `ids+2`/`ide-3` on `open_xs`/`open_xe` only
     (y's tests `open_ys .or. specified`), so a forced domain's mass
-    columns 2 and `nx-3` get no horizontal geopotential advection. In a
+    columns 2 and `nx-3` get no x-direction geopotential advection. In a
     fast flow across a nest's west edge that seeds a 2-dz u/phi mode in the
     relaxation zone: a 10 m LES nest under a 52 m/s jet blows up at dt
     0.1 s with WRF's form and runs with the option. The option gives those
