@@ -6455,7 +6455,7 @@ CONFIG_RELATIVE_FILE_KEYS: tuple[str, ...] = (
     "fire_static", "fire_fuel_namelist",
     "ocean_config", "wind_farm_table", "wind_farms", "windturbines_spec",
     "tslist",
-    "stochpert_tbl",
+    "stochpert_tbl", "obstacle_file", "urban_param_file", "snicar_lap_table",
 )
 
 

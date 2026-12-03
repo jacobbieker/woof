@@ -1513,6 +1513,29 @@ def test_output_choice_leaves_forecast_identity_unchanged(tmp_path, option, defa
             json.dumps(after, allow_nan=False).encode("utf-8")
 
 
+def test_relative_obstacle_file_resolves_beside_the_config_from_any_cwd(tmp_path, monkeypatch):
+    """A relative ``obstacle_file`` resolved against the launch directory, so a
+    worker started elsewhere could not find the buildings product."""
+    import shutil
+    from pathlib import Path
+    from woof.experiment import load_experiment
+    root = Path(__file__).resolve().parents[1]
+    home = tmp_path / "case"
+    home.mkdir()
+    text = (root / "configs" / "hrrr_prs_demo.toml").read_text()
+    assert "\n[shared]\n" in text
+    text = text.replace("\n[shared]\n", '\n[shared]\nobstacle_opt = 1\nobstacle_file = "buildings.nc"\n', 1)
+    (home / "run.toml").write_text(text)
+    (home / "buildings.nc").write_bytes(b"x")
+    elsewhere = tmp_path / "worker"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    # The demo grid is 12 km; this test is about the path, not the spacing law.
+    monkeypatch.setattr("woof.config.OBSTACLE_MAX_DX_M", 1.0e9)
+    exp = load_experiment(home / "run.toml")
+    assert exp.root.run.obstacle_file == str((home / "buildings.nc").resolve())
+
+
 def test_pbl_off_nest_does_not_take_part_in_the_mynn_option_identity():
     """A shared ``bl_mynn_edmf = 0`` was refused on an LES nest with
     ``bl_pbl_physics = 0``; WRF never calls module_bl_mynn there."""
