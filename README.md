@@ -340,6 +340,14 @@ Notes on the 1.1.7 sync:
   WRF), so chem runs without dust bins are refused. Icechunk stores name
   `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
   ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  The station scorer can also score `pm25_mass_concentration` and
+  `pm10_mass_concentration` (AirNow or any neutral AQ table) against
+  `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
+  `variables` list; the default scored variables are unchanged.
+  `woof.verify.obs.openaq` adds opt-in OpenAQ archive observations (PM and
+  O3/NO2/SO2/CO, caller-supplied location ids, no API key) with bias, MAE, RMSE,
+  correlation and 24 h exceedance hit rate; see
+  [docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md).
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
   processes run unchanged on hex columns, bitwise per column against the
@@ -1353,7 +1361,8 @@ Notes on the 1.1.7 sync:
   momentum tendencies. A street-canyon benchmark gives the H/W = 1 vortex,
   and a cube benchmark gives the wake and horseshoe. Off, or with no
   buildings, nothing launches and runs are bit-identical. Regional grid
-  only. With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
+  only; a grid split over `[devices] count > 1` refuses it by name (run it
+  resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
   exchange sensible heat at fixed temperatures through WRF BEP+BEM's
   `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
   canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the

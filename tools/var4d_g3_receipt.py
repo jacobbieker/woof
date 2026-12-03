@@ -73,7 +73,8 @@ def _synthetic(nx, ny, nz, seed=1):
 
     from woof.core import dycore as D
 
-    cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, moist=True, moist_adv_opt=0)
+    cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, moist=True, moist_adv_opt=0,
+                       mu_relax_generation='wrf_471', diffusion_generation='wrf_471')
     jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij")
     ridge = 400.0 * np.exp(-(((ii - nx / 2) / (nx / 5)) ** 2 + ((jj - ny / 2) / (ny / 4)) ** 2))
     geo = dataclasses.replace(H.neutral_geography(cfg), terrain=ridge)
