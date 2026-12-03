@@ -10,10 +10,14 @@ it.  The planes are two scratch slots of ``(rows, nz, ny, nx)``:
 
 The row count is bounded by memory, not by the species count: at most
 :data:`MAX_ROWS` and at most :data:`budget_bytes` for both slots together
-(and a sixty-fourth of the domain's state, and what admission leaves on the
-card: ``preflight.estimate_experiment`` shrinks it when the priced envelope
-is over the card's budget; the run falls back to the per-species loop if the
-allocation still fails).
+(and, from :data:`LARGE_DOMAIN_BYTES` of state up, a sixty-fourth of the
+domain's state: a large domain is bandwidth-bound and is the one whose card
+is full, so the optional scratch stays inside the allocator headroom every
+envelope already carries; the headline 550x550x49 domain takes no rows and
+prices exactly as before the batch.  Pricing and the run share this
+function, so they cannot disagree.  The cliff at LARGE_DOMAIN_BYTES is
+deliberate.  The run falls back to the per-species loop if the allocation
+still fails).
 A stage with more deferred species than rows flushes each full set; a
 domain whose fields are too large for two rows takes no slot and keeps the
 per-species loop.  ``WOOF_MOIST_SPECIES_BATCH_MB=0`` turns the batching off.
@@ -25,8 +29,6 @@ from __future__ import annotations
 
 import math
 import os
-from contextlib import contextmanager
-from contextvars import ContextVar
 from functools import lru_cache
 
 #: Species per launch: two GlueWordTable rows each (bandwidth_glue.cu).
@@ -46,10 +48,6 @@ TEND_SLOT = "moist_rq_species"
 FOLD_SLOT = "moist_pd_q0_species"
 
 
-#: A tighter bound set by admission (:func:`budget_limit`); None = none.
-_LIMIT: ContextVar = ContextVar("moist_batch_limit", default=None)
-
-
 def configured_budget_bytes() -> int:
     """The bound the environment (or the default) asks for."""
     raw = os.environ.get("WOOF_MOIST_SPECIES_BATCH_MB", "").strip()
@@ -58,22 +56,7 @@ def configured_budget_bytes() -> int:
 
 
 def budget_bytes() -> int:
-    limit = _LIMIT.get()
-    want = configured_budget_bytes()
-    return want if limit is None else min(want, max(0, int(limit)))
-
-
-@contextmanager
-def budget_limit(limit_bytes: int):
-    """Shrink the bound (0 = no batching) while admission prices a card:
-    the batch is optional scratch, so a domain that fits without it must
-    not be refused for it.  The batched and unbatched updates write the
-    same words."""
-    token = _LIMIT.set(int(limit_bytes))
-    try:
-        yield
-    finally:
-        _LIMIT.reset(token)
+    return configured_budget_bytes()
 
 
 def _transported_count(cfg) -> int:
