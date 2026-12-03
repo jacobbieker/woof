@@ -158,7 +158,9 @@ counts) are read only when something asks for them.
 | Metal microbench, coupled | 8.2 to 8.3 ms | 6.3 ms (same digest) |
 
 What is left in the fire step: the moisture and parameter status reads,
-which run only on moisture steps. On a healthy step nothing is read back.
+which run only on moisture steps. With the default `fire_sfc_flx = 0`, a
+healthy step reads nothing back. `fire_sfc_flx = 1` keeps two reads in
+`sfire_atm`: `truncated_gaussian`'s status and the canopy-plane check.
 
 ### Noah-MP (lever 3, handed off)
 
@@ -171,8 +173,9 @@ the launch count is to be measured with nsys.
 
 ## The boundary guard: moving or growing instead of stopping
 
-Today `fire_boundary_guard` (8 atmospheric cells by default, WRF's
-semantics) raises `FireBoundaryReached` and the run fails. The campaign
+Today `fire_boundary_guard` counts fire-mesh cells: 8 by default, which
+is 160 m on this 20 m mesh. A burnt node (LFN < 0) inside that band at the
+fire-domain edge raises `FireBoundaryReached`, and the run fails. The campaign
 lost whole runs that way: humid runaway fuels reached the guard after
 about 56 min of wall time on three attempts. Options, cheapest first:
 
@@ -198,7 +201,8 @@ about 56 min of wall time on three attempts. Options, cheapest first:
    `nest_relocation.relocate_child`). The fire would need the same
    relocation for its mesh (shift lfn, tign, fuel_frac and the static fuel
    and terrain by whole atmospheric cells) and a static bundle covering
-   the reachable area. `moving_frame` refuses `ifire` today. This is the
+   the reachable area. The `umove`/`vmove` moving frame refuses `ifire`,
+and nest relocation has no fire support yet. This is the
    most general answer and the largest piece of work.
 
 Recommendation: (1) now, (2) as the operational fallback, and (4) only if
