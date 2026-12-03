@@ -421,8 +421,6 @@ are applied once per large step. That was not isolated here; it is the
 next thing to study before any dt above 0.075 s is used for flux or
 variance work.
 
-DT100_ROW
-
 ## Levers, ranked
 
 "Word-identical" means the default path stays byte-identical in fast, strict
@@ -436,7 +434,7 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 | 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | **None measured (2026-12-03).** A rho cache prototype left the smag group at 36.5 ms; the kernels are not bandwidth- or divide-bound | Also not word-identical as prototyped: `smag2d_tke_faces` reads `alt` at k=0 for the surface flux | **dropped** |
 | 5 | Domain split across cards (`[devices] count = 2`) | about **1.7-1.9x** on d04 with two cards (estimate; one halo swap per step on a 3 M-cell leaf) | **Broken with obstacles (2026-12-03):** sequential ranks fail with a shape mismatch (a slab attaches the full-domain faces) and threaded ranks segfault; the `[tiles]` streamed path fails the same way. Both are now **refused by name** with `obstacle_opt` (#1032) | M-L: slab-local face attach, then a byte-identity test against one card |
 | 6 | Metal `mynn_surface_column` anomaly | **1.03x** on Metal only | Word-identical if it is a launch-shape or occupancy fix | S-M: root cause unknown |
-| 7 | Batch `wrf_smag_vd_s` (10 launches to 1, multi-row like `flux_s_multi`) | about **1.02x** | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu (`smag2d_vd_s_multi.cu`) so the smag2d.cu pins do not move | VDS_STATUS |
+| 7 | Batch `wrf_smag_vd_s` (10 launches to 2, multi-row like `flux_s_multi`) | **1.02x measured**: `vd_s` 3.19 to 0.99 ms, step 91.2 to 89.3 ms | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu (`smag2d_vd_s_multi.cu`) so the smag2d.cu pins do not move | PR #1046, on by default (`WOOF_SMAG_VD_MULTI=0` restores one launch per row) |
 | 8 | Level-parallel w-phi solve (`WOOF_ACOUSTIC_KPAR=1`, existing) | about **1.01x** (saves about 1 ms) | Not word-identical on CUDA; stays opt-in | none (exists) |
 | 9 | Wider or narrower smag thread blocks | none measured (`_TPB` 32 or 64 against 128) | Word-identical | none |
 | 10 | CUDA graphs, fused launches, fewer syncs | **under 1%** on d04 (GPU-bound); up to about 10% on d01/d02, which are 1.6% of the tree | Word-identical | M; not worth it here |
