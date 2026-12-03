@@ -3849,7 +3849,10 @@ def validate_mynn_option_identity(cfg) -> None:
     give the same run and 0 says what the run does, so no branch can be
     substituted there; the namelist door already scoped it this way.
     Refusing it outside MYNN named no breakage and refused 128 reachable
-    plans at run start.
+    plans at run start.  Every other bl_mynn_* control is scoped the same
+    way: a domain whose ``bl_pbl_physics`` is not 5 (an LES nest with the PBL
+    off under a MYNN parent) never reaches MYNN, so a shared value such as
+    ``bl_mynn_edmf = 0`` is held to its value set only.
     """
     for name, admitted in MYNN_PBL_OPTION_IDENTITY.items():
         value = getattr(cfg, name)
@@ -3859,6 +3862,16 @@ def validate_mynn_option_identity(cfg) -> None:
             if type(value) is not int or value not in (0, 1):
                 raise ConfigurationRefused(
                     f"icloud_bl={value!r} must be the integer 0 or 1")
+            continue
+        if name != 'icloud_bl' and cfg.bl_pbl_physics != 5:
+            # Only module_bl_mynn reads the bl_mynn_* controls, and WRF calls
+            # it only when bl_pbl_physics=5; a PBL-off (LES) or other-PBL
+            # domain that inherits a shared setting runs the same either way,
+            # so it takes no part in the identity.  The namelist door already
+            # drops them there.  Value validity is still held.
+            if type(value) is not type(admitted) or value not in MYNN471_OPTION_VALUES[name]:
+                raise ConfigurationRefused(
+                    f"{name}={value!r} must be one of {MYNN471_OPTION_VALUES[name]!r}")
             continue
         if type(value) is not type(admitted) or (value not in MYNN471_OPTION_VALUES[name] if cfg.bl_mynn_version == "wrf_471" else value != admitted):
             if cfg.bl_mynn_version == "wrf_480" and type(value) is type(admitted) and value in MYNN471_OPTION_VALUES[name]:
