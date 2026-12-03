@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Smagorinsky scalar vertical diffusion: `wrf_smag_vd_s_multi` does up to
+  eight rows per launch with the row-independent K/density averages and rdz
+  formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
+  fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
+  row).
 - New correction `rhs_ph_specified_x_fourth` (correct-mode FQ17, default
   on; exact mode keeps WRF's form). WRF's `rhs_ph` (h_sca_adv_order 5/6)
   gives a specified or nested domain's x mass columns 2 and nx-3 no
