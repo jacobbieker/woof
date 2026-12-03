@@ -4,8 +4,11 @@ The column transcription follows the pinned public WRF 4.7.1 module without
 its recovered prototype's F1-F6 physics changes. Native INIT_AEROSOL's
 unfilled top density is completed analytically in the cold-start driver.
 A real native capture witnesses LARGE_DT's undefined DNGRM read at v4.7.1;
-WRF v4.8.0 sets DNGRM before that read, and ``ntu_version = "wrf_480"`` (the
-default) composes that statement order (woof.mp_generations).
+WRF v4.8.0 sets DNGRM before that read, and ``ntu_version = "wrf_480"``
+composes that statement order (woof.mp_generations).  ``wrf_481`` (the
+default) is WRF v4.8.1's module: the LOG_GAMMA intrinsic in place of GAMLN,
+and MP_NTU's own 10 cm reflectivity DBZM, which is REFL_10CM on the steps
+WRF's driver passes diagflag.
 
 CUDA runs each column, including native substeps, activation, all moments,
 ice shape/density, and sedimentation. The default uses CUDA transcendental
@@ -56,7 +59,9 @@ CCNTY_CHOICES = (1, 2, 3, 4)
 MODULE_OPTIONS = ("-std=c++17", "--ftz=false")
 _TPB = 64
 #: WRF source generation (woof.mp_generations); RunConfig.ntu_version.
-DEFAULT_GENERATION = "wrf_480"
+DEFAULT_GENERATION = "wrf_481"
+#: The generations whose post-flux kernel takes MP_NTU's diagnostic outputs.
+DIAGNOSTIC_GENERATIONS = ("wrf_481",)
 
 
 def kmax_for(nz: int) -> int:
@@ -74,9 +79,11 @@ def module_source(kmax: int, kernel_dir=None, version: str = DEFAULT_GENERATION)
     from pathlib import Path
     kw = {} if kernel_dir is None else {"kernel_dir": kernel_dir}
     source = ntu_source(
-        module_source_int_defines("ntu", (("NTU_KMAX", int(kmax)),), **kw), version)
+        module_source_int_defines("ntu", (("NTU_KMAX", int(kmax)),), **kw), version,
+        kernel_dir)
     directory = Path(kernel_dir) if kernel_dir is not None else Path(__file__).with_name("kernels")
-    source += "\n" + (directory / "ntu_parallel.cuh").read_text(encoding="utf-8")
+    layout = "ntu_parallel_wrf481.cuh" if version == "wrf_481" else "ntu_parallel.cuh"
+    source += "\n" + (directory / layout).read_text(encoding="utf-8")
     # This is an NVRTC-only source. Remove its dead host include so the
     # direct image cache can key a self-contained compilation.
     source = source.replace("#if !defined(__CUDACC_RTC__)\n#include <stdint.h>\n#else\n", "").replace(
@@ -112,7 +119,8 @@ def compile_options() -> tuple[str, ...]:
 
 def module_key(kmax: int, version: str = DEFAULT_GENERATION) -> str:
     """The manifest key; the v4.7.1 tier keeps the key it always had."""
-    tier = f"NTU_KMAX={kmax}" + ("" if version == "wrf_471" else ",NTU_WRF=480")
+    tier = f"NTU_KMAX={kmax}" + {"wrf_471": "", "wrf_480": ",NTU_WRF=480"}.get(
+        version, ",NTU_WRF=481")
     return f"woof.core.ntu:ntu[{tier}]"
 
 
@@ -177,6 +185,14 @@ def _ptr_table(arrays):
     return _pointer_table(cp.cuda.Device().id, tuple(a.data.ptr for a in arrays))
 
 
+@lru_cache(maxsize=None)
+def _unwritten(device):
+    """The argument for an output the call does not write: never read."""
+    import cupy as cp
+    with cp.cuda.Device(device):
+        return cp.zeros(1, dtype=cp.float32)
+
+
 def _require(name, a, shape):
     if a.shape != shape or a.dtype != np.float32 or not a.flags.c_contiguous:
         raise ValueError(f"mp_physics=56 field {name} must be contiguous "
@@ -211,12 +227,20 @@ def launch_init(phb, ph, p, pb, alt, qv, aerosol, *, ccnty: int,
 
 
 def launch(fields: dict, surface: dict, dt: float, *, ccnty: int, workspace=None,
-           version: str = DEFAULT_GENERATION) -> None:
+           version: str = DEFAULT_GENERATION, diagnostics: dict | None = None,
+           has_req: bool = False, diagflag: bool = False,
+           do_radar_ref: int = 1) -> None:
     """One MP_NTU call over every column, fields updated in place.
 
     ``fields`` maps the names in ``_FIELD3`` to (nz, ny, nx) arrays (``w``
     is (nz+1, ny, nx)); ``surface`` maps ``_FIELD2`` to (ny, nx) arrays.
     ``theta`` and every moment are INOUT; p, dz, pii and w are read-only.
+
+    ``wrf_481`` also writes MP_NTU's outputs into ``diagnostics`` (keys
+    ``re_cloud``, ``re_ice``, ``re_snow``, ``dbzm``, each (nz, ny, nx)):
+    the effective radii when ``has_req`` (WRF's has_reqc, has_reqi and
+    has_reqs all set), DBZM when ``diagflag`` and ``do_radar_ref == 1``.
+    Arrays a call does not write may be omitted.
     """
     import cupy as cp
     nz, ny, nx = fields["theta"].shape
@@ -241,22 +265,49 @@ def launch(fields: dict, surface: dict, dt: float, *, ccnty: int, workspace=None
     if workspace is None:
         workspace = cp.empty((WORK_VOLUMES, nz, ny, nx), dtype=cp.float32)
     _require("workspace", workspace, (WORK_VOLUMES, nz, ny, nx))
+    post = None
+    if version in DIAGNOSTIC_GENERATIONS:
+        diagnostics = diagnostics or {}
+        wanted = (("re_cloud", "re_ice", "re_snow") if has_req else ()) + (
+            ("dbzm",) if diagflag and do_radar_ref == 1 else ())
+        outputs = []
+        for name in ("re_cloud", "re_ice", "re_snow", "dbzm"):
+            a = diagnostics.get(name)
+            if a is None:
+                if name in wanted:
+                    raise ValueError(f"mp_physics=56 {version} writes {name}; "
+                                     "pass its array")
+                outputs.append(_unwritten(cp.cuda.Device().id))
+            else:
+                _require(name, a, (nz, ny, nx))
+                outputs.append(a)
+        post = (*outputs, np.int32(1 if has_req else 0),
+                np.int32(1 if diagflag else 0), np.int32(do_radar_ref))
+    elif diagnostics or has_req or diagflag:
+        raise ValueError(f"mp_physics=56 {version} has no MP_NTU diagnostic "
+                         "outputs (they are WRF v4.8.1's)")
     launch_stages(_module(cp.cuda.Device().id, kmax, version), ac, t3, t2,
-                  workspace, ncol, nz, dt)
+                  workspace, ncol, nz, dt, post=post)
 
 
 WORK_VOLUMES = 28
 
 
-def launch_stages(module, constants, fields, surface, workspace, ncol, nz, dt):
-    """The production layout; also used by the native word replay."""
+def launch_stages(module, constants, fields, surface, workspace, ncol, nz, dt,
+                  post=None):
+    """The production layout; also used by the native word replay.
+
+    ``post`` is the v4.8.1 post-flux kernel's diagnostic arguments
+    (re_cloud, re_ice, re_snow, dbzm, has_req, diagflag, do_radar_ref).
+    """
     cell_args = (constants, fields, workspace, np.int64(ncol), np.int32(nz), np.float32(dt))
     cell_grid = ((ncol*nz+127)//128,)
     module.get_function("ntu_level_pre_kernel")(cell_grid, (128,), cell_args)
     module.get_function("ntu_column_flux_kernel")(
         ((ncol+127)//128,), (128,),
         (fields, surface, workspace, np.int64(ncol), np.int32(nz), np.float32(dt)))
-    module.get_function("ntu_level_post_kernel")(cell_grid, (128,), cell_args)
+    module.get_function("ntu_level_post_kernel")(
+        cell_grid, (128,), cell_args if post is None else cell_args + tuple(post))
 
 
 #: The precipitation accumulators WRF's NTU driver arm binds

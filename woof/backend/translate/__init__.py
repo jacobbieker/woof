@@ -4495,6 +4495,29 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
             + VENDOR_LIBM64.read_text(encoding="utf-8") + "\n" + cbrt + source)
 
 
+def cuda_libm64_prelude() -> str:
+    """f64cr.cuh and vendor_libm64.cuh for a CUDA unit that calls one of the
+    vendored ``wlm_*`` functions by name (NTU's v4.8.1 LOG_GAMMA calls
+    ``wlm_lgamma``, so CUDA and Metal evaluate the same binary64 operations).
+
+    The wrappers under CUDA's own names (``exp``, ``lgamma``, ...) are left
+    out, since NVRTC declares those itself.  Both headers keep their include
+    guards, so a Metal unit that :func:`compose` also prepends keeps one copy.
+    """
+    wrapper = re.compile(r"^__device__ __forceinline__ (?:double|float) (\w+)\(")
+    vendor, dropped = [], 0
+    for line in VENDOR_LIBM64.read_text(encoding="utf-8").splitlines():
+        m = wrapper.match(line)
+        if m and not m.group(1).startswith("wlm_"):
+            dropped += 1
+            continue
+        vendor.append(line)
+    if not dropped:
+        raise TranslationError("vendor_libm64.cuh no longer defines its CUDA-name wrappers as expected")
+    return ("__device__ double wlm_sin_huge(double x);\n" + F64CR.read_text(encoding="utf-8")
+            + "\n" + "\n".join(vendor) + "\n")
+
+
 def _compose_df64(source: str, expanded: str | None) -> str:
     if not _VENDOR_CALL_DF64.search(source) and not (expanded and _VENDOR_CALL_DF64.search(expanded)):
         return source
