@@ -5759,7 +5759,7 @@
    },
    {
     "file": "woof/core/health_ledger.py",
-    "sha256": "c6e663e9afb39f88ed22ead7b093287ce0fedc3b4d78c59c782e0d1771b7234d"
+    "sha256": "0702db2d6bd1e5de267f089837777c68b598c4b9fd66210ec053de008d759f35"
    },
    {
     "file": "woof/core/hub_wind_diag.py",
@@ -5823,7 +5823,7 @@
    },
    {
     "file": "woof/core/mynnsfc_b66187f.py",
-    "sha256": "9ecdfd5a296a2756ea3dc4c055bfc181c89bb4a3135cd38303b554e16195c2ca"
+    "sha256": "5cbf460a0dd0029fca4d1cc1eee80af9c4573c414efa1cfcc019f163f44c6c1a"
    },
    {
     "file": "woof/core/nest_interp.py",
@@ -5971,11 +5971,11 @@
    },
    {
     "file": "woof/core/sfire_atm.py",
-    "sha256": "df2613d869764ea53c4f735d41197b50426e37e7956e77d5a10ca54c585c75f5"
+    "sha256": "d8df592b4ee36d0b5d0ec8b18470a4eb75d55966d14e707018a6cedb575ff54d"
    },
    {
     "file": "woof/core/sfire_core.py",
-    "sha256": "a38740ac41ed3d83ee4507405007aacbb319ca2ea13f150e817a74953a42a883"
+    "sha256": "07ca3dcd6a64da3db23afaf3d35014e489b7cb3b4c70a2bc62849c8275d92ca2"
    },
    {
     "file": "woof/core/sfire_coupler.py",

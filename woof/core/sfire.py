@@ -282,30 +282,31 @@ class FireState:
                     core._launch("sfire_assimilate_perimeter",core._size(tile),
                         (d["lfn"],d["tign"],d["lfn_hist"],history_tign,
                          np.int32("historical_tign" in d),count,*core._ints(self.shape[1],*tile),np.float32(ts)))
-                self.last_ignited_counts = (int(count.item()),)
+                self.last_ignited_counts = _deferred_counts((count,))
                 if hasattr(self, "owned_domain"):
                     owned_count = cp.zeros(1, dtype=cp.int32)
                     core._launch("sfire_assimilate_perimeter", core._size(self.owned_domain),
                         (d["lfn"], d["tign"], d["lfn_hist"], history_tign,
                          np.int32("historical_tign" in d), owned_count,
                          *core._ints(self.shape[1], *self.owned_domain), np.float32(ts)))
-                    self.last_ignited_counts = (int(owned_count.item()),)
+                    self.last_ignited_counts = _deferred_counts((owned_count,))
                 self.perimeter_applied = True
                 dated_perimeter = "historical_tign" in d
             else:
                 self.last_ignited_counts = (0,)
         else:
-            self.last_ignited_counts = tuple(core.ignite_fire(d["lfn"],d["tign"],d["coord_xf"],d["coord_yf"],
+            self.last_ignited_counts = _deferred_counts(tuple(core.ignite_fire_device(
+                    d["lfn"],d["tign"],d["coord_xf"],d["coord_yf"],
                     line,ts,np.float32(ts)+np.float32(dt),unit_x=self.unit_x,unit_y=self.unit_y,
-                    domain=self.domain,tiles=self.tiles) for line in self.ignitions)
+                    domain=self.domain,tiles=self.tiles) for line in self.ignitions))
             if hasattr(self, "owned_domain"):
                 # Reapplying a prescribed ignition is idempotent. The same
                 # native routine counts only disjoint owned nodes, so halo
                 # overlaps do not inflate the domain diagnostic.
-                self.last_ignited_counts = tuple(core.ignite_fire(
+                self.last_ignited_counts = _deferred_counts(tuple(core.ignite_fire_device(
                     d["lfn"], d["tign"], d["coord_xf"], d["coord_yf"], line,
                     ts, np.float32(ts)+np.float32(dt), unit_x=self.unit_x, unit_y=self.unit_y,
-                    domain=self.owned_domain) for line in self.ignitions)
+                    domain=self.owned_domain) for line in self.ignitions))
         return dated_perimeter
 
     def _step(self, dt, exchange):
@@ -327,8 +328,11 @@ class FireState:
                         domain=self.domain,tiles=self.tiles,exchange=exchange,stages=d)
             cp.copyto(d["lfn_out"],out)
             cp.copyto(d["lfn"],out)
-            self.last_cfl_bound = float(bound.item())
-            self.last_cfl_exceeded = bool(np.float32(dt)>np.float32(self.last_cfl_bound))
+            # Diagnostics only (restart metadata, the fire print): read on
+            # first use, not every step, since each read drains the device.
+            self.last_cfl_bound = _Deferred(lambda: float(bound.item()))
+            self.last_cfl_exceeded = _Deferred(
+                lambda dt=np.float32(dt): bool(dt>np.float32(float(bound.item()))))
         dated_perimeter = self._apply_ignitions(ts,dt)
         if exchange is not None:
             exchange(d["lfn"])
@@ -406,6 +410,41 @@ class FireState:
         d = self.data
         names = ("lfn","tign","fuel_frac","fire_area",*DIAGNOSTIC_FIELDS)
         return {name:d[name] for name in names}
+
+
+class _Deferred:
+    """A diagnostic scalar still on the device, read on first access."""
+
+    __slots__ = ("read",)
+
+    def __init__(self, read):
+        self.read = read
+
+
+def _deferred_counts(counts):
+    return _Deferred(lambda: tuple(int(count.item()) for count in counts))
+
+
+def _resolved(name):
+    store = "_" + name
+
+    def get(self):
+        value = self.__dict__[store]
+        if isinstance(value, _Deferred):
+            value = self.__dict__[store] = value.read()
+        return value
+
+    def put(self, value):
+        self.__dict__[store] = value
+
+    return property(get, put)
+
+
+# Dataclass fields keep their defaults and constructor arguments; the
+# properties only resolve a _Deferred value when someone reads the field.
+for _name in ("last_cfl_bound", "last_cfl_exceeded", "last_ignited_counts"):
+    setattr(FireState, _name, _resolved(_name))
+del _name
 
 
 __all__ = ["FireOptions","FireState","registry_core_options","STAGE_FIELDS",
