@@ -599,6 +599,10 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # WRF-Solar EPS's Deng w factor (FQ16, pert_deng only, on in correct
     # mode): step-time; preparation never reads it.
     "run.eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17, h_sca_adv_order = 5 / 6 on a
+    # specified or nested domain, on in correct mode): step-time;
+    # preparation never reads it.
+    "run.rhs_ph_specified_x_fourth",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.

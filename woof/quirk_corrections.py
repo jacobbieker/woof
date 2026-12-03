@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16 and FQ17
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -156,6 +156,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "out, not with the theta factor pert_deng_t",
         active=lambda get: (int(get("shcu_physics")) == 5 and int(get("multi_perturb")) == 1
                             and bool(get("pert_deng")))),
+    QuirkCorrection(
+        "rhs_ph_specified_x_fourth", "wrf", False, True, "h_sca_adv_order = 5 or 6, specified or nested",
+        "rhs_ph gives a forced domain's x mass columns 2 and nx-3 the fourth-order geopotential advection "
+        "y's rows get, where WRF gives them none",
+        active=lambda get: int(get("h_sca_adv_order") or 0) in (5, 6)),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

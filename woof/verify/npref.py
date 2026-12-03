@@ -3871,7 +3871,9 @@ def np_rhs_ph_hadv(meta, cfg):
     otherwise, y rows 1/ny-2 2nd order (:1882-1906), rows 2/ny-3 4th
     order (:1819-1850), interior [3, ny-4]; x cols 1/nx-2 2nd order
     (:2023-2048), cols 2/nx-3 NOTHING (the 4th-order x pickups are gated
-    on open_xs/open_xe only, :1973/:1997, binding v4.6.1 quirk),
+    on open_xs/open_xe only, :1973/:1997, binding v4.6.1 quirk; with
+    RunConfig.rhs_ph_specified_x_fourth, correct-mode FQ17, they take y's
+    fourth-order pickup),
     interior [3, nx-4]; spec rows/cols themselves get nothing.
 
     ``meta`` is an :func:`s_meta` snapshot.  Returns the (nz+1, ny, nx)
@@ -3932,11 +3934,12 @@ def np_rhs_ph_hadv(meta, cfg):
         out[1:nz + 1] -= hy
         return out
 
-    if order != 5:
-        raise ValueError(f"h_sca_adv_order must be 2 or 5, got {order}")
+    # Orders 5 and 6 share WRF's <=6 rhs_ph branch (the same 6th-order stencil).
+    if order not in (5, 6):
+        raise ValueError(f"h_sca_adv_order must be 2, 5 or 6, got {order}")
     if getattr(cfg, "open_x", False) or getattr(cfg, "open_y", False):
         raise NotImplementedError(
-            "h_sca_adv_order=5 with radiative open boundaries is not "
+            "h_sca_adv_order=5/6 with radiative open boundaries is not "
             "wired (periodic and specified only)")
 
     csx = fcx + np.roll(fcx, -1, axis=2)
@@ -3960,6 +3963,12 @@ def np_rhs_ph_hadv(meta, cfg):
         hx[:, :, nx - 3:] = 0.0
         hx[:, :, 1] = h2x[:, :, 1]
         hx[:, :, nx - 2] = h2x[:, :, nx - 2]
+        if getattr(cfg, "rhs_ph_specified_x_fourth", False) is True:
+            # correct-mode FQ17: cols 2 / nx-3 take y's fourth-order pickup
+            d4x = cdiff(2, 8.0, -1.0, 0.0, 12.0)
+            for col in (2, nx - 3):
+                hx[:, :, col] = (hcoef[:, 0] * rdx * csx[:, :, col]
+                                 * d4x[:, :, col])
         d4y = cdiff(1, 8.0, -1.0, 0.0, 12.0)
         hy[:, :3, :] = 0.0
         hy[:, ny - 3:, :] = 0.0
