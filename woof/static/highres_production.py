@@ -2512,11 +2512,30 @@ def parse_sealed_static_highres(echo, *, source: str, base_dir,
         rows, source=source))
 
 
-def prepared_highres_settings_match(recorded, config):
+def _own_bare_earth(echo, domain_id):
+    """``echo`` with ``bare_earth_domains`` cut to the one domain being checked.
+
+    A receipt records the bare-earth rows of the whole tree it was prepared
+    from (root and nests); the carrier a root-only identity echo parses back
+    to holds none.  Whether DOMAIN ``domain_id`` needs bare earth is the only
+    row that decides its own overlay, so only that row is compared.
+    """
+    echo = dict(echo)
+    rows = echo.pop("bare_earth_domains", None) or ()
+    own = [list(row) for row in rows
+           if domain_id is not None and len(row) == 2 and int(row[0]) == int(domain_id)]
+    if own:
+        echo["bare_earth_domains"] = own
+    return echo
+
+
+def prepared_highres_settings_match(recorded, config, domain_id=None):
     """Compare operands after the caller verifies the sealed static digest.
 
     The fetch folder is provenance, not an operand of the sealed fields.
     Keep its original spelling in receipts, including across machines.
+    ``domain_id`` names the grid the overlay was built for; given, only that
+    grid's bare-earth row is an operand (see :func:`_own_bare_earth`).
     """
     if config is None:
         return recorded is None
@@ -2527,8 +2546,12 @@ def prepared_highres_settings_match(recorded, config):
     # Prepared identities use booleans; overlay receipts use echo strings.
     if type(recorded.get("enabled")) is bool:
         recorded["enabled"] = "true" if recorded["enabled"] else "false"
-    return recorded == {key: value for key, value in config.echo().items()
-                        if key != "cache_root"}
+    expected = {key: value for key, value in config.echo().items()
+                if key != "cache_root"}
+    if domain_id is not None:
+        recorded, expected = (_own_bare_earth(recorded, domain_id),
+                              _own_bare_earth(expected, domain_id))
+    return recorded == expected
 
 
 def require_prepared_highres(receipt, grid, *, config, domain_id, case_date):
@@ -2539,7 +2562,7 @@ def require_prepared_highres(receipt, grid, *, config, domain_id, case_date):
     overlay = receipt.get("highres") if isinstance(receipt, dict) else None
     allowed = {"APPLIED"}
     if (not isinstance(overlay, dict) or overlay.get("status") not in allowed
-            or not prepared_highres_settings_match(overlay.get("config"), config)
+            or not prepared_highres_settings_match(overlay.get("config"), config, domain_id)
             or overlay.get("case_date") != case_date.isoformat()
             or _grid_identity_drift(overlay.get("grid"), grid, domain_id)):
         raise ValueError("prepared statics do not bind the requested high-resolution "
