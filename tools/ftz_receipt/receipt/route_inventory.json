@@ -9,12 +9,12 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 851,
+  "site_count": 847,
   "site_count_by_kind": {
-    "cupy.ElementwiseKernel": 55,
+    "cupy.ElementwiseKernel": 53,
     "cupy.RawKernel": 127,
     "cupy.RawModule": 410,
-    "cupy.ReductionKernel": 25,
+    "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 234
   },
   "site_count_by_surface": {
@@ -25,10 +25,10 @@
       "cupy.cuda.compiler.compile_using_nvrtc": 22
     },
     "package": {
-      "cupy.ElementwiseKernel": 43,
+      "cupy.ElementwiseKernel": 41,
       "cupy.RawKernel": 44,
       "cupy.RawModule": 185,
-      "cupy.ReductionKernel": 12,
+      "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 158
     },
     "tests": {
@@ -9781,86 +9781,6 @@
       ],
       "options_are_literal": true,
       "text": "_SURFACE_IDENTITY_REDUCTION = cp.ReductionKernel("
-    },
-    {
-      "file": "woof/core/noahmp_runtime.py",
-      "line": 887,
-      "column": 42,
-      "surface": "package",
-      "constructor": "cp.ReductionKernel",
-      "constructor_kind": "cupy.ReductionKernel",
-      "enclosing": "_surface_identity_changed",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "(\"-std=c++17\",)",
-      "options": [
-        "-std=c++17"
-      ],
-      "options_element_expressions": [
-        "\"-std=c++17\""
-      ],
-      "options_are_literal": true,
-      "text": "_SURFACE_IDENTITY_REDUCTION = cp.ReductionKernel("
-    },
-    {
-      "file": "woof/core/noahmp_runtime.py",
-      "line": 887,
-      "column": 42,
-      "surface": "package",
-      "constructor": "cp.ReductionKernel",
-      "constructor_kind": "cupy.ReductionKernel",
-      "enclosing": "_surface_identity_changed",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "(\"-std=c++17\",)",
-      "options": [
-        "-std=c++17"
-      ],
-      "options_element_expressions": [
-        "\"-std=c++17\""
-      ],
-      "options_are_literal": true,
-      "text": "_SURFACE_IDENTITY_REDUCTION = cp.ReductionKernel("
-    },
-    {
-      "file": "woof/core/noahmp_runtime.py",
-      "line": 895,
-      "column": 35,
-      "surface": "package",
-      "constructor": "cp.ElementwiseKernel",
-      "constructor_kind": "cupy.ElementwiseKernel",
-      "enclosing": "_surface_identity_changed",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "(\"-std=c++17\",)",
-      "options": [
-        "-std=c++17"
-      ],
-      "options_element_expressions": [
-        "\"-std=c++17\""
-      ],
-      "options_are_literal": true,
-      "text": "_SURFACE_IDENTITY_KERNEL = cp.ElementwiseKernel("
-    },
-    {
-      "file": "woof/core/noahmp_runtime.py",
-      "line": 895,
-      "column": 35,
-      "surface": "package",
-      "constructor": "cp.ElementwiseKernel",
-      "constructor_kind": "cupy.ElementwiseKernel",
-      "enclosing": "_surface_identity_changed",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "(\"-std=c++17\",)",
-      "options": [
-        "-std=c++17"
-      ],
-      "options_element_expressions": [
-        "\"-std=c++17\""
-      ],
-      "options_are_literal": true,
-      "text": "_SURFACE_IDENTITY_KERNEL = cp.ElementwiseKernel("
     },
     {
       "file": "woof/core/noahmp_runtime.py",
