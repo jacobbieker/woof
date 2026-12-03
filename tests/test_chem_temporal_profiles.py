@@ -354,5 +354,5 @@ def test_device_frames_are_rebuilt_once_per_utc_hour(monkeypatch):
     for frame, when in ((first, t0), (later, t0 + timedelta(minutes=50))):
         want = provider.field("profiled-fixture", "so2", when).astype(np.float32)
         np.testing.assert_array_equal(cp.asnumpy(frame), want)
-    receipt = ctx.state.chem.inventory_frames_receipt["profiled-fixture"]
+    receipt = chem_inventory.source_receipt(ctx.state)["profiled-fixture"]
     assert receipt["time_profile"]["evaluated_at"] == "2026-02-03T07:00:00+00:00"

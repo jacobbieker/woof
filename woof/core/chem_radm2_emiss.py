@@ -212,30 +212,24 @@ def radm2_frames_for_context(ctx, valid_time):
     is constant in time (``inventory_temporal_profiles = "none"``, or the
     synthetic stand-in)."""
     chem = ctx.state.chem
-    source = inventory_source(ctx.table)
+    if not hasattr(chem, "radm2_source"):
+        chem.radm2_source = inventory_source(ctx.table)
+    source = chem.radm2_source
     if source is None:
         return None
-    import cupy as cp
-    from woof.chem_inventory_frames import (InventoryFrames, radm2_emission_frames,
-                                            radm2_emission_receipt)
-    from woof.core.chem_inventory import temporal_profiles
-
     provider = getattr(chem, "radm2_provider", None)
     if provider is None:
-        lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
-        lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
-        area = None
-        msft = getattr(ctx.state, "msft", None)
-        dx, dy = getattr(ctx.cfg, "dx", None), getattr(ctx.cfg, "dy", None)
-        if msft is not None and dx and dy:
-            area = float(dx) * float(dy) / np.asarray(cp.asnumpy(msft), np.float64) ** 2
-        provider = chem.radm2_provider = InventoryFrames(
-            lat, lon, cell_area_m2=area,
-            temporal_profiles=temporal_profiles(ctx.cfg))
+        from woof.core.chem_inventory import build_provider
+
+        provider = chem.radm2_provider = build_provider(ctx)
     key = provider.time_key(source, valid_time)
     cached = getattr(chem, "radm2_frames", None)
     if cached is not None and getattr(chem, "radm2_frames_key", None) == key:
         return cached
+    import cupy as cp
+    from woof.chem_inventory_frames import (radm2_emission_frames,
+                                            radm2_emission_receipt)
+
     host = radm2_emission_frames(provider, source, valid_time)
     chem.radm2_frames_receipt = radm2_emission_receipt(provider, source, host,
                                                        valid_time)

@@ -498,6 +498,7 @@ class InventoryFrames:
         from woof.chem_temporal_profiles import TemporalProfiles
 
         self.temporal = TemporalProfiles(temporal_profiles, self._lat, self._lon)
+        self._profiled: dict[str, bool] = {}
         self._catalog = catalog
         self._cache_dir = None if cache_dir is None else Path(cache_dir)
         self._download = download
@@ -547,9 +548,13 @@ class InventoryFrames:
         annual inventory does while the provider's profiles are on."""
         if not self.temporal.active:
             return False
-        row = self.source(source)
-        persistence = str((row.time or {}).get("persistence", ""))
-        return row.format != "synthetic" and persistence.startswith("annual")
+        known = self._profiled.get(source)
+        if known is None:
+            row = self.source(source)
+            persistence = str((row.time or {}).get("persistence", ""))
+            known = self._profiled[source] = (
+                row.format != "synthetic" and persistence.startswith("annual"))
+        return known
 
     def time_key(self, source: str, valid_time: datetime | None):
         """Equal keys, equal frames: None while ``source`` is constant in

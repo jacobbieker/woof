@@ -133,12 +133,16 @@ SECTORS = {
 
 #: The national tables' C_group_IM24_sh region -> band, and the countries
 #: (ISO 3166 alpha-3) south of the tropic whatever their region.
+#: A band is applied by grid latitude at run time, so a region goes where
+#: most of its emissions lie: "India +" in nh (the Indo-Gangetic plain and
+#: Pakistan are north of the tropic; its southern cells get the tropical
+#: profiles at run time), "China +" in nh although Guangdong is tropical.
 NH_REGIONS = {"Canada", "USA", "OECD_Europe", "Central Europe", "Turkey",
               "Ukraine +", "Asia-Stan", "Russia +", "Middle_East",
-              "Northern_Africa", "Korea", "China +", "Japan"}
+              "Northern_Africa", "Korea", "China +", "Japan", "India +"}
 TROPICAL_REGIONS = {"Mexico", "Rest Central America", "Brazil",
                     "Rest South America", "Western_Africa", "Eastern_Africa",
-                    "Southern_Africa", "India +", "Southeastern Asia",
+                    "Southern_Africa", "Southeastern Asia",
                     "Indonesia +", "Oceania"}
 INTERNATIONAL = {"Int. Aviation", "Int. Shipping"}
 SH_COUNTRIES = {"ARG", "CHL", "URY", "PRY", "ZAF", "LSO", "SWZ", "NAM", "BWA",
@@ -387,7 +391,6 @@ def build(directory: Path) -> dict:
             months = [0.0] * 12
             week = [0.0] * 7
             day = [[0.0] * 24 for _ in range(7)]
-            day_weight = [0.0] * 7
             for iso, weight in members:
                 m = month_of(iso, group)
                 w = week_of(iso, code)
@@ -396,7 +399,6 @@ def build(directory: Path) -> dict:
                     months[k] += weight * m[k] / total
                 for k in range(7):
                     week[k] += weight * w[k] / total
-                    day_weight[k] += weight * w[k]
                     for h in range(24):
                         day[k][h] += weight * w[k] * d[k][h]
             msum, wsum = sum(months), sum(week)

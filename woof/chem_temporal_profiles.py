@@ -67,7 +67,8 @@ TEMPORAL_ROOT = Path(__file__).resolve().parent / "data" / "chem" / "temporal"
 PROFILE_CHOICES = ("edgar", "edgar_solar", "none")
 DEFAULT_PROFILES = "edgar"
 
-_TABLES = {"edgar": "edgar-temporal.v1.json", "edgar_solar": "edgar-temporal.v1.json"}
+#: The table both "edgar" choices read (they differ in local time only).
+TABLE = "edgar-temporal.v1.json"
 _LOCAL_TIME = {"edgar": "nominal_zone_utc_plus_round_lon_over_15_h",
                "edgar_solar": "mean_solar_utc_plus_lon_over_15_h"}
 _BANDS = ("nh", "tropics", "sh")
@@ -81,7 +82,7 @@ class TemporalProfileError(ValueError):
 _TABLE_CACHE: dict[str, tuple[dict, str]] = {}
 
 
-def load_table(file_name: str = "edgar-temporal.v1.json") -> tuple[dict, str]:
+def load_table(file_name: str = TABLE) -> tuple[dict, str]:
     """``(document, sha256)`` of ``temporal/<file_name>``, checked."""
     cached = _TABLE_CACHE.get(file_name)
     if cached is not None:
@@ -139,8 +140,8 @@ class TemporalProfiles:
             return
         lat = np.asarray(latitude, dtype=np.float64).reshape(-1)
         lon = np.asarray(longitude, dtype=np.float64).reshape(-1)
-        document, self.sha256 = load_table(_TABLES[choice])
-        self.table = f"woof/data/chem/temporal/{_TABLES[choice]}"
+        document, self.sha256 = load_table(TABLE)
+        self.table = f"woof/data/chem/temporal/{TABLE}"
         self.sectors = tuple(document["sectors"])
         tropic = float(document["bands"]["nh"]["lat_min"])
         self._band = np.where(lat >= tropic, 0, np.where(lat <= -tropic, 2, 1))
@@ -169,10 +170,6 @@ class TemporalProfiles:
     @property
     def active(self) -> bool:
         return self.choice != "none"
-
-    def serves(self, field: str) -> bool:
-        """Does ``field`` have sector shares (else it stays constant)?"""
-        return self.active and field in self._shares
 
     def time_key(self, valid_time: datetime | None) -> int | None:
         """The UTC hour (nominal zones) or minute (solar time) the factors
