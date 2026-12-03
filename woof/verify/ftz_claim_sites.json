@@ -602,7 +602,7 @@
     },
     {
       "file": "docs/dev/URBAN-LES-SPEED.md",
-      "line": 181,
+      "line": 274,
       "kind": "prose",
       "anchor": "| 7 | Batch `wrf_smag_vd_s` (10 launches to 1, multi-row like `flux_s_multi`) | about **1.02x** | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu so the smag2d.cu pins do not move | M (mostly process: new pins and FTZ claims) |",
       "anchor_sha256": "dd687d43e1170ab58155264655c9b9d851f65e6bdc5c6a685823245601ebdcea",
