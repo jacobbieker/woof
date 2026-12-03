@@ -353,7 +353,8 @@ def frame_inputs(ctx,valid_time):
     No product name, species name or species slot determines the route.
     """
     active=rows(ctx.table)
-    sources={e['source'] for row in active for e in row.emissions if e.get('vertical')=='plumerise'}
+    sources={e['source'] for row in active for e in row.emissions if e.get('vertical')=='plumerise'
+             and e['source'] in getattr(ctx.table,'enabled_sources',(e['source'],))}
     result={}
     for source in sorted(sources):
         row=ctx.table.sources[source]

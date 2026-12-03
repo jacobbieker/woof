@@ -348,6 +348,10 @@ Notes on the 1.1.7 sync:
   WRF), so chem runs without dust bins are refused. Icechunk stores name
   `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
   ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  Wildfire smoke (`chem_sets = "smoke"`) takes NOAA's global daily GBBEPx
+  fire emissions by default (public, no account; Freitas plume rise on its
+  daily mean fire power, diurnal cycle in local solar time); `rave-3km`
+  (North America, hourly) is the alternative.
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface

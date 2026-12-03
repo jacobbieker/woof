@@ -516,7 +516,10 @@ EMISSION_SWITCHES = {"emission.fire": "biomass_burn_opt",
 #: entry is the namelist's choice; the others are named in chem_sources by
 #: hand): the door enables only each row's first source, so two inventories
 #: of one species are never both on.
-FIRST_SOURCE_ONLY = frozenset({"emission.radm2"})
+#: The smoke row's fire sources likewise (rave-3km first, the operational
+#: HRRR/RRFS namelists' fire product; gbbepx is the smoke set's default when
+#: a hand-written config names none): one fire source per row.
+FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire"})
 
 
 def _process_entries(process, row):

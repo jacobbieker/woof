@@ -102,6 +102,11 @@ class EmissionFrames:
         #: depend on which thread read them.
         self._prefetch = bool(prefetch)
         self._pending: dict = {}
+        #: Ingested multi-hour files, by (source, path, fields): at most the
+        #: current and the next period's.
+        import threading
+        self._ingested: dict = {}
+        self._ingested_lock = threading.Lock()
 
     def _row(self, source: str):
         row = self.table.sources.get(source)
@@ -175,13 +180,26 @@ class EmissionFrames:
         return {name: frame[name] for name in fields}
 
     def _read(self, row, source: str, hour: datetime, wanted) -> tuple:
-        """Fetch and ingest one source hour: ``(values, receipts, wanted)``."""
+        """Fetch and ingest one source hour: ``(values, receipts, wanted)``.
+
+        A file that covers several hours (a daily GBBEPx file) is ingested
+        once for all of them: the hours of one period share its frame."""
         path, _fetch_receipt = self._fetch(row, hour, source_cache_dir(source))
+        key = (source, str(path), tuple(wanted))
+        held = self._ingested.get(key)
+        if held is not None:
+            return held
         values, receipts = self._ingest(
             row, path, wanted, latitude=self.latitude,
             longitude=self.longitude, map_factors=self.map_factors,
             dx_m=self.dx_m, max_distance_m=self.dx_m, valid_hour=hour)
-        return values, receipts, tuple(wanted)
+        result = (values, receipts, tuple(wanted))
+        if int((row.time or {}).get("cadence_s", 3600) or 3600) > 3600:
+            with self._ingested_lock:
+                self._ingested[key] = result
+                while len(self._ingested) > 2:
+                    self._ingested.pop(next(iter(self._ingested)))
+        return result
 
     def _schedule(self, row, source: str, hour: datetime, wanted) -> None:
         """Start reading ``hour`` in the background if it is posted.
