@@ -311,19 +311,59 @@ def test_a_chem_domain_prices_its_process_and_prep_arrays():
     assert not [name for name in passive if name.startswith("chemprep_")]
 
 
-def test_an_emission_source_no_frame_provider_serves_is_refused_at_the_door():
-    """The GOCART rows name EDGAR through emission.inventory, which reads
-    frames no provider in this build serves (woof.chem_inventory_frames
-    serves only an inventory process's speciation fields); enabling EDGAR
-    for them passed the door and stopped the run at its first chem step
-    after a whole preparation.  This refusal is unchanged by the inventory
-    provider: what it now accepts is tested by the next test."""
-    base = dict(chem_sets="gocart_primary", bl_pbl_physics=1,
+def test_an_emission_source_no_frame_provider_serves_is_refused_at_the_door(
+        tmp_path, monkeypatch):
+    """An emission.inventory row naming a field that is neither the
+    inventory's own nor an output of the GOCART PM split has no provider:
+    enabling the inventory for it is refused at the door, not at the first
+    chem step after a whole preparation."""
+    _gocart_door_table(tmp_path, monkeypatch, "nmvoc_bogus")
+    base = dict(chem_sets="gocart_door_test", bl_pbl_physics=1,
                 sf_sfclay_physics=1, sf_surface_physics=2)
     validate_chem_config(_cfg(**base))
     with pytest.raises(ValueError, match="no emission frame provider"):
         validate_chem_config(_cfg(**base, chem_sources="edgar-v81"))
     validate_chem_config(_cfg(chem_sets="smoke", chem_sources="rave-3km",
+                              bl_pbl_physics=1, sf_sfclay_physics=1,
+                              sf_surface_physics=2))
+
+
+def _gocart_door_table(tmp_path, monkeypatch, field):
+    """A copy of the chem table with one emission.inventory row naming both
+    inventories through ``field``."""
+    import json
+    import shutil
+
+    import woof.chem_table as chem_table
+
+    root = tmp_path / "chem"
+    shutil.copytree(chem_table.CHEM_DATA_ROOT, root)
+    (root / "sets" / "gocart_door_test.json").write_text(json.dumps({
+        "schema": "gpuwm.chem.set.v1", "name": "gocart_door_test",
+        "description": "door test", "wrf_chem_opt": None,
+        "wrf_tracer_opt": None, "test_only": True, "provenance": "test"}))
+    emissions = [{"source": source, "field": field, "weight": 1.0e9,
+                  "vertical": "surface", "provenance": "test"}
+                 for source in ("edgar-v81", "synthetic-anthro")]
+    (root / "species" / "gocart_door_test.json").write_text(json.dumps({
+        "schema": "gpuwm.chem.species.v1", "owner": "test", "rows": [{
+            "name": "door_pm", "output_name": None, "long_name": "door test",
+            "units": "ug kg-1", "phase": "aerosol", "family": "pm_other",
+            "sets": ["gocart_door_test"], "default_inflow": 0.0,
+            "processes": ["emission.inventory"],
+            "emissions": emissions, "provenance": "test"}]}))
+    monkeypatch.setattr(chem_table, "CHEM_DATA_ROOT", root)
+
+
+@pytest.mark.parametrize("sets,source", [
+    ("gocart_primary", "edgar-v81"), ("gocart_primary", "synthetic-anthro"),
+    ("anthro_pm", "edgar-v81"), ("anthro_pm", "synthetic-anthro"),
+    ("gocart_primary,anthro_pm,smoke", "synthetic-anthro,rave-3km")])
+def test_inventory_sources_pass_the_door_for_gocart_rows(sets, source):
+    """woof.chem_inventory_frames serves edgar-v81 and synthetic-anthro to
+    the GOCART emission.inventory rows: bc1/oc1 read the inventory's own
+    fields, p25/p10 the GOCART PM split (speciation/gocart.v1.json)."""
+    validate_chem_config(_cfg(chem_sets=sets, chem_sources=source,
                               bl_pbl_physics=1, sf_sfclay_physics=1,
                               sf_surface_physics=2))
 
