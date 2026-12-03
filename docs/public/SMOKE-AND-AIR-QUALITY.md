@@ -174,8 +174,11 @@ temperature, dewpoint and wind scores are unchanged. The model value is the
 lowest level (k = 0) of the wrfout field, sampled at the station by the
 registered interpolation, in ug m-3 on both sides. Station admission,
 time matching and the paired frozen station set are the same as for the other
-surface variables. Reports outside 0 to 1000 ug m-3 (PM2.5) or 0 to 2000
-ug m-3 (PM10) are screened out, and a run whose wrfout lacks the PM field is
+surface variables, so the land and terrain-elevation admission applies to
+air-quality monitors too (a monitor on a water point or far from model
+terrain is dropped, not corrected). Reports outside 0 to 5000 ug m-3 (PM2.5)
+or 0 to 10000 ug m-3 (PM10) are screened out and counted, a station needs at
+least 3 matched pairs to enter the per-station statistics, and a run whose wrfout lacks the PM field is
 refused by name. Each variable reports bias, MAE and RMSE, per station and
 per hour of day.
 

@@ -53,13 +53,18 @@ GROSS_RANGE: Mapping[str, tuple[float, float]] = {
 #: Gross-error screen for the opt-in air-quality variables, ug m-3.  The
 #: native batch screen above is fixed at three variables, so these are
 #: applied in Python inside :func:`surface_scores`.  The upper bound is the
-#: seam bound's published plausibility ceiling for a ground monitor; the
-#: lower bound is zero, so a negative report (instrument drift) is screened,
-#: never clipped.
+#: seam ceiling (:data:`SEAM_BOUNDS`), deliberately generous because heavy
+#: smoke and dust legitimately exceed several hundred ug m-3; the lower bound
+#: is zero, so a negative report (instrument drift) is screened, never
+#: clipped.
 AQ_GROSS_RANGE: Mapping[str, tuple[float, float]] = {
-    "pm25_mass_concentration": (0.0, 1000.0),
-    "pm10_mass_concentration": (0.0, 2000.0),
+    "pm25_mass_concentration": (0.0, 5000.0),
+    "pm10_mass_concentration": (0.0, 10000.0),
 }
+
+#: A station needs at least this many matched pairs of an AQ variable before
+#: its own RMSE enters that variable's per-station statistics and median.
+AQ_MIN_STATION_PAIRS = 3
 
 #: Drop reasons, evaluated in this order so a station's recorded reason is
 #: the first thing that disqualified it rather than whichever check ran last.
@@ -331,9 +336,14 @@ class VariableScore:
     #: Mean absolute error, set only for the opt-in air-quality variables so
     #: the published record of the default variables is byte-for-byte as before.
     mae: float | None = None
+    #: AQ-only receipt: pairs removed by the gross screen and stations left
+    #: out of the per-station statistics for too few pairs.
+    aq: Mapping[str, int] | None = None
 
     def record(self) -> dict[str, object]:
         extra = {} if self.mae is None else {"mae": float(self.mae)}
+        if self.aq is not None:
+            extra["aq"] = {key: int(value) for key, value in self.aq.items()}
         return {**extra,
             "variable": self.variable, "bias": self.bias, "rmse": self.rmse,
             "sample_count": int(self.sample_count),
@@ -376,6 +386,7 @@ def surface_scores(
         forecast: list[float] = []
         observed: list[float] = []
         pairs: list[tuple[str, str]] = []
+        aq_screened = 0
         for station_id in frozen.station_ids:
             for text in valid_times:
                 report = matched.get((station_id, text))
@@ -388,6 +399,7 @@ def surface_scores(
                 if variable in AQ_GROSS_RANGE:
                     low, high = AQ_GROSS_RANGE[variable]
                     if not low <= float(report.values[variable]) <= high:
+                        aq_screened += 1
                         continue
                 modelled = model_value(station_id, text, variable)
                 if modelled is None:
@@ -409,8 +421,16 @@ def surface_scores(
             residual_by_station.setdefault(station_id, []).append(residual)
             residual_by_hour.setdefault(
                 parse_valid_time(text).hour, []).append(residual)
+        is_aq = variable in AQ_GROSS_RANGE
+        eligible = {station_id: values
+                    for station_id, values in residual_by_station.items()
+                    if not is_aq or len(values) >= AQ_MIN_STATION_PAIRS}
+        if not eligible:
+            raise ValueError(
+                f"{variable}: no station has {AQ_MIN_STATION_PAIRS} matched "
+                f"pairs to enter the per-station statistics")
         per_station = {station_id: _rmse(values)
-                       for station_id, values in residual_by_station.items()}
+                       for station_id, values in eligible.items()}
         scores[variable] = VariableScore(
             variable=variable,
             bias=obs_score_bridge.reduce(all_residuals)[0],
@@ -425,7 +445,11 @@ def surface_scores(
             hourly_bias={hour: obs_score_bridge.reduce(values)[0]
                          for hour, values in residual_by_hour.items()},
             mae=(float(np.mean(np.abs(all_residuals)))
-                 if variable in AQ_GROSS_RANGE else None),
+                 if is_aq else None),
+            aq=({"screened_pairs": aq_screened,
+                 "stations_below_min_pairs":
+                     len(residual_by_station) - len(eligible)}
+                if is_aq else None),
         )
     return scores
 
@@ -433,7 +457,7 @@ def surface_scores(
 __all__ = [
     "BILINEAR", "DROP_NOT_LAND", "DROP_OUTSIDE_DOMAIN", "DROP_OUTSIDE_INTERIOR",
     "DROP_REASONS", "DROP_REPORTING", "DROP_SCREEN", "DROP_TERRAIN_MISMATCH",
-    "AQ_GROSS_RANGE", "GROSS_RANGE", "INTERPOLATIONS", "NEAREST", "FrozenStationSet",
+    "AQ_GROSS_RANGE", "AQ_MIN_STATION_PAIRS", "GROSS_RANGE", "INTERPOLATIONS", "NEAREST", "FrozenStationSet",
     "StationPosition", "VariableScore", "freeze_station_set", "match_reports",
     "sample_field", "screen_report", "shuffle_positions", "surface_scores",
 ]

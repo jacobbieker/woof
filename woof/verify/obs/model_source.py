@@ -78,6 +78,9 @@ LOWEST_LEVEL_FIELDS: Mapping[str, str] = {
     "pm10_mass_concentration": "PM10",
 }
 
+#: Largest negative PM value (ug m-3) clamped to zero as round-off.
+NEGATIVE_UNDERSHOOT_TOLERANCE = 1e-3
+
 _FRAME_RE = re.compile(
     r"^wrfout_(d\d{2})_(\d{4}-\d{2}-\d{2})_(\d{2})[_:](\d{2})[_:](\d{2})"
     r"(?:\..*)?$")
@@ -289,6 +292,10 @@ class WrfHistorySource:
         if values.ndim != 2:
             raise ValueError(f"{name} in {path.name} is not a gridded field")
         low, high = SEAM_BOUNDS[variable]
+        # Chemistry and advection can undershoot zero by round-off; clamp
+        # that, refuse anything more negative than the tolerance.
+        if float(values.min()) >= -NEGATIVE_UNDERSHOOT_TOLERANCE:
+            values = np.maximum(values, 0.0)
         if float(values.min()) < low or float(values.max()) > high:
             raise ValueError(
                 f"{variable} from {name} k=0 spans [{values.min():g}, "

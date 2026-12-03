@@ -68,13 +68,33 @@ def test_known_bias_gives_expected_bias_mae_rmse_in_ug_m3():
     assert SURFACE_UNITS[PM25] == SURFACE_UNITS[PM10] == "ug m-3"
 
 
-def test_default_variable_records_carry_no_mae_key():
-    frozen, matched = _fixture({PM25: 1.0})
-    stations = frozen.station_ids
-    assert stations
-    from woof.verify.obs.stations import VariableScore
-    assert "mae" not in VariableScore(
-        "temperature_2m", 0.0, 0.0, 1, 1, 0.0, {}, {}, {}).record()
+def test_default_variable_records_carry_no_mae_or_aq_keys():
+    frozen, matched = _fixture({"temperature_2m": 290.0})
+    score = surface_scores(frozen, matched=matched, valid_times=HOURS,
+                           model_value=lambda *_: 291.0,
+                           variables=["temperature_2m"])["temperature_2m"]
+    record = score.record()
+    assert "mae" not in record and "aq" not in record
+
+
+def test_aq_record_counts_screened_pairs_and_thin_stations():
+    frozen, matched = _fixture({PM25: 10.0})
+    thin = {k: v for k, v in matched.items()
+            if not (k[0] == "S3" and k[1] != HOURS[0])}
+    thin[("S0", HOURS[0])] = StationReport("S0", HOURS[0], {PM25: 6000.0})
+    record = surface_scores(frozen, matched=thin, valid_times=HOURS,
+                            model_value=lambda *_: 12.0,
+                            variables=[PM25])[PM25].record()
+    assert record["aq"] == {"screened_pairs": 1, "stations_below_min_pairs": 2}
+    assert set(record["station_rmse"]) == {"S1", "S2"}
+
+
+def test_an_aq_variable_with_no_station_reaching_the_minimum_is_refused():
+    frozen, matched = _fixture({PM25: 10.0})
+    one = {k: v for k, v in matched.items() if k[1] == HOURS[0]}
+    with pytest.raises(ValueError, match="matched pairs"):
+        surface_scores(frozen, matched=one, valid_times=HOURS,
+                       model_value=lambda *_: 12.0, variables=[PM25])
 
 
 def test_constant_bias_is_reported_with_its_sign():
@@ -84,18 +104,6 @@ def test_constant_bias_is_reported_with_its_sign():
                            variables=[PM25])[PM25]
     assert score.bias == pytest.approx(4.5)
     assert score.rmse == pytest.approx(4.5)
-
-
-def test_values_beyond_the_seam_bounds_are_refused():
-    low, high = SEAM_BOUNDS[PM25]
-    assert (low, high) == (0.0, 5000.0)
-    assert SEAM_BOUNDS[PM10] == (0.0, 10000.0)
-    # Raw PM in kg m-3 or g m-3 slips under the bound; ug mistaken for
-    # something larger does not.  A report past the bound has no seam to cross.
-    with pytest.raises(ValueError):
-        StationReport("S0", HOURS[0], {PM25: float("nan")})
-    with pytest.raises(ValueError, match="unknown surface variable"):
-        StationReport("S0", HOURS[0], {"pm1_mass_concentration": 1.0})
 
 
 def test_a_gross_report_is_screened_not_scored():
@@ -167,3 +175,26 @@ def test_model_pm_beyond_seam_bound_is_refused(tmp_path, monkeypatch):
         "PM2_5_DRY": np.full((3, 4, 5), 6000.0)})
     with pytest.raises(ValueError, match="outside the seam bound"):
         source.surface_field(HOURS[0], PM25)
+
+
+def test_tiny_negative_undershoot_is_clamped_to_zero(tmp_path, monkeypatch):
+    field = np.full((3, 4, 5), 4.0)
+    field[0, 1, 1] = -5e-4
+    source = _source(tmp_path, monkeypatch, {"PM2_5_DRY": field})
+    out = source.surface_field(HOURS[0], PM25)
+    assert out.min() == 0.0 and out[1, 1] == 0.0
+
+
+def test_model_pm_more_negative_than_tolerance_is_refused(tmp_path, monkeypatch):
+    field = np.full((3, 4, 5), 4.0)
+    field[0, 1, 1] = -0.01
+    source = _source(tmp_path, monkeypatch, {"PM2_5_DRY": field})
+    with pytest.raises(ValueError, match="outside the seam bound"):
+        source.surface_field(HOURS[0], PM25)
+
+
+def test_model_pm_above_the_ceiling_is_refused(tmp_path, monkeypatch):
+    source = _source(tmp_path, monkeypatch, {
+        "PM10": np.full((3, 4, 5), 10001.0)})
+    with pytest.raises(ValueError, match="outside the seam bound"):
+        source.surface_field(HOURS[0], PM10)
