@@ -4,7 +4,12 @@ Date: 2026-12-03. This note asks where the time goes in a 10 m urban LES
 leaf (km_opt 2 TKE LES, `obstacle_opt = 1` porous buildings, Thompson, no
 PBL) and which levers would make it much faster. Every number here was
 measured on the synthetic `urban` suite of `tools/profile_launch_overhead.py`.
-That suite is a deterministic block city with no real site. Each lever gets an
+That suite is a deterministic block city with no real site. The d04 baseline
+is the suite as committed. The other tables used scratch scripts that are
+not committed:
+- the config-lever rows override the suite's config fields;
+- the parent domains apply each domain's selectors and size;
+- the dt probes add a jet profile and change dt and the sound steps. Each lever gets an
 estimated speed-up, its accuracy and word-identity impact, and its effort.
 
 ## The case
@@ -27,7 +32,9 @@ domain:
 - 3 m/s background wind.
 
 The builder's seed perturbations are sized for coarse cells and blow up at
-10 m, so they are switched off. Only 0.05 K of theta noise is kept.
+10 m, so the seed tables are switched off except for 0.05 K of theta
+noise. The builder's own moisture noise (qv times 1 + 0.2 N, plus a noised
+qc blob) stays.
 
 ```
 python tools/profile_launch_overhead.py --suite urban --nx 152 --ny 160 \
@@ -128,7 +135,7 @@ each. They have obstacles and a jet profile: 5 m/s below 1 km, rising to
 | 0.125 | 6 | | **blows up** (acoustic) |
 | 0.125 | 8 | 0.65 | stable |
 | 0.125 | 10 | 0.65 | stable |
-| 0.14 | 12 | 0.74 | **blows up**, with or without obstacles |
+| 0.14 | 12 | 0.73 | **blows up**, with or without obstacles |
 | 0.15 | 12 | 0.78 | **blows up** |
 
 Without the jet (10 m/s everywhere), dt 0.2 s with 16 sound steps is stable
@@ -140,7 +147,7 @@ Three limits come out of this:
    that the vertically implicit solve still holds, but the horizontal
    acoustic modes do not.
 2. **Advective, set by the jet aloft.** The interior goes unstable between
-   Courant 0.65 and 0.74 at the jet level. That is about dt 0.13 s at 10 m
+   Courant 0.65 and 0.73 at the jet level. That is about dt 0.13 s at 10 m
    with a 52 m/s jet.
 3. **Without the jet**, something else sets in between 0.2 and 0.3 s. It is
    probably the explicit vertical diffusion on 2-4 m layers, or the first RK
@@ -168,15 +175,15 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 | 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | Changes results (larger dt). A config change once the boundary is fixed; the fix itself would touch the nest relaxation or the boundary-zone treatment, so it is opt-in or a bug fix | M-L: first a specified-boundary harness that reproduces the failure, then the fix |
 | 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **2.0-2.5x** (dt 0.2/s16 without the jet, and about 20% fewer levels) | Changes results; opt-in. The upper atmosphere comes from d03 | L. `woof/core/partial_nest.py` exists, but it needs a pure-pressure interface at or above etac, diff_opt 1 / km_opt 4 in the band, two-way feedback and no checkpoints. LES needs km_opt 2, obstacles, one-way feedback and restart |
 | 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Kessler measured at **1.32x** on CUDA and **1.62x** on Metal | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion) | S (config) |
-| 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | 15-25% of diffusion, so about **1.08-1.12x** on the step (estimate) | Stored quotients round as the in-kernel ones do, so it can be word-identical. Each kernel must be checked for FMA contraction against the stored value (see `smag2d_w_faces.cu`'s header). Rebinds the rounding baseline | L: about 20 kernels and their launchers |
+| 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | 15-25% of diffusion, so about **1.06-1.12x** on the step (estimate) | Stored quotients round as the in-kernel ones do, so it can be word-identical. Each kernel must be checked for FMA contraction against the stored value (see `smag2d_w_faces.cu`'s header). Rebinds the rounding baseline | L: about 20 kernels and their launchers |
 | 5 | Domain split across cards (`[devices] count = 2`) | about **1.7-1.9x** on d04 with two cards (estimate; one halo swap per step on a 3 M-cell leaf) | Byte-identical by contract. **Unverified with obstacles:** the rank factory and `tilestream/ranks.py` do nothing about `obstacle_opt`, and a slab attaches its faces lazily from the full-domain product. It needs a test or a refusal first | M: an obstacle slab test, then wiring |
 | 6 | Metal `mynn_surface_column` anomaly | **1.03x** on Metal only | Word-identical if it is a launch-shape or occupancy fix | S-M: root cause unknown |
 | 7 | Batch `wrf_smag_vd_s` (10 launches to 1, multi-row like `flux_s_multi`) | about **1.02x** | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu so the smag2d.cu pins do not move | M (mostly process: new pins and FTZ claims) |
 | 8 | Level-parallel w-phi solve (`WOOF_ACOUSTIC_KPAR=1`, existing) | about **1.01x** (saves about 1 ms) | Not word-identical on CUDA; stays opt-in | none (exists) |
 | 9 | Wider or narrower smag thread blocks | none measured (`_TPB` 32 or 64 against 128) | Word-identical | none |
-| 10 | CUDA graphs, fused launches, fewer syncs | **under 1%** on d04 (GPU-bound); up to about 10% on d01/d02, which are 1.4% of the tree | Word-identical | M; not worth it here |
+| 10 | CUDA graphs, fused launches, fewer syncs | **under 1%** on d04 (GPU-bound); up to about 10% on d01/d02, which are 1.6% of the tree | Word-identical | M; not worth it here |
 | 11 | Fuse the IBM into the momentum tendency | **under 0.5%** (obstacles are 0.4 ms of 92) | Word-identical only if the summation order is kept | M; not worth it |
-| 12 | d04 history interval | 5-min history costs about 1%; 15-s history costs about 21% (about 3.5 s per d04 frame) | None | none: keep LES history at 1-5 min, or write a reduced field set |
+| 12 | d04 history interval | 5-min history costs about 1%; 15-s history costs about 19% of d04 (240 frames per hour at about 3.5 s each, against 4,416 s per hour) | None | none: keep LES history at 1-5 min, or write a reduced field set |
 | 13 | Radiation step | 0.3-0.9 s per call (measured on a shared card, so an upper bound) every 12 min, so under 0.1% | None | none |
 | 14 | Time segmentation (independent segments in parallel) | wall-clock latency only; costs a spin-up hour per segment | None | exists (campaign practice) |
 

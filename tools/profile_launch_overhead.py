@@ -40,8 +40,9 @@ Suites (``tilestream.harness.make_config`` on a periodic, flat domain, built by
               obstacles (obstacle_opt 1) over a synthetic block city,
               stretched eta levels, near-unit map factors so the mapped
               kernels run, dt 0.075 s with 6 sound steps.  The builder's
-              seed perturbations (sized for coarse cells) are off; only
-              0.05 K theta noise is kept.  See docs/dev/URBAN-LES-SPEED.md.
+              seed perturbation tables (sized for coarse cells) are off
+              except 0.05 K theta noise; its qv/qc noise stays.  See
+              docs/dev/URBAN-LES-SPEED.md.
 
 Pinned limitations: periodic lateral boundaries (no specified-boundary
 kernels), flat terrain, and a synthetic sounding; launch counts of a real
@@ -112,6 +113,8 @@ URBAN_STRETCH = 3.0
 URBAN_BLOCK_M = 40.0
 URBAN_PITCH_M = 56.0
 URBAN_HEIGHTS_M = (24.0, 60.0, 36.0, 120.0, 48.0, 90.0, 30.0, 300.0)
+#: one latitude for the dynamics (f, e) and the physics (radiation, land)
+URBAN_LATITUDE_DEG = 35.0
 
 
 def urban_morphology(cfg):
@@ -223,33 +226,48 @@ def build(suite: str, nx: int, ny: int, nz: int, seed: int):
         from woof.core import grid, obstacles
 
         # The builder's seeded perturbations are sized for 500 m cells; at
-        # 10 m they are a violent pressure field, so this suite starts from
-        # the balanced base state plus 0.05 K of theta noise.
+        # 10 m they are a violent pressure field, so this suite zeroes every
+        # seed table except 0.05 K of theta noise.  The builder's moisture
+        # seeding (qv x (1 + 0.2 N), a noised qc blob) is not in those
+        # tables and stays.  default_builder looks both hooks up at call
+        # time; the stretch check below catches a builder that stops doing so.
         flat = grid.make_vertical_coord
         seeds = (harness._SEED_FIELDS, harness._SEED_TENDENCIES,
                  harness._SEED_ACOUSTIC)
+
+        def scaled(table):
+            return tuple((name, 0.05 if name == "thp" else 0.0, xdup, ydup)
+                         for name, _, xdup, ydup in table)
+
         grid.make_vertical_coord = functools.partial(flat,
                                                      stretch=URBAN_STRETCH)
-        harness._SEED_FIELDS = tuple(
-            (name, 0.05 if name == "thp" else 0.0, xdup, ydup)
-            for name, _, xdup, ydup in seeds[0])
-        harness._SEED_TENDENCIES = tuple((n, 0.0, x, y)
-                                         for n, _, x, y in seeds[1])
-        harness._SEED_ACOUSTIC = tuple((n, 0.0, x, y)
-                                       for n, _, x, y in seeds[2])
+        (harness._SEED_FIELDS, harness._SEED_TENDENCIES,
+         harness._SEED_ACOUSTIC) = (scaled(t) for t in seeds)
         try:
-            state, _ = physinv.default_builder(cfg, seed)
+            state, _ = physinv.default_builder(
+                cfg, seed, latitude_deg=URBAN_LATITUDE_DEG)
         finally:
             grid.make_vertical_coord = flat
             (harness._SEED_FIELDS, harness._SEED_TENDENCIES,
              harness._SEED_ACOUSTIC) = seeds
+        dz = np.diff(obstacles.layer_heights(state), axis=0)
+        if not float(dz[0].mean()) < 0.5 * float(dz.mean()):
+            raise RuntimeError("urban suite: the eta levels came out "
+                               "unstretched; default_builder no longer "
+                               "takes grid.make_vertical_coord at call time")
         # A real nest is on a map projection, so the mapped (msf) acoustic
-        # and advection entries run, as they do in a forecast.
-        ones = lambda shape: np.full(shape, 1.0000003)  # noqa: E731
-        state.set_map_coriolis(msft=ones((ny, nx)), msfu=ones((ny, nx + 1)),
-                               msfv=ones((ny + 1, nx)),
-                               f=np.full((ny, nx), 9.4e-5),
-                               e=np.full((ny, nx), 1.1e-4))
+        # and advection entries run, as they do in a forecast: the factors
+        # are near 1 but not 1 (exactly 1 leaves has_msf off).
+        def near_unit(shape):
+            return np.full(shape, 1.0000003)
+
+        omega = 7.292e-5
+        lat = np.deg2rad(URBAN_LATITUDE_DEG)
+        state.set_map_coriolis(msft=near_unit((ny, nx)),
+                               msfu=near_unit((ny, nx + 1)),
+                               msfv=near_unit((ny + 1, nx)),
+                               f=np.full((ny, nx), 2 * omega * np.sin(lat)),
+                               e=np.full((ny, nx), 2 * omega * np.cos(lat)))
         state.u += 3.0
         obstacles.attach(state, cfg, urban_morphology(cfg))
     else:
