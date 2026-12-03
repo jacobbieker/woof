@@ -34,6 +34,7 @@ Refused option values, each with the breakage it prevents, are in
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -111,6 +112,8 @@ LAND_OPTIONS = (0, 1, 3)
 WATER_OPTIONS = (0, 1, 2, 3, 4, 5)
 
 _TPB = 128
+#: Pointer tables a MynnSfc keeps (a forecast uses a few stable keys).
+_TABLES_KEPT = 64
 _KDIR = Path(__file__).resolve().parent / "kernels"
 _MODULES: dict = {}
 
@@ -216,8 +219,22 @@ class MynnSfcB66187f:
         self.mavail_sea = cp.empty(self.shape, dtype=f32)
         self.tsk_sea_in = cp.empty(self.shape, dtype=f32)
         self.errors = cp.zeros(self.n, dtype=cp.int32)
-        self._tables: dict = {}
+        # Pointer tables by the addresses they carry, least recently used
+        # first; bounded so fresh per-call arrays cannot grow it forever.
+        self._tables: OrderedDict = OrderedDict()
         self._carrier: dict = {}
+
+    def _pointers(self, key):
+        import cupy as cp
+        table = self._tables.get(key)
+        if table is None:
+            table = cp.asarray(np.asarray(key, dtype=np.uint64))
+            self._tables[key] = table
+            while len(self._tables) > _TABLES_KEPT:
+                self._tables.popitem(last=False)
+        else:
+            self._tables.move_to_end(key)
+        return table
 
     def _table(self, arrays):
         import cupy as cp
@@ -229,12 +246,7 @@ class MynnSfcB66187f:
                     "MYNN-SFC fields must be contiguous float32 on the "
                     f"surface grid {self.shape}; got {a.shape}/{a.dtype}")
             ptrs.append(int(a.data.ptr))
-        key = tuple(ptrs)
-        table = self._tables.get(key)
-        if table is None:
-            table = cp.asarray(np.asarray(ptrs, dtype=np.uint64))
-            self._tables[key] = table
-        return table
+        return self._pointers(tuple(ptrs))
 
     def call(self, fields, *, present, xice_threshold, cfg, itimestep,
              flag_lsm):
@@ -262,15 +274,10 @@ class MynnSfcB66187f:
              np.int32(self.n)))
 
     def seaice_blend(self, grid, sea, *, xice, xice_threshold):
-        import cupy as cp
         arrays = []
         for name in SEAICE_BLEND:
             arrays += [grid[name], sea[name]]
-        key = tuple(int(a.data.ptr) for a in arrays)
-        table = self._tables.get(key)
-        if table is None:
-            table = cp.asarray(np.asarray(key, dtype=np.uint64))
-            self._tables[key] = table
+        table = self._pointers(tuple(int(a.data.ptr) for a in arrays))
         module().get_function("mynnsfc_wrf_seaice_blend")(
             ((self.n + _TPB - 1) // _TPB,), (_TPB,),
             (table, np.int32(len(SEAICE_BLEND)), xice,

@@ -65,6 +65,7 @@ in the kernel and in the CPU reference ``woof/verify/urban_ucm_ref.py``
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -460,7 +461,12 @@ def init_state(state, params, *, tlayer0, tsurface0, tdeep0, smois,
 # launches
 # ---------------------------------------------------------------------------
 
-_PTR_CACHE: dict = {}
+#: Pointer tables by the addresses they carry, least recently used first.
+#: Bounded: a caller that hands fresh arrays per call (a new address each
+#: time) would otherwise grow it, and pin every call's arrays, for the life
+#: of the process.  A forecast uses a handful of stable keys per domain.
+_PTR_CACHE: OrderedDict = OrderedDict()
+_PTR_CACHE_SIZE = 64
 
 
 def _width_planes(params, utype):
@@ -547,6 +553,10 @@ def _pointer_table(arrays, *, cache=True):
     if held is None:
         held = (tuple(arrays), cp.asarray(np.asarray(key, dtype=np.uint64)))
         _PTR_CACHE[key] = held
+        while len(_PTR_CACHE) > _PTR_CACHE_SIZE:
+            _PTR_CACHE.popitem(last=False)
+    else:
+        _PTR_CACHE.move_to_end(key)
     return held[1]
 
 
