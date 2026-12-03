@@ -6,7 +6,9 @@ Device: ``obstacle_heat_mesh`` gives each face the word the WRF route's
 oracle-graded flux laws give the same inputs (``heat_flux_probe``), the
 tendency is a float32 replay of the kernel's order, the air gains what the
 surfaces give up, and off / all-surfaces-cold runs step to the words of the
-run without heat, in child processes under each numerics mode.
+run without heat, in child processes under each numerics mode.  With a qv
+row the kernel divides theta_m by (1 + Rv/Rd qv) and scales the tendency by
+it (a moist float32 replay).
 """
 
 from __future__ import annotations
@@ -222,6 +224,80 @@ def test_the_mesh_kernel_matches_the_flux_laws_and_a_float32_replay():
     given = -(flux.astype(np.float64) * aov.astype(np.float64) * volume[:, None]).sum()
     assert given > 0
     np.testing.assert_allclose(gain.sum(), given, rtol=1e-5)
+
+
+def moist_heat_check(mesh, driver):
+    """With qv in scalar row 0 the kernel divides theta_m by (1 + Rv/Rd qv) for the flux laws and scales the
+    tendency by it: a float32 replay, and the air's theta gains what the surfaces give up."""
+    cp = driver.cp
+    from woof.hex.cuda_gwdo_v841 import CP_F32
+    from woof.hex.cuda_physics_v841 import RV_OVER_RD_F32
+
+    f32 = np.float32
+    obs = driver.obstacles
+    heat = obs.heat
+    assert heat is not None and heat.qv_index == 0
+    for _ in range(3):
+        driver.atmosphere = driver.step_device().atmosphere
+    atm = driver.atmosphere
+    nlev, ne, nc, max_edges = obs.shape
+    rng = np.random.default_rng(7)
+    qv = rng.uniform(0.004, 0.016, (1, nlev, nc)).astype(f32)
+    # A moist state: its scalar block holds qv in row 0 (the dry case's state carries none).
+    state = SimpleNamespace(rho=atm.state.rho, scalars=cp.asarray(qv))
+    diag, zz = atm.saved, atm.vertical.zz
+    heat.flux_out = cp.zeros((heat.count, heat.nslot), cp.float32)
+    tend = cp.zeros_like(atm.state.rho_theta)
+    obs.apply_heat(tend, state, diag, zz, dt=0.2)
+    get = cp.asnumpy
+    cell = get(heat.cell).astype(np.int64)
+    k, c = np.divmod(cell, nc)
+    ts, aov, dz = get(heat.ts), get(heat.aov), get(heat.dz)
+    moist = (f32(1.0) + (RV_OVER_RD_F32 * qv.reshape(-1)[cell]).astype(f32)).astype(f32)
+    theta = (get(diag.theta_m).ravel()[cell].astype(f32) / moist).astype(f32)
+    # The flux laws see the dry theta: the kernel's faces equal the probe's on the dry theta.
+    from woof.core.obstacles import heat_flux_probe
+    u = get(diag.normal_velocity).reshape(nlev, ne)
+    eoc, neoc, wt = get(obs.edges_on_cell), get(obs.n_edges_on_cell), get(obs.ke_weight)
+    vsq = np.zeros(cell.size, f32)
+    for s in range(max_edges):
+        live = s < neoc[c]
+        ue = u[k, eoc[c, s]]
+        vsq = np.where(live, (vsq + (wt[c, s] * (ue * ue).astype(f32)).astype(f32)).astype(f32), vsq)
+    speed = np.sqrt(vsq).astype(f32)
+    da = (get(atm.state.rho).ravel()[cell] * get(zz).ravel()[cell]).astype(f32)
+    exner = get(diag.exner).ravel()[cell].astype(f32)
+    rows, slots = np.nonzero(ts > 0)
+    kind = (slots == max_edges).astype(np.int32)
+    expect_flux = np.zeros_like(ts)
+    expect_flux[rows, slots] = heat_flux_probe(
+        kind, dz[rows], np.full(rows.size, heat.z0, f32), speed[rows], np.zeros(rows.size, f32),
+        theta[rows], (ts[rows, slots] / exner[rows]).astype(f32), da[rows], np.full(rows.size, 0.2, f32))
+    flux = get(heat.flux_out)
+    np.testing.assert_array_equal(flux, expect_flux)
+    total = np.zeros(cell.size, f32)
+    for s in range(heat.nslot):
+        on = ts[:, s] > 0
+        total = np.where(on, (total + (flux[:, s] * aov[:, s]).astype(f32)).astype(f32), total)
+    zzc = get(zz).ravel()[cell].astype(f32)
+    rate = ((moist * total).astype(f32) / (zzc * CP_F32).astype(f32)).astype(f32)
+    expect = np.zeros(nlev * nc, f32)
+    expect[cell] = (f32(0.0) - rate).astype(f32)
+    np.testing.assert_array_equal(get(tend).ravel(), expect)
+    # rho_zz theta_m gains (1 + Rv/Rd qv) times the dry heat: the air's theta gains what the surfaces give up.
+    area = np.asarray(mesh.arrays["areaCell"], np.float64)[c]
+    volume = area * dz.astype(np.float64)
+    gain = (get(tend).ravel()[cell].astype(np.float64) / moist.astype(np.float64)) * zzc * float(CP_F32) * volume
+    given = -(flux.astype(np.float64) * aov.astype(np.float64) * volume[:, None]).sum()
+    assert given > 0
+    np.testing.assert_allclose(gain.sum(), given, rtol=1e-5)
+
+
+def test_the_moist_heat_divides_theta_m_and_scales_the_tendency():
+    _cp()
+    mesh, driver, _ = _driver()
+    driver.obstacles.heat.qv_index = 0      # the scalar block's qv row (the dry case carries none)
+    moist_heat_check(mesh, driver)
 
 
 def _run(kind, steps=6):

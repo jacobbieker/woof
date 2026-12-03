@@ -43,7 +43,20 @@ attribute, nothing is imported, allocated or launched.
 The ground is not an obstacle (the surface layer or the LES surface owns it);
 the idealised cases (``woof.verify.cases.hex_obstacles``) ask for the same
 wall law on the lowest layer with ``ground_wall=True``.  Scalars are not
-masked and buildings exchange no heat or moisture (phase 1's limitations).
+masked and buildings exchange no moisture; heat only with
+``obstacle_heat_opt = 1`` (HEAT below).
+
+HEAT.  With ``obstacle_heat_opt = 1`` the facades (a solid neighbour across
+an edge, same layer; area over volume ``dvEdge / areaCell``) and roofs (a
+solid layer below; ``1 / dz``) of each fluid cell exchange sensible heat at
+fixed temperatures through WRF BEP+BEM's ``flux_wall`` and ``flux_flat``
+(``kernels/obstacle_heat.cu``, ``obstacle_heat_mesh``), and each RK stage
+subtracts ``(1 + Rv/Rd qv) sum(sf A/V) / (zz cp)`` from the coupled
+``rho_zz theta_m`` tendency after its dynamics and physics.  The flux laws
+keep BEP's own cp (1004, its wall-coefficient cap and roof flux); the
+tendency divides by MPAS's (1004.5), so the air's heat is MPAS's.  This is
+the 0.05% of the two constants, as on the WRF route, which also mixes BEP's
+and WRF's.
 """
 from __future__ import annotations
 
@@ -718,6 +731,12 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
         return receipt
     heat_cells = None
     if settings.obstacle_heat_opt:
+        from .cuda_driver import CudaDryDycoreDriver
+        if type(driver)._advance_dynamics_subcycle_v841 is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841:
+            # A dycore with its own stage loop may carry the momentum terms (obstacles_subcycle) but not the
+            # heat hook, which sits in the shared loop's theta tendency.
+            raise ValueError(f"obstacle_heat_opt: the {type(driver).__name__} dycore runs its own RK stage loop, "
+                             "which does not carry the obstacle heat; run the MPAS-A dycore")
         heat_cells = build_heat_cells(mesh, morph, settings)
         receipt["heat"] = heat_cells.receipt
     cp = driver.cp
