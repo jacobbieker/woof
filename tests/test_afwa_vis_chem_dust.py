@@ -129,9 +129,17 @@ def test_zero_dust_is_bitwise_the_no_chemistry_path():
     for a, b in zip(off, zero):
         assert np.array_equal(a.view(np.uint32), b.view(np.uint32))
     assert np.all(off[1] == np.float32(999999))
-    vis, dust, _ = _run(args, dmix, 1)
+    vis, dust, alpha = _run(args, dmix, 1)
     assert np.all(vis <= off[0])
     assert np.all(vis <= dust)
+    # WRF's branch (lines 2129-2146): either haze still wins (the same vis
+    # and alpha words as without dust) or the hydrometeor+dust term wins
+    # (alpha 3.6). The hydrometeor and haze words themselves are the
+    # existing AFWA oracle's (tools/diag_wrf471_oracle, has_dust = 0).
+    haze = (vis.view(np.uint32) == off[0].view(np.uint32)) & (alpha.view(np.uint32) == off[2].view(np.uint32))
+    lith = (alpha == np.float32(3.6)) & (vis <= off[0])
+    assert np.all(haze | lith)
+    assert np.any(haze & (off[2] != np.float32(3.6))) and np.any(lith & (vis < off[0]))
 
 
 def test_capture_copies_the_lowest_level_of_each_bin_before_chem_step():

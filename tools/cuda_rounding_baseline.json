@@ -3001,7 +3001,7 @@
    },
    {
     "file": "woof/core/kernels/afwa_diagnostics.cu",
-    "sha256": "355017b8b5e48bae1b5e492171fa9abf9d4c96aa8f5739aeb84641225f2a9ba8"
+    "sha256": "129f7f3d39d6377c1b6b3f19ad4e295c7770c7910a9e27b1520e70f2790c3f20"
    },
    {
     "file": "woof/core/kernels/afwa_severe.cu",

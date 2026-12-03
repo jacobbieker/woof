@@ -225,7 +225,7 @@ extern "C" __global__ void afwa_visibility(
  // WRF_CHEM=1 (module_diag_afwa.F:424-433, 2075-2078): dustc(d) =
  // chem(k_start,p_dust_d)*rho(k_start) in ug m-3 from the five GOCART dust
  // bins (ug kg-1) the step saw before chem_driver; dmix holds them (5,n).
- // Without them WRF_CHEM=0 has dustc = 0 and every sum below is exact zero.
+ // has_dust = 0 is a WRF_CHEM = 0 build's dustc = 0: every sum below is then exact zero.
  // Rounded intrinsics: gfortran's sum has no contraction; this unit is FMA-on.
  float dext=0.0f;
  if(has_dust){

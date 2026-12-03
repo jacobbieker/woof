@@ -96,6 +96,14 @@ def capture_chem_dust(state,cfg):
     from woof.chem_table import state_attr
     out=state.existing_scratch('afwa_dust_mix')
     for d,name in enumerate(rows):out[d]=getattr(state,state_attr(name))[0]
+def _dust_attached(state,cfg):
+    """True when the carrier holds this step's dust: a chem table with the
+    five bins must come with its chem state, or the carrier would be zero."""
+    if not dust_rows(cfg):return False
+    if getattr(state,'chem',None) is None:
+        raise RuntimeError('AFWA visibility expects the chem state that carries dust_1..dust_5; '
+                           'this domain state has none, so AFWA_VIS would silently omit dust')
+    return True
 def needs_profile(cfg):
     return bool(cfg.afwa_severe_opt or cfg.afwa_buoy_opt or cfg.afwa_ptype_opt or cfg.afwa_radar_opt or cfg.afwa_vil_opt or cfg.afwa_vis_opt or (cfg.afwa_icing_opt and icing_option(cfg)))
 def active_history(cfg):
@@ -246,7 +254,7 @@ def update(state,cfg):
             (s('afwa_temperature'),state.p,state.qv,s('afwa_z'),s('afwa_u'),s('afwa_v'),state.ht,
              state.qr,state.qs,state.qg,s('afwa_rho'),fields['psfc'],fields['t2'],fields['q2'],
              s('afwa_pwat'),*(s(k) for k in VIS_HISTORY),i32(cfg.nz),i32(n),
-             *((s('afwa_dust_mix'),i32(1)) if dust_rows(cfg) else (z,i32(0)))))
+             *((s('afwa_dust_mix'),i32(1)) if _dust_attached(state,cfg) else (z,i32(0)))))
 
     if due and cfg.afwa_buoy_opt:
         launch_buoyancy((s('afwa_temperature'),state.p,state.qv,s('afwa_z'),state.ht,
