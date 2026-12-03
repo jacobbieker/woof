@@ -172,6 +172,15 @@ include docs/public/receipts/readme-292-measurements.json
 include FAMILY.md components/hex/README.md
 recursive-include components/hex/docs *.md
 
+# The fork's own pages a reader is sent to (README, docs/, woof/ and tools/ name them); the 1.2.0 sync's
+# tests/test_sdist_carries_referenced_docs.py walk found them missing from the sdist.
+include FORK-CHANGELOG.md docs/chem-radiation-feedback.md docs/local-da-companion-protocol.md
+include docs/da-nested-forecast.md docs/da-nowcast-demo.md docs/da-nowcast-quickstart.md
+include docs/dev/URBAN-AEROSOL-PLAN.md docs/dev/URBAN-LES-SPEED.md docs/dev/WRFDA-4DVAR-PLAN.md
+include docs/dev/perf-launch-overhead-20261015.md docs/composition-sources.md docs/international-obs.md
+include docs/nextgen-products.md docs/urban-city-products.md docs/european-radar-front-door.md
+recursive-include docs/energy-hindcast *.md
+
 # 3.0.0 verification oracles (woof.data_assets.VERIFY_ORACLE_TREES).  pyproject's
 # exclude-package-data keeps them out of the woof wheel, and setuptools applies
 # that to the source archive too; these lines keep them IN it, as through 2.9.x,
