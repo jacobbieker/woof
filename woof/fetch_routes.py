@@ -148,8 +148,10 @@ ROUTE_TABLE_SHA256 = (
     # more files move at once while each one is slow).
     # Moved by fix/2913-ecmwf-google-archive: Google's ECMWF open-data mirror
     # is an archive on every ECMWF route (its 72 h retention was wrong).
-    # Re-pinned to the merged table at the upstream 1.1.7 sync.
-    "bf919b5e0d433dc6f79ebfe8927afeb4f78023614207d1f49c789ac797ac6227"
+    # Re-pinned to the merged table at the upstream 1.1.7 sync, and again
+    # at the upstream 1.2.0 sync (upstream's ICON-EU/ICON-D2 DWD v1 rows and
+    # opendata.dwd.de host row beside the fork's icon-global routes).
+    "27b6b40b007cd441bd3bfe2d3b44e0a719bd3f5d31db2514fc2521f0522a950b"
 )
 
 #: Sources whose acquisition predates the route table and keeps its own
