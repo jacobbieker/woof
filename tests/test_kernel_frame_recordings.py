@@ -364,8 +364,10 @@ def test_every_noahmp_composed_recording_is_its_own_platform_and_stays_out_of_th
 def _gpu_extras() -> dict[str, list[str]]:
     with (ROOT / "pyproject.toml").open("rb") as stream:
         extras = tomllib.load(stream)["project"]["optional-dependencies"]
-    return {name: list(reqs) for name, reqs in extras.items()
-            if name.startswith("gpu-cu")}
+    # The extras carry "; sys_platform != 'darwin'" so the Metal environment
+    # installs; the pins record the requirement itself, not its marker.
+    return {name: [req.split(";")[0].strip() for req in reqs]
+            for name, reqs in extras.items() if name.startswith("gpu-cu")}
 
 
 def test_every_gpu_extra_has_one_current_resolved_toolchain_pin():
