@@ -89,7 +89,11 @@ the 4.8.1 target.
   bitwise between CUDA and Metal; the emiss_opt 6 arithmetic keeps its
   existing WRF oracle.
 - P1b *visibility and names* (G3, G4): wire the five dust bins into the AFWA
-  visibility kernel (word-exact `dustc`, lifts the refusal), and add
+  visibility kernel (word-exact `dustc`), lifting the refusal only for
+  chem configurations that carry the five dust rows; configurations without
+  them stay refused, so a smoke-only run never reports a visibility that
+  silently ignores its aerosol. With dust rows present the product is WRF's
+  (hydrometeors + dust, smoke not included), which the docs state, and add
   ERA5/CAMS-style store names for the chem diagnostics. `PM2_5_DRY` and
   `PM10` are 3-D model-level fields in ug m-3, while CAMS'
   `particulate_matter_2.5um` / `_10um` are single-level surface fields in
