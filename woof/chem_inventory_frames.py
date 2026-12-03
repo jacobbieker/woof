@@ -281,15 +281,11 @@ def decode_archive(source, field: str, path: Path) -> np.ndarray:
 
 # ------------------------------------------------------------------ remaps
 
-def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
-    """Bilinear interpolation of a regular south-to-north grid at points.
-
-    A grid spanning 360 degrees of longitude wraps; a ``global`` grid clamps
-    latitude to its first/last row beyond the outermost centres (the polar
-    half-cells).  A regional grid refuses any point outside its centres:
-    extrapolating would invent emissions where the inventory says nothing.
-    """
-    nlat, nlon = values.shape
+def _bilinear_weights(grid, lat: np.ndarray, lon: np.ndarray):
+    """``(i0, i1, j0, j1, wi, wj, outside)`` of :func:`bilinear` at the
+    points; ``outside`` marks points beyond a regional grid's centres (their
+    indices are clamped and must not be used)."""
+    nlat, nlon = int(grid["nlat"]), int(grid["nlon"])
     step = float(grid["spacing_deg"])
     lat0, lon0 = float(grid["lat_first"]), float(grid["lon_first"])
     periodic = abs(nlon * step - 360.0) < 1e-6
@@ -303,12 +299,8 @@ def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.n
     outside = (fi < -tolerance) | (fi > nlat - 1 + tolerance)
     if not periodic:
         outside |= (fj < -tolerance) | (fj > nlon - 1 + tolerance)
-    if np.any(outside) and not (grid.get("global") and periodic):
-        raise InventoryFrameError(
-            f"{int(np.count_nonzero(outside))} points lie outside the source "
-            f"grid's cell centres ({lat0}..{lat0 + (nlat - 1) * step} N, "
-            f"{lon0}..{lon0 + (nlon - 1) * step} E); the inventory has no "
-            "value there")
+    if grid.get("global") and periodic:
+        outside = np.zeros(lat.shape, dtype=bool)
     fi = np.clip(fi, 0.0, nlat - 1.0)
     i0 = np.minimum(np.floor(fi).astype(np.int64), nlat - 2)
     wi = fi - i0
@@ -321,50 +313,116 @@ def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.n
         j0 = np.minimum(np.floor(fj).astype(np.int64), nlon - 2)
         wj = fj - j0
         j1 = j0 + 1
-    i1 = i0 + 1
+    return i0, i0 + 1, j0, j1, wi, wj, outside
+
+
+def _apply(values, weights):
+    i0, i1, j0, j1, wi, wj = weights[:6]
     return ((1.0 - wi) * ((1.0 - wj) * values[i0, j0] + wj * values[i0, j1])
             + wi * ((1.0 - wj) * values[i1, j0] + wj * values[i1, j1]))
 
 
-#: Upper bound on the footprint lattice side (n**2 bilinear passes).
+def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    """Bilinear interpolation of a regular south-to-north grid at points.
+
+    A grid spanning 360 degrees of longitude wraps; a ``global`` grid clamps
+    latitude to its first/last row beyond the outermost centres (the polar
+    half-cells).  A regional grid refuses any point outside its centres:
+    extrapolating would invent emissions where the inventory says nothing.
+    """
+    nlat, nlon = values.shape
+    weights = _bilinear_weights(grid, lat, lon)
+    outside = weights[6]
+    if np.any(outside):
+        step = float(grid["spacing_deg"])
+        lat0, lon0 = float(grid["lat_first"]), float(grid["lon_first"])
+        raise InventoryFrameError(
+            f"{int(np.count_nonzero(outside))} points lie outside the source "
+            f"grid's cell centres ({lat0}..{lat0 + (nlat - 1) * step} N, "
+            f"{lon0}..{lon0 + (nlon - 1) * step} E); the inventory has no "
+            "value there")
+    return _apply(values, weights)
+
+
+#: Upper bound on the footprint lattice side (n**2 sub-points per cell).
 FOOTPRINT_MAX_SIDE = 16
+
+#: The sphere the footprint offsets are measured on (EDGAR's authalic radius).
+FOOTPRINT_EARTH_RADIUS_M = 6371007.2
 
 
 def footprint_side(grid, cell_area_m2: np.ndarray | None,
-                   earth_radius_m: float = 6371007.2) -> int:
+                   lat: np.ndarray | None = None) -> int:
     """The lattice side ``n`` :func:`footprint_mean` uses: the smallest n
     whose sub-point spacing (cell side / n) is at most half the source's
-    meridional spacing, at least 1, at most :data:`FOOTPRINT_MAX_SIDE`."""
+    spacing, meridional or zonal (the zonal one shrinks with cos(latitude),
+    taken at the domain's largest |latitude|), at least 1, at most
+    :data:`FOOTPRINT_MAX_SIDE`."""
     if cell_area_m2 is None:
         return 1
     side = math.sqrt(float(np.max(cell_area_m2)))
-    spacing = math.radians(float(grid["spacing_deg"])) * earth_radius_m
+    spacing = math.radians(float(grid["spacing_deg"])) * FOOTPRINT_EARTH_RADIUS_M
+    if lat is not None:
+        spacing *= max(math.cos(math.radians(float(np.max(np.abs(lat))))), 1e-3)
     return int(min(FOOTPRINT_MAX_SIDE, max(1, math.ceil(2.0 * side / spacing - 1e-9))))
 
 
+class FootprintRemap:
+    """The footprint lattice of a set of points on one source grid, built
+    once and applied to every field on that grid (:func:`footprint_mean`).
+
+    Each point's n x n sub-points are spread evenly over a north/east square
+    of its cell area centred on it.  On a regional grid, sub-points beyond
+    the grid's centres are dropped and the mean is over those inside; a
+    point whose own centre is outside is refused as :func:`bilinear` does.
+    """
+
+    def __init__(self, grid, lat: np.ndarray, lon: np.ndarray,
+                 cell_area_m2: np.ndarray | None):
+        self.side = footprint_side(grid, cell_area_m2, lat)
+        centre = _bilinear_weights(grid, lat, lon)
+        if np.any(centre[6]):
+            # The message (and refusal) of the centre sample.
+            bilinear(np.zeros((int(grid["nlat"]), int(grid["nlon"]))), grid, lat, lon)
+        if self.side == 1:
+            self._subs = [centre]
+            self._count = None
+            return
+        radius = FOOTPRINT_EARTH_RADIUS_M
+        half = 0.5 * np.sqrt(np.asarray(cell_area_m2, np.float64).reshape(lat.shape))
+        dlat = np.degrees(half / radius)
+        coslat = np.maximum(np.cos(np.radians(lat)), 1e-6)
+        dlon = np.degrees(half / (radius * coslat))
+        offsets = (np.arange(self.side, dtype=np.float64) + 0.5) * (2.0 / self.side) - 1.0
+        self._subs = []
+        count = np.zeros(lat.shape, dtype=np.float64)
+        for oy in offsets:
+            sub_lat = np.clip(lat + oy * dlat, -90.0, 90.0)
+            for ox in offsets:
+                weights = _bilinear_weights(grid, sub_lat, lon + ox * dlon)
+                count += ~weights[6]
+                self._subs.append(weights)
+        self._count = count
+
+    def __call__(self, values: np.ndarray) -> np.ndarray:
+        if self._count is None:
+            return _apply(values, self._subs[0])
+        total = np.zeros(self._count.shape, dtype=np.float64)
+        for weights in self._subs:
+            total += np.where(weights[6], 0.0, _apply(values, weights))
+        return total / self._count
+
+
 def footprint_mean(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray,
-                   cell_area_m2: np.ndarray | None, *,
-                   earth_radius_m: float = 6371007.2) -> tuple[np.ndarray, int]:
+                   cell_area_m2: np.ndarray | None) -> tuple[np.ndarray, int]:
     """``(frame, n)``: the bilinear density averaged over each point's
     footprint (a square of ``cell_area_m2`` centred on it, sampled on an
     n x n lattice of cell-centred sub-points; :func:`footprint_side`).
     ``n == 1`` is :func:`bilinear` itself.  Sub-points take their own
     point's cell size, so a domain of mixed cell sizes is averaged cell by
     cell."""
-    n = footprint_side(grid, cell_area_m2)
-    if n == 1:
-        return bilinear(values, grid, lat, lon), 1
-    half = 0.5 * np.sqrt(np.asarray(cell_area_m2, np.float64).reshape(lat.shape))
-    dlat = np.degrees(half / earth_radius_m)
-    coslat = np.maximum(np.cos(np.radians(lat)), 1e-6)
-    dlon = np.degrees(half / (earth_radius_m * coslat))
-    offsets = (np.arange(n, dtype=np.float64) + 0.5) * (2.0 / n) - 1.0
-    total = np.zeros(lat.shape, dtype=np.float64)
-    for oy in offsets:
-        sub_lat = np.clip(lat + oy * dlat, -90.0, 90.0)
-        for ox in offsets:
-            total += bilinear(values, grid, sub_lat, lon + ox * dlon)
-    return total / float(n * n), n
+    remap = FootprintRemap(grid, lat, lon, cell_area_m2)
+    return remap(values), remap.side
 
 
 def _unwrapped(lon: np.ndarray) -> np.ndarray:
@@ -435,6 +493,7 @@ class InventoryFrames:
         self._cache_dir = None if cache_dir is None else Path(cache_dir)
         self._download = download
         self._fields: dict[tuple[str, str], np.ndarray] = {}
+        self._remaps: dict[str, FootprintRemap] = {}
         #: (source, field) -> what produced it (archive pins or the pattern).
         self.receipts: dict[tuple[str, str], dict] = {}
 
@@ -454,6 +513,18 @@ class InventoryFrames:
                 "(a pinned regular lat/lon NetCDF on a bilinear remap, or a "
                 "synthetic analytic row)")
         return row
+
+    def _remap(self, row) -> FootprintRemap:
+        """The points' footprint remap onto ``row``'s grid, built once per
+        grid (every field of an inventory shares it)."""
+        key = json.dumps(dict(row.grid), sort_keys=True, default=str)
+        remap = self._remaps.get(key)
+        if remap is None:
+            area = (None if self.cell_area_m2 is None
+                    else self.cell_area_m2.reshape(-1))
+            remap = self._remaps[key] = FootprintRemap(
+                row.grid, self._lat, self._lon, area)
+        return remap
 
     def _cache(self, name: str) -> Path:
         if self._cache_dir is not None:
@@ -484,17 +555,17 @@ class InventoryFrames:
                 path = fetch_archive(row, field, self._cache(source),
                                      download=self._download)
                 grid_values = decode_archive(row, field, path)
-                area = (None if self.cell_area_m2 is None
-                        else self.cell_area_m2.reshape(-1))
-                values, side = footprint_mean(grid_values, row.grid, self._lat,
-                                              self._lon, area)
+                remap = self._remap(row)
+                values = remap(grid_values)
                 selector = row.variables[field]["selector"]
                 self.receipts[key] = {
                     "archive": selector["archive"],
                     "archive_sha256": selector["archive_sha256"],
                     "archive_bytes": int(selector["archive_bytes"]),
-                    "member": selector["member"], "remap": row.remap,
-                    "footprint_side": side}
+                    "member": selector["member"],
+                    "remap": (row.remap if remap.side == 1
+                              else f"{row.remap}_footprint_mean"),
+                    "footprint_side": remap.side}
             cached = values.reshape(self.shape)
             cached.setflags(write=False)
             self._fields[key] = cached

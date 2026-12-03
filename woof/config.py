@@ -177,13 +177,15 @@ class RunConfig:
         # here so identities, receipts and the door all read one list.
         if self.chem_sets and isinstance(self.chem_sources, str):
             from woof.chem_table import ChemTableError, chem_names, default_sources
+            # Resolved at construction: a replace() that changes chem_sets
+            # restates chem_sources too (as woof.hex.chem_wrf does).
             try:
                 sets = chem_names(self.chem_sets)
                 stated = chem_names(self.chem_sources, "chem_sources")
                 resolved = default_sources(sets, stated)
             except ChemTableError:
-                return      # validate_chem_config names the bad list
-            if resolved != stated:
+                resolved = None     # validate_chem_config names the bad list
+            if resolved is not None and resolved != stated:
                 object.__setattr__(self, "chem_sources", ",".join(resolved))
 
     nx: int

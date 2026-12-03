@@ -710,7 +710,7 @@ def default_sources(sets, sources, *, root: str | Path | None = None
     added: list[str] = []
     for name in sorted(cat.sources):
         row = cat.sources[name]
-        if (row.role is None or row.role in named_roles or name in stated
+        if (row.role is None or row.role in named_roles
                 or not any(s in row.default_for_sets for s in sets)):
             continue
         added.append(name)

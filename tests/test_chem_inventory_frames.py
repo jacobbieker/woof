@@ -510,3 +510,37 @@ def test_footprint_mean_keeps_a_point_source_that_bilinear_misses():
     assert side > 1
     assert float(np.sum(centre * area)) < 0.5 * want
     assert float(np.sum(mean * area)) == pytest.approx(want, rel=0.05)
+
+
+def test_footprint_side_takes_the_zonal_spacing_at_high_latitude():
+    grid = _synthetic_grid()
+    area = np.full((2,), 9000.0 ** 2)
+    assert inv.footprint_side(grid, area, np.array([0.0, 1.0])) == 2
+    # At 60 degrees a 0.1 degree cell is about 5.6 km wide east-west.
+    assert inv.footprint_side(grid, area, np.array([59.0, 60.0])) == 4
+
+
+def test_footprint_mean_near_a_regional_edge_averages_the_inside_samples():
+    grid = _synthetic_grid()
+    values = np.full((60, 60), 3.0e-10)
+    lat = np.array([10.05, 12.0])        # on the first row of centres
+    lon = np.array([22.0, 20.05])        # on the first column of centres
+    area = np.full(2, 30000.0 ** 2)
+    got, side = inv.footprint_mean(values, grid, lat, lon, area)
+    assert side > 1
+    np.testing.assert_allclose(got, 3.0e-10, rtol=1e-12)
+    with pytest.raises(inv.InventoryFrameError, match="outside"):
+        inv.footprint_mean(values, grid, np.array([9.0]), np.array([22.0]),
+                           np.full(1, 30000.0 ** 2))
+
+
+def test_receipt_names_the_footprint_remap(edgar):
+    lat, lon = _domain(lat0=51.0, lon0=-7.5, ny=4, nx=4, step=0.2)
+    coarse = _provider(edgar, lat, lon, cell_area_m2=np.full(lat.shape, 22000.0 ** 2))
+    coarse.field("edgar-fixture", "co")
+    receipt = coarse.receipts[("edgar-fixture", "co")]
+    assert receipt["footprint_side"] > 1
+    assert receipt["remap"] == "bilinear_footprint_mean"
+    fine = _provider(edgar, lat, lon, cell_area_m2=np.full(lat.shape, 1000.0 ** 2))
+    fine.field("edgar-fixture", "co")
+    assert fine.receipts[("edgar-fixture", "co")]["remap"] == "bilinear"
