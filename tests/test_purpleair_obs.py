@@ -57,6 +57,7 @@ def test_correction_arithmetic_hand_values():
     (100.0, 110.0, True),   # 10 abs but 9.5 %
     (0.0, 0.0, True),
     (0.0, 8.0, False),      # 200 %
+    (1.0, 6.0, True),       # exactly 5 abs is not 'more than 5'
 ])
 def test_ab_screen(a, b, ok):
     assert purpleair.ab_agree(a, b) is ok
@@ -64,12 +65,12 @@ def test_ab_screen(a, b, ok):
 
 ROWS = [
     # period starts 08:00Z and 09:00Z -> hour-ending labels 09 and 10
-    [_ts(2026, 1, 1, 8), 20.0, 22.0, 50.0, 10.0],
-    [_ts(2026, 1, 1, 9), 40.0, 40.0, 0.0, 10.0],
-    [_ts(2026, 1, 1, 10), 3.0, 30.0, 40.0, 10.0],     # A/B disagree
-    [_ts(2026, 1, 1, 11), None, 30.0, 40.0, 10.0],    # missing channel
-    [_ts(2026, 1, 1, 12), 5.0, 5.0, 40.0, 10.0],      # 13Z, past the window
-    [_ts(2026, 1, 1, 7), -1.0, 5.0, 40.0, 10.0],      # negative
+    [_ts(2026, 1, 1, 8), 20.0, 22.0, 50.0],
+    [_ts(2026, 1, 1, 9), 40.0, 40.0, 0.0],
+    [_ts(2026, 1, 1, 10), 3.0, 30.0, 40.0],     # A/B disagree
+    [_ts(2026, 1, 1, 11), None, 30.0, 40.0],    # missing channel
+    [_ts(2026, 1, 1, 12), 5.0, 5.0, 40.0],      # 13Z, past the window
+    [_ts(2026, 1, 1, 7), -1.0, 5.0, 40.0],      # negative
 ]
 
 
@@ -91,7 +92,7 @@ def test_hourly_labels_screens_and_correction(tmp_path):
 
 
 def test_beginning_label_and_stamp_end(tmp_path):
-    rows = [[_ts(2026, 1, 1, 9), 10.0, 10.0, 0.0, 0.0]]
+    rows = [[_ts(2026, 1, 1, 9), 10.0, 10.0, 0.0]]
     first = _read(tmp_path, rows, correction="none", label="beginning")
     assert first[0].times == (datetime(2026, 1, 1, 9),)
     other = _read(tmp_path / "b", rows, correction="none", stamp="end")
@@ -100,7 +101,7 @@ def test_beginning_label_and_stamp_end(tmp_path):
 
 
 def test_ten_minute_rows_average_into_the_hour(tmp_path):
-    rows = [[_ts(2026, 1, 1, 8, m), 10.0 + m, 10.0 + m, 0.0, 0.0]
+    rows = [[_ts(2026, 1, 1, 8, m), 10.0 + m, 10.0 + m, 0.0]
             for m in (0, 10, 20)]
     series = _read(tmp_path, rows, correction="none", average_minutes=10)
     assert series[0].times == (datetime(2026, 1, 1, 9),)
@@ -108,7 +109,7 @@ def test_ten_minute_rows_average_into_the_hour(tmp_path):
 
 
 def test_negative_corrected_clipped_and_counted(tmp_path):
-    rows = [[_ts(2026, 1, 1, 8), 1.0, 1.0, 100.0, 0.0]]
+    rows = [[_ts(2026, 1, 1, 8), 1.0, 1.0, 100.0]]
     report = purpleair.ReadReport()
     series = _read(tmp_path, rows, report=report, correction="epa2021")
     assert series[0].values == (0.0,)
@@ -116,7 +117,7 @@ def test_negative_corrected_clipped_and_counted(tmp_path):
 
 
 def test_bad_humidity_dropped_only_when_correcting(tmp_path):
-    rows = [[_ts(2026, 1, 1, 8), 10.0, 10.0, 140.0, 0.0]]
+    rows = [[_ts(2026, 1, 1, 8), 10.0, 10.0, 140.0]]
     assert _read(tmp_path, rows) == []
     raw = _read(tmp_path / "raw", rows, correction="none")
     assert raw[0].values == (10.0,)
@@ -208,7 +209,7 @@ def test_ids_look_up_positions(tmp_path):
         if path == "sensors/11":
             return {"sensor": {"latitude": 1.5, "longitude": 2.5}}
         return {"fields": FIELDS, "data": [
-            [_ts(2026, 1, 1, 8), 10.0, 10.0, 0.0, 0.0]]}
+            [_ts(2026, 1, 1, 8), 10.0, 10.0, 0.0]]}
 
     series = purpleair.read_hourly(
         ["11"], datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 12),
@@ -217,8 +218,8 @@ def test_ids_look_up_positions(tmp_path):
 
 
 def test_scores_use_the_openaq_scorer_on_the_seam_variable(tmp_path):
-    rows = [[_ts(2026, 1, 1, 8), 10.0, 10.0, 0.0, 0.0],
-            [_ts(2026, 1, 1, 9), 20.0, 20.0, 0.0, 0.0]]
+    rows = [[_ts(2026, 1, 1, 8), 10.0, 10.0, 0.0],
+            [_ts(2026, 1, 1, 9), 20.0, 20.0, 0.0]]
     series = _read(tmp_path, rows, correction="none")
     assert purpleair.SEAM_VARIABLE == "pm25_mass_concentration"
     grid = np.full((3, 3), 15.0)

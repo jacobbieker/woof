@@ -16,10 +16,9 @@ Service page):
   There is no anonymous access.
 * Billing is in points: ``base cost + field cost * rows``; a new key starts
   with one million points, more are sold per USD (100k to 1M points per USD,
-  by volume).  This module asks for four fields (``pm2.5_cf_1_a``,
-  ``pm2.5_cf_1_b``, ``humidity``, ``temperature``; temperature costs 2, the
-  others 1, so about 5 points per row), so one sensor-year of hourly rows is
-  about 45k points.  Raw responses are cached so a window is paid for once.
+  by volume).  This module asks for three fields (``pm2.5_cf_1_a``,
+  ``pm2.5_cf_1_b``, ``humidity``, 1 point each, so about 3 points per row),
+  so one sensor-year of hourly rows is about 26k points.  Raw responses are cached so a window is paid for once.
   History is one sensor per request; a 60 minute average is limited to about
   two weeks per request, so longer windows are chunked.
 * Terms (summary, not legal advice; the full Terms of Service control):
@@ -97,8 +96,8 @@ KEY_FILE_ENV = "WOOF_PURPLEAIR_KEY_FILE"
 
 SEAM_VARIABLE = "pm25_mass_concentration"
 PARAMETER = "pm25"
-#: History fields requested (PA cf_1 channels, sensor RH and temperature).
-HISTORY_FIELDS = ("pm2.5_cf_1_a", "pm2.5_cf_1_b", "humidity", "temperature")
+#: History fields requested (PA cf_1 channels and sensor RH).
+HISTORY_FIELDS = ("pm2.5_cf_1_a", "pm2.5_cf_1_b", "humidity")
 
 #: Server-side averages we accept (minutes) and the chunk of days one
 #: request spans (60 min: about two weeks per PurpleAir; the shorter ones are
@@ -158,11 +157,11 @@ Fetcher = Callable[[str, Mapping[str, str]], "dict | None"]
 def http_fetch(path: str, params: Mapping[str, str], *,
                timeout: float = 60.0) -> dict | None:
     """GET one API path with the read key; ``None`` on 404."""
+    key = read_key()
     if os.environ.get(NETWORK_ENV) != "1":
         raise RuntimeError(
             f"PurpleAir network access is opt-in: set {NETWORK_ENV}=1 (it "
             f"spends API points)")
-    key = read_key()
     url = BASE_URL + path + "?" + urllib.parse.urlencode(sorted(params.items()))
     request = urllib.request.Request(url, headers={"X-API-Key": key})
     try:
@@ -220,7 +219,8 @@ def select_sensors(
 
     ``bbox`` is ``(south, west, north, east)`` degrees and costs one
     ``/v1/sensors`` request; ``max_age_s`` keeps sensors that reported that
-    recently (the API's ``max_age``).  Explicit ``ids`` are returned with
+    recently (the API's ``max_age``, relative to now: for a past window pass
+    ``max_age_s=0`` to drop the filter, else sensors since retired are missed).  Explicit ``ids`` are returned with
     their positions looked up one by one.  With neither argument, refuses.
     """
     fetch = fetcher or http_fetch
@@ -260,16 +260,17 @@ def select_sensors(
 
 def ab_agree(a: float, b: float, *, absolute: float = AB_ABSOLUTE,
              relative: float = AB_RELATIVE) -> bool:
-    """True when the channels agree: within ``absolute`` ug m-3 or ``relative``.
+    """True when the channels agree: within ``absolute`` ug m-3 or ``relative``
+    (inclusive).
 
     The relative difference is ``|a-b| * 2 / (a+b)``; with ``a + b == 0`` the
     channels are equal.  Dropped only when both thresholds are exceeded.
     """
     diff = abs(a - b)
-    if diff < absolute:
+    if diff <= absolute:
         return True
     total = a + b
-    return total > 0 and diff * 2.0 / total < relative
+    return total > 0 and diff * 2.0 / total <= relative
 
 
 def correct_pm25(pa_cf1: float, humidity: float,
@@ -346,8 +347,6 @@ def read_hourly(
     if average_minutes not in CHUNK_DAYS:
         raise ValueError(f"average_minutes must be one of {tuple(CHUNK_DAYS)}")
     fetch = fetcher or http_fetch
-    if fetcher is None:
-        read_key()  # refuse early, before any cache work
     root = Path(cache) if cache is not None else cache_dir()
     report = report if report is not None else ReadReport()
     if isinstance(sensors, Mapping):
@@ -361,10 +360,16 @@ def read_hourly(
     out = []
     for sid, (lat, lon) in positions.items():
         buckets: dict[datetime, tuple[list, list, list]] = {}
+        seen: set = set()
         chunk = timedelta(days=CHUNK_DAYS[average_minutes])
         cursor = start - period
+        step = int(chunk.total_seconds())
         while cursor < end + period:
-            stop = min(cursor + chunk, end + period)
+            # Calendar-aligned edges so shifted windows reuse cached chunks.
+            edge = (int(cursor.replace(tzinfo=timezone.utc).timestamp())
+                    // step + 1) * step
+            stop = min(datetime.fromtimestamp(edge, timezone.utc).replace(
+                tzinfo=None), end + period)
             params = {
                 "fields": ",".join(HISTORY_FIELDS),
                 "average": str(average_minutes),
@@ -380,6 +385,9 @@ def read_hourly(
                 report.missing_sensors += 1
                 break
             for row in _rows_with_time(payload):
+                if row["time_stamp"] in seen:
+                    continue
+                seen.add(row["time_stamp"])
                 report.rows += 1
                 stamped = datetime.fromtimestamp(
                     row["time_stamp"], timezone.utc).replace(tzinfo=None)
@@ -407,8 +415,8 @@ def read_hourly(
                     report.dropped_missing += 1
                     continue
                 if rh is not None and not 0.0 <= rh <= 100.0:
-                    report.dropped_bad_humidity += 1
                     if correction != "none":
+                        report.dropped_bad_humidity += 1
                         continue
                     rh = None
                 lists = buckets.setdefault(hour, ([], [], []))

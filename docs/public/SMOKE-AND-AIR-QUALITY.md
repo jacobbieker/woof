@@ -289,8 +289,8 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
   calls also need `WOOF_PURPLEAIR_NETWORK=1`; tests inject a fetcher and never
   touch the network.
 - **Cost and terms.** Billing is in points (a new key starts with one million;
-  about 5 points per hourly row for the four fields woof requests, so roughly
-  45k points per sensor-year; history is one sensor per request, about two
+  about 3 points per hourly row for the three fields woof requests, so roughly
+  26k points per sensor-year; history is one sensor per request, about two
   weeks per request at 60 min). PurpleAir requires attribution, does not allow
   redistributing raw data, and public or commercial use of results can need
   its permission (the full Terms of Service control; checked 2026-12-03). Raw
@@ -298,7 +298,7 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
   `~/.cache/woof/purpleair`, outside the repository, and no PurpleAir data or
   sensor id is committed.
 - **Sensors.** Pass indexes, or `select_sensors(bbox=(south, west, north, east))`
-  for one `/v1/sensors` query (outdoor sensors that reported recently).
+  for one `/v1/sensors` query (outdoor sensors that reported within `max_age_s`, default a week; pass 0 for a past window).
 - **Screens and hourly means.** Rows give PM2.5 cf_1 for channels A and B,
   humidity and temperature. A and B are averaged per hour (label as the OpenAQ
   reader: hour-ending by default), then the hour is dropped when A and B
