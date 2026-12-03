@@ -2429,7 +2429,12 @@ def prepare_mapped_wrf(
         nudging_writer = None
         if getattr(exp, "nudging", None) is not None:
             from woof.spectral_nudging.prepared import analysis_writer
-            nudging_writer = analysis_writer(output_root, exp, times, source_manifest_sha256)
+            # The reader receives the cache identity's source digest, which is
+            # the bundle's manifest digest when no digest was pinned.
+            nudging_writer = analysis_writer(
+                output_root, exp, times,
+                bundle.input_manifest_sha256 if source_manifest_sha256 is None
+                else source_manifest_sha256)
 
         def build_forcing_time(index, *, source_override=None, aerosol_snapshot=None,
                                backend=None):
