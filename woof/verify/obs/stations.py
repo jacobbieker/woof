@@ -50,6 +50,17 @@ GROSS_RANGE: Mapping[str, tuple[float, float]] = {
     "wind_speed_10m": (0.0, 75.0),
 }
 
+#: Gross-error screen for the opt-in air-quality variables, ug m-3.  The
+#: native batch screen above is fixed at three variables, so these are
+#: applied in Python inside :func:`surface_scores`.  The upper bound is the
+#: seam bound's published plausibility ceiling for a ground monitor; the
+#: lower bound is zero, so a negative report (instrument drift) is screened,
+#: never clipped.
+AQ_GROSS_RANGE: Mapping[str, tuple[float, float]] = {
+    "pm25_mass_concentration": (0.0, 1000.0),
+    "pm10_mass_concentration": (0.0, 2000.0),
+}
+
 #: Drop reasons, evaluated in this order so a station's recorded reason is
 #: the first thing that disqualified it rather than whichever check ran last.
 DROP_OUTSIDE_DOMAIN = "outside-domain"
@@ -317,9 +328,13 @@ class VariableScore:
     station_rmse: Mapping[str, float]
     hourly_rmse: Mapping[int, float]
     hourly_bias: Mapping[int, float]
+    #: Mean absolute error, set only for the opt-in air-quality variables so
+    #: the published record of the default variables is byte-for-byte as before.
+    mae: float | None = None
 
     def record(self) -> dict[str, object]:
-        return {
+        extra = {} if self.mae is None else {"mae": float(self.mae)}
+        return {**extra,
             "variable": self.variable, "bias": self.bias, "rmse": self.rmse,
             "sample_count": int(self.sample_count),
             "station_count": int(self.station_count),
@@ -370,6 +385,10 @@ def surface_scores(
                     continue
                 if variable not in report.values:
                     continue
+                if variable in AQ_GROSS_RANGE:
+                    low, high = AQ_GROSS_RANGE[variable]
+                    if not low <= float(report.values[variable]) <= high:
+                        continue
                 modelled = model_value(station_id, text, variable)
                 if modelled is None:
                     continue
@@ -405,6 +424,8 @@ def surface_scores(
                          for hour, values in residual_by_hour.items()},
             hourly_bias={hour: obs_score_bridge.reduce(values)[0]
                          for hour, values in residual_by_hour.items()},
+            mae=(float(np.mean(np.abs(all_residuals)))
+                 if variable in AQ_GROSS_RANGE else None),
         )
     return scores
 
@@ -412,7 +433,7 @@ def surface_scores(
 __all__ = [
     "BILINEAR", "DROP_NOT_LAND", "DROP_OUTSIDE_DOMAIN", "DROP_OUTSIDE_INTERIOR",
     "DROP_REASONS", "DROP_REPORTING", "DROP_SCREEN", "DROP_TERRAIN_MISMATCH",
-    "GROSS_RANGE", "INTERPOLATIONS", "NEAREST", "FrozenStationSet",
+    "AQ_GROSS_RANGE", "GROSS_RANGE", "INTERPOLATIONS", "NEAREST", "FrozenStationSet",
     "StationPosition", "VariableScore", "freeze_station_set", "match_reports",
     "sample_field", "screen_report", "shuffle_positions", "surface_scores",
 ]
