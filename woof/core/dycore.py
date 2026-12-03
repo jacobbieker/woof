@@ -1837,11 +1837,19 @@ def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
     if any(not isinstance(a, cp.ndarray) or a.dtype != np.dtype(np.float32)
            or not a.flags.c_contiguous or a.shape != shape for a in arrays):
         return False
+    # Every array has the same contiguous shape, so one byte length; compare
+    # address ranges, not base pointers, so an offset view into a tend's
+    # allocation is refused too.
+    nbytes = khv.nbytes
     tends = [int(t.data.ptr) for _f, t, _full in rows]
-    if len(set(tends)) != len(tends):
-        return False
-    return not ({int(f.data.ptr) for f, _t, _full in rows}
-                | {int(khv.data.ptr)}) & set(tends)
+    others = [int(a.data.ptr) for a in arrays]
+    for i, t in enumerate(tends):
+        for j, o in enumerate(others):
+            if j == 2 * i + 1:
+                continue  # the tend itself
+            if o < t + nbytes and t < o + nbytes:
+                return False
+    return True
 
 
 def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
@@ -2069,6 +2077,8 @@ def launch_wrf_smag2d_vertical(
             and _smag_vd_s_multi_rows(scalar_rows, khv, nz, ny, nx)):
         for start in range(0, len(scalar_rows), SMAG_MULTI_ROWS_VD):
             chunk = scalar_rows[start:start + SMAG_MULTI_ROWS_VD]
+            # SmagRowTable holds SMAG_MULTI_MAX_ROWS (8) rows in the kernel.
+            assert len(chunk) <= 8, "SMAG_MULTI_ROWS_VD exceeds the kernel's row table"
             table = np.zeros((8, 4), dtype=np.uint64)
             for r, (field, tendency, full_theta) in enumerate(chunk):
                 table[r] = (field.data.ptr, tendency.data.ptr,

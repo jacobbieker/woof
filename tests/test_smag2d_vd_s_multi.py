@@ -40,6 +40,7 @@ def _tendencies(cfg, state, enabled, seed=11):
     tends = [cp.asarray(rng.standard_normal((nz, ny, nx)), dtype=cp.float32)
              for _ in range(ROWS)]
     rows = [(fields[r], tends[r], r == 0) for r in range(ROWS)]
+    previous = dycore.SMAG_VD_MULTI_ENABLED
     dycore.SMAG_VD_MULTI_ENABLED = enabled
     try:
         assert dycore._smag_vd_s_multi_rows(rows, khv, nz, ny, nx) is enabled
@@ -47,7 +48,7 @@ def _tendencies(cfg, state, enabled, seed=11):
             state, cfg, km, ru=None, rv=None, rw=None, rth=None, rqv=None,
             time_t=False, kmv=km, khv=khv, scalar_rows=rows, surface=False)
     finally:
-        dycore.SMAG_VD_MULTI_ENABLED = True
+        dycore.SMAG_VD_MULTI_ENABLED = previous
     return [cp.asnumpy(t).view(np.uint32) for t in tends]
 
 
@@ -56,6 +57,15 @@ def _identity(boundary):
     from test_smag2d_tke_faces import _state
 
     cfg, state = _state(boundary == "open", 0)
+    assert state.thb.ndim == 3
+    _check_identity(cfg, state)
+    # Flat terrain carries a 1-D thb: the kernels' thb3d=0 branch.
+    state.thb = state.thb[:, 0, 0].copy()
+    _check_identity(cfg, state)
+    print("IDENTICAL")
+
+
+def _check_identity(cfg, state):
     per_row = _tendencies(cfg, state, False)
     multi = _tendencies(cfg, state, True)
     moved = 0
@@ -63,7 +73,6 @@ def _identity(boundary):
         assert np.array_equal(multi[r], per_row[r]), r
         moved += int(np.count_nonzero(multi[r] != _tendencies_seed_words(state, r)))
     assert moved > 0
-    print("IDENTICAL")
 
 
 def _tendencies_seed_words(state, r, seed=11):
@@ -113,3 +122,8 @@ def test_row_sets_the_per_row_order_would_see_differently_take_the_per_row_launc
     assert _smag_vd_s_multi_rows([(a[:, :, :4], b[:, :, :4], False)], khv[:, :, :4],
                                  4, 3, 4) is False
     assert _smag_vd_s_multi_rows([(a, b, True), (b.copy(), c, False)], khv, *shape) is True
+    # A field that is an offset view overlapping another row's tend.
+    n = a.size
+    big = cp.zeros(2 * n, dtype=cp.float32)
+    tend, field = big[:n].reshape(shape), big[n // 2:n // 2 + n].reshape(shape)
+    assert _smag_vd_s_multi_rows([(a, tend, False), (field, c, False)], khv, *shape) is False
