@@ -104,6 +104,8 @@ def _experiment(domain_count: int, *, nz: int = 49, run_seconds: int = 3600,
     exp.dt_exact = lambda grid_id: Fraction(60, 3 ** (grid_id - 1))
     exp.domain_start_offset_exact = lambda _grid_id: Fraction(0)
     exp.domain_start_time = lambda _grid_id: exp.start_time
+    # validate_boundary_timing looks each nest up by id (delayed-start check).
+    exp.domain = lambda grid_id: domains[grid_id - 1]
     return exp
 
 
