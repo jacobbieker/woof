@@ -2945,6 +2945,9 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # wrf_tke_rhs on stored defor13/defor23 faces (composes smag2d.cu), RTX
     # A6000, default and strict numerics, 2026-11-15: 0 B.
     "smag2d_tke_faces": 0,
+    # wrf_smag_vd_s_multi (composes smag2d.cu), RTX A6000, default and
+    # strict numerics, 2026-12-03: 0 B.
+    "smag2d_vd_s_multi": 0,
     # The opt-in porous immersed obstacles (kernels/obstacle_drag.cu), RTX
     # A6000, default and strict numerics, 2026-11-17: 0 B.
     "obstacle_drag": 0,

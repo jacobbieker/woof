@@ -305,6 +305,11 @@ BASELINE_PINNED: dict[str, str] = {
     # GPUWM_WRF_EXACT=0 and 1).  RE-PINNED by FQ12 (diff_metrics_seam_slope):
     # smag2d.cu's boundary flag 2 and this unit's bounded-bit test.
     "smag2d_tke_faces": "36b322176076c25c1d14bb2512af740c635fe21a820495be183c39642f067d8e",
+    # wrf_smag_vd_s for several scalar rows, the row-independent K, density
+    # and rdz formed once (composes smag2d.cu): the same tendency words
+    # (tests/test_smag2d_vd_s_multi.py, CUDA and Metal, fast and strict
+    # numerics, GPUWM_WRF_EXACT=0 and 1).
+    "smag2d_vd_s_multi": "a33ebcdbc48b05c45fd8e1ed6ddb6177d5b7a669fa14869702b7f4909d3b9692",
     # The opt-in porous immersed obstacles (obstacle_opt = 1, woof's own,
     # beyond WRF): a new unit, launched only when a domain has buildings
     # (tests/test_obstacles.py; off and zero-obstacle runs never load it).

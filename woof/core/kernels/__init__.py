@@ -472,6 +472,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # wrf_tke_rhs with each defor13 / defor23 face stored once
     # (smag2d_tke_faces.cu); composes smag2d.cu the same way.
     "smag2d_tke_faces": ("glibc_flt32.cuh", "smag2d.cu"),
+    # wrf_smag_vd_s for several scalar rows per launch, the row-independent
+    # metrics formed once (smag2d_vd_s_multi.cu); composes smag2d.cu the
+    # same way.
+    "smag2d_vd_s_multi": ("glibc_flt32.cuh", "smag2d.cu"),
     "myjsfc": ("glibc_flt32.cuh", "flt32_expf_fma.cuh"),
     "mynn_surface": ("mynn_libm.cuh", "surface_subnormal.cuh"),
     "sfclay": ("glibc_flt32.cuh", "sfclay_classic.cuh"),
@@ -1172,7 +1176,8 @@ def module_options(name: str) -> tuple[str, ...]:
 
 _DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
                                 "smag2d_theta_m", "smag2d_w_faces",
-                                "smag2d_uv_faces", "smag2d_tke_faces"))
+                                "smag2d_uv_faces", "smag2d_tke_faces",
+                                "smag2d_vd_s_multi"))
 
 DIFFUSION_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false",
                      "--prec-div=true", "--prec-sqrt=true",

@@ -1798,6 +1798,33 @@ def _smag_multi_rows(rows, nz, ny, nx) -> bool:
     return len(set(tends)) == len(tends)
 
 
+#: Scalar rows per wrf_smag_vd_s_multi launch (kernels/smag2d.cu
+#: SMAG_MULTI_MAX_ROWS).  ``WOOF_SMAG_VD_MULTI=0`` keeps one wrf_smag_vd_s
+#: launch per scalar row (A/B and byte-identity checks).
+SMAG_MULTI_ROWS_VD = 8
+SMAG_VD_MULTI_ENABLED = os.environ.get("WOOF_SMAG_VD_MULTI", "1") != "0"
+
+
+def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
+    """True when the vertical scalar ``rows`` ((field, tend, full_theta))
+    can share wrf_smag_vd_s_multi launches: contiguous float32 device
+    arrays of the mass shape, no two rows adding into one buffer, and no
+    row reading another row's tendency (the per-row launches would have
+    seen the earlier rows' increments)."""
+    if not rows or not SMAG_VD_MULTI_ENABLED:
+        return False
+    shape = (nz, ny, nx)
+    arrays = [a for f, tend, _full in rows for a in (f, tend)] + [khv]
+    if any(not isinstance(a, cp.ndarray) or a.dtype != np.dtype(np.float32)
+           or not a.flags.c_contiguous or a.shape != shape for a in arrays):
+        return False
+    tends = [int(t.data.ptr) for _f, t, _full in rows]
+    if len(set(tends)) != len(tends):
+        return False
+    return not ({int(f.data.ptr) for f, _t, _full in rows}
+                | {int(khv.data.ptr)}) & set(tends)
+
+
 def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
                                *, time_t: bool) -> None:
     """ADD WRF's metric-aware scalar-flux horizontal tendency of several
@@ -2019,7 +2046,22 @@ def launch_wrf_smag2d_vertical(
             grid, (_TPB, 1, 1), tuple(common + [xk, tendency] + tail))
 
     mass_grid = ((nx + _TPB - 1) // _TPB, ny, nz)
-    if interior and khv is not None and scalar_rows:
+    if (interior and khv is not None and scalar_rows
+            and _smag_vd_s_multi_rows(scalar_rows, khv, nz, ny, nx)):
+        for start in range(0, len(scalar_rows), SMAG_MULTI_ROWS_VD):
+            chunk = scalar_rows[start:start + SMAG_MULTI_ROWS_VD]
+            table = np.zeros((8, 4), dtype=np.uint64)
+            for r, (field, tendency, full_theta) in enumerate(chunk):
+                table[r] = (field.data.ptr, tendency.data.ptr,
+                            int(bool(full_theta)), 0)
+            blob = table.reshape(-1).view(np.dtype(('V', table.nbytes)))
+            get_kernel("smag2d_vd_s_multi", "wrf_smag_vd_s_multi")(
+                mass_grid, (_TPB, 1, 1),
+                tuple(common + [
+                    state.thb, np.int32(state.thb.ndim == 3), khv, blob,
+                    np.int32(len(chunk)),
+                ] + tail))
+    elif interior and khv is not None and scalar_rows:
         for field, tendency, full_theta in scalar_rows:
             get_kernel("smag2d", "wrf_smag_vd_s")(
                 mass_grid, (_TPB, 1, 1),
