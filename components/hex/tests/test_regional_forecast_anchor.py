@@ -151,7 +151,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_regional_forecast_v841.py": {
         "recorded": "3aa30ec3c3a11c1152a67d1fcbc8b2d470fd8ac2446ec8f7ec34906873421e88",
-        "current": "77afb7dc007f29fe6009e3a5d5498269ac47cfbd0fc651292873ee1041982a04",
+        "current": "018131db67a21dec5028fd89e0a09c3d58de31b0af11f7aa30be48fa5f8e301e",
         "why": (
             "2026-11-19 current-source refresh: host-side merges only "
             "(scratch outputs #614, the LBC tendency cache #640, the opt-in "

@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 846,
+  "site_count": 845,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 53,
     "cupy.RawKernel": 127,
     "cupy.RawModule": 408,
     "cupy.ReductionKernel": 23,
-    "cupy.cuda.compiler.compile_using_nvrtc": 235
+    "cupy.cuda.compiler.compile_using_nvrtc": 234
   },
   "site_count_by_surface": {
     "other": {
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 44,
       "cupy.RawModule": 185,
       "cupy.ReductionKernel": 10,
-      "cupy.cuda.compiler.compile_using_nvrtc": 159
+      "cupy.cuda.compiler.compile_using_nvrtc": 158
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
@@ -12107,22 +12107,6 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image,_ = compiler.compile_using_nvrtc(_MPAS_V842_SOURCE,"
-    },
-    {
-      "file": "woof/hex/cuda_regional_hoist_v841.py",
-      "line": 270,
-      "column": 24,
-      "surface": "package",
-      "constructor": "compiler.compile_using_nvrtc",
-      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
-      "enclosing": "_direct_module",
-      "takes_caller_options": true,
-      "options_argument_present": true,
-      "options_expression": "options",
-      "options": null,
-      "options_element_expressions": null,
-      "options_are_literal": false,
-      "text": "binary, _ = compiler.compile_using_nvrtc("
     },
     {
       "file": "woof/hex/cuda_regional_v841.py",

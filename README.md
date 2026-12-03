@@ -1692,7 +1692,8 @@ Notes on the 1.1.7 sync:
   (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
   strict numerics on CUDA and Metal; Alps 3 km variable-resolution, 11
   tracers: 28 -> 2-3 ms per launch on an M3 Max, 15 -> 0.55 ms on an A6000;
-  `WOOF_HEX_REGIONAL_EDGE_HOIST=0` restores the element kernel).
+  upstream 1.2.0's kernel since the sync; `WOOF_HEX_REGIONAL_TRANSPORT_HOIST=0`
+  restores the element kernel).
   Hex regional forecasts keep each LBC interval's expanded driving
   tendencies for the whole interval (up to 256 MiB per rank;
   `WOOF_HEX_LBC_TEND_CACHE_MB` sets the cap, 0 expands on every call), and
