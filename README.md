@@ -323,8 +323,11 @@ Notes on the 1.1.7 sync:
   The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
   arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
   the inventory); the key-free `anthro_pm` set adds them to
-  `gocart_primary` and `smoke` for urban PM2.5 (annual means, no time
-  profile; plan: [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
+  `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
+  when `chem_sources` names no inventory. Inventory frames are averaged over
+  each model cell's footprint when the cell is larger than half an
+  inventory cell (annual means, no time profile; plan:
+  [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
   multimode aerosol activation uses a solver, both written clean-room from
