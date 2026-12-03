@@ -10,6 +10,8 @@ and hold the configuration door.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -130,3 +132,24 @@ def test_zero_dust_is_bitwise_the_no_chemistry_path():
     vis, dust, _ = _run(args, dmix, 1)
     assert np.all(vis <= off[0])
     assert np.all(vis <= dust)
+
+
+def test_capture_copies_the_lowest_level_of_each_bin_before_chem_step():
+    """The carrier holds chem(k_start, p_dust_d) as the dynamics left it:
+    capture_chem_dust runs in the step before chem_step (woof/core/dycore.py),
+    as WRF's diagnostics_driver runs before chem_driver."""
+    from types import SimpleNamespace
+    from woof.chem_table import state_attr
+    from woof.core import afwa_diagnostics as afwa
+    cfg = _cfg(moist=True, mp_physics=8, afwa_diag_opt=1, afwa_vis_opt=1, chem_sets="dust")
+    rng = np.random.default_rng(3)
+    shape = (cfg.nz, cfg.ny, cfg.nx)
+    state = SimpleNamespace(**{state_attr(n): rng.random(shape).astype(np.float32)
+                               for n in afwa.DUST_ROWS})
+    carrier = np.full(afwa.scratch_shapes(cfg)["afwa_dust_mix"], np.nan, np.float32)
+    state.existing_scratch = lambda name: {"afwa_dust_mix": carrier}[name]
+    afwa.capture_chem_dust(state, cfg)
+    for d, name in enumerate(afwa.DUST_ROWS):
+        assert np.array_equal(carrier[d], getattr(state, state_attr(name))[0])
+    source = Path(afwa.__file__).with_name("dycore.py").read_text()
+    assert source.index("capture_chem_dust(state, cfg)") < source.index("chem_step(state, cfg, cfg.dt)")
