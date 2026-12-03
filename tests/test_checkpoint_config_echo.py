@@ -25,6 +25,10 @@ from types import SimpleNamespace
 import pytest
 
 from woof.io import restart
+
+from woof import wrf_exact as _wrf_exact
+
+_EXACT_REASON = ("corrected-mode defaults are pinned here; exact mode (GPUWM_WRF_EXACT=1) turns every correction off by design, so the defaults differ")
 from test_restart import (
     _cfg, _fill_setup, _identity_bound_physics_state, _shim_driver_state)
 
@@ -915,6 +919,7 @@ _NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 @pytest.mark.parametrize("field", sorted(
     set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
@@ -937,6 +942,7 @@ def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
         assert expected[key] == getattr(cfg, key), key
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 def test_the_digest_drops_what_the_echo_drops():
     """The configuration digest reads the echo's drops, so a default-off
     field absent from one is absent from the other."""
