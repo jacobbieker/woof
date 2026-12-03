@@ -16,8 +16,15 @@ def test_fire_fields_follow_every_existing_field_in_order():
     names = [f.name for f in dataclasses.fields(RunConfig)]
     fire = [f.name for f in dataclasses.fields(FireRunFields)]
     start = names.index(fire[0])
-    # One contiguous block, in FireRunFields' order.
-    assert names[start:start + len(fire)] == fire
+    # One contiguous block, in FireRunFields' order.  The WRF 4.7.1 fog and KF
+    # switches were declared inside the block (keyword-only, so no positional
+    # field moved; moving them would reorder every echoed configuration), so
+    # they are the only fields allowed between two fire fields.
+    interlopers = {"grav_settling", "kfeta_trigger"}
+    block = [n for n in names[start:start + len(fire) + len(interlopers)]
+             if n not in interlopers]
+    assert block == fire
+    assert interlopers <= set(names[start:start + len(fire) + len(interlopers)])
     # Every positional field precedes it: the block is never ahead of an
     # existing field.  The last positional field is the chem block's last;
     # 253 positional fields since the urban line appended
@@ -30,11 +37,15 @@ def test_fire_fields_follow_every_existing_field_in_order():
     # oml_* settings, beside the CLM lake), 321 in the 1.1.x exports.
     positional = [f.name for f in dataclasses.fields(RunConfig) if not f.kw_only]
     assert positional[-1] == "aerosol_mp_coupling"
-    assert names.index("aerosol_mp_coupling") == 320
-    # Between the chem block and the fire block: the four HRRR v4.1.21 fork
-    # smoke keys, keyword-only so the positional API is unchanged.
-    assert names[321:start] == ["simple_dir_fdb", "enh_vermix", "flam_part",
-                                "aer_drydep_opt"]
+    # The declaration index of that last positional field is not pinned: the
+    # keyword-only keys declared among the positional ones (47 more by 1.1.7)
+    # moved it from 320 to 367 without moving any positional field.
+    chem_end = names.index("aerosol_mp_coupling")
+    assert chem_end < start
+    # Right after the chem block: the four HRRR v4.1.21 fork smoke keys,
+    # keyword-only so the positional API is unchanged.
+    assert names[chem_end + 1:chem_end + 5] == ["simple_dir_fdb", "enh_vermix",
+                                                "flam_part", "aer_drydep_opt"]
     # Keys declared after the fire namelist (ocean door, hail, sea ice,
     # eclipse, lake state, WRF-Solar, radtran, theta_m, MAD-WRF, ...) are
     # all keyword-only appends, so no positional field moved.
