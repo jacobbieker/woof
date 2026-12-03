@@ -116,7 +116,7 @@ for dtn in DTYPES:
             return [y - d if k else y for y, d, k in zip(run_tl(x0, dx, geoms)[1], dx, PROG)]
         def ad(dy):
             return [y - d if k else y for y, d, k in zip(run_ad(x0, dy, geoms), dy, PROG)]
-        out[f"{dtn}/{key}"] = K.dot_product(tl, ad, p, q, terms=dtn == "float32")
+        out[f"{dtn}/{key}"] = K.dot_product(tl, ad, p, q, terms=True)
 '''
 _DOT_SPECIFIED = '''
 for dtn in DTYPES:
@@ -131,15 +131,18 @@ for dtn in DTYPES:
             a = run_ad(x0, ALL, IN, dy, geoms)
             return ([a[n] - b if k else a[n] for n, b, k in zip(IN, dy, PROG)]
                     + [a[n] for n in PAR])
-        out[f"{dtn}/{key}"] = K.dot_product(tl, ad, p, q, terms=dtn == "float32")
+        out[f"{dtn}/{key}"] = K.dot_product(tl, ad, p, q, terms=True)
 '''
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_mixing_step_dot_product(backend, tmp_path):
     """<(T - I) dx, dy> == <dx, (T - I)^T dy> over the step's inputs (and
-    on a specified domain the boundary tables): 1e-12 in binary64, 1e-5
-    (terms-scaled) in binary32."""
+    on a specified domain the boundary tables): 1e-14 in binary64, 1e-5 in
+    binary32, both terms-scaled. The cold two-step mapped specified case
+    cancels <(T - I) dx, dy> to ~5e-5 of its terms (wrf_481: -8.3 against
+    1.7e5), so a result-scaled bound there measures the cancellation, not
+    the transpose (CUDA binary64: 1.7e-12 result-scaled, 5e-17 terms-scaled)."""
     dtypes = ["float32"] if backend == "mlx" else ["float64", "float32"]
     head = f"DTYPES = {dtypes!r}\n"
     out = _run_periodic(backend, _PERIODIC_LOOP + head + _DOT_PERIODIC, tmp_path / "p")
@@ -147,7 +150,7 @@ def test_mixing_step_dot_product(backend, tmp_path):
                               tmp_path / "s"))
     assert len(out) == (len(PERIODIC) + len(SPECIFIED)) * len(dtypes)
     for key, rel in out.items():
-        limit = 1e-12 if key.startswith("float64") else 1e-5
+        limit = 1e-14 if key.startswith("float64") else 1e-5
         assert rel < limit, (key, rel)
 
 
