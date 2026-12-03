@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/smag2d.cu",
-  "source_sha256": "7dec200c373ce4a01684df3dca4d3797b511bba4c50c0c71465f979a2fb380a2",
+  "source_sha256": "5d1a1e57828f23f3f1f2d9bc16c57e892746f9c48aed5f54df4fbd7b01a5ac83",
   "scalar_type": "real",
   "kernels": [
     {

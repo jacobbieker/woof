@@ -896,6 +896,9 @@ def _species_batch(state, cfg, **kwargs):
     per-species loop (WRF-exact, no slot rows, a substituted update)."""
     if WRF_EXACT or _update_scalar_in_place is not _UPDATE_SCALAR_IN_PLACE:
         return None
+    from woof.core import ad_seams, launch_observer
+    if ad_seams.HANDLER is not None or launch_observer.OBSERVER is not None:
+        return None     # a recorded window (woof.ad) takes the per-species update launches
     from woof.core.moist_batch import species_batch_rows
     rows = species_batch_rows(cfg)
     if not rows or not isinstance(state.p, _DEVICE_ARRAY):

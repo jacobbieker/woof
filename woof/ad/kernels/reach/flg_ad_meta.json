@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/flg.cu",
-  "source_sha256": "5ee3c2fdcd577c744cd145dd0a037e34c4c1e8aa99add57083d1e7e021410298",
+  "source_sha256": "fd2f2aacf25a1b19b572f9c115f2bb0650ee06ef6954737efe3c3c7046e41fe5",
   "scalar_type": "float",
   "kernels": [
     {
