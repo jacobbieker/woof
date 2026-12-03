@@ -3476,12 +3476,13 @@ def _resolve_inflow_perturbation(arguments) -> dict | None:
 
 def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
     """Why the MPAS suite route cannot carry this run's --w-damping / --inflow-perturbation /
-    --undriven-species-boundary, or None.
+    --undriven-species-boundary / --obstacle-opt, or None.
 
     Each attaches to the one-card resident dycore and regional runtime (mpasphys.runtime_v842).  A same-host
     rank execution, a multi-host run and a moving region run on other dycores or remap onto other meshes,
     so the terms would be accepted and never applied.  Reads the door's resolved values
-    (``w_damping_crit_cfl``, ``inflow_perturbation_options``, ``undriven_species_boundary_mode``).
+    (``w_damping_crit_cfl``, ``inflow_perturbation_options``, ``undriven_species_boundary_mode``,
+    ``obstacle_settings``).
     """
     from .fullstep_lts_admission import moving_launch_switches
 
@@ -3490,7 +3491,8 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
         ("--w-damping", getattr(arguments, "w_damping_crit_cfl", None) is not None),
         ("--inflow-perturbation", bool(getattr(arguments, "inflow_perturbation_options", None))),
         ("--undriven-species-boundary wrf-flow-dependent",
-         getattr(arguments, "undriven_species_boundary_mode", None) is not None)) if on]
+         getattr(arguments, "undriven_species_boundary_mode", None) is not None),
+        ("--obstacle-opt", getattr(arguments, "obstacle_settings", None) is not None)) if on]
     if not flags:
         return None
     if getattr(arguments, "samehost_devices", None) is not None:
@@ -5488,6 +5490,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             arguments.w_damping_crit_cfl = _resolve_w_damping(arguments)
             arguments.inflow_perturbation_options = _resolve_inflow_perturbation(arguments)
             arguments.undriven_species_boundary_mode = _resolve_undriven_species_boundary(arguments, native_config)
+            # --obstacle-opt (woof.hex.obstacles): the same resident dycore driver's RK stage, momentum and heat.
+            arguments.obstacle_settings = _resolve_obstacles(arguments)
             seat_refusal = suite_route_seat_refusal(arguments)
             if seat_refusal is not None:
                 raise ValueError(seat_refusal)
@@ -5515,10 +5519,6 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             raise ValueError("--nudging and --nudging-analysis go together: a nudging configuration reads its "
                              "analyses, and an analysis without a configuration would never be read")
         if native_config is not None:
-            if getattr(arguments, "obstacle_opt", None) or getattr(arguments, "obstacle_file", None) is not None \
-                    or any(getattr(arguments, key, None) is not None for key in _OBSTACLE_KEYS + _OBSTACLE_HEAT_KEYS):
-                raise ValueError("--obstacle-opt and the other --obstacle-* flags are carried by the WOOF-physics "
-                                 "route's dycore driver; the MPAS suite route would accept them and never apply them")
             from .mpasphys.resident_v842 import ported_route_refusal
             from .mpasphys.forecast_v842 import named_library_route
             suite_refusal = ported_route_refusal(native_config)
@@ -6116,7 +6116,7 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                         help="WRF's w_crit_cfl for --w-damping (default 1.0, WOOF's)")
     parser.add_argument("--obstacle-opt", type=int, default=None, choices=(0, 1), metavar="N",
                         help="1: buildings as porous immersed obstacles (implicit Brinkman relaxation plus "
-                             "frontal drag and a wall law) from --obstacle-file; WOOF-physics route only; "
+                             "frontal drag and a wall law) from --obstacle-file, on the WOOF-physics and MPAS suite routes; "
                              "default off")
     parser.add_argument("--obstacle-file", type=Path, default=None, metavar="PRODUCT",
                         help="a hex building product of shape (1, nCells) built with woof.static.buildings.VoronoiGrid, "
