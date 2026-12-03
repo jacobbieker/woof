@@ -67,6 +67,18 @@ def test_hrrr_recipe_expands_to_one_km_dormant_slots_that_load():
     assert plan.window == (0, 0, int(root["nx"]) * 3, int(root["ny"]) * 3)
 
 
+def test_slots_run_without_every_option_that_reads_orographic_statistics():
+    # A spawned slot's rebuild carries none of the statistics topo_wind,
+    # gwd_opt and kim_tofd read, so a parent that sets them does not hand
+    # them to its slots (woof.experiment._refuse_child_terrain_drag).
+    raw = _recipe('[storm_nests]\nslots = 2\n')
+    raw["shared"].update(topo_wind=1, gwd_opt=3, kim_tofd=True)
+    doc, _ = storm_nests.expand(raw)
+    for slot in doc["domain"][1:]:
+        assert (slot["topo_wind"], slot["gwd_opt"], slot["kim_tofd"]) == (
+            0, 0, False)
+
+
 def test_fixed_nests_survive_and_slots_beside_them_are_refused():
     # A config with its own fixed nests lost them whenever the expansion ran
     # (a 3-domain tree re-stated as 1 domain).

@@ -830,3 +830,59 @@ def test_the_kfcup_rain_floor_variant_the_run_launches_is_warmed(mode):
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=run),))
     labels = {job[0] for job in kernel_prewarm._variant_jobs(experiment, ("kfcup",))}
     assert ("kfcup[KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]" in labels) is (mode == "correct")
+
+
+def test_forecast_column_of_a_fire_run_drops_the_real_static_bundle():
+    # A fire run's static bundle describes its real fine grid; the 16 x 16
+    # column cannot match it, so FireCoupler refused the column ("SFIRE static
+    # bundle grid/refinement differs from the atmospheric domain") and no
+    # column kernel was warmed.  The column carries a synthetic bundle instead.
+    from woof.config import RunConfig, validate_run_config
+    from woof.warm_kernels import _synthetic_fire_static, forecast_column_config
+
+    run = validate_run_config(RunConfig(
+        nx=40, ny=32, nz=20, dx=100., dy=100., ztop=3000.,
+        dt=0.5, run_seconds=10., output_interval_s=10., moist=True, ifire=2, sr_x=3, sr_y=3,
+        fire_fuel_read=-1, fire_fuel_cat=3, fire_static="/not/staged/bundle.bin",
+        fire_ignition_start_lon1=-120.5, fire_ignition_start_lat1=35.5,
+        fire_ignition_radius1=30.))
+    column = forecast_column_config(run)
+    assert column.fire_static == "" and not column.fire_is_real_perim
+    assert column.fire_num_ignitions == 0
+    assert (column.sr_x, column.sr_y) == (3, 3) and column.ifire == 2
+    assert column.fire_ignition_start_lon1 == column.fire_ignition_start_lat1 == 0.0
+    assert _synthetic_fire_static(column)["fire_static_data"]["NFUEL_CAT"] == 3.0
+    assert _synthetic_fire_static(replace_ifire(column)) == {}
+
+
+def replace_ifire(cfg):
+    from dataclasses import replace
+    return replace(cfg, ifire=0)
+
+
+def test_prewarm_column_steps_a_synthetic_fire_run(monkeypatch):
+    # End to end: the run's staged bundle describes its own 40 x 32 fine grid.
+    # Before, the column loaded it and FireCoupler raised on the grid mismatch.
+    import numpy as np
+
+    from woof.config import RunConfig, validate_run_config
+    from woof.static import sfire as static_sfire
+    from woof.warm_kernels import forecast_column_config, run_column
+
+    run = validate_run_config(RunConfig(
+        nx=40, ny=32, nz=12, dx=100., dy=100., ztop=3000.,
+        dt=0.5, run_seconds=10., output_interval_s=10., moist=True, ifire=2,
+        sr_x=3, sr_y=3, fire_fuel_read=-1, fire_fuel_cat=3,
+        fire_static="/not/staged/bundle.bin",
+        fire_ignition_radius1=30., fire_ignition_start_time1=0.))
+
+    def bundle(*args, **kwargs):
+        shape = (32 * 3, 40 * 3)
+        return {"_METADATA": dict(sr_x=3, sr_y=3, fine_shape=list(shape),
+                                  fine_dx_m=100. / 3, fine_dy_m=100. / 3,
+                                  grid_spec={}),
+                "NFUEL_CAT": np.full(shape, 3., np.float32),
+                "ZSF": np.zeros(shape, np.float32)}
+
+    monkeypatch.setattr(static_sfire, "load_fire_static", bundle)
+    run_column(forecast_column_config(run))

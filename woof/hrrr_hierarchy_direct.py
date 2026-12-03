@@ -135,13 +135,20 @@ _DOMAIN_PREPARATION_OVERRIDES = frozenset({
     # woof.ingest.prepared_cache already keeps it out of the trajectory
     # identity.  A storm slot keeps its own 15-minute cadence.
     "history_interval2_s", "history_interval_change_s",
-    # A storm slot (woof.storm_nests) runs without the GSL drag and the
-    # lake model: a child's statics carry no sub-grid orography statistics
-    # (experiment._refuse_child_terrain_drag) and a rebuilt nest does not
-    # carry the lake column (experiment._refuse_rebuilt_nest_lake).  The
-    # child is prepared from its OWN namelist column, which carries both
+    # A storm slot (woof.storm_nests) runs without the GSL drag, the KIM
+    # form drag and the lake model: a spawned nest's rebuild carries no
+    # sub-grid orography statistics (experiment._refuse_child_terrain_drag)
+    # nor the lake column (experiment._refuse_rebuilt_nest_lake).  The
+    # child is prepared from its OWN namelist column, which carries the
     # zeros, so preparation builds exactly the child the forecast runs.
     "gwd_opt", "sf_lake_physics",
+    # The rest of the per-domain drag column (WRF max_domains): a nest
+    # present from the start builds the statistics its OWN options read
+    # (woof.static.orographic.static_build_kwargs in
+    # woof.ingest.nest_init), so a child may differ from the root here
+    # and preparation still builds exactly the child the forecast runs.
+    "topo_wind", "gwdo_version", "gwd_dx_factor", "gwd_if_nonhyd",
+    "kim_tofd", "tofd_factor",
     # The per-domain turbulence row (woof/experiment.py
     # _DOMAIN_RUN_OVERRIDES, "a PBL parent may carry a PBL-off
     # Smagorinsky child").  Same shape of finding as output_interval_s

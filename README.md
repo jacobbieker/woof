@@ -1279,6 +1279,12 @@ Notes on the 1.1.7 sync:
   a fixed clock (`woof domain ... --clock fixed`); its child takes
   `diff_opt = 1` with `km_opt = 4` and `emdiv = 0`; it writes no
   checkpoints and cannot resume.
+- **Terrain drag on nests.** As WRF's geogrid does for every domain, a nest
+  present from the start builds the sub-grid orographic statistics its own
+  `topo_wind`, `gwd_opt` (ELVMAX under `gwdo_version = "wrf_480"`) and
+  `kim_tofd` read, so these run on a child `[[domain]]`; `kim_tofd` and
+  `tofd_factor` are per domain, as in WRF. A moving or spawned nest that
+  sets any of them is still refused before preparation.
 - **More data sources:** the Met Office global and UKV models, DWD ICON
   (global and the machine-learning variant) and additional mapped routes.
 - **GFS lake and snow choices on a downloaded run.** A `[case_data]` table
