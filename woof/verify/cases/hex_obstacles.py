@@ -535,7 +535,8 @@ def _theta_content(driver, mesh, z_w) -> float:
     rho_zz zz on each cell layer (dry: theta_m = theta)."""
     cp = driver.cp
     atm = driver.atmosphere
-    volume = np.diff(z_w, axis=0) * np.asarray(mesh.arrays["areaCell"], np.float64)[None]
+    volume = (np.diff(np.asarray(z_w, np.float64)).reshape(-1, 1)
+              * np.asarray(mesh.arrays["areaCell"], np.float64)[None])
     zz = cp.asnumpy(atm.vertical.zz).astype(np.float64)
     return float((cp.asnumpy(atm.state.rho_theta).astype(np.float64) * zz * volume).sum())
 
