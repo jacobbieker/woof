@@ -343,9 +343,15 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
     module_microphysics_driver.F:1301-1316 hands MP_NTU the full potential
     temperature, the full pressure, dz8w, the staggered w, pi_phy and every
     moment; the scheme returns theta and the moments and accumulates the
-    rain, snow, graupel and hail totals.  WRF's NTU arm writes no
-    REFL_10CM; the reflectivity diagnostic (:func:`reflectivity`) is
-    WOOF's, from the scheme's own size distributions.
+    rain, snow, graupel and hail totals.  Before WRF v4.8.1 the NTU arm
+    writes no REFL_10CM and the reflectivity diagnostic
+    (:func:`reflectivity`) is WOOF's, from the scheme's own size
+    distributions.  At ``wrf_481`` the driver binds DBZM to refl_10cm
+    (module_microphysics_driver.F v4.8.1:1534-1536), so a due step runs
+    MP_NTU with diagflag and do_radar_ref = 1 and stashes DBZM; DBZM moves no
+    prognostic word.  has_reqc/i/s stay 0: module_physics_init.F v4.8.1:
+    1092-1113 does not list NTU, so stock WRF never writes its re_cloud,
+    re_ice or re_snow.
     """
     import cupy as cp
     from woof.core import constants as c
@@ -377,6 +383,12 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
     for name in ("qv", "qc", "qr") + NTU_SPECIES:
         fields[name] = getattr(state, name)
     save_pre_mp_theta(state)
+    version = version_of(cfg)
+    refl, diagnostic = None, {}
+    if refl_10cm_due and version in DIAGNOSTIC_GENERATIONS:
+        refl = state.scratch((nz, ny, nx), "refl_10cm")
+        diagnostic = dict(diagnostics={"dbzm": refl}, diagflag=True,
+                          do_radar_ref=1)
     launch(fields,
            {"rainnc": slots["mp_rainnc"], "rainncv": slots["mp_rainncv"],
             "snownc": slots["mp_snownc"], "snowncv": slots["mp_snowncv"],
@@ -385,12 +397,13 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
             "hailnc": slots["mp_hailnc"], "hailncv": slots["mp_hailncv"],
             "sr": slots["mp_sr"]},
            dt, ccnty=ccnty_of(cfg),
-           workspace=state.scratch((work_volumes(version_of(cfg)), nz, ny, nx),
+           workspace=state.scratch((work_volumes(version), nz, ny, nx),
                                    "ntu_workspace"),
-           version=version_of(cfg))
+           version=version, **diagnostic)
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
-        refl = reflectivity(state, theta=theta, pii=pii, cfg=cfg)
+        if refl is None:
+            refl = reflectivity(state, theta=theta, pii=pii, cfg=cfg)
         stash_refl_10cm(state, refl)
     moist_physics_finish(state, cfg, theta, dt)
     return MicrophysicsDiagnostics(
@@ -405,7 +418,9 @@ def reflectivity(state, *, temperature=None, pressure=None, theta=None,
                  pii=None, cfg=None):
     """10 cm reflectivity (dBZ) from NTU's own predicted distributions.
 
-    WOOF's diagnostic: WRF's NTU arm writes no REFL_10CM.  Each category's
+    WOOF's diagnostic: before v4.8.1 WRF's NTU arm writes no REFL_10CM (at
+    ``wrf_481`` a history step takes MP_NTU's own DBZM instead, see
+    :func:`apply`; this operator remains for the other readers).  Each category's
     gamma distribution is rebuilt by the scheme's own SOLVE_AFA* routines on
     copies of the moments and contributes its Rayleigh sixth moment; frozen
     categories carry the ice dielectric factor and their predicted density.

@@ -71,7 +71,11 @@ def _lgammaf_reference(words):
         if not math.isfinite(y):
             out.append(np.float32(y))
             continue
-        f = np.float32(y)
+        with np.errstate(over="ignore"):
+            f = np.float32(y)
+        if not np.isfinite(f):
+            out.append(f)
+            continue
         lo, hi = np.nextafter(f, np.float32(-np.inf)), np.nextafter(f, np.float32(np.inf))
         gap = min(abs(float(f) - float(lo)), abs(float(hi) - float(f))) / 2
         near = min(abs(y - (float(f) + float(lo)) / 2), abs(y - (float(f) + float(hi)) / 2))
