@@ -35,6 +35,13 @@ Suites (``tilestream.harness.make_config`` on a periodic, flat domain, built by
               legacy RRTMG, dx 3 km, dt 15 s.
 ``control``   tilestream's ``full(real74) +KF`` rung (YSU, Morrison, KF).
 ``dry``       the dry dynamical core.
+``urban``     a 10 m building-resolving LES leaf: Thompson, km_opt 2 TKE LES,
+              MYNN surface layer with no PBL, Noah, RTE-RRTMGP, porous
+              obstacles (obstacle_opt 1) over a synthetic block city,
+              stretched eta levels, near-unit map factors so the mapped
+              kernels run, dt 0.075 s with 6 sound steps.  The builder's
+              seed perturbations (sized for coarse cells) are off; only
+              0.05 K theta noise is kept.  See docs/dev/URBAN-LES-SPEED.md.
 
 Pinned limitations: periodic lateral boundaries (no specified-boundary
 kernels), flat terrain, and a synthetic sounding; launch counts of a real
@@ -55,6 +62,8 @@ from pathlib import Path
 import statistics
 import sys
 import time
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -79,7 +88,51 @@ SUITES = {
                  ra_sw_physics=4, ra_lw_physics=4, radt_minutes=12.0,
                  ra_rrtmg_variant="rrtmg_legacy", cu_physics=0,
                  dx=3000.0, dy=3000.0, dt=15.0, time_step_sound=4),
+    # A 10 m building-resolving LES leaf: the selectors of a 10 m urban
+    # nest (PBL off, km_opt 2 isotropic TKE, Thompson, MYNN surface layer,
+    # RTE-RRTMGP every 12 min, sixth-order filter, w damping, Rayleigh
+    # top) with synthetic resolved buildings (``urban_morphology``) under
+    # obstacle_opt 1 and obstacle_heat_opt 1.  Noah stands in for RUC.
+    "urban": dict(_MOIST, mp_physics=8, km_opt=2, mix_isotropic=1,
+                  sf_sfclay_physics=5, bl_pbl_physics=0, bldt=0.0,
+                  sf_surface_physics=2, ra_sw_physics=4, ra_lw_physics=4,
+                  radt_minutes=12.0, cu_physics=0, dx=10.0, dy=10.0,
+                  dt=0.075, time_step_sound=6, epssm=0.5,
+                  diff_6th_opt=2, diff_6th_factor=0.06, w_damping=1,
+                  damp_opt=3, dampcoef=0.2, obstacle_opt=1,
+                  obstacle_heat_opt=1),
 }
+
+#: tanh clustering of the urban suite's eta levels
+#: (``woof.core.grid.make_vertical_coord``): 124 levels to 20 km give a
+#: first layer of about 2 m and about 50 levels below 450 m.
+URBAN_STRETCH = 3.0
+#: synthetic city: square blocks of URBAN_BLOCK_M on a URBAN_PITCH_M pitch
+#: (plan fraction about 0.5) with heights cycling through URBAN_HEIGHTS_M.
+URBAN_BLOCK_M = 40.0
+URBAN_PITCH_M = 56.0
+URBAN_HEIGHTS_M = (24.0, 60.0, 36.0, 120.0, 48.0, 90.0, 30.0, 300.0)
+
+
+def urban_morphology(cfg):
+    """Deterministic block city on the suite's grid (no real site)."""
+    from woof.static.buildings import CartesianGrid, aggregate, block_raster
+
+    blocks = []
+    n = 0
+    lx, ly = cfg.nx * cfg.dx, cfg.ny * cfg.dy
+    y = 0.5 * (URBAN_PITCH_M - URBAN_BLOCK_M)
+    while y + URBAN_BLOCK_M <= ly:
+        x = 0.5 * (URBAN_PITCH_M - URBAN_BLOCK_M)
+        while x + URBAN_BLOCK_M <= lx:
+            blocks.append((x, x + URBAN_BLOCK_M, y, y + URBAN_BLOCK_M,
+                           URBAN_HEIGHTS_M[n % len(URBAN_HEIGHTS_M)]))
+            n += 1
+            x += URBAN_PITCH_M
+        y += URBAN_PITCH_M
+    raster = block_raster(cfg.nx, cfg.ny, cfg.dx, cfg.dy, blocks,
+                          resolution=cfg.dx / 4.0)
+    return aggregate([raster], CartesianGrid(cfg.nx, cfg.ny, cfg.dx, cfg.dy))
 
 #: Section tags (CUPTI tag index -> name).  0 is everything not wrapped:
 #: the dynamical core and the step's own glue.
@@ -164,6 +217,41 @@ def build(suite: str, nx: int, ny: int, nz: int, seed: int):
     cfg = harness.make_config(nx, ny, nz, **SUITES[suite])
     if suite == "dry":
         state = harness.make_state(cfg, seed)
+    elif suite == "urban":
+        import functools
+
+        from woof.core import grid, obstacles
+
+        # The builder's seeded perturbations are sized for 500 m cells; at
+        # 10 m they are a violent pressure field, so this suite starts from
+        # the balanced base state plus 0.05 K of theta noise.
+        flat = grid.make_vertical_coord
+        seeds = (harness._SEED_FIELDS, harness._SEED_TENDENCIES,
+                 harness._SEED_ACOUSTIC)
+        grid.make_vertical_coord = functools.partial(flat,
+                                                     stretch=URBAN_STRETCH)
+        harness._SEED_FIELDS = tuple(
+            (name, 0.05 if name == "thp" else 0.0, xdup, ydup)
+            for name, _, xdup, ydup in seeds[0])
+        harness._SEED_TENDENCIES = tuple((n, 0.0, x, y)
+                                         for n, _, x, y in seeds[1])
+        harness._SEED_ACOUSTIC = tuple((n, 0.0, x, y)
+                                       for n, _, x, y in seeds[2])
+        try:
+            state, _ = physinv.default_builder(cfg, seed)
+        finally:
+            grid.make_vertical_coord = flat
+            (harness._SEED_FIELDS, harness._SEED_TENDENCIES,
+             harness._SEED_ACOUSTIC) = seeds
+        # A real nest is on a map projection, so the mapped (msf) acoustic
+        # and advection entries run, as they do in a forecast.
+        ones = lambda shape: np.full(shape, 1.0000003)  # noqa: E731
+        state.set_map_coriolis(msft=ones((ny, nx)), msfu=ones((ny, nx + 1)),
+                               msfv=ones((ny + 1, nx)),
+                               f=np.full((ny, nx), 9.4e-5),
+                               e=np.full((ny, nx), 1.1e-4))
+        state.u += 3.0
+        obstacles.attach(state, cfg, urban_morphology(cfg))
     else:
         state, _ = physinv.default_builder(cfg, seed)
     return cfg, state
@@ -180,6 +268,9 @@ def plan_steps(ordinary: int, radiation: int) -> list[bool]:
 
 
 def run(args) -> dict:
+    from woof.backend import install
+
+    install()  # the selected backend; on Metal this provides ``cupy``
     import cupy as cp
 
     prof = None
