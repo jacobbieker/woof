@@ -1632,6 +1632,12 @@ Notes on the 1.1.7 sync:
   from 8.3 to 4.6 ms; one forecast hour integrates in 44-47 s instead of
   50-57 s, with byte-identical history.
   `WOOF_METAL_GFK_FAST=0` restores the binary64-only path.
+  MYNN's own copies of the same routines (`mynn_libm.cuh`, used by the MYNN
+  surface layer, the MYNN PBL and k-epsilon) now take the same shortcuts.
+  They are graded with `tools/metal_gfk_fast_grade.py --family mynn`, and
+  their words are identical with the shortcut on and off. The MYNN surface
+  layer on Metal (24,320 columns) drops from 3.6 to 2.0 ms (wrf_461) and
+  from 3.3 to 2.2 ms (gsl_wrf39).
   The Metal facade's `ReductionKernel` folded each output on one thread.
   An exact, order-free and idempotent fold (`a | b`, `a || b`, `a & b`,
   `a && b`, a concrete reduce type and an `out = a` post-map) over 4096

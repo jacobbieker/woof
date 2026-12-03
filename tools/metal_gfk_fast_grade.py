@@ -15,6 +15,10 @@ deferrals.  Run under ``pixi run -e mlx`` on a Mac.
               (positive normal bases, exponents of either sign over
               2^-12..2^7).
 
+``--family mynn`` runs the same probes on mynn_libm.cuh's copies of the
+three routines (mynn_glibc_logf/expf/powf, binary64 products fused), which
+woof.backend.translate.gfk_fast routes through the same shortcuts.
+
 Exit status 1 on any mismatch.  tests/test_metal_gfk_fast.py runs a
 strided subset of the same probes.
 """
@@ -29,6 +33,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "woof" / "core" / "kernels" / "glibc_flt32.cuh"
+#: --family: the header (and its prefix) and each probed routine's name
+FAMILIES = {"gfk": ("", HEADER, {}),
+            "mynn": ("typedef float real;\n", ROOT / "woof" / "core" / "kernels" / "mynn_libm.cuh",
+                     {"gfk_log": "mynn_glibc_logf", "gfk_exp": "mynn_glibc_expf",
+                      "gfk_pow": "mynn_glibc_powf"})}
 
 PROBES = r'''
 extern "C" __global__ void gfk_probe_unary(unsigned int base, unsigned int stride, unsigned int n,
@@ -76,6 +85,11 @@ extern "C" __global__ void gfk_probe_pow_sweep(unsigned int base, unsigned int s
 POW_EXPONENTS = (0.2857143, 3.5, 0.25, 0.5, 1.0 / 3.0, 0.4, 1.5, 2.5, -0.5, 0.19, 0.16,
                  0.8, 1.4, -1.1, 4.0, 0.0625, 2.0, -2.0, 0.75, 1.1)
 
+#: and the constant exponents MYNN's surface layer and PBL raise to
+#: (mynn_surface.cu, mynn_pbl.cu; 0.2857143 is R/cp there too)
+MYNN_POW_EXPONENTS = (2.5, 1.1, 0.25, 0.33, 0.5, 0.3, -0.3333, 4.5, -0.6, 0.333333,
+                      -0.6666667, 2.0, 0.667, 0.19, 0.2857143)
+
 #: the arithmetic contracts a unit can carry: flushing (CUDA's default
 #: -ftz=true), --ftz=false (float is f32s on Metal), and a contracting unit
 #: (--fmad=true: the unit compiles under fp contract(fast), gfk_fast.h not)
@@ -84,11 +98,17 @@ OPTION_SETS = {"ftz": ("-std=c++17", "--fmad=false"),
                "fmad": ("-std=c++17", "--fmad=true")}
 
 
-def probe_module(options):
+def probe_module(options, family: str = "gfk"):
+    import re
+
     from woof.backend.metal.loader import load_unit
-    source = HEADER.read_text(encoding="utf-8") + PROBES
+    prefix, header, names = FAMILIES[family]
+    # the routines' names, not the shortcuts' (__woof_gfk_*: no word boundary)
+    probes = re.sub(r"\b(gfk_log|gfk_exp|gfk_pow)(?=(?:_soft)?\()",
+                    lambda m: names.get(m.group(1), m.group(1)), PROBES)
+    source = prefix + header.read_text(encoding="utf-8") + probes
     name = next(key for key, value in OPTION_SETS.items() if value == tuple(options))
-    return load_unit("gfk_probe_" + name, source, options=options)
+    return load_unit(f"{family}_probe_" + name, source, options=options)
 
 
 def _sync():
@@ -162,17 +182,19 @@ def main(argv=None) -> int:
     ap.add_argument("--pow-stride", type=int, default=1)
     ap.add_argument("--pow-random", type=int, default=1 << 30)
     ap.add_argument("--options", choices=sorted(OPTION_SETS), nargs="*", default=sorted(OPTION_SETS))
+    ap.add_argument("--family", choices=sorted(FAMILIES), default="gfk")
     args = ap.parse_args(argv)
     failed = False
     for tag in args.options:
-        module = probe_module(OPTION_SETS[tag])
+        module = probe_module(OPTION_SETS[tag], args.family)
         for which, name in ((0, "logf"), (1, "expf")):
             bad, deferred, total, first, secs = run_unary(module, which, stride=args.unary_stride)
             failed |= bad > 0
             print(f"{tag} {name}: {total} inputs, {bad} differ"
                   + (f" (first 0x{first:08x})" if bad else "")
                   + f", {deferred} deferred ({deferred / total:.2e}), {secs:.0f} s", flush=True)
-        for y in POW_EXPONENTS:
+        exponents = POW_EXPONENTS + (MYNN_POW_EXPONENTS if args.family == "mynn" else ())
+        for y in dict.fromkeys(exponents):
             bad, deferred, total, first = run_pow_sweep(module, y, stride=args.pow_stride)
             failed |= bad > 0
             print(f"{tag} powf(x, {y!r}): {total} bases, {bad} differ"
