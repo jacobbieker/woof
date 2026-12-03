@@ -25325,7 +25325,7 @@
   },
   "tools/sst_surface_wrf461_oracle": {
    "family": "F5",
-   "pin": "4.6.1",
+   "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
    "held_because": null,
@@ -25344,7 +25344,7 @@
    "inert_changed_routines": {},
    "files": {
     "Registry/Registry.EM_COMMON": {
-     "sha256_pin": "28cf7a2d369e898217d7231f4ed19310af7f0bec920f3cb57831e3dc4c80beec",
+     "sha256_pin": "6f3ee02175b76487c5c6c046ff2fb4c5d41980b86c0f06eb2e09e34dacc9623a",
      "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
      "delta": "not Fortran: compared as bytes only",
      "changes_481": [
@@ -25353,7 +25353,7 @@
      ]
     },
     "dyn_em/module_initialize_real.F": {
-     "sha256_pin": "b4199371567369fa93471f66eef60cb63a55407718b828d724e43587bc4dc82e",
+     "sha256_pin": "f79b37ec3e15c3d179873089bb92d2d2f6b804efc86032f0b4e47bdb14e12d9e",
      "sha256_v4.8.1": "81b40b4ae6891d522b2e30d8cee2036c20e139ef9e780c9a17b0d895ca13d87f",
      "delta": {
       "changed": [
@@ -25366,7 +25366,7 @@
      "changes_481": []
     },
     "dyn_em/start_em.F": {
-     "sha256_pin": "ff3a590a5e5228d3def988b9e50aa60fe1544c0bcf9fabce2c10a3cd9b6d33b0",
+     "sha256_pin": "4b6c98a06fb2b2c4472af73415099e311502747dc5543d9e9b1323497d83ddb4",
      "sha256_v4.8.1": "fd929ded82a60c1c8c281394f113a3f98a742b739bf394a873e5f0a77b7122ae",
      "delta": {
       "changed": [
@@ -25381,7 +25381,7 @@
      ]
     },
     "phys/module_physics_init.F": {
-     "sha256_pin": "b4e4332c1e39c5ab77bc669ae977c8d183b0015aefaab5709a2f4ebe32e0963e",
+     "sha256_pin": "f48cf9793f782a72c3969e986eef24746252f030cd33cfba71cc82b81d128d90",
      "sha256_v4.8.1": "df49fe763e3458f5c01a6e29504fd77bb2419d267527a89092ae9623fb664ff1",
      "delta": {
       "changed": [
@@ -25421,7 +25421,7 @@
      "sha256_v4.8.1": "ed3a09c6f71f1b500a45d64317eaea78fa9126c7b7df923546f90196a3d584db"
     },
     "phys/module_surface_driver.F": {
-     "sha256_pin": "fde0533233b2b11524ef78da1e48178c867bde0de08a4de03d97d410b103b4fb",
+     "sha256_pin": "a653965f9ffd1db5e4c42aa79e41b4d111755b6fca0f1a3b91f3a93455813ffd",
      "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
      "delta": {
       "changed": [
@@ -25466,7 +25466,7 @@
      "sha256_v4.8.1": "aaef43f69eb810809eb890688b840ce894aea9ae1ae99f8266e4fa8c3b9f5518"
     },
     "share/mediation_integrate.F": {
-     "sha256_pin": "f597ee9186cd0cea7697b94e44de7ea15988ca1de8aece64aae4d7f6973f64b9",
+     "sha256_pin": "7dc254b60c558d08354389d748c14fa1323f33448c1c6b26f7c91eff70ab9eef",
      "sha256_v4.8.1": "65e869293142706c7b7d56b814ab9ba5706b457d163f6bd1ef5d784584505be1",
      "delta": {
       "changed": [
@@ -25499,7 +25499,7 @@
      "changes_481": []
     },
     "share/module_check_a_mundo.F": {
-     "sha256_pin": "2d6d4eb1f9183b4a4157f32de2ba34753bc4c0c10c380ad2ba4cfb524885b038",
+     "sha256_pin": "c66b3ef802da58e2a453b62fc00a04542c66ea93d752aa49bbd981fe00d40784",
      "sha256_v4.8.1": "1af80bd0b608746401ce2a34ccd1b9b6259d93518ad76b08f695df643974a469",
      "delta": {
       "changed": [

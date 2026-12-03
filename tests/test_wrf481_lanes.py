@@ -1,5 +1,6 @@
-"""The lane ledger: which F1 (dycore), F2 (microphysics), F3 (cumulus), F4 (PBL), F5 (land), F6 (radiation,
-solar) and F7 (fire, diagnostics) lanes carry to WRF v4.8.1 unchanged.
+"""The lane ledger: which F1 (dycore), F2 (microphysics), F3 (cumulus),
+F4 (PBL), F5 (land), F6 (radiation, solar), F7 (fire, diagnostics), F8
+(chem) and DA lanes carry to WRF v4.8.1 unchanged.
 
 Breakage prevented: a lane re-pinned to 4.8.1 that cites a file the 4.8.1
 pin does not hold, a re-pinned lane whose cited files differ from its pin in

@@ -262,7 +262,10 @@ F8_LANES = {
     "tools/chem_wrf481_oracle": "4.8.1",
 }
 
-#: The F2 lanes (microphysics).  The HRRR-fork lanes (thompson_fork_oracle,
+#: The F2 lanes (microphysics).  As for F8, lanes that cite no WRF source
+#: path (rcon_wrf471, nssl2_driver_wrf461, nssl2_wrf461_composed_replay,
+#: morrison_constants, tempo_ref, thompson_generation_oracle) are not
+#: listed.  The HRRR-fork lanes (thompson_fork_oracle,
 #: gsd_initial_reflectivity_oracle) grade against NOAA-GSL's WRFV3.9
 #: fork, not a WRF release, so they are not listed.
 F2_LANES = {
@@ -308,7 +311,10 @@ F2_LANES = {
     "tools/wsm6r_wrf461_column_oracle": "4.6.1",
     "tools/wsm7_wrf461_column_oracle": "4.6.1",
 }
-#: The F5 lanes (land, urban, lake, ocean mixed layer).  The HRRR-fork RUC
+#: The F5 lanes (land, urban, lake, ocean mixed layer).  sstskin_wrf461,
+#: urban_default and ruc_spp_wrf cite no WRF source path and are not listed.
+#: noahmp_snow_age compares several releases; its first pin, v4.6.1, is
+#: used (it is held for Noah-MP either way).  The HRRR-fork RUC
 #: lanes (ruc_hrrr_fork_oracle; hf_space's fork columns) are not listed.
 F5_LANES = {
     "tools/fdda_sfc_wrf461_oracle": "4.6.1",
@@ -331,7 +337,7 @@ F5_LANES = {
     "tools/ruc_wrf461_oracle": "4.6.1",
     "tools/slab_wrf461_oracle": "4.6.1",
     "tools/ssib_wrf461_oracle": "4.6.1",
-    "tools/sst_surface_wrf461_oracle": "4.6.1",
+    "tools/sst_surface_wrf461_oracle": "4.7.1",
     "tools/surface_forcing_wrf461_oracle": "4.6.1",
     "tools/tmn_wrf461_oracle": "4.6.1",
     "tools/urban_bem_regime_oracle": "4.7.1",
