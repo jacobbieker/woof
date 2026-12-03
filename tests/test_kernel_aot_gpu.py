@@ -40,6 +40,12 @@ def test_real_cupy_bridge_preserves_template_name_mapping(tmp_path, monkeypatch)
         return compile_original(text, *a, **kw)
     monkeypatch.setattr(compiler, "_compile_using_nvrtc_no_warning", count)
     monkeypatch.setenv("CUPY_CACHE_DIR", str(tmp_path / "empty-cupy"))
+    if hasattr(compiler, "_DiskKernelCacheBackend"):
+        # CuPy 14.2 picks its disk backend (and the directory) at import, so the
+        # environment variable alone would leave the user's cache in play and
+        # the changed-source compile below would be served from an earlier run.
+        monkeypatch.setattr(compiler, "_kernel_cache_backend",
+                            compiler._DiskKernelCacheBackend(str(tmp_path / "empty-cupy")))
     results = []
     words = np.array([1, 0x80000001, 0x7fc00001], dtype=np.uint32)
     first = cp.RawModule(code=source, options=options, name_expressions=names)
