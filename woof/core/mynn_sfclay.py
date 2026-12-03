@@ -232,27 +232,42 @@ def _allocate_result(shape) -> MynnSurfaceResult:
 #: kernels/mynn_surface.cu's four psi tables (MYNN_PSI_ROWS entries each).
 _PSI_TABLE_SIZE = 4 * 1001
 
-#: One device table per loaded ``mynn_psi_table`` function, held with the
-#: function so the key cannot be reused: the kernel getters cache their
-#: functions per module, so this holds one table per module.
+#: One device table per compiled module, keyed by what selects the module:
+#: device, SPP or deterministic unit, integer defines (shape constants
+#: included), compiler options and exact mode.  The CUDA driver loader
+#: returns a fresh function object per lookup, so functions cannot key it.
 _PSI_TABLES: dict = {}
 
 
-def _psi_table(function) -> cp.ndarray:
-    """WRF's psi_init tables, filled by ``function``'s own module.
+def mynn_psi_table(defines=(), *, shape=(), stochastic=False) -> cp.ndarray:
+    """WRF's psi_init tables, filled by the column kernel's own module.
 
     ``mynn_psi_table`` evaluates the full psi forms with the same code and
     the same zolf words the on-demand lookup used, so every entry is the word
     that lookup computed; the column kernel now reads two entries instead of
-    evaluating two full forms per lookup.
+    evaluating two full forms per lookup.  ``shape`` is the column kernel's
+    launch shape when it was shape-specialized.
     """
-    key = (cp.cuda.runtime.getDevice(), id(function))
-    held = _PSI_TABLES.get(key)
-    if held is not None and held[0] is function:
-        return held[1]
-    table = cp.empty(_PSI_TABLE_SIZE, dtype=DTYPE)
-    function(((_PSI_TABLE_SIZE + _TPB - 1) // _TPB,), (_TPB,), (table,))
-    _PSI_TABLES[key] = (function, table)
+    from woof import wrf_exact
+    from woof.core.kernels import module_options
+    defines = tuple(defines)
+    if shape and not stochastic:
+        from woof.core.kernel_shape import shape_defines
+        defines += shape_defines("mynn_surface", "mynn_surface_column", tuple(shape))
+    key = (cp.cuda.runtime.getDevice(), bool(stochastic), defines,
+           tuple(module_options("mynn_surface")), bool(wrf_exact.ENABLED))
+    table = _PSI_TABLES.get(key)
+    if table is None:
+        if stochastic:
+            from woof.core.spp_kernel_sources import load_spp_module
+            function = load_spp_module(
+                "mynn_surface", defines=defines).get_function("mynn_psi_table")
+        else:
+            from woof.core.kernels import get_kernel_int_defines
+            function = get_kernel_int_defines("mynn_surface", "mynn_psi_table", defines)
+        table = cp.empty(_PSI_TABLE_SIZE, dtype=DTYPE)
+        function(((_PSI_TABLE_SIZE + _TPB - 1) // _TPB,), (_TPB,), (table,))
+        _PSI_TABLES[key] = table
     return table
 
 
@@ -327,18 +342,7 @@ def launch_mynn_surface_layer(
         kernel = get_kernel_int_defines("mynn_surface", "mynn_surface_column", defines, (1, 1, n))
     else:
         kernel = mynn_surface_kernel(variant, (1, 1, n), psih_zolzt, q2_land_cap)
-    if stochastic:
-        from woof.core.spp_kernel_sources import load_spp_module
-        table = _psi_table(load_spp_module(
-            "mynn_surface", defines=defines).get_function("mynn_psi_table"))
-    else:
-        from woof.core.kernel_shape import shape_defines
-        from woof.core.kernels import get_kernel_int_defines
-        # The module the column kernel came from: its defines plus the shape
-        # constants get_kernel adds for mynn_surface_column.
-        table = _psi_table(get_kernel_int_defines(
-            "mynn_surface", "mynn_psi_table", defines + shape_defines(
-                "mynn_surface", "mynn_surface_column", (1, 1, n))))
+    table = mynn_psi_table(defines, shape=(1, 1, n), stochastic=stochastic)
     kernel(
         (blocks,),
         (_TPB,),
