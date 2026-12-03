@@ -5687,7 +5687,7 @@
    },
    {
     "file": "woof/core/bandwidth_glue.py",
-    "sha256": "63ce7f140ce2cd1bf6207dccfa4eca870279722b994523708f9e19e0c658769a"
+    "sha256": "1e7e211bd0170390ff2813786780911dd3349b10b7724286580c2204085e0e57"
    },
    {
     "file": "woof/core/cam3_fast.py",
@@ -5911,7 +5911,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "04e048e110d3e199d5b8adc154e2955f4ba9b29ac2866dc0d10c32d02cac6d19"
+    "sha256": "0aa91343e3af35297de781fb1581f815c3abec4fd5612f3e6c15718ce88bd8d6"
    },
    {
     "file": "woof/core/preflight.py",
