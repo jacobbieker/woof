@@ -34,10 +34,11 @@ Refused option values, each with the breakage it prevents, are in
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
+
+from woof.core.device_cache import AddressTables
 
 #: Actual arguments of ``m_drv_mynnsfc_driver``, in its order (the hex
 #: ``sf_mynnsfc_v600.FIELDS``).  ``mynnsfc_wrf_columns`` reads ``p[k]`` as
@@ -219,22 +220,15 @@ class MynnSfcB66187f:
         self.mavail_sea = cp.empty(self.shape, dtype=f32)
         self.tsk_sea_in = cp.empty(self.shape, dtype=f32)
         self.errors = cp.zeros(self.n, dtype=cp.int32)
-        # Pointer tables by the addresses they carry, least recently used
-        # first; bounded so fresh per-call arrays cannot grow it forever.
-        self._tables: OrderedDict = OrderedDict()
+        # Pointer tables by the addresses they carry; bounded so fresh
+        # per-call arrays cannot grow it forever (captured ones are kept).
+        self._tables = AddressTables(_TABLES_KEPT)
         self._carrier: dict = {}
 
     def _pointers(self, key):
         import cupy as cp
-        table = self._tables.get(key)
-        if table is None:
-            table = cp.asarray(np.asarray(key, dtype=np.uint64))
-            self._tables[key] = table
-            while len(self._tables) > _TABLES_KEPT:
-                self._tables.popitem(last=False)
-        else:
-            self._tables.move_to_end(key)
-        return table
+        return self._tables.get(
+            key, lambda: cp.asarray(np.asarray(key, dtype=np.uint64)))
 
     def _table(self, arrays):
         import cupy as cp

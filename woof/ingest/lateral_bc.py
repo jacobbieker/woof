@@ -993,11 +993,11 @@ def _constant_dfi_interval(state, cfg, device):
         for side in (field.west,field.east,field.south,field.north))
     if key not in cache:
         # The zero tendencies are read-only, so one resident zero plane per
-        # (shape, dtype) serves every side and every interval: a DFI that
+        # (shape, dtype, strides) serves every side and interval: a DFI that
         # visits many intervals adds only the small wrappers per interval.
         zeros = cache.setdefault('zeros',{})
         def zero(tendency):
-            spec = (tuple(tendency.shape),str(tendency.dtype))
+            spec = (tuple(tendency.shape),str(tendency.dtype),tuple(tendency.strides))
             held = zeros.get(spec)
             if held is None:
                 held = zeros[spec] = cp.zeros_like(tendency)

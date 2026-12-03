@@ -14,6 +14,36 @@ import numpy as np
 from conftest import requires_gpu
 
 
+def test_address_tables_keep_captured_entries_and_bound_the_rest(monkeypatch):
+    from woof.core import device_cache
+
+    tables = device_cache.AddressTables(4)
+    built = []
+
+    def build(key):
+        built.append(key)
+        return ("table", key)
+
+    monkeypatch.setattr(device_cache, "_capturing", lambda: False)
+    eager = tables.get(("eager",), lambda: build(("eager",)))
+    monkeypatch.setattr(device_cache, "_capturing", lambda: True)
+    # Served under capture: a graph now holds its address, so it is kept.
+    assert tables.get(("eager",), lambda: build(("eager",))) is eager
+    captured = tables.get(("graph",), lambda: build(("graph",)))
+    monkeypatch.setattr(device_cache, "_capturing", lambda: False)
+    for k in range(20):
+        assert tables.get((k,), lambda: build((k,))) == ("table", (k,))
+    assert len(tables) == 4 + 2
+    assert tables.get(("eager",), lambda: build(("eager",))) is eager
+    assert tables.get(("graph",), lambda: build(("graph",))) is captured
+    assert built.count(("eager",)) == 1 and built.count(("graph",)) == 1
+    # The most recent eager keys survive; the oldest were rebuilt on demand.
+    assert tables.get((19,), lambda: build((19,))) == ("table", (19,))
+    assert built.count((19,)) == 1
+    assert tables.get((0,), lambda: build((0,))) == ("table", (0,))
+    assert built.count((0,)) == 2
+
+
 @requires_gpu
 def test_urban_pointer_tables_are_bounded_and_exact():
     import cupy as cp

@@ -114,3 +114,51 @@ def cached_ready(cp, cache, key, factory):
     if int(current.ptr) != source and not event.done:
         current.wait_event(event)
     return value
+
+
+class AddressTables:
+    """Device tables keyed by the device addresses they carry.
+
+    Callers that hand fresh arrays per call never hit, so the eager entries
+    are a least-recently-used set of ``maxsize``.  An entry built or served
+    while the current stream is capturing a CUDA graph is kept for the life
+    of the cache instead: the graph bakes its address in and replays it
+    without coming back here, so evicting it would free memory a replay
+    still reads.
+    """
+
+    def __init__(self, maxsize):
+        self.maxsize = int(maxsize)
+        self._recent = OrderedDict()
+        self._captured = {}
+
+    def get(self, key, build):
+        """The value for ``key``, built by ``build()`` on a miss."""
+        held = self._captured.get(key)
+        if held is not None:
+            return held
+        held = self._recent.pop(key, None)
+        if held is None:
+            held = build()
+        if _capturing():
+            self._captured[key] = held
+        else:
+            self._recent[key] = held
+            while len(self._recent) > self.maxsize:
+                self._recent.popitem(last=False)
+        return held
+
+    def __len__(self):
+        return len(self._recent) + len(self._captured)
+
+    def clear(self):
+        self._recent.clear()
+        self._captured.clear()
+
+
+def _capturing():
+    try:
+        import cupy as cp
+        return bool(cp.cuda.get_current_stream().is_capturing())
+    except Exception:                                   # pragma: no cover
+        return False
