@@ -93,6 +93,26 @@ def test_a_stage_before_any_residual_passes_the_perturbations_through_untouched(
     assert attachment.stage_recoveries == 1 and attachment.residual_updates == 0
 
 
+def test_the_stock_recoverys_keywords_pass_through():
+    """The v8.4.1 subcycle calls the recovery with the lagged diabatic theta,
+    the large timestep and the acoustic ownership flag; the wrapper hands them
+    to the stock recovery untouched (a sub-anchor timestep, e.g. a 500 m
+    mesh's, raised TypeError on its first stage)."""
+
+    class _KeywordDriver(_Driver):
+        def _recover_candidate(self, *args, **kwargs):
+            self.calls += 1
+            return args, kwargs
+
+    driver = _KeywordDriver(0.5)
+    attach_compensated_recovery(driver)
+    acoustic = SimpleNamespace(rho_pp=1, rtheta_pp=2, ru_p=3, rw_p=4)
+    keywords = dict(diabatic_theta="theta", large_timestep=3.0, consume_acoustic=False)
+    args, kwargs = driver._recover_candidate("state", "diag", acoustic, 1, 2, "scalars", **keywords)
+    assert args == ("state", "diag", acoustic, 1, 2, "scalars")
+    assert kwargs == keywords
+
+
 def test_the_carried_sums_are_the_cpu_authoritys():
     assert [name for name, *_ in CARRIED_SUMS] == [
         recovered for _saved, _pert, recovered in COMPENSATED_RECOVERY_FIELDS

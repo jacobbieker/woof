@@ -880,7 +880,7 @@ SURFACE_IDENTITY_OUTPUT_FIELDS: dict[str, WrfOutputField] = {
 
 #: The surface solar fields a shortwave scheme publishes beside SWDOWN,
 #: keyed by the name that reaches the NetCDF file.  Transcribed verbatim
-#: from the pinned WRF v4.6.1 ``Registry/Registry.EM_COMMON``; all three are
+#: from the pinned WRF v4.6.1 ``Registry/Registry.EM_COMMON``; all six are
 #: ``ij`` ``misc`` reals, no stagger.
 #:
 #: * ``SWDDNI``/``SWDDIF`` are the surface direct-normal and diffuse
@@ -915,6 +915,25 @@ SURFACE_SOLAR_OUTPUT_FIELDS: dict[str, WrfOutputField] = {
         "COSZEN", "f4", "",
         "COS of SOLAR ZENITH ANGLE",
         "dimensionless", "Registry.EM_COMMON:997", wrf_history=True),
+    # The clear-sky surface trio RRTMG_SWRAD writes beside the all-sky one
+    # (swdownc = swdflxc(1,1), swddirc = swdkdirc(1,1), swddnic = swddirc /
+    # coszrs; module_ra_rrtmg_sw.F:11525-11527), for the clear-sky index.
+    # WRF flags SWDOWNC ``-`` and SWDDIRC/SWDDNIC ``rd``: none is history
+    # upstream, so all three are an extension on SWDDNI's terms.  SWDOWNC's
+    # row is the one GFDL's RSWINC already writes (GFDLETA_OUTPUT_FIELDS),
+    # word for word, so the name keeps one identity.
+    "SWDOWNC": WrfOutputField(
+        "SWDOWNC", "f4", "",
+        "DOWNWARD CLEAR-SKY SHORT WAVE FLUX AT GROUND SURFACE",
+        "W m-2", "Registry.EM_COMMON:1709", wrf_history=False),
+    "SWDDIRC": WrfOutputField(
+        "SWDDIRC", "f4", "",
+        "Clear-sky Shortwave surface downward direct irradiance",
+        "W m-2", "Registry.EM_COMMON:1718", wrf_history=False),
+    "SWDDNIC": WrfOutputField(
+        "SWDDNIC", "f4", "",
+        "Clear-sky Shortwave surface downward direct normal irradiance",
+        "W m-2", "Registry.EM_COMMON:1721", wrf_history=False),
 }
 
 

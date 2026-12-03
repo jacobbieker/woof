@@ -1590,6 +1590,10 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             from .wind_farm import HexMavTurbines
 
             self.windfarm_power = HexMavTurbines(lambda: self._seam)
+        # --physics solar_sites / solar_history (woof.hex.solar_sites): set by
+        # the forecast loop's attach after construction; off builds nothing.
+        self.solar_sites = None
+        self.solar_history = False
         self._phase = "boundary"
         self._boundary_snapshot = None
         self._step_start = None
@@ -1649,6 +1653,12 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             from .wind_farm import hook
 
             hook(seam, power)
+        sites = getattr(self, "solar_sites", None)
+        if sites is not None:
+            # The same for the solar-site window (woof.hex.solar_sites).
+            from .solar_sites import hook as solar_hook
+
+            solar_hook(seam, sites)
         if _DOMAIN_OCEAN_ICE:
             prime_rank_ocean_ice(seam)
         # A coupled hex ocean owns ocean ice through the Noah-MP sea-ice hook,
@@ -1670,10 +1680,14 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         super().commit_step()
         if getattr(self, "windfarm_power", None) is not None:
             self.windfarm_power.commit()
+        if getattr(self, "solar_sites", None) is not None:
+            self.solar_sites.commit()
 
     def abort_step(self) -> None:
         if getattr(self, "windfarm_power", None) is not None:
             self.windfarm_power.discard()
+        if getattr(self, "solar_sites", None) is not None:
+            self.solar_sites.discard()
         super().abort_step()
     def noahmp_routing_census(self) -> dict[str, Any] | None:
         """Noah-MP's pre-LSM layout counts; a run on another land surface has none to give.
@@ -1915,7 +1929,18 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if cell_wind_farm_physics(self._constructor.physics) in ("fitch_wrf", "mav"):
             # WRF's POWER (W per cell), the history field ``power``.
             names = (*names, "power")
-        exported, export_inventory = diagnostic_export(self._seam, names, selective=selective, resident=resident)
+        sources: dict[str, tuple[str, ...]] = {}
+        if getattr(self, "solar_history", False):
+            # --physics solar_history=1 (woof.hex.solar_sites): the direct
+            # beam, the radiation cosine and the clear-sky fields, each from
+            # the leaf that holds it; absent when the run computes none.
+            from .solar_sites import SOLAR_HISTORY_SOURCES
+
+            sources = dict(SOLAR_HISTORY_SOURCES)
+            names = (*names, *(name for name in sources if name not in names))
+        leaves = tuple(leaf.split("/", 1)[1] for found in sources.values() for leaf in found)
+        exported, export_inventory = diagnostic_export(
+            self._seam, (*names, *leaves) if leaves else names, selective=selective, resident=resident)
         if (
             not isinstance(exported, Mapping)
             or set(exported) != {"identity", "arrays", "scalars"}
@@ -1934,6 +1959,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             key = f"fields/{name}"
             if key not in export_arrays and f"diag/{name}" in export_arrays:
                 key = f"diag/{name}"
+            if key not in export_arrays and name in sources:
+                key = next((leaf for leaf in sources[name] if leaf in export_arrays), key)
             if key not in export_arrays:
                 if name in (*_REQUIRED_ARWEN_EXPORT_FIELDS, *cloud_names):
                     raise ValueError(f"suite export lacks required {key!r}")

@@ -955,9 +955,16 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # launch's 2-D (ny, nx + 1) or (ny + 1, nx) float32 output, one per
     # call, which replaces the roll/add/multiply/concatenate chain's
     # temporaries of the same shape.  Bound: one surface face array.
+    # stage_mass_faces_device (63060e80d) adds the same shape of site: the
+    # two (ny, nx + 1) / (ny + 1, nx) float32 face outputs of the one
+    # stage_mass_faces[_wrf] launch, per call, replacing the roll/
+    # concatenate chain's temporaries.  Bound: two surface face arrays.
     'woof/core/state.py': {
-        '_mass_faces_device': 1,
+        '_mass_faces_device': 1, 'stage_mass_faces_device': 2,
     },
+    # ring_frame (ed4124080) launches kernels but allocates nothing: the
+    # frame kernels write into the caller's buffer in place.
+    'woof/core/ring_frame.py': {},
     # mp7 tables are immutable per-device setup: 512 FP32 words and
     # 269 FP64 radar words. Direct oracle calls can allocate vt (one
     # volume) and err (one word); production passes priced scratch.
@@ -2161,7 +2168,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/ssib_nesting.py'] = {'feedback': 1}
 # two (points,2,levels) wind packets; a job table matching static wind jobs.
 # Weather fallbacks are one surface and one mass field, only if absent.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/tslist.py'] = {'_bind_winds': 1, '_bind_tiles': 1, '_weather': 2}
-_PHYSICS_ALLOCATION_INVENTORY['woof/core/tslist_sampler.py'] = {'_allocate': 1}
+# WRF-Solar stations (process_time_series = 2) add one (buffer_size,points,36)
+# device slot pair, allocated only when the solar planes are bound.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/tslist_sampler.py'] = {'_allocate': 2}
 # Wind lookup adds one int32 turbine index, allocated once at attach.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_farm.py']['attach_wind_farm'] = 2
 # 3.0 port folds (seal 4).  Modules with no site keep an empty row, so a
@@ -2226,7 +2235,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['cal_cldfra1'] = 1
 # MAV: finite validated arm/turbine tables O(arms*nt**2), one rotor profile,
 # three mass volumes and three surface planes, all initialized once.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_induction.py'] = {'__init__': 4}
-_PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_legacy.py'] = {'__init__': 5}
+# _place_on_cells (00f92c2ae, hex mesh placement): one int32 column-index
+# array of one entry per turbine, built once in __init__ on an unstructured mesh.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_legacy.py'] = {'__init__': 5, '_place_on_cells': 1}
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_mav.py'] = {'__init__': 19}
 # Stock aer3: three 14-band full-level slabs, a pressure halo, one surface
 # default and four diagnostic planes. cloud_farms_transient_shapes includes
@@ -2288,3 +2299,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/gf.py']['__call__'] = 25
 # initialization planes make 81.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py'].update(
     {'__init__': 29, 'initialize_physics': 81})
+# Clear-sky SWDOWNC/SWDDIRC/SWDDNIC (2026-11-29): the driver's three
+# persistent surface planes, RTE-RRTMGP's clear-sky direct surface column
+# and the paired kernel's clr_dir fold row.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py']['__init__'] += 3
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['__call__'] += 1
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['_sw_rte'] += 1

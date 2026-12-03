@@ -215,6 +215,21 @@ def test_every_preset_keeps_the_structural_set():
     assert hs.PRESET_STRUCTURAL_EXEMPT == {"windfarm": frozenset({"T", "PHB"})}
 
 
+def test_windfarm_keeps_the_in_model_schemes_own_turbine_and_farm_power():
+    """MAV's (and native fitch's) per-turbine and per-farm power ride the
+    preset beside the per-cell POWER; the per-turbine wind and metadata
+    rows and the 3-D TKE source stay off it."""
+    selection = hs.HistorySelection.from_mapping(
+        {"preset": "windfarm", "hub_wind": True})
+    produced = ("POWER", "TURBINE_POWER", "FARM_POWER", "TURBINE_HUB_WIND",
+                "TURBINE_FARM_INDEX", "TURBINE_HUB_HEIGHT", "FARM_HUB_WIND",
+                "TKE_WINDFARM", "WIND_TKE_SOURCE", "T2")
+    assert selection.select(produced) == (
+        "POWER", "TURBINE_POWER", "FARM_POWER", "T2")
+    # A run with no in-model scheme produces neither: nothing is added.
+    assert selection.select(("T2", "U10")) == ("T2", "U10")
+
+
 def test_severe_keeps_the_storm_volumes_minimal_drops():
     selection = hs.HistorySelection.from_mapping({"preset": "severe"})
     produced = ("T", "U", "V", "W", "QVAPOR", "QCLOUD", "QRAIN",

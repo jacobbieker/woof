@@ -104,6 +104,8 @@ class ComposedRadiation:
         # and sets surface_direct_requested on this object and the leaf.
         self.supplies_surface_direct = bool(
             getattr(shortwave_adapter, "supplies_surface_direct", False))
+        self.supplies_surface_clearsky = bool(
+            getattr(shortwave_adapter, "supplies_surface_clearsky", False))
         self.publishes_cldfra = any(
             bool(getattr(item, "publishes_cldfra", False))
             for item in (longwave_adapter, shortwave_adapter))
@@ -195,6 +197,8 @@ class ComposedRadiation:
             # History consumes the native beam even without interpolation.
             swddir=getattr(sw, "swddir", None) if sw is not None else None,
             swddif=getattr(sw, "swddif", None) if sw is not None else None,
+            swdownc=getattr(sw, "swdownc", None) if sw is not None else None,
+            swddirc=getattr(sw, "swddirc", None) if sw is not None else None,
             aod5503d=getattr(sw,"aod5503d",None),
             aerosol2d=getattr(sw,"aerosol2d",None),
             aodtot=getattr(sw, "aodtot", None) if sw is not None else None,

@@ -60,7 +60,8 @@ def test_run_plan_keeps_active_supported_controls(mode, tmp_path):
     refuse_public_arguments(SimpleNamespace(command="run-plan", plan=path))
 
 
-@pytest.mark.parametrize("entry", ["multi_perturb=1", "pert_thom=.true."])
+@pytest.mark.parametrize("entry", ["multi_perturb=1", "pert_thom=.true.", "pert_mynn=.true.",
+                                   "pert_noah=.true."])
 def test_native_wrfsolar_eps_selector_is_admitted(entry, tmp_path):
     # WRF-Solar EPS consumes these (woof/core/wrfsolar_eps.py); the public
     # door no longer refuses them as having no consumer.
@@ -70,7 +71,7 @@ def test_native_wrfsolar_eps_selector_is_admitted(entry, tmp_path):
     refuse_public_arguments(SimpleNamespace(command=None, wrfinput=native))
 
 
-@pytest.mark.parametrize("selector", ["rand_perturb", "perturb_bdy", "pert_mynn", "pert_noah"])
+@pytest.mark.parametrize("selector", ["rand_perturb", "perturb_bdy"])
 def test_native_absent_consumer_refuses_before_headers(selector, tmp_path):
     native = tmp_path / "native"
     native.mkdir()
@@ -146,14 +147,14 @@ def test_real_entry_admits_supported_controls_before_startup(command, family, tm
 @pytest.mark.parametrize("command", ["ensemble", "go", "run", "resume", "branch"])
 def test_real_entry_refuses_unimplemented_selector_before_startup(command, tmp_path):
     config = tmp_path / "case.toml"
-    config.write_text('[shared]\npert_mynn=true\n')
+    config.write_text('[shared]\nperturb_bdy=1\n')
     argv = [command, str(config)]
     if command == "branch":
         argv += ["--outdir", str(tmp_path / "branch")]
     result = _run_guarded("woof", argv)
     assert "GUARD_EVENTS=[]" in result.stdout, result.stdout + result.stderr
     assert result.returncode == 2
-    assert "pert_mynn has no runtime consumer" in result.stderr
+    assert "perturb_bdy has no runtime consumer" in result.stderr
     assert "unperturbed" in result.stderr
 
 

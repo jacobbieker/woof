@@ -260,12 +260,40 @@ __device__ __forceinline__ float mav_mass_at(const float* zw,const float* zm,int
  return zm[p];
 #endif
 }
+// WRF's sort_turb (module_wind_mav.F, WRF 4.6.1 to 4.8.1) orders the
+// turbines by repeated passes that take a turbine once all its upstream
+// turbines are taken. Each pair (t, j) is tested in its own frame, rotated
+// to the mean of the two hub winds plus the arm's dtheta, so with hub winds
+// that vary across a farm three or more turbines can each lie upstream of
+// the next: A wakes B, B wakes C and C wakes A. No pass then takes any of
+// them and WRF's DO WHILE never ends; there is no WRF answer to match.
+// Called by one thread when a frontier is empty but turbines are pending:
+// every pending turbine then has a pending upstream, so following each one's
+// first pending upstream from the lowest pending index must close a cycle.
+// The cycle edge with the smallest axial distance (the pair nearest to
+// crosswind, the weakest claim that j is upstream of t) is removed from t's
+// upstream list; ties keep the first edge met from the cycle's entry. The
+// other upstream turbines keep their order (GM's sort included).
+__device__ void mav_break_cycle(int* nup,int* up,const int* flag,int* mark,const float* ax,int nt,int* dropped){
+ for(int t=0;t<nt;++t)mark[t]=0;
+ int t=0;while(flag[t])++t;
+ while(!mark[t]){mark[t]=1;int p=0;while(flag[up[t*nt+p]])++p;t=up[t*nt+p];}
+ int start=t,cut=-1,slot=0;float shortest=0.f;
+ do{
+  int p=0;while(flag[up[t*nt+p]])++p;int j=up[t*nt+p];
+  if(cut<0 || ax[t*nt+j]<shortest){cut=t;slot=p;shortest=ax[t*nt+j];}
+  t=j;
+ }while(t!=start);
+ for(int p=slot;p<nup[cut]-1;++p)up[cut*nt+p]=up[cut*nt+p+1];
+ --nup[cut];++*dropped;
+}
 extern "C" __global__ void mav_wake(
 const float* u,const float* v,const float* zw,const float* zm,const float* land,const float* co,const float* si,
 const float* xt,const float* yt,const float* hub,const float* diameter,const float* area,const int* col,
 const int* nv,const float* ws,const float* tc,const float* pc,const float* stc,const float* stc2,
 const int* models,const int* methods,const float* directions,
-float* all_ui,float* all_ul,float* work,int* iwork,int* status,int nc,int nz,int nt,float correction) {
+float* all_ui,float* all_ul,float* work,int* iwork,int* status,int* dropped,int break_cycles,
+int nc,int nz,int nt,float correction) {
  int arm=blockIdx.x,nn=nt*nt,model=models[arm],overlap=methods[arm];
  float dtheta=directions[arm];
  float* ui=all_ui+arm*nt;float* ul=all_ul+arm*nt;
@@ -364,7 +392,9 @@ float* all_ui,float* all_ul,float* work,int* iwork,int* status,int nc,int nz,int
   return;
  }
 #endif
- for(int depth=0;depth<nt;++depth){
+ // Acyclic: at most nt frontiers. Each cycle broken removes one edge, so
+ // the loop ends after at most nt frontiers plus one pass per edge.
+ for(;;){
   int pending=0;
   for(int t=threadIdx.x;t<nt;t+=blockDim.x){
    ready[t]=0;
@@ -384,7 +414,11 @@ float* all_ui,float* all_ul,float* work,int* iwork,int* status,int nc,int nz,int
 #endif
   __syncthreads();
   int progress=0;for(int t=threadIdx.x;t<nt;t+=blockDim.x)if(ready[t]){flag[t]=1;progress++;}
-  if(__syncthreads_count(progress)==0){if(threadIdx.x==0)status[arm]=-2;return;}
+  if(__syncthreads_count(progress)==0){
+   if(!break_cycles){if(threadIdx.x==0)status[arm]=-2;return;}
+   if(threadIdx.x==0)mav_break_cycle(nup,up,flag,ready,ax,nt,dropped+arm);
+   __syncthreads();
+  }
  }
 }
 // A block owns one rotor in one arm; all rotor layers participate concurrently.
@@ -464,7 +498,11 @@ int nc,int nz,int nt,int arms,int models,int tkeadvect,float dt){
  // in just one block for the entire vertical column. Strict mode retains
  // WRF's left fold below for the bitwise oracle.
  int k=blockIdx.y,lane=threadIdx.x&31,warp=threadIdx.x>>5;
- __shared__ float partials[12];
+ // The level sums and the column power reduce through separate arrays:
+ // with one shared array, warps 1-3 wrote their column power over
+ // partials[1..3] while thread 0 was still reading the level sums (no
+ // barrier between), dropping warp 0's dv and TKE words at random.
+ __shared__ float partials[12],column_partials[4];
  float a=0.f,b=0.f,d=0.f;
  int count=ptr[c+1]-ptr[c];
  for(int j=threadIdx.x;j<arms*count;j+=blockDim.x){
@@ -505,9 +543,9 @@ int nc,int nz,int nt,int arms,int models,int tkeadvect,float dt){
    for(int d=16;d;d>>=1){p+=__shfl_down_sync(0xffffffff,p,d);p2+=__shfl_down_sync(0xffffffff,p2,d);w+=__shfl_down_sync(0xffffffff,w,d);}
    if(lane==0){turbine[t]=p/float(models);hub[10*t]=w/float(models);hub[10*t+1]=p/float(models);column_power+=p2;}
   }
-  if(lane==0)partials[warp]=column_power;
+  if(lane==0)column_partials[warp]=column_power;
   __syncthreads();
-  if(threadIdx.x==0)power[c]=(partials[0]+partials[1]+partials[2]+partials[3])/float(models);
+  if(threadIdx.x==0)power[c]=(column_partials[0]+column_partials[1]+column_partials[2]+column_partials[3])/float(models);
  }
 #else
  if(k==0 && threadIdx.x==0){

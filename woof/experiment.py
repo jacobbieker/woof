@@ -360,6 +360,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # The PD transport's west-face Courant order (FQ13), on the same terms:
     # a [shared] value reaches the moist_adv_opt = 1 domains only.
     "pd_adv_west_courant",
+    # WRF-Solar EPS's Deng w factor (FQ16), on the same terms: a [shared]
+    # value reaches the shcu_physics = 5 domains only.
+    "eps_deng_w_factor",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -476,6 +479,9 @@ _DOMAIN_RUN_OVERRIDES = (
     "pert_deng_qc", "pert_deng_t", "pert_deng_w", "pert_thom",
     "pert_thom_qv", "pert_thom_qc", "pert_thom_qi", "pert_thom_qs",
     "pert_thom_ni", "pert_cld3", "pert_cld3_qv", "pert_cld3_t", "spdt",
+    "pert_mynn", "pert_mynn_qv", "pert_mynn_qc", "pert_mynn_t",
+    "pert_mynn_qke", "pert_noah", "pert_noah_qv", "pert_noah_t",
+    "pert_noah_smois", "pert_noah_tslb",
     # LES-nest inflow seeding (P3): per-domain because the mechanism IS
     # per-edge -- it perturbs one child's rolling nest-boundary tables,
     # validate_run_config refuses it on a non-nested domain, and like
@@ -522,6 +528,10 @@ _DOMAIN_RUN_OVERRIDES = (
     # (woof.core.terrain_drag); the GSL suite tapers itself with each
     # domain's grid length, so a column is the natural shape.
     "topo_wind", "gwd_opt",
+    # WRF v4.8.0's KIM form drag in the revised MM5 layer is max_domains
+    # too (Registry.EM_COMMON kim_tofd, tofd_factor), and a nest present
+    # from the start builds the VAR it reads (woof.ingest.nest_init).
+    "kim_tofd", "tofd_factor",
     # WRF v4.8.0's gwd_opt = 1 keys are max_domains as well
     # (Registry.EM_COMMON:2902-2903), and so is the generation they go with.
     "gwdo_version", "gwd_dx_factor", "gwd_if_nonhyd",
@@ -3036,30 +3046,57 @@ def _refuse_rebuilt_nest_lake(domains, relocation, source) -> None:
                 "from the start; otherwise its lake state would be reset.")
 
 
-def _refuse_child_terrain_drag(domains, source) -> None:
-    """topo_wind / gwd_opt on a child domain: refused until its statics route
-    builds the orographic statistics.
+def _refuse_child_terrain_drag(domains, relocation, source) -> None:
+    """topo_wind / gwd_opt / kim_tofd on a nest that is rebuilt mid-run.
 
-    The root's preparation adds VAR_SSO, CON, VAR, OA1-4, OL1-4 and the GSL
-    sets to its static build (woof.static.orographic); a child's statics
-    come from the nest initializers (woof.ingest.nest_init and its
-    siblings), which do not ask for them yet, so the child's physics would
-    find no statistics to drag with and the run would stop at the child's
-    birth instead of before the first step.
+    WRF's geogrid writes the sub-grid orographic statistics (VAR_SSO, VAR,
+    CON, OA1-4, OL1-4, the GSL LS/SS sets) for every domain, and a nest
+    present from the start builds them here too: its initializer asks for
+    the statistics its own configuration reads
+    (woof.static.orographic.static_build_kwargs, woof.ingest.nest_init).
+    A nest that moves or is spawned mid-run is different: the move and the
+    spawn rebuild its physics from a land state at the new placement
+    (woof.runtime.rebuild_child_driver_from_land_state), and that rebuild
+    does not carry the statistics, so the nest would stop at its first move
+    or its spawn, hours in.  Refused here, before anything is prepared.
     """
+    rebuilt = {}
+    if relocation is not None and getattr(relocation, "enabled", False) \
+            and (getattr(relocation, "moves", ())
+                 or getattr(relocation, "follow", None) is not None):
+        rebuilt[int(relocation.grid_id)] = "moves"
+    # [relocation.containment] slides an ancestor of the mover, which is
+    # rebuilt at its new placement just as the mover is.
+    containment = getattr(relocation, "containment", None)
+    if relocation is not None and getattr(relocation, "enabled", False) \
+            and containment is not None:
+        rebuilt[int(containment.grid_id)] = "moves"
     for dc in domains:
-        if getattr(dc, "parent_id", None) in (None, 0)                 or int(dc.grid_id) == 1:
+        if getattr(dc, "follow", None) is not None:
+            rebuilt[int(dc.grid_id)] = "moves"
+        elif getattr(dc, "spawn", None) is not None:
+            rebuilt.setdefault(int(dc.grid_id), "is spawned mid-run")
+    for dc in domains:
+        how = rebuilt.get(int(dc.grid_id))
+        if how is None or getattr(dc, "parent_id", None) in (None, 0) \
+                or int(dc.grid_id) == 1:
             continue
-        for name in ("topo_wind", "gwd_opt"):
-            value = int(getattr(dc.run, name, 0) or 0)
-            if value:
-                raise ValueError(
-                    f"[[domain]] grid_id = {int(dc.grid_id)} of {source} "
-                    f"sets {name} = {value}: a child's statics are built by "
-                    "the nest initializer, which does not add the sub-grid "
-                    "orographic statistics the terrain drag reads, so the "
-                    "child would stop at its birth.  Set it on the root "
-                    "(grid_id = 1), or run the child as its own root.")
+        settings = [f"{name} = {int(getattr(dc.run, name, 0) or 0)}"
+                    for name in ("topo_wind", "gwd_opt")
+                    if int(getattr(dc.run, name, 0) or 0)]
+        if (getattr(dc.run, "kim_tofd", False)
+                and int(getattr(dc.run, "sf_sfclay_physics", 0) or 0) == 1):
+            settings.append("kim_tofd = true")
+        if settings:
+            raise ValueError(
+                f"[[domain]] grid_id = {int(dc.grid_id)} of {source} {how} "
+                f"and sets {', '.join(settings)}: a move or a spawn rebuilds "
+                "the nest at its new placement without the sub-grid "
+                "orographic statistics these options read, so the nest "
+                "would stop at the event.  Keep this nest still and present "
+                "from the start (its statics then carry the statistics, as "
+                "WRF's geogrid writes them for every domain), or turn the "
+                "option off on this domain.")
 
 
 def _refuse_windowed_stash_watch(domains, source) -> None:
@@ -4542,6 +4579,14 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("moist_adv_opt",
                     shared.get("moist_adv_opt", RunConfig.moist_adv_opt))) == 1
         for dom in domain_tables)
+    # WRF-Solar EPS's Deng w factor is read only where Deng runs
+    # (shcu_physics = 5), on the same terms.
+    tree_runs_deng = any(
+        physics_mode.settings.get(
+            "shcu_physics",
+            dom.get("shcu_physics",
+                    shared.get("shcu_physics", RunConfig.shcu_physics))) == 5
+        for dom in domain_tables)
     # The same rule for the Grell-family keys.  clos_choice and ishallow
     # are read only where cu_physics = 3, and the wizard writes them in
     # [shared]; on a tree whose cumulus-off child sits under a
@@ -5201,6 +5246,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("moist_adv_opt", RunConfig.moist_adv_opt) != 1
                 and "pd_adv_west_courant" not in dom):
             kw["pd_adv_west_courant"] = False
+        if (tree_runs_deng
+                and kw.get("shcu_physics", RunConfig.shcu_physics) != 5
+                and "eps_deng_w_factor" not in dom):
+            kw["eps_deng_w_factor"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -5491,7 +5540,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
     _refuse_rebuilt_nest_noah_mosaic(domains, relocation, source)
     _refuse_rebuilt_nest_shortwave_interpolation(domains, relocation, source)
     _refuse_rebuilt_nest_lake(domains, relocation, source)
-    _refuse_child_terrain_drag(domains, source)
+    _refuse_child_terrain_drag(domains, relocation, source)
     from woof.core.attribute_tracking import validate_attribute_domains
     validate_attribute_domains(domains, relocation)
     experiment = ExperimentConfig(
@@ -6452,6 +6501,10 @@ def _public_config_value(value):
                 and value.windfarm_power is None):
             # Wind-farm power likewise: absent stays absent.
             document.pop("windfarm_power", None)
+        if (isinstance(value, history_selection_module.HistorySelection)
+                and value.solar_sites is None):
+            # Solar sites likewise.
+            document.pop("solar_sites", None)
         from woof.io.history_selection import HistorySelection
         if isinstance(value, HistorySelection):
             if value.formats == ("netcdf",):
@@ -6578,7 +6631,9 @@ def _public_config_value(value):
                                   ("urban_water_balance", "wrf_471"),
                                   ("mu_relax_generation", "wrf_471"),
                                   ("diffusion_generation", "wrf_471"),
-                                  ("boulac_generation", "wrf_471")):
+                                  ("boulac_generation", "wrf_471"),
+                                  ("fogdes_version", "wrf_471"),
+                                  ("ruc_generation", "wrf_471")):
                 if run_document.get(name, default) == default:
                     run_document.pop(name, None)
             # The keys appended since, each at its default as in a document
@@ -6588,7 +6643,7 @@ def _public_config_value(value):
             # to radiation, the solar diagnostics, use_theta_m and
             # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
             # stays and binds.
-            from woof.config import (MULTI_PERTURB_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
+            from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
                                      OBSTACLE_RUN_DEFAULTS)
             for name, default in (("rrtmg_spectral_output", "none"),
                                   ("radtran_wavelengths", ()),
@@ -6603,7 +6658,7 @@ def _public_config_value(value):
                                   ("cu_rad_feedback", False),
                                   ("solar_diagnostics", 0),
                                   ("use_theta_m", 0), ("do_avgflx_em", 0),
-                                  *MULTI_PERTURB_RUN_DEFAULTS.items(),
+                                  *MULTI_PERTURB_ALL_RUN_DEFAULTS.items(),
                                   ("madwrf_opt", 0), ("madwrf_dt_relax", 60.0),
                                   ("madwrf_dt_nudge", 60.0), ("madwrf_cldinit", 0),
                                   ("gf_deep_rain_evaporation_booking", False),
@@ -6629,6 +6684,7 @@ def _public_config_value(value):
                                   ("mynn_sfclay_q2_land_cap", False),
                                   ("noah_snow_series_conductivity", False),
                                   ("pd_adv_west_courant", False),
+                                  ("eps_deng_w_factor", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)
@@ -6654,6 +6710,10 @@ def _public_config_value(value):
                 run_document.pop("diffusion_generation", None)
             if run_document.get("bl_pbl_physics", 0) not in (8, 17):
                 run_document.pop("boulac_generation", None)
+            if not run_document.get("grav_settling", 0):
+                run_document.pop("fogdes_version", None)
+            if run_document.get("sf_surface_physics", 0) != 3:
+                run_document.pop("ruc_generation", None)
             # The TEMPO generation: a document written before it ran v3.0.3,
             # and the keys reach nothing while TEMPO is off.
             if (run_document.get("mp_physics", 0) != 900

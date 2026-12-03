@@ -36,6 +36,73 @@ def enabled(cfg):
     return bool(cfg.tslist and cfg.max_ts_locs)
 
 
+#: WRF-Solar's .TS record: WRF sets process_time_series = 2 when a tslist
+#: exists and solar_diagnostics = 1 (module_check_a_mundo.F 4.7.1:2268-2278).
+#: WRF 4.8.1 writes the 50 values as one record (the default, "wrf_481");
+#: "wrf_471" selects WRF 4.7.1/4.8.0's 49(f13.5,1x), whose format reversion
+#: puts the 50th value (SWDDNIC2) on a line of its own.
+SOLAR_RECORD_ENV = "WOOF_TSLIST_SOLAR_RECORD"
+
+
+def solar_record(cfg):
+    """None (process_time_series = 1) or the WRF-Solar record generation."""
+    if not (enabled(cfg) and int(getattr(cfg, "solar_diagnostics", 0) or 0) == 1):
+        return None
+    import os
+    from woof.tslist_bridge import SOLAR_RECORDS
+    record = os.environ.get(SOLAR_RECORD_ENV, "wrf_481")
+    if record not in SOLAR_RECORDS:
+        raise ValueError(f"{SOLAR_RECORD_ENV}={record!r}: name one of {sorted(SOLAR_RECORDS)}")
+    return record
+
+
+#: The 26 WRF-Solar diagnostics in wrf_timeseries.F's WRITE order, by their
+#: Registry name (woof.core.solar_diagnostics.HISTORY); RE_QS_TOT
+#: and TAU_QS_TOT are in the Registry package but neither sampled nor written.
+SOLAR_DIAGNOSTIC_COLUMNS = (
+    "CLDFRAC2D", "WVP", "LWP", "IWP", "SWP", "WP_SUM", "LWP_TOT", "IWP_TOT",
+    "WP_TOT_SUM", "RE_QC", "RE_QI", "RE_QS", "RE_QC_TOT", "RE_QI_TOT", "TAU_QC",
+    "TAU_QI", "TAU_QS", "TAU_QC_TOT", "TAU_QI_TOT", "CBASEHT", "CTOPHT",
+    "CBASEHT_TOT", "CTOPHT_TOT", "CLRNIDX", "SZA", "GHI_ACCUM")
+
+
+def _solar_planes(state, cfg):
+    """The 36 WRF-Solar planes in .TS order; None where WRF writes MISSING.
+
+    wrf_timeseries.F (4.7.1:487-545): SWDOWNC/SWDDNIC are sampled under
+    swint_opt = 2 or an RRTMG shortwave, the five FARMS fields only under
+    swint_opt = 2, otherwise both are MISSING (-999.0).  Every station this
+    domain samples lies inside it, so WRF's 1.E30 off-patch fill never
+    survives its dm_min reduction here.
+    """
+    import cupy as cp
+    from woof.config import radiation_scheme_ids
+    from woof.core.farms import FARMS_FIELDS
+    driver, f = state.physics, state.physics.fields
+    if radiation_scheme_ids(cfg)[1] != 4:
+        # WRF fills SWDDNI/SWDDIF for every other shortwave scheme with the
+        # driver's Ruiz-Arias split (module_radiation_driver.F:2884-2914),
+        # which this engine does not run; refuse rather than write zeros.
+        raise ValueError("tslist WRF-Solar output (solar_diagnostics = 1) needs "
+                         "ra_sw_physics = 4: other shortwave schemes take SWDDNI and "
+                         "SWDDIF from WRF's Ruiz-Arias split, which is not ported")
+    from woof.core.solar_diagnostics import HISTORY
+    # The diagnostics' persistent (ny, nx) slots (solar_diagnostics.update
+    # writes them every step): the pointers the sampler binds stay valid.
+    slots = {meta[0]: slot for slot, meta in HISTORY.items()}
+    planes = [state.scratch((cfg.ny, cfg.nx), slots[name]) for name in SOLAR_DIAGNOSTIC_COLUMNS]
+    planes.extend(f[name] for name in ("swdown", "swddni", "swddif"))
+    if driver.surface_swdownc is None or driver.surface_swddnic is None:
+        raise ValueError("tslist WRF-Solar output needs the shortwave's clear-sky "
+                         "SWDOWNC and SWDDNIC")
+    planes.extend((driver.surface_swdownc, driver.surface_swddnic))
+    if int(getattr(cfg, "swint_opt", 0) or 0) == 2:
+        planes.extend(f[name] for name in FARMS_FIELDS if name != "swddir2")
+    else:
+        planes.extend([None] * 5)
+    return [None if p is None else cp.ascontiguousarray(p) for p in planes]
+
+
 def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -103,7 +170,8 @@ def validate_saved(saved, cfg):
             or saved.get("station_sha256") != _sha(cfg.tslist)
             or saved.get("levels") != cfg.max_ts_level
             or saved.get("unstagger") != cfg.tslist_unstagger_winds
-            or saved.get("domain") != cfg.grid_id):
+            or saved.get("domain") != cfg.grid_id
+            or saved.get("solar") != solar_record(cfg)):
         raise ValueError("tslist checkpoint station file, levels, wind sampling or domain differs")
     validate_files(saved)
 
@@ -120,6 +188,10 @@ class StationOutput:
         self.closed = False
         self.streamed = streamed
         saved = state._tslist_resume
+        record = solar_record(cfg)
+        if record is not None and streamed is not None:
+            raise ValueError("tslist WRF-Solar output (solar_diagnostics = 1) is not "
+                             "wired for a streamed (tiled) domain")
         if saved is None:
             geographic, plan, ij = placement(node, streamed)
             directory = str(Path(directory).resolve())
@@ -127,6 +199,10 @@ class StationOutput:
                 plan=plan, geographic=geographic, domain=int(cfg.grid_id),
                 levels=cfg.max_ts_level, start=start,
                 station_sha256=_sha(cfg.tslist), unstagger=cfg.tslist_unstagger_winds)
+            if record is not None:
+                # Absent under process_time_series = 1, so its receipts keep
+                # their keys.
+                self.metadata["solar"] = record
         else:
             validate_saved(saved, cfg)
             self.metadata = {key: value for key, value in saved.items() if key != "files"}
@@ -142,7 +218,8 @@ class StationOutput:
                           bool(getattr(capture, "restart_pending", False)))
         writer = RustTslistWriter(directory, plan, geographic=geographic,
             domain=int(cfg.grid_id), levels=cfg.max_ts_level, start=self.metadata["start"],
-            saved=None if saved is None else saved["files"], rewind_initial=rewind_initial)
+            saved=None if saved is None else saved["files"], rewind_initial=rewind_initial,
+            solar=record)
         try:
             if streamed is None:
                 surface, moisture = _weather(state)
@@ -152,7 +229,8 @@ class StationOutput:
                     cosa=state.cosa, sina=state.sina, fnm=state.fnm, fnp=state.fnp,
                     levels=cfg.max_ts_level, buffer_size=cfg.ts_buf_size,
                     unstagger=cfg.tslist_unstagger_winds, theta_m=False, writer=writer,
-                    staged_winds=True)
+                    staged_winds=True,
+                    solar=None if record is None else _solar_planes(state, cfg))
                 self._bind_winds(ij, cfg)
             else:
                 self.sampler = TslistSampler.output_only(shape=(cfg.nz, cfg.ny, cfg.nx),

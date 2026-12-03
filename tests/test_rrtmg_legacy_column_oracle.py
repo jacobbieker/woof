@@ -5,7 +5,8 @@ RRTMG_LWRAD / RRTMG_SWRAD (phys/module_ra_rrtmg_lw.F, _sw.F) the way
 module_radiation_driver.F drives them on one radiation step -- phy_prep's
 t8w, radconst + calc_coszen at the interval midpoint, cal_cldfra1, the CAM
 ozone chain (oznini, ozn_time_int, ozn_p_int) or the wrapper's O3DATA, the
-aer_opt = 3 optics, then RTHRATEN, GLW, OLR, GSW, SWDOWN, SWDDIR, SWDDIF --
+aer_opt = 3 optics, then RTHRATEN, GLW, OLR, GSW, SWDOWN, SWDDIR, SWDDIF,
+SWDDNI and the clear-sky SWDOWNC, SWDDIRC, SWDDNIC --
 compiled with gfortran 13.3.0 -O0 and no contraction against glibc 2.39, on
 128 columns (convective, tropical and marine cloud, stable night, snow and
 sea ice, Antarctic polar night, high terrain, grazing sun on both sides of
@@ -55,7 +56,12 @@ TOOLS = REPO / "tools" / "rrtmg_legacy_column_oracle"
 GRADED = {"rthratenlw": "rthratenlw", "rthratensw": "rthratensw",
           "rthraten": "rthraten", "glw": "glw", "olr": "olr", "gsw": "gsw",
           "swdown": "swdown", "coszen": "coszen", "cldfra": "cldfra",
-          "swddir": "swddir", "swddif": "swddif", "o3rad": "o3rad"}
+          "swddir": "swddir", "swddif": "swddif", "o3rad": "o3rad",
+          # The driver's published SWDDNI and the clear-sky SWDOWNC, SWDDIRC
+          # and SWDDNIC (RRTMG_SWRAD :11523-11527; SWDDNI/SWDDNIC through
+          # woof.core.physics.surface_direct_normal, the driver's division).
+          "swddni": "swddni", "swdownc": "swdownc", "swddirc": "swddirc",
+          "swddnic": "swddnic"}
 
 
 def _meta():

@@ -22,7 +22,11 @@ import numpy as np
 PAIRS = {"rthratenlw": "rthratenlw", "rthratensw_wrapper": "rthratensw",
          "rthraten": "rthraten", "glw": "glw", "olr": "olr", "gsw": "gsw",
          "swdown": "swdown", "coszen": "coszen", "cldfra": "cldfra",
-         "swddir": "swddir", "swddif": "swddif", "o3rad": "o3rad"}
+         "swddir": "swddir", "swddif": "swddif", "o3rad": "o3rad",
+         # the driver's published SWDDNI and the clear-sky trio
+         # (woof.core.physics.surface_direct_normal for the two normals)
+         "swddni": "swddni", "swdownc": "swdownc", "swddirc": "swddirc",
+         "swddnic": "swddnic"}
 PUBLISHED = {"rthratensw": "rthratensw"}
 
 

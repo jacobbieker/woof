@@ -170,8 +170,21 @@ def prepare_cloud_fraction3(atmosphere, fields, state, cfg):
     dx, dy = f(cfg.dx), f(cfg.dy)
     gridkm = f(np.sqrt(f(f(f(f(dx*f(.001))*dx)*f(.001))
                         + f(f(f(dy*f(.001))*dy)*f(.001)))))
+    inputs = {key: columns(atmosphere[key]) for key in
+              ("qv", "qc", "qi", "qs", "dz", "pressure", "temperature")}
+    # WRF-Solar EPS (pert_cld3): cal_cldfra3 reads (1 + perts_th*pert_cld3_t)*t
+    # and max(0, (1 + perts_qvapor*pert_cld3_qv)*qv) (module_radiation_driver.F
+    # :1472-1474), local copies.  Off, nothing here runs.
+    provider = getattr(getattr(state, "physics", None), "multi_perturb", None)
+    eps = None if provider is None else provider.cld3_columns(columns)
+    if eps is not None:
+        from woof.core.wrfsolar_eps import cld3_inputs
+        f_qv, f_t = eps["factors"]
+        inputs["temperature"], inputs["qv"] = cld3_inputs(
+            inputs["temperature"], inputs["qv"], eps["pert_th"], eps["pert_qv"],
+            f_qv, f_t)
     cf, _qv, qc, qi = cal_cldfra3(
-        *(columns(atmosphere[key]) for key in
+        *(inputs[key] for key in
           ("qv", "qc", "qi", "qs", "dz", "pressure", "temperature")),
         cp.asarray(fields["xland"]).reshape(-1), gridkm)
     qc, qi, fraction = grid(qc), grid(qi), grid(cf)

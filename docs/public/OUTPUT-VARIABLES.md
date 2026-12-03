@@ -43,7 +43,7 @@ preset = "minimal"
 | `"minimal"` | the 2-D surface state and the accumulators: `T2`, `Q2`, `TH2`, `PSFC`, `U10`/`V10`, `TSK`, the surface energy budget (`HFX`, `LH`, `QFX`, `GRDFLX`, `SWDOWN`, `GLW`, `OLR`), `PBLH`, the precipitation and snow accumulators, `UP_HELI_MAX` and the interval wind extremes (`WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX`, produced under `nwp_diagnostics = 1`), the grid metadata and the land identity, plus the two structural volumes below. |
 | `"severe"` | `minimal` plus the storm-scale volumes: `U`, `V`, `W`, `PH`, `P`, `PB`, the hydrometeor mixing ratios and number concentrations, and `REFL_10CM`. It sheds the restart-only scheme carriers no render product reads. |
 | `"energy"` | what a forecast along power lines, substations and renewable sites is sampled from (`woof energy extract`): the column winds and theta (`U`, `V`, `W`, `T`), the height and pressure coordinate (`PH`, `PHB`, `HGT`, `P`, `PB`), `QVAPOR`, `QCLOUD`, `QRAIN`, `QICE`, `QSNOW`, `QGRAUP`, the near-surface state (`T2`, `Q2`, `U10`, `V10`, `PSFC`), the surface shortwave trio (`SWDOWN`, `SWDDNI`, `SWDDIF`, `COSZEN`), `RAINNC`, `RAINC`, `SINALPHA`/`COSALPHA`, the georeference, and the history-interval wind extremes `WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX` when the run sets `nwp_diagnostics = 1` (see [Wind maxima and gusts](#wind-maxima-and-gusts)). |
-| `"windfarm"` | **only 2-D planes**, for a wind-farm reanalysis whose reader is `woof energy extract`: the hub-height wind and its interval statistics plus the hub-height scalars (`T_HUB`, `P_HUB`, `RHO_HUB`, `QV_HUB`, `QC_HUB`, `QR_HUB`, `QNC_HUB`; see [Hub-height wind fields](#hub-height-wind-fields)), the near-surface state (`U10`, `V10`, `T2`, `Q2`, `PSFC`, `TSK`), the boundary layer and surface fluxes (`PBLH`, `UST`, `HFX`, `LH`, `SWDOWN`), `RAINNC`, `RAINC`, `SNOWNC`, the interval wind extremes (`WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX`), the per-turbine power rows when `windfarm_turbines` is set (see [Wind-farm power fields](#wind-farm-power-fields)), `SINALPHA`/`COSALPHA`, `LANDMASK` and the georeference. **No 3-D volume**: it is the one preset that does not carry the structural `T` and `PHB` (see [What cannot be dropped](#what-cannot-be-dropped)). It needs `hub_wind = true` or `hub_heights_m`, and is refused without them. The reason for every field is the table `woof.io.history_selection.WINDFARM_FIELD_REASONS`. |
+| `"windfarm"` | **only 2-D planes**, for a wind-farm reanalysis whose reader is `woof energy extract`: the hub-height wind and its interval statistics plus the hub-height scalars (`T_HUB`, `P_HUB`, `RHO_HUB`, `QV_HUB`, `QC_HUB`, `QR_HUB`, `QNC_HUB`; see [Hub-height wind fields](#hub-height-wind-fields)), the near-surface state (`U10`, `V10`, `T2`, `Q2`, `PSFC`, `TSK`), the boundary layer and surface fluxes (`PBLH`, `UST`, `HFX`, `LH`, `SWDOWN`), `RAINNC`, `RAINC`, `SNOWNC`, the interval wind extremes (`WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX`), the per-turbine power rows when `windfarm_turbines` is set (see [Wind-farm power fields](#wind-farm-power-fields)), the in-model scheme's `POWER` and (`mav`, native `fitch`) its `TURBINE_POWER`/`FARM_POWER`, `SINALPHA`/`COSALPHA`, `LANDMASK` and the georeference. **No 3-D volume**: it is the one preset that does not carry the structural `T` and `PHB` (see [What cannot be dropped](#what-cannot-be-dropped)). It needs `hub_wind = true` or `hub_heights_m`, and is refused without them. The reason for every field is the table `woof.io.history_selection.WINDFARM_FIELD_REASONS`. |
 | `"balloon"` | what a high-altitude balloon trajectory is sampled from, at a short cadence on a deep column: the column winds (`U`, `V`, `W`) with `SINALPHA`/`COSALPHA` to rotate them earth-relative, theta, pressure and geopotential (`T`, `P`, `PB`, `PH`, `PHB`), `QVAPOR`, `QCLOUD`, `QICE`, `QRAIN`, ONE subgrid turbulence volume per domain (`TKE` on a `km_opt = 2` large-eddy domain, `QKE` on a MYNN domain), the near-surface state and fluxes (`PSFC`, `T2`, `Q2`, `U10`, `V10`, `HFX`, `LH`, `UST`, `SWDOWN`, `GLW`), `RAINNC` and the georeference. Thirteen volumes: about 52 bytes per cell per frame (52.4 priced by the disk planner on a 256-level domain, staggering and 2-D planes included). Its render-product count has not been measured. |
 
 A preset is a filter over what the run produced, so a member the run
@@ -520,7 +520,8 @@ which writes this row on every domain where it runs:
 It is absent with the scheme off; `fitch` also writes upstream's per-turbine
 and per-farm rows (`TURBINE_POWER`, `FARM_POWER`, ...). `POWER` is WRF's power-table value at the
 hub-height wind of the model's own (waked) flow, so a farm's downstream
-rows read less than its front row. The `windfarm` preset keeps it.
+rows read less than its front row. The `windfarm` preset keeps it, and
+`TURBINE_POWER`/`FARM_POWER`.
 
 On hex (`woof hex forecast` with `--physics wind_farm_scheme=fitch_wrf
 --physics wind_farms=FILE`) the frame
@@ -531,6 +532,76 @@ window folds once per step, on the post-dynamics state before microphysics
 frame's own `u_zonal`, `v_meridional`, `theta`, `pressure` and `qv`, at
 the turbine's own cell. `grid_j` is 0 and `grid_i` is the cell index. The
 first frame of a run or of a resume reports its own instant as the window.
+
+## Solar-site PV power (non-WRF)
+
+Off by default. `[output] solar_sites = "sites.csv"` names a CSV of PV
+systems, one per row, read by `woof.solarfarm.read_sites`:
+
+```csv
+name,lat,lon,dc_kw,ac_kw,mount,tilt,azimuth
+pv-a,35.02,-106.02,5000,4000,single_axis,,
+pv-b,35.03,-106.04,2000,1600,fixed,25,180
+```
+
+Only `name`, `lat`, `lon` and `dc_kw` are required. Every other column
+(tracker geometry, ground coverage ratio, bifaciality, transposition,
+IAM, cell-temperature model, PVWatts or CEC single-diode DC, losses,
+inverter, NREL snow, row shading) takes the utility default documented
+in `woof/solarfarm/system.py` and `woof/solarfarm/data/pv_systems.v1.json`.
+A bad row is refused with its line number when the config is read. A
+relative path is read beside the config file.
+
+After every model step the diagnostic gathers, at each site's nearest
+mass cell (the `hub_sites` placement rule), the model's own float32
+`SWDOWN`, `SWDDNI`, `SWDDIF` (the per-step interpolated pair under
+`swint_opt = 1`), `T2`, `U10`, `V10`, `ALBEDO` and `SNOWNC`, plus
+`SWDOWNC`/`SWDDNIC` and the FARMS trio `SWDOWN2`/`SWDDNI2`/`SWDDIF2`
+when the run computes them. The device work is gathers only, so CUDA,
+Metal and the CPU record the same words. At each history write the
+window's series is turned into power on the host by
+`woof.solarfarm.simulate` (float64, word for word with pvlib 0.13.1),
+each sample stamped with its step's start. One domain guard sits on
+top of pvlib. pvlib's Perez transposition divides by DHI, so a sample
+with GHI = DHI = 0 while the sun is still up (zenith 89-90 degrees, just
+after sunrise or before sunset) gives NaN POA in pvlib itself. Where GHI
+is exactly 0 and DNI and DHI are finite, woof sets the plane-of-array
+irradiance to exactly 0, so DC and AC power are 0 and the window means
+stay finite. This does not change pvlib's physics. Any other NaN, such as a
+NaN irradiance or air temperature, still reaches the power and the means. It needs a direct/diffuse
+split from the scheme (`ra_sw_physics = 4`, RTE+RRTMGP or legacy
+RRTMG), and is refused by name without one.
+
+Nothing is added to the wrfout. A `solar_d0N_<time>.nc` sidecar is
+written per history write with dimensions `site` and `sample`: per-site
+name, placement and nameplates; `time` and `step_seconds`; the sampled
+fields (`float`); the PV series `SOLAR_ZENITH`, `SURFACE_TILT`,
+`SURFACE_AZIMUTH`, `AOI`, `POA_GLOBAL`, `POA_DIRECT`, `POA_BACK`,
+`EFFECTIVE_IRRADIANCE`, `CELL_T`, `PDC`, `PAC`, `PCLIP` (`double`); the
+step-weighted window means `GHI_MEAN`, `DNI_MEAN`, `DHI_MEAN`,
+`POA_GLOBAL_MEAN`, `PAC_MEAN`; `ENERGY_AC` (Wh); and the domain's
+`PAC_FARM`, `PAC_FARM_MEAN` and `ENERGY_AC_FARM`. Its
+`wrf_equivalent` attribute says `none`: WRF has no PV conversion. Snow
+coverage and the snowfall increment carry across windows; both restart
+on a resume. `[tiles]`-streamed domains, ensemble capture and nest
+relocation are refused by name.
+
+On hex (`woof hex forecast --physics solar_sites=FILE`, or the
+`solarfarm-1km`/`solarfarm-3km` rows of `woof hex regional`) the same
+diagnostic runs on the engine's generic column seam and writes the same
+`solar_d01_<time>.nc` sidecar beside every history frame. Each site goes
+to the cell whose centre is nearest; a site off the mesh or in a
+limited-area mesh's boundary cells is refused by name. `grid_j` is 0 and
+`grid_i` is the cell index. A step is sampled after phase one of the
+column physics (radiation, swint, surface layer, land surface), and a
+step the backend rolls back is dropped. The window's last sample is the
+frame's own `swdown`/`swddni`/`swddif`. `--physics solar_history=1` also
+writes the hex frame fields `swddir` (W m-2, the surface direct beam on
+the horizontal, WRF's `SWDDIR`), `coszr` (the radiation call's zenith
+cosine) and `swdownc` (W m-2, the clear-sky surface downward shortwave
+RRTMG and RTE+RRTMGP compute, WRF's `SWDOWNC`). It is off by default
+because it adds output bytes. Same-host multi-card runs and local time
+stepping are refused by name.
 
 ## Wind maxima and gusts
 

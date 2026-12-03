@@ -2213,7 +2213,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # (a regional mesh's boundary zone carries none, as SPPT/SKEB).
             from .wrfsolar_eps_v842 import MpasMultiPerturb
             session.wrfsolar_eps=MpasMultiPerturb(config.wrfsolar_eps,mesh,dt=dt,
-                                                  n_solve=int(layout.dimensions['nCellsSolve']))
+                                                  n_solve=int(layout.dimensions['nCellsSolve']),
+                                                  w_factor_fix=getattr(config,'mode','exact')=='correct')
         from .rrfs.tempo_v303 import output_attributes as tempo_output_attributes
         session.output_extra_attributes=tempo_output_attributes(config)
         if os.environ.get('WOOF_HEX_MOVING_RESIDENT') == '1':

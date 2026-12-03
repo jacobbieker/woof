@@ -709,8 +709,8 @@ def test_the_experiment_loader_refuses_random_physics_on_every_route(tmp_path):
     text = base.read_text(encoding="utf-8")
     assert "[shared]\n" in text
     config = tmp_path / "base.toml"
-    # pert_thom (WRF-Solar EPS) is a RunConfig key now; pert_noah is not.
-    for switch in ("pert_mynn = true", "pert_noah = true", "rand_perturb = 1"):
+    # WRF-Solar EPS's pert_* switches are RunConfig keys now; rand_perturb is not.
+    for switch in ("rand_perturb = 1",):
         config.write_text(text.replace("[shared]\n", "[shared]\n" + switch + "\n", 1), encoding="utf-8")
         for load in (load_experiment, load_experiment_case):
             with pytest.raises(ValueError) as refused:
@@ -726,10 +726,10 @@ def test_the_experiment_loader_refuses_random_physics_on_every_route(tmp_path):
 def test_the_run_config_loader_refuses_random_physics(tmp_path):
     from woof.config import load_config
     legacy = tmp_path / "legacy.toml"
-    legacy.write_text('[run]\ncase = "none"\n[physics]\npert_mynn = true\n')
+    legacy.write_text('[run]\ncase = "none"\n[physics]\nrand_perturb = 1\n')
     with pytest.raises(ValueError) as refused:
         load_config(legacy)
-    assert "pert_mynn has no runtime consumer" in str(refused.value)
+    assert "rand_perturb has no runtime consumer" in str(refused.value)
 
 
 def test_branch_is_checked_before_it_writes_its_run_folder(tmp_path):

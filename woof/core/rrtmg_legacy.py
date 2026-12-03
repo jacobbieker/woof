@@ -1529,6 +1529,12 @@ class RRTMGLegacyRadiation:
     #: jararias arm).  Rebound per instance: a longwave-only adapter has no
     #: shortwave solve.  The driver answers with ``surface_direct_requested``.
     supplies_surface_direct = True
+    #: rrtmg_swrad's clear-sky surface swdflxc(1,1)/swdkdirc(1,1) can be
+    #: handed to the driver as WRF's SWDOWNC/SWDDIRC (SWDDNIC = SWDDIRC /
+    #: coszen, module_ra_rrtmg_sw.F:11525-11527).  The engine computes both
+    #: on every shortwave call; the driver answers with
+    #: ``surface_clearsky_requested``.  Rebound per instance, as above.
+    supplies_surface_clearsky = True
     #: The chunk prep builds WRF's icloud=1 CLDFRA (plus the MYNN merge)
     #: on either spectrum, so the driver's held CLDFRA output buffer
     #: exists for every legacy RRTMG configuration.
@@ -1608,6 +1614,7 @@ class RRTMGLegacyRadiation:
         self._transported_smoke = transported_smoke
         self.publishes_olr = self.longwave
         self.supplies_surface_direct = self.shortwave
+        self.supplies_surface_clearsky = self.shortwave
         from woof.core.trace_gases import (
             LEGACY_LW_GASES, LEGACY_SW_GASES, validate_trace_gas_overrides)
         supported = ((LEGACY_LW_GASES if self.longwave else frozenset())
@@ -2725,6 +2732,14 @@ class RRTMGLegacyRadiation:
         if self.shortwave and (swddir is not None or getattr(
                 self, "surface_diffuse_requested", False)):
             swddif = cp.zeros(ncol, dtype=cp.float32)
+        # SWDDIRC, rrtmg_swrad's swdkdirc(1,1) (module_ra_rrtmg_sw.F:11526),
+        # zero on a night column (:11595), for the driver's clear-sky
+        # history trio (surface_clearsky_requested).  SWDOWNC is
+        # swdflxc(1,1), the boundary row ``swdnbc`` below, so it needs no
+        # buffer of its own.  The engine computes swdkdirc regardless.
+        swddirc = (cp.zeros(ncol, dtype=cp.float32)
+                   if self.shortwave and getattr(
+                       self, "surface_clearsky_requested", False) else None)
         # CLDFRA for the driver's held output buffer: the chunk prep's
         # cal_cldfra1 + MYNN-merge fraction (cldfra3d, what WRF's driver
         # leaves in grid%cldfra), copied out per chunk in column order.
@@ -3032,6 +3047,8 @@ class RRTMGLegacyRadiation:
                 if swddir is not None:
                     # SWDDIR at the surface for BEP+BEM: rrtmg_swrad's swdkdir.
                     swddir[selw] = res["swdkdir"][:, 0]
+                if swddirc is not None:
+                    swddirc[selw] = res["swdkdirc"][:, 0]
                 for suffix, key, level in (
                         ("upt","swuflx",-1),("uptc","swuflxc",-1),
                         ("dnt","swdflx",-1),("dntc","swdflxc",-1),
@@ -3091,6 +3108,9 @@ class RRTMGLegacyRadiation:
                  else None),
             swddir=(None if swddir is None else swddir.reshape(ny, nx)),
             swddif=(None if swddif is None else swddif.reshape(ny, nx)),
+            swdownc=(None if swddirc is None else
+                     cp.ascontiguousarray(boundary_fluxes["swdnbc"]).reshape(ny, nx)),
+            swddirc=(None if swddirc is None else swddirc.reshape(ny, nx)),
             cldfra=cp.ascontiguousarray(cldfra_cols.T).reshape(nz, ny, nx),
             spectral_surface=(None if spectral is None else
                               {k: v.reshape(ny, nx) for k, v in spectral.items()}),

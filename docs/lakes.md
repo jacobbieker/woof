@@ -47,6 +47,23 @@ cases we scored:
   below come from this case. Weigh it before turning on `--lakes clm` for
   lake-effect snow.
 
+- **Great Lakes on the hex MPAS-suite route (3 km fine over r250 km, 24 km
+  background, 28,309 cells, dt 18 s, same case and scoring, hex-valid mask).**
+  CUDA (RTX A6000, main 7d4f83774): the lake model off gives Erie/Ontario lee
+  means 30.1/28.0 mm and a flat lake skin temperature (8.76/9.13 C, the GFS
+  skin, since R2 lakes start from skin temperature); `--physics
+  config_clm_lake_backend=hex-cuda` gives 35.2/31.6 mm and cools Erie to
+  7.03 C at +24 h and 5.91 C at +48 h (GLSEA 9.37 and 8.71), about 1.75 K per
+  24 h, as the WRF CLM lake does. The 50 mm FSS falls from .71/.81/.86 to
+  .58/.69/.76. The lake model over-cools and over-intensifies lake-effect
+  snow on both routes. Metal (Apple silicon, main 8ddb98104 + the facade
+  address-index fix): lake off 30.07/27.98 mm, FSS50 .71/.80/.86, skin flat
+  8.76/9.13 C; CLM lake 35.28/31.34 mm, FSS50 .58/.68/.75, Erie 7.03/5.91 C
+  and Ontario 7.34/6.63 C at +24/+48 h. That is CUDA's result to within
+  0.25 mm and 0.01 K (the two backends' words differ, so the weather
+  decorrelates a little). Wall time is 3,522 s and 3,812 s for the 48 h
+  (dycore 0.25 s per step, flat over 9,600 steps).
+
 Caveats:
 
 - **The Great Lakes cool too fast.** Over 48 h the CLM lake cools Erie by

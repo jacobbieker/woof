@@ -2235,11 +2235,8 @@ def build_forecast_constructor_values(
         "meshDensity": np.asarray(proof._mesh_value(mesh, "meshDensity")),
         "nominalMinDc": np.asarray(NOMINAL_DX_M),
     }
-    for name in ("var2d", "con", "oa1", "oa2", "oa3", "oa4", "ol1", "ol2", "ol3", "ol4"):
-        with Dataset(init_path, "r") as dataset:
-            static_for_gwdo[name] = read(
-                dataset, name, dtype=np.float32, dimensions=("nCells",)
-            )
+    with Dataset(init_path, "r") as dataset:
+        static_for_gwdo.update(proof._read_gwdo_statics(dataset))
     return values, receipt, static_for_gwdo, surface_classification
 
 
@@ -3858,6 +3855,8 @@ def execute_forecast(
                                       "the active class executor owns a different history path")
         from woof.hex.wrf_hydro_hex import refuse_unwired
         refuse_unwired("active full-step local time stepping (the class executor)")
+        from woof.hex.solar_sites import refuse_unwired as refuse_solar
+        refuse_solar(host, "active full-step local time stepping (the class executor)")
         if nudging is not None:
             # The class executor is handed no nudging, so the forecast would run without the forcing it asked for;
             # the door refuses the same combination (HEX_NUDGING_LTS), this is the driver's own entry point.
@@ -4093,6 +4092,13 @@ def execute_forecast(
     if host.get("wind_farms") not in (None, "", "off"):
         from woof.hex.wind_farm import attach_arwen
         attach_arwen(stack["backend"], host, stack["driver"], output_root=output_root)
+    # --physics solar_sites / solar_history (woof.hex.solar_sites): the per-site
+    # PV window and the solar history fields; nothing is built with both off.
+    solar_sites = None
+    if host.get("solar"):
+        from woof.hex.solar_sites import attach as attach_solar
+        solar_sites = attach_solar(stack["backend"], host, sites_file=host["solar"].get("solar_sites"),
+                                   history=bool(host["solar"].get("solar_history")))
     from woof.hex.arwen_surface_update import attach_host
     surface_receipt = attach_host(stack["backend"], host, schedule, output_root, dt=float(DT_SECONDS))
     if surface_receipt is not None:
@@ -4154,6 +4160,9 @@ def execute_forecast(
         classing=explicit_classing,
     )
     stack["local_timestep"] = lts_attachment
+    if lts_attachment is not None:
+        from woof.hex.solar_sites import refuse_unwired as refuse_solar
+        refuse_solar(host, "local time stepping")
     # The opt-in LES closure is attached inside the device stack
     # (proof._construct_device_stack), so every stack that carries an LES
     # configuration carries the closure; None when config_les_model='none'.
@@ -4625,6 +4634,11 @@ def execute_forecast(
         if windfarm_power is not None:
             # Closed here, on the loop's thread, before the next step folds.
             windfarm_windows[step] = windfarm_power.take_window()
+        if solar_sites is not None:
+            # The window ending at this frame, converted and written on the
+            # loop's thread before the next step is sampled (the WRF-like
+            # core closes it at its history write the same way).
+            solar_sites.close(valid_time=schedule["valid_times"][step], output_dir=output_root)
         if capture_pending:
             previous_step = capture_pending.pop(0).result()
             # A failed writer must not move NetCDF into the capture worker.
@@ -5346,6 +5360,7 @@ def execute_forecast(
         "snapshot_receipts": snapshot_receipts,
         "snapshot_files": snapshot_files,
         **({} if windfarm_power is None else {"windfarm_files": windfarm_files}),
+        **({} if solar_sites is None else {"solar_files": dict(solar_sites.files)}),
         "refusal": refusal,
         "steps_requested": int(schedule["steps"]),
         "steps_executed": executed_steps,
@@ -6597,6 +6612,10 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
     from woof.hex.stochastic import resolve_options
     if getattr(args, "wind_farms", None) is not None:
         host["wind_farms"] = args.wind_farms
+    if physics is not None:
+        from woof.hex.solar_sites import requested as solar_requested
+        if solar_requested(physics.overrides):
+            host["solar"] = solar_requested(physics.overrides)
     if getattr(args, "w_damping", False):
         host["w_damping"] = {"w_crit_cfl": float(args.w_crit_cfl)}
     if getattr(args, "inflow_perturbation", None):

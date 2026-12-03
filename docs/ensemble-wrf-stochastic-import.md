@@ -29,13 +29,30 @@ lsm = 1
 
 SPP still requires the corresponding GF, WRF MYNN and RUC physics selectors.
 Unsupported combinations refuse with the missing consumer's name. Native
-`rand_perturb`, boundary, `pert_mynn` and `pert_noah` selectors have no runtime
-consumer for their requested increments.  WRF-Solar EPS (`multi_perturb` with
-`pert_farms`, `pert_deng`, `pert_thom`, `pert_cld3`) is not an ensemble-door
-process: it imports to RunConfig keys and runs on the ordinary forecast, one
-member per run with its own `nens`, as WRF-Solar EPS runs (woof/core/
-wrfsolar_eps.py); an import that carries it beside SPPT, SKEBS or SPP is
-refused. They refuse because their fields
+`rand_perturb` and boundary selectors have no runtime consumer for their
+requested increments.  WRF-Solar EPS (`multi_perturb` with `pert_farms`,
+`pert_deng`, `pert_thom`, `pert_cld3`, `pert_mynn`, `pert_noah`) imports to
+RunConfig keys and runs on the ordinary forecast (woof/core/wrfsolar_eps.py);
+an import that carries it beside SPPT, SKEBS or SPP is refused.
+
+WRF-Solar EPS members differ only in `nens`, the label every STOCHPERT.TBL
+pattern is seeded from.  Member `m` (0-based) runs `nens = cfg.nens + m`
+(woof/ensemble/wrfsolar_eps_members.py), so member 0 is the single-member
+run of the same config word for word, and every member can be rerun alone
+from its own `nens`.  WRF's date term in the seed is not reproduced, so a
+member's patterns do not depend on the start date.  To run N members of
+one trajectory:
+
+```
+python -m tools.wrfsolar_eps_ensemble CONFIG --members N --out DIR          # write DIR/member_000.toml ...
+python -m tools.wrfsolar_eps_ensemble CONFIG --members N --out DIR --run    # and run each with woof run --outdir DIR/member_mmm
+```
+
+`DIR/members.json` records each member's TOML, `nens` and output
+directory.  `woof ensemble CONFIG --members N` over a source's member plan
+binds the same labels inside its session, and EPS members run on the
+ordinary member driver (the native packed driver carries no EPS hooks).
+The other refusals are there because their fields
 would stay unperturbed while the receipt claimed the selector. Turning the
 selector off is the remedy; changing an amplitude cannot supply its consumer.
 

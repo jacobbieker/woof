@@ -137,6 +137,9 @@ def plan_suite(cfg, *, members=1, registry=None):
     reasons = []
     if _value(cfg, "obs_nudge_opt", 0):
         reasons.append("observation FDDA retains independent member report QC, time windows and captured tendency graphs on the original member driver")
+    if int(_value(cfg, "multi_perturb", 0) or 0) == 1:
+        reasons.append("WRF-Solar EPS (multi_perturb = 1) keeps each member's own STOCHPERT patterns and "
+                       "Add_/Remove_ hooks on the original member driver; the native packed graph carries neither")
     if _value(cfg, "chem_sets", ""):
         reasons.append("active chemistry keeps the original member species arrays, source-hour caches and mass ledger; the native packed graph lacks chemistry producers and typed state ownership")
     for row in components:

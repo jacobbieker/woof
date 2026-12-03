@@ -67,6 +67,7 @@ def _adapter_metadata(adapter):
             "trace_vmr": _scalar(adapter.trace_vmr),
             "surface_diffuse_requested": bool(getattr(adapter, "surface_diffuse_requested", False)),
             "surface_direct_requested": bool(getattr(adapter, "surface_direct_requested", False)),
+            "surface_clearsky_requested": bool(getattr(adapter, "surface_clearsky_requested", False)),
             "workspace_policy": workspace_policy}
 
 

@@ -93,6 +93,10 @@ MOVED = {
                         {"diff_opt", "mix_full_fields", "diffusion_generation"}),
     "diffusion_generation": (dict(diff_opt=1),
                              {"diff_opt", "mix_full_fields", "diffusion_generation"}),
+    # grav_settling = 1 or 2 echoes WRF 4.8.1's fog settling generation (P7).
+    "grav_settling": (dict(grav_settling=1), {"grav_settling", "fogdes_version"}),
+    "fogdes_version": (dict(grav_settling=2, fogdes_version="wrf_471"),
+                       {"grav_settling"}),
     "scalar_pblmix": (dict(scalar_pblmix=1), {"scalar_pblmix"}),
     "use_rap_aero_icbc": (dict(use_rap_aero_icbc=True), {"use_rap_aero_icbc"}),
     "sf_lake_physics": (dict(sf_lake_physics=1),
@@ -181,6 +185,12 @@ MOVED = {
     "pd_adv_west_courant": (
         dict(pd_adv_west_courant=True, specified=True),
         {"pd_adv_west_courant", "mu_relax_generation"}),
+    # Correct-mode FQ16 (on by default): echoed where WRF-Solar EPS
+    # perturbs Deng's inputs, beside the EPS keys that moved.
+    "eps_deng_w_factor": (
+        dict(shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
+             multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
+        {"eps_deng_w_factor", "multi_perturb", "pert_deng", "pert_deng_w", "shcu_physics"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -231,6 +241,10 @@ MOVED = {
     # 'wrf_481', where ML1's second key is not read.
     "boulac_generation": (dict(bl_pbl_physics=17, sf_sfclay_physics=1),
                           {"boulac_generation"}),
+    # WRF 4.8.1's RUC generation: echoed under sf_surface_physics = 3 at
+    # 'wrf_481', with the prognostic sea ice that land surface binds.
+    "ruc_generation": (dict(sf_surface_physics=3),
+                       {"ruc_generation", *_SEAICE_BOUND}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),
@@ -382,6 +396,9 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's diffusion generation (R2, R3), absent unless diff_opt = 1
     # or km_opt = 5 reads it.
     "diffusion_generation",
+    # WRF 4.8.1's fog settling generation (P7), absent unless grav_settling
+    # = 1 or 2 reads it.
+    "fogdes_version",
     # WRF v4.8.0 MYNN-SFC roughness keys, absent at their Registry defaults.
     "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
     # The upstream MYNN v6.1 fixes (correct-mode MY1): default on, echoed
@@ -465,6 +482,9 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), absent unless
     # bl_pbl_physics = 8 or 17 reads it.
     "boulac_generation",
+    # WRF 4.8.1's RUC generation (P12), absent unless sf_surface_physics = 3
+    # reads it.
+    "ruc_generation",
     # 2.9.7 tc/nest: the nest accumulation archive is echoed only on a nested
     # domain with the archive on (restart._drop_inert_nest_archive); this
     # fixture is not nested, so it is absent, as in a 2.9.6 header.
@@ -550,7 +570,9 @@ DEFAULT_OFF = frozenset({
     # The fork's keys, each dropped while off (woof/io/restart.py): WRF-Solar
     # EPS at its Registry defaults, RRTMG spectral output and the
     # woof.radtran diagnostic's keys.
-    *__import__("woof.config", fromlist=["x"]).MULTI_PERTURB_RUN_DEFAULTS,
+    *__import__("woof.config", fromlist=["x"]).MULTI_PERTURB_ALL_RUN_DEFAULTS,
+    # The Deng w factor correction (FQ16), absent unless pert_deng runs.
+    "eps_deng_w_factor",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -888,9 +910,13 @@ def _with_handover(cfg, kept):
 #: MOVED rows that run a cumulus scheme, which the fake checkpoint state
 #: here carries no callable for; the digest test still covers their echo.
 _NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
+#: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
+#: bundle initialize_physics builds; the digest test still covers their echo.
+_NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
 
 
-@pytest.mark.parametrize("field", sorted(set(MOVED) - _NEEDS_CUMULUS_CALLABLE))
+@pytest.mark.parametrize("field", sorted(
+    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
     overrides, kept = MOVED[field]
     if overrides.get("obstacle_file"):

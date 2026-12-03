@@ -38,8 +38,22 @@ def step(driver, a, state, cfg):
     arena=owner.array('deng/arena',(slots,ncol),cp.float32)
     status=owner.array('deng/status',(1,),cp.int32,clear=True)
     args=tuple(inputs[n] if n in inputs else f[n] for n in ARGUMENTS)
+    # WRF-Solar EPS (pert_deng): Add_/Remove_multi_perturb_shcu_perturbations
+    # on th_phy, qv, qc and w around deng_shcu_driver (module_shallowcu_driver.F
+    # :632-672).  Off, nothing here runs.
+    provider=getattr(driver,'multi_perturb',None)
+    eps_fac=None if provider is None else provider.factors('pert_deng')
+    if eps_fac is not None:
+        from woof.core import wrfsolar_eps as _eps
+        from woof.quirk_corrections import run_reads
+        eps_pats=provider.patterns()
+        eps_fields=dict(th=a['theta'],qv=a['qv'],qc=a['qc'],w=state.w)
+        _eps.deng_add(eps_pats,eps_fac,**eps_fields,
+                      w_factor_fix=run_reads(cfg,'eps_deng_w_factor'))
     load_module('deng').get_function('deng_column')(((ncol+63)//64,),(64,),
         (np.int32(nz),np.int32(ncol),arena,np.int32(slots),driver._deng_tables,*args,status))
+    if eps_fac is not None:
+        _eps.deng_remove(eps_pats,eps_fac,**eps_fields)
     from woof.core import health_ledger
     def refuse(line):
         raise RuntimeError(f'Deng native STOP or column workspace overflow: source line {line}')

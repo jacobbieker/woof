@@ -596,6 +596,9 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # a bounded x axis, on in correct mode): step-time; preparation never
     # reads it.
     "run.pd_adv_west_courant",
+    # WRF-Solar EPS's Deng w factor (FQ16, pert_deng only, on in correct
+    # mode): step-time; preparation never reads it.
+    "run.eps_deng_w_factor",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.
@@ -621,6 +624,10 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.pert_thom", "run.pert_thom_qv", "run.pert_thom_qc",
     "run.pert_thom_qi", "run.pert_thom_qs", "run.pert_thom_ni",
     "run.pert_cld3", "run.pert_cld3_qv", "run.pert_cld3_t",
+    "run.pert_mynn", "run.pert_mynn_qv", "run.pert_mynn_qc",
+    "run.pert_mynn_t", "run.pert_mynn_qke",
+    "run.pert_noah", "run.pert_noah_qv", "run.pert_noah_t",
+    "run.pert_noah_smois", "run.pert_noah_tslb",
     "run.spdt", "run.num_pert_3d", "run.nens", "run.stochpert_tbl",
     "run.madwrf_opt", "run.madwrf_dt_relax", "run.madwrf_dt_nudge",
     "run.madwrf_cldinit",
@@ -1288,6 +1295,12 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WRF 4.8.1's BouLac/k-epsilon downward length sign: read by the
     # forecast's bl_pbl_physics = 8 and 17 kernels alone (core/physics.py).
     "run.boulac_generation",
+    # WRF 4.8.1's fog settling: read by the forecast's bl_fogdes kernel alone
+    # (core/fog_settling.py).
+    "run.fogdes_version",
+    # WRF 4.8.1's RUC thin-snow ilnb: names the reference generation of the
+    # sf_surface_physics = 3 column alone (core/ruc_runtime.py).
+    "run.ruc_generation",
     "run.shinhong_nonlocal_flux",
     "run.shinhong_scu_mixing",
     "run.shinhong_ke_dissipation",

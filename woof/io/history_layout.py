@@ -670,7 +670,8 @@ def live_state_history_fields(state) -> dict[str, object]:
 
 
 def surface_solar_history_fields(physics) -> dict[str, object]:
-    """WRF's SWDDNI, SWDDIF and COSZEN, exactly where a scheme produced them.
+    """WRF's SWDDNI, SWDDIF, COSZEN and the clear-sky SWDOWNC, SWDDIRC and
+    SWDDNIC, exactly where a scheme produced them.
 
     Called only while radiation runs.  Each field rides its producer's
     declaration, the rule OLR follows, so the variable's PRESENCE is the
@@ -687,6 +688,12 @@ def surface_solar_history_fields(physics) -> dict[str, object]:
       published instead, as WRF's driver rewrites both every step there.
     * ``COSZEN`` -- the radiation-time zenith cosine the shortwave ran at
       (``xtime + radt/2``), held between calls as WRF holds it.
+    * ``SWDOWNC``/``SWDDIRC``/``SWDDNIC`` -- the clear-sky surface global,
+      direct horizontal and direct normal shortwave of the same call
+      (RRTMG_SWRAD's swdflxc(1,1), swdkdirc(1,1) and swddirc / coszrs),
+      written when the shortwave leaf declares
+      ``supplies_surface_clearsky``.  Held between calls under every
+      swint_opt, as WRF's driver holds them.
 
     Absent from the dict, never zero-filled, when nothing produced them.
     """
@@ -703,6 +710,12 @@ def surface_solar_history_fields(physics) -> dict[str, object]:
     coszen = getattr(physics, "radiation_coszen", None)
     if coszen is not None:
         output["COSZEN"] = coszen
+    # The clear-sky trio, all three or none, always the radiation call's
+    # held words: WRF's swint_opt = 1 interpolation leaves them alone.
+    clear = tuple(getattr(physics, attr, None) for attr in (
+        "surface_swdownc", "surface_swddirc", "surface_swddnic"))
+    if all(value is not None for value in clear):
+        output["SWDOWNC"], output["SWDDIRC"], output["SWDDNIC"] = clear
     return output
 
 
@@ -1213,6 +1226,12 @@ def produced_history_shapes(cfg, *, include_reflectivity: bool = True
                          else None),
             surface_dif=(carrier(surface) if "surface_dif" in allocated
                          else None),
+            surface_swdownc=(carrier(surface) if "surface_swdownc" in allocated
+                             else None),
+            surface_swddirc=(carrier(surface) if "surface_swddirc" in allocated
+                             else None),
+            surface_swddnic=(carrier(surface) if "surface_swddnic" in allocated
+                             else None),
             radiation_coszen=(carrier(surface)
                               if "radiation_coszen" in allocated else None),
             cldfra=carrier(mass) if "cldfra" in allocated else None,
