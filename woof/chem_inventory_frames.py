@@ -35,10 +35,14 @@ the plain bilinear value.  Without areas (a hex mesh's bare cell list) the
 frame is the bilinear value.  The footprint is aligned with north and east,
 not with a projected grid's axes; the mean of a smooth field does not care.
 
-Time.  Annual 2022 means, constant in time: no monthly, weekly or diurnal
-profile (EDGAR v8.1's monthly sector files under .../monthly/ are the
-future route).  ``valid_time`` is accepted for the SourceFrames call shape
-(:mod:`woof.chem_emission_frames`) and recorded, never used to select.
+Time.  The archives are annual 2022 means.  With ``temporal_profiles``
+(the forecast's ``inventory_temporal_profiles``, default ``"edgar"``) a
+non-synthetic annual inventory's field at ``valid_time`` is the annual mean
+times its sector temporal factor (month, day of week and hour of the local
+day; :mod:`woof.chem_temporal_profiles`), whose mean over a local calendar
+year is 1, so the annual total is kept.  ``"none"`` (the provider's own
+default, for library callers) and the synthetic stand-in stay constant in
+time, and a call without ``valid_time`` returns the annual mean.
 
 Geometry.  Points are the domain's mass-point latitude/longitude in degrees,
 of ANY shape: WRF's (ny, nx), a hex mesh's (1, ncells) or (ncells,).  Every
@@ -465,11 +469,13 @@ class InventoryFrames:
     domain totals (WRF: dx*dy/(msftx*msfty)).  ``catalog``: the chem catalog
     (default :func:`woof.chem_table.catalog`).  ``cache_dir``: overrides the
     per-source cache directory.  ``download(url, dest, size)``: the transport
-    (default the engine's HTTPS download).
+    (default the engine's HTTPS download).  ``temporal_profiles``: one of
+    :data:`woof.chem_temporal_profiles.PROFILE_CHOICES`; ``"none"`` keeps
+    every field at its annual mean.
     """
 
     def __init__(self, latitude, longitude, *, cell_area_m2=None, catalog=None,
-                 cache_dir=None, download=None):
+                 cache_dir=None, download=None, temporal_profiles="none"):
         lat = np.asarray(latitude, dtype=np.float64)
         lon = np.asarray(longitude, dtype=np.float64)
         if lat.shape != lon.shape or lat.size == 0:
@@ -489,6 +495,9 @@ class InventoryFrames:
                 raise InventoryFrameError(
                     f"cell_area_m2 must be positive with shape {self.shape}")
             self.cell_area_m2 = area
+        from woof.chem_temporal_profiles import TemporalProfiles
+
+        self.temporal = TemporalProfiles(temporal_profiles, self._lat, self._lon)
         self._catalog = catalog
         self._cache_dir = None if cache_dir is None else Path(cache_dir)
         self._download = download
@@ -533,11 +542,40 @@ class InventoryFrames:
 
         return source_cache_dir(name)
 
+    def profiled(self, source: str) -> bool:
+        """Do ``source``'s fields take the temporal profiles?  A non-synthetic
+        annual inventory does while the provider's profiles are on."""
+        if not self.temporal.active:
+            return False
+        row = self.source(source)
+        persistence = str((row.time or {}).get("persistence", ""))
+        return row.format != "synthetic" and persistence.startswith("annual")
+
+    def time_key(self, source: str, valid_time: datetime | None):
+        """Equal keys, equal frames: None while ``source`` is constant in
+        time, else the UTC instant its profiles are evaluated at."""
+        if valid_time is None or not self.profiled(source):
+            return None
+        return self.temporal.time_key(valid_time)
+
+    def time_profile(self, source: str, valid_time: datetime | None = None):
+        """The receipt's ``time_profile`` entry for ``source``."""
+        if not self.profiled(source):
+            return "annual_mean_constant"
+        return self.temporal.receipt(valid_time)
+
     def field(self, source: str, field: str, valid_time: datetime | None = None
               ) -> np.ndarray:
         """``field`` of ``source`` on the points (shape of ``latitude``), float64
-        kg m-2 s-1.  Annual mean: ``valid_time`` does not select."""
-        del valid_time
+        kg m-2 s-1: the annual mean, times the field's temporal factor at
+        ``valid_time`` when the source is profiled (:meth:`profiled`)."""
+        annual = self._annual(source, field)
+        if valid_time is None or not self.profiled(source):
+            return annual
+        factor = self.temporal.factor(field, valid_time).reshape(self.shape)
+        return annual * factor
+
+    def _annual(self, source: str, field: str) -> np.ndarray:
         key = (source, field)
         cached = self._fields.get(key)
         if cached is None:
@@ -605,13 +643,14 @@ def inventory_field(provider: InventoryFrames, source: str, field: str,
 
 
 def inventory_receipt(provider: InventoryFrames, source: str,
-                      fields: dict[str, np.ndarray]) -> dict:
+                      fields: dict[str, np.ndarray],
+                      valid_time: datetime | None = None) -> dict:
     """What the forecast receipt records about the ``emission.inventory``
-    frames ``fields`` ({field: frame}) read from ``source``: the row file and
-    its bytes, the archives behind every field read, the split's digest, the
-    time profile, and each field's domain total per second (None without the
-    provider's ``cell_area_m2``; kg s-1 for a source field, ug s-1 for a
-    split output)."""
+    frames ``fields`` ({field: frame}) read from ``source`` at
+    ``valid_time``: the row file and its bytes, the archives behind every
+    field read, the split's digest, the time profile, and each field's
+    domain total per second (None without the provider's ``cell_area_m2``;
+    kg s-1 for a source field, ug s-1 for a split output)."""
     row = provider.source(source)
     _document, digest = load_speciation("gocart")
     archives = {field: dict(receipt) for (name, field), receipt
@@ -633,7 +672,7 @@ def inventory_receipt(provider: InventoryFrames, source: str,
         "archives": archives,
         "speciation": "woof/data/chem/speciation/gocart.v1.json",
         "speciation_sha256": digest,
-        "time_profile": "annual_mean_constant",
+        "time_profile": provider.time_profile(source, valid_time),
         "totals_per_second": totals,
     }
 
@@ -749,7 +788,7 @@ def radm2_emission_receipt(provider: InventoryFrames, source: str,
         "archives": archives,
         "speciation": "woof/data/chem/speciation/radm2.v1.json",
         "speciation_sha256": digest,
-        "time_profile": "annual_mean_constant",
+        "time_profile": provider.time_profile(source, valid_time),
         "valid_time": None if valid_time is None else valid_time.isoformat(),
         "units": {name: document["outputs"][name]["units"] for name in frames},
         "totals": totals,

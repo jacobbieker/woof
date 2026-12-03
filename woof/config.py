@@ -1785,6 +1785,13 @@ class RunConfig:
     #: SORGAM nucleates it into an Aitken burst.  1e-6 is WRF's own cloud
     #: test in cal_cldfra (phys/module_radiation_driver.F:3714).
     so2so4_qc_threshold: float = _config_field(default=0.0, kw_only=True)
+    #: Not a WRF key: the sector temporal profiles that scale an annual
+    #: anthropogenic inventory (edgar-v81) by month, day of week and hour of
+    #: the local day (woof/chem_temporal_profiles.py; the annual total is
+    #: kept).  "edgar" (default): local time is UTC + round(lon/15) h;
+    #: "edgar_solar": UTC + lon/15 h (mean solar time); "none": the annual
+    #: mean, constant in time, as every run before the key.
+    inventory_temporal_profiles: str = _config_field(default="edgar", kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -6794,7 +6801,8 @@ CHEM_RUN_FIELDS = (
     "aer_op_opt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune",
     "mynn_chem_vertmx", "fire_emission_mode", "plume_fire_properties",
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
-    "aer_drydep_opt", "photdt", "so2so4_qc_threshold")
+    "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
+    "inventory_temporal_profiles")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -8747,6 +8755,13 @@ def validate_chem_config(cfg) -> None:
             "(the in-cloud SO2 -> sulfate the threshold gates), and this "
             "selection has no aerosol.sorgam rows, so the key would change "
             "nothing.  Leave it at 0.")
+    from woof.chem_temporal_profiles import PROFILE_CHOICES
+    profiles = getattr(cfg, "inventory_temporal_profiles", "edgar")
+    if profiles not in PROFILE_CHOICES:
+        raise ConfigurationRefused(
+            f"inventory_temporal_profiles must be one of {PROFILE_CHOICES} "
+            "(EDGAR sector profiles in nominal-zone or mean solar local "
+            f"time, or the constant annual mean), got {profiles!r}.")
     for name in ("chem_adv_opt", "kemit", "biomass_burn_opt",
                  "plumerisefire_frq", "dust_opt", "seas_opt", "dmsemis_opt",
                  "wetscav_onoff", "chem_conv_tr", "vertmix_onoff",

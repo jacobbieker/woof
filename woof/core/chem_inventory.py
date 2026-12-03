@@ -220,17 +220,25 @@ def init(ctx):
         raise ValueError(conflict)
 
 
-def inventory_frame(ctx, source: str, field: str):
+def temporal_profiles(cfg) -> str:
+    """The run's ``inventory_temporal_profiles`` (RunConfig; default
+    woof.chem_temporal_profiles.DEFAULT_PROFILES)."""
+    from woof.chem_temporal_profiles import DEFAULT_PROFILES
+
+    return getattr(cfg, "inventory_temporal_profiles", DEFAULT_PROFILES)
+
+
+def inventory_frame(ctx, source: str, field: str, valid_time=None):
     """The ``(ny, nx)`` float32 device frame of an annual inventory's
-    ``field`` (woof.chem_inventory_frames.inventory_field), built once per
-    domain: the inventories are annual means, constant through a run."""
+    ``field`` at ``valid_time`` (woof.chem_inventory_frames.inventory_field).
+    The provider is built once per domain; the frame is rebuilt only when
+    the source's temporal profiles move to a new evaluation instant (once
+    per UTC hour with the default nominal-zone local time), and never for a
+    source that is constant in time."""
     chem = ctx.state.chem
     cache = getattr(chem, "inventory_frames", None)
     if cache is None:
         cache = chem.inventory_frames = {}
-    frame = cache.get((source, field))
-    if frame is not None:
-        return frame
     import cupy as cp
     from woof.chem_inventory_frames import (InventoryFrames, inventory_field,
                                             inventory_receipt)
@@ -246,16 +254,22 @@ def inventory_frame(ctx, source: str, field: str):
             area = (float(dx) * float(dy)
                     / np.asarray(cp.asnumpy(msft), np.float64) ** 2)
         provider = chem.inventory_provider = InventoryFrames(
-            lat, lon, cell_area_m2=area)
+            lat, lon, cell_area_m2=area,
+            temporal_profiles=temporal_profiles(ctx.cfg))
         chem.inventory_host = {}
-    host = inventory_field(provider, source, field)
+    key = provider.time_key(source, valid_time)
+    cached = cache.get((source, field))
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    host = inventory_field(provider, source, field, valid_time)
     chem.inventory_host[(source, field)] = host
     chem.inventory_frames_receipt = {
         name: inventory_receipt(provider, name, {
-            f: a for (s, f), a in chem.inventory_host.items() if s == name})
+            f: a for (s, f), a in chem.inventory_host.items() if s == name},
+            valid_time)
         for name in sorted({s for s, _f in chem.inventory_host})}
-    frame = cache[(source, field)] = cp.asarray(
-        np.ascontiguousarray(host, np.float32))
+    frame = cp.asarray(np.ascontiguousarray(host, np.float32))
+    cache[(source, field)] = (key, frame)
     return frame
 
 
@@ -271,7 +285,7 @@ def step(ctx, dt, ktau):
         return
     when = _valid_time(ctx)
     fields = [ctx.field(ctx.table.row(t.row)) for t in terms]
-    emis = [inventory_frame(ctx, t.source, t.field)
+    emis = [inventory_frame(ctx, t.source, t.field, when)
             if _annual_inventory(t.source)
             else ctx.frames.at(t.source, t.field, when) for t in terms]
     kemit = int(getattr(ctx.cfg, "kemit", WRF_KEMIT_DEFAULT))
