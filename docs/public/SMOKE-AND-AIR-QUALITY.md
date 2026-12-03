@@ -22,21 +22,47 @@ HRRR-Smoke is off by default in 2.9.4 (opt in with --smoke; it currently costs ~
 ```toml
 [shared]
 chem_sets = "smoke"
-chem_sources = "rave-3km"
+# chem_sources = "gbbepx"     # the default fire source; or "rave-3km"
 ```
 
-One transported smoke tracer (fire PM2.5). Fire emissions come from NOAA's
-RAVE satellite fire product (public, no key), placed on the grid with a
-mass-exact remap; the Freitas plume model lifts them (recomputed every hour),
-a diurnal cycle spreads them over the day, vertical mixing carries them
-through the boundary layer, and large-scale rain washes them out
-(`wetscav_onoff = -1`, the default with `smoke`; set 0 to turn it off).
+One transported smoke tracer (fire PM2.5). The fire source is one of:
+
+| `chem_sources` | product | coverage, timing | injection height |
+|---|---|---|---|
+| `gbbepx` (default) | NOAA GBBEPx v5 blended MODIS/VIIRS biomass-burning emissions, public, no account | global, daily means at 0.1 deg, a day's file read 28 h after the day starts | none in the product: the Freitas plume model on its daily mean fire radiative power (`MeanFRP`) |
+| `rave-3km` | NOAA RAVE v2 (ABI + VIIRS), public, no account | North America, hourly at 3 km | none in the product: the Freitas plume on its hourly fire radiative power |
+
+Name one fire source; with none named the smoke set takes `gbbepx`, and
+two are refused (one row has one plume and one diurnal carry, and two
+products would count the same fires twice). Emissions are placed on the
+grid with a mass-exact cell-sum remap (GBBEPx's flux density is first made
+kg per 0.1 deg cell per hour with the cell's spherical area); the Freitas
+plume model lifts them (recomputed every hour), a diurnal cycle spreads
+them over the day, vertical mixing carries them through the boundary
+layer, and large-scale rain washes them out (`wetscav_onoff = -1`, the
+default with `smoke`; set 0 to turn it off).
+
+GBBEPx plume rise. GBBEPx has no injection height, so its smoke rises
+with the same Freitas plume-rise model HRRR-Smoke and RRFS-SD run (a port
+of GSL's `module_smoke_plumerise`, `woof/core/chem_plumerise.py`), driven
+by each 0.1 deg cell's daily mean fire radiative power. That is coarser
+than the hourly 3 km fire power the model is tuned for: several fires in
+one 0.1 deg cell are one averaged fire to it, and the diurnal peak of fire
+power is replaced by the prescribed cycle. On a model grid finer than
+0.1 deg each cell's smoke mass is shared among the model columns it
+covers, while every one of those columns runs the plume of the whole
+cell's fire power (`"aggregation": "touch"`): the plume is the source
+cell's, as if computed at 0.1 deg, and the mass is conserved. Expect the injection heights of
+large, intense fires to be less sharp than with RAVE; over North America
+prefer `rave-3km`. GBBEPx's diurnal cycle peaks at 14:50 local solar time
+everywhere (the GSL North American peak hours continued around the globe);
+RAVE keeps GSL's North American peak bands.
 
 Fire timing, `fire_emission_mode`:
 
 | value | what it uses | when |
 |---|---|---|
-| `"trailing_24h_dcycle"` | each fire's mean emission over the hours it burned in the 24 hours before the start (the newest posted hour included, so a fire a few hours old already emits), on a diurnal cycle peaking in the late afternoon | the default; HRRR-Smoke's method, what a real-time forecast has |
+| `"trailing_24h_dcycle"` | each fire's mean emission over the hours it burned in the 24 hours before the start (the newest posted hour included, so a fire a few hours old already emits; for daily GBBEPx, the newest posted day), on a diurnal cycle peaking in the late afternoon | the default; HRRR-Smoke's method, what a real-time forecast has |
 | `"observed_hourly"` | the hour itself | hindcasts only; refused past the newest posted file |
 | `"daily_mean_dcycle"` | NOAA RRFS's daily mean scaled by fire-weather potential | needs the previous day's model fire-weather fields, so it is refused at a cold start |
 
