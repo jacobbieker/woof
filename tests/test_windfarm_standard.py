@@ -102,6 +102,16 @@ def test_wrf_turbine_table_rows():
     assert len(mav) == 40 and all(r.split()[2:] == ["farm", "1"] for r in mav)
 
 
+def test_write_wrf_lists_resolves_a_generic_row(tmp_path):
+    from woof.core.windfarm_power_diag import GENERIC_TURBINE_TYPE, Turbine
+    from woof.windfarm.standard import write_wrf_lists
+    turbines = [Turbine("t1", 10.0, 20.0, 100.0, 120.0, GENERIC_TURBINE_TYPE, 3000.0),
+                Turbine("t2", 10.01, 20.01, 100.0, 120.0, GENERIC_TURBINE_TYPE, 3000.0)]
+    assert write_wrf_lists(turbines, tmp_path) == {"turbines": 2, "types": 1}
+    lines = (tmp_path / "wind-turbine-1.tbl").read_text().splitlines()
+    assert float(lines[1].split()[3]) == pytest.approx(3.0)
+
+
 @pytest.mark.parametrize("variant", ["standard", "cheap", "heavy"])
 def test_committed_config_loads_and_validates(variant):
     _need_decoder()
