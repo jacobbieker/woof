@@ -363,11 +363,12 @@ class RunConfig:
     # continental, 3 average continental, 4 urban (Whitby 1978).
     ntu_ccnty: int = _config_field(default=2, kw_only=True)
     # WRF source generations of NTU (56) and UDM (27), woof.mp_generations.
-    # ``wrf_480`` (default) runs WRF 4.8.0's statement fixes; ``wrf_471``
+    # ``wrf_480`` runs WRF 4.8.0's statement fixes (NTU's default);
+    # ``wrf_481`` (UDM's default) adds WRF 4.8.1's UDM rain fall; ``wrf_471``
     # reproduces the 4.7.1 transcription.  Keyword-only, so no positional
     # index moves; a header without the key ran wrf_471.
     ntu_version: str = _config_field(default="wrf_480", kw_only=True)
-    udm_version: str = _config_field(default="wrf_480", kw_only=True)
+    udm_version: str = _config_field(default="wrf_481", kw_only=True)
     # WRF-native split radiation selection.  ``-1/-1`` preserves the
     # historical woof ``ra_physics`` aggregate exactly; new configurations
     # set BOTH values explicitly and leave ra_physics=0, or restate the
@@ -2890,6 +2891,15 @@ class RunConfig:
     eps_deng_w_factor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    #: WDM7 (mp_physics = 26) source generation (WRF 4.8.1 change P11,
+    #: woof.mp_generations).  ``wrf_481`` (default): rain mass and number
+    #: sedimentation move at most the mass a level holds, and graupel and
+    #: hail stop collecting ice and snow (and hail graupel) at wet growth.
+    #: ``wrf_461``: WRF 4.6.1 through 4.8.0.  Read only under mp_physics =
+    #: 26.  Appended last, keyword-only; absent from the restart identity
+    #: at ``wrf_461`` and where nothing reads it.
+    wdm7_version: str = _config_field(default="wrf_481", kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -3839,7 +3849,10 @@ def validate_mynn_option_identity(cfg) -> None:
     give the same run and 0 says what the run does, so no branch can be
     substituted there; the namelist door already scoped it this way.
     Refusing it outside MYNN named no breakage and refused 128 reachable
-    plans at run start.
+    plans at run start.  Every other bl_mynn_* control is scoped the same
+    way: a domain whose ``bl_pbl_physics`` is not 5 (an LES nest with the PBL
+    off under a MYNN parent) never reaches MYNN, so a shared value such as
+    ``bl_mynn_edmf = 0`` is held to its value set only.
     """
     for name, admitted in MYNN_PBL_OPTION_IDENTITY.items():
         value = getattr(cfg, name)
@@ -3849,6 +3862,16 @@ def validate_mynn_option_identity(cfg) -> None:
             if type(value) is not int or value not in (0, 1):
                 raise ConfigurationRefused(
                     f"icloud_bl={value!r} must be the integer 0 or 1")
+            continue
+        if name != 'icloud_bl' and cfg.bl_pbl_physics != 5:
+            # Only module_bl_mynn reads the bl_mynn_* controls, and WRF calls
+            # it only when bl_pbl_physics=5; a PBL-off (LES) or other-PBL
+            # domain that inherits a shared setting runs the same either way,
+            # so it takes no part in the identity.  The namelist door already
+            # drops them there.  Value validity is still held.
+            if type(value) is not type(admitted) or value not in MYNN471_OPTION_VALUES[name]:
+                raise ConfigurationRefused(
+                    f"{name}={value!r} must be one of {MYNN471_OPTION_VALUES[name]!r}")
             continue
         if type(value) is not type(admitted) or (value not in MYNN471_OPTION_VALUES[name] if cfg.bl_mynn_version == "wrf_471" else value != admitted):
             if cfg.bl_mynn_version == "wrf_480" and type(value) is type(admitted) and value in MYNN471_OPTION_VALUES[name]:

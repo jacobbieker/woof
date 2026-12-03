@@ -60,15 +60,19 @@ WRF_471_GENERATIONS = {"solar_generation": "wrf_461",
                        "diffusion_generation": "wrf_471",
                        "boulac_generation": "wrf_471",
                        "fogdes_version": "wrf_471",
-                       "ruc_generation": "wrf_471"}
-#: What 4.8.0 still runs of the 4.7.1 code: the 4.8.1 dycore (R1) and
+                       "ruc_generation": "wrf_471",
+                       "wdm7_version": "wrf_461"}
+#: What 4.8.0 still runs of older code: the 4.8.1 dycore (R1) and
 #: diffusion (R2, R3) changes, the BouLac/KEPS sign (P1, P2), the fog
-#: settling flux (P7) and RUC's thin-snow ilnb (P12).
+#: settling flux (P7), RUC's thin-snow ilnb (P12), 4.8.0's UDM (P10) and
+#: 4.6.1's WDM7 (P11).
 WRF_480_GENERATIONS = {"mu_relax_generation": "wrf_471",
                        "diffusion_generation": "wrf_471",
                        "boulac_generation": "wrf_471",
                        "fogdes_version": "wrf_471",
-                       "ruc_generation": "wrf_471"}
+                       "ruc_generation": "wrf_471",
+                       "udm_version": "wrf_480",
+                       "wdm7_version": "wrf_461"}
 
 
 def _import(wps, inp, version):

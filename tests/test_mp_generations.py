@@ -1,8 +1,9 @@
-"""WRF v4.8.0 generations of NTU (mp 56) and UDM (mp 27): the breakages
-these tests prevent are (1) the v4.8.0 selection compiling the v4.7.1
-arithmetic because a source anchor moved, (2) the v4.7.1 selection no longer
-compiling today's frozen source, and (3) a checkpoint continuing across a
-generation change.  CPU only; the word replays live in tools/*_oracle."""
+"""WRF v4.8.0/v4.8.1 generations of NTU (mp 56), UDM (mp 27) and WDM7
+(mp 26): the breakages these tests prevent are (1) a newer selection
+compiling older arithmetic because a source anchor moved, (2) the v4.7.1
+selection no longer compiling today's frozen source, and (3) a checkpoint
+continuing across a generation change.  CPU only; the word replays live in
+tools/*_oracle."""
 from __future__ import annotations
 
 import pytest
@@ -74,6 +75,26 @@ def test_udm_480_adds_hail_deposition_and_zeroed_fall_densities():
     assert "#define UDM_COLUMN_KMAX 128" in new
 
 
+def test_udm_481_is_480_with_the_rain_fall_gate_and_store():
+    import difflib
+    from woof.core.udm import module_source
+    old = module_source(64, "wrf_480").splitlines()
+    new = module_source(64, "wrf_481").splitlines()
+    removed = [l[1:] for l in difflib.unified_diff(old, new, n=0, lineterm="")
+               if l.startswith("-") and not l.startswith("---")]
+    added = [l[1:] for l in difflib.unified_diff(old, new, n=0, lineterm="")
+             if l.startswith("+") and not l.startswith("+++")]
+    gate = g._udm_qrs(1)
+    assert f"if(({gate}>qrmin)) {{" in removed
+    assert f"if(({gate}>0.f)) {{" in added
+    # The else branch zeroing rain below qrmin is gone; both stores remain,
+    # now unconditional.
+    assert f"{gate} = 0.0f;" in removed and f"{g._udm_ncr(3)} = 0.0f;" in removed
+    assert [l for l in added if not l.startswith("//")] == [
+        f"if(({gate}>0.f)) {{"]
+    assert module_source(64, "wrf_481").count(g._UDM_RAIN_STORE[0]) == 1
+
+
 def test_udm_471_is_the_loaders_source():
     from woof.core import kernels
     from woof.core.udm import module_source
@@ -84,7 +105,8 @@ def test_udm_471_is_the_loaders_source():
 
 @pytest.mark.parametrize("compose", [
     lambda text: g.ntu_source(text, "wrf_480"),
-    lambda text: g.udm_header(text, "wrf_480")])
+    lambda text: g.udm_header(text, "wrf_480"),
+    lambda text: g.udm_header(text, "wrf_481")])
 def test_a_moved_anchor_refuses_rather_than_compiles_old_arithmetic(compose):
     with pytest.raises(RuntimeError, match="anchor"):
         compose("// no WRF statements here\n")
@@ -98,24 +120,32 @@ def test_unknown_generation_is_refused_by_name():
         validate_run_config(_cfg(mp_physics=27, udm_version="wrf_461"))
 
 
-@pytest.mark.parametrize("mp_physics,selector", [(56, "ntu_version"), (27, "udm_version")])
+@pytest.mark.parametrize("mp_physics,selector", [
+    (56, "ntu_version"), (27, "udm_version"), (26, "wdm7_version")])
 def test_selector_binds_only_its_scheme_at_the_new_generation(mp_physics, selector):
-    values = {"mp_physics": mp_physics, "ntu_version": "wrf_480", "udm_version": "wrf_480"}
+    values = {"mp_physics": mp_physics, **g.DEFAULT_GENERATIONS}
     g.drop_inactive(values)
-    assert values == {"mp_physics": mp_physics, selector: "wrf_480"}
-    values = {"mp_physics": mp_physics, selector: "wrf_471"}
+    assert values == {"mp_physics": mp_physics,
+                      selector: g.DEFAULT_GENERATIONS[selector]}
+    values = {"mp_physics": mp_physics, selector: g.PREVIOUS_GENERATIONS[selector]}
     g.drop_inactive(values)
     assert values == {"mp_physics": mp_physics}
 
 
 def test_restart_identity_follows_the_generation():
     from woof.checkpoint_identity import MICROPHYSICS_ALGORITHM_IDENTITIES as table
-    for mp_physics, selector in ((56, "ntu_version"), (27, "udm_version")):
-        old = _cfg(mp_physics=mp_physics, **{selector: "wrf_471"})
+    for mp_physics, selector, tag in ((56, "ntu_version", "wrf480"),
+                                      (27, "udm_version", "wrf481"),
+                                      (26, "wdm7_version", "wrf481")):
+        old = _cfg(mp_physics=mp_physics,
+                   **{selector: g.PREVIOUS_GENERATIONS[selector]})
         new = _cfg(mp_physics=mp_physics)
         assert g.microphysics_algorithm_identity(old, table[mp_physics]) == table[mp_physics]
-        assert "wrf480" in g.microphysics_algorithm_identity(
+        # NTU's 4.8.0 identity spells the release "v4.8.0".
+        assert tag in g.microphysics_algorithm_identity(
             new, table[mp_physics]).replace("v4.8.0", "wrf480")
+    middle = _cfg(mp_physics=27, udm_version="wrf_480")
+    assert "udm-wrf480-" in g.microphysics_algorithm_identity(middle, table[27])
     other = _cfg(mp_physics=8)
     assert g.microphysics_algorithm_identity(other, table[8]) == table[8]
 
@@ -124,4 +154,10 @@ def test_a_wrf_47_namelist_imports_the_previous_generation():
     from woof.namelist_import import wrf_release_generations
     selected = wrf_release_generations("4.7.1")
     assert selected["ntu_version"] == selected["udm_version"] == "wrf_471"
-    assert "ntu_version" not in wrf_release_generations("4.8.0")
+    assert selected["wdm7_version"] == "wrf_461"
+    selected = wrf_release_generations("4.8.0")
+    assert selected["udm_version"] == "wrf_480"
+    assert selected["wdm7_version"] == "wrf_461"
+    assert "ntu_version" not in selected
+    selected = wrf_release_generations("4.8.1")
+    assert not {"ntu_version", "udm_version", "wdm7_version"} & set(selected)

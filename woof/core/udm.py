@@ -1,8 +1,9 @@
 """WRF UDM (MP27), with its retained initialized table words.
 
-The kernel is generated from WRF 4.7.1; ``udm_version = "wrf_480"`` (the
-default) composes WRF 4.8.0's two statement changes into it
-(woof.mp_generations), and ``"wrf_471"`` compiles the generated source as is.
+The kernel is generated from WRF 4.7.1; ``udm_version = "wrf_481"`` (the
+default) composes WRF 4.8.0's two statement changes and WRF 4.8.1's rain
+fall into it, ``"wrf_480"`` the 4.8.0 changes alone (woof.mp_generations),
+and ``"wrf_471"`` compiles the generated source as is.
 """
 from functools import lru_cache
 import hashlib
@@ -14,7 +15,7 @@ import numpy as np
 from woof.core.device_cache import cuda_cache
 
 #: WRF source generation (woof.mp_generations); RunConfig.udm_version.
-DEFAULT_GENERATION = "wrf_480"
+DEFAULT_GENERATION = "wrf_481"
 
 DATA = Path(__file__).resolve().parents[1] / "data/udm"
 VOLUME = "th q qc qr qi qs qg qh nn nc nr den pii p delz re_cloud re_ice re_snow".split()
@@ -64,7 +65,8 @@ def _module_480(capacity: int, version: str):
     from woof.core.kernels import compile_noftz_module
     return compile_noftz_module(
         "udm", module_source(capacity, version),
-        f"woof.core.kernels:udm[UDM_COLUMN_KMAX={capacity},UDM_WRF=480]")
+        f"woof.core.kernels:udm[UDM_COLUMN_KMAX={capacity},"
+        f"UDM_WRF={version.removeprefix('wrf_')}]")
 
 
 def module(capacity: int, version: str = DEFAULT_GENERATION):

@@ -181,14 +181,30 @@ IMPLEMENTED: dict[str, dict] = {
                      "4.7.1 transcription, which reads that density before it is "
                      "set. A generation change is refused on restart."]},
     "udm_version": {
-        "type": "string", "enum": ["wrf_480", "wrf_471"], "default": "wrf_480",
+        "type": "string", "enum": ["wrf_481", "wrf_480", "wrf_471"], "default": "wrf_481",
         "component_id": "microphysics", "read_when": {"mp_physics": 27},
         "consuming_read": "woof/core/udm.py",
-        "warnings": ["wrf_480 is WRF 4.8.0's UDM: hail deposition joins the "
+        "warnings": ["wrf_481 is WRF 4.8.1's UDM: wrf_480 plus the rain fall "
+                     "loading every level with positive rain and writing every "
+                     "level back after the semi-Lagrangian step "
+                     "(module_mp_udm.F 4.8.1:2536, :2552-2553). wrf_480 is WRF "
+                     "4.8.0's UDM: hail deposition joins the "
                      "ice-nucleation supersaturation budget and the graupel "
                      "and hail fall densities are zeroed each substep "
                      "(module_mp_udm.F 4.8.0:947, :1959). wrf_471 reproduces the "
                      "4.7.1 generation. A generation change is refused on restart."]},
+    "wdm7_version": {
+        "type": "string", "enum": ["wrf_481", "wrf_461"], "default": "wrf_481",
+        "component_id": "microphysics", "read_when": {"mp_physics": 26},
+        "consuming_read": "woof/core/wdm6.py",
+        "warnings": ["wrf_481 is WRF 4.8.1's WDM7: the rain fall limits each "
+                     "level's outflow and inflow to the mass and number present, "
+                     "and graupel and hail wet growth switch off their ice and "
+                     "snow collection (module_mp_wdm7.F 4.8.1:834-841, "
+                     ":1640-1695). Each point evaluates its own wet-growth terms, "
+                     "where WRF 4.8.1 reads another point's (finding FQ15). "
+                     "wrf_461 is the module WRF 4.6.1 through 4.8.0 ship. A "
+                     "generation change is refused on restart."]},
     "noahmp_snow_age": {
         "type": "string", "enum": ["wrf_470", "wrf_461"],
         "default": "wrf_470", "component_id": "land_surface",
