@@ -50,8 +50,9 @@ def exercise(capture, scratch, receipt):
         fields=dict(fixed,theta=state.thp)
         fields.update({name:getattr(state,name) for name in names[1:]})
         surface={name:state.scratch((cfg.ny,cfg.nx),slot) for name,slot in slots.items()}
-        ntu.launch(fields,surface,cfg.dt,ccnty=cfg.ntu_ccnty,
-                   workspace=state.scratch((ntu.WORK_VOLUMES,*shape),'ntu_workspace'))
+        version=ntu.version_of(cfg)
+        ntu.launch(fields,surface,cfg.dt,ccnty=cfg.ntu_ccnty,version=version,
+                   workspace=state.scratch((ntu.work_volumes(version),*shape),'ntu_workspace'))
     def words(state):
         values={n:getattr(state,n).get() for n in names}
         values.update({n:state.scratch((cfg.ny,cfg.nx),slot).get() for n,slot in slots.items()})

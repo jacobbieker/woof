@@ -172,10 +172,15 @@ IMPLEMENTED: dict[str, dict] = {
                      "identity. Changing generation changes tendencies and is "
                      "refused on restart."]},
     "ntu_version": {
-        "type": "string", "enum": ["wrf_480", "wrf_471"], "default": "wrf_480",
+        "type": "string", "enum": ["wrf_481", "wrf_480", "wrf_471"], "default": "wrf_481",
         "component_id": "microphysics", "read_when": {"mp_physics": 56},
         "consuming_read": "woof/core/ntu.py",
-        "warnings": ["wrf_480 is WRF 4.8.0's NTU: the rain-graupel collection "
+        "warnings": ["wrf_481 is WRF 4.8.1's NTU: every GAMLN call is the "
+                     "LOG_GAMMA intrinsic (the correctly rounded lgammaf of the "
+                     "glibc >= 2.43 referee), and MP_NTU's own DBZM is REFL_10CM "
+                     "on history steps; its effective radii stay unwritten, as "
+                     "in WRF (module_physics_init does not set has_reqc for NTU). "
+                     "wrf_480 is WRF 4.8.0's NTU: the rain-graupel collection "
                      "RATIO is taken after its riming density is set "
                      "(module_mp_ntu.F 4.8.0:5694-5707). wrf_471 reproduces the "
                      "4.7.1 transcription, which reads that density before it is "
