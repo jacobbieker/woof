@@ -4583,7 +4583,11 @@ class PhysicsDriver:
                 f["regime"][...] = cp.where(
                     ice_component, f["regime_sea"], f["regime"])
             return
-        ice_params = self.ruc_params or getattr(self, "column_surface_params", None)
+        if ice_params is None:
+            ice_params = getattr(self, "column_surface_params", None)
+        if ice_params is not None and cfg.fractional_seaice:
+            self._fractional_mm5_wrapper(atmosphere, cfg, option, ice_params)
+            return
         launch_sfclay(
             atmosphere["u"][0], atmosphere["v"][0],
             atmosphere["temperature"][0], atmosphere["qv"][0],
@@ -4630,6 +4634,141 @@ class PhysicsDriver:
                     carrier = f"{name}_sea"
                     f[carrier][...] = cp.where(
                         ice_component, getattr(sea, name), f[carrier])
+
+    #: SFCLAY(REV)_SEAICE_WRAPPER's end-of-wrapper blend
+    #: (module_surface_driver.F, "weighted average for sea ice points"): the
+    #: names it averages at once.  CHS2, CHS, CPM, CQS2, FLHC, FLQC, HFX, LH,
+    #: QFX, QGH and QSFC are marked "wait" there and are blended after the
+    #: land model, from the ``*_sea`` carriers, by the LSM's own seam.
+    _SEAICE_WRAPPER_BLEND = (
+        "br", "gz1oz0", "mol", "psih", "psim", "fh", "fm", "rmol", "ust",
+        "wspd", "zol", "cd", "cda", "ck", "cka", "q2", "t2", "th2", "u10",
+        "ustm", "v10")
+    #: The open-water call's INOUT arrays.  WRF copies each one's value from
+    #: before the land/frozen-water call into its ``*_SEA`` twin.
+    _SEAICE_WRAPPER_HOLD = (
+        "znt", "ust", "mol", "zol", "flhc", "flqc", "cpm", "cqs2", "chs2",
+        "chs", "qsfc", "qgh", "hfx", "qfx", "lh")
+    #: Land-point values SSiB keeps through the first call
+    #: (itimestep > 1, sf_surface_physics = 8).
+    _SEAICE_WRAPPER_SSIB_RESTORE = (
+        "br", "th2", "t2", "q2", "hfx", "qfx", "lh", "gz1oz0", "wspd",
+        "znt", "ust")
+
+    def _fractional_mm5_wrapper(self, atmosphere, cfg, option, ice_params):
+        """WRF's SFCLAY_SEAICE_WRAPPER / SFCLAYREV_SEAICE_WRAPPER (sf_sfclay
+        1 and 91) for the land models that read the open-water component
+        from ``*_sea`` carriers: RUC, Pleim-Xiu and SSiB.
+
+        module_surface_driver.F (WRF 4.7.1 :5822-6254, 4.8.1 the same bar
+        USTM_SEA's assignment): get_local_ice_tsk's ice-component skin
+        temperature drives the land/frozen-water call; the open-water
+        call's INOUT arrays then start from the values held before the
+        first call (ZNT_SEA included: its temporary 0.0001 is overwritten
+        by the held ZNT, USTM_SEA is the held USTM since 4.8.1); the
+        immediately-averaged diagnostics are blended at the end, and
+        REGIME keeps the held value at xice >= 0.5.  The "wait" fluxes stay
+        ice in the grid arrays with their open-water twin in ``*_sea``, for
+        the land model's own post-LSM blend.
+        """
+        f = self.fields
+        ice_component = ((f["xice"] >= DTYPE(ice_params.xice_threshold))
+                         & (f["xice"] <= DTYPE(1.0)))
+        itimestep = int(np.floor(
+            (float(self.state.elapsed_seconds)
+             - float(getattr(self.state, "_dfi_physics_epoch", 0.0)))
+            / cfg.dt + 0.5)) + 1
+        # get_local_ice_tsk (tice2tsk_if2cold = .false.); ``tsk_sea`` is the
+        # SST carrier and the open-water skin the post-LSM blend reads.
+        sst = cp.maximum(f["tsk_sea"], DTYPE(271.4))
+        if itimestep <= 3:
+            warm = sst > DTYPE(273.0)
+            sst = cp.where(
+                warm & (f["xice"] >= DTYPE(0.6)), DTYPE(271.4),
+                cp.where(
+                    warm & (f["xice"] >= DTYPE(0.4)), DTYPE(273.0),
+                    cp.where(
+                        warm & (f["xice"] >= DTYPE(0.2))
+                        & (sst > DTYPE(275.0)), DTYPE(275.0),
+                        cp.where(warm & (sst > DTYPE(278.0)),
+                                 DTYPE(278.0), sst))))
+        f["tsk_sea"][...] = cp.where(ice_component, sst, f["tsk_sea"])
+        diagnosed_ice = cp.maximum(
+            (f["tsk"] - (DTYPE(1.0) - f["xice"]) * f["tsk_sea"])
+            / cp.where(ice_component, f["xice"], DTYPE(1.0)), DTYPE(221.4))
+        diagnosed_ice = cp.where(
+            (f["xice"] < DTYPE(0.2)) & (f["tsk"] < DTYPE(253.15)),
+            DTYPE(253.15), diagnosed_ice)
+        diagnosed_ice = cp.where(
+            (f["xice"] < DTYPE(0.1)) & (f["tsk"] < DTYPE(263.15)),
+            DTYPE(263.15), diagnosed_ice)
+        tsk_local = cp.ascontiguousarray(
+            cp.where(ice_component, diagnosed_ice, f["tsk"]).astype(DTYPE))
+
+        # The *_HOLD copies: every array the open-water call reads as INOUT,
+        # and the ones the blend or SSiB's restore reads back.
+        for name in self._SEAICE_WRAPPER_HOLD:
+            f[f"{name}_sea"][...] = f[name]
+        held = {name: f[name].copy() for name in (
+            "regime", "ustm", *(n for n in self._SEAICE_WRAPPER_SSIB_RESTORE
+                                if n not in self._SEAICE_WRAPPER_HOLD))}
+        launch_sfclay(
+            atmosphere["u"][0], atmosphere["v"][0],
+            atmosphere["temperature"][0], atmosphere["qv"][0],
+            atmosphere["pressure"][0], atmosphere["dz"][0],
+            atmosphere["p_interface"][0], tsk_local,
+            f["pblh"], f["mavail"], f["xland"], f["lakemask"],
+            self.sfclay_result, option=option, dx=cfg.dx,
+            isfflx=bool(cfg.isfflx),
+            isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
+            **self._sfclay_form_drag(cfg))
+        if itimestep > 1 and int(cfg.sf_surface_physics) == 8:
+            land = f["xland"] < DTYPE(1.5)
+            for name in self._SEAICE_WRAPPER_SSIB_RESTORE:
+                before = (f[f"{name}_sea"] if name in self._SEAICE_WRAPPER_HOLD
+                          else held[name])
+                f[name][...] = cp.where(land, before, f[name])
+        if not (int(cfg.sf_surface_physics) == 7
+                or self.column_surface_params is not None
+                or bool(cp.any(ice_component))):
+            # RUC with no ice cell this step: the open-water call would
+            # change nothing the grid arrays or the post-LSM blend read.
+            return
+        # Open-water set-up: SST at least 271.4 K on the ice component.
+        f["tsk_sea"][...] = cp.where(
+            ice_component, cp.maximum(f["tsk_sea"], DTYPE(271.4)),
+            f["tsk_sea"])
+        sea = sfclay(
+            atmosphere["u"][0], atmosphere["v"][0],
+            atmosphere["temperature"][0], atmosphere["qv"][0],
+            atmosphere["pressure"][0], atmosphere["dz"][0],
+            atmosphere["p_interface"][0], f["tsk_sea"],
+            f["znt_sea"], f["pblh"],
+            cp.where(ice_component, DTYPE(1.0), f["mavail"]),
+            cp.where(ice_component, DTYPE(2.0), f["xland"]),
+            qsfc=f["qsfc_sea"], zol=f["zol_sea"],
+            ust=f["ust_sea"], ustm=held["ustm"], mol=f["mol_sea"],
+            hfx=f["hfx_sea"], qfx=f["qfx_sea"],
+            lakemask=f["lakemask"],
+            option=option, dx=cfg.dx,
+            isfflx=bool(cfg.isfflx),
+            isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
+            # SFCLAYREV_SEAICE_WRAPPER passes var2d too
+            # (WRF v4.8.0 module_surface_driver.F:6237).
+            **self._sfclay_form_drag(cfg))
+        for name in self._SEAICE_WRAPPER_HOLD:
+            carrier = f"{name}_sea"
+            f[carrier][...] = cp.where(
+                ice_component, getattr(sea, name), f[carrier])
+        weight = f["xice"]
+        for name in self._SEAICE_WRAPPER_BLEND:
+            blended = (f[name] * weight
+                       + (DTYPE(1.0) - weight) * getattr(sea, name)
+                       ).astype(DTYPE)
+            f[name][...] = cp.where(ice_component, blended, f[name])
+        f["regime"][...] = cp.where(
+            ice_component & (f["xice"] >= DTYPE(0.5)), held["regime"],
+            f["regime"])
 
     def _run_mynnsfc_b66187f(self, atmosphere, cfg, *, itimestep,
                              ice_params, ice_component, carriers) -> None:
