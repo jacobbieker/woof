@@ -19,7 +19,8 @@ def test_coupler_restricts_surface_only_for_two_way_slab(monkeypatch, feedback, 
         node.cfg.run = replace(node.cfg.run, sf_surface_physics=scheme,
                                num_soil_layers=5 if scheme else 4)
     coupler = nest.NestCoupler(child, feedback=feedback)
-    coupler._prepared_feedback = {"kinds": ("mu",), "ticks": child.clock.ticks}
+    coupler._prepared_feedback = {"kinds": ("mu",), "ticks": child.clock.ticks,
+                                 "surface": ()}  # the plan feedback_prepare resolves
     monkeypatch.setattr(coupler, "_bind_geometry", lambda: None)
     monkeypatch.setattr(nest, "copy_fcn", lambda *a, **k: None)
     monkeypatch.setattr(exact, "ENABLED", False)
