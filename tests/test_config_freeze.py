@@ -130,7 +130,7 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'coarse_mode': 200000.0,
  'ntu_ccnty': 2,
  # WRF 4.8.0 NTU/UDM generations (port/wrf-480 L11), beside ntu_ccnty.
- 'ntu_version': 'wrf_480',
+ 'ntu_version': 'wrf_481',
  # WRF 4.8.1 UDM rain fall (P10): udm_version's default moved to 'wrf_481'.
  'udm_version': 'wrf_481',
  'windfarm_ij': 0,
