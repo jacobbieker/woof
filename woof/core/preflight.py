@@ -9529,6 +9529,17 @@ SCRATCH_SLOT_LIFETIME_AUDIT += (
     ScratchSlotLifetime(patterns=("native_column_*",), kind="write_before_read",
         evidence="woof.core.microphysics._apply_registered_column",
         rationale="Diagnostics and sedimentation workspace are written before per-step reads"),)
+SCRATCH_SLOT_LIFETIME_AUDIT += (
+    ScratchSlotLifetime(
+        patterns=("mynn471_f32", "mynn471_i32", "mynn471_work",
+                  "mynn480_f32", "mynn480_i32", "mynn480_work"),
+        kind="write_before_read",
+        evidence="woof.core.mynn471_gpu.driver; woof.core.mynn480_gpu.driver; "
+                 "woof.io.restart (rebuild)",
+        rationale="Packed MYNN 4.7.1/4.8.0 call arguments and the private column "
+                  "workspace are fully rewritten by pack_inputs before every call; "
+                  "the wrapper copies the outputs into model state inside the call "
+                  "(copy_many), so nothing is observed after it"),)
 
 
 def scratch_slot_lifetime(slot: str) -> ScratchSlotLifetime | None:
