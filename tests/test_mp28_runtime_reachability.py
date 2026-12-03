@@ -306,6 +306,9 @@ NON_MP_INTEGER_MAPS = {
     ("woof/ad/regional/families/pbl_sfclay_noah/handlers.py", (8, 9, 10)),
     ("woof/ad/regional/families/rrtmgp_rad/handlers.py", (6, 7, 8, 9)),
     ("woof/ad/regional/families/rrtmgp_rad/handlers.py", (6, 7, 8, 9, 10)),
+    # SATINFO's SEVIRI row in the fork's variational radiance operator:
+    # CRTM channel numbers 4-11 mapped to observation errors.
+    ("woof/da/var/radiance.py", (4, 5, 6, 7, 8, 9, 10, 11)),
 }
 
 # ---------------------------------------------------------------------------

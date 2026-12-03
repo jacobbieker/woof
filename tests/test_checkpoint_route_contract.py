@@ -599,8 +599,9 @@ def test_the_permitted_keys_are_the_ones_the_help_text_publishes():
     # here so nothing else may ride along, and they are not help-text knobs.
     from woof.dfi_control import DFI_KEYS
     assert DFI_KEYS <= set(CONFIG_RUN_LENGTH_FIELDS)
-    assert run_fields - CONFIG_DIAGNOSTIC_FIELDS == (
-        set(CONFIG_RUN_LENGTH_FIELDS) - DFI_KEYS)
+    # This fork's single-domain allow-list carries them too
+    # (woof/core/model.py _DFI_RESTART_FIELDS), so the two lists agree in full.
+    assert run_fields - CONFIG_DIAGNOSTIC_FIELDS == set(CONFIG_RUN_LENGTH_FIELDS)
     # The 2.9.0 correct-mode WB1 switch joined the same way: output-only
     # (it books CLOUDNC and moves no prognostic word), tolerated by both.
     assert run_fields & CONFIG_DIAGNOSTIC_FIELDS == {

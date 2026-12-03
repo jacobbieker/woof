@@ -494,6 +494,10 @@ def _pair(
 PBL_SURFACE_LAYER_AUTHORITY: Mapping[
     tuple[int, int], tuple[WRFVerdict, WRFCitation]
 ] = MappingProxyType({
+    (0, 89): _pair(
+        WRFVerdict.LEGAL, "phys/module_physics_init.F", "3140-3237,3697-3915",
+        "the ideal SCM surface leaves isfc unassigned; PBL-off selects no "
+        "PBL initializer and never reads it"),
     (0, 0): _pair(
         WRFVerdict.LEGAL, "phys/module_physics_init.F", "3697-3915",
         "bl_pbl_physics=0 selects no PBL initialization branch"),

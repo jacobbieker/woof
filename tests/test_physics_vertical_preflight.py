@@ -121,7 +121,9 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
         "RTE+RRTMGP longwave": (281, 281),
         "RTE+RRTMGP shortwave": (257, 257),
     }
-    # The 1 hPa top: no LW cap layer (nint(100/400) = 0), one SW layer.
+    # The 1 hPa top: nint(100/400) = 0 LW cap layers, but upstream 1.2.0's
+    # longwave takes at least SW's one closing layer (woof.core.rrtmgp), so
+    # both carry one.
     receipt = validate_resolved_physics_vertical_levels(
         _selection(256, **selector), p_top=100.0)
     totals = {
@@ -129,7 +131,7 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
         for check in receipt["checks"]
         if check["component"].startswith("RTE+RRTMGP")
     }
-    assert totals == {"RTE+RRTMGP longwave": 256,
+    assert totals == {"RTE+RRTMGP longwave": 257,
                       "RTE+RRTMGP shortwave": 257}
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:

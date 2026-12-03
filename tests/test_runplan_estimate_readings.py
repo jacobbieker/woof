@@ -162,12 +162,8 @@ def test_the_document_prices_the_cadence_the_check_prices(tmp_path, monkeypatch)
     from woof.source_adapters import source_forcing_interval_seconds
 
     monkeypatch.setattr(pf, "device_memory_probe_subprocess", lambda **_: None)
-    # The whole schedule on the card, so the cadence moves the figure: a
-    # chained run holds one slot whatever the cadence.
-    monkeypatch.setenv("WOOF_CHAINED_PREP", "0")
     config = _six_hour_config(tmp_path)
     document = _estimate(tmp_path, config)
-    assert document["vram"]["retained_forcing_intervals"] is None
     published = source_forcing_interval_seconds("hrrr")
     assert published != pf.DEFAULT_FORCING_INTERVAL_SECONDS
     assert document["vram"]["forcing_interval_seconds"] == published

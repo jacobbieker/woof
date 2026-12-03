@@ -84,7 +84,6 @@ OLDER_PAGE_GAPS: frozenset[tuple[str, str]] = frozenset({
     ("docs/dev/decode-vendor-design.md", "docs/native-mapped-source-authoring.md"),
     ("docs/native-20crv3-source-adapter-spec.md", "docs/public/DATA.md"),
     ("docs/nest-relocation-identity-decision.md", "docs/manual/04-gpu-numerics.md"),
-    ("docs/ruc-mosaic-and-clm-lake.md", "docs/public/CONFIGURATION.md"),
     ("docs/soil-texture-downscaling.md", "docs/public/CONFIGURATION.md"),
     ("docs/internal/receipts/les/nested-les-scored-2026-08-02.md", "docs/public/LES.md"),
     ("docs/internal/receipts/les/p2-nz-tier-2026-08-04/P2-DEVICE-ACCEPTANCE.md", "docs/public/LES.md"),

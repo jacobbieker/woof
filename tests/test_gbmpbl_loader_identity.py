@@ -25,8 +25,11 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # tests/test_physics_params_kernel_isolation.py checks every route).
     # Re-pinned at the GFS v17 fold (1 Dec 2026): entries for new GFS v17 modules only; the legacy word
     # replays read 0 differing words between the public 3.0.6 base f599e9f388 and the fold in all three families (source-extension.json).
+    # Re-pinned at the fork's upstream 1.2.0 sync: upstream's loader with the
+    # fork's modules and options merged in (the fork's face-route units, the
+    # numerics-mode options); the GBM source and options above are unchanged.
     root = Path(__file__).resolve().parents[1]
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "7091ab1c4180d999e32928aafad4e005bcc2c2598dd005335000b3e02c87aada"
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "7a96027b5f3ea2e4cf8594bfb282454a8384cbb09f8c72ac56c542355cffbce4"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):
