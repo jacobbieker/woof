@@ -388,7 +388,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.1.7 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.0 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -402,6 +402,26 @@ storm merge), coupled ocean waves and storm surge, a GPU mixed-layer ocean
 and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
+
+Notes on the 1.2.0 sync:
+
+- Where the fork and upstream 1.2.0 fixed the same thing, the fork now uses
+  upstream's code: among others the typed `StepStabilityError` and
+  `DeferredHealthError` (in `woof.core.health`; `woof.core.lagged_health`
+  re-exports the error for old imports), the SATMEDMF held-rate names, the
+  frame-ring launch, the MYNN arena layout, the ICON-EU/D2 DWD v1 rows, the
+  ACSPO lake-temperature sources, the island-column RUC soil fix and the
+  Rainier snow ceiling.
+- Fork behaviour upstream lacks stays on top of upstream's code: 256-level
+  RTE+RRTMGP and legacy-LW radiation, the default-on word-exact
+  `smag2d_w_faces` route (upstream's opt-in `smag2d_wfaces` is also kept),
+  the KF capped-downdraft rain floor as correction FQ11, the source.coop
+  `icon-global` archive row, ERA5 lake-state chains, the SNODAS init cap
+  and the HAILCAST `wrf_481` generation (now on upstream's column workspace).
+- AFWA precipitation type now finds the cloud top as WRF does (upstream
+  1.2.0). The fork's earlier reading of WRF's intent is gone.
+- Upstream 1.2.0's GFS v17 units `gfs_rrtmgp`, `gfs_radiation_inputs`,
+  `gfs_v17_start` and `gfs_rrtmgp_fast` do not yet translate to Metal.
 
 Notes on the 1.1.7 sync:
 
