@@ -85,7 +85,8 @@ def test_presence_masks_follow_the_wrf_call_sites():
 def test_reference_map():
     from woof.core.mynnsfc_b66187f import MYNN_SFCLAY_BY_WRF_REFERENCE
     assert MYNN_SFCLAY_BY_WRF_REFERENCE == {
-        "4.7.1": "wrf_461", "4.8.0": "mynnsfc_b66187f"}
+        "4.7.1": "wrf_461", "4.8.0": "mynnsfc_b66187f",
+        "4.8.1": "mynnsfc_b66187f"}
 
 
 @pytest.mark.gpu

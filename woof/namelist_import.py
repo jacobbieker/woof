@@ -7666,14 +7666,16 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
                  "inert: only gwd_opt = 1 (WRF v4.8.0's KIM drag) reads it")
         else:
             gwdo_key_columns[key] = values
-    # A namelist read as WRF 4.8.0 with gwd_opt = 1 asks for 4.8.0's revised
-    # KIM drag, which is what wrf.exe 4.8.0 runs; the engine default stays
-    # the 4.7.1 scheme until the static ELVMAX producer lands (RunConfig
-    # gwdo_version), so the import names the generation it read.
+    # A namelist read as WRF 4.8.0 (4.8.1) with gwd_opt = 1 asks for the
+    # KIM drag wrf.exe 4.8.0 (4.8.1, MMM-physics 20261118) runs; the engine
+    # default stays the 4.7.1 scheme until the static ELVMAX producer lands
+    # (RunConfig gwdo_version), so the import names the generation it read.
     from woof.wrf_namelist_registry import active_reference as _gwd_reference
     from woof.wrf_reference import WRF48_SERIES
     if gwd_one and _gwd_reference() in WRF48_SERIES:
-        gwdo_key_columns["gwdo_version"] = ["wrf_480"] * max_dom
+        gwdo_key_columns["gwdo_version"] = (
+            ["wrf_481" if _gwd_reference() == "4.8.1" else "wrf_480"]
+            * max_dom)
     # tke_adv_opt (Registry.EM_COMMON:2880, max_domains, default 1).  The
     # old rationale here -- "inert: no prognostic-TKE mixing scheme is
     # selectable (km_opt 1 and 4 only)" -- was falsified by km_opt=2, and

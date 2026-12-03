@@ -68,6 +68,7 @@ def test_a_unit_with_threadgroup_memory_stays_whole():
 _RUN = r'''
 import json, sys
 import numpy as np
+import woof  # a fresh process: the facade backend owns `import cupy` once woof is imported
 import cupy as cp
 src = sys.argv[1]
 mod = cp.RawModule(code=src)

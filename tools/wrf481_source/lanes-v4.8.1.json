@@ -10489,53 +10489,29 @@
   },
   "tools/gwdo_kim_wrf480_oracle": {
    "family": "F4",
-   "pin": "4.8.0",
-   "verdict": "held",
-   "built_because": null,
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "a WRF 4.8.1 record (gwdo_kim480/gwdo-kim480-wrf481-*, build481.sh) from the strict 4.8.1 build's own bl_gwdo code and module_bl_gwdo object on the same columns, beside the 4.8.0 ones (P5c, P4)",
    "held_because": null,
    "whole_model": null,
    "named_routines": [
     "bl_gwdo_run",
     "gwdo"
    ],
-   "exercised_changed_routines": {
-    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "changed"
-   },
+   "exercised_changed_routines": {},
    "inert_changed_routines": {},
    "files": {
     "dyn_em/module_first_rk_step_part1.F": {
-     "sha256_pin": "d4c6407227ce1e497eb3ffdc018db3f907186dd8c316437eb269ef8b8fb26902",
-     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
-     "delta": {
-      "changed": [
-       "first_rk_step_part1"
-      ],
-      "added": [],
-      "removed": [],
-      "module_level_changed": false
-     },
-     "changes_481": [
-      "W2"
-     ]
+     "sha256_pin": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
+     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d"
     },
     "phys/module_bl_gwdo.F": {
      "sha256_pin": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351",
      "sha256_v4.8.1": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351"
     },
     "phys/physics_mmm/bl_gwdo.F90": {
-     "sha256_pin": "d6211b838422ff3fe9ddadf1466a2da985feb21ffbb0e8eedd4eb412ee9812f0",
-     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
-     "delta": {
-      "changed": [
-       "bl_gwdo_run"
-      ],
-      "added": [],
-      "removed": [],
-      "module_level_changed": false
-     },
-     "changes_481": [
-      "P4"
-     ]
+     "sha256_pin": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
+     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a"
     }
    }
   },
@@ -11518,14 +11494,87 @@
   "tools/mynnsfc_wrf480_oracle": {
    "family": "F4",
    "pin": "4.8.0",
-   "verdict": "held",
+   "verdict": "re-pinned 4.8.1",
    "built_because": null,
-   "held_because": "cites no WRF source path the ledger can compare, so nothing shows its words carry to 4.8.1",
+   "held_because": null,
    "whole_model": null,
-   "named_routines": [],
+   "named_routines": [
+    "mynn_seaice_wrapper",
+    "mynnsfc_driver",
+    "mynnsfc_init",
+    "surface_driver"
+   ],
    "exercised_changed_routines": {},
-   "inert_changed_routines": {},
-   "files": {}
+   "inert_changed_routines": {
+    "phys/module_surface_driver.F:mynn_seaice_wrapper": {
+     "why": "P13 makes USTM a required INTENT(INOUT) dummy and drops the IF (PRESENT(USTM)) around its blend; WRF's one call (surface_driver's sf_sfclay_physics = 5 branch) and the replay both pass ustm=, so 4.8.0 already took the blend and the wrapper's words are 4.8.1's",
+     "hit": "changed",
+     "code_sha256_481": "258e7a6a32621a5015df454911ee2c841c7809416bf61cf2dd509944153f7715"
+    },
+    "phys/module_sf_ruclsm.F:snowseaice": {
+     "why": "reached only through surface_driver, which the lane names in locals_unread.py's prose about mynnsfc_driver's call site; replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper directly and never runs surface_driver (P12, RUC)",
+     "hit": "changed",
+     "code_sha256_481": "66dd5634ac025a3bb8dfe35c3f888f5d586746837b359f1cb92a6989b26eb1c7"
+    },
+    "phys/module_sf_ruclsm.F:snowtemp": {
+     "why": "reached only through surface_driver, which the lane names in locals_unread.py's prose about mynnsfc_driver's call site; replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper directly and never runs surface_driver (P12, RUC)",
+     "hit": "changed",
+     "code_sha256_481": "f359108aae7c7e2ab1b473af712a598533ff0280379c606af1c91bb896c1e07c"
+    },
+    "phys/module_surface_driver.F:sfclay_seaice_wrapper": {
+     "why": "reached only through surface_driver, which the lane names in locals_unread.py's prose about mynnsfc_driver's call site; replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper directly and never runs surface_driver (P13, sf_sfclay_physics = 91)",
+     "hit": "changed",
+     "code_sha256_481": "a0c3f3bec9c23836b383533cad63e6530941a5244b6151be6ee69ea8390142a7"
+    },
+    "phys/module_surface_driver.F:sfclayrev_seaice_wrapper": {
+     "why": "reached only through surface_driver, which the lane names in locals_unread.py's prose about mynnsfc_driver's call site; replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper directly and never runs surface_driver (P13, sf_sfclay_physics = 1)",
+     "hit": "changed",
+     "code_sha256_481": "6d5a2f922d6f25262e66bee4d91fe3f22d748c1ba34bcb7d2b778c834a007bc5"
+    }
+   },
+   "files": {
+    "phys/MYNN-SFC/module_sf_mynnsfc.F90": {
+     "sha256_pin": "86db02861b3f293310f84785c3c632da31463be959dcc14324a9e2b42c4d56c0",
+     "sha256_v4.8.1": "86db02861b3f293310f84785c3c632da31463be959dcc14324a9e2b42c4d56c0"
+    },
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90": {
+     "sha256_pin": "dcbb2f48dad00c10278da63afedad625a0d60f536b831f3a77cc13af624c3799",
+     "sha256_v4.8.1": "dcbb2f48dad00c10278da63afedad625a0d60f536b831f3a77cc13af624c3799"
+    },
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90": {
+     "sha256_pin": "f6415259a2d191ad51b5522781cd79f4aa849b54dba4eb64085d7d8f0deded2f",
+     "sha256_v4.8.1": "f6415259a2d191ad51b5522781cd79f4aa849b54dba4eb64085d7d8f0deded2f"
+    },
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90": {
+     "sha256_pin": "187960fcbcee3c35565bb0d32a85abe09f232901b5b12d39b0098c8f31b14418",
+     "sha256_v4.8.1": "187960fcbcee3c35565bb0d32a85abe09f232901b5b12d39b0098c8f31b14418"
+    },
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_common.F90": {
+     "sha256_pin": "0ffae3b6bcb9df60a83699dac3eac9a654883d55c32a53b424aad2bd5a08709b",
+     "sha256_v4.8.1": "0ffae3b6bcb9df60a83699dac3eac9a654883d55c32a53b424aad2bd5a08709b"
+    },
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90": {
+     "sha256_pin": "16f453f529c1fa235e63c1a8883c585fb64a4e81bd3c79cbad3eb372ee08c4e4",
+     "sha256_v4.8.1": "16f453f529c1fa235e63c1a8883c585fb64a4e81bd3c79cbad3eb372ee08c4e4"
+    },
+    "phys/module_surface_driver.F": {
+     "sha256_pin": "8eb9e3414d7acbfdb51395257a3f972c3b99c14f9f9bfac5d54836ab986c7f71",
+     "sha256_v4.8.1": "e2308f8e95007548040ec8249075dcacd1a05ed37dce262571a41ec056ad6ff3",
+     "delta": {
+      "changed": [
+       "mynn_seaice_wrapper",
+       "sfclay_seaice_wrapper",
+       "sfclayrev_seaice_wrapper"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "P13"
+     ]
+    }
+   }
   },
   "tools/pxsfclay_wrf461_oracle": {
    "family": "F4",

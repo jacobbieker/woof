@@ -1924,7 +1924,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 19,
+      "line": 33,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1940,7 +1940,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 20,
+      "line": 34,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1956,7 +1956,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 45,
+      "line": 65,
       "column": 12,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1972,7 +1972,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 47,
+      "line": 67,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1988,7 +1988,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 52,
+      "line": 72,
       "column": 17,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -2004,7 +2004,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 91,
+      "line": 112,
       "column": 19,
       "surface": "tests",
       "constructor": "compiler.compile_using_nvrtc",
@@ -7500,7 +7500,7 @@
     },
     {
       "file": "woof/core/health_ledger.py",
-      "line": 434,
+      "line": 435,
       "column": 38,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -7520,7 +7520,7 @@
     },
     {
       "file": "woof/core/health_ledger.py",
-      "line": 678,
+      "line": 679,
       "column": 28,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -7540,7 +7540,7 @@
     },
     {
       "file": "woof/core/health_ledger.py",
-      "line": 806,
+      "line": 807,
       "column": 24,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -8198,7 +8198,7 @@
     },
     {
       "file": "woof/core/mynnsfc_b66187f.py",
-      "line": 193,
+      "line": 195,
       "column": 20,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
@@ -9094,7 +9094,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 153,
+      "line": 161,
       "column": 17,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
@@ -9110,7 +9110,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 174,
+      "line": 182,
       "column": 17,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",

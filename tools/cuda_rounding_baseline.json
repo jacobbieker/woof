@@ -4789,7 +4789,7 @@
    },
    {
     "file": "woof/core/kernels/terrain_drag_gwdo480.cu",
-    "sha256": "1fe0f01ccf3b9258a403fb52ac2062f64bc23d7916fa8b234063bc1a42507fe6"
+    "sha256": "f93e667c526a492f4d30539131508501b798547c6b38faa23d6397ee75d7c2aa"
    },
    {
     "file": "woof/core/kernels/theta_m.cu",
@@ -5759,7 +5759,7 @@
    },
    {
     "file": "woof/core/health_ledger.py",
-    "sha256": "c6e663e9afb39f88ed22ead7b093287ce0fedc3b4d78c59c782e0d1771b7234d"
+    "sha256": "0702db2d6bd1e5de267f089837777c68b598c4b9fd66210ec053de008d759f35"
    },
    {
     "file": "woof/core/hub_wind_diag.py",
@@ -5823,7 +5823,7 @@
    },
    {
     "file": "woof/core/mynnsfc_b66187f.py",
-    "sha256": "5cbf460a0dd0029fca4d1cc1eee80af9c4573c414efa1cfcc019f163f44c6c1a"
+    "sha256": "91d74c3813313b8010f9d2057fa0898c5c6e5d2c566e4ee33fd64e3ec75b0e31"
    },
    {
     "file": "woof/core/nest_interp.py",
@@ -5915,7 +5915,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "9e1379a8b057d363aa45f6bebdb90585d02a5ae9c7f73945d8b67d04e9707f50"
+    "sha256": "bb05e7ddc50563650c5615463a39850ea4c0db4a79db7a7f1facfd2c9c701f1b"
    },
    {
     "file": "woof/core/refl.py",
@@ -5971,11 +5971,11 @@
    },
    {
     "file": "woof/core/sfire_atm.py",
-    "sha256": "df2613d869764ea53c4f735d41197b50426e37e7956e77d5a10ca54c585c75f5"
+    "sha256": "d8df592b4ee36d0b5d0ec8b18470a4eb75d55966d14e707018a6cedb575ff54d"
    },
    {
     "file": "woof/core/sfire_core.py",
-    "sha256": "a38740ac41ed3d83ee4507405007aacbb319ca2ea13f150e817a74953a42a883"
+    "sha256": "07ca3dcd6a64da3db23afaf3d35014e489b7cb3b4c70a2bc62849c8275d92ca2"
    },
    {
     "file": "woof/core/sfire_coupler.py",
@@ -6035,7 +6035,7 @@
    },
    {
     "file": "woof/core/terrain_drag.py",
-    "sha256": "e883708e9afa294064fb96fca4935a439df3c16b1341119bc71d82a6462ebf75"
+    "sha256": "02c0ced4632715c6e3cad4a5d8dfd0f2376fa6abf8f9ffd106d8ba74a2220f8f"
    },
    {
     "file": "woof/core/theta_m_physics.py",
@@ -11402,13 +11402,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "a225d3b13645f1c9b6e7d9be6455b3c1f53e5aa3b909eb5470ddba46b5deab49",
+    "sha256": "6074e01740cc8445dbed227b84c383e1f1191467c3c70210beeb8d96b4a0931a",
     "sites": {
-     "100": 218
+     "100": 220
     }
    },
    "native_differences": {
-    "sha256": "4c8c4fdeb7f519458d2023666628185646befa9ddeca9454aa098f0ae9e5b511",
+    "sha256": "3cdf388c6f5c9f8f23927cd4cfdf2602bf317c22ffd08477d09ac4dffe9fe818",
     "sites": {
      "100": 21
     }
@@ -11432,7 +11432,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "b713459f4aedaa2854cae52dd7b24ca72dfbb1ddb818549c7362ae3f4ff234cb"
+   "source_sha256": "bab6f0c5f15a5e747ce0b1fa5670078119f8d645de7ffd773676ebc1a48c2c39"
   },
   "composed:urban_bem": {
    "assessment": "static_diagnostic_only",

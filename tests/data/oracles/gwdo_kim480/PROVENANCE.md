@@ -82,3 +82,26 @@ Written 2026-11-09 by `tools/gwdo_kim_wrf480_oracle` (`make_inputs.py` and
 - `gwdo-kim480-wrf480-real-2023-12-11_06_00_00.npz` `b487f14578e71d0887852f58ca19e55e4d75bbc8c5d7cfb33a649ff0d6ec9aaf`
 - `gwdo-kim480-wrf480-real-2024-04-25_18_00_00.npz` `710954f0904c89982e2a1336cf5892aaf0aceda7a299fe2866af838d9315bb6a`
 - `gwdo-kim480-wrf480-real-2024-04-26_00_00_00.npz` `dcd0cd4af61478ccaf45613f6f20894a014805e28db68e914d95776d784747c7`
+
+## WRF v4.8.1 words (`gwdo-kim480-wrf481-*.npz`, 2026-12-03)
+
+These were produced by `tools/gwdo_kim_wrf480_oracle/build481.sh` on host B:
+
+- Build tree: the native WRF v4.8.1 serial tree (tag v4.8.1, e209f84a,
+  MMM-physics d524bc9b).
+- Toolchain: GNU Fortran 13.3.0, `-O2 -fno-fast-math -ffp-contract=off
+  -fno-tree-vectorize`.
+- Inputs: the `gwdo-kim480-inputs-*.npz` above, written to the driver's
+  stream layout with `write_inputs_bin`.
+- Check: the same script's 4.8.0 compile reproduced every
+  `gwdo-kim480-wrf480-*.npz` word.
+
+Output `.bin` sha256:
+
+- `gwdo-kim480-wrf481-L50.bin` `d8d4f1861601adb1650143b77cf698d0841a21abded20048d924caa3d5d889c7`
+- `gwdo-kim480-wrf481-L60top3.bin` `81f5cc2bcaabd69ffad06147472165bfd67d6624b0a3d9015f46be1c18f1f56b`
+- `gwdo-kim480-wrf481-L90.bin` `3816cb3469357f11abcf88a6932a26215f53c39b0446acf64181d1bbe49fbad0`
+- `gwdo-kim480-wrf481-real-2023-12-10_18_00_00.bin` `ebdb7b1266680234347b3c5db778542202d2706dbb2770315c326cce603507e0`
+- `gwdo-kim480-wrf481-real-2023-12-11_06_00_00.bin` `4d2d18012df8dd7e3f6994b85238b939ff583ec585d786a563fef282eac4febe`
+- `gwdo-kim480-wrf481-real-2024-04-25_18_00_00.bin` `d3f90c25972de388a94cc0c258d6f814e0df3788f0d8e730113d49375c8008f0`
+- `gwdo-kim480-wrf481-real-2024-04-26_00_00_00.bin` `d93faacad7233089a5da70df2a24dfe2b0cf62da24f698a5588020fad619ee9a`

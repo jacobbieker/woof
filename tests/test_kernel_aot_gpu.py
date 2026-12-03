@@ -3,15 +3,29 @@ import pytest
 
 pytestmark = pytest.mark.gpu
 
+_FACADE_REASON = ("needs real CuPy and NVRTC (the Metal and host backends front cupy "
+                  "with a facade that compiles no CUDA)")
+
+
+def _needs_real_nvrtc():
+    from woof.kernel_aot import _facade_backend
+    if _facade_backend():
+        pytest.skip(_FACADE_REASON)
+
 
 def test_real_cupy_bridge_preserves_template_name_mapping(tmp_path, monkeypatch):
+    _needs_real_nvrtc()
     import cupy as cp
     import numpy as np
     from cupy.cuda import compiler
     write = pytest.importorskip("woof.kernel_pack").write
     from woof.kernel_aot import Pack, capture_requests, compiler_identity, install, recipe
     from woof.kernel_aot_build import compile_entry
+    from woof.kernel_aot import ARCHITECTURES
 
+    if "sm_" + cp.cuda.Device().compute_capability not in ARCHITECTURES:
+        pytest.skip("a Pack serves only the shipped architectures %s; this card is sm_%s"
+                    % (", ".join(ARCHITECTURES), cp.cuda.Device().compute_capability))
     source = 'typedef unsigned int word; template<typename T> __global__ void aot_copy_template(const T* a, T* b) { b[threadIdx.x] = a[threadIdx.x]; }'
     names = ["aot_copy_template<unsigned int>"]
     options = ("--std=c++17", "--fmad=false")
@@ -40,6 +54,12 @@ def test_real_cupy_bridge_preserves_template_name_mapping(tmp_path, monkeypatch)
         return compile_original(text, *a, **kw)
     monkeypatch.setattr(compiler, "_compile_using_nvrtc_no_warning", count)
     monkeypatch.setenv("CUPY_CACHE_DIR", str(tmp_path / "empty-cupy"))
+    if hasattr(compiler, "_DiskKernelCacheBackend"):
+        # CuPy 14.2 picks its disk backend (and the directory) at import, so the
+        # environment variable alone would leave the user's cache in play and
+        # the changed-source compile below would be served from an earlier run.
+        monkeypatch.setattr(compiler, "_kernel_cache_backend",
+                            compiler._DiskKernelCacheBackend(str(tmp_path / "empty-cupy")))
     results = []
     words = np.array([1, 0x80000001, 0x7fc00001], dtype=np.uint32)
     first = cp.RawModule(code=source, options=options, name_expressions=names)
@@ -61,6 +81,7 @@ def test_real_cupy_bridge_preserves_template_name_mapping(tmp_path, monkeypatch)
 
 
 def test_direct_pack_keeps_both_numerical_modes_when_builder_defaults_fast(tmp_path, monkeypatch):
+    _needs_real_nvrtc()
     import cupy as cp
     import numpy as np
     from cupy.cuda import compiler

@@ -115,11 +115,18 @@ def read_inputs_bin(path) -> dict[str, np.ndarray]:
 read_outputs_bin = go.read_outputs_bin
 
 
-def load_fixture(name: str, directory=FIXTURE_DIR):
+def load_fixture(name: str, directory=FIXTURE_DIR, *,
+                 generation: str = "wrf_480"):
+    """The inputs and the referee's words for set ``name``: WRF v4.8.0's
+    (``generation="wrf_480"``) or WRF v4.8.1's (``"wrf_481"``, the same
+    inputs through the native v4.8.1 objects)."""
+    if generation not in ("wrf_480", "wrf_481"):
+        raise ValueError(f"no gwd_opt = 1 fixture for {generation!r}")
     directory = Path(directory)
     with np.load(directory / f"gwdo-kim480-inputs-{name}.npz") as f:
         inputs = {k: f[k] for k in f.files}
-    with np.load(directory / f"gwdo-kim480-wrf480-{name}.npz") as f:
+    tag = generation.replace("_", "")
+    with np.load(directory / f"gwdo-kim480-{tag}-{name}.npz") as f:
         wrf = {k: f[k] for k in f.files}
     return inputs, wrf
 
@@ -152,7 +159,7 @@ def run_gpu(inputs, *, gwdo_version: str = "wrf_480",
     oa = [row(inputs["oa"][m]) for m in range(4)]
     ol = [row(inputs["ol"][m]) for m in range(4)]
     if cases is None:
-        if gwdo_version == "wrf_480":
+        if gwdo_version != "wrf_471":
             cases = list(zip(inputs["dx"], inputs["dt"], inputs["dx_factor"],
                              inputs["if_nonhyd"]))
         else:

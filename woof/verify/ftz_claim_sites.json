@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1577,
+      "line": 1595,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -16321,7 +16321,7 @@
     },
     {
       "file": "tests/test_kernel_aot.py",
-      "line": 321,
+      "line": 328,
       "kind": "prose",
       "anchor": "# Native operation order protects aerosol numbers only (woof/core/kernels/no_ftz.py).",
       "anchor_sha256": "d01c996217e01297128033c7fdef10f3ab30d750da6f03488aca89d0756edb68",
@@ -17729,7 +17729,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1197,
+      "line": 1200,
       "kind": "prose",
       "anchor": "# NaNs, subnormals, division extremes, broadcasts and alias fallbacks.",
       "anchor_sha256": "1b0d625ba8d6bc1e98db90ae7b14aec3b184597d8343edb3656aae8e265f4ddd",
@@ -17740,7 +17740,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1345,
+      "line": 1348,
       "kind": "prose",
       "anchor": "# WRF column oracle at every non-FTZ word",
       "anchor_sha256": "3e0b346ebd3c9373d111fd292b13931a5c2794a4eb90d89d17d0da08eaddcd53",
@@ -17751,21 +17751,10 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1680,
+      "line": 1683,
       "kind": "prose",
       "anchor": "# ABS sign clearing includes negative zero, subnormals and signed NaNs;",
       "anchor_sha256": "2316c8314eaf19a4219ba9b29a5d5fe8a4c63479e275c556b00b09c1d0319d02",
-      "route": null,
-      "mechanism": null,
-      "asserted_token": null,
-      "attribution": "unattributed"
-    },
-    {
-      "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1806,
-      "kind": "prose",
-      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
-      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
@@ -17795,7 +17784,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1817,
+      "line": 1815,
       "kind": "prose",
       "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
       "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
@@ -17806,7 +17795,18 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 1819,
+      "line": 1820,
+      "kind": "prose",
+      "anchor": "# Selected Group A loader header from the delivered 58-sfclay-noftz-mynn-mm5-eta",
+      "anchor_sha256": "af71af75c23481d8516a7ad61f5d06630200538f9a10ee7d5b77655ca1f738eb",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_source_freeze_per_module.py",
+      "line": 1822,
       "kind": "prose",
       "anchor": "'surface_subnormal.cuh': '99d0aaf80b1de9e243c11cbdcebbb16198b76bd40c8207847d9284718f8021d4',",
       "anchor_sha256": "55f7e59c312ffb7b640f7e4aad2ed72ddae5b6424cba333511568e37c2fe0b80",
@@ -17817,7 +17817,7 @@
     },
     {
       "file": "tests/test_kernel_source_freeze_per_module.py",
-      "line": 2098,
+      "line": 2101,
       "kind": "prose",
       "anchor": "# WRF 4.8 water balance and the inherited source-scoped no-FTZ loader.",
       "anchor_sha256": "da8870c403912a185f3cfcf9234acb9ee838c784530fb527bddf8bad7038caa7",
@@ -61443,7 +61443,7 @@
     },
     {
       "file": "tools/wrf481_source/lanes-v4.8.1.json",
-      "line": 11688,
+      "line": 11737,
       "kind": "prose",
       "anchor": "\"tools/sfclay_noftz_check\": {",
       "anchor_sha256": "2ec2376b701bbc0bb06ef0e0b815530c8e6495cc5067ae643a8eed0ef1b8abdc",
@@ -61454,7 +61454,7 @@
     },
     {
       "file": "tools/wrf481_source/lanes.py",
-      "line": 197,
+      "line": 198,
       "kind": "prose",
       "anchor": "\"tools/sfclay_noftz_check\": \"4.6.1\",",
       "anchor_sha256": "4598fc2c4779bfa689983b01d4fb20eee7cf023fec98499dc7b09d40920e51be",
@@ -70947,7 +70947,7 @@
     },
     {
       "file": "woof/core/kernels/terrain_drag_gwdo480.cu",
-      "line": 33,
+      "line": 38,
       "kind": "prose",
       "anchor": "// conventions of terrain_drag.cu (-fmad=false, --ftz=false, glibc powf and",
       "anchor_sha256": "742a6fb5d29edca5fee3af312c490a5c0959e1a0be303c908a5d6f2dad1cbb84",
@@ -71827,7 +71827,7 @@
     },
     {
       "file": "woof/core/mynnsfc_b66187f.py",
-      "line": 174,
+      "line": 176,
       "kind": "prose",
       "anchor": "OPTIONS = (\"-std=c++17\", \"--ftz=false\", \"--prec-div=true\", \"--prec-sqrt=true\",",
       "anchor_sha256": "0041cba0ca07b918b977d3b156337e209f4a79ed0fddadaedb74325b79eb17e6",
@@ -73378,7 +73378,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 81,
+      "line": 89,
       "kind": "prose",
       "anchor": "MODULE_OPTIONS = (\"-std=c++17\", \"-fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "c30ac01b3b1fb235ffdad22b68007fb748846a4736f53bf04335b4e1df8e7579",
@@ -73389,7 +73389,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 131,
+      "line": 139,
       "kind": "prose",
       "anchor": "\"\"\"NVRTC directly, -fmad=false and --ftz=false, one module per device.",
       "anchor_sha256": "3ef3658ecef4e4b038ee0bf8d412a90853ea9e7733b6d1165373d3c5fa94b2b2",
@@ -73400,7 +73400,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 133,
+      "line": 141,
       "kind": "prose",
       "anchor": "Not ``cupy.RawModule``: CuPy appends ``-ftz=true`` after the caller's",
       "anchor_sha256": "b604e9fae4918db4b535fb424b1bed410a8c7ee427c1a6aa61d2cf2252f2a9ae",
@@ -73411,7 +73411,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 134,
+      "line": 142,
       "kind": "prose",
       "anchor": "options and NVRTC honours the last one, so ``--ftz=false`` would be",
       "anchor_sha256": "292eb42f031f5bb3cd724e533de2c7a599ac9137c96cab8178a57b71f99e9bc4",
@@ -73422,7 +73422,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 137,
+      "line": 145,
       "kind": "prose",
       "anchor": "subnormal result came back 0 on both cards, and on sm_120 ``x / 10.0f``",
       "anchor_sha256": "b51bbe402fc117857fef6385b4e83dcb622cd630b9dda9e29aa391e070d68153",
@@ -73433,7 +73433,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 141,
+      "line": 149,
       "kind": "prose",
       "anchor": "tendencies (``gwdo_gsl_column``) are subnormal well inside the column",
       "anchor_sha256": "97e065c978d459d779d978af48e13af345e778ce9f9ec853ec8a16537d198dfc",
@@ -73444,7 +73444,7 @@
     },
     {
       "file": "woof/core/terrain_drag.py",
-      "line": 165,
+      "line": 173,
       "kind": "prose",
       "anchor": "unit (NVRTC directly, -fmad=false and --ftz=false, one per device).\"\"\"",
       "anchor_sha256": "959d94dcf0128d4a4870159bb4f1b3f1aca08aaa1f8c171d7e352433cc13a628",

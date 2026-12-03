@@ -106,8 +106,10 @@ SEAICE_STATE = ('chs2', 'chs', 'cpm', 'cqs2', 'flhc', 'flqc', 'hfx', 'lh',
 
 #: The ``mynn_sfclay_variant`` each ``wrf_reference`` pin resolves to:
 #: "4.7.1" is today's engine (WRF v4.6.1 module_sf_mynn.F, unchanged in
-#: 4.7.1), "4.8.0" this module.
-MYNN_SFCLAY_BY_WRF_REFERENCE = {"4.7.1": "wrf_461", "4.8.0": "mynnsfc_b66187f"}
+#: 4.7.1), "4.8.0" and "4.8.1" this module (WRF 4.8.1 carries the same
+#: MYNN-SFC submodule commit, b66187f5).
+MYNN_SFCLAY_BY_WRF_REFERENCE = {"4.7.1": "wrf_461", "4.8.0": "mynnsfc_b66187f",
+                                "4.8.1": "mynnsfc_b66187f"}
 
 LAND_OPTIONS = (0, 1, 3)
 WATER_OPTIONS = (0, 1, 2, 3, 4, 5)
