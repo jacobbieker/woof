@@ -6353,7 +6353,7 @@ class PhysicsDriver:
         # surface layer's U10/V10 as WRF's intent(inout) u10/v10 does.
         # Passed ONLY when topo_wind is on, so every other call is arm A.
         drag = self.terrain_drag
-        if getattr(cfg, "shinhong_version", "wrf_461") == "wrf_480":
+        if getattr(cfg, "shinhong_version", "wrf_461") != "wrf_461":
             self._run_shinhong_480(atmosphere, cfg, e_sgs, drag)
             return
         topo_kw = {}
@@ -6422,7 +6422,7 @@ class PhysicsDriver:
 
     def _run_shinhong_480(self, atmosphere: Mapping[str, cp.ndarray],
                           cfg: RunConfig, e_sgs: cp.ndarray, drag) -> None:
-        """WRF 4.8.0 Shin-Hong (physics_mmm bl_shinhong.F90).
+        """WRF 4.8.0/4.8.1 Shin-Hong (physics_mmm bl_shinhong.F90).
 
         The seam is the 4.6.1 generation's (_run_shinhong) with WRF 4.8.0's
         call (module_pbl_driver.F:1328-1365): ``dx`` is dx2d (= dx), the
@@ -6451,6 +6451,7 @@ class PhysicsDriver:
             nonlocal_flux=cfg.shinhong_nonlocal_flux,
             scu_mixing=cfg.shinhong_scu_mixing,
             ke_dissipation=cfg.shinhong_ke_dissipation,
+            generation=cfg.shinhong_version,
             topo=topo)
         invalid = invalid_shinhong480_outputs(
             out, self.state.scratch(
