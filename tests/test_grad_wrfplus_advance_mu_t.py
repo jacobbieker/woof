@@ -49,12 +49,13 @@ def _run(backend, body, tmp_path, extra_env=None):
         "def run_ad(g, tr, sa, adj=None):\n"
         "    sa = {n: sa[n].copy() for n in A.MT_STATE}\n"
         "    if adj is None:\n"
-        "        adj = {n: cp.zeros_like(tr[n]) for n in A.MT_ACTIVE}\n"
+        "        adj = {n: cp.zeros_like(tr[n]) for n in A.mt_active(g)}\n"
         "    A.advance_mu_t_ad(sa, tr, adj, g)\n"
         "    return sa, adj\n"
         "def dev(d):\n"
         "    return {k: cp.asarray(v) for k, v in d.items()}\n"
-        "NAMES = A.MT_STATE + A.MT_ACTIVE\n")
+        "def names(g):\n"
+        "    return A.MT_STATE + A.mt_active(g)\n")
     script = prelude + body + "\nprint('RESULT ' + json.dumps(out))\n"
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
                           env=env, timeout=1800)
@@ -70,7 +71,11 @@ CONFIGS = [dict(), dict(spec_zone=1, **O), dict(spec_zone=2, write_mudf=0, **O),
            dict(open_x=1), dict(mapped=1, spec_zone=1, **O),
            dict(spec_zone=1, open_y=1), dict(nz=3, ny=1, nx=1),
            dict(nz=3, ny=2, nx=3, open_x=1), dict(nz=3, ny=1, nx=1, **O),
-           dict(nz=19, ny=5, nx=4, mapped=1, spec_zone=1, exact_frame=0, **O)]
+           dict(nz=19, ny=5, nx=4, mapped=1, spec_zone=1, exact_frame=0, **O),
+           # WRF 4.8.1's mass update: the held MU relaxation (an active
+           # input), and the zero third term without lateral relaxation
+           dict(spec_zone=1, mu_relax=1, **O), dict(mapped=1, spec_zone=2, mu_relax=1, **O),
+           dict(mu_relax=2), dict(spec_zone=1, write_mudf=0, mu_relax=1, **O)]
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -85,11 +90,12 @@ for dtn in {dtypes!r}:
         for hybrid in (False, True):
             g = C.mt_geometry(**over)
             tr = dev(C.mt_trajectory(g, 11 + i, dt, hybrid=hybrid))
+            NAMES = names(g)
             def tl(dx):
                 return [run_tl(g, tr, dict(zip(NAMES, dx)), False)[1][n] for n in A.MT_STATE]
             def ad(dy):
                 sa, adj = run_ad(g, tr, dict(zip(A.MT_STATE, dy)))
-                return [sa[n] for n in A.MT_STATE] + [adj[n] for n in A.MT_ACTIVE]
+                return [sa[n] for n in A.MT_STATE] + [adj[n] for n in A.mt_active(g)]
             p = dev(C.mt_perturbation(g, 100 + i, dt))
             q = dev(C.mt_perturbation(g, 200 + i, dt))
             out[f"{{dtn}}/{{i}}/{{hybrid}}"] = K.dot_product(
@@ -114,8 +120,8 @@ for i, over in enumerate({CONFIGS!r}):
     q = dev(C.mt_perturbation(g, 500 + i, dt))
     s = dev(C.mt_perturbation(g, 600 + i, dt))
     _, zero = run_ad(g, tr, q)
-    _, adj = run_ad(g, tr, q, {{n: s[n].copy() for n in A.MT_ACTIVE}})
-    for n in A.MT_ACTIVE:
+    _, adj = run_ad(g, tr, q, {{n: s[n].copy() for n in A.mt_active(g)}})
+    for n in A.mt_active(g):
         want = cp.asnumpy(s[n]).astype(np.float64) + cp.asnumpy(zero[n])
         got = cp.asnumpy(adj[n]).astype(np.float64)
         scale = max(float(np.abs(want).max()), 1e-300)
@@ -134,6 +140,7 @@ for i, over in enumerate({CONFIGS!r}):
     g = C.mt_geometry(**over)
     tr = dev(C.mt_trajectory(g, 31 + i, np.float64, hybrid=bool(i % 2)))
     p = dev(C.mt_perturbation(g, 300 + i, np.float64))
+    NAMES = names(g)
     def model(xs):
         t = dict(tr); t.update(dict(zip(NAMES, xs)))
         zero = {{n: cp.zeros_like(t[n]) for n in NAMES}}
@@ -206,12 +213,12 @@ f32, i32 = np.float32, np.int32
 for i, over in enumerate({CONFIGS!r}):
     g = C.mt_geometry(**over)
     tr = dev(C.mt_trajectory(g, 41 + i, f32, hybrid=bool(i % 2)))
-    zero = {{n: cp.zeros_like(tr[n]) for n in NAMES}}
+    zero = {{n: cp.zeros_like(tr[n]) for n in names(g)}}
     st, _ = run_tl(g, tr, zero, True)
     T = {{n: tr[n].copy() for n in A.MT_STATE}}
     msf = (tr["msft"], tr["msfu"], tr["msfv"]) if g.mapped else ()
     args = (tr["u_pp"], tr["v_pp"], tr["u"], tr["v"], tr["mup"], T["mu_pp"], T["mu_old"],
-            tr["rmu_t"], cp.zeros_like(tr["rmu_t"]), i32(0), T["mudf"], i32(g.write_mudf), tr["thp"], tr["thp"], T["th_pp"],
+            tr["rmu_t"], tr.get("rmu_relax", cp.zeros_like(tr["rmu_t"])), i32(g.mu_relax), T["mudf"], i32(g.write_mudf), tr["thp"], tr["thp"], T["th_pp"],
             T["th_old"], tr["rth_t"], T["ww_pp"], tr["ww_ref"], tr["p_pp"], T["p_old"],
             tr["dnw"], tr["rdnw"], tr["fnm"], tr["fnp"], tr["c1h"], tr["c2h"], tr["mub2d"],
             *msf, f32(g.rdx), f32(g.rdy), f32(g.dtau), i32(1), i32(g.nz), i32(g.ny),

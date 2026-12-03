@@ -90,7 +90,8 @@ refused.
 ```toml
 [shared]
 chem_sets = "gocart_primary,anthro_pm"
-chem_sources = "edgar-v81"
+# chem_sources = "edgar-v81"   # the default for anthro_pm; name another
+#                              # inventory here to use it instead
 ```
 
 `anthro_pm` carries GOCART's unspeciated PM rows, `P25` (fine) and `P10`
@@ -105,8 +106,17 @@ anthropogenic emissions through WRF-Chem's `emiss_opt = 6` arithmetic:
 `edgar-v81` (EDGAR v8.1 air pollutants, 2022 annual totals at 0.1 deg,
 CC-BY-4.0, downloaded once and checksum-pinned) or the download-free
 `synthetic-anthro` (analytic plumes for tests; not an inventory). Enable
-one: two for the same rows are refused. Emissions are annual means with no
-diurnal, weekly or monthly profile, released into the lowest model level.
+one: two for the same rows are refused. EDGAR is the default: an
+`anthro_pm` run whose `chem_sources` names no inventory gets `edgar-v81`
+added (the resolved list is what the run's receipt records); naming any
+inventory, `synthetic-anthro` included, keeps the default out.
+`gocart_primary` alone takes no anthropogenic BC/OC unless an inventory is
+named. The inventory is remapped to the model's mass points bilinearly;
+where a model cell is larger than half an inventory cell the frame is the
+mean over the cell's footprint (an n x n lattice of bilinear samples), so
+a city between coarse model points keeps its mass. Emissions are annual
+means with no diurnal, weekly or monthly profile, released into the lowest
+model level.
 `P25` takes WRF's background value (1 ug/kg) at inflow edges; no
 start-state source fills it, so it spins up from the emissions. Add
 `smoke` for fire PM2.5 and `dust_opt`/`seas_opt` for dust and sea salt.
@@ -274,6 +284,49 @@ the OpenAQ archive and scores the model's lowest level against it.
   ug m-3 to ppb conversion is only as good as the assumed T and p; a model
   cell is not a point monitor, so urban sites read higher than the cell.
   Coverage depends on what each provider has pushed to the archive.
+
+## PurpleAir observations
+
+`woof.verify.obs.purpleair` (Python API, opt-in) reads PurpleAir sensor
+history for PM2.5 and feeds the same `match_to_model` / `score_pairs` as the
+OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
+
+- **Access and key.** The PurpleAir API (`api.purpleair.com/v1`) needs a read
+  key (develop.purpleair.com); there is no anonymous route. woof reads it only
+  from `$PURPLEAIR_API_KEY` or the first line of `~/.config/woof/purpleair.key`
+  (`$XDG_CONFIG_HOME` honoured, `$WOOF_PURPLEAIR_KEY_FILE` overrides), never
+  from the repository, and refuses naming both places when none is set. Network
+  calls also need `WOOF_PURPLEAIR_NETWORK=1`; tests inject a fetcher and never
+  touch the network.
+- **Cost and terms.** Billing is in points (a new key starts with one million;
+  about 3 points per hourly row for the three fields woof requests, so roughly
+  26k points per sensor-year; history is one sensor per request, about two
+  weeks per request at 60 min). PurpleAir requires attribution, does not allow
+  redistributing raw data, and public or commercial use of results can need
+  its permission (the full Terms of Service control; checked 2026-12-03). Raw
+  responses are cached under `$WOOF_PURPLEAIR_CACHE`, else
+  `~/.cache/woof/purpleair`, outside the repository, and no PurpleAir data or
+  sensor id is committed.
+- **Sensors.** Pass indexes, or `select_sensors(bbox=(south, west, north, east))`
+  for one `/v1/sensors` query (outdoor sensors that reported within `max_age_s`, default a week; pass 0 for a past window).
+- **Screens and hourly means.** Rows give PM2.5 cf_1 for channels A and B,
+  humidity and temperature. A and B are averaged per hour (label as the OpenAQ
+  reader: hour-ending by default), then the hour is dropped when A and B
+  differ by more than 5 ug m-3 and by more than 61 % (Barkjohn et al. 2021,
+  applied to hourly rather than 24 h means). Negative, missing and
+  out-of-range values are dropped and counted in a `ReadReport`. The row time
+  is assumed to be the start of the averaging period (`stamp="start"`, not
+  verified against live data; 10 minute rows make it immaterial).
+- **Humidity correction.** `correction="epa_extended"` (default) is the EPA
+  AirNow Fire and Smoke Map version of Barkjohn et al. 2022 (Sensors 22, 9669):
+  `0.52 PAcf_1 - 0.086 RH + 5.75` up to 343 ug m-3, then
+  `0.46 PAcf_1 + 3.93e-4 PAcf_1^2 + 2.97` (coefficients from the EPA slides;
+  discontinuous at 343 by design). `"epa2021"` is Barkjohn et al. 2021
+  (AMT 14, 4617, Eq. 10): `0.524 PAcf_1 - 0.0862 RH + 5.75`. `"none"` keeps raw
+  cf_1. Fitted on US PA-II sensors; negative corrected values clip to 0 and
+  are counted.
+- **Limitations.** Low-cost sensors in the model cell comparison; the
+  correction is US-fitted; the three-piece cf_atm blend is not implemented.
 
 ## What it is not
 

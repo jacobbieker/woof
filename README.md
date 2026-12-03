@@ -477,8 +477,11 @@ Notes on the 1.1.7 sync:
   The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
   arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
   the inventory); the key-free `anthro_pm` set adds them to
-  `gocart_primary` and `smoke` for urban PM2.5 (annual means, no time
-  profile; plan: [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
+  `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
+  when `chem_sources` names no inventory. Inventory frames are averaged over
+  each model cell's footprint when the cell is larger than half an
+  inventory cell (annual means, no time profile; plan:
+  [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
   multimode aerosol activation uses a solver, both written clean-room from
@@ -505,7 +508,10 @@ Notes on the 1.1.7 sync:
   `variables` list; the default scored variables are unchanged.
   `woof.verify.obs.openaq` adds opt-in OpenAQ archive observations (PM and
   O3/NO2/SO2/CO, caller-supplied location ids, no API key) with bias, MAE, RMSE,
-  correlation and 24 h exceedance hit rate; see
+  correlation and 24 h exceedance hit rate. `woof.verify.obs.purpleair` adds
+  opt-in PurpleAir PM2.5 (read key from env or `~/.config/woof/purpleair.key`,
+  A/B screen, optional EPA humidity correction; data stays out of the repo,
+  PurpleAir attribution and terms apply); see
   [docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md).
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
@@ -994,6 +1000,12 @@ Notes on the 1.1.7 sync:
   already read the boundary column there. The new lane
   `tools/wrf481_dycore_confirm` is word-exact in exact mode against native
   4.8.1 and 4.7.1 on CUDA and Metal.
+  The WRFPLUS TL/AD (`woof.grad.wrfplus`, the 4D-Var window) follows both
+  generations: at `"wrf_481"` it linearises the held relaxation row and its
+  add in every stage's mass update. WRFPLUS 4.8.1 did not update its own
+  `advance_mu_t` TL/AD, so this is the derivative of woof's primal, not a
+  WRFPLUS 4.8.1 replay. Its float base matches the strict primal word for
+  word in both generations.
   The 4.8.1 diffusion changes R2 and R3 are in. Under diff_opt 1, the v
   row of the horizontal mixing now carries the mass term, as u already did.
   Under km_opt 5 (SMS-3DTKE), three fixes apply: the downward free-atmosphere
@@ -1168,6 +1180,22 @@ Notes on the 1.1.7 sync:
   both modes. Stock 4.8.1 never turns on the scheme's effective radii, and
   neither does WOOF; the launcher can write them for the oracle
   (`has_req`), which matches native 4.8.1 too.
+  The WRF-Chem changes (4.8.0 C1, 4.8.1 C4-C7) are in. `chem_prep_version
+  = "wrf_480"`, the new default, gives chem the dry density `1/alt`, as in
+  WRF 4.8.0 and 4.8.1. `"wrf_471"` keeps the moist `(1/alt)*(1+qv)` of
+  4.6.1 and 4.7.1, and namelists from those releases select it. The key is
+  read only where chem runs. C4 (temperature from dry theta under
+  `use_theta_m`) was already WOOF's arithmetic. C5 (core-shell LW dust),
+  C6 (Grell convective transport) and C7 (volcanic emissions, HCl/CH3Cl
+  guards) sit in paths WOOF does not run. chem_prep is word-exact against
+  a byte-unmodified 4.8.1 build (`tools/chem_wrf481_oracle`) in exact mode
+  on CUDA and Metal. WRFDA 4.8.1's 3D-Var reproduces 4.7.1's
+  tutorial word for word: every diagnostic file and all 173 analysis
+  variables match (`tools/wrfda_oracle/wrf481-3dvar-identity.json`). So
+  the 3D-Var port, graded against 4.7.1, carries. The WRFPLUS TL/AD lane
+  re-pins: 4.8.1 leaves every TL/AD routine it runs unchanged. 4D-Var
+  stays on 4.7.1. Its nonlinear model picks up the 4.8.1 `advance_mu_t`
+  change, but WRFPLUS 4.8.1's tangent-linear and adjoint code does not.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
@@ -1817,6 +1845,12 @@ Notes on the 1.1.7 sync:
   from 8.3 to 4.6 ms; one forecast hour integrates in 44-47 s instead of
   50-57 s, with byte-identical history.
   `WOOF_METAL_GFK_FAST=0` restores the binary64-only path.
+  MYNN's own copies of the same routines (`mynn_libm.cuh`, used by the MYNN
+  surface layer, the MYNN PBL and k-epsilon) now take the same shortcuts.
+  They are graded with `tools/metal_gfk_fast_grade.py --family mynn`, and
+  their words are identical with the shortcut on and off. The MYNN surface
+  layer on Metal (24,320 columns) drops from 3.6 to 2.0 ms (wrf_461) and
+  from 3.3 to 2.2 ms (gsl_wrf39).
   The Metal facade's `ReductionKernel` folded each output on one thread.
   An exact, order-free and idempotent fold (`a | b`, `a || b`, `a & b`,
   `a && b`, a concrete reduce type and an `out = a` post-map) over 4096

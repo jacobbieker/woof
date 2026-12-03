@@ -152,3 +152,29 @@ SORGAM or a GOCART-2G-style scheme (licence check first).
 3. Global fires (G6): GBBEPx (NOAA, no key) or GFAS (CAMS, ADS key).
 4. Temporal profiles: EDGAR's published profiles (CC-BY-4.0) or a generic
    documented profile.
+
+## 6. Round 2 (user decisions 2026-12-03)
+
+The section 5 questions are answered:
+
+1. Anthropogenic inventory: EDGAR (JRC, CC BY 4.0) is the default; CAMS-GLOB-ANT
+   (and CAMS-REG-ANT over Europe) through ECCAD is an opt-in. ECCAD needs a
+   registered account, read from the environment or the user's config only,
+   never from the repository; a missing credential is refused by name.
+2. OpenAQ: no API key; the archive route stays.
+3. PurpleAir: its terms are acceptable for the user's use; add it as an
+   observation source (data stays out of the repository).
+4. Fire emissions: GBBEPx (NOAA, no account) is the default fire source,
+   with a plume-rise treatment because it carries no injection height;
+   GFAS (CAMS via the Atmosphere Data Store, injection heights, a long
+   consistent archive) is the recommended opt-in.
+5. Temporal profiles: yes, diurnal, day-of-week and (for annual
+   inventories) monthly profiles by sector, in local time.
+
+PRs, one item each: R2.1 EDGAR as the `anthro_pm` default (a source `role`
+with `default_for_sets`, resolved into `chem_sources` by `RunConfig`) and a
+footprint-mean remap for model cells larger than the inventory's; R2.2
+CAMS-GLOB-ANT / CAMS-REG-ANT opt-in; R2.3 temporal profiles; R2.4 GBBEPx
+reader with plume rise (default fire source); R2.5 GFAS opt-in with its
+injection heights; R2.6 PurpleAir reader with the optional US EPA humidity
+correction.
