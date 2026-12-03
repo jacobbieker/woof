@@ -106,6 +106,24 @@ The routine corpus and six-pass fire model do not establish full coupled
 atmospheric agreement or observed perimeter skill. Those require the
 separate compiled ideal case and real-data runs.
 
+## WRF 4.8.1
+
+`SFIRE_WRF_RELEASE=4.8.1` checks a WRF v4.8.1 tree against
+`SOURCES-v4.8.1.sha256`. Of the pinned files only `module_fr_fire_core.F`
+(change P15: `fire_upwind_split = 1` takes a negative x wind's upwind
+difference from `diffRx`, where 4.7.1 read `diffRy`) and `registry.fire`
+(a `WRF_CFBM` package, compiled out) differ. Built in the same container
+(wrf-oracle:u2404, gfortran 13.3), the 4.8.1 routine corpus is
+word-identical to the 4.7.1 one (688,128 words, 0 different).
+`correct_regime_sources.py` leaves a 4.8.1 core as it is for the split
+term, so the 4.8.1 corrected regime sources are byte-identical to the 4.7.1
+ones: the split correction was 4.8.1's own fix. The 4.7.1/4.8.0 split
+arithmetic has never been reproduced by the device kernel.
+
+```sh
+SFIRE_WRF_RELEASE=4.8.1 bash tools/sfire_wrf471_oracle/build_regimes.sh WRF481_ROOT LANE_ROOT
+```
+
 ## Strict and default regime verdict
 
 `regime_receipt.py` fails with exit 1 if a required regime, field, source

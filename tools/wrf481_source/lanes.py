@@ -214,7 +214,39 @@ F4_LANES = {
 }
 
 #: Every ledger lane, with its family.
-FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES}
+#: The F7 lanes (wind farm, lightning, fire, diagnostics, time series, FDDA
+#: and the hex diagnostics) of WRF-4.8.0-PLAN.md, as that table lists them,
+#: but for solar_diag_wrf471_oracle, which F6 already holds.  4.8.1 changes
+#: one F7 routine: module_fr_fire_core.F's fire_upwind_split = 1 x upwind
+#: (P15, ported in P7).
+F7_LANES = {
+    "components/hex/tools/acc_wrf471_oracle": "4.7.1",
+    "components/hex/tools/afwa_wrf471_oracle": "4.7.1",
+    "components/hex/tools/plevel_wrf471_oracle": "4.7.1",
+    "tools/clwrf_wrf461_oracle": "4.6.1",
+    "tools/diag_wrf471_oracle": "4.7.1",
+    "tools/dyn_lightning_480_replay.py": "4.8.0",
+    "tools/dyn_lightning_480_timing.py": "4.8.0",
+    "tools/fddaobs_wrf471_oracle": "4.7.1",
+    "tools/fire_ros_wrf471_oracle": "4.7.1",
+    "tools/lightning_wrf461_oracle": "4.6.1",
+    "tools/sfire_coupled_ideal": "4.7.1",
+    # Builds against 4.8.1 as well since P7 (SFIRE_WRF_RELEASE=4.8.1, P15).
+    "tools/sfire_wrf471_oracle": "4.8.1",
+    "tools/surface_diagnostics_wrf461_oracle": "4.6.1",
+    "tools/tslist_bridge": "4.7.1",
+    "tools/tslist_wrf471_oracle": "4.7.1",
+    "tools/wind_legacy_wrf35_oracle": "4.7.1",
+    "tools/wind_mav_wrf471_oracle": "4.7.1",
+    "tools/windfarm_fitch_wrf471_oracle": "4.7.1",
+    "tools/windfarm_layout_wrf471_oracle": "4.7.1",
+    "tools/windfarm_reader_wrf471_oracle": "4.7.1",
+    "tools/wrf_cpl_wrf461_oracle": "4.6.1",
+    "tools/wrf_exact_diagnostics_oracle.py": "4.7.1",
+}
+
+FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES,
+            "F7": F7_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
@@ -437,6 +469,12 @@ BUILT_481 = {
                                    "wrf481) built against the strict 4.8.1 "
                                    "wrf.exe's own module_bl_boulac object, beside "
                                    "the 4.6.1 one (P5a, P1)",
+    "tools/sfire_wrf471_oracle": "builds against byte-unmodified WRF 4.8.1 "
+                                  "(SFIRE_WRF_RELEASE=4.8.1, SOURCES-v4.8.1.sha256): "
+                                  "the routine corpus is word-identical to 4.7.1's, "
+                                  "and the regime corpus compiles 4.8.1's own "
+                                  "fire_upwind_split = 1 x upwind, which the 4.7.1 "
+                                  "regimes carried as a correction (P7, P15)",
     "tools/keps_wrf471_oracle": "a WRF 4.8.1 record (tests/data/oracles/keps481, "
                                  "wrf481.sh) from byte-unmodified 4.8.1 "
                                  "module_bl_keps.F beside the 4.7.1 one (P5a, P2)",
