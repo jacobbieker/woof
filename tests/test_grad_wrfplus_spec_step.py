@@ -49,7 +49,12 @@ CASES = [(2, 1, 0, 0.0, HOUR, 0), (0, 3, 0, 0.0, HOUR, 0), (2, 2, 1, 3.0, HOUR, 
          (2, 1, 0, 0.0, HOUR, 2), (0, 2, 1, 3.0, HOUR, 2)]
 
 
-def _run(backend, body, tmp_path):
+#: mu_relax_generation: WRF 4.8.1's held MU relaxation (the default) and
+#: WRF 4.7.1's stage-1 fold into mu_tend.
+GENS = ["wrf_481", "wrf_471"]
+
+
+def _run(backend, body, tmp_path, gen="wrf_481"):
     env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT),
                WOOF_HOST_CACHE=str(tmp_path / "hostcache"), WOOF_HOST_THREADS="4", **STRICT)
     prelude = (
@@ -62,12 +67,12 @@ def _run(backend, body, tmp_path):
         "from woof.grad.wrfplus import model as M, window as W, _checks as K\n"
         "import woof.ingest.lateral_bc as LBC\n"
         "out = {}\n"
+        f"GEN = {gen!r}\n"
         "def build(warm=2, msf=0, shift=0.0, nx=20, ny=18, nz=8, relax=4, hill=400.0,\n"
         "          times=(0.0, 3600.0), attach=True, moist=0, drop=(), **over):\n"
         "    if moist:\n"
         "        over.update(moist=True, moist_adv_opt=int(moist == 2))\n"
-        "    over.setdefault('mu_relax_generation', 'wrf_471')\n"
-        "    over.setdefault('diffusion_generation', 'wrf_471')\n"
+        "    over.setdefault('mu_relax_generation', GEN)\n"
         "    cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, specified=True,\n"
         "                        spec_zone=1, relax_zone=relax, spec_bdy_width=relax + 1, **over)\n"
         "    jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing='ij')\n"
@@ -165,14 +170,15 @@ def _run(backend, body, tmp_path):
     return json.loads(line[len("RESULT "):])
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_specified_step_reproduces_strict_primal_words(backend, tmp_path):
+def test_specified_step_reproduces_strict_primal_words(backend, gen, tmp_path):
     """The binary32 base is dycore.step's strict specified step word for
     word on every input (the carried halo included) and the scratch the
     next step reads; and dropping any part of the binding (the fold,
     spec_bdy_final, advance_specified_phi_w, the stage rows, the halo
     operand with the halo off the ring) moves words, so the cases
-    exercise each."""
+    exercise each; at wrf_481 dropping the held mu row moves words too."""
     out = _run(backend, f'''
 for i, (warm, nstep, msf, shift, times, moist) in enumerate({CASES!r}):
     cfg, state = build(warm, msf, shift, times=times, moist=moist)
@@ -204,9 +210,14 @@ def drop(g, part):
         return R(g, stages=tuple(R(s, qv_capture=None) for s in g.stages))
     if part == "flow":
         return R(g, stages=tuple(R(s, flow=None) for s in g.stages))
+    if part == "mu_held":   # WRF 4.8.1's held MU relaxation row
+        return R(g, stages=tuple(R(s, lbc=tuple(r for r in s.lbc
+                                               if not (r[0] == "mu" and r[1].held_compute)))
+                                 for s in g.stages))
     s0 = g.stages[0]
     return R(g, stages=(R(s0, rsp=R(s0.rsp, halo=0)),) + g.stages[1:])
-for part in ("fold", "final", "sph", "rows", "halo", "qv_final", "qv_capture", "flow"):
+for part in ("fold", "final", "sph", "rows", "halo", "qv_final", "qv_capture", "flow") + (
+        ("mu_held",) if GEN == "wrf_481" else ()):
     cfg, state = build(2, 0, 3.0, moist=int(part in ("qv_final", "qv_capture", "flow")))
     g = drop(M.step_geometries(state, cfg, 1)[0], part)
     x = M.run_state(state, cfg, np.float32)
@@ -216,9 +227,9 @@ for part in ("fold", "final", "sph", "rows", "halo", "qv_final", "qv_capture", "
     out["drop/" + part] = sum(int((cp.asnumpy(x[n]).view(np.uint32)
                                    != cp.asnumpy(y[n]).view(np.uint32)).sum())
                               for n in M.step_inputs(g))
-''', tmp_path)
+''', tmp_path, gen)
     drops = {k: out.pop(k) for k in list(out) if k.startswith("drop/")}
-    assert len(drops) == 8 and all(drops.values()), drops
+    assert len(drops) == 8 + (gen == "wrf_481") and all(drops.values()), drops
     # the step inputs (the 11 periodic ones and the halo) and 4 scratch,
     # and on a moist state the species and two sumflux accumulators
     assert len(out) == len(CASES) * (11 + 1 + 4) + sum(bool(c[5]) for c in CASES) * (3 + 2)
@@ -226,8 +237,9 @@ for part in ("fold", "final", "sph", "rows", "halo", "qv_final", "qv_capture", "
     assert not bad, bad
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_specified_step_dot_product(backend, tmp_path):
+def test_specified_step_dot_product(backend, gen, tmp_path):
     """<(T - I) dx, dy> == <dx, (T - I)^T dy>, dx over the step's inputs
     (the halo included) and the boundary tables, dy over the inputs:
     1e-12 in binary64, 1e-5 (terms-scaled) in binary32; and in binary64
@@ -262,7 +274,7 @@ for dtn in {dtypes!r}:
                     continue
                 d = run_tl(x0, [n], [e], geoms)[1]
                 out[f"table/{{n}}"] = [K.inner([d[m] for m in IN], q), K.inner([e], [a[n]])]
-''', tmp_path)
+''', tmp_path, gen)
     tables = {k: out.pop(k) for k in list(out) if k.startswith("table/")}
     assert len(out) == len(CASES) * (1 if backend == "mlx" else 2)
     for key, rel in out.items():
@@ -275,8 +287,9 @@ for dtn in {dtypes!r}:
             assert abs(lhs - rhs) <= 1e-12 * max(abs(lhs), abs(rhs)), (key, lhs, rhs)
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_specified_base_only_step_is_the_joint_base(backend, tmp_path):
+def test_specified_base_only_step_is_the_joint_base(backend, gen, tmp_path):
     """step_base advances the specified base to the joint TL build's words
     and tapes the same snapshots."""
     dtypes = ["float32"] if backend == "mlx" else ["float64", "float32"]
@@ -300,14 +313,15 @@ for dtn in {dtypes!r}:
                 assert sorted(da) == sorted(db)
                 bad += sum(int((words(da[n]) != words(db[n])).sum()) for n in da)
         out[f"{{dtn}}/{{i}}"] = bad
-''', tmp_path)
+''', tmp_path, gen)
     assert len(out) == len(CASES) * (1 if backend == "mlx" else 2)
     bad = {k: v for k, v in out.items() if v}
     assert not bad, bad
 
 
+@pytest.mark.parametrize("gen", GENS)
 @pytest.mark.parametrize("backend", NO_MLX)
-def test_specified_step_tl_matches_finite_differences(backend, tmp_path):
+def test_specified_step_tl_matches_finite_differences(backend, gen, tmp_path):
     """||NL(x + a dx) - NL(x)|| / ||a TL dx|| -> 1 in binary64, dx over
     the inputs and the boundary tables.  With moist_adv_opt 1 the species
     are perturbed relative to themselves: the seeded qr is zero on about
@@ -337,7 +351,7 @@ for i, (warm, nstep, msf, shift, times, moist) in enumerate({CASES!r}):
         d = run_tl(x0, ALL, dx, geoms)[1]
         return [d[n] for n in IN]
     out[str(i)] = K.tl_convergence(model, tl, [x0[n] for n in ALL], p, [1e-1, 1e-3, 1e-5])
-''', tmp_path)
+''', tmp_path, gen)
     assert len(out) == len(CASES)
     for key, rows in out.items():
         misfits = [abs(r - 1.0) for _, r in rows]
@@ -533,7 +547,7 @@ cfg, state = build(0, times=(0.0, 6.0))
 refuse("last_end", lambda: M.step_geometries(state, cfg, 2))
 cfg, state = build(0, times=(0.0, 6.0, 3600.0))
 refuse("next_start", lambda: M.step_geometries(state, cfg, 2))
-cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, open_x=True)
+cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, open_x=True)
 refuse("open", lambda: M.step_geometries(H.make_state(cfg, 1, geography=H.neutral_geography(cfg)), cfg, 1))
 ''', tmp_path)
     assert "without attached tables" in out["bare"], out

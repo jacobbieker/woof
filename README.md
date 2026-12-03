@@ -358,7 +358,10 @@ Notes on the 1.1.7 sync:
   `variables` list; the default scored variables are unchanged.
   `woof.verify.obs.openaq` adds opt-in OpenAQ archive observations (PM and
   O3/NO2/SO2/CO, caller-supplied location ids, no API key) with bias, MAE, RMSE,
-  correlation and 24 h exceedance hit rate; see
+  correlation and 24 h exceedance hit rate. `woof.verify.obs.purpleair` adds
+  opt-in PurpleAir PM2.5 (read key from env or `~/.config/woof/purpleair.key`,
+  A/B screen, optional EPA humidity correction; data stays out of the repo,
+  PurpleAir attribution and terms apply); see
   [docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md).
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
@@ -847,6 +850,12 @@ Notes on the 1.1.7 sync:
   already read the boundary column there. The new lane
   `tools/wrf481_dycore_confirm` is word-exact in exact mode against native
   4.8.1 and 4.7.1 on CUDA and Metal.
+  The WRFPLUS TL/AD (`woof.grad.wrfplus`, the 4D-Var window) follows both
+  generations: at `"wrf_481"` it linearises the held relaxation row and its
+  add in every stage's mass update. WRFPLUS 4.8.1 did not update its own
+  `advance_mu_t` TL/AD, so this is the derivative of woof's primal, not a
+  WRFPLUS 4.8.1 replay. Its float base matches the strict primal word for
+  word in both generations.
   The 4.8.1 diffusion changes R2 and R3 are in. Under diff_opt 1, the v
   row of the horizontal mixing now carries the mass term, as u already did.
   Under km_opt 5 (SMS-3DTKE), three fixes apply: the downward free-atmosphere
@@ -858,6 +867,13 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  The WRFPLUS TL/AD follows both diffusion generations: at `"wrf_481"` its
+  diff_opt 1 v row carries the column mass, as the primal's does. WRFPLUS
+  4.8.1 did not update its own `horizontal_diffusion` TL/AD, so this is the
+  derivative of woof's primal. km_opt 5 stays outside the TL/AD, which
+  refuses the TKE scalar. The TL/AD no longer refuses any 4.8.1 generation;
+  `boulac_generation` never reaches it, because it refuses PBL schemes and
+  `physics = "wrfplus"` swaps them for WRFPLUS's surface drag.
   Radiation and solar have no 4.8.1 change: the radiation driver and every
   scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
   (the default) is the 4.8.1 code. The only exception is a tile-padding
@@ -978,6 +994,16 @@ Notes on the 1.1.7 sync:
   held: the Fitch lanes keep their 4.7.1 referee, and the rest reach
   dycore, radiation, I/O, OASIS coupler or pressure-level routines that
   changed after their pin, or cite no WRF file the ledger can compare.
+  Of the 41 microphysics lanes that cite a WRF file, 22 are re-pinned to 4.8.1. The native NTU
+  4.8.1 lane is built against 4.8.1. The other 18 stay referees of the
+  generation they were built against: NSSL, NTU, UDM, WDM5-7 and WSM3/5/7
+  changed after their pin, and fogdes, hailcast and Ferrier reach changed
+  routines. The 4.8.1 `radar_init` adds only hail set-up, which the
+  re-pinned schemes never read. Of the 30 land, urban, lake and ocean
+  lanes that cite a WRF file, 10 are re-pinned. The six that run Noah-MP are held, because the
+  Noah-MP submodule differs at every release and the ledger never opens
+  it. The rest reach routines that changed after their pin, and two urban
+  lanes' own source pins differ from the release tree as well.
   The 4.8.1 Shin-Hong change P3 is in (bl_pbl_physics 11).
   `shinhong_version = "wrf_481"` is the new default; `"wrf_480"` and
   `"wrf_461"` keep the older releases, and namelists from older releases
@@ -1021,6 +1047,22 @@ Notes on the 1.1.7 sync:
   both modes. Stock 4.8.1 never turns on the scheme's effective radii, and
   neither does WOOF; the launcher can write them for the oracle
   (`has_req`), which matches native 4.8.1 too.
+  The WRF-Chem changes (4.8.0 C1, 4.8.1 C4-C7) are in. `chem_prep_version
+  = "wrf_480"`, the new default, gives chem the dry density `1/alt`, as in
+  WRF 4.8.0 and 4.8.1. `"wrf_471"` keeps the moist `(1/alt)*(1+qv)` of
+  4.6.1 and 4.7.1, and namelists from those releases select it. The key is
+  read only where chem runs. C4 (temperature from dry theta under
+  `use_theta_m`) was already WOOF's arithmetic. C5 (core-shell LW dust),
+  C6 (Grell convective transport) and C7 (volcanic emissions, HCl/CH3Cl
+  guards) sit in paths WOOF does not run. chem_prep is word-exact against
+  a byte-unmodified 4.8.1 build (`tools/chem_wrf481_oracle`) in exact mode
+  on CUDA and Metal. WRFDA 4.8.1's 3D-Var reproduces 4.7.1's
+  tutorial word for word: every diagnostic file and all 173 analysis
+  variables match (`tools/wrfda_oracle/wrf481-3dvar-identity.json`). So
+  the 3D-Var port, graded against 4.7.1, carries. The WRFPLUS TL/AD lane
+  re-pins: 4.8.1 leaves every TL/AD routine it runs unchanged. 4D-Var
+  stays on 4.7.1. Its nonlinear model picks up the 4.8.1 `advance_mu_t`
+  change, but WRFPLUS 4.8.1's tangent-linear and adjoint code does not.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
@@ -1669,6 +1711,12 @@ Notes on the 1.1.7 sync:
   from 8.3 to 4.6 ms; one forecast hour integrates in 44-47 s instead of
   50-57 s, with byte-identical history.
   `WOOF_METAL_GFK_FAST=0` restores the binary64-only path.
+  MYNN's own copies of the same routines (`mynn_libm.cuh`, used by the MYNN
+  surface layer, the MYNN PBL and k-epsilon) now take the same shortcuts.
+  They are graded with `tools/metal_gfk_fast_grade.py --family mynn`, and
+  their words are identical with the shortcut on and off. The MYNN surface
+  layer on Metal (24,320 columns) drops from 3.6 to 2.0 ms (wrf_461) and
+  from 3.3 to 2.2 ms (gsl_wrf39).
   The Metal facade's `ReductionKernel` folded each output on one thread.
   An exact, order-free and idempotent fold (`a | b`, `a || b`, `a & b`,
   `a && b`, a concrete reduce type and an `out = a` post-map) over 4096

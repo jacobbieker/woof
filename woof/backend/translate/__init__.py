@@ -4928,6 +4928,24 @@ _GFK_SHORTCUTS = (("gfk_log", "float x", "x"), ("gfk_exp", "float x", "x"),
 #: the reference: glibc_flt32.cuh, whose definitions gfk_fast.h reproduces
 GFK_REFERENCE = KERNEL_INCLUDE_DIRS[0] / "glibc_flt32.cuh"
 
+#: mynn_libm.cuh's copies of the same three glibc 2.39 routines (MYNN's
+#: surface layer and PBL): the same tables and polynomials, with the
+#: binary64 products fused (__fma_rn), so their binary64 words differ from
+#: glibc_flt32.cuh's by a few binary64 ulps -- far inside the margin
+#: gfk_fast.h leaves (E is 2^10 and more times a binary64 ulp of the terms),
+#: so a word the shortcut returns is these routines' word as well.
+#: tools/metal_gfk_fast_grade.py --family mynn grades that on the GPU.
+#: ``real`` is binary32 in every unit rerouted (gfk_fast checks the typedef).
+_MYNN_SHORTCUTS = (("mynn_glibc_logf", "real x", "x"), ("mynn_glibc_expf", "real x", "x"),
+                   ("mynn_glibc_powf", "real x, real y", "x, y"))
+MYNN_REFERENCE = KERNEL_INCLUDE_DIRS[0] / "mynn_libm.cuh"
+#: every rerouted routine: (name, parameters, arguments, gfk_fast.h
+#: shortcut, reference header)
+_ROUTES = tuple((name, params, args, name, GFK_REFERENCE) for name, params, args in _GFK_SHORTCUTS) \
+    + tuple((name, params, args, gfk, MYNN_REFERENCE)
+            for (name, params, args), (gfk, _, _) in zip(_MYNN_SHORTCUTS, _GFK_SHORTCUTS))
+_REAL_TYPE = re.compile(r"\btypedef\s+(\w+)\s+real\s*;|\busing\s+real\s*=\s*(\w+)\s*;")
+
 
 #: C tokens, so that a comparison ignores spacing but not token boundaries
 #: (``a - -b`` and ``a-- b`` stay different): preprocessing numbers (hex
@@ -4935,10 +4953,13 @@ GFK_REFERENCE = KERNEL_INCLUDE_DIRS[0] / "glibc_flt32.cuh"
 #: operators, then any other character
 _GFK_TOKEN = re.compile(r"\.?\d(?:[eEpP][+-]|[\w.])*|[A-Za-z_]\w*"
                         r"|->|\+\+|--|<<=|>>=|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|::|\S")
-#: the head of a definition: declaration words at the start of a line, then
-#: the defined name and its parameter list or array bound
-_GFK_HEAD = re.compile(r"(?m)^[ \t]*(?:[A-Za-z_]\w*[ \t\*&]+)+([A-Za-z_]\w*)\s*[\(\[]")
-_GFK_PREFIX = re.compile(r"[ \t]*(?:[A-Za-z_]\w*[ \t\*&]+)+")
+#: the head of a definition: declaration words at the start of a line (a
+#: __constant__ table's preprocessed annotation first), then the defined
+#: name and its parameter list or array bound
+_GFK_CONSTANT = r'(?:__attribute__\(\(annotate\("woof_constant"\)\)\)[ \t]*)?'
+_GFK_HEAD = re.compile(r"(?m)^[ \t]*" + _GFK_CONSTANT
+                       + r"(?:[A-Za-z_]\w*[ \t\*&]+)+([A-Za-z_]\w*)\s*[\(\[]")
+_GFK_PREFIX = re.compile(r"[ \t]*" + _GFK_CONSTANT + r"(?:[A-Za-z_]\w*[ \t\*&]+)+")
 
 
 def gfk_fast_enabled() -> bool:
@@ -4979,12 +5000,21 @@ def _gfk_definitions(text: str, names=None) -> dict[str, list[tuple[int, str]]]:
 
 @lru_cache(maxsize=1)
 def _gfk_reference() -> dict:
-    """For each shortcut, the definitions its word depends on in the
+    """For each rerouted routine, the definitions its word depends on in its
     reference header: the routine and every function or table it reaches."""
-    text = preprocess(GFK_REFERENCE.read_text())
+    closures = {}
+    for reference in dict.fromkeys(route[4] for route in _ROUTES):
+        closures.update(_reference_closures(reference))
+    return closures
+
+
+def _reference_closures(reference: Path) -> dict:
+    text = preprocess(reference.read_text())
     every = {name: found[0][1] for name, found in _gfk_definitions(text).items()}
     closures = {}
-    for name, _, _ in _GFK_SHORTCUTS:
+    for name, _, _, _, path in _ROUTES:
+        if path != reference:
+            continue
         pending, seen = [name], {}
         while pending:
             ident = pending.pop()
@@ -5011,13 +5041,23 @@ def gfk_fast(text: str, enabled: bool | None = None) -> str:
     ``WOOF_METAL_GFK_FAST=0``), is left as it was."""
     if enabled is None:
         enabled = gfk_fast_enabled()
-    if not enabled or "gfk_" not in text:
+    if not enabled or ("gfk_" not in text and "mynn_glibc_" not in text):
         return text
     matches, definitions = [], None
-    for name, params, args in _GFK_SHORTCUTS:
+    real_types = None
+    for name, params, args, shortcut, _ in _ROUTES:
+        if name not in text:
+            continue
+        kind = params.split()[0]
+        if kind == "real":
+            # the shortcut is binary32: only where every ``real`` is float
+            if real_types is None:
+                real_types = {a or b for a, b in _REAL_TYPE.findall(text)}
+            if real_types != {"float"}:
+                continue
         # preprocessed text: __device__ has expanded to nothing
-        pattern = re.compile(r"^[ \t]*(?:__device__\s+)?float\s+%s\s*\(\s*%s\s*\)\s*\{"
-                             % (name, r"\s*,\s*".join(re.escape(p) for p in params.split(", "))),
+        pattern = re.compile(r"^[ \t]*(?:__device__\s+)?%s\s+%s\s*\(\s*%s\s*\)\s*\{"
+                             % (kind, name, r"\s*,\s*".join(re.escape(p) for p in params.split(", "))),
                              re.M)
         found = list(pattern.finditer(text))
         if len(found) != 1:
@@ -5033,14 +5073,14 @@ def gfk_fast(text: str, enabled: bool | None = None) -> str:
                for ident in reference) \
                 or found[0].start() not in {start for start, _ in definitions[name]}:
             continue
-        matches.append((found[0], name, params, args))
-    for m, name, params, args in sorted(matches, key=lambda item: -item[0].start()):
-        wrapper = (f"float {name}_soft({params});\n"
-                   f"float {name}({params}) {{\n"
-                   f"    unsigned int __b = __woof_{name}({args});\n"
+        matches.append((found[0], name, params, args, shortcut, kind))
+    for m, name, params, args, shortcut, kind in sorted(matches, key=lambda item: -item[0].start()):
+        wrapper = (f"{kind} {name}_soft({params});\n"
+                   f"{kind} {name}({params}) {{\n"
+                   f"    unsigned int __b = __woof_{shortcut}({args});\n"
                    f"    return __b == 0xFFFFFFFFu ? {name}_soft({args}) : __uint_as_float(__b);\n"
                    f"}}\n"
-                   f"float {name}_soft({params}) {{")
+                   f"{kind} {name}_soft({params}) {{")
         text = text[:m.start()] + wrapper + text[m.end():]
     return text
 
