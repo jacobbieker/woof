@@ -225,7 +225,6 @@ WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
     "P8": "NSSL two-moment microphysics (P3b)",
-    "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
     "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
              "wet scavenging density, volcanic emissions (P8)",
 }

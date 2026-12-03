@@ -363,11 +363,12 @@ class RunConfig:
     # continental, 3 average continental, 4 urban (Whitby 1978).
     ntu_ccnty: int = _config_field(default=2, kw_only=True)
     # WRF source generations of NTU (56) and UDM (27), woof.mp_generations.
-    # ``wrf_480`` runs WRF 4.8.0's statement fixes (NTU's default);
-    # ``wrf_481`` (UDM's default) adds WRF 4.8.1's UDM rain fall; ``wrf_471``
-    # reproduces the 4.7.1 transcription.  Keyword-only, so no positional
-    # index moves; a header without the key ran wrf_471.
-    ntu_version: str = _config_field(default="wrf_480", kw_only=True)
+    # ``wrf_480`` runs WRF 4.8.0's statement fixes; ``wrf_481`` (the
+    # default) adds WRF 4.8.1's UDM rain fall and NTU's LOG_GAMMA intrinsic
+    # and DBZM reflectivity; ``wrf_471`` reproduces the 4.7.1
+    # transcription.  Keyword-only, so no positional index moves; a header
+    # without the key ran wrf_471.
+    ntu_version: str = _config_field(default="wrf_481", kw_only=True)
     udm_version: str = _config_field(default="wrf_481", kw_only=True)
     # WRF-native split radiation selection.  ``-1/-1`` preserves the
     # historical woof ``ra_physics`` aggregate exactly; new configurations
