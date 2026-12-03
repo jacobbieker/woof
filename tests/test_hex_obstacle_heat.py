@@ -145,6 +145,15 @@ def test_a_solid_column_heats_its_neighbours_facades_and_its_roof():
     assert empty.cell.size == 0
 
 
+
+def test_the_qv_row_follows_moist_physics_on_a_dycore_only_config():
+    """A moist dycore-only run (the regional runtime's one-species block) divides theta_m by its qv, row 0."""
+    from woof.hex.obstacles import _qv_index
+
+    assert _qv_index(SimpleNamespace(config=SimpleNamespace(config_moist_physics=True))) == 0
+    assert _qv_index(SimpleNamespace(config=SimpleNamespace(config_moist_physics=False))) == -1
+    assert _qv_index(SimpleNamespace(config=SimpleNamespace())) == -1
+
 # --------------------------------------------------------------------------- device
 
 def _cp():

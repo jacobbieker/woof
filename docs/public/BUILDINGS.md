@@ -562,8 +562,22 @@ against 58 W m-2) and the canyon warms more (1.4 to 1.5 K against 0.7 to
 1.0 K). The leeward wall strengthens the vortex as there. The windward wall strengthens it too,
 where the WRF route and the literature weaken it. The cause has not been
 established; the hex canyon's unheated vortex is weak and sits high
-(z/H = 0.81, table below), unlike the WRF route's. Each heated run takes about 1.2 times the unheated run's time (229 s
-and 218 s against 191 s for 6000 steps).
+(z/H = 0.81, table below), unlike the WRF route's. Each heated run takes
+about 1.2 times the unheated run's time (229 s and 218 s against 191 s for
+6000 steps).
+
+On the variable mesh (`zoom = 1.3`: about 2.1 m cells at the zoom centre and
+3.5 m opposite, dt = 0.05 s, which the uniform case's 0.1 s does not hold),
+the heat is the same and the vortex is not:
+
+| heated wall | wall flux (W m-2) | canyon warming (K) | heat budget | recirculation cells | psi / (U H) |
+|---|---|---|---|---|---|
+| none | | | | 0 | |
+| leeward | 80 | 1.45 | 1.000 | 1 | 0.056 |
+| windward | 82 | 1.35 | 1.000 | 1 | 0.053 |
+
+The unheated canyon on this mesh forms no single vortex in 10 minutes. Either
+heated wall gives it one.
 
 **Benchmarks** (`woof.verify.cases.hex_obstacles`). There is no planar
 periodic hex mesh, so the cases run on a small icosahedral sphere whose

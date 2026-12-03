@@ -775,16 +775,19 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
 
 
 def _qv_index(driver) -> int:
-    """The qv row of the run's scalar block, -1 on the dry dycore (whose
-    theta_m is theta: the moist coefficients are formed with full physics
-    only)."""
+    """The qv row of the run's scalar block, -1 on a dry run (whose theta_m
+    is theta).  The WOOF-physics configs name their rows; a moist dycore-only
+    run (``config_moist_physics`` on the regional runtime's one-species block)
+    holds qv in row 0, the row its moist coefficients read
+    (cuda_regional_forecast_v841.moist_coefficients)."""
     from .config_v841 import V841MpasColumnPhysicsConfig
 
-    if not isinstance(driver.config, V841MpasColumnPhysicsConfig):
-        return -1
+    config = driver.config
+    if not isinstance(config, V841MpasColumnPhysicsConfig):
+        return 0 if bool(getattr(config, "config_moist_physics", False)) else -1
     from .arwen_les import model_row
 
-    names = tuple(model_row(driver.config).names())
+    names = tuple(model_row(config).names())
     if "qv" not in names:
         raise ValueError("obstacle_heat_opt: the run's scalar block carries no qv to separate theta "
                          "from theta_m")

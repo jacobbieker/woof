@@ -574,7 +574,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     and the averaging window), ``canyon_theta_rise`` (K, street cells below
     the roofs in the band) and the budget: ``budget_air_j`` (cp times the
     change of the domain's theta content), ``budget_surface_j`` (the
-    surfaces' heat in the same units, summed over the steps) and
+    surfaces' heat in the same units: each dynamics subcycle's last RK
+    stage's power times that subcycle's step, summed over the steps) and
     ``budget_closure`` their ratio."""
     import time
 
@@ -598,6 +599,17 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
         theta0 = driver.cp.asnumpy(driver.atmosphere.saved.theta_m).astype(np.float64)
         surface = 0.0
         flux_sum = 0.0
+        # Each dynamics subcycle's last RK stage advances the state with that stage's tendency over the
+        # subcycle's step: record every launch's surface power and step, and integrate the last stage of each.
+        launches = []
+        apply_heat = driver.obstacles.apply_heat
+
+        def recorded_heat(*args, dt, **kwargs):
+            apply_heat(*args, dt=dt, **kwargs)
+            launches.append((_surface_theta_watts(driver, mesh), float(dt)))
+
+        driver.obstacles.apply_heat = recorded_heat
+        split = int(driver.config.config_dynamics_split_steps)
     drive = Drive(driver, mesh, frames, dt=dt, height=height)
     if vertical_mixing:
         drive.enable_vertical_mixing(mesh, frames, dt=dt)
@@ -625,7 +637,11 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
         driver.atmosphere = driver.step_device().atmosphere
         drive(driver)
         if heat is not None:
-            surface += dt * _surface_theta_watts(driver, mesh)
+            stages = len(launches) // split
+            if stages * split != len(launches) or stages == 0:
+                raise RuntimeError(f"{len(launches)} heat launches in a step of {split} dynamics subcycles")
+            surface += sum(power * step_dt for power, step_dt in launches[stages - 1::stages])
+            launches.clear()
             if step in sampled:
                 sf = cp.asnumpy(driver.obstacles.heat.flux_out).astype(np.float64)
                 on = cp.asnumpy(driver.obstacles.heat.ts) > 0
