@@ -68,6 +68,26 @@ def test_periodic_axes_wrap_and_open_axes_do_not():
     assert edge.recv[d, 0] == -1
 
 
+def test_every_direction_wraps_on_periodic_axes():
+    solid = np.zeros((3, 3, 4), bool)
+    solid[0, 0, 0] = True
+    walls = osc.build(solid, periodic_x=True, periodic_y=True)
+    want = [_flat(0, 0, 3, 3, 4), _flat(0, 0, 1, 3, 4), _flat(0, 2, 0, 3, 4),
+            _flat(0, 1, 0, 3, 4), _flat(1, 0, 0, 3, 4), -1]
+    assert list(walls.recv[0]) == want                  # below is the ground
+
+
+def test_an_enclosed_cell_under_an_overhang_goes_to_the_first_open_cell_above():
+    solid = np.zeros((6, 5, 5), bool)
+    solid[0:2, 1:4, 1:4] = True                          # a block ...
+    solid[3:5, 1:4, 1:4] = True                          # ... a gap, a slab
+    walls = osc.build(solid, periodic_x=False, periodic_y=False)
+    d = list(walls.donor).index(_flat(0, 2, 2, 5, 5))
+    assert list(walls.recv[d]) == [-1, -1, -1, -1, _flat(2, 2, 2, 5, 5), -1]
+    top = list(walls.donor).index(_flat(4, 2, 2, 5, 5))
+    assert walls.recv[top, 4] == _flat(5, 2, 2, 5, 5)
+
+
 def test_a_building_to_the_model_top_is_refused():
     solid = np.zeros((2, 5, 5), bool)
     solid[:, 1:4, 1:4] = True       # the core column is enclosed to the top
@@ -105,6 +125,7 @@ def test_vertmx_runs_under_the_les_closure_with_wrfs_zero_exch_h(monkeypatch):
     assert "PBL scheme" in vm.refusal(_cfg(km_opt=3, diff_opt=1))
     assert vm.refusal(_cfg(km_opt=3)) is None
     assert vm.refusal(_cfg(km_opt=2)) is None
+    assert "PBL scheme" in vm.refusal(_cfg(km_opt=3, chem_mix2_off=True))
     assert vm.refusal(_cfg(km_opt=1, bl_pbl_physics=1)) is None
     assert "exch_h" in vm.requires(_cfg(km_opt=1, bl_pbl_physics=1))
     assert "exch_h" not in vm.requires(_cfg(km_opt=3))
@@ -145,40 +166,46 @@ def _fake_state(cp, rng, solid):
 
 @requires_gpu
 def test_the_return_conserves_mass_keeps_solids_empty_and_is_deterministic():
+    """Conservation is measured by the chem ledger's own kernel
+    (chem_driver._masses), not by the weight under test."""
     import cupy as cp
+    from woof.core.chem_driver import _masses
     rng = np.random.default_rng(5)
     solid = _block(nz=8, ny=6, nx=9)
     state, walls = _fake_state(cp, rng, solid)
-    m = cp.asnumpy(osc.cell_mass(state)).reshape(solid.shape)
+    cfg = SimpleNamespace(dx=2.0, dy=2.0)
+    rows = [SimpleNamespace(name=f"r{n}", units="kg kg-1") for n in range(3)]
     fields = [cp.asarray((10.0 ** rng.uniform(-3, 2, solid.shape)).astype(np.float32))
-              for _ in range(3)]
+              for _ in rows]
     before = [cp.asnumpy(q).astype(np.float64) for q in fields]
+    mass0 = cp.asnumpy(_masses(state, cfg, rows, tuple(fields), state.mup))
     copy = [q.copy() for q in fields]
     osc.apply(state, fields)
     osc.apply(state, copy)
+    mass1 = cp.asnumpy(_masses(state, cfg, rows, tuple(fields), state.mup))
+    np.testing.assert_allclose(mass1, mass0, rtol=2e-7)
+    far = np.ones(solid.size, bool)
+    far[walls.receiver] = False
+    far[walls.donor] = False
+    far = far.reshape(solid.shape)
     for q0, q, c in zip(before, fields, copy):
         after = cp.asnumpy(q)
         assert np.array_equal(after.view(np.uint32), cp.asnumpy(c).view(np.uint32))
         assert np.all(after[solid] == 0) and np.all(after >= q0 * ~solid)
-        np.testing.assert_allclose((after * m).sum(), (q0 * m).sum(), rtol=2e-7)
         # Cells touching no building are untouched, bit for bit.
-        far = np.ones(solid.shape, bool).ravel()
-        far[walls.receiver] = False
-        far[walls.donor] = False
-        far = far.reshape(solid.shape)
         assert np.array_equal(after[far], q0[far].astype(np.float32))
     # One donor alone: every receiver gains the same mixing ratio.
+    m = cp.asnumpy(osc.cell_mass(state, cp.arange(solid.size)))
     lone = np.zeros(solid.shape, np.float32)
     lone[0, 1, 2] = 4.0
     q = cp.asarray(lone)
     osc.apply(state, [q])
     got = cp.asnumpy(q).ravel()
-    d = list(walls.donor).index(_flat(0, 1, 2, *solid.shape[1:]))
+    src = _flat(0, 1, 2, *solid.shape[1:])
+    d = list(walls.donor).index(src)
     recv = walls.recv[d][walls.recv[d] >= 0]
     np.testing.assert_allclose(got[recv], got[recv][0], rtol=1e-6)
-    np.testing.assert_allclose((got[recv] * m.ravel()[recv]).sum(),
-                               4.0 * m.ravel()[_flat(0, 1, 2, *solid.shape[1:])],
-                               rtol=1e-6)
+    np.testing.assert_allclose((got[recv] * m[recv]).sum(), 4.0 * m[src], rtol=1e-6)
 
 
 @requires_gpu

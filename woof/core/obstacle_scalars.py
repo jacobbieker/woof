@@ -131,19 +131,24 @@ def attach(state, cfg, solid, *, periodic_x: bool, periodic_y: bool):
     return walls
 
 
-def cell_mass(state):
-    """(nz*ny*nx,) float64 dry-air mass per cell, up to the constant
-    ``dx dy / g`` (the chem ledger's weight, ``kernels/chem_ledger.cu``)."""
+def cell_mass(state, cells):
+    """Dry-air mass of the flat mass-grid ``cells`` (float64, any shape), up
+    to the constant ``dx dy / g``: the chem ledger's weight
+    ``(c1h (mub + mup) + c2h) |dnw| / msft^2`` (``kernels/chem_ledger.cu``),
+    evaluated at those cells only."""
     import cupy as cp
     nz, ny, nx = state.p.shape
-    mu = (state.mub2d.astype(cp.float64) + state.mup.astype(cp.float64))
-    w = (state.c1h.astype(cp.float64)[:, None, None] * mu[None]
-         + state.c2h.astype(cp.float64)[:, None, None])
-    w = w * cp.abs(state.dnw.astype(cp.float64))[:, None, None]
+    k = cells // (ny * nx)
+    ji = cells - k * (ny * nx)
+    mu = (state.mub2d.reshape(-1)[ji].astype(cp.float64)
+          + state.mup.reshape(-1)[ji].astype(cp.float64))
+    w = (state.c1h.astype(cp.float64)[k] * mu
+         + state.c2h.astype(cp.float64)[k])
+    w = w * cp.abs(state.dnw.astype(cp.float64))[k]
     if state.has_msf:
-        m = state.msft.astype(cp.float64)
-        w = w / (m * m)[None]
-    return w.reshape(nz * ny * nx)
+        m = state.msft.reshape(-1)[ji].astype(cp.float64)
+        w = w / (m * m)
+    return w
 
 
 def apply(state, fields) -> None:
@@ -153,9 +158,8 @@ def apply(state, fields) -> None:
     if walls is None or not fields:
         return
     donor, recv, used, receiver, inbound = walls.device
-    m = cell_mass(state)
-    share = (m[recv] * used).sum(axis=1)
-    weight = m[donor] / share
+    share = (cell_mass(state, recv) * used).sum(axis=1)
+    weight = cell_mass(state, donor) / share
     pad = cp.zeros(1, cp.float64)
     for q in fields:
         if not q.flags.c_contiguous:

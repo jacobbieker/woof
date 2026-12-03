@@ -5715,7 +5715,7 @@
    },
    {
     "file": "woof/core/chem_vertmx.py",
-    "sha256": "ecf0cb4e8ac4599458001f9e829468d7b2e8ee3408add1f10a48f24df6b4a646"
+    "sha256": "e98ed629acdf8daf16a2e62a9b45f962812135b39c2336cf710083afef3ccc2d"
    },
    {
     "file": "woof/core/cr_cbrt.py",

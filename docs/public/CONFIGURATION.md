@@ -863,8 +863,11 @@ sends its chem to the roof air above it. The move conserves mass; its
 float32 rounding goes to the chem ledger's `transport` bucket. Emissions
 that land under a footprint, and tracer that sub-grid diffusion carries
 through a wall, therefore end up in the street or roof air. The option
-needs `chem_sets`, and it masks chem rows only, not theta, moisture or
-TKE. A building that reaches the model top is refused. The code is
+needs `chem_sets`, and it masks transported chem rows only, not
+prescribed rows, theta, moisture or TKE. A block's whole interior goes
+into the single roof cell above each of its columns, so after the first
+step that cell can hold several layers' worth of chem. Start runs with clean
+air inside the buildings if a chemistry scheme is sensitive to spikes. A building that reaches the model top is refused. The code is
 `woof/core/obstacle_scalars.py`; the synthetic street-canyon check is
 `woof.verify.cases.obstacle_canyon.run_tracer`.
 

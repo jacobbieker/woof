@@ -296,6 +296,10 @@ def chem_step(state, cfg, dt: float) -> None:
     external = getattr(chem, "externally_managed_ledger", False)
     # Source-only streamed profiles retain their pre-transport owner. Resident
     # ranks additionally own an interior window and run every post-step process.
+    if external and getattr(state, "_obstacle_scalars", None) is not None:
+        raise ValueError("obstacle_opt = 2 runs on a single-rank chem ledger "
+                         "only (this domain's chem ledger is managed "
+                         "externally, ranked or streamed)")
     if external and not hasattr(chem, "ledger_window"):
         for _, module in chem_processes(chem.table):
             if getattr(module, "TIMING", "post_step") != "pre_transport":
@@ -350,10 +354,8 @@ def chem_step(state, cfg, dt: float) -> None:
         # chem back to the open air beside it, after transport and every
         # process (so emissions under a footprint leave the building too).
         # The move conserves mass; its float32 rounding is transport's.
-        if external:
-            raise ValueError("obstacle_opt = 2 runs on a single-rank chem "
-                             "ledger only")
         from woof.core.obstacle_scalars import apply as return_solid_chem
+        fields = chem.fields(state)
         return_solid_chem(state, fields)
         now = _masses(state, cfg, rows, fields, state.mup)
         getattr(state, ledger_attr("transport"))[...] += now - mass

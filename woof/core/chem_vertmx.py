@@ -40,14 +40,15 @@ def refusal(cfg):
         return ("mixing.vertmx needs a PBL scheme's exch_h "
                 "(dry_dep_driver.F:686), and bl_pbl_physics = 0 publishes "
                 "none, so chem would stay in the lowest layer; run a PBL "
-                "scheme, or the LES closure (diff_opt = 2, km_opt = 2 or 3), "
-                "whose sub-grid diffusion mixes chem")
+                "scheme, or the LES closure (diff_opt = 2, km_opt = 2 or 3, "
+                "chem_mix2_off false), whose sub-grid diffusion mixes chem")
     return None
 
 
 def les_mixing(cfg) -> bool:
     """No PBL scheme, and the dycore's 3-D LES closure mixes chem."""
     return (int(getattr(cfg, "bl_pbl_physics", 0)) == 0
+            and not getattr(cfg, "chem_mix2_off", False)
             and int(getattr(cfg, "diff_opt", 0)) == 2
             and int(getattr(cfg, "km_opt", 0)) in (2, 3))
 
