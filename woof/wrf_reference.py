@@ -215,8 +215,6 @@ WRF481_PENDING: dict[str, str] = {
     "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
     "P8": "NSSL two-moment microphysics (P3b)",
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
-    "P10": "UDM rain sedimentation (P3)",
-    "P11": "WDM7 sedimentation and wet growth (P3)",
     "P13": "fractional sea-ice surface-layer USTM (P5c)",
     "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
              "wet scavenging density, volcanic emissions (P8)",

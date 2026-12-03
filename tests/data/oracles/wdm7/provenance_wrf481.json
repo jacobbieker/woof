@@ -1,0 +1,17 @@
+{
+  "wrf_commit": "e209f84a1a811424990a8f2f373a0b77c0d35f0d",
+  "module_sha256": "816c2325d7055fb6197da35758d11d02d8aee88d9bad1e86ddfe9009e732b5be",
+  "arm": "fresh-ghw: WRF 4.8.1 with module_mp_wdm7.F:1643 made unconditional (tools/wdm7_wrf461_oracle/build.sh WDM7_WRF_RELEASE=4.8.1 WDM7_FRESH_GHW=1); the stock module reads ghw1..ghw4 left by another point or uninitialised (FQ15) and is not run-to-run deterministic",
+  "fresh_module_sha256": "c9d1c5b861af749427dd66daf2af701f1068518cb0c86349fafa3da9d0d41165",
+  "native_flags": "-O0 -ffp-contract=off -fno-tree-vectorize",
+  "compiler": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, glibc 2.39",
+  "fixtures": {
+    "dt20": {"fixture": "synthetic, 120 columns, 50 levels, dt20, one call (input dt20.in.gz)",
+             "native_output_sha256": "0dc953b142454f8f4269f44c6a04cd22217a15014d89ddb89b27fc65a1ca1efb",
+             "stock_output_sha256": "37a3d3b2850a48e3100bc86689daff8e092d19a2cfccc96866833bf8926c05a1"},
+    "dt150_x3": {"fixture": "synthetic, 120 columns, 50 levels, dt150, three calls (tools/wdm7_wrf461_oracle/fixture.py dt150_x3)",
+                 "input_sha256": "276ae9a528e95ab118deac9583bf1bef931e66fb33b70acac72a86bb07e09c77",
+                 "native_output_sha256": "39c70938ae64d8ba9c811d44170e755955ab1235c44fc12af33497d7a1273a19"}
+  },
+  "known_word_delta": "refl_10cm where qr > 0 and nr == 0: native MAX(-35., NaN) is NaN, WOOF fmaxf gives -35 (pre-existing, also on 4.6.1); dt20 1 word, dt150_x3 444 words"
+}
