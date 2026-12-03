@@ -8,8 +8,12 @@ on a host without a device.
 #: byte-identical in v4.7.1; kernels/shinhong.cu.  ``wrf_480``: WRF v4.8.0
 #: phys/physics_mmm/bl_shinhong.F90 (MMM 550b5b49, sha256 7d258836...) with
 #: phys/module_bl_shinhong.F (sha256 c7bfe363...); kernels/shinhong_480.cu.
-SHINHONG_GENERATIONS = ("wrf_480", "wrf_461")
-SHINHONG_DEFAULT_GENERATION = "wrf_480"
+#: ``wrf_481``: WRF v4.8.1 phys/physics_mmm/bl_shinhong.F90 (sha256
+#: 3ccc0f23...) with phys/module_bl_shinhong.F (sha256 a32f17d8...), the
+#: revised stratocumulus-top search; the same unit under its 4.8.1 option
+#: bit (SH480_WRF481).
+SHINHONG_GENERATIONS = ("wrf_481", "wrf_480", "wrf_461")
+SHINHONG_DEFAULT_GENERATION = "wrf_481"
 SHINHONG_SOURCES = {
     "wrf_461": {
         "kernel_module": "shinhong",
@@ -24,4 +28,15 @@ SHINHONG_SOURCES = {
         "wrapper_sha256": "c7bfe36353a9db6f4fd471a5ca13287efb4b92d5c12ff2797af685eb536cb5dc",
         "restart_algorithm_identity": "shinhong-wrf-v4.8.0-v1",
     },
+    "wrf_481": {
+        "kernel_module": "shinhong_480",
+        "source_tag": "v4.8.1",
+        "source_sha256": "3ccc0f2322e5d1f637ca22d97b3950a0ec9c51a86f61c47fb07ce3d996f7f936",
+        "wrapper_sha256": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
+        "restart_algorithm_identity": "shinhong-wrf-v4.8.1-v1",
+    },
 }
+
+#: The generations kernels/shinhong_480.cu runs.
+SHINHONG_480_UNIT_GENERATIONS = ("wrf_481", "wrf_480")
+

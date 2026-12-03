@@ -1261,7 +1261,7 @@ def _check_frozen_defaults(actual):
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"
     # WRF v4.8.0 Shin-Hong (declared default change; 'wrf_461' keeps 4.7.1's).
-    assert actual.pop("shinhong_version") == "wrf_480"
+    assert actual.pop("shinhong_version") == "wrf_481"
     assert actual.pop("shinhong_nonlocal_flux") is True
     assert actual.pop("shinhong_scu_mixing") is False
     assert actual.pop("shinhong_ke_dissipation") is False

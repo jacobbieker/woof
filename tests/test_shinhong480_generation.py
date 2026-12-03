@@ -1,4 +1,4 @@
-"""WRF 4.8.0 Shin-Hong generation (shinhong_version): selection, identity, plumbing.
+"""WRF 4.8.0/4.8.1 Shin-Hong generations (shinhong_version): selection, identity, plumbing.
 
 The numerics are graded on the GPU against the native WRF 4.8.0 objects by
 tools/shinhong480_oracle (columns.py compare) and, where the corpus is
@@ -27,15 +27,15 @@ def _cfg(**kw):
     return RunConfig(**base)
 
 
-def test_the_default_is_the_wrf_480_generation():
+def test_the_default_is_the_wrf_481_generation():
     cfg = _cfg()
-    assert SHINHONG_DEFAULT_GENERATION == "wrf_480"
-    assert cfg.shinhong_version == "wrf_480"
+    assert SHINHONG_DEFAULT_GENERATION == "wrf_481"
+    assert cfg.shinhong_version == "wrf_481"
     # WRF 4.8.0 Registry.EM_COMMON defaults.
     assert cfg.shinhong_nonlocal_flux is True
     assert cfg.shinhong_scu_mixing is False
     assert cfg.shinhong_ke_dissipation is False
-    assert set(SHINHONG_GENERATIONS) == {"wrf_480", "wrf_461"}
+    assert set(SHINHONG_GENERATIONS) == {"wrf_481", "wrf_480", "wrf_461"}
 
 
 def test_unknown_generation_is_refused_by_name():
@@ -59,6 +59,17 @@ def test_the_sources_are_pinned():
     assert SHINHONG_SOURCES["wrf_480"]["wrapper_sha256"].startswith("c7bfe363")
     assert SHINHONG_SOURCES["wrf_461"]["kernel_module"] == "shinhong"
     assert SHINHONG_SOURCES["wrf_480"]["kernel_module"] == "shinhong_480"
+    assert SHINHONG_SOURCES["wrf_481"]["source_sha256"].startswith("3ccc0f23")
+    assert SHINHONG_SOURCES["wrf_481"]["wrapper_sha256"].startswith("a32f17d8")
+    assert SHINHONG_SOURCES["wrf_481"]["kernel_module"] == "shinhong_480"
+
+
+def test_the_481_statements_ride_one_option_bit():
+    from woof.core.shinhong import SH480_WRF481, shinhong480_flags
+    assert shinhong480_flags() == 1 | SH480_WRF481
+    assert shinhong480_flags(generation="wrf_480") == 1
+    with pytest.raises(ValueError, match="wrf_461"):
+        shinhong480_flags(generation="wrf_461")
 
 
 def test_the_480_unit_is_composed_on_the_461_unit_without_moving_it():
@@ -92,10 +103,13 @@ def test_restart_echo_drops_the_defaults_and_keeps_a_choice():
 def test_restart_identity_names_the_generation_and_options():
     from woof.io.restart import physics_algorithm_identities
     ident = physics_algorithm_identities(_cfg())["pbl"]
-    assert ident == "shinhong-wrf-v4.8.0-v1-n"
+    assert ident == "shinhong-wrf-v4.8.1-v1-n"
     ident = physics_algorithm_identities(
         _cfg(shinhong_scu_mixing=True, shinhong_ke_dissipation=True))["pbl"]
-    assert ident == "shinhong-wrf-v4.8.0-v1-nsd"
+    assert ident == "shinhong-wrf-v4.8.1-v1-nsd"
+    ident = physics_algorithm_identities(
+        _cfg(shinhong_version="wrf_480"))["pbl"]
+    assert ident == "shinhong-wrf-v4.8.0-v1-n"
     old = physics_algorithm_identities(_cfg(shinhong_version="wrf_461"))["pbl"]
     from woof.checkpoint_identity import PBL_ALGORITHM_IDENTITIES
     assert old == PBL_ALGORITHM_IDENTITIES[11]
@@ -106,6 +120,9 @@ def test_preflight_selects_one_unit_per_generation():
     assert preflight.shinhong_output_transient_shapes(
         _cfg(nz=10, ny=3, nx=4)).keys() >= {"shinhong_output/exch_m",
                                             "shinhong_output/u10"}
+    assert preflight.shinhong_output_transient_shapes(
+        _cfg(nz=10, ny=3, nx=4, shinhong_version="wrf_480")).keys() >= {
+            "shinhong_output/exch_m", "shinhong_output/u10"}
     old = preflight.shinhong_output_transient_shapes(
         _cfg(nz=10, ny=3, nx=4, shinhong_version="wrf_461"))
     assert "shinhong_output/exch_m" not in old
