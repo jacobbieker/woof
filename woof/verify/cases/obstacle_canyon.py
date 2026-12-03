@@ -46,6 +46,15 @@ windward wall's opposes the downward branch and weakens it (Kim and Baik
 1999, 2001; Sini, Anquetin and Mestayer 1996).
 
 The gates are deliberately wide bands around those published values.
+
+``run_tracer`` is the chem check of ``obstacle_opt = 2``
+(:mod:`woof.core.obstacle_scalars`): the canyon with the ``tracer_test``
+chem set, ``passive_1`` starting at 1 everywhere (inside the buildings
+too) and ``passive_2`` released from a ground-level line source along the
+street's centre.  It returns the tracer left in the solid cells, each
+row's mass change against what was put in, the smallest value anywhere and
+the ledger's closure; under ``obstacle_opt = 1`` (``scalars=False``) the
+same run shows what the buildings hold without the return.
 """
 from __future__ import annotations
 
@@ -301,3 +310,72 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
             budget_air_j=air, budget_surface_j=surface,
             budget_closure=air / surface if surface else float("nan"))
     return metrics
+
+
+#: Line-source strength of run_tracer's passive_2 (ug kg-1 s-1 in the
+#: source cells).
+LINE_SOURCE_RATE = 1.0
+
+
+def run_tracer(*, minutes: float = 1.0, scalars: bool = True,
+               aspect: float = 1.0) -> dict:
+    """The canyon with passive tracers (see the module docstring)."""
+    import dataclasses
+
+    import cupy as cp
+
+    from woof.chem_table import state_attr
+    from woof.core.chem_driver import _masses, chem_ledger_receipt
+    from woof.core.dycore import run_steps, stability_report
+    from woof.core.obstacles import _solid_cells, layer_heights
+
+    cfg = dataclasses.replace(
+        default_config(minutes=minutes, aspect=aspect),
+        obstacle_opt=2 if scalars else 1, chem_sets="tracer_test")
+    state = build(cfg)
+    rows = state.chem.transported
+    by_name = {row.name: row for row in rows}
+    p1 = getattr(state, state_attr("passive_1"))
+    p2 = getattr(state, state_attr("passive_2"))
+    p1[...] = 1.0
+    p2[...] = 0.0
+    for row in rows:
+        getattr(state, row.time_attr)[...] = getattr(state, row.state_attr)
+    morph = morphology(cfg)
+    _, solid, _ = _solid_cells(morph, layer_heights(state), cfg, 0)
+    solid = solid > 0
+    source = int(round(0.5 * W / cfg.dx))
+
+    def mass(name):
+        row = by_name[name]
+        return float(_masses(state, cfg, [row],
+                             (getattr(state, row.state_attr),),
+                             state.mup)[0])
+
+    start = {name: mass(name) for name in by_name}
+    put = 0.0
+    lowest = np.inf
+    upper = cp.asarray(np.flatnonzero(
+        0.5 * (layer_heights(state)[1:, 0, 0] + layer_heights(state)[:-1, 0, 0])
+        > 2 * _height(cfg)))
+    for _ in range(int(round(cfg.run_seconds / cfg.dt))):
+        before = mass("passive_2")
+        p2[0, :, source] += cp.float32(LINE_SOURCE_RATE * cfg.dt)
+        put += mass("passive_2") - before
+        run_steps(state, cfg, n=1)
+        _drive(state, upper, cfg)
+        lowest = min(lowest, float(cp.min(p1)), float(cp.min(p2)))
+    host = {name: cp.asnumpy(getattr(state, by_name[name].state_attr))
+            for name in by_name}
+    receipt = chem_ledger_receipt(state)
+    return dict(
+        scalars=scalars,
+        solid_max={name: float(np.abs(v[solid]).max()) for name, v in host.items()},
+        open_mean={name: float(v[~solid].mean()) for name, v in host.items()},
+        passive_1_change=(mass("passive_1") - start["passive_1"]) / start["passive_1"],
+        passive_2_change=(mass("passive_2") - start["passive_2"] - put) / put,
+        passive_2_put=put, lowest=lowest,
+        ledger_closure=receipt["max_relative_closure"],
+        walls=(getattr(state, "_obstacles_receipt", None) or {}).get("scalars"),
+        nan=bool(stability_report(state)["nan"]))
+

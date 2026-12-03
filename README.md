@@ -1387,6 +1387,16 @@ Notes on the 1.1.7 sync:
   boundary is the likely dt limit (not yet reproduced). The measured cost
   split and
   the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
+- **Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in).**
+  This is `obstacle_opt = 1` plus chem moved out of solid cells at every
+  chem step. Each solid cell's chem goes to the open cells beside it, or to
+  the roof air if it is inside a block. The move conserves mass, so smoke,
+  dust or PM2.5 emitted under a footprint, or diffused through a wall, ends
+  up in the street. Chem sets that need `mixing.vertmx` now also run in a
+  PBL-free LES domain (`diff_opt = 2`, `km_opt` 2/3), with WRF's zero
+  `exch_h`. A synthetic street canyon with a line source checks that no
+  tracer stays in the buildings, that mass is conserved to 1e-5 and that
+  no value goes negative.
 - **Height-dependent resolution:** a partial-depth two-way nest, fine near
   the ground and coarser aloft, on WRF and (dry dynamics only) on MPAS; and
   WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band

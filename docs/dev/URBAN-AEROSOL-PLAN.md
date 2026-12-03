@@ -110,19 +110,25 @@ the 4.8.1 target.
   and per-pair JSON, like `aeronet_verify`.
 
 **P2 urban and LES integration** (G7-G9).
-- `obstacle_scalar_mask` (opt-in, woof's own option like `obstacle_opt`):
-  zero the SGS diffusive flux of chem rows across faces with a solid
-  neighbour, and move surface/kemit emissions that land in solid cells to
-  the first open cell above (roof) so no mass is released inside a
-  building; the ledger closes.
+- Built as `obstacle_opt = 2` (`woof/core/obstacle_scalars.py`), not as
+  a separate `obstacle_scalar_mask` key. It does not zero the SGS fluxes at
+  walls. Instead, at the end of every chem step it returns each solid
+  cell's chem (whether diffused in, advected in or emitted there) to the
+  open face neighbours, with equal mixing-ratio increments. Cells inside a
+  block return to the roof air. The ledger closes, with the move's rounding
+  in `transport`. Tracer still crosses a wall within a step; flux masking
+  inside the diffusion kernels is the stricter follow-up, if a comparison
+  ever shows that the end-of-step return is not enough.
 - Chem in a PBL-free LES leaf: sets whose only vertical transport is
   `mixing.vertmx` run there on resolved transport plus the dycore's SGS
   scalar diffusion (`km_opt` 2/3), with deposition as the lower boundary
   flux, instead of a refusal.
 - A synthetic street-canyon verification case (analytic buildings, line
   source, passive PM row): mass conservation, positivity, no tracer in solid
-  cells, canyon-to-roof concentration ratio within the published range for
-  the aspect ratio. Runs with SLUCM/BEP parents and an obstacle LES nest.
+  cells. Built as `obstacle_canyon.run_tracer` with the `tracer_test`
+  rows. Still open: the canyon-to-roof concentration ratio against the
+  published range for the aspect ratio, and runs with SLUCM/BEP parents and
+  an obstacle LES nest (G9).
 
 **P3 hex route.** Port P1a/P2 pieces that hex lacks (inventory frames on cell
 centres exist; sulfur oxidants on the mesh for `gocart_simple`; RRFS-SD on
