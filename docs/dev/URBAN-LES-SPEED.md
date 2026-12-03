@@ -108,6 +108,10 @@ There is one anomaly. `mynn_surface_column` takes **8 ms per step on Metal
 against 0.56 ms on CUDA**, about 3.3% of the Metal step. The kernel uses no
 `double`, so fp64 emulation is not the cause. Open boundaries cost the same as
 periodic ones (252 ms), so the periodic modulo is not the cause either.
+Inlining the kernel's `__noinline__` psi and z/L helpers leaves it unchanged
+(7.9 ms against 8.3 ms per call), so the call boundaries are not the cause
+either. The remaining suspect is WOOF's software float32 libm (exp, log,
+pow), which the kernel calls inside the z/L secant loop.
 
 ## What limits dt
 
@@ -163,7 +167,7 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 |---|---|---|---|---|
 | 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | Changes results (larger dt). A config change once the boundary is fixed; the fix itself would touch the nest relaxation or the boundary-zone treatment, so it is opt-in or a bug fix | M-L: first a specified-boundary harness that reproduces the failure, then the fix |
 | 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **2.0-2.5x** (dt 0.2/s16 without the jet, and about 20% fewer levels) | Changes results; opt-in. The upper atmosphere comes from d03 | L. `woof/core/partial_nest.py` exists, but it needs a pure-pressure interface at or above etac, diff_opt 1 / km_opt 4 in the band, two-way feedback and no checkpoints. LES needs km_opt 2, obstacles, one-way feedback and restart |
-| 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Metal **1.62x** (Kessler, measured); CUDA about **1.3x** (see below) | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion) | S (config) |
+| 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Kessler measured at **1.32x** on CUDA and **1.62x** on Metal | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion) | S (config) |
 | 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | 15-25% of diffusion, so about **1.08-1.12x** on the step (estimate) | Stored quotients round as the in-kernel ones do, so it can be word-identical. Each kernel must be checked for FMA contraction against the stored value (see `smag2d_w_faces.cu`'s header). Rebinds the rounding baseline | L: about 20 kernels and their launchers |
 | 5 | Domain split across cards (`[devices] count = 2`) | about **1.7-1.9x** on d04 with two cards (estimate; one halo swap per step on a 3 M-cell leaf) | Byte-identical by contract. **Unverified with obstacles:** the rank factory and `tilestream/ranks.py` do nothing about `obstacle_opt`, and a slab attaches its faces lazily from the full-domain product. It needs a test or a refusal first | M: an obstacle slab test, then wiring |
 | 6 | Metal `mynn_surface_column` anomaly | **1.03x** on Metal only | Word-identical if it is a launch-shape or occupancy fix | S-M: root cause unknown |
@@ -173,7 +177,7 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 | 10 | CUDA graphs, fused launches, fewer syncs | **under 1%** on d04 (GPU-bound); up to about 10% on d01/d02, which are 1.4% of the tree | Word-identical | M; not worth it here |
 | 11 | Fuse the IBM into the momentum tendency | **under 0.5%** (obstacles are 0.4 ms of 92) | Word-identical only if the summation order is kept | M; not worth it |
 | 12 | d04 history interval | 5-min history costs about 1%; 15-s history costs about 21% (about 3.5 s per d04 frame) | None | none: keep LES history at 1-5 min, or write a reduced field set |
-| 13 | Radiation step | 0.3-0.9 s per call every 12 min, so under 0.1% | None | none |
+| 13 | Radiation step | 0.3-0.9 s per call (measured on a shared card, so an upper bound) every 12 min, so under 0.1% | None | none |
 | 14 | Time segmentation (independent segments in parallel) | wall-clock latency only; costs a spin-up hour per segment | None | exists (campaign practice) |
 
 Precision and memory layout: the step is bandwidth-bound and already float32
@@ -192,19 +196,24 @@ resolving 124 levels to 20 km over a 1.5 km leaf, which lever 2 removes.
 
 ### Config levers measured
 
-These are d04 size, all without radiation except "radiation step", on Metal
-and CUDA.
+These are d04 size, with no radiation step, on Metal and on CUDA (pb A6000,
+with nothing else on the card). Each run is 10 timed steps after 4 warm-up
+steps.
 
 | change | Metal ms/step | Metal speed-up | CUDA ms/step | CUDA speed-up |
 |---|---|---|---|---|
-| base | 250 | 1.00 | CUDA_BASE | 1.00 |
-| mp_physics 1 (Kessler) | 155 | 1.62 | CUDA_KESSLER | CUDA_KESSLER_X |
-| km_opt 3 | 250 | 1.00 | CUDA_KM3 | CUDA_KM3_X |
-| moist_adv_opt 0 | 254 | 0.98 | CUDA_PD0 | CUDA_PD0_X |
-| diff_6th_opt 0 | | | CUDA_NODIFF6 | CUDA_NODIFF6_X |
+| base | 250 | 1.00 | 91.9 | 1.00 |
+| mp_physics 1 (Kessler) | 155 | 1.62 | 69.8 | 1.32 |
+| km_opt 3 | 250 | 1.00 | 90.5 | 1.02 |
+| moist_adv_opt 0 | 254 | 0.98 | 89.7 | 1.02 |
+| diff_6th_opt 0 | | | 91.8 | 1.00 |
 
-km_opt 3 (3-D Smagorinsky) buys nothing because it runs the same smag2d
-kernels as km_opt 2. Only the TKE equation goes away.
+km_opt 3 (3-D Smagorinsky) buys almost nothing because it runs the same
+smag2d kernels as km_opt 2. Only the TKE equation goes away. On CUDA,
+Kessler saves 9.5 ms of microphysics. It also saves 8 ms of diffusion and
+5 ms of scalar advection, because there are fewer moist scalars to carry. The
+CUDA sixth-order-filter row may have overlapped another job at its end (its
+kernel sum exceeds its wall time); read it only as "no large gain".
 
 ## Recommendations
 
