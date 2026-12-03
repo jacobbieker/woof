@@ -163,7 +163,7 @@ def test_a_pinned_host_names_the_host_that_still_keeps_an_older_cycle():
     assert refusal is not None
     assert refusal.startswith("ECMWF-OPEN-DATA cycle 2026-09-27T12Z is not on data.ecmwf.int "
                               "through f006, and waiting will not bring it: a newer cycle is "
-                              "already complete; aws also keeps ECMWF-OPEN-DATA cycles this old "
+                              "already complete; aws and google also keep ECMWF-OPEN-DATA cycles this old "
                               "-- pass --transport aws, or leave --transport off")
     assert "cycle covering f006 is 2026-09-28T00Z" in refusal
 
@@ -225,13 +225,14 @@ def test_an_archive_rungs_first_run_is_the_date_guidances_first_run():
 
 @pytest.mark.parametrize("source", ["ecmwf-open-data", "aifs"])
 def test_an_ecmwf_cycle_past_the_doors_window_goes_straight_to_the_mirror(source):
+    # The mirrors are aws then google (the 1.1.7 ladder); the first one serves.
     recent = NOW - timedelta(hours=48)
     dropped = NOW - timedelta(hours=96)
 
     assert [rung.name for rung in fetch_endpoints.serving_ladder(
-        source, cycle=recent, now=NOW)] == ["ecmwf", "aws"]
+        source, cycle=recent, now=NOW)] == ["ecmwf", "aws", "google"]
     assert [rung.name for rung in fetch_endpoints.serving_ladder(
-        source, cycle=dropped, now=NOW)] == ["aws"]
+        source, cycle=dropped, now=NOW)] == ["aws", "google"]
     plan = fetch_routes.resolve_request(source, cycle=dropped.replace(hour=0), hours=6,
                                         now=NOW)
     assert plan.host.name == "aws"
