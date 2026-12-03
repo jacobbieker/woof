@@ -378,6 +378,8 @@ baseline with a different noise seed: it is the noise floor.
 |---|---|---|---|---|---|---|---|
 | seed2 (noise floor) | 6.9% | 3.0% | 9.3% | 5.1% | 20.5% | 0.030 m/s | 0.007 K |
 | smdiv 0.2 | 0.9% | 2.0% | 1.6% | 0.3% | 2.2% | 0.003 m/s | 0.003 K |
+| dt 0.1, s6 | 11.2% | 27.6% | 8.4% | 5.1% | 14.3% | 0.033 m/s | 0.011 K |
+| dt 0.125, s12, smdiv 0.2 | 24.2% | 64.6% | 19.6% | 10.3% | 34.7% | 0.055 m/s | 0.044 K |
 | dt 0.125, s8, smdiv 0.2 | 21.9% | 58.0% | 16.9% | 9.8% | 29.0% | 0.054 m/s | 0.033 K |
 | dt 0.15, s10, smdiv 0.2 | 29.3% | 79.1% | 22.9% | 13.1% | 36.2% | 0.069 m/s | 0.041 K |
 | Kessler (mp 1), dt 0.075 | 0.2% | 0.1% | 0.3% | 0.0% | 0.2% | 0.0003 m/s | 0.006 K |
@@ -392,6 +394,8 @@ turbulence **more energetic**:
 | baseline | 0.0127 | 0.00312 | 0.0660 | 1.22e-4 | 0.0122 |
 | seed2 | 0.0134 | 0.00315 | 0.0682 | 1.24e-4 | 0.0122 |
 | smdiv 0.2 | 0.0128 | 0.00319 | 0.0661 | 1.21e-4 | 0.0124 |
+| dt 0.1, s6 | 0.0139 (+9%) | 0.00356 (+14%) | 0.0703 (+6%) | 1.89e-4 (+55%) | 0.0152 (+25%) |
+| dt 0.125, s12, smdiv 0.2 | 0.0155 (+22%) | 0.00437 (+40%) | 0.0745 (+13%) | 2.31e-4 (+89%) | 0.0191 (+57%) |
 | dt 0.125, s8, smdiv 0.2 | 0.0152 (+19%) | 0.00416 (+33%) | 0.0742 (+12%) | 2.31e-4 (+89%) | 0.0184 (+51%) |
 | dt 0.15, s10, smdiv 0.2 | 0.0161 (+26%) | 0.00455 (+46%) | 0.0770 (+17%) | 2.74e-4 (+125%) | 0.0206 (+69%) |
 
@@ -403,9 +407,14 @@ So **smdiv 0.2 and Kessler are accuracy-neutral** (inside the noise floor in eve
 statistic), but **raising dt is not**. It is stable, the mean profiles stay
 within about 0.07 m/s and 0.04 K, but near-ground w and theta variance grow by
 50-125%. The canopy-level Courant number is small (winds of about 4 m/s), so
-this is not advective truncation. The likely causes are the explicit
-vertical diffusion and surface fluxes on the 2-4 m bottom layers, which
-scale with dt. That was not isolated here.
+this is not advective truncation. dt 0.125 with 12 sound steps matches
+dt 0.125 with 8, so the sound step is not the cause either: the bias grows
+with the large step dt itself and is already 55% in near-ground w variance
+at dt 0.1 (the FQ17 setting). The likely causes are the explicit vertical
+diffusion and the surface/obstacle fluxes on the 2-4 m bottom layers, which
+are applied once per large step. That was not isolated here; it is the
+next thing to study before any dt above 0.075 s is used for flux or
+variance work.
 
 DT100_ROW
 
