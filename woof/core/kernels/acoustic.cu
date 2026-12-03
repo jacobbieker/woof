@@ -2389,34 +2389,6 @@ real frame_phi_level(real ph, real rph, real php_k, real c1f_k, real c2f_k,
     return arn_add(value3, value5);
 }
 
-// One level of the specified/nested frame's phi'' update: the boundary
-// re-coupling (c1f*mu_old+c2f)/(c1f*muts+c2f) and the rph tendency.  arn_*
-// matches each former eager CuPy operator boundary in
-// acoustic._advance_specified_phi.
-static __device__ __forceinline__
-real frame_phi_level(real ph, real rph, real php_k, real c1f_k, real c2f_k,
-                     real mu_old, real muts, real dtau)
-{
-    real numerator = arn_add(arn_mul(c1f_k, mu_old), c2f_k);
-    real denominator = arn_add(arn_mul(c1f_k, muts), c2f_k);
-    real ratio = arn_div(numerator, denominator);
-#if GPUWM_WRF_EXACT
-    // spec_bdyupdate_ph: field*(c1*mu_old+c2)/(c1*muts+c2), i.e.
-    // (field*num)/den.  field*(num/den) agrees while phi'' is zero on
-    // the ring (RK stage 1) and rounds apart from stage 2 on.
-    real value0 = arn_div(arn_mul(ph, numerator), denominator);
-#else
-    real value0 = arn_mul(ph, ratio);
-#endif
-    real value1 = arn_mul(dtau, rph);
-    real denominator2 = arn_add(arn_mul(c1f_k, muts), c2f_k);
-    real value2 = arn_div(value1, denominator2);
-    real value3 = arn_add(value0, value2);
-    real value4 = arn_sub(ratio, 1.0f);
-    real value5 = arn_mul(php_k, value4);
-    return arn_add(value3, value5);
-}
-
 // Specified-frame phi update followed by zero-gradient w.  The two outputs
 // are independent; one thread owns one frame point, and every source w point
 // is clamped to the untouched interior.  arn_* matches each former eager

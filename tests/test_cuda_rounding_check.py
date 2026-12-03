@@ -310,7 +310,7 @@ def test_factory_request_restores_cupy_and_the_manifest_when_the_factory_raises(
         raw_module_request(two)
 
 
-def _row(source, native_sites):
+def _baseline_row(source, native_sites):
     native = {"sha256": "n" + source, "sites": native_sites}
     return {"source_sha256": source, "errors": {}, "native_errors": {}, "assessment": "static_diagnostic_only",
             "differences": {"sha256": "p" + source, "sites": {"100": 0}},
@@ -323,10 +323,10 @@ def test_updated_baseline_keeps_unrun_rows_and_the_native_half_only_of_unchanged
     import tools.cuda_rounding_check as check
 
     previous = {"schema": 1, "architectures": [120, 100], "inventory": {"cuda_files": []},
-                "units": {"kept": _row("k", {"100": 3}), "same": _row("s", {"100": 5}),
-                          "moved": _row("m-old", {"100": 7}), "gone": _row("g", {"100": 1}),
-                          "captured:x": _row("c", {"100": 2})}}
-    run = {"same": _row("s", {}), "moved": _row("m-new", {}), "new": _row("n", {})}
+                "units": {"kept": _baseline_row("k", {"100": 3}), "same": _baseline_row("s", {"100": 5}),
+                          "moved": _baseline_row("m-old", {"100": 7}), "gone": _baseline_row("g", {"100": 1}),
+                          "captured:x": _baseline_row("c", {"100": 2})}}
+    run = {"same": _baseline_row("s", {}), "moved": _baseline_row("m-new", {}), "new": _baseline_row("n", {})}
     monkeypatch.setattr(check, "baseline_manifest", lambda data: {"inventory": {"cuda_files": ["now"]},
                                                                   "units": {k: dict(v) for k, v in run.items()}})
     partial = updated_baseline(previous, {"architectures": [120, 100]}, native=False, complete=False)
