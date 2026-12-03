@@ -4613,7 +4613,7 @@
    },
    {
     "file": "woof/core/kernels/shinhong_480.cu",
-    "sha256": "af49ac30ef955ede56d27b153a3fd7e7a3013b811d361576dd73fc9a21c2825f"
+    "sha256": "0111b4c96c917ceb0b0e5f80a9bc78876f51039e90e9b2d56dba2cd08baa4d69"
    },
    {
     "file": "woof/core/kernels/shinhong_validation.cu",
@@ -24889,7 +24889,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "cf214fcf250a038bf80875832c580ae2ad7f256e3b2fb0e339bd51cbbe85449d"
+   "source_sha256": "a777946904b9596ff6a198fb9880c29360bb12fa7c0db4b6935c43192d8edfe4"
   },
   "kernels:shinhong_validation": {
    "assessment": "static_diagnostic_only",
