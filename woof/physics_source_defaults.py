@@ -14,7 +14,7 @@ REQUEST_DEFAULTS = Path(__file__).with_name("data") / "physics_sources" / "reque
 PHYSICS_SELECTOR_VALUES = {
     "solar_generation": ("wrf_480", "wrf_461"),
     "ysu_version": ("wrf_480", "wrf_461"),
-    "shinhong_version": ("wrf_480", "wrf_461"),
+    "shinhong_version": ("wrf_481", "wrf_480", "wrf_461"),
     "tempo_version": ("v3.2.5", "v3.0.3"),
     "noahmp_snow_age": ("wrf_470", "wrf_461"),
     "urban_water_balance": ("wrf_480", "wrf_471"),

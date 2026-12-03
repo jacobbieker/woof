@@ -12,8 +12,14 @@ bl_shinhong.o and module_bl_shinhong.o, GNU 13.3 -O2 -fno-fast-math
 * corpus.wrf-out.bin.gz: the pristine wrapper, whose TKE/EL are undefined
   words (it never copies TKE_PBL in) -- every other output is defined.
 
-Under GPUWM_WRF_EXACT=1 the kernel reproduces both word for word (TKE/EL
-against the patched referee only).  Default arithmetic is not graded here.
+* corpus.wrf481-out.bin.gz: the native WRF 4.8.1 objects (bl_shinhong.o
+  sha256 6da76783..., module_bl_shinhong.o a37eafe6..., the same flags) on
+  the same columns; 4.8.1's wrapper copies TKE in, so every word is defined.
+
+Under GPUWM_WRF_EXACT=1 the kernel reproduces each word for word, the
+wrf_480 statements the 4.8.0 files (TKE/EL against the patched referee
+only) and the wrf_481 statements the 4.8.1 file.  Default arithmetic is not
+graded here.
 """
 from __future__ import annotations
 
@@ -40,7 +46,35 @@ def replay():
         pytest.skip("no CUDA device")
     from tools.shinhong480_oracle.columns import read_v2, run_port
     recs = read_v2(DATA / "corpus.bin.gz")
-    return recs, run_port(recs)
+    return recs, run_port(recs, generation="wrf_480")
+
+
+@pytest.fixture(scope="module")
+def replay481(replay):
+    from tools.shinhong480_oracle.columns import run_port
+    recs, _ = replay
+    return recs, run_port(recs, generation="wrf_481")
+
+
+def test_every_word_matches_the_native_481_objects(replay481):
+    from tools.shinhong480_oracle.columns import compare, read_wrf_out
+    recs, port = replay481
+    rep = compare(recs, read_wrf_out(DATA / "corpus.wrf481-out.bin.gz",
+                                     recs), port)
+    assert rep["words"] == 543816
+    assert rep["different"] == 0, {k: v for k, v in rep["fields"].items()
+                                   if v["different"]}
+
+
+def test_the_481_referee_discriminates_the_generations(replay):
+    # 4.8.1 moves 13,558 words of this corpus off 4.8.0's (scu search and
+    # scales, the ysu-cg mf, entfrac, the NaN-capped xkzh): the wrf_480
+    # statements cannot pass the 4.8.1 file.
+    from tools.shinhong480_oracle.columns import compare, read_wrf_out
+    recs, port = replay
+    rep = compare(recs, read_wrf_out(DATA / "corpus.wrf481-out.bin.gz",
+                                     recs), port)
+    assert rep["different"] > 10000
 
 
 def test_every_word_matches_the_patched_native_referee(replay):

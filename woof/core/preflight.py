@@ -4613,8 +4613,8 @@ def domain_kernel_modules(dc: DomainConfig, *,
         modules.discard("ysu")
         modules.add(ysu_kernel_selection(dc.run.ysu_version, strict=ENABLED)[0])
     if (int(dc.run.bl_pbl_physics) == 11
-            and getattr(dc.run, "shinhong_version", "wrf_461") == "wrf_480"):
-        # The 4.8.0 unit carries its own output census.
+            and getattr(dc.run, "shinhong_version", "wrf_461") != "wrf_461"):
+        # The 4.8.0/4.8.1 unit carries its own output census.
         modules.difference_update(("shinhong", "shinhong_validation"))
         modules.add("shinhong_480")
     modules.update(_SHORTWAVE_ADDITIONAL_KERNEL_MODULES.get(
@@ -10340,7 +10340,7 @@ def shinhong_output_transient_shapes(
         return {}
     m = (cfg.nz, cfg.ny, cfg.nx)
     s2 = (cfg.ny, cfg.nx)
-    if getattr(cfg, "shinhong_version", "wrf_461") == "wrf_480":
+    if getattr(cfg, "shinhong_version", "wrf_461") != "wrf_461":
         names3, names2 = _SHINHONG480_3D, _SHINHONG480_2D
     else:
         names3, names2 = _SHINHONG_3D, _SHINHONG_2D
