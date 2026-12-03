@@ -41,8 +41,10 @@ KERNEL = REPO / "woof" / "core" / "kernels" / "mynn_surface.cu"
 ORACLE = REPO / "tests" / "data" / "oracles" / "mynn" / "surface-layer.csv"
 
 #: kernels/mynn_surface.cu as pinned before the opt-in existed
-#: (tests/test_mp8_frozen.py, previously a02979c2).
-PRE_OPT_IN_SHA256 = "a02979c2ef27ce361f092675cef0d55705be6ff3f298a04b7e969b1c9694bdd9"
+#: (tests/test_mp8_frozen.py, previously a02979c2), re-pinned by
+#: perf/mynn-psi-table, which reads the psi tables from a per-module
+#: buffer (same words) and touches no opt-in block.
+PRE_OPT_IN_SHA256 = "c16a77aa68c1812072852e45061aaf106c3c817fa281f1f90241998807970197"
 
 _BLOCK = re.compile(r"#ifdef MYNN_SL_PSIH_ZOLZT\n.*?#endif\n", re.S)
 #: the later FQ10 block is not part of the unit pinned before this key

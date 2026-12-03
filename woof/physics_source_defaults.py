@@ -18,7 +18,7 @@ PHYSICS_SELECTOR_VALUES = {
     "tempo_version": ("v3.2.5", "v3.0.3"),
     "noahmp_snow_age": ("wrf_470", "wrf_461"),
     "urban_water_balance": ("wrf_480", "wrf_471"),
-    "ntu_version": ("wrf_480", "wrf_471"),
+    "ntu_version": ("wrf_481", "wrf_480", "wrf_471"),
     "udm_version": ("wrf_481", "wrf_480", "wrf_471"),
     "wdm7_version": ("wrf_481", "wrf_461"),
     "thompson_version": ("wrf_461", "wrf_39_noaa"),

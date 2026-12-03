@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New correction `rhs_ph_specified_x_fourth` (correct-mode FQ17, default
+  on; exact mode keeps WRF's form). WRF's `rhs_ph` (h_sca_adv_order 5/6)
+  gives a specified or nested domain's x mass columns 2 and nx-3 no
+  horizontal geopotential advection (the x fourth-order pickup tests
+  open_xs/open_xe only; y's also tests specified). In a fast flow across a
+  nest's west edge that drives a 2-dz u/phi mode: the 10 m urban LES leaf
+  under a 52 m/s jet blew up at dt 0.1 s and had to run at 0.075 s. With
+  the correction a synthetic 10 m nest runs stably at dt 0.1 s (1.29x on
+  the tree from dt alone; docs/dev/URBAN-LES-SPEED.md). Words move only in
+  those columns.
 - `tools/profile_launch_overhead.py --suite urban`: a 10 m
   building-resolving LES leaf (km_opt 2, porous obstacles over a synthetic
   block city, Thompson, no PBL). `docs/dev/URBAN-LES-SPEED.md` measures it

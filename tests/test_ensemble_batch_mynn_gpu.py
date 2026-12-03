@@ -35,8 +35,8 @@ def test_surface_one_launch_matches_all_outputs_and_carried_inputs(members, vari
     from woof.core import mynn_sfclay
     native_kernel = mynn_sfclay.mynn_surface_kernel
     observed = []
-    def observe_kernel(identity, shape=()):
-        kernel = native_kernel(identity, shape)
+    def observe_kernel(identity, shape=(), *options, **named):
+        kernel = native_kernel(identity, shape, *options, **named)
         def launch(*args):
             observed.append(identity)
             return kernel(*args)

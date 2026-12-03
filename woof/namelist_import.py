@@ -197,6 +197,9 @@ WRF_RELEASE_GENERATIONS = (
     # mp_physics = 27: WRF 4.8.1 loads and stores every rainy level in the
     # UDM rain fall (P10); 4.8.0 runs the 4.8.0 statements alone.
     ("udm_version", (4, 8, 1), "wrf_480"),
+    # mp_physics = 56: WRF 4.8.1 calls LOG_GAMMA for NTU's own GAMLN and
+    # writes DBZM (P9); 4.8.0 runs the 4.8.0 statement order alone.
+    ("ntu_version", (4, 8, 1), "wrf_480"),
     ("noahmp_snow_age", (4, 7), "wrf_461"),
     # cu_physics=3: WRF 4.8 replaced GFDRV with Grell-Freitas-Li.
     ("cu_gf_version", (4, 8), "wrf_461"),
