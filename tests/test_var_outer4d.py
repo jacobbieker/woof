@@ -579,6 +579,8 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
 #: (loop 2 starts from loop 1's analysis, so it inherits loop 1's gap).  The narrowed
 #: lane (L1_NARROW=1, 2026-11-27): loop 1 4.2e-4, 1.8e-3, 1.1e-3; loop 2 5.7e-6, 9.7e-3,
 #: 6.8e-6.  35 iterations in each loop on both sides; increments correlate to >= 0.99947.
+#: wrf_481 (2026-12-03, docs/dev/WRFDA-4DVAR-PLAN.md): loop 1 J0 1.2e-4, |grad J0| 1.8e-4, final J 1.3e-3;
+#: loop 2 J0 1.3e-5, |grad J0| 1.1e-2, final J 1.5e-4; 36 iterations; increments >= 0.99931.
 L1_J0_RTOL = (1e-3, 1e-3)
 L1_G0_RTOL = (5e-3, 2e-2)
 L1_JF_RTOL = (3e-3, 1e-3)

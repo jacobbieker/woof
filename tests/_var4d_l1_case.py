@@ -38,6 +38,8 @@ import numpy as np
 #: The WRF generation the window's mu_relax and diffusion follow (WOOF_VAR4D_GENERATION, default
 #: wrf_471: the recorded pins; wrf_481 is the receipts' second generation).
 GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
+if GENERATION not in ("wrf_471", "wrf_481"):
+    raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 
 #: &groups the woof importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
 _DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)

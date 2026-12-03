@@ -207,6 +207,8 @@ def main(argv=None):
         os.environ.setdefault(k, v)
     if a.generation:
         os.environ["WOOF_VAR4D_GENERATION"] = a.generation
+    if os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471") not in ("wrf_471", "wrf_481"):
+        p.error("WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481")
     import woof  # noqa: F401  (installs the backend's cupy)
     import cupy as cp
     from woof import backend

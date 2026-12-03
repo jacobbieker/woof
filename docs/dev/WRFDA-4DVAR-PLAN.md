@@ -380,8 +380,8 @@ minutes.
 ## Receipts at `wrf_481` (2026-12-03)
 
 The window follows `mu_relax_generation` / `diffusion_generation` (#1041, #1045), and the
-receipts are recorded for both generations. The recorded `wrf_471` receipts keep their
-pins; `tests/_var4d_l1_case.py`, `tests/_var4d_osse.py` and `tools/var4d_g3_receipt.py`
+receipts are recorded for both generations. The `wrf_471` receipts keep their
+pins and are re-run on current main here (the 2026-11-28 numbers above stay as recorded); `tests/_var4d_l1_case.py`, `tests/_var4d_osse.py` and `tools/var4d_g3_receipt.py`
 take the generation from `WOOF_VAR4D_GENERATION` (G3: `--generation`), default `wrf_471`.
 `tests/test_var_outer4d.py` runs the L1 and OSSE gates in both.
 

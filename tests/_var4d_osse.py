@@ -50,6 +50,8 @@ SPS, NSLOTS = 4, 3
 SIGMA_B, SIGMA_O = 0.5, 0.2
 #: WOOF_VAR4D_GENERATION: the generation mu_relax and diffusion follow (default wrf_471, the recorded pins).
 GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
+if GENERATION not in ("wrf_471", "wrf_481"):
+    raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 
 
 def _case():
