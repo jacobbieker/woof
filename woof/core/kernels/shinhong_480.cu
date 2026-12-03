@@ -399,7 +399,7 @@ void shinhong480_column_body(
         }
     }
     // ---- stratocumulus-top search (:647-668) ----
-    if (if_scu && g481) {                        // 4.8.1 :857-878
+    if (if_scu && g481) {                        // 4.8.1 :858-879
         if (pblflg) {
             stable = false;
             brup = brdn;
@@ -628,7 +628,7 @@ void shinhong480_column_body(
         if (if_nonlocal) {
             delta_sh = (mltop - entfracn1) * hpbl;
             deltaoh = delta_sh / hpbl;
-            if (g481) {                          // 4.8.1 :1110-1111
+            if (g481) {                          // 4.8.1 :1113-1114
                 real hv = 1.0f + 5.0f * ust3 / sh8_maxc(wstar3, 1.0e-15f);
                 entfrac = cent * fent * sh8_minc(hv, 2.0f);
             } else {
@@ -638,7 +638,7 @@ void shinhong480_column_body(
         real delb = govrth * d3 * hpbl;
         delta = sh8_minc(d1 * hpbl + d2 * wm2 / delb, 100.0f);
     }
-    if (pblflg && g481) {                        // 4.8.1 :1092-1100
+    if (pblflg && g481) {                        // 4.8.1 :1092-1102
         pu1 = sh_pu(dxy, cslen);
         pq1 = sh_pq(dxy, cslen);
         hgamu = hgamu * pu1;

@@ -739,9 +739,12 @@ BASELINE_PINNED: dict[str, str] = {
     # WRF 4.8.0 Shin-Hong (physics_mmm bl_shinhong.F90, shinhong_version =
     # "wrf_480"), a new unit: 0 of 543,816 words different from the native
     # 4.8.0 strict objects (TKE copy-in labelled patch) on the 1,161-column
-    # corpus of tools/shinhong480_oracle, strict build.
+    # corpus of tools/shinhong480_oracle, strict build.  RE-PINNED by P5b
+    # (WRF 4.8.1, shinhong_version = "wrf_481" under the SH8_WRF481 bit):
+    # 0 of 543,816 words different from the native 4.8.1 strict objects on
+    # the same corpus, and still 0 from the 4.8.0 ones under wrf_480.
     "shinhong_480":
-        '7b05d0b412eae48e2fbd6ddddb44766b905eb2bad8af187475ac93b30f4263ff',
+        'af49ac30ef955ede56d27b153a3fd7e7a3013b811d361576dd73fc9a21c2825f',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
