@@ -1924,7 +1924,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 29,
+      "line": 33,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1940,7 +1940,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 30,
+      "line": 34,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1956,7 +1956,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 55,
+      "line": 65,
       "column": 12,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1972,7 +1972,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 57,
+      "line": 67,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -1988,7 +1988,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 62,
+      "line": 72,
       "column": 17,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -2004,7 +2004,7 @@
     },
     {
       "file": "tests/test_kernel_aot_gpu.py",
-      "line": 102,
+      "line": 112,
       "column": 19,
       "surface": "tests",
       "constructor": "compiler.compile_using_nvrtc",
