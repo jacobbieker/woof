@@ -1,4 +1,5 @@
-"""WRF v4.7.1 chem_prep identity; no local GPU is required."""
+"""WRF v4.7.1 chem_prep identity (chem_prep_version = "wrf_471"); no local
+GPU is required."""
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -16,7 +17,8 @@ def _state(a):
         thp=cv('t')[:-1],thb=np.full(a['t'].shape[1]-1,300,dtype=np.float32),
         alt=cv('alt')[:-1],php=cv('ph'),phb=cv('phb'),
         u=cv('u')[:-1],v=cv('v')[:-1],qv=cv('qv')[:-1],
-        qc=None,qr=None,fnm=a['fnm'][:-1],fnp=a['fnp'][:-1])
+        qc=None,qr=None,fnm=a['fnm'][:-1],fnp=a['fnp'][:-1],
+        chem_prep_version='wrf_471')
 
 
 def _expected(a,key):
@@ -52,7 +54,7 @@ def test_cpu_oracle(case,tiled):
     a=CASES[case];s=_state(a)
     if tiled:s=_tile(s)
     out=chem_prep_reference(s.p,s.thp+s.thb[:,None,None],s.alt,s.php,s.phb[:,None,None] if s.phb.ndim==1 else s.phb,
-                            s.u,s.v,s.qv,s.fnm,s.fnp)
+                            s.u,s.v,s.qv,s.fnm,s.fnp,version='wrf_471')
     _identity(out,a)
     np.testing.assert_array_equal(out['dryrho'],np.float32(1)/s.alt)
     with pytest.raises(TypeError, match="host pointers"):

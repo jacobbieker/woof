@@ -815,13 +815,14 @@ Notes on the 1.1.7 sync:
   4.8.0's. The scheme fixes in 4.8.1 are being ported one family at a time.
   Until a family lands, a run receipt that says `"4.8.1"` also lists the
   changes the engine does not run yet (`wrf_reference_pending`). Of the 43
-  dycore, advection, nesting and diffusion oracle lanes, 23 are re-pinned to
+  dycore, advection, nesting and diffusion oracle lanes, 22 are re-pinned to
   4.8.1 with their fixtures as they are: no routine they exercise differs
   from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
   built by `python -m tools.wrf481_source.lanes`). Two are built against
   native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
-  record (`tools/sms3dtke_wrf471_oracle`). The other 18 wait for the port
-  that changes their words. Of the 25 radiation and solar lanes, 13 are
+  record (`tools/sms3dtke_wrf471_oracle`). The other 19 wait for the port
+  that changes their words, or (the HRRR WRFV3.9 advection lane) stay
+  referees of the fork they were built against. Of the 25 radiation and solar lanes, 13 are
   re-pinned to 4.8.1 and one, the native solar replay, is built against
   4.8.1. The other 11 stay referees of the code they were built against:
   the pre-4.8.0 equation of time (`solar_generation = "wrf_461"`), the

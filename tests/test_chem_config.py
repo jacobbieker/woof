@@ -195,7 +195,8 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "mu_relax_generation", "diffusion_generation",
             "boulac_generation", "fogdes_version", "ruc_generation",
             *MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS,
-            "eps_deng_w_factor", "wdm7_version", "rhs_ph_specified_x_fourth"]
+            "eps_deng_w_factor", "wdm7_version", "rhs_ph_specified_x_fourth",
+            "chem_prep_version"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe
@@ -420,3 +421,25 @@ def test_an_inventory_field_outside_the_speciation_is_refused(tmp_path,
         validate_chem_config(_cfg(chem_sets="radm2_door_test",
                                   chem_sources="edgar-v81", bl_pbl_physics=1,
                                   sf_sfclay_physics=1, sf_surface_physics=2))
+
+def test_chem_prep_version_echo_and_restart_rule():
+    """chem_prep_version (WRF 4.8.0's C1) binds only where chem runs, and a
+    chem header without it ran WRF 4.7.1's moist rho."""
+    from woof.io import restart
+    off = restart.configuration_echo(_cfg())
+    assert "chem_prep_version" not in off
+    on = _cfg(chem_sets="tracer_test")
+    echo = restart.configuration_echo(on)
+    assert echo["chem_prep_version"] == "wrf_480"
+    old = dataclasses.replace(on, chem_prep_version="wrf_471")
+    legacy = restart.configuration_echo(old)
+    assert "chem_prep_version" not in legacy
+    restart._require_config_match(dict(legacy), old, "legacy.npz")
+    restart._require_config_match(dict(echo), on, "new.npz")
+    with pytest.raises(ValueError, match="chem_prep_version"):
+        restart._require_config_match(dict(legacy), on, "legacy.npz")
+    from woof.config import _validate_dynamics_coefficients
+    _validate_dynamics_coefficients(old)
+    with pytest.raises(ValueError, match="chem_prep_version"):
+        _validate_dynamics_coefficients(
+            dataclasses.replace(on, chem_prep_version="wrf_481"))

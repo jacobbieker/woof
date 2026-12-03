@@ -3566,6 +3566,11 @@ def _drop_default_off_run_keys(values: dict) -> None:
     if (not values.get("grav_settling", 0)
             or values.get("fogdes_version", "wrf_471") == "wrf_471"):
         values.pop("fogdes_version", None)
+    # WRF 4.8.0's chem_prep dry density (C1): read only where chem runs
+    # (chem_sets); a header without it ran wrf_471's moist rho.
+    if (not values.get("chem_sets")
+            or values.get("chem_prep_version", "wrf_471") == "wrf_471"):
+        values.pop("chem_prep_version", None)
     # WRF 4.8.1's RUC thin-snow ilnb (P12): read only under
     # sf_surface_physics = 3; a header without it ran wrf_471.
     if (values.get("sf_surface_physics", 0) != 3
@@ -6342,6 +6347,14 @@ def _require_config_match(stored_config: dict, cfg, path) -> None:
                 continue
             stored = "wrf_471" if stored is absent else stored
             live = "wrf_471" if live is absent else live
+        if key == "chem_prep_version":
+            # A header without the selector ran WRF 4.7.1's moist chem rho;
+            # only a chem run (chem_sets) reads it.
+            if not any(config.get("chem_sets")
+                       for config in (stored_config, live_config)):
+                continue
+            stored = "wrf_471" if stored is absent else stored
+            live = "wrf_471" if live is absent else live
         if key == "ruc_generation":
             # Echoed, never matched: the forecast RUC column runs ilnb=1 at
             # both generations (woof.core.ruc_runtime.DEFINED_ILNB), so a
@@ -6636,6 +6649,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "diffusion_generation": "wrf_471",
                           "boulac_generation": "wrf_471",
                           "fogdes_version": "wrf_471",
+                          "chem_prep_version": "wrf_471",
                           "ruc_generation": "wrf_471",
                           "shinhong_nonlocal_flux": True,
                           "shinhong_scu_mixing": False,

@@ -2920,6 +2920,16 @@ class RunConfig:
     rhs_ph_specified_x_fourth: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    #: chem_prep generation (WRF 4.8.0 change C1, chem/module_chem_utilities.F).
+    #: ``wrf_480`` (default): chem's ``rho`` is the dry density ``1/alt``, as
+    #: in WRF 4.8.0 and 4.8.1.  ``wrf_471``: WRF 4.6.1 and 4.7.1's moist
+    #: density ``(1/alt)*(1+qv)``.  Read only where chem runs (chem_sets).
+    #: WRF 4.8.1's C4 (t_phy from dry theta under use_theta_m = 1) is
+    #: woof's arithmetic at both values: woof never reproduced the older
+    #: releases' moist-theta t_phy.  Appended last, keyword-only; absent
+    #: from the restart identity at ``wrf_471`` and where nothing reads it.
+    chem_prep_version: str = _config_field(default="wrf_480", kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -7505,6 +7515,9 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
     "ruc_generation": (("wrf_481", "wrf_471"),
                        "'wrf_481' (WRF 4.8.1: RUC's thin-snow ilnb=1) or "
                        "'wrf_471' (WRF 4.6.1 to 4.8.0)"),
+    "chem_prep_version": (("wrf_480", "wrf_471"),
+                          "'wrf_480' (WRF 4.8.0/4.8.1: chem_prep's dry rho) "
+                          "or 'wrf_471' (WRF 4.6.1/4.7.1: rho*(1+qv))"),
     "zadvect_implicit_variant": (("wrf_471", "wrf_legacy"),
                                  "'wrf_471' (module_ieva_em) or "
                                  "'wrf_legacy' (module_advect_em); the "

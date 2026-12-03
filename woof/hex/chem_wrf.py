@@ -433,6 +433,7 @@ class HexWrfChemistry:
         s.u, s.v = z(self.nlev, 1, nx + 1), z(self.nlev, 2, nx)
         s.fnm, s.fnp = cp.asarray(fnm, dtype=cp.float32), cp.asarray(fnp, dtype=cp.float32)
         s.use_theta_m = 0
+        s.chem_prep_version = self.cfg.chem_prep_version
         # A per-cell quantity (the fire source's mass per cell and hour) becomes a flux through WRF's cell
         # area dx dy / msft^2; this area-equivalent map factor makes that the Voronoi cell's own area.
         s.msft = cp.asarray(np.sqrt(float(cfg.dx) * float(cfg.dy) / np.asarray(area, dtype=np.float64)),

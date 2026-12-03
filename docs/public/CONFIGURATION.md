@@ -1847,6 +1847,7 @@ chem_conv_tr = 0
 | `dust_opt`, `seas_opt` | 1 GOCART dust (3 AFWA), 1 GOCART sea salt | dust and sea-salt emission |
 | `wetscav_onoff` | -1 (the default when `smoke` is on) | large-scale rain washes species out; 0 turns it off |
 | `chem_conv_tr` | 0 | required with a cumulus scheme on: convective transport is not transcribed and the default 1 is refused |
+| `chem_prep_version` | `"wrf_480"` (default), `"wrf_471"` | which generation of WRF-Chem's `chem_prep` (`chem/module_chem_utilities.F`) fills the air density the chemistry reads. `wrf_480` is WRF v4.8.0 and v4.8.1: `rho` is the dry density `1/alt`. `wrf_471` keeps WRF v4.6.1 and v4.7.1's moist `(1/alt)*(1+qv)`. With `use_theta_m = 1` the temperature comes from the dry theta, `theta_m/(1+Rv/Rd*qv)`, at both values (WRF v4.8.1's form; the older releases' moist-theta temperature is not reproduced). A WRF namelist whose `wrf_reference` predates 4.8 selects `wrf_471`. A flip is refused on restart; older chem headers without the key mean `wrf_471` |
 
 The run then writes `smoke`, `PM2_5_DRY`, `PM10`, `SMOKE_SFC`,
 `SMOKE_COLUMN`, `DUST_SFC`, `AOD5502D` and the species rows to every wrfout,

@@ -3133,7 +3133,7 @@
    },
    {
     "file": "woof/core/kernels/chem_prep.cu",
-    "sha256": "74b7e6b12433dcbb6111bc8e734d50ef8cbb7669d8f13ad71b832d8b9f7695ab"
+    "sha256": "8bee4390becd01891e95eb429526c9fbeb91529731a4f296235ab16ef1a19f53"
    },
    {
     "file": "woof/core/kernels/chem_radiation.cu",
@@ -13712,13 +13712,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "6eadd7b05e15d7132db7de358b16c84dd7d6cd232ef97bfd65604d8a29c3fbd8",
+    "sha256": "6b5c606e221b955ae6ab396abe43ac0caf835ff12d4510749f433374df7a7d5e",
     "sites": {
-     "100": 16
+     "100": 15
     }
    },
    "native_differences": {
-    "sha256": "8371c500c9928e2be444324c577a9e70cb4723aef6084dc20854add1758406e7",
+    "sha256": "5b3f333b67475365589392282e4e2f861ea07c76e4598d580e546a37d05e27e8",
     "sites": {
      "100": 2
     }
@@ -13740,7 +13740,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "73a51d7c3fb935a8a02098e28ea711a5eac6624a31352d9a1f2ee6576ddce73e"
+   "source_sha256": "498d28f7bd98f147ee6d1cc673313cf6450a7a66ae62d1cde0e79322ede6399e"
   },
   "kernels:chem_radiation": {
    "assessment": "static_diagnostic_only",

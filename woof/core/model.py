@@ -1055,6 +1055,11 @@ def restart_identity_payload(exp) -> dict:
         if (not run.get("grav_settling", 0)
                 or run.get("fogdes_version", "wrf_471") == "wrf_471"):
             run.pop("fogdes_version", None)
+        # WRF 4.8.0's chem_prep dry density: absent unless chem runs, and
+        # at wrf_471, the moist rho every earlier chem header ran.
+        if (not run.get("chem_sets")
+                or run.get("chem_prep_version", "wrf_471") == "wrf_471"):
+            run.pop("chem_prep_version", None)
         # WRF 4.8.1's RUC thin-snow ilnb: never in the identity.  The
         # forecast RUC column runs ilnb=1 at both generations
         # (woof.core.ruc_runtime.DEFINED_ILNB), so it moves no word.
