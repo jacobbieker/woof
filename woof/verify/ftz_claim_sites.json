@@ -74665,7 +74665,7 @@
     },
     {
       "file": "woof/kernel_aot.py",
-      "line": 153,
+      "line": 198,
       "kind": "prose",
       "anchor": "#: ``--ftz=false``.  It bypasses _compile_with_cache_cuda, so it is bridged",
       "anchor_sha256": "23d387f751806fff15a42152106a4975f4e5cccdc66d8fb8a4e440e04b00b23a",
@@ -74698,7 +74698,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 451,
+      "line": 452,
       "kind": "prose",
       "anchor": "# CuPy has already appended -ftz=true here, and the subnormal hook",
       "anchor_sha256": "1f7c89071b66abc77e65a3bcb16b0b6ea187ab706a0644ec38d7aab4fe7892a6",
@@ -74709,7 +74709,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 454,
+      "line": 455,
       "kind": "prose",
       "anchor": "# with its subnormals flushed, and the parent stored that image",
       "anchor_sha256": "997fe4ba545fcf9c23a96535d1e6921308e71c79b6b37a0e148520166fb06802",
@@ -74720,7 +74720,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 456,
+      "line": 457,
       "kind": "prose",
       "anchor": "# the urban wrf_471 water balance saw subnormal rain as zero).",
       "anchor_sha256": "b514225577e53b5e349a70b7c1dbef05b788c9691e09ebe3dfbed40faeb90143",
@@ -74731,7 +74731,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 457,
+      "line": 458,
       "kind": "prose",
       "anchor": "options = _retain_subnormals(source, options)",
       "anchor_sha256": "fa4e2632e8c3a5d451761e7b66901d7e36fa6b8790ee014dcb79222ced476be2",
@@ -74742,7 +74742,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 725,
+      "line": 776,
       "kind": "prose",
       "anchor": "def _retain_subnormals(source, options):",
       "anchor_sha256": "0e632f66aaa2a880c4dffdb4a1354c90b3afd1ada8f2c64058c23f589c91e9ad",
@@ -74753,7 +74753,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 726,
+      "line": 777,
       "kind": "prose",
       "anchor": "\"\"\"Final options of a unit marked to keep IEEE subnormals; any other unit's options unchanged.",
       "anchor_sha256": "9529278d75ace516534e4666b843849922693ef32a9419067eddab9b1c0b4d45",
@@ -74764,7 +74764,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 731,
+      "line": 782,
       "kind": "prose",
       "anchor": "from woof.cuda_subnormals import effective_options as retain",
       "anchor_sha256": "8a66b43820e34b6d1f161d9667c66ad5bebc1c92bf186fc74165baa72f03eb36",
@@ -74775,7 +74775,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 733,
+      "line": 784,
       "kind": "prose",
       "anchor": "if error.name != \"woof.cuda_subnormals\":",
       "anchor_sha256": "e614e49308d10a3044c644591e0ed0f0536d79721000016531ebd1bcfb4457d0",
@@ -74786,7 +74786,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 744,
+      "line": 802,
       "kind": "prose",
       "anchor": "arguments = dict(arguments, options=list(_retain_subnormals(",
       "anchor_sha256": "08b95e3f866330f20299573ef27869b6d35052d57d81617ea998705c414af4bd",
@@ -74797,7 +74797,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 784,
+      "line": 843,
       "kind": "prose",
       "anchor": "options.append(\"-ftz=true\")",
       "anchor_sha256": "be1e4e1bab657b0896783e22557a2db90e28f87e9e95e164ecf2291be4b4b675",
