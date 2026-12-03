@@ -1212,7 +1212,9 @@ def claim_run_dir(args, bundle: dict, *, claim: bool = True) -> Path:
             "silently, report.json ends up describing only the last "
             "run, and a render of that tree draws one product series "
             "out of two forecasts.\n"
-            + ("  remedy: pass --outdir "
+            + (("  a --restart resumes into a FRESH run folder, never the one "
+                "that holds its checkpoint\n" if getattr(args, "restart", None) else "")
+               + "  remedy: pass --outdir "
                f"{owning.parent}, which claims a fresh "
                "run-... folder beside this one\n"
                if owning is not None else
