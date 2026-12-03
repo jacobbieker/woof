@@ -89,3 +89,16 @@ def test_native_request_binds_source_manifest_in_sealed_and_chained_modes(tmp_pa
     args.as_posted=tmp_path/'unsealed-plan.json'
     with pytest.raises(ValueError,match='UNSEALED_ANALYSIS_IDENTITY'):
         analysis_writer_from_request(args,exp,None,times)
+
+
+def test_mapped_direct_writer_digest_falls_back_to_bundle_manifest():
+    """Header digest must match what the reader takes from the cache identity (bundle manifest digest when none pinned), never None."""
+    import ast, inspect
+    from woof import mapped_direct
+    tree = ast.parse(inspect.getsource(mapped_direct))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, 'id', None) == 'analysis_writer']
+    assert len(calls) == 1
+    digest = calls[0].args[3]
+    assert isinstance(digest, ast.IfExp)
+    assert 'bundle.input_manifest_sha256' in ast.unparse(digest)

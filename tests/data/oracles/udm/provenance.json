@@ -1,0 +1,14 @@
+{
+  "builder": "tools/udm_wrf471_oracle/build_native.sh (run_udm.F90 + instrument_driver.py captures)",
+  "fixture": "tools/wdm7_wrf461_oracle dt20 column fixture (tests/data/oracles/wdm7/dt20.in.gz): 120 columns, 50 levels, dt 20 s, itimestep 2, xice 0, has_reqc/i/s 0",
+  "native_flags": "-O0 -ffp-contract=off -fno-tree-vectorize",
+  "compiler": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, glibc 2.39",
+  "input_sha256": "32b572e51618166cbbde029ccd9f431d31a2217f31d5fb38f692fa53af42c539",
+  "wrf481": {"wrf_commit": "e209f84a1a811424990a8f2f373a0b77c0d35f0d",
+             "module_sha256": "287c62dd42c3180c44719ca1ae38c110e34b3a627ef67091582dc7dff641c5b0",
+             "output_sha256": "36f40fd2741dfc47ced13b597c105261f86390ca76566926fbe74c37e3fedf11"},
+  "wrf480": {"wrf_commit": "06d4240ae989cc3e50af412bb472df3d9048783c",
+             "module_sha256": "c76e37d6ad81dd0fd86064857fc8a352bc9075b1370262713a6b4abb53ef50b4",
+             "output_sha256": "114a862664ddf942d8bf19068ce9eeff09e7a5497b3fe0674a19bfcaa57e67ee"},
+  "known_word_delta": "refl_10cm index 238: both NaN, native payload ffc00000, WOOF 7fffffff (the same word at wrf_480 and wrf_481)"
+}
