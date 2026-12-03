@@ -41,7 +41,8 @@ def test_defaults_are_off():
 
 
 @pytest.mark.parametrize("overrides, match", [
-    (dict(obstacle_opt=2, obstacle_file="b.nc"), "obstacle_opt must be"),
+    (dict(obstacle_opt=3, obstacle_file="b.nc"), "obstacle_opt must be"),
+    (dict(obstacle_opt=2, obstacle_file="b.nc"), "chem_sets is empty"),
     (dict(obstacle_opt=True, obstacle_file="b.nc"), "obstacle_opt must be"),
     (dict(obstacle_file="b.nc"), "obstacle_opt = 0"),
     (dict(obstacle_opt=1), "needs obstacle_file"),
