@@ -11,7 +11,11 @@ def test_real_cupy_bridge_preserves_template_name_mapping(tmp_path, monkeypatch)
     write = pytest.importorskip("woof.kernel_pack").write
     from woof.kernel_aot import Pack, capture_requests, compiler_identity, install, recipe
     from woof.kernel_aot_build import compile_entry
+    from woof.kernel_aot import ARCHITECTURES
 
+    if "sm_" + cp.cuda.Device().compute_capability not in ARCHITECTURES:
+        pytest.skip("a Pack serves only the shipped architectures %s; this card is sm_%s"
+                    % (", ".join(ARCHITECTURES), cp.cuda.Device().compute_capability))
     source = 'typedef unsigned int word; template<typename T> __global__ void aot_copy_template(const T* a, T* b) { b[threadIdx.x] = a[threadIdx.x]; }'
     names = ["aot_copy_template<unsigned int>"]
     options = ("--std=c++17", "--fmad=false")
