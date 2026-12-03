@@ -4204,6 +4204,14 @@
     "sha256": "24778f06880ba750cc675208cc5e18ca20af83a2453b540196ef1109e0fd7c76"
    },
    {
+    "file": "woof/core/kernels/ntu_parallel_wrf481.cuh",
+    "sha256": "dfec268fe57b26d09b0eb922b4d6250ab2cf28a6c889780d303a374347c8af86"
+   },
+   {
+    "file": "woof/core/kernels/ntu_wrf481.cuh",
+    "sha256": "0b3b2fd0d380677d0273965d72ef0e6bf8f1c7bbd9f74bfa70d57c0bd29540b5"
+   },
+   {
     "file": "woof/core/kernels/nwp_hail.cu",
     "sha256": "730f2016540f574978b37883002034162d28e461528e79e72c31b14b9df09dfe"
    },
@@ -5667,7 +5675,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "602a65e938c6e4a4360bd6561e832c92ccad35f68afb893dd5c68b6cbee8ca3f"
+    "sha256": "b76523edecd26114dd92287be730b4e7c9b4996f24ab149f36be21bcd251ca0f"
    },
    {
     "file": "woof/chem_micm.py",
@@ -5899,7 +5907,7 @@
    },
    {
     "file": "woof/core/ntu.py",
-    "sha256": "601c3772e1d0d91525f7ec6c328bc15793198a482708d319792dbbd6370f6fff"
+    "sha256": "191bc21f73cb7836e6c01297a57fdaaccd201e36a9f3436ba77f0e95c9cc02ff"
    },
    {
     "file": "woof/core/p3_adapter.py",
@@ -5915,7 +5923,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "bb05e7ddc50563650c5615463a39850ea4c0db4a79db7a7f1facfd2c9c701f1b"
+    "sha256": "564dd93d4abe45f9753bd85b9e4a26d55f931591edb9da0beb985aa18124b3a7"
    },
    {
     "file": "woof/core/refl.py",
@@ -7285,11 +7293,19 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
+    "sha256": "81987962543494921c9a18abc85b9787488b80e25d2516b1ac4110eac1b51a1b"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
     "sha256": "97c9feb0c39c946455d6812804a5ad28d02e57497f5913c570a777ce1aa4c6b9"
    },
    {
     "file": "woof/backend/translate/__init__.py",
     "sha256": "9dd7bf281b631d724d317571226fced1557fc25920287cc89b141bb42a2ccccd"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "eefde56b5c6b93071a1652b876947dd9ba3efe33e1ace86adf2cc91233f0c1e1"
    },
    {
     "file": "woof/backend/translate/__init__.py",
