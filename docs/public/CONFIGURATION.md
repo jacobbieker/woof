@@ -855,6 +855,27 @@ above a wall get log-law wall stress with roughness `obstacle_wall_z0` m
 there), on the global grid, and in a moving frame (`umove`, `vmove`). With `obstacle_opt = 0`, or a product
 with no buildings, no obstacle code runs.
 
+`obstacle_opt = 2` is `1` plus chem kept out of the buildings. At the end
+of every chem step, each solid cell's chem goes back to the open cells
+beside it (west, east, south, north, above, below), all with the same
+mixing-ratio increment. A cell with no open neighbour, inside a block,
+sends its chem to the roof air above it. The move conserves mass; its
+float32 rounding goes to the chem ledger's `transport` bucket. Emissions
+that land under a footprint, and tracer that sub-grid diffusion carries
+through a wall, therefore end up in the street or roof air. The option
+needs `chem_sets`, and it masks chem rows only, not theta, moisture or
+TKE. A building that reaches the model top is refused. The code is
+`woof/core/obstacle_scalars.py`; the synthetic street-canyon check is
+`woof.verify.cases.obstacle_canyon.run_tracer`.
+
+Chem with no PBL scheme (`bl_pbl_physics = 0`) runs under the LES closure
+(`diff_opt = 2`, `km_opt = 2` or `3`). There, the dycore's sub-grid
+diffusion mixes chem in the vertical, and `mixing.vertmx` keeps WRF's
+behaviour with no PBL scheme: `exch_h` is zero, so its diffusivity is the
+1e-6 m2 s-1 floor and it applies deposition at the ground
+(`dry_dep_driver.F:714`). Without a PBL scheme and outside that closure,
+sets that list `mixing.vertmx` are still refused.
+
 `obstacle_heat_opt` (default `0`, woof's own, per domain) lets those
 obstacles exchange sensible heat with the air. With `obstacle_heat_opt = 1`
 every resolved facade is held at `obstacle_wall_temperature` K and every
@@ -862,7 +883,7 @@ resolved roof at `obstacle_roof_temperature` K (each in 150 to 400, set
 only with the option). The fluxes are WRF BEP+BEM's: `flux_wall` (McAdams
 coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
-`obstacle_opt = 1`, and a temperature without it is refused. Off, or with
+`obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
