@@ -377,7 +377,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 481,
+**Which keys a `[[domain]]` table may override.** Exactly these 494,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -440,6 +440,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     pert_noah_smois  pert_noah_tslb  spdt  inflow_perturbation
     inflow_perturbation_seed  inflow_perturbation_amplitude_scale
     inflow_perturbation_faces  target_cfl  target_hcfl  max_step_increase_pct
+    kim_tofd  tofd_factor
     starting_time_step  starting_time_step_den  max_time_step  max_time_step_den
     min_time_step  min_time_step_den  min_time_step_sound  slope_rad  topo_shading
     mosaic_urban_canopy  sf_lake_physics  use_lakedepth  lakedepth_default
