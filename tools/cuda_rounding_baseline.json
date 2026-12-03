@@ -12463,7 +12463,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "e23809b53ecaed9e2ba4998be3ec426e652820f70147918e83ed4697497754ca"
+   "source_sha256": "8a9d17140a0bdff50e58ab2517a7a90b738d693d7acaf942183d371c3976ab9c"
   },
   "kernels:afwa_severe": {
    "assessment": "static_diagnostic_only",
