@@ -65,7 +65,7 @@ def test_the_split_clamps_where_carbon_exceeds_pm25(monkeypatch):
     base = {"bc": 1e-11, "oc": 1e-11, "pm25": 5e-11, "pm10": 8e-11}
     over = np.zeros((NY, NX), bool)
     over[::2, ::3] = True
-    def field(source, name):
+    def field(source, name, *_):
         value = np.full((NY, NX), base[name])
         if name == "pm25":
             value[over] = 2e-11            # < bc + 1.8 oc = 2.8e-11
