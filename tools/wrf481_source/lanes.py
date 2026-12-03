@@ -262,6 +262,93 @@ F8_LANES = {
     "tools/chem_wrf481_oracle": "4.8.1",
 }
 
+#: The F2 lanes (microphysics).  As for F8, lanes that cite no WRF source
+#: path (rcon_wrf471, nssl2_driver_wrf461, nssl2_wrf461_composed_replay,
+#: morrison_constants, tempo_ref, thompson_generation_oracle) are not
+#: listed.  The HRRR-fork lanes (thompson_fork_oracle,
+#: gsd_initial_reflectivity_oracle) grade against NOAA-GSL's WRFV3.9
+#: fork, not a WRF release, so they are not listed.
+F2_LANES = {
+    "tools/cam5_wrf471_oracle": "4.7.1",
+    "tools/etanew_wrf461_oracle": "4.6.1",
+    "tools/fast_sbm_host": "4.8.0",
+    "tools/fast_sbm_wrf480_oracle": "4.8.0",
+    "tools/ferrier_hires_wrf461_oracle": "4.6.1",
+    "tools/fogdes_wrf461_oracle": "4.6.1",
+    "tools/gsfcgce4ice_wrf461_oracle": "4.6.1",
+    "tools/gsfcgce_wrf461_oracle": "4.6.1",
+    "tools/hail_wrf461": "4.6.1",
+    "tools/ishmael_wrf461_oracle": "4.6.1",
+    "tools/kessler_wrf461_oracle": "4.6.1",
+    "tools/lin_wrf461_oracle": "4.6.1",
+    "tools/milbrandt2_wrf461_oracle": "4.6.1",
+    "tools/morrison_aero_wrf461_oracle": "4.6.1",
+    "tools/morrison_wrf461_oracle": "4.6.1",
+    "tools/nssl2_wrf461_column_oracle": "4.6.1",
+    "tools/nssl2_wrf461_fused_gs_oracle": "4.6.1",
+    "tools/nssl2_wrf461_oracle": "4.6.1",
+    "tools/nssl2_wrf461_production_oracle": "4.6.1",
+    "tools/nssl2_wrf461_qvexcess_oracle": "4.6.1",
+    "tools/nssl2_wrf461_variant_oracle": "4.6.1",
+    "tools/ntu_wrf461_oracle": "4.6.1",
+    "tools/ntu_wrf471_oracle": "4.7.1",
+    "tools/ntu_wrf481_oracle": "4.8.1",
+    "tools/p3_table_oracle": "4.8.0",
+    "tools/p3_wrf461_oracle": "4.6.1",
+    "tools/thompson_aerosol_column_oracle": "4.6.1",
+    "tools/thompson_classic_constants": "4.6.1",
+    "tools/thompson_collision_wrf461_oracle": "4.6.1",
+    "tools/thompson_mp8_column_oracle": "4.6.1",
+    "tools/thompson_real_column_parity": "4.6.1",
+    "tools/thompson_wrf461_oracle": "4.6.1",
+    "tools/udm_wrf471_oracle": "4.7.1",
+    "tools/wdm5_wrf461_oracle": "4.6.1",
+    "tools/wdm6_wrf461_oracle": "4.6.1",
+    "tools/wdm7_wrf461_oracle": "4.6.1",
+    "tools/wsm3_wrf461_column_oracle": "4.6.1",
+    "tools/wsm5_wrf461_column_oracle": "4.6.1",
+    "tools/wsm6_wrf461_column_oracle": "4.6.1",
+    "tools/wsm6r_wrf461_column_oracle": "4.6.1",
+    "tools/wsm7_wrf461_column_oracle": "4.6.1",
+}
+#: The F5 lanes (land, urban, lake, ocean mixed layer).  sstskin_wrf461,
+#: urban_default and ruc_spp_wrf cite no WRF source path and are not listed.
+#: noahmp_snow_age compares several releases; its first pin, v4.6.1, is
+#: used (it is held for Noah-MP either way).  The HRRR-fork RUC
+#: lanes (ruc_hrrr_fork_oracle; hf_space's fork columns) are not listed.
+F5_LANES = {
+    "tools/fdda_sfc_wrf461_oracle": "4.6.1",
+    "tools/irrigation_wrf461_oracle": "4.6.1",
+    "tools/lake_wrf461_oracle": "4.6.1",
+    "tools/noah_mosaic_wrf461_oracle": "4.6.1",
+    "tools/noah_mosaic_wrf471_oracle": "4.7.1",
+    "tools/noah_seaice_wrf461_oracle": "4.6.1",
+    "tools/noah_wrf461_oracle": "4.6.1",
+    "tools/noahmp_options_wrf461_oracle": "4.6.1",
+    "tools/noahmp_snow_age_oracle": "4.6.1",
+    "tools/noahmp_soil4_wrf471_oracle": "4.7.1",
+    "tools/noahmp_wrf461_oracle": "4.6.1",
+    "tools/obstacle_heat_bep_oracle": "4.7.1",
+    "tools/oml_wrf461_oracle": "4.6.1",
+    "tools/pxlsm_wrf461_oracle": "4.6.1",
+    "tools/ruc_lsm_gpu_oracle": "4.6.1",
+    "tools/ruc_mosaic_wrf461_oracle": "4.6.1",
+    "tools/ruc_soil_ingest_wrf461_oracle": "4.6.1",
+    "tools/ruc_wrf461_oracle": "4.6.1",
+    "tools/slab_wrf461_oracle": "4.6.1",
+    "tools/ssib_wrf461_oracle": "4.6.1",
+    "tools/sst_surface_wrf461_oracle": "4.7.1",
+    "tools/surface_forcing_wrf461_oracle": "4.6.1",
+    "tools/tmn_wrf461_oracle": "4.6.1",
+    "tools/urban_bem_regime_oracle": "4.7.1",
+    "tools/urban_bep_wrf461_oracle": "4.6.1",
+    "tools/urban_slucm_regime_oracle": "4.7.1",
+    "tools/urban_water_balance_oracle": "4.8.0",
+    "tools/urban_wrf461_oracle": "4.6.1",
+    "tools/urban_wrf471_oracle": "4.7.1",
+    "tools/urban_wrf480_oracle": "4.8.0",
+}
+
 #: The WRFDA / WRFPLUS lanes (P9).  wrfda_oracle's referee is compiled
 #: WRFDA 3D-Var (da_wrfvar.exe, gen_be, da_tune_obs_desroziers);
 #: wrfplus_oracle's is the WRFPLUS routines its drivers call: TL/AD, plus
@@ -272,7 +359,8 @@ DA_LANES = {
 }
 
 FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES,
-            "F7": F7_LANES, "F8": F8_LANES, "DA": DA_LANES}
+            "F7": F7_LANES, "F8": F8_LANES, "DA": DA_LANES,
+            "F2": F2_LANES, "F5": F5_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
@@ -550,7 +638,19 @@ EXTRA_CITED = {
 }
 
 #: Lanes held whatever the routine comparison says.
+_NOAHMP_HOLD = ("runs the Noah-MP submodule (phys/noahmp: 848f54ad at "
+                "4.6.1, e5c08598 at 4.7.1, 5da0b241 at 4.8.0, e7b26ca4 at "
+                "4.8.1), which the ledger never opens (Noah-MP v5 licence; "
+                "manifest.EXCLUDED), so nothing shows its words carry")
+
 FORCED_HOLD = {
+    **{lane: _NOAHMP_HOLD for lane in (
+        "tools/noahmp_options_wrf461_oracle",
+        "tools/noahmp_snow_age_oracle",
+        "tools/noahmp_soil4_wrf471_oracle",
+        "tools/noahmp_wrf461_oracle",
+        "tools/urban_water_balance_oracle",
+        "tools/urban_wrf480_oracle")},
     "tools/wrf480_capture": "its dumps come from a solve_em hook instrumented "
                             "into a 4.8.0 tree (instrument.py, targets-480.json) "
                             "of a native 4.8.0 run: relabelling would claim a "
@@ -597,6 +697,9 @@ BUILT_481 = {
                                     "code and module_bl_gwdo object on the "
                                     "same columns, beside the 4.8.0 ones "
                                     "(P5c, P4)",
+    "tools/ntu_wrf481_oracle": "native WRF 4.8.1 NTU (stock gfortran 13.3 "
+                               "build under glibc 2.43), batches A/C/D/E/L "
+                               "(P3c, ntu_version=wrf_481)",
     "tools/chem_wrf481_oracle": "chem_prep from byte-unmodified WRF 4.8.1 "
                                 "module_chem_utilities.F at use_theta_m 0 "
                                 "and 1 (P8, C1 and C4)",
@@ -633,7 +736,37 @@ _VASH = {
     "volc_ash_sulf_so2_drydep_driver": ("added", "90a5c0d9dd8ef4633cbaa4b45541ffce0aba6c908054cff974adfed712da7e58"),
     "vsettling": ("changed", "6ac7dfe47703859583b87e8f413760d2a8798b981a431792ae92082c421f0882"),
 }
+_RADAR_INIT = {
+    "phys/module_mp_radar.F:radar_init": {
+        "why": ("4.8.1's radar_init sets up the hail radar globals (xam_h, "
+                "xbm_h, the _h mixing-rule strings, melt_outside_h; added "
+                "after 4.6.1) and guards 1/xam_h, 1/xbm_h against an "
+                "uninitialised zero (4.7.1 -> 4.8.1). The rain, snow and "
+                "graupel set-up is the same statements. Only a scheme "
+                "with hail reads the _h globals, and this lane's scheme "
+                "file is unchanged since its pin, so it reads none of them"),
+        "hit": "changed",
+        "code_sha256_481": "7a49ee70c7b92d698cf6befddbacb1d8575fb669c711d57f4b07f25133815313",
+    },
+}
+#: The F2 lanes whose only changed routine is radar_init (their scheme
+#: files are unchanged since the pin).
+_RADAR_LANES = (
+    "tools/gsfcgce4ice_wrf461_oracle",
+    "tools/gsfcgce_wrf461_oracle",
+    "tools/lin_wrf461_oracle",
+    "tools/morrison_aero_wrf461_oracle",
+    "tools/morrison_wrf461_oracle",
+    "tools/thompson_aerosol_column_oracle",
+    "tools/thompson_classic_constants",
+    "tools/thompson_collision_wrf461_oracle",
+    "tools/thompson_mp8_column_oracle",
+    "tools/thompson_real_column_parity",
+    "tools/thompson_wrf461_oracle",
+)
+
 INERT_HITS = {
+    **{lane: dict(_RADAR_INIT) for lane in _RADAR_LANES},
     "tools/chem_gocart": {
         "chem/dry_dep_driver.F:dry_dep_driver": {
             "why": ("C7: 4.8.1 renames ash_fall to volc_diags(num_volc_diags), "

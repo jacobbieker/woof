@@ -990,6 +990,16 @@ Notes on the 1.1.7 sync:
   held: the Fitch lanes keep their 4.7.1 referee, and the rest reach
   dycore, radiation, I/O, OASIS coupler or pressure-level routines that
   changed after their pin, or cite no WRF file the ledger can compare.
+  Of the 41 microphysics lanes that cite a WRF file, 22 are re-pinned to 4.8.1. The native NTU
+  4.8.1 lane is built against 4.8.1. The other 18 stay referees of the
+  generation they were built against: NSSL, NTU, UDM, WDM5-7 and WSM3/5/7
+  changed after their pin, and fogdes, hailcast and Ferrier reach changed
+  routines. The 4.8.1 `radar_init` adds only hail set-up, which the
+  re-pinned schemes never read. Of the 30 land, urban, lake and ocean
+  lanes that cite a WRF file, 10 are re-pinned. The six that run Noah-MP are held, because the
+  Noah-MP submodule differs at every release and the ledger never opens
+  it. The rest reach routines that changed after their pin, and two urban
+  lanes' own source pins differ from the release tree as well.
   The 4.8.1 Shin-Hong change P3 is in (bl_pbl_physics 11).
   `shinhong_version = "wrf_481"` is the new default; `"wrf_480"` and
   `"wrf_461"` keep the older releases, and namelists from older releases
