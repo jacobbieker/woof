@@ -4709,9 +4709,11 @@ class PhysicsDriver:
         # and the ones the blend or SSiB's restore reads back.
         for name in self._SEAICE_WRAPPER_HOLD:
             f[f"{name}_sea"][...] = f[name]
-        held = {name: f[name].copy() for name in (
-            "regime", "ustm", *(n for n in self._SEAICE_WRAPPER_SSIB_RESTORE
-                                if n not in self._SEAICE_WRAPPER_HOLD))}
+        # Every INOUT of the first call, held (the *_HOLD copies): the
+        # open-water call's result starts from them, so values the kernel
+        # reads or keeps (isfflx = 0 retains CHS/CHS2/CQS2, REGIME and the
+        # rest are written) are WRF's, not zeros or leftovers.
+        held = {name: f[name].copy() for name in SFCLAY_OUTPUTS}
         launch_sfclay(
             atmosphere["u"][0], atmosphere["v"][0],
             atmosphere["temperature"][0], atmosphere["qv"][0],
@@ -4725,9 +4727,7 @@ class PhysicsDriver:
         if itimestep > 1 and int(cfg.sf_surface_physics) == 8:
             land = f["xland"] < DTYPE(1.5)
             for name in self._SEAICE_WRAPPER_SSIB_RESTORE:
-                before = (f[f"{name}_sea"] if name in self._SEAICE_WRAPPER_HOLD
-                          else held[name])
-                f[name][...] = cp.where(land, before, f[name])
+                f[name][...] = cp.where(land, held[name], f[name])
         if not (int(cfg.sf_surface_physics) == 7
                 or self.column_surface_params is not None
                 or bool(cp.any(ice_component))):
@@ -4738,19 +4738,17 @@ class PhysicsDriver:
         f["tsk_sea"][...] = cp.where(
             ice_component, cp.maximum(f["tsk_sea"], DTYPE(271.4)),
             f["tsk_sea"])
-        sea = sfclay(
+        sea = SFClayResult(**{name: held[name].copy()
+                              for name in SFCLAY_OUTPUTS})
+        launch_sfclay(
             atmosphere["u"][0], atmosphere["v"][0],
             atmosphere["temperature"][0], atmosphere["qv"][0],
             atmosphere["pressure"][0], atmosphere["dz"][0],
             atmosphere["p_interface"][0], f["tsk_sea"],
-            f["znt_sea"], f["pblh"],
+            f["pblh"],
             cp.where(ice_component, DTYPE(1.0), f["mavail"]),
             cp.where(ice_component, DTYPE(2.0), f["xland"]),
-            qsfc=f["qsfc_sea"], zol=f["zol_sea"],
-            ust=f["ust_sea"], ustm=held["ustm"], mol=f["mol_sea"],
-            hfx=f["hfx_sea"], qfx=f["qfx_sea"],
-            lakemask=f["lakemask"],
-            option=option, dx=cfg.dx,
+            f["lakemask"], sea, option=option, dx=cfg.dx,
             isfflx=bool(cfg.isfflx),
             isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
             # SFCLAYREV_SEAICE_WRAPPER passes var2d too

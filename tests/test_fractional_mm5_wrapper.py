@@ -75,7 +75,7 @@ def _fields(seed):
     return f
 
 
-def _driver(f, *, sf_surface_physics, column_params=None, itimestep=5):
+def _driver(f, *, sf_surface_physics, column_params=None, itimestep=5, isfflx=1):
     from woof.core.physics import PhysicsDriver
     from woof.core.sfclay import SFCLAY_OUTPUTS, SFClayResult
     result = SFClayResult(**{n: f[n] for n in SFCLAY_OUTPUTS})
@@ -87,7 +87,7 @@ def _driver(f, *, sf_surface_physics, column_params=None, itimestep=5):
         _SEAICE_WRAPPER_BLEND=PhysicsDriver._SEAICE_WRAPPER_BLEND,
         _SEAICE_WRAPPER_HOLD=PhysicsDriver._SEAICE_WRAPPER_HOLD,
         _SEAICE_WRAPPER_SSIB_RESTORE=PhysicsDriver._SEAICE_WRAPPER_SSIB_RESTORE,
-    ), SimpleNamespace(dt=dt, dx=3000.0, isfflx=1, isftcflx=0, iz0tlnd=0,
+    ), SimpleNamespace(dt=dt, dx=3000.0, isfflx=isfflx, isftcflx=0, iz0tlnd=0,
                        sf_surface_physics=sf_surface_physics)
 
 
@@ -96,10 +96,10 @@ def _host(f):
     return {k: cp.asnumpy(v).copy() for k, v in f.items()}
 
 
-def _reference(h, atmosphere, *, option, threshold, itimestep, ssib):
+def _reference(h, atmosphere, *, option, threshold, itimestep, ssib, isfflx=1):
     """SFCLAYREV_SEAICE_WRAPPER over the public ``sfclay`` entry point."""
     import cupy as cp
-    from woof.core.sfclay import SFCLAY_OUTPUTS, sfclay
+    from woof.core.sfclay import SFCLAY_OUTPUTS, SFClayResult, launch_sfclay
     x = h["xice"]
     mask = (x >= F(threshold)) & (x <= F(1))
     out = {k: v.copy() for k, v in h.items()}
@@ -117,33 +117,27 @@ def _reference(h, atmosphere, *, option, threshold, itimestep, ssib):
     ice = np.where((x < F(.1)) & (h["tsk"] < F(263.15)), F(263.15), ice).astype(F)
     local = np.where(mask, ice, h["tsk"]).astype(F)
     held = {k: v.copy() for k, v in h.items()}
-    first = sfclay(*(a[0] for a in (atmosphere["u"], atmosphere["v"],
-                                    atmosphere["temperature"], atmosphere["qv"],
-                                    atmosphere["pressure"], atmosphere["dz"],
-                                    atmosphere["p_interface"])),
-                   local, h["znt"], h["pblh"], h["mavail"], h["xland"],
-                   qsfc=h["qsfc"], zol=h["zol"], ust=h["ust"], ustm=h["ustm"],
-                   mol=h["mol"], hfx=h["hfx"], qfx=h["qfx"], lakemask=h["lakemask"],
-                   option=option, dx=3000.0)
+    layer = tuple(a[0] for a in (atmosphere["u"], atmosphere["v"],
+                                 atmosphere["temperature"], atmosphere["qv"],
+                                 atmosphere["pressure"], atmosphere["dz"],
+                                 atmosphere["p_interface"]))
+
+    def call(tsk, mavail, xland):
+        result = SFClayResult(**{n: cp.asarray(held[n]).copy() for n in SFCLAY_OUTPUTS})
+        launch_sfclay(*layer, cp.asarray(tsk), cp.asarray(h["pblh"]),
+                      cp.asarray(mavail), cp.asarray(xland), cp.asarray(h["lakemask"]),
+                      result, option=option, dx=3000.0, isfflx=bool(isfflx))
+        return result
+    first = call(local, h["mavail"], h["xland"])
     for name in SFCLAY_OUTPUTS:
         out[name] = cp.asnumpy(getattr(first, name)).copy()
-    # the kernel leaves the held inouts it does not write; carry the real
-    # driver's semantics: the first call writes into the grid arrays.
     if ssib and itimestep > 1:
         land = h["xland"] < F(1.5)
         for name in SSIB_RESTORE:
             out[name] = np.where(land, held[name], out[name]).astype(F)
     tsk_sea = np.where(mask, np.maximum(tsk_sea, F(271.4)), tsk_sea).astype(F)
-    sea = sfclay(*(a[0] for a in (atmosphere["u"], atmosphere["v"],
-                                  atmosphere["temperature"], atmosphere["qv"],
-                                  atmosphere["pressure"], atmosphere["dz"],
-                                  atmosphere["p_interface"])),
-                 tsk_sea, held["znt"], h["pblh"],
-                 np.where(mask, F(1), h["mavail"]).astype(F),
-                 np.where(mask, F(2), h["xland"]).astype(F),
-                 qsfc=held["qsfc"], zol=held["zol"], ust=held["ust"],
-                 ustm=held["ustm"], mol=held["mol"], hfx=held["hfx"],
-                 qfx=held["qfx"], lakemask=h["lakemask"], option=option, dx=3000.0)
+    sea = call(tsk_sea, np.where(mask, F(1), h["mavail"]).astype(F),
+               np.where(mask, F(2), h["xland"]).astype(F))
     for name in HOLD:
         out[f"{name}_sea"] = np.where(mask, cp.asnumpy(getattr(sea, name)),
                                       held[name]).astype(F)
@@ -159,16 +153,18 @@ def _reference(h, atmosphere, *, option, threshold, itimestep, ssib):
 @pytest.mark.parametrize("option", [1, 91])
 @pytest.mark.parametrize("surface", [3, 7, 8])
 @pytest.mark.parametrize("itimestep", [1, 5])
-def test_the_wrapper_blends_holds_and_restores_like_wrf(option, surface, itimestep):
+@pytest.mark.parametrize("isfflx", [1, 0])
+def test_the_wrapper_blends_holds_and_restores_like_wrf(option, surface, itimestep, isfflx):
     from woof.core.physics import PhysicsDriver
     ice_params = SimpleNamespace(xice_threshold=0.02)
     atmosphere = _atmosphere(3)
     fields = _fields(11)
     h = _host(fields)
     driver, cfg = _driver(fields, sf_surface_physics=surface, itimestep=itimestep,
-                          column_params=ice_params if surface == 8 else None)
+                          column_params=ice_params if surface == 8 else None,
+                          isfflx=isfflx)
     expected = _reference(h, atmosphere, option=option, threshold=0.02,
-                          itimestep=itimestep, ssib=surface == 8)
+                          itimestep=itimestep, ssib=surface == 8, isfflx=isfflx)
     PhysicsDriver._fractional_mm5_wrapper(driver, atmosphere, cfg, option, ice_params)
     got = _host(fields)
     for name in sorted(set(BLEND) | {"regime", "tsk_sea"}
