@@ -2904,6 +2904,22 @@ class RunConfig:
     #: at ``wrf_461`` and where nothing reads it.
     wdm7_version: str = _config_field(default="wrf_481", kw_only=True)
 
+    # Correction of a WRF 4.8.1 quirk (the urban LES nest-boundary task,
+    # 2026-12-03), appended.  rhs_ph (module_big_step_utilities_em.F, the
+    # h_sca_adv_order <= 6 branch) starts its sixth-order x loop at ids+3 on
+    # a specified or nested domain and adds the fourth-order pickup at
+    # i = ids+2 / ide-3 only under open_xs / open_xe, where y's pickup is
+    # gated on open_ys .or. specified: mass columns 2 and nx-3 of a forced
+    # domain get no horizontal geopotential advection.  In a fast cross-
+    # boundary flow that column seeds a 2-dz u/phi mode at the inflow
+    # boundary (a 52 m/s jet on a 10 m nest blows up at dt 0.1 s).  True
+    # gives those columns y's fourth-order stencil; False is WRF's
+    # arithmetic word for word.  Read where h_sca_adv_order = 5 or 6 runs
+    # on a specified or nested domain.  Correct-mode finding FQ17: on by
+    # default, off in physics.mode = 'exact'.
+    rhs_ph_specified_x_fourth: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
     #: chem_prep generation (WRF 4.8.0 change C1, chem/module_chem_utilities.F).
     #: ``wrf_480`` (default): chem's ``rho`` is the dry density ``1/alt``, as
     #: in WRF 4.8.0 and 4.8.1.  ``wrf_471``: WRF 4.6.1 and 4.7.1's moist
@@ -10570,9 +10586,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("pd_adv_west_courant must be true or false")
     if type(cfg.eps_deng_w_factor) is not bool:
         raise ConfigurationRefused("eps_deng_w_factor must be true or false")
+    if type(cfg.rhs_ph_specified_x_fourth) is not bool:
+        raise ConfigurationRefused("rhs_ph_specified_x_fourth must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16, FQ17)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

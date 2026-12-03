@@ -411,7 +411,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     thompson_lamc_updated_rc  noah_land_ice_rain_runoff
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
-    eps_deng_w_factor  woof_quirk_corrections
+    eps_deng_w_factor  rhs_ph_specified_x_fourth  woof_quirk_corrections
     mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
     obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
     obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
@@ -672,6 +672,20 @@ WRF-Solar EPS's Deng hook (`multi_perturb = 1`, `pert_deng`,
 reads. With `true` the Add reads `pert_deng_w`; off, and in exact mode, it
 is WRF's word for word. It is not a WRF namelist key; set it in the TOML.
 
+`rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
+to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
+a specified or nested domain, per domain on the same terms. WRF starts the
+sixth-order x loop at `ids+3` there and adds the fourth-order pickup at
+`ids+2`/`ide-3` only under `open_xs`/`open_xe`, while the y pickup tests
+`open_ys .or. specified`, so x mass columns 2 and `nx-3` get no x-direction
+geopotential advection. With a fast flow across a nest's west boundary
+that column drives a growing 2-dz u/phi mode in the relaxation zone (a
+10 m nest under a 52 m/s jet: unstable at dt 0.1 s with WRF's form, stable
+with the correction; docs/dev/URBAN-LES-SPEED.md). With `true` those
+columns take the y axis's fourth-order stencil; off, and in exact mode,
+they are WRF's word for word. It is not a WRF namelist key; set it in the
+TOML.
+
 `thompson_lamc_updated_rc` (default `true`; finding FQ7) is a correction to
 the aerosol-aware Thompson's cloud-water balance (`mp_physics = 28` or `38`,
 every `thompson_version`), per domain on the same terms. WRF's
@@ -775,7 +789,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`cu_physics = 1`, `10` or `11`), `diff_metrics_seam_slope = true`
   (where WRF's mixing package runs on a periodic axis),
   `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested)
-  and `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`).
+  `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`) and
+  `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
+  specified or nested).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1104,6 +1120,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `diff_metrics_seam_slope` | WRF's mixing package on a periodic axis | FQ12 | the top w level's coordinate slope at a periodic seam is filled like every other column's, not left at zero |
 | `pd_adv_west_courant` | positive-definite transport (`moist_adv_opt = 1`) on a specified or nested domain | FQ13 | the second-order west face forms its Courant number as `ru*dt/dx/mu`, as every other face does, not `(ru/mu)*dt/dx` |
 | `eps_deng_w_factor` | WRF-Solar EPS `pert_deng` with Deng's shallow cumulus (`shcu_physics = 5`) | FQ16 | the Add scales the w Deng reads by `pert_deng_w`, the factor its Remove divides by, not `pert_deng_t` |
+| `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.

@@ -386,6 +386,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.pop() == "chem_prep_version"
     assert RunConfig.__dataclass_fields__["chem_prep_version"].default == "wrf_480"
     assert RunConfig.__dataclass_fields__["chem_prep_version"].kw_only
+    # rhs_ph's forced x pickup (finding FQ17), appended.
+    assert names.pop() == "rhs_ph_specified_x_fourth"
+    assert RunConfig.__dataclass_fields__["rhs_ph_specified_x_fourth"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["rhs_ph_specified_x_fourth"].kw_only
     assert names.pop() == "wdm7_version"
     assert RunConfig.__dataclass_fields__["wdm7_version"].default == "wrf_481"
     assert RunConfig.__dataclass_fields__["wdm7_version"].kw_only
@@ -1269,6 +1273,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("wdm7_version") == "wrf_481"
     # WRF 4.8.0 chem_prep dry density (C1).
     assert actual.pop("chem_prep_version") == "wrf_480"
+    # rhs_ph's forced x pickup (FQ17).
+    assert actual.pop("rhs_ph_specified_x_fourth") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"
