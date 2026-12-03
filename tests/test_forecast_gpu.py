@@ -87,7 +87,11 @@ def test_numpy_setup_allocation_survives_but_forecast_allocation_refuses(monkeyp
     # Exercise the guarded import itself: the collection-time dependency
     # scanner otherwise follows its CUDA branch and skips this CPU test.
     step = importlib.import_module('woof.core.dycore').step
-    with pytest.raises(forecast_gpu.ForecastGPURequired, match='NumPy setup state'):
+    dycore = importlib.import_module('woof.core.dycore')
+    # Without CuPy (a CPU-only install) step() names the missing CUDA runtime
+    # first, before it looks at the state; with it, the state is the reason.
+    reason = 'Forecasts require an NVIDIA GPU' if dycore.cp is None else 'NumPy setup state'
+    with pytest.raises(forecast_gpu.ForecastGPURequired, match=reason):
         step(state, cfg)
 
 
