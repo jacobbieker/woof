@@ -865,10 +865,10 @@ Notes on the 1.1.7 sync:
   k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
   Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
   Of the 48 PBL, surface-layer and drag lanes, 17 are re-pinned to 4.8.1,
-  and the BouLac and k-epsilon lanes that carry those 4.8.1 records count as
-  built. The other 29 are held. Some keep the older generations' referees
-  (BouLac 4.7.1, k-epsilon 4.6.1, km_opt 5). Some wait on their 4.8.1 ports
-  (Shin-Hong P3, KIM GWD P4, the surface layer's sea ice), or pin the
+  and the BouLac, k-epsilon and Shin-Hong lanes that carry 4.8.1 records
+  count as built. The other 28 are held. Some keep the older generations'
+  referees (BouLac 4.7.1, k-epsilon 4.6.1, Shin-Hong 4.6.1, km_opt 5). Some
+  wait on their 4.8.1 ports (KIM GWD P4, the surface layer's sea ice), or pin the
   sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
   MYNN start-up code that changed in 4.7.1 or 4.8.0. Nine cite no WRF file
   that the ledger can compare.
@@ -934,6 +934,28 @@ Notes on the 1.1.7 sync:
   held: the Fitch lanes keep their 4.7.1 referee, and the rest reach
   dycore, radiation, I/O, OASIS coupler or pressure-level routines that
   changed after their pin, or cite no WRF file the ledger can compare.
+  The 4.8.1 Shin-Hong change P3 is in (bl_pbl_physics 11).
+  `shinhong_version = "wrf_481"` is the new default; `"wrf_480"` and
+  `"wrf_461"` keep the older releases, and namelists from older releases
+  select them. 4.8.1 revises the optional stratocumulus-top mixing
+  (`shinhong_scu_mixing`): the cloud-top search now continues the
+  bulk-Richardson search on liquid-ice virtual potential temperature, and
+  it runs again after the stable-layer search. The search no longer
+  switches the PBL flag on.
+  It also changes the default path in these ways:
+  - The entrainment ratio is `1 + 5 u*^3/w*^3`, capped at 2.
+  - The scale-aware momentum and moisture gammas are applied after the
+    entrainment block.
+  - The `w*` test of the length scale is `|w*| > 1e-15`.
+  - Under `shinhong_nonlocal_flux = .false.`, the counter-gradient heat flux
+    now feeds the TKE production.
+  These change the words of every Shin-Hong run. Both generations are
+  word-exact against their native WRF objects in exact mode on CUDA and
+  Metal (0 of 543,816 words on the 1,161-column corpus of
+  `tools/shinhong480_oracle`, which now also carries a 4.8.1 output).
+  4.8.1 drops the 1/Exner factor on the condensate terms of the
+  liquid-ice potential temperature. That term is read only under
+  `shinhong_scu_mixing` (off by default) and is reproduced as written.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2

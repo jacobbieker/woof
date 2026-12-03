@@ -159,7 +159,8 @@ F3_LANES = {
 #: The F4 lanes (PBL, surface layer, gravity-wave and terrain drag) of
 #: WRF-4.8.0-PLAN.md, as that table lists them, but for the BouLac 4.6.1
 #: and k-epsilon 4.7.1 lanes, which carry 4.8.1 records and so pin 4.8.1.  4.8.1 changes BouLac and
-#: k-epsilon (P1, P2, ported in P5a), Shin-Hong (P3) and KIM GWD (P4).
+#: k-epsilon (P1, P2, ported in P5a), Shin-Hong (P3, ported in P5b) and KIM
+#: GWD (P4).
 F4_LANES = {
     "tools/acm2_wrf461_oracle": "4.6.1",
     # Records both releases since P5a (boulac/wrf481, change P1).
@@ -197,7 +198,8 @@ F4_LANES = {
     "tools/sfclayrev_wrf461_oracle": "4.6.1",
     "tools/sfclayrev_wrf480_oracle": "4.8.0",
     "tools/sfgfs_wrf461_oracle": "4.6.1",
-    "tools/shinhong480_oracle": "4.8.0",
+    # Records 4.8.1 as well since P5b (corpus.wrf481-out.bin.gz, change P3).
+    "tools/shinhong480_oracle": "4.8.1",
     "tools/shinhong_column_oracle": "4.6.1",
     "tools/shinhong_wrf461_oracle": "4.6.1",
     "tools/spp_wrf461_column_oracle": "4.6.1",
@@ -478,6 +480,11 @@ BUILT_481 = {
     "tools/keps_wrf471_oracle": "a WRF 4.8.1 record (tests/data/oracles/keps481, "
                                  "wrf481.sh) from byte-unmodified 4.8.1 "
                                  "module_bl_keps.F beside the 4.7.1 one (P5a, P2)",
+    "tools/shinhong480_oracle": "a WRF 4.8.1 record (shinhong480_columns/"
+                                "corpus.wrf481-out.bin.gz) from the strict 4.8.1 "
+                                "wrf.exe's own bl_shinhong and module_bl_shinhong "
+                                "objects on the same 1,161 columns, beside the "
+                                "4.8.0 ones (P5b, P3)",
     "tools/wrf480_solar_replay": "the same calls through the radconst and "
                                  "calc_coszen object code of the strict "
                                  "WRF 4.8.1 serial build (P2, S13 carried "
