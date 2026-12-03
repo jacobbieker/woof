@@ -870,6 +870,8 @@ Notes on the 1.1.7 sync:
   refuses the TKE scalar. The TL/AD no longer refuses any 4.8.1 generation;
   `boulac_generation` never reaches it, because it refuses PBL schemes and
   `physics = "wrfplus"` swaps them for WRFPLUS's surface drag.
+  The 4D-Var receipts (L1 gate, OSSE, G3) are recorded at both `wrf_471` and `wrf_481`
+  (`WOOF_VAR4D_GENERATION`); both generations meet the L1 tolerances against WRFDA 4.7.1.
   Radiation and solar have no 4.8.1 change: the radiation driver and every
   scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
   (the default) is the 4.8.1 code. The only exception is a tile-padding

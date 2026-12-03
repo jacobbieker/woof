@@ -14,7 +14,7 @@ Rows are interleaved per repeat and the median is reported.  Run it with
 the card otherwise idle (check nvidia-smi); on Metal one job at a time.
 
     python -m tools.var4d_g3_receipt [--nx 90 --ny 60 --nz 41 --nsteps 60 --sps 10]
-        [--dtypes float64,float32] [--repeats 3] [--l1-lane DIR --work DIR] [--out receipt.json]
+        [--dtypes float64,float32] [--repeats 3] [--l1-lane DIR --work DIR] [--generation wrf_471|wrf_481] [--out receipt.json]
 
 Strict numerics are set before woof is imported (the window refuses
 anything else).
@@ -74,7 +74,8 @@ def _synthetic(nx, ny, nz, seed=1):
     from woof.core import dycore as D
 
     cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, moist=True, moist_adv_opt=0,
-                       mu_relax_generation='wrf_471', diffusion_generation='wrf_471')
+                       mu_relax_generation=os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471"),
+                       diffusion_generation=os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471"))
     jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij")
     ridge = 400.0 * np.exp(-(((ii - nx / 2) / (nx / 5)) ** 2 + ((jj - ny / 2) / (ny / 4)) ** 2))
     geo = dataclasses.replace(H.neutral_geography(cfg), terrain=ridge)
@@ -197,11 +198,15 @@ def main(argv=None):
     p.add_argument("--l1-lane", type=Path, default=None, help="run_4dvar.sh l1's run directory (CUDA)")
     p.add_argument("--work", type=Path, default=Path("/tmp/var4d-g3"))
     p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--generation", default=None, choices=("wrf_471", "wrf_481"),
+                   help="mu_relax / diffusion generation of the window (default wrf_471, the recorded receipt)")
     a = p.parse_args(argv)
     if a.nsteps % a.sps:
         p.error("--sps must divide --nsteps")
     for k, v in STRICT.items():
         os.environ.setdefault(k, v)
+    if a.generation:
+        os.environ["WOOF_VAR4D_GENERATION"] = a.generation
     import woof  # noqa: F401  (installs the backend's cupy)
     import cupy as cp
     from woof import backend
@@ -214,7 +219,7 @@ def main(argv=None):
     if metal and "float64" in dtypes:
         p.error("Metal has no binary64")
     cfg, make = _synthetic(a.nx, a.ny, a.nz)
-    rec = {"backend": backend.active(), "case": {"synthetic": [a.nx, a.ny, a.nz], "nsteps": a.nsteps,
+    rec = {"backend": backend.active(), "generation": os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471"), "case": {"synthetic": [a.nx, a.ny, a.nz], "nsteps": a.nsteps,
                                                  "sps": a.sps, "moist": True, "periodic": True},
            "repeats": a.repeats, "window": window_rows(cfg, make, a.nsteps, a.sps, dtypes, a.repeats, metal)}
     if a.out:   # the window rows survive a failing L1 part

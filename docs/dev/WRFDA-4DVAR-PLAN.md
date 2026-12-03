@@ -377,6 +377,38 @@ minutes.
   are kept as a record; storing the tape or a binary32 TL/AD are not
   pursued for G3.
 
+## Receipts at `wrf_481` (2026-12-03)
+
+The window follows `mu_relax_generation` / `diffusion_generation` (#1041, #1045), and the
+receipts are recorded for both generations. The recorded `wrf_471` receipts keep their
+pins; `tests/_var4d_l1_case.py`, `tests/_var4d_osse.py` and `tools/var4d_g3_receipt.py`
+take the generation from `WOOF_VAR4D_GENERATION` (G3: `--generation`), default `wrf_471`.
+`tests/test_var_outer4d.py` runs the L1 and OSSE gates in both.
+
+- pb A6000, binary64, lane `l1x2` (the narrowed 4D.4 lane's run directory, WRFDA 4.7.1 as
+  the oracle), two outer loops, 36 CG iterations per loop in both generations:
+
+| woof, loop | quantity | `wrf_471` | `wrf_481` | WRFDA 4.7.1 |
+|---|---|---|---|---|
+| 1 | J0 | 60582.758 | 60564.665 | 60557.169 |
+| 1 | abs(grad J0) | 2002.034 | 1998.119 | 1998.476 |
+| 1 | final J | 35712.308 | 35718.460 | 35672.881 |
+| 2 | J0 | 43933.475 | 43933.807 | 43933.225 |
+| 2 | abs(grad J0) | 1193.655 | 1191.955 | 1205.397 |
+| 2 | final J | 39012.680 | 39018.494 | 39012.415 |
+
+  Both generations meet the L1 tolerances unchanged; the dot-product check is 1.5e-15
+  (`wrf_471`) and 1.7e-15 (`wrf_481`). The held MU relaxation moves J0 by 3e-4 in
+  loop 1 and the final J by 1.7e-4. The increments correlate with WRFDA's to at least
+  0.99947 (`wrf_471`) and 0.99931 (`wrf_481`) over every field, with rms ratios within 0.5%.
+- The periodic OSSE has no boundary relaxation and `diff_opt 0`, so it does not depend on the
+  generation: the two records are identical to 1e-15 (J 214.713 to 11.421 to 11.682).
+- G3 (the window, 90x60x41, 60 steps) on the A6000, card idle, ratio to the forward window
+  (TL / AD `all` / AD `slot`): binary64 1.23 / 2.61 / 3.57 (`wrf_471`) and 1.25 / 2.69 / 3.59
+  (`wrf_481`); binary32 1.37 / 3.49 / 4.41 and 1.14 / 2.71 / 3.32. `WindowModel` on lane
+  L1: 1.59 / 3.07 / 3.98 and 1.59 / 3.11 / 5.17 (one run each; the `slot` AD ratio differs most). The `wrf_471` row is a re-run on current
+  main, not the 2026-11-28 table's numbers.
+
 ## 4D.5 (L0) (2026-11-28)
 
 **Status: unblocked.** Items 1-5 below are ported, and item 6 is the

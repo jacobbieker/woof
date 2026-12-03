@@ -28,11 +28,16 @@ step's start).
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import shutil
 from pathlib import Path
 
 import numpy as np
+
+#: The WRF generation the window's mu_relax and diffusion follow (WOOF_VAR4D_GENERATION, default
+#: wrf_471: the recorded pins; wrf_481 is the receipts' second generation).
+GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
 
 #: &groups the woof importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
 _DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
@@ -126,7 +131,7 @@ def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1)
     state.qr[...] = 0
     # diff_opt 0 and mp_physics 0, which the importer cannot express: module docstring
     wcfg = dataclasses.replace(cfg, mp_physics=0, diff_opt=0, km_opt=1, khdif=0.0, kvdif=0.0,
-                                mu_relax_generation="wrf_471", diffusion_generation="wrf_471")
+                                mu_relax_generation=GENERATION, diffusion_generation=GENERATION)
     win = W.Window(state, wcfg, nsteps, dtype=np.float64, checkpoint_every=checkpoint_every)
     iv = bounds.intervals[0]
     cp.get_default_memory_pool().free_all_blocks()

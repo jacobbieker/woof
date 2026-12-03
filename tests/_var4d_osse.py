@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 
 import numpy as np
 
@@ -47,11 +48,13 @@ from woof.grad.wrfplus import window as W  # noqa: E402
 NX, NY, NZ = 16, 12, 10
 SPS, NSLOTS = 4, 3
 SIGMA_B, SIGMA_O = 0.5, 0.2
+#: WOOF_VAR4D_GENERATION: the generation mu_relax and diffusion follow (default wrf_471, the recorded pins).
+GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
 
 
 def _case():
     cfg = H.make_config(NX, NY, NZ, h_sca_adv_order=5, terrain_opt=1,
-                       mu_relax_generation='wrf_471', diffusion_generation='wrf_471')
+                       mu_relax_generation=GENERATION, diffusion_generation=GENERATION)
     jj, ii = np.meshgrid(np.arange(NY), np.arange(NX), indexing="ij")
     ridge = 400.0 * np.exp(-(((ii - NX / 2) / (NX / 5)) ** 2 + ((jj - NY / 2) / (NY / 4)) ** 2))
     geo = dataclasses.replace(H.neutral_geography(cfg), terrain=ridge)
@@ -201,7 +204,7 @@ def main() -> None:
                   / float(np.max(np.abs(tl[n]))) for n in range(1, NSLOTS))
         fd.append(err)
     print("RESULT " + json.dumps(dict(
-        j=[[r.j[0], r.j_final, r.iterations] for r in results], j_nl=j_nl, calls=calls,
+        generation=GENERATION, j=[[r.j[0], r.j_final, r.iterations] for r in results], j_nl=j_nl, calls=calls,
         taylor=[[t["digits"], t["best"]] for t in taylor], dots=dots, fd=fd, acc=acc, cvt_sum=cvt_sum)))
 
 

@@ -522,7 +522,8 @@ def test_two_outer_loops_on_the_tutorial_with_a_persistence_model():
     assert fm.first_guess_time(state) == times[0]
 
 
-def test_l1_two_outer_loops_against_wrfda(tmp_path):
+@pytest.mark.parametrize("generation", ["wrf_471", "wrf_481"])
+def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
     """The 4D.4 L1 gate (plan section 4): ``analyse(var4d=..., max_ext_its=N)``
     against WRFDA 4.7.1 + WRFPLUS 4.7.1 on lane L1 (adiabatic, ``diff_opt 0``, WRF's
     default dynamics ``damp_opt 3``, ``emdiv 0.01``, ``moist_adv_opt 1``, ``mp_zero_out 0``;
@@ -538,7 +539,9 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path):
     WRFDA build, so woof runs its own: the gate is tolerance-level, not word
     for word (tests/_var4d_l1.py's docstring), and checks per loop the
     iteration count, ``J0``, the final ``J`` and the gradient norms, the
-    increments, and the window's dot product with the boundary tables."""
+    increments, and the window's dot product with the boundary tables.  The window
+    follows ``generation`` (``mu_relax_generation`` / ``diffusion_generation``); the
+    oracle stays WRFDA 4.7.1, and both generations meet the same tolerances."""
     d = os.environ.get("WOOF_WRFDA471_4DVAR_L1_DIR")
     if not d:
         pytest.skip("WOOF_WRFDA471_4DVAR_L1_DIR is not set")
@@ -547,11 +550,12 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path):
     d = Path(d)
     m = re.search(r"max_ext_its\s*=\s*(\d+)", (d / "namelist.input").read_text(), re.I)
     loops = int(m.group(1)) if m else 1
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), **STRICT)
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation, **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path),
                            str(loops)], capture_output=True, text=True, env=env, timeout=7200)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    assert out["generation"] == generation
     assert out["dot"]["rel"] < 1e-10
     woof, wrfda = out["woof_cg"], out["wrfda_cg"]
     for it in range(1, loops + 1):
@@ -639,18 +643,21 @@ STRICT = dict(GPUWM_WRF_EXACT="1", WOOF_WRF_EXACT_DIAGNOSTICS="1", WOOF_WRF_EXAC
 
 @pytest.mark.skipif(os.environ.get("WOOF_TEST_VAR4D_BACKEND", "host") == "host"
                     and not any(shutil.which(c) for c in ("clang++", "g++", "c++")), reason="no C++ compiler")
-def test_osse_two_outer_loops_on_the_real_window(tmp_path):
+@pytest.mark.parametrize("generation", ["wrf_471", "wrf_481"])
+def test_osse_two_outer_loops_on_the_real_window(tmp_path, generation):
     """The dry periodic OSSE (``tests/_var4d_osse.py``): two outer loops with
-    the nonlinear rerun and the window relinearised about it."""
+    the nonlinear rerun and the window relinearised about it, with the window
+    following the ``mu_relax_generation`` / ``diffusion_generation`` ``generation``."""
     backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND", "host")
     env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT), WOOF_HOST_CACHE=str(tmp_path / "hostcache"),
-               WOOF_HOST_THREADS="4", **STRICT)
+               WOOF_HOST_THREADS="4", WOOF_VAR4D_GENERATION=generation, **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_osse.py")], capture_output=True, text=True,
                           env=env, timeout=1800)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
     (j0_1, jf_1, it_1), (j0_2, jf_2, it_2) = out["j"]
     jb, ja1, ja2 = out["j_nl"]
+    assert out["generation"] == generation
     assert out["calls"] == [2]
     # loop 1 starts at the background's J; loop 2 at the nonlinear J of loop 1's analysis (Jb from the first guess)
     assert j0_1 == pytest.approx(jb, rel=1e-12)
