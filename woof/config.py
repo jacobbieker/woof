@@ -172,6 +172,19 @@ class RunConfig:
                 names = (*names, "sfire_smoke")
             object.__setattr__(self, "chem_sets", ",".join(names))
             object.__setattr__(self, "fire_smoke", True)
+        # A set with a role default (anthro_pm: the EDGAR inventory) and no
+        # source of that role in chem_sources takes the default, resolved
+        # here so identities, receipts and the door all read one list.
+        if self.chem_sets and isinstance(self.chem_sources, str):
+            from woof.chem_table import ChemTableError, chem_names, default_sources
+            try:
+                sets = chem_names(self.chem_sets)
+                stated = chem_names(self.chem_sources, "chem_sources")
+                resolved = default_sources(sets, stated)
+            except ChemTableError:
+                return      # validate_chem_config names the bad list
+            if resolved != stated:
+                object.__setattr__(self, "chem_sources", ",".join(resolved))
 
     nx: int
     ny: int

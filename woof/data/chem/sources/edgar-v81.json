@@ -2,6 +2,8 @@
   "schema": "gpuwm.chem.source.v1",
   "name": "edgar-v81",
   "kind": "emission",
+  "role": "anthropogenic_inventory",
+  "default_for_sets": ["anthro_pm"],
   "route": "edgar-v81-ap-2022-flx",
   "credential": null,
   "format": "netcdf",

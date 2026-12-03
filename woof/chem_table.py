@@ -47,7 +47,7 @@ __all__ = [
     "CHEM_DATA_ROOT", "CHEM_PROCESS_MODULES", "CHEM_STATE_PREFIX",
     "CHEM_TIME_PREFIX", "ChemTableError", "SpeciesRow", "SetRow", "SourceRow",
     "DiagnosticRow", "ChemCatalog", "ChemTable", "catalog", "chem_names",
-    "load",
+    "default_sources", "load",
     "load_sets", "process_in_build", "state_attr", "time_attr",
 ]
 
@@ -281,6 +281,15 @@ class SourceRow:
     #: bounds a run that starts from HRRR
     #: (:func:`woof.config.apply_route_chem_sources`).
     default_for_fetch_sources: tuple = ()
+    #: What the source supplies when it competes with others for the same
+    #: rows (``anthropogenic_inventory``, ``fire_emission``), or ``None``.
+    #: A run names at most what it wants per role; when it names none, the
+    #: role's default for its sets joins (:func:`default_sources`).
+    role: str | None = None
+    #: The sets for which this source is its role's default: selecting one
+    #: of them with no source of the role in ``chem_sources`` enables it
+    #: (edgar-v81 for ``anthro_pm``).
+    default_for_sets: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -526,6 +535,23 @@ def _cross_check(species, sets, sources, diagnostics) -> None:
                     raise ChemTableError(
                         f"{row.source_file}: term names species {sp!r}, "
                         "which is no row")
+    defaults: dict[tuple[str, str], str] = {}
+    for name, source in sources.items():
+        if source.default_for_sets and source.role is None:
+            raise ChemTableError(
+                f"{source.source_file}: default_for_sets needs a role, the "
+                "competing sources it is the default among")
+        for set_name in source.default_for_sets:
+            if set_name not in sets:
+                raise ChemTableError(
+                    f"{source.source_file}: default_for_sets names set "
+                    f"{set_name!r}, which has no file under woof/data/chem/sets/")
+            other = defaults.setdefault((source.role, set_name), name)
+            if other != name:
+                raise ChemTableError(
+                    f"{source.source_file}: {other!r} is already the "
+                    f"{source.role} default for set {set_name!r}; one default "
+                    "per role and set")
     for set_name, set_row in sets.items():
         if not any(set_name in row.sets for row in species.values()):
             raise ChemTableError(
@@ -662,6 +688,33 @@ def load_sets(sets: Sequence[str], sources: Iterable[str] = (), *,
                      sources=MappingProxyType(used_sources),
                      diagnostics=diagnostics, identity=h.hexdigest(),
                      catalog_digest=cat.digest, enabled_sources=enabled)
+
+
+def default_sources(sets, sources, *, root: str | Path | None = None
+                    ) -> tuple[str, ...]:
+    """``sources`` plus the role defaults ``sets`` bring, in that order.
+
+    For each role (``anthropogenic_inventory``, ``fire_emission``) a source
+    row may be the default for some sets (``default_for_sets``).  When a
+    selected set has a default for a role and ``sources`` names no source of
+    that role, the default joins after the stated names.  Naming any source
+    of the role (``synthetic-anthro`` for a download-free run, an opt-in
+    inventory) keeps the default out, so the rule is idempotent: applying it
+    to its own result changes nothing.  Unknown names are left for
+    :func:`load_sets` to refuse.
+    """
+    cat = catalog(root)
+    stated = tuple(sources)
+    named_roles = {cat.sources[name].role for name in stated
+                   if name in cat.sources}
+    added: list[str] = []
+    for name in sorted(cat.sources):
+        row = cat.sources[name]
+        if (row.role is None or row.role in named_roles or name in stated
+                or not any(s in row.default_for_sets for s in sets)):
+            continue
+        added.append(name)
+    return stated + tuple(added)
 
 
 _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_-")

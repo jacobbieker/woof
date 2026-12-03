@@ -22,10 +22,18 @@ Remap.  The inventory is interpolated BILINEARLY in latitude and longitude
 (periodic in longitude for a global grid) on the flux density, which is
 what the edgar-v81 row declares.  Bilinear sampling of a density is exact
 for fields linear across a source cell and unbiased for a smooth field, but
-not mass-conservative cell by cell: a 9 km cell sees the density at its
-centre, not the mean over its footprint.  Making it conservative needs each
-point's footprint, which a mesh-agnostic list of points does not carry; the
-row names cell_sum on flux x cell area as the conservative v2 route.
+a model cell larger than the source cells would see the density at its
+centre only, missing (or over-weighting) a city that falls between model
+points.  So when the caller gives each point's cell area (WRF: dx dy /
+msft**2) the frame is the FOOTPRINT MEAN (:func:`footprint_mean`): the
+bilinear density averaged over an n x n lattice of sub-points spread
+evenly over a square of the cell's area centred on the point, n chosen so
+the sub-point spacing is at most half the source spacing.  That mean
+converges to the area-weighted (conservative) average over the footprint as
+n grows; on cells no larger than half a source cell n = 1 and the frame is
+the plain bilinear value.  Without areas (a hex mesh's bare cell list) the
+frame is the bilinear value.  The footprint is aligned with north and east,
+not with a projected grid's axes; the mean of a smooth field does not care.
 
 Time.  Annual 2022 means, constant in time: no monthly, weekly or diurnal
 profile (EDGAR v8.1's monthly sector files under .../monthly/ are the
@@ -318,6 +326,47 @@ def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.n
             + wi * ((1.0 - wj) * values[i1, j0] + wj * values[i1, j1]))
 
 
+#: Upper bound on the footprint lattice side (n**2 bilinear passes).
+FOOTPRINT_MAX_SIDE = 16
+
+
+def footprint_side(grid, cell_area_m2: np.ndarray | None,
+                   earth_radius_m: float = 6371007.2) -> int:
+    """The lattice side ``n`` :func:`footprint_mean` uses: the smallest n
+    whose sub-point spacing (cell side / n) is at most half the source's
+    meridional spacing, at least 1, at most :data:`FOOTPRINT_MAX_SIDE`."""
+    if cell_area_m2 is None:
+        return 1
+    side = math.sqrt(float(np.max(cell_area_m2)))
+    spacing = math.radians(float(grid["spacing_deg"])) * earth_radius_m
+    return int(min(FOOTPRINT_MAX_SIDE, max(1, math.ceil(2.0 * side / spacing - 1e-9))))
+
+
+def footprint_mean(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray,
+                   cell_area_m2: np.ndarray | None, *,
+                   earth_radius_m: float = 6371007.2) -> tuple[np.ndarray, int]:
+    """``(frame, n)``: the bilinear density averaged over each point's
+    footprint (a square of ``cell_area_m2`` centred on it, sampled on an
+    n x n lattice of cell-centred sub-points; :func:`footprint_side`).
+    ``n == 1`` is :func:`bilinear` itself.  Sub-points take their own
+    point's cell size, so a domain of mixed cell sizes is averaged cell by
+    cell."""
+    n = footprint_side(grid, cell_area_m2)
+    if n == 1:
+        return bilinear(values, grid, lat, lon), 1
+    half = 0.5 * np.sqrt(np.asarray(cell_area_m2, np.float64).reshape(lat.shape))
+    dlat = np.degrees(half / earth_radius_m)
+    coslat = np.maximum(np.cos(np.radians(lat)), 1e-6)
+    dlon = np.degrees(half / (earth_radius_m * coslat))
+    offsets = (np.arange(n, dtype=np.float64) + 0.5) * (2.0 / n) - 1.0
+    total = np.zeros(lat.shape, dtype=np.float64)
+    for oy in offsets:
+        sub_lat = np.clip(lat + oy * dlat, -90.0, 90.0)
+        for ox in offsets:
+            total += bilinear(values, grid, sub_lat, lon + ox * dlon)
+    return total / float(n * n), n
+
+
 def _unwrapped(lon: np.ndarray) -> np.ndarray:
     """Longitudes continuous about their circular mean (no dateline cut)."""
     rad = np.radians(lon)
@@ -435,13 +484,17 @@ class InventoryFrames:
                 path = fetch_archive(row, field, self._cache(source),
                                      download=self._download)
                 grid_values = decode_archive(row, field, path)
-                values = bilinear(grid_values, row.grid, self._lat, self._lon)
+                area = (None if self.cell_area_m2 is None
+                        else self.cell_area_m2.reshape(-1))
+                values, side = footprint_mean(grid_values, row.grid, self._lat,
+                                              self._lon, area)
                 selector = row.variables[field]["selector"]
                 self.receipts[key] = {
                     "archive": selector["archive"],
                     "archive_sha256": selector["archive_sha256"],
                     "archive_bytes": int(selector["archive_bytes"]),
-                    "member": selector["member"], "remap": row.remap}
+                    "member": selector["member"], "remap": row.remap,
+                    "footprint_side": side}
             cached = values.reshape(self.shape)
             cached.setflags(write=False)
             self._fields[key] = cached

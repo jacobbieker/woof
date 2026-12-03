@@ -453,3 +453,60 @@ def test_every_edgar_selector_is_pinned_over_https():
         assert len(selector["archive_sha256"]) == 64
         assert 15_000_000 < selector["archive_bytes"] < 17_000_000
         assert selector["member"] == selector["archive"].replace("_nc.zip", ".nc")
+
+
+# ----------------------------------------------------------- footprint mean
+
+def _synthetic_grid():
+    # A made-up regional 0.1 degree grid (no real place).
+    return dict(kind="regular_latlon", spacing_deg=0.1, lat_first=10.05,
+                lon_first=20.05, nlat=60, nlon=60)
+
+
+def test_footprint_side_is_one_for_cells_smaller_than_half_a_source_cell():
+    grid = _synthetic_grid()
+    assert inv.footprint_side(grid, None) == 1
+    assert inv.footprint_side(grid, np.full((3, 3), 5000.0 ** 2)) == 1
+    assert inv.footprint_side(grid, np.full((3, 3), 27000.0 ** 2)) == 5
+    assert inv.footprint_side(grid, np.full((3, 3), 1.0e6 ** 2)) == \
+        inv.FOOTPRINT_MAX_SIDE
+
+
+def test_footprint_mean_is_bilinear_for_small_cells_and_exact_for_planes():
+    grid = _synthetic_grid()
+    lat = 10.05 + 0.1 * np.arange(60)
+    lon = 20.05 + 0.1 * np.arange(60)
+    plane = 2.0 + 0.3 * lat[:, None] - 0.2 * lon[None, :]
+    plat, plon = np.meshgrid(np.linspace(11.0, 14.5, 9),
+                             np.linspace(21.0, 24.5, 7), indexing="ij")
+    small = np.full(plat.shape, 3000.0 ** 2)
+    got, side = inv.footprint_mean(plane, grid, plat, plon, small)
+    assert side == 1
+    assert np.array_equal(got, inv.bilinear(plane, grid, plat, plon))
+    big = np.full(plat.shape, 30000.0 ** 2)
+    got, side = inv.footprint_mean(plane, grid, plat, plon, big)
+    assert side > 1
+    np.testing.assert_allclose(got, 2.0 + 0.3 * plat - 0.2 * plon, rtol=1e-12)
+
+
+def test_footprint_mean_keeps_a_point_source_that_bilinear_misses():
+    """One hot source cell between coarse model points: the footprint mean
+    carries its mass onto the model grid; the centre sample does not."""
+    grid = _synthetic_grid()
+    radius = 6371007.2
+    values = np.zeros((60, 60))
+    values[31, 32] = 1.0e-9      # kg m-2 s-1 in one 0.1 degree cell
+    lat_c, lon_c = 10.05 + 0.1 * 31, 20.05 + 0.1 * 32
+    cell = (np.radians(0.1) * radius) ** 2 * np.cos(np.radians(lat_c))
+    want = 1.0e-9 * cell
+    # A coarse 0.3 degree model lattice whose points straddle the hot cell.
+    step = 0.3
+    plat, plon = np.meshgrid(lat_c + 0.15 + step * np.arange(-5, 5),
+                             lon_c + 0.15 + step * np.arange(-5, 5),
+                             indexing="ij")
+    area = ((np.radians(step) * radius) ** 2) * np.cos(np.radians(plat))
+    centre = inv.bilinear(values, grid, plat, plon)
+    mean, side = inv.footprint_mean(values, grid, plat, plon, area)
+    assert side > 1
+    assert float(np.sum(centre * area)) < 0.5 * want
+    assert float(np.sum(mean * area)) == pytest.approx(want, rel=0.05)
