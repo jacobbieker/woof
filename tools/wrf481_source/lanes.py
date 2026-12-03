@@ -449,7 +449,19 @@ WHOLE_MODEL = {
     "tools/wrf461_nest_initial": "compares a native wrf.exe nest history frame",
 }
 #: Cited files the path scan misses (a leading slash in a json audit).
-EXTRA_CITED = {"tools/port_gecros": ("phys/module_sf_gecros.F",)}
+EXTRA_CITED = {
+    "tools/port_gecros": ("phys/module_sf_gecros.F",),
+    # replay_mynnsfc.F90 USEs the MYNN-SFC driver and the surface driver's
+    # mynn_seaice_wrapper by module name only (P5d).
+    "tools/mynnsfc_wrf480_oracle": (
+        "phys/MYNN-SFC/module_sf_mynnsfc.F90",
+        "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90",
+        "phys/MYNN-SFC/module_sf_mynnsfc_land.F90",
+        "phys/MYNN-SFC/module_sf_mynnsfc_water.F90",
+        "phys/MYNN-SFC/WRF/module_sf_mynnsfc_common.F90",
+        "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90",
+        "phys/module_surface_driver.F"),
+}
 
 #: Lanes held whatever the routine comparison says.
 FORCED_HOLD = {
@@ -504,7 +516,44 @@ BUILT_481 = {
 #: later edit to the routine, or a module-level change in another word it
 #: uses, holds the lane again.  A lane whose every hit is inert is re-pinned; the hits are
 #: kept as ``inert_changed_routines``.
+#: Why the RUC and SFCLAY sea-ice hits are inert for the MYNN-SFC lane.
+_MYNNSFC_REPLAY_ONLY = (
+    "reached only through surface_driver, which the lane names in "
+    "locals_unread.py's prose about mynnsfc_driver's call site; "
+    "replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper "
+    "directly and never runs surface_driver")
 INERT_HITS = {
+    "tools/mynnsfc_wrf480_oracle": {
+        "phys/module_surface_driver.F:mynn_seaice_wrapper": {
+            "why": ("P13 makes USTM a required INTENT(INOUT) dummy and drops "
+                    "the IF (PRESENT(USTM)) around its blend; WRF's one call "
+                    "(surface_driver's sf_sfclay_physics = 5 branch) and the "
+                    "replay both pass ustm=, so 4.8.0 already took the blend "
+                    "and the wrapper's words are 4.8.1's"),
+            "hit": "changed",
+            "code_sha256_481": "258e7a6a32621a5015df454911ee2c841c7809416bf61cf2dd509944153f7715",
+        },
+        "phys/module_sf_ruclsm.F:snowseaice": {
+            "why": _MYNNSFC_REPLAY_ONLY + " (P12, RUC)",
+            "hit": "changed",
+            "code_sha256_481": "66dd5634ac025a3bb8dfe35c3f888f5d586746837b359f1cb92a6989b26eb1c7",
+        },
+        "phys/module_sf_ruclsm.F:snowtemp": {
+            "why": _MYNNSFC_REPLAY_ONLY + " (P12, RUC)",
+            "hit": "changed",
+            "code_sha256_481": "f359108aae7c7e2ab1b473af712a598533ff0280379c606af1c91bb896c1e07c",
+        },
+        "phys/module_surface_driver.F:sfclay_seaice_wrapper": {
+            "why": _MYNNSFC_REPLAY_ONLY + " (P13, sf_sfclay_physics = 91)",
+            "hit": "changed",
+            "code_sha256_481": "a0c3f3bec9c23836b383533cad63e6530941a5244b6151be6ee69ea8390142a7",
+        },
+        "phys/module_surface_driver.F:sfclayrev_seaice_wrapper": {
+            "why": _MYNNSFC_REPLAY_ONLY + " (P13, sf_sfclay_physics = 1)",
+            "hit": "changed",
+            "code_sha256_481": "6d5a2f922d6f25262e66bee4d91fe3f22d748c1ba34bcb7d2b778c834a007bc5",
+        },
+    },
     "tools/gd_wrf461_oracle": {
         "phys/module_cu_gd.F:gdinit": {
             "why": ("P5 moves the APR_* zeroing under IF (.NOT. restart); the "

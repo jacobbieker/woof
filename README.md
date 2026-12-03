@@ -864,9 +864,13 @@ Notes on the 1.1.7 sync:
   routine is unchanged in 4.8.1, so ML1's MYNN key is unchanged. BouLac and
   k-epsilon are word-exact in exact mode against byte-unmodified 4.8.1
   Fortran (`tools/boulac_wrf461_oracle`, `tools/keps_wrf471_oracle/wrf481.sh`).
-  Of the 48 PBL, surface-layer and drag lanes, 17 are re-pinned to 4.8.1,
+  Of the 48 PBL, surface-layer and drag lanes, 18 are re-pinned to 4.8.1,
   and the BouLac, k-epsilon, Shin-Hong and KIM GWD lanes that carry 4.8.1
-  records count as built. The other 27 are held. Some keep the older generations'
+  records count as built. The other 26 are held. The MYNN-SFC replay
+  (`mynn_sfclay_variant = "mynnsfc_b66187f"`) is re-pinned: 4.8.1 carries
+  the same MYNN-SFC and MYNN-EDMF submodule commits, and its sea-ice
+  wrapper's only change (USTM always blended) is inert where WRF passes
+  USTM. Some keep the older generations'
   referees (BouLac 4.7.1, k-epsilon 4.6.1, Shin-Hong 4.6.1, km_opt 5). Some
   wait on a 4.8.1 rebuild (the surface layer's sea ice), or pin the
   sfclayrev code that 4.8.0 gave KIM's form drag. Some reach MYNN, YSU or
