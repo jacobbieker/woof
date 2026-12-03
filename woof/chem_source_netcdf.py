@@ -164,8 +164,6 @@ def data_store_fetch(row, hour, cache, *, client_factory=None):
     import shutil
     import zipfile
 
-    from woof import cds_credentials
-
     hour = _hour(hour)
     _url, entries = data_store_listing(row, hour)
     name = resolve_hour(row, hour, entries)
@@ -193,35 +191,53 @@ def data_store_fetch(row, hour, cache, *, client_factory=None):
                 factory = cdsapi.Client
             client = factory(url=description["api_url"], key=key, quiet=True, progress=False)
             client.retrieve(description["dataset"], request).download(str(part))
-        except EmissionSourceError:
-            raise
-        except Exception as error:  # the store's refusal, said without the key
-            text = cds_credentials.redact(error, key)
-            raise EmissionSourceError(
-                f"{row.name}: the data store refused {description['dataset']} for "
-                f"{day:%Y-%m-%d} with the key from {location}: {text}.  A 401 is a "
-                f"stale token; a 403 asks you to accept the dataset licence at "
-                f"{description['dataset_page']} with the same account.") from None
+        except Exception as error:
+            # The store's refusal, typed and said without the key, as the
+            # CAMS chemistry fetch says it (woof.data_store_fetch._refusal).
+            from types import SimpleNamespace
+
+            from woof.data_store_fetch import _refusal
+            site = description["api_url"].rsplit("/api", 1)[0]
+            raise _refusal(error, SimpleNamespace(acquisition=dict(
+                dataset_page=description["dataset_page"], site=site)), key, location) from None
         staged = Path(scratch) / name
         staged.mkdir()
         if zipfile.is_zipfile(part):
             with zipfile.ZipFile(part) as archive:
+                leaves = [Path(m).name for m in archive.namelist() if Path(m).name.endswith(".nc")]
+                if len(set(leaves)) != len(leaves):
+                    raise EmissionSourceError(f"{row.name}: the data store's zip for {day:%Y-%m-%d} holds two NetCDFs of one name; which is which cannot be told")
                 for member in archive.namelist():
                     leaf = Path(member).name
-                    if leaf.endswith(".nc") and leaf == member:
+                    if leaf.endswith(".nc"):
                         with archive.open(member) as src, (staged / leaf).open("wb") as dst:
                             shutil.copyfileobj(src, dst)
+                if not leaves:
+                    raise EmissionSourceError(f"{row.name}: the data store's zip for {day:%Y-%m-%d} holds no NetCDF ({', '.join(archive.namelist()[:5])}); nothing was cached")
         else:
+            with part.open("rb") as stream:
+                magic = stream.read(4)
+            if magic[:3] != b"CDF" and magic != b"\x89HDF":
+                raise EmissionSourceError(f"{row.name}: the data store returned a {magic!r}... payload for {day:%Y-%m-%d}, not NetCDF (the row asks for data_format netcdf); nothing was cached")
             part.replace(staged / "data.nc")
-        if not any(staged.iterdir()):
-            raise EmissionSourceError(f"{row.name}: the data store returned no NetCDF for {day:%Y-%m-%d}; nothing was cached")
         with _datasets(staged) as datasets:
-            _check_hour(_holding(datasets, row.grid["time_coordinate"]), row, hour)
+            for member in datasets:
+                if row.grid["time_coordinate"] in member.variables:
+                    _check_hour(member, row, hour)
+        receipt = dict(sha256=file_sha256(staged), dataset=description["dataset"],
+                       api_url=description["api_url"], request=request,
+                       fetched_utc=datetime.now(timezone.utc).isoformat())
+        staged_receipt = Path(scratch) / "receipt.json"
+        staged_receipt.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+        # Publish: a day directory without its receipt is an interrupted
+        # earlier fetch and is replaced; one with a receipt was published by
+        # a concurrent fetch of the same day, whose bytes are used.
+        if target.exists():
+            if receipt_path.is_file():
+                return data_store_fetch(row, hour, cache, client_factory=client_factory)
+            shutil.rmtree(target)
         staged.replace(target)
-    receipt = dict(sha256=file_sha256(target), dataset=description["dataset"],
-                   api_url=description["api_url"], request=request,
-                   fetched_utc=datetime.now(timezone.utc).isoformat())
-    receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+        staged_receipt.replace(receipt_path)
     return target, receipt
 
 
@@ -522,10 +538,17 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
     digest = file_sha256(path)
     with _datasets(path) as datasets:
         coordinates = _holding(datasets, row.grid["latitude"])
-        if valid_hour is not None:
-            _check_hour(_holding(datasets, row.grid["time_coordinate"]), row, _hour(valid_hour))
         full_lat = np.asarray(coordinates.variables[row.grid["latitude"]][:], dtype=np.float64)
         full_lon = np.asarray(coordinates.variables[row.grid["longitude"]][:], dtype=np.float64)
+        for member in datasets:
+            # Every member of a data-store day shares the grid and the day,
+            # or its fields would land mirrored or on the wrong day.
+            if row.grid["latitude"] in member.variables and not (
+                    np.array_equal(np.asarray(member.variables[row.grid["latitude"]][:], dtype=np.float64), full_lat)
+                    and np.array_equal(np.asarray(member.variables[row.grid["longitude"]][:], dtype=np.float64), full_lon)):
+                raise EmissionSourceError("the member files of this source day carry different grids; their fields would be placed on the wrong cells")
+            if valid_hour is not None and row.grid["time_coordinate"] in member.variables:
+                _check_hour(member, row, _hour(valid_hour))
         roll, flip = 0, False
         if full_lat.ndim == 1 and full_lon.ndim == 1:
             # A regular grid stored as 1-D axes (GBBEPx, GFAS): its cell
@@ -561,9 +584,12 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
                          longitude, max_distance_m, n)
         area = None
         held = {}
+        weights = {spec.get("mass_weighted_by") for spec in
+                   (row.variables[field] for field in fields)} - {None}
 
         def read(name):
-            """Source-cell values of ``name`` on the oriented full grid."""
+            """Source-cell values of ``name`` on the oriented full grid (the
+            weighting fields held for the fields they weight)."""
             nonlocal area
             if name in held:
                 return held[name]
@@ -588,7 +614,8 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
                 if area is None:
                     area = cell_area_m2(full_lat, full_lon)
                 values = values * area * float(scale)
-            held[name] = values
+            if name in weights:
+                held[name] = values
             return values
 
         def remapped(values, spec):
@@ -622,6 +649,7 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
             totals["unreachable_mass"] += full_total - window_total
             return out, out_valid, totals, used, aggregation
 
+        weight_out = {}
         for field in fields:
             spec = row.variables[field]
             weight = spec.get("mass_weighted_by")
@@ -633,10 +661,16 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
                 # one with no fire mass sees zero.
                 mass = read(weight)
                 values = read(field)
-                product = np.where(np.isfinite(mass) & np.isfinite(values), mass * values, 0.0)
+                known = np.isfinite(mass) & np.isfinite(values)
+                product = np.where(known, mass * values, 0.0)
                 out, out_valid, totals, used, aggregation = remapped(product, spec)
-                weight_out = remapped(np.where(np.isfinite(mass), mass, 0.0), row.variables[weight])[0]
-                out = np.divide(out, weight_out, out=np.zeros_like(out), where=weight_out > 0)
+                # The weight counts only mass whose value is known, so a
+                # fire without a height does not pull the mean towards 0.
+                if (weight, field) not in weight_out:
+                    weight_out[(weight, field)] = remapped(
+                        np.where(known, mass, 0.0), row.variables[weight])[0]
+                denominator = weight_out[(weight, field)]
+                out = np.divide(out, denominator, out=np.zeros_like(out), where=denominator > 0)
                 units = f"{spec['units']} ({weight}-mass-weighted mean)"
             else:
                 out, out_valid, totals, used, aggregation = remapped(read(field), spec)

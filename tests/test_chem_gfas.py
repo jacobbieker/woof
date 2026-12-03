@@ -215,12 +215,13 @@ def test_height_bounds_loft_the_plume_part_above_the_lowest_layer(monkeypatch):
     k_min, k_max, frac, plume_top = plume.height_bounds(z, top, bottom)
     # column 0: bottom 600 m is in layer 2 (500..900), top 1800 m in layer 4 (1700..3200)
     assert (k_min[0, 0], k_max[0, 0], frac[0, 0]) == (3, 6, pytest.approx(1.0))
-    assert plume_top[0, 0] == 1800.0
+    assert plume_top[0, 0] == 1600.0          # above the 200 m ground
     # column 1: the top lies below the first interface (300 m): surface
     assert (k_min[0, 1], k_max[0, 1], frac[0, 1], plume_top[0, 1]) == (1, 2, 0.0, 0.0)
     # column 2: from the ground; the part below 300 m stays at the surface
     assert k_min[0, 2] == 2 and k_max[0, 2] == 6
-    assert frac[0, 2] == pytest.approx((2000.0 - 300.0) / 2000.0)
+    # the plume below the 200 m ground does not count: depth 1800 m
+    assert frac[0, 2] == pytest.approx((2000.0 - 300.0) / 1800.0)
 
 
 def test_injection_heights_keep_the_column_mass_on_the_device():
@@ -283,3 +284,39 @@ def test_the_plume_step_takes_the_source_heights_instead_of_freitas(monkeypatch)
     # column 2's plume top lies inside the lowest layer: surface emission
     assert diag["plume_flam_frac"][0, 2] == 0.0
     assert ctx.state.chem.plume_ran_ktau == 100
+
+
+def test_an_interrupted_day_is_replaced_and_a_non_netcdf_payload_refused(tmp_path, monkeypatch):
+    day = datetime(2030, 3, 2, tzinfo=UTC)
+    archive, *_ = _synthetic_day(tmp_path, day)
+    monkeypatch.setenv("ADS_API_KEY", "made-up-token")
+    monkeypatch.setattr(source, "data_store_listing", lambda row, hour, now=None: (
+        "store", {day + timedelta(hours=h): "gfas_20300302" for h in range(24)}))
+    cache = tmp_path / "cache"
+    stale = cache / "gfas_20300302"
+    stale.mkdir(parents=True)
+    (stale / "partial.nc").write_bytes(b"CDF\x01 truncated")       # no receipt
+    path, _ = source.data_store_fetch(_row(), day, cache, client_factory=_FakeClient(archive))
+    assert sorted(p.name for p in path.iterdir()) == ["member_a.nc", "member_b.nc"]
+    grib = tmp_path / "grib.bin"
+    grib.write_bytes(b"GRIB" + b"\0" * 64)
+    with pytest.raises(source.EmissionSourceError, match="not NetCDF"):
+        source.data_store_fetch(_row(), day, tmp_path / "other", client_factory=_FakeClient(grib))
+
+
+def test_a_fire_without_a_height_does_not_pull_the_mean_down(tmp_path):
+    day = datetime(2030, 3, 2, tzinfo=UTC)
+    lat = 10.05 + 0.1 * np.arange(4)
+    lon = 20.05 + 0.1 * np.arange(4)
+    flux = np.zeros((4, 4)); top = np.zeros((4, 4))
+    flux[1, 1], top[1, 1] = 3.0e-9, 1000.0
+    flux[1, 2], top[1, 2] = 1.0e-9, np.nan
+    folder = tmp_path / "gfas_20300302"
+    folder.mkdir()
+    _write_member(folder / "data.nc", day, lat, lon, {
+        "pm2p5fire": (flux, "kg m**-2 s**-1"), "frpfire": (flux * 0, "W m**-2"),
+        "apt": (top, "m"), "apb": (np.zeros((4, 4)), "m")})
+    fields, _ = source.ingest(_row(), folder, ["APT"], latitude=np.array([[10.2]]),
+                              longitude=np.array([[20.2]]), map_factors=np.ones((1, 1)),
+                              dx_m=55000.0, max_distance_m=55000.0)
+    assert float(fields["APT"][0, 0]) == pytest.approx(1000.0, rel=1e-12)

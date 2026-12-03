@@ -451,17 +451,18 @@ def plume_inputs(ctx, ktau):
             emission=flux if emission is None else cp.maximum(emission,flux)
     if power is None:
         return None
+    if heights is not None:
+        # The source's own plume (GFAS): the plume process places the
+        # injection between these altitudes instead of solving Freitas, so
+        # neither the column prep nor the fire power is formed.
+        return {"ebu_in":cp.asarray(emission,dtype=cp.float32)[None],
+                "plume_top_asl":heights[0],"plume_bottom_asl":heights[1]}
     frp_w=cp.asarray(frp,dtype=cp.float32)*np.float32(1.e6)
     if ktau>1 and "fire_coef_carry" in ctx.diag:
         frp_w=frp_w*ctx.diag["fire_coef_carry"][0]
     prep=prepare_columns(ctx)
-    inputs={"frp_inst":frp_w,"kpbl":prep["kpbl"],"uspdavg2d":prep["uspdavg2d"],
+    return {"frp_inst":frp_w,"kpbl":prep["kpbl"],"uspdavg2d":prep["uspdavg2d"],
             "hpbl2d":prep["hpbl2d"],"ebu_in":cp.asarray(emission,dtype=cp.float32)[None]}
-    if heights is not None:
-        # The source's own plume (GFAS): the plume process places the
-        # injection between these altitudes instead of solving Freitas.
-        inputs["plume_top_asl"],inputs["plume_bottom_asl"]=heights
-    return inputs
 
 
 def injection_planes(frames, source, injection, hour, shape):
