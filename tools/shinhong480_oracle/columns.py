@@ -177,6 +177,9 @@ def _groups(recs):
 
 
 def run_port(recs, *, generation="wrf_480"):
+    if generation not in ("wrf_481", "wrf_480", "wrf_461"):
+        raise ValueError("generation must be 'wrf_481', 'wrf_480' or "
+                         f"'wrf_461', got {generation!r}")
     import cupy as cp
     if generation in ("wrf_480", "wrf_481"):
         from woof.core.shinhong import launch_shinhong_480
