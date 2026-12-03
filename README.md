@@ -931,9 +931,9 @@ Notes on the 1.1.7 sync:
   4.7.1's, and its regime corpus compiles 4.8.1's own split form.
   Of the 22 fire, wind-farm, lightning and diagnostics lanes, 7 are
   re-pinned to 4.8.1 and the SFIRE lane counts as built. The other 14 are
-  held: the Fitch lanes keep their 4.7.1 referee, and the rest reach the
-  dycore, radiation, I/O, OASIS coupler or pressure-level routines that changed after
-  their pin, or cite no WRF file the ledger can compare.
+  held: the Fitch lanes keep their 4.7.1 referee, and the rest reach
+  dycore, radiation, I/O, OASIS coupler or pressure-level routines that
+  changed after their pin, or cite no WRF file the ledger can compare.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
