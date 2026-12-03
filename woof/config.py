@@ -2356,9 +2356,10 @@ class RunConfig:
     # every earlier run is unchanged.
     kim_tofd: bool = _config_field(default=False, kw_only=True)
     tofd_factor: float = _config_field(default=0.003, kw_only=True)
-    # gwd_opt = 1 generation (woof.core.terrain_drag): "wrf_480" is WRF
-    # v4.8.0's revised KIM drag (it reads ELVMAX, gwd_dx_factor and
-    # gwd_if_nonhyd), "wrf_471" the WRF v4.6.1/v4.7.1 scheme.  Read only
+    # gwd_opt = 1 generation (woof.core.terrain_drag): "wrf_481" is WRF
+    # v4.8.1's KIM drag and "wrf_480" WRF v4.8.0's revised one (both read
+    # ELVMAX, gwd_dx_factor and gwd_if_nonhyd), "wrf_471" the WRF
+    # v4.6.1/v4.7.1 scheme.  Read only
     # under gwd_opt = 1.  Appended last, keyword-only.  The default stays
     # "wrf_471" until the rw-wps ELVMAX producer lands (the upstream
     # port/omax): without ELVMAX the 4.8.0 scheme turns the drag off on every
