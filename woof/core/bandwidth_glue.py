@@ -11,6 +11,8 @@ from woof.core.kernels import get_kernel
 
 _TPB = 128
 _WORDS_PER_THREAD = 4
+#: prepare_add_arrays launches kept per state (oldest dropped first).
+_ADD_LAUNCHES_KEPT = 8
 
 
 def batched_glue_enabled() -> bool:
@@ -116,9 +118,15 @@ def prepare_add_arrays(state, pairs):
             or any(src.shape != dst.shape for src, dst in pairs)):
         return None
     key = tuple((a.data.ptr, a.size) for a in arrays)
+    # One launch per row set, a few sets per state (the held physics, the
+    # Smagorinsky and fixed-tendency rows alternate every stage).
     cached = getattr(state, '_glue_add_launch', None)
-    if cached is not None and cached[0] == key:
-        return cached[1]
+    if not isinstance(cached, dict):
+        cached = {}
+        setattr(state, '_glue_add_launch', cached)
+    launch = cached.get(key)
+    if launch is not None:
+        return launch
     for row, (src, dst) in enumerate(pairs):
         if _overlap(src, dst) and src.data.ptr != dst.data.ptr:
             return None
@@ -137,7 +145,9 @@ def prepare_add_arrays(state, pairs):
     def launch():
         kernel(grid, (_TPB,), (table,))
 
-    setattr(state, '_glue_add_launch', (key, launch))
+    if len(cached) >= _ADD_LAUNCHES_KEPT:
+        cached.pop(next(iter(cached)))
+    cached[key] = launch
     return launch
 
 

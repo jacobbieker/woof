@@ -66,7 +66,7 @@ from woof.io.history_layout import _OUTPUT_FIELDS, _SASE_FLUX_DIAG_OUTPUT
 # without paying for this module's body.  Re-exported here so every
 # existing `from woof.core.physics import ...` keeps resolving.
 from woof.core.bandwidth_glue import (accumulate_scaled, accumulate_scaled_rows,
-                                     batched_glue_enabled)
+                                     batched_glue_enabled, prepare_add_arrays)
 from woof.core.physics_inventory import (
     UnroutedPhysicsSelectorError, resolve_physics_slot,
     LAND_SURFACE_SFCDIAGS_SCHEMES, sase_switch_value,
@@ -1585,15 +1585,25 @@ class PhysicsTendencies:
                 setattr(self, name, value)
 
     def add_to_slow(self, state: DomainState) -> None:
-        """Add the held forward tendencies to the current RK slow slot."""
-        state.ru_t += self.ru
-        state.rv_t += self.rv
-        state.rth_t += self.rtheta
+        """Add the held forward tendencies to the current RK slow slot.
+
+        The rows are independent (four distinct slow slots), so one
+        glue_add_arrays launch gives each element the same single FP32 add
+        the per-array ``+=`` launches gave it."""
         # Optional held z-face momentum, serialized in the same coupled
         # representation as ru/rv. Schemes without it retain None.
         rw = self.rw
+        pairs = ((self.ru, state.ru_t), (self.rv, state.rv_t),
+                 (self.rtheta, state.rth_t))
         if rw is not None:
-            state.rw_t += rw
+            pairs += ((rw, state.rw_t),)
+        launch = (prepare_add_arrays(state, pairs)
+                  if batched_glue_enabled() else None)
+        if launch is not None:
+            launch()
+            return
+        for src, dst in pairs:
+            dst += src
 
     def scalar_for(self, name: str) -> cp.ndarray | None:
         base = {"qv": self.rqv, "qc": self.rqc, "qr": self.rqr,

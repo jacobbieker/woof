@@ -99,6 +99,38 @@ def test_surface_energy_accumulators_are_the_per_row_words(batched, monkeypatch)
         assert np.array_equal(_words(driver.fields[name]), _words(want))
 
 
+@pytest.mark.parametrize("batched", ["1", "0"])
+@pytest.mark.parametrize("with_rw", [False, True])
+def test_add_to_slow_rows_are_the_per_array_words(batched, with_rw, monkeypatch):
+    from woof.core import physics
+    monkeypatch.setenv("WOOF_BATCHED_GLUE", batched)
+    rng = np.random.default_rng(5)
+    nz, ny, nx = 4, 6, 7
+    shapes = {"ru": (nz, ny, nx + 1), "rv": (nz, ny + 1, nx),
+              "rtheta": (nz, ny, nx), "rw": (nz + 1, ny, nx)}
+    slots = {"ru": "ru_t", "rv": "rv_t", "rtheta": "rth_t", "rw": "rw_t"}
+    held = SimpleNamespace(**{k: _poisoned(rng, v) for k, v in shapes.items()})
+    if not with_rw:
+        held.rw = None
+    state = SimpleNamespace(**{slots[k]: _poisoned(rng, v)
+                               for k, v in shapes.items()})
+    want = {k: getattr(state, slots[k]).copy() for k in shapes}
+    for stage in range(3):
+        for k in shapes:
+            if getattr(held, k) is not None:
+                want[k] += getattr(held, k)
+        physics.PhysicsTendencies.add_to_slow(held, state)
+        for k in shapes:
+            assert np.array_equal(_words(getattr(state, slots[k])),
+                                  _words(want[k])), (stage, k)
+    # A second row set on the same state keeps both launches.
+    if batched == "1":
+        from woof.core.bandwidth_glue import prepare_add_arrays
+        other = (_poisoned(rng, (3, 5)), cp.zeros((3, 5), cp.float32))
+        assert prepare_add_arrays(state, (other,)) is not None
+        assert len(state._glue_add_launch) == 2
+
+
 @pytest.mark.parametrize("planes", [(), (1,), (3,), (2, 3)])
 @pytest.mark.parametrize("ny,nx", [(9, 11), (5, 4), (1, 7), (12, 3)])
 def test_zero_frames_are_the_per_buffer_words(planes, ny, nx):
@@ -166,6 +198,7 @@ def test_identity_holds_under_each_numerics(numerics, exact):
     _numerics_child.run(__file__, ["test_accumulate_scaled_rows_are_the_per_row_words",
                                    "test_accumulate_scaled_rows_fill_the_whole_table",
                                    "test_surface_energy_accumulators_are_the_per_row_words",
+                                   "test_add_to_slow_rows_are_the_per_array_words",
                                    "test_zero_frames_are_the_per_buffer_words",
                                    "test_open_strip_rows_are_the_per_buffer_words"],
                         numerics, exact)
