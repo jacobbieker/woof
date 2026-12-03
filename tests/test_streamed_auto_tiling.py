@@ -42,6 +42,19 @@ from tilestream import autoplan
 
 GIB = 1024 ** 3
 
+
+@pytest.fixture(autouse=True)
+def _moist_species_batch_off(monkeypatch):
+    """These admission pins are calibrated without the moist species batch.
+
+    e6e2e39e8 prices up to WOOF_MOIST_SPECIES_BATCH_MB (default 256 MiB, with
+    the 1.13 pool margin) of optional per-species scratch into every moist
+    resident envelope; the byte pins and card-fit thresholds below predate
+    it.  The batch is covered by tests/test_moist_species_batch.py and the
+    scratch registry; here the admission arithmetic is the subject.
+    """
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")
+
 #: The recorded configuration as ``woof domain`` emitted it, less its
 #: comments and its advisory ``[fetch]`` table.
 _RECORDED = """\
@@ -403,9 +416,13 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     resident envelope, and with it that band, to 3.90 through 3.92.
     Upstream 1.1.5 prices the envelope at 3.83 GiB and a tile higher: read
     at 0.01 GiB steps from 3.92 to 4.36, 8x9 is declined from 4.15 to 4.18,
-    326 to 356 MiB above the envelope, 6x9 below and 6x12 above.)
+    326 to 356 MiB above the envelope, 6x9 below and 6x12 above.  With the
+    tile and envelope pricing of 1.1.7 plus the fork's additions (the moist
+    species batch priced off, see the fixture above), read at 2 MiB steps
+    8x9 is declined from 248 to 282 MiB above the envelope, 6x9 below and
+    6x12 above.)
 
-    Price the card 340 MiB above the resident envelope, leaving a 172 MiB
+    Price the card 266 MiB above the resident envelope, leaving a 246 MiB
     shortfall against the external 512 MiB margin.  This keeps the fixture
     at the measured near miss as the envelope moves without searching for
     a card whose answer already matches the assertion below.
@@ -414,7 +431,7 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     options = streaming.options_for_domain(exp.root, exp.tiles)
     estimate = streaming.cold_single_domain_admission(
         exp, machine=_card_5070ti(16), options=options)
-    free = (estimate.peak_envelope_bytes + 340 * 1024 ** 2) / GIB
+    free = (estimate.peak_envelope_bytes + 266 * 1024 ** 2) / GIB
     decision, _ = _decide(exp, free, _card_5070ti(free))
     assert not decision.stream, decision.explain()
     declined = decision.detail["tile_road_declined"]
