@@ -410,6 +410,9 @@ INTRINSICS = {
     "MIN", "MAX", "ABS", "SQRT", "EXP", "LOG", "LOG10", "ERF", "DERF",
     "NINT", "INT", "REAL", "DBLE", "SNGL", "AINT", "DEXP", "DLOG", "DSQRT",
     "DABS", "DACOS", "DMAX1", "COS", "SIN", "TANH", "ACOS",
+    # WRF v4.8.1 calls the Fortran 2008 gamma intrinsics (gfortran: the C
+    # library's lgammaf/tgammaf; constant arguments fold through MPFR).
+    "LOG_GAMMA", "GAMMA", "ATAN",
 }
 
 TYPEMAP = {"REAL": "f", "INTEGER": "i", "LOGICAL": "b",
@@ -983,6 +986,10 @@ class Emitter:
         if n in self.units:
             u = self.units[n]
             return self.emit_call_args(u, e.args, dry, fn=True), u.rtype
+        if n == "PRESENT":
+            # v4.8.1 NTU_MICRO's OPTIONAL diagflag/do_radar_ref: WRF's
+            # microphysics driver always passes both, and so does the port.
+            return "true", "b"
         raise NameError(f"unknown ref {n}")
 
     def intrinsic_type(self, e):
@@ -1042,6 +1049,15 @@ class Emitter:
             return f"NTU_SINF({x})", "f"
         if n == "TANH":
             return f"NTU_TANHF({x})", "f"
+        if n == "ATAN":
+            assert t == "f"
+            return f"NTU_ATANF({x})", "f"
+        if n == "LOG_GAMMA":
+            assert t == "f"
+            return f"NTU_LGAMMAF({x})", "f"
+        if n == "GAMMA":
+            assert t == "f"
+            return f"NTU_TGAMMAF({x})", "f"
         if n == "NINT":
             assert t == "f"
             return f"ntu_nint({x})", "i"
