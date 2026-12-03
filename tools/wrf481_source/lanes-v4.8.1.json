@@ -10489,53 +10489,29 @@
   },
   "tools/gwdo_kim_wrf480_oracle": {
    "family": "F4",
-   "pin": "4.8.0",
-   "verdict": "held",
-   "built_because": null,
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "a WRF 4.8.1 record (gwdo_kim480/gwdo-kim480-wrf481-*, build481.sh) from the strict 4.8.1 build's own bl_gwdo code and module_bl_gwdo object on the same columns, beside the 4.8.0 ones (P5c, P4)",
    "held_because": null,
    "whole_model": null,
    "named_routines": [
     "bl_gwdo_run",
     "gwdo"
    ],
-   "exercised_changed_routines": {
-    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "changed"
-   },
+   "exercised_changed_routines": {},
    "inert_changed_routines": {},
    "files": {
     "dyn_em/module_first_rk_step_part1.F": {
-     "sha256_pin": "d4c6407227ce1e497eb3ffdc018db3f907186dd8c316437eb269ef8b8fb26902",
-     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
-     "delta": {
-      "changed": [
-       "first_rk_step_part1"
-      ],
-      "added": [],
-      "removed": [],
-      "module_level_changed": false
-     },
-     "changes_481": [
-      "W2"
-     ]
+     "sha256_pin": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
+     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d"
     },
     "phys/module_bl_gwdo.F": {
      "sha256_pin": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351",
      "sha256_v4.8.1": "8bc746fd1f7314b6de16757d0c1dd9bc53abea1ed3bc0cdcdc211da621198351"
     },
     "phys/physics_mmm/bl_gwdo.F90": {
-     "sha256_pin": "d6211b838422ff3fe9ddadf1466a2da985feb21ffbb0e8eedd4eb412ee9812f0",
-     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
-     "delta": {
-      "changed": [
-       "bl_gwdo_run"
-      ],
-      "added": [],
-      "removed": [],
-      "module_level_changed": false
-     },
-     "changes_481": [
-      "P4"
-     ]
+     "sha256_pin": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
+     "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a"
     }
    }
   },
