@@ -35,6 +35,7 @@ WOOF-ArWen's and is written in the row, next to the source it converts.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import timedelta
 
 import numpy as np
@@ -155,10 +156,15 @@ def _terms(ctx):
     """The terms of the sources this run enables (``chem_sources``).  An
     inventory row whose source is not enabled emits nothing from it, as WRF
     with ``emiss_opt = 0``: enabling a source is the opt-in."""
-    enabled = set(getattr(ctx.table, "enabled_sources", ()))
-    return [t for t in pack_terms(rows(ctx.table)) if t.source in enabled]
+    return _table_terms(ctx.table)
 
 
+def _table_terms(table):
+    enabled = set(getattr(table, "enabled_sources", ()))
+    return [t for t in pack_terms(rows(table)) if t.source in enabled]
+
+
+@lru_cache(maxsize=None)
 def _annual_inventory(source: str) -> bool:
     """Is ``source`` an annual inventory woof.chem_inventory_frames serves?"""
     from woof.chem_inventory_frames import serves_source
@@ -168,22 +174,49 @@ def _annual_inventory(source: str) -> bool:
     return row is not None and serves_source(row)
 
 
-def init(ctx):
+def inventory_conflict(table) -> str | None:
+    """Why ``table``'s annual-inventory emissions would be added twice, or
+    None.  Two enabled inventories on one row add both; a row
+    emission.radm2 also emits (``radm2``/``radm2sorg`` with a set that
+    carries an emission.inventory row, such as ``cams_aq``'s so2 or
+    ``anthro_pm``) takes the inventory through both processes, where WRF's
+    single ``emiss_opt`` selects one block.  Shared by the configuration
+    door (woof.config) and init."""
     inventories = {}
-    for term in _terms(ctx):
+    for term in _table_terms(table):
         if _annual_inventory(term.source):
             inventories.setdefault(term.row, set()).add(term.source)
-        elif ctx.frames is None:
+    doubled = {row: sorted(names) for row, names in inventories.items()
+               if len(names) > 1}
+    if doubled:
+        return (f"chem_sources enables two anthropogenic inventories for the "
+                f"rows {doubled}; their emissions would be added twice, so "
+                "enable one")
+    radm2 = {row.name for row in table.rows_for("emission.radm2")}
+    if radm2 and inventories:
+        # The radm2 speciation splits the same inventory into its own rows
+        # (e_so2 into so2, e_pm25i/j into the SORGAM modes), so any annual
+        # inventory on an emission.inventory row is a second copy of it.
+        both = sorted(inventories)
+        return (f"the rows {both} take an anthropogenic inventory through "
+                "emission.inventory (the GOCART emiss_opt = 6 block) while "
+                "emission.radm2 (emiss_opt = 3) emits the same inventory in "
+                "this run; WRF selects one emiss_opt, so combine the RADM2 "
+                "sets with neither cams_aq-style SO2 rows nor anthro_pm, or "
+                "drop the RADM2 sets")
+    return None
+
+
+def init(ctx):
+    for term in _terms(ctx):
+        if not _annual_inventory(term.source) and ctx.frames is None:
             raise ValueError(
                 f"row {term.row!r} takes inventory emissions from the "
                 f"enabled source {term.source!r}, but this run has no source "
                 "frames to read them from")
-    doubled = {row: sorted(names) for row, names in inventories.items()
-               if len(names) > 1}
-    if doubled:
-        raise ValueError(
-            f"chem_sources enables two anthropogenic inventories for the rows "
-            f"{doubled}; their emissions would be added twice, so enable one")
+    conflict = inventory_conflict(ctx.table)
+    if conflict:
+        raise ValueError(conflict)
 
 
 def inventory_frame(ctx, source: str, field: str):

@@ -51,13 +51,33 @@ def test_the_split_closes_pm25_and_pm10_on_the_inventory():
     np.testing.assert_array_equal(inventory_field(provider, src, "bc"), bc)
 
 
-def test_the_split_clamps_where_carbon_exceeds_pm25():
+def test_the_split_clamps_where_carbon_exceeds_pm25(monkeypatch):
     document, _ = load_speciation("gocart")
     spec = document["outputs"]["pm25_unspeciated"]
     assert spec["clamp_at_zero"] is True
     weights = {t["field"]: t["weight"] for t in spec["terms"]}
     assert weights == {"pm25": 1e9, "bc": -1e9, "oc": -1.8e9}
     assert document["constants"]["oc_mfac"] == 1.8
+    # Carbon above PM2.5 (and PM2.5 above PM10) in some cells: both split
+    # outputs are zero there and exact elsewhere.
+    lat, lon = _points()
+    provider = InventoryFrames(lat, lon)
+    base = {"bc": 1e-11, "oc": 1e-11, "pm25": 5e-11, "pm10": 8e-11}
+    over = np.zeros((NY, NX), bool)
+    over[::2, ::3] = True
+    def field(source, name):
+        value = np.full((NY, NX), base[name])
+        if name == "pm25":
+            value[over] = 2e-11            # < bc + 1.8 oc = 2.8e-11
+        if name == "pm10":
+            value[over] = 1e-11            # < pm25
+        return value
+    monkeypatch.setattr(provider, "field", field)
+    p25 = inventory_field(provider, "synthetic-anthro", "pm25_unspeciated")
+    p10 = inventory_field(provider, "synthetic-anthro", "pm10_coarse")
+    assert np.all(p25[over] == 0.0) and np.all(p10[over] == 0.0)
+    np.testing.assert_allclose(p25[~over], 1e9 * (5e-11 - 1e-11 - 1.8e-11), rtol=1e-12)
+    np.testing.assert_allclose(p10[~over], 1e9 * 3e-11, rtol=1e-12)
 
 
 def test_unknown_field_is_refused_by_name():
@@ -173,3 +193,24 @@ def test_two_inventories_for_one_row_are_refused():
     ctx = SimpleNamespace(table=table, frames=None)
     with pytest.raises(ValueError, match="two anthropogenic inventories"):
         inv.init(ctx)
+
+
+@pytest.mark.parametrize("sets,sources", [
+    (["anthro_pm"], ["edgar-v81", "synthetic-anthro"]),
+    (["radm2", "cams_aq"], ["synthetic-anthro"]),
+    (["radm2sorg", "anthro_pm"], ["synthetic-anthro"]),
+])
+def test_an_inventory_added_twice_is_found(sets, sources):
+    """Two inventories on one row, or one inventory through both
+    emission.radm2 and emission.inventory, would emit it twice."""
+    from woof.core.chem_inventory import inventory_conflict
+
+    assert inventory_conflict(load_sets(sets, sources))
+
+
+@pytest.mark.parametrize("sets", [["gocart_primary", "anthro_pm", "smoke"],
+                                  ["radm2sorg"], ["radm2"]])
+def test_single_inventory_routes_are_not_conflicts(sets):
+    from woof.core.chem_inventory import inventory_conflict
+
+    assert inventory_conflict(load_sets(sets, ["synthetic-anthro"])) is None

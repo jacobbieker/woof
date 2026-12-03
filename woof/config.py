@@ -8988,6 +8988,10 @@ def validate_chem_config(cfg) -> None:
             "run would stop at its first chem step; leave them out of "
             "chem_sources and the rows naming them take no emission from "
             "them.")
+    from woof.core.chem_inventory import inventory_conflict
+    conflict = inventory_conflict(table)
+    if conflict:
+        raise ConfigurationRefused(conflict)
     # A data-store source (a row with an acquisition block, CAMS through the
     # ADS) fills its rows on every forcing frame (woof.chem_source_init),
     # and the root's sealed forcing carries them as WRF-Chem's
