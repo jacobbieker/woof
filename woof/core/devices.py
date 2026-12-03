@@ -310,14 +310,15 @@ def validate_ranked_physics(cfg):
             "so its first Noah step would have no mosaic state. Run this "
             "grid resident (leave it out of [devices] domains), or set "
             "sf_surface_mosaic = 0.")
-    if int(getattr(cfg, "obstacle_opt", 0) or 0) == 1:
+    if int(getattr(cfg, "obstacle_opt", 0) or 0):
         raise DevicesRefused(
             f"[devices] grid_id = {grid} sets obstacle_opt = 1: the obstacle "
             "faces are built from the full-domain buildings product against "
             "the domain's own grid and boundary ring, and a rank steps a "
             "halo window of a slab (a different shape and different edges), "
-            "so the first obstacle stage stops on the shape mismatch "
-            "(obstacle_heat_opt = 1 rides on the same faces). Run this grid "
+            "so sequential ranks stop on the shape mismatch and threaded "
+            "ranks crash the process (obstacle_heat_opt = 1 rides on the "
+            "same faces). Run this grid "
             "resident (leave it out of [devices] domains), or set "
             "obstacle_opt = 0.")
 
