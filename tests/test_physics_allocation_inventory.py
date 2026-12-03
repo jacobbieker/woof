@@ -2251,7 +2251,9 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_induction.py'] = {'__init__': 4}
 # _place_on_cells (00f92c2ae, hex mesh placement): one int32 column-index
 # array of one entry per turbine, built once in __init__ on an unstructured mesh.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_legacy.py'] = {'__init__': 5, '_place_on_cells': 1}
-_PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_mav.py'] = {'__init__': 19}
+# 20: one more int32 plane per wake arm, the wake edges dropped to break a cyclic
+# upstream graph (49f1431cc), initialized once.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/wind_mav.py'] = {'__init__': 20}
 # Stock aer3: three 14-band full-level slabs, a pressure halo, one surface
 # default and four diagnostic planes. cloud_farms_transient_shapes includes
 # the packed inputs and result copies in its conservative spectral envelope.

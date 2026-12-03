@@ -211,7 +211,7 @@ for i, over in enumerate({CONFIGS!r}):
     T = {{n: tr[n].copy() for n in A.MT_STATE}}
     msf = (tr["msft"], tr["msfu"], tr["msfv"]) if g.mapped else ()
     args = (tr["u_pp"], tr["v_pp"], tr["u"], tr["v"], tr["mup"], T["mu_pp"], T["mu_old"],
-            tr["rmu_t"], T["mudf"], i32(g.write_mudf), tr["thp"], tr["thp"], T["th_pp"],
+            tr["rmu_t"], cp.zeros_like(tr["rmu_t"]), i32(0), T["mudf"], i32(g.write_mudf), tr["thp"], tr["thp"], T["th_pp"],
             T["th_old"], tr["rth_t"], T["ww_pp"], tr["ww_ref"], tr["p_pp"], T["p_old"],
             tr["dnw"], tr["rdnw"], tr["fnm"], tr["fnp"], tr["c1h"], tr["c2h"], tr["mub2d"],
             *msf, f32(g.rdx), f32(g.rdy), f32(g.dtau), i32(1), i32(g.nz), i32(g.ny),

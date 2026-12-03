@@ -33,6 +33,19 @@ from woof import go_cli
 from woof.core import preflight
 
 
+@pytest.fixture(autouse=True)
+def _moist_species_batch_off(monkeypatch):
+    """These admission pins are calibrated without the moist species batch.
+
+    e6e2e39e8 prices up to WOOF_MOIST_SPECIES_BATCH_MB (default 256 MiB, with
+    the 1.13 pool margin) of optional per-species scratch into every moist
+    resident envelope; the byte pins and card-fit thresholds below predate
+    it.  The batch is covered by tests/test_moist_species_batch.py and the
+    scratch registry; here the admission arithmetic is the subject.
+    """
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")
+
+
 GIB = 1024 ** 3
 
 #: The card the 2.2.0 user-door leg ran on: an RTX 5070 Ti with nothing
@@ -635,24 +648,35 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # 86,139,900 B with the 1.13 pool margin (16,287,726,673 before; the port
     # as first landed priced 289,867,600 B with its 3D pressure, base
     # geopotential and zero copies).
-    # 939ab982e6 (3.0.8 sweep): the five eclipse planes are priced only when
-    # the run window meets a table eclipse; this case's does not, so
-    # 5 x 550 x 550 x 4 = 6,050,000 B leave the subtotal, 6,836,500 B with
-    # the 1.13 pool margin (16,373,866,573 before).
+    # The fork's surface solar trio (the driver's surface_dni, surface_dif
+    # and radiation_coszen planes): 3 x 550 x 550 FP32 = 3,630,000 B,
+    # 4,101,900 B with the 1.13 pool margin (16,373,866,573 before, the
+    # upstream 1.1.6 pin).
+    # WRF 4.8.1 P1b (350a63746): the held lateral MU-relaxation tendency
+    # (lbc_relax_mu, advance_mu_t's mu_relax_tend), four 550 x 550 FP32 planes
+    # = 4,840,000 B, 5,469,200 B with the 1.13 pool margin (16,377,968,473
+    # before, with the moist species batch priced off; the batch, e6e2e39e8,
+    # is the fixture's autouse override above).
+    # Upstream 1.2.0 (merged into the fork): 939ab982e6 (3.0.8 sweep) prices
+    # the five eclipse planes only when the run window meets a table
+    # eclipse; this case's does not, so 5 x 550 x 550 x 4 = 6,050,000 B leave
+    # the subtotal, 6,836,500 B with the 1.13 pool margin.
     # fix/308-memory-leftovers: HAILCAST's seven level arrays moved from its
     # 7,392 B per-thread frame into one (7, 49, 32,768) FP32 workspace slot,
     # so Morrison's 5,120 B is again the widest frame (-593,264,640 B of
     # reservation) and the workspace is 44,957,696 B, 50,802,197 B with the
-    # 1.13 pool margin (16,367,030,073 before).
-    assert payload["peak_envelope_bytes"] == 15824567630
-    assert payload["observed_peak_envelope_bytes"] == 15824567630
+    # 1.13 pool margin (16,383,437,673 before both).
+    assert payload["peak_envelope_bytes"] == 15834138730
+    assert payload["observed_peak_envelope_bytes"] == 15834138730
     # HN1's four Morrison number tables (above) move the estimate by the
     # same 19,490,240 B (12,387,917,783 before).
     # paper/conus-suite-exact (2.9.11): msfv_inv moves it by the same 1,369,786 B.
-    # The NWP diagnostics (above) move it by the same 86,139,900 B.
-    # The eclipse planes (above) move it by the same -6,836,500 B.
-    # HAILCAST's workspace (above) moves it by the same 50,802,197 B.
-    assert payload["alloc_estimate_bytes"] == 12538883406
+    # The NWP diagnostics (above) move it by the same 86,139,900 B, and the
+    # fork's surface solar trio by the same 4,101,900 B.
+    # P1b's lbc_relax_mu planes move it by the same 5,469,200 B (12,499,019,609 before).
+    # The eclipse planes (above) move it by the same -6,836,500 B and
+    # HAILCAST's workspace by the same 50,802,197 B (12,504,488,809 before).
+    assert payload["alloc_estimate_bytes"] == 12548454506
     # The reserve's 0.03 retention term follows the estimate: A163 moved
     # it by 0.03 x -212,355,128 = -6,370,653 B.
     # The density addition raises its retention reserve by 2,009,931 B, and
@@ -670,13 +694,14 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # msfv_inv (paper/conus-suite-exact, 2.9.11) raises it by 0.03 x 1,369,786
     # = 41,094 B (4,251,171,105 before).
     # The NWP diagnostics raise it by 0.03 x 86,139,900 = 2,584,197 B
-    # (4,251,212,199 before).
+    # (4,251,212,199 before), and the fork's surface solar trio by
+    # 0.03 x 4,101,900 = 123,057 B (4,253,796,396 before).
+    # P1b raises it by 0.03 x 5,469,200 = 164,076 B (4,253,919,453 before).
     # The eclipse planes leaving the estimate lower it by 0.03 x 6,836,500 =
-    # 205,095 B (4,253,796,396 before).
-    # HAILCAST's frame leaving the stack lowers it by 593,264,640 B and its
-    # workspace raises it by 0.03 x 50,802,197 = 1,524,066 B (4,253,591,301
-    # before).
-    assert payload["reserve_bytes"] == 3661850727
+    # 205,095 B, HAILCAST's frame leaving the stack lowers it by
+    # 593,264,640 B and its workspace raises it by 0.03 x 50,802,197 =
+    # 1,524,066 B (4,254,083,529 before).
+    assert payload["reserve_bytes"] == 3662137860
     assert payload["budget_bytes"] == _FITS_STREAMED_GIB * GIB
     assert payload["gates"]["alloc_estimate_le_wddm_budget"] is False
     assert rc == 1
@@ -735,10 +760,10 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # change nothing this configuration is charged. The density allocation
     # and its unchanged pool and retention margins remain present in both,
     # as does the priced CLDFRA buffer, and the strict-rim health table.
-    assert old_payload["peak_envelope_bytes"] == 15824567630
-    assert old_payload["observed_peak_envelope_bytes"] == 15824567630
-    assert old_payload["alloc_estimate_bytes"] == 12538883406
-    assert old_payload["reserve_bytes"] == 3661850727
+    assert old_payload["peak_envelope_bytes"] == 15834138730
+    assert old_payload["observed_peak_envelope_bytes"] == 15834138730
+    assert old_payload["alloc_estimate_bytes"] == 12548454506
+    assert old_payload["reserve_bytes"] == 3662137860
     assert old_rc == rc == 1
     assert old_estimate == estimate
     for key in ("peak_envelope_bytes", "observed_peak_envelope_bytes",

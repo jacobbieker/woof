@@ -42,6 +42,19 @@ from tilestream import autoplan
 
 GIB = 1024 ** 3
 
+
+@pytest.fixture(autouse=True)
+def _moist_species_batch_off(monkeypatch):
+    """These admission pins are calibrated without the moist species batch.
+
+    e6e2e39e8 prices up to WOOF_MOIST_SPECIES_BATCH_MB (default 256 MiB, with
+    the 1.13 pool margin) of optional per-species scratch into every moist
+    resident envelope; the byte pins and card-fit thresholds below predate
+    it.  The batch is covered by tests/test_moist_species_batch.py and the
+    scratch registry; here the admission arithmetic is the subject.
+    """
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")
+
 #: The recorded configuration as ``woof domain`` emitted it, less its
 #: comments and its advisory ``[fetch]`` table.
 _RECORDED = """\
@@ -212,7 +225,7 @@ def test_auto_never_streams_past_the_redundancy_limit(free_gib):
             f"redundancy with {free_gib} GiB free")
 
 
-@pytest.mark.parametrize("free_gib", [3.99, 4.0, 4.32])
+@pytest.mark.parametrize("free_gib", [3.76, 3.99, 4.0, 4.32])
 def test_a_near_miss_runs_resident_inside_the_margin(free_gib):
     """The tiles-off run that finished, chosen by auto itself.
 
@@ -222,7 +235,12 @@ def test_a_near_miss_runs_resident_inside_the_margin(free_gib):
     already runs a tiles-off plan with a warning.  4.32 GiB, the door's
     other reading, admits it outright.  Upstream 1.1.5 prices the
     envelope at 3.79 GiB, so the recorded 3.74 GiB no longer holds it and
-    is refused below; 3.99 and 4.0 are still near misses.
+    is refused below; 3.99 and 4.0 are still near misses.  Merged with
+    upstream 1.2.0 (the moist species batch priced off in the fixture)
+    the envelope is 3.61 GiB: read at 0.01 GiB steps from 3.50, auto
+    refuses through 3.60 and runs resident inside the margin from 3.61,
+    but no legal tile fits below 3.75, so the declined-on-redundancy
+    reading moves from 3.74 to 3.76.
     """
     exp = _recorded()
     decision, estimate = _decide(exp, free_gib)
@@ -246,14 +264,15 @@ def test_a_near_miss_runs_resident_inside_the_margin(free_gib):
         assert "s per step" in decision.reason or "s against" in decision.reason
 
 
-@pytest.mark.parametrize("free_gib", [2.85, 3.2, 3.4, 3.74])
+@pytest.mark.parametrize("free_gib", [2.85, 3.2, 3.4])
 def test_a_card_that_cannot_hold_it_is_refused_in_plain_words(free_gib):
     """1.15 GiB more held on the same card: no road is usable, so say so.
 
     Since upstream 1.1.5 priced the resident envelope at 3.79 GiB, the
     recorded forecast stage's 3.74 GiB is such a card too: read at 0.04
     GiB steps from 3.60, auto refuses through 3.76 and runs resident from
-    3.80.
+    3.80.  Merged with upstream 1.2.0 it runs resident from 3.61 again, so
+    3.74 is back on the near-miss side.
 
     Before the fix this configuration either streamed in 3x3 tiles at
     about 170x or refused with the planner's arithmetic alone.  The
@@ -291,16 +310,19 @@ def test_an_explicit_max_redundancy_false_still_streams_the_slow_tiling():
     prices a tile higher again: read at 0.01 GiB steps from 3.96 to 4.32,
     no legal tile fits through 3.98, 8x6 (884 at 38.87x) streams from 3.99
     to 4.05 and 494 tiles at 24.31x from 4.20 to 4.26, so the two readings
-    move to 4.02 and 4.23.
+    move to 4.02 and 4.23.  Merged with upstream 1.2.0 (the moist species
+    batch priced off), 8x6 (884 at 38.87x) streams from 3.75 to 3.81 and
+    494 tiles at 24.31x from 3.96 to 4.02, so the readings are 3.76 and
+    3.98.
     """
     exp = _recorded()
     exp = replace(exp, tiles=replace(exp.tiles, max_redundancy=False))
-    decision, _ = _decide(exp, 4.23)
+    decision, _ = _decide(exp, 3.98)
     assert decision.stream
     assert decision.redundancy > autoplan.MAX_REDUNDANCY
     assert f"{decision.ntiles:,} tiles" in decision.explain()
     assert (decision.ntiles, round(decision.redundancy, 2)) == (494, 24.31)
-    decision, _ = _decide(exp, 4.02)
+    decision, _ = _decide(exp, 3.76)
     assert decision.stream
     assert (decision.tile_nx, decision.tile_ny) == (8, 6)
     assert (decision.ntiles, round(decision.redundancy, 2)) == (884, 38.87)
@@ -406,9 +428,16 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     resident envelope, and with it that band, to 3.90 through 3.92.
     Upstream 1.1.5 prices the envelope at 3.83 GiB and a tile higher: read
     at 0.01 GiB steps from 3.92 to 4.36, 8x9 is declined from 4.15 to 4.18,
-    326 to 356 MiB above the envelope, 6x9 below and 6x12 above.)
+    326 to 356 MiB above the envelope, 6x9 below and 6x12 above.  With the
+    tile and envelope pricing of 1.1.7 plus the fork's additions (the moist
+    species batch priced off, see the fixture above), read at 2 MiB steps
+    8x9 is declined from 248 to 282 MiB above the envelope, 6x9 below and
+    6x12 above.  Merged with upstream 1.2.0 (eclipse planes priced only in
+    an eclipse window, HAILCAST's frame moved to a workspace), read at 2 MiB
+    steps 8x9 is declined from 264 to 298 MiB above the envelope, 6x9 below
+    and 6x12 above.)
 
-    Price the card 350 MiB above the resident envelope, leaving a 162 MiB
+    Price the card 280 MiB above the resident envelope, leaving a 232 MiB
     shortfall against the external 512 MiB margin.  This keeps the fixture
     at the measured near miss as the envelope moves without searching for
     a card whose answer already matches the assertion below.  (320 MiB
@@ -421,7 +450,7 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     options = streaming.options_for_domain(exp.root, exp.tiles)
     estimate = streaming.cold_single_domain_admission(
         exp, machine=_card_5070ti(16), options=options)
-    free = (estimate.peak_envelope_bytes + 350 * 1024 ** 2) / GIB
+    free = (estimate.peak_envelope_bytes + 280 * 1024 ** 2) / GIB
     decision, _ = _decide(exp, free, _card_5070ti(free))
     assert not decision.stream, decision.explain()
     declined = decision.detail["tile_road_declined"]

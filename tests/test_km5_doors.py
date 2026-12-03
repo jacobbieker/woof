@@ -38,6 +38,11 @@ def test_namelist_keeps_domain_tke_filter_controls(tmp_path):
     # and keeps tke_mix6_off, which km_opt = 5 reads, per domain.
     assert [(d.run.km_opt,d.run.tke_mix2_off,d.run.tke_mix6_off) for d in exp.domains] == [(5,False,False),(5,False,True)]
     assert 'tke_mix2_off' in str(receipt) and 'tke_mix2_off' not in emitted
+    # Under km_opt = 2 both are live and kept per domain.
+    text2=text.replace('km_opt = 5, 5,','km_opt = 2, 2,')
+    emitted2,_=import_namelists(*_pair(tmp_path,inp=text2))
+    exp2=build_experiment(tomllib.loads(emitted2),source='SMS native settings')
+    assert [(d.run.km_opt,d.run.tke_mix2_off,d.run.tke_mix6_off) for d in exp2.domains] == [(2,True,False),(2,False,True)]
 
 
 def test_km5_shared_workspace_matches_priced_backings(monkeypatch):

@@ -10276,6 +10276,7 @@ def build(registry: dict) -> dict:
         # through from the tracked registry, so the repair is made here
         # rather than only in the new-row default below.
         _reader = ("woof/core/snow_papers.py" if _name.startswith("snicar_")
+                   else "woof/config.py" if _name == "opt_runsrf"
                    else "woof/core/noahmp_runtime.py")
         _row = registry["parameters"].get(_name)
         if (isinstance(_row, dict)

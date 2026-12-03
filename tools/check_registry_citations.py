@@ -170,6 +170,8 @@ EXTERNAL: dict[str, str] = {
     "module_mp_wsm3.F": _WRF,
     "phys/module_mp_wdm6.F": _WRF,
     "phys/module_mp_wdm7.F": _WRF,
+    # The wdm7_version warning cites WRF 4.8.1's lines (:834-841, :1640-1695).
+    "module_mp_wdm7.F": _WRF481,
     "phys/module_pbl_driver.F": _WRF,
     "module_pbl_driver.F": _WRF,
     "module_microphysics_driver.F": _WRF,
