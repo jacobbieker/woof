@@ -243,7 +243,7 @@ cases = {"ok": dict(MIX), "diff2": dict(MIX, diff_opt=2), "km3": dict(MIX, km_op
          "tracer": dict(MIX, tracer_opt=2), "resumed": dict(MIX), "carried": dict(MIX)}
 for key, over in cases.items():
     try:
-        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, **over)
+        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, diffusion_generation='wrf_471', terrain_opt=1, **over)
         st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))
         if key in ("resumed", "carried"):   # a restart, with or without WRF's t_init
             D.initialize_coordinate_reference(st, cfg)
