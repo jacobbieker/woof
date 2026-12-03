@@ -4652,7 +4652,7 @@ def domain_kernel_modules(dc: DomainConfig, *,
             or int(getattr(dc.run, "gwd_opt", 0) or 0)):
         modules.add("terrain_drag_composed")
     if (int(getattr(dc.run, "gwd_opt", 0) or 0) == 1
-            and getattr(dc.run, "gwdo_version", "wrf_480") == "wrf_480"):
+            and getattr(dc.run, "gwdo_version", "wrf_480") != "wrf_471"):
         modules.add("terrain_drag_gwdo480_composed")
     if dc.run.cu_physics == 1 and dc.run.kfeta_trigger != 1:
         modules.add(f"kf_trigger{dc.run.kfeta_trigger}")
