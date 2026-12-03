@@ -218,7 +218,6 @@ WRF481_PENDING: dict[str, str] = {
     "P10": "UDM rain sedimentation (P3)",
     "P11": "WDM7 sedimentation and wet growth (P3)",
     "P13": "fractional sea-ice surface-layer USTM (P5c)",
-    "P15": "SFIRE fire_upwind_split = 1 x-advection (P7)",
     "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
              "wet scavenging density, volcanic emissions (P8)",
 }

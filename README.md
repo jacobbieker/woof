@@ -902,6 +902,19 @@ Notes on the 1.1.7 sync:
   ice), both generations are word-exact on the host, CUDA and Metal
   (`tools/ruc_wrf461_oracle/build_wrf481.sh`,
   `tests/test_ruc_wrf481_ilnb.py`).
+  The 4.8.1 SFIRE fix P15 needs no engine change. Under
+  `fire_upwind_split = 1`, WRF 4.7.1 and 4.8.0 took the x upwind of a
+  negative x wind from the y difference (`diffRy`); 4.8.1 uses `diffRx`.
+  WOOF has always used `diffRx`, as its corrected regime referee did, so
+  the 4.7.1/4.8.0 split-advection arithmetic was never reproduced and is
+  not selectable. The SFIRE oracle now builds against byte-unmodified 4.8.1
+  (`SFIRE_WRF_RELEASE=4.8.1`): its routine corpus is word-identical to
+  4.7.1's, and its regime corpus compiles 4.8.1's own split form.
+  Of the 22 fire, wind-farm, lightning and diagnostics lanes, 7 are
+  re-pinned to 4.8.1 and the SFIRE lane counts as built. The other 14 are
+  held: the Fitch lanes keep their 4.7.1 referee, and the rest reach the
+  dycore, radiation, I/O, OASIS coupler or pressure-level routines that changed after
+  their pin, or cite no WRF file the ledger can compare.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
