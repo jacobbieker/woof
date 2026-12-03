@@ -5759,7 +5759,7 @@
    },
    {
     "file": "woof/core/health_ledger.py",
-    "sha256": "c6e663e9afb39f88ed22ead7b093287ce0fedc3b4d78c59c782e0d1771b7234d"
+    "sha256": "0702db2d6bd1e5de267f089837777c68b598c4b9fd66210ec053de008d759f35"
    },
    {
     "file": "woof/core/hub_wind_diag.py",
@@ -5971,11 +5971,11 @@
    },
    {
     "file": "woof/core/sfire_atm.py",
-    "sha256": "df2613d869764ea53c4f735d41197b50426e37e7956e77d5a10ca54c585c75f5"
+    "sha256": "c44ebdd24a70f48ac05bb77e366dd8097fe41e99b28da7b25052ae1332afe9d9"
    },
    {
     "file": "woof/core/sfire_core.py",
-    "sha256": "a38740ac41ed3d83ee4507405007aacbb319ca2ea13f150e817a74953a42a883"
+    "sha256": "3905c4e848ad9a0f04aa5a190d29b8f539322da7a9da59658a411aaef7a439aa"
    },
    {
     "file": "woof/core/sfire_coupler.py",
