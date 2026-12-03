@@ -30,7 +30,7 @@ def replay(h,d):
   ze=cp.zeros((nz,*shape),dtype='f4');cnt=n*nz
   get_kernel('afwa_diagnostics','afwa_dbz')(((cnt+127)//128,),(128,),(g['rho'],g['temperature'],g['qr'],g['qs'],g['qg'],ze,i(cnt)))
   get_kernel('afwa_diagnostics','afwa_radar_vil')(*launch,(*(g[k] for k in ('qr','qs','qg','rho','dz','z')),ze,*(out[k] for k in ('vil','radarvil','refd','refd_com','echotop')),i(physical),i(n),i(1),i(1)))
-  get_kernel('afwa_diagnostics','afwa_visibility')(*launch,(*(g[k] for k in ('temperature','pressure','qv','z','u','v','terrain','qr','qs','qg','rho','psfc','t2','q2')),out['afwa_pwat'],*(out[k] for k in ('afwa_vis','afwa_vis_dust','afwa_vis_alpha')),i(physical),i(n)))
+  get_kernel('afwa_diagnostics','afwa_visibility')(*launch,(*(g[k] for k in ('temperature','pressure','qv','z','u','v','terrain','qr','qs','qg','rho','psfc','t2','q2')),out['afwa_pwat'],*(out[k] for k in ('afwa_vis','afwa_vis_dust','afwa_vis_alpha')),i(physical),i(n),out['afwa_pwat'],i(0)))
  return {k:cp.asnumpy(v) for k,v in out.items()}
 def main():
  p=argparse.ArgumentParser();p.add_argument('--run-receipt',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args()

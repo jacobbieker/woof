@@ -335,6 +335,11 @@ Notes on the 1.1.7 sync:
   and the other `chem_opt` packages, which are refused by name. Plan and
   licence table:
   [docs/chem-coupled-aerosol-roadmap.md](docs/chem-coupled-aerosol-roadmap.md).
+  AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
+  bins' extinction word for word with WRF-Chem; smoke is not in it (as in
+  WRF), so chem runs without dust bins are refused. Icechunk stores name
+  `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
+  ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
