@@ -11874,9 +11874,9 @@
   },
   "tools/shinhong480_oracle": {
    "family": "F4",
-   "pin": "4.8.0",
-   "verdict": "held",
-   "built_because": null,
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "a WRF 4.8.1 record (shinhong480_columns/corpus.wrf481-out.bin.gz) from the strict 4.8.1 wrf.exe's own bl_shinhong and module_bl_shinhong objects on the same 1,161 columns, beside the 4.8.0 ones (P5b, P3)",
    "held_because": null,
    "whole_model": null,
    "named_routines": [
@@ -11884,31 +11884,12 @@
     "pbl_driver",
     "shinhong"
    ],
-   "exercised_changed_routines": {
-    "phys/module_bl_boulac.F:dissip_bougeault": "changed",
-    "phys/module_bl_fogdes.F:bl_fogdes": "changed",
-    "phys/module_bl_keps.F:length_bougeault": "changed",
-    "phys/module_bl_shinhong.F:shinhong": "changed",
-    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "changed",
-    "phys/physics_mmm/bl_shinhong.F90:bl_shinhong_run": "changed",
-    "phys/physics_mmm/bl_shinhong.F90:tridi2n": "changed"
-   },
+   "exercised_changed_routines": {},
    "inert_changed_routines": {},
    "files": {
     "phys/module_bl_shinhong.F": {
-     "sha256_pin": "c7bfe36353a9db6f4fd471a5ca13287efb4b92d5c12ff2797af685eb536cb5dc",
-     "sha256_v4.8.1": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
-     "delta": {
-      "changed": [
-       "shinhong"
-      ],
-      "added": [],
-      "removed": [],
-      "module_level_changed": false
-     },
-     "changes_481": [
-      "P3"
-     ]
+     "sha256_pin": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11",
+     "sha256_v4.8.1": "a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11"
     },
     "phys/module_pbl_driver.F": {
      "sha256_pin": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",

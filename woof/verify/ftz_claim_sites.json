@@ -24725,7 +24725,7 @@
     },
     {
       "file": "tests/test_shinhong480_generation.py",
-      "line": 72,
+      "line": 83,
       "kind": "prose",
       "anchor": "assert \"--fmad=false\" in opts and \"--ftz=false\" in opts",
       "anchor_sha256": "c275f58b2477e34f2470e38a095d0738cc42b1a46c6ca5a4512e406c5a17d0e7",
@@ -61443,7 +61443,7 @@
     },
     {
       "file": "tools/wrf481_source/lanes.py",
-      "line": 196,
+      "line": 197,
       "kind": "prose",
       "anchor": "\"tools/sfclay_noftz_check\": \"4.6.1\",",
       "anchor_sha256": "4598fc2c4779bfa689983b01d4fb20eee7cf023fec98499dc7b09d40920e51be",
