@@ -50,7 +50,8 @@ SIGMA_B, SIGMA_O = 0.5, 0.2
 
 
 def _case():
-    cfg = H.make_config(NX, NY, NZ, h_sca_adv_order=5, terrain_opt=1)
+    cfg = H.make_config(NX, NY, NZ, h_sca_adv_order=5, terrain_opt=1,
+                       mu_relax_generation='wrf_471', diffusion_generation='wrf_471')
     jj, ii = np.meshgrid(np.arange(NY), np.arange(NX), indexing="ij")
     ridge = 400.0 * np.exp(-(((ii - NX / 2) / (NX / 5)) ** 2 + ((jj - NY / 2) / (NY / 4)) ** 2))
     geo = dataclasses.replace(H.neutral_geography(cfg), terrain=ridge)

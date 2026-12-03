@@ -533,7 +533,7 @@ cfg, state = build(0, times=(0.0, 6.0))
 refuse("last_end", lambda: M.step_geometries(state, cfg, 2))
 cfg, state = build(0, times=(0.0, 6.0, 3600.0))
 refuse("next_start", lambda: M.step_geometries(state, cfg, 2))
-cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, open_x=True)
+cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, open_x=True)
 refuse("open", lambda: M.step_geometries(H.make_state(cfg, 1, geography=H.neutral_geography(cfg)), cfg, 1))
 ''', tmp_path)
     assert "without attached tables" in out["bare"], out

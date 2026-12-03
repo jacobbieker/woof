@@ -28,6 +28,21 @@ def test_other_chemistry_keeps_named_refusal(sets):
         validate_ranked_physics(cfg)
 
 
+def test_obstacle_opt_is_refused_on_ranks_by_name():
+    cfg = replace(_smoke_run(), chem_sets='', grid_id=4, obstacle_opt=1)
+    with pytest.raises(DevicesRefused, match=r'grid_id = 4 sets obstacle_opt = 1.*resident'):
+        validate_ranked_physics(cfg)
+    validate_ranked_physics(replace(cfg, obstacle_opt=0))
+
+
+def test_obstacle_opt_is_refused_streamed_by_name():
+    from woof.core import streaming
+    cfg = SimpleNamespace(grid_id=4, obstacle_opt=1)
+    with pytest.raises(streaming.StreamingRefused,
+                       match=r'grid_id = 4 sets obstacle_opt = 1.*resident'):
+        streaming.attach(None, cfg, None, tile_state_factory=None)
+
+
 def test_ranked_smoke_passes_physics_admission():
     validate_ranked_physics(_smoke_run())
 
