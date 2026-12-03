@@ -43,6 +43,10 @@ class MavWorkspace:
         self.work = cp.empty(self.arms*(5*nt+6*nt*nt),cp.float32)
         self.iwork = cp.empty(self.arms*(3*nt+nt*nt),cp.int32)
         self.status = cp.zeros(self.arms,cp.int32)
+        # Wake edges removed to break a cyclic upstream graph, per arm, over
+        # the run (mav_break_cycle in wind_mav.cu): WRF's sort_turb never
+        # ends on such a graph, so a strict WRF process refuses it instead.
+        self.dropped = cp.zeros(self.arms,cp.int32)
         self.rotor = cp.empty((self.arms,nt,nz,3),cp.float32)
         self.powers = cp.empty((2,self.arms,nt),cp.float32)
         valid = (self.col>=0)&(self.col<self.nc)
@@ -66,6 +70,7 @@ class MavWorkspace:
         self.kernels['mav_rotor'] = get_kernel('wind_mav', rotor)
         from woof.wrf_exact import ENABLED
         self.strict = ENABLED
+        self.break_cycles = not ENABLED
         self.accum_grid = (int(self.active_columns.size),) if ENABLED else (int(self.active_columns.size), nz)
         self.block = max(32,1<<(nz-1).bit_length())
         self.accum_block = self.block if ENABLED else 128
@@ -82,7 +87,8 @@ class MavWorkspace:
         self.kernels['mav_wake']((self.arms,),(128,),
             (atmosphere['u'],atmosphere['v'],atmosphere['z_interface'],z_mass,land,co,si,
              *self.metadata,self.model,self.method,self.directions,self.ui,self.ul,self.work,self.iwork,
-             self.status,np.int32(self.nc),np.int32(nz),np.int32(self.nt),self.correction))
+             self.status,self.dropped,np.int32(self.break_cycles),np.int32(self.nc),np.int32(nz),np.int32(self.nt),
+             self.correction))
         xt,yt,hub,diameter,area,col,nv,ws,tc,pc,stc,stc2=self.metadata
         self.kernels['mav_rotor']((self.nt,self.arms),(self.block,),
             (atmosphere['u'],atmosphere['v'],atmosphere['dz'],atmosphere['z_interface'],self.ui,self.ul,
@@ -197,11 +203,13 @@ class MavFarm(MavWorkspace):
 
     def receipt(self):
         status=cp.asnumpy(self.status)
-        if np.any(status):raise ValueError(f'MAV native-undefined input: graph cycle (-2) or rotor outside vertical grid (turbine): {status.tolist()}')
+        if np.any(status):raise ValueError('MAV native-undefined input, one code per wake arm (direction x model): '
+            f'-2 = cyclic upstream graph (WRF sort_turb does not terminate), t+1 = turbine t rotor outside the vertical grid: {status.tolist()}')
         return dict(schema='gpuwm-wind-receipt.v1',scheme='mav',turbine_count=self.nt,
                     table_sha256=self.table_sha256,execution='resident graph frontiers and parallel rotors',
                     occupied_columns=int(self.active_columns.size),cost=self.cost.receipt(),options=self.options,
-                    turbine_ids=self.ids,farm_ids=self.farm_ids,input_provenance=self.data.get('provenance',{}))
+                    turbine_ids=self.ids,farm_ids=self.farm_ids,input_provenance=self.data.get('provenance',{}),
+                    wake_cycle_edges_dropped=cp.asnumpy(self.dropped).tolist())
 
     def write_replay(self,path):
         return None  # Native-captured qualification is supplied by tools/wind_mav_wrf471_oracle.
