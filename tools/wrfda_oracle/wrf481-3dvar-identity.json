@@ -31,6 +31,7 @@
    "wrfvar_output_variables": "5bcf4646245a9ab937e867f4d57302daa24237822acb5817a5481edbe449ff5c"
   }
  },
+ "wrfvar_output_variable_count": 173,
  "wrfvar_output_variables_digest": "sha256 over the variable names in sorted order, each followed by the raw bytes of its values",
  "var_tree_delta": "From 4.7.1 to 4.8.1, var/ differs only in these: CMakeLists.txt files are added; the unused var/da/da_minimisation/da_residual.inc is removed; and `#ifndef __GFORTRAN__` guards are added around an external declaration in da_util/da_advance_time.f90, gen_be/gen_be_ep2.f90, gen_be_stage0_wrf.f90 and gen_be_stage0_gsi.f90 (build-only)",
  "not_covered": "4D-Var: its NL model is WRFPLUS's solve_em. That picks up R1 (advance_mu_t on specified boundaries) at 4.8.1, while WRFPLUS's TL/AD of advance_mu_t and horizontal_diffusion (R1, R2) are unchanged. FGAT's first guesses come from a 4.7.1 wrf.exe forecast."

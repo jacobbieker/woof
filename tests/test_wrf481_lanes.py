@@ -177,7 +177,11 @@ def test_wrfda_3dvar_carries_to_481_and_4dvar_is_held():
                          .read_text(encoding="utf-8"))
     out = receipt["outputs_sha256"]
     assert out["4.7.1"] == out["4.8.1"] and len(out["4.8.1"]) == 7
-    assert "wrf481-3dvar-identity.json" in LEDGER["tools/wrfda_oracle"]["held_because"]
+    assert receipt["wrfvar_output_variable_count"] == 173
+    da = LEDGER["tools/wrfda_oracle"]
+    assert da["verdict"] == "held"
+    assert "wrf481-3dvar-identity.json" in da["held_because"]
+    assert "4D-Var" in da["held_because"]
     assert LEDGER["tools/wrfplus_oracle"]["verdict"] == "re-pinned 4.8.1"
     tladj = [rel for rel in LEDGER["tools/wrfplus_oracle"]["files"]
              if rel.startswith("wrftladj/")]

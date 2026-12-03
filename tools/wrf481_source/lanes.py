@@ -264,7 +264,8 @@ F8_LANES = {
 
 #: The WRFDA / WRFPLUS lanes (P9).  wrfda_oracle's referee is compiled
 #: WRFDA 3D-Var (da_wrfvar.exe, gen_be, da_tune_obs_desroziers);
-#: wrfplus_oracle's is WRFPLUS's TL/AD and NL dycore routines.
+#: wrfplus_oracle's is the WRFPLUS routines its drivers call: TL/AD, plus
+#: the NL diffusion, drag and Kessler routines (not NL advance_mu_t).
 DA_LANES = {
     "tools/wrfda_oracle": "4.7.1",
     "tools/wrfplus_oracle": "4.7.1",
