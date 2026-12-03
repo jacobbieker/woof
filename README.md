@@ -335,6 +335,10 @@ Notes on the 1.1.7 sync:
   and the other `chem_opt` packages, which are refused by name. Plan and
   licence table:
   [docs/chem-coupled-aerosol-roadmap.md](docs/chem-coupled-aerosol-roadmap.md).
+  The station scorer can also score `pm25_mass_concentration` and
+  `pm10_mass_concentration` (AirNow or any neutral AQ table) against
+  `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
+  `variables` list; the default scored variables are unchanged.
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
   processes run unchanged on hex columns, bitwise per column against the
