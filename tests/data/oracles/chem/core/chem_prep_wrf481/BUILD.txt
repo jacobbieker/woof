@@ -1,0 +1,3 @@
+GNU Fortran (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43
+55776ee324d9ee85a6882348a708b35fb06b5bf7ca7b52b024c4be7b8c4060c5  oracle_chem_prep.F90

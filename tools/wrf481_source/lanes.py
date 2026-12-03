@@ -248,14 +248,28 @@ F7_LANES = {
     "tools/wrf_exact_diagnostics_oracle.py": "4.7.1",
 }
 
+#: The F8 lanes (WRF-Chem).  Lanes that cite no WRF source path (CAMS
+#: fixtures, F2C transcriptions, modal optics, speciation tables) are not
+#: listed: nothing in them compares to a release.
+F8_LANES = {
+    "tools/chem_ftuv": "4.7.1",
+    "tools/chem_gas_profile": "4.7.1",
+    "tools/chem_gocart": "4.7.1",
+    "tools/chem_radm2": "4.7.1",
+    "tools/chem_sorgam": "4.7.1",
+    "tools/chem_wrf461_verify": "4.6.1",
+    "tools/chem_wrf471_oracle": "4.7.1",
+    "tools/chem_wrf481_oracle": "4.8.1",
+}
+
 FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES,
-            "F7": F7_LANES}
+            "F7": F7_LANES, "F8": F8_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
 #: Where routines are looked up for the call closure (Noah-MP v5 is never
 #: read: tools/noahmp_options_wrf461_oracle/source_pin.json).
-SCANNED = ("dyn_em", "share", "frame", "phys", "main")
+SCANNED = ("dyn_em", "share", "frame", "phys", "main", "chem")
 _START = re.compile(
     r"^\s*(?:(?:RECURSIVE|PURE|ELEMENTAL|IMPURE)\s+)*"
     r"(?:(?:REAL|INTEGER|LOGICAL|COMPLEX|DOUBLE\s+PRECISION|CHARACTER)"
@@ -504,6 +518,9 @@ BUILT_481 = {
                                     "code and module_bl_gwdo object on the "
                                     "same columns, beside the 4.8.0 ones "
                                     "(P5c, P4)",
+    "tools/chem_wrf481_oracle": "chem_prep from byte-unmodified WRF 4.8.1 "
+                                "module_chem_utilities.F at use_theta_m 0 "
+                                "and 1 (P8, C1 and C4)",
     "tools/wrf480_solar_replay": "the same calls through the radconst and "
                                  "calc_coszen object code of the strict "
                                  "WRF 4.8.1 serial build (P2, S13 carried "
