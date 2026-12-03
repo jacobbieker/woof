@@ -229,6 +229,33 @@ def _allocate_result(shape) -> MynnSurfaceResult:
     })
 
 
+#: kernels/mynn_surface.cu's four psi tables (MYNN_PSI_ROWS entries each).
+_PSI_TABLE_SIZE = 4 * 1001
+
+#: One device table per loaded ``mynn_psi_table`` function, held with the
+#: function so the key cannot be reused: the kernel getters cache their
+#: functions per module, so this holds one table per module.
+_PSI_TABLES: dict = {}
+
+
+def _psi_table(function) -> cp.ndarray:
+    """WRF's psi_init tables, filled by ``function``'s own module.
+
+    ``mynn_psi_table`` evaluates the full psi forms with the same code and
+    the same zolf words the on-demand lookup used, so every entry is the word
+    that lookup computed; the column kernel now reads two entries instead of
+    evaluating two full forms per lookup.
+    """
+    key = (cp.cuda.runtime.getDevice(), id(function))
+    held = _PSI_TABLES.get(key)
+    if held is not None and held[0] is function:
+        return held[1]
+    table = cp.empty(_PSI_TABLE_SIZE, dtype=DTYPE)
+    function(((_PSI_TABLE_SIZE + _TPB - 1) // _TPB,), (_TPB,), (table,))
+    _PSI_TABLES[key] = (function, table)
+    return table
+
+
 def launch_mynn_surface_layer(
     inputs: Mapping[str, cp.ndarray],
     mol: cp.ndarray,
@@ -300,10 +327,22 @@ def launch_mynn_surface_layer(
         kernel = get_kernel_int_defines("mynn_surface", "mynn_surface_column", defines, (1, 1, n))
     else:
         kernel = mynn_surface_kernel(variant, (1, 1, n), psih_zolzt, q2_land_cap)
+    if stochastic:
+        from woof.core.spp_kernel_sources import load_spp_module
+        table = _psi_table(load_spp_module(
+            "mynn_surface", defines=defines).get_function("mynn_psi_table"))
+    else:
+        from woof.core.kernel_shape import shape_defines
+        from woof.core.kernels import get_kernel_int_defines
+        # The module the column kernel came from: its defines plus the shape
+        # constants get_kernel adds for mynn_surface_column.
+        table = _psi_table(get_kernel_int_defines(
+            "mynn_surface", "mynn_psi_table", defines + shape_defines(
+                "mynn_surface", "mynn_surface_column", (1, 1, n))))
     kernel(
         (blocks,),
         (_TPB,),
-        arrays + ocean_args + (
+        arrays + ocean_args + (table,) + (
             DTYPE(dx), np.int32(itimestep), np.int32(isfflx),
             np.int32(isftcflx), np.int32(n),
         ) + ((pattern_spp_pbl,) if stochastic else ()),
