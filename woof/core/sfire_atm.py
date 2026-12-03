@@ -184,6 +184,10 @@ def truncated_gaussian(dz8w, z_at_w, terrain, *, peak: float, upper: float,
     return result
 
 
+def _bad_fire_atmosphere(flags):
+    raise ValueError("fire flux divergence requires finite positive density and layer thickness")
+
+
 def fire_tendency(grnhfx, grnqfx, canhfx, canqfx, *, terrain, z_at_w, dz8w,
                   mu, c1h, c2h, rho, fire_ext_grnd: float, fire_ext_crwn: float,
                   crown_height: float, fire_sfc_flx=0, fire_heat_peak=0.0,
@@ -213,8 +217,12 @@ def fire_tendency(grnhfx, grnqfx, canhfx, canqfx, *, terrain, z_at_w, dz8w,
     crwn = _positive(fire_ext_crwn, "fire_ext_crwn")
     if not math.isfinite(crown_height) or crown_height < 0:
         raise ValueError("crown heat release height must be finite and nonnegative")
-    if bool(cp.any(~cp.isfinite(rho))) or bool(cp.any(rho <= 0)) or bool(cp.any(~cp.isfinite(dz))) or bool(cp.any(dz <= 0)):
-        raise ValueError("fire flux divergence requires finite positive density and layer thickness")
+    # One status word instead of four host reads (each a device drain); a
+    # resident step defers it to its end-of-step drain (site "sfire-").
+    from woof.core.health_ledger import read_status
+    status = (cp.any(~(rho > 0) | ~cp.isfinite(rho)) | cp.any(~(dz > 0) | ~cp.isfinite(dz))).astype(cp.int32).reshape(1)
+    if read_status(status, site="sfire-atmosphere-inputs", describe=_bad_fire_atmosphere):
+        _bad_fire_atmosphere(1)
     bounds = _domain((ny, nx), domain)
     prop = cp.zeros_like(rho)
     prop_crown = cp.zeros_like(rho)

@@ -15,6 +15,13 @@ columns WRF dragged) of four WOOF-ArWen HRRR-recipe history frames (3 km,
 244 x 234 x 50) with the HRRR static's orographic statistics and ELVMAX
 from the 30" terrain, at three cases.
 ``launch_gwdo(gwdo_version="wrf_480")`` must land on every output word.
+
+The ``gwdo-kim480-wrf481-*`` words are the same inputs through WRF v4.8.1's
+bl_gwdo.F90 (MMM-physics d524bc9b: no ELVMAX <= 50 m drag-off test, the
+nonhydrostatic factor from the orography's half width, clipped at -1),
+compiled with the native v4.8.1 serial build's flags and linked with its
+objects (tools/gwdo_kim_wrf480_oracle/build481.sh);
+``launch_gwdo(gwdo_version="wrf_481")`` must land on every one of those.
 """
 from __future__ import annotations
 
@@ -125,12 +132,60 @@ def test_run_config_carries_the_keys():
     base = dict(nx=10, ny=10, nz=10, dx=3000.0, dy=3000.0, ztop=20000.0,
                 dt=12.0, run_seconds=3600.0, bl_pbl_physics=1, gwd_opt=1)
     cfg = RunConfig(**base)
+    # The engine default stays the 4.7.1 scheme until the static ELVMAX
+    # producer lands (config.py gwdo_version); 4.8.0 and 4.8.1 are opt-in.
     assert (cfg.gwdo_version, cfg.gwd_dx_factor, cfg.gwd_if_nonhyd) == (
-        "wrf_480", 2.0, True)
+        "wrf_471", 2.0, True)
     with pytest.raises(ConfigurationRefused, match="gwd_dx_factor"):
         validate_run_config(RunConfig(**base, gwd_dx_factor=0.0))
     with pytest.raises(ConfigurationRefused, match="gwdo_version"):
         validate_run_config(RunConfig(**base, gwdo_version="4.8"))
+
+
+def test_the_481_fixture_moves_where_481_changed_the_scheme():
+    """4.8.1's words have the 4.8.0 fixture's shape, and differ from it:
+    columns with ELVMAX <= 50 m now drag (the regime sets), and the
+    half-width Froude number moves the base stress of the real sets."""
+    for name in SETS:
+        inputs, w480 = go.load_fixture(name)
+        _, w481 = go.load_fixture(name, generation="wrf_481")
+        for field in go.OUTPUT_FIELDS:
+            assert w481[field].shape == w480[field].shape
+            assert w481[field].dtype == np.float32
+            assert np.all(np.isfinite(w481[field]))
+        moved = (w481["rublten"].view(np.uint32)
+                 != inputs["rublten0"][None].view(np.uint32)).any(axis=1)
+        low = (moved & (inputs["elvmax"] <= 50.0)[None]).sum()
+        assert bool(low > 0) is (name in SYNTHETIC), (name, low)
+        changed = (w481["dusfcg"].view(np.uint32)
+                   != w480["dusfcg"].view(np.uint32)).sum()
+        assert changed > 0, name
+    with pytest.raises(ValueError, match="fixture"):
+        go.load_fixture("L50", generation="wrf_471")
+
+
+def test_481_is_selectable_and_opt_in():
+    from woof.config import RunConfig
+    from woof.core import terrain_drag as td
+
+    assert td.GWDO_VERSIONS == ("wrf_481", "wrf_480", "wrf_471")
+    assert td.gwdo_options(gwdo_version="wrf_481")[0] == "wrf_481"
+    assert RunConfig.__dataclass_fields__["gwdo_version"].default == "wrf_471"
+    with pytest.raises(ValueError, match="ELVMAX"):
+        td.launch_gwdo({}, np.zeros((4, 1, 1), np.float32), None, var=None,
+                       con=None, oa=None, ol=None, sina=None, cosa=None,
+                       dx=3000.0, dt=20.0, gwdo_version="wrf_481")
+
+
+@requires_gpu
+@pytest.mark.parametrize("name", SETS)
+def test_launch_gwdo_481_is_bit_identical_to_the_referee(name):
+    inputs, wrf = go.load_fixture(name, generation="wrf_481")
+    table = go.compare(go.run_gpu(inputs, gwdo_version="wrf_481"), wrf,
+                       inputs["regime"])
+    missed = {k: (r["not_bit_identical"], r["max_ulp"])
+              for k, r in table.items() if r["not_bit_identical"]}
+    assert not missed, missed
 
 
 @requires_gpu

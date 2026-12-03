@@ -668,7 +668,7 @@ def gwdo_wps281(topo_dir: str, lat, lon, dx: float, dy: float):
     if not hasattr(library, "gpuwm_static_gwdo_wps281"):
         raise StaticBridgeError(
             "the staged static-fields library predates WRF v4.8.0's ELVMAX producer (WPS PR #281), so "
-            "gwd_opt = 1 with gwdo_version = 'wrf_480' would run with no drag anywhere; restage the rebuilt "
+            "gwd_opt = 1 with gwdo_version = 'wrf_480' or 'wrf_481' would run without ELVMAX; restage the rebuilt "
             "bridge or rebuild from this checkout: " + _checkout_build_command())
     lat = np.ascontiguousarray(lat, dtype=np.float32)
     lon = np.ascontiguousarray(lon, dtype=np.float32)

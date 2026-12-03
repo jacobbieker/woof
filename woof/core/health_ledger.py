@@ -161,6 +161,7 @@ RESIDENT_SITES = (
     "validated:",            # physics._validated_array scheme outputs
     "carrier-contract:",     # the LSM's radiative-carrier finiteness
     "mynn-",                 # MYNN guards: loops bounded by nz (mynn_pbl.cu)
+    "sfire-",                # SFIRE guard band / exchange inputs: one fire step
 )
 
 
