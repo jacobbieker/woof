@@ -5125,7 +5125,7 @@
    },
    {
     "file": "woof/grad/wrfplus/kernels/advance_mu_t.cu",
-    "sha256": "29a1251407435cfd066aa53f6699a0df12d39e39e15387e02ea6c29733808697"
+    "sha256": "02ef81442fed84174c843846a5d7f4063611e9a50130b699d979b5cebc0ed3a6"
    },
    {
     "file": "woof/grad/wrfplus/kernels/advance_uv.cu",
@@ -5431,7 +5431,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "bae50e25647a054f2d518763d1d2551ef125322d57ac7181a16236f65afa1faf"
+    "sha256": "7d50440b1320d26f8ee317fb6f24e44d38a5e277ac9d150da61d1a231a971b87"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6011,7 +6011,7 @@
    },
    {
     "file": "woof/grad/wrfplus/acoustic.py",
-    "sha256": "79d042a4d50d82af0a5c3631e61b68ede6903c0b1be5b6b54e9641b48e8f1c87"
+    "sha256": "cd147986100da5b8387696642a7adf336ce80875b4d30f15c92f459368421fcc"
    },
    {
     "file": "woof/grad/wrfplus/advect.py",
@@ -6413,6 +6413,10 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
+    "sha256": "2ddabde39a5045daec7ae2bf2aba08c363e63b40ca02735332e2c69ef08a0d79"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
     "sha256": "56d2e1d201ea51624abecfd488900fcb1d2e942d9dd50ad59e4dec6a062e7e2a"
    },
    {
@@ -6430,10 +6434,6 @@
    {
     "file": "woof/backend/translate/__init__.py",
     "sha256": "97c9feb0c39c946455d6812804a5ad28d02e57497f5913c570a777ce1aa4c6b9"
-   },
-   {
-    "file": "woof/backend/translate/__init__.py",
-    "sha256": "9dd7bf281b631d724d317571226fced1557fc25920287cc89b141bb42a2ccccd"
    },
    {
     "file": "woof/backend/translate/__init__.py",
