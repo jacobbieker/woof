@@ -127,7 +127,8 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'ntu_ccnty': 2,
  # WRF 4.8.0 NTU/UDM generations (port/wrf-480 L11), beside ntu_ccnty.
  'ntu_version': 'wrf_480',
- 'udm_version': 'wrf_480',
+ # WRF 4.8.1 UDM rain fall (P10): udm_version's default moved to 'wrf_481'.
+ 'udm_version': 'wrf_481',
  'windfarm_ij': 0,
  'windfarm_wake_model': 2,
  'windfarm_overlap_method': 4,
@@ -373,6 +374,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
     # WRF 4.8.1's diffusion generation (R2, R3), appended keyword-only at
     # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
+    # WRF 4.8.1's WDM7 generation (P11), appended keyword-only at the 4.8.1
+    # default; 'wrf_461' keeps 4.6.1 through 4.8.0's.
+    assert names.pop() == "wdm7_version"
+    assert RunConfig.__dataclass_fields__["wdm7_version"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["wdm7_version"].kw_only
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), appended
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
     # WRF-Solar EPS's MYNN and Noah hooks (pert_mynn*, pert_noah*) off at
@@ -1249,6 +1255,8 @@ def _check_frozen_defaults(actual):
     for field, default in __import__("woof.config", fromlist=["x"]).MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS.items():
         assert actual.pop(field) == default, field
     assert actual.pop("eps_deng_w_factor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # WRF 4.8.1 WDM7 (P11).
+    assert actual.pop("wdm7_version") == "wrf_481"
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"
