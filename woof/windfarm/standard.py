@@ -62,11 +62,8 @@ FARM_DIR = "farm"
 
 
 def _curve(turbine):
-    from woof.energy.turbine_library import generic_curve, load_turbine_library
-    from woof.core.windfarm_power_diag import GENERIC_TURBINE_TYPE
-    if turbine.turbine_type == GENERIC_TURBINE_TYPE:
-        return generic_curve(turbine.rated_kw, rotor_m=turbine.rotor_diameter_m)
-    return load_turbine_library().get(turbine.turbine_type)
+    from woof.core.windfarm_power_diag import turbine_curve
+    return turbine_curve(turbine)
 
 
 def wrf_turbine_table(curve, hub_height_m: float, rotor_m: float) -> str:

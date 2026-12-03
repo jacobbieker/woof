@@ -229,7 +229,8 @@ def resolve_root_experiment(*, target, vertical, namelist_input, start_time,
     base_dir = Path(authority).resolve().parent
     from woof.config import _anchor_config_file_paths
     for table in [raw.get("shared", {}), *raw.get("domain", [])]:
-        _anchor_config_file_paths(table, Path(authority), keys=("wind_farm_table", "wind_farms"))
+        _anchor_config_file_paths(table, Path(authority), keys=("wind_farm_table", "wind_farms",
+                                                              "obstacle_file", "urban_param_file"))
     if "case_data" in raw:
         raw["case_data"] = resolved_case_data_paths(
             raw["case_data"], base_dir=base_dir, source=authority)

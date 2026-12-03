@@ -463,8 +463,13 @@ def test_preflight_roster_and_cold_start_match_the_authorities():
 
     cfg = _micro_run_config()
     assert pf.shinhong_output_transient_shapes(cfg) == {}   # bl=1: none
+    # The 4.6.1/4.7.1 unit's roster; the 4.8.0/4.8.1 unit (the default
+    # generation) adds exch_m and the scheme's u10/v10.
+    assert len(pf.shinhong_output_transient_shapes(
+        dataclasses.replace(cfg, bl_pbl_physics=11))) == 16
     shapes = pf.shinhong_output_transient_shapes(
-        dataclasses.replace(cfg, bl_pbl_physics=11))
+        dataclasses.replace(cfg, bl_pbl_physics=11,
+                            shinhong_version="wrf_461"))
     assert len(shapes) == 13
     assert shapes["shinhong_output/du"] == (cfg.nz, cfg.ny, cfg.nx)
     assert shapes["shinhong_output/kpbl"] == (cfg.ny, cfg.nx)

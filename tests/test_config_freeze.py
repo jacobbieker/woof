@@ -127,7 +127,8 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'ntu_ccnty': 2,
  # WRF 4.8.0 NTU/UDM generations (port/wrf-480 L11), beside ntu_ccnty.
  'ntu_version': 'wrf_480',
- 'udm_version': 'wrf_480',
+ # WRF 4.8.1 UDM rain fall (P10): udm_version's default moved to 'wrf_481'.
+ 'udm_version': 'wrf_481',
  'windfarm_ij': 0,
  'windfarm_wake_model': 2,
  'windfarm_overlap_method': 4,
@@ -373,6 +374,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
     # WRF 4.8.1's diffusion generation (R2, R3), appended keyword-only at
     # the 4.8.1 default; 'wrf_471' keeps 4.7.1/4.8.0's.
+    # WRF 4.8.1's WDM7 generation (P11), appended keyword-only at the 4.8.1
+    # default; 'wrf_461' keeps 4.6.1 through 4.8.0's.
+    assert names.pop() == "wdm7_version"
+    assert RunConfig.__dataclass_fields__["wdm7_version"].default == "wrf_481"
+    assert RunConfig.__dataclass_fields__["wdm7_version"].kw_only
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), appended
     # keyword-only at the 4.8.1 default; 'wrf_471' keeps 4.6.1-4.8.0's.
     # WRF-Solar EPS's MYNN and Noah hooks (pert_mynn*, pert_noah*) off at
@@ -1249,11 +1255,13 @@ def _check_frozen_defaults(actual):
     for field, default in __import__("woof.config", fromlist=["x"]).MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS.items():
         assert actual.pop(field) == default, field
     assert actual.pop("eps_deng_w_factor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # WRF 4.8.1 WDM7 (P11).
+    assert actual.pop("wdm7_version") == "wrf_481"
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL
     # meets the speed bar ('gfl_873b414' is the opt-in).
     assert actual.pop("cu_gf_version") == "gfl_873b414"
     # WRF v4.8.0 Shin-Hong (declared default change; 'wrf_461' keeps 4.7.1's).
-    assert actual.pop("shinhong_version") == "wrf_480"
+    assert actual.pop("shinhong_version") == "wrf_481"
     assert actual.pop("shinhong_nonlocal_flux") is True
     assert actual.pop("shinhong_scu_mixing") is False
     assert actual.pop("shinhong_ke_dissipation") is False
@@ -1503,3 +1511,47 @@ def test_output_choice_leaves_forecast_identity_unchanged(tmp_path, option, defa
         after = configuration_echo(exported.run)
         assert json.dumps(before, allow_nan=False).encode("utf-8") == \
             json.dumps(after, allow_nan=False).encode("utf-8")
+
+
+def test_relative_obstacle_file_resolves_beside_the_config_from_any_cwd(tmp_path, monkeypatch):
+    """A relative ``obstacle_file`` resolved against the launch directory, so a
+    worker started elsewhere could not find the buildings product."""
+    import shutil
+    from pathlib import Path
+    from woof.experiment import load_experiment
+    root = Path(__file__).resolve().parents[1]
+    home = tmp_path / "case"
+    home.mkdir()
+    text = (root / "configs" / "hrrr_prs_demo.toml").read_text()
+    assert "\n[shared]\n" in text
+    text = text.replace("\n[shared]\n", '\n[shared]\nobstacle_opt = 1\nobstacle_file = "buildings.nc"\n', 1)
+    (home / "run.toml").write_text(text)
+    (home / "buildings.nc").write_bytes(b"x")
+    elsewhere = tmp_path / "worker"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    # The demo grid is 12 km; this test is about the path, not the spacing law.
+    monkeypatch.setattr("woof.config.OBSTACLE_MAX_DX_M", 1.0e9)
+    exp = load_experiment(home / "run.toml")
+    assert exp.root.run.obstacle_file == str((home / "buildings.nc").resolve())
+
+
+def test_pbl_off_nest_does_not_take_part_in_the_mynn_option_identity():
+    """A shared ``bl_mynn_edmf = 0`` was refused on an LES nest with
+    ``bl_pbl_physics = 0``; WRF never calls module_bl_mynn there."""
+    import pytest
+    from woof.config import (ConfigurationRefused, RunConfig,
+                             validate_mynn_option_identity)
+    base = dict(nx=8, ny=6, nz=4, dx=1000.0, dy=1000.0, ztop=10000.0,
+                dt=1.0, run_seconds=10.0)
+    for pbl in (0, 1):
+        validate_mynn_option_identity(RunConfig(**base, bl_pbl_physics=pbl, bl_mynn_edmf=0))
+    # The MYNN domain itself still resolves to the generation that runs it.
+    validate_mynn_option_identity(RunConfig(**base, bl_pbl_physics=5, bl_mynn_edmf=0))
+    # Value validity is still held off MYNN.
+    with pytest.raises(ConfigurationRefused):
+        validate_mynn_option_identity(RunConfig(**base, bl_pbl_physics=0, bl_mynn_edmf=7))
+    # An unported branch on a MYNN domain under wrf_480 is still refused.
+    with pytest.raises(ConfigurationRefused):
+        validate_mynn_option_identity(RunConfig(
+            **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=0))

@@ -911,3 +911,58 @@ def test_a_unit_marked_to_keep_subnormals_reaches_the_pool_without_flush_to_zero
     monkeypatch.setitem(kernel_plan._state, "worker_identity", {})
     kernel_plan._submit_compile({"source": marked, "options": list(asked)}, "89", {})
     assert sent["options"] == ["-std=c++17", KEY_OPTION, "--ftz=false"]
+
+
+def test_stale_cupy_include_is_rebased_onto_this_install(tmp_path):
+    """A recorded ``-I`` from another venv made NVRTC miss ``cupy/complex.cuh``."""
+    from woof.kernel_aot import relocate_include_options
+    site = tmp_path / "site-packages"
+    header = site / "cupy" / "_core" / "include"
+    (header / "cupy").mkdir(parents=True)
+    source = "#include <cupy/complex.cuh>\nextern \"C\" __global__ void k() {}"
+    stale = "-I/home/baker/woof/.pixi/envs/default/lib/python3.14/site-packages/cupy/_core/include"
+    kept = "-I" + str(tmp_path)
+    got = relocate_include_options(source, ("-O3", stale, kept), roots=(str(site),),
+                                   header_dir=str(header))
+    assert got == ("-O3", "-I" + str(header), kept)
+    # An include that exists is left alone, so a healthy host's keys do not move.
+    assert relocate_include_options(source, ("-I" + str(header),), roots=(str(site),)) == (
+        "-I" + str(header),)
+    # No -I reaches a cupy tree at all: CuPy's own directory is appended.
+    assert relocate_include_options(source, ("-O3",), roots=(str(site),),
+                                    header_dir=str(header)) == ("-O3", "-I" + str(header))
+    # A source that never includes cupy headers is untouched.
+    assert relocate_include_options("int x;", ("-O3",), roots=(), header_dir=str(header)) == ("-O3",)
+
+
+def test_an_unopenable_header_ends_the_run_instead_of_hanging(monkeypatch, plan_dir):
+    """21 h idle after ``catastrophic error: cannot open source file``."""
+    compiler = _StubCompiler()
+    _fresh(monkeypatch, compiler)
+    exits = []
+
+    class _Ended(BaseException):
+        pass
+
+    def abort(code):
+        exits.append(code)
+        raise _Ended
+
+    monkeypatch.setattr(kernel_plan, "_abort", abort)
+    original = compiler._compile_using_nvrtc_no_warning
+
+    def refuse(source, *args, **kwargs):
+        raise RuntimeError('kern.cu(1): catastrophic error: cannot open source file "cupy/complex.cuh"')
+
+    compiler._compile_using_nvrtc_no_warning = refuse
+    assert kernel_plan._install(plan_dir, "forecast")
+    with pytest.raises(_Ended):
+        compiler._compile_using_nvrtc_no_warning("int x;", ("-O3",), "89", "kern.cu")
+    assert exits == [kernel_plan.COMPILE_FAILURE_EXIT]
+    # An ordinary compile error still just raises to its caller.
+    compiler._compile_using_nvrtc_no_warning = original
+    kernel_plan._state["installed"] = False
+    # and the opt-out keeps the plain raise for the unrecoverable one.
+    monkeypatch.setenv(kernel_plan.FAIL_FAST_ENVIRONMENT, "0")
+    kernel_plan._fail_fast_on_unrecoverable(RuntimeError("catastrophic error: x"))
+    assert exits == [kernel_plan.COMPILE_FAILURE_EXIT]
