@@ -150,7 +150,7 @@ def test_default_kernel_source_compiles_the_wrf_461_lines():
     """Without the define the preprocessor keeps exactly the v4.6.1 lines."""
     text = (ROOT / "woof" / "core" / "kernels" / "mynn_surface.cu").read_text()
     assert text.count("#ifdef MYNN_SFCLAY_GSL_WRF39") == 9
-    assert "mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol)" in text
+    assert "mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol, psi_tab)" in text
 
 
 def _cuda():

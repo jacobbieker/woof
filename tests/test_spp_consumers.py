@@ -279,7 +279,10 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # in the default string.  Previously a9abd502.
             # RE-PINNED by the quirk pass: the MYNN_SL_Q2_LAND_CAP block (FQ10),
             # off in the default string.  Previously 179711d7.
-            "mynn_surface": "1f61b4c1a35190151579e0599882f8021498e2bff645e8329fb969356742ae7b"}
+            # RE-PINNED by perf/mynn-psi-table: the psi tables are filled
+            # once per module and passed as psi_tab, same words; synchronized
+            # with test_mp8_frozen.  Previously 1f61b4c1.
+            "mynn_surface": "f59ad7feb17e9d79d976f167e1aa74b16b87ad6fb33402fe957d45cb55c86fb6"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

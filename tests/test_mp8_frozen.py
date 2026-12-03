@@ -1236,8 +1236,15 @@ FROZEN_MODULE_DIGESTS = {
         # without it the unit is the previous one
         # (tests/test_mynn_sfclay_q2_land_cap.py strips both blocks and checks
         # the digest a02979c2).  Previously 2e8b7cb3/179711d7.
-        'c0ae59ecfca4e54c49d7e141168bcc274ac60eddb6d2f4067d9867891cbd7490',
-        '1f61b4c1a35190151579e0599882f8021498e2bff645e8329fb969356742ae7b'),
+        # RE-PINNED by perf/mynn-psi-table: mynn_psi_table fills WRF's four
+        # psi_init tables once per module from the same full forms at the
+        # same zolf words mynn_table evaluated on demand, and the column
+        # kernel reads them through a new psi_tab argument.  Reading: the
+        # wrf461/gsl_wrf39 column oracles stay at 0 ULP and the surface
+        # outputs are word-identical on CUDA and Metal, fast and strict.
+        # Previously c0ae59ec/1f61b4c1.
+        '3176df36e917a2a73369d29cadb5ce5cb1e96466c8173472f0c9a9d68e94764f',
+        'f59ad7feb17e9d79d976f167e1aa74b16b87ad6fb33402fe957d45cb55c86fb6'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.
