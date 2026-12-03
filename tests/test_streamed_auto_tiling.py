@@ -50,7 +50,10 @@ def _moist_species_batch_off(monkeypatch):
     e6e2e39e8 prices up to WOOF_MOIST_SPECIES_BATCH_MB (default 256 MiB, with
     the 1.13 pool margin) of optional per-species scratch into every moist
     resident envelope; the byte pins and card-fit thresholds below predate
-    it.  The batch is covered by tests/test_moist_species_batch.py and the
+    it, and the tile planner's per-window pricing (prepared_tile_memory) is
+    not card-sized the way preflight.estimate_experiment is (a 44x42 window
+    sits 0.01 GiB over the 3.21 GiB budget with it).  Open: size the tile
+    pricing's batch to the card too.  The batch is covered by tests/test_moist_species_batch.py and the
     scratch registry; here the admission arithmetic is the subject.
     """
     monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")

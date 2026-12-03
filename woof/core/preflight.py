@@ -12681,7 +12681,38 @@ def experiment_thompson_coefficient_bytes(exp) -> int:
     return sum(owners.values())
 
 
-def estimate_experiment(
+def estimate_experiment(exp: ExperimentConfig, **kwargs
+                        ) -> ExperimentMemoryEstimate:
+    """:func:`_estimate_experiment`, with the moist species batch sized to
+    the card.  The batch (woof.core.moist_batch, default 256 MiB) is
+    optional scratch, so where a card's free bytes are given and the
+    envelope priced with it is over that card's budget, the bound halves
+    until the envelope fits (0 = the unbatched update, word-identical).  A
+    domain that fit before the batch existed still fits; one that fits at
+    no bound is priced unbatched, the smallest it can be."""
+    from woof.core import moist_batch
+    estimate = _estimate_experiment(exp, **kwargs)
+    card_free = kwargs.get("card_free_bytes")
+    start = moist_batch.budget_bytes()
+    if card_free is None or not start:
+        return estimate
+    budget = int(card_free) - EXTERNAL_MARGIN_BYTES
+    alloc_budget = kwargs.get("alloc_budget_bytes")
+
+    def over(priced):
+        return (priced.peak_envelope_bytes > budget
+                or (alloc_budget is not None
+                    and priced.alloc_estimate_bytes > int(alloc_budget)))
+
+    limit = start
+    while over(estimate) and limit:
+        limit = limit >> 1 if limit >> 20 > 4 else 0
+        with moist_batch.budget_limit(limit):
+            estimate = _estimate_experiment(exp, **kwargs)
+    return estimate
+
+
+def _estimate_experiment(
         exp: ExperimentConfig, *,
         column_chunk: int | None = None,
         forcing_interval_seconds: float = DEFAULT_FORCING_INTERVAL_SECONDS,

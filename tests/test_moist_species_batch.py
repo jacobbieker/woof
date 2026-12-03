@@ -184,6 +184,51 @@ def test_rows_are_bounded_by_the_budget(monkeypatch):
     assert moist_batch._transported_count(cfg) == 10
     import woof.wrf_exact
     # WRF-exact mode never batches (moist_batch.species_batch_rows returns 0)
+    # A large domain (state >= LARGE_DOMAIN_BYTES) is held to a sixty-fourth
+    # of its own state.
+    from woof.core.device_inventory import state_array_shapes
+    state = 4 * sum(int(np.prod(s)) for s in state_array_shapes(cfg).values())
+    assert state >= moist_batch.LARGE_DOMAIN_BYTES
+    cap = min(256 << 20, state >> 6)
     expected = 0 if woof.wrf_exact.ENABLED else min(
-        10, (256 << 20) // (field * (2 if moist_batch.fold_planes(cfg) else 1)))
+        10, cap // (field * (2 if moist_batch.fold_planes(cfg) else 1)))
+    if expected < 2:
+        expected = 0
     assert moist_batch.species_batch_rows(cfg) == expected
+
+
+def test_admission_shrinks_the_batch_to_the_card(monkeypatch):
+    """A card the batched envelope overruns is priced with a smaller batch,
+    down to none, and a card with room keeps the full one."""
+    from woof.core import moist_batch, preflight
+    from woof.core.preflight import EXTERNAL_MARGIN_BYTES
+
+    cfg = RunConfig(nx=40, ny=36, nz=20, dx=3000., dy=3000., ztop=20000.,
+                    dt=10., run_seconds=60., moist=True, mp_physics=10)
+    assert moist_batch.species_batch_rows(cfg) >= 2
+    seen = []
+
+    class _Est:
+        def __init__(self, nbytes):
+            self.peak_envelope_bytes = nbytes
+            self.alloc_estimate_bytes = 0
+
+    def fake(exp, **kw):
+        seen.append(moist_batch.budget_bytes())
+        return _Est(1000 + (moist_batch.budget_bytes() >> 10))
+
+    monkeypatch.setattr(preflight, "_estimate_experiment", fake)
+    full = 1000 + (moist_batch.configured_budget_bytes() >> 10)
+    roomy = preflight.estimate_experiment(
+        None, card_free_bytes=full + EXTERNAL_MARGIN_BYTES)
+    assert roomy.peak_envelope_bytes == full and len(seen) == 1
+    seen.clear()
+    tight = preflight.estimate_experiment(
+        None, card_free_bytes=1000 + (32 << 10) + EXTERNAL_MARGIN_BYTES)
+    assert tight.peak_envelope_bytes <= 1000 + (32 << 10)
+    assert seen == sorted(seen, reverse=True) and seen[-1] <= 32 << 20
+    seen.clear()
+    none = preflight.estimate_experiment(
+        None, card_free_bytes=EXTERNAL_MARGIN_BYTES)
+    assert none.peak_envelope_bytes == 1000 and seen[-1] == 0
+    assert moist_batch.budget_bytes() == moist_batch.configured_budget_bytes()

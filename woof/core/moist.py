@@ -888,7 +888,19 @@ def _species_batch(state, cfg, **kwargs):
     rows = species_batch_rows(cfg)
     if not rows or not isinstance(state.p, _DEVICE_ARRAY):
         return None
-    return _SpeciesBatch(state, cfg, rows, **kwargs)
+    # The batch is optional scratch: a card the admission priced without
+    # it (moist_batch.budget_limit) must run the per-species loop rather
+    # than die allocating it.  Both routes write the same words.
+    while rows >= 2:
+        try:
+            return _SpeciesBatch(state, cfg, rows, **kwargs)
+        except Exception as exc:
+            if not (isinstance(exc, MemoryError)
+                    or "out of memory" in f"{type(exc).__name__} {exc}".lower()
+                    or "outofmemory" in type(exc).__name__.lower()):
+                raise
+            rows //= 2
+    return None
 
 
 def _capture_advective_qv_forcing(state: DomainState, tend, mu0, *, cfg=None) -> None:
