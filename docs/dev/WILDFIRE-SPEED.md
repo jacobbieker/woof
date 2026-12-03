@@ -153,6 +153,7 @@ counts) are read only when something asks for them.
 |---|---|---|
 | pb forecast, d03 median step | 40.9 ms | 37.4 ms |
 | pb forecast, wrfout d01 to d03 | | identical, every variable |
+| pb microbench digest, fast and strict numerics | | identical |
 | Metal microbench, fire step | 5.8 to 7.0 ms | 4.8 to 5.2 ms (same digest) |
 | Metal microbench, coupled | 8.2 to 8.3 ms | 6.3 ms (same digest) |
 
