@@ -114,14 +114,14 @@ def test_the_loader_compiles_through_the_observer():
     01402fcb1, the YSU, Shin-Hong and MYNN oracle units), the integer-define
     tier and, since 01402fcb1, the integer-define tier of a no-FMA unit
     (the gsd_41 MYNN generation), and the SLUCM/BEP no-FTZ site (the WRF
-    4.8 urban water balance, golden/wrf-fixes): each RawModule the loader
-    builds is observed beside its compile.
+    4.8 urban water balance, golden/wrf-fixes) and the register-limited keps
+    site: each RawModule the loader builds is observed beside its compile.
     """
 
     source = (Path(__file__).resolve().parents[1] / "woof" / "core"
               / "kernels" / "__init__.py").read_text(encoding="utf-8")
     sites = source.count("cp.RawModule(")
-    assert sites == 5
+    assert sites == 6
     assert source.count("_compile_observed(mod, ") == sites
     assert "mod.compile()" not in source
 
