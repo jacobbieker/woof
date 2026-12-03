@@ -9297,10 +9297,10 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 "temperature would be silently ignored; set "
                 "obstacle_heat_opt = 1 or drop it")
         return
-    if cfg.obstacle_opt != 1:
+    if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
             "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1")
+            "which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
@@ -9314,10 +9314,15 @@ def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
     option = cfg.obstacle_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_opt must be 0 (off) or 1 (porous immersed obstacles), "
-            f"got {option!r}")
+            f"obstacle_opt must be 0 (off), 1 (porous immersed obstacles) or "
+            f"2 (1 with chem kept out of the solid cells), got {option!r}")
+    if option == 2 and not getattr(cfg, "chem_sets", ()):
+        raise ConfigurationRefused(
+            "obstacle_opt = 2 keeps chem rows out of the solid cells, but "
+            "chem_sets is empty, so it would mask nothing; use "
+            "obstacle_opt = 1 or name chem sets")
     numbers = {"obstacle_solid_fraction": (0.0, 1.0),
                "obstacle_relax_factor": (0.0, None),
                "obstacle_drag_coefficient": (0.0, None),
@@ -9338,17 +9343,17 @@ def _validate_obstacles(cfg: RunConfig) -> None:
         return
     if not cfg.obstacle_file:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 needs obstacle_file, a woof-buildings.v1 "
+            "obstacle_opt = 1 or 2 needs obstacle_file, a woof-buildings.v1 "
             "product on this domain's grid (woof.static.buildings)")
     if max(cfg.dx, cfg.dy) > OBSTACLE_MAX_DX_M:
         raise ConfigurationRefused(
-            f"obstacle_opt = 1 resolves buildings, which needs dx <= "
+            f"obstacle_opt = 1 or 2 resolves buildings, which needs dx <= "
             f"{OBSTACLE_MAX_DX_M:g} m (this domain has {cfg.dx:g} m); at "
             "coarser spacing buildings are sub-grid, so use the urban "
             "canopy schemes (sf_urban_physics) instead")
     if cfg.polar:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 runs on the regional (WRF-route) grid only")
+            "obstacle_opt = 1 or 2 runs on the regional (WRF-route) grid only")
     if 0.5 * min(cfg.dx, cfg.dy) < 10.0 * cfg.obstacle_wall_z0:
         raise ConfigurationRefused(
             f"obstacle_wall_z0 = {cfg.obstacle_wall_z0:g} m is too rough for "
@@ -9356,12 +9361,12 @@ def _validate_obstacles(cfg: RunConfig) -> None:
             "grid spacing to be at least 10 z0")
     if cfg.dfi_opt:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 does not run under digital filter "
+            "obstacle_opt = 1 or 2 does not run under digital filter "
             f"initialisation (dfi_opt = {cfg.dfi_opt}): its backward "
             "integration would turn the obstacle drag into a source")
     if cfg.umove or cfg.vmove:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 holds buildings fixed to the ground, but "
+            "obstacle_opt = 1 or 2 holds buildings fixed to the ground, but "
             f"umove = {cfg.umove:g}, vmove = {cfg.vmove:g} m/s moves the "
             "frame, where the drag would see frame-relative wind; run "
             "obstacles with umove = vmove = 0")

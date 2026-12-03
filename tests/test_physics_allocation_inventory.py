@@ -191,8 +191,13 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     # 111 only): one (ny, nx) float32 surface plane per chemistry vertmx
     # call, 4 bytes per column, owned by the caller for that call and back
     # in the pool when it returns.  It is a surface plane, not a column
-    # working set, so it does not scale with the nest's levels.
-    'woof/core/chem_vertmx.py': {'smoke_deposition_velocity': 1},
+    # working set, so it does not scale with the nest's levels.  The second
+    # is WRF's zero exch_h under the LES closure (bl_pbl_physics = 0,
+    # diff_opt = 2, km_opt 2/3 only): one (nz, ny, nx) float32 field made
+    # once per state and kept on it (state._vertmx_les_exch_h), never per
+    # step.
+    'woof/core/chem_vertmx.py': {'smoke_deposition_velocity': 1,
+                                 '_les_exch_h': 1},
     # development branch: one history-time copy per finalized GSD field
     # (finalize_history_fields), never per step; the output-diagnostics
     # launchers draw only state carriers.

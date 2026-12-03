@@ -1024,7 +1024,9 @@ database you share publicly must itself be under ODbL.
 - Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
   `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. Buildings exchange no
+  sub-grid diffusion across a wall does not. `obstacle_opt = 2` keeps chem
+  rows out of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md));
+  theta, moisture and TKE are still not masked. Buildings exchange no
   moisture. Their surface temperatures are prescribed, with no wall layers,
   indoor air, radiation or shading, and the hex route has no heat yet.
 - Buildings in the specified or nested boundary ring of a domain, or

@@ -627,6 +627,12 @@ STATE_INFRA_ATTRS = frozenset({
     # The opt-in obstacle heat exchange's heated-cell list (same attach,
     # same product binding; prescribed temperatures, no prognostic state).
     "_obstacle_heat",
+    # obstacle_opt = 2's solid-cell chem return lists (same attach, same
+    # product binding; index lists only, no prognostic state).
+    "_obstacle_scalars",
+    # chem vertmx's zero exch_h under the LES closure (woof.core.chem_vertmx,
+    # WRF's never-written exch_h): a constant, rebuilt on first use.
+    "_vertmx_les_exch_h",
     # Config binds speed; restored U/V already use this frame (see restore).
     "_moving_frame_velocity", "_moving_frame_initialized",
     # The HAILCAST generation a resumed run keeps (woof.core.hail
