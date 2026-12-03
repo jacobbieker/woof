@@ -1,5 +1,6 @@
-"""Annual anthropogenic inventory fields on a domain's mass points, and their
-RADM2/SORGAM speciation (WRF-Chem emiss_opt = 3).
+"""Annual anthropogenic inventory fields on a domain's mass points, their
+RADM2/SORGAM speciation (WRF-Chem emiss_opt = 3) and the GOCART split of
+their PM (emiss_opt = 6, :func:`inventory_field`).
 
 Two kinds of source row are served (:func:`serves_source`):
 
@@ -53,16 +54,19 @@ import numpy as np
 __all__ = ["InventoryFrames", "InventoryFrameError", "INVENTORY_PROCESSES",
            "SPECIATION_ROOT", "load_speciation", "serves_source",
            "serves_emission", "radm2_emission_frames",
-           "radm2_emission_receipt"]
+           "radm2_emission_receipt", "inventory_field", "inventory_receipt"]
 
 #: Process keys whose rows read their emissions through this provider (the
-#: chem door's test, :func:`serves_emission`).
-INVENTORY_PROCESSES = frozenset({"emission.radm2"})
+#: chem door's test, :func:`serves_emission`): RADM2/SORGAM's emiss_opt = 3
+#: rows, and the GOCART rows of WRF-Chem's emiss_opt = 6 block
+#: (``emission.inventory``), which read the inventory's own fields (bc, oc,
+#: so2) or the GOCART split of its PM (:func:`inventory_field`).
+INVENTORY_PROCESSES = frozenset({"emission.radm2", "emission.inventory"})
 
 SPECIATION_ROOT = Path(__file__).resolve().parent / "data" / "chem" / "speciation"
 
 #: The speciation each process applies.
-_PROCESS_SPECIATION = {"emission.radm2": "radm2"}
+_PROCESS_SPECIATION = {"emission.radm2": "radm2", "emission.inventory": "gocart"}
 
 #: Selector members an inventory archive must pin for this provider.
 _ARCHIVE_KEYS = ("url", "archive", "archive_sha256", "archive_bytes", "member",
@@ -124,10 +128,13 @@ def serves_emission(row, ref, source) -> bool:
     """Is the species row ``row``'s emission reference ``ref`` to the source
     row ``source`` one this provider serves?
 
-    It is when the row runs an inventory process (:data:`INVENTORY_PROCESSES`,
-    i.e. ``emission.radm2``), the reference's ``field`` is an output of that
-    process's speciation (an ``e_*`` name such as ``e_co``), and the source
-    is servable and carries every input field the speciation reads.
+    It is when the row runs an inventory process (:data:`INVENTORY_PROCESSES`),
+    the source is servable, and the reference's ``field`` is an output of that
+    process's speciation (an ``e_*`` name such as ``e_co`` for
+    ``emission.radm2``; ``pm25_unspeciated`` or ``pm10_coarse`` for
+    ``emission.inventory``) whose inputs the source carries, or, for
+    ``emission.inventory`` only, one of the source's own fields (``bc``,
+    ``oc``, ``so2``).
     """
     if not serves_source(source):
         return False
@@ -135,6 +142,8 @@ def serves_emission(row, ref, source) -> bool:
         document, _digest = load_speciation(_PROCESS_SPECIATION[process])
         if ref["field"] in document["outputs"] and set(document["inputs"]) <= set(
                 source.variables):
+            return True
+        if process == "emission.inventory" and ref["field"] in source.variables:
             return True
     return False
 
@@ -441,6 +450,68 @@ class InventoryFrames:
     def at(self, source: str, field: str, valid_time: datetime | None = None):
         """The SourceFrames call shape (:mod:`woof.chem_emission_frames`)."""
         return self.field(source, field, valid_time)
+
+
+# ------------------------------------------------------------------ GOCART
+
+def inventory_field(provider: InventoryFrames, source: str, field: str,
+                    valid_time: datetime | None = None) -> np.ndarray:
+    """One ``emission.inventory`` frame of ``source`` on the provider's points,
+    float64: the source's own ``field`` (kg m-2 s-1), or the output ``field``
+    of the GOCART split (``speciation/gocart.v1.json``, ug m-2 s-1), the sum
+    of its terms clamped at zero where the split says so.  The species row's
+    emission ``weight`` converts either to WRF's emis_ant units."""
+    row = provider.source(source)
+    if field in row.variables:
+        return provider.field(source, field, valid_time)
+    document, _digest = load_speciation("gocart")
+    spec = document["outputs"].get(field)
+    if spec is None:
+        raise InventoryFrameError(
+            f"{field!r} is neither a field of source {source!r} "
+            f"({sorted(row.variables)}) nor an output of the GOCART split "
+            f"({sorted(document['outputs'])})")
+    total = np.zeros(provider.shape, dtype=np.float64)
+    for term in spec["terms"]:
+        total += float(term["weight"]) * provider.field(source, term["field"],
+                                                        valid_time)
+    if spec["clamp_at_zero"]:
+        np.maximum(total, 0.0, out=total)
+    return total
+
+
+def inventory_receipt(provider: InventoryFrames, source: str,
+                      fields: dict[str, np.ndarray]) -> dict:
+    """What the forecast receipt records about the ``emission.inventory``
+    frames ``fields`` ({field: frame}) read from ``source``: the row file and
+    its bytes, the archives behind every field read, the split's digest, the
+    time profile, and each field's domain total per second (None without the
+    provider's ``cell_area_m2``; kg s-1 for a source field, ug s-1 for a
+    split output)."""
+    row = provider.source(source)
+    _document, digest = load_speciation("gocart")
+    archives = {field: dict(receipt) for (name, field), receipt
+                in sorted(provider.receipts.items())
+                if name == source and not receipt.get("synthetic")}
+    area = provider.cell_area_m2
+    totals = {name: (None if area is None else
+                     float(np.sum(np.asarray(frame, np.float64) * area)))
+              for name, frame in sorted(fields.items())}
+    catalog = provider._catalog
+    if catalog is None:
+        from woof.chem_table import catalog as load
+        catalog = load()
+    return {
+        "source": source,
+        "source_file": f"woof/data/chem/{row.source_file}",
+        "source_sha256": _source_sha256(catalog, row),
+        "synthetic": row.format == "synthetic",
+        "archives": archives,
+        "speciation": "woof/data/chem/speciation/gocart.v1.json",
+        "speciation_sha256": digest,
+        "time_profile": "annual_mean_constant",
+        "totals_per_second": totals,
+    }
 
 
 # ------------------------------------------------------------------- RADM2

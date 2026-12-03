@@ -516,8 +516,8 @@ FROZEN_MODULE_DIGESTS = {
         # tests/test_acoustic.py pass; a 1 h HRRR-suite 3 km forecast (HRRR 21 May 2024 18Z,
         # 200x160x49) writes 0 of 203,576,523 history words different from 3.0.4 in fast numerics.
         # Previously f77019d6/116d49b6.
-        '468f8fe1891144ee2880f03e03917e6a565ecdb1a3388ea73b9a185f91841940',
-        '7a0afd05197154474fb1eea97f8ed04dca03c6cbbe83adb3801d40c7b2a8ef3d'),
+        '837b7929cb14fb876bfe1dae5ee75c99b6db31e3003d1c912b3b40e9e4783eb6',
+        '2e87c96ce5855308b0d99c5140e346e1834b5b44906114e041ee84bdade12aff'),
     'advection': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a
@@ -746,8 +746,16 @@ FROZEN_MODULE_DIGESTS = {
         # Assembled pin re-read for 2.9.11 (paper/conus-suite-exact 0e21ecf29a): the row's strict MF_VX_INV
         # edit sits inside `#if GPUWM_WRF_EXACT`; it moved the file pin above and left this one stale.
         # Default route unchanged: the 2.9.11 assembled-legacy replay, 0 differing words in all three families.
-        '3ecde601944e6cdaac1ab643491745562fc77ed2a6969c9d2f166b9652a31604',
-        '3a626fa3b86d15de3635364dec1cd49c1fdc82391b8cbfc005d9fd707927c8b8'),
+        # Re-pinned for correct-mode FQ17 (RunConfig.rhs_ph_specified_x_fourth,
+        # fix/nest-boundary-les): rhs_ph's specified argument carries bit 2, and
+        # with it a forced domain's x mass columns 2/nx-3 take y's fourth-order
+        # pickup (slow_geopotential, _faces, _open).  Words move only there,
+        # on specified/nested domains at h_sca_adv_order 5/6; with the key off
+        # (exact mode) the kernels are WRF's word for word.  The synthetic
+        # 10 m nest under a 52 m/s jet blows up at dt 0.1 s off and runs on
+        # (docs/dev/URBAN-LES-SPEED.md).  Previously 3ecde601/3a626fa3.
+        '15338eb5ad5940eb6ef987d773b4f9f01244a70bc42eac598c35f3c2e9dac93c',
+        '177564cbc4cd760c47fe61f301b2e91800a8c57b27d860fb0a660047c5ce102c'),
     'health': (
         # The full-state scanner now carries specified-rim geometry. It
         # changes a strict boundary residual's verdict only, never a model
@@ -1215,8 +1223,15 @@ FROZEN_MODULE_DIGESTS = {
         # without it the unit is the previous one
         # (tests/test_mynn_sfclay_q2_land_cap.py strips both blocks and checks
         # the digest a02979c2).  Previously 2e8b7cb3/179711d7.
-        'c0ae59ecfca4e54c49d7e141168bcc274ac60eddb6d2f4067d9867891cbd7490',
-        '1f61b4c1a35190151579e0599882f8021498e2bff645e8329fb969356742ae7b'),
+        # RE-PINNED by perf/mynn-psi-table: mynn_psi_table fills WRF's four
+        # psi_init tables once per module from the same full forms at the
+        # same zolf words mynn_table evaluated on demand, and the column
+        # kernel reads them through a new psi_tab argument.  Reading: the
+        # wrf461/gsl_wrf39 column oracles stay at 0 ULP and the surface
+        # outputs are word-identical on CUDA and Metal, fast and strict.
+        # Previously c0ae59ec/1f61b4c1.
+        '3176df36e917a2a73369d29cadb5ce5cb1e96466c8173472f0c9a9d68e94764f',
+        'f59ad7feb17e9d79d976f167e1aa74b16b87ad6fb33402fe957d45cb55c86fb6'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.

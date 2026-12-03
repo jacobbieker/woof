@@ -220,14 +220,20 @@ def wrf_reference_receipt(cfg) -> dict:
 #: every carrier, USTM included, into its ``*_sea`` hold before the ice
 #: call and blends USTM after the open-water call.  4.7.1 and 4.8.0 read
 #: USTM_SEA before assigning it (tools/sfc_irr_seaice_wrf471/README.md),
-#: so only 4.8.1's form is defined.
+#: so only 4.8.1's form is defined.  C4 (chem_prep's t_phy from the dry
+#: theta under use_theta_m = 1) is the chem_prep kernel's arithmetic at
+#: both ``chem_prep_version`` values; WRF 4.8.0's C1 (dry rho) is
+#: ``chem_prep_version = "wrf_480"``, the default (tools/chem_wrf481_oracle).
+#: C5 (optical_prep_gocart's LW dust term) feeds only the core-shell
+#: refractive index, which WOOF's GOCART optics (volume averaging) never
+#: computes; C6 (conv_tr_wetscav's dens) runs only with chem_conv_tr and a
+#: cumulus scheme, which validate_chem_config refuses; C7 (volcanic
+#: dimensions, HCl/CH3Cl index guards) is wiring for code WOOF does not
+#: port or guards on indices that exist.  None moves a word.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
     "P8": "NSSL two-moment microphysics (P3b)",
-    "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
-    "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
-             "wet scavenging density, volcanic emissions (P8)",
 }
 
 

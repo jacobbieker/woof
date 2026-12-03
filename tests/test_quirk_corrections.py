@@ -187,6 +187,7 @@ _WRF_SCHEMES = {
     "diff_metrics_seam_slope": dict(diff_opt=2, km_opt=2),
     "mynn_sfclay_q2_land_cap": dict(bl_pbl_physics=5, sf_sfclay_physics=5),
     "pd_adv_west_courant": dict(moist_adv_opt=1, moist=True, specified=True),
+    "rhs_ph_specified_x_fourth": dict(h_sca_adv_order=5, specified=True),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }

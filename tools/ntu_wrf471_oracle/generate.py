@@ -13,9 +13,12 @@ from build import HERE, MANIFESTS, verify
 #: from v4.7.1's by the one moved RATIO statement; the shipping kernel
 #: composes it from ntu.cu (woof.mp_generations), and
 #: tests/test_mp_generations.py holds that composition to this digest.
+#: v4.8.1's (LOG_GAMMA intrinsics, effective radii, DBZM) ships unedited as
+#: woof/core/kernels/ntu_wrf481.cuh.
 EXPECTED_BY_WRF = {
     '4.7.1': 'cff4807966d0ee63217616278536bedb58a0fa60446238f0327af95cd29c1e0b',
     '4.8.0': 'c3f150a6ef85dd8b742a7c846939295b080cfc1d92524eeb1c0a2db151771f2d',
+    '4.8.1': '0b3b2fd0d380677d0273965d72ef0e6bf8f1c7bbd9f74bfa70d57c0bd29540b5',
 }
 EXPECTED = EXPECTED_BY_WRF['4.7.1']
 

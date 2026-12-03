@@ -85,6 +85,32 @@ from the CAMS forecast (`chem_sources = "cams-oxidants"`, which needs the
 Atmosphere Data Store key below); without them the configuration is
 refused.
 
+### Anthropogenic PM (urban PM2.5)
+
+```toml
+[shared]
+chem_sets = "gocart_primary,anthro_pm"
+chem_sources = "edgar-v81"
+```
+
+`anthro_pm` carries GOCART's unspeciated PM rows, `P25` (fine) and `P10`
+(coarse), and with an inventory in `chem_sources` the GOCART rows take
+anthropogenic emissions through WRF-Chem's `emiss_opt = 6` arithmetic:
+`BC1` and `OC1` the inventory's black and organic carbon, `so2` its SO2
+(in the sulfur sets), `P25` the PM2.5 left after its BC and organic matter
+(PM2.5 - BC - 1.8 OC, the 1.8 being GOCART's own organic-matter factor) and
+`P10` the coarse PM (PM10 - PM2.5), both clamped at zero
+(`woof/data/chem/speciation/gocart.v1.json`). The emitted `PM2_5_DRY` and
+`PM10` then equal the inventory's PM2.5 and PM10. Inventories:
+`edgar-v81` (EDGAR v8.1 air pollutants, 2022 annual totals at 0.1 deg,
+CC-BY-4.0, downloaded once and checksum-pinned) or the download-free
+`synthetic-anthro` (analytic plumes for tests; not an inventory). Enable
+one: two for the same rows are refused. Emissions are annual means with no
+diurnal, weekly or monthly profile, released into the lowest model level.
+`P25` takes WRF's background value (1 ug/kg) at inflow edges; no
+start-state source fills it, so it spins up from the emissions. Add
+`smoke` for fire PM2.5 and `dust_opt`/`seas_opt` for dust and sea salt.
+
 ### Air quality from the CAMS global forecast
 
 ```toml
@@ -150,6 +176,20 @@ Every species goes to wrfout under its WRF-Chem name (`smoke`, `DUST_1` to
 | `EDUST1` to `EDUST5`, `ESEAS1` to `ESEAS4` | emitted dust and sea salt | kg m-2 |
 | `FRP_MEAN`, `PLUME_TOP`, `FIRE_EMITTED` | fire power, plume top, emitted smoke | MW, m, kg |
 
+In an Icechunk store (ERA5-style names) these five are
+`dry_particulate_matter_2.5um_concentration`,
+`dry_particulate_matter_10um_concentration`, `near_surface_dust_concentration`,
+`near_surface_smoke_concentration` and `total_column_smoke`, in the units
+above. CAMS' `particulate_matter_2.5um` names a single-level field in kg m-3,
+so it is not used for the 3-D ug m-3 field.
+
+AFWA visibility (`afwa_vis_opt = 1`) with chemistry reads the five dust bins
+as WRF-Chem does (`module_diag_afwa.F`): `AFWA_VIS` adds dust extinction to
+the hydrometeor term and `AFWA_VIS_DUST` is the dust-only visibility, word
+for word with WRF on CUDA and Metal. Smoke and other aerosol do not enter
+it, in WRF or here, so a chem run whose sets carry no dust bins is refused
+with `afwa_vis_opt = 1`.
+
 The run receipt carries a mass ledger for every species: what was emitted,
 moved through the edges, deposited, settled, washed out and left in the
 air, closing to float64 rounding.
@@ -163,6 +203,78 @@ their fields:
 woof render --products smoke_near_surface,pm25_near_surface,aod_550 OUT/wrfout_d01_*
 ```
 
+## Scoring PM against monitors
+
+The station scorer in `woof.verify.obs` can compare `PM2_5_DRY` and `PM10`
+with ground monitors from any neutral air-quality station table (AirNow
+today). Ask for it by naming `pm25_mass_concentration` and/or
+`pm10_mass_concentration` in the surface `variables` list (for example
+`surface_parameters(variables=[...])`); it is off by default, so the usual
+temperature, dewpoint and wind scores are unchanged. The model value is the
+lowest level (k = 0) of the wrfout field, sampled at the station by the
+registered interpolation, in ug m-3 on both sides. Station admission,
+time matching and the paired frozen station set are the same as for the other
+surface variables, so the land and terrain-elevation admission applies to
+air-quality monitors too (a monitor on a water point or far from model
+terrain is dropped, not corrected). Reports outside 0 to 5000 ug m-3 (PM2.5)
+or 0 to 10000 ug m-3 (PM10) are screened out and counted, a station needs at
+least 3 matched pairs to enter the per-station statistics, and a run whose wrfout lacks the PM field is
+refused by name. Each variable reports bias, MAE and RMSE, per station and
+per hour of day.
+
+## OpenAQ observations
+
+`woof.verify.obs.openaq` (Python API, opt-in, nothing runs by default) reads
+the OpenAQ archive and scores the model's lowest level against it.
+
+- **Data source and licence.** The anonymous OpenAQ S3 archive
+  (`openaq-data-archive`, `records/csv.gz/locationid=<id>/year=<yyyy>/month=<mm>/location-<id>-<yyyymmdd>.csv.gz`,
+  columns `location_id, sensors_id, location, datetime, lat, lon, parameter,
+  units, value`), fetched with plain HTTPS GETs (no new dependency). The day in
+  the file name is the location's local date. OpenAQ data is licensed per
+  provider, mostly CC BY 4.0: check each provider's licence and attribution
+  before you redistribute anything.
+- **Discovery.** OpenAQ's v3 locations API answers 401 without a key, so
+  woof does not call it. You pass location ids, optionally narrowed by a bbox
+  (`select_locations`) over an index CSV (`id,lat,lon`) that you keep in the
+  cache directory as `locations.csv`. No index ships with woof.
+- **Cache.** `$WOOF_OPENAQ_CACHE`, else `~/.cache/woof/openaq`. Each day file
+  is downloaded once; days with no file are remembered for data older than
+  three days. A network failure other than 403/404 raises.
+- **Cleaning.** The archive has no quality-flag column. Rows with an empty,
+  non-finite or negative value, or outside the seam range, are dropped and
+  counted in a `ReadReport`. Nothing is clipped.
+- **Hourly means.** Readings are averaged per location and parameter after unit
+  conversion. Label convention is hour-ending by default (a reading in
+  `(H-1h, H]` belongs to `H`, matching model valid time `H`; OpenAQ stamps
+  hourly records at the end of the averaging hour, which this module assumes
+  rather than verifies per provider); `label="beginning"` floors instead.
+- **Units.** Canonical: ug m-3 for `pm25` and `pm10`, ppb for `o3`, `no2`,
+  `so2`, ppm for `co` (the seam units). Gases arrive as ppm, ppb or ug m-3;
+  ug m-3 converts with `ppb = ug m-3 / M * R T / p * 1e3` (M: O3 47.9982,
+  NO2 46.0055, SO2 64.066, CO 28.010 g mol-1) at the T and p from an optional
+  `ambient(location_id, hour)` callback (for example the model's own), else
+  25 C and 1013.25 hPa. Any other unit is refused by name. The wrfout gases
+  (`o3`, `no2`, `so2`, `co`, ppmv) read at k = 0 through
+  `read_model_lowest_level` and scale to the canonical unit; they are not
+  added to the surface `variables` list of the frozen-station scorer.
+- **Matching.** `match_to_model` pairs each hourly mean with the model at the
+  station, nearest cell or bilinear (`sample_field`, as the station scorer).
+  You supply the lat/lon to grid index function; points off the grid are
+  skipped. There is no land or terrain admission here.
+- **Scores** (`score_pairs`, per parameter): bias (model minus observation),
+  MAE, RMSE, Pearson correlation, and an exceedance table on 24 h means (UTC
+  days, at least 18 paired hours). Hit rate is P(model exceeds | obs exceeds),
+  with the false-alarm ratio and the counts. Default thresholds are the WHO
+  2021 24 h guidelines, 15 ug m-3 for PM2.5 and 45 for PM10; pass
+  `thresholds={...}` (canonical units) to change them, and gases have no
+  default.
+- **Limitations.** Low-cost sensors and regulatory monitors are mixed unless
+  you choose the ids; OpenAQ units and averaging periods vary by provider; the
+  ug m-3 to ppb conversion is only as good as the assumed T and p; a model
+  cell is not a point monitor, so urban sites read higher than the cell.
+  Coverage depends on what each provider has pushed to the archive.
+
 ## What it is not
 
 - No gas-phase chemistry, by design (see the top of this page).
@@ -173,11 +285,9 @@ woof render --products smoke_near_surface,pm25_near_surface,aod_550 OUT/wrfout_d
 - With a cumulus scheme on (grids coarser than about 4 km), set
   `chem_conv_tr = 0`: convective transport of the species is not
   transcribed, and leaving it at WRF's default 1 is refused.
-- The GOCART sets read no anthropogenic inventory: the EDGAR rows exist,
-  but enabling `edgar-v81` for them is refused because their emission
-  process has no frame provider for it yet.  The inventory provider
-  (`woof.chem_inventory_frames`) serves EDGAR v8.1, or the download-free
-  `synthetic-anthro`, only to the RADM2 emission rows (`emission.radm2`).
+- Anthropogenic emissions are annual means (no time profile), and a
+  namelist import does not yet map `emiss_opt = 6` onto them: name the
+  inventory in `chem_sources`.
 - MYNN's own chem mixing (`mynn_chem_vertmx`) is refused; species mix
   through WRF-Chem's `vertmx` with any boundary-layer scheme.
 - Tile streaming is refused for chem runs.

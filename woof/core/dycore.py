@@ -233,6 +233,22 @@ def _boundary_forced(cfg: RunConfig) -> bool:
                 or getattr(cfg, "nested", False))
 
 
+def geopotential_specified_flag(cfg: RunConfig) -> int:
+    """The ``specified`` argument of the rhs_ph kernels (dycore.cu
+    slow_geopotential, slow_geopotential_faces, slow_geopotential_open):
+    bit 1 is WRF ``specified_bdy`` (:func:`_boundary_forced`); bit 2 is
+    RunConfig.rhs_ph_specified_x_fourth (correct-mode finding FQ17), set
+    only on a forced domain.  WRF's rhs_ph (h_sca_adv_order 5/6) gates the
+    x fourth-order pickup at i = ids+2 / ide-3 on open_xs / open_xe alone,
+    where y's is ``open_ys .or. specified``, so a specified or nested
+    domain's mass columns 2 and nx-3 get no horizontal geopotential
+    advection at all; with the bit they take the fourth-order stencil y
+    takes."""
+    forced = _boundary_forced(cfg)
+    fourth = forced and getattr(cfg, "rhs_ph_specified_x_fourth", False) is True
+    return int(forced) | (2 if fourth else 0)
+
+
 def _omega_ref(state: DomainState, cfg: RunConfig,
                ru: cp.ndarray, rv: cp.ndarray) -> cp.ndarray:
     """Reference eta mass flux Omega (nz+1, ny, nx) at w levels.
@@ -904,7 +920,7 @@ def _launch_slow_geopotential(state: DomainState, cfg: RunConfig,
             state.msft, state.msfu, state.msfv,
             DTYPE(0.25 * rdx), DTYPE(0.25 * rdy),
             np.int32(state.has_msf), np.int32(_boundary_x(cfg)),
-            np.int32(_boundary_y(cfg)), np.int32(_boundary_forced(cfg)),
+            np.int32(_boundary_y(cfg)), np.int32(geopotential_specified_flag(cfg)),
             np.int32(cfg.h_sca_adv_order), np.int32(add_vertical),
             np.int32(state.phb.ndim == 3),
             np.int32(nz), np.int32(ny), np.int32(nx)))
@@ -932,7 +948,7 @@ def _launch_slow_geopotential_faces(state: DomainState, cfg: RunConfig,
             state.msft, state.msfu, state.msfv,
             DTYPE(0.25 * rdx), DTYPE(0.25 * rdy),
             np.int32(state.has_msf), np.int32(_boundary_x(cfg)),
-            np.int32(_boundary_y(cfg)), np.int32(_boundary_forced(cfg)),
+            np.int32(_boundary_y(cfg)), np.int32(geopotential_specified_flag(cfg)),
             np.int32(cfg.h_sca_adv_order), np.int32(state.phb.ndim == 3),
             np.int32(nz), np.int32(ny), np.int32(nx)))
 
@@ -947,7 +963,7 @@ def _launch_open_geopotential(state, cfg, ww, *, add_vertical, mux=None, muy=Non
          state.c1f, state.c2f, state.cfn, state.cfn1, state.msft, state.msfu, state.msfv,
          mux if supplied else state.mup, muy if supplied else state.mup,
          DTYPE(0.25 / cfg.dx), DTYPE(0.25 / cfg.dy), np.int32(state.has_msf),
-         np.int32(_boundary_x(cfg)), np.int32(_boundary_y(cfg)), np.int32(_boundary_forced(cfg)), np.int32(supplied),
+         np.int32(_boundary_x(cfg)), np.int32(_boundary_y(cfg)), np.int32(geopotential_specified_flag(cfg)), np.int32(supplied),
          np.int32(add_vertical), np.int32(cfg.h_sca_adv_order), np.int32(state.phb.ndim == 3),
          np.int32(nz), np.int32(ny), np.int32(nx)))
 
@@ -1293,7 +1309,10 @@ def add_rhs_ph_hadv(state: DomainState, cfg: RunConfig,
         2, nx-3 NOTHING, WRF's 4th-order x pickups are gated on
         ``open_xs``/``open_xe`` ONLY (:1973, :1997), so a specified run
         skips those columns entirely (binding v4.6.1 quirk, transcribed
-        as-is); [3, nx-4] 5th/6th interior (:1937-1938).
+        as-is; RunConfig.rhs_ph_specified_x_fourth, correct-mode finding
+        FQ17 and on by default, gives them y's 4th-order 1/12 pickup:
+        :func:`geopotential_specified_flag`); [3, nx-4] 5th/6th interior
+        (:1937-1938).
 
     Radiative open boundaries with order 5 are not wired (they need WRF's
     boundary-row ph_old upwind terms, :2085-2178); config validation and
@@ -5963,6 +5982,9 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
         # WRF calls chem_driver after solve_em (share/solve_interface.F),
         # i.e. after the whole dynamics and microphysics step and before
         # the clock advances; tiles and nests reach it through this step.
+        if cfg.afwa_diag_opt and cfg.afwa_vis_opt:
+            from woof.core.afwa_diagnostics import capture_chem_dust
+            capture_chem_dust(state, cfg)
         from woof.core.chem_driver import chem_step
         chem_step(state, cfg, cfg.dt)
     if cfg.do_avgflx_em:

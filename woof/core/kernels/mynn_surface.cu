@@ -78,12 +78,16 @@ __device__ __noinline__ real mynn_psih_unstable_full(real z)
     return (psihk + (z * z) * psihc) / (1.0f + z * z);
 }
 
-__device__ __noinline__ real mynn_table(real z, int which)
+// MYNN_PSI_TABLE entries per form: zolf = +-n*0.01 for n = 0..1000.
+#define MYNN_PSI_ROWS 1001
+
+__device__ __noinline__ real mynn_table(real z, int which,
+                                        const real* __restrict__ tab)
 {
     // which: 0 psim stable, 1 psih stable, 2 psim unstable, 3 psih unstable.
     // module_sf_mynn.F:2197-2271 on the psi_init tables (:2051-2084), whose
-    // entries are the full functions at zolf = +-float(n)*0.01, evaluated
-    // here on demand.  nzol = INT(zolf*100.), rzol = zolf*100. - nzol, and
+    // entries are the full functions at zolf = +-float(n)*0.01, read from
+    // the tables mynn_psi_table fills (evaluated on demand without one).  nzol = INT(zolf*100.), rzol = zolf*100. - nzol, and
     // tab(n) + rzol*(tab(n+1)-tab(n)) is a rounded product and a rounded
     // sum: gfortran on x86-64 has no FMA, so neither may this.  (Before
     // lane/verify-mynn-sfclay-wrf461 the interpolation was one __fmaf_rn,
@@ -103,7 +107,13 @@ __device__ __noinline__ real mynn_table(real z, int which)
     real z0 = sign * __fmul_rn((real)index, 0.01f);
     real z1 = sign * __fmul_rn((real)(index + 1), 0.01f);
     real f0, f1;
-    if (which == 0) {
+    if (tab != nullptr && index >= 0) {
+        // WRF's psi_init tables (:2051-2084), filled once per module by
+        // mynn_psi_table below from the same full forms at the same zolf
+        // words, so each entry is the word the on-demand call returns.
+        const real* row = tab + which * MYNN_PSI_ROWS + index;
+        f0 = row[0]; f1 = row[1];
+    } else if (which == 0) {
         f0 = mynn_psim_stable_full(z0); f1 = mynn_psim_stable_full(z1);
     } else if (which == 1) {
         f0 = mynn_psih_stable_full(z0); f1 = mynn_psih_stable_full(z1);
@@ -115,14 +125,31 @@ __device__ __noinline__ real mynn_table(real z, int which)
     return __fadd_rn(f0, __fmul_rn(fraction, __fsub_rn(f1, f0)));
 }
 
-__device__ __forceinline__ real mynn_psim_stable(real z)
-{ return mynn_table(z, 0); }
-__device__ __forceinline__ real mynn_psih_stable(real z)
-{ return mynn_table(z, 1); }
-__device__ __forceinline__ real mynn_psim_unstable(real z)
-{ return mynn_table(z, 2); }
-__device__ __forceinline__ real mynn_psih_unstable(real z)
-{ return mynn_table(z, 3); }
+// The table travels as ``psi_tab``, which every caller has in scope; a null
+// table (a probe calling mynn_zolri directly) evaluates the full forms on
+// demand, which return the same words.
+#define mynn_psim_stable(z) mynn_table((z), 0, psi_tab)
+#define mynn_psih_stable(z) mynn_table((z), 1, psi_tab)
+#define mynn_psim_unstable(z) mynn_table((z), 2, psi_tab)
+#define mynn_psih_unstable(z) mynn_table((z), 3, psi_tab)
+
+// The four psi tables, filled once per loaded module (woof.core.mynn_sfclay
+// launches it before mynn_surface_column).  Entry n of form ``which`` is the
+// full form at zolf = sign*(n*0.01f), the zolf word mynn_table evaluates.
+extern "C" __global__ void mynn_psi_table(real* __restrict__ psi_tab)
+{
+    int t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= 4 * MYNN_PSI_ROWS) return;
+    int which = t / MYNN_PSI_ROWS, index = t % MYNN_PSI_ROWS;
+    real sign = which >= 2 ? -1.0f : 1.0f;
+    real z = sign * __fmul_rn((real)index, 0.01f);
+    real f;
+    if (which == 0) f = mynn_psim_stable_full(z);
+    else if (which == 1) f = mynn_psih_stable_full(z);
+    else if (which == 2) f = mynn_psim_unstable_full(z);
+    else f = mynn_psih_unstable_full(z);
+    psi_tab[t] = f;
+}
 
 __device__ __noinline__ real mynn_li_etal_2010(
     real rib, real zaz0, real z0zt)
@@ -152,7 +179,8 @@ __device__ __noinline__ real mynn_li_etal_2010(
 }
 
 __device__ __noinline__ real mynn_zolrib(
-    real ri, real za, real z0, real zt, real logz0, real logzt, real zol1)
+    real ri, real za, real z0, real zt, real logz0, real logzt, real zol1,
+    const real* __restrict__ psi_tab = nullptr)
 {
     if (zol1 * ri < 0.0f) zol1 = 0.0f;
     real zolold = ri < 0.0f ? -99999.0f : 99999.0f;
@@ -196,7 +224,8 @@ __device__ __noinline__ real mynn_zolrib(
 // operations are pinned unfused so the 0.01 bracket test in zolri sees the
 // rounding gfortran gives the fork source.
 __device__ __noinline__ real mynn_zolri2(
-    real &zol2, real ri2, real za, real z0, real zt)
+    real &zol2, real ri2, real za, real z0, real zt,
+    const real* __restrict__ psi_tab = nullptr)
 {
     if (zol2 * ri2 < 0.0f) zol2 = 0.0f;
     // A non-finite secant iterate must not reach the table's integer index.
@@ -234,15 +263,16 @@ __device__ __noinline__ real mynn_zolri2(
 // first guess the bracket starts at least 0.02 wide, so the body always
 // runs, and the give-up value is the defined initial value regardless.
 __device__ __noinline__ real mynn_zolri(
-    real ri, real za, real z0, real zt, real zol1)
+    real ri, real za, real z0, real zt, real zol1,
+    const real* __restrict__ psi_tab = nullptr)
 {
     real giveup = ri < 0.0f ? __fmul_rn(ri, 5.0f) : __fmul_rn(ri, 8.0f);
     real x1, x2;
     if (ri < 0.0f) { x1 = __fsub_rn(zol1, 0.02f); x2 = 0.0f; }
     else           { x1 = 0.0f; x2 = __fadd_rn(zol1, 0.02f); }
     real result = giveup;
-    real fx1 = mynn_zolri2(x1, ri, za, z0, zt);
-    real fx2 = mynn_zolri2(x2, ri, za, z0, zt);
+    real fx1 = mynn_zolri2(x1, ri, za, z0, zt, psi_tab);
+    real fx2 = mynn_zolri2(x2, ri, za, z0, zt, psi_tab);
     if (!isfinite(fx1) || !isfinite(fx2)) return giveup;
     int n = 0;
     while (fabsf(__fsub_rn(x1, x2)) > 0.01f && n < 5) {
@@ -250,12 +280,12 @@ __device__ __noinline__ real mynn_zolri(
         if (denom == 0.0f) return giveup;
         if (fabsf(fx2) < fabsf(fx1)) {
             x1 = __fsub_rn(x1, __fmul_rn(fx1 / denom, __fsub_rn(x2, x1)));
-            fx1 = mynn_zolri2(x1, ri, za, z0, zt);
+            fx1 = mynn_zolri2(x1, ri, za, z0, zt, psi_tab);
             result = x1;
             if (!isfinite(fx1)) return giveup;
         } else {
             x2 = __fsub_rn(x2, __fmul_rn(fx2 / denom, __fsub_rn(x2, x1)));
-            fx2 = mynn_zolri2(x2, ri, za, z0, zt);
+            fx2 = mynn_zolri2(x2, ri, za, z0, zt, psi_tab);
             result = x2;
             if (!isfinite(fx2)) return giveup;
         }
@@ -424,6 +454,7 @@ void mynn_surface_column(
 #ifdef OCEAN_WAVE_ROUGHNESS
     const real* __restrict__ ocean_z0,
 #endif
+    const real* __restrict__ psi_tab,
     real dx, int itimestep, int isfflx, int isftcflx, int n)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -560,9 +591,9 @@ void mynn_surface_column(
             zol = fminf(fmaxf(zol, 0.0f), zol_cap);
         }
 #ifdef MYNN_SFCLAY_GSL_WRF39
-        zol = fminf(fmaxf(mynn_zolri(br, za, z0, zt, zol), 0.0f), zol_cap);
+        zol = fminf(fmaxf(mynn_zolri(br, za, z0, zt, zol, psi_tab), 0.0f), zol_cap);
 #else
-        zol = fminf(fmaxf(mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol),
+        zol = fminf(fmaxf(mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol, psi_tab),
                            0.0f), zol_cap);
 #endif
         real zolzt = zol * zt / za, zolz0 = zol * z0 / za;
@@ -600,9 +631,9 @@ void mynn_surface_column(
             zol = fminf(fmaxf(zol, -zol_cap), 0.0f);
         }
 #ifdef MYNN_SFCLAY_GSL_WRF39
-        zol = fminf(fmaxf(mynn_zolri(br, za, z0, zt, zol), -zol_cap), 0.0f);
+        zol = fminf(fmaxf(mynn_zolri(br, za, z0, zt, zol, psi_tab), -zol_cap), 0.0f);
 #else
-        zol = fminf(fmaxf(mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol),
+        zol = fminf(fmaxf(mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol, psi_tab),
                            -zol_cap), 0.0f);
 #endif
         real zolzt = zol * zt / za, zolz0 = zol * z0 / za;

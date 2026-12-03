@@ -875,6 +875,10 @@ void slow_geopotential_open(real* rph_t,const real* ww,const real* w,
     int mapped,int open_x,int open_y,int specified,int supplied,int add_vertical,int order,int base3d,
     int nz,int ny,int nx)
 {
+    // specified bit 2: RunConfig.rhs_ph_specified_x_fourth (correct-mode
+    // FQ17): x columns ids+2/ide-3 take the fourth-order pickup y has.
+    int x_fourth = (specified >> 1) & 1;
+    specified &= 1;
     size_t tid=(size_t)blockIdx.x*blockDim.x+threadIdx.x,st=(size_t)ny*nx;
     if(tid>=(size_t)nz*st)return;
     int k=int(tid/st)+1;size_t c=tid-(size_t)(k-1)*st,ix=(size_t)k*st+c;
@@ -901,7 +905,8 @@ void slow_geopotential_open(real* rph_t,const real* ww,const real* w,
         if(pass==2 && !(specified_x4 && (pos==1 || pos==length-2)))continue;
         if(boundary&&(pos==0||pos==length-1) && !specified_x4)continue;
         // Native sixth-order x pickup tests open_x, without specified.
-        if (specified && axis && order >= 5 && (pos == 2 || pos == length-3)) continue;
+        // (unless the FQ17 key gives it the y axis's fourth order).
+        if (specified && !x_fourth && axis && order >= 5 && (pos == 2 || pos == length-3)) continue;
         int stencil=(order<=2 || pass==2 ||
                      (boundary&&!specified_x4&&(pos==1||pos==length-2)))?2:
                     ((order<=4 || (boundary&&(pos==2||pos==length-3)))?4:6);
@@ -993,6 +998,10 @@ void slow_geopotential(real* __restrict__ rph_t,
                        int specified, int order, int add_vertical,
                        int base3d, int nz, int ny, int nx)
 {
+    // specified bit 2: RunConfig.rhs_ph_specified_x_fourth (correct-mode
+    // FQ17): x columns ids+2/ide-3 take the fourth-order pickup y has.
+    int x_fourth = (specified >> 1) & 1;
+    specified &= 1;
 #if GPUWM_WRF_EXACT_C_BIGSTEP
     size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     size_t st = (size_t)ny * nx;
@@ -1034,7 +1043,7 @@ void slow_geopotential(real* __restrict__ rph_t,
         if (boundary && (pos == 0 || pos == length - 1)) continue;
         if (order != 2 && specified && (pos < 3 || pos >= length - 3)) {
             if (pos == 1 || pos == length - 2) stencil = 2;
-            else if (!axis && (pos == 2 || pos == length - 3)) stencil = 4;
+            else if ((!axis || x_fourth) && (pos == 2 || pos == length - 3)) stencil = 4;
             else continue;
         }
         real face0 = axis ? fcx_value(i, j, k, st, ny, nx, u, mup, mub2d, c1f, c2f, msfu, has_msf, top, cfn, cfn1)
@@ -1261,6 +1270,16 @@ void slow_geopotential(real* __restrict__ rph_t,
                                           mub2d, c1f, c2f, msfu, has_msf,
                                           top, cfn, cfn1), d1);
                 hx = rn_mul(quarter_rdx, rn_add(f1, f0));
+            } else if (x_fourth && (i == 2 || i == nx - 3)) {
+                real csx = rn_add(fcx_value(i, j, k, st, ny, nx, u, mup, mub2d,
+                                            c1f, c2f, msfu, has_msf,
+                                            top, cfn, cfn1),
+                                  fcx_value(i + 1, j, k, st, ny, nx, u, mup,
+                                            mub2d, c1f, c2f, msfu, has_msf,
+                                            top, cfn, cfn1));
+                real diff = centered_x(i, j, k, st, nx, php, phb,
+                                       base3d, 8.0f, -1.0f, 0.0f, 12.0f);
+                hx = rn_mul(rn_mul(quarter_rdx, csx), diff);
             } else {
                 hx = 0.0f;
             }
@@ -1356,6 +1375,10 @@ void slow_geopotential_faces(real* __restrict__ rph_t,
                              int specified, int order, int base3d,
                              int nz, int ny, int nx)
 {
+    // specified bit 2: RunConfig.rhs_ph_specified_x_fourth (correct-mode
+    // FQ17): x columns ids+2/ide-3 take the fourth-order pickup y has.
+    int x_fourth = (specified >> 1) & 1;
+    specified &= 1;
     size_t tid = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     size_t st = (size_t)ny * nx;
     if (tid >= (size_t)nz * st) return;
@@ -1513,6 +1536,17 @@ void slow_geopotential_faces(real* __restrict__ rph_t,
                                      c1f, c2f, msfu, has_msf,
                                      top, cfn, cfn1), d1);
                 hx = rn_mul(quarter_rdx, rn_add(f1, f0));
+            } else if (x_fourth && (i == 2 || i == nx - 3)) {
+                real csx = rn_add(
+                    supplied_fcx_value(i, j, k, ny, nx, u, mux,
+                                       c1f, c2f, msfu, has_msf,
+                                       top, cfn, cfn1),
+                    supplied_fcx_value(i + 1, j, k, ny, nx, u, mux,
+                                       c1f, c2f, msfu, has_msf,
+                                       top, cfn, cfn1));
+                real diff = centered_x(i, j, k, st, nx, php, phb,
+                                       base3d, 8.0f, -1.0f, 0.0f, 12.0f);
+                hx = rn_mul(rn_mul(quarter_rdx, csx), diff);
             } else {
                 hx = 0.0f;
             }

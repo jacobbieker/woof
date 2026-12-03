@@ -8255,9 +8255,9 @@ def scratch_slot_registry(cfg: RunConfig, *,
                 mp_thompson_aero_ngten=m,
             )
     if cfg.mp_physics == 56:
-        from woof.core.ntu import PRECIPITATION_SLOTS, WORK_VOLUMES
+        from woof.core.ntu import PRECIPITATION_SLOTS, version_of, work_volumes
         slots.update(ntu_theta=m, ntu_pii=m, ntu_dz=m, ntu_z8w=fl,
-                     ntu_workspace=(WORK_VOLUMES, *m), refl_10cm=m)
+                     ntu_workspace=(work_volumes(version_of(cfg)), *m), refl_10cm=m)
         slots.update({name: s2 for name in PRECIPITATION_SLOTS})
     if cfg.mp_physics == 9:
         # milbrandt2.py::apply -- the WRF prep pair, the thirteen scratch

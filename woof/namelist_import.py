@@ -197,6 +197,9 @@ WRF_RELEASE_GENERATIONS = (
     # mp_physics = 27: WRF 4.8.1 loads and stores every rainy level in the
     # UDM rain fall (P10); 4.8.0 runs the 4.8.0 statements alone.
     ("udm_version", (4, 8, 1), "wrf_480"),
+    # mp_physics = 56: WRF 4.8.1 calls LOG_GAMMA for NTU's own GAMLN and
+    # writes DBZM (P9); 4.8.0 runs the 4.8.0 statement order alone.
+    ("ntu_version", (4, 8, 1), "wrf_480"),
     ("noahmp_snow_age", (4, 7), "wrf_461"),
     # cu_physics=3: WRF 4.8 replaced GFDRV with Grell-Freitas-Li.
     ("cu_gf_version", (4, 8), "wrf_461"),
@@ -223,6 +226,9 @@ WRF_RELEASE_GENERATIONS = (
     # mp_physics = 26: WRF 4.8.1's mass-limited WDM7 rain fall and wet-growth
     # density switch (P11); 4.6.1 through 4.8.0 ship one module_mp_wdm7.F.
     ("wdm7_version", (4, 8, 1), "wrf_461"),
+    # chem_opt > 0: WRF 4.8.0's chem_prep hands chem the dry density 1/alt
+    # (C1, chem/module_chem_utilities.F); 4.6.1 and 4.7.1 the moist one.
+    ("chem_prep_version", (4, 8), "wrf_471"),
     # bl_pbl_physics = 11: WRF 4.8.1's revised Shin-Hong stratocumulus-top
     # search and velocity scales (P5b); 4.8.0 runs the 4.8.0 rewrite.
     ("shinhong_version", (4, 8, 1), "wrf_480"),

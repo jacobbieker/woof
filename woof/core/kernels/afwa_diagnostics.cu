@@ -198,7 +198,7 @@ extern "C" __global__ void afwa_visibility(
  const float* t,const float* p,const float* q,const float* z,const float* u,const float* v,
  const float* ht,const float* qr,const float* qs,const float* qg,const float* rho,
  const float* psfc,const float* t2,const float* q2,const float* pwat,
- float* vis,float* dust,float* alpha,int nz,int n) {
+ float* vis,float* dust,float* alpha,int nz,int n,const float* dmix,int has_dust) {
  int c=blockIdx.x*blockDim.x+threadIdx.x;if(c>=n)return;
  float wind=-999.0f;
  for(int k=0;k<nz;++k){size_t x=(size_t)k*n+c;
@@ -213,15 +213,28 @@ extern "C" __global__ void afwa_visibility(
  float br=1.1f*af_pow(1000.0f*rho[c]*(qr[c]+qg[c]),.75f);
  float bs=10.36f*af_pow(1000.0f*rho[c]*qs[c],.78f);
  float ext=(br+bs)/1000.0f,rh=af_rh(psfc[c],t2[c],q2[c]);
+ // WRF_CHEM=1 (module_diag_afwa.F:424-433, 2075-2078): dustc(d) =
+ // chem(k_start,p_dust_d)*rho(k_start) in ug m-3 from the five GOCART dust
+ // bins (ug kg-1) the step saw before chem_driver; dmix holds them (5,n).
+ // has_dust = 0 is a WRF_CHEM = 0 build's dustc = 0: every sum below is then exact zero.
+ // Rounded intrinsics: gfortran's sum has no contraction; this unit is FMA-on.
+ float dext=0.0f;
+ if(has_dust){
+  dext=__fadd_rn(dext,__fmul_rn(1.470E-6f,__fmul_rn(dmix[c],rho[c])));
+  dext=__fadd_rn(dext,__fmul_rn(7.877E-7f,__fmul_rn(dmix[(size_t)n+c],rho[c])));
+  dext=__fadd_rn(dext,__fmul_rn(4.623E-7f,__fmul_rn(dmix[(size_t)2*n+c],rho[c])));
+  dext=__fadd_rn(dext,__fmul_rn(2.429E-7f,__fmul_rn(dmix[(size_t)3*n+c],rho[c])));
+  dext=__fadd_rn(dext,__fmul_rn(1.387E-7f,__fmul_rn(dmix[(size_t)4*n+c],rho[c])));
+ }
  float haze=999999.0f,ah=3.6f;
  if(q2[c]>0.0f){
   haze=1500.0f*(105.0f-rh)*(5.0f/fminf(1000.0f*q2[c],5.0f));
   ah=0.1f+pwat[c]/25.0f+wind/3.0f+(100.0f-rh)/10.0f+1.0f/(1000.0f*q2[c]);ah=fminf(ah,3.6f);
  }
+ ext=__fadd_rn(ext,dext);
  float hydro=ext>0.0f?fminf(3.912f/ext,999999.0f):999999.0f;
  if(hydro<haze){vis[c]=hydro;alpha[c]=3.6f;}else{vis[c]=haze;alpha[c]=ah;}
- // This engine's WRF_CHEM=0 path has the native five dust bins equal to zero.
- dust[c]=999999.0f;
+ dust[c]=dext>0.0f?fminf(3.912f/dext,999999.0f):999999.0f;
 }
 
 // WRF f52c197e module_diag_afwa.F:160-181. NaNs deliberately retain

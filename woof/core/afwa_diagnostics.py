@@ -1,4 +1,5 @@
 """Native AFWA base and thermal indices on resident CUDA columns."""
+from functools import lru_cache
 import numpy as np
 BASE_HISTORY={k:(k.upper(),u,d) for k,u,d in (
  ('afwa_mslp','Pa','AFWA Diagnostic: Mean sea level pressure'),
@@ -63,8 +64,46 @@ PACKAGES=dict(afwa_diag_opt=BASE_HISTORY,afwa_therm_opt=THERMAL_HISTORY,
               afwa_radar_opt=RADAR_HISTORY,afwa_vis_opt=VIS_HISTORY,afwa_icing_opt=ICING_HISTORY,afwa_buoy_opt=BUOY_HISTORY,afwa_severe_opt=SEVERE_HISTORY)
 HISTORY={k:v for fields in PACKAGES.values() for k,v in fields.items()}
 PERSISTENT=(*HISTORY,'afwa_precip',*ICING_RAW,*SEVERE_STATE)
-WORK=('afwa_rho','afwa_dz','afwa_t1','afwa_z1','afwa_zero',
+WORK=('afwa_rho','afwa_dz','afwa_t1','afwa_z1','afwa_zero','afwa_dust_mix',
       'afwa_temperature','afwa_z','afwa_u','afwa_v','afwa_ze','afwa_theta','afwa_bad_status',*BUOY_WORK,*SEVERE_WORK)
+# WRF-Chem's five GOCART dust bins, the dustc carrier of vis_diagnostics
+# (module_diag_afwa.F:424-433).  A chem table without them is WRF_CHEM=0's
+# dustc = 0, which woof refuses for visibility (woof/afwa_config.py).
+DUST_ROWS=tuple(f'dust_{d}' for d in range(1,6))
+def dust_rows(cfg):
+    """The five dust row names when ``cfg``'s chem table carries all of them, else ()."""
+    return _dust_rows(getattr(cfg,'chem_sets',''),getattr(cfg,'chem_sources',''))
+@lru_cache(maxsize=8)
+def _dust_rows(sets,sources):
+    if not sets:return ()
+    from woof.chem_table import load
+    from types import SimpleNamespace
+    table=load(SimpleNamespace(chem_sets=sets,chem_sources=sources))
+    names={r.name for r in table.rows} if table is not None else set()
+    return DUST_ROWS if set(DUST_ROWS)<=names else ()
+def capture_chem_dust(state,cfg):
+    """Copy the lowest level of the five dust bins before chem_step.
+
+    WRF calls diagnostics_driver from solve_em (after_all_rk_steps) and
+    chem_driver afterwards (share/solve_interface.F), so AFWA visibility
+    reads the dust the dynamics left, before this step's emission,
+    settling and deposition.  woof's chem_step runs before the AFWA update,
+    so the bins are snapshotted here.
+    """
+    if not (cfg.afwa_diag_opt and cfg.afwa_vis_opt):return
+    rows=dust_rows(cfg)
+    if not rows:return
+    from woof.chem_table import state_attr
+    out=state.existing_scratch('afwa_dust_mix')
+    for d,name in enumerate(rows):out[d]=getattr(state,state_attr(name))[0]
+def _dust_attached(state,cfg):
+    """True when the carrier holds this step's dust: a chem table with the
+    five bins must come with its chem state, or the carrier would be zero."""
+    if not dust_rows(cfg):return False
+    if getattr(state,'chem',None) is None:
+        raise RuntimeError('AFWA visibility expects the chem state that carries dust_1..dust_5; '
+                           'this domain state has none, so AFWA_VIS would silently omit dust')
+    return True
 def needs_profile(cfg):
     return bool(cfg.afwa_severe_opt or cfg.afwa_buoy_opt or cfg.afwa_ptype_opt or cfg.afwa_radar_opt or cfg.afwa_vil_opt or cfg.afwa_vis_opt or (cfg.afwa_icing_opt and icing_option(cfg)))
 def active_history(cfg):
@@ -92,6 +131,7 @@ def scratch_shapes(cfg):
         result.update(uh_diag_col=plane,uh_diag_use=plane)
     if cfg.afwa_icing_opt:result.update({k:(cfg.nz,*plane) for k in ICING_RAW})
     if cfg.afwa_radar_opt or cfg.afwa_vil_opt:result['afwa_ze']=(cfg.nz,*plane)
+    if cfg.afwa_vis_opt and dust_rows(cfg):result['afwa_dust_mix']=(len(DUST_ROWS),*plane)
     return result
 
 def capture_atmosphere(state,cfg,atmosphere):
@@ -213,7 +253,8 @@ def update(state,cfg):
         get_kernel('afwa_diagnostics','afwa_visibility')(*launch,
             (s('afwa_temperature'),state.p,state.qv,s('afwa_z'),s('afwa_u'),s('afwa_v'),state.ht,
              state.qr,state.qs,state.qg,s('afwa_rho'),fields['psfc'],fields['t2'],fields['q2'],
-             s('afwa_pwat'),*(s(k) for k in VIS_HISTORY),i32(cfg.nz),i32(n)))
+             s('afwa_pwat'),*(s(k) for k in VIS_HISTORY),i32(cfg.nz),i32(n),
+             *((s('afwa_dust_mix'),i32(1)) if _dust_attached(state,cfg) else (z,i32(0)))))
 
     if due and cfg.afwa_buoy_opt:
         launch_buoyancy((s('afwa_temperature'),state.p,state.qv,s('afwa_z'),state.ht,

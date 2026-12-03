@@ -377,7 +377,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 494,
+**Which keys a `[[domain]]` table may override.** Exactly these 495,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -411,41 +411,42 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     thompson_lamc_updated_rc  noah_land_ice_rain_runoff
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
-    eps_deng_w_factor  woof_quirk_corrections  mynn_sfclay_psih_zolzt
-    urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
-    obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
-    obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
-    kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
-    convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
-    bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
-    wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat  diff_6th_factor  epssm
-    spec_exp  mp_physics  moist  moist_cq  nest_microphysics_transition  spp_conv
-    spp_pbl  km_opt  bl_pbl_physics  sf_sfclay_physics  c_s  c_k  tke_adv_opt
-    sfs_opt  m_opt  tke_mix2_off  tke_mix6_off  moist_mix6_off  diff_6th_factor2
-    diff_6th_opt  mix_isotropic  mix_upper_bound  isfflx  tke_heat_flux
-    tke_drag_coefficient  tke_upper_bound  diff_6th_slopeopt  diff_6th_thresh
-    dampcoef  zdamp  emdiv  smdiv  khdif  kvdif  diff_opt  mix_full_fields
-    h_sca_adv_order  moist_adv_opt  tracer_opt  tracer_adv_opt  tracer_mix2_off
-    tracer_mix6_off  tracer_pblmix  dm_has_traj  trajectory_input  v_sca_adv_order
-    v_mom_adv_order  h_mom_adv_order  rk_ord  momentum_adv_opt  tke_budget
-    sase_flux_diag  hmix_k_diag  surface_energy_diag  rrtmg_spectral_output
-    radtran_wavelengths  radtran_interval_s  radtran_umu  radtran_phi
-    radtran_mol_abs_param  radtran_solver  radtran_streams  radtran_pseudospherical
-    cu_rad_feedback  radtran_aerosol  multi_perturb  pert_farms  pert_farms_albedo
-    pert_farms_aod  pert_farms_angexp  pert_farms_aerasy  pert_farms_qv
-    pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv  pert_deng_qc  pert_deng_t
-    pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc  pert_thom_qi  pert_thom_qs
-    pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t  spdt  pert_mynn
-    pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke  pert_noah  pert_noah_qv
-    pert_noah_t  pert_noah_smois  pert_noah_tslb  inflow_perturbation
-    inflow_perturbation_seed  inflow_perturbation_amplitude_scale
-    inflow_perturbation_faces  target_cfl  target_hcfl  max_step_increase_pct
-    starting_time_step  starting_time_step_den  max_time_step  max_time_step_den
-    min_time_step  min_time_step_den  min_time_step_sound  slope_rad  topo_shading
-    mosaic_urban_canopy  sf_lake_physics  use_lakedepth  lakedepth_default
-    lake_min_elev  lake_state_source  lake_state_path  lake_state_accept_licence
-    topo_wind  gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor
-    gwd_if_nonhyd  wind_farm_scheme  wind_farm_table  wind_farm_max_dx_m  wind_farms
+    eps_deng_w_factor  rhs_ph_specified_x_fourth  woof_quirk_corrections
+    mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
+    obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
+    obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
+    obstacle_roof_temperature  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim
+    cu_diag  convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt
+    radt_minutes  bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics
+    ra_rrtmg_variant  wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat
+    diff_6th_factor  epssm  spec_exp  mp_physics  moist  moist_cq
+    nest_microphysics_transition  spp_conv  spp_pbl  km_opt  bl_pbl_physics
+    sf_sfclay_physics  c_s  c_k  tke_adv_opt  sfs_opt  m_opt  tke_mix2_off
+    tke_mix6_off  moist_mix6_off  diff_6th_factor2  diff_6th_opt  mix_isotropic
+    mix_upper_bound  isfflx  tke_heat_flux  tke_drag_coefficient  tke_upper_bound
+    diff_6th_slopeopt  diff_6th_thresh  dampcoef  zdamp  emdiv  smdiv  khdif  kvdif
+    diff_opt  mix_full_fields  h_sca_adv_order  moist_adv_opt  tracer_opt
+    tracer_adv_opt  tracer_mix2_off  tracer_mix6_off  tracer_pblmix  dm_has_traj
+    trajectory_input  v_sca_adv_order  v_mom_adv_order  h_mom_adv_order  rk_ord
+    momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
+    rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
+    radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
+    radtran_pseudospherical  cu_rad_feedback  radtran_aerosol  multi_perturb
+    pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
+    pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
+    pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv
+    pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv
+    pert_cld3_t  spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t
+    pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois
+    pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
+    inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
+    target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
+    max_time_step  max_time_step_den  min_time_step  min_time_step_den
+    min_time_step_sound  slope_rad  topo_shading  mosaic_urban_canopy
+    sf_lake_physics  use_lakedepth  lakedepth_default  lake_min_elev
+    lake_state_source  lake_state_path  lake_state_accept_licence  topo_wind
+    gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor  gwd_if_nonhyd
+    wind_farm_scheme  wind_farm_table  wind_farm_max_dx_m  wind_farms
     windfarm_tke_factor  windfarm_ij  windfarm_wake_model  windfarm_overlap_method
     windfarm_deg  windfarm_induction  windfarm_fitch_version  windturbines_spec
     td_turbgridid  td_hubheight  td_diameter  td_stdthrcoef  td_cutinspeed
@@ -671,6 +672,20 @@ WRF-Solar EPS's Deng hook (`multi_perturb = 1`, `pert_deng`,
 reads. With `true` the Add reads `pert_deng_w`; off, and in exact mode, it
 is WRF's word for word. It is not a WRF namelist key; set it in the TOML.
 
+`rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
+to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
+a specified or nested domain, per domain on the same terms. WRF starts the
+sixth-order x loop at `ids+3` there and adds the fourth-order pickup at
+`ids+2`/`ide-3` only under `open_xs`/`open_xe`, while the y pickup tests
+`open_ys .or. specified`, so x mass columns 2 and `nx-3` get no x-direction
+geopotential advection. With a fast flow across a nest's west boundary
+that column drives a growing 2-dz u/phi mode in the relaxation zone (a
+10 m nest under a 52 m/s jet: unstable at dt 0.1 s with WRF's form, stable
+with the correction; docs/dev/URBAN-LES-SPEED.md). With `true` those
+columns take the y axis's fourth-order stencil; off, and in exact mode,
+they are WRF's word for word. It is not a WRF namelist key; set it in the
+TOML.
+
 `thompson_lamc_updated_rc` (default `true`; finding FQ7) is a correction to
 the aerosol-aware Thompson's cloud-water balance (`mp_physics = 28` or `38`,
 every `thompson_version`), per domain on the same terms. WRF's
@@ -774,7 +789,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`cu_physics = 1`, `10` or `11`), `diff_metrics_seam_slope = true`
   (where WRF's mixing package runs on a periodic axis),
   `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested)
-  and `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`).
+  `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`) and
+  `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
+  specified or nested).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -838,6 +855,30 @@ above a wall get log-law wall stress with roughness `obstacle_wall_z0` m
 there), on the global grid, and in a moving frame (`umove`, `vmove`). With `obstacle_opt = 0`, or a product
 with no buildings, no obstacle code runs.
 
+`obstacle_opt = 2` is `1` plus chem kept out of the buildings. At the end
+of every chem step, each solid cell's chem goes back to the open cells
+beside it (west, east, south, north, above, below), all with the same
+mixing-ratio increment. A cell with no open neighbour, inside a block,
+sends its chem to the roof air above it. The move conserves mass; its
+float32 rounding goes to the chem ledger's `transport` bucket. Emissions
+that land under a footprint, and tracer that sub-grid diffusion carries
+through a wall, therefore end up in the street or roof air. The option
+needs `chem_sets`, and it masks transported chem rows only, not
+prescribed rows, theta, moisture or TKE. A block's whole interior goes
+into the single roof cell above each of its columns, so after the first
+step that cell can hold several layers' worth of chem. Start runs with clean
+air inside the buildings if a chemistry scheme is sensitive to spikes. A building that reaches the model top is refused. The code is
+`woof/core/obstacle_scalars.py`; the synthetic street-canyon check is
+`woof.verify.cases.obstacle_canyon.run_tracer`.
+
+Chem with no PBL scheme (`bl_pbl_physics = 0`) runs under the LES closure
+(`diff_opt = 2`, `km_opt = 2` or `3`). There, the dycore's sub-grid
+diffusion mixes chem in the vertical, and `mixing.vertmx` keeps WRF's
+behaviour with no PBL scheme: `exch_h` is zero, so its diffusivity is the
+1e-6 m2 s-1 floor and it applies deposition at the ground
+(`dry_dep_driver.F:714`). Without a PBL scheme and outside that closure,
+sets that list `mixing.vertmx` are still refused.
+
 `obstacle_heat_opt` (default `0`, woof's own, per domain) lets those
 obstacles exchange sensible heat with the air. With `obstacle_heat_opt = 1`
 every resolved facade is held at `obstacle_wall_temperature` K and every
@@ -845,7 +886,7 @@ resolved roof at `obstacle_roof_temperature` K (each in 150 to 400, set
 only with the option). The fluxes are WRF BEP+BEM's: `flux_wall` (McAdams
 coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
-`obstacle_opt = 1`, and a temperature without it is refused. Off, or with
+`obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
@@ -968,7 +1009,7 @@ wrong answer reported as a success. Put them in `[shared]`.
 | `mp_tend_lim` | `mp_tend_lim` | 10.0 | > 0, K/s | microphysics theta-tendency clamp |
 | `morr_rimed_ice` | `morr_rimed_ice` | 1 (hail) | 0, 1 | Morrison dense ice identity |
 | `wsm6_hail_opt` | `hail_opt` | 0 (graupel) | 0, 1 | WSM6 rimed-ice identity |
-| `ntu_version` | no stock namelist spelling | `"wrf_480"` | `"wrf_480"`, `"wrf_471"` | NTU (`mp_physics = 56`) source generation. `wrf_480` is WRF 4.8.0: the rain-graupel collection ratio is taken after its riming density is set. `wrf_471` reproduces the WRF 4.7.1 transcription, which reads that density before setting it. A namelist imported as WRF 4.7 or older selects `wrf_471`. A generation change is refused on restart; an older header without the key means `wrf_471`. |
+| `ntu_version` | no stock namelist spelling | `"wrf_481"` | `"wrf_481"`, `"wrf_480"`, `"wrf_471"` | NTU (`mp_physics = 56`) source generation. `wrf_481` is WRF 4.8.1: the scheme's own log-gamma (GAMLN) is replaced by the Fortran `LOG_GAMMA` intrinsic, computed as the correctly rounded `lgammaf` that gfortran calls on glibc 2.43 and later, and on history steps `refl_10cm` is the scheme's own DBZM. The new effective-radius outputs stay unwritten, as in WRF, which never sets `has_reqc` for NTU. `wrf_480` is WRF 4.8.0: the rain-graupel collection ratio is taken after its riming density is set. `wrf_471` reproduces the WRF 4.7.1 transcription, which reads that density before setting it. A WRF 4.8.0 namelist imports `wrf_480`; WRF 4.7 or older imports `wrf_471`. A generation change is refused on restart; an older header without the key means `wrf_471`. |
 | `udm_version` | no stock namelist spelling | `"wrf_481"` | `"wrf_481"`, `"wrf_480"`, `"wrf_471"` | UDM (`mp_physics = 27`) source generation. `wrf_481` is WRF 4.8.1: `wrf_480` plus the 4.8.1 rain fall, which loads every level with positive rain and writes every level back after the semi-Lagrangian step (no `qrmin` zeroing). `wrf_480` is WRF 4.8.0: hail deposition joins the ice-nucleation supersaturation budget, and the graupel and hail fall densities are zeroed each substep. `wrf_471` reproduces WRF 4.7.1. A WRF 4.8.0 namelist imports `wrf_480`, older ones `wrf_471`. Import, restart and old-header rules as `ntu_version`. |
 | `wdm7_version` | no stock namelist spelling | `"wrf_481"` | `"wrf_481"`, `"wrf_461"` | WDM7 (`mp_physics = 26`) source generation. `wrf_481` is WRF 4.8.1: the rain fall limits each level's outflow and inflow to the mass and number present, graupel and hail wet growth switch off their ice and snow collection, and the wet-growth constants are 4.8.1's. Each point evaluates its own wet-growth terms, where WRF 4.8.1 reads another point's (finding FQ15). `wrf_461` is the module WRF 4.6.1 through 4.8.0 ship; a namelist from those releases imports it. Absent from a restart header, it reads `wrf_461`. |
 | `ysu_topdown_pblmix` | `ysu_topdown_pblmix` | 1 | 0, 1 | YSU top-down radiation-driven mixing |
@@ -1103,6 +1144,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `diff_metrics_seam_slope` | WRF's mixing package on a periodic axis | FQ12 | the top w level's coordinate slope at a periodic seam is filled like every other column's, not left at zero |
 | `pd_adv_west_courant` | positive-definite transport (`moist_adv_opt = 1`) on a specified or nested domain | FQ13 | the second-order west face forms its Courant number as `ru*dt/dx/mu`, as every other face does, not `(ru/mu)*dt/dx` |
 | `eps_deng_w_factor` | WRF-Solar EPS `pert_deng` with Deng's shallow cumulus (`shcu_physics = 5`) | FQ16 | the Add scales the w Deng reads by `pert_deng_w`, the factor its Remove divides by, not `pert_deng_t` |
+| `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.
@@ -1805,6 +1847,7 @@ chem_conv_tr = 0
 | `dust_opt`, `seas_opt` | 1 GOCART dust (3 AFWA), 1 GOCART sea salt | dust and sea-salt emission |
 | `wetscav_onoff` | -1 (the default when `smoke` is on) | large-scale rain washes species out; 0 turns it off |
 | `chem_conv_tr` | 0 | required with a cumulus scheme on: convective transport is not transcribed and the default 1 is refused |
+| `chem_prep_version` | `"wrf_480"` (default), `"wrf_471"` | which generation of WRF-Chem's `chem_prep` (`chem/module_chem_utilities.F`) fills the air density the chemistry reads. `wrf_480` is WRF v4.8.0 and v4.8.1: `rho` is the dry density `1/alt`. `wrf_471` keeps WRF v4.6.1 and v4.7.1's moist `(1/alt)*(1+qv)`. With `use_theta_m = 1` the temperature comes from the dry theta, `theta_m/(1+Rv/Rd*qv)`, at both values (WRF v4.8.1's form; the older releases' moist-theta temperature is not reproduced). A WRF namelist whose `wrf_reference` predates 4.8 selects `wrf_471`. A flip is refused on restart; older chem headers without the key mean `wrf_471` |
 
 The run then writes `smoke`, `PM2_5_DRY`, `PM10`, `SMOKE_SFC`,
 `SMOKE_COLUMN`, `DUST_SFC`, `AOD5502D` and the species rows to every wrfout,

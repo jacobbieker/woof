@@ -2331,6 +2331,90 @@ def noahmp_lsm_step(
     return census
 
 
+_POST_LSM_KERNELS = {}
+
+_POST_LSM_INPUTS = ("xice", "psfc", "tsk", "cqs2", "chs2", "qsfc", "qfx",
+                    "hfx", "fvegxy", "t2mvxy", "t2mbxy", "q2mvxy", "q2mbxy")
+
+
+def _f32_literal(value) -> str:
+    return repr(float(np.float32(value))) + "f"
+
+
+def _post_lsm_diagnostics_fused(fields, params, vegtyp) -> bool:
+    """:func:`_noahmp_post_lsm_diagnostics`'s T2/Q2 in one launch.
+
+    The same float32 operations, each rounded on its own (no contraction),
+    as the separate CuPy calls; only the ``where`` selections became
+    branches.  TH2 keeps CuPy's own ``power``.  Returns False (and the caller
+    runs the separate calls) for any carrier that is not a C-contiguous
+    float32 plane of the grid's shape.
+    """
+    import cupy as cp
+
+    shape = fields["t2"].shape
+    if (vegtyp.shape != shape or not vegtyp.flags.c_contiguous
+            or any(fields[name].dtype != cp.float32 or fields[name].shape != shape
+                   or not fields[name].flags.c_contiguous
+                   for name in (*_POST_LSM_INPUTS, "t2", "q2", "th2"))):
+        return False
+    identity = params.land_use
+    urban = " || ".join(f"v == {int(category)}"
+                        for category in (identity.isurban, *identity.lcz))
+    key = (cp.cuda.runtime.getDevice(), int(identity.iswater),
+           int(identity.isice), urban)
+    kernel = _POST_LSM_KERNELS.get(key)
+    if kernel is None:
+        from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+        floor = _f32_literal(1.0e-5)
+        source = (r'''__device__ float A(float a,float b){return __fadd_rn(a,b);}
+__device__ float S(float a,float b){return __fsub_rn(a,b);}
+__device__ float M(float a,float b){return __fmul_rn(a,b);}
+__device__ float D(float a,float b){return __fdiv_rn(a,b);}
+extern "C" __global__ void noahmp_post_lsm_t2q2(
+const int* veg,const float* xice,const float* psfc,const float* tsk,
+const float* cqs2,const float* chs2,const float* qsfc,const float* qfx,
+const float* hfx,const float* fveg,const float* t2mv,const float* t2mb,
+const float* q2mv,const float* q2mb,float threshold,int n,
+float* t2,float* q2,float* base){
+int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;
+const int v=veg[c];const float xi=xice[c];
+const bool ice=v==ISICE;
+const bool water_or_full_ice=v==ISWATER||(ice&&xi>=threshold);
+const bool urban=URBAN;
+const bool urban_or_partial_ice=urban||(ice&&xi<threshold);
+float t,q;
+if(water_or_full_ice){
+ const float rho=D(psfc[c],M(287.0f,tsk[c]));
+ q=cqs2[c]<FLOOR?qsfc[c]:S(qsfc[c],D(qfx[c],M(rho,cqs2[c])));
+ t=chs2[c]<FLOOR?tsk[c]:S(tsk[c],D(hfx[c],M(M(rho,1004.5f),chs2[c])));
+}else if(urban_or_partial_ice){
+ t=t2mb[c];q=q2mb[c];
+}else{
+ const float fv=fveg[c];const float bare=S(1.0f,fv);
+ t=A(M(fv,t2mv[c]),M(bare,t2mb[c]));
+ q=A(M(fv,q2mv[c]),M(bare,q2mb[c]));
+}
+t2[c]=t;q2[c]=q;base[c]=D(100000.0f,psfc[c]);
+}'''.replace("ISWATER", str(int(identity.iswater)))
+                  .replace("ISICE", str(int(identity.isice)))
+                  .replace("URBAN", urban).replace("FLOOR", floor))
+        kernel = compile_generated_slab_kernel(source, "noahmp_post_lsm_t2q2")
+        _POST_LSM_KERNELS[key] = kernel
+    n = int(vegtyp.size)
+    base = cp.empty(shape, dtype=cp.float32)
+    if n:
+        threads = 128
+        kernel(((n + threads - 1) // threads,), (threads,),
+               (vegtyp, *(fields[name] for name in _POST_LSM_INPUTS),
+                np.float32(params.xice_threshold), np.int32(n),
+                fields["t2"], fields["q2"], base))
+    cp.multiply(fields["t2"],
+                cp.power(base, np.float32(287.0 / 1004.5)),
+                out=fields["th2"])
+    return True
+
+
 def _noahmp_post_lsm_diagnostics(fields, *,
                                   params: NoahmpRuntimeParameters) -> None:
     """WRF v4.6.1 Noah-MP's post-LSM ``T2/TH2/Q2`` ownership.
@@ -2359,6 +2443,8 @@ def _noahmp_post_lsm_diagnostics(fields, *,
     identity = params.land_use
     vegtyp = fields["ivgtyp"].astype(cp.int32, copy=False)
     xice = fields["xice"]
+    if _post_lsm_diagnostics_fused(fields, params, vegtyp):
+        return
 
     water_or_full_ice = (
         (vegtyp == int(identity.iswater))
@@ -2519,6 +2605,129 @@ def _noahmp_graph_key(fields, layout, ledger, n_land, ny, nx, dt32f, dx32f,
         int(id(ledger)), int(ledger.slots.data.ptr),
         fptrs, lptrs, opts_key,
     )
+
+_CONSTANT_KERNELS = {}
+
+
+def _chunk_constants(m, julian, dt, dx, foln, qc, yearlen):
+    """The chunk's per-call constant columns in one launch.
+
+    ``zeros`` plus the ``julian``/``dt``/``dx``/``foln``/``qc`` float32 and
+    ``yearlen``/``ist``/``ice``/``croptype`` int32 columns that
+    ``cupy.full``/``ones``/``zeros`` built one allocation and one launch
+    each; here they are disjoint views of two carved blocks, filled by one
+    store-only kernel, so every word is the one ``full`` wrote.
+    """
+    import cupy as cp
+    from woof.core.noahmp_slab_libm import carve_slabs
+
+    floats = carve_slabs(m, dict.fromkeys(
+        ("zeros", "julian", "dt", "dx", "foln", "qc"), 1), cp.float32)
+    ints = carve_slabs(m, dict.fromkeys(
+        ("yearlen", "ist", "ice", "croptype"), 1), cp.int32)
+    if m:
+        key = cp.cuda.runtime.getDevice()
+        kernel = _CONSTANT_KERNELS.get(key)
+        if kernel is None:
+            from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+            source = ('extern "C" __global__ void noahmp_chunk_constants('
+                      'int n,float julian,float dt,float dx,float foln,float qc,'
+                      'int yearlen,float* zero,float* o_julian,float* o_dt,'
+                      'float* o_dx,float* o_foln,float* o_qc,int* o_yearlen,'
+                      'int* o_ist,int* o_ice,int* o_croptype){'
+                      'int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;'
+                      'zero[c]=0.0f;o_julian[c]=julian;o_dt[c]=dt;o_dx[c]=dx;'
+                      'o_foln[c]=foln;o_qc[c]=qc;o_yearlen[c]=yearlen;'
+                      'o_ist[c]=1;o_ice[c]=0;o_croptype[c]=0;}')
+            kernel = compile_generated_slab_kernel(source, "noahmp_chunk_constants")
+            _CONSTANT_KERNELS[key] = kernel
+        threads = 128
+        kernel(((m + threads - 1) // threads,), (threads,),
+               (np.int32(m), np.float32(julian), np.float32(dt),
+                np.float32(dx), np.float32(foln), np.float32(qc),
+                np.int32(yearlen), *floats.values(), *ints.values()))
+    return {**floats, **ints}
+
+
+_PROLOGUE_KERNELS = {}
+
+
+def _slab_prologue_fused(fields, sea_ice, *, qv, dz1, p_int0, p_int1,
+                         co2_fraction, o2_fraction):
+    """The slab prologue's elementwise statements in one launch.
+
+    In :func:`_lsm_step_slab`'s order: the sea-ice SH2O/LAI skips
+    (:715-725), then Q_ML, Z_ML, P_ML, FVGMAX, CO2AIR, O2AIR (:729-796) and
+    FICEOLD (:1026-1029).  Each float32 operation is rounded on its own, as
+    the separate CuPy calls round it.  Returns the seven arrays, or None
+    when a carrier is not a C-contiguous float32 (int32 for ISNOWXY) plane
+    of the grid's shape, in which case the caller runs the separate calls.
+    """
+    import cupy as cp
+
+    ny, nx = fields["tsk"].shape
+    plane = (ny, nx)
+    nsoil = fields["sh2o"].shape[0]
+    planes = (qv, dz1, p_int0, p_int1, fields["shdmax"], fields["lai"])
+    stacks = ((fields["sh2o"], nsoil), (fields["snicexy"], NSNOW),
+              (fields["snliqxy"], NSNOW))
+    if (any(a.dtype != cp.float32 or a.shape != plane or not a.flags.c_contiguous
+            for a in planes)
+            or any(a.dtype != cp.float32 or a.shape != (k, ny, nx)
+                   or not a.flags.c_contiguous for a, k in stacks)
+            or fields["isnowxy"].dtype != cp.int32
+            or fields["isnowxy"].shape != plane
+            or not fields["isnowxy"].flags.c_contiguous
+            or sea_ice.dtype != cp.bool_ or sea_ice.shape != plane
+            or not sea_ice.flags.c_contiguous):
+        return None
+    key = (cp.cuda.runtime.getDevice(), nsoil)
+    kernel = _PROLOGUE_KERNELS.get(key)
+    if kernel is None:
+        from woof.core.noahmp_kernel_sources import compile_generated_slab_kernel
+        source = (r'''__device__ float A(float a,float b){return __fadd_rn(a,b);}
+__device__ float M(float a,float b){return __fmul_rn(a,b);}
+__device__ float D(float a,float b){return __fdiv_rn(a,b);}
+extern "C" __global__ void noahmp_slab_prologue(
+const bool* sea_ice,const float* qv,const float* dz1,const float* p0,
+const float* p1,const float* shdmax,const int* isnow,const float* snice,
+const float* snliq,float co2,float o2,int n,float* sh2o,float* lai,
+float* q_ml,float* z_ml,float* p_ml,float* fvgmax,float* co2air,
+float* o2air,float* ficeold){
+int c=blockDim.x*blockIdx.x+threadIdx.x;if(c>=n)return;
+if(sea_ice[c]){
+ for(int k=0;k<NSOIL;k++)sh2o[(long long)k*n+c]=1.0f;
+ lai[c]=LAI_SEA_ICE;
+}
+const float q=qv[c];
+q_ml[c]=D(q,A(1.0f,q));
+z_ml[c]=M(0.5f,dz1[c]);
+const float p=M(A(p1[c],p0[c]),0.5f);
+p_ml[c]=p;
+fvgmax[c]=D(shdmax[c],100.0f);
+co2air[c]=M(co2,p);
+o2air[c]=M(o2,p);
+const int live=isnow[c]+NSNOW;
+for(int k=0;k<NSNOW;k++){
+ const long long at=(long long)k*n+c;
+ ficeold[at]=k>=live?D(snice[at],A(snice[at],snliq[at])):0.0f;
+}
+}'''.replace("NSOIL", str(int(nsoil))).replace("NSNOW", str(int(NSNOW)))
+                  .replace("LAI_SEA_ICE", _f32_literal(0.01)))
+        kernel = compile_generated_slab_kernel(source, "noahmp_slab_prologue")
+        _PROLOGUE_KERNELS[key] = kernel
+    n = ny * nx
+    out = cp.empty((6, ny, nx), dtype=cp.float32)
+    ficeold = cp.empty((NSNOW, ny, nx), dtype=cp.float32)
+    if n:
+        threads = 128
+        kernel(((n + threads - 1) // threads,), (threads,),
+               (sea_ice, qv, dz1, p_int0, p_int1, fields["shdmax"],
+                fields["isnowxy"], fields["snicexy"], fields["snliqxy"],
+                np.float32(co2_fraction), np.float32(o2_fraction),
+                np.int32(n), fields["sh2o"], fields["lai"],
+                *(out[k] for k in range(6)), ficeold))
+    return (*(out[k] for k in range(6)), ficeold)
 
 
 def _lsm_step_slab(
@@ -2854,16 +3063,27 @@ def _lsm_step_slab(
 
     # ---- :715-725, the two CYCLE ILOOP skips -------------------------------
     sea_ice = layout["sea_ice"]
-    fields["sh2o"][...] = cp.where(sea_ice[None], one, fields["sh2o"])
-    fields["lai"][...] = cp.where(sea_ice, np.float32(0.01), fields["lai"])
+    # One launch for the skips, the :729-796 planes and FICEOLD (:1026-1029)
+    # when every carrier is a C-contiguous float32 plane; else the separate
+    # CuPy calls below, which it reproduces word for word.
+    prologue = _slab_prologue_fused(
+        fields, sea_ice, qv=qv, dz1=dz1, p_int0=p_int0, p_int1=p_int1,
+        co2_fraction=co2_fraction, o2_fraction=o2_fraction)
+    if prologue is None:
+        fields["sh2o"][...] = cp.where(sea_ice[None], one, fields["sh2o"])
+        fields["lai"][...] = cp.where(sea_ice, np.float32(0.01), fields["lai"])
 
     # ---- :729-796, 2-D to 1-D, evaluated once for the slab -----------------
-    q_ml = qv / (one + qv)
-    z_ml = half * dz1
-    p_ml = (p_int1 + p_int0) * half
-    fvgmax = fields["shdmax"] / np.float32(100.0)
-    co2air = co2_fraction * p_ml
-    o2air = o2_fraction * p_ml
+    if prologue is None:
+        q_ml = qv / (one + qv)
+        z_ml = half * dz1
+        p_ml = (p_int1 + p_int0) * half
+    else:
+        q_ml, z_ml, p_ml, fvgmax, co2air, o2air, ficeold = prologue
+    if prologue is None:
+        fvgmax = fields["shdmax"] / np.float32(100.0)
+        co2air = co2_fraction * p_ml
+        o2air = o2_fraction * p_ml
 
     soiltyp = layout["soiltyp"]
     vegtyp = layout["vegtyp"]
@@ -2883,11 +3103,12 @@ def _lsm_step_slab(
                           fvgmax).astype(cp.float32)
 
     # ---- :1026-1029, FICEOLD ------------------------------------------------
-    snow_slot = cp.arange(NSNOW, dtype=cp.int32)[:, None, None]
-    live_snow = snow_slot >= (fields["isnowxy"].astype(cp.int32) + NSNOW)
-    snice = fields["snicexy"]
-    ficeold = cp.where(live_snow, snice / (snice + fields["snliqxy"]),
-                       zero32f).astype(cp.float32)
+    if prologue is None:
+        snow_slot = cp.arange(NSNOW, dtype=cp.int32)[:, None, None]
+        live_snow = snow_slot >= (fields["isnowxy"].astype(cp.int32) + NSNOW)
+        snice = fields["snicexy"]
+        ficeold = cp.where(live_snow, snice / (snice + fields["snliqxy"]),
+                           zero32f).astype(cp.float32)
 
     # ---- :1045, the glacier entry point ------------------------------------
     # Glacier columns dispatch to the ported NOAHMP_GLACIER path; the
@@ -3048,7 +3269,9 @@ def _lsm_step_slab(
         chunk["zsoil"] = cp.broadcast_to(zsoil_row[None, :], (m, nsoil))
         chunk["isnow"] = chunk["isnow"].astype(cp.int32)
 
-        zeros = cp.zeros(m, dtype=cp.float32)
+        constants = _chunk_constants(m, julian32, dt32f, dx32f, foln32,
+                                     undefined32, yearlen)
+        zeros = constants.pop("zeros")
         if options.get("opt_irr",0):
             from woof.core.noahmp_irrigation_slab import cropland
             chunk["croplu"]=cropland(chunk["vegtyp"],params.dataset_identifier).astype(cp.int32)
@@ -3057,17 +3280,9 @@ def _lsm_step_slab(
                 # in the crop-season trigger. Other triggers never read them.
                 chunk[name]=chunk[name].astype(cp.int32).astype(cp.float32) if name in chunk else zeros
         if not cadence_on:chunk["acc_ssoil"]=zeros
-        chunk.update({
-            "julian": cp.full(m, julian32, dtype=cp.float32),
-            "dt": cp.full(m, dt32f, dtype=cp.float32),
-            "dx": cp.full(m, dx32f, dtype=cp.float32),
-            "foln": cp.full(m, foln32, dtype=cp.float32),
-            "qc": cp.full(m, undefined32, dtype=cp.float32),
-            "yearlen": cp.full(m, yearlen, dtype=cp.int32),
-            "ist": cp.ones(m, dtype=cp.int32),
-            "ice": cp.zeros(m, dtype=cp.int32),
-            "croptype": chunk["croptype"].astype(cp.int32) if options.get("opt_crop",0) else cp.zeros(m, dtype=cp.int32),
-        })
+        if options.get("opt_crop",0):
+            constants["croptype"] = chunk["croptype"].astype(cp.int32)
+        chunk.update(constants)
         if device_surface:
             from woof.core.noahmp_slab_libm import take_slab_rows
             from woof.core.noahmp_surface_device import active_columns

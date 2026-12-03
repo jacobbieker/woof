@@ -363,6 +363,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # WRF-Solar EPS's Deng w factor (FQ16), on the same terms: a [shared]
     # value reaches the shcu_physics = 5 domains only.
     "eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17), on the same terms: a [shared] value
+    # reaches the h_sca_adv_order = 5 / 6 domains only.
+    "rhs_ph_specified_x_fourth",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4583,6 +4586,14 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         for dom in domain_tables)
     # WRF-Solar EPS's Deng w factor is read only where Deng runs
     # (shcu_physics = 5), on the same terms.
+    # rhs_ph's forced x pickup is read only under the sixth-order branch
+    # (h_sca_adv_order = 5 or 6), on the same terms.
+    tree_runs_rhs_ph_sixth = any(
+        physics_mode.settings.get(
+            "h_sca_adv_order",
+            dom.get("h_sca_adv_order",
+                    shared.get("h_sca_adv_order", RunConfig.h_sca_adv_order))) in (5, 6)
+        for dom in domain_tables)
     tree_runs_deng = any(
         physics_mode.settings.get(
             "shcu_physics",
@@ -5252,6 +5263,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("shcu_physics", RunConfig.shcu_physics) != 5
                 and "eps_deng_w_factor" not in dom):
             kw["eps_deng_w_factor"] = False
+        if (tree_runs_rhs_ph_sixth
+                and kw.get("h_sca_adv_order", RunConfig.h_sca_adv_order) not in (5, 6)
+                and "rhs_ph_specified_x_fourth" not in dom):
+            kw["rhs_ph_specified_x_fourth"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -6632,6 +6647,7 @@ def _public_config_value(value):
                                   ("diffusion_generation", "wrf_471"),
                                   ("boulac_generation", "wrf_471"),
                                   ("fogdes_version", "wrf_471"),
+                                  ("chem_prep_version", "wrf_471"),
                                   ("ruc_generation", "wrf_471")):
                 if run_document.get(name, default) == default:
                     run_document.pop(name, None)
@@ -6684,6 +6700,7 @@ def _public_config_value(value):
                                   ("noah_snow_series_conductivity", False),
                                   ("pd_adv_west_courant", False),
                                   ("eps_deng_w_factor", False),
+                                  ("rhs_ph_specified_x_fourth", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)
@@ -6711,6 +6728,8 @@ def _public_config_value(value):
                 run_document.pop("boulac_generation", None)
             if not run_document.get("grav_settling", 0):
                 run_document.pop("fogdes_version", None)
+            if not run_document.get("chem_sets"):
+                run_document.pop("chem_prep_version", None)
             if run_document.get("sf_surface_physics", 0) != 3:
                 run_document.pop("ruc_generation", None)
             # The TEMPO generation: a document written before it ran v3.0.3,

@@ -474,6 +474,11 @@ Notes on the 1.1.7 sync:
   values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
   photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
   take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
+  The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
+  arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
+  the inventory); the key-free `anthro_pm` set adds them to
+  `gocart_primary` and `smoke` for urban PM2.5 (annual means, no time
+  profile; plan: [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
   multimode aerosol activation uses a solver, both written clean-room from
@@ -489,6 +494,19 @@ Notes on the 1.1.7 sync:
   and the other `chem_opt` packages, which are refused by name. Plan and
   licence table:
   [docs/chem-coupled-aerosol-roadmap.md](docs/chem-coupled-aerosol-roadmap.md).
+  AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
+  bins' extinction word for word with WRF-Chem; smoke is not in it (as in
+  WRF), so chem runs without dust bins are refused. Icechunk stores name
+  `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
+  ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  The station scorer can also score `pm25_mass_concentration` and
+  `pm10_mass_concentration` (AirNow or any neutral AQ table) against
+  `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
+  `variables` list; the default scored variables are unchanged.
+  `woof.verify.obs.openaq` adds opt-in OpenAQ archive observations (PM and
+  O3/NO2/SO2/CO, caller-supplied location ids, no API key) with bias, MAE, RMSE,
+  correlation and 24 h exceedance hit rate; see
+  [docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md).
 - **Chemistry on the hex mesh.** Hex runs select a WRF-Chem species set with
   `chem_opt` and the `&chem` options under their WRF names. The WRF column
   processes run unchanged on hex columns, bitwise per column against the
@@ -951,13 +969,14 @@ Notes on the 1.1.7 sync:
   4.8.0's. The scheme fixes in 4.8.1 are being ported one family at a time.
   Until a family lands, a run receipt that says `"4.8.1"` also lists the
   changes the engine does not run yet (`wrf_reference_pending`). Of the 43
-  dycore, advection, nesting and diffusion oracle lanes, 23 are re-pinned to
+  dycore, advection, nesting and diffusion oracle lanes, 22 are re-pinned to
   4.8.1 with their fixtures as they are: no routine they exercise differs
   from their 4.6.1, 4.7.1 or 4.8.0 pin (`tools/wrf481_source/lanes-v4.8.1.json`,
   built by `python -m tools.wrf481_source.lanes`). Two are built against
   native 4.8.1: `tools/wrf481_dycore_confirm`, and a second SMS-3DTKE tile
-  record (`tools/sms3dtke_wrf471_oracle`). The other 18 wait for the port
-  that changes their words. Of the 25 radiation and solar lanes, 13 are
+  record (`tools/sms3dtke_wrf471_oracle`). The other 19 wait for the port
+  that changes their words, or (the HRRR WRFV3.9 advection lane) stay
+  referees of the fork they were built against. Of the 25 radiation and solar lanes, 13 are
   re-pinned to 4.8.1 and one, the native solar replay, is built against
   4.8.1. The other 11 stay referees of the code they were built against:
   the pre-4.8.0 equation of time (`solar_generation = "wrf_461"`), the
@@ -1128,6 +1147,27 @@ Notes on the 1.1.7 sync:
   4.8.1 drops the 1/Exner factor on the condensate terms of the
   liquid-ice potential temperature. That term is read only under
   `shinhong_scu_mixing` (off by default) and is reproduced as written.
+  The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
+  own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
+  computes the radar reflectivity and effective radii inside the scheme.
+  `ntu_version = "wrf_481"` is the new default; `"wrf_480"` and `"wrf_471"`
+  keep the older releases, and namelists from older releases select them.
+  gfortran calls the C library's `lgammaf` for `LOG_GAMMA`, so the result
+  depends on the C library. The referee is the gfortran 13.3 build run
+  under glibc 2.43, whose `lgammaf` is correctly rounded. glibc 2.39
+  misrounds about 28 percent of arguments. The device `LOG_GAMMA` is the
+  MIT FDLIBM binary64 `lgamma`, rounded once, with two listed words. It
+  equals glibc 2.44's `lgammaf` on all 2^32 inputs
+  (`tools/ntu_wrf481_oracle/lgammaf_exhaustive.py`). wrf_481 is word-exact
+  against native 4.8.1 in exact mode on CUDA and Metal, in every
+  prognostic, surface and reflectivity word of five batches
+  (`tests/data/oracles/ntu481`). The 4.8.0 control batches are word-exact
+  too. At wrf_481, `REFL_10CM` is the scheme's own reflectivity, as in
+  WRF's driver; older generations keep WOOF's operator. WRF's reflectivity reads the melting fractions at levels without
+  hydrometeors from stack memory that was never set. WOOF uses 0 there in
+  both modes. Stock 4.8.1 never turns on the scheme's effective radii, and
+  neither does WOOF; the launcher can write them for the oracle
+  (`has_req`), which matches native 4.8.1 too.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
@@ -1152,7 +1192,8 @@ Notes on the 1.1.7 sync:
     `thompson_lamc_updated_rc`, `noah_land_ice_rain_runoff`,
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
-    `pd_adv_west_courant` and `eps_deng_w_factor` (WRF route);
+    `pd_adv_west_courant`, `eps_deng_w_factor` and
+    `rhs_ph_specified_x_fourth` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1265,6 +1306,16 @@ Notes on the 1.1.7 sync:
     (`:760`). The option reads `pert_deng_w` in both; off (exact mode) the
     Add is WRF's (finding FQ16). The hex Deng seat follows
     `config_physics_mode`.
+  - `rhs_ph_specified_x_fourth` (`h_sca_adv_order = 5` or `6` on a
+    specified or nested domain, WRF route). WRF's `rhs_ph` gates the x
+    fourth-order pickup at `ids+2`/`ide-3` on `open_xs`/`open_xe` only
+    (y's tests `open_ys .or. specified`), so a forced domain's mass
+    columns 2 and `nx-3` get no x-direction geopotential advection. In a
+    fast flow across a nest's west edge that seeds a 2-dz u/phi mode in the
+    relaxation zone: a 10 m LES nest under a 52 m/s jet blows up at dt
+    0.1 s with WRF's form and runs with the option. The option gives those
+    columns y's fourth-order stencil; off (exact mode) they are WRF's word
+    for word (finding FQ17).
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -1470,7 +1521,8 @@ Notes on the 1.1.7 sync:
   momentum tendencies. A street-canyon benchmark gives the H/W = 1 vortex,
   and a cube benchmark gives the wake and horseshoe. Off, or with no
   buildings, nothing launches and runs are bit-identical. Regional grid
-  only. With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
+  only; a grid split over `[devices] count > 1` refuses it by name (run it
+  resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
   exchange sensible heat at fixed temperatures through WRF BEP+BEM's
   `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
   canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
@@ -1495,6 +1547,16 @@ Notes on the 1.1.7 sync:
   boundary is the likely dt limit (not yet reproduced). The measured cost
   split and
   the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
+- **Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in).**
+  This is `obstacle_opt = 1` plus chem moved out of solid cells at every
+  chem step. Each solid cell's chem goes to the open cells beside it, or to
+  the roof air if it is inside a block. The move conserves mass, so smoke,
+  dust or PM2.5 emitted under a footprint, or diffused through a wall, ends
+  up in the street. Chem sets that need `mixing.vertmx` now also run in a
+  PBL-free LES domain (`diff_opt = 2`, `km_opt` 2/3), with WRF's zero
+  `exch_h`. A synthetic street canyon with a line source checks that no
+  tracer stays in the buildings, that mass is conserved to 1e-5 and that
+  no value goes negative.
 - **Height-dependent resolution:** a partial-depth two-way nest, fine near
   the ground and coarser aloft, on WRF and (dry dynamics only) on MPAS; and
   WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band

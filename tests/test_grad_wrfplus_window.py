@@ -50,7 +50,7 @@ def _run(backend, body, tmp_path):
         "out = {}\n"
         "IN = M.STEP_INPUTS\n"
         "def build(over, warm, nx=16, ny=12, nz=10, seed=1, hill=400.0):\n"
-        "    o = dict(h_sca_adv_order=5, terrain_opt=1); o.update(over)\n"
+        "    o = dict(h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1); o.update(over)\n"
         "    rot = o.pop('_rot', 0)\n"
         "    msf = o.pop('_msf', 0)\n"
         "    cfg = H.make_config(nx, ny, nz, **o)\n"
@@ -352,7 +352,7 @@ def test_window_names_what_it_refuses(backend, tmp_path):
     factors) is refused by name, and the adjoint without a forward run
     says what is missing."""
     out = _run(backend, '''
-cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, specified=True)
+cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, specified=True)
 try:
     W.Window(H.make_state(cfg, 1, geography=H.make_geography(cfg)), cfg, 2)
     out["spec"] = "accepted"

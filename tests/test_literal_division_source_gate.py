@@ -244,7 +244,9 @@ def test_3_0_port_source_exceptions_keep_non_ftz_routes(monkeypatch, strict):
     assert "source = module_source(kmax, version=version)" in ntu_py
     assert 'compile_using_nvrtc(source, compile_options(), arch, "ntu.cu")' in ntu_py
     assert '"ntu_parallel.cuh"' in ntu_py
-    assert {"ntu.cu", "ntu_parallel.cuh"} <= FTZ_FALSE_SOURCES
+    assert {"ntu.cu", "ntu_parallel.cuh", "ntu_wrf481.cuh",
+            "ntu_parallel_wrf481.cuh"} <= FTZ_FALSE_SOURCES
+    assert '"ntu_parallel_wrf481.cuh"' in ntu_py
     # dfi_reset: woof.core.dfi compiles it preserving subnormals.
     dfi_py = (REPO_ROOT / "woof/core/dfi.py").read_text(encoding="utf-8")
     assert "options = ('-std=c++17', '--ftz=false')" in dfi_py
