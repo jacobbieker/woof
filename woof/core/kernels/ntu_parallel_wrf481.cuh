@@ -2,7 +2,7 @@
 // Public-domain WRF v4.8.1; see ntu.cu for pin and licence.
 // Native transcription SHA256 0b3b2fd0d380677d0273965d72ef0e6bf8f1c7bbd9f74bfa70d57c0bd29540b5
 // Arithmetic statements and ordered sedimentation are retained.
-#define NTU_WORK_VOLUMES 28
+#define NTU_WORK_VOLUMES 31
 struct NtuStride {
     float* ptr; long long stride;
     __device__ __forceinline__ float& operator[](int k) const { return ptr[k*stride]; }
@@ -1073,6 +1073,12 @@ extern "C" __global__ void ntu_level_pre_kernel(NtuAeroConst* AC, float* const* 
 
     work[27*count+at] = VTMEAN[2];
 
+    work[28*count+at] = SMLF[0];
+
+    work[29*count+at] = GMLF[0];
+
+    work[30*count+at] = HMLF[0];
+
 }
 
 extern "C" __global__ void ntu_column_flux_kernel(float* const* f3, float* const* f2, float* work, size_t ncol, int nz, float DT) {
@@ -1522,6 +1528,12 @@ extern "C" __global__ void ntu_level_post_kernel(NtuAeroConst* AC, float* const*
     PRES[0] = work[1*count+at];
 
     RHO[0] = work[2*count+at];
+
+    SMLF[0] = work[28*count+at];
+
+    GMLF[0] = work[29*count+at];
+
+    HMLF[0] = work[30*count+at];
 
     QVAP[0] = QV3D[0];
 

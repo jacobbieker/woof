@@ -262,9 +262,10 @@ def launch(fields: dict, surface: dict, dt: float, *, ccnty: int, workspace=None
     ac = aero_constants(cp.cuda.Device().id, int(ccnty))
     t3, t2 = _ptr_table(arrays), _ptr_table(sarrays)
     ncol = ny * nx
+    volumes = work_volumes(version)
     if workspace is None:
-        workspace = cp.empty((WORK_VOLUMES, nz, ny, nx), dtype=cp.float32)
-    _require("workspace", workspace, (WORK_VOLUMES, nz, ny, nx))
+        workspace = cp.empty((volumes, nz, ny, nx), dtype=cp.float32)
+    _require("workspace", workspace, (volumes, nz, ny, nx))
     post = None
     if version in DIAGNOSTIC_GENERATIONS:
         diagnostics = diagnostics or {}
@@ -291,6 +292,13 @@ def launch(fields: dict, surface: dict, dt: float, *, ccnty: int, workspace=None
 
 
 WORK_VOLUMES = 28
+#: wrf_481 carries LARGE_DT's three melting fractions to its reflectivity.
+WORK_VOLUMES_BY_GENERATION = {"wrf_481": 31}
+
+
+def work_volumes(version: str = DEFAULT_GENERATION) -> int:
+    """The stage workspace depth of ``version``'s parallel layout."""
+    return WORK_VOLUMES_BY_GENERATION.get(version, WORK_VOLUMES)
 
 
 def launch_stages(module, constants, fields, surface, workspace, ncol, nz, dt,
@@ -377,7 +385,8 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
             "hailnc": slots["mp_hailnc"], "hailncv": slots["mp_hailncv"],
             "sr": slots["mp_sr"]},
            dt, ccnty=ccnty_of(cfg),
-           workspace=state.scratch((WORK_VOLUMES, nz, ny, nx), "ntu_workspace"),
+           workspace=state.scratch((work_volumes(version_of(cfg)), nz, ny, nx),
+                                   "ntu_workspace"),
            version=version_of(cfg))
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
