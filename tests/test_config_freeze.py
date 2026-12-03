@@ -31,6 +31,10 @@ import pytest
 from woof.config import RunConfig, load_config, _KNOWN_TABLES
 from woof.experiment import is_experiment_toml
 
+from woof import wrf_exact as _wrf_exact
+
+_EXACT_REASON = ("corrected-mode defaults are pinned here; exact mode (GPUWM_WRF_EXACT=1) turns every correction off by design, so the defaults differ")
+
 REPO = Path(__file__).resolve().parents[1]
 GOLDEN = json.loads(
     (Path(__file__).parent / "data" / "config_freeze_golden.json")
@@ -345,6 +349,7 @@ _BATCH007_DEFAULTS = {'tracer_opt': 0,
  'waves_options': ''}
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 def test_new_fields_are_reviewed_defaults_appended_last():
     """Phase-5 Task 1: preserve positional construction and reviewed defaults.
 
@@ -1387,6 +1392,7 @@ def test_every_existing_legacy_toml_resolves_identically():
         assert cfg.nested is False and cfg.grid_id == 1, key
 
 
+@pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 def test_frozen_case_constructed_configs_resolve_identically():
     """Every frozen verify-case RunConfig constructor re-resolves to the
     pre-change golden values (frozen cases never migrate to the
