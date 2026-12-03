@@ -274,7 +274,27 @@ class StepGeometry:
     phys: object = None       # physics.PhysicsSpec: WRFPLUS's simplified physics
 
 
+#: The WRF 4.8.1 generations the TL/AD does not follow (open work, see
+#: P3A-REQUESTS): it linearises the wrf_471 step only.
+_WRF_471_ONLY = ("mu_relax_generation", "diffusion_generation")
+
+
+def _refuse_generations(cfg) -> None:
+    """Refuse, by key, a config whose primal step is the wrf_481 one: the
+    TL would silently not be the derivative of it."""
+    bad = [k for k in _WRF_471_ONLY if getattr(cfg, k, "wrf_481") != "wrf_471"]
+    if bad:
+        raise NotImplementedError(
+            "the P3a step TL/AD follows the wrf_471 generations only and "
+            "does not cover " + ", ".join(f"{k} = {getattr(cfg, k, 'wrf_481')!r}" for k in bad)
+            + ": its tangent would not be the derivative of that step. Select "
+            + ", ".join(f"{k} = \"wrf_471\"" for k in bad)
+            + " in the run config ([run] table, or RunConfig(...)); the TL/AD "
+            "of the wrf_481 generations is open work.")
+
+
 def _refuse(cfg, state) -> None:
+    _refuse_generations(cfg)
     from woof.core.advection import scalar_horizontal_order
     checks = {
         "nested lateral boundaries": bool(getattr(cfg, "nested", False)),
