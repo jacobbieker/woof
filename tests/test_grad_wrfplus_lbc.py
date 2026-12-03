@@ -20,38 +20,17 @@ Each probe runs in a child process, as in test_grad_wrfplus_small_step.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _grad_backends import BACKENDS
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/data/wrfplus/lbc.npz"
 
-
-def _has_cuda() -> bool:
-    try:
-        import cupy  # noqa: F401
-        return bool(getattr(cupy, "__woof_facade__", False)) is False and \
-            cupy.cuda.runtime.getDeviceCount() > 0
-    except Exception:
-        return False
-
-
-def _has_metal() -> bool:
-    try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:
-        return False
-
-
-HAVE_CXX = any(shutil.which(c) for c in ("clang++", "g++", "c++"))
-BACKENDS = [pytest.param("host", marks=pytest.mark.skipif(not HAVE_CXX, reason="no C++ compiler")),
-            pytest.param("cuda", marks=pytest.mark.skipif(not _has_cuda(), reason="no CUDA card")),
-            pytest.param("mlx", marks=pytest.mark.skipif(not _has_metal(), reason="no Metal"))]
 
 # The strict stage's row types: stage-1 held capture, the specified
 # target, phi's stage-1 held compute (map-factor divide), the later
