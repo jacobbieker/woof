@@ -123,7 +123,13 @@ def test_the_pbl_lanes_hold_the_schemes_481_changed():
     counts = {}
     for lane in lanes.F4_LANES:
         counts[LEDGER[lane]["verdict"]] = counts.get(LEDGER[lane]["verdict"], 0) + 1
-    assert counts == {"re-pinned 4.8.1": 17, "built 4.8.1": 4, "held": 27}  # README
+    assert counts == {"re-pinned 4.8.1": 18, "built 4.8.1": 4, "held": 26}  # README
+    # P5d: WRF 4.8.1 carries MYNN-SFC b66187f5 unchanged; the replay's one
+    # 4.8.1 hit (mynn_seaice_wrapper's USTM, P13) is inert at ustm=.
+    mynnsfc = LEDGER["tools/mynnsfc_wrf480_oracle"]
+    assert mynnsfc["verdict"] == "re-pinned 4.8.1"
+    assert ("phys/module_surface_driver.F:mynn_seaice_wrapper"
+            in mynnsfc["inert_changed_routines"])
 
 
 def test_the_fire_and_diagnostics_lanes_hold_what_481_changed():
