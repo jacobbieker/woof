@@ -192,18 +192,18 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 585 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 21 distinct caller-supplied option tuples, and 209
-  sites whose options are computed at run time, across the 348 compile sites
+  The inventory records 22 distinct caller-supplied option tuples, and 286
+  sites whose options are computed at run time, across the 439 compile sites
   in the shipped package, each listed here with a site that supplies it:
   - options computed at run time, not a literal tuple --
-    `woof/ad/gfs_v17/radiation/twin.py:126` (self.cp.RawModule), and 208
+    `woof/ad/gfs_v17/radiation/twin.py:126` (self.cp.RawModule), and 285
     other site(s)
-  - no caller options -- `woof/core/attribute_tracking.py:99`
-    (xp.ElementwiseKernel), and 56 other site(s)
+  - no caller options -- `woof/backend/facade/_ops.py:355`
+    (ElementwiseKernel), and 63 other site(s)
+  - `-std=c++17` -- `woof/core/acoustic_fusion.py:405` (cp.RawModule), and
+    21 other site(s)
   - `--std=c++17` -- `woof/ensemble/batch_perturbation.py:51`
     (xp.RawModule), and 18 other site(s)
-  - `-std=c++17` -- `woof/core/acoustic_fusion.py:405` (cp.RawModule), and
-    16 other site(s)
   - `-std=c++17` `--fmad=false` `-DGPUWM_AD_NO_CONTRACTION=1` --
     `woof/ad/regional/families/acoustic_adv/acoustic_simple_ad.py:617`
     (cp.RawModule), and 6 other site(s)
@@ -211,10 +211,10 @@ bytes are outside the numerical oracle.
     (cp.RawKernel), and 5 other site(s)
   - `-std=c++17` `--ftz=false` -- `woof/core/chem_plumerise_cache.py:37`
     (compiler.compile_using_nvrtc), and 5 other site(s)
-  - `-fmad=false` -- `woof/core/dycore.py:308` (cp.ElementwiseKernel), and 3
-    other site(s)
   - `--fmad=false` -- `woof/ad/regional/reference.py:132` (cp.RawModule),
-    and 2 other site(s)
+    and 3 other site(s)
+  - `-fmad=false` -- `woof/core/dycore.py:338` (cp.ElementwiseKernel), and 3
+    other site(s)
   - `--std=c++17` `--fmad=false` `--prec-div=true` `--prec-sqrt=true` --
     `woof/hex/ad/compiled/halo_ad.py:227` (cp.RawModule), and 2 other
     site(s)
@@ -223,13 +223,15 @@ bytes are outside the numerical oracle.
     and 1 other site(s)
   - `--std=c++17` `--use_fast_math` -- `woof/hex/waves.py:486`
     (cp.RawModule), and 1 other site(s)
-  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1279`
+  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1390`
     (cp.RawModule), and 1 other site(s)
   - `-std=c++17` `--fmad=false` `--ftz=false` --
     `woof/core/thompson_fork.py:123` (compiler.compile_using_nvrtc), and 1
     other site(s)
   - `-std=c++17` `--fmad=true` -- `woof/core/gfs_surface_f32.py:297`
     (cp.RawModule), and 1 other site(s)
+  - `--fmad=false` `-std=c++14` -- `woof/da/letkf_device.py:363`
+    (cp.RawModule)
   - `--std=c++17` a target flag built from the device architecture at run
     time -- `woof/ocean/waves/model.py:73` (cp.RawModule)
   - `-std=c++17` `--fmad=false` `-DGPUWM_AD_NO_CONTRACTION=1` a target flag
@@ -247,7 +249,7 @@ bytes are outside the numerical oracle.
     architecture at run time -- `woof/core/gfs_surface_f32.py:122`
     (cp.RawModule)
   - `-std=c++17` `--maxrregcount=112` --
-    `woof/core/kernels/__init__.py:1251` (cp.RawModule)
+    `woof/core/kernels/__init__.py:1362` (cp.RawModule)
   - a target flag built from the device architecture at run time a target
     flag built from the device architecture at run time --
     `woof/hex/mpasphys/surface_update_v842.py:152`
