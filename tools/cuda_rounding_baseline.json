@@ -4229,7 +4229,7 @@
    },
    {
     "file": "woof/core/kernels/obstacle_heat.cu",
-    "sha256": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73"
+    "sha256": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c"
    },
    {
     "file": "woof/core/kernels/oml.cu",
@@ -6323,7 +6323,7 @@
    },
    {
     "file": "woof/hex/cuda_driver.py",
-    "sha256": "ce61c976958713226f7fdf2dbd30a19fecdb80f49b178f856b975ae2e543d5c1"
+    "sha256": "9ea80dab591d0a6ae647e56ae2eec62225a9be228df409ca3f8e30d6ebd39e58"
    },
    {
     "file": "woof/hex/cuda_dynamics_rrfs.py",
@@ -6995,7 +6995,7 @@
    },
    {
     "file": "woof/hex/obstacles.py",
-    "sha256": "8744f155fe5cae8bedfb85e84e1d250c6f7b9455abc2cd159a5861dc860b7b87"
+    "sha256": "01123e735cce70589f492ce49b0fc4a859cbc988b41458fcec3908f506974984"
    },
    {
     "file": "woof/hex/ocean_mixed_layer.py",
@@ -22270,15 +22270,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "dfdaed79821a1c22d2d7a4c5ecaaa53408d840462f3c7adc3bc1fe844c120e09",
+    "sha256": "9c2d741823caca47a437373cb01411cefc25563a52b74e6cd6f092419466e53c",
     "sites": {
-     "100": 28
+     "100": 42
     }
    },
    "native_differences": {
-    "sha256": "c27ad9090985a330c138d555b1abc8dfed47163b4038a19b0a86d6eb309615bf",
+    "sha256": "d865cf611e388c041ba0597d4b00e7b4bd9d686ab7cf9a106596704b822515b2",
     "sites": {
-     "100": 11
+     "100": 16
     }
    },
    "native_errors": {},
@@ -22298,7 +22298,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c63a7ae0b1a47c285b91dceab62507a26b80a9ff87e5615914d7e2eee0f1e458"
+   "source_sha256": "ab32bf02cf0e6237e073b99250d536b50034c0b5b5e5f0c6fe78fbccb6cea4cb"
   },
   "kernels:oml": {
    "assessment": "static_diagnostic_only",
