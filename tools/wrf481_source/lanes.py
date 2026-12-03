@@ -269,7 +269,12 @@ FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
 #: Where routines are looked up for the call closure (Noah-MP v5 is never
 #: read: tools/noahmp_options_wrf461_oracle/source_pin.json).
-SCANNED = ("dyn_em", "share", "frame", "phys", "main", "chem")
+SCANNED = ("dyn_em", "share", "frame", "phys", "main")
+#: The F8 (WRF-Chem) lanes also resolve calls into chem/.  Only they: the
+#: other lanes' WRF builds have no WRF_CHEM, and a whole-model lane would
+#: otherwise reach chem_driver through solve_em's #ifdef WRF_CHEM call.
+SCANNED_CHEM = SCANNED + ("chem",)
+CHEM_FAMILIES = ("F8",)
 _START = re.compile(
     r"^\s*(?:(?:RECURSIVE|PURE|ELEMENTAL|IMPURE)\s+)*"
     r"(?:(?:REAL|INTEGER|LOGICAL|COMPLEX|DOUBLE\s+PRECISION|CHARACTER)"
@@ -359,13 +364,13 @@ class TreeIndex:
     ``gamma``, ``driver`` are variables across WRF).
     """
 
-    def __init__(self, tree: Path):
+    def __init__(self, tree: Path, tops: tuple[str, ...] = SCANNED):
         self.defs: dict[tuple[str, str], str] = {}
         self.outside: dict[str, str] = {}
         kind: dict[tuple[str, str], str] = {}
         modules: dict[str, set[str]] = {}
         uses: dict[str, set[str]] = {}
-        for top in SCANNED:
+        for top in tops:
             for path in sorted((tree / top).rglob("*")):
                 rel = path.relative_to(tree).as_posix()
                 if (not path.is_file() or path.suffix not in _SOURCE_SUFFIXES
@@ -610,14 +615,21 @@ WHOLE_MODEL_SEEDS = {"wrf_init", "wrf_run", "integrate", "solve_interface",
 
 
 def build(trees: dict[str, Path]) -> dict:
-    index = {release: TreeIndex(tree) for release, tree in trees.items()}
-    graphs = {release: index[release].graph for release in trees}
-    changed = {release: changed_routines(index[release], index["4.8.1"])
-               for release in trees if release != "4.8.1"}
+    def scan(tops):
+        index = {release: TreeIndex(tree, tops) for release, tree in trees.items()}
+        changed = {release: changed_routines(index[release], index["4.8.1"])
+                   for release in trees if release != "4.8.1"}
+        return index, changed
+    scans = {SCANNED: scan(SCANNED)}
     lanes = {}
     for lane, pin in LANES.items():
         if not (ROOT / lane).exists():
             continue
+        tops = SCANNED_CHEM if FAMILY[lane] in CHEM_FAMILIES else SCANNED
+        if tops not in scans:
+            scans[tops] = scan(tops)
+        index, changed = scans[tops]
+        graphs = {release: index[release].graph for release in trees}
         words = lane_words(lane)
         old_tree, new_tree = trees[pin], trees["4.8.1"]
         files = {}
