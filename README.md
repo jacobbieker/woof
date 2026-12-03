@@ -320,6 +320,11 @@ Notes on the 1.1.7 sync:
   values, equilibrium, Wesely and SORGAM dry deposition, and Fast-TUV
   photolysis (`phot_opt = 3`). Anthropogenic emissions (`emiss_opt = 3`)
   take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
+  The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
+  arithmetic (BC, OC, SO2, and PM2.5/PM10 split so the PM outputs close on
+  the inventory); the key-free `anthro_pm` set adds them to
+  `gocart_primary` and `smoke` for urban PM2.5 (annual means, no time
+  profile; plan: [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
   multimode aerosol activation uses a solver, both written clean-room from

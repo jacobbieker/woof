@@ -8941,12 +8941,13 @@ def validate_chem_config(cfg) -> None:
     # rows.  woof.chem_inventory_frames serves annual inventories (pinned
     # regular lat/lon flux densities on a bilinear remap, such as
     # edgar-v81, or the download-free synthetic-anthro) to the rows of an
-    # inventory process (emission.radm2) whose emission field is one of
-    # that process's speciation outputs (e_co, e_no, ...).  Any other
-    # enabled emission reference (EDGAR named by a GOCART row: no process
-    # of that row reads the inventory provider) passed the door and stopped
-    # the run at its first chem step, after a whole preparation, with "no
-    # source frames to read them from".
+    # inventory process: emission.radm2 rows whose emission field is one of
+    # its speciation outputs (e_co, e_no, ...), and emission.inventory
+    # (GOCART) rows whose field is the source's own (bc, oc, so2) or an
+    # output of the GOCART PM split (pm25_unspeciated, pm10_coarse).  Any
+    # other enabled emission reference passed the door and stopped the run
+    # at its first chem step, after a whole preparation, with "no source
+    # frames to read them from".
     from woof.chem_inventory_frames import serves_emission
 
     from woof.core.chem_radm2_emiss import EMISSIONS as _RADM2_FIELDS
@@ -8981,7 +8982,9 @@ def validate_chem_config(cfg) -> None:
             "rows naming them (frames come from extensive NetCDF sources on "
             "a cell-sum remap, such as the RAVE fire rows, or from an "
             "inventory such as edgar-v81 or synthetic-anthro read by an "
-            "emission.radm2 row through its e_* speciation fields), so the "
+            "emission.radm2 row through its e_* speciation fields or by an "
+            "emission.inventory row through the source's own fields or the "
+            "GOCART PM split), so the "
             "run would stop at its first chem step; leave them out of "
             "chem_sources and the rows naming them take no emission from "
             "them.")

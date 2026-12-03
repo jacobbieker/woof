@@ -20,7 +20,12 @@ to the hydrophilic ones.  An entry's ``weight`` is therefore 1 in WRF's
 split, and the rows say so.
 
 Frames come from :class:`gpuwm.chem_sources.SourceFrames` already on the
-model grid; the entry's ``weight`` turns the source's units into WRF's
+model grid, or, for an annual inventory (``edgar-v81``, the download-free
+``synthetic-anthro``), from :class:`woof.chem_inventory_frames.InventoryFrames`
+on the domain's mass points, built once per domain: the source's own bc,
+oc and so2 fields, or the GOCART split of its PM
+(``speciation/gocart.v1.json``: ``pm25_unspeciated`` into p25,
+``pm10_coarse`` into p10).  The entry's ``weight`` turns the source's units into WRF's
 ``emis_ant`` units before WRF's own expression runs (for a flux in
 kg m-2 s-1: 1e9 to ug m-2 s-1, or ``1e6 * 3600 / (M/1000)`` to
 mol km-2 hr-1 for a gas of molar mass ``M`` g mol-1).  That conversion is
@@ -154,13 +159,76 @@ def _terms(ctx):
     return [t for t in pack_terms(rows(ctx.table)) if t.source in enabled]
 
 
+def _annual_inventory(source: str) -> bool:
+    """Is ``source`` an annual inventory woof.chem_inventory_frames serves?"""
+    from woof.chem_inventory_frames import serves_source
+    from woof.chem_table import catalog
+
+    row = catalog().sources.get(source)
+    return row is not None and serves_source(row)
+
+
 def init(ctx):
+    inventories = {}
     for term in _terms(ctx):
-        if ctx.frames is None:
+        if _annual_inventory(term.source):
+            inventories.setdefault(term.row, set()).add(term.source)
+        elif ctx.frames is None:
             raise ValueError(
                 f"row {term.row!r} takes inventory emissions from the "
                 f"enabled source {term.source!r}, but this run has no source "
                 "frames to read them from")
+    doubled = {row: sorted(names) for row, names in inventories.items()
+               if len(names) > 1}
+    if doubled:
+        raise ValueError(
+            f"chem_sources enables two anthropogenic inventories for the rows "
+            f"{doubled}; their emissions would be added twice, so enable one")
+
+
+def inventory_frame(ctx, source: str, field: str):
+    """The ``(ny, nx)`` float32 device frame of an annual inventory's
+    ``field`` (woof.chem_inventory_frames.inventory_field), built once per
+    domain: the inventories are annual means, constant through a run."""
+    chem = ctx.state.chem
+    cache = getattr(chem, "inventory_frames", None)
+    if cache is None:
+        cache = chem.inventory_frames = {}
+    frame = cache.get((source, field))
+    if frame is not None:
+        return frame
+    import cupy as cp
+    from woof.chem_inventory_frames import (InventoryFrames, inventory_field,
+                                            inventory_receipt)
+
+    provider = getattr(chem, "inventory_provider", None)
+    if provider is None:
+        lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
+        lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
+        area = None
+        msft = getattr(ctx.state, "msft", None)
+        dx, dy = getattr(ctx.cfg, "dx", None), getattr(ctx.cfg, "dy", None)
+        if msft is not None and dx and dy:
+            area = (float(dx) * float(dy)
+                    / np.asarray(cp.asnumpy(msft), np.float64) ** 2)
+        provider = chem.inventory_provider = InventoryFrames(
+            lat, lon, cell_area_m2=area)
+        chem.inventory_host = {}
+    host = inventory_field(provider, source, field)
+    chem.inventory_host[(source, field)] = host
+    chem.inventory_frames_receipt = {
+        name: inventory_receipt(provider, name, {
+            f: a for (s, f), a in chem.inventory_host.items() if s == name})
+        for name in sorted({s for s, _f in chem.inventory_host})}
+    frame = cache[(source, field)] = cp.asarray(
+        np.ascontiguousarray(host, np.float32))
+    return frame
+
+
+def source_receipt(state):
+    """What the annual-inventory frames came from (chem_driver puts it in
+    the receipt); None when no inventory source emitted."""
+    return getattr(state.chem, "inventory_frames_receipt", None)
 
 
 def step(ctx, dt, ktau):
@@ -169,7 +237,9 @@ def step(ctx, dt, ktau):
         return
     when = _valid_time(ctx)
     fields = [ctx.field(ctx.table.row(t.row)) for t in terms]
-    emis = [ctx.frames.at(t.source, t.field, when) for t in terms]
+    emis = [inventory_frame(ctx, t.source, t.field)
+            if _annual_inventory(t.source)
+            else ctx.frames.at(t.source, t.field, when) for t in terms]
     kemit = int(getattr(ctx.cfg, "kemit", WRF_KEMIT_DEFAULT))
     launch_inventory_add(ctx.met("rho"), ctx.met("alt"), ctx.met("dz8w"),
                          fields, emis, terms, kemit=kemit,
