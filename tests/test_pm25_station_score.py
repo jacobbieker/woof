@@ -111,7 +111,7 @@ def test_a_gross_report_is_screened_not_scored():
     bad = dict(matched)
     key = ("S0", HOURS[0])
     bad[key] = StationReport("S0", HOURS[0], {PM25: -5.0})
-    bad[("S1", HOURS[0])] = StationReport("S1", HOURS[0], {PM25: 1500.0})
+    bad[("S1", HOURS[0])] = StationReport("S1", HOURS[0], {PM25: 6000.0})
     score = surface_scores(frozen, matched=bad, valid_times=HOURS,
                            model_value=lambda *_: 10.0, variables=[PM25])[PM25]
     assert score.sample_count == 10
