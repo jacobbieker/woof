@@ -270,7 +270,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     "src/hexcore/history_writer.py": "3ae3be6e97ad956c9f705423b24bb816dcce95c7f4c52c6627feb808f5663fbd",
     "src/hexcore/cuda_arwen_helper_scope_v2.py": "03f122b7835a92536c52218713744bd1bfc0385cf88ac102a3295fe3f9ae9c4e",
     "src/hexcore/radiation_source_sets.json": "4fdb41a8102a0c4891771ed476d2eb7cf870e89a66c1a2dd4a92b8cd42dac802",
-    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "90a50fb9073f1b16c07c42fcb9a44d6f37a62d175dccf54e20b77f7bc5b83b01",
+    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "94e74a89d9ff3598697642932a00ea6b459d795b20a8a51891d4dd63b84414fd",
     # Native upper damping: Rust and CUDA match compiled source blocks.
     "src/hexcore/native/upper_damping.rs": "5483b2c1e7da45317ffe4213c5879b583070d9e28d591ec52a9c697a052e81f1",
     "src/hexcore/upper_damping_v841.py": "947f477d5f56b41d95fb5a0b92adb21d68be95b5fac19ba524181cb373710860",
@@ -329,7 +329,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # changed, and with out=None the launch is the old one.  What re-ran: Alps hex VR 1 h on CUDA, fast
     # and hex-strict, WOOF_HEX_POOL_DIRECT 0 vs 1, TOTAL_DIFFER 0.  The x4 proof was not re-run.
     "src/hexcore/cuda_physics_v841.py": (
-        "680534ac58071daad9fe7e0e231e8b681058e9157a28621adeff2bffe0bcd918"
+        "a7955b2b4cd59b809fc1d0c00f7c04074fb5ad4d08edbfd64511341281dfe8f0"
     ),
     # Re-frozen during the 12 GiB capacity work: the dynamics subcycle stopped
     # copying a scalar block nothing writes, stopped taking a private image of
@@ -485,7 +485,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # taken host-side merges (scratch outputs #614, opt-in w_damping #420,
     # adaptive readmission); their card evidence is in those PRs, not here.
     "src/hexcore/cuda_driver.py": (
-        "e52639c9692256a9b433b95833b51f854cfbc1b889b9a712100c0439dd0ff3da"
+        "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65"
     ),
     # THE BREAKAGE THIS PREVENTS: cuda_driver.py now executes host
     # preparation through woof.hex.prep_cache.  Unpinned, an edit to the key
@@ -594,7 +594,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # x4 proof passes mpas_defaults.X4_RECORDED_SCHEDULE explicitly, so the
     # recorded configuration is unchanged.
     "src/hexcore/config_v841.py": (
-        "b3326042da36cea1b83d6a93908aafd1f49f86a2cda24ce4af2206e2de2d5b00"
+        "91278832a5902ef26de1bcb6c5dfa833e8d67e8ad3367f4ad09f15dc08e8a04c"
     ),
     # Order-2 admission depends on both the keyed certificate selector and
     # its table. Moving either without this pin would change the admitted
@@ -885,7 +885,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # bound only on a suite row; this proof binds none, so its steps are unmoved. No card run of this proof.
     # Re-derived for the merge of the fork onto WOOF 1.2.0: digest of the merged file.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "3d348866de4c92d5ec4d369d95f139039a213e230d7c063855366d27e76e5554"
+        "f86249f669ffb8c0664aba088a3befd89ef814da349f7f1e825af88474e70ba5"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
@@ -1007,7 +1007,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # host wait; the hoisted FCT kernels settle on regional meshes) in one file.  Device requalification
     # of the regional routes is the release's proving runs.
     "src/hexcore/cuda_transport_v841.py": (
-        "4f488fd1b0d6f2c2344f0e01e4a1f1a62470256d6dba3eb9c753717aa4741707"
+        "39e471c9ec4335333fa1227bd1f9a7baf187095537b5271863abbdd1c55fe461"
     ),
     # THE BREAKAGE THESE TWO PREVENT, found by the NVRTC reciprocal-rewrite
     # lane (the NVRTC reciprocal-rewrite defect): a pinned translation unit does not compile its own file.

@@ -117,7 +117,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         "src/hexcore/history_writer.py": "3ae3be6e97ad956c9f705423b24bb816dcce95c7f4c52c6627feb808f5663fbd",
         "src/hexcore/cuda_arwen_helper_scope_v2.py": "03f122b7835a92536c52218713744bd1bfc0385cf88ac102a3295fe3f9ae9c4e",
         "src/hexcore/radiation_source_sets.json": "4fdb41a8102a0c4891771ed476d2eb7cf870e89a66c1a2dd4a92b8cd42dac802",
-        "src/hexcore/data/profiles/engine-helper-sets.v1.json": "90a50fb9073f1b16c07c42fcb9a44d6f37a62d175dccf54e20b77f7bc5b83b01",
+        "src/hexcore/data/profiles/engine-helper-sets.v1.json": "94e74a89d9ff3598697642932a00ea6b459d795b20a8a51891d4dd63b84414fd",
         "src/hexcore/step_anchors.py": (
             "8c91f50ea56df0eff70589e5423de42f41a371994647d641eff06aa9500807a0"
         ),
@@ -134,7 +134,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
             "f6ff7d030e18ea341b01cc0b5226949cc211533ccbcd3210b3e1cb91cd2d4423"
         ),
         "src/hexcore/cuda_physics_v841.py": (
-            "680534ac58071daad9fe7e0e231e8b681058e9157a28621adeff2bffe0bcd918"
+            "a7955b2b4cd59b809fc1d0c00f7c04074fb5ad4d08edbfd64511341281dfe8f0"
         ),
         # Re-frozen 2026-08-26 for the convection ruling: the physics cadence
         # table reports convection: None when no scheme is selected; and again
@@ -149,7 +149,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # Re-frozen 2026-10-05 for the startup lane (host-preparation cache);
         # the rationale lives beside the runner's pin.
         "src/hexcore/cuda_driver.py": (
-            "e52639c9692256a9b433b95833b51f854cfbc1b889b9a712100c0439dd0ff3da"
+            "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65"
         ),
         # New pin (startup lane, 2026-10-05): the frozen driver executes host
         # preparation through this module; the rationale lives beside the
@@ -169,7 +169,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # of the two digest gates is an admission-time refusal, not a test.
         # Measured inert by AST; the rationale lives beside the runner's pin.
         "src/hexcore/config_v841.py": (
-            "b3326042da36cea1b83d6a93908aafd1f49f86a2cda24ce4af2206e2de2d5b00"
+            "91278832a5902ef26de1bcb6c5dfa833e8d67e8ad3367f4ad09f15dc08e8a04c"
         ),
         # New pin (the convection rule by spacing): the frozen config admits
         # config_convection_scheme from this module and the timestep registry
@@ -237,7 +237,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # (SWDDNI/SWDDIF/COSZR selected from the export's diag/ keys); the
         # rationale lives beside the runner's pin.
         "src/hexcore/cuda_arwen_physics_v841.py": (
-            "3d348866de4c92d5ec4d369d95f139039a213e230d7c063855366d27e76e5554"
+            "f86249f669ffb8c0664aba088a3befd89ef814da349f7f1e825af88474e70ba5"
         ),
         # New pin 2026-10-05 (New Tiedtke row); the rationale lives beside the
         # runner's pin.
@@ -284,7 +284,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         ),
         # Current d15ea3482cc5 cache-key correction; archived proofs unchanged.
         "src/hexcore/cuda_transport_v841.py": (
-            "4f488fd1b0d6f2c2344f0e01e4a1f1a62470256d6dba3eb9c753717aa4741707"
+            "39e471c9ec4335333fa1227bd1f9a7baf187095537b5271863abbdd1c55fe461"
         ),
         "src/hexcore/cuda_transport.py": (
             "ebcc1261cfed88c697b8eee5a743764eecb9aa7b14cc3cf0b060ea66f1019db5"

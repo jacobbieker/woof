@@ -917,7 +917,7 @@ class RegionalContract:
 #: written against the fork's own (40); upstream's (41) to (46) moved the same set. The merged set carries both;
 #: the value below was re-derived by tools/repin_source_tables.py on the merged tree.
 MINTED_KERNEL_SET_SHA256 = (
-    "9017f18f26da47934fda51bb6c0edf849a7ce54b1bfba992396192d19475a2b1"
+    "6d1fbe099843b943484cf625b677f2ee23915aa4c31b57f2515fdc5759bb18f6"
 )
 
 _DRY_MINT_CAVEAT = (

@@ -94,7 +94,7 @@ def test_the_named_forecast_pair_is_masked_digest_identical(receipts):
 SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     "src/hexcore/cuda_driver.py": {
         "recorded": "cb6477ef2fd02ad551e9b6c8af0724c94fc4d90bdc712fff1378d218662f5d04",
-        "current": "e52639c9692256a9b433b95833b51f854cfbc1b889b9a712100c0439dd0ff3da",
+        "current": "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65",
         "why": (
             "Merge of the fork onto WOOF 1.1.7: both sides' host-side edits "
             "combined; re-derived from the merged bytes. "
@@ -151,7 +151,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_regional_forecast_v841.py": {
         "recorded": "3aa30ec3c3a11c1152a67d1fcbc8b2d470fd8ac2446ec8f7ec34906873421e88",
-        "current": "49c29a7740a961f4a1aa0bb9e7b22e5279504b4fb44682f7661c59d67fb9bee7",
+        "current": "77afb7dc007f29fe6009e3a5d5498269ac47cfbd0fc651292873ee1041982a04",
         "why": (
             "2026-11-19 current-source refresh: host-side merges only "
             "(scratch outputs #614, the LBC tendency cache #640, the opt-in "
@@ -383,7 +383,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_regional_v841.py": {
         "recorded": "b9f1dbdbbd123066f1fec2ebebbb664da7b4d5b62bce06a15f42dc96193a4ab5",
-        "current": "cf8726c36c49972f76ea20007f580b9b9ef4e2d5feadae4006bc8e2c2a5fe5cf",
+        "current": "af062bec1b4a71c99e2f284d7e2e18438c5b229207565c88cf017346d2b89790",
         "why": (
             "2026-11-19 current-source refresh: step-path outputs allocated "
             "as scratch (#614, 04917cddf), host allocation only, no CUDA "
@@ -417,7 +417,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_transport_v841.py": {
         "recorded": "55c66759d9c81f65ed71ce77570897c102fd64661da6ad6c37b438b27771ab23",
-        "current": "4f488fd1b0d6f2c2344f0e01e4a1f1a62470256d6dba3eb9c753717aa4741707",
+        "current": "39e471c9ec4335333fa1227bd1f9a7baf187095537b5271863abbdd1c55fe461",
         "why": (
             "2026-10-28 level-parallel integer zero classification: cells then "
             "levels preserve uint32 OR exactly; fast and strict device "
