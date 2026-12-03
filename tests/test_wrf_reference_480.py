@@ -73,6 +73,7 @@ WRF_480_GENERATIONS = {"mu_relax_generation": "wrf_471",
                        "ruc_generation": "wrf_471",
                        "udm_version": "wrf_480",
                        "wdm7_version": "wrf_461",
+                       "ntu_version": "wrf_480",
                        "shinhong_version": "wrf_480"}
 
 

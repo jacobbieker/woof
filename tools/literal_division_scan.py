@@ -107,6 +107,10 @@ FTZ_FALSE_SOURCES = frozenset({
     # The fork's km_opt = 5 unit and WRF-Solar's Deng shallow cumulus (the
     # MPAS lane), both direct no-FTZ routes.
     "sms3dtke.cu", "shcu_deng.cu",
+    # WRF 4.8.1 NTU (ntu_version = wrf_481): woof.core.ntu splices the f2cu
+    # v4.8.1 block into ntu.cu and appends this parallel layout, on the same
+    # direct NVRTC --ftz=false route as ntu.cu.
+    "ntu_wrf481.cuh", "ntu_parallel_wrf481.cuh",
 })
 
 _NUMBER = r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?"

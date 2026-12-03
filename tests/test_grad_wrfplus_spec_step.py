@@ -66,6 +66,8 @@ def _run(backend, body, tmp_path):
         "          times=(0.0, 3600.0), attach=True, moist=0, drop=(), **over):\n"
         "    if moist:\n"
         "        over.update(moist=True, moist_adv_opt=int(moist == 2))\n"
+        "    over.setdefault('mu_relax_generation', 'wrf_471')\n"
+        "    over.setdefault('diffusion_generation', 'wrf_471')\n"
         "    cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, specified=True,\n"
         "                        spec_zone=1, relax_zone=relax, spec_bdy_width=relax + 1, **over)\n"
         "    jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing='ij')\n"

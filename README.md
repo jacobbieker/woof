@@ -974,6 +974,27 @@ Notes on the 1.1.7 sync:
   4.8.1 drops the 1/Exner factor on the condensate terms of the
   liquid-ice potential temperature. That term is read only under
   `shinhong_scu_mixing` (off by default) and is reproduced as written.
+  The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
+  own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
+  computes the radar reflectivity and effective radii inside the scheme.
+  `ntu_version = "wrf_481"` is the new default; `"wrf_480"` and `"wrf_471"`
+  keep the older releases, and namelists from older releases select them.
+  gfortran calls the C library's `lgammaf` for `LOG_GAMMA`, so the result
+  depends on the C library. The referee is the gfortran 13.3 build run
+  under glibc 2.43, whose `lgammaf` is correctly rounded. glibc 2.39
+  misrounds about 28 percent of arguments. The device `LOG_GAMMA` is the
+  MIT FDLIBM binary64 `lgamma`, rounded once, with two listed words. It
+  equals glibc 2.44's `lgammaf` on all 2^32 inputs
+  (`tools/ntu_wrf481_oracle/lgammaf_exhaustive.py`). wrf_481 is word-exact
+  against native 4.8.1 in exact mode on CUDA and Metal, in every
+  prognostic, surface and reflectivity word of five batches
+  (`tests/data/oracles/ntu481`). The 4.8.0 control batches are word-exact
+  too. At wrf_481, `REFL_10CM` is the scheme's own reflectivity, as in
+  WRF's driver; older generations keep WOOF's operator. WRF's reflectivity reads the melting fractions at levels without
+  hydrometeors from stack memory that was never set. WOOF uses 0 there in
+  both modes. Stock 4.8.1 never turns on the scheme's effective radii, and
+  neither does WOOF; the launcher can write them for the oracle
+  (`has_req`), which matches native 4.8.1 too.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
