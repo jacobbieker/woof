@@ -164,9 +164,11 @@ profile is renormalised when the table is loaded).
   (`edgar-v81`). The `synthetic-anthro` stand-in stays constant, and fire
   emissions keep their own diurnal cycle. The receipt's `time_profile`
   names the table, its sha256, the local-time rule and the hour evaluated;
-  it reads `annual_mean_constant` when the profiles are off. A checkpoint
-  written before this option (constant frames) resumed under the default
-  takes the profiles from the resume on; set `"none"` to keep it constant.
+  it reads `annual_mean_constant` when the profiles are off. A chem
+  checkpoint written before this option (constant frames) reads as the
+  default on resume and takes the profiles from the resume on; resume it
+  with `"none"` to keep it constant. A checkpoint written with `"none"` or
+  `"edgar_solar"` binds that choice.
 `P25` takes WRF's background value (1 ug/kg) at inflow edges; no
 start-state source fills it, so it spins up from the emissions. Add
 `smoke` for fire PM2.5 and `dust_opt`/`seas_opt` for dust and sea salt.

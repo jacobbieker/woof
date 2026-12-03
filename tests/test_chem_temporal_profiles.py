@@ -23,6 +23,9 @@ from woof import chem_table
 from woof.chem_temporal_profiles import (PROFILE_CHOICES, TemporalProfileError,
                                          TemporalProfiles, load_table)
 
+#: The provider class itself (the device test monkeypatches the module's).
+_InventoryFrames = inv.InventoryFrames
+
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("bc", "oc", "so2", "co", "nox", "nh3", "nmvoc", "pm25", "pm10")
 
@@ -201,7 +204,7 @@ def _provider(choice, *, shape=(3, 4)):
     catalog = SimpleNamespace(sources={"profiled-fixture": _row(),
                                        "synthetic-anthro":
                                        chem_table.catalog().sources["synthetic-anthro"]})
-    provider = inv.InventoryFrames(lat, lon, cell_area_m2=np.full(shape, 1.0e6),
+    provider = _InventoryFrames(lat, lon, cell_area_m2=np.full(shape, 1.0e6),
                                    catalog=catalog, temporal_profiles=choice)
     rng = np.random.default_rng(3)
     for field in FIELDS:
@@ -281,31 +284,30 @@ def test_default_is_edgar_and_a_bad_value_is_refused():
 
 
 def test_identity_binds_the_choice():
-    """A default run echoes and binds the choice; "none" is absent from the
-    echo, so a chem checkpoint written before the key (constant frames) has
-    the bytes a "none" run writes.  As for every chem key, the resume
-    comparison reads an absent key at its RunConfig default, so such a
-    checkpoint resumed under the default takes the profiles from the resume
-    on (docs/public/SMOKE-AND-AIR-QUALITY.md)."""
+    """The default is absent from the echo, so a default chem run keeps the
+    digest of headers written before the key; as for every late chem key,
+    such a header (constant frames) reads as the default on resume and takes
+    the profiles from the resume on (docs/public/SMOKE-AND-AIR-QUALITY.md).
+    Every other choice is echoed and binds both ways."""
     from woof.ingest.prepared_cache import PREPARATION_INERT_RUN_FIELDS
     from woof.io import restart
 
-    assert restart.CHEM_FORK_RUN_DEFAULTS["inventory_temporal_profiles"] == "none"
-    assert restart.LATE_DEFAULT_RUN_FIELDS["inventory_temporal_profiles"] == "none"
+    assert restart.CHEM_FORK_RUN_DEFAULTS["inventory_temporal_profiles"] == "edgar"
+    assert restart.LATE_DEFAULT_RUN_FIELDS["inventory_temporal_profiles"] == "edgar"
     assert "run.inventory_temporal_profiles" in PREPARATION_INERT_RUN_FIELDS
     cfg = _cfg(chem_sets="radm2")
     echo = restart.configuration_echo(cfg)
-    assert echo["inventory_temporal_profiles"] == "edgar"
-    none = dataclasses.replace(cfg, inventory_temporal_profiles="none")
-    old = restart.configuration_echo(none)
-    assert "inventory_temporal_profiles" not in old
-    restart._require_config_match(old, none, "constant-resumed-constant")
+    assert "inventory_temporal_profiles" not in echo
     restart._require_config_match(echo, cfg, "profiled-resumed-profiled")
-    with pytest.raises(restart.RestartMismatchError, match="inventory_temporal_profiles"):
-        restart._require_config_match(echo, none, "profiled-to-constant")
-    solar = dataclasses.replace(cfg, inventory_temporal_profiles="edgar_solar")
-    with pytest.raises(restart.RestartMismatchError, match="inventory_temporal_profiles"):
-        restart._require_config_match(echo, solar, "nominal-to-solar")
+    for other in ("none", "edgar_solar"):
+        changed = dataclasses.replace(cfg, inventory_temporal_profiles=other)
+        stored = restart.configuration_echo(changed)
+        assert stored["inventory_temporal_profiles"] == other
+        restart._require_config_match(stored, changed, f"{other}-resumed")
+        for a, b in ((stored, cfg), (echo, changed)):
+            with pytest.raises(restart.RestartMismatchError,
+                               match="inventory_temporal_profiles"):
+                restart._require_config_match(a, b, f"{other}-changed")
 
 
 # ------------------------------------------------------------ device frames
@@ -323,7 +325,7 @@ def test_device_frames_are_rebuilt_once_per_utc_hour(monkeypatch):
                            indexing="ij")
     built = []
 
-    class Frames(inv.InventoryFrames):
+    class Frames(_InventoryFrames):
         def __init__(self, latitude, longitude, **kw):
             fixture = _provider(kw["temporal_profiles"], shape=lat.shape)
             super().__init__(latitude, longitude, cell_area_m2=kw["cell_area_m2"],
