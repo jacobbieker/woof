@@ -4915,6 +4915,17 @@ def attach(state, cfg, decision: StreamingDecision, *, tile_state_factory,
             "them from LANDUSEF), so Noah mosaic cannot run streamed.  Run "
             "this domain resident ([tiles] mode = 'off'), or set "
             "sf_surface_mosaic = 0.")
+    if int(getattr(cfg, "obstacle_opt", 0) or 0):
+        # Named breakage: woof.core.obstacles.attach builds the faces from
+        # the full-domain buildings product against the stepped state's
+        # grid, and a tile steps a halo window of the domain (a different
+        # shape, and the domain's boundary ring is not the window's).
+        raise StreamingRefused(
+            f"grid_id = {int(getattr(cfg, 'grid_id', 0))} sets obstacle_opt "
+            "= 1, whose faces are built from the full-domain buildings "
+            "product and a tile steps a window of the domain, so it cannot "
+            "run streamed.  Run this domain resident ([tiles] mode = "
+            "'off'), or set obstacle_opt = 0.")
     from woof.config import CU_DOMAIN_EDGE_BAND_SCHEMES
 
     if int(getattr(cfg, "cu_physics", 0) or 0) in CU_DOMAIN_EDGE_BAND_SCHEMES:

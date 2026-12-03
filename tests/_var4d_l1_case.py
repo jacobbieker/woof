@@ -125,7 +125,8 @@ def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1)
     state.qc[...] = 0
     state.qr[...] = 0
     # diff_opt 0 and mp_physics 0, which the importer cannot express: module docstring
-    wcfg = dataclasses.replace(cfg, mp_physics=0, diff_opt=0, km_opt=1, khdif=0.0, kvdif=0.0)
+    wcfg = dataclasses.replace(cfg, mp_physics=0, diff_opt=0, km_opt=1, khdif=0.0, kvdif=0.0,
+                                mu_relax_generation="wrf_471", diffusion_generation="wrf_471")
     win = W.Window(state, wcfg, nsteps, dtype=np.float64, checkpoint_every=checkpoint_every)
     iv = bounds.intervals[0]
     cp.get_default_memory_pool().free_all_blocks()

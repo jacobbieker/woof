@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1631,
+      "line": 1641,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -65304,7 +65304,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 6255,
+      "line": 6258,
       "kind": "prose",
       "anchor": "from woof.core.kernels import load_module_no_ftz",
       "anchor_sha256": "f591a05bab906b8405ad74ecab52ea21be6c5078f3e4dc681c7f7521fcbcca4e",
@@ -65315,7 +65315,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 6263,
+      "line": 6266,
       "kind": "prose",
       "anchor": "module = load_module_no_ftz('idealized_forcing', no_fmad=True)",
       "anchor_sha256": "f73ecac069e97465419378b1b58a0fbab99cd2742b7d3fb12c9972aadf67d76f",

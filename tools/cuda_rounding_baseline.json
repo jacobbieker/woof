@@ -3001,7 +3001,7 @@
    },
    {
     "file": "woof/core/kernels/afwa_diagnostics.cu",
-    "sha256": "df39d565be7c839db4d05810a40c45a03e77b1abb7f3878772af5fac67bacd2c"
+    "sha256": "129f7f3d39d6377c1b6b3f19ad4e295c7770c7910a9e27b1520e70f2790c3f20"
    },
    {
     "file": "woof/core/kernels/afwa_severe.cu",
@@ -5735,7 +5735,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "a7ad42d3b64329b80fed2045c20c5972f83ae1edebf3667218ef7473ed3f476e"
+    "sha256": "4c3395cd25922870b84f1d1d0940ae8d2c2329cf137ebc1e27b2d02031f38f76"
    },
    {
     "file": "woof/core/etanew.py",
@@ -5807,7 +5807,7 @@
    },
    {
     "file": "woof/core/moist.py",
-    "sha256": "616cfa9c2c2166e709ba1c2b58a7acc1cb5936c2b12aaaec1a3bb77fddd3e8a5"
+    "sha256": "ae2c474e7565b8472a3c80410bfa2a075d5ebafcc86c124400d5f120a8049ebe"
    },
    {
     "file": "woof/core/morrison.py",
@@ -12435,13 +12435,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "5c13cb4307111684a3f7b1e8254f3255eaf4a98d41380a1cbbc19f7cba5969ac",
+    "sha256": "9d392e0bdcbd535a55b24ae376fd689918aae23f856843ab44fb5cee71873c21",
     "sites": {
      "100": 65
     }
    },
    "native_differences": {
-    "sha256": "8af56efb84c55ebd385b702813152a2af6410132713af85bdbfe9d11d2c9375d",
+    "sha256": "9491d6ed508bd730b371302005616eeec240f36b17e4431b374d33325a959bbe",
     "sites": {
      "100": 12
     }
@@ -12463,7 +12463,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "5acf6f0893ad2623eb13d1371592fc3e9b7ce3a4afbd30acf45b404ba10d57b6"
+   "source_sha256": "8a9d17140a0bdff50e58ab2517a7a90b738d693d7acaf942183d371c3976ab9c"
   },
   "kernels:afwa_severe": {
    "assessment": "static_diagnostic_only",
