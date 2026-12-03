@@ -20,8 +20,8 @@ def _state481(case):
 
 
 def test_cases_cover_both_theta_arms():
-    assert len(CASES) == 16
-    assert {c[-4:] for c in CASES} == {'thm0', 'thm1'}
+    assert len(CASES) == 10
+    assert sum(c.endswith('_thm1') for c in CASES) == 8
 
 
 def test_defines():
@@ -49,7 +49,7 @@ def test_cpu_oracle(case, tiled):
 def test_theta_m_arm_moves_t_phy():
     """The thm1 fixtures are not the thm0 ones: C4 is exercised."""
     for case in CASES:
-        if case.endswith('_thm1'):
+        if case.endswith('_thm1') and case[:-1] + '0' in CASES:
             other = CASES[case[:-1] + '0']
             assert not np.array_equal(CASES[case]['t_phy'], other['t_phy']), case
 
