@@ -83,6 +83,10 @@ __device__ __forceinline__ real sh8_maxc(real x, real c) {
 __device__ __forceinline__ real sh8_minc(real x, real c) {
     return (c < x) ? c : x;
 }
+// MIN(x,c) where the referee's code returns c for a NaN x (minss c, x).
+__device__ __forceinline__ real sh8_minn(real x, real c) {
+    return (x < c) ? x : c;
+}
 __device__ __forceinline__ real sh8_max(real a, real b) { return a > b ? a : b; }
 __device__ __forceinline__ real sh8_min(real a, real b) { return a < b ? a : b; }
 
@@ -695,7 +699,12 @@ void shinhong480_column_body(
             xkzh[k] = xkzh[k] + xkzminh;
             xkzq[k] = xkzq[k] + xkzminh;
             xkzm[k] = sh8_minc(xkzm[k], xkzmax);
-            xkzh[k] = sh8_minc(xkzh[k], xkzmax);
+            // 4.8.1's object evaluates this MIN with the operands the other
+            // way round (bl_shinhong.F90 :1172): a NaN xkzh (a surface
+            // stress that underflows ust**3 to zero, so prfac2 = 0/0)
+            // leaves xkzmax, where 4.8.0's object keeps the NaN.
+            xkzh[k] = g481 ? sh8_minn(xkzh[k], xkzmax)
+                           : sh8_minc(xkzh[k], xkzmax);
             xkzq[k] = sh8_minc(xkzq[k], xkzmax);
         }
     }
