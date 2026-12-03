@@ -85,6 +85,32 @@ from the CAMS forecast (`chem_sources = "cams-oxidants"`, which needs the
 Atmosphere Data Store key below); without them the configuration is
 refused.
 
+### Anthropogenic PM (urban PM2.5)
+
+```toml
+[shared]
+chem_sets = "gocart_primary,anthro_pm"
+chem_sources = "edgar-v81"
+```
+
+`anthro_pm` carries GOCART's unspeciated PM rows, `P25` (fine) and `P10`
+(coarse), and with an inventory in `chem_sources` the GOCART rows take
+anthropogenic emissions through WRF-Chem's `emiss_opt = 6` arithmetic:
+`BC1` and `OC1` the inventory's black and organic carbon, `so2` its SO2
+(in the sulfur sets), `P25` the PM2.5 left after its BC and organic matter
+(PM2.5 - BC - 1.8 OC, the 1.8 being GOCART's own organic-matter factor) and
+`P10` the coarse PM (PM10 - PM2.5), both clamped at zero
+(`woof/data/chem/speciation/gocart.v1.json`). The emitted `PM2_5_DRY` and
+`PM10` then equal the inventory's PM2.5 and PM10. Inventories:
+`edgar-v81` (EDGAR v8.1 air pollutants, 2022 annual totals at 0.1 deg,
+CC-BY-4.0, downloaded once and checksum-pinned) or the download-free
+`synthetic-anthro` (analytic plumes for tests; not an inventory). Enable
+one: two for the same rows are refused. Emissions are annual means with no
+diurnal, weekly or monthly profile, released into the lowest model level.
+`P25` takes WRF's background value (1 ug/kg) at inflow edges; no
+start-state source fills it, so it spins up from the emissions. Add
+`smoke` for fire PM2.5 and `dust_opt`/`seas_opt` for dust and sea salt.
+
 ### Air quality from the CAMS global forecast
 
 ```toml
@@ -259,11 +285,9 @@ the OpenAQ archive and scores the model's lowest level against it.
 - With a cumulus scheme on (grids coarser than about 4 km), set
   `chem_conv_tr = 0`: convective transport of the species is not
   transcribed, and leaving it at WRF's default 1 is refused.
-- The GOCART sets read no anthropogenic inventory: the EDGAR rows exist,
-  but enabling `edgar-v81` for them is refused because their emission
-  process has no frame provider for it yet.  The inventory provider
-  (`woof.chem_inventory_frames`) serves EDGAR v8.1, or the download-free
-  `synthetic-anthro`, only to the RADM2 emission rows (`emission.radm2`).
+- Anthropogenic emissions are annual means (no time profile), and a
+  namelist import does not yet map `emiss_opt = 6` onto them: name the
+  inventory in `chem_sources`.
 - MYNN's own chem mixing (`mynn_chem_vertmx`) is refused; species mix
   through WRF-Chem's `vertmx` with any boundary-layer scheme.
 - Tile streaming is refused for chem runs.

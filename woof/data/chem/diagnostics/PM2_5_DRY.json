@@ -5,6 +5,7 @@
   "description": "PM2_5_DRY table diagnostic",
   "kind": "term_sum_3d",
   "sets": [
+    "anthro_pm",
     "dust",
     "gocart_lite",
     "gocart_primary",
