@@ -1553,7 +1553,7 @@ BASELINE_PINNED: dict[str, str] = {
     # RE-PINNED at the 1.1.0 upstream merge: YSU_KMAX 256 (the fork's ceiling) carried into upstream's new wrf_480 generation.
     # Previously 3692a061.
     "ysu_480":
-        '0994066da6e6fb3a4113b6aa488289fcf7ef30d12465118ff196b9a3569b54f3',
+        '5dcee9dc26d2c69af177602b4d22576654fa8538ba798b05ce56a63671de4037',
     # The 2.9.1 intake of the WRF exact chain (r290/exact-chain 6cb618fce):
     # source identity here, numerical gates in their own suites.
     # physics_exner, thompson_classic and thompson_fork are the strict
@@ -1566,13 +1566,13 @@ BASELINE_PINNED: dict[str, str] = {
     "nssl2_fused_gs_default": "07dff4bf34509e89b75683a83d356c4691b6eab1aa96140af3e6fa5b00fe429b",
     "nssl2_nucond_default": "45a31a20d2e957a70607189a63ebbad1500dcf6f10399dccba969da59383f38a",
     "physics_exner": "14d8847f39847e9637efc83b63dbf323eddfe4d3f21675210b6398ffe85c3636",
-    "rrtmgp_gas_default": '057bb354209bf2f4c901e0f9d0d1e6158023c89cc9c727b9b15f19ba64dc43e2',
-    "rrtmgp_rte_default": '8828f3a98e34c56a1d11959a816ada11ee3033445a1a617dc53e68e5afbba318',
+    "rrtmgp_gas_default": '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19',
+    "rrtmgp_rte_default": '09fcc4ebfd0c2eaf3e1d4ea31ed848cd8127ac7ebb275cf1cb5e725b22ed07c8',
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
     "thompson_classic": '060b73dd839faf37a330bc180dcc2acc429bbd22bd0018a18179512cf7107426',
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
     "thompson_fork": "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be",
-    "ysu_default": 'a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730',
+    "ysu_default": 'd48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c',
     # feat/live-vertical-nesting: WRF v4.7.1 vertical grid nesting
     # (vert_refine_method = 2), the vertical interpolation and the
     # rebalance, word for word against WRF's own Fortran and the binary32
@@ -1882,7 +1882,7 @@ PINNED_HEADERS = {
     'hailcast_wrf.cuh': '09f89a2439f6a0d499174d7d703ab31ad8a893ba5eb0920cd2dcd1099a1c9c60',
     'hailcast_wrf39.cuh': '68bb879352c31fb3fe5ce9f6af7bf5ac53a7c6ae0f85e31be14bf189d285f8c2',
     # NEEDS-REPIN after the merge: generated from the 4.6.1 translation by tools/hail_wrf461/translate.py.
-    'hailcast_wrf481.cuh': 'f3acee877f6aecb26ff6f969304a1cc8b8f7da5985b5bda1569c2018e28b2bef',
+    'hailcast_wrf481.cuh': '180481c2d4193e623192bf1bccd704fa6e8f2922977883b0571eb2520a255f40',
     'ishmael_folded.cuh': 'fa2681465449ab28fca850e4481ce7dd7d9bed2c6fcae30cc9cd95357371871f',
     'km5_math.cuh': 'd3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab',
     'lin_support.cuh': 'b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c',

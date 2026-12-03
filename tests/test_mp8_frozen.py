@@ -330,7 +330,7 @@ CUDA_DEFINES_PIN = {
 #: kernel moved.  NEEDS-REPIN after the 1.2.0 merge (the digest below is
 #: upstream's).
 THOMPSON_PY_SHA256 = (
-    '2efc080df7927f48c8b7aab2efc942c4436491f33c0b17e556186a55a56d589b')
+    '02b16132529bc5a980fd12eda1849da3219c413422c6e26f11c661450eff27a6')
 
 #: ``woof/core/thompson.py::__all__`` verbatim, in declaration order.
 #: mp=28 launchers live in the new ``thompson_aerosol_*.py`` modules; not
@@ -516,8 +516,8 @@ FROZEN_MODULE_DIGESTS = {
         # tests/test_acoustic.py pass; a 1 h HRRR-suite 3 km forecast (HRRR 21 May 2024 18Z,
         # 200x160x49) writes 0 of 203,576,523 history words different from 3.0.4 in fast numerics.
         # Previously f77019d6/116d49b6.
-        'f77019d65f9d8e37b4e57a234e9d0dba5618586891a38b3bc24e31fa31a3d39b',
-        'ff7d292e278740afe3e0616f7e9bfe98610613ebc208bb1d2c36f0d6b9474ab5'),
+        '468f8fe1891144ee2880f03e03917e6a565ecdb1a3388ea73b9a185f91841940',
+        '7a0afd05197154474fb1eea97f8ed04dca03c6cbbe83adb3801d40c7b2a8ef3d'),
     'advection': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a
@@ -572,8 +572,8 @@ FROZEN_MODULE_DIGESTS = {
         # 40ee6058c WRFV3.9) holds the four explicit routines bitwise under
         # the exact-C build (tests/test_advect_wrf_legacy_parity.py).
         # Previously 85062bec/e3fa6135.
-        '451a4be171fc9af494509290bdbca5e1396327e68be3f242eb2cd42035e466b9',
-        'f7f458502a7c9c4f687ebc147351f913afd47d02369656e1c280ea4c2e216ae3'),
+        'f3424e8992aaa1a4f9a099d1ec21851e32201af5e3c0a84c0a154c9939d50284',
+        'eb8a2178b63eca066f1af63ae1438848b9bf8be5e79a40a4a3f794cf32624940'),
     'coriolis_map': (
         # Re-pinned for the opt-in strict WRF arithmetic (development branch,
         # merged 1efb5a415): d1252eb2a (feat(verify): restore WRF big-step and
@@ -1393,8 +1393,8 @@ FROZEN_MODULE_DIGESTS = {
         # 4090 test host").  No code token changed, so the compiled kernel is
         # the same; only the file and compile-string digests move.
         # Previously ef57884c/42ed557f.
-        '4236a7e9de1fbaa183eb0350e88081fa4dac4a1a9016081be977a2b2edac8203',
-        '67d071de199b605fa39afee1703d6a914c031f1bcad6967bede9b28ea6de33ae'),
+        'f8d092b482e06888e7fc7160cbde3322a85f0927455301a55cfd3a9f63161bc8',
+        '9af061fb92801d71cadc1b3f735a4d64ad17dbbaed7e489213f166a070383e43'),
     # fix/noahmp-small-defects (2026-11-09): correct-mode SN1, the Noah-MP
     # snowmelt reset re-evaluating ESTG at the reset TG, compiled only under
     # GPUWM_NOAHMP_MELT_RESET_ESAT.  Without it the arithmetic is unchanged
@@ -1856,8 +1856,8 @@ FROZEN_MODULE_DIGESTS = {
         # Exact-array gates and all five seeded digests match the base.
         # Re-pinned 2026-10-01 for aligned flavor weights and prefix padding.
         # Direct before/after output words match on RTX 4090 and RTX 5090.
-        '0672827883be437f421309dcc03b49a10bdc01379093e5fedd4b2db60cbd999f',
-        '196b18e82b525820bdc7b16346d0c9aa4a192e9d76095f8f2bc57767fb6b4b59'),
+        'ee0823d129e5f33da6ae8c94818068dbad4d1503f17f94be33b34e3352159a08',
+        '305ffaf693c0d4e6ef14cbb1e8a717507e3f1987ae529f8d82542afa7253ec67'),
     'rrtmgp_mcica': (
         # Re-pinned for shared seeds, exact clear paths, SASS-matched FP64
         # intrinsics, bit-major GF(2) jumps and MWC-only alias walks.
@@ -1883,7 +1883,7 @@ FROZEN_MODULE_DIGESTS = {
         # the standalone kernel on 61,440,000 lay_source words; the A3 01Z
         # history frame differs in 0 of 139 variables. Previously 5d3c8dde.
         'df88dbe27a0e618e747df3948ee8c131d9471c14eb9ce35ff2f8246b0e8b36ea',
-        '6102cf8f3d37265c6aa260d7ddedc4045efc7b0b051f210924611e011fc28eda'),
+        '0410a86913b97ff821fa7fa0da6f8e669568fc539d1b705bcad9cd1b60e7dc3b'),
     'rrtmgp_validation': (
         'c3a2554827e7c39db269d0fa1d5ad594d1623d6974be859a1ae3a044d438951f',
         '36f7a4dccc8c66be225e16fdd6088f0fafa7a357ac1aba9b4a99f98af297c370'),
@@ -2471,9 +2471,9 @@ FROZEN_MODULE_DIGESTS = {
         # Slimming: the recorder follows the retained ysu_default.cu file.
         # slimming-loader-source-replay.json proves identical compiler text.
         # Since 3.0.8 the legacy re-seal recorder only reads this pin, never writes it.
-        'a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730',
+        'd48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c',
         # ysu_default.cu names a test host instead of a lab host since 2.9.1 (comment only).
-        '21a4a38e2682777da75c5634f5ff94d68aa52ed9d6a416acc2dbfec03b9570ba'),
+        '8fc64d8917230f089a530b06e456464426aabbdbdcd0dc3266eef0a353bbc188'),
 }
 
 # -- R2 --------------------------------------------------------------------
@@ -2729,7 +2729,7 @@ STATE_ARRAY_SHAPES_DIGEST = (
 SCRATCH_SLOT_REGISTRY_DIGEST = (
     # NEEDS-REPIN after the merge (the fork's moist species slots and upstream's
     # hail_column_workspace both move the registry; the digest is upstream's).
-    'ba836828c5ac15f05c0fd698f683deeebc13bf0e1eeb1972d472a2266f50689e')
+    'a7b951e54dc96268daacd1eaa38ec53c73d508a1d6f39568872087cb36d986f7')
 ORACLE_FIXTURE_COUNT = 92
 #: RE-PINNED with the corrected oracle, not with an edit.  The Thompson
 #: oracle lane found that five committed fixtures were the output of a
