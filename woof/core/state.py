@@ -453,6 +453,9 @@ def stage_mass_faces_device(mu, edge_x: bool, edge_y: bool, *, base=None):
             or not a.flags.c_contiguous or not all(a.shape)
             or a.shape != mu.shape for a in operands):
         return None
+    from woof.core import ad_seams, launch_observer
+    if ad_seams.HANDLER is not None or launch_observer.OBSERVER is not None:
+        return None   # a recorded window (woof.ad) takes the reference averaging launches
     from woof.core.kernels import get_kernel
     ny, nx = mu.shape
     mux = cp.empty((ny, nx + 1), dtype=mu.dtype)

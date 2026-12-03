@@ -965,6 +965,60 @@ def jvp_rrtmgp_sw_2stream_pair(meta_launch, pre_args, tangents_in):
 # ============================================================================
 # Exported Handler Registries (ALL 16 unique kernels in Family 6: rrtmgp_rad)
 # ============================================================================
+# rrtmgp_sw_2stream_pair takes (clr_dir, clr_dir_on) after clr_dn (arguments 11 and 12: the clear-sky
+# surface direct beam SWDDIRC, folded on request only).  The handlers above were written without them, so
+# each is called on the older argument list: the two are dropped and every later index shifts down by two.
+# The extra output (written only when clr_dir_on) is a diagnostic that reaches no state: it is not a
+# registered output of the kernel (recorder.DEFAULT_OUT_INDICES), so no cotangent arrives for it and it
+# carries no tangent; the six outputs that feed the heating are unchanged words.
+_PAIR_AT = 11
+
+
+def _to_legacy(idx):
+    return idx if idx < _PAIR_AT else idx - 2
+
+
+def _to_fork(idx):
+    return idx if idx < _PAIR_AT else idx + 2
+
+
+class _LegacyGrads:
+    """A gradient map seen with the older argument numbering."""
+
+    def __init__(self, grads):
+        self._g = grads
+
+    def __contains__(self, idx):
+        return _to_fork(idx) in self._g
+
+    def get(self, idx, default=None):
+        return self._g.get(_to_fork(idx), default)
+
+    def __getitem__(self, idx):
+        return self._g[_to_fork(idx)]
+
+    def __setitem__(self, idx, val):
+        self._g[_to_fork(idx)] = val
+
+
+def _pair_legacy(handler):
+    def check(pre_args):
+        return tuple(pre_args[:_PAIR_AT]) + tuple(pre_args[_PAIR_AT + 2:])
+
+    def drop(d):
+        return {_to_legacy(i): v for i, v in d.items() if i not in (_PAIR_AT, _PAIR_AT + 1)}
+
+    def bwd(meta_launch, pre_args, cotangents_out, grads_in):
+        return handler(meta_launch, check(pre_args), drop(cotangents_out), _LegacyGrads(grads_in))
+
+    def jvp(meta_launch, pre_args, tangents_in):
+        out = handler(meta_launch, check(pre_args), drop(tangents_in))
+        return {_to_fork(i): v for i, v in out.items()}
+    wrapped = bwd if handler is bwd_rrtmgp_sw_2stream_pair else jvp
+    wrapped.__name__ = handler.__name__
+    return wrapped
+
+
 HANDLERS: dict[str, Callable[..., Any]] = {
     "rrtmgp_validate_call": bwd_rrtmgp_validate_call,
     "rrtmgp_append_lw_profile": bwd_rrtmgp_append_lw_profile,
@@ -980,7 +1034,7 @@ HANDLERS: dict[str, Callable[..., Any]] = {
     "rrtmgp_gas_optics": bwd_rrtmgp_gas_optics,
     "rrtmgp_mcica_maxran": bwd_rrtmgp_mcica_maxran,
     "rrtmgp_lw_noscat_pair": bwd_rrtmgp_lw_noscat_pair,
-    "rrtmgp_sw_2stream_pair": bwd_rrtmgp_sw_2stream_pair,
+    "rrtmgp_sw_2stream_pair": _pair_legacy(bwd_rrtmgp_sw_2stream_pair),
     "rls_radconst": bwd_rls_radconst,
     "rls_calc_coszen_hrang": bwd_rls_calc_coszen_hrang,
 }
@@ -1000,7 +1054,7 @@ JVP_HANDLERS: dict[str, Callable[..., Any]] = {
     "rrtmgp_gas_optics": jvp_rrtmgp_gas_optics,
     "rrtmgp_mcica_maxran": jvp_rrtmgp_mcica_maxran,
     "rrtmgp_lw_noscat_pair": jvp_rrtmgp_lw_noscat_pair,
-    "rrtmgp_sw_2stream_pair": jvp_rrtmgp_sw_2stream_pair,
+    "rrtmgp_sw_2stream_pair": _pair_legacy(jvp_rrtmgp_sw_2stream_pair),
     "rls_radconst": jvp_rls_radconst,
     "rls_calc_coszen_hrang": jvp_rls_calc_coszen_hrang,
 }

@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/ysu_480.cu",
-  "source_sha256": "2a30b44aa51b7cd5f48aa555a24539cc773f58777ec2526c76a79f015e47c11e",
+  "source_sha256": "bb49e7469c771b1a656578f2e6a35d10f0d6922533b47ecb3340d9ff477786c9",
   "scalar_type": "real",
   "kernels": [
     {

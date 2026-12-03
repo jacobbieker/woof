@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/noah.cu",
-  "source_sha256": "4236a7e9de1fbaa183eb0350e88081fa4dac4a1a9016081be977a2b2edac8203",
+  "source_sha256": "f8d092b482e06888e7fc7160cbde3322a85f0927455301a55cfd3a9f63161bc8",
   "scalar_type": "real",
   "kernels": [
     {
