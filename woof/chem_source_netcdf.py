@@ -196,6 +196,28 @@ def _regular_axis(axis, name):
     return exact
 
 
+def _seam_opposite(lon_axis, model_lon):
+    """A global longitude axis restarted on the far side of the model.
+
+    A domain across the axis seam (the date line of a -180..180 grid)
+    would span the whole axis and lose the reach window (:func:`_window`),
+    carrying every global cell through the remap plan.  The axis instead
+    starts at the first centre past the model's mean longitude + 180 and
+    continues in equal steps (so beyond 180); fields are rolled to match.
+    Returns the axis and the roll (0 for a regional axis).
+    """
+    import numpy as np
+
+    step = float(lon_axis[1] - lon_axis[0])
+    if abs(step * lon_axis.size - 360.0) > 0.5 * step:
+        return lon_axis, 0
+    rad = np.radians(np.asarray(model_lon, dtype=np.float64))
+    centre = float(np.degrees(np.arctan2(np.sin(rad).mean(), np.cos(rad).mean())))
+    seam = (centre + 180.0 - lon_axis[0]) % 360.0
+    roll = int(np.ceil(seam / step - 1e-9)) % lon_axis.size
+    return lon_axis[0] + step * (roll + np.arange(lon_axis.size)), roll
+
+
 #: The sphere source cell areas are measured on (the authalic radius).
 CELL_AREA_EARTH_RADIUS_M = 6371007.2
 
@@ -341,7 +363,15 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
             # as an irregular grid); a real irregularity is refused.
             full_lat, full_lon = (_regular_axis(full_lat, row.grid["latitude"]),
                                   _regular_axis(full_lon, row.grid["longitude"]))
+            full_lon, roll = _seam_opposite(full_lon, longitude)
             full_lat, full_lon = np.meshgrid(full_lat, full_lon, indexing="ij")
+        else:
+            roll = 0
+
+        def orient(array):
+            # Global 1-D grids are read with their longitude seam rolled to
+            # the far side of the model (_seam_opposite), fields alike.
+            return np.roll(array, -roll, axis=-1) if roll else array
         n = remap.emission_split(full_lat, full_lon, dx_m, map_factors) if row.remap == "cell_sum_split" else 1
         window = _window(full_lat, full_lon, latitude, longitude, max_distance_m)
 
@@ -355,6 +385,7 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
         if source_lat.size:
             plan = _plan(row, source_lat, source_lon, window, latitude,
                          longitude, max_distance_m, n)
+        area = None
         for field in fields:
             spec = row.variables[field]
             variable = dataset.variables[spec["selector"]]
@@ -365,13 +396,16 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
             values = variable.read_transformed(cache=False)
             if values.ndim == 3 and values.shape[0] == 1:
                 values = values[0]
+            values = orient(values)
             if values.shape != full_lat.shape:
                 raise EmissionSourceError(f"{field}: emission field does not fill the coordinate grid; mass would be assigned to wrong cells")
             values = remap.emission_values(values, spec.get("no_fire_sentinel"))
             if spec.get("flux_seconds"):
                 # A flux density (kg m-2 s-1) made the row's extensive mass
                 # per source cell over flux_seconds before the cell sum.
-                values = values * cell_area_m2(full_lat, full_lon) * float(spec["flux_seconds"])
+                if area is None:
+                    area = cell_area_m2(full_lat, full_lon)
+                values = values * area * float(spec["flux_seconds"])
             full_total = float(values[np.isfinite(values)].sum(dtype=np.float64))
             values = take(values)
             window_total = float(values[np.isfinite(values)].sum(dtype=np.float64))
@@ -388,7 +422,7 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
                     mask = dataset.variables[rule["selector"]][:]
                     if mask.ndim == 3 and mask.shape[0] == 1:
                         mask = mask[0]
-                    rules.append((take(mask), rule.get("minimum", float("-inf")),
+                    rules.append((take(orient(mask)), rule.get("minimum", float("-inf")),
                                   rule.get("maximum", float("inf")),
                                   rule.get("nonzero_only", False)))
                 valid = remap.mask_ranges(values, rules)

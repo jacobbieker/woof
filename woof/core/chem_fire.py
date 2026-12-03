@@ -225,6 +225,7 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
     the hour's midpoint.
     """
     import cupy as cp
+    from woof.chem_source_netcdf import _period_s
     chem = ctx.state.chem
     key = (source.name, field, frp_field)
     cache = getattr(chem, "fire_trailing", None)
@@ -234,7 +235,7 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
         try:
             hours = trailing_window(frames.reference_time,
                                     frames.available_hours(source.name, field), latency,
-                                    int(timing.get("cadence_s") or 3600))
+                                    _period_s(source))
         except FileNotFoundError as missing:
             # The publisher's archive does not reach this date (RAVE's
             # public index starts 2024-09): the run keeps the smoke already
@@ -352,8 +353,9 @@ def _tables(module=None):
 
 def _enabled(table, ref):
     """Is ``ref``'s source enabled in this run?  A row may name several fire
-    sources (gbbepx, rave-3km); only the enabled one emits.  A table that
-    records no enabled list (a hand-built test table) enables them all."""
+    sources (gbbepx, rave-3km); only the enabled one emits.  A stand-in
+    table with no ``enabled_sources`` attribute (or None) enables them all;
+    a ChemTable always records its list (load_sets)."""
     enabled = getattr(table, "enabled_sources", None)
     return enabled is None or ref["source"] in enabled
 

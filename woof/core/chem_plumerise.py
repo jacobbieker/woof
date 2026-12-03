@@ -352,9 +352,10 @@ def frame_inputs(ctx,valid_time):
     A source variable may carry {process: KEY, input: <launcher parameter>}.
     No product name, species name or species slot determines the route.
     """
+    from woof.core.chem_fire import _enabled
     active=rows(ctx.table)
     sources={e['source'] for row in active for e in row.emissions if e.get('vertical')=='plumerise'
-             and e['source'] in getattr(ctx.table,'enabled_sources',(e['source'],))}
+             and _enabled(ctx.table,e)}
     result={}
     for source in sorted(sources):
         row=ctx.table.sources[source]

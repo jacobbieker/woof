@@ -48,7 +48,11 @@ of GSL's `module_smoke_plumerise`, `woof/core/chem_plumerise.py`), driven
 by each 0.1 deg cell's daily mean fire radiative power. That is coarser
 than the hourly 3 km fire power the model is tuned for: several fires in
 one 0.1 deg cell are one averaged fire to it, and the diurnal peak of fire
-power is replaced by the prescribed cycle. Expect the injection heights of
+power is replaced by the prescribed cycle. On a model grid finer than
+0.1 deg each cell's smoke mass is shared among the model columns it
+covers, while every one of those columns runs the plume of the whole
+cell's fire power (`"aggregation": "touch"`): the plume is the source
+cell's, as if computed at 0.1 deg, and the mass is conserved. Expect the injection heights of
 large, intense fires to be less sharp than with RAVE; over North America
 prefer `rave-3km`. GBBEPx's diurnal cycle peaks at 14:50 local solar time
 everywhere (the GSL North American peak hours continued around the globe);

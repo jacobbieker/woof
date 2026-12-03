@@ -415,6 +415,9 @@ def test_the_shipped_smoke_configuration_is_admitted():
     # Two fire sources on the smoke row (chem_sources = "" now takes the
     # gbbepx default, tests/test_chem_gbbepx.py).
     (dict(chem_sources="rave-3km,gbbepx"), "enable one fire source"),
+    # A fire source the smoke row does not read (rave-13km) keeps the
+    # gbbepx default out, so the row has none: refused before a preparation.
+    (dict(chem_sources="rave-13km"), "enables none of them"),
     # ebb_dcycle = 2 needs yesterday's model HWP, which no source row names.
     (dict(fire_emission_mode="daily_mean_dcycle"), "wildfire potential and rain"),
     # WRF-Chem's landuse arm needs mean_fct/firesize, which no row supplies.

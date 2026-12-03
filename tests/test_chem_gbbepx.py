@@ -193,6 +193,38 @@ def test_a_daily_flux_file_becomes_hourly_cell_mass_on_the_model_grid(tmp_path):
                       max_distance_m=3000.0, valid_hour=day + timedelta(days=1))
 
 
+def test_a_domain_across_the_date_line_keeps_a_reach_window(tmp_path):
+    day = datetime(2030, 1, 2, tzinfo=UTC)
+    lat = -89.0 + 2.0 * np.arange(90)
+    lon = -180.0 + 2.0 * np.arange(180)
+    flux = np.full((90, 180), -9999.0)
+    frp = np.full((90, 180), -9999.0)
+    iy = int(np.argmin(np.abs(lat - 61.0)))
+    for ix in (0, 179):                 # either side of the date line
+        flux[iy, ix], frp[iy, ix] = 1.0e-9, 30.0
+    path = tmp_path / "global.nc"
+    _write_daily(path, day, flux, frp, lat, lon)
+    mlat, mlon = np.meshgrid(58.0 + 0.5 * np.arange(13),
+                             174.0 + 0.5 * np.arange(25), indexing="ij")
+    mlon = (mlon + 180.0) % 360.0 - 180.0
+    fields, receipts = source.ingest(
+        _row(), path, ["PM25", "MeanFRP"], latitude=mlat, longitude=mlon,
+        map_factors=np.ones(mlat.shape), dx_m=50000.0, max_distance_m=50000.0,
+        valid_hour=day + timedelta(hours=3))
+    receipt = receipts["PM25"]
+    assert receipt["window"] is not None
+    assert receipt["window"][3] - receipt["window"][2] < 30
+    assert receipt["unreachable_mass"] == pytest.approx(0.0, abs=1e-12 * receipt["total_source_mass"])
+    assert float(fields["PM25"].sum()) == pytest.approx(receipt["total_source_mass"], rel=1e-9)
+    # touch: a model column both fire cells reach sees both fires' power
+    assert 30.0 <= float(fields["MeanFRP"].max()) <= 60.0
+    axis, roll = source._seam_opposite(lon, mlon)
+    assert 0 < roll < lon.size and axis[0] == pytest.approx(lon[roll])
+    assert np.allclose(np.diff(axis), 2.0)
+    regional, none = source._seam_opposite(20.0 + 0.1 * np.arange(9), mlon)
+    assert none == 0 and regional[0] == 20.0
+
+
 def test_a_daily_file_is_ingested_once_for_all_its_hours():
     from woof.chem_emission_frames import EmissionFrames
 
