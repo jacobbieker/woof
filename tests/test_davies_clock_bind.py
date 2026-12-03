@@ -62,9 +62,15 @@ SANCTIONED_BINDER_MODULES = (
     Path("runtime.py"),
     Path("verify") / "cases" / "real74_n5s.py",
     Path("offline_child_run.py"),
-    # da/spread_vts.py (the VTSM future continuation, adjudicated
-    # 2026-10-10, added by 4dcca7d16) left with the first-generation local
-    # data assimilation in f4962a4014; no caller replaced it.
+    # Adjudicated (stale-tests-289, 2026-10-10): da/spread_vts.py, added by
+    # 4dcca7d16.  The VTSM future continuation replaces each node's clock
+    # with the continuation's resolve_clock clocks (the same scheduled
+    # recurrence) and binds every specified root's external mirror to it
+    # through this binder, then binds the previous clocks back in its
+    # finally -- the restart-restore shape, no new clock semantics.
+    # (Upstream 1.2.0 removed the first-generation local data assimilation;
+    # this fork keeps it, so the caller stays.)
+    Path("da") / "spread_vts.py",
 )
 
 

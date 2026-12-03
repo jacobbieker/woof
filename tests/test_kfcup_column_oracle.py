@@ -112,6 +112,18 @@ def test_kfcup_compile_options_keep_strict_replay_and_subnormals(monkeypatch):
     assert module_options('kf') == ('-std=c++17',)
 
 
+def test_kfcup_compile_options_follow_the_numerics_mode(monkeypatch):
+    # WRF-exact replays WRF's operations; the default forecast contracts
+    # (woof/core/kernels/__init__.py module_options, since 1.1.6).
+    import woof.wrf_exact
+    from woof.core.kernels import module_options
+    monkeypatch.setattr(woof.wrf_exact, 'ENABLED', True)
+    assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')
+    monkeypatch.setattr(woof.wrf_exact, 'ENABLED', False)
+    assert module_options('kfcup') == ('-std=c++17','--fmad=true','--ftz=false')
+    assert module_options('kf') == ('-std=c++17',)
+
+
 def test_kfcup_history_preserves_subnormal_rounding():
     from woof.verify.kfcup_host import run_history
     avg=np.array([[3]],np.uint32).view(np.float32)

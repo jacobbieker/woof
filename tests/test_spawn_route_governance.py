@@ -38,6 +38,9 @@ GUARDED_FRONT_DOORS = {
     # them, docs/storm-nests.md); a mapped single-domain bundle still refuses.
     "woof/mapped_direct.py": "mapped-adapter single-domain prepared-cache",
     "woof/prepared_single_domain_forecast.py": "prepared single-domain",
+    # The fork's local data assimilation nested free-forecast leg
+    # (upstream 1.2.0 removed it; this fork keeps it).
+    "woof/da/nested_forecast.py": "DA nested free-forecast",
 }
 
 

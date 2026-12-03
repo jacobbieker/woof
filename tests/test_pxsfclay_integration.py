@@ -184,9 +184,9 @@ def test_px_uses_the_shared_source_and_scalar_options():
     from woof.core.pxsfclay import MODULE_OPTIONS, module_source as px_source
     from woof.wrf_exact import ENABLED
     if not ENABLED:
-        # The default-mode build keeps FTZ off like every other PBL unit
-        # (module_options); exact mode adds --fmad=false beside it.
-        assert module_options("pxsfclay") == MODULE_OPTIONS + ("--ftz=false",)
+        # The default-mode build keeps FTZ off (upstream carries --ftz=false
+        # in MODULE_OPTIONS); exact mode adds --fmad=false beside it.
+        assert module_options("pxsfclay") == MODULE_OPTIONS
     assert module_source("pxsfclay") == px_source()
 
 
