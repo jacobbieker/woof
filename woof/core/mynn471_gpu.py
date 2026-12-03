@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 import hashlib
-import re
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -41,17 +41,18 @@ def schema(nz):
     return first
 
 
-#: A private array's place in the arena: ``m471_array<T>(m471_work, OFFSET, n)``
-#: with OFFSET affine in MYNN471_NZ, as generalize.py recovered it.
-_ARENA_OFFSET=re.compile(r'm471_array<\w+>\(m471_work,\((-?\d+)\*\(MYNN471_NZ-49\)\+(\d+)(?:\+(\d+))?\),m471_n\)')
+#: A private array's place in the arena, ``m471_array<T>(m471_work,OFFSET,m471_n)``,
+#: with OFFSET affine in MYNN471_NZ as generalize.py wrote it from the 49- and
+#: 50-level lowerings.
+_ARENA_OFFSET=re.compile(r'm471_array<(\w+)>\(m471_work,\((-?\d+)\*\(MYNN471_NZ-49\)\+(\d+)(?:\+(\d+))?\),m471_n\)')
 
 
 @lru_cache(maxsize=1)
 def _arena_rows():
-    """(affine offsets in arena order, nz=49 total, total per level): the
-    arena as lowered at 49 levels."""
+    """((base, slope) of every arena slot in arena order, the 49-level total,
+    the total's slope): the private-array arena as lowered at 49 levels."""
     text=(DATA/'model.cu').read_text()
-    rows=sorted({(int(b)+int(c or 0),int(a)) for a,b,c in _ARENA_OFFSET.findall(text)}|{(0,0)})
+    rows=sorted({(int(b)+int(c or 0),int(a)) for _,a,b,c in _ARENA_OFFSET.findall(text)}|{(0,0)})
     first=json.loads((DATA/'schema49.json').read_text())['scratch_bytes']
     second=json.loads((DATA/'schema50.json').read_text())['scratch_bytes']
     return tuple(rows),first,second-first
@@ -62,26 +63,29 @@ def arena_layout(nz):
     """({(slope, base): offset}, scratch bytes) of the private-array arena
     for ``nz`` levels.
 
-    generalize.py fits each arena offset through the 49- and 50-level
-    lowerings, but lower_cuda.py rounds every array up to 8 bytes, so a
-    (kts:kte+1) float array grows 200 -> 208 bytes there and a (kts:kte)
-    one 196 -> 200 -> 200: the fit's slopes are 8 and 0 bytes per level
-    where the arrays grow by 4.  Away from 49/50 levels arrays overlapped
-    (below 49) or overran their slots (above 50); below 24 levels some
-    offsets went negative, before the arena (the 16-level non-finite dqv).
-    Here every array keeps at least its 49-level size and above 49 levels
-    grows by at least 8 bytes a level -- never less than a row of 4-byte
-    elements, rounded, needs -- so at 49 levels the layout is the lowered
-    one, and at any other size each array's slot holds all it can reach."""
-    rows,total49,_slope=_arena_rows()
-    sizes=[]
-    for (base,slope),(nxt,nslope) in zip(rows,rows[1:]+((total49,_slope),)):
-        size,growth=nxt-base,max(nslope-slope,8)
-        sizes.append(size+growth*max(nz-49,0))
+    The slots in model.cu are 8-byte multiples: at 49 levels a (kts:kte)
+    array of 196 bytes and a (kts:kte+1) array of 200 bytes both take 200
+    bytes, and at 50 levels they take 200 and 208.  The affine fit through
+    those two lowerings therefore moves a slot that really grows 4 bytes a
+    level by 0 or 8 bytes a level.  Away from 49 and 50 levels the fitted
+    slots overlapped (below 49) or ran into the next array (above 50), and
+    below 24 levels some offsets went negative, before the arena.
+
+    Here every slot keeps at least its 49-level size, and above 49 levels
+    grows by its fitted growth but never less than 8 bytes a level.  That
+    holds every array shape this arena has (1-D at nz or nz+1, 5 x (nz+1),
+    8 x nz, 8 x (nz+1), and fixed scalars and tables);
+    tests/test_mynn_wrf471_options.py checks each slot against every shape
+    its two lowerings admit.  At 49 levels the layout is the lowered one.
+
+    The layout is ported from jacobbieker/woof pull request 269
+    (Apache-2.0).
+    """
+    rows,total49,total_slope=_arena_rows()
     offsets,at={},0
-    for (base,slope),size in zip(rows,sizes):
+    for (base,slope),(following,following_slope) in zip(rows,rows[1:]+((total49,total_slope),)):
         offsets[(slope,base)]=at
-        at+=size
+        at+=following-base+max(following_slope-slope,8)*max(int(nz)-49,0)
     return offsets,at
 
 
@@ -113,16 +117,12 @@ def source(nz):
     end=old.index('// Fortran real**real,',start)
     model=(DATA/'model.cu').read_text()
     if int(nz)!=49:
-        # every arena offset at its place for nz levels (arena_layout); 49
-        # levels keeps the qualified text, and its prebuilt images
+        # Every arena offset at its slot for nz levels (arena_layout).  49
+        # levels keeps the lowered text, so its prebuilt images still bind.
         offsets,_=arena_layout(int(nz))
-        def place(m):
-            a,b,c=m.groups()
-            at=offsets[(int(a),int(b)+int(c or 0))] if (int(a),int(b)+int(c or 0)) in offsets else None
-            if at is None:
-                raise RuntimeError('MYNN 4.7.1 arena offset outside the layout: '+m.group(0))
-            return m.group(0).replace(m.group(0)[m.group(0).index(',')+1:m.group(0).rindex(',')],str(at))
-        model=_ARENA_OFFSET.sub(place,model)
+        model=_ARENA_OFFSET.sub(
+            lambda m:f'm471_array<{m[1]}>(m471_work,{offsets[(int(m[2]),int(m[3])+int(m[4] or 0))]},m471_n)',
+            model)
     return (prefix+old[start:end]+FAST_MATH+'\n#define MYNN471_NZ '+str(int(nz))+'\n'
             +model+POST_SOURCE)
 
@@ -177,6 +177,25 @@ def metal_text(text):
     return out
 
 
+def _nvrtc_image(text,device,exact):
+    """The same source and arithmetic controls through NVRTC (hiprtc on AMD).
+
+    Breakage it prevents: a pip install carries NVRTC but no nvcc, so a 4.7.1 run at any
+    level count or architecture without a shipped image (every count but 49, on sm_89 and
+    sm_120) stopped at its first MYNN call with 'needs its source-bound ... image'.
+    """
+    import cupy as cp
+    from woof.nvrtc_ptx_cache import compile_using_nvrtc
+    options=('-std=c++17','--ftz=false','--fmad='+('false' if exact else 'true'),
+             '--prec-div=true','--prec-sqrt=true')+(('-DGPUWM_WRF_EXACT=1',) if exact else ())
+    with cp.cuda.Device(device):
+        raw,_=compile_using_nvrtc(text,options,None,'mynn471.cu')
+        module=cp.cuda.function.Module()
+        module.load(raw if isinstance(raw,bytes) else raw.encode())
+    names=['mynn471_step'] if exact else ['mynn471_phase'+str(i) for i in PHASES]
+    return module,tuple(module.get_function(name) for name in names)
+
+
 @lru_cache(maxsize=32)
 def image(nz,device,exact):
     import cupy as cp
@@ -186,15 +205,7 @@ def image(nz,device,exact):
         # AMD backend: nvcc cannot build a gfx code object. The same source and
         # arithmetic controls go through the shared HIP route (prebuilt lookup,
         # then hiprtc). CUDA keeps the nvcc image route below unchanged.
-        from woof.nvrtc_ptx_cache import compile_using_nvrtc
-        options=('-std=c++17','--ftz=false','--fmad='+('false' if exact else 'true'),
-                 '--prec-div=true','--prec-sqrt=true')+(('-DGPUWM_WRF_EXACT=1',) if exact else ())
-        with cp.cuda.Device(device):
-            raw,_=compile_using_nvrtc(text,options,None,'mynn471.cu')
-            module=cp.cuda.function.Module()
-            module.load(raw if isinstance(raw,bytes) else raw.encode())
-        names=['mynn471_step'] if exact else ['mynn471_phase'+str(i) for i in PHASES]
-        return module,tuple(module.get_function(name) for name in names)
+        return _nvrtc_image(text,device,exact)
     from woof import backend
     if backend.active()=='mlx':
         # Metal: no nvcc image; the facade translates the same source under
@@ -217,8 +228,8 @@ def image(nz,device,exact):
     if not binary.exists():
         nvcc=shutil.which('nvcc') or '/usr/local/cuda/bin/nvcc'
         if not Path(nvcc).exists():
-            raise RuntimeError(f'MYNN 4.7.1 needs its source-bound {arch} nz={nz} {mode} image; '
-                               'run the parallel MYNN image prewarm with CUDA nvcc installed')
+            # No shipped image and no nvcc (a pip install): compile through NVRTC.
+            return _nvrtc_image(text,device,exact)
         cache.mkdir(parents=True,exist_ok=True)
         unit=cache/(filename+'.cu')
         unit.write_text(text)

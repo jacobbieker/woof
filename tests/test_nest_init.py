@@ -1514,13 +1514,17 @@ def test_a_child_result_that_drops_a_receipt_is_refused_by_name():
         ni._refuse_dropped_child_receipts(original, lost)
 
 
+
 def test_a_child_base_keeps_a_model_top_fp32_cannot_represent(monkeypatch):
     """A child's re-derived base records the run's own p_top.
 
     The state holds p_top in FP32, where 1312.2 Pa is 1312.199951171875;
     the child's base used to take that copy, so its cache recorded a top
-    the tree forecast refused as differing from the experiment.
+    the tree forecast refused ("prepared p_top differs from the
+    experiment").  Brought from jacobbieker/woof#106 (Apache-2.0).
     """
+    from types import SimpleNamespace
+    import woof.ingest.nest_init as ni
     run_top = 1312.2
     assert float(np.float32(run_top)) != run_top
     seen = {}

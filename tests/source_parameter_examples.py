@@ -3,6 +3,7 @@
 A route whose published object names carry a parameter with no default
 (HAFS's ATCF storm id) cannot plan or fetch without one, so every test that
 walks every source passes these through ``--source-parameters``.
+Brought from jacobbieker/woof#344 (Apache-2.0).
 """
 import re
 

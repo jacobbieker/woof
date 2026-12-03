@@ -239,7 +239,8 @@ RESOLVED: dict[str, tuple[str, str]] = {
         "tools/surface_diagnostics_wrf461_oracle/upstream/phys/module_radiation_driver.F",
         "aer_opt .EQ. 1"),
     # development branch (merge 779bad3acc) moved the guard from :437 to :482; anchor unchanged.
-    "kernels/ysu_480.cu:482": ("woof/core/kernels/ysu_480.cu", "kpbl < nz"),
+    # 3.0.8 (1415): the differentiation-tool hooks moved the cited line from :482 to :490; anchor unchanged.
+    "kernels/ysu_480.cu:490": ("woof/core/kernels/ysu_480.cu", "kpbl < nz"),
     "module_ra_sw.F:193-203": ("woof/data/wrf_radiation/module_ra_sw.F", "QI1D(K)=QC1D(K)"),
     "module_bl_gfs.F:463-466": (
         "tools/gfs_pbl_wrf461_oracle/upstream/module_bl_gfs.F",

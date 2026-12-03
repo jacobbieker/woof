@@ -2692,18 +2692,25 @@ def test_the_compose_registry_covers_every_registered_composition_source():
         "rrfs-ens": "no staged member+companion bytes; the row recipe "
                     "hands one supplement role and this composition binds "
                     "two",
-        # The 0.1-degree open data decodes through the 0.25-degree oper
-        # profile (ecmwf-open-data-oper-grib2-v1, whose compose golden row is
-        # "ecmwf-open-data" above) once the route has concatenated each
-        # lead's pressure-level and surface files.  Its objects begin with
-        # the 2026-10-20 cycles and none are in the staging corpus.
-        "ecmwf-open-data-0p1": "no staged 0.1-degree corpus (published from "
-                               "2026-10-20); its profile's composition is "
-                               "the ecmwf-open-data row's",
         # The Met Office UKV arrives as Icechunk/Zarr NetCDF variables from
         # the Source Cooperative archive; like met-office-global, no corpus
         # of it is staged on any box this battery has run on.
         "ukv": "no staged UKV NetCDF corpus",
+        # Registered for 3.0.0 (27daec6b33 and the hurricane line's
+        # ba5f12d375) with no compose golden: the staging tree holds no
+        # bytes of theirs (no gem-*, gfs or hafs directory beside the ones
+        # the rows above read), so a row would be permanently skipped.  Each
+        # becomes a row, with its golden, once its pair is staged and
+        # measured with `tools/extract_mapped_engine_goldens.py --kind
+        # compose`.
+        "gem-hrdps": "no staged MSC Datamart HRDPS rotated-lat-lon pair",
+        "gem-rdps": "no staged MSC Datamart RDPS rotated-lat-lon pair",
+        "gfs-pressure": "no staged GFS pgrb2.0p25 pair (the staged 0.25-degree "
+                        "pair is GDAS, a different profile)",
+        "hafs-a": "no staged HAFS-A atm.grb2 parent/storm-nest pair with its "
+                  "same-cycle GDAS soil donor",
+        "hafs-b": "no staged HAFS-B atm.grb2 parent/storm-nest pair with its "
+                  "same-cycle GDAS soil donor",
     }
     # Inference products are generated with a same-cycle donor, rather than
     # published objects in this battery's agency staging corpus. Whole-job

@@ -310,19 +310,27 @@ CUDA_DEFINES_PIN = {
 #: (tests/test_thompson_slab1_oracle_gpu.py), and launch_rain_graupel_
 #: collection's docstring names the one-slab read.  __all__ is unchanged.
 #: Previously 8b091e96.
-#: RE-PINNED for WOOF 1.0.0: the rename rewrote the package name on 10
+#: RE-FROZEN 2026-11-25 (feat/ad-regional): launch_adapter_prepare is marked
+#: as the seam thompson.launch_adapter_prepare (woof.core.ad_seams), which
+#: with nothing attached calls the function itself and nothing else; one
+#: import line.  __all__ and the launch symbols are unchanged and no answer
+#: moved: the storm32 case (mp_physics=8, 32 x 32 x 35, 1 and 6 steps) ends in
+#: the same bytes as the released 3.0.6 wheel in all 18 prognostic fields
+#: (woof adjoint-test G1, RTX 5090).  Previously 9d07c169.
+#: RE-PINNED for WOOF 1.0.0: the rename rewrote the package name on 11
 #: import lines of woof/core/thompson.py and nothing else, so no launcher and no
-#: keyword moved.  As the engine froze it: 9d07c169.
+#: keyword moved.  As the engine froze it: 9474f118.
 #: RE-FROZEN 2026-11-23 (FQ5, thompson_rain_snow_closure): the two source
 #: network launchers take rain_snow_closure and compile the define through
 #: _closure_kernel; rain_snow_closure_due reads the key.  __all__ is
-#: unchanged; without the key no launch moved.  Previously 3f621940.
+#: unchanged; without the key no launch moved.
 #: RE-FROZEN 2026-11-23 (FQ7, thompson_lamc_updated_rc): LAMC_UPDATED_RC_
 #: DEFINES and lamc_updated_rc_due join the module for the aerosol-aware
 #: launch (thompson_aerosol_launch); no mp=8 launcher, __all__ entry or
-#: kernel moved.  Previously 99184329.
+#: kernel moved.  NEEDS-REPIN after the 1.2.0 merge (the digest below is
+#: upstream's).
 THOMPSON_PY_SHA256 = (
-    'eee952dbcd4617fb559ed5ef19589f19c4fea3d83b03784c39a8d4c0d216f15c')
+    '2efc080df7927f48c8b7aab2efc942c4436491f33c0b17e556186a55a56d589b')
 
 #: ``woof/core/thompson.py::__all__`` verbatim, in declaration order.
 #: mp=28 launchers live in the new ``thompson_aerosol_*.py`` modules; not
@@ -445,9 +453,6 @@ FROZEN_MODULE_DIGESTS = {
     # CONUS strict MF_VX_INV repair: imported inverse replaces a rebuilt reciprocal.
     # Full native history at steps1/2/3: 0/265734210 words each, no missing rows;
     # receipts conus-suite-exact/mp-rad-lsm/receipts/sol-continuation.
-    # Re-pinned for the WOOF 1.0.0 text scrub: comments only (punctuation, host
-    # labels), proven equal with comments stripped; the preprocessor drops
-    # comments, so the compiled binary does not move.
     'acoustic': (
         # Re-pinned for the WPHI_MAX_LEV tier ladder (LES program P2): the
         # unconditional `#define WPHI_MAX_LEV 129` became an `#ifndef`
@@ -502,40 +507,17 @@ FROZEN_MODULE_DIGESTS = {
         # 2.9.11 assembled-legacy replay (base 2.9.10 b8165c59fe vs f5e393fb8c, RTX 5070 Ti) reproduces all
         # 132 published acoustic arrays / 305,632 words and the coordinate and driver families with 0
         # differing words on the default route; strict words are the row's own CONUS receipts.
-        # Re-pinned for advance_w_phi_msf_kpar, the level-parallel w''-phi''
-        # solve (opt-in, WOOF_ACOUSTIC_KPAR=1): a new entry after the column
-        # kernel inside a `#if !(strict selectors)` guard; the column kernel
-        # and every other entry are untouched text.  Its words equal the
-        # column kernel's generic build's (tests/test_acoustic_kpar.py, CUDA
-        # and Metal); the shape-specialized CUDA column build's words differ
-        # from that generic build's by NVRTC's contraction on the folded loops
-        # (PR #475).  Previously 14f8d637/5c720500.
-        # Re-pinned for advance_w_phi_msf's one-pass default arm: the forward
-        # sweep inside the forcing loop, then back substitution, damper,
-        # phi'' update and per-level p''/alpha'' diagnosis (diagnose_p_level)
-        # in one top-down pass, 3 resident blocks.  The same statements on
-        # the same operands; WPHI_SEPARATE_SWEEPS=1 keeps the old sweeps.
-        # Reading: whole-substep words equal the separate sweeps' in fast,
-        # strict and WRF-exact builds on CUDA (A6000) and Metal
-        # (tests/test_acoustic_wphi_one_pass.py).  Previously 97a7e164/cfd6ba49.
-        # Re-pinned for advance_frame_phi_w_ring: the specified/nested frame
-        # update over the ring's columns with level lanes, a new entry inside
-        # `#if !GPUWM_WRF_EXACT`; the column frame kernels' phi'' statements
-        # moved verbatim into frame_phi_level (arn_* asm).  Reading: its words
-        # equal advance_specified_phi_w's / advance_nested_phi_w's in fast
-        # and strict numerics on CUDA (A6000) and Metal
-        # (tests/test_acoustic_frame_ring.py).  Previously 02d25ba4/e3a2b71e.
-        # Re-pinned for WRF 4.8.1 P1b (R1): the mass update takes
-        # (rmu_relax, mu_relax) and adds the stage-1 lateral MU relaxation on
-        # every RK stage (MUDF carries it; omega keeps mu_tend alone);
-        # mu_relax = 0 keeps the 4.7.1 words.  Reading: wrf481_dycore_confirm,
-        # 0 different against native WRF 4.8.1 and 4.7.1 in exact mode on
-        # CUDA (A6000) and Metal.  Previously 4d9d3247/49b42f26.
-        '5fe3b0b3b65100e201f7e6a7bf2f86f33bfb045511f9c78821941e6fd25b2abd',
-        'abad8c469b8bc4991b7e6e5a5d0c61063c79b528ddf70c64a9617bb1ca11f181'),
-    # Re-pinned for the WOOF 1.0.0 text scrub: comments only (punctuation, host
-    # labels), proven equal with comments stripped; the preprocessor drops
-    # comments, so the compiled binary does not move.
+        # Re-frozen for the fork speed levers (fix/305-fork-speed: f229de8207a, 01c2fd1d6a7,
+        # 6e90ef3dc87; jacobbieker/woof PRs 519 helpers and 522): diagnose_p_level and
+        # frame_phi_level factor the same statements out, and advance_frame_phi_w_ring runs the
+        # specified/nested frame update over the ring only.  Reading on an RTX 5090 (NVRTC
+        # 12.9): tools/assembled_legacy_replay.py --family acoustic passes on the tip (132 published
+        # arrays, 305,632 words, 0 different, strict); tests/test_acoustic_frame_ring.py and
+        # tests/test_acoustic.py pass; a 1 h HRRR-suite 3 km forecast (HRRR 21 May 2024 18Z,
+        # 200x160x49) writes 0 of 203,576,523 history words different from 3.0.4 in fast numerics.
+        # Previously f77019d6/116d49b6.
+        'f77019d65f9d8e37b4e57a234e9d0dba5618586891a38b3bc24e31fa31a3d39b',
+        'ff7d292e278740afe3e0616f7e9bfe98610613ebc208bb1d2c36f0d6b9474ab5'),
     'advection': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a
@@ -590,11 +572,8 @@ FROZEN_MODULE_DIGESTS = {
         # 40ee6058c WRFV3.9) holds the four explicit routines bitwise under
         # the exact-C build (tests/test_advect_wrf_legacy_parity.py).
         # Previously 85062bec/e3fa6135.
-        '1b6f1755649e54846e154cb9fb33b453509776b873e8836365a5b99c56dd6832',
-        '37a6363818ad5b6ac4442739c86be877acbcadc613563d04faf6aac0b7bbf2af'),
-    # Re-pinned for the WOOF 1.0.0 text scrub: comments only (punctuation, host
-    # labels), proven equal with comments stripped; the preprocessor drops
-    # comments, so the compiled binary does not move.
+        '451a4be171fc9af494509290bdbca5e1396327e68be3f242eb2cd42035e466b9',
+        'f7f458502a7c9c4f687ebc147351f913afd47d02369656e1c280ea4c2e216ae3'),
     'coriolis_map': (
         # Re-pinned for the opt-in strict WRF arithmetic (development branch,
         # merged 1efb5a415): d1252eb2a (feat(verify): restore WRF big-step and
@@ -614,8 +593,8 @@ FROZEN_MODULE_DIGESTS = {
         # histories and canonical state remain byte-identical.
         # The small-step vertical and big-step momentum receipts
         # record the current assembled source and card evidence.
-        'd49df6c23a90ed645e260c5eeba5d6d8569acd2e2f10a8d378effaea51548ea7',
-        '30a7c0778f9df73efee7e8014d9fdce650bd7e4c3b955ef70ccbd0b9b53d5b1b'),
+        '4fc8363c96f120457341f9a9f6259827e3773c34e950a984955f73ee746c9e6c',
+        '505e5ce3a03a28482fc4d520dd60b82682e290885c1ffeb1920b87b1b18fb67e'),
     'diagnostics': (
         # Re-pinned for the two-way feedback landing (88fdf60b9,
         # "bitwise-gated" by its own suite).  Not an mp=8 unit.
@@ -1205,8 +1184,8 @@ FROZEN_MODULE_DIGESTS = {
         # compute_120 under both loader option sets
         # (tools/kernel_ptx_identity/receipts/mynn-boulac-down-sign-ml1-default.json).
         # Previously 0a3cc76d/cf667898.
-        '17c4f8c5abb445b2213382c609bfa96ddae9d1c965b28d237b607d9b8b95c58c',
-        'ec6cc52fd9fd9456c8d0a0b16d00b6318b8381d4d9eb784bd96ca58976965455'),
+        'c13ee57a4fcd738ad5366ce46bc21d362963495ac08da5753817f9aa3beff82e',
+        '1c66fd271e6cafa52fb949daf70a03afd62a26dc66add9a8fcb062003686d132'),
     'mynn_surface': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -1414,9 +1393,8 @@ FROZEN_MODULE_DIGESTS = {
         # 4090 test host").  No code token changed, so the compiled kernel is
         # the same; only the file and compile-string digests move.
         # Previously ef57884c/42ed557f.
-        # RE-PINNED for the upstream WOOF 1.1.7 merge: both edits above.
-        '8c82ad5398c0defabd5c672dc848d1e902416d4cf53dc6c86dcc502b0ab7fdec',
-        '69c41184f86c3b7c73426700a4611239a6401ae710ca9123ef11e15293e2f2cd'),
+        '4236a7e9de1fbaa183eb0350e88081fa4dac4a1a9016081be977a2b2edac8203',
+        '67d071de199b605fa39afee1703d6a914c031f1bcad6967bede9b28ea6de33ae'),
     # fix/noahmp-small-defects (2026-11-09): correct-mode SN1, the Noah-MP
     # snowmelt reset re-evaluating ESTG at the reset TG, compiled only under
     # GPUWM_NOAHMP_MELT_RESET_ESAT.  Without it the arithmetic is unchanged
@@ -1871,22 +1849,21 @@ FROZEN_MODULE_DIGESTS = {
     'rrtmgp_cloud': (
         # Re-pinned for fused profile preparation, broadcasts, temperature casts and flux copies.
         # Exact-array gates and all five seeded digests match the base.
-        '512157c75edf4637d99a1cad490e8db71e51cd2c3643ff129adebefa81557560',
-        '4ee90af7209167d012e195c011752f84e08d6ea741350977b1a735ac8ee444d4'),
+        '606b4aa314abbcff1b7ef69fdb179a1d0f71e5c749d2184528e3b45aa26fb8b0',
+        '48f8b781d3c46d085fc8b46ac050e29d1d710b9a029c75998cf910f48aeef363'),
     'rrtmgp_gas': (
         # Re-pinned for shared flavor weights, four cells and the frozen oracle.
         # Exact-array gates and all five seeded digests match the base.
         # Re-pinned 2026-10-01 for aligned flavor weights and prefix padding.
         # Direct before/after output words match on RTX 4090 and RTX 5090.
-        # RE-PINNED at the 1.1.0 upstream merge: the fork's one-layer Planck window (no pfrac[128] ceiling) on upstream's exact unit. Previously c3b14d45/3c85ba59.
-        '6167c517eca306a8eaa52f8a2fe9b2c198ee6e325c18be1add81c26dafb7d5ca',
-        'b256395c38b7ba68c585051ef8f12f9b3c4277306aa93a465c508543ae9a6cf8'),
+        '0672827883be437f421309dcc03b49a10bdc01379093e5fedd4b2db60cbd999f',
+        '196b18e82b525820bdc7b16346d0c9aa4a192e9d76095f8f2bc57767fb6b4b59'),
     'rrtmgp_mcica': (
         # Re-pinned for shared seeds, exact clear paths, SASS-matched FP64
         # intrinsics, bit-major GF(2) jumps and MWC-only alias walks.
         # Base oracle gates bits.
-        '1de9a7a5408ffdbd043d547bfafbf2b1eb13c590caa8a03cd956149e1b1c2ad8',
-        '4747b7e9cb34990a0650f7a654163f0c8ca2979afe38840e0613164b789520f0'),
+        '1736eaa1d2a97ef4f4b02da17fcaea8c3de20dead299ee59eec5fdc7767d7735',
+        '50c767dc7bca9cee430165ee0eaefa3c4b6ce2a4b436ba543059e7b16ca5548c'),
     'rrtmgp_rte': (
         # Re-pinned for buffered folds, packed columns and 16-lane masks.
         # The partials/reduce oracle covers both geometries, cloud modes,
@@ -1905,8 +1882,8 @@ FROZEN_MODULE_DIGESTS = {
         # default rrtmgp_rte loader closure. Reading: Planck sources bitwise to
         # the standalone kernel on 61,440,000 lay_source words; the A3 01Z
         # history frame differs in 0 of 139 variables. Previously 5d3c8dde.
-        'fc10756eba4cc437572b3f141cd5746c6149b78b312b79d3386217144e8200d9',
-        '5c251aa2b5dfc420f4fd8f0dbacba3459aff0654c6f685246e5fbfcbf7c68b86'),
+        'df88dbe27a0e618e747df3948ee8c131d9471c14eb9ce35ff2f8246b0e8b36ea',
+        '6102cf8f3d37265c6aa260d7ddedc4045efc7b0b051f210924611e011fc28eda'),
     'rrtmgp_validation': (
         'c3a2554827e7c39db269d0fa1d5ad594d1623d6974be859a1ae3a044d438951f',
         '36f7a4dccc8c66be225e16fdd6088f0fafa7a357ac1aba9b4a99f98af297c370'),
@@ -2105,8 +2082,8 @@ FROZEN_MODULE_DIGESTS = {
         # 267,960 words under strict numerics.  Previously 2110f93e/1cbeb1fe.
         # 3.0.0 export hygiene: a comment-only rewrite (a report path in
         # the dx_factor note became a short name); previously f6932fd1.
-        '29be8e5edf5feac9af91b2bc6702ff09fed7be5f0f5414840b4fa5d539fdcca2',
-        'ad66c56a04b440112ebc6fdfcf1d1d972ac7b86eef48941a3a00feb406fed25b'),
+        '408e9e6e19329bd2b4d4ca39e0411ff6fefed9e5cd39dfc7eef6a3ca0c9206d4',
+        '4e2efb07c6703d37bc4af43ee803547bed391f54c31931e037a2c6fcc202f365'),
     'smag2d': (
         # Re-pinned by the cat6 fix, 2026-11-02: 51bb93111ee (export hygiene)
         # rewrote comments only in glibc_flt32.cuh, flt32_expf_fma.cuh, kf.cu,
@@ -2493,10 +2470,10 @@ FROZEN_MODULE_DIGESTS = {
         # the same statements as before.
         # Slimming: the recorder follows the retained ysu_default.cu file.
         # slimming-loader-source-replay.json proves identical compiler text.
-        # RE-PINNED at the 1.1.0 upstream merge: YSU_KMAX 256 (the fork's ceiling). Previously f56e3ec7.
-        '7192b5b10c683718a9395682bde12a7145c2ca20318047d5a7998b1e87b1fbf2',
+        # Since 3.0.8 the legacy re-seal recorder only reads this pin, never writes it.
+        'a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730',
         # ysu_default.cu names a test host instead of a lab host since 2.9.1 (comment only).
-        '94e8cfc832beb3df6e52aa5455df1573960135c447aa6bd6984da6de11ad77a3'),
+        '21a4a38e2682777da75c5634f5ff94d68aa52ed9d6a416acc2dbfec03b9570ba'),
 }
 
 # -- R2 --------------------------------------------------------------------
@@ -2679,6 +2656,10 @@ SCRATCH_SLOT_REGISTRY_MP8 = {
     'pd_fyl': (4, 7, 8),
     'pd_fzc': (5, 6, 8),
     'pd_fzl': (5, 6, 8),
+    # HAILCAST's seven level arrays per launch thread (woof/core/hail.py
+    # workspace_shape: 7 x nz x threads, 64 threads for these 48 columns),
+    # moved out of the kernel's per-thread frame in 3.0.8.
+    'hail_column_workspace': (7, 4, 64),
     'hail_density': (4, 6, 8),
     'hail_height': (4, 6, 8),
     'hail_max2d': (6, 8),
@@ -2737,11 +2718,18 @@ STATE_ARRAY_SHAPES_DIGEST = (
 # diagnostics (hailcast_opt = -1, automatic) add 21 slots of their own
 # (woof/core/hail.py scratch_shapes), named hail_* / hailcast_*.  None aliases
 # a Thompson buffer; every existing slot keeps its shape.  Was 9cd991b5.
-# RE-PINNED for the moist species batch: two moist_*_species slots of
-# (rows, nz, ny, nx), neither aliased; every existing slot keeps its shape.
-# Was e1d103fd.
+# RE-PINNED for 3.0.8 (fix/308-memory-leftovers 8ae491ee4d): HAILCAST's column
+# arrays left its 7,392 B per-thread frame for one slot of its own,
+# hail_column_workspace (7, 4, 64) here, written for k = 1..nz by each
+# integrated column before any read and dead after the launch (its row in
+# preflight.SCRATCH_SLOT_LIFETIME_AUDIT).  It aliases no Thompson buffer,
+# every other slot keeps its shape (81 -> 82 slots), and the state-array
+# digest is unchanged.  Read by freeze.receipt_r4_preflight at the merge
+# e015559440 (e1d103fd at its first parent).  Was e1d103fd.
 SCRATCH_SLOT_REGISTRY_DIGEST = (
-    '9586ee71d7b25bb4705f84820df2f5a0d672729a76f1e716629c9a74816fbe14')
+    # NEEDS-REPIN after the merge (the fork's moist species slots and upstream's
+    # hail_column_workspace both move the registry; the digest is upstream's).
+    'ba836828c5ac15f05c0fd698f683deeebc13bf0e1eeb1972d472a2266f50689e')
 ORACLE_FIXTURE_COUNT = 92
 #: RE-PINNED with the corrected oracle, not with an edit.  The Thompson
 #: oracle lane found that five committed fixtures were the output of a

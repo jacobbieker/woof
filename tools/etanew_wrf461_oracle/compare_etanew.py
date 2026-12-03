@@ -27,6 +27,9 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from woof.core.fp32_ulp import monotone_fp32_key  # noqa: E402
+
 
 def _load(path: Path):
     with open(path, newline="") as f:
@@ -48,7 +51,6 @@ def _load(path: Path):
 
 
 def _ordered(bits: np.ndarray) -> np.ndarray:
-    from woof.core.fp32_ulp import monotone_fp32_key
     return monotone_fp32_key(np.ascontiguousarray(bits, dtype=np.uint32).view(np.float32))
 
 

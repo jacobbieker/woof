@@ -355,11 +355,13 @@ def test_a_prepared_route_plan_with_no_recorded_bundle_refuses_at_review(staged_
     with pytest.raises(ValueError) as failure:
         rw._launch(request, tmp_path)
     message = str(failure.value)
-    # 1.1.1 binds the bundle through woof.resume.select_prepared_root, whose
-    # refusal names the missing bundle and the request field that supplies it.
-    assert "no prepared input bundle to bind" in message
+    # Since 02c1ef5224 the review discovers the source job's bundles
+    # (woof.resume.select_prepared_root) and, finding none, names the
+    # request key that binds one; the resumed plan carries a named
+    # prepared_root as its own run option.
+    assert message.startswith("resume has no prepared input bundle to bind")
     assert "carries no bundle document" in message
-    assert "pass prepared_root" in message
+    assert "pass prepared_root naming the bundle" in message
     assert not (tmp_path / "new output").exists()
 
 

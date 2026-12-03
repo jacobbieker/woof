@@ -307,19 +307,13 @@ def soil_moisture_index_remap(theta, soil_class, *, source_model: str, target_mo
 
 def convert_source_soil_moisture(fields, *, sf_surface_physics, soil_type,
                                  landmask=None, lake_mask=None,
-                                 soil_layer_contract=None,
-                                 no_source_land=None):
+                                 soil_layer_contract=None):
     """The soil-moisture index remap on the source moisture fields.
 
     Returns ``(fields, receipt)``.  ``fields`` is the input mapping itself
     when nothing changes (same soil model, unknown model, opt-out), else a
     shallow copy with the moisture arrays replaced.  Temperature fields are
     never touched.
-
-    ``no_source_land`` is the mask of land the source holds no land for,
-    whose column :func:`woof.ingest.soil.island_soil_columns` already built
-    at the target soil's own field capacity.  Those values are not source
-    moisture, so they are not remapped a second time.
     """
 
     rules = load_rules()
@@ -365,8 +359,6 @@ def convert_source_soil_moisture(fields, *, sf_surface_physics, soil_type,
         land &= _host(landmask) >= 0.5
     if lake_mask is not None:
         land &= ~_host(lake_mask).astype(bool)
-    if no_source_land is not None:
-        land &= ~np.asarray(_host(no_source_land), dtype=bool)
     usable = (land & np.isfinite(wp_s) & np.isfinite(fc_s) & (fc_s > wp_s)
               & np.isfinite(wp_t) & np.isfinite(fc_t))
     out = dict(fields)

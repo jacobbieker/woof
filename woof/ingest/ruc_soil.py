@@ -1261,12 +1261,6 @@ def preprocess_land_surface_soil(
 
     if not isinstance(fractional_seaice, bool):
         raise TypeError("fractional_seaice must be boolean")
-    if soil_no_source_land is not None:
-        from woof.ingest.soil import island_soil_columns
-
-        fields, _ = island_soil_columns(
-            fields, no_source_land=soil_no_source_land, soil_type=soil_type,
-            landmask=landmask, lake_mask=lake_mask)
     scheme = int(sf_surface_physics)
     # Observed snow where an analysis covers the domain (SNODAS over CONUS,
     # woof/data/snow/snow-analysis.v1.json), before any scheme reconciles
@@ -1287,10 +1281,17 @@ def preprocess_land_surface_soil(
     fields, land_receipt = convert_source_soil_moisture(
         fields, sf_surface_physics=scheme, soil_type=soil_type,
         landmask=landmask, lake_mask=lake_mask,
-        soil_layer_contract=soil_layer_contract,
-        # The island column is already the target soil's field capacity,
-        # not source moisture: remapping it again moved RUC's 0.192 to 0.134.
-        no_source_land=soil_no_source_land)
+        soil_layer_contract=soil_layer_contract)
+    if soil_no_source_land is not None:
+        # After the source-model remap (and the deep donor that feeds it):
+        # the island column is already the target soil's own field
+        # capacity, in every layer. Built before the remap, it was read as
+        # source-model water (sand 0.192 reached RUC as 0.134).
+        from woof.ingest.soil import island_soil_columns
+
+        fields, _ = island_soil_columns(
+            fields, no_source_land=soil_no_source_land, soil_type=soil_type,
+            landmask=landmask, lake_mask=lake_mask)
     state = _route_land_surface_soil(
         fields, scheme=scheme, soil_type=soil_type,
         deep_soil_temperature=deep_soil_temperature, lake_mask=lake_mask,

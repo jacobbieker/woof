@@ -132,8 +132,9 @@ def test_run_config_carries_the_keys():
     base = dict(nx=10, ny=10, nz=10, dx=3000.0, dy=3000.0, ztop=20000.0,
                 dt=12.0, run_seconds=3600.0, bl_pbl_physics=1, gwd_opt=1)
     cfg = RunConfig(**base)
-    # The engine default stays the 4.7.1 scheme until the static ELVMAX
-    # producer lands (config.py gwdo_version); 4.8.0 and 4.8.1 are opt-in.
+    # The default stays "wrf_471" until an ELVMAX producer lands: without
+    # ELVMAX the 4.8.0 drag is off on every column (af43214ceb). The 4.8.0
+    # defaults of its two new keys stand.
     assert (cfg.gwdo_version, cfg.gwd_dx_factor, cfg.gwd_if_nonhyd) == (
         "wrf_471", 2.0, True)
     with pytest.raises(ConfigurationRefused, match="gwd_dx_factor"):

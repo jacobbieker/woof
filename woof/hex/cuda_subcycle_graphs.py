@@ -391,8 +391,14 @@ class SubcycleGraphs:
             del self.parked[next(iter(self.parked))]
             self.stats["evicted_graphs"] += 1
 
-    def _switch(self, key: Any) -> None:
-        """Make ``key`` the current key, parking or dropping the current graph."""
+    def _switch(self, key: Any, *, defer_free: bool = False) -> Any:
+        """Make ``key`` the current key, parking or dropping the current graph.
+
+        With ``defer_free`` the dropped graph's allocations are returned, not
+        released, for the caller to free once it has decided the key stays eager.
+        """
+        dropped = None
+        parked_current = False
         if self.graph is not None:
             self.last_launch.synchronize()
         entry = self.parked.pop(key, None)
@@ -403,6 +409,7 @@ class SubcycleGraphs:
                 # retained graph; _evict() trims only before a new capture.
                 self.parked.pop(self.key, None)
                 self.parked[self.key] = {name: getattr(self, name) for name in _ENTRY_FIELDS}
+                parked_current = True
         if self._remember_failures():
             if self.disabled_key is not None and self.disabled_key == self.key:
                 # A key whose capture failed stays eager when it comes back.
@@ -414,6 +421,8 @@ class SubcycleGraphs:
                 setattr(self, name, value)
             self.stats["parked_reuses"] += 1
         else:
+            if defer_free and not parked_current:
+                dropped = self.allocations
             self.graph = self.result = self.inputs = self.allocations = None
             self.tables = None
             self.boundaries = {}
@@ -426,6 +435,7 @@ class SubcycleGraphs:
             self.disabled_key = key if key in self.disabled else None
         else:
             self.disabled_key = self.disabled_error = None
+        return dropped
 
     def receipt(self) -> dict[str, Any]:
         return {**self.stats, "fallback_reasons": dict(self.stats["fallback_reasons"]),
@@ -567,6 +577,10 @@ class SubcycleGraphs:
             return self._eager(eager, state, kwargs, "external_capture")
         if kwargs.get("physics_stage_callback") is not None:
             return self._eager(eager, state, kwargs, "physics_stage_callback")
+        from .turbo_controls import fwd_speed_enabled as _fwd_speed_graphs
+        _fwd_graphs = _fwd_speed_graphs()
+        if _fwd_graphs and kwargs.get("acoustic_output_callback") is not None:
+            return self._eager(eager, state, kwargs, "acoustic_output_callback")
         # F1 (2026-10-15): the graph sees the whole tendency carrier. An
         # allowlist of rho/rho_u/rho_theta dropped SG2's diabatic_theta, so
         # from step 2 every replay ran without MPAS's lagged microphysics
@@ -577,8 +591,10 @@ class SubcycleGraphs:
             staged_kwargs["physics_tendencies"] = _subcycle_tendencies(tendencies, cp)
         dynamic = {"state": state, **staged_kwargs}
         atmosphere = driver.atmosphere
+        from .turbo_controls import fast_dycore_enabled as _fast_dyc_g
         key = (
             os.environ.get("WOOF_HEX_ACOUSTIC_FUSION", "0"),
+            _fast_dyc_g(),
             _layout(dynamic, cp), repr(kwargs["schedule"]), repr(driver.config),
             float(kwargs["outer_dt"]).hex(),
             tuple(_layout(getattr(atmosphere, name), cp, pointers=True)
@@ -601,9 +617,13 @@ class SubcycleGraphs:
                 repr(regional.outer_dt), repr(regional.config_relax_zone_divdamp_coef),
             ),
         )
+        _deferred_free_alloc = None
         if key != self.key:
-            self._switch(key)
+            _deferred_free_alloc = self._switch(key, defer_free=_fwd_graphs)
         if key == self.disabled_key:
+            if _deferred_free_alloc is not None:
+                _deferred_free_alloc.blocks.clear()
+                _deferred_free_alloc.pool.free_all_blocks()
             return self._eager(eager, state, kwargs, "capture_unavailable")
         if self.capture_after > 1:
             if self.new_step:
@@ -623,6 +643,8 @@ class SubcycleGraphs:
             self._evict()
         try:
             self.inputs = _stage(dynamic, cp, self.inputs)
+            if _fwd_graphs and regional is not None:
+                regional.bind_state_rho(self.inputs["state"].rho)
             self._refresh_boundaries()
         except cp.cuda.memory.OutOfMemoryError as error:
             cp.cuda.get_current_stream().synchronize()
@@ -637,6 +659,9 @@ class SubcycleGraphs:
         # All work stays on the caller stream except the initial capture.
         # Capture is recorded after staging is complete and replay then joins
         # the same stream, so the eager flux reduction cannot race the graph.
+        if self.graph is None and _fast_dyc_g():
+            from .cuda_dycore_fast_v841 import warm_fast_dycore_caches
+            warm_fast_dycore_caches(driver)
         if self.graph is None:
             # Initialize lazy device constants and compile kernels outside the
             # recorded allocator. This preparation never commits a subcycle.
@@ -674,6 +699,13 @@ class SubcycleGraphs:
                           else "prepare_memory_exhausted")
                 return self._eager(eager, state, kwargs, reason, preparation_error)
             self.inputs = _stage(dynamic, cp, self.inputs)
+            if _fwd_graphs and regional is not None:
+                regional.bind_state_rho(self.inputs["state"].rho)
+            if _deferred_free_alloc is not None:
+                cp.cuda.get_current_stream().synchronize()
+                _deferred_free_alloc.blocks.clear()
+                _deferred_free_alloc.pool.free_all_blocks()
+                _deferred_free_alloc = None
             mark = time.perf_counter()
             allocations = _Allocations(cp)
             table_owners = [] if regional is None else [

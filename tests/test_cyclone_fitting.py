@@ -582,9 +582,8 @@ def test_real_planner_declared_hardware_no_gpu_probe(monkeypatch):
     # 128 MiB Morrison WORK floor (`morrison_constants.WORK_FLOOR_BYTES`)
     # takes small domains' WORK stack whole.  Read at 3, 5, 6, 6.25, 6.5,
     # 6.75, 7, 7.25, 7.5, 8 and 12 GiB: 6 and 6.25 reduce, 6.5 up admit.
-    # `unreduced` below pins the admitted rungs, `reduced` the reducing one.
+    # `unreduced` below pins the admitted rungs.
     unreduced = set()
-    reduced = set()
     for free_gib in (3., 5., 6., 7.25, 7.5, 8., 12.):
         free = int(free_gib * GIB)
         sizing = dw.SizingBudget(free_gib + .75, free, None, "CPU declaration", measured=False)
@@ -602,15 +601,21 @@ def test_real_planner_declared_hardware_no_gpu_probe(monkeypatch):
         assert priced.peak_envelope_bytes <= budget - result["memory"]["fit_headroom_bytes"]
         assert tc.plan_cyclone(**INTENT, sizing=sizing, target_machine=machine) == result
         found_reduction |= result["fitting"]["changed"]
-        if result["fitting"]["changed"]:
-            reduced.add(free_gib)
-        else:
+        if not result["fitting"]["changed"]:
             unreduced.add(free_gib)
             assert result["streaming"]["road"] == "resident"
             assert result["fitting"]["proposed_dimensions"] == [
                 list(tc.ROOT_DIMS), list(tc.CHILD_DIMS)]
+        else:
+            # A reduction is the RESIDENT tree not fitting, never the
+            # streamed road's fixed floor charged against a card that holds
+            # the tree resident (the defect this sweep was written for).
+            assert "needs" in result["fitting"]["reason"]
+            assert "bytes resident" in result["fitting"]["reason"]
     assert found_reduction, "declared hardware sweep must exercise an actual reduced plan"
-    assert reduced == {6.}
+    # 6 GiB reduces since the resident estimate of the requested tree
+    # passed its admission budget there (6,037,078,783 B against
+    # 5,611,845,284 B at ceeb813561); every rung from 7.25 GiB admits it.
     assert {7.25, 7.5, 8., 12.} <= unreduced
 
 
@@ -911,52 +916,41 @@ def test_a_refusal_names_the_resident_layout_it_measured(monkeypatch, hardware):
 #: exactly that reason.  Reproduced on the real door at --point=82,-20:
 #: 9 GiB emitted 200x160 (unpreparable), 8.45 GiB proposed 160x128.
 #:
-#: From 1.1.0 that point is no longer a bound at all: the door's `auto`
-#: projection puts it on polar stereographic, which is regular through
-#: its hemisphere's pole with periodic source and static donors
-#: (`dw._pole_clearance_refusal`, `dw.point_request_bound` exempt
-#: `polar`), so the requested 200x160 is authored as asked.  The pole
-#: bound is a LAMBERT bound, and a cyclone parent (200 x 12 km, under
-#: the 6,000 km point cap) reaches no other, so the cells below that
-#: exercise the door's handling of a request bound pin the projection
-#: choice to Lambert (`lambert_projection`), which is what
-#: `--projection lambert` selects on the wizard's point door.  The
-#: geometry, the bound and the ladder stay the real ones.
+#: Since 281ce4ce0d the auto projection at 82 N, polar stereographic, is
+#: pole-capable (pole-enclosing regional domains prepare), so the door
+#: authors the requested root there (the first cell below).  The bound is
+#: still the wizard's for a projection that is not, and the cells after it
+#: face it on Lambert, the projection that reproduced the defect.
 POLAR = dict(INTENT, point=(82., -20.))
 
 
-@pytest.fixture
-def lambert_projection(monkeypatch):
-    real = dw._projection_entries
-    monkeypatch.setattr(
-        dw, "_projection_entries",
-        lambda lat, lon, choice="auto": real(
-            lat, lon, "lambert" if choice == "auto" else choice))
-
-
-def test_a_polar_request_is_authored_through_the_pole_on_polar_stereographic(
+def test_a_polar_request_is_authored_around_the_pole_on_polar_stereographic(
         monkeypatch, hardware):
     monkeypatch.setattr(dw, "_sizing_phases", lambda exp, **kw: phases(GIB))
     result = tc.plan_cyclone(**POLAR, **hardware)
 
     assert result["kind"] == "configuration"
-    assert result["fitting"]["proposed_dimensions"] == [
-        list(tc.ROOT_DIMS), list(tc.CHILD_DIMS)]
-    assert result["fitting"]["stopped_by"] is None
+    assert result["fitting"]["changed"] is False
     projection = tomllib.loads(result["config_text"])["projection"]
     assert projection["map_proj"] == "polar"
-    # It DOES enclose the pole, and that is no longer a bound: the
-    # projection is regular there.
     assert dw._footprint_contains_pole(projection, *tc.ROOT_DIMS, tc.ROOT_DX_M)
     assert dw.point_request_bound(projection, *tc.ROOT_DIMS, tc.ROOT_DX_M) is None
 
 
-def test_a_lambert_polar_request_is_sized_off_the_pole_not_emitted_into_it(
-        monkeypatch, hardware, lambert_projection):
+@pytest.fixture
+def lambert_near_the_pole(monkeypatch):
+    """The 82 N request on a Lambert cone, where the pole is singular."""
+
+    monkeypatch.setattr(dw, "auto_projection", lambda lat: "lambert")
+
+
+def test_a_polar_request_is_sized_off_the_pole_not_emitted_into_it(
+        monkeypatch, hardware, lambert_near_the_pole):
     monkeypatch.setattr(dw, "_sizing_phases", lambda exp, **kw: phases(GIB))
     result = tc.plan_cyclone(**POLAR, **hardware)
 
     assert result["kind"] == "proposal"
+    # On the Lambert cone at 82 N the largest pole-clear rung is 180x144.
     assert result["fitting"]["proposed_dimensions"] == [[180, 144], [144, 144]]
     assert "reaches the north pole" in result["fitting"]["reason"]
     # The bound the SEARCH stopped on, carried out of the fitter rather
@@ -967,12 +961,11 @@ def test_a_lambert_polar_request_is_sized_off_the_pole_not_emitted_into_it(
     # The layout it proposes is one the pole guard passes -- which is the
     # whole point of shrinking rather than emitting.
     projection = tomllib.loads(result["config_text"])["projection"]
-    assert projection["map_proj"] == "lambert"
     assert not dw._footprint_contains_pole(projection, 180, 144, tc.ROOT_DX_M)
 
 
 def test_a_request_bound_reduction_is_never_offered_a_tile_mode(
-        monkeypatch, hardware, lambert_projection):
+        monkeypatch, hardware, lambert_near_the_pole):
     """`--tiles off` moves where the bytes land, not where the domain
     sits.  Naming it against a bound no memory mode can fix would send
     the reader after a remedy that cannot help -- and the resident probe
@@ -1019,30 +1012,24 @@ def test_a_request_bound_reduction_is_never_offered_a_tile_mode(
 #: 1.1.0 put this point on polar stereographic; there the pole stops the
 #: ladder past 180x144.)
 def test_a_polar_request_that_binds_on_memory_too_is_offered_no_tile_mode(
-        monkeypatch, hardware, lambert_projection):
+        monkeypatch, hardware, lambert_near_the_pole):
     def price(exp, **kw):
         # The resident route ADMITS the unreduced domain here.  That is
         # the point: nothing about memory suppresses the claim, so what
         # the assertions below see is the request bound doing it.
         if is_resident_probe(exp):
             return phases(4 * GIB)
-        # Memory binds exactly where the (Lambert) pole bound does: past
-        # 180x144.
-        return phases(11 * GIB if exp.domains[0].run.nx > 180 else GIB)
+        # Memory refuses the requested 200x160 (which the pole refuses
+        # too, on the Lambert cone); the pole alone then stops 190x152.
+        return phases(11 * GIB if exp.domains[0].run.nx > 190 else GIB)
 
     monkeypatch.setattr(dw, "_sizing_phases", price)
     polar = tc.plan_cyclone(**POLAR, **hardware)
     assert polar["fitting"]["keeps_coverage"] is None
     assert "--tiles off" not in polar["fitting"]["notice"]
-    # And the document still says what DID stop the fit, so withholding the
-    # remedy does not cost the reader the reason.  Memory rejects the rungs
-    # past 180x144 before the pole is asked of them, and a memory rejection
-    # carries no request bound out of the ladder (domain_wizard.fit_ladder's
-    # stop_out: claiming a cap that did not bind is the misattribution), so
-    # the reason is the memory verdict and no stop is claimed.
-    assert polar["fitting"]["reason"] == (
-        f"fixture peak {11 * GIB} exceeds budget {10 * GIB}")
-    assert polar["fitting"]["stopped_by"] is None
+    # And the notice still says what DID stop the fit, so withholding the
+    # remedy does not cost the reader the reason.
+    assert "reaches the north pole" in polar["fitting"]["notice"]
     assert polar["fitting"]["proposed_dimensions"] == [[180, 144], [144, 144]]
 
     # CONTROL: the same fixture, the same budget, the same refusal

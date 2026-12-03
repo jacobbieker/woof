@@ -1,5 +1,8 @@
 # Kain-Fritsch under a varying step, WRF v4.7.1
 
+Brought from jacobbieker/woof pull request 278 (author: jacobbieker),
+Apache-2.0; see NOTICE. The WRF sources it builds are public domain.
+
 Grades woof's KF driver seam (the cumulus cadence, the NCA hold, the
 per-step RAINC/NCA clock) against WRF v4.7.1 when `dt` changes from step to
 step, as it does under `use_adaptive_time_step`.
@@ -20,7 +23,7 @@ step, as it does under `use_adaptive_time_step`.
 Steps 1 and 3 are transcribed, because the routines that hold them need the
 whole WRF registry to compile. `build.sh` pins all three source files.
 
-woof's side (`case.run_woof`) is its real `PhysicsDriver`: the production
+woof's side (`case.run_gpuwm`) is its real `PhysicsDriver`: the production
 `KainFritsch` adapter, `_run_cumulus` and `_advance_cumulus_clock`. The KF
 inputs are pinned to the case's float32 words through the driver's
 `prepared_physics_atmosphere` seam, and the scheme is called on WRF's
@@ -41,11 +44,11 @@ adaptive step. On this case that gave 0.26 mm of RAINC where WRF has 76 mm.
 
 ```bash
 # WRF v4.7.1 source; gfortran (any recent version: conda-forge gcc 16.2 made the fixture)
-pixi run -e default python -m tools.kf_adaptive_wrf471_oracle.case case.bin
+python -m tools.kf_adaptive_wrf471_oracle.case case.bin
 bash tools/kf_adaptive_wrf471_oracle/build.sh WRF-4.7.1 build case.bin oracle-O0.out
 cmp case.bin tests/data/oracles/kf_adaptive/case.bin
 cmp oracle-O0.out tests/data/oracles/kf_adaptive/oracle-O0.out
-WRF_SOURCE_ROOT=WRF-4.7.1 pixi run -e default python -m pytest tests/test_kf_adaptive_wrf471_oracle.py
+WRF_SOURCE_ROOT=WRF-4.7.1 python -m pytest tests/test_kf_adaptive_wrf471_oracle.py
 ```
 
 `case.bin` is written from the default build's `_prepare_atmosphere`, so

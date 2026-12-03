@@ -228,8 +228,9 @@ def test_pinned_profile_contains_real_sea_ice_not_missing_policy(spec):
     authorities = source_authorities.packaged_authorities(spec.profile)
     profile = source_authorities.packaged_profile(spec.profile)
     assert profile["input_normalizer"] == NORMALIZER
-    assert "input_normalizer" not in source_authorities.packaged_profile(
-        "icon-eu-regular-grib2-v1")
+    # ICON-EU is native (grid 62) from 2026-12-01 and has its own document.
+    assert source_authorities.packaged_profile(
+        "icon-eu-regular-grib2-v1")["input_normalizer"] == "icon-eu-gdt101-pressure-v1"
     mapping = json.loads(authorities["mapping"].read_text())
     assert (mapping["coordinates"]["vertical"]["levels"]
             == [100 * p for p in spec.levels_for("T")])

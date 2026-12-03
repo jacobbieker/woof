@@ -820,6 +820,13 @@ def physics_history_fields(physics) -> dict[str, object]:
     ocean = getattr(physics, "ocean", None)
     if ocean is not None:
         output.update(ocean.history_fields())
+    # The lake columns' ice, water temperature and snow (sf_lake_physics = 1
+    # only): lakeini moves every lake cell off SEAICE, so without these a
+    # frozen lake reads as open water in the history.
+    if (getattr(physics, "lake", None) is not None
+            and "lake_columns" in physics.fields):
+        from woof.core.lake import lake_history_fields
+        output.update(lake_history_fields(physics.fields))
     # --wrf-hydro: SFCHEADRT, INFXSRT, SOLDRAIN (woof.wrf_hydro_route)
     wrf_hydro = getattr(physics, "wrf_hydro", None)
     if wrf_hydro is not None:

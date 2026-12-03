@@ -119,6 +119,9 @@ top_lid = false
 wrf_rrtmg_compatibility = "wrf-rrtmg-4-4-to-rte-rrtmgp-v2"
 wsm6_hail_opt = 0
 map_proj = 1
+# The recorded run predates HAILCAST's automatic default (hailcast_opt = -1,
+# on at dx <= 4 km, f9695edc63); recorded as it ran.
+hailcast_opt = 0
 
 [tiles]
 mode = "auto"
@@ -405,16 +408,20 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     at 0.01 GiB steps from 3.92 to 4.36, 8x9 is declined from 4.15 to 4.18,
     326 to 356 MiB above the envelope, 6x9 below and 6x12 above.)
 
-    Price the card 340 MiB above the resident envelope, leaving a 172 MiB
+    Price the card 350 MiB above the resident envelope, leaving a 162 MiB
     shortfall against the external 512 MiB margin.  This keeps the fixture
     at the measured near miss as the envelope moves without searching for
-    a card whose answer already matches the assertion below.
+    a card whose answer already matches the assertion below.  (320 MiB
+    until the case was priced as it ran, HAILCAST off: read at 20 MiB steps
+    from +160 to +540 on this tree the declined tiling is 8x9 from +340 to
+    +360 MiB, 3.908 to 3.928 GiB free, the 3.90-3.92 band above; 6x9 below
+    and 6x12 above.)
     """
     exp = _wide()
     options = streaming.options_for_domain(exp.root, exp.tiles)
     estimate = streaming.cold_single_domain_admission(
         exp, machine=_card_5070ti(16), options=options)
-    free = (estimate.peak_envelope_bytes + 340 * 1024 ** 2) / GIB
+    free = (estimate.peak_envelope_bytes + 350 * 1024 ** 2) / GIB
     decision, _ = _decide(exp, free, _card_5070ti(free))
     assert not decision.stream, decision.explain()
     declined = decision.detail["tile_road_declined"]

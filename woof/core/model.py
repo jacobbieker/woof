@@ -1066,6 +1066,28 @@ def restart_identity_payload(exp) -> dict:
             run.pop("tempo_hailhyperaware", None)
         if run.get("tempo_hailhyperaware", True) is True:
             run.pop("tempo_hailhyperaware", None)
+        if run.get("tempo_rain_snow_limiter", "auto") == "auto":
+            run.pop("tempo_rain_snow_limiter", None)
+        for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):
+            if run.get(_key, "double") == "double":
+                run.pop(_key, None)
+        for _key in ("oz_phys_2015", "h2o_phys"):
+            if run.get(_key, False) is False:
+                run.pop(_key, None)
+        if run.get("satmedmf_options", "hr4") == "hr4":
+            run.pop("satmedmf_options", None)
+        if run.get("tempo_precision", "auto") == "auto":
+            run.pop("tempo_precision", None)
+        if run.get("physics_order", "wrf") == "wrf":
+            run.pop("physics_order", None)
+        if not run.get("tempo_inner_seconds", 0.0):
+            run.pop("tempo_inner_seconds", None)
+        if run.get("tempo_sedi_semi", -1) == -1:
+            run.pop("tempo_sedi_semi", None)
+        if not run.get("tempo_decfl", 0):
+            run.pop("tempo_decfl", None)
+        if not run.get("tempo_profile", ""):
+            run.pop("tempo_profile", None)
         if run.get("bl_mynn_gsd41_unsquared_qtke", False) is False:
             run.pop("bl_mynn_gsd41_unsquared_qtke", None)
         if run.get("bl_mynn_cloud_tendency_form", "wrf_461") == "wrf_461":
@@ -1693,7 +1715,7 @@ def _resolve_pool_trim_policy(requested: bool | None) -> dict[str, object]:
         "reason": reason if requested is None else "Explicit allocator diagnostic override. " + reason,
         "windows_measurement": (
             "2026-07-17, four domains, five simulated minutes: 32% less wall time; "
-            "pool held at 21.5-23.4 GiB. See docs/da-ensemble-parallel.md."),
+            "pool held at 21.5-23.4 GiB."),
     }
 
 
@@ -1787,9 +1809,10 @@ def _admit_nest_activation(node, catalog, exp, *, streamed_owner=None):
         snapshot = _initial_snapshot(catalog, dc.start_time)
     except ValueError:
         return None
+    from woof.core.preflight import eclipse_window_of
     physics = sum(4 * math.prod(shape) for shape in physics_array_shapes(
-        dc.run, cam_ozone=int(dc.grid_id) in cam_ozone_domain_ids(exp)
-    ).values())
+        dc.run, cam_ozone=int(dc.grid_id) in cam_ozone_domain_ids(exp),
+        eclipse_window=eclipse_window_of(exp, dc)).values())
     price = price_nest_activation(dc.run, snapshot, physics_bytes=physics)
     terms = {text: int(price.terms.get(key, 0))
              for key, text in _ACTIVATION_TERM_NAMES}
@@ -2207,8 +2230,8 @@ def execute_experiment(
     if seam_experiment is None and context is not None:
         seam_experiment = context.get("experiment")
     spectral_seam = attach_seam(model, seam_experiment, steppers)
-    from woof.spectral_nudging import nudging_owner, require_bound_nudging
-    require_bound_nudging(model, seam_experiment)
+    from woof.spectral_nudging import refuse_unbound_analyses
+    refuse_unbound_analyses(model, seam_experiment)
     feedback_scratch = {
         node.cfg.grid_id: FeedbackScratch()
         for node in model.walk_parent_first() if node.parent is not None}
@@ -2578,10 +2601,14 @@ def execute_experiment(
             from woof.core.nest_round_trip import th_phy_m_t0_after_step
             th_phy_m_t0_after_step(node)
             refresh_model_time(node.state, clock, after_step=True)
-            # hasattr, not getattr: tests/test_clock.py bans getattr reflection here.
-            live_io_manager=model._io_manager if hasattr(model,'_io_manager') else None
-            if live_io_manager is not None and hasattr(live_io_manager,'submit_native_auxiliary'):
-                live_io_manager.submit_native_auxiliary(node,clock.ticks+clock.step_ticks)
+            # Attribute access in a try, never reflection (the clock-module
+            # audit): only the history writers carry native auxiliary alarms.
+            try:
+                native_aux = model._io_manager.submit_native_auxiliary
+            except AttributeError:
+                native_aux = None
+            if native_aux is not None:
+                native_aux(node,clock.ticks+clock.step_ticks)
             if node.cfg.run.tslist and node.cfg.run.max_ts_locs:
                 station_output(node).sample(clock)
             # Scientific accumulators see every committed domain step. This
@@ -2786,13 +2813,8 @@ def execute_experiment(
                 validators[grid_id].require_healthy(
                     phase=f"pre-history.d{grid_id:02d}")
             node = model.node(grid_id)
-            from woof.spectral_nudging import (px_inputs_owner,
-                                               surface_fdda_owner)
-            for owner in (nudging_owner(node.state),
-                          px_inputs_owner(node.state),
-                          surface_fdda_owner(node.state)):
-                if owner is not None:
-                    owner.check_at_seam()
+            from woof.spectral_nudging import check_owners_at_seam
+            check_owners_at_seam(node.state)
             from woof.wrf_exact import ENABLED as wrf_exact
             if wrf_exact and node.parent is not None:
                 # WRF writes a nest's frame at an instant it shares with its

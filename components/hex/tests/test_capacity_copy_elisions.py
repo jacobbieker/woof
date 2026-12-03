@@ -45,14 +45,13 @@ EXPECTED_SOURCE_SHA256 = {
     # Re-derived 2026-10-19 after f65ab11c specialized immutable kernel
     # dimensions. The read-only velocity alias checks below still apply.
     SRC / "cuda_driver.py": (
-        # Re-derived for the merge of the fork onto WOOF 1.1.7.
-        "ce61c976958713226f7fdf2dbd30a19fecdb80f49b178f856b975ae2e543d5c1"
+        "e52639c9692256a9b433b95833b51f854cfbc1b889b9a712100c0439dd0ff3da"
     ),
     SRC / "cuda_horizontal.py": (
         "97b3ec1656518db03bccfe14c4fbf562dd7a407994ca31c8e2d4462943881b9c"
     ),
     SRC / "cuda_horizontal_v841.py": (
-        "1a5fae3d6055a710de7d7ce216dddb9bee7c2e4ee72cf4e6a959e2401dfe0cb7"
+        "e97a2751e4385b3fd150cd0d35e4b6d93e4d5bd781418556db19d5db0c89e2c6"
     ),
 }
 

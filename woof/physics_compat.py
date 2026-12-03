@@ -2436,6 +2436,7 @@ def validate_resolved_physics_vertical_levels(
     from woof.physics_vertical_contract import (
         MAX_LEGACY_SHORTWAVE_LAYERS,
         MAX_RRTMGP_MODEL_LEVELS,
+        RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS,
         legacy_radiation_layer_counts,
         max_legacy_longwave_layers,
         rrtmgp_above_model_layer_counts,
@@ -2515,12 +2516,13 @@ def validate_resolved_physics_vertical_levels(
             for index, kind, upper in ((0, "longwave", lw_upper), (1, "shortwave", sw_upper)):
                 if pair[index] != 4:
                     continue
-                total = nz + upper
                 checks.append({"component": f"RTE+RRTMGP {kind}",
                     "model_levels": nz, "above_model_layers": upper,
                     "total_layers": total,
                     "maximum": MAX_RRTMGP_MODEL_LEVELS + upper,
-                    "maximum_model_levels": MAX_RRTMGP_MODEL_LEVELS})
+                    "maximum_model_levels": MAX_RRTMGP_MODEL_LEVELS,
+                    "index_bound_layers_at_default_chunk":
+                        RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS})
                 if nz > MAX_RRTMGP_MODEL_LEVELS:
                     violations.append(f"RTE+RRTMGP {kind} requires model levels "
                         f"nz <= {MAX_RRTMGP_MODEL_LEVELS} (plus {upper} cap "

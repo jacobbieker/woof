@@ -329,6 +329,26 @@ def test_from_dir_stages_the_verified_subset_with_a_warning(
                                      progress=lambda _line: None)
 
 
+def test_from_takes_the_bundle_archive_path_itself(tmp_path):
+    """``--from <zip>``: the path a user has after downloading the bundle.
+
+    3.0.5 read it as a folder and refused with every pinned name missing.
+    """
+
+    archive, bundle = _synthetic_bundle(tmp_path)
+    dest = tmp_path / "dest"
+    installed = bridge_assets.stage_from_dir(archive, bundle, dest,
+                                             progress=lambda _line: None)
+    assert len(installed) >= len(bundle.binaries)
+    for pin in bundle.binaries:
+        assert bridge_assets.matches_pin(dest / pin.filename, pin)
+
+    archive.write_bytes(archive.read_bytes() + b"appended")
+    with pytest.raises(bridge_assets.BridgeAssetError, match="bytes"):
+        bridge_assets.stage_from_dir(archive, bundle, tmp_path / "dest2",
+                                     progress=lambda _line: None)
+
+
 def test_from_dir_refuses_a_bundle_whose_own_bytes_drifted(tmp_path):
     """``--from`` verifies the archive itself, not only its members."""
 
@@ -700,10 +720,6 @@ def test_artifact_filenames_agree_with_the_resolvers_on_this_host():
     from woof.core.tempo_rust import library_name as tempo_name
     from woof.core.p3_rust import library_name as p3_name
     from woof.core.cam3_tables import library_name as cam_name
-
-    from woof.core.cam3_tables import library_name as cam_tables_name
-    from woof.core.dfi_runtime import library_name as dfi_name
-    from woof.tslist_bridge import library_name as tslist_name
     from woof.core.cu99_launch import library_name as cu99_launch_name
     from woof.tc.mapped_vortex import library_name as tc_frames_name
     from woof.core.dfi_runtime import library_name as dfi_name
@@ -729,10 +745,6 @@ def test_artifact_filenames_agree_with_the_resolvers_on_this_host():
                  "rw_tempo": tempo_name(),
                  "rw_p3": p3_name(),
                  "rw_cam_tables": cam_name(),
-
-                 "rw_cam_tables": cam_tables_name(),
-                 "arwen_dfi": dfi_name(),
-                 "gpuwm_tslist": tslist_name(),
                  "rw_cu99_launch": cu99_launch_name(),
                  "tc_frames_io": tc_frames_name(),
                  # Resolved by woof hex (woof.hex.hrrr_intermediate), which

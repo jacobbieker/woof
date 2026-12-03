@@ -64,7 +64,8 @@ pub unsafe extern "C" fn gpuwm_cu99_plan_step(elapsed: f64, epoch: f64,
     };
     let remainder = ((elapsed + dt) % clock_dt).abs();
     // Only internal substeps (clock_dt > dt) wait for the clock step's end:
-    // an adaptive clock's elapsed time is rarely a multiple of the live dt.
+    // an adaptive clock's elapsed time is rarely a multiple of the live dt
+    // (jacobbieker/woof pull request 278).
     let advance = clock_dt <= dt || remainder.min(clock_dt - remainder) <= 1.0e-6 * clock_dt;
     unsafe { *output = StepPlan { clock_dt, stepcu,
         column_stepcu: column_stepcu as i64, due: due as i32, advance: advance as i32 }; }

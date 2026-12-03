@@ -71,14 +71,17 @@ def test_authored_mapped_tc_resolves_to_corridor_preparation(tmp_path):
 
 def test_each_preparer_consumes_its_declared_corridor_option(tmp_path):
     from woof import source_cli
-    from woof.source_adapters import source_adapters
+
+    from woof import source_adapters as registry
 
     for runner_id, row in source_cli.preparation_runners().items():
-        # The dispatcher always runs a preparer FOR a registered source (the
-        # command binds it and reads the row's table data), so each runner is
-        # driven with a source row it serves.
-        served = next(a.source_id for a in source_adapters() if a.runner == runner_id)
-        args = source_cli._parser().parse_args(["--statics-corridor", "--source", served])
+        # The dispatcher refuses a preparation without --source (source_cli
+        # main), and since ad96098284 the command reads that row's inland
+        # air window, so each runner is driven for a source it prepares.
+        source = next(adapter.source_id for adapter in registry.source_adapters()
+                      if adapter.runner == runner_id)
+        args = source_cli._parser().parse_args(
+            ["--statics-corridor", "--source", source])
         # A split root/hierarchy preparer receives this option at its child
         # stage. This is the real dispatcher command callback in every case.
         args.root_preparation = tmp_path / "root"

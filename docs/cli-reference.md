@@ -228,24 +228,32 @@ test refuses any drift between the two.
 | `gem-gdps` | `gem`, `gdps`, `gem-global` |
 | `gem-hrdps` | `hrdps`, `gem-hrdps-continental`, `hrdps-continental` |
 | `gem-rdps` | `rdps`, `gem-regional` |
-| `gfs-pressure` | -- |
-| `hafs-a` | `hfsa` |
-| `hafs-b` | `hfsb` |
 | `icon-global` | `icon`, `icon-13km`, `dwd-icon`, `dwd-icon-global` |
 | `icon-global-ml` | `icon-ml`, `icon-global-model-level`, `dwd-icon-global-ml` |
 | `icon-eu` | `dwd-icon-eu`, `icon-eu-regular` |
 | `icon-d2` | `icon-2km`, `dwd-icon-d2` |
 | `hrrr-ak` | `hrrrak`, `hrrr-alaska` |
 | `gfs` | `gfs-0p25`, `gfs-0.25` |
+| `gfs-pressure` | -- |
+| `hafs-a` | `hfsa` |
+| `hafs-b` | `hfsb` |
 | `gdas` | `gdas-0p25`, `gdas-0.25` |
+| `gefs-v11-flat` | -- |
+| `gefs-reforecast` | -- |
+| `gefs-reforecast-weekly` | -- |
+| `gefs-reforecast-land` | -- |
+| `ncep-r1-seaice` | -- |
+| `gefs-v11` | `gefs-legacy` |
 | `gefs` | `gefs-ensemble` |
 | `aigfs` | `ai-gfs` |
 | `aigefs` | `ai-gefs` |
 | `hgefs` | `hybrid-gefs` |
 | `ecmwf-open-data` | `ecmwf`, `ifs` |
+| `ecmwf-open-data-0p1` | `ifs-0p1`, `ifs-hres`, `ecmwf-hres`, `ecmwf-0p1` |
 | `ecmwf-ens` | `ifs-ens`, `ecmwf-ensemble` |
 | `aifs` | `aifs-v2`, `aifs-single` |
 | `met-office-global` | `metoffice-global`, `ukmo-global`, `um-global` |
+| `earth2` | `earth2studio` |
 | `rap-native` | `rap-awp130bgrb` |
 | `hrrr-native` | `hrrr-mapped-native` |
 | `rap` | `rap-awip32` |
@@ -263,20 +271,12 @@ test refuses any drift between the two.
 | `refs` | `rrfs-ensemble` |
 | `rrfs-firewx` | `firewx` |
 | `wrf` | `wrf-gdex`, `wrf-arw` |
-| `earth2` | `earth2studio` |
 | `era5` | -- |
 | `era5-l137` | `era5-model-level`, `era5-ml` |
 | `20crv3` | `20cr`, `twentycrv3`, `20crv3-member` |
 | `20crv3-cf` | `20crv3-netcdf`, `20cr-netcdf`, `20cr-cf` |
 | `hex-global` | `hex`, `woof hex`, `hex-regional` |
 | `mapped` | `generic-mapped`, `mapping-v1` |
-| `gefs-v11-flat` | -- |
-| `gefs-reforecast` | -- |
-| `gefs-reforecast-weekly` | -- |
-| `gefs-reforecast-land` | -- |
-| `ncep-r1-seaice` | -- |
-| `gefs-v11` | `gefs-legacy` |
-| `ecmwf-open-data-0p1` | `ifs-0p1`, `ifs-hres`, `ecmwf-hres`, `ecmwf-0p1` |
 | `ukv` | `ukv-2km`, `met-office-ukv`, `metoffice-ukv`, `uk-deterministic-2km`, `ukv-sc` |
 | `earth2-fcn3` | `earth2-fourcastnet3` |
 | `earth2-sfno` | `earth2-fourcastnet-sfno`, `earth2-fcn2` |
