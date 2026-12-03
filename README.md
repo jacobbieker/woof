@@ -66,7 +66,9 @@ pixi run doctor
 ```
 
 The default Pixi environment installs this checkout in editable mode with the
-`all-cu13` extra. CUDA 12 is an explicit choice:
+`all-host` extra: `all-cu13` on Linux, `all-mlx` (the Metal backend) on Apple
+silicon (macOS 14+), where `pixi install` works the same way. CUDA 12 is an
+explicit choice:
 
 ```bash
 pixi install -e cuda12
