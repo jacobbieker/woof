@@ -90,7 +90,8 @@ refused.
 ```toml
 [shared]
 chem_sets = "gocart_primary,anthro_pm"
-chem_sources = "edgar-v81"
+# chem_sources = "edgar-v81"   # the default for anthro_pm; name another
+#                              # inventory here to use it instead
 ```
 
 `anthro_pm` carries GOCART's unspeciated PM rows, `P25` (fine) and `P10`
@@ -105,8 +106,17 @@ anthropogenic emissions through WRF-Chem's `emiss_opt = 6` arithmetic:
 `edgar-v81` (EDGAR v8.1 air pollutants, 2022 annual totals at 0.1 deg,
 CC-BY-4.0, downloaded once and checksum-pinned) or the download-free
 `synthetic-anthro` (analytic plumes for tests; not an inventory). Enable
-one: two for the same rows are refused. Emissions are annual means with no
-diurnal, weekly or monthly profile, released into the lowest model level.
+one: two for the same rows are refused. EDGAR is the default: an
+`anthro_pm` run whose `chem_sources` names no inventory gets `edgar-v81`
+added (the resolved list is what the run's receipt records); naming any
+inventory, `synthetic-anthro` included, keeps the default out.
+`gocart_primary` alone takes no anthropogenic BC/OC unless an inventory is
+named. The inventory is remapped to the model's mass points bilinearly;
+where a model cell is larger than half an inventory cell the frame is the
+mean over the cell's footprint (an n x n lattice of bilinear samples), so
+a city between coarse model points keeps its mass. Emissions are annual
+means with no diurnal, weekly or monthly profile, released into the lowest
+model level.
 `P25` takes WRF's background value (1 ug/kg) at inflow edges; no
 start-state source fills it, so it spins up from the emissions. Add
 `smoke` for fire PM2.5 and `dust_opt`/`seas_opt` for dust and sea salt.

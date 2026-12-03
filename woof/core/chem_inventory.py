@@ -202,8 +202,9 @@ def inventory_conflict(table) -> str | None:
                 "emission.inventory (the GOCART emiss_opt = 6 block) while "
                 "emission.radm2 (emiss_opt = 3) emits the same inventory in "
                 "this run; WRF selects one emiss_opt, so combine the RADM2 "
-                "sets with neither cams_aq-style SO2 rows nor anthro_pm, or "
-                "drop the RADM2 sets")
+                "sets with neither cams_aq-style SO2 rows nor anthro_pm "
+                "(which takes edgar-v81 by default when chem_sources names "
+                "no inventory), or drop the RADM2 sets")
     return None
 
 
