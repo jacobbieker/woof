@@ -176,6 +176,20 @@ Every species goes to wrfout under its WRF-Chem name (`smoke`, `DUST_1` to
 | `EDUST1` to `EDUST5`, `ESEAS1` to `ESEAS4` | emitted dust and sea salt | kg m-2 |
 | `FRP_MEAN`, `PLUME_TOP`, `FIRE_EMITTED` | fire power, plume top, emitted smoke | MW, m, kg |
 
+In an Icechunk store (ERA5-style names) these five are
+`dry_particulate_matter_2.5um_concentration`,
+`dry_particulate_matter_10um_concentration`, `near_surface_dust_concentration`,
+`near_surface_smoke_concentration` and `total_column_smoke`, in the units
+above. CAMS' `particulate_matter_2.5um` names a single-level field in kg m-3,
+so it is not used for the 3-D ug m-3 field.
+
+AFWA visibility (`afwa_vis_opt = 1`) with chemistry reads the five dust bins
+as WRF-Chem does (`module_diag_afwa.F`): `AFWA_VIS` adds dust extinction to
+the hydrometeor term and `AFWA_VIS_DUST` is the dust-only visibility, word
+for word with WRF on CUDA and Metal. Smoke and other aerosol do not enter
+it, in WRF or here, so a chem run whose sets carry no dust bins is refused
+with `afwa_vis_opt = 1`.
+
 The run receipt carries a mass ledger for every species: what was emitted,
 moved through the edges, deposited, settled, washed out and left in the
 air, closing to float64 rounding.
@@ -188,6 +202,78 @@ their fields:
 ```
 woof render --products smoke_near_surface,pm25_near_surface,aod_550 OUT/wrfout_d01_*
 ```
+
+## Scoring PM against monitors
+
+The station scorer in `woof.verify.obs` can compare `PM2_5_DRY` and `PM10`
+with ground monitors from any neutral air-quality station table (AirNow
+today). Ask for it by naming `pm25_mass_concentration` and/or
+`pm10_mass_concentration` in the surface `variables` list (for example
+`surface_parameters(variables=[...])`); it is off by default, so the usual
+temperature, dewpoint and wind scores are unchanged. The model value is the
+lowest level (k = 0) of the wrfout field, sampled at the station by the
+registered interpolation, in ug m-3 on both sides. Station admission,
+time matching and the paired frozen station set are the same as for the other
+surface variables, so the land and terrain-elevation admission applies to
+air-quality monitors too (a monitor on a water point or far from model
+terrain is dropped, not corrected). Reports outside 0 to 5000 ug m-3 (PM2.5)
+or 0 to 10000 ug m-3 (PM10) are screened out and counted, a station needs at
+least 3 matched pairs to enter the per-station statistics, and a run whose wrfout lacks the PM field is
+refused by name. Each variable reports bias, MAE and RMSE, per station and
+per hour of day.
+
+## OpenAQ observations
+
+`woof.verify.obs.openaq` (Python API, opt-in, nothing runs by default) reads
+the OpenAQ archive and scores the model's lowest level against it.
+
+- **Data source and licence.** The anonymous OpenAQ S3 archive
+  (`openaq-data-archive`, `records/csv.gz/locationid=<id>/year=<yyyy>/month=<mm>/location-<id>-<yyyymmdd>.csv.gz`,
+  columns `location_id, sensors_id, location, datetime, lat, lon, parameter,
+  units, value`), fetched with plain HTTPS GETs (no new dependency). The day in
+  the file name is the location's local date. OpenAQ data is licensed per
+  provider, mostly CC BY 4.0: check each provider's licence and attribution
+  before you redistribute anything.
+- **Discovery.** OpenAQ's v3 locations API answers 401 without a key, so
+  woof does not call it. You pass location ids, optionally narrowed by a bbox
+  (`select_locations`) over an index CSV (`id,lat,lon`) that you keep in the
+  cache directory as `locations.csv`. No index ships with woof.
+- **Cache.** `$WOOF_OPENAQ_CACHE`, else `~/.cache/woof/openaq`. Each day file
+  is downloaded once; days with no file are remembered for data older than
+  three days. A network failure other than 403/404 raises.
+- **Cleaning.** The archive has no quality-flag column. Rows with an empty,
+  non-finite or negative value, or outside the seam range, are dropped and
+  counted in a `ReadReport`. Nothing is clipped.
+- **Hourly means.** Readings are averaged per location and parameter after unit
+  conversion. Label convention is hour-ending by default (a reading in
+  `(H-1h, H]` belongs to `H`, matching model valid time `H`; OpenAQ stamps
+  hourly records at the end of the averaging hour, which this module assumes
+  rather than verifies per provider); `label="beginning"` floors instead.
+- **Units.** Canonical: ug m-3 for `pm25` and `pm10`, ppb for `o3`, `no2`,
+  `so2`, ppm for `co` (the seam units). Gases arrive as ppm, ppb or ug m-3;
+  ug m-3 converts with `ppb = ug m-3 / M * R T / p * 1e3` (M: O3 47.9982,
+  NO2 46.0055, SO2 64.066, CO 28.010 g mol-1) at the T and p from an optional
+  `ambient(location_id, hour)` callback (for example the model's own), else
+  25 C and 1013.25 hPa. Any other unit is refused by name. The wrfout gases
+  (`o3`, `no2`, `so2`, `co`, ppmv) read at k = 0 through
+  `read_model_lowest_level` and scale to the canonical unit; they are not
+  added to the surface `variables` list of the frozen-station scorer.
+- **Matching.** `match_to_model` pairs each hourly mean with the model at the
+  station, nearest cell or bilinear (`sample_field`, as the station scorer).
+  You supply the lat/lon to grid index function; points off the grid are
+  skipped. There is no land or terrain admission here.
+- **Scores** (`score_pairs`, per parameter): bias (model minus observation),
+  MAE, RMSE, Pearson correlation, and an exceedance table on 24 h means (UTC
+  days, at least 18 paired hours). Hit rate is P(model exceeds | obs exceeds),
+  with the false-alarm ratio and the counts. Default thresholds are the WHO
+  2021 24 h guidelines, 15 ug m-3 for PM2.5 and 45 for PM10; pass
+  `thresholds={...}` (canonical units) to change them, and gases have no
+  default.
+- **Limitations.** Low-cost sensors and regulatory monitors are mixed unless
+  you choose the ids; OpenAQ units and averaging periods vary by provider; the
+  ug m-3 to ppb conversion is only as good as the assumed T and p; a model
+  cell is not a point monitor, so urban sites read higher than the cell.
+  Coverage depends on what each provider has pushed to the archive.
 
 ## What it is not
 

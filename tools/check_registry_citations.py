@@ -199,6 +199,7 @@ EXTERNAL: dict[str, str] = {
     # (native undefined cold local) and UDM microphysics (mp_physics=27).
     "module_bl_mynnedmf.F": _WRF,
     "module_mp_udm.F": _WRF,
+    "module_mp_wdm7.F": _WRF,
 }
 
 #: A bare filename that resolves to more than one file in this worktree, and

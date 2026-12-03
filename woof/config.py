@@ -363,11 +363,12 @@ class RunConfig:
     # continental, 3 average continental, 4 urban (Whitby 1978).
     ntu_ccnty: int = _config_field(default=2, kw_only=True)
     # WRF source generations of NTU (56) and UDM (27), woof.mp_generations.
-    # ``wrf_480`` runs WRF 4.8.0's statement fixes (NTU's default);
-    # ``wrf_481`` (UDM's default) adds WRF 4.8.1's UDM rain fall; ``wrf_471``
-    # reproduces the 4.7.1 transcription.  Keyword-only, so no positional
-    # index moves; a header without the key ran wrf_471.
-    ntu_version: str = _config_field(default="wrf_480", kw_only=True)
+    # ``wrf_480`` runs WRF 4.8.0's statement fixes; ``wrf_481`` (the
+    # default) adds WRF 4.8.1's UDM rain fall and NTU's LOG_GAMMA intrinsic
+    # and DBZM reflectivity; ``wrf_471`` reproduces the 4.7.1
+    # transcription.  Keyword-only, so no positional index moves; a header
+    # without the key ran wrf_471.
+    ntu_version: str = _config_field(default="wrf_481", kw_only=True)
     udm_version: str = _config_field(default="wrf_481", kw_only=True)
     # WRF-native split radiation selection.  ``-1/-1`` preserves the
     # historical woof ``ra_physics`` aggregate exactly; new configurations
@@ -2902,6 +2903,22 @@ class RunConfig:
     #: 26.  Appended last, keyword-only; absent from the restart identity
     #: at ``wrf_461`` and where nothing reads it.
     wdm7_version: str = _config_field(default="wrf_481", kw_only=True)
+
+    # Correction of a WRF 4.8.1 quirk (the urban LES nest-boundary task,
+    # 2026-12-03), appended.  rhs_ph (module_big_step_utilities_em.F, the
+    # h_sca_adv_order <= 6 branch) starts its sixth-order x loop at ids+3 on
+    # a specified or nested domain and adds the fourth-order pickup at
+    # i = ids+2 / ide-3 only under open_xs / open_xe, where y's pickup is
+    # gated on open_ys .or. specified: mass columns 2 and nx-3 of a forced
+    # domain get no horizontal geopotential advection.  In a fast cross-
+    # boundary flow that column seeds a 2-dz u/phi mode at the inflow
+    # boundary (a 52 m/s jet on a 10 m nest blows up at dt 0.1 s).  True
+    # gives those columns y's fourth-order stencil; False is WRF's
+    # arithmetic word for word.  Read where h_sca_adv_order = 5 or 6 runs
+    # on a specified or nested domain.  Correct-mode finding FQ17: on by
+    # default, off in physics.mode = 'exact'.
+    rhs_ph_specified_x_fourth: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -9274,10 +9291,10 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 "temperature would be silently ignored; set "
                 "obstacle_heat_opt = 1 or drop it")
         return
-    if cfg.obstacle_opt != 1:
+    if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
             "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1")
+            "which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
@@ -9291,10 +9308,15 @@ def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
     option = cfg.obstacle_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_opt must be 0 (off) or 1 (porous immersed obstacles), "
-            f"got {option!r}")
+            f"obstacle_opt must be 0 (off), 1 (porous immersed obstacles) or "
+            f"2 (1 with chem kept out of the solid cells), got {option!r}")
+    if option == 2 and not getattr(cfg, "chem_sets", ()):
+        raise ConfigurationRefused(
+            "obstacle_opt = 2 keeps chem rows out of the solid cells, but "
+            "chem_sets is empty, so it would mask nothing; use "
+            "obstacle_opt = 1 or name chem sets")
     numbers = {"obstacle_solid_fraction": (0.0, 1.0),
                "obstacle_relax_factor": (0.0, None),
                "obstacle_drag_coefficient": (0.0, None),
@@ -9315,17 +9337,17 @@ def _validate_obstacles(cfg: RunConfig) -> None:
         return
     if not cfg.obstacle_file:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 needs obstacle_file, a woof-buildings.v1 "
+            "obstacle_opt = 1 or 2 needs obstacle_file, a woof-buildings.v1 "
             "product on this domain's grid (woof.static.buildings)")
     if max(cfg.dx, cfg.dy) > OBSTACLE_MAX_DX_M:
         raise ConfigurationRefused(
-            f"obstacle_opt = 1 resolves buildings, which needs dx <= "
+            f"obstacle_opt = 1 or 2 resolves buildings, which needs dx <= "
             f"{OBSTACLE_MAX_DX_M:g} m (this domain has {cfg.dx:g} m); at "
             "coarser spacing buildings are sub-grid, so use the urban "
             "canopy schemes (sf_urban_physics) instead")
     if cfg.polar:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 runs on the regional (WRF-route) grid only")
+            "obstacle_opt = 1 or 2 runs on the regional (WRF-route) grid only")
     if 0.5 * min(cfg.dx, cfg.dy) < 10.0 * cfg.obstacle_wall_z0:
         raise ConfigurationRefused(
             f"obstacle_wall_z0 = {cfg.obstacle_wall_z0:g} m is too rough for "
@@ -9333,12 +9355,12 @@ def _validate_obstacles(cfg: RunConfig) -> None:
             "grid spacing to be at least 10 z0")
     if cfg.dfi_opt:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 does not run under digital filter "
+            "obstacle_opt = 1 or 2 does not run under digital filter "
             f"initialisation (dfi_opt = {cfg.dfi_opt}): its backward "
             "integration would turn the obstacle drag into a source")
     if cfg.umove or cfg.vmove:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 holds buildings fixed to the ground, but "
+            "obstacle_opt = 1 or 2 holds buildings fixed to the ground, but "
             f"umove = {cfg.umove:g}, vmove = {cfg.vmove:g} m/s moves the "
             "frame, where the drag would see frame-relative wind; run "
             "obstacles with umove = vmove = 0")
@@ -10563,9 +10585,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("pd_adv_west_courant must be true or false")
     if type(cfg.eps_deng_w_factor) is not bool:
         raise ConfigurationRefused("eps_deng_w_factor must be true or false")
+    if type(cfg.rhs_ph_specified_x_fourth) is not bool:
+        raise ConfigurationRefused("rhs_ph_specified_x_fourth must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16, FQ17)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

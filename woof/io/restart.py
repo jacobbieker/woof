@@ -627,6 +627,12 @@ STATE_INFRA_ATTRS = frozenset({
     # The opt-in obstacle heat exchange's heated-cell list (same attach,
     # same product binding; prescribed temperatures, no prognostic state).
     "_obstacle_heat",
+    # obstacle_opt = 2's solid-cell chem return lists (same attach, same
+    # product binding; index lists only, no prognostic state).
+    "_obstacle_scalars",
+    # chem vertmx's zero exch_h under the LES closure (woof.core.chem_vertmx,
+    # WRF's never-written exch_h): a constant, rebuilt on first use.
+    "_vertmx_les_exch_h",
     # Config binds speed; restored U/V already use this frame (see restore).
     "_moving_frame_velocity", "_moving_frame_initialized",
     # The HAILCAST generation a resumed run keeps (woof.core.hail
@@ -3626,6 +3632,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("eps_deng_w_factor", False) is False:
         values.pop("eps_deng_w_factor", None)
+    # rhs_ph's forced x pickup (FQ17): absent while off, which every
+    # earlier header ran.
+    if values.get("rhs_ph_specified_x_fourth", False) is False:
+        values.pop("rhs_ph_specified_x_fourth", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -5927,6 +5937,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'mynn_sfclay_q2_land_cap': False,
     'pd_adv_west_courant': False,
     'eps_deng_w_factor': False,
+    'rhs_ph_specified_x_fourth': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -6649,6 +6660,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "mynn_sfclay_q2_land_cap": False,
                           "pd_adv_west_courant": False,
                           "eps_deng_w_factor": False,
+                          "rhs_ph_specified_x_fourth": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

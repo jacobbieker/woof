@@ -195,6 +195,11 @@ MOVED = {
         dict(shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
              multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
         {"eps_deng_w_factor", "multi_perturb", "pert_deng", "pert_deng_w", "shcu_physics"}),
+    # Correct-mode FQ17 (on by default): echoed where rhs_ph's sixth-order
+    # branch runs on a forced domain.
+    "rhs_ph_specified_x_fourth": (
+        dict(h_sca_adv_order=5, specified=True),
+        {"rhs_ph_specified_x_fourth", "mu_relax_generation", "pd_adv_west_courant"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -577,6 +582,9 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).MULTI_PERTURB_ALL_RUN_DEFAULTS,
     # The Deng w factor correction (FQ16), absent unless pert_deng runs.
     "eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17), absent unless the sixth-order branch
+    # runs on a specified or nested domain.
+    "rhs_ph_specified_x_fourth",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

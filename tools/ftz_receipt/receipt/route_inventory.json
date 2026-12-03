@@ -9,11 +9,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 746,
+  "site_count": 748,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 48,
     "cupy.RawKernel": 126,
-    "cupy.RawModule": 318,
+    "cupy.RawModule": 320,
     "cupy.ReductionKernel": 22,
     "cupy.cuda.compiler.compile_using_nvrtc": 232
   },
@@ -34,14 +34,14 @@
     "tests": {
       "cupy.ElementwiseKernel": 7,
       "cupy.RawKernel": 51,
-      "cupy.RawModule": 113,
+      "cupy.RawModule": 114,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
     },
     "tools": {
       "cupy.ElementwiseKernel": 5,
       "cupy.RawKernel": 23,
-      "cupy.RawModule": 70,
+      "cupy.RawModule": 71,
       "cupy.ReductionKernel": 2,
       "cupy.cuda.compiler.compile_using_nvrtc": 18
     }
@@ -2984,7 +2984,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3430,
+      "line": 3445,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3613,6 +3613,28 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "module=cp.RawModule(code=source,options=options,name_expressions=None)"
+    },
+    {
+      "file": "tests/test_ntu_wrf481_oracle.py",
+      "line": 107,
+      "column": 13,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_ntu_481_lgammaf_is_correctly_rounded",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"-std=c++17\", \"--ftz=false\")",
+      "options": [
+        "-std=c++17",
+        "--ftz=false"
+      ],
+      "options_element_expressions": [
+        "\"-std=c++17\"",
+        "\"--ftz=false\""
+      ],
+      "options_are_literal": true,
+      "text": "module = cp.RawModule(code=device_source(), options=(\"-std=c++17\", \"--ftz=false\"))"
     },
     {
       "file": "tests/test_nvrtc_ptx_cache.py",
@@ -6461,6 +6483,28 @@
       "text": "image, _ = compile_using_nvrtc(source, options, filename=f'ntu-native{wrf.replace(\".\", \"\")}.cu')"
     },
     {
+      "file": "tools/ntu_wrf481_oracle/lgammaf_exhaustive.py",
+      "line": 89,
+      "column": 13,
+      "surface": "tools",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "main",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"-std=c++17\", \"--ftz=false\")",
+      "options": [
+        "-std=c++17",
+        "--ftz=false"
+      ],
+      "options_element_expressions": [
+        "\"-std=c++17\"",
+        "\"--ftz=false\""
+      ],
+      "options_are_literal": true,
+      "text": "module = cp.RawModule(code=device_source(), options=(\"-std=c++17\", \"--ftz=false\"))"
+    },
+    {
       "file": "tools/oracle_libm/grade_tanh.py",
       "line": 152,
       "column": 15,
@@ -7300,7 +7344,7 @@
     },
     {
       "file": "woof/core/chem_vertmx.py",
-      "line": 173,
+      "line": 205,
       "column": 20,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -7364,7 +7408,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 338,
+      "line": 354,
       "column": 11,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -7384,7 +7428,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 369,
+      "line": 385,
       "column": 11,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -8450,7 +8494,7 @@
     },
     {
       "file": "woof/core/ntu.py",
-      "line": 123,
+      "line": 131,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",

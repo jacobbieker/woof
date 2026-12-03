@@ -1297,7 +1297,7 @@ SCRATCH_REBUILT = MappingProxyType({
     'tendency_qv_before': 'Private pre-microphysics vapor, overwritten before the first tendency accumulation after restart',
     **{name: "AFWA private atmosphere/work array, rewritten before its "
              "first diagnostic read after restart" for name in (
-                 'afwa_rho', 'afwa_dz', 'afwa_t1', 'afwa_z1', 'afwa_zero',
+                 'afwa_rho', 'afwa_dz', 'afwa_t1', 'afwa_z1', 'afwa_zero', 'afwa_dust_mix',
                  'afwa_temperature', 'afwa_z', 'afwa_u', 'afwa_v', 'afwa_ze',
                  'afwa_theta', 'afwa_bad_status', 'afwa_buoy_w', 'afwa_buoy_dtv', 'afwa_buoy_b', 'afwa_buoy_meta')},
     "level_pl": "pressure-level outputs are not restart fields in WRF "
