@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 7148,
+  "site_count": 7150,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 7081
+    "prose": 7083
   },
   "sites": [
     {
@@ -349,7 +349,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 259,
+      "line": 261,
       "kind": "prose",
       "anchor": "Evidence: the device bit table `tools/ftz_receipt/receipt/bitpatterns.csv` (both",
       "anchor_sha256": "eaf4cae2cb1b51f5062adac0c662cf67998254835525db9ddab6c8dc37cb029e",
@@ -360,7 +360,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 261,
+      "line": 263,
       "kind": "prose",
       "anchor": "`tools/ftz_receipt/receipt/cubin/`, and their disassembly,",
       "anchor_sha256": "1dcd178b198686ff031e349b85c4211d6920e6e4701586aa5a6ff35ae6f89227",
@@ -371,7 +371,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 262,
+      "line": 264,
       "kind": "prose",
       "anchor": "`tools/ftz_receipt/receipt/sass/` (Cuda compilation tools, release 13.0,",
       "anchor_sha256": "a0df53efafa6139081711b4d18a8345397a4fa2a0b50c541a77a45c00c0a4c81",
@@ -382,7 +382,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 263,
+      "line": 265,
       "kind": "prose",
       "anchor": "V13.0.39), all recorded in `tools/ftz_receipt/receipt/receipt.json`.",
       "anchor_sha256": "252b0c72da975fbef06c0d6f79061395ea6a7ac715f960063c887da5f6c0db94",
@@ -393,7 +393,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 264,
+      "line": 266,
       "kind": "prose",
       "anchor": "<!-- END GENERATED ftz-statement: provenance-compile-policy -->",
       "anchor_sha256": "395a7e19ff527fbad73e430e5006d6e2d5beb53ac6a34ec3976d85f15ebf89d8",
@@ -404,7 +404,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 268,
+      "line": 270,
       "kind": "prose",
       "anchor": "`--ftz=false`, `--prec-div=true`, and `--prec-sqrt=true` (see the NVIDIA",
       "anchor_sha256": "d0681085c70301063199096210eda93b020b4272bcc80e1b9c939fca60538503",
@@ -1482,7 +1482,7 @@
     },
     {
       "file": "docs/public/CONFIGURATION.md",
-      "line": 976,
+      "line": 975,
       "kind": "prose",
       "anchor": "| `ysu_version` | no stock namelist spelling | `\"wrf_480\"` | `\"wrf_480\"`, `\"wrf_461\"` | Corrected YSU default. WRF 4.8 MMM `550b5b4` removes the old efficiency offset and caps `0.2*8*tmp1` at 0.4. `[shared]` selects the generation; namelist import uses the corrected default and preserves an explicit physics-selector comment (`! gpuwm-physics-selectors-v1: {...}`). `wrf_461` under default arithmetic reproduces 2.8.9's YSU kernel, under its restart identity. Under `GPUWM_WRF_EXACT=1` it matches WRF 4.6.1 `bl_ysu_run` word for word on the 1,188-column test set, with the same declared exceptions as `wrf_480` (YSU surface drag removed on mixed BEP urban columns; the bounded PBL-height search on four-level columns), under its own restart identity, so a strict-mode `wrf_461` checkpoint from 2.9.0 or earlier is refused rather than continued with different arithmetic. Four-level shallow columns use the declared bounded PBL-height search and zero final TKE word. A generation change is refused on restart; old headers without a selector mean `wrf_461`. The corrected path uses the shared no-FTZ loader and WOOF's own math routines |",
       "anchor_sha256": "fce15ee2f0dbd461c7726780e0bbe513e810bf65e03e7facb97c388cdb96fb51",
@@ -23932,6 +23932,28 @@
       "attribution": "unattributed"
     },
     {
+      "file": "tests/test_pxsfclay_integration.py",
+      "line": 187,
+      "kind": "prose",
+      "anchor": "# The default-mode build keeps FTZ off like every other PBL unit",
+      "anchor_sha256": "6f375ac6af64d1465bffc2cf6e91999ba78557e99733bcebef9165577a134476",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_pxsfclay_integration.py",
+      "line": 189,
+      "kind": "prose",
+      "anchor": "assert module_options(\"pxsfclay\") == MODULE_OPTIONS + (\"--ftz=false\",)",
+      "anchor_sha256": "cb50c09b2d3e1faf297d72bba1649d0517423a798554e5787f73294418d22d15",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "tests/test_qnse_wrf461_parity.py",
       "line": 264,
       "kind": "prose",
@@ -28718,7 +28740,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2009,
+      "line": 1722,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_claim_consistency.py\": 18,",
       "anchor_sha256": "1fe47ed9fb7bdf435e636bc98234552157c2bf06965c466b5dcd3f71a5a30214",
@@ -28729,18 +28751,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2010,
-      "kind": "prose",
-      "anchor": "\"tests/test_ftz_render.py\": 29,",
-      "anchor_sha256": "ae2462a82a3c7281a60c30cea7f3b20db068021596afe3fd00987cd07ce3fd0a",
-      "route": null,
-      "mechanism": null,
-      "asserted_token": null,
-      "attribution": "unattributed"
-    },
-    {
-      "file": "tools/battery/list_census.json",
-      "line": 2011,
+      "line": 1735,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_route_inventory.py\": 8,",
       "anchor_sha256": "cfb237107baa84410b8190d4f7e3850de64662b520871ae493be81a1cfc932ed",
@@ -28751,7 +28762,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2012,
+      "line": 1736,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_tool_root.py\": 3,",
       "anchor_sha256": "1478e9d7c19eec5c2a8d0f7cb67f8fa905ac6d2f256fd6d8f9b89dc6e2821f0d",
@@ -28762,10 +28773,10 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2566,
+      "line": 1748,
       "kind": "prose",
-      "anchor": "\"tests/test_urban_default_subnormals.py\": 4,",
-      "anchor_sha256": "0313de8388c53dbaaddacb2915697554a0293302b6d3aa20d5d4f1567f861279",
+      "anchor": "\"tests/test_ftz_render.py\": 30,",
+      "anchor_sha256": "b867875c16707a72f07fe2ff5e0d850123fadf5f4b35e07b35171de6b23c637f",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
@@ -28773,7 +28784,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2582,
+      "line": 2113,
       "kind": "prose",
       "anchor": "\"tests/test_uwpbl_ftz_wrf471_parity.py\": 11,",
       "anchor_sha256": "39942b014f872c0d0175fe10909dff70e95d74274173112dec763baa2ff382fd",
@@ -28784,7 +28795,18 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2692,
+      "line": 2621,
+      "kind": "prose",
+      "anchor": "\"tests/test_urban_default_subnormals.py\": 5,",
+      "anchor_sha256": "edc88aebaa2edfaf8d4f35013a4a4432b683e9678ed987cfd5c5d98375e7c43a",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tools/battery/list_census.json",
+      "line": 2972,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_route_inventory.py\": 8,",
       "anchor_sha256": "cfb237107baa84410b8190d4f7e3850de64662b520871ae493be81a1cfc932ed",
@@ -28795,7 +28817,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2693,
+      "line": 2973,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_claim_consistency.py\": 18,",
       "anchor_sha256": "1fe47ed9fb7bdf435e636bc98234552157c2bf06965c466b5dcd3f71a5a30214",
@@ -28806,10 +28828,10 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2694,
+      "line": 2974,
       "kind": "prose",
-      "anchor": "\"tests/test_ftz_render.py\": 29,",
-      "anchor_sha256": "ae2462a82a3c7281a60c30cea7f3b20db068021596afe3fd00987cd07ce3fd0a",
+      "anchor": "\"tests/test_ftz_render.py\": 30,",
+      "anchor_sha256": "b867875c16707a72f07fe2ff5e0d850123fadf5f4b35e07b35171de6b23c637f",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
@@ -29158,7 +29180,7 @@
     },
     {
       "file": "tools/build_registry.py",
-      "line": 11040,
+      "line": 11041,
       "kind": "prose",
       "anchor": "\"subnormal-tendency flush on CuPy's -ftz=true compile route.  \"",
       "anchor_sha256": "80dbf7d8d7ffbcdc218cefc3a0c8cf3a0a3fe1d45344b7d5ba5654aa6b753b17",
