@@ -275,7 +275,7 @@ class StepGeometry:
 
 
 #: The WRF 4.8.1 generations the TL/AD does not follow (open work, see
-#: P3A-REQUESTS): it linearises the wrf_471 step only.
+#: the coordinator's P3A-REQUESTS note; boulac_generation is not checked): it linearises the wrf_471 step only.
 _WRF_471_ONLY = ("mu_relax_generation", "diffusion_generation")
 
 
