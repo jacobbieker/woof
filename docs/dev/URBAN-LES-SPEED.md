@@ -269,8 +269,13 @@ Wall time: the harness runs 120 s in 45 s at dt 0.075 and in 35 s at dt 0.1
 | dt 0.075, s6 (campaign) | 92.0 | 48,000 | 4,416 s | 4,939 s | 1.00x |
 | dt 0.1, s6 (FQ17) | 92.0 | 36,000 | 3,312 s | 3,835 s | 1.29x |
 | dt 0.125, s8, smdiv 0.2 | 98.1 | 28,800 | 2,825 s | 3,348 s | 1.48x |
-| dt 0.15, s10, smdiv 0.2 | 104.2 | 24,000 | 2,501 s | 3,024 s | 1.63x |
-| dt 0.175, s12, smdiv 0.3 | 110.3 | 20,571 | 2,269 s | 2,792 s | 1.77x |
+| dt 0.15, s10, smdiv 0.2 (measured 99.3 ms against 90.1 at s6) | 99.3 x 92.0/90.1 = 101.4 | 24,000 | 2,434 s | 2,957 s | 1.67x |
+| dt 0.175, s12, smdiv 0.3 (measured 104.6 ms against 90.1 at s6) | 104.6 x 92.0/90.1 = 106.8 | 20,571 | 2,197 s | 2,720 s | 1.82x |
+
+The two rows above were measured on d04 (CUPTI, 10 steps, no radiation,
+idle A6000) and scaled to the 92.0 ms baseline of this table: the acoustic
+group grows from 20.1 to 29.6 (s10) and 34.4 ms (s12), everything else is
+unchanged. The cost model overestimates the substep cost slightly.
 
 Cost model, from the d04 measurement: about 71.7 ms of each step does not
 depend on the sound-step count, and each acoustic substep costs about
@@ -425,8 +430,8 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 
 | # | lever | estimated d04/tree speed-up | accuracy / word identity | effort |
 |---|---|---|---|---|
-| 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | **Done (2026-12-03): correct-mode FQ17, `rhs_ph_specified_x_fourth`, on by default.** The cause was WRF's rhs_ph skipping x columns 2/nx-3 on forced domains. dt 0.1/s6 is then a config change. **Extended (2026-12-03):** the remaining interior limit is divergence damping; with `smdiv` 0.2-0.3, dt 0.125/s8 to 0.175/s12 is stable (1.56-1.95x on d04). Not word-identical (a config value); accuracy in "Accuracy of the dt levers" | done (config) |
-| 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **1.4-1.6x on top of lever 1** (2.7-3.1x against the campaign) | Changes results; opt-in. The upper atmosphere comes from d03 | L, 4-5 PRs; see "Design: a partial-depth LES nest". Needs etac about 0.7 on the whole tree for a 2-3 km interface |
+| 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | **Done (2026-12-03): correct-mode FQ17, `rhs_ph_specified_x_fourth`, on by default.** The cause was WRF's rhs_ph skipping x columns 2/nx-3 on forced domains. dt 0.1/s6 is then a config change. **Extended (2026-12-03):** the remaining interior limit is divergence damping; with `smdiv` 0.2-0.3, dt 0.125/s8 to 0.175/s12 is stable (1.56x modelled to 2.01x measured on d04). Not word-identical (a config value); accuracy in "Accuracy of the dt levers" | done (config) |
+| 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **1.35-1.55x on top of lever 1** (2.7-3.1x against the campaign) | Changes results; opt-in. The upper atmosphere comes from d03 | L, 4-5 PRs; see "Design: a partial-depth LES nest". Needs etac about 0.7 on the whole tree for a 2-3 km interface |
 | 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Kessler measured at **1.32x** on CUDA and **1.62x** on Metal | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion). **Measured:** on the mostly cloud-free suite Kessler differs from Thompson by 0.1-0.6% pointwise and 0.0-0.1% in sigma_w/sigma_theta at 120 s | S (config) |
 | 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | **None measured (2026-12-03).** A rho cache prototype left the smag group at 36.5 ms; the kernels are not bandwidth- or divide-bound | Also not word-identical as prototyped: `smag2d_tke_faces` reads `alt` at k=0 for the surface flux | **dropped** |
 | 5 | Domain split across cards (`[devices] count = 2`) | about **1.7-1.9x** on d04 with two cards (estimate; one halo swap per step on a 3 M-cell leaf) | **Broken with obstacles (2026-12-03):** sequential ranks fail with a shape mismatch (a slab attaches the full-domain faces) and threaded ranks segfault; the `[tiles]` streamed path fails the same way. Both are now **refused by name** with `obstacle_opt` (#1032) | M-L: slab-local face attach, then a byte-identity test against one card |
@@ -504,18 +509,18 @@ with 16 sound steps over 180 s and blows up at 0.3 s with 24 ("What limits
 dt"), but dt 0.2 / s12 / smdiv 0.3 blew up in a 600 s jet-free run
 ("Accuracy of the dt levers"). So 0.2 s is an optimistic planning figure
 that needs its own stability work. At the 0.175 s that is measured stable,
-the band's gain is only the level count (about 1.4x). Estimated wall time per
+the band's gain is only the level count (about 1.35x). Estimated wall time per
 simulated hour of d04:
 
 | d04 | ms/step | steps/h | s per simulated h | vs campaign |
 |---|---|---|---|---|
 | full depth, dt 0.075, s6 (campaign) | 92.0 | 48,000 | 4,416 | 1.00x |
-| full depth, dt 0.175, s12, smdiv 0.3 (best measured) | 110.3 | 20,571 | 2,269 | 1.95x |
+| full depth, dt 0.175, s12, smdiv 0.3 (best measured) | 106.8 | 20,571 | 2,197 | 2.01x |
 | 3 km interface, dt 0.175, s12 | 79.3 | 20,571 | 1,632 | 2.71x |
 | 3 km interface, dt 0.2, s12 (stability unproven) | 79.3 | 18,000 | 1,428 | 3.09x |
 
 So on top of the dt levers the partial-depth nest is worth another
-1.4-1.6x on d04, not the 2-2.5x estimated before the dt work, because most
+1.35-1.55x on d04, not the 2-2.5x estimated before the dt work, because most
 of the dt part of that estimate is now available to a full-depth leaf too.
 
 ### What exists
@@ -624,9 +629,9 @@ not worth its accuracy campaign; use the cheaper scheme instead.
      10, 0.175 needs 12);
    - `epssm` 0.5, as the suite and the campaign use (all probes here ran
      with it), and FQ17 on (the default);
-   - for d04 under a 52 m/s jet: **dt 0.15, ns 10, smdiv 0.2** (1.77x on
-     d04, 1.63x on the tree) or **dt 0.175, ns 12, smdiv 0.3** (1.95x /
-     1.77x). dt 0.125 / ns 8 / smdiv 0.2 is the conservative choice
+   - for d04 under a 52 m/s jet: **dt 0.15, ns 10, smdiv 0.2** (1.81x on
+     d04, 1.67x on the tree) or **dt 0.175, ns 12, smdiv 0.3** (2.01x /
+     1.82x). dt 0.125 / ns 8 / smdiv 0.2 is the conservative choice
      (1.56x / 1.48x);
    - keep the parent's own dt within its limits when the ratio is 4 (the
      40 m parent fails at 0.6 s): use `parent_time_step_ratio` 2-3 or a
@@ -634,7 +639,7 @@ not worth its accuracy campaign; use the cheaper scheme instead.
    - `mp_physics = 1` (Kessler) in the leaf for a dry or nearly dry case,
      or `0` when fully dry (1.32x CUDA, 1.62x Metal, under 1% difference on
      the suite).
-4. Give LES leaves a partial-depth nest (lever 2, 1.4-1.6x more) only after
+4. Give LES leaves a partial-depth nest (lever 2, 1.35-1.55x more) only after
    the etac question is settled on the target terrain.
 5. `[devices]` and `[tiles]` are refused with `obstacle_opt` (#1032). Making
    them work needs slab-local obstacle faces.
