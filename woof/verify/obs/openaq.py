@@ -464,26 +464,32 @@ class ParameterScore:
         return out
 
 
-def _daily_means(pairs: Sequence[Pair]) -> list[tuple[float, float]]:
+def _daily_means(pairs: Sequence[Pair], label: str = "ending"
+                 ) -> list[tuple[float, float]]:
+    if label not in ("ending", "beginning"):
+        raise ValueError("label must be 'ending' or 'beginning'")
     days: dict[tuple[str, date], list[Pair]] = {}
     for pair in pairs:
-        # UTC day of the hour label; a label at 00:00 is the previous day's
-        # last hour under hour-ending convention.
-        stamp = pair.time - timedelta(hours=1)
+        # UTC day of the hour: under the hour-ending label a label at 00:00
+        # is the previous day's last hour; under hour-beginning it is the
+        # day's first.
+        stamp = pair.time - timedelta(hours=1 if label == "ending" else 0)
         days.setdefault((pair.location_id, stamp.date()), []).append(pair)
     return [(float(np.mean([p.observed for p in group])),
              float(np.mean([p.modelled for p in group])))
             for group in days.values() if len(group) >= MIN_DAY_HOURS]
 
 
-def exceedance(pairs: Sequence[Pair], threshold: float) -> Exceedance:
+def exceedance(pairs: Sequence[Pair], threshold: float, *,
+               label: str = "ending") -> Exceedance:
     """Contingency of 24 h means against ``threshold`` (UTC days).
 
     A (location, day) counts only with at least :data:`MIN_DAY_HOURS` paired
-    hours.  Exceeding means strictly above the threshold.
+    hours.  Exceeding means strictly above the threshold.  ``label`` is the
+    hour-label convention the series were read with (:func:`read_hourly`).
     """
     hits = misses = false_alarms = negatives = 0
-    for observed, modelled in _daily_means(pairs):
+    for observed, modelled in _daily_means(pairs, label):
         o, m = observed > threshold, modelled > threshold
         hits += o and m
         misses += o and not m
@@ -497,13 +503,14 @@ def exceedance(pairs: Sequence[Pair], threshold: float) -> Exceedance:
 
 
 def score_pairs(pairs: Iterable[Pair], *,
-                thresholds: Mapping[str, float] | None = None
-                ) -> dict[str, ParameterScore]:
+                thresholds: Mapping[str, float] | None = None,
+                label: str = "ending") -> dict[str, ParameterScore]:
     """Bias (model - obs), MAE, RMSE, Pearson r and 24 h exceedance.
 
     ``thresholds`` maps parameter -> canonical-unit threshold and replaces
     :data:`DEFAULT_THRESHOLDS` entirely when given.  Parameters without a
-    threshold report ``exceedance=None``.
+    threshold report ``exceedance=None``.  ``label`` must be the one the
+    series were read with, so the 24 h days are the right UTC days.
     """
     limits = DEFAULT_THRESHOLDS if thresholds is None else thresholds
     by_parameter: dict[str, list[Pair]] = {}
@@ -523,7 +530,8 @@ def score_pairs(pairs: Iterable[Pair], *,
             len({p.location_id for p in group}), float(resid.mean()),
             float(np.abs(resid).mean()), float(np.sqrt((resid ** 2).mean())),
             corr,
-            exceedance(group, limits[parameter]) if parameter in limits
+            exceedance(group, limits[parameter], label=label)
+            if parameter in limits
             else None)
     return scores
 

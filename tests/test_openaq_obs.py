@@ -211,6 +211,23 @@ def test_24h_exceedance_hit_rate_and_far():
     assert ex.false_alarm_ratio == pytest.approx(0.5)
 
 
+def test_24h_days_follow_the_hour_label():
+    """Eighteen hours labelled 07:00 to the next 00:00 are one full day
+    under the hour-ending label, but 17 + 1 hours (no countable day)
+    under hour-beginning, where 00:00 starts the next day."""
+    t0 = datetime(2026, 1, 1, 7)
+    pairs = [Pair("A", "pm25", t0 + timedelta(hours=i), 20.0, 20.0)
+             for i in range(18)]
+    assert pairs[-1].time == datetime(2026, 1, 2, 0)
+    assert openaq.exceedance(pairs, 15.0).hits == 1
+    assert openaq.score_pairs(pairs, label="ending")["pm25"].exceedance.hits == 1
+    late = openaq.exceedance(pairs, 15.0, label="beginning")
+    assert (late.hits, late.misses, late.false_alarms,
+            late.correct_negatives) == (0, 0, 0, 0)
+    with pytest.raises(ValueError, match="label"):
+        openaq.exceedance(pairs, 15.0, label="middle")
+
+
 def test_threshold_is_configurable_per_parameter():
     pairs = _day("A", 20, 10)
     ex = openaq.score_pairs(pairs, thresholds={"pm25": 5.0})["pm25"].exceedance
