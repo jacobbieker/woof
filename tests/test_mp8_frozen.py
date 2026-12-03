@@ -767,8 +767,16 @@ FROZEN_MODULE_DIGESTS = {
         # Assembled pin re-read for 2.9.11 (paper/conus-suite-exact 0e21ecf29a): the row's strict MF_VX_INV
         # edit sits inside `#if GPUWM_WRF_EXACT`; it moved the file pin above and left this one stale.
         # Default route unchanged: the 2.9.11 assembled-legacy replay, 0 differing words in all three families.
-        '3ecde601944e6cdaac1ab643491745562fc77ed2a6969c9d2f166b9652a31604',
-        '3a626fa3b86d15de3635364dec1cd49c1fdc82391b8cbfc005d9fd707927c8b8'),
+        # Re-pinned for correct-mode FQ17 (RunConfig.rhs_ph_specified_x_fourth,
+        # fix/nest-boundary-les): rhs_ph's specified argument carries bit 2, and
+        # with it a forced domain's x mass columns 2/nx-3 take y's fourth-order
+        # pickup (slow_geopotential, _faces, _open).  Words move only there,
+        # on specified/nested domains at h_sca_adv_order 5/6; with the key off
+        # (exact mode) the kernels are WRF's word for word.  The synthetic
+        # 10 m nest under a 52 m/s jet blows up at dt 0.1 s off and runs on
+        # (docs/dev/URBAN-LES-SPEED.md).  Previously 3ecde601/3a626fa3.
+        '15338eb5ad5940eb6ef987d773b4f9f01244a70bc42eac598c35f3c2e9dac93c',
+        '177564cbc4cd760c47fe61f301b2e91800a8c57b27d860fb0a660047c5ce102c'),
     'health': (
         # The full-state scanner now carries specified-rim geometry. It
         # changes a strict boundary residual's verdict only, never a model

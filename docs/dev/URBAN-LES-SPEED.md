@@ -159,7 +159,100 @@ Courant (and at 0.65) is stable, so **the limit the campaign hit is a
 boundary instability, not an interior advective one**. Reproducing it needs a
 working specified-boundary harness for the suite. A first attempt
 (`StateBoundaryFrames` with constant frames) blew up at the boundary within
-5 s even without the jet, so the harness itself is wrong. That is open work.
+5 s even without the jet, so the harness itself is wrong. The next section
+reproduces it with a real nest and fixes it.
+
+### The nest-boundary instability: root cause and fix (2026-12-03)
+
+**Harness.** A synthetic dry two-domain tree
+(`woof.verify.cases.nest_ideal_common.assemble_idealized_tree`): a
+periodic 40x40 parent at 40 m and a one-way 96x96 child at 10 m (ratio 4),
+both 124 levels to 20 km with the suite's stretching, a WK82 dry sounding,
+km_opt 2, 6th-order filter, damp_opt 3, w damping, h orders 5 and v orders
+3, and the jet profile above, blowing along +x. The child's dt is the parent
+dt over `parent_time_step_ratio`. No site data, no coordinates.
+
+**Reproduction.** At child dt 0.1 s (parent 0.3 s, ratio 3, 6 sound steps)
+u grows from about 36 s at the first relaxation rows of the **west (inflow)
+boundary** at k about 116, doubling every 6 s, and saturates near 100 m/s.
+At dt 0.075 s the same mode is present but grows slowly; at 120 s it holds
+an rms 2-dz u signal of 0.022 m/s above k 100, nine times what the fixed
+run carries. A uniform 52 m/s wind blows up faster (step 570), so this is
+not shear. Parent dt 0.4 s at ratio 4 (child 0.1 s) also blows up, so the
+child dt sets it, not the ratio. The same domain run periodic at dt 0.1 s is
+stable.
+
+**What it is not.** The mode is a 2-dz vertical checkerboard in u, ph and
+w with no theta signal, largest at the relaxation zone's first rows. It is
+unchanged with the 6th-order filter off and with 8 sound steps (so it is not
+acoustic), and present at 60 levels and on an unstretched grid. Stronger
+relaxation (`relax_timescale_s` 0.3 s, about 3.3x WRF's 0.1/dt) holds it;
+WRF's strength (1 s) and weaker (10 s) do not. Scaling the relaxation per
+field shows ph is the field that matters: 3.3x on ph alone makes it stable,
+while u, v, theta and mu do not.
+
+**Root cause: a WRF quirk in `rhs_ph`.** On a specified or nested domain
+WRF's sixth-order x loop (h_sca_adv_order 5/6) starts at `ids+3`, and the
+fourth-order pickup at `ids+2`/`ide-3` is gated on `open_xs`/`open_xe` only
+(`module_big_step_utilities_em.F` :1973, :1997). The y pickup is gated on
+`open_ys .or. specified` (:1819, :1850). So mass columns 2 and nx-3 of a
+forced domain get **no horizontal geopotential advection at all** (woof
+transcribed this word for word). In a fast cross-boundary flow that
+unadvected ph column, which neither the PGF nor the w equation can see in
+the 2-dz pattern, drives the u/ph mode at the inflow edge. WRF's relaxation
+coefficient is 0.1/dt, so per second it is weaker at larger dt; at 0.075 s
+it only just held the mode.
+
+**Fix: correct-mode finding FQ17, `rhs_ph_specified_x_fourth`.** With it
+on, those x columns take the fourth-order stencil that y's rows 2 and ny-3
+already take (dycore.cu `slow_geopotential`, `slow_geopotential_faces`,
+`slow_geopotential_open`, and the WRFPLUS TL/AD's `geo_kind`). It is on by
+default (correct mode) and off in exact mode (`physics.mode = 'exact'`,
+`GPUWM_WRF_EXACT=1`), where rhs_ph stays WRF's word for word. Words move
+only in x columns 2 and nx-3 of specified or nested domains at h orders
+5/6. The same harness with the key off reproduces the blow-up.
+
+**Measurements** (pb A6000, the harness above, 120 s per run):
+
+| child dt (s) | sound steps | WRF form (key off) | FQ17 (default) |
+|---|---|---|---|
+| 0.075 | 6 | stable (slow 2-dz mode near the top) | stable |
+| 0.1 | 6 | **blows up** at about 40 s (u 132 m/s) | stable, no growth |
+| 0.11 | 6 | **blows up** at about 65 s | stable (periodic solo also stable) |
+| 0.125 | 8 | not run (0.1 already fails) | **blows up** (see below) |
+
+At dt 0.125 s this harness's interior is the limit, not the boundary: a
+single periodic 10 m domain with the same sounding and jet blows up at
+0.125 s with 8 or 10 sound steps, with epssm 0.7, and with the filter off.
+That differs from the suite's periodic probes above (stable at 0.125/s8),
+which run with map factors, Coriolis and moisture; the dry WK82 harness has
+no map factors and so takes the column w-phi kernel. So the claim this
+harness supports is: **with FQ17 the nest is as stable as its periodic
+interior.** On d04 that should make 0.125/s8 usable where the periodic
+suite allows it; check it on the real tree before relying on it.
+
+Accuracy against the dt 0.075 s baseline (WRF form, the campaign's
+setting), at 120 s, below level 60 (the layer with the seeded turbulence),
+5 cells in from the boundary. The numbers are rms differences relative to
+the baseline's rms perturbation:
+
+| run | u' | w | theta' |
+|---|---|---|---|
+| FQ17, dt 0.075 | 0.8% | 1.3% | 1.5% |
+| FQ17, dt 0.1 | 17% | 3.8% | 3.0% |
+
+The u' perturbation there is noise-level (rms 0.016 m/s). The domain-mean
+u profile moves by at most 0.005 m/s. Above level 100 the fixed runs carry
+a 2-dz u signal nine times smaller than the baseline.
+
+Wall time: the harness runs 120 s in 45 s at dt 0.075 and in 35 s at dt 0.1
+(1.29x, parent included). From the d04 cost model above:
+
+| d04 setting | ms/step | steps/h | wall per simulated hour | tree | speed-up (tree) |
+|---|---|---|---|---|---|
+| dt 0.075, s6 (campaign) | 92.0 | 48,000 | 4,416 s | 4,939 s | 1.00x |
+| dt 0.1, s6 (FQ17) | 92.0 | 36,000 | 3,312 s | 3,835 s | 1.29x |
+| dt 0.125, s8 (if the d04 interior allows it) | 98.1 | 28,800 | 2,825 s | 3,348 s | 1.48x |
 
 Cost model, from the d04 measurement: about 71.7 ms of each step does not
 depend on the sound-step count, and each acoustic substep costs about
@@ -172,7 +265,7 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 
 | # | lever | estimated d04/tree speed-up | accuracy / word identity | effort |
 |---|---|---|---|---|
-| 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | Changes results (larger dt). A config change once the boundary is fixed; the fix itself would touch the nest relaxation or the boundary-zone treatment, so it is opt-in or a bug fix | M-L: first a specified-boundary harness that reproduces the failure, then the fix |
+| 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | **Done (2026-12-03): correct-mode FQ17, `rhs_ph_specified_x_fourth`, on by default.** The cause was WRF's rhs_ph skipping x columns 2/nx-3 on forced domains. dt 0.1/s6 is then a config change; 0.125/s8 is untested on d04 | done |
 | 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **2.0-2.5x** (dt 0.2/s16 without the jet, and about 20% fewer levels) | Changes results; opt-in. The upper atmosphere comes from d03 | L. `woof/core/partial_nest.py` exists, but it needs a pure-pressure interface at or above etac, diff_opt 1 / km_opt 4 in the band, two-way feedback and no checkpoints. LES needs km_opt 2, obstacles, one-way feedback and restart |
 | 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Kessler measured at **1.32x** on CUDA and **1.62x** on Metal | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion) | S (config) |
 | 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | 15-25% of diffusion, so about **1.06-1.12x** on the step (estimate) | Stored quotients round as the in-kernel ones do, so it can be word-identical. Each kernel must be checked for FMA contraction against the stored value (see `smag2d_w_faces.cu`'s header). Rebinds the rounding baseline | L: about 20 kernels and their launchers |
@@ -227,7 +320,8 @@ kernel sum exceeds its wall time); read it only as "no large gain".
 1. Treat d04 as a bandwidth-bound kernel problem. Launch-overhead work does
    not help this tree.
 2. The largest wins are in dt and domain depth, not in kernels:
-   - reproduce and fix the nest-boundary instability (lever 1, up to 1.56x);
+   - the nest-boundary instability is fixed (lever 1, FQ17): run d04 at
+     dt 0.1 s with 6 sound steps (1.33x), and try 0.125 s with 8;
    - give LES leaves a partial-depth nest (lever 2, 2-2.5x).
 3. For a dry or nearly dry urban LES, choose a cheaper microphysics in the
    leaf (lever 3, 1.3-1.6x, a configuration change).

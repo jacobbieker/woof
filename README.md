@@ -998,7 +998,8 @@ Notes on the 1.1.7 sync:
     `thompson_lamc_updated_rc`, `noah_land_ice_rain_runoff`,
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
-    `pd_adv_west_courant` and `eps_deng_w_factor` (WRF route);
+    `pd_adv_west_courant`, `eps_deng_w_factor` and
+    `rhs_ph_specified_x_fourth` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1111,6 +1112,16 @@ Notes on the 1.1.7 sync:
     (`:760`). The option reads `pert_deng_w` in both; off (exact mode) the
     Add is WRF's (finding FQ16). The hex Deng seat follows
     `config_physics_mode`.
+  - `rhs_ph_specified_x_fourth` (`h_sca_adv_order = 5` or `6` on a
+    specified or nested domain, WRF route). WRF's `rhs_ph` gates the x
+    fourth-order pickup at `ids+2`/`ide-3` on `open_xs`/`open_xe` only
+    (y's tests `open_ys .or. specified`), so a forced domain's mass
+    columns 2 and `nx-3` get no horizontal geopotential advection. In a
+    fast flow across a nest's west edge that seeds a 2-dz u/phi mode in the
+    relaxation zone: a 10 m LES nest under a 52 m/s jet blows up at dt
+    0.1 s with WRF's form and runs with the option. The option gives those
+    columns y's fourth-order stencil; off (exact mode) they are WRF's word
+    for word (finding FQ17).
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).

@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1595,
+      "line": 1606,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -1460,7 +1460,7 @@
     },
     {
       "file": "docs/public/CONFIGURATION.md",
-      "line": 976,
+      "line": 992,
       "kind": "prose",
       "anchor": "| `ysu_version` | no stock namelist spelling | `\"wrf_480\"` | `\"wrf_480\"`, `\"wrf_461\"` | Corrected YSU default. WRF 4.8 MMM `550b5b4` removes the old efficiency offset and caps `0.2*8*tmp1` at 0.4. `[shared]` selects the generation; namelist import uses the corrected default and preserves an explicit physics-selector comment (`! gpuwm-physics-selectors-v1: {...}`). `wrf_461` under default arithmetic reproduces 2.8.9's YSU kernel, under its restart identity. Under `GPUWM_WRF_EXACT=1` it matches WRF 4.6.1 `bl_ysu_run` word for word on the 1,188-column test set, with the same declared exceptions as `wrf_480` (YSU surface drag removed on mixed BEP urban columns; the bounded PBL-height search on four-level columns), under its own restart identity, so a strict-mode `wrf_461` checkpoint from 2.9.0 or earlier is refused rather than continued with different arithmetic. Four-level shallow columns use the declared bounded PBL-height search and zero final TKE word. A generation change is refused on restart; old headers without a selector mean `wrf_461`. The corrected path uses the shared no-FTZ loader and WOOF's own math routines |",
       "anchor_sha256": "fce15ee2f0dbd461c7726780e0bbe513e810bf65e03e7facb97c388cdb96fb51",
@@ -19929,7 +19929,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 894,
+      "line": 902,
       "kind": "prose",
       "anchor": "# own --fmad=false --ftz=false route with WOOF's own float32 libm",
       "anchor_sha256": "eabbd24885a2d3dd1d2fdc797bad8cff52a41659ee24cf39bab150771e10fc64",
@@ -19940,7 +19940,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 1819,
+      "line": 1827,
       "kind": "prose",
       "anchor": "# Re-pinned for the one-instruction subnormal armor (65944605a,",
       "anchor_sha256": "f8669ccb776ae32a1bc06678d0045a43d1465f465da35be7c6e383b9632bc3a2",
@@ -19951,7 +19951,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2025,
+      "line": 2033,
       "kind": "prose",
       "anchor": "# subnormals, misaligned slices, tails and exact in-place output.",
       "anchor_sha256": "b81f8ee6a167229a59dd7d16414845f21621126cbcd777abf86a64c7add693ac",
@@ -19962,7 +19962,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2355,
+      "line": 2363,
       "kind": "prose",
       "anchor": "# columns whose WRF words are subnormal.  Previously 0028b0c2/d6798c07",
       "anchor_sha256": "2273552ce8c301938067130e83c1fde912e3fbce040eb3053f36ad2882d078e0",
@@ -19973,7 +19973,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2446,
+      "line": 2454,
       "kind": "prose",
       "anchor": "# number: the registry and the FTZ claim census cite them).  Reading:",
       "anchor_sha256": "4a90007bd681f41f447080bf160abb38d140001fc74d06e1c068d6c1b24682f2",
@@ -19984,7 +19984,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2448,
+      "line": 2456,
       "kind": "prose",
       "anchor": "# and after (compute_120 and compute_89, -std=c++17 -ftz=true, the",
       "anchor_sha256": "912c01b4eba12ceb0b9a38e7e12f2d6be4678c197ef8beb37531d3bad6e96fda",
@@ -19995,7 +19995,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2457,
+      "line": 2465,
       "kind": "prose",
       "anchor": "# (ysu_topo.cuh), because sm_120 DAZes a positive subnormal br in a",
       "anchor_sha256": "95213682b1f4ff47858a38971c980c067c00293727981d421601d9355547e059",
@@ -20006,7 +20006,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 2479,
+      "line": 2487,
       "kind": "prose",
       "anchor": "# 11 FTZ-flushed subnormal tendencies; the BEP table and the topo_wind",
       "anchor_sha256": "1f3263dcf2348d5c9cc210e13e4f0207ed41f6aadff8aae306ad531d26843353",
@@ -20017,7 +20017,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3559,
+      "line": 3567,
       "kind": "prose",
       "anchor": "\"mynn_surface\": (\"mynn_libm.cuh\", \"surface_subnormal.cuh\"),",
       "anchor_sha256": "24b08eabb0e45d67c39c2086348cd5c3537c319c8eafd2b64b5f5d177974101b",
@@ -64963,7 +64963,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 6236,
+      "line": 6255,
       "kind": "prose",
       "anchor": "from woof.core.kernels import load_module_no_ftz",
       "anchor_sha256": "f591a05bab906b8405ad74ecab52ea21be6c5078f3e4dc681c7f7521fcbcca4e",
@@ -64974,7 +64974,7 @@
     },
     {
       "file": "woof/core/dycore.py",
-      "line": 6244,
+      "line": 6263,
       "kind": "prose",
       "anchor": "module = load_module_no_ftz('idealized_forcing', no_fmad=True)",
       "anchor_sha256": "f73ecac069e97465419378b1b58a0fbab99cd2742b7d3fb12c9972aadf67d76f",
