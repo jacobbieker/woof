@@ -5779,6 +5779,9 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
         # WRF calls chem_driver after solve_em (share/solve_interface.F),
         # i.e. after the whole dynamics and microphysics step and before
         # the clock advances; tiles and nests reach it through this step.
+        if cfg.afwa_diag_opt and cfg.afwa_vis_opt:
+            from woof.core.afwa_diagnostics import capture_chem_dust
+            capture_chem_dust(state, cfg)
         from woof.core.chem_driver import chem_step
         chem_step(state, cfg, cfg.dt)
     if cfg.do_avgflx_em:

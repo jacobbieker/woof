@@ -445,7 +445,7 @@ if cp.__name__ != 'cupy' or getattr(cp, '__woof_facade__', False):
 from woof.grad.wrfplus import model as M
 for key, over in (("pd", dict(moist_adv_opt=1)), ("v2", dict(moist_adv_opt=1, v_sca_adv_order=2)),
                   ("off", dict(moist_adv_opt=0))):
-    cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, moist=True, **over)
+    cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, diffusion_generation='wrf_471', terrain_opt=1, moist=True, **over)
     st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))
     g = M.step_geometry(st, cfg)
     out[key] = [sorted({type(sg).__name__ + "/" + str(sg.vorder) for _, sg in s.su})

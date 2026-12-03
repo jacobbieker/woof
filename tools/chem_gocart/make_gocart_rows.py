@@ -109,6 +109,15 @@ def edgar(field, weight, prov):
             "vertical": "surface", "provenance": prov}
 
 
+SYN = ("WOOF's synthetic urban-plume fallback (synthetic-anthro, "
+       "woof.chem_inventory_frames)")
+
+
+def synthetic(field, weight, prov):
+    return {"source": "synthetic-anthro", "field": field, "weight": weight,
+            "vertical": "surface", "provenance": prov}
+
+
 rows = []
 # ---- sulfur ----------------------------------------------------------------
 # so2 is ONE row shared by the GOCART sulfur sets and the CAMS air-quality set
@@ -153,7 +162,10 @@ rows.append(row(
     boundary=[SO2_CAMS],
     emissions=[edgar("so2", 1.0e6 * 3600.0 / 0.064066,
                      "EDGAR v8.1 SO2 total flux, kg m-2 s-1 to WRF emis_ant "
-                     "mol km-2 hr-1 (emissions_driver.F:1601-1603)")]))
+                     "mol km-2 hr-1 (emissions_driver.F:1601-1603)"),
+               synthetic("so2", 1.0e6 * 3600.0 / 0.064066,
+                         "SO2 flux of " + SYN + ", kg m-2 s-1 to WRF emis_ant "
+                         "mol km-2 hr-1 (emissions_driver.F:1601-1603)")]))
 rows.append(row(
     "sulf", "sulf", "SULF mixing ratio (sulfate)", "ppmv", "aerosol",
     "sulfate", [GS, GL], 3.0e-6,
@@ -181,14 +193,27 @@ rows.append(row(
     "(chem/module_gocart_drydep.F:117)",
     molar_mass_g_mol=96.109, sulfur_role="msa", drydep=DRY_AER))
 # ---- unspeciated PM ----------------------------------------------------------
-for name, out, long_name, inflow in (("p25", "P25", "other gocart primary pm25", 1.0),
-                                     ("p10", "P10", "other gocart primary pm10", 1.0e-12)):
+AP = "anthro_pm"
+for name, out, long_name, inflow, field, what, lines in (
+        ("p25", "P25", "other gocart primary pm25", 1.0, "pm25_unspeciated",
+         "max(pm25 - bc - 1.8 oc, 0)", "1608-1610"),
+        ("p10", "P10", "other gocart primary pm10", 1.0e-12, "pm10_coarse",
+         "max(pm10 - pm25, 0)", "1611-1613")):
+    tail = (" in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF "
+            f"emis_ant e_pm_{name[1:]} into {name} (emissions_driver.F:{lines})")
     rows.append(row(
-        name, out, long_name, "ug kg-1", "aerosol", "pm_other", [GS], inflow,
-        ["drydep.gocart", VERTMX, "wetdep.ls", "optics.gocart"],
-        "registry.chem:3610; " + INFLOW + "; " + WETDEP + " (0.5); no "
-        "inventory row yet (unspeciated PM needs PM minus BC and OC)",
-        drydep=DRY_AER, wetdep_ls_alpha=0.5))
+        name, out, long_name, "ug kg-1", "aerosol", "pm_other", [GS, AP], inflow,
+        ["emission.inventory", "drydep.gocart", VERTMX, "wetdep.ls",
+         "optics.gocart"],
+        "registry.chem:3610; " + INFLOW + "; " + WETDEP + " (0.5); "
+        "anthropogenic emission: the GOCART split of an annual inventory's PM "
+        "(speciation/gocart.v1.json) through emission.inventory, WRF-Chem's "
+        "emiss_opt = 6 block; also in the key-free anthro_pm set",
+        drydep=DRY_AER, wetdep_ls_alpha=0.5,
+        emissions=[{"source": "edgar-v81", "field": field, "weight": 1.0,
+                    "vertical": "surface",
+                    "provenance": what + " of the EDGAR v8.1 AP 2022 totals" + tail},
+                   synthetic(field, 1.0, what + " of " + SYN + tail)]))
 # ---- carbon ------------------------------------------------------------------
 AGE = "chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)"
 rows.append(row(
@@ -202,7 +227,9 @@ rows.append(row(
     aging={"to": "bc2", "efold_s": 1.0 / 4.63e-6, "rate_per_s": 4.63e-6,
            "coproduct": {"to": "oc2", "factor": 8.0}, "from": AGE},
     emissions=[edgar("bc", 1.0e9, "EDGAR v8.1 BC total flux, kg m-2 s-1 to "
-                     "ug m-2 s-1 (emissions_driver.F:1604-1605)")]))
+                     "ug m-2 s-1 (emissions_driver.F:1604-1605)"),
+               synthetic("bc", 1.0e9, "BC flux of " + SYN + ", kg m-2 s-1 to "
+                         "ug m-2 s-1 (emissions_driver.F:1604-1605)")]))
 rows.append(row(
     "bc2", "BC2", "Hydrophilic Black Carbon", "ug kg-1", "aerosol", "bc",
     [GS, GL, GP], 1.0e-2,
@@ -222,7 +249,9 @@ rows.append(row(
     aging={"to": "oc2", "efold_s": 1.0 / 4.63e-6, "rate_per_s": 4.63e-6,
            "from": AGE},
     emissions=[edgar("oc", 1.0e9, "EDGAR v8.1 OC total flux (carbon mass), "
-                     "kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)")]))
+                     "kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)"),
+               synthetic("oc", 1.0e9, "OC flux (carbon mass) of " + SYN + ", "
+                         "kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)")]))
 rows.append(row(
     "oc2", "OC2", "Hydrophilic Organic Carbon", "ug kg-1", "aerosol", "oc",
     [GS, GL, GP], 1.0e-2,
@@ -306,6 +335,17 @@ SETS = {
          "species.", None,
          "WOOF-ArWen subset of chem_opt=300 for runs without an oxidant source "
          "(DESIGN 6.4: 'the user can run gocart_lite minus the sulfur rows')"),
+    AP: ("Anthropogenic primary PM: GOCART's unspeciated P25 and P10 rows fed by"
+         " an annual inventory (chem_sources edgar-v81, or the download-free "
+         "synthetic-anthro) through emission.inventory, with dry deposition, "
+         "vertical mixing, large-scale washout and optics; no oxidant source or "
+         "keyed download. Combine with gocart_primary for the inventory's BC and"
+         " OC (and dust, sea salt) and with smoke for fire PM2.5.",
+         None,
+         "WOOF subset of chem_opt=300 (the P25/P10 rows of registry.chem:4022 "
+         "and the emiss_opt = 6 block, chem/emissions_driver.F:1597-1619) for "
+         "urban PM2.5 without the sulfur rows (docs/dev/URBAN-AEROSOL-PLAN.md "
+         "P1a)"),
 }
 for name, (desc, opt, prov) in SETS.items():
     (root / "woof/data/chem/sets").mkdir(parents=True, exist_ok=True)

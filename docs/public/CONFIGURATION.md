@@ -855,6 +855,30 @@ above a wall get log-law wall stress with roughness `obstacle_wall_z0` m
 there), on the global grid, and in a moving frame (`umove`, `vmove`). With `obstacle_opt = 0`, or a product
 with no buildings, no obstacle code runs.
 
+`obstacle_opt = 2` is `1` plus chem kept out of the buildings. At the end
+of every chem step, each solid cell's chem goes back to the open cells
+beside it (west, east, south, north, above, below), all with the same
+mixing-ratio increment. A cell with no open neighbour, inside a block,
+sends its chem to the roof air above it. The move conserves mass; its
+float32 rounding goes to the chem ledger's `transport` bucket. Emissions
+that land under a footprint, and tracer that sub-grid diffusion carries
+through a wall, therefore end up in the street or roof air. The option
+needs `chem_sets`, and it masks transported chem rows only, not
+prescribed rows, theta, moisture or TKE. A block's whole interior goes
+into the single roof cell above each of its columns, so after the first
+step that cell can hold several layers' worth of chem. Start runs with clean
+air inside the buildings if a chemistry scheme is sensitive to spikes. A building that reaches the model top is refused. The code is
+`woof/core/obstacle_scalars.py`; the synthetic street-canyon check is
+`woof.verify.cases.obstacle_canyon.run_tracer`.
+
+Chem with no PBL scheme (`bl_pbl_physics = 0`) runs under the LES closure
+(`diff_opt = 2`, `km_opt = 2` or `3`). There, the dycore's sub-grid
+diffusion mixes chem in the vertical, and `mixing.vertmx` keeps WRF's
+behaviour with no PBL scheme: `exch_h` is zero, so its diffusivity is the
+1e-6 m2 s-1 floor and it applies deposition at the ground
+(`dry_dep_driver.F:714`). Without a PBL scheme and outside that closure,
+sets that list `mixing.vertmx` are still refused.
+
 `obstacle_heat_opt` (default `0`, woof's own, per domain) lets those
 obstacles exchange sensible heat with the air. With `obstacle_heat_opt = 1`
 every resolved facade is held at `obstacle_wall_temperature` K and every
@@ -862,7 +886,7 @@ resolved roof at `obstacle_roof_temperature` K (each in 150 to 400, set
 only with the option). The fluxes are WRF BEP+BEM's: `flux_wall` (McAdams
 coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
-`obstacle_opt = 1`, and a temperature without it is refused. Off, or with
+`obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
@@ -1823,6 +1847,7 @@ chem_conv_tr = 0
 | `dust_opt`, `seas_opt` | 1 GOCART dust (3 AFWA), 1 GOCART sea salt | dust and sea-salt emission |
 | `wetscav_onoff` | -1 (the default when `smoke` is on) | large-scale rain washes species out; 0 turns it off |
 | `chem_conv_tr` | 0 | required with a cumulus scheme on: convective transport is not transcribed and the default 1 is refused |
+| `chem_prep_version` | `"wrf_480"` (default), `"wrf_471"` | which generation of WRF-Chem's `chem_prep` (`chem/module_chem_utilities.F`) fills the air density the chemistry reads. `wrf_480` is WRF v4.8.0 and v4.8.1: `rho` is the dry density `1/alt`. `wrf_471` keeps WRF v4.6.1 and v4.7.1's moist `(1/alt)*(1+qv)`. With `use_theta_m = 1` the temperature comes from the dry theta, `theta_m/(1+Rv/Rd*qv)`, at both values (WRF v4.8.1's form; the older releases' moist-theta temperature is not reproduced). A WRF namelist whose `wrf_reference` predates 4.8 selects `wrf_471`. A flip is refused on restart; older chem headers without the key mean `wrf_471` |
 
 The run then writes `smoke`, `PM2_5_DRY`, `PM10`, `SMOKE_SFC`,
 `SMOKE_COLUMN`, `DUST_SFC`, `AOD5502D` and the species rows to every wrfout,

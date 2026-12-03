@@ -1,5 +1,6 @@
-"""Annual anthropogenic inventory fields on a domain's mass points, and their
-RADM2/SORGAM speciation (WRF-Chem emiss_opt = 3).
+"""Annual anthropogenic inventory fields on a domain's mass points, their
+RADM2/SORGAM speciation (WRF-Chem emiss_opt = 3) and the GOCART split of
+their PM (emiss_opt = 6, :func:`inventory_field`).
 
 Two kinds of source row are served (:func:`serves_source`):
 
@@ -21,10 +22,18 @@ Remap.  The inventory is interpolated BILINEARLY in latitude and longitude
 (periodic in longitude for a global grid) on the flux density, which is
 what the edgar-v81 row declares.  Bilinear sampling of a density is exact
 for fields linear across a source cell and unbiased for a smooth field, but
-not mass-conservative cell by cell: a 9 km cell sees the density at its
-centre, not the mean over its footprint.  Making it conservative needs each
-point's footprint, which a mesh-agnostic list of points does not carry; the
-row names cell_sum on flux x cell area as the conservative v2 route.
+a model cell larger than the source cells would see the density at its
+centre only, missing (or over-weighting) a city that falls between model
+points.  So when the caller gives each point's cell area (WRF: dx dy /
+msft**2) the frame is the FOOTPRINT MEAN (:func:`footprint_mean`): the
+bilinear density averaged over an n x n lattice of sub-points spread
+evenly over a square of the cell's area centred on the point, n chosen so
+the sub-point spacing is at most half the source spacing.  That mean
+converges to the area-weighted (conservative) average over the footprint as
+n grows; on cells no larger than half a source cell n = 1 and the frame is
+the plain bilinear value.  Without areas (a hex mesh's bare cell list) the
+frame is the bilinear value.  The footprint is aligned with north and east,
+not with a projected grid's axes; the mean of a smooth field does not care.
 
 Time.  Annual 2022 means, constant in time: no monthly, weekly or diurnal
 profile (EDGAR v8.1's monthly sector files under .../monthly/ are the
@@ -53,16 +62,19 @@ import numpy as np
 __all__ = ["InventoryFrames", "InventoryFrameError", "INVENTORY_PROCESSES",
            "SPECIATION_ROOT", "load_speciation", "serves_source",
            "serves_emission", "radm2_emission_frames",
-           "radm2_emission_receipt"]
+           "radm2_emission_receipt", "inventory_field", "inventory_receipt"]
 
 #: Process keys whose rows read their emissions through this provider (the
-#: chem door's test, :func:`serves_emission`).
-INVENTORY_PROCESSES = frozenset({"emission.radm2"})
+#: chem door's test, :func:`serves_emission`): RADM2/SORGAM's emiss_opt = 3
+#: rows, and the GOCART rows of WRF-Chem's emiss_opt = 6 block
+#: (``emission.inventory``), which read the inventory's own fields (bc, oc,
+#: so2) or the GOCART split of its PM (:func:`inventory_field`).
+INVENTORY_PROCESSES = frozenset({"emission.radm2", "emission.inventory"})
 
 SPECIATION_ROOT = Path(__file__).resolve().parent / "data" / "chem" / "speciation"
 
 #: The speciation each process applies.
-_PROCESS_SPECIATION = {"emission.radm2": "radm2"}
+_PROCESS_SPECIATION = {"emission.radm2": "radm2", "emission.inventory": "gocart"}
 
 #: Selector members an inventory archive must pin for this provider.
 _ARCHIVE_KEYS = ("url", "archive", "archive_sha256", "archive_bytes", "member",
@@ -124,10 +136,13 @@ def serves_emission(row, ref, source) -> bool:
     """Is the species row ``row``'s emission reference ``ref`` to the source
     row ``source`` one this provider serves?
 
-    It is when the row runs an inventory process (:data:`INVENTORY_PROCESSES`,
-    i.e. ``emission.radm2``), the reference's ``field`` is an output of that
-    process's speciation (an ``e_*`` name such as ``e_co``), and the source
-    is servable and carries every input field the speciation reads.
+    It is when the row runs an inventory process (:data:`INVENTORY_PROCESSES`),
+    the source is servable, and the reference's ``field`` is an output of that
+    process's speciation (an ``e_*`` name such as ``e_co`` for
+    ``emission.radm2``; ``pm25_unspeciated`` or ``pm10_coarse`` for
+    ``emission.inventory``) whose inputs the source carries, or, for
+    ``emission.inventory`` only, one of the source's own fields (``bc``,
+    ``oc``, ``so2``).
     """
     if not serves_source(source):
         return False
@@ -135,6 +150,8 @@ def serves_emission(row, ref, source) -> bool:
         document, _digest = load_speciation(_PROCESS_SPECIATION[process])
         if ref["field"] in document["outputs"] and set(document["inputs"]) <= set(
                 source.variables):
+            return True
+        if process == "emission.inventory" and ref["field"] in source.variables:
             return True
     return False
 
@@ -264,15 +281,11 @@ def decode_archive(source, field: str, path: Path) -> np.ndarray:
 
 # ------------------------------------------------------------------ remaps
 
-def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
-    """Bilinear interpolation of a regular south-to-north grid at points.
-
-    A grid spanning 360 degrees of longitude wraps; a ``global`` grid clamps
-    latitude to its first/last row beyond the outermost centres (the polar
-    half-cells).  A regional grid refuses any point outside its centres:
-    extrapolating would invent emissions where the inventory says nothing.
-    """
-    nlat, nlon = values.shape
+def _bilinear_weights(grid, lat: np.ndarray, lon: np.ndarray):
+    """``(i0, i1, j0, j1, wi, wj, outside)`` of :func:`bilinear` at the
+    points; ``outside`` marks points beyond a regional grid's centres (their
+    indices are clamped and must not be used)."""
+    nlat, nlon = int(grid["nlat"]), int(grid["nlon"])
     step = float(grid["spacing_deg"])
     lat0, lon0 = float(grid["lat_first"]), float(grid["lon_first"])
     periodic = abs(nlon * step - 360.0) < 1e-6
@@ -286,12 +299,8 @@ def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.n
     outside = (fi < -tolerance) | (fi > nlat - 1 + tolerance)
     if not periodic:
         outside |= (fj < -tolerance) | (fj > nlon - 1 + tolerance)
-    if np.any(outside) and not (grid.get("global") and periodic):
-        raise InventoryFrameError(
-            f"{int(np.count_nonzero(outside))} points lie outside the source "
-            f"grid's cell centres ({lat0}..{lat0 + (nlat - 1) * step} N, "
-            f"{lon0}..{lon0 + (nlon - 1) * step} E); the inventory has no "
-            "value there")
+    if grid.get("global") and periodic:
+        outside = np.zeros(lat.shape, dtype=bool)
     fi = np.clip(fi, 0.0, nlat - 1.0)
     i0 = np.minimum(np.floor(fi).astype(np.int64), nlat - 2)
     wi = fi - i0
@@ -304,9 +313,116 @@ def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.n
         j0 = np.minimum(np.floor(fj).astype(np.int64), nlon - 2)
         wj = fj - j0
         j1 = j0 + 1
-    i1 = i0 + 1
+    return i0, i0 + 1, j0, j1, wi, wj, outside
+
+
+def _apply(values, weights):
+    i0, i1, j0, j1, wi, wj = weights[:6]
     return ((1.0 - wi) * ((1.0 - wj) * values[i0, j0] + wj * values[i0, j1])
             + wi * ((1.0 - wj) * values[i1, j0] + wj * values[i1, j1]))
+
+
+def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    """Bilinear interpolation of a regular south-to-north grid at points.
+
+    A grid spanning 360 degrees of longitude wraps; a ``global`` grid clamps
+    latitude to its first/last row beyond the outermost centres (the polar
+    half-cells).  A regional grid refuses any point outside its centres:
+    extrapolating would invent emissions where the inventory says nothing.
+    """
+    nlat, nlon = values.shape
+    weights = _bilinear_weights(grid, lat, lon)
+    outside = weights[6]
+    if np.any(outside):
+        step = float(grid["spacing_deg"])
+        lat0, lon0 = float(grid["lat_first"]), float(grid["lon_first"])
+        raise InventoryFrameError(
+            f"{int(np.count_nonzero(outside))} points lie outside the source "
+            f"grid's cell centres ({lat0}..{lat0 + (nlat - 1) * step} N, "
+            f"{lon0}..{lon0 + (nlon - 1) * step} E); the inventory has no "
+            "value there")
+    return _apply(values, weights)
+
+
+#: Upper bound on the footprint lattice side (n**2 sub-points per cell).
+FOOTPRINT_MAX_SIDE = 16
+
+#: The sphere the footprint offsets are measured on (EDGAR's authalic radius).
+FOOTPRINT_EARTH_RADIUS_M = 6371007.2
+
+
+def footprint_side(grid, cell_area_m2: np.ndarray | None,
+                   lat: np.ndarray | None = None) -> int:
+    """The lattice side ``n`` :func:`footprint_mean` uses: the smallest n
+    whose sub-point spacing (cell side / n) is at most half the source's
+    spacing, meridional or zonal (the zonal one shrinks with cos(latitude),
+    taken at the domain's largest |latitude|), at least 1, at most
+    :data:`FOOTPRINT_MAX_SIDE`."""
+    if cell_area_m2 is None:
+        return 1
+    side = math.sqrt(float(np.max(cell_area_m2)))
+    spacing = math.radians(float(grid["spacing_deg"])) * FOOTPRINT_EARTH_RADIUS_M
+    if lat is not None:
+        spacing *= max(math.cos(math.radians(float(np.max(np.abs(lat))))), 1e-3)
+    return int(min(FOOTPRINT_MAX_SIDE, max(1, math.ceil(2.0 * side / spacing - 1e-9))))
+
+
+class FootprintRemap:
+    """The footprint lattice of a set of points on one source grid, built
+    once and applied to every field on that grid (:func:`footprint_mean`).
+
+    Each point's n x n sub-points are spread evenly over a north/east square
+    of its cell area centred on it.  On a regional grid, sub-points beyond
+    the grid's centres are dropped and the mean is over those inside; a
+    point whose own centre is outside is refused as :func:`bilinear` does.
+    """
+
+    def __init__(self, grid, lat: np.ndarray, lon: np.ndarray,
+                 cell_area_m2: np.ndarray | None):
+        self.side = footprint_side(grid, cell_area_m2, lat)
+        centre = _bilinear_weights(grid, lat, lon)
+        if np.any(centre[6]):
+            # The message (and refusal) of the centre sample.
+            bilinear(np.zeros((int(grid["nlat"]), int(grid["nlon"]))), grid, lat, lon)
+        if self.side == 1:
+            self._subs = [centre]
+            self._count = None
+            return
+        radius = FOOTPRINT_EARTH_RADIUS_M
+        half = 0.5 * np.sqrt(np.asarray(cell_area_m2, np.float64).reshape(lat.shape))
+        dlat = np.degrees(half / radius)
+        coslat = np.maximum(np.cos(np.radians(lat)), 1e-6)
+        dlon = np.degrees(half / (radius * coslat))
+        offsets = (np.arange(self.side, dtype=np.float64) + 0.5) * (2.0 / self.side) - 1.0
+        self._subs = []
+        count = np.zeros(lat.shape, dtype=np.float64)
+        for oy in offsets:
+            sub_lat = np.clip(lat + oy * dlat, -90.0, 90.0)
+            for ox in offsets:
+                weights = _bilinear_weights(grid, sub_lat, lon + ox * dlon)
+                count += ~weights[6]
+                self._subs.append(weights)
+        self._count = count
+
+    def __call__(self, values: np.ndarray) -> np.ndarray:
+        if self._count is None:
+            return _apply(values, self._subs[0])
+        total = np.zeros(self._count.shape, dtype=np.float64)
+        for weights in self._subs:
+            total += np.where(weights[6], 0.0, _apply(values, weights))
+        return total / self._count
+
+
+def footprint_mean(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray,
+                   cell_area_m2: np.ndarray | None) -> tuple[np.ndarray, int]:
+    """``(frame, n)``: the bilinear density averaged over each point's
+    footprint (a square of ``cell_area_m2`` centred on it, sampled on an
+    n x n lattice of cell-centred sub-points; :func:`footprint_side`).
+    ``n == 1`` is :func:`bilinear` itself.  Sub-points take their own
+    point's cell size, so a domain of mixed cell sizes is averaged cell by
+    cell."""
+    remap = FootprintRemap(grid, lat, lon, cell_area_m2)
+    return remap(values), remap.side
 
 
 def _unwrapped(lon: np.ndarray) -> np.ndarray:
@@ -377,6 +493,7 @@ class InventoryFrames:
         self._cache_dir = None if cache_dir is None else Path(cache_dir)
         self._download = download
         self._fields: dict[tuple[str, str], np.ndarray] = {}
+        self._remaps: dict[str, FootprintRemap] = {}
         #: (source, field) -> what produced it (archive pins or the pattern).
         self.receipts: dict[tuple[str, str], dict] = {}
 
@@ -396,6 +513,18 @@ class InventoryFrames:
                 "(a pinned regular lat/lon NetCDF on a bilinear remap, or a "
                 "synthetic analytic row)")
         return row
+
+    def _remap(self, row) -> FootprintRemap:
+        """The points' footprint remap onto ``row``'s grid, built once per
+        grid (every field of an inventory shares it)."""
+        key = json.dumps(dict(row.grid), sort_keys=True, default=str)
+        remap = self._remaps.get(key)
+        if remap is None:
+            area = (None if self.cell_area_m2 is None
+                    else self.cell_area_m2.reshape(-1))
+            remap = self._remaps[key] = FootprintRemap(
+                row.grid, self._lat, self._lon, area)
+        return remap
 
     def _cache(self, name: str) -> Path:
         if self._cache_dir is not None:
@@ -426,13 +555,17 @@ class InventoryFrames:
                 path = fetch_archive(row, field, self._cache(source),
                                      download=self._download)
                 grid_values = decode_archive(row, field, path)
-                values = bilinear(grid_values, row.grid, self._lat, self._lon)
+                remap = self._remap(row)
+                values = remap(grid_values)
                 selector = row.variables[field]["selector"]
                 self.receipts[key] = {
                     "archive": selector["archive"],
                     "archive_sha256": selector["archive_sha256"],
                     "archive_bytes": int(selector["archive_bytes"]),
-                    "member": selector["member"], "remap": row.remap}
+                    "member": selector["member"],
+                    "remap": (row.remap if remap.side == 1
+                              else f"{row.remap}_footprint_mean"),
+                    "footprint_side": remap.side}
             cached = values.reshape(self.shape)
             cached.setflags(write=False)
             self._fields[key] = cached
@@ -441,6 +574,68 @@ class InventoryFrames:
     def at(self, source: str, field: str, valid_time: datetime | None = None):
         """The SourceFrames call shape (:mod:`woof.chem_emission_frames`)."""
         return self.field(source, field, valid_time)
+
+
+# ------------------------------------------------------------------ GOCART
+
+def inventory_field(provider: InventoryFrames, source: str, field: str,
+                    valid_time: datetime | None = None) -> np.ndarray:
+    """One ``emission.inventory`` frame of ``source`` on the provider's points,
+    float64: the source's own ``field`` (kg m-2 s-1), or the output ``field``
+    of the GOCART split (``speciation/gocart.v1.json``, ug m-2 s-1), the sum
+    of its terms clamped at zero where the split says so.  The species row's
+    emission ``weight`` converts either to WRF's emis_ant units."""
+    row = provider.source(source)
+    if field in row.variables:
+        return provider.field(source, field, valid_time)
+    document, _digest = load_speciation("gocart")
+    spec = document["outputs"].get(field)
+    if spec is None:
+        raise InventoryFrameError(
+            f"{field!r} is neither a field of source {source!r} "
+            f"({sorted(row.variables)}) nor an output of the GOCART split "
+            f"({sorted(document['outputs'])})")
+    total = np.zeros(provider.shape, dtype=np.float64)
+    for term in spec["terms"]:
+        total += float(term["weight"]) * provider.field(source, term["field"],
+                                                        valid_time)
+    if spec["clamp_at_zero"]:
+        np.maximum(total, 0.0, out=total)
+    return total
+
+
+def inventory_receipt(provider: InventoryFrames, source: str,
+                      fields: dict[str, np.ndarray]) -> dict:
+    """What the forecast receipt records about the ``emission.inventory``
+    frames ``fields`` ({field: frame}) read from ``source``: the row file and
+    its bytes, the archives behind every field read, the split's digest, the
+    time profile, and each field's domain total per second (None without the
+    provider's ``cell_area_m2``; kg s-1 for a source field, ug s-1 for a
+    split output)."""
+    row = provider.source(source)
+    _document, digest = load_speciation("gocart")
+    archives = {field: dict(receipt) for (name, field), receipt
+                in sorted(provider.receipts.items())
+                if name == source and not receipt.get("synthetic")}
+    area = provider.cell_area_m2
+    totals = {name: (None if area is None else
+                     float(np.sum(np.asarray(frame, np.float64) * area)))
+              for name, frame in sorted(fields.items())}
+    catalog = provider._catalog
+    if catalog is None:
+        from woof.chem_table import catalog as load
+        catalog = load()
+    return {
+        "source": source,
+        "source_file": f"woof/data/chem/{row.source_file}",
+        "source_sha256": _source_sha256(catalog, row),
+        "synthetic": row.format == "synthetic",
+        "archives": archives,
+        "speciation": "woof/data/chem/speciation/gocart.v1.json",
+        "speciation_sha256": digest,
+        "time_profile": "annual_mean_constant",
+        "totals_per_second": totals,
+    }
 
 
 # ------------------------------------------------------------------- RADM2

@@ -154,7 +154,9 @@ def chem_physics_reads(cfg) -> frozenset:
         return frozenset()
     names: set = set()
     for _key, module in chem_processes(table):
-        names.update(getattr(module, "REQUIRES", ()))
+        requires = getattr(module, "requires", None)
+        names.update(requires(cfg) if requires is not None
+                     else getattr(module, "REQUIRES", ()))
     return frozenset(names)
 
 #: ``ChemAllocation.shape`` values -> how the driver sizes them.

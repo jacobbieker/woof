@@ -166,3 +166,23 @@ def test_an_inert_hit_is_declared_and_still_changed():
     gd = LEDGER["tools/gd_wrf461_oracle"]
     assert gd["verdict"] == "re-pinned 4.8.1"
     assert "phys/module_cu_gd.F:gdinit" in gd["inert_changed_routines"]
+
+
+def test_wrfda_3dvar_carries_to_481_and_4dvar_is_held():
+    # P9: WRFDA 4.8.1's 3D-Var reproduces the 4.7.1 tutorial word for word.
+    # The DA lane stays held only because 4D-Var's NL model (WRFPLUS
+    # solve_em) picks up R1.  WRFPLUS's TL/AD routines are byte-identical,
+    # so the TL/AD lane re-pins.
+    receipt = json.loads((lanes.ROOT / "tools/wrfda_oracle/wrf481-3dvar-identity.json")
+                         .read_text(encoding="utf-8"))
+    out = receipt["outputs_sha256"]
+    assert out["4.7.1"] == out["4.8.1"] and len(out["4.8.1"]) == 7
+    assert receipt["wrfvar_output_variable_count"] == 173
+    da = LEDGER["tools/wrfda_oracle"]
+    assert da["verdict"] == "held"
+    assert "wrf481-3dvar-identity.json" in da["held_because"]
+    assert "4D-Var" in da["held_because"]
+    assert LEDGER["tools/wrfplus_oracle"]["verdict"] == "re-pinned 4.8.1"
+    tladj = [rel for rel in LEDGER["tools/wrfplus_oracle"]["files"]
+             if rel.startswith("wrftladj/")]
+    assert len(tladj) >= 20

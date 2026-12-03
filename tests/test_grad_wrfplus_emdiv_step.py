@@ -279,7 +279,7 @@ def test_emdiv_step_is_no_longer_refused(backend, tmp_path):
     out = _run_periodic(backend, '''
 import woof.core.acoustic as A
 for key, em in (("off", 0.0), ("wrf", 0.01), ("strong", 0.1)):
-    cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, emdiv=em)
+    cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, diffusion_generation='wrf_471', terrain_opt=1, emdiv=em)
     st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))
     g = M.step_geometry(st, cfg)
     uv, mt = g.stages[0].later[0], g.stages[0].later[1]

@@ -12,7 +12,40 @@ import numpy as np
 from woof.core.chem_context import (CHEM_PREP_FIELDS as NAMES,
                                      CHEM_PREP_W_FIELDS as W_LEVEL_NAMES)
 
+#: RunConfig.chem_prep_version values (WRF 4.8.0 change C1).
+CHEM_PREP_VERSIONS = ("wrf_480", "wrf_471")
+DEFAULT_VERSION = "wrf_480"
 
+
+def chem_prep_version(state) -> str:
+    """``state``'s chem_prep generation: its own attribute (a column
+    harness, the hex chemistry state), else its chem arena's RunConfig
+    (woof.core.chem_state.attach_chem_state), else the default."""
+    version = getattr(state, "chem_prep_version", None)
+    if version is None:
+        cfg = getattr(getattr(state, "chem", None), "cfg", None)
+        version = getattr(cfg, "chem_prep_version", None)
+    return version or DEFAULT_VERSION
+
+
+def chem_prep_defines(state) -> tuple[tuple[str, int], ...]:
+    """The kernel's integer defines for ``state``.
+
+    ``use_theta_m`` divides theta by 1 + Rv/Rd*qv before t_phy, WRF 4.8.1's
+    C4 (module_chem_utilities.F v4.8.1:80-86), at both generations.
+    ``chem_prep_version = "wrf_471"`` keeps WRF 4.6.1/4.7.1's moist
+    rho = (1/alt)*(1+qv); 4.8.0 and 4.8.1 carry rho = 1/alt (C1).
+    """
+    version = chem_prep_version(state)
+    if version not in CHEM_PREP_VERSIONS:
+        raise ValueError(f"chem_prep_version must be one of {CHEM_PREP_VERSIONS}, "
+                         f"got {version!r}")
+    defines = []
+    if getattr(state, "use_theta_m", 0):
+        defines.append(("GPUWM_USE_THETA_M", 1))
+    if version == "wrf_471":
+        defines.append(("GPUWM_CHEM_RHO_MOIST", 1))
+    return tuple(defines)
 
 
 class ChemPrep:
@@ -54,11 +87,11 @@ class ChemPrep:
               p if qv is None else qv,state.fnm,state.fnp,
               np.int32(state.thb.ndim==3),np.int32(state.phb.ndim==3),
               np.int32(qv is not None),np.int32(nz),np.int32(ny),np.int32(nx))
+        defines = chem_prep_defines(state)
         kernel = get_kernel('chem_prep', 'chem_prep')
-        if getattr(state, 'use_theta_m', 0):
+        if defines:
             from woof.core.kernels import get_kernel_int_defines
-            kernel = get_kernel_int_defines('chem_prep', 'chem_prep',
-                                             (('GPUWM_USE_THETA_M', 1),))
+            kernel = get_kernel_int_defines('chem_prep', 'chem_prep', defines)
         kernel(((ny*nx+127)//128,),(128,),
                    args+tuple(self._fields[name] for name in NAMES))
         for name in ('qv','qc','qr'):

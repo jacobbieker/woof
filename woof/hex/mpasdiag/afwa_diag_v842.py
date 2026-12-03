@@ -576,7 +576,8 @@ class AfwaModule:
                 *launch, (col["t"], col["p"], col["qv"], col["z"],
                           self._levels("diag", "uReconstructZonal", nl), self._levels("diag", "uReconstructMeridional", nl),
                           col["ht"], qr, qs, qg, col["rho"], plane("diag", "surface_pressure"), plane("diag_physics", "t2m"),
-                          plane("diag_physics", "q2"), w["afwa_pwat"], *(w[n] for n in VIS_NAMES), i32(nl), i32(nc)))
+                          plane("diag_physics", "q2"), w["afwa_pwat"], *(w[n] for n in VIS_NAMES), i32(nl), i32(nc),
+                          w["afwa_pwat"], i32(0)))
         if "afwa_buoy_opt" in self.on and due & set(BUOY_NAMES):
             work = (cp.zeros((2, nl, nc), dtype=cp.float32), cp.zeros((2, nl, nc), dtype=cp.float32),
                     cp.zeros((2, nl, nc), dtype=cp.float32), cp.zeros((2, 6, nc), dtype=cp.float32))

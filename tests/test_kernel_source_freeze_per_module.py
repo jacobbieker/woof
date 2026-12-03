@@ -1387,14 +1387,16 @@ BASELINE_PINNED: dict[str, str] = {
     # The 20-step prepared-store seam gate matches resident state/history
     # words and float64 ledger totals to the declared reduction tolerance.
     # chem_prep: chem_prep's column inputs, 0 ULP to the Fortran on the CPU
-    # reference and the card (tests/test_chem_prep_wrf471_parity.py).
+    # reference and the card (tests/test_chem_prep_wrf471_parity.py, and
+    # tests/test_chem_prep_wrf481_parity.py since P8: the dry rho of WRF
+    # 4.8.0's C1 unless GPUWM_CHEM_RHO_MOIST, chem_prep_version wrf_471).
     # chem_vertmx: vertmx with deposition as its lower boundary, 0 ULP the
     # same way (tests/test_chem_vertmx_wrf471_parity.py); only the Thomas
     # recurrences live in the thread frame.  mono_advection: WRF's
     # advect_scalar_mono, 0 ULP on 74 oracle cases
     # (tests/test_chem_advect_mono_wrf471_parity.py).
     "chem_prep":
-        '74b7e6b12433dcbb6111bc8e734d50ef8cbb7669d8f13ad71b832d8b9f7695ab',
+        '8bee4390becd01891e95eb429526c9fbeb91529731a4f296235ab16ef1a19f53',
     # Re-pinned for the HRRR v4.1.21 fork's enh_vermix (smoke/
     # dry_dep_driver.F:178-195), behind a launch flag that is 0 unless
     # RunConfig.enh_vermix: the stock floors are unchanged text, the 74

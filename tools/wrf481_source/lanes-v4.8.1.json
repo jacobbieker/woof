@@ -230,9 +230,6 @@
     "dyn_em/solve_em.F:solve_em": "changed",
     "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
     "frame/module_cpl_oasis3.F:cpl_oasis_snd": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -260,9 +257,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -293,7 +287,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -1875,9 +1868,6 @@
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
     "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -1905,9 +1895,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -1938,7 +1925,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -2958,9 +2944,6 @@
     "frame/module_cpl_oasis3.F:cpl_oasis_snd": "changed",
     "frame/module_io.F:free_handle": "changed",
     "frame/module_io.F:wrf_ioclose": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -2988,9 +2971,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
@@ -3023,9 +3003,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
     "phys/MYNN-EDMF/tests/module_model_constants.F90:init_module_model_constants": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
@@ -4056,9 +4033,9 @@
   "tools/advect_wrf_legacy_oracle": {
    "family": "F1",
    "pin": "4.7.1",
-   "verdict": "re-pinned 4.8.1",
+   "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "its own SOURCES*.sha256 pins a cited file to bytes other than the pin tree's, so the ledger compared a tree the lane's build would refuse",
    "whole_model": null,
    "named_routines": [
     "advect_scalar",
@@ -4077,15 +4054,18 @@
    "files": {
     "dyn_em/module_advect_em.F": {
      "sha256_pin": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d",
-     "sha256_v4.8.1": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d"
+     "sha256_v4.8.1": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d",
+     "sha256_lane_sources": "3c347937a5d78e60f2fe7ff85e208ef144e79c7a6b46cc4b22fcaa2c98a9b5c1"
     },
     "frame/module_wrf_error.F": {
      "sha256_pin": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6",
-     "sha256_v4.8.1": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6"
+     "sha256_v4.8.1": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6",
+     "sha256_lane_sources": "b5f37c8440193b40e93215af632e78f3a6ee694fdbba8d2f7bc9727568e76219"
     },
     "share/module_model_constants.F": {
      "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
-     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_lane_sources": "0d0ee7d243fe673288efafcdcdc470ee028ad8d083648f12225ce2d168f8e87c"
     }
    }
   },
@@ -4125,9 +4105,6 @@
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
     "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -4155,9 +4132,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -4188,7 +4162,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -5038,9 +5011,6 @@
     "dyn_em/module_first_rk_step_part1.F:first_rk_step_part1": "changed",
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -5068,9 +5038,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -5101,7 +5068,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -5862,9 +5828,6 @@
     "dyn_em/module_first_rk_step_part1.F:first_rk_step_part1": "changed",
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -5892,9 +5855,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -5925,7 +5885,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -6607,9 +6566,6 @@
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
     "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -6637,9 +6593,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -6670,7 +6623,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -7395,9 +7347,6 @@
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
     "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -7425,9 +7374,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -7458,7 +7404,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -8178,8 +8123,6 @@
    ],
    "exercised_changed_routines": {
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
@@ -8460,8 +8403,6 @@
    ],
    "exercised_changed_routines": {
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
@@ -8861,7 +8802,7 @@
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "a WRF source path it pins is absent at 4.8.1, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [
     "cup_dd_edt",
@@ -9963,8 +9904,6 @@
    ],
    "exercised_changed_routines": {
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
@@ -10740,7 +10679,7 @@
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "a WRF source path it pins is absent at 4.8.1, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [
     "mynn_sf_init_driver",
@@ -10839,7 +10778,7 @@
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "a WRF source path it pins is absent at 4.8.1, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [
     "condensation_edmf",
@@ -10933,7 +10872,7 @@
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "a WRF source path it pins is absent at 4.8.1, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [
     "condensation_edmf",
@@ -11093,7 +11032,7 @@
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "a WRF source path it pins is absent at 4.8.1, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [
     "fairall_etal_2003",
@@ -11202,7 +11141,6 @@
     "rslf"
    ],
    "exercised_changed_routines": {
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -11358,7 +11296,7 @@
    "pin": "4.6.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "a WRF source path it pins is absent at 4.8.1, so nothing shows its words carry to 4.8.1",
    "whole_model": null,
    "named_routines": [
     "charnock_1955",
@@ -12213,7 +12151,7 @@
    "pin": "4.7.1",
    "verdict": "held",
    "built_because": null,
-   "held_because": null,
+   "held_because": "its own SOURCES*.sha256 pins a cited file to bytes other than the pin tree's, so the ledger compared a tree the lane's build would refuse",
    "whole_model": null,
    "named_routines": [
     "bl_gwdo_run",
@@ -12227,8 +12165,6 @@
    "exercised_changed_routines": {
     "dyn_em/start_em.F:start_domain_em": "changed",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
@@ -12437,6 +12373,7 @@
     "phys/physics_mmm/bl_gwdo.F90": {
      "sha256_pin": null,
      "sha256_v4.8.1": "3b784428f10bd38b4437b3f6d23dffcdcb2f92526661dee4d9949930b551c14a",
+     "sha256_lane_sources": "c294ef2eb9da1ee9ce6594b97adea7280eb18760e0c5576ab7149c35bb7c3c3b",
      "delta": {
       "changed": [],
       "added": [
@@ -12454,6 +12391,7 @@
     "phys/physics_mmm/bl_ysu.F90": {
      "sha256_pin": null,
      "sha256_v4.8.1": "15d76892fc6ffa5c9f8f7ebecfeb6eaa5c23d71b44e8c53a8832f49ff711ea7e",
+     "sha256_lane_sources": "b2c9f11f92f967b053948b42a7c5dbaf1b7f72ddb9d35948e96c32a5d91092d2",
      "delta": {
       "changed": [],
       "added": [
@@ -12491,8 +12429,6 @@
    "exercised_changed_routines": {
     "dyn_em/start_em.F:start_domain_em": "changed",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
@@ -13000,8 +12936,6 @@
    ],
    "exercised_changed_routines": {
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
@@ -14270,7 +14204,6 @@
    ],
    "exercised_changed_routines": {
     "frame/module_cpl_oasis3.F:cpl_oasis_rcv": "changed",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -14919,9 +14852,6 @@
     "frame/module_io.F:free_handle": "changed",
     "frame/module_io.F:wrf_ioclose": "changed",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:psi_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
@@ -15931,7 +15861,8 @@
     },
     "phys/module_fr_fire_core.F": {
      "sha256_pin": "04abcac229be6e9334440d21479c56294442a171fa6dfd2557bf190919494191",
-     "sha256_v4.8.1": "04abcac229be6e9334440d21479c56294442a171fa6dfd2557bf190919494191"
+     "sha256_v4.8.1": "04abcac229be6e9334440d21479c56294442a171fa6dfd2557bf190919494191",
+     "sha256_lane_sources": "7679945766e20219934daacfa4b174ffea9cabdd442ccd347ccde5a3afda7bd2"
     },
     "phys/module_fr_fire_driver.F": {
      "sha256_pin": "7662f29bb003697d08ccee585e272a3ed7362edc73bcef5ea8dc95d100d9e578",
@@ -16090,9 +16021,6 @@
     "dyn_em/module_first_rk_step_part1.F:first_rk_step_part1": "changed",
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -16120,9 +16048,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -16153,7 +16078,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -16759,9 +16683,6 @@
     "dyn_em/module_first_rk_step_part1.F:first_rk_step_part1": "changed",
     "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
     "dyn_em/solve_em.F:solve_em": "changed",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cldfraction_monan": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:calc_cu_reflectivity": "added",
-    "phys/GFL/MPAS/module_cu_gfl_mpas.F90:cu_grell_freitas_li": "added",
     "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
     "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
@@ -16789,9 +16710,6 @@
     "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
     "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
     "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
-    "phys/MYNN-EDMF/MPAS/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
     "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
@@ -16822,7 +16740,6 @@
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
     "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
-    "phys/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
     "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
@@ -17707,6 +17624,3064 @@
     "share/module_model_constants.F": {
      "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
      "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/chem_ftuv": {
+   "family": "F8",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "ftuv_driver",
+    "ftuv_timestep_init",
+    "p_interp",
+    "photo",
+    "photo_inti"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "chem/module_ftuv_driver.F": {
+     "sha256_pin": "d1d7bc05dce435604af9ded4eefb1ba3d1a63024f37a9d61536a11ce066c48a6",
+     "sha256_v4.8.1": "d1d7bc05dce435604af9ded4eefb1ba3d1a63024f37a9d61536a11ce066c48a6"
+    }
+   }
+  },
+  "tools/chem_gas_profile": {
+   "family": "F8",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bdy_chem_value_sorgam",
+    "input_chem_profile",
+    "setup_gasprofile_map_radm_racm"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "chem/module_data_radm2.F": {
+     "sha256_pin": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f",
+     "sha256_v4.8.1": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f"
+    },
+    "chem/module_data_sorgam.F": {
+     "sha256_pin": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b",
+     "sha256_v4.8.1": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b"
+    },
+    "chem/module_input_chem_data.F": {
+     "sha256_pin": "4b65cc83a531df5085668ec0c3bcd5b2af9fed3f6d802b18276dcbb233f00ed0",
+     "sha256_v4.8.1": "4b65cc83a531df5085668ec0c3bcd5b2af9fed3f6d802b18276dcbb233f00ed0"
+    }
+   }
+  },
+  "tools/chem_gocart": {
+   "family": "F8",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "bdy_chem_value_gocart",
+    "dep_init",
+    "dry_dep_driver",
+    "emissions_driver",
+    "gocart_drydep_driver",
+    "rc",
+    "settling",
+    "sum_pm_gocart",
+    "wesely_driver"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {
+    "chem/dry_dep_driver.F:dry_dep_driver": {
+     "why": "C7: 4.8.1 renames ash_fall to volc_diags(num_volc_diags), adds a CHEM_VOLC arm and excludes CHEM_VOLC from the default Wesely branch; the GOCART branches (the GOCART chem_opt values: gocart_drydep_driver, gocart_settling_driver) are the same statements",
+     "hit": "changed",
+     "code_sha256_481": "6db9e163192af93a69757094a08e27009b3a6557c85c8c1ae7ac16642d5ad1f3"
+    },
+    "chem/module_vash_settling.F:dry_depvel_ash_sulf_so2": {
+     "why": "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH branches (vash_settling_select, the new wesely + volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt takes the gocart_drydep_driver and gocart_settling branches, whose routines are byte-identical 4.7.1 -> 4.8.1",
+     "hit": "added",
+     "code_sha256_481": "7187dbed02aee61a8daa27d6e7ca4a97ed273b198adc11a68aa57b989895b21f"
+    },
+    "chem/module_vash_settling.F:sulf_settling": {
+     "why": "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH branches (vash_settling_select, the new wesely + volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt takes the gocart_drydep_driver and gocart_settling branches, whose routines are byte-identical 4.7.1 -> 4.8.1",
+     "hit": "added",
+     "code_sha256_481": "cd31bdaac66547a99b0523b786b02f309babee69aa913ae1c0d6be699dbe07df"
+    },
+    "chem/module_vash_settling.F:sulf_settling_driver": {
+     "why": "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH branches (vash_settling_select, the new wesely + volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt takes the gocart_drydep_driver and gocart_settling branches, whose routines are byte-identical 4.7.1 -> 4.8.1",
+     "hit": "added",
+     "code_sha256_481": "26f476a8ddf016a65e4ac9dfa9095fce8f54e2cf85080b6fa88b1735a5745417"
+    },
+    "chem/module_vash_settling.F:vash_settling_driver": {
+     "why": "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH branches (vash_settling_select, the new wesely + volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt takes the gocart_drydep_driver and gocart_settling branches, whose routines are byte-identical 4.7.1 -> 4.8.1",
+     "hit": "changed",
+     "code_sha256_481": "6ebe3b5cf52c44aa1171965e6cd5e9a71b258ebc05a489dd9d8f17ed11dbc266"
+    },
+    "chem/module_vash_settling.F:volc_ash_sulf_so2_drydep_driver": {
+     "why": "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH branches (vash_settling_select, the new wesely + volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt takes the gocart_drydep_driver and gocart_settling branches, whose routines are byte-identical 4.7.1 -> 4.8.1",
+     "hit": "added",
+     "code_sha256_481": "90a5c0d9dd8ef4633cbaa4b45541ffce0aba6c908054cff974adfed712da7e58"
+    },
+    "chem/module_vash_settling.F:vsettling": {
+     "why": "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH branches (vash_settling_select, the new wesely + volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt takes the gocart_drydep_driver and gocart_settling branches, whose routines are byte-identical 4.7.1 -> 4.8.1",
+     "hit": "changed",
+     "code_sha256_481": "6ac7dfe47703859583b87e8f413760d2a8798b981a431792ae92082c421f0882"
+    },
+    "chem/emissions_driver.F:emissions_driver": {
+     "why": "C7: 4.8.1 adds DY and the map factors to the argument list (the volcanic cell area), emiss_opt_vol = 3 and the vash PM fractions, all inside the emiss_opt_vol >= 1 block. The CASE (GOCART_SIMPLE) emiss_opt = 6 block the lane reads is the same statements",
+     "hit": "changed",
+     "code_sha256_481": "e3bf1a7487b74b252e0a4d33522944797792bafe5f8c1a42737334b09108ce9c"
+    },
+    "chem/module_emissions_anthropogenics.F:add_anthropogenics": {
+     "why": "C7: the HCl/CH3Cl index guards. emissions_driver calls it only from the RADM2-family and GOCARTRACM_KPP/GOCARTRADM2 cases, not from GOCART_SIMPLE",
+     "hit": "changed",
+     "code_sha256_481": "5b4f2dd051d567886b278e4ebc79edf30e977916403ab0625dfab3dd54a725cf"
+    },
+    "chem/module_uoc_dust.F:uoc_dust_driver": {
+     "why": "4.8.1 drops the Noah-MP DRYSMC table lookup; reached only under dust_opt = 4 (DUSTUOC), which the lane does not run",
+     "hit": "changed",
+     "code_sha256_481": "b4120cfa8d6e21807fc0debdd0ec2f635b3864b35c00e61c608bb0b4bd56b50e"
+    }
+   },
+   "files": {
+    "chem/chemics_init.F": {
+     "sha256_pin": "bf2026226818f5725f590a9d5081c345ad71d600383a389d53f77aa9bd391039",
+     "sha256_v4.8.1": "6fc1ffbbfba806a86339d48d4523d91246cfb44cfae0583eb18a40c59df449bc",
+     "delta": {
+      "changed": [
+       "chem_init"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/dry_dep_driver.F": {
+     "sha256_pin": "8d3edd7340e45710e71f8b6ea8055628f3a5ae5a96eda569bf4eed32862e1458",
+     "sha256_v4.8.1": "4676f781b5ca404c933d0867a931462923602732107df82003f66f9e11fb5717",
+     "delta": {
+      "changed": [
+       "dry_dep_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/emissions_driver.F": {
+     "sha256_pin": "220b57014b0982e5633d8cc636bb47ef54aa88eb1f1b25cd1536fa3b6ad9ea25",
+     "sha256_v4.8.1": "7f1937e17e6595679885558955e23c2d98c941bd1c06d6608bb9eca9ac9e015f",
+     "delta": {
+      "changed": [
+       "emissions_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/module_data_gocart_seas.F": {
+     "sha256_pin": "26699ba06e3d12234f31ec64df4f19cfced3cf1df1b27fa35b2c6ca5a5b4c69d",
+     "sha256_v4.8.1": "26699ba06e3d12234f31ec64df4f19cfced3cf1df1b27fa35b2c6ca5a5b4c69d"
+    },
+    "chem/module_data_gocartchem.F": {
+     "sha256_pin": "9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a",
+     "sha256_v4.8.1": "9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a"
+    },
+    "chem/module_data_radm2.F": {
+     "sha256_pin": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f",
+     "sha256_v4.8.1": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f"
+    },
+    "chem/module_dep_simple.F": {
+     "sha256_pin": "063b72f585f6b48b7e487408431a0d2c80cf2109b4bed2c5efde7d01f1aeb811",
+     "sha256_v4.8.1": "063b72f585f6b48b7e487408431a0d2c80cf2109b4bed2c5efde7d01f1aeb811"
+    },
+    "chem/module_gocart_aerosols.F": {
+     "sha256_pin": "6c6a985876b03bdcfb7a4a7bcbef9f91e4105d8cba19d587c5a625ff3bddfac8",
+     "sha256_v4.8.1": "6c6a985876b03bdcfb7a4a7bcbef9f91e4105d8cba19d587c5a625ff3bddfac8"
+    },
+    "chem/module_gocart_drydep.F": {
+     "sha256_pin": "8bd2fbe3e43eb4d6c56db35d9b2493f33768aa793535589ab1d2cad83fbe7dc2",
+     "sha256_v4.8.1": "8bd2fbe3e43eb4d6c56db35d9b2493f33768aa793535589ab1d2cad83fbe7dc2"
+    },
+    "chem/module_gocart_dust_afwa.F": {
+     "sha256_pin": "54f9fd0655848cc1f1a18b8abb164733edd56b8a3c539c63281d5f0e20c672fb",
+     "sha256_v4.8.1": "54f9fd0655848cc1f1a18b8abb164733edd56b8a3c539c63281d5f0e20c672fb"
+    },
+    "chem/module_gocart_settling.F": {
+     "sha256_pin": "9ace253845fc3e4ac0534a7984584d54a47fffababe82220cb0c78865ff6b9f0",
+     "sha256_v4.8.1": "9ace253845fc3e4ac0534a7984584d54a47fffababe82220cb0c78865ff6b9f0"
+    },
+    "chem/module_input_chem_data.F": {
+     "sha256_pin": "4b65cc83a531df5085668ec0c3bcd5b2af9fed3f6d802b18276dcbb233f00ed0",
+     "sha256_v4.8.1": "4b65cc83a531df5085668ec0c3bcd5b2af9fed3f6d802b18276dcbb233f00ed0"
+    },
+    "chem/module_wetdep_ls.F": {
+     "sha256_pin": "a44e43327bffb00348f48779e39ee55ca3c880661ab78ed46eb10157e8c0d7ec",
+     "sha256_v4.8.1": "fbe9c4fd59625e22577b6bb6c368e4dfcb3f993ba232e51f9123c6ff34518146",
+     "delta": {
+      "changed": [
+       "wetdep_ls"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_data_gocart_dust.F": {
+     "sha256_pin": "8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329",
+     "sha256_v4.8.1": "8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/chem_radm2": {
+   "family": "F8",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "integ1n",
+    "predraten",
+    "producn",
+    "radm",
+    "setdtc"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "chem/module_data_radm2.F": {
+     "sha256_pin": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f",
+     "sha256_v4.8.1": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f"
+    },
+    "chem/module_radm.F": {
+     "sha256_pin": "56e25d1d42f449e932ed1bfd70fb249a147f1c00f7dfeb32801ac16473d3b70e",
+     "sha256_v4.8.1": "56e25d1d42f449e932ed1bfd70fb249a147f1c00f7dfeb32801ac16473d3b70e"
+    }
+   }
+  },
+  "tools/chem_sorgam": {
+   "family": "F8",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "actcof",
+    "aeroproc",
+    "aerosols_sorgam_init",
+    "aerostep",
+    "awater",
+    "coagrate",
+    "cubic",
+    "eql3",
+    "eql4",
+    "fdjac",
+    "fmin",
+    "funcv",
+    "getaf",
+    "klpnuc",
+    "lnsrch",
+    "lubksb",
+    "ludcmp",
+    "modpar",
+    "newt",
+    "nuclcond",
+    "poly4",
+    "poly6",
+    "rpmares_old",
+    "rpmmod3",
+    "soa_part",
+    "sorgam",
+    "sorgam_driver",
+    "vdvg",
+    "vdvg_2"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "chem/module_aerosols_sorgam.F": {
+     "sha256_pin": "20c5ac49779c7df414d46e8d8c44982f4bcac1341f24d11cf1c3f30b874bf13a",
+     "sha256_v4.8.1": "20c5ac49779c7df414d46e8d8c44982f4bcac1341f24d11cf1c3f30b874bf13a"
+    },
+    "chem/module_data_radm2.F": {
+     "sha256_pin": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f",
+     "sha256_v4.8.1": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f"
+    },
+    "chem/module_data_sorgam.F": {
+     "sha256_pin": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b",
+     "sha256_v4.8.1": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b"
+    }
+   }
+  },
+  "tools/chem_wrf461_verify": {
+   "family": "F8",
+   "pin": "4.6.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "optical_driver"
+   ],
+   "exercised_changed_routines": {
+    "chem/module_optical_averaging.F:mieaer": "changed",
+    "chem/module_optical_averaging.F:optical_averaging": "changed",
+    "chem/module_optical_averaging.F:optical_prep_gocart": "changed",
+    "chem/module_optical_averaging.F:optical_prep_volc": "added",
+    "chem/optical_driver.F:optical_driver": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "chem/module_aer_opt_out.F": {
+     "sha256_pin": "2ca789959d80201430b493511885f07221a100ec603954041049dd75ed3127f1",
+     "sha256_v4.8.1": "2ca789959d80201430b493511885f07221a100ec603954041049dd75ed3127f1"
+    },
+    "chem/module_data_gocart_seas.F": {
+     "sha256_pin": "26699ba06e3d12234f31ec64df4f19cfced3cf1df1b27fa35b2c6ca5a5b4c69d",
+     "sha256_v4.8.1": "26699ba06e3d12234f31ec64df4f19cfced3cf1df1b27fa35b2c6ca5a5b4c69d"
+    },
+    "chem/module_data_gocartchem.F": {
+     "sha256_pin": "9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a",
+     "sha256_v4.8.1": "9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a"
+    },
+    "chem/module_data_mosaic_asect.F": {
+     "sha256_pin": "22e44c37aa46e390f3ae0159efcef822876de5ff43b32c5e2131c54b07260f73",
+     "sha256_v4.8.1": "22e44c37aa46e390f3ae0159efcef822876de5ff43b32c5e2131c54b07260f73"
+    },
+    "chem/module_data_rrtmgaeropt.F": {
+     "sha256_pin": "fe3766c67ac0761c8387affb242de48b5f97d6a7f799fe8e1eef1d1d5876cc3a",
+     "sha256_v4.8.1": "fe3766c67ac0761c8387affb242de48b5f97d6a7f799fe8e1eef1d1d5876cc3a"
+    },
+    "chem/module_data_sorgam.F": {
+     "sha256_pin": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b",
+     "sha256_v4.8.1": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b"
+    },
+    "chem/module_optical_averaging.F": {
+     "sha256_pin": "e63a12d119d143877d295234e29da9f566b9951b701ef687091db4f215c8feee",
+     "sha256_v4.8.1": "d6a1ff82ea289f28bca2feeccd8a8b2bc76f9d75e52dee02b71fa6cd712a6bf5",
+     "delta": {
+      "changed": [
+       "mieaer",
+       "optical_averaging",
+       "optical_prep_gocart"
+      ],
+      "added": [
+       "optical_prep_volc"
+      ],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C5"
+     ]
+    },
+    "chem/optical_driver.F": {
+     "sha256_pin": "c76065abbcfa949d46880dea3f18b563a71faf79f772ba26e4fdfc3aede327d4",
+     "sha256_v4.8.1": "053d7032146c6d04f2f601158358ae7cbf8b3b3a6d5b110f3e37f95fe29fa279",
+     "delta": {
+      "changed": [
+       "optical_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_data_gocart_dust.F": {
+     "sha256_pin": "8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329",
+     "sha256_v4.8.1": "8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329"
+    },
+    "phys/module_ra_rrtmg_sw.F": {
+     "sha256_pin": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59",
+     "sha256_v4.8.1": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/chem_wrf471_oracle": {
+   "family": "F8",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "its own SOURCES*.sha256 pins a cited file to bytes other than the pin tree's, so the ledger compared a tree the lane's build would refuse",
+   "whole_model": null,
+   "named_routines": [
+    "actcof",
+    "add_anthropogenics",
+    "add_biogenics",
+    "add_emis_burn",
+    "advect_scalar_mono",
+    "advect_scalar_pd",
+    "aer_init",
+    "aer_opt_out",
+    "aeroproc",
+    "aerosols_sorgam_init",
+    "aerosols_sorgam_init_aercld_ptrs",
+    "aerostep",
+    "arr",
+    "awater",
+    "bdy_chem_value",
+    "bdy_chem_value_cam_mam",
+    "bdy_chem_value_cb05",
+    "bdy_chem_value_cb05_vbs",
+    "bdy_chem_value_cbmz",
+    "bdy_chem_value_gcm",
+    "bdy_chem_value_ghg",
+    "bdy_chem_value_gocart",
+    "bdy_chem_value_mosaic",
+    "bdy_chem_value_racm",
+    "bdy_chem_value_sorgam",
+    "bdy_chem_value_top_pv",
+    "bdy_chem_value_tracer",
+    "burn",
+    "calc_zenith",
+    "cellvg",
+    "chem_driver",
+    "chem_prep",
+    "cloudchem_driver",
+    "coagrate",
+    "coeffs",
+    "column",
+    "constants",
+    "convert",
+    "cubic",
+    "dep_init",
+    "deppart",
+    "depvel",
+    "diagnostics",
+    "diff",
+    "differ",
+    "dry_dep_driver",
+    "emissions_driver",
+    "eql3",
+    "eql4",
+    "equilibrium",
+    "errmsg",
+    "esat_pr",
+    "evaporate",
+    "fdjac",
+    "flow_dep_bdy_chem",
+    "flush",
+    "fmin",
+    "friction",
+    "ftuv_driver",
+    "ftuv_init",
+    "ftuv_timestep_init",
+    "funcv",
+    "gamma",
+    "gasprofile_init_pnnl",
+    "get_env_condition",
+    "get_fire_properties",
+    "get_last_gas",
+    "getaf",
+    "gocart_aerosols_driver",
+    "gocart_chem_driver",
+    "gocart_drydep_driver",
+    "gocart_dust_afwa_driver",
+    "gocart_dust_driver",
+    "gocart_seasalt_driver",
+    "gocart_settling_driver",
+    "init",
+    "init_module_model_constants",
+    "initial",
+    "input_chem_profile",
+    "klpnuc",
+    "la_srb",
+    "levels",
+    "lnsrch",
+    "lubksb",
+    "ludcmp",
+    "make_chem_profile",
+    "makeplume",
+    "mass",
+    "md",
+    "mechanism_driver",
+    "mieaer",
+    "modpar",
+    "mp_thompson",
+    "newt",
+    "nuclcond",
+    "optical_driver",
+    "optics",
+    "p_interp",
+    "peg_error_fatal",
+    "peg_message",
+    "photo",
+    "photo_inti",
+    "photolysis_driver",
+    "plumerise",
+    "plumerise_driver",
+    "poly4",
+    "poly6",
+    "printout",
+    "pv2o3_const",
+    "pvs",
+    "radm_driver",
+    "rc",
+    "rlhside",
+    "rpmares_old",
+    "rpmmod3",
+    "sect02",
+    "set_flam_vert",
+    "set_grid",
+    "setaer",
+    "setcld",
+    "settling",
+    "setup_gasprofile_map_cbm4",
+    "setup_gasprofile_map_cbmz",
+    "setup_gasprofile_map_radm_racm",
+    "setup_gasprofile_map_saprcnov",
+    "setup_gasprofile_maps",
+    "soa_part",
+    "solve_em",
+    "sorgam",
+    "sorgam_addemiss",
+    "sorgam_depdriver",
+    "sorgam_driver",
+    "sorgam_dust_emiss",
+    "sorgam_dust_gocartemis",
+    "sorgam_init_aer_ic_pnnl",
+    "sorgam_seasalt_emiss",
+    "sorgam_set_aer_bc_pnnl",
+    "sorgam_vbs_set_aer_bc_pnnl",
+    "sum_pm_gocart",
+    "sum_pm_sorgam",
+    "szangle",
+    "tridiag",
+    "upcase",
+    "values",
+    "vdvg",
+    "vdvg_2",
+    "vertmx",
+    "vinterp_chem",
+    "wesely_driver",
+    "wetdep_ls",
+    "wrf_error_fatal",
+    "wrf_message",
+    "zenith",
+    "zero_plumegen_coms"
+   ],
+   "exercised_changed_routines": {
+    "chem/chem_driver.F:chem_driver": "changed",
+    "chem/dry_dep_driver.F:dry_dep_driver": "changed",
+    "chem/emissions_driver.F:emissions_driver": "changed",
+    "chem/mechanism_driver.F:mechanism_driver": "changed",
+    "chem/module_chem_utilities.F:chem_prep": "changed",
+    "chem/module_ctrans_grell.F:cup_up_tracer": "changed",
+    "chem/module_ctrans_grell.F:grelldrvct": "changed",
+    "chem/module_emissions_anthropogenics.F:add_anthropogenics": "changed",
+    "chem/module_optical_averaging.F:mieaer": "changed",
+    "chem/module_optical_averaging.F:optical_averaging": "changed",
+    "chem/module_optical_averaging.F:optical_prep_gocart": "changed",
+    "chem/module_optical_averaging.F:optical_prep_volc": "added",
+    "chem/module_uoc_dust.F:uoc_dust_driver": "changed",
+    "chem/module_vash_settling.F:dry_depvel_ash_sulf_so2": "added",
+    "chem/module_vash_settling.F:sulf_settling": "added",
+    "chem/module_vash_settling.F:sulf_settling_driver": "added",
+    "chem/module_vash_settling.F:vash_settling_driver": "changed",
+    "chem/module_vash_settling.F:volc_ash_sulf_so2_drydep_driver": "added",
+    "chem/module_vash_settling.F:vsettling": "changed",
+    "chem/module_vash_settling.F:wetdep_ls_volc": "added",
+    "chem/module_volc_chem.F:chem_volc_so2_so4": "added",
+    "chem/module_volc_chem.F:chmdrv_volc_su": "added",
+    "chem/module_volc_chem.F:gocart_volc_chem_driver": "added",
+    "chem/module_wetdep_ls.F:wetdep_ls": "changed",
+    "chem/optical_driver.F:optical_driver": "changed",
+    "dyn_em/module_big_step_utilities_em.F:horizontal_diffusion": "changed",
+    "dyn_em/module_big_step_utilities_em.F:phy_prep_part2": "changed",
+    "dyn_em/module_diffusion_em.F:free_atmos_length": "changed",
+    "dyn_em/module_diffusion_em.F:nonlocal_flux": "changed",
+    "dyn_em/module_em.F:rk_scalar_tend": "changed",
+    "dyn_em/module_em.F:rk_tendency": "changed",
+    "dyn_em/module_first_rk_step_part1.F:first_rk_step_part1": "changed",
+    "dyn_em/module_small_step_em.F:advance_mu_t": "changed",
+    "dyn_em/solve_em.F:solve_em": "changed",
+    "phys/GFL/WRF/module_cu_gfl_wrf.F90:cu_grell_freitas_li": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cu_gfl_deep_run": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_dd_edt": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_dd_moisture": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_env": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_env_clev": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_forcing_ens_3d": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_kbcon": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_maximi": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_minimi": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_output_ens_3d": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_up_aa0": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_up_aa1bl": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:cup_up_moisture": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:dellas_nosub": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:fct1d3": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:get_cloud_bc": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:get_inversion_layers": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:get_lateral_massflux": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:get_melting_profile": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:get_partition_liq_ice": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:get_zu_zd_pdf_fim": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:my_maxloc1d": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:neg_check": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:rates_up_pdf": "added",
+    "phys/GFL/module_cu_gfl_deep.F90:satvap": "added",
+    "phys/GFL/module_cu_gfl_sh.F90:cu_gfl_sh_run": "added",
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_driver": "added",
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_post_run": "added",
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_pre_run": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:boulac_length": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:condensation_ddmf": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:condensation_edmf": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:ddmp_mf": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:dmp_mf": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:esat_blend": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:get_pblh": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:moisture_check": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mym_condensation": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mym_initialize": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mym_length": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mym_level2": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mym_predict": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mym_turbulence": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mynn_mix_chem": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mynn_mix_scalars": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mynn_tendencies": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:mynnedmf": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:phih": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:phim": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:qsat_blend": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:retrieve_exchange_coeffs": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:scale_aware": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:topdown_cloudrad": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag2": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:tridiag3": "added",
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90:xl_blend": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_driver": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:andreas_2002": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:mynnsfc_ice": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_ice.F90:zolrib": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:garratt_1992": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:gfs_z0_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:gfs_zt_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:mynnsfc_land": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:yang_2008": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:zilitinkevich_1995": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_land.F90:zolrib": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:coare30_znt": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:davis_etal_2008": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:depth_dependent_z0": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:edson_etal_2013": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:fairall_etal_2003": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:fairall_etal_2014": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:garratt_1992": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:gfs_z0_wat": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:gfs_zt_wat": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:li_etal_2010": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:mynnsfc_water": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:taylor_yelland_2001": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_m_v6": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_m_v7": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_t_v6": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:znot_t_v7": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:zolrib": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_aerosols.F90:init_ice_friendly_aerosols": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_aerosols.F90:init_water_friendly_aerosols": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:complex_ice_maetzler": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:complex_water_ray": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:effective_radius": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:find_melting_level": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:freezing_rain": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:max_hail_diam": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:rayleigh_soak_wetgraupel": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:reflectivity_10cm": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:reflectivity_from_melting_graupel": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_diags.F90:reflectivity_from_melting_snow": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:tempo_aerosol_surface_emissions": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:tempo_run": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:activate_cloud_number": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:aerosol_check_and_update": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:aerosol_scavenging": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:check_over_depletion": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:cloud_check_and_update": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:cloud_condensation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:cloud_fallspeed": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:demott_nucleation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:freeze_cloud_melt_ice": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_cloud_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_graupel_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_ice_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_in_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_rain_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_snow_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_t1_subl": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:get_temperature_table_index": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:graupel_check_and_update": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:graupel_fallspeed": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:graupel_init": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:ice_check_and_update": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:ice_fallspeed": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:ice_nucleation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:ice_processes": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:koop_nucleation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:melting": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:rain_check_and_update": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:rain_evaporation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:rain_fallspeed": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:rain_snow_rain_graupel": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:riming": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:sedimentation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:semilagrangian_sedimentation": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:snow_check_and_update": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:snow_fallspeed": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:sum_tendencies": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:tempo_main": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:thermo_vars": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_main.F90:warm_rain": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:snow_moments": "added",
+    "phys/TEMPO/src/module_mp_tempo_aerosols.F90:aerosol_collection_efficiency": "added",
+    "phys/TEMPO/src/module_mp_tempo_aerosols.F90:init_ice_friendly_aerosols": "added",
+    "phys/TEMPO/src/module_mp_tempo_aerosols.F90:init_water_friendly_aerosols": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:complex_ice_maetzler": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:complex_water_ray": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:effective_radius": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:find_melting_level": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:freezing_rain": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:max_hail_diam": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:rayleigh_soak_wetgraupel": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:reflectivity_10cm": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:reflectivity_from_melting_graupel": "added",
+    "phys/TEMPO/src/module_mp_tempo_diags.F90:reflectivity_from_melting_snow": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:tempo_aerosol_surface_emissions": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:tempo_run": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:activate_cloud_number": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:aerosol_check_and_update": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:aerosol_scavenging": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:check_over_depletion": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:cloud_check_and_update": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:cloud_condensation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:cloud_fallspeed": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:demott_nucleation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:freeze_cloud_melt_ice": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_cloud_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_graupel_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_ice_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_in_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_rain_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_snow_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_t1_subl": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:get_temperature_table_index": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:graupel_check_and_update": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:graupel_fallspeed": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:graupel_init": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:ice_check_and_update": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:ice_fallspeed": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:ice_nucleation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:ice_processes": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:koop_nucleation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:melting": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:rain_check_and_update": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:rain_evaporation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:rain_fallspeed": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:rain_snow_rain_graupel": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:riming": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:sedimentation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:semilagrangian_sedimentation": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:snow_check_and_update": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:snow_fallspeed": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:sum_tendencies": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:tempo_main": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:thermo_vars": "added",
+    "phys/TEMPO/src/module_mp_tempo_main.F90:warm_rain": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_rsif": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_rslf": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:snow_moments": "added",
+    "phys/fire_behavior/driver/advance_mod.F90:advance_state": "added",
+    "phys/fire_behavior/io/coupling_mod.F90:calc_fire_wind": "added",
+    "phys/fire_behavior/io/coupling_mod.F90:interp_horizontal": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:print_message": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:stop_simulation": "added",
+    "phys/fire_behavior/io/wrf_mod.F90:check_dims": "added",
+    "phys/fire_behavior/io/wrf_mod.F90:fire_tendency": "added",
+    "phys/fire_behavior/io/wrf_mod.F90:interp_wrfwinds_to_cfbm": "added",
+    "phys/fire_behavior/io/wrf_mod.F90:provide_atm_feedback": "added",
+    "phys/fire_behavior/physics/fire_driver_mod.F90:advance_fire_components": "added",
+    "phys/fire_behavior/physics/fire_driver_mod.F90:calc_domain_stats": "added",
+    "phys/fire_behavior/physics/fire_driver_mod.F90:print_summary": "added",
+    "phys/fire_behavior/physics/fire_model_mod.F90:advance_fire_model": "added",
+    "phys/fire_behavior/physics/fire_model_mod.F90:ignite_fire_line": "added",
+    "phys/fire_behavior/physics/fire_physics_mod.F90:calc_fire_fluxes": "added",
+    "phys/fire_behavior/physics/fire_physics_mod.F90:calc_flame_length": "added",
+    "phys/fire_behavior/physics/fire_physics_mod.F90:calc_smoke_emissions": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:advance_ls_reinit": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:calc_fuel_left": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:calc_fuel_left_at_grid_point": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:calc_tend_ls": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:check_isolated_negative_lfn": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:copy_lfnout_to_lfn": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol_var_at_bdys": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:init_level_set_at_interface": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:prop_level_set": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:reinit_level_set": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:reinit_level_set_fast_dist": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:reinit_ls_fsm": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_2nd": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_4th": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_eno": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_godunov": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_upwind": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_weno3": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:select_weno5": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:set_ls_interface_default": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:set_ls_interface_gradient_inter": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:set_ls_interface_quadratic_inter": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:set_ls_interface_subgrid_inter": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:set_ls_interface_zero": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:solve_eikonal_eq_homo_dxys": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:stop_if_close_to_bdy": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:update_ignition_times": "added",
+    "phys/fire_behavior/share/emis_mod.F90:calc_rh": "added",
+    "phys/fire_behavior/share/emis_mod.F90:calc_smoke_aod": "added",
+    "phys/fire_behavior/share/emis_mod.F90:print_profile": "added",
+    "phys/fire_behavior/share/interp_mod.F90:interp_horizontal_bilinear": "added",
+    "phys/fire_behavior/share/interp_mod.F90:interp_horizontal_nearest": "added",
+    "phys/fire_behavior/share/interp_mod.F90:interp_profile": "added",
+    "phys/fire_behavior/share/mpi_mod.F90:do_halo_exchange": "added",
+    "phys/fire_behavior/share/mpi_mod.F90:max_across_mpi_tasks": "added",
+    "phys/fire_behavior/share/mpi_mod.F90:min_across_mpi_tasks": "added",
+    "phys/fire_behavior/share/mpi_mod.F90:sum_across_mpi_tasks": "added",
+    "phys/fire_behavior/share/ros_mod.F90:calc_ros": "added",
+    "phys/module_bl_boulac.F:dissip_bougeault": "changed",
+    "phys/module_bl_fogdes.F:bl_fogdes": "changed",
+    "phys/module_bl_gwdo.F:gwdo": "changed",
+    "phys/module_bl_keps.F:length_bougeault": "changed",
+    "phys/module_bl_shinhong.F:mixlen": "removed",
+    "phys/module_bl_shinhong.F:pq": "removed",
+    "phys/module_bl_shinhong.F:prodq2": "removed",
+    "phys/module_bl_shinhong.F:pthl": "removed",
+    "phys/module_bl_shinhong.F:pthnl": "removed",
+    "phys/module_bl_shinhong.F:ptke": "removed",
+    "phys/module_bl_shinhong.F:pu": "removed",
+    "phys/module_bl_shinhong.F:shinhong": "changed",
+    "phys/module_bl_shinhong.F:shinhong2d": "removed",
+    "phys/module_bl_shinhong.F:tridi1n": "removed",
+    "phys/module_bl_shinhong.F:tridin_ysu": "removed",
+    "phys/module_bl_shinhong.F:vdifq": "removed",
+    "phys/module_calc_lpi_new.F:calc_lpi_new": "added",
+    "phys/module_cu_gf_ctrans.F:aq_frac": "removed",
+    "phys/module_cu_gf_ctrans.F:aqchem_gf": "removed",
+    "phys/module_cu_gf_ctrans.F:conv_tr_wetscav_init_phys": "removed",
+    "phys/module_cu_gf_ctrans.F:ctrans_gf": "removed",
+    "phys/module_cu_gf_ctrans.F:cup_dd_tracer_gf": "removed",
+    "phys/module_cu_gf_ctrans.F:cup_env_clev_tr_gf": "removed",
+    "phys/module_cu_gf_ctrans.F:cup_up_tracer_gf": "removed",
+    "phys/module_cu_gf_ctrans.F:get_cloud_bc_chem": "removed",
+    "phys/module_cu_gf_ctrans.F:moz_aq_frac": "removed",
+    "phys/module_cu_gf_ctrans.F:neg_check_chem": "removed",
+    "phys/module_cu_gf_ctrans.F:wetscav": "removed",
+    "phys/module_cu_gf_deep.F:cup_dd_edt": "removed",
+    "phys/module_cu_gf_deep.F:cup_dd_moisture": "removed",
+    "phys/module_cu_gf_deep.F:cup_env": "removed",
+    "phys/module_cu_gf_deep.F:cup_env_clev": "removed",
+    "phys/module_cu_gf_deep.F:cup_forcing_ens_3d": "removed",
+    "phys/module_cu_gf_deep.F:cup_gf": "removed",
+    "phys/module_cu_gf_deep.F:cup_kbcon": "removed",
+    "phys/module_cu_gf_deep.F:cup_maximi": "removed",
+    "phys/module_cu_gf_deep.F:cup_minimi": "removed",
+    "phys/module_cu_gf_deep.F:cup_output_ens_3d": "removed",
+    "phys/module_cu_gf_deep.F:cup_up_aa0": "removed",
+    "phys/module_cu_gf_deep.F:cup_up_aa1bl": "removed",
+    "phys/module_cu_gf_deep.F:cup_up_moisture": "removed",
+    "phys/module_cu_gf_deep.F:get_cloud_bc": "removed",
+    "phys/module_cu_gf_deep.F:get_inversion_layers": "removed",
+    "phys/module_cu_gf_deep.F:get_lateral_massflux": "removed",
+    "phys/module_cu_gf_deep.F:get_zu_zd_pdf_fim": "removed",
+    "phys/module_cu_gf_deep.F:neg_check": "removed",
+    "phys/module_cu_gf_deep.F:rates_up_pdf": "removed",
+    "phys/module_cu_gf_deep.F:satvap": "removed",
+    "phys/module_cu_gf_sh.F:cup_gf_sh": "removed",
+    "phys/module_cu_gf_wrfdrv.F:gfdrv": "removed",
+    "phys/module_cumulus_driver.F:cumulus_driver": "changed",
+    "phys/module_diag_cordex.F:cordex_hf_output_calc": "added",
+    "phys/module_diag_cordex.F:cordex_output_calc": "added",
+    "phys/module_diag_hailcast.F:hailstone_driver": "changed",
+    "phys/module_diag_misc.F:noahmp_output_calc": "changed",
+    "phys/module_diag_pld.F:interpolate1d": "added",
+    "phys/module_diag_pld.F:massconserv_vinterp1d": "added",
+    "phys/module_diag_pld.F:pld": "changed",
+    "phys/module_diag_pld.F:presbars_to_hgtbars": "added",
+    "phys/module_diagnostics_driver.F:diagnostics_driver": "changed",
+    "phys/module_diagvar_cordex.F:cdrag_0": "added",
+    "phys/module_diagvar_cordex.F:coefcdrag1d": "added",
+    "phys/module_diagvar_cordex.F:gustwind_afwa": "added",
+    "phys/module_diagvar_cordex.F:gustwind_brasseur01": "added",
+    "phys/module_diagvar_cordex.F:interpolate1d": "added",
+    "phys/module_diagvar_cordex.F:interval_agg": "added",
+    "phys/module_diagvar_cordex.F:moist_group": "added",
+    "phys/module_diagvar_cordex.F:moist_group2d": "added",
+    "phys/module_diagvar_cordex.F:moist_redistribute": "added",
+    "phys/module_diagvar_cordex.F:saturationmixingratio": "added",
+    "phys/module_diagvar_cordex.F:screenc1d": "added",
+    "phys/module_diagvar_cordex.F:screenp1d": "added",
+    "phys/module_diagvar_cordex.F:sfcdiags_orchidee1d": "added",
+    "phys/module_diagvar_cordex.F:stabfunc_businger": "added",
+    "phys/module_diagvar_cordex.F:stabfunc_scalar_businger": "added",
+    "phys/module_diagvar_cordex.F:the2t": "added",
+    "phys/module_diagvar_cordex.F:theta": "added",
+    "phys/module_diagvar_cordex.F:thetae": "added",
+    "phys/module_diagvar_cordex.F:tlcl": "added",
+    "phys/module_diagvar_cordex.F:univ_func_scal_businger71": "added",
+    "phys/module_diagvar_cordex.F:var_bulk_ri": "added",
+    "phys/module_diagvar_cordex.F:var_cape_afwa": "added",
+    "phys/module_diagvar_cordex.F:var_cllmh": "added",
+    "phys/module_diagvar_cordex.F:var_clt": "added",
+    "phys/module_diagvar_cordex.F:var_colmax1d": "added",
+    "phys/module_diagvar_cordex.F:var_fog_framl50": "added",
+    "phys/module_diagvar_cordex.F:var_fog_k84": "added",
+    "phys/module_diagvar_cordex.F:var_fog_ruc": "added",
+    "phys/module_diagvar_cordex.F:var_hur": "added",
+    "phys/module_diagvar_cordex.F:var_hurs": "added",
+    "phys/module_diagvar_cordex.F:var_hus": "added",
+    "phys/module_diagvar_cordex.F:var_huss": "added",
+    "phys/module_diagvar_cordex.F:var_massvertint": "added",
+    "phys/module_diagvar_cordex.F:var_potevap_bulk": "added",
+    "phys/module_diagvar_cordex.F:var_potevap_bulkgen": "added",
+    "phys/module_diagvar_cordex.F:var_potevap_milly92": "added",
+    "phys/module_diagvar_cordex.F:var_potevap_milly92gen": "added",
+    "phys/module_diagvar_cordex.F:var_press": "added",
+    "phys/module_diagvar_cordex.F:var_psl_ecmwf": "added",
+    "phys/module_diagvar_cordex.F:var_psl_ptarget": "added",
+    "phys/module_diagvar_cordex.F:var_psl_shuell": "added",
+    "phys/module_diagvar_cordex.F:var_residencetime_2var2d": "added",
+    "phys/module_diagvar_cordex.F:var_ta": "added",
+    "phys/module_diagvar_cordex.F:var_tav": "added",
+    "phys/module_diagvar_cordex.F:var_tds": "added",
+    "phys/module_diagvar_cordex.F:var_tws_s11": "added",
+    "phys/module_diagvar_cordex.F:var_uasvas": "added",
+    "phys/module_diagvar_cordex.F:var_uava": "added",
+    "phys/module_diagvar_cordex.F:var_zg": "added",
+    "phys/module_diagvar_cordex.F:var_zmla_generic": "added",
+    "phys/module_diagvar_cordex.F:var_zmla_rigen": "added",
+    "phys/module_diagvar_cordex.F:var_ztaqv_motheor": "added",
+    "phys/module_diagvar_cordex.F:var_zwind": "added",
+    "phys/module_diagvar_cordex.F:var_zwind_log": "added",
+    "phys/module_diagvar_cordex.F:var_zwind_motheor": "added",
+    "phys/module_diagvar_cordex.F:virtpottemp": "added",
+    "phys/module_diagvar_cordex.F:virtualpottemp": "added",
+    "phys/module_diagvar_cordex.F:virtualtemperature": "added",
+    "phys/module_diagvar_cordex.F:water_budget": "added",
+    "phys/module_diagvar_cordex.F:zero_isotherm1d": "added",
+    "phys/module_fr_fire_core.F:tend_ls": "changed",
+    "phys/module_ltng_pe.F:calc_dyn_pe": "added",
+    "phys/module_ltng_strokes.F:calcstroke": "added",
+    "phys/module_microphysics_driver.F:microphysics_driver": "changed",
+    "phys/module_mp_nssl_2mom.F:nssl_2mom_gs": "changed",
+    "phys/module_mp_nssl_2mom.F:nucond": "changed",
+    "phys/module_mp_nssl_2mom.F:smallvalues": "changed",
+    "phys/module_mp_nssl_2mom.F:ziegfall1d": "changed",
+    "phys/module_mp_nssl_2mom.F:zraten": "added",
+    "phys/module_mp_ntu.F:activa": "changed",
+    "phys/module_mp_ntu.F:cfg": "changed",
+    "phys/module_mp_ntu.F:deactiva": "changed",
+    "phys/module_mp_ntu.F:gamln": "removed",
+    "phys/module_mp_ntu.F:gser": "changed",
+    "phys/module_mp_ntu.F:large_dt": "changed",
+    "phys/module_mp_ntu.F:mp_ntu": "changed",
+    "phys/module_mp_ntu.F:ntu_micro": "changed",
+    "phys/module_mp_ntu.F:sedi_fall": "changed",
+    "phys/module_mp_ntu.F:small_dt": "changed",
+    "phys/module_mp_ntu.F:solve_afac": "changed",
+    "phys/module_mp_ntu.F:solve_afag": "changed",
+    "phys/module_mp_ntu.F:solve_afah": "changed",
+    "phys/module_mp_ntu.F:solve_afai": "changed",
+    "phys/module_mp_ntu.F:solve_afar": "changed",
+    "phys/module_mp_ntu.F:solve_afas": "changed",
+    "phys/module_mp_radar.F:radar_init": "changed",
+    "phys/module_mp_udm.F:udm2d": "changed",
+    "phys/module_mp_wdm7.F:wdm72d": "changed",
+    "phys/module_pbl_driver.F:pbl_driver": "changed",
+    "phys/module_physics_addtendc.F:phy_cu_ten": "changed",
+    "phys/module_physics_addtendc.F:phy_fr_ten": "changed",
+    "phys/module_ra_rrtmg_lwf.F:rrtmg_lwrad_fast": "changed",
+    "phys/module_radiation_driver.F:calc_coszen": "changed",
+    "phys/module_sf_clm.F:clmdrv": "changed",
+    "phys/module_sf_clm.F:driver": "changed",
+    "phys/module_sf_clm.F:initimevar": "changed",
+    "phys/module_sf_clm.F:surfacealbedo": "removed",
+    "phys/module_sf_clm.F:surfacealbedoclm": "added",
+    "phys/module_sf_clm.F:surfaceradiation": "removed",
+    "phys/module_sf_clm.F:surfaceradiationclm": "added",
+    "phys/module_sf_mynn.F:andreas_2002": "removed",
+    "phys/module_sf_mynn.F:charnock_1955": "removed",
+    "phys/module_sf_mynn.F:davis_etal_2008": "removed",
+    "phys/module_sf_mynn.F:edson_etal_2013": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2003": "removed",
+    "phys/module_sf_mynn.F:fairall_etal_2014": "removed",
+    "phys/module_sf_mynn.F:garratt_1992": "removed",
+    "phys/module_sf_mynn.F:li_etal_2010": "removed",
+    "phys/module_sf_mynn.F:psih_stable": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:sfclay1d_mynn": "removed",
+    "phys/module_sf_mynn.F:sfclay_mynn": "removed",
+    "phys/module_sf_mynn.F:taylor_yelland_2001": "removed",
+    "phys/module_sf_mynn.F:yang_2008": "removed",
+    "phys/module_sf_mynn.F:zilitinkevich_1995": "removed",
+    "phys/module_sf_mynn.F:zolrib": "removed",
+    "phys/module_sf_noahdrv.F:lsm": "changed",
+    "phys/module_sf_noahdrv.F:lsm_mosaic": "changed",
+    "phys/module_sf_ruclsm.F:snowseaice": "changed",
+    "phys/module_sf_ruclsm.F:snowtemp": "changed",
+    "phys/module_sf_sfclayrev.F:sfclayrev": "changed",
+    "phys/module_sf_urban.F:cdf2d_vf": "added",
+    "phys/module_sf_urban.F:force_restore_tree": "added",
+    "phys/module_sf_urban.F:kanda_kawai_svf": "changed",
+    "phys/module_sf_urban.F:leleaf": "added",
+    "phys/module_sf_urban.F:read_param": "changed",
+    "phys/module_sf_urban.F:root_uptake": "added",
+    "phys/module_sf_urban.F:sfcdif_urb": "changed",
+    "phys/module_sf_urban.F:shadow_tree": "added",
+    "phys/module_sf_urban.F:smflx": "changed",
+    "phys/module_sf_urban.F:srt": "changed",
+    "phys/module_sf_urban.F:sstep": "changed",
+    "phys/module_sf_urban.F:stomatal": "added",
+    "phys/module_sf_urban.F:transp": "changed",
+    "phys/module_sf_urban.F:urban": "changed",
+    "phys/module_sf_urban.F:vf_tree_analytical": "added",
+    "phys/module_surface_driver.F:mynn_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:sfclay_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:sfclayrev_seaice_wrapper": "changed",
+    "phys/module_surface_driver.F:surface_driver": "changed",
+    "phys/module_wind_fitch.F:dragcof": "changed",
+    "phys/module_wind_fitch.F:dragforce": "changed",
+    "phys/physics_mmm/bl_gwdo.F90:bl_gwdo_run": "added",
+    "phys/physics_mmm/bl_shinhong.F90:bl_shinhong_run": "added",
+    "phys/physics_mmm/bl_shinhong.F90:mixlen": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pq": "added",
+    "phys/physics_mmm/bl_shinhong.F90:prodq2": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pthnl": "added",
+    "phys/physics_mmm/bl_shinhong.F90:ptke": "added",
+    "phys/physics_mmm/bl_shinhong.F90:pu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridi2n": "added",
+    "phys/physics_mmm/bl_shinhong.F90:tridin_ysu": "added",
+    "phys/physics_mmm/bl_shinhong.F90:vdifq": "added",
+    "phys/physics_mmm/bl_ysu.F90:bl_ysu_run": "added",
+    "phys/physics_mmm/bl_ysu.F90:get_pblh": "added",
+    "phys/physics_mmm/bl_ysu.F90:tridi2n": "added",
+    "phys/physics_mmm/bl_ysu.F90:tridin_ysu": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cu_ntiedtke_init": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cu_ntiedtke_run": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cuadjtqn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cuascn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cubasmcn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cuddrafn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cudlfsn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cudtdqn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cududvn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cuentrn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cuflxn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cuinin": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cumastrn": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:cutypen": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:foealfa": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:foedem": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:foeewm": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:foeldcpm": "added",
+    "phys/physics_mmm/cu_ntiedtke.F90:foelhm": "added",
+    "phys/physics_mmm/mp_radar.F90:get_m_mix": "added",
+    "phys/physics_mmm/mp_radar.F90:get_m_mix_nested": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_maxwellgarnett": "added",
+    "phys/physics_mmm/mp_radar.F90:rayleigh_soak_wetgraupel": "added",
+    "phys/physics_mmm/mp_wsm6.F90:mp_wsm6_run": "added",
+    "phys/physics_mmm/mp_wsm6.F90:nislfv_rain_plm": "added",
+    "phys/physics_mmm/mp_wsm6.F90:nislfv_rain_plm6": "added",
+    "phys/physics_mmm/mp_wsm6.F90:refl10cm_wsm6": "added",
+    "phys/physics_mmm/mp_wsm6.F90:slope_graup": "added",
+    "phys/physics_mmm/mp_wsm6.F90:slope_rain": "added",
+    "phys/physics_mmm/mp_wsm6.F90:slope_snow": "added",
+    "phys/physics_mmm/mp_wsm6.F90:slope_wsm6": "added",
+    "phys/physics_mmm/mp_wsm6_effectRad.F90:mp_wsm6_effectrad_run": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:depth_dependent_z0": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_stable": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_unstable": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_stable": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_unstable": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:sf_sfclayrev_run": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:zolri": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:zolri2": "added"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "Registry/Registry.EM_CHEM": {
+     "sha256_pin": "d377fdaeb72052ddc045ec5cbb3996e344f2313ef80b9d57def5aa8572f8dcbb",
+     "sha256_v4.8.1": "d377fdaeb72052ddc045ec5cbb3996e344f2313ef80b9d57def5aa8572f8dcbb",
+     "sha256_lane_sources": "89781a080dbade5b0b0e8b468697ddc4c4c05bce293c377d59738869a76eda65"
+    },
+    "Registry/Registry.EM_COMMON": {
+     "sha256_pin": "6f3ee02175b76487c5c6c046ff2fb4c5d41980b86c0f06eb2e09e34dacc9623a",
+     "sha256_v4.8.1": "cc6053f775f5544f82e7aa32577d64dbd148d21db4ff82d6fb816faa9952b2b0",
+     "sha256_lane_sources": "711fa385167af8d90e228ecc79c06b0addfd2ced77896e00a7bbb6bea8f60384",
+     "delta": "not Fortran: compared as bytes only",
+     "changes_481": [
+      "R1",
+      "W2"
+     ]
+    },
+    "chem/MODAL_AERO_CPP_DEFINES.h": {
+     "sha256_pin": "ed32c9b57ae655a946f13fd56ad1a6f9c52a6e6688cea669e1eed1d38bee1220",
+     "sha256_v4.8.1": "ed32c9b57ae655a946f13fd56ad1a6f9c52a6e6688cea669e1eed1d38bee1220",
+     "sha256_lane_sources": "e874ba408f7b3723245c6c357893da3a9b36975707348f66b93d59989fdc7a98"
+    },
+    "chem/aerorate_so2.F": {
+     "sha256_pin": "7e4c282ff2d17758f6294af0c0f5c658b45e8d6d91ce40f2d41f96f3e92a7fcb",
+     "sha256_v4.8.1": "7e4c282ff2d17758f6294af0c0f5c658b45e8d6d91ce40f2d41f96f3e92a7fcb",
+     "sha256_lane_sources": "29acb4e02712a9f4684198cf178587115203f31fe3992f819b174393bf98353f"
+    },
+    "chem/aerosol_driver.F": {
+     "sha256_pin": "d6008f43c5aedabd66a41c799238acee019efa7c10847a84725a4966d57f18ac",
+     "sha256_v4.8.1": "19e5ede904ee356b1787f82763cf56fc5697fc6beef916e0f7fb20912da4887a",
+     "sha256_lane_sources": "fe9dba2de47175a98ca8a3318b3183d1615f71693e2b68459eaf61adede102b1",
+     "delta": {
+      "changed": [
+       "sum_pm_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/chem_driver.F": {
+     "sha256_pin": "45e2ebc54b980b763ea650abb62308008bba654c78f08a8c92004db0a3ac7df3",
+     "sha256_v4.8.1": "38587e455cf5f299470ef79aef0b146bc6af07d0728bd131b8cd1e51e32bc73f",
+     "sha256_lane_sources": "1452907ebb56de0cee7927e7539100ac3211be5aae649d6a95fcd7b05f352556",
+     "delta": {
+      "changed": [
+       "chem_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/chemics_init.F": {
+     "sha256_pin": "bf2026226818f5725f590a9d5081c345ad71d600383a389d53f77aa9bd391039",
+     "sha256_v4.8.1": "6fc1ffbbfba806a86339d48d4523d91246cfb44cfae0583eb18a40c59df449bc",
+     "sha256_lane_sources": "f8c37bd236d2fcaeb9361e8bde5865066dd3487e4105ca4e0aaaea69dd8147b4",
+     "delta": {
+      "changed": [
+       "chem_init"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/cloudchem_driver.F": {
+     "sha256_pin": "52f9d79ec6d4928f6331935d4b8e8ebc0a04acf006ed5a52023715ac7cebd789",
+     "sha256_v4.8.1": "52f9d79ec6d4928f6331935d4b8e8ebc0a04acf006ed5a52023715ac7cebd789",
+     "sha256_lane_sources": "9383e8f7e259482bf566d91ea8dcbd25030ef702e7fd47b8b0eae0c20fd18aba"
+    },
+    "chem/convert_emiss.F": {
+     "sha256_pin": "60d83caa921ab6fc586d13e5a4361323deb35f6b7b0d4fe36e4a13c355ecb8e8",
+     "sha256_v4.8.1": "60d83caa921ab6fc586d13e5a4361323deb35f6b7b0d4fe36e4a13c355ecb8e8",
+     "sha256_lane_sources": "cb1f1f909034c878c88421d1017b23b9be736249b511fe54e4f6bec2e02ce4df"
+    },
+    "chem/dry_dep_driver.F": {
+     "sha256_pin": "8d3edd7340e45710e71f8b6ea8055628f3a5ae5a96eda569bf4eed32862e1458",
+     "sha256_v4.8.1": "4676f781b5ca404c933d0867a931462923602732107df82003f66f9e11fb5717",
+     "sha256_lane_sources": "b2def592853f138615479a33a62a3211b083b3d561c8ea5f2988fabfe7e1b032",
+     "delta": {
+      "changed": [
+       "dry_dep_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/emissions_driver.F": {
+     "sha256_pin": "220b57014b0982e5633d8cc636bb47ef54aa88eb1f1b25cd1536fa3b6ad9ea25",
+     "sha256_v4.8.1": "7f1937e17e6595679885558955e23c2d98c941bd1c06d6608bb9eca9ac9e015f",
+     "sha256_lane_sources": "92dcab10ba512c9758dd7ba3c4c9df6ac578a7ecf1acb3db5756c69fb34e2851",
+     "delta": {
+      "changed": [
+       "emissions_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/isocom.F": {
+     "sha256_pin": "f4f453131843a1eb616f8c107e4cb0fc0d6dbee82e69b319e157d07e5bf93f07",
+     "sha256_v4.8.1": "f4f453131843a1eb616f8c107e4cb0fc0d6dbee82e69b319e157d07e5bf93f07",
+     "sha256_lane_sources": "1934a98b2424e38d850d21e6d4d65ee0a88d7031dd3e7359d9e036ed8f592de2"
+    },
+    "chem/isofwd.F": {
+     "sha256_pin": "8ca6f5631772cd3f879fb5f7f422cc9ec338071cccc5ccc8f7a099f6948bba8a",
+     "sha256_v4.8.1": "8ca6f5631772cd3f879fb5f7f422cc9ec338071cccc5ccc8f7a099f6948bba8a",
+     "sha256_lane_sources": "7f26678fb41d50c32a59a92b65ba36ba698f37a2b36dc9afb56f58e64ce20839"
+    },
+    "chem/isorev.F": {
+     "sha256_pin": "906ad48845ecced111ed3c7e3b2e62680aa941b34c86031dfcf3baf9220d74fc",
+     "sha256_v4.8.1": "906ad48845ecced111ed3c7e3b2e62680aa941b34c86031dfcf3baf9220d74fc",
+     "sha256_lane_sources": "0110ddf2f9580724d988c16c0564b32dd6c8cf10f2e02a9d24209c7644c75f83"
+    },
+    "chem/la_srb.F": {
+     "sha256_pin": "421c98b2e6d00d3a1a94f5a0995912b0b2703525fabb7b8f9d0b74e064bffb1d",
+     "sha256_v4.8.1": "421c98b2e6d00d3a1a94f5a0995912b0b2703525fabb7b8f9d0b74e064bffb1d",
+     "sha256_lane_sources": "91c33246de983cb09656d65e6fad152c8ff86bfaddabe822a45366123d03bcdb"
+    },
+    "chem/mechanism_driver.F": {
+     "sha256_pin": "2bb4e6e30c8c3a061988e95e08946888edfc8c06ef9e9ed502ef164b46a968d1",
+     "sha256_v4.8.1": "7f4fe81cdd276a3f19f211125ed1c8179ec2b23031818bda2ae5e17b782e2c03",
+     "sha256_lane_sources": "c7943cf5cc2a40c3c5e4ba8d4f54f6a7d5ea8836feda5a270d9d32b4e2754f88",
+     "delta": {
+      "changed": [
+       "mechanism_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/moduleAERODATA.F": {
+     "sha256_pin": "3088a45e61f2115cbc19515f438ffd7133f631c3ed51bd324c0a7a0b83ba2e33",
+     "sha256_v4.8.1": "3088a45e61f2115cbc19515f438ffd7133f631c3ed51bd324c0a7a0b83ba2e33",
+     "sha256_lane_sources": "48424a7643de2f894e8f99e70b8a7bb6d56203c8f5fd705b1c83def6f6305035"
+    },
+    "chem/moduleHETAERO.F": {
+     "sha256_pin": "115a0cfdff8c4ffa056f7094fea2a2c9f4ffad89f1dae6675a112c82ed99ca76",
+     "sha256_v4.8.1": "115a0cfdff8c4ffa056f7094fea2a2c9f4ffad89f1dae6675a112c82ed99ca76",
+     "sha256_lane_sources": "f3581c5c69ca530c05eb7355df529396d7b60b7f61ae680c55efcf32e520526c"
+    },
+    "chem/moduleHETDATA.F": {
+     "sha256_pin": "eeb4e18efab52c26e711760cd6556dcf56fa98b3b49f3acd4ade86044e810ce6",
+     "sha256_v4.8.1": "eeb4e18efab52c26e711760cd6556dcf56fa98b3b49f3acd4ade86044e810ce6",
+     "sha256_lane_sources": "ca9459178fa9f43c2ac8df943bc753f85fd73b9d53f535e1be7589278bf1e7fe"
+    },
+    "chem/module_add_emis_cptec.F": {
+     "sha256_pin": "9d5055c8faa5ba4a7a20ad0d0c46b3c920d22ab0d8d8df7ab96df659ee7923ec",
+     "sha256_v4.8.1": "9d5055c8faa5ba4a7a20ad0d0c46b3c920d22ab0d8d8df7ab96df659ee7923ec",
+     "sha256_lane_sources": "8975f74cd53c9be7e2b2c53de58b2b12d6b1fe944cf116632e59f021a0289731"
+    },
+    "chem/module_add_emiss_burn.F": {
+     "sha256_pin": "14bca8f2f274cd7b709c4766cac336433162e2a0de80268a4c8412668c282941",
+     "sha256_v4.8.1": "14bca8f2f274cd7b709c4766cac336433162e2a0de80268a4c8412668c282941",
+     "sha256_lane_sources": "786f8c5d4f8057926eacc822965be3de2dc77eaf3793b02596b968c169c1af96"
+    },
+    "chem/module_aer_drydep.F": {
+     "sha256_pin": "9bd19b05beb7fa71265ed69b4512c7aeb8d72f5d58e0eef9f3086c3d24863d63",
+     "sha256_v4.8.1": "9bd19b05beb7fa71265ed69b4512c7aeb8d72f5d58e0eef9f3086c3d24863d63",
+     "sha256_lane_sources": "8c582fac2bc6e6cebe9eb9229cca94725d93011450f96c528dea3f07d6dcf693"
+    },
+    "chem/module_aer_opt_out.F": {
+     "sha256_pin": "2ca789959d80201430b493511885f07221a100ec603954041049dd75ed3127f1",
+     "sha256_v4.8.1": "2ca789959d80201430b493511885f07221a100ec603954041049dd75ed3127f1",
+     "sha256_lane_sources": "46ea2932a1c1c1cfdc41c6ef23a4d0405bc768110050f9a4a3ba1dca4f7365d0"
+    },
+    "chem/module_aerosols_soa_vbs.F": {
+     "sha256_pin": "2878549ff38a2e9f06f7478bbf27e74e777e527eb2b19e5e99ee4f980533f919",
+     "sha256_v4.8.1": "2878549ff38a2e9f06f7478bbf27e74e777e527eb2b19e5e99ee4f980533f919",
+     "sha256_lane_sources": "f440dccdc3e950ef3e2d69cf98a526ce397de63be9b5b573c112c98478dcb59c"
+    },
+    "chem/module_aerosols_soa_vbs_het.F": {
+     "sha256_pin": "9cb3a6428befe88e1d756f99cb492dc4f78cec4f908ce4bd9a53a4c769f9de7e",
+     "sha256_v4.8.1": "9cb3a6428befe88e1d756f99cb492dc4f78cec4f908ce4bd9a53a4c769f9de7e",
+     "sha256_lane_sources": "4c7d51c8161cc5485839eb0469484d02847a6b1d5a2c209559b9e364bacccb38"
+    },
+    "chem/module_aerosols_sorgam.F": {
+     "sha256_pin": "20c5ac49779c7df414d46e8d8c44982f4bcac1341f24d11cf1c3f30b874bf13a",
+     "sha256_v4.8.1": "20c5ac49779c7df414d46e8d8c44982f4bcac1341f24d11cf1c3f30b874bf13a",
+     "sha256_lane_sources": "26a6d121d5cc2b9af6681d493a1c0295b484ed6beca2c8b4c314107903010152"
+    },
+    "chem/module_aerosols_sorgam_vbs.F": {
+     "sha256_pin": "245ecc2b96abd0fbef4bc6e00ea12c80829c30d21f803534a3e86c8c0457359f",
+     "sha256_v4.8.1": "245ecc2b96abd0fbef4bc6e00ea12c80829c30d21f803534a3e86c8c0457359f",
+     "sha256_lane_sources": "aad002066c4e6025d184a7af09b0a60c28fe10d22c8f862c5b2c71f9966e1d90"
+    },
+    "chem/module_bioemi_beis314.F": {
+     "sha256_pin": "d46c9a0fc65e521ba88b4accb40f0523f39704b7d3602c8edd05044d70fbbde3",
+     "sha256_v4.8.1": "d46c9a0fc65e521ba88b4accb40f0523f39704b7d3602c8edd05044d70fbbde3",
+     "sha256_lane_sources": "7b87dce594eba47f84ade5600909b7652211e947760154c60bc1403a9b57b3a0"
+    },
+    "chem/module_bioemi_megan2.F": {
+     "sha256_pin": "ea7c7f17a335e5f73a43546363ab14d14061f37bc1601f7b5e8bdbe5cc3c6c3b",
+     "sha256_v4.8.1": "ea7c7f17a335e5f73a43546363ab14d14061f37bc1601f7b5e8bdbe5cc3c6c3b",
+     "sha256_lane_sources": "8bf64fdfc1a4710e051aca8f7f63d8de00097a73bfbb0eea55b61e163f69d101"
+    },
+    "chem/module_bioemi_simple.F": {
+     "sha256_pin": "053af327fb22828f3021118bebaa1473d4f52723b0f718101c533f13ff1aa981",
+     "sha256_v4.8.1": "053af327fb22828f3021118bebaa1473d4f52723b0f718101c533f13ff1aa981",
+     "sha256_lane_sources": "41675a6a08bae168fcd7f1d72e60d60d37875d72448d558f94eaab6a3d2220eb"
+    },
+    "chem/module_cam_mam_addemiss.F": {
+     "sha256_pin": "b1a8dca3eab9bfe1a519c9e206e3b90b364a860ce432525ee075a2455e84339f",
+     "sha256_v4.8.1": "b1a8dca3eab9bfe1a519c9e206e3b90b364a860ce432525ee075a2455e84339f",
+     "sha256_lane_sources": "f9e5918160718163a5eb25a791990f7e4fc1ac578808b149ba2bea1996f2d7e6"
+    },
+    "chem/module_cam_mam_aerchem_driver.F": {
+     "sha256_pin": "7d63553becb97d62f75bd8bd6785f7a76295090348ac6c787f773fe983096735",
+     "sha256_v4.8.1": "7d63553becb97d62f75bd8bd6785f7a76295090348ac6c787f773fe983096735",
+     "sha256_lane_sources": "a00ce275c68e29937c6b3055fe66343163115bffd15f7a52bd60f6ff6e505540"
+    },
+    "chem/module_cam_mam_calcsize.F": {
+     "sha256_pin": "4fd7ddc1c107aba6386bfbbb13e32ec5161eab34b99021b5738cd503bc1a58b0",
+     "sha256_v4.8.1": "4fd7ddc1c107aba6386bfbbb13e32ec5161eab34b99021b5738cd503bc1a58b0",
+     "sha256_lane_sources": "5dcf4769350aa64a03729c8cb07b350c019b3b049e0894a3ef2bf593098364ea"
+    },
+    "chem/module_cam_mam_cloudchem.F": {
+     "sha256_pin": "e213dcc562a3c9eab1a281e7cfb2c48923db6b94b73c28f83240d16a3c00b5d0",
+     "sha256_v4.8.1": "e213dcc562a3c9eab1a281e7cfb2c48923db6b94b73c28f83240d16a3c00b5d0",
+     "sha256_lane_sources": "dd6db03823dfb578d9a3605f10826107448608449221778098b9fbcdd2cb4e6e"
+    },
+    "chem/module_cam_mam_coag.F": {
+     "sha256_pin": "bb7a2eb7db3413251da68dbc4fd07cff5e6248c367af320d7fef7d1316dc1ff6",
+     "sha256_v4.8.1": "bb7a2eb7db3413251da68dbc4fd07cff5e6248c367af320d7fef7d1316dc1ff6",
+     "sha256_lane_sources": "426f8c09b43d0a3df0b47d23b9c0acdb95292a003b2802f44a855b67b30a50da"
+    },
+    "chem/module_cam_mam_drydep.F": {
+     "sha256_pin": "c52bf4f7614f11640bf3dfdb78d0a2bbc40edad1c689edb9b7ed3995b98d5904",
+     "sha256_v4.8.1": "c52bf4f7614f11640bf3dfdb78d0a2bbc40edad1c689edb9b7ed3995b98d5904",
+     "sha256_lane_sources": "217bec13e0ca81a4185aa80e132d2dd65f3aa82d0dafd97e11cf441418f82578"
+    },
+    "chem/module_cam_mam_dust_sediment.F": {
+     "sha256_pin": "93042738d9a5a877aa57fdad57904f22d3086d2594796283de6d8162d8d939c9",
+     "sha256_v4.8.1": "93042738d9a5a877aa57fdad57904f22d3086d2594796283de6d8162d8d939c9",
+     "sha256_lane_sources": "f378896c5fa5fec1a54f36afd228f92d5abc23d86401fccb5720a36ae8317e5d"
+    },
+    "chem/module_cam_mam_gas_wetdep_driver.F": {
+     "sha256_pin": "891dabe3e8279ba301193141402fe7b2a4c1762541e942f4e01ed4b152c0ef76",
+     "sha256_v4.8.1": "891dabe3e8279ba301193141402fe7b2a4c1762541e942f4e01ed4b152c0ef76",
+     "sha256_lane_sources": "fcf785dfd20c77c19b0433c1305908b8be9fe043d02c8d6c54c5bdfcf0aa12b2"
+    },
+    "chem/module_cam_mam_gasaerexch.F": {
+     "sha256_pin": "c5d613345496de0d0ee7a64abe1752c0542ccd812be184f8c0b57dae4db50a11",
+     "sha256_v4.8.1": "c5d613345496de0d0ee7a64abe1752c0542ccd812be184f8c0b57dae4db50a11",
+     "sha256_lane_sources": "693cd592ac0fe4d5c08544f7fade2360f15d26695ec9c56a1d58fa78d7679976"
+    },
+    "chem/module_cam_mam_init.F": {
+     "sha256_pin": "339cc9d68def404a5c1fe3eb3023d013995aed28da08bb1542e4f36f92c92fcb",
+     "sha256_v4.8.1": "339cc9d68def404a5c1fe3eb3023d013995aed28da08bb1542e4f36f92c92fcb",
+     "sha256_lane_sources": "fa682fb6762bb9d2ab01088447c5d7b5c1bfc09e821c51970ba0ace9a077a78d"
+    },
+    "chem/module_cam_mam_initaerodata.F": {
+     "sha256_pin": "0c38d29f2dd2accdd6cf24034f70cd96bb5725dc01ce6dd358c80e680d44aa4b",
+     "sha256_v4.8.1": "0c38d29f2dd2accdd6cf24034f70cd96bb5725dc01ce6dd358c80e680d44aa4b",
+     "sha256_lane_sources": "ebeee86a5a06910454a08e09009b58058a6ec6ae727f09ed392565f2cacbfbee"
+    },
+    "chem/module_cam_mam_initmixrats.F": {
+     "sha256_pin": "7ed0289817294a71a24684d3d9ae575c97f9c711fd28a0a9808df7f8a8f612e1",
+     "sha256_v4.8.1": "7ed0289817294a71a24684d3d9ae575c97f9c711fd28a0a9808df7f8a8f612e1",
+     "sha256_lane_sources": "c862b714e20adb961c538b7dbd15737cdb298d2594d563a975c2453e1a520683"
+    },
+    "chem/module_cam_mam_mo_chem_utls.F": {
+     "sha256_pin": "5924886e658954c27417cea502a546ccbd41200854897eca4834aebfbce64b06",
+     "sha256_v4.8.1": "5924886e658954c27417cea502a546ccbd41200854897eca4834aebfbce64b06",
+     "sha256_lane_sources": "03db213843bd752d3a891faa9bed3f403b4f2c1b0a7d5cd55c32a0b23888530b"
+    },
+    "chem/module_cam_mam_mo_sethet.F": {
+     "sha256_pin": "1f63ae4f23f97579294536f4637b8e6be3c8d23d8cfee2e1fc2b568ad1b7ece3",
+     "sha256_v4.8.1": "1f63ae4f23f97579294536f4637b8e6be3c8d23d8cfee2e1fc2b568ad1b7ece3",
+     "sha256_lane_sources": "eb21f253de8c5a87149d21a50c46d1b204ffec53c515561763ce2a6878d6a33b"
+    },
+    "chem/module_cam_mam_mz_aerosols_intr.F": {
+     "sha256_pin": "b6790aa1c70c8f8329f0d3bf164c80cccf6d39a54f4907be2c1ee830f6c9a6c6",
+     "sha256_v4.8.1": "b6790aa1c70c8f8329f0d3bf164c80cccf6d39a54f4907be2c1ee830f6c9a6c6",
+     "sha256_lane_sources": "d85a94ed895636ee4a47f710f00ca459ea93a64463ef67097074d4c17fd2744f"
+    },
+    "chem/module_cam_mam_newnuc.F": {
+     "sha256_pin": "d645923d1f186128fdbfda51319812523b20caf867dd80e2bc28e75c7181c25f",
+     "sha256_v4.8.1": "d645923d1f186128fdbfda51319812523b20caf867dd80e2bc28e75c7181c25f",
+     "sha256_lane_sources": "3325a6762e7122317b97ae5d0ed6efdb5738425044b8adb280bddde1d8cbb3b7"
+    },
+    "chem/module_cam_mam_rename.F": {
+     "sha256_pin": "63acd5ee68ea4dd465d6be1e1af6276d71554dd6a2d9d964d47d1f7c930a5fd4",
+     "sha256_v4.8.1": "63acd5ee68ea4dd465d6be1e1af6276d71554dd6a2d9d964d47d1f7c930a5fd4",
+     "sha256_lane_sources": "969147ef2c86d066bcac41ed1258fc265ad5130a43ac54c372e10d69252560b2"
+    },
+    "chem/module_cam_mam_setsox.F": {
+     "sha256_pin": "e2e252eecffe99e0e4ee1932b2140ae6f3445c9e806ba3cc63d6c16308b31f08",
+     "sha256_v4.8.1": "e2e252eecffe99e0e4ee1932b2140ae6f3445c9e806ba3cc63d6c16308b31f08",
+     "sha256_lane_sources": "4f320cd541a84a33b7a39d130eb1afddb8062dfcc7526cca6daa3225e3d031ef"
+    },
+    "chem/module_cam_mam_wateruptake.F": {
+     "sha256_pin": "3f87d03ed3079c826317a44296bc6244857dc0aa0bd83c6a61118c5a67744f1e",
+     "sha256_v4.8.1": "3f87d03ed3079c826317a44296bc6244857dc0aa0bd83c6a61118c5a67744f1e",
+     "sha256_lane_sources": "ad21eaa44930472219776bc6edfc18f2f172b92ae221f1e1f5f3d016decfb133"
+    },
+    "chem/module_cam_mam_wetdep.F": {
+     "sha256_pin": "9f5690919c90b478a61228af54030b4534fc0671da6f591ea5e0e12035c7ae5d",
+     "sha256_v4.8.1": "9f5690919c90b478a61228af54030b4534fc0671da6f591ea5e0e12035c7ae5d",
+     "sha256_lane_sources": "f5cb141b41cb64d72eac0c6665ee10c3354fc174513a5d69e299206dbf64300f"
+    },
+    "chem/module_cam_mam_wetscav.F": {
+     "sha256_pin": "0a44b695666f74699f0f6ea6e3c772c42aa80582250a37f601dabb926130942f",
+     "sha256_v4.8.1": "0a44b695666f74699f0f6ea6e3c772c42aa80582250a37f601dabb926130942f",
+     "sha256_lane_sources": "887b9b3b1c64f33ca7c4397f8c996fea9d39b7e8acdf98c51f5657b53dbbc197"
+    },
+    "chem/module_cb05_addemiss.F": {
+     "sha256_pin": "91961a1f5642d161cf87743c4bdf9b7b08ab386998e937ab3938eec8c76bb89f",
+     "sha256_v4.8.1": "91961a1f5642d161cf87743c4bdf9b7b08ab386998e937ab3938eec8c76bb89f",
+     "sha256_lane_sources": "a2b45671bb7f201682c93807fd940e88cc5339a428fc9b5451c6ecee0c5bff5c"
+    },
+    "chem/module_cb05_initmixrats.F": {
+     "sha256_pin": "431fd415bfebdd3e0ad80cca5ce98cde0b3ba8466f8ee35e48f8abdfc738fccb",
+     "sha256_v4.8.1": "431fd415bfebdd3e0ad80cca5ce98cde0b3ba8466f8ee35e48f8abdfc738fccb",
+     "sha256_lane_sources": "49601d4a5b042bfd619f7c413e971367ef34e4a92b519b7230875c9ee60bfe24"
+    },
+    "chem/module_cb05_vbs_initmixrats.F": {
+     "sha256_pin": "9b9abc62108d6a1f9d73a311eaf4266ebef69f2aa0ee018f950e5e0179fa9f1c",
+     "sha256_v4.8.1": "9b9abc62108d6a1f9d73a311eaf4266ebef69f2aa0ee018f950e5e0179fa9f1c",
+     "sha256_lane_sources": "247a56997d745993fc5ac3fd893103eb5b90990e4d465e641eff8cac4f2965b3"
+    },
+    "chem/module_cbm4_addemiss.F": {
+     "sha256_pin": "79e0a0723177271f17df5aebd97e6fe2fda5f310e61555fd19b1952e544e7bbe",
+     "sha256_v4.8.1": "79e0a0723177271f17df5aebd97e6fe2fda5f310e61555fd19b1952e544e7bbe",
+     "sha256_lane_sources": "c12fa716227c77a59514d4b825e534562313a2c5b347d7f1a672657d05f560cd"
+    },
+    "chem/module_cbm4_initmixrats.F": {
+     "sha256_pin": "4f73b48a35f2790ed82bc952c588b1c4498e2ad4f5621a4bbcc1fdde2ca33cb3",
+     "sha256_v4.8.1": "4f73b48a35f2790ed82bc952c588b1c4498e2ad4f5621a4bbcc1fdde2ca33cb3",
+     "sha256_lane_sources": "4c19a0970e050816889dd9167a3df6cfaf2538b64b36790f58fd49fb12a08564"
+    },
+    "chem/module_cbmz.F": {
+     "sha256_pin": "2f2ab81e21dfa007ad9e5a503738bf44a6c9c525414878e7343292cb5eba67ed",
+     "sha256_v4.8.1": "2f2ab81e21dfa007ad9e5a503738bf44a6c9c525414878e7343292cb5eba67ed",
+     "sha256_lane_sources": "1facee896007c2eebeeafa9c8aaf3302551e49f01c9cbb9faba321e806b72842"
+    },
+    "chem/module_cbmz_addemiss.F": {
+     "sha256_pin": "1fe1f4b1dd4194a0a39800a2b6c6199459f4767da9b4796155e526bfe045203d",
+     "sha256_v4.8.1": "1fe1f4b1dd4194a0a39800a2b6c6199459f4767da9b4796155e526bfe045203d",
+     "sha256_lane_sources": "723a45c38ec2ea6bb181cb5c79b7d64b9caad9987862cc1438c6cc4362857922"
+    },
+    "chem/module_cbmz_initmixrats.F": {
+     "sha256_pin": "475d974283bb221c0f0f5e330c628ad4301cee0f7931ab5bcf58e40d1d7cd096",
+     "sha256_v4.8.1": "475d974283bb221c0f0f5e330c628ad4301cee0f7931ab5bcf58e40d1d7cd096",
+     "sha256_lane_sources": "bb893574d94cb5380541efe85723c55160006fa32c3e8a10e6ae6324f491edc2"
+    },
+    "chem/module_cbmz_lsodes_solver.F": {
+     "sha256_pin": "4718af196353a73b71fa2f434c3f48ae431857ba25951563b4073f033189d05e",
+     "sha256_v4.8.1": "4718af196353a73b71fa2f434c3f48ae431857ba25951563b4073f033189d05e",
+     "sha256_lane_sources": "83dc18fb0138900f63a584d6c29353d50903890525e0529f0de9b6c812c51384"
+    },
+    "chem/module_cbmz_rodas3_solver.F": {
+     "sha256_pin": "361351d51bb94c8fe8f69ea609726892393cd1a43b2e55228477da67eaee7da3",
+     "sha256_v4.8.1": "361351d51bb94c8fe8f69ea609726892393cd1a43b2e55228477da67eaee7da3",
+     "sha256_lane_sources": "398e4464aab1d3453787b23b25a31d52ee4978b248ac1858dbcc6335626bcca8"
+    },
+    "chem/module_cbmz_rodas_prep.F": {
+     "sha256_pin": "fe793bb5f5cb700cfc8f1b00110113cce7dec9baf555a1be46dad80a42059c0b",
+     "sha256_v4.8.1": "fe793bb5f5cb700cfc8f1b00110113cce7dec9baf555a1be46dad80a42059c0b",
+     "sha256_lane_sources": "9fa00ea18861e974774231bda2cd5a6cb09b0eb434baa01006e192ae12037a5e"
+    },
+    "chem/module_chem_cup.F": {
+     "sha256_pin": "a213439dbe432ca8edb55795630a859ecba096a30b265db3daf9cac78f1c385a",
+     "sha256_v4.8.1": "a213439dbe432ca8edb55795630a859ecba096a30b265db3daf9cac78f1c385a",
+     "sha256_lane_sources": "8b5a3a20d518aab1ce5f9c9719c22c8f2d5542caa4c1770e0525df16c8b151a1"
+    },
+    "chem/module_chem_plumerise_scalar.F": {
+     "sha256_pin": "57d2cc62bf87c3aa7d7d423731b9dad956dc33ca06a3ddf2b973b2133b3b8633",
+     "sha256_v4.8.1": "57d2cc62bf87c3aa7d7d423731b9dad956dc33ca06a3ddf2b973b2133b3b8633",
+     "sha256_lane_sources": "800c6015e9be32797cf6331f2ffd981bd408fe1d1139c3825fdc50a777743c4b"
+    },
+    "chem/module_chem_utilities.F": {
+     "sha256_pin": "709734e5fe2adab580b9310430202fe672a4001483e910f7650a225e625b44a5",
+     "sha256_v4.8.1": "f41a89cd0e6aaf9e4f7649cd6f244b97a999684f47e88808c5973d4d0f70367a",
+     "sha256_lane_sources": "481254c9fd09d09f93aeb16405bb921a81d339cf8d64678d9ff152f67c9d2838",
+     "delta": {
+      "changed": [
+       "chem_prep"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C4"
+     ]
+    },
+    "chem/module_cmu_bulkaqchem.F": {
+     "sha256_pin": "0a99f1c42a4422a123f6ec9ab0fab44d86a8abf24eb8bd9f3046457b15e1d2c9",
+     "sha256_v4.8.1": "0a99f1c42a4422a123f6ec9ab0fab44d86a8abf24eb8bd9f3046457b15e1d2c9",
+     "sha256_lane_sources": "4e6d28982d5c730ab369fb4cd1aa2422d9f997c7935ec2f9b381e0404ef23513"
+    },
+    "chem/module_cmu_dvode_solver.F": {
+     "sha256_pin": "999b70f46a6a906a6e1542d72d0fd98d9e8d44aa822f6efc98fc12b63c988f63",
+     "sha256_v4.8.1": "999b70f46a6a906a6e1542d72d0fd98d9e8d44aa822f6efc98fc12b63c988f63",
+     "sha256_lane_sources": "90745b34bbb415856b1a689c1ac400bf2819020ab46cd5b6f5cdd96984075401"
+    },
+    "chem/module_ctrans_grell.F": {
+     "sha256_pin": "31041f787843dd87467f3220b8170808ddf8c9a872470e6a1bf2cb0777af0323",
+     "sha256_v4.8.1": "aae238778187ce8f92d9b15d2e924ba1d4a251c3174e839e40942ef6b6acff6c",
+     "sha256_lane_sources": "642002b6cb95769925fbd04df740a04396618683d6d91ab75555034d77241cdb",
+     "delta": {
+      "changed": [
+       "cup_up_tracer",
+       "grelldrvct"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "C6"
+     ]
+    },
+    "chem/module_data_ISRPIA.F": {
+     "sha256_pin": "28e3b664170194226779bab02bb884668e3ae14e9e3313ffda7b17c7379a351e",
+     "sha256_v4.8.1": "28e3b664170194226779bab02bb884668e3ae14e9e3313ffda7b17c7379a351e",
+     "sha256_lane_sources": "9a8eedf2931e254f95dc4d44690846aa969937747e72199bec659d452a1d11c0"
+    },
+    "chem/module_data_cbmz.F": {
+     "sha256_pin": "06ce4e942e90f7fdd813afbc5dd7fc65d7bf26569d540a2bb960cf7bb2fa062a",
+     "sha256_v4.8.1": "06ce4e942e90f7fdd813afbc5dd7fc65d7bf26569d540a2bb960cf7bb2fa062a",
+     "sha256_lane_sources": "34bea0e68f4bd21934e5863f6efb4b5451420e9fee7d5c4e7786954ca0156906"
+    },
+    "chem/module_data_cmu_bulkaqchem.F": {
+     "sha256_pin": "6e255da9df4a7dbfe76e57a6853bf7a85eff362f2f2d63c10877e57e7d27a855",
+     "sha256_v4.8.1": "6e255da9df4a7dbfe76e57a6853bf7a85eff362f2f2d63c10877e57e7d27a855",
+     "sha256_lane_sources": "aac91efcef6117f8fc480ac665675982766a3e43f060f58a2ab4943d44911864"
+    },
+    "chem/module_data_gocart_seas.F": {
+     "sha256_pin": "26699ba06e3d12234f31ec64df4f19cfced3cf1df1b27fa35b2c6ca5a5b4c69d",
+     "sha256_v4.8.1": "26699ba06e3d12234f31ec64df4f19cfced3cf1df1b27fa35b2c6ca5a5b4c69d",
+     "sha256_lane_sources": "d7288531253596075ab0703448b164a083fb943802655adf924cc62feb078cf0"
+    },
+    "chem/module_data_gocartchem.F": {
+     "sha256_pin": "9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a",
+     "sha256_v4.8.1": "9e66dfe27952d72d499c6fbbcb4a82fa0606fd5275216389249d927c64f36e9a",
+     "sha256_lane_sources": "efc13a98a4899babee8cf420b23ffb9bc4de8049426bc78d85a7fb2ed3b2b3c2"
+    },
+    "chem/module_data_isrpia_asrc.F": {
+     "sha256_pin": "96044f2c69f545b6498e088a0dd5c089e135e57e9e8d672a62831e313c76f3ce",
+     "sha256_v4.8.1": "96044f2c69f545b6498e088a0dd5c089e135e57e9e8d672a62831e313c76f3ce",
+     "sha256_lane_sources": "91213494c93edf8fe0109fc472a3f8ca32aae1aea6fefca74b080db2431a76f0"
+    },
+    "chem/module_data_isrpia_caseg.F": {
+     "sha256_pin": "dacf6b0f3a4a7a799a0a21dd84d28d15b12d53c72ced6c7207e21f24c7415fce",
+     "sha256_v4.8.1": "dacf6b0f3a4a7a799a0a21dd84d28d15b12d53c72ced6c7207e21f24c7415fce",
+     "sha256_lane_sources": "53f9d64d24fad1293f3026fee2890c50330e5d3484469d691676d66b4ba7d023"
+    },
+    "chem/module_data_isrpia_casej.F": {
+     "sha256_pin": "f28846fabfd845b272ac069b50226b4fc5e09b8c24dff9b82b8535c6c1f4a35f",
+     "sha256_v4.8.1": "f28846fabfd845b272ac069b50226b4fc5e09b8c24dff9b82b8535c6c1f4a35f",
+     "sha256_lane_sources": "f9b5a1317cf43a00d31ca21dbbc82177ac36c4ecfd783b061f19e70dac71f4ba"
+    },
+    "chem/module_data_isrpia_data.F": {
+     "sha256_pin": "a5a28d853053b5c18f0493662d968cf641d16c2d8f67bb55560309553ceabb47",
+     "sha256_v4.8.1": "a5a28d853053b5c18f0493662d968cf641d16c2d8f67bb55560309553ceabb47",
+     "sha256_lane_sources": "4fac3fb5ca50b24bf0efc008ecd9f0e55c639e04c98d743097259f4d5d49174e"
+    },
+    "chem/module_data_isrpia_expnc.F": {
+     "sha256_pin": "4f3468169fecefe010f9c7124f01f62b56c292c37a0d810f125a66e24441447e",
+     "sha256_v4.8.1": "4f3468169fecefe010f9c7124f01f62b56c292c37a0d810f125a66e24441447e",
+     "sha256_lane_sources": "d4ddbba7154f7c79779a9e5010c195927c82e1f9ed5df2a98b4a7f1b2eb38a5c"
+    },
+    "chem/module_data_isrpia_kmc198.F": {
+     "sha256_pin": "732a69c3f129eeab0a4194f0966e9b2a901d1f48d8923ea6e519841c97e78a95",
+     "sha256_v4.8.1": "732a69c3f129eeab0a4194f0966e9b2a901d1f48d8923ea6e519841c97e78a95",
+     "sha256_lane_sources": "b66e128fe50e62a49085dd141f61a0a9e1260166891803a5fc8b1bf27f530f5b"
+    },
+    "chem/module_data_isrpia_kmc223.F": {
+     "sha256_pin": "c39ea604631d281ffb6087875ac4ab256b9a923ab4b60cb4eb930a46b2c96ca8",
+     "sha256_v4.8.1": "c39ea604631d281ffb6087875ac4ab256b9a923ab4b60cb4eb930a46b2c96ca8",
+     "sha256_lane_sources": "a85883e0eadc59dec2a7127a09723aec1f8f4f364bdd1b81fdaa6eb3f596375f"
+    },
+    "chem/module_data_isrpia_kmc248.F": {
+     "sha256_pin": "602b6ad27ff588b061a1adbd1033c295d0e164c51ddf2e0d3704dc5a80534ff5",
+     "sha256_v4.8.1": "602b6ad27ff588b061a1adbd1033c295d0e164c51ddf2e0d3704dc5a80534ff5",
+     "sha256_lane_sources": "d3b029b2c743e8a7b1824e41b565c926d2839e35a406eae61a0b3bb7d8ca2bc5"
+    },
+    "chem/module_data_isrpia_kmc273.F": {
+     "sha256_pin": "b77820f33541a39597be459eeb371f17f76ad3d7843fc846ab60af35d65d3826",
+     "sha256_v4.8.1": "b77820f33541a39597be459eeb371f17f76ad3d7843fc846ab60af35d65d3826",
+     "sha256_lane_sources": "1148661497bb7a529e059a701834aeb80f3c2a6a78e8e81940ba8d65d5fc0954"
+    },
+    "chem/module_data_isrpia_kmc298.F": {
+     "sha256_pin": "4991a62817e4e94c4f3281e26f5be6e14ac2805f560dfc6037fb22f7b2addcca",
+     "sha256_v4.8.1": "4991a62817e4e94c4f3281e26f5be6e14ac2805f560dfc6037fb22f7b2addcca",
+     "sha256_lane_sources": "f1ff4229b7c3b8149cb5c34232582b3ade1a68e018f301b5ae87e74551c4cf10"
+    },
+    "chem/module_data_isrpia_kmc323.F": {
+     "sha256_pin": "5504e6c863c4c41118693b76f8c120c206bc9d75c615b2cce0c74d85a119a414",
+     "sha256_v4.8.1": "5504e6c863c4c41118693b76f8c120c206bc9d75c615b2cce0c74d85a119a414",
+     "sha256_lane_sources": "bcedd3d26583098d06a38897388f78fd73965be21fef73cf7816d466565779fb"
+    },
+    "chem/module_data_isrpia_solut.F": {
+     "sha256_pin": "266194fce465619cedb72a323779f13c6272e858dbbda92990f914862766d480",
+     "sha256_v4.8.1": "266194fce465619cedb72a323779f13c6272e858dbbda92990f914862766d480",
+     "sha256_lane_sources": "9ffd69631702360d5d14be8e1ff5cbe95a91807d5f7e211414edf29f3283ef97"
+    },
+    "chem/module_data_megan2.F": {
+     "sha256_pin": "29736744c7c27b832f2d568a807ffce539b8e3a9a7814ee160eac7c3eb43217a",
+     "sha256_v4.8.1": "29736744c7c27b832f2d568a807ffce539b8e3a9a7814ee160eac7c3eb43217a",
+     "sha256_lane_sources": "bb5c994a3f029b218e9ec71bae2f17645320e138c16c18513f816e1d6329a339"
+    },
+    "chem/module_data_mgn2mech.F": {
+     "sha256_pin": "489f064fdf827aa89fac649cbcf7dc77075eb4e5593ec176e811bf0ff5e63348",
+     "sha256_v4.8.1": "489f064fdf827aa89fac649cbcf7dc77075eb4e5593ec176e811bf0ff5e63348",
+     "sha256_lane_sources": "dbf90d65e63d9f8ef5b8885ccde383643f8f3f88a2f21772d903d9a53f96d975"
+    },
+    "chem/module_data_mosaic_aero.F": {
+     "sha256_pin": "cc7c84d09bfab6bb84abb6cc2c1b6bb82b18786224f7c83e547c173a6d369482",
+     "sha256_v4.8.1": "cc7c84d09bfab6bb84abb6cc2c1b6bb82b18786224f7c83e547c173a6d369482",
+     "sha256_lane_sources": "6cee1ac82de347869ea36b423b4c7bf1285b0bc15962bae27bbb1f72afc24614"
+    },
+    "chem/module_data_mosaic_asect.F": {
+     "sha256_pin": "22e44c37aa46e390f3ae0159efcef822876de5ff43b32c5e2131c54b07260f73",
+     "sha256_v4.8.1": "22e44c37aa46e390f3ae0159efcef822876de5ff43b32c5e2131c54b07260f73",
+     "sha256_lane_sources": "55850415d1d357f350bf975fb9a860744e19a2fb3330ded310987279c1d4169f"
+    },
+    "chem/module_data_mosaic_asecthp.F": {
+     "sha256_pin": "8c1e3800a156244e772a1c5e04c823dd03700b1179062a435ebcb4f0d6f2902d",
+     "sha256_v4.8.1": "8c1e3800a156244e772a1c5e04c823dd03700b1179062a435ebcb4f0d6f2902d",
+     "sha256_lane_sources": "8dace5317436ee51395b721b9fe3a8ecb8b880d45d3204468dc88bb51e67ba0c"
+    },
+    "chem/module_data_mosaic_boxmod.F": {
+     "sha256_pin": "806b48ffde3f2519c0205e5647c7d4c99853246512f9d71f97df57b34b4e2ec9",
+     "sha256_v4.8.1": "806b48ffde3f2519c0205e5647c7d4c99853246512f9d71f97df57b34b4e2ec9",
+     "sha256_lane_sources": "5343d730a28e36592cf46cbdd9a2a758161fe242638ca3c1f137159c2e7d0023"
+    },
+    "chem/module_data_mosaic_constants.F": {
+     "sha256_pin": "17a6a749a1a2172103b85157d46f68a6d98f0898e410fb8566c8c5ee1c109d29",
+     "sha256_v4.8.1": "17a6a749a1a2172103b85157d46f68a6d98f0898e410fb8566c8c5ee1c109d29",
+     "sha256_lane_sources": "2c60e6508d4e620d64c045d03222177c5cbabb12cdaad4a442b19aa6ce1bd7ec"
+    },
+    "chem/module_data_mosaic_kind.F": {
+     "sha256_pin": "7d7994a970baadaf8617af1838d5a069c6f6602230fa61af3f8b43fc6346ab7b",
+     "sha256_v4.8.1": "7d7994a970baadaf8617af1838d5a069c6f6602230fa61af3f8b43fc6346ab7b",
+     "sha256_lane_sources": "253088835a09f04ad3d01794f32c55172bd7b5a4420f98d7b09b9bd953f1124c"
+    },
+    "chem/module_data_mosaic_main.F": {
+     "sha256_pin": "2455f231354f671094b3d1185a51994f4e9062b847a7216b98c3c77f234c0fa2",
+     "sha256_v4.8.1": "2455f231354f671094b3d1185a51994f4e9062b847a7216b98c3c77f234c0fa2",
+     "sha256_lane_sources": "268b5095ef4c7028f09740ee75359bf0c96e4fee85db5d8ab95793308a50172a"
+    },
+    "chem/module_data_mosaic_other.F": {
+     "sha256_pin": "0d909df9da383405f0f211744970299efa8c0c20ec6cf310e466bd6cf4b7946c",
+     "sha256_v4.8.1": "0d909df9da383405f0f211744970299efa8c0c20ec6cf310e466bd6cf4b7946c",
+     "sha256_lane_sources": "17c8c47843b193a9bdd28a5086d03fb1e7a1da2d988003bc5e43bb10e5e5c029"
+    },
+    "chem/module_data_mosaic_therm.F": {
+     "sha256_pin": "114ffef752ba45c1b13d70e72453f08547ab026eceb92073a71117c75076c002",
+     "sha256_v4.8.1": "114ffef752ba45c1b13d70e72453f08547ab026eceb92073a71117c75076c002",
+     "sha256_lane_sources": "9bf36da057ff6f69e98eb2013c51ac7cecfb65fc37afb031a0f578ad98ea228a"
+    },
+    "chem/module_data_radm2.F": {
+     "sha256_pin": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f",
+     "sha256_v4.8.1": "101beef4c417aa35e4526081aa016be60f2ef777cf5b0d574006ce2d041c723f",
+     "sha256_lane_sources": "4e5d1c9cc2a23057f3a91631bd28626c960539387b9afe7c4aad19725b9d9e4b"
+    },
+    "chem/module_data_rrtmgaeropt.F": {
+     "sha256_pin": "fe3766c67ac0761c8387affb242de48b5f97d6a7f799fe8e1eef1d1d5876cc3a",
+     "sha256_v4.8.1": "fe3766c67ac0761c8387affb242de48b5f97d6a7f799fe8e1eef1d1d5876cc3a",
+     "sha256_lane_sources": "5afcfa5d26e3d40c42be20253d7f1d3b88cf0b279e5f87d164912bff8b792b5e"
+    },
+    "chem/module_data_soa_vbs.F": {
+     "sha256_pin": "f10bd4fed7d22d436462aca7cd3eaeff691d3b31e1b1e54712177158b9ba679a",
+     "sha256_v4.8.1": "f10bd4fed7d22d436462aca7cd3eaeff691d3b31e1b1e54712177158b9ba679a",
+     "sha256_lane_sources": "fc6a76543d0d88f92aed4553ee2c73abde6a3d5500a7614424df756b8adb2845"
+    },
+    "chem/module_data_soa_vbs_het.F": {
+     "sha256_pin": "c06cff6e6fe115447fb6efb85847b75affde7ab134ba49f380ed5082e21dd977",
+     "sha256_v4.8.1": "c06cff6e6fe115447fb6efb85847b75affde7ab134ba49f380ed5082e21dd977",
+     "sha256_lane_sources": "08fa773429f273fba9688b62634941d4eb92b8f9dd13f0be108de293c829c072"
+    },
+    "chem/module_data_sorgam.F": {
+     "sha256_pin": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b",
+     "sha256_v4.8.1": "51ab49d24e570f5565fbc0cb137df566e6403205d885fc7c1fae8999ca010b9b",
+     "sha256_lane_sources": "67ffc5b574ad6994e572890aefa3b9069843af5e4b08fd68583437baf4300709"
+    },
+    "chem/module_data_sorgam_vbs.F": {
+     "sha256_pin": "2c31239822c660912a5813170a303e3c0797e9f5797e571c865623c3bd3c4535",
+     "sha256_v4.8.1": "2c31239822c660912a5813170a303e3c0797e9f5797e571c865623c3bd3c4535",
+     "sha256_lane_sources": "a4199b3a9ac29c717202799d2c548a8465eb081a5ac2202a0bdb9237a22768e0"
+    },
+    "chem/module_data_uoc_wd.F": {
+     "sha256_pin": "cee3179a13275a5b19cfb62c04b0d233589856fcc233651a2435b4423ecd6cc5",
+     "sha256_v4.8.1": "cee3179a13275a5b19cfb62c04b0d233589856fcc233651a2435b4423ecd6cc5",
+     "sha256_lane_sources": "5dd5f4c7826a0410993e361318258a8585ba9f8b37990fe16c166bf59e6d3b1d"
+    },
+    "chem/module_dep_simple.F": {
+     "sha256_pin": "063b72f585f6b48b7e487408431a0d2c80cf2109b4bed2c5efde7d01f1aeb811",
+     "sha256_v4.8.1": "063b72f585f6b48b7e487408431a0d2c80cf2109b4bed2c5efde7d01f1aeb811",
+     "sha256_lane_sources": "cc6539387999e2d2e56c3038ae8cf1d865813658b77c822e4002d6477b438894"
+    },
+    "chem/module_dust_load.F": {
+     "sha256_pin": "f7d1a0ba5a5e773073123d999567284afee7d4e3cf784c2e02179080f35b2599",
+     "sha256_v4.8.1": "f7d1a0ba5a5e773073123d999567284afee7d4e3cf784c2e02179080f35b2599",
+     "sha256_lane_sources": "1ee421ddc707865689ba2e675b6c490b5c681dc337b1584ee52708669a8f56a4"
+    },
+    "chem/module_emissions_anthropogenics.F": {
+     "sha256_pin": "ec7ff5bfa293993301a84d72f3763c5c3f9a32b5981fd2db1f6bd31834cb5862",
+     "sha256_v4.8.1": "29b83521a9f20261d847e5aaaf54549c5e1f14bd1fcb6aa5ea4304d80f7684f6",
+     "sha256_lane_sources": "e285170c692e9b680e586a5fd7b7644159c0aff96afc2deb8d16866a02954403",
+     "delta": {
+      "changed": [
+       "add_anthropogenics"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/module_fastj_data.F": {
+     "sha256_pin": "2b284cb046c939bea85cb83633138ae0ad39610a3e47f5295a69fdb789bccbfb",
+     "sha256_v4.8.1": "2b284cb046c939bea85cb83633138ae0ad39610a3e47f5295a69fdb789bccbfb",
+     "sha256_lane_sources": "eeb19447a6ea6447345cd6bd70f073e31bae6ef8857b0fccf7530eb6d51113c6"
+    },
+    "chem/module_fastj_mie.F": {
+     "sha256_pin": "57809413e398642cbd78a4e33bf06ebda91d78c54c625a4b50176c49ce83971a",
+     "sha256_v4.8.1": "57809413e398642cbd78a4e33bf06ebda91d78c54c625a4b50176c49ce83971a",
+     "sha256_lane_sources": "b48bee411ea8cb89d372815fa12ec034697b37ff9e40eb8d443d8e0e731a84e4"
+    },
+    "chem/module_ftuv_driver.F": {
+     "sha256_pin": "d1d7bc05dce435604af9ded4eefb1ba3d1a63024f37a9d61536a11ce066c48a6",
+     "sha256_v4.8.1": "d1d7bc05dce435604af9ded4eefb1ba3d1a63024f37a9d61536a11ce066c48a6",
+     "sha256_lane_sources": "50eeb861516c47d6afc6fd62df375d7e76b1729c0f962a7e3d83f5d15d8ba16f"
+    },
+    "chem/module_ftuv_subs.F": {
+     "sha256_pin": "22ae3b0d291b256d3a5fca70d59d3a53b0975bfa5bdb5a61dfa9c2365bf04940",
+     "sha256_v4.8.1": "22ae3b0d291b256d3a5fca70d59d3a53b0975bfa5bdb5a61dfa9c2365bf04940",
+     "sha256_lane_sources": "d9e6a781ef25f21f7f9ab9813509758fd452afa6853a5ab6e6e9d614eebe4689"
+    },
+    "chem/module_ghg_fluxes.F": {
+     "sha256_pin": "ead28049b5f82170a166b371ef45a37aaeed12deb1025d6eacf2f5524d221496",
+     "sha256_v4.8.1": "ead28049b5f82170a166b371ef45a37aaeed12deb1025d6eacf2f5524d221496",
+     "sha256_lane_sources": "a78cccff6cd8a21fe7b4a34cf07369b5fe5c365ce1a874c0dba546c25b00f7f2"
+    },
+    "chem/module_gocart_aerosols.F": {
+     "sha256_pin": "6c6a985876b03bdcfb7a4a7bcbef9f91e4105d8cba19d587c5a625ff3bddfac8",
+     "sha256_v4.8.1": "6c6a985876b03bdcfb7a4a7bcbef9f91e4105d8cba19d587c5a625ff3bddfac8",
+     "sha256_lane_sources": "3f810ea786d3c8fe99b839e858b31f254b0a6c33ef6087be8ddf3765a3c81143"
+    },
+    "chem/module_gocart_chem.F": {
+     "sha256_pin": "5d26621f47f95c0c64c155c29c45e85296fdfe37631623e11c57b45e709356a4",
+     "sha256_v4.8.1": "5d26621f47f95c0c64c155c29c45e85296fdfe37631623e11c57b45e709356a4",
+     "sha256_lane_sources": "8d1e10e4df059e68b192510014b83ccb8edfd848625e5f8e7c882cd38c704441"
+    },
+    "chem/module_gocart_dmsemis.F": {
+     "sha256_pin": "ab9be4dc4db10bdfc8eb3fb57fe48272470de59bd85964faffde7d07fa0c774d",
+     "sha256_v4.8.1": "ab9be4dc4db10bdfc8eb3fb57fe48272470de59bd85964faffde7d07fa0c774d",
+     "sha256_lane_sources": "2d34d91c421a3e7a066ddb4a0c390f7ac819f6c95eeab7dc030f9c9638dbc777"
+    },
+    "chem/module_gocart_drydep.F": {
+     "sha256_pin": "8bd2fbe3e43eb4d6c56db35d9b2493f33768aa793535589ab1d2cad83fbe7dc2",
+     "sha256_v4.8.1": "8bd2fbe3e43eb4d6c56db35d9b2493f33768aa793535589ab1d2cad83fbe7dc2",
+     "sha256_lane_sources": "e8264b6cb243120dbe891b500cce68b47778a796ec54073ff434eb3c9fdd7935"
+    },
+    "chem/module_gocart_dust.F": {
+     "sha256_pin": "df481177ab95ca91bf1155abf9690ade1b12c0a329d8a3914b48459c0c496fcb",
+     "sha256_v4.8.1": "df481177ab95ca91bf1155abf9690ade1b12c0a329d8a3914b48459c0c496fcb",
+     "sha256_lane_sources": "1192e6228d7f8066a60138bda012c6e34956fd09d60bc46b802aec2d4f349987"
+    },
+    "chem/module_gocart_dust_afwa.F": {
+     "sha256_pin": "54f9fd0655848cc1f1a18b8abb164733edd56b8a3c539c63281d5f0e20c672fb",
+     "sha256_v4.8.1": "54f9fd0655848cc1f1a18b8abb164733edd56b8a3c539c63281d5f0e20c672fb",
+     "sha256_lane_sources": "71f0640f4a4634d3516c4b1c8f8dbc3c45c9d9e6aab7b92b203668c88071aabb"
+    },
+    "chem/module_gocart_seasalt.F": {
+     "sha256_pin": "9c5006a6a81810e193661dba2744837802515c283f169c63736fcc7ae419963a",
+     "sha256_v4.8.1": "9c5006a6a81810e193661dba2744837802515c283f169c63736fcc7ae419963a",
+     "sha256_lane_sources": "b697f7f38b1b3ffb5d4666a1233c3ffb32ed9003dc44edb6165197aeb1cd7046"
+    },
+    "chem/module_gocart_settling.F": {
+     "sha256_pin": "9ace253845fc3e4ac0534a7984584d54a47fffababe82220cb0c78865ff6b9f0",
+     "sha256_v4.8.1": "9ace253845fc3e4ac0534a7984584d54a47fffababe82220cb0c78865ff6b9f0",
+     "sha256_lane_sources": "28e8a7509e3ffa3782accbc912952eed45cdab60b1e9de8bbe230473106f0e0d"
+    },
+    "chem/module_gocart_so2so4.F": {
+     "sha256_pin": "505e7a834873211dd0905238646008ac75378c6e620011c27510fbbe52a0364e",
+     "sha256_v4.8.1": "505e7a834873211dd0905238646008ac75378c6e620011c27510fbbe52a0364e",
+     "sha256_lane_sources": "3861bcb4e87c094dcfaa8ac517f109775307fc466364c8e03169655c16a50894"
+    },
+    "chem/module_hetn2o5.F": {
+     "sha256_pin": "c8fe7303c3a529452f3837516ca5d376880f8a5f73a2cc9511c29c07568309e3",
+     "sha256_v4.8.1": "c8fe7303c3a529452f3837516ca5d376880f8a5f73a2cc9511c29c07568309e3",
+     "sha256_lane_sources": "cd580f5822d52e7cda61588f24fa4e36ba07a900b019d7647ea838ecd6cf8707"
+    },
+    "chem/module_input_chem_bioemiss.F": {
+     "sha256_pin": "bea4a4871a5d33936e0cbcf1f93fb3fa22f09a8541f99043c63b51b830609306",
+     "sha256_v4.8.1": "bea4a4871a5d33936e0cbcf1f93fb3fa22f09a8541f99043c63b51b830609306",
+     "sha256_lane_sources": "d51c192cf3d6aac0a25ec3eae66f263e851a08b0be2f1ccc64d860ebb0e2e9d8"
+    },
+    "chem/module_input_chem_data.F": {
+     "sha256_pin": "4b65cc83a531df5085668ec0c3bcd5b2af9fed3f6d802b18276dcbb233f00ed0",
+     "sha256_v4.8.1": "4b65cc83a531df5085668ec0c3bcd5b2af9fed3f6d802b18276dcbb233f00ed0",
+     "sha256_lane_sources": "9254fff5417da412c8cec6900ed46a5b4d5eb8c2fa53a3097285ed683bcac804"
+    },
+    "chem/module_input_dust_errosion.F": {
+     "sha256_pin": "51b4c8daa4980c049a479c7689e74340befbe46afe6562af8119684abebf4df4",
+     "sha256_v4.8.1": "51b4c8daa4980c049a479c7689e74340befbe46afe6562af8119684abebf4df4",
+     "sha256_lane_sources": "e3aa909e026056bfd04dee48fcce716d78cd66181d2ece18839e919d68d2ad1f"
+    },
+    "chem/module_input_gocart_dms.F": {
+     "sha256_pin": "5788239ed482dcea3a8540e00993852ba2c1201199af2aabc6ec85e323a6cf39",
+     "sha256_v4.8.1": "5788239ed482dcea3a8540e00993852ba2c1201199af2aabc6ec85e323a6cf39",
+     "sha256_lane_sources": "b2d558ef36d05396fe8ed2581df0dcc0387663bc65e112705094b94afd5beb85"
+    },
+    "chem/module_input_tracer.F": {
+     "sha256_pin": "a94270b1bb0dc918a24cc3f3f522b207549604bc8351229714920cd911b65333",
+     "sha256_v4.8.1": "a94270b1bb0dc918a24cc3f3f522b207549604bc8351229714920cd911b65333",
+     "sha256_lane_sources": "4d0fd19c79a966fc2c0150db5cecc6a7d5b22f5024637ea1ab68bc1fa88bddb6"
+    },
+    "chem/module_input_tracer_data.F": {
+     "sha256_pin": "dd78d645ad0b6647a5bb6f5b272afbe64a593d2e769e89cf2af16bb11c1c6fe8",
+     "sha256_v4.8.1": "dd78d645ad0b6647a5bb6f5b272afbe64a593d2e769e89cf2af16bb11c1c6fe8",
+     "sha256_lane_sources": "e7ce291a4cee6d54f8c57df4aeee0d0448cb0bf58d38b47d510b41980cdf8102"
+    },
+    "chem/module_interpolate.F": {
+     "sha256_pin": "e271680daf9b5935507ab908009d00b13d86d4e97d70df48c2aa73a3d434a2c4",
+     "sha256_v4.8.1": "e271680daf9b5935507ab908009d00b13d86d4e97d70df48c2aa73a3d434a2c4",
+     "sha256_lane_sources": "a8d6d67f70b38305d1ce6ed35572fa243d3e459e023a2b708d86155a0ff1c7be"
+    },
+    "chem/module_isocom.F": {
+     "sha256_pin": "543b77f8a03e1657c13acc495bcc2e4447e5a6867c89a691fdb2aa70bf8361bd",
+     "sha256_v4.8.1": "543b77f8a03e1657c13acc495bcc2e4447e5a6867c89a691fdb2aa70bf8361bd",
+     "sha256_lane_sources": "d364970c1d2a1503a7d4c362deb2272ff76802740ce0d097494c21ba44671ba6"
+    },
+    "chem/module_isofwd.F": {
+     "sha256_pin": "dfbd6e31f3911b70793b795c0400cec4798b35c27e5f8ca3ecce21f386d4b5a5",
+     "sha256_v4.8.1": "dfbd6e31f3911b70793b795c0400cec4798b35c27e5f8ca3ecce21f386d4b5a5",
+     "sha256_lane_sources": "d2d442f077f851e8745ec1bb83b9c484b12d534630c8d0208a6a89a265749dcd"
+    },
+    "chem/module_isorev.F": {
+     "sha256_pin": "2b935c6ba163c7c6a5d609f9104fccfc28ff120889fd8a5d2da963e0b3f8a9e9",
+     "sha256_v4.8.1": "2b935c6ba163c7c6a5d609f9104fccfc28ff120889fd8a5d2da963e0b3f8a9e9",
+     "sha256_lane_sources": "ab00993fa51b40d774a8432bf88ece0aec9b83bda9947ce0e5e6891614486f04"
+    },
+    "chem/module_isrpia.F": {
+     "sha256_pin": "67e60a5b246c2ac48bacc3803f70b48409f6b50ac3a604beca9e62ce798c44f8",
+     "sha256_v4.8.1": "67e60a5b246c2ac48bacc3803f70b48409f6b50ac3a604beca9e62ce798c44f8",
+     "sha256_lane_sources": "fb49996167ec9446147e5783a8f6e48c2ea9d198e08421cf358374808c2b2163"
+    },
+    "chem/module_isrpia_inc.F": {
+     "sha256_pin": "c8586503adee283b723ff810287525470062f5b4f163fc046443030bfe2d36f5",
+     "sha256_v4.8.1": "c8586503adee283b723ff810287525470062f5b4f163fc046443030bfe2d36f5",
+     "sha256_lane_sources": "8529244a3a102a618c6f5895cb59134c57bd41cae0df25d80f50db2b0d815a71"
+    },
+    "chem/module_lightning_nox_decaria.F": {
+     "sha256_pin": "2598d9cc4ee6f5ee2d191f77ecbec362377fba7f63411b8169923d9ed5e941b1",
+     "sha256_v4.8.1": "2598d9cc4ee6f5ee2d191f77ecbec362377fba7f63411b8169923d9ed5e941b1",
+     "sha256_lane_sources": "8046e3a34585858343bad550e5e85be713a1074f265d6460a586e5cc549438a6"
+    },
+    "chem/module_lightning_nox_driver.F": {
+     "sha256_pin": "4dd425d5a92ca6bede244947fe106866d55db78db3af0ad2a08107577c1d360e",
+     "sha256_v4.8.1": "4dd425d5a92ca6bede244947fe106866d55db78db3af0ad2a08107577c1d360e",
+     "sha256_lane_sources": "41ccfbd0f97adf2c2f92d3db4f62704eb19f4ae2595cc4951cc852cf8edd9db5"
+    },
+    "chem/module_lightning_nox_ott.F": {
+     "sha256_pin": "391938255e2d505cb99e0028d37b5a4c0c073d9a05c18c3d9fe95f09623e4089",
+     "sha256_v4.8.1": "391938255e2d505cb99e0028d37b5a4c0c073d9a05c18c3d9fe95f09623e4089",
+     "sha256_lane_sources": "ca52fa9f05d812098969b96b4413c95eb5b291145701a4c9b9d6519f2d28e418"
+    },
+    "chem/module_mixactivate_wrappers.F": {
+     "sha256_pin": "2cd2feeab521c3afc38ad553f3ef5ee009e5691d0ec1b0efb692573e2905a280",
+     "sha256_v4.8.1": "2cd2feeab521c3afc38ad553f3ef5ee009e5691d0ec1b0efb692573e2905a280",
+     "sha256_lane_sources": "f0d01175eda5efefc53f04d5c3165379cf25b2c97357a1d7cb7a9890ec873f5b"
+    },
+    "chem/module_mosaic2_driver.F": {
+     "sha256_pin": "ea97468676977971c5d17fb971f332709ce02596a445a05574358e97aa78d8b1",
+     "sha256_v4.8.1": "ea97468676977971c5d17fb971f332709ce02596a445a05574358e97aa78d8b1",
+     "sha256_lane_sources": "40a15ba85f4525b18bb46a0eb7aa98dca6343b06c2c2a2a7d4d8414ee9fc873e"
+    },
+    "chem/module_mosaic_addemiss.F": {
+     "sha256_pin": "0e917fd8547d36057904aad2714317e976421ea0bce7c92ab2975425a812f38c",
+     "sha256_v4.8.1": "245c62e6c9fd0696c3e868ce6fd91414936b235ca3f96d79809b5ebda316f2ae",
+     "sha256_lane_sources": "db6fab52e75b7fabac6cafbcf605dd5fcf46c36e382155b52cfef008a99f3433",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/module_mosaic_aerchem_intr.F": {
+     "sha256_pin": "751470c91631aa9d622deeb1db55c8aafd0d10cd747dc8510c446f2d7c1ab2b5",
+     "sha256_v4.8.1": "751470c91631aa9d622deeb1db55c8aafd0d10cd747dc8510c446f2d7c1ab2b5",
+     "sha256_lane_sources": "b95e0b2f24693ccf4b6586ad869a08f3778d2e8ff0bafe56e740454f49e15cbd"
+    },
+    "chem/module_mosaic_aerdynam_intr.F": {
+     "sha256_pin": "8cb3f88b819667949badb731127d2baa41429b34b76ba1f7ac5cc545680740a7",
+     "sha256_v4.8.1": "8cb3f88b819667949badb731127d2baa41429b34b76ba1f7ac5cc545680740a7",
+     "sha256_lane_sources": "924fdb1554c9c7f3e4301f39bceefc42cbe3dd0de375ef25d38e3f2799318a8e"
+    },
+    "chem/module_mosaic_astem.F": {
+     "sha256_pin": "fcd43f387486ea7968a90fa783e2d58646eaa8a4317188de836262ccfb266cd7",
+     "sha256_v4.8.1": "fcd43f387486ea7968a90fa783e2d58646eaa8a4317188de836262ccfb266cd7",
+     "sha256_lane_sources": "cbdc37a6f71217193b4617bc244796466380ffee7e3381e31edd810e44945fb2"
+    },
+    "chem/module_mosaic_box_aerchem.F": {
+     "sha256_pin": "cbcec6fecf65426dc979ef581bb763186cd1c301d9903028065a6875b6aa8b64",
+     "sha256_v4.8.1": "cbcec6fecf65426dc979ef581bb763186cd1c301d9903028065a6875b6aa8b64",
+     "sha256_lane_sources": "e2d27adb90cd0a4536c8c26c177915024636dde5a49a2a028a96474d4f77e75e"
+    },
+    "chem/module_mosaic_cloudchem.F": {
+     "sha256_pin": "23e4a1d1c0c7762c5b435ea60b0a39fbf9606e0c9cbebb6becc75e07e0c5ebc1",
+     "sha256_v4.8.1": "23e4a1d1c0c7762c5b435ea60b0a39fbf9606e0c9cbebb6becc75e07e0c5ebc1",
+     "sha256_lane_sources": "9c0c84e21b797dc3ddea3f6dc67284dac02fd5f820d87747b5477e9786757d71"
+    },
+    "chem/module_mosaic_coag.F": {
+     "sha256_pin": "5fe29cd1f6dda4daa30bc1d3aa28834289749e91cc6f09f16fcbd2400b954d67",
+     "sha256_v4.8.1": "5fe29cd1f6dda4daa30bc1d3aa28834289749e91cc6f09f16fcbd2400b954d67",
+     "sha256_lane_sources": "7a938596469bd0069df618b9d1f0350933093a782d550851d81bca0797689cf5"
+    },
+    "chem/module_mosaic_coag1d.F": {
+     "sha256_pin": "8b95cfd4028c15de601871d4359c1fe531a3c028ff40550434825f1b317f278d",
+     "sha256_v4.8.1": "8b95cfd4028c15de601871d4359c1fe531a3c028ff40550434825f1b317f278d",
+     "sha256_lane_sources": "20935ed8d761307fa076a9a4d76ce815a60990702871d48da45fc5fde11591ec"
+    },
+    "chem/module_mosaic_coag3d.F": {
+     "sha256_pin": "6994b4f18b5c7cb7d433800856a3a86246ee24a90d752febeb2f55fb9f0f8298",
+     "sha256_v4.8.1": "6994b4f18b5c7cb7d433800856a3a86246ee24a90d752febeb2f55fb9f0f8298",
+     "sha256_lane_sources": "35811a557882f7fd9839da1c1159e0a6a8dcb798ff6abc53dacc5253b646babf"
+    },
+    "chem/module_mosaic_csuesat.F": {
+     "sha256_pin": "cecd7e9aee8ca9d7a24b5390b0a90c11db334603500c599370992e9f15a3cb9b",
+     "sha256_v4.8.1": "cecd7e9aee8ca9d7a24b5390b0a90c11db334603500c599370992e9f15a3cb9b",
+     "sha256_lane_sources": "077b26ff7144eaf82c83d567ba90a025a36dbfc2a237a69fd8b2c6f7b50222a3"
+    },
+    "chem/module_mosaic_driver.F": {
+     "sha256_pin": "77e197626e3ce04156aab4d52716b16aa019e2a4a94ae7960447af1052a02654",
+     "sha256_v4.8.1": "77e197626e3ce04156aab4d52716b16aa019e2a4a94ae7960447af1052a02654",
+     "sha256_lane_sources": "e94613af8f3b74dbbaa71fd1b4950a525125e55677de51b1d3c2aad42366d047"
+    },
+    "chem/module_mosaic_drydep.F": {
+     "sha256_pin": "5b0fbcf4d6eaea72b35307907340fab7b9adbcdc0ea9616c1fa3e1f00f7f02ae",
+     "sha256_v4.8.1": "5b0fbcf4d6eaea72b35307907340fab7b9adbcdc0ea9616c1fa3e1f00f7f02ae",
+     "sha256_lane_sources": "559f0aeddc2c4a859f12cdbea1d53fb4f6d08abc3258b940c0fcb171332ac4a4"
+    },
+    "chem/module_mosaic_ext.F": {
+     "sha256_pin": "07276bc1be41fc32a27223851b9db0d66e71bf8f25f7f9593fc2197b8730c928",
+     "sha256_v4.8.1": "07276bc1be41fc32a27223851b9db0d66e71bf8f25f7f9593fc2197b8730c928",
+     "sha256_lane_sources": "a888b025b7d8c2ba9d442164d4a1c3c20b53fa323d5043da5edf92701ed8e3c9"
+    },
+    "chem/module_mosaic_gly.F": {
+     "sha256_pin": "5b25af45bd194299114559164d14093bf0275d880c7a4b1b280a7d400ea72ce5",
+     "sha256_v4.8.1": "5b25af45bd194299114559164d14093bf0275d880c7a4b1b280a7d400ea72ce5",
+     "sha256_lane_sources": "8add1813b872760c6b327250a95a74709b68f26803eaf6bc5e99ea6e28e0bb69"
+    },
+    "chem/module_mosaic_init_aerpar.F": {
+     "sha256_pin": "466c62775dda06e74e7b90776406fbffe53302d57b60d5ba87902bd9b29b7313",
+     "sha256_v4.8.1": "466c62775dda06e74e7b90776406fbffe53302d57b60d5ba87902bd9b29b7313",
+     "sha256_lane_sources": "9c7825197caabe634377d21d492778141d52b113e226819cc54a066f06822b21"
+    },
+    "chem/module_mosaic_initmixrats.F": {
+     "sha256_pin": "4d33a1c3ab8c7dd843889470296255b579327efcdb79a7096f1a34777f0eecbb",
+     "sha256_v4.8.1": "4d33a1c3ab8c7dd843889470296255b579327efcdb79a7096f1a34777f0eecbb",
+     "sha256_lane_sources": "5f7913b017e257aefb5a7d9c010eceb8670da62eb5dbbc08d022e9daeb998cf5"
+    },
+    "chem/module_mosaic_lsode.F": {
+     "sha256_pin": "1ae1bfdd6c8c1b46201438cf3fb4c784f1fdcbd08629f91badda81e9907cf227",
+     "sha256_v4.8.1": "1ae1bfdd6c8c1b46201438cf3fb4c784f1fdcbd08629f91badda81e9907cf227",
+     "sha256_lane_sources": "04949fa3aa98b6084ac377356d402179b3a362408ac42620f0448f5cd069429a"
+    },
+    "chem/module_mosaic_movesect.F": {
+     "sha256_pin": "3633d77319b817ac4ef3b3015681712f511f9d628518647aa9e8fa36972e5440",
+     "sha256_v4.8.1": "3633d77319b817ac4ef3b3015681712f511f9d628518647aa9e8fa36972e5440",
+     "sha256_lane_sources": "8dcce8908e389c459dfcb6778c1bdf9d04dc664cc950d7d36377749dcefcf767"
+    },
+    "chem/module_mosaic_movesect1d.F": {
+     "sha256_pin": "d632b556136ba81baafc41f8d6d7309d19530887c2caef2e2864332cc216f9d2",
+     "sha256_v4.8.1": "d632b556136ba81baafc41f8d6d7309d19530887c2caef2e2864332cc216f9d2",
+     "sha256_lane_sources": "705c7f3a18ef826c0b0e25c8f7683ee07fd0c60b1434495443aecede35577731"
+    },
+    "chem/module_mosaic_movesect3d.F": {
+     "sha256_pin": "dcc0910e110f7836e069b02734a8adc3258e765ba3413574e115ac3e7201b342",
+     "sha256_v4.8.1": "dcc0910e110f7836e069b02734a8adc3258e765ba3413574e115ac3e7201b342",
+     "sha256_lane_sources": "2a32f0120ac2a8179a786fdf29b1372a5f0e14f2b5578af63d12784179d81b84"
+    },
+    "chem/module_mosaic_newnuc.F": {
+     "sha256_pin": "55824a059624d67f522ad98b6fb7f9e10497ad9e4c7def6bcc3b5e0033ce7431",
+     "sha256_v4.8.1": "55824a059624d67f522ad98b6fb7f9e10497ad9e4c7def6bcc3b5e0033ce7431",
+     "sha256_lane_sources": "24fe788a1502d97eb17f48dc6e3fab6a29416da8c3c8c32ae92729255ec42157"
+    },
+    "chem/module_mosaic_newnucb.F": {
+     "sha256_pin": "4007158b2ce4392dc6126f5506187d71c0ed4e558f1cd0953ee0ab7cdd1e6fdc",
+     "sha256_v4.8.1": "4007158b2ce4392dc6126f5506187d71c0ed4e558f1cd0953ee0ab7cdd1e6fdc",
+     "sha256_lane_sources": "b229136899f1a5f002623a844a6915a721d53c251552815aa3d40458b9e6110a"
+    },
+    "chem/module_mosaic_sect_intr.F": {
+     "sha256_pin": "0df74d5aced5d599bbffc46e41bcf26ce26c58d79b7fc83f154a3b318fd2c740",
+     "sha256_v4.8.1": "0df74d5aced5d599bbffc46e41bcf26ce26c58d79b7fc83f154a3b318fd2c740",
+     "sha256_lane_sources": "314c44282fef084e7afa72b2f39aa65022175e56730f96b7593f6c0564c3cbdf"
+    },
+    "chem/module_mosaic_soa_vbs.F": {
+     "sha256_pin": "df73acc3cf71cd147badcf35df77589c7aa9b5cf4efd7a0b64ef31af3aad7b59",
+     "sha256_v4.8.1": "df73acc3cf71cd147badcf35df77589c7aa9b5cf4efd7a0b64ef31af3aad7b59",
+     "sha256_lane_sources": "40acba5496a6a136780be506771af677fa8cf09047578d146f6d50978642e86c"
+    },
+    "chem/module_mosaic_sumpm.F": {
+     "sha256_pin": "663ffe4b6a528f158ba73ccc64f05bb4dad8c340a99d9694e92dc80cacb6c9ae",
+     "sha256_v4.8.1": "663ffe4b6a528f158ba73ccc64f05bb4dad8c340a99d9694e92dc80cacb6c9ae",
+     "sha256_lane_sources": "be036d434264a7e6e9f3d6a59c3555685ac83db2193a1b46cae3ff73afc84131"
+    },
+    "chem/module_mosaic_support.F": {
+     "sha256_pin": "4f113d1b49daa5972474a3a15be63b8bbfe0608889cf99bc31d11c11d0551d4c",
+     "sha256_v4.8.1": "4f113d1b49daa5972474a3a15be63b8bbfe0608889cf99bc31d11c11d0551d4c",
+     "sha256_lane_sources": "dcebedc3ced1f696307c3d1e06022f3b4b6bd6a2213fc6d06637e858a2acbbd8"
+    },
+    "chem/module_mosaic_therm.F": {
+     "sha256_pin": "9d0d7f811267c53864930835c84958f0f37dfbc1d4b44095a67e2b03ae1d2488",
+     "sha256_v4.8.1": "9d0d7f811267c53864930835c84958f0f37dfbc1d4b44095a67e2b03ae1d2488",
+     "sha256_lane_sources": "936139149d0f0df9778d7e666208d48411b1d5296d3255994a08177bd63a2c30"
+    },
+    "chem/module_mosaic_wetscav.F": {
+     "sha256_pin": "2c282ea20c257af788abb3a3bb1521c161b735c0de5b52c51253c466579a5cbb",
+     "sha256_v4.8.1": "2c282ea20c257af788abb3a3bb1521c161b735c0de5b52c51253c466579a5cbb",
+     "sha256_lane_sources": "f0d6c67bbfead3f50477555fc7ce8d3fe47c3f4d66ac651dd49c90662812c683"
+    },
+    "chem/module_mozcart_wetscav.F": {
+     "sha256_pin": "c051d0472c27eb559deec4262e41f36c7625f8bfef07030fe484ef5180a41d50",
+     "sha256_v4.8.1": "c051d0472c27eb559deec4262e41f36c7625f8bfef07030fe484ef5180a41d50",
+     "sha256_lane_sources": "ca3df58ff87a287ad4f84e84f78295fce8f7e62449ce3bf6ed9e518b97815f3e"
+    },
+    "chem/module_optical_averaging.F": {
+     "sha256_pin": "f49cb660134ac7a33f3f1f64fd7bcc70c10bf809ad7b68565c8938c134d0c00e",
+     "sha256_v4.8.1": "d6a1ff82ea289f28bca2feeccd8a8b2bc76f9d75e52dee02b71fa6cd712a6bf5",
+     "sha256_lane_sources": "073113232be6e8f0d800825e0af5b0c5434cd5db1a3ef428569e79a68d8c92d4",
+     "delta": {
+      "changed": [
+       "mieaer",
+       "optical_averaging",
+       "optical_prep_gocart"
+      ],
+      "added": [
+       "optical_prep_volc"
+      ],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "C5"
+     ]
+    },
+    "chem/module_peg_util.F": {
+     "sha256_pin": "132280440d2426c41f8ef22e8d1d2868e29fa13481d123a42b2d9307260026f4",
+     "sha256_v4.8.1": "132280440d2426c41f8ef22e8d1d2868e29fa13481d123a42b2d9307260026f4",
+     "sha256_lane_sources": "2243039c7238be3711456d73ddb486240e95997126419b5ca14c6f1751219fbc"
+    },
+    "chem/module_phot_fastj.F": {
+     "sha256_pin": "ba142c8f62cd021c74706ac357e9d39e57d0aa3872455c25a1c7ee87678655bf",
+     "sha256_v4.8.1": "ba142c8f62cd021c74706ac357e9d39e57d0aa3872455c25a1c7ee87678655bf",
+     "sha256_lane_sources": "50fd385699360d37bfc542d472f0245fbd32315bbcf9c20d4868eaf42fe93ade"
+    },
+    "chem/module_phot_mad.F": {
+     "sha256_pin": "e1f09e032819714e9f1aefee9db536c5900fe271ab6551d89dcfbe9eedba437b",
+     "sha256_v4.8.1": "e1f09e032819714e9f1aefee9db536c5900fe271ab6551d89dcfbe9eedba437b",
+     "sha256_lane_sources": "cd5b22a10105dc35f1cfc17d2109d707471f7c7dc04454ab1ff5e53f4395e260"
+    },
+    "chem/module_phot_tuv.F": {
+     "sha256_pin": "60cfb33e49b535cc60b70c788fd00219400fa35a6de2b7a0a5be33a0912bb4cb",
+     "sha256_v4.8.1": "60cfb33e49b535cc60b70c788fd00219400fa35a6de2b7a0a5be33a0912bb4cb",
+     "sha256_lane_sources": "90100ee261159e8fd6953143dc32fa3a9ed9c1807de6397c43746e1bb604cefa"
+    },
+    "chem/module_plumerise1.F": {
+     "sha256_pin": "42e8dd19573ea2a6411619b1eecc2747a4a7cf11b2cd3252b72f10e6b18e875d",
+     "sha256_v4.8.1": "42e8dd19573ea2a6411619b1eecc2747a4a7cf11b2cd3252b72f10e6b18e875d",
+     "sha256_lane_sources": "9cfd34a5096048108e21b060d4f065389b09f5d0650439fd1d37245473265390"
+    },
+    "chem/module_prep_wetscav_sorgam.F": {
+     "sha256_pin": "161aa0a9c032d073ef9d368b86dfde333167a3e878c558a05bd07afef451f9fa",
+     "sha256_v4.8.1": "161aa0a9c032d073ef9d368b86dfde333167a3e878c558a05bd07afef451f9fa",
+     "sha256_lane_sources": "630937b5d7f2afed70b6681016fcb7c06d8ade2a469b724f49dc2588a425dc86"
+    },
+    "chem/module_qf03.F": {
+     "sha256_pin": "4c39512dac10ca3f37570e860e7fb475c883667772bb3f4eb743291e9881a63c",
+     "sha256_v4.8.1": "4c39512dac10ca3f37570e860e7fb475c883667772bb3f4eb743291e9881a63c"
+    },
+    "chem/module_radm.F": {
+     "sha256_pin": "56e25d1d42f449e932ed1bfd70fb249a147f1c00f7dfeb32801ac16473d3b70e",
+     "sha256_v4.8.1": "56e25d1d42f449e932ed1bfd70fb249a147f1c00f7dfeb32801ac16473d3b70e",
+     "sha256_lane_sources": "c99130aec9ebeb27bfab1a947a3db6b6d7a8f04967d435055e90030a36b9e958"
+    },
+    "chem/module_sea_salt_emis.F": {
+     "sha256_pin": "bea2b499c7d63b8caeb0529dd990c8c83175af839dd67bce06e11b1a66a11a2b",
+     "sha256_v4.8.1": "bea2b499c7d63b8caeb0529dd990c8c83175af839dd67bce06e11b1a66a11a2b",
+     "sha256_lane_sources": "dcb1fdef127b7ecc6da7b6226b88d38ce3586a4ab88fc398e182dd238a33427b"
+    },
+    "chem/module_soilpsd.F": {
+     "sha256_pin": "2ea2df2d7baa82af1399c9dca4e77fcd0a8dc788e799023fa5dc3b96c11e2609",
+     "sha256_v4.8.1": "2ea2df2d7baa82af1399c9dca4e77fcd0a8dc788e799023fa5dc3b96c11e2609",
+     "sha256_lane_sources": "2ed8844da5b423332e839620f1c0bc45ed7308270f3ac72e3091eb324e6a8f7c"
+    },
+    "chem/module_sorgam_aqchem.F": {
+     "sha256_pin": "de568afc8fbb2d5809d653f9b952e1c3b57e662cff4ae07f6df591c896b128b1",
+     "sha256_v4.8.1": "de568afc8fbb2d5809d653f9b952e1c3b57e662cff4ae07f6df591c896b128b1",
+     "sha256_lane_sources": "786bf1e08dd6f8c451cbf947e801f20fe01efc44d78bee1834eaade2efc1b578"
+    },
+    "chem/module_sorgam_cloudchem.F": {
+     "sha256_pin": "53367ac66e8097cb54c861f3f79c2def263298fb2091289f2804d1ece147c544",
+     "sha256_v4.8.1": "53367ac66e8097cb54c861f3f79c2def263298fb2091289f2804d1ece147c544",
+     "sha256_lane_sources": "f4b10659b6e307811b126372c7647a8f749092fca90f46805ced2934e9c42b2b"
+    },
+    "chem/module_sorgam_vbs_aqchem.F": {
+     "sha256_pin": "b7017183182e0a5d8dc174f062bc900eac3498e56d9d42c4fd4bbaacc850fd53",
+     "sha256_v4.8.1": "b7017183182e0a5d8dc174f062bc900eac3498e56d9d42c4fd4bbaacc850fd53",
+     "sha256_lane_sources": "de3d522d5a5f30d3abf8388571ba91d998d68a36552a3a881cfd845743ece7a8"
+    },
+    "chem/module_sorgam_vbs_cloudchem.F": {
+     "sha256_pin": "4fc16f4f6fef85c65b36c676580cab91c47988afe80ea4c6542d211ca2183d96",
+     "sha256_v4.8.1": "4fc16f4f6fef85c65b36c676580cab91c47988afe80ea4c6542d211ca2183d96",
+     "sha256_lane_sources": "aa035672471bde72c7824417466b1f6ce389fc7fe473d8e5b546b0bef47e6441"
+    },
+    "chem/module_subs_tuv.F": {
+     "sha256_pin": "d3161c649d7ba0f7cbfcf69a004d0f694ed892992cf571fb5669192482bd0bfa",
+     "sha256_v4.8.1": "d3161c649d7ba0f7cbfcf69a004d0f694ed892992cf571fb5669192482bd0bfa",
+     "sha256_lane_sources": "c1af87cd1032921f71a305e560f70c1b8c77ca93767ec5d32721fbcabf6d9f01"
+    },
+    "chem/module_tropopause.F": {
+     "sha256_pin": "cf1d4db775e8879a2b7aa53d299e8476be8686d75e7100642102a10776acdd63",
+     "sha256_v4.8.1": "cf1d4db775e8879a2b7aa53d299e8476be8686d75e7100642102a10776acdd63",
+     "sha256_lane_sources": "0e379120ceb3415ce7d110f15c50e2454d4c236fb3b03e5bdc35c2e4526a7207"
+    },
+    "chem/module_uoc_dust.F": {
+     "sha256_pin": "04348ec79b67a62216a194858ad7246b7f7823a1018bc6071536ed9832a89c4f",
+     "sha256_v4.8.1": "98a17e2feb8c81786d7ae8d694b124b50f8e4746cc7edc176305bc1ab4030ab8",
+     "delta": {
+      "changed": [
+       "uoc_dust_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "chem/module_uoc_dustwd.F": {
+     "sha256_pin": "7e7ad88e4a052c04d0970c2e2303354ca374976aa4edde8de5c96ada2ea91c38",
+     "sha256_v4.8.1": "7e7ad88e4a052c04d0970c2e2303354ca374976aa4edde8de5c96ada2ea91c38",
+     "sha256_lane_sources": "65d48dd76828f731a208f60ccd58dc295a1247c4e1623c54c37a2e4c4f97fb22"
+    },
+    "chem/module_upper_bc_driver.F": {
+     "sha256_pin": "66e6d587178c74d6b90e9dae9302e1dd660990b8b63ba8b736d1b314b2fccac1",
+     "sha256_v4.8.1": "66e6d587178c74d6b90e9dae9302e1dd660990b8b63ba8b736d1b314b2fccac1",
+     "sha256_lane_sources": "11e5b2931020f59c3fa70e8b1e4826be59c158aedfd4945e8bda8f3b451cf6e3"
+    },
+    "chem/module_vash_settling.F": {
+     "sha256_pin": "4ef72a6d9ef4eb52433c7cb159c30c9c96bd0bb43cef18f752e7520ee233c012",
+     "sha256_v4.8.1": "574e4860e396552f85ac92e1a127a5e8a034f4d4123ff4d352fb16415a2e0d18",
+     "sha256_lane_sources": "b88f5ab0c7f0eae6ab8d85b8bc1e05016be1558c4b1439be5e262212904f4b5a",
+     "delta": {
+      "changed": [
+       "vash_settling_driver",
+       "vsettling"
+      ],
+      "added": [
+       "dry_depvel_ash_sulf_so2",
+       "sulf_settling",
+       "sulf_settling_driver",
+       "volc_ash_sulf_so2_drydep_driver",
+       "wetdep_ls_volc"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": [
+      "C7"
+     ]
+    },
+    "chem/module_vertmx_wrf.F": {
+     "sha256_pin": "901c9bd369bce19b459a66ab2f210b2db1f4bbeb966376dc6bcaddc50ad546c9",
+     "sha256_v4.8.1": "901c9bd369bce19b459a66ab2f210b2db1f4bbeb966376dc6bcaddc50ad546c9",
+     "sha256_lane_sources": "049b57536009cee8fb485582445c4fdf07d8caf3dae15547a96b29f8d2fccb57"
+    },
+    "chem/module_wave_data.F": {
+     "sha256_pin": "0994077d1ecd9231fcafbebce52eda59ebe316f3d0aadff3a3fc360ac46e4e3b",
+     "sha256_v4.8.1": "0994077d1ecd9231fcafbebce52eda59ebe316f3d0aadff3a3fc360ac46e4e3b",
+     "sha256_lane_sources": "a3a4b619e95db142be1bdc91a2f3d69d2b302c475f7db2e5f42a8a24a911a434"
+    },
+    "chem/module_wetdep_ls.F": {
+     "sha256_pin": "a44e43327bffb00348f48779e39ee55ca3c880661ab78ed46eb10157e8c0d7ec",
+     "sha256_v4.8.1": "fbe9c4fd59625e22577b6bb6c368e4dfcb3f993ba232e51f9123c6ff34518146",
+     "sha256_lane_sources": "74aec657b3058fd8d9c9e54ea987106a7044cbab4dc8ca2c867fcf5b086ac098",
+     "delta": {
+      "changed": [
+       "wetdep_ls"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/module_wetscav_driver.F": {
+     "sha256_pin": "4d52613eac599aeb49831080713d4b40b085821d9755e1430b0b8fad526544ba",
+     "sha256_v4.8.1": "4d52613eac599aeb49831080713d4b40b085821d9755e1430b0b8fad526544ba",
+     "sha256_lane_sources": "3c0789417a26f92a92e4f073e011efc8e1efd808e70cdbda234c674854612318"
+    },
+    "chem/module_zero_plumegen_coms.F": {
+     "sha256_pin": "98cac206ad0c1478275520fb4696ec41a0f5ee625c8e9022736eca981b85afcf",
+     "sha256_v4.8.1": "98cac206ad0c1478275520fb4696ec41a0f5ee625c8e9022736eca981b85afcf",
+     "sha256_lane_sources": "f8146d4d94c672652718288c8765a652ce2e9ce71e92e6d32424a59f175e901f"
+    },
+    "chem/numer.F": {
+     "sha256_pin": "b18a7d21b6d5fa6c7a483c3f70f202e27f350d888c2df31acea3448a64aaa1cd",
+     "sha256_v4.8.1": "b18a7d21b6d5fa6c7a483c3f70f202e27f350d888c2df31acea3448a64aaa1cd",
+     "sha256_lane_sources": "d14570764f81aec4d0345d75ebeec78e4e5eabb46f253fc5f4ce4904054909b9"
+    },
+    "chem/optical_driver.F": {
+     "sha256_pin": "9de6f72629448fe8eb1d6aeaae4e863d8a37b80022657f94444897fb63231737",
+     "sha256_v4.8.1": "053d7032146c6d04f2f601158358ae7cbf8b3b3a6d5b110f3e37f95fe29fa279",
+     "sha256_lane_sources": "25c250a0974e7a6d86f04abd7732205c3eed147370368590c5f6374aaa574ac3",
+     "delta": {
+      "changed": [
+       "optical_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "chem/params.mod.F": {
+     "sha256_pin": "13e4038d5a95045cf9370ed896f31fe824cc700cd3153e0507dd2337a7a7acb0",
+     "sha256_v4.8.1": "13e4038d5a95045cf9370ed896f31fe824cc700cd3153e0507dd2337a7a7acb0",
+     "sha256_lane_sources": "21f0cfd962f0d7962a7e17edbf104ab529464a19a555d5ce3c6fcd571204a170"
+    },
+    "chem/params_mod.F": {
+     "sha256_pin": "afba208eaab93245f1110078ebbe56844bc070d15cdb2d3e16a5f468d30d0837",
+     "sha256_v4.8.1": "afba208eaab93245f1110078ebbe56844bc070d15cdb2d3e16a5f468d30d0837",
+     "sha256_lane_sources": "e8c2e9d51ba84b376c2621c20affee71824c6f1833401610b2679ca7d5574163"
+    },
+    "chem/photolysis_driver.F": {
+     "sha256_pin": "2da117e14e98aff82656aca2a6c9f41167df34b2af76bf402090562ec826b217",
+     "sha256_v4.8.1": "2da117e14e98aff82656aca2a6c9f41167df34b2af76bf402090562ec826b217",
+     "sha256_lane_sources": "18b89cc9aa1f623f7434579c2aa6c6e1c670d4a26c925aee1a56c7b6467e9521"
+    },
+    "chem/rdxs.F": {
+     "sha256_pin": "14f5c340c26d870103bdcf7fe2a0216fd06029bcc2d47132f6dab91a46da4e21",
+     "sha256_v4.8.1": "14f5c340c26d870103bdcf7fe2a0216fd06029bcc2d47132f6dab91a46da4e21",
+     "sha256_lane_sources": "615426b85cc53fc46a69acb0dccecb6e8615c14405dfe69f966da31b2f760e13"
+    },
+    "chem/rtrans.F": {
+     "sha256_pin": "495889a843641fa9eab5740c75d9ef9da1a84dbde6fc9429ce1cb40eec56f359",
+     "sha256_v4.8.1": "495889a843641fa9eab5740c75d9ef9da1a84dbde6fc9429ce1cb40eec56f359",
+     "sha256_lane_sources": "966f8a32a91dad319da62fcae0346ba066cbce660af3917b7cb280b0621bb520"
+    },
+    "chem/rxn.F": {
+     "sha256_pin": "1ac2c4fb1b2fe26218b7fdc89ff8367e2cb567217dbab0d8bcf3f6ab5845c71f",
+     "sha256_v4.8.1": "1ac2c4fb1b2fe26218b7fdc89ff8367e2cb567217dbab0d8bcf3f6ab5845c71f",
+     "sha256_lane_sources": "b6416d3b1c741beb1046af50b2d22d8e80961971ad0fe7f5e8068dec6da9f9b4"
+    },
+    "dyn_em/module_advect_em.F": {
+     "sha256_pin": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d",
+     "sha256_v4.8.1": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d",
+     "sha256_lane_sources": "58e9a9f29315181250e1f8cf1dccb3b577d66b261892efe371d53e508fd891f9"
+    },
+    "dyn_em/module_bc_em.F": {
+     "sha256_pin": "6cfb52b849e3dd0b24769709cf502faa75886da454d9b668af725cccdc56d47f",
+     "sha256_v4.8.1": "6cfb52b849e3dd0b24769709cf502faa75886da454d9b668af725cccdc56d47f",
+     "sha256_lane_sources": "0a477f85ed65fc161d5d313404406837ebf22bb5213d3d4d18e3dddf2fba3bfb"
+    },
+    "dyn_em/module_em.F": {
+     "sha256_pin": "11105cbf8255f30ca6a44cd7429a92cedce1fb91db6ce90fd7217002a72fb7fa",
+     "sha256_v4.8.1": "67c5842c1c5d407a26139f26bd317f3016c610aeaf60207dfd21394ddb81482c",
+     "sha256_lane_sources": "3fbc6976ab181a743b90c640074c840124724ae051f8746f646e8a02216a4122",
+     "delta": {
+      "changed": [
+       "rk_scalar_tend",
+       "rk_tendency"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "dyn_em/module_first_rk_step_part1.F": {
+     "sha256_pin": "8c666fe88c46b04e297fe7b7289f55ec74fa133287b234a02f10e05cbbd11841",
+     "sha256_v4.8.1": "2e6aa4cbad7479a166d15264cece2e9ce6f2126f80fbd50d4fae54f893ffe72d",
+     "sha256_lane_sources": "705e0f0f8e3e4fec0793ee94d66bc1420fb8ca5f2a333a0136e4db7fad4231c6",
+     "delta": {
+      "changed": [
+       "first_rk_step_part1"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "W2"
+     ]
+    },
+    "dyn_em/module_first_rk_step_part2.F": {
+     "sha256_pin": "9c8c06b246c1cb1bb1632c25e5683a0cfd8545e6832df6eeaa1c744524325738",
+     "sha256_v4.8.1": "9c8c06b246c1cb1bb1632c25e5683a0cfd8545e6832df6eeaa1c744524325738",
+     "sha256_lane_sources": "e7ce9fe055085ab3f866c0674b8d5a093c2503048a65b37ad666a913fc5480fc"
+    },
+    "dyn_em/module_initialize_real.F": {
+     "sha256_pin": "f79b37ec3e15c3d179873089bb92d2d2f6b804efc86032f0b4e47bdb14e12d9e",
+     "sha256_v4.8.1": "81b40b4ae6891d522b2e30d8cee2036c20e139ef9e780c9a17b0d895ca13d87f",
+     "delta": {
+      "changed": [
+       "init_domain_rk"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "dyn_em/solve_em.F": {
+     "sha256_pin": "3322d34e0ad070cf4d891aa6dbc93be70ef8240b84eb5f366a149487550aef89",
+     "sha256_v4.8.1": "f990560c173b557ec7ce60a1635050eb015bbcb03e6700deaf8bde78a648b20e",
+     "sha256_lane_sources": "47197e3a2906fb4c63a83177a7c276a4a00c7a44556f9316d94b2b1870843f44",
+     "delta": {
+      "changed": [
+       "solve_em"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R1",
+      "R6"
+     ]
+    },
+    "frame/module_wrf_error.F": {
+     "sha256_pin": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6",
+     "sha256_v4.8.1": "2ed7dc6e90e0fe442ffee84512b4998d31c8ec3400d3a7ab6078404065f784a6"
+    },
+    "main/real_em.F": {
+     "sha256_pin": "7b629c88409ae0820d19dca34194742fb91a96259fbbbf1b058716a0788167fd",
+     "sha256_v4.8.1": "7b629c88409ae0820d19dca34194742fb91a96259fbbbf1b058716a0788167fd"
+    },
+    "phys/MYNN-EDMF/module_bl_mynnedmf.F90": {
+     "sha256_pin": null,
+     "sha256_v4.8.1": "4aee355aefaaa06c7d0838f97f69b64eda9d0402885c1c35b24454070df25a83",
+     "sha256_lane_sources": "6002f8481d3f8e8da7a45594798f5b4d57a0ad052a8bbf7021707fd81d4decca",
+     "delta": {
+      "changed": [],
+      "added": [
+       "boulac_length",
+       "boulac_length0",
+       "condensation_ddmf",
+       "condensation_edmf",
+       "condensation_edmf_r",
+       "ddmp_mf",
+       "dmp_mf",
+       "esat_blend",
+       "get_pblh",
+       "moisture_check",
+       "mym_condensation",
+       "mym_initialize",
+       "mym_length",
+       "mym_level2",
+       "mym_predict",
+       "mym_turbulence",
+       "mynn_mix_chem",
+       "mynn_mix_scalars",
+       "mynn_tendencies",
+       "mynnedmf",
+       "phih",
+       "phim",
+       "qsat_blend",
+       "retrieve_exchange_coeffs",
+       "scale_aware",
+       "topdown_cloudrad",
+       "tridiag",
+       "tridiag2",
+       "tridiag3",
+       "xl_blend"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_data_gocart_dust.F": {
+     "sha256_pin": "8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329",
+     "sha256_v4.8.1": "8694100875645b54a58bcff38d462ad3c9fd115261fb39941358466c84b62329"
+    },
+    "phys/module_dust_emis.F": {
+     "sha256_pin": "29d778b02a8b776e96b599fbd4dad6c0451860b17371092dd7bccc0273f4fd2f",
+     "sha256_v4.8.1": "29d778b02a8b776e96b599fbd4dad6c0451860b17371092dd7bccc0273f4fd2f",
+     "sha256_lane_sources": "4d4a4b2034b3474ef5ecbe78e09d3e36ac90c247ec65380aab46b947dc64c6bb"
+    },
+    "phys/module_mp_thompson.F": {
+     "sha256_pin": "fabf19e2a9073cff886e882b187080bfdf089d3fd40c0fce1d19bc93b1e5e802",
+     "sha256_v4.8.1": "fabf19e2a9073cff886e882b187080bfdf089d3fd40c0fce1d19bc93b1e5e802",
+     "sha256_lane_sources": "c2e71b1a8d3b79634162fe2fa2d650d1d7353c6cc5c15f747307538c63d5f7b9"
+    },
+    "phys/module_pbl_driver.F": {
+     "sha256_pin": "42ff53571ba1fb926fa6063108806d9a2f8ff5fdd1fa2ecfc1fdde60f2bf65fb",
+     "sha256_v4.8.1": "a4e15dbe0f3b39defb18b6052a9b134f7452a85b3bee4736079e430fe70d0551",
+     "sha256_lane_sources": "972663b542c252f3e86b5766fca8ae4598a40caa389e5fff9eadf29aad51b738",
+     "delta": {
+      "changed": [
+       "pbl_driver"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "phys/module_physics_init.F": {
+     "sha256_pin": "f48cf9793f782a72c3969e986eef24746252f030cd33cfba71cc82b81d128d90",
+     "sha256_v4.8.1": "df49fe763e3458f5c01a6e29504fd77bb2419d267527a89092ae9623fb664ff1",
+     "sha256_lane_sources": "bebb5093cfcd45c44e50b6dfe3f8e3b94bcb46898ccb2cf87d034c78fe49adbc",
+     "delta": {
+      "changed": [
+       "bl_init",
+       "cu_init",
+       "mp_init",
+       "phy_init"
+      ],
+      "added": [
+       "cdxwrf_init"
+      ],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "phys/module_ra_rrtmg_lw.F": {
+     "sha256_pin": "c7a5238612aa8a4213c8d3af6708ec6a5248e6701e19758a80e563905d306de3",
+     "sha256_v4.8.1": "c7a5238612aa8a4213c8d3af6708ec6a5248e6701e19758a80e563905d306de3",
+     "sha256_lane_sources": "6e5291b1b73f1b78abf7890c0d06ace1177677735c4fc8678b9cbf94fa76d59e"
+    },
+    "phys/module_ra_rrtmg_sw.F": {
+     "sha256_pin": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59",
+     "sha256_v4.8.1": "7f8af1da0ca1d25ce784a917bc68600300a7c569881c57e7de8501cd53496b59",
+     "sha256_lane_sources": "447345d2658cd370e6bc97ff2ab582a5d12b84adffc58f72a938b353e017987e"
+    },
+    "phys/module_radiation_driver.F": {
+     "sha256_pin": "779875651512709c47d50ef6c1e1216ad94726f1996c5e45a0db8eb800733ffa",
+     "sha256_v4.8.1": "5e92bef51e06fb40c6f7191ec93c898b7a5144dc8df2d465b610651d6f6bde1d",
+     "sha256_lane_sources": "476e51feedceaa95229eb9d0da7b433507c207198fe1bb613c418b02d7199ea7",
+     "delta": {
+      "changed": [
+       "calc_coszen"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": []
+    },
+    "share/module_bc.F": {
+     "sha256_pin": "61b9235004b2a7799faabaa928276af8a7ef2e4672619c8ad120c857461301ad",
+     "sha256_v4.8.1": "61b9235004b2a7799faabaa928276af8a7ef2e4672619c8ad120c857461301ad",
+     "sha256_lane_sources": "2038a433fc5af120d0ea5554fd733b0d71557a4e05c5023626a5db7facf5c128"
+    },
+    "share/module_chem_share.F": {
+     "sha256_pin": "652bd9445691456ccb21e5dbe9a03997b6031ba74a4badc123e0427272bc4eef",
+     "sha256_v4.8.1": "652bd9445691456ccb21e5dbe9a03997b6031ba74a4badc123e0427272bc4eef"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/chem_wrf481_oracle": {
+   "family": "F8",
+   "pin": "4.8.1",
+   "verdict": "built 4.8.1",
+   "built_because": "chem_prep from byte-unmodified WRF 4.8.1 module_chem_utilities.F at use_theta_m 0 and 1 (P8, C1 and C4)",
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "chem_prep"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "chem/module_chem_utilities.F": {
+     "sha256_pin": "f41a89cd0e6aaf9e4f7649cd6f244b97a999684f47e88808c5973d4d0f70367a",
+     "sha256_v4.8.1": "f41a89cd0e6aaf9e4f7649cd6f244b97a999684f47e88808c5973d4d0f70367a"
+    },
+    "share/module_model_constants.F": {
+     "sha256_pin": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062",
+     "sha256_v4.8.1": "5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062"
+    }
+   }
+  },
+  "tools/wrfda_oracle": {
+   "family": "DA",
+   "pin": "4.7.1",
+   "verdict": "held",
+   "built_because": null,
+   "held_because": "3D-Var carries: WRFDA 4.8.1's da_wrfvar.exe reproduces the 4.7.1 tutorial word for word (wrf481-3dvar-identity.json).  4D-Var does not: its NL model is WRFPLUS's solve_em, which picks up R1 at 4.8.1 while WRFPLUS's TL/AD stay 4.7.1's; rebuild the 4D-Var lanes with WRFPLUS 4.8.1 (DA worker)",
+   "whole_model": null,
+   "named_routines": [
+    "da_solve",
+    "da_transform_vtoy",
+    "da_transform_xtoxa"
+   ],
+   "exercised_changed_routines": {
+    "dyn_em/start_em.F:start_domain_em": "changed",
+    "frame/module_configure.F:initial_config": "changed",
+    "frame/module_io.F:free_handle": "changed",
+    "frame/module_io.F:wrf_ioclose": "changed",
+    "phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90:mynnedmf_init": "added",
+    "phys/MYNN-EDMF/tests/module_model_constants.F90:init_module_model_constants": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:mynnsfc_init": "added",
+    "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90:psi_init": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psih_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_stable_full_gfs": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full": "added",
+    "phys/MYNN-SFC/module_sf_mynnsfc_water.F90:psim_unstable_full_gfs": "added",
+    "phys/MYNN-SFC/tests/module_model_constants.F90:init_module_model_constants": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/docs/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:check_before_table_read": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:init_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:read_table_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_driver.F90:tempo_init": "added",
+    "phys/TEMPO/src/module_mp_tempo_ml.F90:save_or_read_ml_data": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:create_bins": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:get_version": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_array_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_ccn": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_freezewater": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qi_aut_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qg": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_arrays_qr_acr_qs": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_hail_size": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_radar": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_bins_for_tables": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_graupel_vars": "added",
+    "phys/TEMPO/src/module_mp_tempo_params.F90:initialize_parameters": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_cf": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_p": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:calc_gamma_series": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_drop_evap": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efrw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:compute_efsw": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:get_nuc": "added",
+    "phys/TEMPO/src/module_mp_tempo_utils.F90:qi_aut_qs": "added",
+    "phys/fire_behavior/driver/initialize_mod.F90:init_fire_state_within_wrf": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:print_message": "added",
+    "phys/fire_behavior/io/stderrout_mod.F90:stop_simulation": "added",
+    "phys/fire_behavior/physics/fire_driver_mod.F90:init_fire_components": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol": "added",
+    "phys/fire_behavior/physics/level_set_mod.F90:extrapol_var_at_bdys": "added",
+    "phys/module_bl_shinhong.F:shinhonginit": "removed",
+    "phys/module_cu_gd.F:gdinit": "changed",
+    "phys/module_diag_pld.F:interpolate1d": "added",
+    "phys/module_diag_pld.F:massconserv_vinterp1d": "added",
+    "phys/module_diag_pld.F:pld": "changed",
+    "phys/module_diag_pld.F:presbars_to_hgtbars": "added",
+    "phys/module_fr_fire_core.F:tend_ls": "changed",
+    "phys/module_lightning_driver.F:lightning_init": "changed",
+    "phys/module_mp_nssl_2mom.F:nssl_2mom_init": "changed",
+    "phys/module_mp_ntu.F:aero_const": "changed",
+    "phys/module_mp_radar.F:radar_init": "changed",
+    "phys/module_physics_init.F:bl_init": "changed",
+    "phys/module_physics_init.F:cdxwrf_init": "added",
+    "phys/module_physics_init.F:cu_init": "changed",
+    "phys/module_physics_init.F:mp_init": "changed",
+    "phys/module_physics_init.F:phy_init": "changed",
+    "phys/module_physics_init.F:ra_init": "module-level code of phys/module_physics_init.F changed (ifdef)",
+    "phys/module_sf_mynn.F:mynn_sf_init_driver": "removed",
+    "phys/module_sf_mynn.F:psi_init": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full": "removed",
+    "phys/module_sf_mynn.F:psih_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psih_unstable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full": "removed",
+    "phys/module_sf_mynn.F:psim_stable_full_gfs": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full": "removed",
+    "phys/module_sf_mynn.F:psim_unstable_full_gfs": "removed",
+    "phys/module_sf_urban.F:urban_param_init": "changed",
+    "phys/module_sf_urban.F:urban_var_init": "changed",
+    "phys/module_wind_fitch.F:init_module_wind_fitch": "changed",
+    "phys/physics_mmm/mp_radar.F90:gammln": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_ice_maetzler": "added",
+    "phys/physics_mmm/mp_radar.F90:m_complex_water_ray": "added",
+    "phys/physics_mmm/mp_radar.F90:radar_init": "added",
+    "phys/physics_mmm/mp_radar.F90:wgamma": "added",
+    "phys/physics_mmm/mp_wsm6.F90:mp_wsm6_init": "added",
+    "phys/physics_mmm/mp_wsm6.F90:rgmma": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psih_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_stable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:psim_unstable_full": "added",
+    "phys/physics_mmm/sf_sfclayrev.F90:sf_sfclayrev_init": "added",
+    "share/input_wrf.F:input_wrf": "changed",
+    "share/mediation_wrfmain.F:med_add_config_info_to_grid": "changed",
+    "share/mediation_wrfmain.F:med_initialdata_input": "changed",
+    "share/module_check_a_mundo.F:check_nml_consistency": "changed",
+    "share/module_check_a_mundo.F:set_physics_rconfigs": "changed",
+    "share/module_check_a_mundo.F:setup_physics_suite": "changed",
+    "share/output_wrf.F:output_wrf": "changed",
+    "wrftladj/module_physics_init_ad.F:a_phy_init": "changed",
+    "wrftladj/module_physics_init_tl.F:g_phy_init": "changed",
+    "wrftladj/start_em_ad.F:a_start_domain_em": "changed",
+    "wrftladj/start_em_tl.F:g_start_domain_em": "changed"
+   },
+   "inert_changed_routines": {},
+   "files": {
+    "var/da/da_main/da_solve.inc": {
+     "sha256_pin": "e5ad67f87af1c82a0b5c549718098ca7ddf4ded742416e59b346b264929eda6d",
+     "sha256_v4.8.1": "e5ad67f87af1c82a0b5c549718098ca7ddf4ded742416e59b346b264929eda6d"
+    },
+    "var/da/da_minimisation/da_minimise_cg.inc": {
+     "sha256_pin": "399ca2a92427692064144fead3169985d4b58fd327cfb0554ce2fddb2db9c0df",
+     "sha256_v4.8.1": "399ca2a92427692064144fead3169985d4b58fd327cfb0554ce2fddb2db9c0df"
+    },
+    "var/da/da_minimisation/da_transform_vtoy.inc": {
+     "sha256_pin": "52680befc7af16c4a8fb5379a03ef7e02979b2c7898e0f9a4948b72ccf51caa5",
+     "sha256_v4.8.1": "52680befc7af16c4a8fb5379a03ef7e02979b2c7898e0f9a4948b72ccf51caa5"
+    },
+    "var/da/da_obs/da_add_noise_to_ob.inc": {
+     "sha256_pin": "c55d302feb82908992538db31b22d652a19307f0102728a7908a82d1d7cf3507",
+     "sha256_v4.8.1": "c55d302feb82908992538db31b22d652a19307f0102728a7908a82d1d7cf3507"
+    },
+    "var/da/da_physics/da_pt_to_rho_lin.inc": {
+     "sha256_pin": "636ebe1e5d6c89ce065b3a8f43b9afa413e3f54aa539bce094f5a6510887a5d9",
+     "sha256_v4.8.1": "636ebe1e5d6c89ce065b3a8f43b9afa413e3f54aa539bce094f5a6510887a5d9"
+    },
+    "var/da/da_physics/da_tp_to_qs.inc": {
+     "sha256_pin": "0c383d94f11e03b9f3376cbf1cd70ad0e5bb96ff097f1fb6005d9b0a37cc5874",
+     "sha256_v4.8.1": "0c383d94f11e03b9f3376cbf1cd70ad0e5bb96ff097f1fb6005d9b0a37cc5874"
+    },
+    "var/da/da_setup_structures/da_setup_firstguess.inc": {
+     "sha256_pin": "0b2d319380e5b13da82a66a73891bc11f099684d406705cc10dd00a738d0295b",
+     "sha256_v4.8.1": "0b2d319380e5b13da82a66a73891bc11f099684d406705cc10dd00a738d0295b"
+    },
+    "var/da/da_tools/da_add_noise.inc": {
+     "sha256_pin": "6c6c0aba1fcb3bfa584b4ca446a5f8091dfbf80b14f299ff8007cc26a40f76f0",
+     "sha256_v4.8.1": "6c6c0aba1fcb3bfa584b4ca446a5f8091dfbf80b14f299ff8007cc26a40f76f0"
+    },
+    "var/da/da_tools/da_get_time_slots.inc": {
+     "sha256_pin": "66060607785c3a16c9299d7a2da566a460e30bb0fededd1c4641eb0e7d1f23e2",
+     "sha256_v4.8.1": "66060607785c3a16c9299d7a2da566a460e30bb0fededd1c4641eb0e7d1f23e2"
+    },
+    "var/da/da_transfer_model/da_transfer_wrftoxb.inc": {
+     "sha256_pin": "53b1375091ece38eef6b55ca9f1bc17f800ab4509b2c3f31a1127e27d54c54b6",
+     "sha256_v4.8.1": "53b1375091ece38eef6b55ca9f1bc17f800ab4509b2c3f31a1127e27d54c54b6"
+    },
+    "var/da/da_transfer_model/da_transfer_xatowrftl.inc": {
+     "sha256_pin": "8b32754659bc6c0481275738bc93ce825e90aa6925c3c90cbb986ab93774ea7b",
+     "sha256_v4.8.1": "8b32754659bc6c0481275738bc93ce825e90aa6925c3c90cbb986ab93774ea7b"
+    },
+    "var/da/da_vtox_transforms/da_transform_xtoxa.inc": {
+     "sha256_pin": "846e07f68da470b17a9085fe65adb8eb1355bcf76fb3c2a14e1ad0eb45cfbe0f",
+     "sha256_v4.8.1": "846e07f68da470b17a9085fe65adb8eb1355bcf76fb3c2a14e1ad0eb45cfbe0f"
+    },
+    "var/da/da_util/da_advance_time.f90": {
+     "sha256_pin": "72d3f88d58902518a203c922177e001ea47d1de7ef73cdd562eb7f248acf3fc2",
+     "sha256_v4.8.1": "a6e3eacf942eb054e244772c4322454ff73f1ed3ab67cecbf094759b554441a4",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "var/gen_be/gen_be_ep2.f90": {
+     "sha256_pin": "b94249c83d69b8372f80d36b4bc22d37e166d69db5c496a37e9ae231e5464c40",
+     "sha256_v4.8.1": "bf34114dadc5d962c7aba3ad37ee8d1d0bfce5b439b2d60493137d72d90994d7",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "var/gen_be/gen_be_stage0_wrf.f90": {
+     "sha256_pin": "4903b42ba550bb140ad7220337ef0bcd876a796be4b3425b8ca3a02d3a6f9ea4",
+     "sha256_v4.8.1": "1db6591e99e01fa451c99a550652448100773e99a2b034befab186b48ba9edbb",
+     "delta": {
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "module_level_changed": true
+     },
+     "changes_481": []
+    },
+    "var/gen_be/gen_be_stage1.f90": {
+     "sha256_pin": "28994ebf80d28896e2d449c85a854a9903d45ed9d9ffda30a55c299b35030e4d",
+     "sha256_v4.8.1": "28994ebf80d28896e2d449c85a854a9903d45ed9d9ffda30a55c299b35030e4d"
+    },
+    "var/gen_be/gen_be_stage2.f90": {
+     "sha256_pin": "5962ae8e67918bf245822250c346de8bbfb78e2de9e1434efd9b98872ae5db02",
+     "sha256_v4.8.1": "5962ae8e67918bf245822250c346de8bbfb78e2de9e1434efd9b98872ae5db02"
+    },
+    "var/gen_be/gen_be_stage2a.f90": {
+     "sha256_pin": "35b6ce5555b2ffbc913eb32431bfd047774fb5f4b2d6dc7f37654db7d23bbde1",
+     "sha256_v4.8.1": "35b6ce5555b2ffbc913eb32431bfd047774fb5f4b2d6dc7f37654db7d23bbde1"
+    },
+    "var/gen_be/gen_be_stage3.f90": {
+     "sha256_pin": "d2061940fc26055239912fe5649b85ba6ca2d6b729c84e3ea52f9e7bf54639b0",
+     "sha256_v4.8.1": "d2061940fc26055239912fe5649b85ba6ca2d6b729c84e3ea52f9e7bf54639b0"
+    },
+    "var/gen_be/gen_be_stage4_regional.f90": {
+     "sha256_pin": "9c93f330fbccbd08e43ed11ebb5286aae6a43012f3263d92b213ce4c4100d628",
+     "sha256_v4.8.1": "9c93f330fbccbd08e43ed11ebb5286aae6a43012f3263d92b213ce4c4100d628"
+    },
+    "var/gen_be/gen_be_diags.f90": {
+     "sha256_pin": "e8a780e33e4528435e4c2f1d1bdc0336c035419d87038407cb535f8cc90001c6",
+     "sha256_v4.8.1": "e8a780e33e4528435e4c2f1d1bdc0336c035419d87038407cb535f8cc90001c6"
+    },
+    "var/gen_be/gen_be_ensmean.f90": {
+     "sha256_pin": "3f24e187ee185debaa8914d1e42b375fcae1b6085f1e503e30820b51c91e1cf7",
+     "sha256_v4.8.1": "3f24e187ee185debaa8914d1e42b375fcae1b6085f1e503e30820b51c91e1cf7"
+    }
+   }
+  },
+  "tools/wrfplus_oracle": {
+   "family": "DA",
+   "pin": "4.7.1",
+   "verdict": "re-pinned 4.8.1",
+   "built_because": null,
+   "held_because": null,
+   "whole_model": null,
+   "named_routines": [
+    "a_advance_mu_t",
+    "a_advance_uv",
+    "a_advance_w",
+    "a_advect_scalar",
+    "a_advect_scalar_pd",
+    "a_advect_u",
+    "a_advect_v",
+    "a_advect_w",
+    "a_cal_deform_and_div",
+    "a_calc_coef_w",
+    "a_calc_mu_uv",
+    "a_calc_p_rho",
+    "a_calc_p_rho_phi",
+    "a_calc_ww_cp",
+    "a_compute_diff_metrics",
+    "a_coriolis",
+    "a_couple_momentum",
+    "a_curvature",
+    "a_horizontal_diffusion",
+    "a_horizontal_diffusion_3dmp",
+    "a_horizontal_pressure_gradient",
+    "a_mkessler",
+    "a_pg_buoy_w",
+    "a_relax_bdytend",
+    "a_rhs_ph",
+    "a_rk_addtend_dry",
+    "a_set_physical_bc3d",
+    "a_set_w_surface",
+    "a_smag2d_km",
+    "a_small_step_finish",
+    "a_small_step_prep",
+    "a_spec_bdy_final",
+    "a_spec_bdytend",
+    "a_spec_bdyupdate",
+    "a_spec_bdyupdate_ph",
+    "a_w_damp",
+    "a_zero_grad_bdy",
+    "advect_scalar_pd",
+    "advect_w",
+    "cal_deform_and_div",
+    "calculate_n2",
+    "column",
+    "compute_diff_metrics",
+    "ducu",
+    "ducu_b",
+    "ducu_d",
+    "g_advance_mu_t",
+    "g_advance_uv",
+    "g_advance_w",
+    "g_advect_scalar",
+    "g_advect_scalar_pd",
+    "g_advect_u",
+    "g_advect_v",
+    "g_advect_w",
+    "g_cal_deform_and_div",
+    "g_calc_coef_w",
+    "g_calc_mu_uv",
+    "g_calc_p_rho",
+    "g_calc_p_rho_phi",
+    "g_calc_ww_cp",
+    "g_compute_diff_metrics",
+    "g_coriolis",
+    "g_couple_momentum",
+    "g_curvature",
+    "g_horizontal_diffusion",
+    "g_horizontal_diffusion_3dmp",
+    "g_horizontal_pressure_gradient",
+    "g_mkessler",
+    "g_pg_buoy_w",
+    "g_phy_bc",
+    "g_relax_bdytend",
+    "g_rhs_ph",
+    "g_rk_addtend_dry",
+    "g_rk_step_prep",
+    "g_set_physical_bc3d",
+    "g_set_w_surface",
+    "g_smag2d_km",
+    "g_small_step_finish",
+    "g_small_step_prep",
+    "g_spec_bdy_final",
+    "g_spec_bdytend",
+    "g_spec_bdyupdate",
+    "g_spec_bdyupdate_ph",
+    "g_surface_drag",
+    "g_w_damp",
+    "g_zero_grad_bdy",
+    "horizontal_diffusion_2",
+    "horizontal_diffusion_s",
+    "horizontal_diffusion_u_2",
+    "horizontal_diffusion_v_2",
+    "horizontal_diffusion_w_2",
+    "init",
+    "mkessler",
+    "pu",
+    "smag2d_km",
+    "smag_km",
+    "smallstep",
+    "surface_drag",
+    "surface_drag_b",
+    "vertical_diffusion_2"
+   ],
+   "exercised_changed_routines": {},
+   "inert_changed_routines": {},
+   "files": {
+    "dyn_em/module_advect_em.F": {
+     "sha256_pin": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d",
+     "sha256_v4.8.1": "58253bdbeb188dd47ed0579fcd2891086be1889b75c0c7d3696c9ad1d213559d"
+    },
+    "wrftladj/module_bl_surface_drag.F": {
+     "sha256_pin": "a91661ae755154ef6737963086abb2e244ac30c15dd5e29ab3737b6e04e2ec29",
+     "sha256_v4.8.1": "a91661ae755154ef6737963086abb2e244ac30c15dd5e29ab3737b6e04e2ec29"
+    },
+    "wrftladj/module_cu_du.F": {
+     "sha256_pin": "837c13f12464d6c33aa57c324d86f69b754cf49051700d65f2c888ff8ede2b4b",
+     "sha256_v4.8.1": "837c13f12464d6c33aa57c324d86f69b754cf49051700d65f2c888ff8ede2b4b"
+    },
+    "wrftladj/module_mp_mkessler.F": {
+     "sha256_pin": "4340a10d2980bdb286be335235089ca2a9f89c4ff23ddddcc1cba0113122b8a6",
+     "sha256_v4.8.1": "4340a10d2980bdb286be335235089ca2a9f89c4ff23ddddcc1cba0113122b8a6"
+    },
+    "dyn_em/module_diffusion_em.F": {
+     "sha256_pin": "a7d4570c97e51c635e86a0dbd628c6846457ac5b93d5a7af798b118c7d8d2d54",
+     "sha256_v4.8.1": "9b67188623d0f7c45edf4e3a3c57d297bd32c0b92e17804cc226e628a0fce6a4",
+     "delta": {
+      "changed": [
+       "free_atmos_length",
+       "nonlocal_flux"
+      ],
+      "added": [],
+      "removed": [],
+      "module_level_changed": false
+     },
+     "changes_481": [
+      "R3"
+     ]
+    },
+    "wrftladj/module_advect_em_ad.F": {
+     "sha256_pin": "3dfd0e6a92c37f9fb6674de7055650174d8d1966af1d4ac0c68528cbf88acc63",
+     "sha256_v4.8.1": "3dfd0e6a92c37f9fb6674de7055650174d8d1966af1d4ac0c68528cbf88acc63"
+    },
+    "wrftladj/module_advect_em_tl.F": {
+     "sha256_pin": "54cb2797c98404c2bd74592a5528f7d70d4580936fd0e43dcaeee5dcda0bbedd",
+     "sha256_v4.8.1": "54cb2797c98404c2bd74592a5528f7d70d4580936fd0e43dcaeee5dcda0bbedd"
+    },
+    "wrftladj/module_bc_ad.F": {
+     "sha256_pin": "367373a230eb4ec940599d7ae0688daad5a253ce7ab43f1bffcb511a6ab9ccf5",
+     "sha256_v4.8.1": "367373a230eb4ec940599d7ae0688daad5a253ce7ab43f1bffcb511a6ab9ccf5"
+    },
+    "wrftladj/module_bc_em_ad.F": {
+     "sha256_pin": "85f25dd580f1263c89c026d2b4208a788f3bde2949b8ab9702533448f293f52a",
+     "sha256_v4.8.1": "85f25dd580f1263c89c026d2b4208a788f3bde2949b8ab9702533448f293f52a"
+    },
+    "wrftladj/module_bc_em_tl.F": {
+     "sha256_pin": "df3067c8a138188ecd1ce9e78ade4906da3873b2794223b2513f084c38b809d3",
+     "sha256_v4.8.1": "df3067c8a138188ecd1ce9e78ade4906da3873b2794223b2513f084c38b809d3"
+    },
+    "wrftladj/module_bc_tl.F": {
+     "sha256_pin": "fd7564cb37f64277f3672de626fec25f88a4bde9a2548b26f1fb03475fd4c858",
+     "sha256_v4.8.1": "fd7564cb37f64277f3672de626fec25f88a4bde9a2548b26f1fb03475fd4c858"
+    },
+    "wrftladj/module_big_step_utilities_em_ad.F": {
+     "sha256_pin": "d9176195f07a16859e4eb348ba33381247cdff30ead29d168527d7346e1a9236",
+     "sha256_v4.8.1": "d9176195f07a16859e4eb348ba33381247cdff30ead29d168527d7346e1a9236"
+    },
+    "wrftladj/module_big_step_utilities_em_tl.F": {
+     "sha256_pin": "3749d1f44b195aa1358176a39b9ea231be3be9cdd9acbb0a3ea612edf36bf266",
+     "sha256_v4.8.1": "3749d1f44b195aa1358176a39b9ea231be3be9cdd9acbb0a3ea612edf36bf266"
+    },
+    "wrftladj/module_bl_surface_drag_ad.F": {
+     "sha256_pin": "ea969220163cbd91589637b84788ef86286f9387e7ba90fda0a510e9c537fd85",
+     "sha256_v4.8.1": "ea969220163cbd91589637b84788ef86286f9387e7ba90fda0a510e9c537fd85"
+    },
+    "wrftladj/module_bl_surface_drag_tl.F": {
+     "sha256_pin": "4f90f355079467deac142fc7dc858c033bad61b879c22dbb237fa158ccbe68bb",
+     "sha256_v4.8.1": "4f90f355079467deac142fc7dc858c033bad61b879c22dbb237fa158ccbe68bb"
+    },
+    "wrftladj/module_cu_du_ad.F": {
+     "sha256_pin": "4dd6ec0b445116fd2bb6ad1f15679c062d90d5dfa68d8d05a290ab948a99e1d2",
+     "sha256_v4.8.1": "4dd6ec0b445116fd2bb6ad1f15679c062d90d5dfa68d8d05a290ab948a99e1d2"
+    },
+    "wrftladj/module_cu_du_tl.F": {
+     "sha256_pin": "ae7f08cffba846884849e1b32a0f16d1c859ec3d3f2792d546570eb826b68383",
+     "sha256_v4.8.1": "ae7f08cffba846884849e1b32a0f16d1c859ec3d3f2792d546570eb826b68383"
+    },
+    "wrftladj/module_diffusion_em_ad.F": {
+     "sha256_pin": "5ed4c489e20dc58765757bf585070ccbe1a3c65ec61eb9d0eb5cfc900bd2d696",
+     "sha256_v4.8.1": "5ed4c489e20dc58765757bf585070ccbe1a3c65ec61eb9d0eb5cfc900bd2d696"
+    },
+    "wrftladj/module_diffusion_em_tl.F": {
+     "sha256_pin": "73c4ef7f74713b05dd51846c80240c5d8ee8f582b17859af7abc18a496af45d6",
+     "sha256_v4.8.1": "73c4ef7f74713b05dd51846c80240c5d8ee8f582b17859af7abc18a496af45d6"
+    },
+    "wrftladj/module_em_ad.F": {
+     "sha256_pin": "259615ad069fd61c1a0b254d0e0d08277905b76ef975a83f698c9cb10b8595a6",
+     "sha256_v4.8.1": "259615ad069fd61c1a0b254d0e0d08277905b76ef975a83f698c9cb10b8595a6"
+    },
+    "wrftladj/module_em_tl.F": {
+     "sha256_pin": "b9551d199271d315ef5ed12f2eec0b13cdbc62ea5e9837c2a0125f73442b66bc",
+     "sha256_v4.8.1": "b9551d199271d315ef5ed12f2eec0b13cdbc62ea5e9837c2a0125f73442b66bc"
+    },
+    "wrftladj/module_mp_mkessler_ad.F": {
+     "sha256_pin": "592e6f59bf1b61c755de5891c471cf67dd130e95c725e283d86f25d06c446dd6",
+     "sha256_v4.8.1": "592e6f59bf1b61c755de5891c471cf67dd130e95c725e283d86f25d06c446dd6"
+    },
+    "wrftladj/module_mp_mkessler_tl.F": {
+     "sha256_pin": "523a2d15be5896a210e9c4067233ac552ce914671b07fde3a5c8933b58a20b67",
+     "sha256_v4.8.1": "523a2d15be5896a210e9c4067233ac552ce914671b07fde3a5c8933b58a20b67"
+    },
+    "wrftladj/module_small_step_em_ad.F": {
+     "sha256_pin": "1972c4ca73627e2fff171603256c274bd83af8598aec175ec38884c54b2a6414",
+     "sha256_v4.8.1": "1972c4ca73627e2fff171603256c274bd83af8598aec175ec38884c54b2a6414"
+    },
+    "wrftladj/module_small_step_em_tl.F": {
+     "sha256_pin": "21964809fada59e1964800f38708de0ddc2eedf1b025eaafccf92fed6a89dd77",
+     "sha256_v4.8.1": "21964809fada59e1964800f38708de0ddc2eedf1b025eaafccf92fed6a89dd77"
     }
    }
   }
