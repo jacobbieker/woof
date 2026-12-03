@@ -280,7 +280,8 @@ def repair_shinhong_passenger_outputs(
 #: Generation keys, ``RunConfig.shinhong_version``.  ``wrf_461`` is the
 #: 4.6.1/4.7.1 scheme (module_bl_shinhong.F sha256 99f44dbe, the same file in
 #: both releases) on the unchanged ``shinhong`` unit; ``wrf_480`` is WRF
-#: 4.8.0's rewrite on ``shinhong_480``.
+#: 4.8.0's rewrite on ``shinhong_480`` and ``wrf_481`` WRF 4.8.1's revision
+#: of it, the same unit under the SH480_WRF481 option bit.
 from woof.core.shinhong_generations import (  # noqa: E402
     SHINHONG_DEFAULT_GENERATION, SHINHONG_GENERATIONS)
 
@@ -294,14 +295,25 @@ _SH480_OUTPUTS = _SH480_3D_FLOAT_OUTPUTS + ("kpbl",) + _SH480_2D_FLOAT_OUTPUTS
 SH480_NONLOCAL_FLUX = 1
 SH480_SCU_MIXING = 2
 SH480_KE_DISSIPATION = 4
+#: WRF 4.8.1's statements (shinhong_version = "wrf_481").
+SH480_WRF481 = 8
 
 
 def shinhong480_flags(*, nonlocal_flux: bool = True, scu_mixing: bool = False,
-                      ke_dissipation: bool = False) -> int:
-    """The launch's option word from WRF's three namelist logicals."""
+                      ke_dissipation: bool = False,
+                      generation: str = "wrf_481") -> int:
+    """The launch's option word from WRF's three namelist logicals.
+
+    ``generation`` is ``wrf_481`` or ``wrf_480``, the two releases the unit
+    transcribes.
+    """
+    if generation not in ("wrf_481", "wrf_480"):
+        raise ValueError("kernels/shinhong_480.cu runs shinhong_version "
+                         f"'wrf_481' or 'wrf_480', got {generation!r}")
     return ((SH480_NONLOCAL_FLUX if nonlocal_flux else 0)
             | (SH480_SCU_MIXING if scu_mixing else 0)
-            | (SH480_KE_DISSIPATION if ke_dissipation else 0))
+            | (SH480_KE_DISSIPATION if ke_dissipation else 0)
+            | (SH480_WRF481 if generation == "wrf_481" else 0))
 
 
 def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
@@ -310,10 +322,14 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                         u10, v10, corf, dt: float, dx: float,
                         nonlocal_flux: bool = True, scu_mixing: bool = False,
                         ke_dissipation: bool = False,
+                        generation: str = "wrf_481",
                         uoce: cp.ndarray | None = None,
                         voce: cp.ndarray | None = None,
                         topo: tuple[cp.ndarray, cp.ndarray] | None = None):
-    """Launch WRF 4.8.0 Shin-Hong on device columns; return device outputs.
+    """Launch WRF 4.8.1 or 4.8.0 Shin-Hong on device columns.
+
+    ``generation`` (``wrf_481`` default, or ``wrf_480``) picks the release's
+    statements; the outputs are returned on the device.
 
     The inputs are :func:`launch_shinhong`'s, plus ``rthraten`` (the
     radiation theta tendency, read only by the stratocumulus option) and the
@@ -383,7 +399,8 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
     out["kpbl"] = cp.empty((ny, nx), dtype=cp.int32)
     flags = shinhong480_flags(nonlocal_flux=nonlocal_flux,
                               scu_mixing=scu_mixing,
-                              ke_dissipation=ke_dissipation)
+                              ke_dissipation=ke_dissipation,
+                              generation=generation)
     ncol = ny * nx
     kernel = get_kernel("shinhong_480", "shinhong480_column_topo" if topo
                         is not None else "shinhong480_column")
