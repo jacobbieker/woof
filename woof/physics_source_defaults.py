@@ -21,6 +21,7 @@ PHYSICS_SELECTOR_VALUES = {
     "ntu_version": ("wrf_481", "wrf_480", "wrf_471"),
     "udm_version": ("wrf_481", "wrf_480", "wrf_471"),
     "wdm7_version": ("wrf_481", "wrf_461"),
+    "chem_prep_version": ("wrf_480", "wrf_471"),
     "thompson_version": ("wrf_461", "wrf_39_noaa"),
     "thompson_fork_snow_fall": ("blend", "wrf_39_noaa"),
     "mynn_sfclay_variant": ("wrf_461", "gsl_wrf39"),

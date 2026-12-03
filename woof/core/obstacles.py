@@ -31,7 +31,8 @@ changes. Without obstacles nothing is built and nothing launches, so the off
 path is the code that ran before. Scalars are not masked: advection through
 a blocked face vanishes with its velocity, but sub-grid diffusion across it
 does not, and buildings exchange no heat or moisture (documented
-limitations).
+limitations).  ``obstacle_opt = 2`` is all of the above plus chem rows kept
+out of the solid cells (:mod:`woof.core.obstacle_scalars`).
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ from woof.core.device_cache import cuda_cache
 
 #: Von Karman constant of the wall law.
 KARMAN = 0.4
-OBSTACLE_OPTIONS = (0, 1)
+OBSTACLE_OPTIONS = (0, 1, 2)
 _BLOCK = 128
 
 
@@ -258,6 +259,7 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     if not getattr(cfg, "obstacle_opt", 0):
         state._obstacles = None
         state._obstacle_heat = None
+        state._obstacle_scalars = None
         return None
     digest = None
     if morph is None:
@@ -292,10 +294,20 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
     receipt.update(sources=list(getattr(morph, "sources", ())),
                    option=int(cfg.obstacle_opt), product_sha256=digest)
     state._obstacle_heat = None
+    state._obstacle_scalars = None
     if sum(counts) == 0:
         state._obstacles = None
         state._obstacles_receipt = receipt
         return None
+    if int(cfg.obstacle_opt) == 2:
+        # obstacle_opt = 2: chem rows kept out of the solid cells
+        # (woof.core.obstacle_scalars), from the same solid mask.
+        from woof.core import obstacle_scalars
+        _, solid, _ = _solid_cells(morph, z_w, cfg, _boundary_ring(cfg))
+        walls = obstacle_scalars.attach(state, cfg, solid,
+                                        periodic_x=periodic_x,
+                                        periodic_y=periodic_y)
+        receipt["scalars"] = walls.receipt
     if getattr(cfg, "obstacle_heat_opt", 0):
         cells = build_heat_cells(
             morph, z_w, cfg, periodic_x=periodic_x, periodic_y=periodic_y,

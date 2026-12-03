@@ -135,6 +135,7 @@ WRF_461_REFERENCE_GENERATIONS = {
     "fogdes_version": "wrf_471",
     "ruc_generation": "wrf_471",
     "wdm7_version": "wrf_461",
+    "chem_prep_version": "wrf_471",
 }
 
 

@@ -68,6 +68,19 @@ DEFAULT_UNIT_CONVERSIONS: Mapping[str, tuple[str, float, float]] = {
     "mslp": ("slp", 100.0, 0.0),
 }
 
+#: Opt-in air-quality seam variables -> the stored 3-D wrfout field, read at
+#: the lowest model level (k = 0).  Both are ug m-3 in wrfout, the seam unit,
+#: so there is no conversion.  These are stored fields, not core diagnostics,
+#: so they are read through the Python frame reader (the same one the
+#: reflectivity and precipitation paths use), not ``wrf.getvar``.
+LOWEST_LEVEL_FIELDS: Mapping[str, str] = {
+    "pm25_mass_concentration": "PM2_5_DRY",
+    "pm10_mass_concentration": "PM10",
+}
+
+#: Largest negative PM value (ug m-3) clamped to zero as round-off.
+NEGATIVE_UNDERSHOOT_TOLERANCE = 1e-3
+
 _FRAME_RE = re.compile(
     r"^wrfout_(d\d{2})_(\d{4}-\d{2}-\d{2})_(\d{2})[_:](\d{2})[_:](\d{2})"
     r"(?:\..*)?$")
@@ -243,6 +256,8 @@ class WrfHistorySource:
 
     def surface_field(self, valid_time: str, variable: str) -> np.ndarray:
         """One surface variable, from the core, converted into seam units."""
+        if variable in LOWEST_LEVEL_FIELDS:
+            return self._lowest_level_field(valid_time, variable)
         if variable not in self._conversions:
             raise ValueError(
                 f"no declared conversion for {variable!r}; the seam knows "
@@ -262,6 +277,30 @@ class WrfHistorySource:
                 f"conversion, outside the seam bound [{low:g}, {high:g}] "
                 f"{SURFACE_UNITS[variable]}; the conversion table entry is "
                 f"wrong and the cross-reader receipt is what settles it")
+        return values
+
+    def _lowest_level_field(self, valid_time: str, variable: str) -> np.ndarray:
+        name = LOWEST_LEVEL_FIELDS[variable]
+        path = self.frame_path(valid_time)
+        try:
+            field = field_metrics.read_frame_field(path, name)
+        except ValueError as exc:
+            raise ValueError(
+                f"{variable} needs {name} in the history frame {path.name} "
+                f"(a WRF-Chem run with PM diagnostics): {exc}") from exc
+        values = field[0] if field.ndim == 3 else field
+        if values.ndim != 2:
+            raise ValueError(f"{name} in {path.name} is not a gridded field")
+        low, high = SEAM_BOUNDS[variable]
+        # Chemistry and advection can undershoot zero by round-off; clamp
+        # that, refuse anything more negative than the tolerance.
+        if float(values.min()) >= -NEGATIVE_UNDERSHOOT_TOLERANCE:
+            values = np.maximum(values, 0.0)
+        if float(values.min()) < low or float(values.max()) > high:
+            raise ValueError(
+                f"{variable} from {name} k=0 spans [{values.min():g}, "
+                f"{values.max():g}], outside the seam bound [{low:g}, "
+                f"{high:g}] {SURFACE_UNITS[variable]}")
         return values
 
     def land_mask(self) -> np.ndarray:
@@ -332,7 +371,7 @@ class WrfHistorySource:
 
 __all__ = [
     "COMPOSITE_REDUCTION", "DEFAULT_REFLECTIVITY_VARIABLE",
-    "DEFAULT_UNIT_CONVERSIONS", "PINNED_WRF_RUST_VERSION",
+    "DEFAULT_UNIT_CONVERSIONS", "LOWEST_LEVEL_FIELDS", "PINNED_WRF_RUST_VERSION",
     "ReflectivityOperatorPins", "WrfHistorySource", "discover_frames",
     "frame_composite_reflectivity", "require_science_core",
 ]

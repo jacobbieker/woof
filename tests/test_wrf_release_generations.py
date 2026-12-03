@@ -34,7 +34,8 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
            "boulac_generation": "wrf_471",
            "fogdes_version": "wrf_471",
            "ruc_generation": "wrf_471",
-           "wdm7_version": "wrf_461"}
+           "wdm7_version": "wrf_461",
+           "chem_prep_version": "wrf_471"}
 
 
 @pytest.mark.parametrize("version, expected", [

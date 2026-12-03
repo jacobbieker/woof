@@ -33,18 +33,6 @@ from woof import go_cli
 from woof.core import preflight
 
 
-@pytest.fixture(autouse=True)
-def _moist_species_batch_off(monkeypatch):
-    """These admission pins are calibrated without the moist species batch.
-
-    e6e2e39e8 prices up to WOOF_MOIST_SPECIES_BATCH_MB (default 256 MiB, with
-    the 1.13 pool margin) of optional per-species scratch into every moist
-    resident envelope; the byte pins and card-fit thresholds below predate
-    it.  The batch is covered by tests/test_moist_species_batch.py and the
-    scratch registry; here the admission arithmetic is the subject.
-    """
-    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")
-
 
 GIB = 1024 ** 3
 

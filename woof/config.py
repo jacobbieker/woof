@@ -172,6 +172,21 @@ class RunConfig:
                 names = (*names, "sfire_smoke")
             object.__setattr__(self, "chem_sets", ",".join(names))
             object.__setattr__(self, "fire_smoke", True)
+        # A set with a role default (anthro_pm: the EDGAR inventory) and no
+        # source of that role in chem_sources takes the default, resolved
+        # here so identities, receipts and the door all read one list.
+        if self.chem_sets and isinstance(self.chem_sources, str):
+            from woof.chem_table import ChemTableError, chem_names, default_sources
+            # Resolved at construction: a replace() that changes chem_sets
+            # restates chem_sources too (as woof.hex.chem_wrf does).
+            try:
+                sets = chem_names(self.chem_sets)
+                stated = chem_names(self.chem_sources, "chem_sources")
+                resolved = default_sources(sets, stated)
+            except ChemTableError:
+                resolved = None     # validate_chem_config names the bad list
+            if resolved is not None and resolved != stated:
+                object.__setattr__(self, "chem_sources", ",".join(resolved))
 
     nx: int
     ny: int
@@ -2919,6 +2934,16 @@ class RunConfig:
     # default, off in physics.mode = 'exact'.
     rhs_ph_specified_x_fourth: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
+    #: chem_prep generation (WRF 4.8.0 change C1, chem/module_chem_utilities.F).
+    #: ``wrf_480`` (default): chem's ``rho`` is the dry density ``1/alt``, as
+    #: in WRF 4.8.0 and 4.8.1.  ``wrf_471``: WRF 4.6.1 and 4.7.1's moist
+    #: density ``(1/alt)*(1+qv)``.  Read only where chem runs (chem_sets).
+    #: WRF 4.8.1's C4 (t_phy from dry theta under use_theta_m = 1) is
+    #: woof's arithmetic at both values: woof never reproduced the older
+    #: releases' moist-theta t_phy.  Appended last, keyword-only; absent
+    #: from the restart identity at ``wrf_471`` and where nothing reads it.
+    chem_prep_version: str = _config_field(default="wrf_480", kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -7505,6 +7530,9 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
     "ruc_generation": (("wrf_481", "wrf_471"),
                        "'wrf_481' (WRF 4.8.1: RUC's thin-snow ilnb=1) or "
                        "'wrf_471' (WRF 4.6.1 to 4.8.0)"),
+    "chem_prep_version": (("wrf_480", "wrf_471"),
+                          "'wrf_480' (WRF 4.8.0/4.8.1: chem_prep's dry rho) "
+                          "or 'wrf_471' (WRF 4.6.1/4.7.1: rho*(1+qv))"),
     "zadvect_implicit_variant": (("wrf_471", "wrf_legacy"),
                                  "'wrf_471' (module_ieva_em) or "
                                  "'wrf_legacy' (module_advect_em); the "
@@ -8958,12 +8986,13 @@ def validate_chem_config(cfg) -> None:
     # rows.  woof.chem_inventory_frames serves annual inventories (pinned
     # regular lat/lon flux densities on a bilinear remap, such as
     # edgar-v81, or the download-free synthetic-anthro) to the rows of an
-    # inventory process (emission.radm2) whose emission field is one of
-    # that process's speciation outputs (e_co, e_no, ...).  Any other
-    # enabled emission reference (EDGAR named by a GOCART row: no process
-    # of that row reads the inventory provider) passed the door and stopped
-    # the run at its first chem step, after a whole preparation, with "no
-    # source frames to read them from".
+    # inventory process: emission.radm2 rows whose emission field is one of
+    # its speciation outputs (e_co, e_no, ...), and emission.inventory
+    # (GOCART) rows whose field is the source's own (bc, oc, so2) or an
+    # output of the GOCART PM split (pm25_unspeciated, pm10_coarse).  Any
+    # other enabled emission reference passed the door and stopped the run
+    # at its first chem step, after a whole preparation, with "no source
+    # frames to read them from".
     from woof.chem_inventory_frames import serves_emission
 
     from woof.core.chem_radm2_emiss import EMISSIONS as _RADM2_FIELDS
@@ -8998,10 +9027,16 @@ def validate_chem_config(cfg) -> None:
             "rows naming them (frames come from extensive NetCDF sources on "
             "a cell-sum remap, such as the RAVE fire rows, or from an "
             "inventory such as edgar-v81 or synthetic-anthro read by an "
-            "emission.radm2 row through its e_* speciation fields), so the "
+            "emission.radm2 row through its e_* speciation fields or by an "
+            "emission.inventory row through the source's own fields or the "
+            "GOCART PM split), so the "
             "run would stop at its first chem step; leave them out of "
             "chem_sources and the rows naming them take no emission from "
             "them.")
+    from woof.core.chem_inventory import inventory_conflict
+    conflict = inventory_conflict(table)
+    if conflict:
+        raise ConfigurationRefused(conflict)
     # A data-store source (a row with an acquisition block, CAMS through the
     # ADS) fills its rows on every forcing frame (woof.chem_source_init),
     # and the root's sealed forcing carries them as WRF-Chem's
@@ -9284,10 +9319,10 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 "temperature would be silently ignored; set "
                 "obstacle_heat_opt = 1 or drop it")
         return
-    if cfg.obstacle_opt != 1:
+    if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
             "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1")
+            "which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
@@ -9301,10 +9336,15 @@ def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
     option = cfg.obstacle_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_opt must be 0 (off) or 1 (porous immersed obstacles), "
-            f"got {option!r}")
+            f"obstacle_opt must be 0 (off), 1 (porous immersed obstacles) or "
+            f"2 (1 with chem kept out of the solid cells), got {option!r}")
+    if option == 2 and not getattr(cfg, "chem_sets", ()):
+        raise ConfigurationRefused(
+            "obstacle_opt = 2 keeps chem rows out of the solid cells, but "
+            "chem_sets is empty, so it would mask nothing; use "
+            "obstacle_opt = 1 or name chem sets")
     numbers = {"obstacle_solid_fraction": (0.0, 1.0),
                "obstacle_relax_factor": (0.0, None),
                "obstacle_drag_coefficient": (0.0, None),
@@ -9325,17 +9365,17 @@ def _validate_obstacles(cfg: RunConfig) -> None:
         return
     if not cfg.obstacle_file:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 needs obstacle_file, a woof-buildings.v1 "
+            "obstacle_opt = 1 or 2 needs obstacle_file, a woof-buildings.v1 "
             "product on this domain's grid (woof.static.buildings)")
     if max(cfg.dx, cfg.dy) > OBSTACLE_MAX_DX_M:
         raise ConfigurationRefused(
-            f"obstacle_opt = 1 resolves buildings, which needs dx <= "
+            f"obstacle_opt = 1 or 2 resolves buildings, which needs dx <= "
             f"{OBSTACLE_MAX_DX_M:g} m (this domain has {cfg.dx:g} m); at "
             "coarser spacing buildings are sub-grid, so use the urban "
             "canopy schemes (sf_urban_physics) instead")
     if cfg.polar:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 runs on the regional (WRF-route) grid only")
+            "obstacle_opt = 1 or 2 runs on the regional (WRF-route) grid only")
     if 0.5 * min(cfg.dx, cfg.dy) < 10.0 * cfg.obstacle_wall_z0:
         raise ConfigurationRefused(
             f"obstacle_wall_z0 = {cfg.obstacle_wall_z0:g} m is too rough for "
@@ -9343,12 +9383,12 @@ def _validate_obstacles(cfg: RunConfig) -> None:
             "grid spacing to be at least 10 z0")
     if cfg.dfi_opt:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 does not run under digital filter "
+            "obstacle_opt = 1 or 2 does not run under digital filter "
             f"initialisation (dfi_opt = {cfg.dfi_opt}): its backward "
             "integration would turn the obstacle drag into a source")
     if cfg.umove or cfg.vmove:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 holds buildings fixed to the ground, but "
+            "obstacle_opt = 1 or 2 holds buildings fixed to the ground, but "
             f"umove = {cfg.umove:g}, vmove = {cfg.vmove:g} m/s moves the "
             "frame, where the drag would see frame-relative wind; run "
             "obstacles with umove = vmove = 0")
