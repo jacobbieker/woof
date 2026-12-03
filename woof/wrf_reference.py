@@ -216,7 +216,6 @@ WRF481_PENDING: dict[str, str] = {
     "P8": "NSSL two-moment microphysics (P3b)",
     "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
     "P13": "fractional sea-ice surface-layer USTM (P5c)",
-    "P15": "SFIRE fire_upwind_split = 1 x-advection (P7)",
     "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
              "wet scavenging density, volcanic emissions (P8)",
 }
