@@ -24,6 +24,16 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/data/oracles/ntu481"
 
 
+def _require_exact():
+    """The native replay is exact-mode only: the default arm compiles NTU
+    without --fmad=false (woof.core.ntu.compile_options), so contractions
+    move words, as the quirk policy allows."""
+    from woof import wrf_exact
+    from woof.numerics import is_strict
+    if not (is_strict() and wrf_exact.ENABLED):
+        pytest.skip("bitwise native replay runs in exact mode (GPUWM_WRF_EXACT=1)")
+
+
 def _replay(tmp_path, batch, version, native):
     sys.path.insert(0, str(ROOT))
     from tools.ntu_wrf481_oracle.run_gpu import run
@@ -42,9 +52,7 @@ def _replay(tmp_path, batch, version, native):
 @requires_gpu
 @pytest.mark.parametrize("batch", ("A", "C", "D", "E", "L"))
 def test_ntu_481_matches_native_481_every_word(tmp_path, batch):
-    from woof.numerics import is_strict
-    if not is_strict():
-        pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
+    _require_exact()
     assert _replay(tmp_path, batch, "wrf_481", "wrf481") == 0
 
 
@@ -52,9 +60,7 @@ def test_ntu_481_matches_native_481_every_word(tmp_path, batch):
 @requires_gpu
 @pytest.mark.parametrize("batch", ("C", "D", "E"))
 def test_ntu_480_control_matches_native_480(tmp_path, batch):
-    from woof.numerics import is_strict
-    if not is_strict():
-        pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
+    _require_exact()
     assert _replay(tmp_path, batch, "wrf_480", "wrf480") == 0
 
 
