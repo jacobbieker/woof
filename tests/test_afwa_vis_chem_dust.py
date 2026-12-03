@@ -67,6 +67,12 @@ def _inputs(rng, *, dry):
     t2 = (285 + 5 * rng.random(N)).astype(f)
     q2 = (np.zeros(N, f) if dry else (8e-3 * rng.random(N)).astype(f))
     pwat = (30 * rng.random(N)).astype(f)
+    if not dry:
+        # Near-saturated, calm, low-PWAT cells where WRF's haze/fog term
+        # (and its alpha below 3.6) wins without dust.
+        fog = slice(0, N // 4)
+        t2[fog], q2[fog], pwat[fog] = f(285), f(9.8e-3), f(3)
+        u[:, fog], v[:, fog] = f(0.5), f(0.5)
     # Dust mixing ratios (ug kg-1) spanning clean air to a dust storm, with
     # exact zeros in some cells.
     dmix = (10.0 ** rng.uniform(-2, 4, (5, N))).astype(f)
