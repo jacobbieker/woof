@@ -318,18 +318,33 @@ def step(ctx,dt,ktau):
     only_rebuilt = rebuilt is not None and not due
     if only_rebuilt and arm=='frp':
         inputs['frp_inst']=cp.where(rebuilt,inputs['frp_inst'],cp.float32(0))
+    top=inputs.pop('plume_top_asl',None); bottom=inputs.pop('plume_bottom_asl',None)
     emitted=inputs.pop('ebu_in',None)
     if emitted is not None:
         unit[:,cp.max(emitted,axis=0)==0]=0.
-    result=launch(met,unit,arm=arm,**inputs)
-    scatter(result,ctx.diag['plume_k_min'],ctx.diag['plume_k_max'],
-            ctx.diag['plume_flam_frac'],ctx.diag['plume_top'])
-    flam_part=float(getattr(ctx.cfg,'flam_part',-1.0))
-    if flam_part!=-1.0 and result['columns'].size:
-        # HRRR v4.1.21 fork (smoke/module_plumerise1.F:141, :176-180): one
-        # flaming fraction, config_flags%flam_part, on every plume column.
-        ctx.diag['plume_flam_frac'].ravel()[result['columns']]=np.float32(flam_part)
-    if arm=='frp':
+    if top is not None:
+        # The fire source supplies its plume (GFAS's plume bottom and top):
+        # the injection bounds come from those altitudes, no Freitas solve.
+        firing=(cp.max(emitted,axis=0)>0) if emitted is not None else top>0
+        if only_rebuilt:
+            firing&=rebuilt
+        k_min,k_max,frac,plume_top=height_bounds(met['z_at_w'],top,bottom)
+        for name,value in (('plume_k_min',k_min),('plume_k_max',k_max),
+                           ('plume_flam_frac',frac),('plume_top',plume_top)):
+            ctx.diag[name][firing]=value[firing]
+        inactive=~((cp.max(emitted,axis=0)>0) if emitted is not None else top>0)
+    else:
+        result=launch(met,unit,arm=arm,**inputs)
+        scatter(result,ctx.diag['plume_k_min'],ctx.diag['plume_k_max'],
+                ctx.diag['plume_flam_frac'],ctx.diag['plume_top'])
+        flam_part=float(getattr(ctx.cfg,'flam_part',-1.0))
+        if flam_part!=-1.0 and result['columns'].size:
+            # HRRR v4.1.21 fork (smoke/module_plumerise1.F:141, :176-180): one
+            # flaming fraction, config_flags%flam_part, on every plume column.
+            ctx.diag['plume_flam_frac'].ravel()[result['columns']]=np.float32(flam_part)
+    if top is not None:
+        pass    # inactive: the columns that emit nothing (above)
+    elif arm=='frp':
         inactive=inputs['frp_inst']<np.float32(inputs.get('parameters',defaults).frp_min)
     else:
         m=inputs['mean_fct']; f=inputs['firesize']
@@ -344,6 +359,42 @@ def step(ctx,dt,ktau):
     # the hour's emission over the new bounds when it sees this step here.
     ctx.state.chem.plume_ran_ktau=ktau
     ctx.state.chem.plume_ran_columns=rebuilt if only_rebuilt else None
+
+
+def height_bounds(z_at_w,top,bottom):
+    """Injection bounds from a source's plume altitudes (GFAS APT/APB).
+
+    ``z_at_w`` (nz+1, ny, nx) and ``top``/``bottom`` are metres above sea
+    level.  Returns the plume cache's ``(k_min, k_max, flam_frac, top)``:
+    one-based layer bounds with exclusive k_max, as the Freitas solve
+    leaves them for :func:`distribute_cached`, which spreads ``flam_frac``
+    of the column's emission over layers k_min..k_max-1 by thickness and
+    emits the rest in the lowest layer.  The plume part above the first
+    model interface ``z_at_w[1]`` is lofted: k_min is the layer holding
+    max(bottom, z_at_w[1]) and k_max-1 the layer holding the top;
+    flam_frac = (top - max(bottom, z_at_w[1])) / (top - bottom), the
+    plume's depth share above the lowest layer (1 for a zero-depth plume
+    above it).  A plume whose top lies in the lowest layer (or a column
+    with no heights) is emitted at the surface: (1, 2, 0, 0).
+    """
+    cp=_device()
+    z=cp.asarray(z_at_w,dtype=cp.float32)
+    top=cp.asarray(top,dtype=cp.float32); bottom=cp.asarray(bottom,dtype=cp.float32)
+    nz=z.shape[0]-1
+    first=z[1]
+    lofted=cp.isfinite(top)&cp.isfinite(bottom)&(top>first)
+    base=cp.maximum(bottom,first)
+    interior=z[1:nz]
+    lo=cp.minimum(cp.sum(interior<=base[None],axis=0),nz-1)
+    hi=cp.clip(cp.sum(interior<top[None],axis=0)+1,lo+1,nz)
+    depth=top-bottom
+    share=cp.where(depth>0,(top-base)/cp.where(depth>0,depth,1),1)
+    share=cp.clip(share,0,1).astype(cp.float32)
+    k_min=cp.where(lofted,lo+1,1).astype(cp.int32)
+    k_max=cp.where(lofted,hi+1,2).astype(cp.int32)
+    frac=cp.where(lofted,share,0).astype(cp.float32)
+    plume_top=cp.where(lofted,top,0).astype(cp.float32)
+    return k_min,k_max,frac,plume_top
 
 
 def frame_inputs(ctx,valid_time):

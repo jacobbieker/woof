@@ -22,14 +22,20 @@ HRRR-Smoke is off by default in 2.9.4 (opt in with --smoke; it currently costs ~
 ```toml
 [shared]
 chem_sets = "smoke"
-# chem_sources = "gbbepx"     # the default fire source; or "rave-3km"
+# chem_sources = "gbbepx"     # the default fire source
+# chem_sources = "gfas"       # recommended where you have an ADS key
+# chem_sources = "rave-3km"   # North America, hourly
 ```
+
+Fire emissions: `gbbepx` (default) | `gfas` (recommended; needs ADS key) |
+`rave-3km`.
 
 One transported smoke tracer (fire PM2.5). The fire source is one of:
 
 | `chem_sources` | product | coverage, timing | injection height |
 |---|---|---|---|
 | `gbbepx` (default) | NOAA GBBEPx v5 blended MODIS/VIIRS biomass-burning emissions, public, no account | global, daily means at 0.1 deg, a day's file read 28 h after the day starts | none in the product: the Freitas plume model on its daily mean fire radiative power (`MeanFRP`) |
+| `gfas` (recommended; needs ADS key) | CAMS GFAS (ECMWF, MODIS/VIIRS FRP assimilated), Copernicus Atmosphere Data Store, CC-BY-4.0, free account | global, daily at 0.1 deg since 2003, a day read 48 h after it starts | yes: GFAS's own plume bottom and top altitudes; no Freitas solve |
 | `rave-3km` | NOAA RAVE v2 (ABI + VIIRS), public, no account | North America, hourly at 3 km | none in the product: the Freitas plume on its hourly fire radiative power |
 
 Name one fire source; with none named the smoke set takes `gbbepx`, and
@@ -41,6 +47,27 @@ plume model lifts them (recomputed every hour), a diurnal cycle spreads
 them over the day, vertical mixing carries them through the boundary
 layer, and large-scale rain washes them out (`wetscav_onoff = -1`, the
 default with `smoke`; set 0 to turn it off).
+
+GFAS (opt-in, recommended). GFAS carries injection heights from its own
+plume-rise model, so the smoke is placed between GFAS's plume bottom and
+top altitudes (m above sea level) rather than by a plume model run on a
+daily mean fire power: the mass is spread over the model layers between
+them by thickness, the part of the plume below the first model interface
+is emitted at the surface, and a plume whose top lies in the lowest layer
+is a surface emission (`woof.core.chem_plumerise.height_bounds`). Heights
+are remapped as each model cell's PM2.5-mass-weighted mean of the GFAS
+cells it receives smoke from. GFAS is daily, so the newest posted day's
+heights hold for the whole run while the diurnal cycle scales the mass
+(as `gbbepx`). It needs a free Copernicus ADS account: put the personal
+access token in `$ADS_API_KEY` or `~/.adsapirc` (two lines, `url:
+https://ads.atmosphere.copernicus.eu/api` and `key: <token>`), and accept
+the GFAS licence once on its dataset page. Without a key the first GFAS
+fetch (the run's data fetch, before the forecast starts) is refused with
+these steps and the advice to run `gbbepx`. Each day is one
+request of about 80 MB (four global fields), cached under the user cache
+dir. Not yet checked against a downloaded file: the NetCDF variable names
+and units the ADS returns, and the 48 h availability (both declared in
+`woof/data/chem/sources/gfas.json`; a mismatch is refused, not guessed).
 
 GBBEPx plume rise. GBBEPx has no injection height, so its smoke rises
 with the same Freitas plume-rise model HRRR-Smoke and RRFS-SD run (a port

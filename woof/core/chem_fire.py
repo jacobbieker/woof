@@ -97,8 +97,9 @@ def refusal(cfg):
             return (f"row {row.name!r} would take its fire emission from {names} at "
                     "once: one row has one diurnal carry and one plume, and two fire "
                     "products count the same fires twice; enable one fire source "
-                    "(gbbepx is the smoke set's default, rave-3km the North American "
-                    "alternative)")
+                    "(gbbepx is the smoke set's default, gfas the recommended opt-in "
+                    "with its own plume heights and an ADS key, rave-3km the North "
+                    "American alternative)")
         if fire and not enabled:
             names = sorted({ref["source"] for ref in fire})
             return (f"row {row.name!r} takes its fire emission from {names}, and "
@@ -421,7 +422,7 @@ def plume_inputs(ctx, ktau):
     mode=getattr(ctx.cfg,"fire_emission_mode",TRAILING_MODE)
     start=frames.reference_time
     valid=start+timedelta(seconds=ctx.clock.curr_secs)
-    power=None; emission=None
+    power=None; emission=None; heights=None
     for row in rows(ctx.table):
         for ref in row.emissions:
             if ref["vertical"]!="plumerise" or not _enabled(ctx.table,ref):
@@ -438,10 +439,15 @@ def plume_inputs(ctx, ktau):
                 raise ValueError(f"daily_mean_dcycle's plume power needs the previous-day FRP reduction, which is refused at a cold start (no previous-day model HWP); run the default {TRAILING_MODE} or observed_hourly")
             if mode==TRAILING_MODE:
                 flux,frp,_hour=trailing_planes(ctx,frames,source,ref["field"],metadata["frp"],valid)
+                window=ctx.state.chem.fire_trailing["hours"]
+                height_hour=window[-1] if window else None
             else:
                 hours=select_frames(mode,valid,frames.available_hours(source.name,ref["field"]))
                 frp=cp.asarray(frames.at(source.name,metadata["frp"],hours[0]),dtype=cp.float32)
                 flux=cp.asarray(frames.at(source.name,ref["field"],hours[0]),dtype=cp.float32)
+                height_hour=hours[0]
+            if metadata.get("injection"):
+                heights=injection_planes(frames,source,metadata["injection"],height_hour,flux.shape)
             emission=flux if emission is None else cp.maximum(emission,flux)
     if power is None:
         return None
@@ -449,8 +455,25 @@ def plume_inputs(ctx, ktau):
     if ktau>1 and "fire_coef_carry" in ctx.diag:
         frp_w=frp_w*ctx.diag["fire_coef_carry"][0]
     prep=prepare_columns(ctx)
-    return {"frp_inst":frp_w,"kpbl":prep["kpbl"],"uspdavg2d":prep["uspdavg2d"],
+    inputs={"frp_inst":frp_w,"kpbl":prep["kpbl"],"uspdavg2d":prep["uspdavg2d"],
             "hpbl2d":prep["hpbl2d"],"ebu_in":cp.asarray(emission,dtype=cp.float32)[None]}
+    if heights is not None:
+        # The source's own plume (GFAS): the plume process places the
+        # injection between these altitudes instead of solving Freitas.
+        inputs["plume_top_asl"],inputs["plume_bottom_asl"]=heights
+    return inputs
+
+
+def injection_planes(frames, source, injection, hour, shape):
+    """``(top, bottom)`` plume altitudes (m above sea level) a source
+    supplies for ``hour`` (GFAS's APT/APB: the newest hour of the trailing
+    window, i.e. its newest posted day), zero planes when it has none."""
+    import cupy as cp
+    if hour is None:
+        zero=cp.zeros(shape,cp.float32)
+        return zero,zero
+    return tuple(cp.asarray(frames.at(source.name,injection[key],hour),dtype=cp.float32)
+                 for key in ("top","bottom"))
 
 
 def prepare_columns(ctx):
