@@ -53,12 +53,16 @@ def test_urban_pointer_tables_are_bounded_and_exact():
     urban_ucm._PTR_CACHE.clear()
     stable = [cp.zeros(8, dtype=cp.float32) for _ in range(3)]
     first = urban_ucm._pointer_table(stable)
+    keep, keys = [], set()       # held, so every batch has fresh addresses
     for _ in range(3 * urban_ucm._PTR_CACHE_SIZE):
         fresh = [cp.zeros(8, dtype=cp.float32) for _ in range(3)]
+        keep.append(fresh)
+        keys.add(tuple(int(a.data.ptr) for a in fresh))
         table = urban_ucm._pointer_table(fresh)
         assert cp.asnumpy(table).tolist() == [int(a.data.ptr) for a in fresh]
         # The stable key stays hot, so it is never the one evicted.
         assert urban_ucm._pointer_table(stable) is first
+    assert len(keys) > urban_ucm._PTR_CACHE_SIZE
     assert len(urban_ucm._PTR_CACHE) <= urban_ucm._PTR_CACHE_SIZE
     urban_ucm._PTR_CACHE.clear()
 
@@ -70,10 +74,14 @@ def test_mynnsfc_pointer_tables_are_bounded_and_exact():
     from woof.core import mynnsfc_b66187f as mod
 
     sfc = mod.MynnSfcB66187f((2, 3), 3000.0)
+    keep, keys = [], set()       # held, so every batch has fresh addresses
     for _ in range(3 * mod._TABLES_KEPT):
         fresh = [cp.zeros((2, 3), dtype=cp.float32) for _ in range(4)]
+        keep.append(fresh)
+        keys.add(tuple(int(a.data.ptr) for a in fresh))
         table = sfc._table(fresh)
         assert cp.asnumpy(table).tolist() == [int(a.data.ptr) for a in fresh]
+    assert len(keys) > mod._TABLES_KEPT
     assert len(sfc._tables) <= mod._TABLES_KEPT
 
 
