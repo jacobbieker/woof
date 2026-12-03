@@ -5225,7 +5225,7 @@
    },
    {
     "file": "woof/grad/wrfplus/kernels/diffusion.cu",
-    "sha256": "37ea8b13cb0823d34d17b329aa06c0ab5652c15b9e46464e418a7703684152c0"
+    "sha256": "e0d7a5072717e979e646a1d42175121464bc00c073fd49bd0fec1b1095b52ac5"
    },
    {
     "file": "woof/grad/wrfplus/kernels/lbc.cu",

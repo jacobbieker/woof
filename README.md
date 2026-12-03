@@ -348,6 +348,10 @@ Notes on the 1.1.7 sync:
   WRF), so chem runs without dust bins are refused. Icechunk stores name
   `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
   ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  Wildfire smoke (`chem_sets = "smoke"`) takes NOAA's global daily GBBEPx
+  fire emissions by default (public, no account; Freitas plume rise on its
+  daily mean fire power, diurnal cycle in local solar time); `rave-3km`
+  (North America, hourly) is the alternative.
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
@@ -863,6 +867,13 @@ Notes on the 1.1.7 sync:
   km_opt 5 run. The confirm lane's diff_opt 1 and km_opt 5 arms are
   word-exact against native 4.8.1 and 4.7.1. A second SMS-3DTKE tile record,
   taken from byte-unmodified WRF 4.8.1, is word-exact as well.
+  The WRFPLUS TL/AD follows both diffusion generations: at `"wrf_481"` its
+  diff_opt 1 v row carries the column mass, as the primal's does. WRFPLUS
+  4.8.1 did not update its own `horizontal_diffusion` TL/AD, so this is the
+  derivative of woof's primal. km_opt 5 stays outside the TL/AD, which
+  refuses the TKE scalar. The TL/AD no longer refuses any 4.8.1 generation;
+  `boulac_generation` never reaches it, because it refuses PBL schemes and
+  `physics = "wrfplus"` swaps them for WRFPLUS's surface drag.
   Radiation and solar have no 4.8.1 change: the radiation driver and every
   scheme file are byte-identical to 4.8.0, so `solar_generation = "wrf_480"`
   (the default) is the 4.8.1 code. The only exception is a tile-padding
@@ -983,6 +994,16 @@ Notes on the 1.1.7 sync:
   held: the Fitch lanes keep their 4.7.1 referee, and the rest reach
   dycore, radiation, I/O, OASIS coupler or pressure-level routines that
   changed after their pin, or cite no WRF file the ledger can compare.
+  Of the 41 microphysics lanes that cite a WRF file, 22 are re-pinned to 4.8.1. The native NTU
+  4.8.1 lane is built against 4.8.1. The other 18 stay referees of the
+  generation they were built against: NSSL, NTU, UDM, WDM5-7 and WSM3/5/7
+  changed after their pin, and fogdes, hailcast and Ferrier reach changed
+  routines. The 4.8.1 `radar_init` adds only hail set-up, which the
+  re-pinned schemes never read. Of the 30 land, urban, lake and ocean
+  lanes that cite a WRF file, 10 are re-pinned. The six that run Noah-MP are held, because the
+  Noah-MP submodule differs at every release and the ledger never opens
+  it. The rest reach routines that changed after their pin, and two urban
+  lanes' own source pins differ from the release tree as well.
   The 4.8.1 Shin-Hong change P3 is in (bl_pbl_physics 11).
   `shinhong_version = "wrf_481"` is the new default; `"wrf_480"` and
   `"wrf_461"` keep the older releases, and namelists from older releases

@@ -274,30 +274,12 @@ class StepGeometry:
     phys: object = None       # physics.PhysicsSpec: WRFPLUS's simplified physics
 
 
-#: The WRF 4.8.1 generations the TL/AD does not follow yet (open work):
-#: it linearises their wrf_471 step only.  mu_relax_generation is
-#: followed in both generations (the held mu row and advance_mu_t's
-#: mu_relax); boulac_generation never reaches the chain (it refuses the
-#: PBL schemes, and physics="wrfplus" swaps them for WRFPLUS's surface drag).
-_WRF_471_ONLY = ("diffusion_generation",)
-
-
-def _refuse_generations(cfg) -> None:
-    """Refuse, by key, a config whose primal step is the wrf_481 one: the
-    TL would silently not be the derivative of it."""
-    bad = [k for k in _WRF_471_ONLY if getattr(cfg, k, "wrf_481") != "wrf_471"]
-    if bad:
-        raise NotImplementedError(
-            "the P3a step TL/AD follows the wrf_471 generations only and "
-            "does not cover " + ", ".join(f"{k} = {getattr(cfg, k, 'wrf_481')!r}" for k in bad)
-            + ": its tangent would not be the derivative of that step. Select "
-            + ", ".join(f"{k} = \"wrf_471\"" for k in bad)
-            + " in the run config ([run] table, or RunConfig(...)); the TL/AD "
-            "of the wrf_481 generations is open work.")
-
-
 def _refuse(cfg, state) -> None:
-    _refuse_generations(cfg)
+    # WRF 4.8.1's generations: the chain follows mu_relax_generation (the
+    # held mu row, advance_mu_t's mu_relax) and diffusion_generation (diff_opt
+    # 1's v-row column mass; km_opt 5 sits behind the TKE scalar refused
+    # below) in both; boulac_generation never reaches it (the PBL schemes are
+    # refused, and physics="wrfplus" swaps them for WRFPLUS's surface drag).
     from woof.core.advection import scalar_horizontal_order
     checks = {
         "nested lateral boundaries": bool(getattr(cfg, "nested", False)),
@@ -707,7 +689,9 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                           c_s=float(f32(cfg.c_s)), prandtl=float(f32(D._PRANDTL)),
                           boundary_x=bx, boundary_y=by),
             rows=tuple((r, HDGeometry(nz, ny, nx, rdx, rdy, row=r[1], boundary_x=bx,
-                                      boundary_y=by))
+                                      boundary_y=by,
+                                      # WRF 4.8.1's v-row column mass (R2)
+                                      v_mass=int(D.diff_opt1_v_mass(cfg))))
                        for r in _MIX_ROWS),
             moist=tuple(_q_slot(n) for n in SPECIES) if mixq else ())
         held = tuple(_HELD)

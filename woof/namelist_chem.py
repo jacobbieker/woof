@@ -441,7 +441,34 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
                     f"Registry default {row['default']}): the value would "
                     "not be honoured.  Next: set it to the default or "
                     "remove it.")
+    _refuse_defaulted_switch(chem_set, switches, entries, error)
     return ChemImport(chem_set, shared, _sources_for(chem_set, switches))
+
+
+def _refuse_defaulted_switch(chem_set, switches, entries, error) -> None:
+    """Refuse an emission switch turned off on a set whose rows take a
+    role default (smoke: gbbepx fire; anthro_pm: EDGAR): WRF would emit
+    nothing, while RunConfig would add the default source and emit it."""
+    from woof.chem_table import catalog
+
+    table = catalog()
+    for row in _set_rows(chem_set):
+        for process, switch in EMISSION_SWITCHES.items():
+            if (not row.acts_in(process, (chem_set,))
+                    or switches.get(switch) not in (None, 0)):
+                continue
+            defaults = sorted({e["source"] for e in row.emissions
+                               if e["source"] in table.sources and chem_set
+                               in table.sources[e["source"]].default_for_sets})
+            if defaults:
+                raise error(
+                    "chem", switch, entries.get(switch, 0),
+                    f"{switch} = 0 turns this emission off in WRF, but the "
+                    f"'{chem_set}' set's row {row.name} takes the default "
+                    f"source {', '.join(defaults)} when chem_sources names "
+                    "none, so WOOF would emit what WRF does not.  Next: set "
+                    f"{switch} to its emitting value, or run a set without "
+                    "this emission.")
 
 
 #: Process switches WOOF does carry for some sets: switch -> {the WOOF
@@ -516,7 +543,10 @@ EMISSION_SWITCHES = {"emission.fire": "biomass_burn_opt",
 #: entry is the namelist's choice; the others are named in chem_sources by
 #: hand): the door enables only each row's first source, so two inventories
 #: of one species are never both on.
-FIRST_SOURCE_ONLY = frozenset({"emission.radm2"})
+#: The smoke row's fire sources likewise (rave-3km first, the operational
+#: HRRR/RRFS namelists' fire product; gbbepx is the smoke set's default when
+#: a hand-written config names none): one fire source per row.
+FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire"})
 
 
 def _process_entries(process, row):
