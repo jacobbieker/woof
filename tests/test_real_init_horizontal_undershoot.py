@@ -43,6 +43,9 @@ from woof.ingest.real import (
 )
 
 #: The root domain the 16 GiB sizing emits at that centre, and its nest:
+#: 266x212 / 528x424 at this fork's upstream 1.2.0 sync (upstream's sizing
+#: with the fork's priced device items: the fork prices more per column than
+#: upstream's 270x216 / 544x432).
 #: 270x216 / 544x432 since e015559440 (fix/308-memory-leftovers merged into
 #: int/308-folds: HAILCAST's 7,392 B per-thread frame, the widest in the
 #: process with the 3 km nest's automatic HAILCAST, no longer sets the
@@ -71,7 +74,7 @@ from woof.ingest.real import (
 #: merge alone); 278x222 / 560x448 after
 #: A163 measured the forecast margin at 1.13 of the subtotal, and
 #: 276x220 / 552x440 on the plan's 1.15 before that.
-SIZED_16GIB_LAYOUTS = [(270, 216), (544, 432)]
+SIZED_16GIB_LAYOUTS = [(266, 212), (528, 424)]
 #: The plan whose run measured MEASURED_PEAK_BYTES: the 16 GiB sizing's
 #: layouts at the plan's 1.15 margin.
 MEASURED_16GIB_LAYOUTS = [(276, 220), (552, 440)]
@@ -82,8 +85,9 @@ MEASURED_16GIB_LAYOUTS = [(276, 220), (552, 440)]
 #: 140x112 / 280x224 by d0337e824 and 138x112 / 272x224 by 558d11054, both
 #: after de768fc27 and not bisected one by one; 148x120 / 296x240 since
 #: e015559440, the HAILCAST frame move named above, 138x112 / 272x224 at its
-#: first parent).
-SIZED_8GIB_LAYOUTS = [(148, 120), (296, 240)]
+#: first parent; 146x116 / 288x232 at this fork's upstream 1.2.0 sync, the
+#: fork's priced device items named at the 16 GiB pin).
+SIZED_8GIB_LAYOUTS = [(146, 116), (288, 232)]
 #: The source field the mapper was handed for the root's first valid time
 #: (ERA5 SPFH, 37 levels, 117x173 source cells, 748,917 values), which is
 #: also where the whole file's two extremes fall: its other valid time

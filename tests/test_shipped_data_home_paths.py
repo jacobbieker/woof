@@ -38,6 +38,7 @@ HOME_PATH = re.compile(
 ALLOWED = {
     "woof/data/wrf_namelist/registry_v4.7.1.json": {'"\\"~/WRFV3/\\""'},
     "woof/data/wrf_namelist/registry_v4.8.0.json": {'"\\"~/WRFV3/\\""'},
+    "woof/data/wrf_namelist/registry_v4.8.1.json": {'"\\"~/WRFV3/\\""'},
     "woof/gui/copy/screens.json": {'"~/wheels"'},
     "woof/gui/static/js/machines.js": {'"~/gpuwm-machine"'},
 }

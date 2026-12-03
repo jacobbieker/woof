@@ -1675,12 +1675,12 @@ Notes on the 1.1.7 sync:
   positive-definite flux and renormalisation launches take 64 x 4 blocks
   on CUDA (word-identical in fast and strict; 3-11 % less kernel time,
   e.g. 257 -> 230 us at 50x150x186; `WOOF_PD_BLOCK=BXxBY` overrides, width
-  a multiple of 32; Metal keeps the rows). Its advection receipts for the RTX 5090 and RTX PRO 6000
-  (Blackwell) are **not re-pinned**: no Blackwell card was available, so
+  a multiple of 32; Metal keeps the rows). Its advection receipts for the 32 GB and 96 GB sm_120
+  (Blackwell) cards are **not re-pinned**: no Blackwell card was available, so
   `certified_unrepinned` in each fixture's `gpu-receipts.json` records the
   pins and the commit, and the gate warns rather than fails for those pins.
-  They are marked stale pending a re-record on an RTX 5090; until then the
-  RTX A6000 receipt stands in and gates kernel edits (`certified_stand_in`). An RK stage's lateral specified/relaxation
+  They are marked stale pending a re-record on a 32 GB sm_120 card; until then the
+  48 GB sm_86 receipt stands in and gates kernel edits (`certified_stand_in`). An RK stage's lateral specified/relaxation
   rows (u, v, theta, phi, w, mu) are one launch that also absorbs their held
   zero-fills and interior ufuncs (`state_relaxation_multi`, byte-identical;
   about 33 launches, 15 memsets and 15 strided adds fewer per nested domain
@@ -2406,8 +2406,8 @@ Notes on the 1.1.7 sync:
   spanning zero): no evidence of skill. Results and per-step costs are in
   [docs/nn-physics.md](docs/nn-physics.md).
 - **How long a run takes (`woof estimate`).** Gives a low-high wall clock
-  for a configuration on this box, a card from a built-in table (A6000,
-  A100, H100, L4, L40S, RTX 30/40/50 series, Apple M-series) or a
+  for a configuration on this box, a card from a built-in table (24-96 GB cards
+  from sm_80 to sm_120, and Apple M-series) or a
   `[runner]` TOML. It breaks the time into prepare, compile, model steps,
   radiation, output, restart writes and DA. Each figure is labelled
   measured, scaled by memory bandwidth, calibrated or substituted, and the
@@ -2421,7 +2421,7 @@ Notes on the 1.1.7 sync:
   `woof energy worker` command to run it. Every option goes through
   multi-run's own admission (priced memory, margin, slot and CPU caps), so
   it never recommends a packing admission would refuse. Contention comes
-  from measured rows: on an RTX A6000, two to eight runs sharing the card
+  from measured rows: on a 48 GB sm_86 card, two to eight runs sharing the card
   without MPS each ran 2.2-9.1x slower, so packing gains only start-up
   overlap there. MPS options compete on their measured makespan like the
   others ([docs/public/HARDWARE.md](docs/public/HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
@@ -2630,7 +2630,7 @@ on it:
 ### Limitations of the host backend
 
 - **It is slow.** On a 128×128×40 moist bubble it runs about 100× slower
-  than an RTX A6000. It is for checking results and for machines with no
+  than a 48 GB sm_86 card. It is for checking results and for machines with no
   GPU, not for production forecasts.
 - **The first run compiles.** Each unit is built once and then cached in
   `~/.cache/woof/host-kernels`.

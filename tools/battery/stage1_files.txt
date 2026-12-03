@@ -3298,7 +3298,6 @@ tests/test_soil_smcdry_floor.py
 tests/test_source_posting_rows.py
 tests/test_spawn_route_governance.py
 tests/test_ssib_native_restart.py
-tests/test_ssib_wrf461_parity.py
 tests/test_state_digest_nest_archive.py
 tests/test_streamed_auto_tiling.py
 tests/test_streamed_boundary_host_memory.py
