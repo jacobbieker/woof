@@ -1,0 +1,38 @@
+{
+ "schema": "woof.wrfda-481-identity.v1",
+ "meaning": "WRFDA 4.8.1 3D-Var (da_wrfvar.exe) built and run exactly as the 4.7.1 oracle (build.sh, then run_tutorial.sh 3dvar, with TREE=WRFV4.8.1) reproduces the 4.7.1 tutorial word for word. Every diagnostic file and all 173 wrfvar_output variables are byte-identical. Only the global TITLE attribute and the wrfda.out banner name the release.",
+ "case": "WRFDAV3.9-testdata 3D-Var tutorial, 2008-02-05 12Z, 90x60x41, cv_options 5, tutorial be.dat",
+ "toolchain": "wrf-oracle:u2404 container: GNU Fortran 13.3.0, glibc 2.39; configure wrfda option 32 (serial GNU), compile all_wrfvar",
+ "source": {
+  "4.7.1": {"tarball": "v4.7.1.tar.gz", "sha256": "11186188b033d26332e31769c1f7aff9349406920a7f72eeb256d5881f7223f4"},
+  "4.8.1": {"tarball": "v4.8.1.tar.gz", "sha256": "777cd5a2b859387a44e45d31939aa515543885fdc8265c9c7f69dca6172f2316"}
+ },
+ "da_wrfvar_exe_sha256": {
+  "4.7.1": "6d371e5e10f5502df0ea46b9ceeeeadbc19275d83689c6ef30c59ddea0880a1a",
+  "4.8.1": "08ed40838b4ce1c7414eec35a8d3ca0eea5fdb75b2dbe05ca97117d9806d81d3"
+ },
+ "outputs_sha256": {
+  "4.7.1": {
+   "cost_fn": "970f95060e91aeb17ce3331557bf3a2c8da33cbc0c662cb15a448f60ee129748",
+   "grad_fn": "fd671f3c41ba6ca044999606d801a6cceeef2d7314208d546c9eb2fe13d40622",
+   "jo": "f2a3091396fe1b448f93b26db3eea694d92afcbb417562b1c44c3efe5fc7d020",
+   "statistics": "a6db7b6825bbd96bee244449bc3d9dacd894d428aaf189d3a8320d2e9cc28ddf",
+   "gts_omb_oma_01": "cff7565169e0fe7fdf557189d62b6cc62329b997db33ef8ea58d0f87a76a66eb",
+   "qcstat_conv_01": "7a4870c6e0eaf41f8659ff62cc5b0f540e33af1fad1669e0f37fd75ac61699ff",
+   "wrfvar_output_variables": "5bcf4646245a9ab937e867f4d57302daa24237822acb5817a5481edbe449ff5c"
+  },
+  "4.8.1": {
+   "cost_fn": "970f95060e91aeb17ce3331557bf3a2c8da33cbc0c662cb15a448f60ee129748",
+   "grad_fn": "fd671f3c41ba6ca044999606d801a6cceeef2d7314208d546c9eb2fe13d40622",
+   "jo": "f2a3091396fe1b448f93b26db3eea694d92afcbb417562b1c44c3efe5fc7d020",
+   "statistics": "a6db7b6825bbd96bee244449bc3d9dacd894d428aaf189d3a8320d2e9cc28ddf",
+   "gts_omb_oma_01": "cff7565169e0fe7fdf557189d62b6cc62329b997db33ef8ea58d0f87a76a66eb",
+   "qcstat_conv_01": "7a4870c6e0eaf41f8659ff62cc5b0f540e33af1fad1669e0f37fd75ac61699ff",
+   "wrfvar_output_variables": "5bcf4646245a9ab937e867f4d57302daa24237822acb5817a5481edbe449ff5c"
+  }
+ },
+ "wrfvar_output_variable_count": 173,
+ "wrfvar_output_variables_digest": "sha256 over the variable names in sorted order, each followed by the raw bytes of its values",
+ "var_tree_delta": "From 4.7.1 to 4.8.1, var/ differs only in these: CMakeLists.txt files are added; the unused var/da/da_minimisation/da_residual.inc is removed; and `#ifndef __GFORTRAN__` guards are added around an external declaration in da_util/da_advance_time.f90, gen_be/gen_be_ep2.f90, gen_be_stage0_wrf.f90 and gen_be_stage0_gsi.f90 (build-only)",
+ "not_covered": "4D-Var: its NL model is WRFPLUS's solve_em. That picks up R1 (advance_mu_t on specified boundaries) at 4.8.1, while WRFPLUS's TL/AD of advance_mu_t and horizontal_diffusion (R1, R2) are unchanged. FGAT's first guesses come from a 4.7.1 wrf.exe forecast."
+}

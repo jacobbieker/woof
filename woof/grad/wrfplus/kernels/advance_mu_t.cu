@@ -14,6 +14,12 @@
 // default -prec-div=true, never -use_fast_math) and --fmad=false
 // (acoustic.py _module); the strict-primal bitwise test catches a change.
 //
+// WRF 4.8.1 (woof's mu_relax_generation = "wrf_481") adds the held MU
+// relaxation MU_RELAX_TEND to the mass update (mu_relax 1: the active
+// input rmu_relax, written by the rk_step-1 held mu row of lbc.cu) or a
+// zero third term (mu_relax 2); the TL/AD here is the derivative of that
+// primal.  WRFPLUS 4.8.1 itself did not update g_/a_advance_mu_t.
+//
 // Layout (k, j, i).  mu_pp, mu_old, mudf, muts, mup, rmu_t (ny, nx);
 // th_pp, th_old, p_old, thp, rth_t, p_pp (nz, ny, nx); ww_pp, ww_ref at
 // w levels (nz+1, ny, nx); u_pp, u (nz, ny, nx+1); v_pp, v (nz, ny+1, nx).
@@ -60,7 +66,7 @@ typedef WRFPLUS_REAL wreal;
 
 #define MT_GEOM int nz, int ny, int nx, int open_x, int open_y,              \
     int spec_zone, int mapped, int write_mudf, wreal rdx, wreal rdy,       \
-    wreal dtau
+    wreal dtau, int mu_relax
 
 #define MT_TRAJ(s)                                                          \
     const wreal* __restrict__ u_pp##s, const wreal* __restrict__ v_pp##s,  \
@@ -91,7 +97,8 @@ static __device__ __forceinline__ bool mt_frame(int j, int i, int ny, int nx,
 
 extern "C" __global__
 void advance_mu_t_tl(MT_STATE(), MT_STATE(_d), MT_TRAJ(), MT_TRAJ(_d),
-                     MT_PASSIVE, int nl, MT_GEOM)
+                     MT_PASSIVE, const wreal* __restrict__ rmu_relax,
+                     const wreal* __restrict__ rmu_relax_d, int nl, MT_GEOM)
 {
     int c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c >= ny * nx || nz + 1 > WV_LEV) return;
@@ -150,11 +157,18 @@ void advance_mu_t_tl(MT_STATE(), MT_STATE(_d), MT_TRAJ(), MT_TRAJ(_d),
         dmdt = dmdt + dnw[k] * dv[k];
         dmdt_d = dmdt_d + dnw[k] * dvd[k];
     }
-    if (nl) mu_pp[c] = mu_pp[c] + dtau * (dmdt + rmu_t[c]);
-    if (WRFPLUS_TL) mu_pp_d[c] = mu_pp_d[c] + dtau * (dmdt_d + rmu_t_d[c]);
+    // WRF 4.8.1's DMDT + MU_TEND + MU_RELAX_TEND, left to right (the
+    // primal's mu_relax: 1 the held relaxation, an active input; 2 a zero
+    // third term, which turns a -0 sum into +0; 0 WRF 4.7.1, none).
+    // Omega below keeps MU_TEND alone.
+    wreal mass = dmdt + rmu_t[c], mass_d = dmdt_d + rmu_t_d[c];
+    if (mu_relax) mass = mass + (mu_relax == 1 ? rmu_relax[c] : (wreal)0);
+    if (mu_relax == 1) mass_d = mass_d + rmu_relax_d[c];
+    if (nl) mu_pp[c] = mu_pp[c] + dtau * mass;
+    if (WRFPLUS_TL) mu_pp_d[c] = mu_pp_d[c] + dtau * mass_d;
     if (write_mudf) {
-        if (nl) mudf[c] = dmdt + rmu_t[c];
-        if (WRFPLUS_TL) mudf_d[c] = dmdt_d + rmu_t_d[c];
+        if (nl) mudf[c] = mass;
+        if (WRFPLUS_TL) mudf_d[c] = mass_d;
     }
     wreal wl[WV_LEV], wd[WV_LEV];
     wreal total_ww = 0, total_d = 0;
@@ -212,7 +226,8 @@ void advance_mu_t_tl(MT_STATE(), MT_STATE(_d), MT_TRAJ(), MT_TRAJ(_d),
 // leaves D and H (zero on the frame) for advance_mu_t_ad_gather.
 extern "C" __global__
 void advance_mu_t_ad(MT_STATE(_a), MT_TRAJ(), MT_TRAJ_ADJ, MT_PASSIVE,
-                     wreal* __restrict__ D, wreal* __restrict__ H, MT_GEOM)
+                     wreal* __restrict__ D, wreal* __restrict__ H,
+                     wreal* __restrict__ rmu_relax_a, MT_GEOM)
 {
     int c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c >= ny * nx || nz + 1 > WV_LEV) return;
@@ -306,14 +321,20 @@ void advance_mu_t_ad(MT_STATE(_a), MT_TRAJ(), MT_TRAJ_ADJ, MT_PASSIVE,
         armu += coef * c1h[k];
     }
     adv[nz - 1] = 0;
+    // the mass tendency's adjoint (mudf and the mu'' update); with the
+    // held relaxation (mu_relax 1) its third term takes it too
+    wreal amass = 0;
     if (write_mudf) {
         admdt += mudf_a[c]; armu += mudf_a[c];
+        amass = mudf_a[c];
         mudf_a[c] = 0;
     }
     wreal Am = mu_pp_a[c];
     admdt += dtau * Am; armu += dtau * Am;
+    amass += dtau * Am;
     mu_pp_a[c] = Am + mu_old_a[c]; mu_old_a[c] = 0;
     rmu_t_a[c] += armu;
+    if (mu_relax == 1) rmu_relax_a[c] += amass;
     for (int k = 0; k < nz; ++k) {
         wreal a = adv[k] + dnw[k] * admdt;
         D[(size_t)k * st + c] = a * mc * mc;

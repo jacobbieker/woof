@@ -274,9 +274,12 @@ class StepGeometry:
     phys: object = None       # physics.PhysicsSpec: WRFPLUS's simplified physics
 
 
-#: The WRF 4.8.1 generations the TL/AD does not follow (open work, see
-#: the coordinator's P3A-REQUESTS note; boulac_generation is not checked): it linearises the wrf_471 step only.
-_WRF_471_ONLY = ("mu_relax_generation", "diffusion_generation")
+#: The WRF 4.8.1 generations the TL/AD does not follow yet (open work):
+#: it linearises their wrf_471 step only.  mu_relax_generation is
+#: followed in both generations (the held mu row and advance_mu_t's
+#: mu_relax); boulac_generation never reaches the chain (it refuses the
+#: PBL schemes, and physics="wrfplus" swaps them for WRFPLUS's surface drag).
+_WRF_471_ONLY = ("diffusion_generation",)
 
 
 def _refuse_generations(cfg) -> None:
@@ -624,6 +627,8 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
         em = dict(use_emdiv=1,
                   xscale=float(f32(f32(-cfg.emdiv) * f32(f32(1.0) / f32(1.0 / dx)))),
                   yscale=float(f32(f32(-cfg.emdiv) * f32(f32(1.0) / f32(1.0 / dy)))))
+    from woof.ingest.lateral_bc import mu_relax_mode
+    mu_relax = int(mu_relax_mode(cfg))   # the primal's advance_mu_t flag
     stages = []
     for istage, (nsub, dtau_stage) in enumerate(D._rk_acoustic_stages(cfg)):
         dtau = float(f32(dtau_stage))
@@ -637,7 +642,7 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                                has_msf=msf, spec_zone=szone, moist_cq=int(moist), **em,
                                **cf),
                     MTGeometry(nz, ny, nx, rdx, rdy, dtau, write_mudf=int(emdiv), mapped=msf,
-                               spec_zone=mzone, open_x=bx, open_y=by),
+                               spec_zone=mzone, open_x=bx, open_y=by, mu_relax=mu_relax),
                     WGeometry(nz, ny, nx, rdx, rdy, dtau, epssm=float(f32(cfg.epssm)),
                               top_lid=top_lid, dampmag=float(damp_magnitude(cfg, dtau)),
                               zdamp=float(f32(cfg.zdamp)),
@@ -811,6 +816,7 @@ def _lbc_geometries(state, cfg, step: int, msf: int, qvt: bool = False) -> dict:
                                   has_msf=msf, **zones, **flags))
     folded = L.folded_relaxation_rows(cfg)
     capture = tuple(row(k, held_compute=1, held_store=1, target=0) for k in folded)
+    held_mu = L.mu_relaxation_held(cfg)
     rows = []
     for istage in range(3):
         r = [row(k) for k in ("u", "v", "theta")]
@@ -818,7 +824,15 @@ def _lbc_geometries(state, cfg, step: int, msf: int, qvt: bool = False) -> dict:
             r.append(row("phi", held_compute=1, held_store=1, divide_msf=msf))
         else:
             r.append(row("phi", held_read=1))
-        r.append(row("mu", apply_relax=int(istage == 0)))
+        if not held_mu:   # wrf_471: relax_bdytend(mu, mu_tend) on stage 1
+            r.append(row("mu", apply_relax=int(istage == 0)))
+        else:
+            # wrf_481 (_mu_relaxation_rows): stage 1 relaxes from zero
+            # into the held MU_RELAX_TEND, which every stage's
+            # advance_mu_t adds; mu_tend takes the specified rows only
+            if istage == 0:
+                r.append(row("mu", held_compute=1, held_store=1, target=0))
+            r.append(row("mu"))
         rows.append(tuple(r))
     final = tuple((k, FinalGeometry(nz, ny, nx, k, width=width[k], spec_zone=int(cfg.spec_zone),
                                     dtbc=dtbc_end, has_msf=msf))
@@ -1024,8 +1038,12 @@ def _lf_views(x, kind):
 def _acoustic(d: dict) -> dict:
     """``d`` as the acoustic substep's operators name it (fnm and fnp on
     nz + 1 levels, the primal never reading the last; msfv is MSFV_INV,
-    as advance_uv and advance_mu_th take it)."""
-    return {**d, "fnm": d["fnm_w"], "fnp": d["fnp_w"], "msfv": d["msfv_inv"]}
+    as advance_uv and advance_mu_th take it; rmu_relax, WRF 4.8.1's
+    MU_RELAX_TEND, is the held mu row's buffer)."""
+    out = {**d, "fnm": d["fnm_w"], "fnp": d["fnp_w"], "msfv": d["msfv_inv"]}
+    if "lbc_held_mu" in d:
+        out["rmu_relax"] = d["lbc_held_mu"][0]
+    return out
 
 
 def _inv(d: dict) -> dict:
