@@ -80,6 +80,10 @@ class UnparseableCitation(Exception):
 #: something reads it is.  The distinction has to be written down, because
 #: the negative check below cannot tell them apart.
 _UNIMPLEMENTED_BUT_CARRIED = {
+    "shalwater_z0": (
+        "carried on RunConfig so the validator can refuse a non-zero value BY "
+        "NAME (woof/config.py: WRF's shallow-water roughness branch needs the "
+        "missing bathymetry classification); nothing integrates it"),
     "nssl_3moment": (
         "carried on RunConfig so woof/core/nssl2_contract.py can refuse the "
         "three-moment branch BY NAME at validation; nothing integrates it"),
