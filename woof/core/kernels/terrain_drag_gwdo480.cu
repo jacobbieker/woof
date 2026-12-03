@@ -1,4 +1,4 @@
-// gwd_opt = 1 as WRF v4.8.0 runs it: the KIM orographic drag revised by
+// gwd_opt = 1 as WRF v4.8.0 and v4.8.1 run it: the KIM orographic drag revised by
 // Hong et al. (2025) and Koo and Hong (2025), with the nonhydrostatic factor
 // of Xu et al. (2024).  phys/module_bl_gwdo.F (gwdo) calling
 // phys/physics_mmm/bl_gwdo.F90 (bl_gwdo_run), MMM-physics 550b5b49 as
@@ -9,6 +9,11 @@
 // td_atan2f and td_nint, and leaves the frozen module (the WRF v4.6.1/4.7.1
 // gwdo_column, selected by gwdo_version = "wrf_471") byte for byte as it
 // was.
+//
+// WRF v4.8.1 (MMM-physics d524bc9b, gwdo_version = "wrf_481", bit 1 of
+// if_nonhyd) drops the omax <= 50 m drag-off test and takes the
+// nonhydrostatic factor's Froude number from the half width of the
+// sub-grid orography, clipping the factor at -1.
 //
 // What changed from the 4.6.1/4.7.1 scheme (bl_gwdo.F90 4.7.1 -> 4.8.0):
 //   * the reference level kref (was kbl) is capped at kgwdmax = kte/2 and
@@ -64,6 +69,10 @@ void gwdo480_column(const real *u, const real *v, const real *t,
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     int st = ny * nx;
     if (col >= st || nz > TD_KMAX) return;
+    // if_nonhyd bit 0: gwd_if_nonhyd.  Bit 1 (GWDO480_WRF481): WRF 4.8.1's
+    // bl_gwdo.F90 (gwdo_version = "wrf_481"); clear, WRF 4.8.0's.
+    const bool nonhyd = (if_nonhyd & 1) != 0;
+    const bool g481 = (if_nonhyd & 2) != 0;
     const int kgwdmin = 2, mdir = 8;
     const real qmin = 1.0e-30f, ric = 0.25f, velmin = 1.0f, rimin = -100.0f;
     const real bnv2min = 1.0e-5f, efacmin = 0.0f, efacmax = 10.0f;
@@ -193,8 +202,9 @@ void gwdo480_column(const real *u, const real *v, const real *t,
         return vc;
     };
 
-    // :415-429 drag-off tests.
-    bool ldrag = omax <= hmt_min;
+    // :415-429 drag-off tests.  WRF 4.8.1 (MMM-physics 20261118) drops the
+    // first, omax <= hmt_min: ldrag starts .false. (4.8.1 :241, :418-419).
+    bool ldrag = g481 ? false : omax <= hmt_min;
     ldrag = ldrag || varc <= 0.0f;
     ldrag = ldrag || velco_at(1) <= 0.0f;
     ldrag = ldrag || ulow == 1.0f;
@@ -231,15 +241,26 @@ void gwdo480_column(const real *u, const real *v, const real *t,
         real tem = fr * fr * oc;
         real gfac = tem / (tem + cg);
         taub = rhobar * efac * xlinv * gfac * ulow * ulow * ulow / bnv;
-        if (if_nonhyd) {
+        if (nonhyd) {
             // -9./8.*tem + exp(-2./fr)*(-5./4./tem-0.5/fr+5./4.+9./4.*fr
             //                           +9./8.*tem): the literal quotients
             // are exact (1.125, 1.25, 2.25) and fold as gfortran folds them.
-            tem = fr * fr;
+            // WRF 4.8.1 (4.8.1 :486-493) takes the factor's Froude number
+            // from the half width of the sub-grid orography instead of fr,
+            //   nhe_ol = max(dx_eff/(2*coefm), olmin)
+            //   nhe_fr = max(ulow/(bnv*nhe_ol), nhe_frmin = 1.e-5)
+            // and clips the factor at -1 before 1 + nhd_effect.
+            real fh = fr;
+            if (g481) {
+                real nhe_ol = td_max(dx_eff / (2.0f * coefm), olmin);
+                fh = td_max(ulow / (bnv * nhe_ol), 1.0e-5f);
+            }
+            tem = fh * fh;
             real nhd_effect = -(1.125f * tem)
-                + gfk_exp(-(2.0f / fr))
-                  * ((((-(1.25f / tem) - 0.5f / fr) + 1.25f) + 2.25f * fr)
+                + gfk_exp(-(2.0f / fh))
+                  * ((((-(1.25f / tem) - 0.5f / fh) + 1.25f) + 2.25f * fh)
                      + 1.125f * tem);
+            if (g481) nhd_effect = td_max(nhd_effect, -1.0f);
             taub = taub * (1.0f + nhd_effect);
         }
     } else {
