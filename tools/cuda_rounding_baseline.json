@@ -12435,13 +12435,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "5c13cb4307111684a3f7b1e8254f3255eaf4a98d41380a1cbbc19f7cba5969ac",
+    "sha256": "9d392e0bdcbd535a55b24ae376fd689918aae23f856843ab44fb5cee71873c21",
     "sites": {
      "100": 65
     }
    },
    "native_differences": {
-    "sha256": "8af56efb84c55ebd385b702813152a2af6410132713af85bdbfe9d11d2c9375d",
+    "sha256": "9491d6ed508bd730b371302005616eeec240f36b17e4431b374d33325a959bbe",
     "sites": {
      "100": 12
     }
@@ -12463,7 +12463,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "5acf6f0893ad2623eb13d1371592fc3e9b7ce3a4afbd30acf45b404ba10d57b6"
+   "source_sha256": "e23809b53ecaed9e2ba4998be3ec426e652820f70147918e83ed4697497754ca"
   },
   "kernels:afwa_severe": {
    "assessment": "static_diagnostic_only",

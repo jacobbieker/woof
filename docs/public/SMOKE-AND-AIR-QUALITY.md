@@ -150,6 +150,20 @@ Every species goes to wrfout under its WRF-Chem name (`smoke`, `DUST_1` to
 | `EDUST1` to `EDUST5`, `ESEAS1` to `ESEAS4` | emitted dust and sea salt | kg m-2 |
 | `FRP_MEAN`, `PLUME_TOP`, `FIRE_EMITTED` | fire power, plume top, emitted smoke | MW, m, kg |
 
+In an Icechunk store (ERA5-style names) these five are
+`dry_particulate_matter_2.5um_concentration`,
+`dry_particulate_matter_10um_concentration`, `near_surface_dust_concentration`,
+`near_surface_smoke_concentration` and `total_column_smoke`, in the units
+above. CAMS' `particulate_matter_2.5um` names a single-level field in kg m-3,
+so it is not used for the 3-D ug m-3 field.
+
+AFWA visibility (`afwa_vis_opt = 1`) with chemistry reads the five dust bins
+as WRF-Chem does (`module_diag_afwa.F`): `AFWA_VIS` adds dust extinction to
+the hydrometeor term and `AFWA_VIS_DUST` is the dust-only visibility, word
+for word with WRF on CUDA and Metal. Smoke and other aerosol do not enter
+it, in WRF or here, so a chem run whose sets carry no dust bins is refused
+with `afwa_vis_opt = 1`.
+
 The run receipt carries a mass ledger for every species: what was emitted,
 moved through the edges, deposited, settled, washed out and left in the
 air, closing to float64 rounding.
