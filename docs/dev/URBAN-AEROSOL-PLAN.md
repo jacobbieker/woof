@@ -14,9 +14,9 @@ bring-your-own-source) apply unchanged.
 
 Most of the bulk-aerosol stack is already ported, word for word against
 WRF-Chem v4.7.1 oracles where a WRF source exists. New P1 oracle lanes pin to
-4.7.1 like the chem and AFWA lanes they extend (`module_diag_afwa.F` and
-`emissions_driver.F` are unchanged in the lines cited here between 4.7.1 and
-4.8.1); they move with those lanes when the chem/AFWA oracles are re-pinned to
+4.7.1 like the chem and AFWA lanes they extend (`module_diag_afwa.F` is byte-identical in
+4.7.1 and 4.8.1, and the `emissions_driver.F` emiss_opt 6 block is unchanged,
+moved to lines 1631-1653 in 4.8.1); they move with those lanes when the chem/AFWA oracles are re-pinned to
 the 4.8.1 target.
 
 | Area | What is there | Where |
