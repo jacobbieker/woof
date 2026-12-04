@@ -1020,6 +1020,10 @@ class SpaceAnalysis:
                     # `FLGPtr<float> a(a_local, 1)`)
                     return self.space(e, env)
                 return env.get(d.get_usr())
+            if _indirection(e.type) == "ptr":
+                # the pointer a constructor wraps, made by a call or an expression
+                # (satmedmf's `SMView<float> al(ws.alloc<float>(n), ...)`): its memory
+                return self.space(e, env)
             if kind == "INIT_LIST_EXPR":
                 return self.space(kids[0], env) if kids else None
             if kind == "CONDITIONAL_OPERATOR" and len(kids) == 3:
