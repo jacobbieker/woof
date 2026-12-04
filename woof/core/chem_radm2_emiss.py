@@ -205,32 +205,37 @@ def inventory_source(table):
 
 def radm2_frames_for_context(ctx, valid_time):
     """``{e_name: (ny, nx) float32 device frame}`` from the run's inventory
-    (woof.chem_inventory_frames), built once per domain: the inventories are
-    annual means, so the frames never change during a run."""
+    (woof.chem_inventory_frames) at ``valid_time``.  The provider is built
+    once per domain; the frames are rebuilt only when the inventory's
+    temporal profiles move to a new evaluation instant (once per UTC hour
+    with the default nominal-zone local time), never for an inventory that
+    is constant in time (``inventory_temporal_profiles = "none"``, or the
+    synthetic stand-in)."""
     chem = ctx.state.chem
-    cached = getattr(chem, "radm2_frames", None)
-    if cached is not None:
-        return cached
-    source = inventory_source(ctx.table)
+    if not hasattr(chem, "radm2_source"):
+        chem.radm2_source = inventory_source(ctx.table)
+    source = chem.radm2_source
     if source is None:
         return None
+    provider = getattr(chem, "radm2_provider", None)
+    if provider is None:
+        from woof.core.chem_inventory import build_provider
+
+        provider = chem.radm2_provider = build_provider(ctx)
+    key = provider.time_key(source, valid_time)
+    cached = getattr(chem, "radm2_frames", None)
+    if cached is not None and getattr(chem, "radm2_frames_key", None) == key:
+        return cached
     import cupy as cp
-    from woof.chem_inventory_frames import (InventoryFrames, radm2_emission_frames,
+    from woof.chem_inventory_frames import (radm2_emission_frames,
                                             radm2_emission_receipt)
 
-    lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
-    lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
-    area = None
-    msft = getattr(ctx.state, "msft", None)
-    dx, dy = getattr(ctx.cfg, "dx", None), getattr(ctx.cfg, "dy", None)
-    if msft is not None and dx and dy:
-        area = float(dx) * float(dy) / np.asarray(cp.asnumpy(msft), np.float64) ** 2
-    provider = InventoryFrames(lat, lon, cell_area_m2=area)
     host = radm2_emission_frames(provider, source, valid_time)
     chem.radm2_frames_receipt = radm2_emission_receipt(provider, source, host,
                                                        valid_time)
     chem.radm2_frames = {name: cp.asarray(np.ascontiguousarray(a, np.float32))
                          for name, a in host.items()}
+    chem.radm2_frames_key = key
     return chem.radm2_frames
 
 

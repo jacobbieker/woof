@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New key `inventory_temporal_profiles` (default `"edgar"`): annual
+  anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
+  and local hour with EDGAR's published sector temporal profiles (Crippa et
+  al. 2020) reduced to ten sector groups in three latitude bands and mixed
+  per species by its 2022 sector shares; the annual total is kept exactly.
+  Local time is UTC + round(lon/15) h (`"edgar_solar"`: lon/15 h); `"none"`
+  restores the constant annual mean. Receipts name the table and its sha256.
 - New correction `rhs_ph_specified_x_fourth` (correct-mode FQ17, default
   on; exact mode keeps WRF's form). WRF's `rhs_ph` (h_sca_adv_order 5/6)
   gives a specified or nested domain's x mass columns 2 and nx-3 no
