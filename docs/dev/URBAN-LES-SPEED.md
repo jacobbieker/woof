@@ -649,7 +649,9 @@ not worth its accuracy campaign; use the cheaper scheme instead.
      dt > 0.1;
    - `time_step`: at or below 0.78·dx/U_max with `smdiv = 0.2`, or
      0.91·dx/U_max with `smdiv = 0.3`, where U_max is the strongest wind
-     anywhere in the column (usually the jet aloft, not the canopy wind);
+     anywhere in the column (usually the jet aloft, not the canopy wind),
+     and in any case no more than 0.175 s at 10 m (about 17.5·dx in
+     seconds per km): dt 0.2 failed in every run, including a weak-wind one;
    - `time_step_sound`: at least dt/0.0167 (dt 0.125 needs 8, 0.15 needs
      10, 0.175 needs 12);
    - `epssm` 0.5, as the suite and the campaign use (all probes here ran
@@ -664,9 +666,10 @@ not worth its accuracy campaign; use the cheaper scheme instead.
      as the child;
    - none of these settings has been run on the real d04 tree (terrain,
      lateral boundaries, two-way feedback); do a short d04 run first;
-   - `mp_physics = 1` (Kessler) in the leaf for a dry or nearly dry case,
-     or `0` when fully dry (1.32x CUDA, 1.62x Metal, under 1% difference on
-     the suite).
+   - `mp_physics = 1` (Kessler) in the leaf for a dry or nearly dry case
+     (measured: 1.32x CUDA, 1.62x Metal, inside the noise floor on the
+     suite). `0` for a fully dry case should be cheaper still, but was not
+     measured.
 4. Give LES leaves a partial-depth nest (lever 2, about 1.4x more) only after
    the etac question is settled on the target terrain.
 5. `[devices]` and `[tiles]` are refused with `obstacle_opt` (#1032). Making
