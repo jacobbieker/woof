@@ -650,8 +650,7 @@ not worth its accuracy campaign; use the cheaper scheme instead.
    - `time_step`: at or below 0.78·dx/U_max with `smdiv = 0.2`, or
      0.91·dx/U_max with `smdiv = 0.3`, where U_max is the strongest wind
      anywhere in the column (usually the jet aloft, not the canopy wind),
-     and in any case no more than 0.175 s at 10 m (about 17.5·dx in
-     seconds per km): dt 0.2 failed in every run, including a weak-wind one;
+     and in any case no more than 0.175 s at 10 m: dt 0.2 failed in every run, including a weak-wind one;
    - `time_step_sound`: at least dt/0.0167 (dt 0.125 needs 8, 0.15 needs
      10, 0.175 needs 12);
    - `epssm` 0.5, as the suite and the campaign use (all probes here ran
