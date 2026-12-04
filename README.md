@@ -1594,6 +1594,9 @@ Notes on the 1.1.7 sync:
   horizontal flux and divergence launches four rows at a time with the face
   and cell metrics formed once (`wrf_smag_flux_s_multi`/`wrf_smag_hd_s_multi`,
   byte-identical; `WOOF_SMAG_MULTI=0` restores one launch pair per row).
+  Their vertical diffusion takes up to eight rows per launch with the
+  K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
+  byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).
   The u and v Smagorinsky stress divergences read the stress coefficients
   (rho K, rhoavg kavg) stored once per step (`smag2d_uv_faces`,
   byte-identical in fast and strict numerics) where each point re-evaluated
