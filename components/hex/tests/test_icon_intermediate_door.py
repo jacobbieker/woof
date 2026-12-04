@@ -74,16 +74,17 @@ def test_the_model_level_row_needs_every_level_and_the_half_levels() -> None:
     assert hhl[-1].selector == (0, 3, 6, 150, 121.0, 101, 0.0)
 
 
-def test_the_paths_are_the_v1_tree() -> None:
+def test_the_names_are_the_route_tables_local_names() -> None:
     t500 = next(r for r in g101.ICON_GLOBAL_PL.per_lead if r.label == "T@50000")
-    # The run directory the fetch writes has no colon (Windows refuses
-    # one); the colon spelling older fetches wrote is looked for second.
-    assert str(t500.relative(CYCLE, 3)) == "T/lvt1/100/lv1/50000/r/2026-10-11T0000/s/PT003H00M.grib2"
-    assert [str(p) for p in t500.spellings(CYCLE, 3)] == [
-        "T/lvt1/100/lv1/50000/r/2026-10-11T0000/s/PT003H00M.grib2",
-        "T/lvt1/100/lv1/50000/r/2026-10-11T00:00/s/PT003H00M.grib2"]
+    # The route's `local` template names it, as `woof fetch` writes it.
+    assert str(t500.relative("icon-global", CYCLE, 3)) == (
+        "icon_global_icosahedral_pressure-level_2026101100_003_500_T.grib2")
     clat = g101.ICON_GLOBAL_PL.geometry[0]
-    assert str(clat.relative(CYCLE, 0)) == "CLAT/r/2026-10-11T0000/s/PT000H00M.grib2"
+    assert str(clat.relative("icon-global", CYCLE, 0)) == (
+        "icon_global_icosahedral_time-invariant_2026101100_CLAT.grib2")
+    hhl = g101.ICON_GLOBAL_ML.invariants[-1]
+    assert str(hhl.relative("icon-global-ml", CYCLE, 0)) == (
+        "icon_global_ml_icosahedral_time-invariant_2026101100_000_121_HHL.grib2")
     w_so = [r for r in g101.ICON_GLOBAL_PL.per_lead if r.param == "W_SO"]
     assert [r.level for r in w_so] == ["0.0", "0.01", "0.03", "0.09", "0.27", "0.81", "2.43", "7.29"]
     # A layer's selector carries its top and bottom; the directory is the top.
@@ -122,16 +123,15 @@ def test_published_leads_pass() -> None:
 # ---------------------------------------------------------------------------
 # locating the files
 # ---------------------------------------------------------------------------
-def _tree(root: Path, product, leads, *, skip: tuple[str, ...] = (),
-          run_format: str | None = None) -> list[Path]:
-    """Every file ``product`` needs for ``leads``, as tiny stand-ins, the run
-    directory spelt ``run_format`` (default: the colon-free form)."""
+def _tree(root: Path, product, leads, *, skip: tuple[str, ...] = ()) -> list[Path]:
+    """Every file ``product`` needs for ``leads``, as tiny stand-ins named as
+    ``woof fetch`` names them."""
 
     written = []
     wanted = [(r, 0) for r in (*product.geometry, product.land_fraction, *product.invariants)]
     wanted += [(r, lead) for lead in leads for r in product.per_lead]
     for record, lead in wanted:
-        path = root / record.relative(CYCLE, lead, run_format)
+        path = root / record.relative(product.name, CYCLE, lead)
         if f"f{lead:03d} {record.label}" in skip:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,28 +140,17 @@ def _tree(root: Path, product, leads, *, skip: tuple[str, ...] = (),
     return written
 
 
-def test_a_complete_tree_is_located_under_the_dir_or_its_p_child(tmp_path: Path) -> None:
-    _tree(tmp_path / "grib" / "p", g101.ICON_GLOBAL_PL, (0, 3))
-    found = g101.locate_field_files(g101.ICON_GLOBAL_PL, tmp_path / "grib", CYCLE, (0, 3))
-    assert found.root == tmp_path / "grib" / "p"
-    assert len(found.leads[3]) == len(g101.ICON_GLOBAL_PL.per_lead)
-    assert found.geometry[0].name == "PT000H00M.grib2" and "CLAT" in found.geometry[0].parts
-    assert all("PT003H00M" in p.name for _, p in found.leads[3])
-
-
-@pytest.mark.parametrize("run_format", g101.RUN_DIR_FORMATS)
-def test_a_tree_in_either_run_spelling_is_located(tmp_path: Path, run_format: str) -> None:
-    """``2026-10-11T0000`` (what the fetch writes) and ``2026-10-11T00:00``
-    (what fetches before the Windows fix wrote) both locate whole."""
-
-    written = _tree(tmp_path / "grib", g101.ICON_GLOBAL_PL, (0, 3), run_format=run_format)
+def test_a_complete_set_of_files_is_located_under_the_dir(tmp_path: Path) -> None:
+    written = _tree(tmp_path / "grib", g101.ICON_GLOBAL_PL, (0, 3))
     found = g101.locate_field_files(g101.ICON_GLOBAL_PL, tmp_path / "grib", CYCLE, (0, 3))
     assert found.root == tmp_path / "grib"
+    assert len(found.leads[3]) == len(g101.ICON_GLOBAL_PL.per_lead)
+    assert found.geometry[0].name.endswith("_CLAT.grib2")
+    assert all("_003_" in p.name for _, p in found.leads[3])
     located = {*found.geometry, found.land_fraction,
                *(p for _, p in found.invariants),
                *(p for lead in found.leads.values() for _, p in lead)}
     assert located == set(written)
-    assert all(f"{CYCLE:{run_format}}" in str(p) for p in located)
 
 
 def test_missing_files_are_named_with_their_count(tmp_path: Path) -> None:
@@ -174,7 +163,8 @@ def test_missing_files_are_named_with_their_count(tmp_path: Path) -> None:
         door.locate_inputs(request)
     text = str(caught.value)
     assert "missing 2 icon-global" in text
-    assert "f003 RELHUM@85000 (RELHUM/lvt1/100/lv1/85000/r/2026-10-11T0000/s/PT003H00M.grib2)" in text
+    assert ("f003 RELHUM@85000 (icon_global_icosahedral_pressure-level_"
+            "2026101100_003_850_RELHUM.grib2)") in text
     assert "f000 HSURF" in text and "woof fetch --source icon-global" in text
 
 
@@ -186,19 +176,11 @@ def test_a_long_missing_list_is_grouped_by_field(tmp_path: Path) -> None:
     # Every file once (FR_LAND is both the plan's land fraction and an invariant).
     per_lead = len(g101.ICON_GLOBAL_ML.per_lead)
     assert f"missing {2 + 1 + 1 + 121 + 2 * per_lead} icon-global-ml" in text
-    assert "f000 HHL at 121 levels (1, 2, 3, ..., 120, 121; the first is HHL/lvt1/150/lv1/1/" in text
+    assert ("f000 HHL at 121 levels (1, 2, 3, ..., 120, 121; the first is "
+            "icon_global_ml_icosahedral_time-invariant_2026101100_000_1_HHL.grib2") in text
     assert "f000 QV at 120 levels" in text
     # 5 hour-zero groups and 16 per lead: the first 24 by name, the rest counted.
     assert "; and 13 more." in text
-
-
-def test_the_same_tree_twice_is_ambiguous(tmp_path: Path) -> None:
-    for root in (tmp_path / "grib", tmp_path / "grib" / "p"):
-        path = root / g101.ICON_GLOBAL_PL.geometry[0].relative(CYCLE, 0)
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"GRIB")
-    with pytest.raises(GlobalIntermediateRefusal, match="one --grib-dir is one tree"):
-        g101.locate_field_files(g101.ICON_GLOBAL_PL, tmp_path / "grib", CYCLE, (0,))
 
 
 def test_locate_inputs_returns_natives_and_shared_invariants(tmp_path: Path) -> None:
@@ -450,7 +432,7 @@ def test_the_pressure_row_remaps_converts_and_receipts_a_series(tmp_path: Path) 
     assert receipt["regridding"].startswith("gdt101_remap regional")
     later = receipt["files"][1]
     assert len(later["native_inputs"]) == len(g101.ICON_GLOBAL_PL.per_lead)
-    assert all("PT003H00M" in item["path"] for item in later["native_inputs"])
+    assert all("_003_" in item["path"] for item in later["native_inputs"])
     assert later["inputs"][0]["path"].endswith("remap/icon-global.f003.grib2")
     assert later["invariants"][0]["path"].endswith("remap/icon-global.invariant.grib2")
     argv = json.loads((out / "met_intermediate.f003.log").read_text()

@@ -1284,34 +1284,22 @@ def _v1_plan(cycle=_V1_RUN, now=_V1_NOW, **options):
         "icon-global", cycle=cycle, hours=3, now=now, **options)
 
 
-def test_v1_run_and_step_tokens_and_verbatim_string_levels():
+def test_v1_keys_spell_the_run_colon_and_the_remote_levels():
     plan = _v1_plan(cycle=datetime(2026, 10, 11, 18),
                     now=datetime(2026, 10, 11, 22))
     keys = {obj.key for obj in plan.objects}
     # The colon is literal in the key; the step is PT{HHH}H00M.
     assert "p/T/lvt1/100/lv1/3000/r/2026-10-11T18:00/s/PT003H00M.grib2" in keys
-    # A string level is the publisher's spelling, kept exactly: metres
-    # with the trailing zero DWD writes, never an integer format of them.
+    # The remote levels are the publisher's spelling, kept exactly: metres
+    # with the trailing zero DWD writes, never a format of the local key.
     assert "p/T_SO/lvt1/106/lv1/0.0/r/2026-10-11T18:00/s/PT000H00M.grib2" in keys
     assert "p/W_SO/lvt1/106/lv1/0.01/r/2026-10-11T18:00/s/PT000H00M.grib2" in keys
     assert "p/T_SO/lvt1/106/lv1/14.58/r/2026-10-11T18:00/s/PT003H00M.grib2" in keys
-    assert {"RUN_ISO", "STEP_ISO"} <= fetch_routes.PATH_TOKENS
     # 116 objects a lead (90 pressure, 9 single, 17 soil) and four invariants.
     assert len(plan.objects) == 2 * 116 + 4
+    # The local `local` names are flat and colon-free, one per object.
     assert len({obj.relpath for obj in plan.objects}) == len(plan.objects)
-
-
-def test_a_mirror_layout_must_name_the_prefix_every_key_starts_with(monkeypatch):
-    document = json.loads(fetch_routes._table_path().read_text())
-    row = document["routes"]["icon-global"]
-    row["mirror_prefix"] = "q/"
-    monkeypatch.setattr(fetch_routes, "_load_table", lambda: document)
-    with pytest.raises(ValueError, match="is mirrored below 'q/'"):
-        fetch_routes._build_routes()
-    row["mirror_prefix"] = "p/"
-    row["layout"] = "nested"
-    with pytest.raises(ValueError, match="declares layout 'nested'"):
-        fetch_routes._build_routes()
+    assert not any(":" in obj.relpath or "/" in obj.relpath for obj in plan.objects)
 
 
 def _held(plan, *, drop=()):
@@ -1339,10 +1327,10 @@ def test_a_whole_mirror_run_is_listed_then_fetched_with_its_receipts(tmp_path):
         "objects": len(plan.objects), "complete": True}
     assert payload["attribution"] == "Source: Deutscher Wetterdienst (DWD), CC BY 4.0"
     assert any("holds run 2026-10-08T00:00 whole" in line for line in lines)
-    # The run directory is written without the key's colon, which Windows
-    # file systems refuse; nothing fetched carries one.
-    assert (tmp_path / "T/lvt1/100/lv1/85000/r/2026-10-08T0000/s/"
-            "PT003H00M.grib2").is_file()
+    # Each object lands under the route's `local` name, flat and without
+    # the key's colon (which Windows file systems refuse).
+    assert (tmp_path / "icon_global_icosahedral_pressure-level_2026100800_003_"
+            "850_T.grib2").is_file()
     assert not any(":" in path.name for path in tmp_path.rglob("*"))
 
 

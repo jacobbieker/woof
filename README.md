@@ -416,7 +416,7 @@ Notes on the 1.2.0 sync:
   RTE+RRTMGP and legacy-LW radiation, the default-on word-exact
   `smag2d_w_faces` route (upstream's opt-in `smag2d_wfaces` is also kept),
   the KF capped-downdraft rain floor as correction FQ11, the source.coop
-  `icon-global` archive row, ERA5 lake-state chains, the SNODAS init cap
+  archive rung of the `icon-global` and `icon-global-ml` rows (upstream's row form), ERA5 lake-state chains, the SNODAS init cap
   and the HAILCAST `wrf_481` generation (now on upstream's column workspace).
 - AFWA precipitation type now finds the cloud top as WRF does (upstream
   1.2.0). The fork's earlier reading of WRF's intent is gone.
