@@ -48,6 +48,7 @@ woof/libexec/
 # its copy as the source of truth; a fetched copy in any other checkout
 # must not show up as dirt.
 woof/data/thompson/tables/freezeH2O.dat
+recast-woof-data/woof_data/data/thompson/tables/freezeH2O.dat
 *.png
 !docs/**
 docs/internal/
