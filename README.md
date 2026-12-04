@@ -417,11 +417,14 @@ Notes on the 1.2.0 sync:
   default w stress is the per-point `wrf_smag_hd_w` (about 1.16x slower
   step on the 10 m urban LES suite; the opt-in route recovers it).
 - Fork behaviour upstream lacks stays on top of upstream's code: 256-level
-  RTE+RRTMGP and legacy-LW radiation, the KF capped-downdraft rain floor as correction FQ11, the source.coop
-  `icon-global` archive row, ERA5 lake-state chains, the SNODAS init cap
-  and the HAILCAST `wrf_481` generation (now on upstream's column workspace).
-- AFWA precipitation type now finds the cloud top as WRF does (upstream
-  1.2.0). The fork's earlier reading of WRF's intent is gone.
+  RTE+RRTMGP and legacy-LW radiation, the KF capped-downdraft rain floor
+  as correction FQ11, the source.coop archive rung of the `icon-global`
+  and `icon-global-ml` rows (upstream's row form), ERA5 lake-state chains,
+  the SNODAS init cap and the HAILCAST `wrf_481` generation (now on
+  upstream's column workspace).
+- AFWA precipitation type: exact mode finds the cloud top as WRF does
+  (upstream 1.2.0's literal reading); corrected mode keeps the evident
+  intent through correction FQ18 (`afwa_ptype_cloud_top_intent`).
 - Upstream 1.2.0's GFS v17 units `gfs_rrtmgp`, `gfs_radiation_inputs`,
   `gfs_v17_start` and `gfs_rrtmgp_fast` do not yet translate to Metal.
 

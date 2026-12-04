@@ -11,7 +11,7 @@ should; the fixture was what was wrong.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 #: The day every route without dated publication eras is asked about.
 FIXTURE_DAY = datetime(2026, 8, 17)
@@ -30,7 +30,11 @@ def route_cycle(source: str, hour: int | None = None) -> datetime:
         cycles = fetch_routes.planning_cycles(route)
         matching = [cycle for cycle in cycles if cycle.hour == hour]
         return (matching or list(cycles))[0]
-    return FIXTURE_DAY.replace(hour=hour)
+    # A route whose only archive rung starts later (icon-global's source.coop
+    # mirror, from 2026-08-25 12 UTC) is asked about the first whole day on it.
+    day = max([FIXTURE_DAY, *(host.serves_from.replace(hour=0) + timedelta(days=1)
+                              for host in route.hosts if host.serves_from)])
+    return day.replace(hour=hour)
 
 
 def route_start(source: str) -> int:

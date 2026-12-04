@@ -213,10 +213,10 @@ _PACKAGED_PROFILES = MappingProxyType({
     # field hourly to f078 (listed 2026-10-01 00Z), so both now declare the
     # publisher's 1 h spacing and take its whole multiples; 3 h stays the
     # default (the registry row and the route's default_cadence).  The
-    # provenance and normalization digests moved again when the route
-    # read DWD's open-data v1 tree (2026-10-11): the normalization names
-    # objects by their v1 key path, and the provenance carries the DWD
-    # attribution and the two acquisition hosts.
+    # provenance digest moved again when the route read DWD's open-data v1
+    # tree (2026-10-11): it carries the DWD attribution and the two
+    # acquisition hosts.  The normalization is upstream's (the v1 objects
+    # are named by the route's ``local`` template, as icon-eu and icon-d2).
     "icon-global-grib2-v1": _profile(
         "rw-wps-icon-global-grib2",
         source_format="grib2",
@@ -226,15 +226,14 @@ _PACKAGED_PROFILES = MappingProxyType({
         data_role="icon_global_invariant_surface",
         provenance_role="icon_global_invariant_surface_provenance",
         input_normalizer="icon-gdt101-pressure-v1",
-        normalization="365a8122e95686b8d9c96f1d9d521bef7590f3892ddf225439ba0d6040b7fd48",
+        normalization="d1fc9b43d7c4815cbb1f09e0a456a68097310718643a66b9b887001cc0106e07",
     ),
     # The same R03B07 mesh on DWD's 120 native model levels (v1 tree):
     # P, T, QV, U and V on full levels and the 121 HHL half-level heights,
     # the ICON-D2 model-level grammar on the global mesh.  Selectors were
     # read from real 2026-10-11 00Z v1 objects (grib2_inventory).  Its
-    # normalization reads objects by key path in icon-global's grammar,
-    # and both rows' normalizations read the run directory with or without
-    # its colon (the fetch writes it without, for Windows).
+    # normalization reads the route's ``local`` object names, with
+    # ICON-D2's model-level and HHL grammar.
     "icon-global-ml-grib2-v1": _profile(
         "rw-wps-icon-global-ml-grib2",
         source_format="grib2",
@@ -244,7 +243,7 @@ _PACKAGED_PROFILES = MappingProxyType({
         data_role="icon_global_ml_invariant_surface",
         provenance_role="icon_global_ml_invariant_surface_provenance",
         input_normalizer="icon-global-ml-gdt101-model-level-v1",
-        normalization="5cf1838df730d7000eabdc321502871d3ee2257d7f2db5a7356721b53a2ff39e",
+        normalization="9bae1d5f350981ac6dcbc091dbf5030cb591223cd85439172436be31b087ea06",
     ),
     # DWD's 2.2 km ICON-D2 on its native R19B07 mesh (542,040 cells), the
     # same GDT-101 normalization with its own mesh, ladder and cadence rows.

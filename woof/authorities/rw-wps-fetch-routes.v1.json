@@ -339,8 +339,8 @@
       }
     },
     "icon-global": {
-      "label": "DWD ICON global 13 km native GDT-101, open-data v1 GRIB2 objects",
-      "measured": "2026-10-11 (DWD v1 tree and the source.coop mirror listed and HEADed; v1 bytes decoded through gdt101_remap)",
+      "label": "DWD ICON global 13 km native GDT-101, plain GRIB2 objects (v1 tree)",
+      "measured": "2026-11-25 (v1 tree: content.log inventory and decoded 25 Nov 12Z objects, byte-identical to the retired tree's after bunzip2)",
       "attribution": "Source: Deutscher Wetterdienst (DWD), CC BY 4.0",
       "hosts": [
         {
@@ -372,9 +372,9 @@
         18
       ],
       "publication_lag": [
-        {"cycle_hours": null, "hours": 2.62, "per_lead_hours": 0.0038, "late_hours": 0.1, "measured": "2026-10-11 DWD v1 directory listings, 4 cycles 10 Oct 06Z to 11 Oct 00Z: f000 at + 2 h 37 min to 2 h 40 min, f120 at + 3 h 09 min to 3 h 11 min, f180 at + 3 h 18 min to 3 h 20 min; late_hours rounded up from the 3 min spread"}
+        {"cycle_hours": null, "hours": 2.64, "per_lead_hours": 0.0045, "late_hours": 0.2, "measured": "2026-09-30 posting watch (each object's own time on the ladder head: directory listings and HEAD, leads HEADed as they posted): 4 cycles 29 Sep 12Z to 30 Sep 06Z: f000 at + 2 h 40 min to 2 h 43 min, f180 at + 3 h 29 min"}
       ],
-      "posting": {"shape": "rolling", "ready_check": "objects", "late_after_minutes": 60, "poll_seconds": 30, "why": "one GRIB2 object per field, level and lead on opendata.dwd.de's v1 tree, no index, posted in lead order over about 41 min: f000 at + 2 h 37 min, f180 at + 3 h 18 min (10 Oct 06Z to 11 Oct 00Z)"},
+      "posting": {"shape": "rolling", "ready_check": "objects", "late_after_minutes": 60, "poll_seconds": 30, "why": "about 116 per-field GRIB2 objects per lead on opendata.dwd.de (bz2 on the retired tree, plain on v1), no index, posted in lead order over about 50 min: f000 at + 2 h 40 min, f180 at + 3 h 29 min (29 Sep 12Z to 30 Sep 06Z)"},
       "ladders": [
         {
           "cycle_hours": [
@@ -410,10 +410,9 @@
         }
       ],
       "default_cadence": 3,
-      "layout": "mirror",
-      "mirror_prefix": "p/",
+      "layout": "flat",
       "axes": {
-        "pressure": [
+        "field": [
           {
             "names": [
               "FI",
@@ -424,29 +423,29 @@
             ],
             "leveltype": "pressure-level",
             "level_format": "%d",
+            "remote_level_type": 100,
+            "remote_levels": ["3000", "5000", "7000", "10000", "15000", "20000", "25000", "30000", "40000", "50000", "60000", "70000", "80000", "85000", "90000", "92500", "95000", "100000"],
             "levels": [
-              3000,
-              5000,
-              7000,
-              10000,
-              15000,
-              20000,
-              25000,
-              30000,
-              40000,
-              50000,
-              60000,
-              70000,
-              80000,
-              85000,
-              90000,
-              92500,
-              95000,
-              100000
+              30,
+              50,
+              70,
+              100,
+              150,
+              200,
+              250,
+              300,
+              400,
+              500,
+              600,
+              700,
+              800,
+              850,
+              900,
+              925,
+              950,
+              1000
             ]
-          }
-        ],
-        "single": [
+          },
           {
             "names": [
               "H_SNOW",
@@ -461,24 +460,25 @@
             ],
             "leveltype": "single-level",
             "levels": null
-          }
-        ],
-        "soil": [
+          },
           {
             "names": [
               "T_SO"
             ],
             "leveltype": "soil-level",
+            "level_format": "%d",
+            "remote_level_type": 106,
+            "remote_levels": ["0.0", "0.02", "0.005", "0.06", "0.18", "0.54", "1.62", "4.86", "14.58"],
             "levels": [
-              "0.0",
-              "0.005",
-              "0.02",
-              "0.06",
-              "0.18",
-              "0.54",
-              "1.62",
-              "4.86",
-              "14.58"
+              0,
+              2,
+              5,
+              6,
+              18,
+              54,
+              162,
+              486,
+              1458
             ]
           },
           {
@@ -486,15 +486,18 @@
               "W_SO"
             ],
             "leveltype": "soil-level",
+            "level_format": "%d",
+            "remote_level_type": 106,
+            "remote_levels": ["0.0", "0.01", "0.03", "0.09", "0.27", "0.81", "2.43", "7.29"],
             "levels": [
-              "0.0",
-              "0.01",
-              "0.03",
-              "0.09",
-              "0.27",
-              "0.81",
-              "2.43",
-              "7.29"
+              0,
+              1,
+              3,
+              9,
+              27,
+              81,
+              243,
+              729
             ]
           }
         ],
@@ -524,26 +527,9 @@
           "role": "state",
           "primary": true,
           "leads": "all",
-          "axis": "pressure",
-          "path": "p/{FIELD}/lvt1/100/lv1/{LEVEL}/r/{RUN_ISO}/s/{STEP_ISO}.grib2",
-          "idx_sidecar": null,
-          "magic": "GRIB"
-        },
-        {
-          "role": "state",
-          "primary": true,
-          "leads": "all",
-          "axis": "single",
-          "path": "p/{FIELD}/r/{RUN_ISO}/s/{STEP_ISO}.grib2",
-          "idx_sidecar": null,
-          "magic": "GRIB"
-        },
-        {
-          "role": "state",
-          "primary": true,
-          "leads": "all",
-          "axis": "soil",
-          "path": "p/{FIELD}/lvt1/106/lv1/{LEVEL}/r/{RUN_ISO}/s/{STEP_ISO}.grib2",
+          "axis": "field",
+          "path": "p/{FIELD}{RLEVEL_PATH}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT{FFF}H00M.grib2",
+          "local": "icon_global_icosahedral_{leveltype}_{YYYYMMDDHH}_{FFF}{LEVEL_SUFFIX}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -552,7 +538,8 @@
           "primary": true,
           "leads": "none",
           "axis": "invariant",
-          "path": "p/{FIELD}/r/{RUN_ISO}/s/PT000H00M.grib2",
+          "path": "p/{FIELD}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT000H00M.grib2",
+          "local": "icon_global_icosahedral_time-invariant_{YYYYMMDDHH}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -561,14 +548,15 @@
           "primary": true,
           "leads": "none",
           "axis": "geometry",
-          "path": "p/{FIELD}/r/{RUN_ISO}/s/PT000H00M.grib2",
+          "path": "p/{FIELD}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT000H00M.grib2",
+          "local": "icon_global_icosahedral_time-invariant_{YYYYMMDDHH}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         }
       ],
       "record_subset": {
         "supported": false,
-        "why": "each v1 object is already ONE plain GRIB2 message -- the file IS the record, so there is nothing left to subset"
+        "why": "each object is ONE GRIB2 message -- the file IS the record, so there is nothing left to subset"
       },
       "prep": {
         "source": "icon-global",
@@ -579,7 +567,6 @@
         }
       }
     },
-
     "met-office-global": {
       "label": "Met Office global deterministic 10 km regular lat-lon, NetCDF-4 objects (AWS open data)",
       "measured": "2026-10-11",
@@ -709,7 +696,7 @@
           "why": "the source.coop mirror of DWD's v1 p/ tree, the same keys under icon/icon/: the archive for runs DWD has dropped. Listed 2026-10-11: runs from 2026-08-25T12:00 (166 runs of T at 850 hPa, some cycles absent), the newest 2026-10-10T00:00, about a day and a half behind DWD; no expiry is claimed. It answers urllib's default client with HTTP 403 and serves the same request with a User-Agent, which every fetch here sends"
         }
       ],
-      "host_note": "Every object is ONE GRIB2 message (GDT 3.101, R03B07, 2,949,120 cells, CCSDS packing) named PT{HHH}H00M.grib2 under a directory per field, level and run, so the fetch keeps the tree below p/ as the local layout. The mirror needs a User-Agent header, which every fetch sends. Source: Deutscher Wetterdienst (DWD), CC BY 4.0.",
+      "host_note": "Every object is ONE GRIB2 message (GDT 3.101, R03B07, 2,949,120 cells, CCSDS packing) named PT{HHH}H00M.grib2 under a directory per field, level and run on the publisher; the fetch names each by its field, level and lead (icon_global_ml_icosahedral_...), the way every ICON row does. The mirror needs a User-Agent header, which every fetch sends. Source: Deutscher Wetterdienst (DWD), CC BY 4.0.",
       "coverage_note": "Global source. Prep selects the regional WPS extent plus halo and rejects pole-containing or more-than-180-degree intermediate windows explicitly.",
       "cycle_hours": [
         0,
@@ -773,8 +760,7 @@
         "why": "every lead is 626 objects, about 2.0 GB, because each of P, T, QV, U and V is 120 single-level files of about 3.3 MB (measured 2026-10-11 00Z), and the normalization remaps each object alone, so its memory and its per-object stage limit do not grow with the window; 61 leads is a whole 00 or 12 UTC run every 3 h (f000 to f180), about 122 GB of raw objects plus the 121 HHL heights, the most this route will stage in one fetch",
         "remedy": "a shorter window, a coarser --cadence (6 or 12 h, or cadence in [fetch]), or --source icon-global, the 18 pressure-level product at about a tenth of the bytes per lead"
       },
-      "layout": "mirror",
-      "mirror_prefix": "p/",
+      "layout": "flat",
       "axes": {
         "model": [
           {
@@ -787,6 +773,7 @@
             ],
             "leveltype": "model-level",
             "level_format": "%d",
+            "remote_level_type": 150,
             "levels": [
               1,
               2,
@@ -934,16 +921,19 @@
               "T_SO"
             ],
             "leveltype": "soil-level",
+            "level_format": "%d",
+            "remote_level_type": 106,
+            "remote_levels": ["0.0", "0.02", "0.005", "0.06", "0.18", "0.54", "1.62", "4.86", "14.58"],
             "levels": [
-              "0.0",
-              "0.005",
-              "0.02",
-              "0.06",
-              "0.18",
-              "0.54",
-              "1.62",
-              "4.86",
-              "14.58"
+              0,
+              2,
+              5,
+              6,
+              18,
+              54,
+              162,
+              486,
+              1458
             ]
           },
           {
@@ -951,15 +941,18 @@
               "W_SO"
             ],
             "leveltype": "soil-level",
+            "level_format": "%d",
+            "remote_level_type": 106,
+            "remote_levels": ["0.0", "0.01", "0.03", "0.09", "0.27", "0.81", "2.43", "7.29"],
             "levels": [
-              "0.0",
-              "0.01",
-              "0.03",
-              "0.09",
-              "0.27",
-              "0.81",
-              "2.43",
-              "7.29"
+              0,
+              1,
+              3,
+              9,
+              27,
+              81,
+              243,
+              729
             ]
           }
         ],
@@ -970,6 +963,7 @@
             ],
             "leveltype": "time-invariant",
             "level_format": "%d",
+            "remote_level_type": 150,
             "levels": [
               1,
               2,
@@ -1122,7 +1116,8 @@
           "primary": true,
           "leads": "all",
           "axis": "model",
-          "path": "p/{FIELD}/lvt1/150/lv1/{LEVEL}/r/{RUN_ISO}/s/{STEP_ISO}.grib2",
+          "path": "p/{FIELD}{RLEVEL_PATH}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT{FFF}H00M.grib2",
+          "local": "icon_global_ml_icosahedral_{leveltype}_{YYYYMMDDHH}_{FFF}{LEVEL_SUFFIX}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -1131,7 +1126,8 @@
           "primary": true,
           "leads": "all",
           "axis": "single",
-          "path": "p/{FIELD}/r/{RUN_ISO}/s/{STEP_ISO}.grib2",
+          "path": "p/{FIELD}{RLEVEL_PATH}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT{FFF}H00M.grib2",
+          "local": "icon_global_ml_icosahedral_{leveltype}_{YYYYMMDDHH}_{FFF}{LEVEL_SUFFIX}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -1140,7 +1136,8 @@
           "primary": true,
           "leads": "all",
           "axis": "soil",
-          "path": "p/{FIELD}/lvt1/106/lv1/{LEVEL}/r/{RUN_ISO}/s/{STEP_ISO}.grib2",
+          "path": "p/{FIELD}{RLEVEL_PATH}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT{FFF}H00M.grib2",
+          "local": "icon_global_ml_icosahedral_{leveltype}_{YYYYMMDDHH}_{FFF}{LEVEL_SUFFIX}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -1149,7 +1146,8 @@
           "primary": true,
           "leads": "none",
           "axis": "heights",
-          "path": "p/{FIELD}/lvt1/150/lv1/{LEVEL}/r/{RUN_ISO}/s/PT000H00M.grib2",
+          "path": "p/{FIELD}{RLEVEL_PATH}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT000H00M.grib2",
+          "local": "icon_global_ml_icosahedral_time-invariant_{YYYYMMDDHH}_000{LEVEL_SUFFIX}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -1158,7 +1156,8 @@
           "primary": true,
           "leads": "none",
           "axis": "invariant",
-          "path": "p/{FIELD}/r/{RUN_ISO}/s/PT000H00M.grib2",
+          "path": "p/{FIELD}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT000H00M.grib2",
+          "local": "icon_global_ml_icosahedral_time-invariant_{YYYYMMDDHH}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         },
@@ -1167,7 +1166,8 @@
           "primary": true,
           "leads": "none",
           "axis": "geometry",
-          "path": "p/{FIELD}/r/{RUN_ISO}/s/PT000H00M.grib2",
+          "path": "p/{FIELD}/r/{YYYY}-{MM}-{DD}T{HH}:00/s/PT000H00M.grib2",
+          "local": "icon_global_ml_icosahedral_time-invariant_{YYYYMMDDHH}_{FIELD}.grib2",
           "idx_sidecar": null,
           "magic": "GRIB"
         }

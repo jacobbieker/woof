@@ -97,10 +97,10 @@ ROUTE_TABLE_SHA256 = (
     # Then (fork, merged onto 1.1.0) the met-office-global row: the AWS
     # open-data bucket's NetCDF-4 objects, its dated naming and orography
     # eras, its terrain supplement and its same-cycle GDAS donor (measured
-    # 2026-10-11); icon-global reading DWD's open-data v1 tree (plain GRIB2
-    # keys under p/, a two-rung ladder with the source.coop mirror,
-    # serves_from, run_listing and the DWD attribution); and icon-global-ml,
-    # ICON global's 120 model levels on the same ladder, with a window_limit.
+    # 2026-10-11); icon-global in upstream's v1 form (`local` names, remote
+    # levels) with the fork's source.coop mirror rung (serves_from,
+    # run_listing) and the DWD attribution; and icon-global-ml, ICON
+    # global's 120 model levels in the same form, with a window_limit.
     # Moved by fix/go-posted-cycle-default: the rap-native and hrrr-native
     # publication_lag rows are measured (they were an unmeasured 1.5 h
     # estimate, so a default `woof go` waited ~40 min for a posted cycle).
@@ -151,7 +151,7 @@ ROUTE_TABLE_SHA256 = (
     # Re-pinned to the merged table at the upstream 1.1.7 sync, and again
     # at the upstream 1.2.0 sync (upstream's ICON-EU/ICON-D2 DWD v1 rows and
     # opendata.dwd.de host row beside the fork's icon-global routes).
-    "27b6b40b007cd441bd3bfe2d3b44e0a719bd3f5d31db2514fc2521f0522a950b"
+    "a6d68763b7d3ff72ea1cb4fd6ed3e9f874626f092a426488e69ee3ca86885daf"
 )
 
 #: Sources whose acquisition predates the route table and keeps its own
@@ -176,19 +176,7 @@ PATH_TOKENS = frozenset({
     # ``20261011T0000Z`` and the step as ``PT0006H00M``.  Its object names
     # START with the valid time, so a lead's key needs both instants.
     "RUN_MO", "VALID_MO", "STEP_MO",
-    # DWD's open-data v1 spelling of a run and a step:
-    # ``2026-10-11T00:00`` (the colon is literal in the key) and
-    # ``PT003H00M``.
-    "RUN_ISO", "STEP_ISO",
 })
-
-#: The local layouts a route may declare.  ``flat`` keeps an object's
-#: file name; ``upstream`` keeps its whole key under ``upstream/``;
-#: ``mirror`` keeps its key below the route's ``mirror_prefix``, for a
-#: publisher whose file names alone collide (every DWD v1 object is
-#: called ``PT{HHH}H00M.grib2``).  No layout writes a colon to disk
-#: (:func:`_relpath`).
-ROUTE_LAYOUTS = frozenset({"flat", "upstream", "mirror"})
 
 _TOKEN_RE = re.compile(r"\{([A-Za-z_]+)\}")
 
@@ -381,8 +369,6 @@ class Route:
     #: source whose every lead is gigabytes (``icon-global-ml``: about
     #: 2 GB of model-level objects per lead).  None: no table ceiling.
     window_limit: Mapping[str, object] | None = None
-    #: The key prefix a ``mirror`` layout drops (``p/`` for DWD v1).
-    mirror_prefix: str = ""
     #: The attribution the publisher's licence asks for, carried into
     #: every manifest of this route; empty when the row declares none.
     attribution: str = ""
@@ -954,7 +940,6 @@ def _build_routes() -> Mapping[str, Route]:
                 ) for era in raw.get("publication_eras", [])),
             window_limit=(MappingProxyType(dict(raw["window_limit"]))
                           if raw.get("window_limit") else None),
-            mirror_prefix=str(raw.get("mirror_prefix", "")),
             attribution=str(raw.get("attribution", "")),
         )
     for route in routes.values():
@@ -987,10 +972,6 @@ def _build_routes() -> Mapping[str, Route]:
                     "cannot resolve its dated grid and file layout")
         files = route.files + tuple(
             row for era in route.publication_eras for row in era.files)
-        if route.layout not in ROUTE_LAYOUTS:
-            raise ValueError(
-                f"{ROUTE_TABLE_NAME}: route {route.source_id} declares layout "
-                f"{route.layout!r}; the engine writes {sorted(ROUTE_LAYOUTS)}")
         for row in files:
             bad = tuple(token for token in unknown_tokens(row.path)
                         + unknown_tokens(row.local or "")
@@ -999,16 +980,6 @@ def _build_routes() -> Mapping[str, Route]:
                 raise ValueError(
                     f"{ROUTE_TABLE_NAME}: route {route.source_id} file "
                     f"{row.role} spells unknown token(s) {list(bad)}")
-            # Named breakage: a mirror row whose key does not start with
-            # its prefix would land outside the layout the preparation
-            # reads (or, with an empty prefix, collide on file names).
-            if route.layout == "mirror" and (
-                    not route.mirror_prefix
-                    or not row.path.startswith(route.mirror_prefix)):
-                raise ValueError(
-                    f"{ROUTE_TABLE_NAME}: route {route.source_id} file "
-                    f"{row.role} is mirrored below {route.mirror_prefix!r}, "
-                    f"which its key {row.path!r} does not start with")
             if row.local is not None and ("/" in row.local or "\\" in row.local
                                           or row.local in (".", "..")):
                 # Named breakage: a local template with a separator would
@@ -2039,7 +2010,6 @@ def _cycle_context(cycle: datetime) -> dict[str, str]:
         "YYYYMMDDHH": f"{cycle:%Y%m%d%H}",
         "YYYYMMDDHHMMSS": f"{cycle:%Y%m%d%H}0000",
         "RUN_MO": f"{cycle:%Y%m%dT%H%MZ}",
-        "RUN_ISO": f"{cycle:%Y-%m-%dT%H:%M}",
     }
 
 
@@ -2050,7 +2020,7 @@ def _lead_context(context: Mapping[str, str], cycle: datetime,
     valid = cycle + timedelta(hours=int(lead))
     return {**context, "F": str(lead), "FF": f"{lead:02d}",
             "FFF": f"{lead:03d}", "VALID_MO": f"{valid:%Y%m%dT%H%MZ}",
-            "STEP_MO": f"PT{int(lead):04d}H00M", "STEP_ISO": f"PT{int(lead):03d}H00M"}
+            "STEP_MO": f"PT{int(lead):04d}H00M"}
 
 
 def _render(template: str, context: Mapping[str, str]) -> str:
@@ -2088,11 +2058,7 @@ def _axis_entries(route: Route, axis: str) -> tuple[dict[str, str], ...]:
                      "FIELD_UPPER": str(name).upper(), "leveltype": leveltype}
             if levels:
                 for index, level in enumerate(levels):
-                    # A string level is the publisher's own spelling and
-                    # is used verbatim: DWD v1 names soil depths in
-                    # metres ("0.005"), which no integer format renders.
-                    text = prefix + (level if isinstance(level, str)
-                                     else fmt % int(level))
+                    text = prefix + (fmt % int(level))
                     rlevel = str(remote[index]) if remote else text
                     entries.append({
                         **names,
@@ -2125,15 +2091,58 @@ def _relpath(route: Route, key: str, local: str | None = None) -> str:
 
     if route.layout == "upstream":
         return f"upstream/{key}"
-    if route.layout == "mirror":
-        # A colon is not a legal file-name character on Windows (NTFS,
-        # exFAT), and DWD's v1 run directory carries one
-        # (``r/2026-10-11T00:00/``): the local tree spells it
-        # ``2026-10-11T0000``.  The remote key keeps its colon.
-        return key[len(route.mirror_prefix):].replace(":", "")
     if local is not None:
         return local
     return key.rsplit("/", 1)[-1]
+
+
+@functools.lru_cache(maxsize=None)
+def _local_index(source: str) -> Mapping[tuple[str, str], tuple[FileRow, Mapping[str, str]]]:
+    """One table route's objects by (field, remote level): the file row that
+    plans each and the axis tokens that spell it."""
+
+    route = route_for(source)
+    index: dict[tuple[str, str], tuple[FileRow, Mapping[str, str]]] = {}
+    for row in route.files:
+        if row.axis and row.local:
+            for entry in _axis_entries(route, row.axis):
+                index.setdefault((entry["FIELD"], entry["RLEVEL"]), (row, entry))
+    return MappingProxyType(index)
+
+
+def local_object_name(source: str, field: str, cycle: datetime, lead: int, *,
+                      level: str | None = None,
+                      leveltype: str | None = None) -> str:
+    """The file name ``woof fetch`` gives one object of a table route.
+
+    ``level`` is the publisher's own spelling of the level (``85000`` for
+    the 850 hPa key of ICON global, ``0.005`` for a soil depth, the
+    ordinal of a model level), None for a field with none.  A reader of a
+    fetched directory (the hex ICON door) asks here instead of spelling
+    the route's ``local`` template a second time.  A field the route does
+    not fetch is named the way its ``leveltype`` group names its
+    siblings, so the reader can say which file it wanted.
+    """
+
+    key = (field, "" if level is None else str(level))
+    hit = _local_index(source).get(key)
+    if hit is None and leveltype is not None:
+        hit = next((value for (_name, rlevel), value in _local_index(source).items()
+                    if rlevel == key[1] and value[1]["leveltype"] == leveltype), None)
+        if hit is not None:
+            hit = (hit[0], {**hit[1], "FIELD": field})
+    if hit is None:
+        raise ValueError(f"--source {source} does not fetch {field}"
+                         + ("" if level is None else f" at level {level}"))
+    row, entry = hit
+    context = _lead_context({**_cycle_context(cycle), **entry}, cycle, int(lead))
+    return _render(str(row.local), context)
+
+
+def local_levels(source: str, field: str) -> tuple[str, ...]:
+    """The publisher's spellings of every level the route fetches for ``field``."""
+
+    return tuple(rlevel for (name, rlevel) in _local_index(source) if name == field and rlevel)
 
 
 def resolve_mode(source: str, mode: str | None) -> str:
@@ -2467,9 +2476,7 @@ def resolve_request(source: str, *, cycle: datetime, hours: int,
                 Path(obj.relpath) for obj in objects
                 if obj.role == role
                 and (select is None or f"_{select}." in obj.relpath
-                     or f"_{select}_" in obj.relpath
-                     # A mirrored key names its field as a directory.
-                     or f"/{select}/" in f"/{obj.relpath}"))
+                     or f"_{select}_" in obj.relpath))
         else:
             raise ValueError(
                 f"{ROUTE_TABLE_NAME}: route {route.source_id} declares an "
@@ -3071,10 +3078,7 @@ def _check_listed_run(plan: FetchPlan, objects: Sequence[PlannedObject], *,
         # reader sees WHAT is absent before the individual keys.
         counts: dict[str, int] = {}
         for key in missing:
-            head_part = key[len(plan.route.mirror_prefix):] if (
-                plan.route.mirror_prefix
-                and key.startswith(plan.route.mirror_prefix)) else key
-            name = head_part.split("/", 1)[0]
+            name = key.removeprefix("p/").split("/", 1)[0]
             counts[name] = counts.get(name, 0) + 1
         by_field = ", ".join(f"{name} {count}" for name, count in counts.items())
         named = ", ".join(missing[:_MISSING_NAMED])
@@ -4311,6 +4315,6 @@ __all__ = [
     "route_for", "route_ids", "run_plan", "table_route", "unknown_tokens",
     "write_handoff", "SOURCE_ROOT_FORMATS", "local_input_remedy",
     "local_prep_line", "sniff_format", "source_root_layout",
-    "ROUTE_LAYOUTS", "check_listed_run", "list_run_directory", "listed_head",
+    "check_listed_run", "local_levels", "local_object_name", "list_run_directory", "listed_head",
     "refuse_unheld_plan", "adopt_verified_objects", "request_cached",
 ]
