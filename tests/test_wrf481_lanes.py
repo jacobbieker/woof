@@ -1,5 +1,6 @@
-"""The lane ledger: which F1 (dycore), F3 (cumulus), F4 (PBL), F6 (radiation,
-solar) and F7 (fire, diagnostics) lanes carry to WRF v4.8.1 unchanged.
+"""The lane ledger: which F1 (dycore), F2 (microphysics), F3 (cumulus),
+F4 (PBL), F5 (land), F6 (radiation, solar), F7 (fire, diagnostics), F8
+(chem) and DA lanes carry to WRF v4.8.1 unchanged.
 
 Breakage prevented: a lane re-pinned to 4.8.1 that cites a file the 4.8.1
 pin does not hold, a re-pinned lane whose cited files differ from its pin in
@@ -186,3 +187,19 @@ def test_wrfda_3dvar_carries_to_481_and_4dvar_is_held():
     tladj = [rel for rel in LEDGER["tools/wrfplus_oracle"]["files"]
              if rel.startswith("wrftladj/")]
     assert len(tladj) >= 20
+
+
+def test_noahmp_lanes_hold_and_radar_init_is_inert_only_for_unchanged_schemes():
+    # F2/F5: the ledger never opens phys/noahmp, so a lane that runs Noah-MP
+    # cannot re-pin; radar_init's 4.8.1 hail set-up is inert only for a lane
+    # whose scheme file did not change (NSSL reads hail, WDM/WSM changed).
+    for lane, row in LEDGER.items():
+        if lanes.FORCED_HOLD.get(lane) == lanes._NOAHMP_HOLD:
+            assert row["verdict"] == "held", lane
+    assert "tools/noahmp_wrf461_oracle" in LEDGER
+    assert LEDGER["tools/noahmp_wrf461_oracle"]["held_because"] == lanes._NOAHMP_HOLD
+    for lane in lanes._RADAR_LANES:
+        assert LEDGER[lane]["verdict"] == "re-pinned 4.8.1", lane
+        assert set(LEDGER[lane]["inert_changed_routines"]) == {
+            "phys/module_mp_radar.F:radar_init"}, lane
+    assert "tools/nssl2_wrf461_oracle" not in lanes._RADAR_LANES

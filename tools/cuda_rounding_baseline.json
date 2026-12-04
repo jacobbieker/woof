@@ -5229,7 +5229,7 @@
    },
    {
     "file": "woof/grad/wrfplus/kernels/diffusion.cu",
-    "sha256": "37ea8b13cb0823d34d17b329aa06c0ab5652c15b9e46464e418a7703684152c0"
+    "sha256": "e0d7a5072717e979e646a1d42175121464bc00c073fd49bd0fec1b1095b52ac5"
    },
    {
     "file": "woof/grad/wrfplus/kernels/lbc.cu",
@@ -19802,31 +19802,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "9751e86bea9d7680df8892deae18532a75c2111ed0bbe7f623df2aeb2f4bc374",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 210,
-     "89": 210,
-     "90": 210
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "f05b6df9b3286d9968001f15533745f48a8cbe4dc6344b0b03d3bd6f8d7696d5",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 36,
-     "89": 36,
-     "90": 36
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "1af2eebe80f0d5d55070abbb3fc51abd0f8f2f0faead427c1d39d81a518b92df",
+    "sites": {
+     "100": 656
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "5ec792862e6e1ad799285be21b97b12b6abea5a101ff6fb4a8e3e0673f8e84df",
+    "sites": {
+     "100": 679
+    }
    },
    "native_errors": {},
    "options": {
@@ -19845,30 +19843,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "f59ad7feb17e9d79d976f167e1aa74b16b87ad6fb33402fe957d45cb55c86fb6"
@@ -19877,31 +19851,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "c710728118c55aebda633797830ecbce79fca893906117078af23280e4f73baa",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 210,
-     "89": 210,
-     "90": 210
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "a576713cebe7409221a17ce3cd588d4601551d9cef52fd9e89829c93dfd2cb0d",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 36,
-     "89": 36,
-     "90": 36
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "b2bd6912c744719b6c8a1dd14b6f667eb085a7311537d42a0d3f1a23d485f7c9",
+    "sites": {
+     "100": 656
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "8f292f1b0fedd8c99dc1e569d1bc8d5c5247f71e287ff4c6a697aab0c99035c3",
+    "sites": {
+     "100": 679
+    }
    },
    "native_errors": {},
    "options": {
@@ -19920,30 +19892,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "26057e3595bf5e2e6b2a663ca3b74e0123b8dc884a2ab97dd5945d13d638522c"
@@ -19952,31 +19900,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "2f1f4bd541d7a4974c7470d7b8cd0631f3a766edc8449c7168e9cbd591773c6a",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 210,
-     "89": 210,
-     "90": 210
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "8456a7fad73e369389c4d36512db69dc88a6e67cb294a460455b3d211b1b2bef",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 36,
-     "89": 36,
-     "90": 36
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "b80e83df731791d7c3fb1245b82a002bd8b75bc5e68c510e54793ae6384f4128",
+    "sites": {
+     "100": 656
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "2360dcee41e82ee13267bd3f9cf1829543d9dbac7da35700245921fd9e131e26",
+    "sites": {
+     "100": 679
+    }
    },
    "native_errors": {},
    "options": {
@@ -19995,30 +19941,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "73953df6d830f6c0ab334622bfc46c68c31eb1167e0bbaa484cc428d53d5eefc"
@@ -20027,31 +19949,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "2f1f4bd541d7a4974c7470d7b8cd0631f3a766edc8449c7168e9cbd591773c6a",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 210,
-     "89": 210,
-     "90": 210
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "8456a7fad73e369389c4d36512db69dc88a6e67cb294a460455b3d211b1b2bef",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 36,
-     "89": 36,
-     "90": 36
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "d5b8a99c3f24520e45bbae6d38cf8ff5b07f8bc37c56f8992abca9ec7f1b1390",
+    "sites": {
+     "100": 656
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "2360dcee41e82ee13267bd3f9cf1829543d9dbac7da35700245921fd9e131e26",
+    "sites": {
+     "100": 679
+    }
    },
    "native_errors": {},
    "options": {
@@ -20070,30 +19990,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "--fmad=false",
-     "--ftz=false",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "3d83a19448946398c774c8259d71ecef5eaaf83288707833bfb01255ce4b3b36"
@@ -28926,7 +28822,7 @@
    },
    "source_sha256": "db334af323efebf5b2730088edccfb7e1640d682aff3bc6319fd7faba6271c53"
   },
-  "literal:woof/core/health_ledger.py:434": {
+  "literal:woof/core/health_ledger.py:435": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -28973,7 +28869,7 @@
    },
    "source_sha256": "2d569e567dc0c58b8909ae66b52cfa361a23ba363bb03ac75f293c47c5a93750"
   },
-  "literal:woof/core/health_ledger.py:678": {
+  "literal:woof/core/health_ledger.py:679": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -34488,31 +34384,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "90d9351f9f0147755ec205364260bf77928e2a3694c93eae52f5d2140e939723",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 234,
-     "89": 234,
-     "90": 234
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "6cb5e2e57eb1d1f810e2e662393795594cc5162c4ff79ba137a08362098515ee",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 33,
-     "89": 33,
-     "90": 33
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "792f9239db75ded96b0c78222fb5bcff1b97dbe7e4748829298744f94f557a65",
+    "sites": {
+     "100": 721
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "dd1165bab6ef7773bad8485b5d9e3315a2d2572ddd0e3ef35e19342f873817c7",
+    "sites": {
+     "100": 1023
+    }
    },
    "native_errors": {},
    "options": {
@@ -34529,27 +34423,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "19a5d00f40a7d80d81569599acff1df1e4a65d8ff9a9beac303338086369b4c3"
@@ -34558,31 +34431,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "0f7829164b33d1a5e0d6bd20b657572496d342d7ade177d92d3e946bebeece05",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 234,
-     "89": 234,
-     "90": 234
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "3c2f15cfb34ea836905c1022e37e672b73684f544f57656f2bd49c63b8a14f8a",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 33,
-     "89": 33,
-     "90": 33
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "2aaacc3ec709ee11a5bdd064bce8a308aefc67f5dce12fcdda63c6e33d350b42",
+    "sites": {
+     "100": 721
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "e1eb007027976482024fdcea81ee8e342ff841330d13bb9645f98821d3594d77",
+    "sites": {
+     "100": 1023
+    }
    },
    "native_errors": {},
    "options": {
@@ -34599,27 +34470,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "f4cc4d9b7eabe85b6c5a3bdf41b928c59b8c0ae2af888de924e80593e6e9e0d2"
@@ -34628,31 +34478,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "0f7829164b33d1a5e0d6bd20b657572496d342d7ade177d92d3e946bebeece05",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 234,
-     "89": 234,
-     "90": 234
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "3c2f15cfb34ea836905c1022e37e672b73684f544f57656f2bd49c63b8a14f8a",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 33,
-     "89": 33,
-     "90": 33
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "b5b416194f94ecfa4b6e3ef2253f9499ecdcd0deaefc1546104c28046e30c2da",
+    "sites": {
+     "100": 721
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "e1eb007027976482024fdcea81ee8e342ff841330d13bb9645f98821d3594d77",
+    "sites": {
+     "100": 1023
+    }
    },
    "native_errors": {},
    "options": {
@@ -34669,27 +34517,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "00a0b5c32b9cbed25c48b6dbb143d2fc25a8488675bbb63328fdc4bb2eec44d3"
@@ -34698,31 +34525,29 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e035bc9a7025aceb4a87d199a0768f9b8aecee7a51c93bd28517de6990b91ad6",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 234,
-     "89": 234,
-     "90": 234
+     "100": 0
     }
    },
    "differences": {
-    "sha256": "82e60f4d5f23cb3dc80832c35f48abbc88b0a1c23b19f54d4a62e438516f0e41",
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
     "sites": {
-     "100": 0,
-     "80": 33,
-     "89": 33,
-     "90": 33
+     "100": 0
     }
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "b4397d186cfb7c7649f5cd332728f59fbd99dd4f602845c9edbcea6220fb619e",
+    "sites": {
+     "100": 721
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "1779069b96746509b62b6bfb518c22a828ad5282623d5aa24ffa74fb24f0c449",
+    "sites": {
+     "100": 1023
+    }
    },
    "native_errors": {},
    "options": {
@@ -34739,27 +34564,6 @@
      "--device-as-default-execution-space",
      "-lineinfo",
      "-arch=compute_120"
-    ],
-    "80": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_80"
-    ],
-    "89": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_89"
-    ],
-    "90": [
-     "-std=c++17",
-     "-ftz=true",
-     "--device-as-default-execution-space",
-     "-lineinfo",
-     "-arch=compute_90"
     ]
    },
    "source_sha256": "b0923739d84c2b361f63c2d2e7d1d9a4c5cfdeae2864c30eb3b0b443f9d2a930"
