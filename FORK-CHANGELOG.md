@@ -7,8 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Carries upstream WOOF 1.2.1 (on top of 1.2.0; gpuwm 3.0.9, gpuwm-hex
-  0.7.3). The fork's schedule runner wraps its callbacks with upstream's
+- Carries upstream WOOF 1.2.2 (1.2.0, then 1.2.1 and 1.2.2 on top; gpuwm
+  3.0.10, gpuwm-hex 0.7.3). The fork's schedule runner wraps its callbacks with upstream's
   opt-in step timer (`WOOF_STEP_TIMING`); YSU takes upstream's `out`
   buffers alongside the fork's `surface_heat_exner`; the hex subcycle
   graph's key switch also clears upstream's zero-copy staging caches; the

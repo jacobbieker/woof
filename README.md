@@ -388,7 +388,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.1 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.2 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -403,7 +403,7 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 and 1.2.1 syncs:
+Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
 
 - Upstream 1.2.1 (gpuwm 3.0.9, gpuwm-hex 0.7.3) comes in as upstream
   ships it: the opt-in `GPUWM_FWD_SPEED=1` regional speed folds
@@ -414,6 +414,10 @@ Notes on the 1.2.0 and 1.2.1 syncs:
   schedule runner carries upstream's step timer; YSU's `out` buffers and
   the fork's `surface_heat_exner` (FQ2) combine. The opt-in speed folds
   have not been checked on Metal.
+- Upstream 1.2.2 (gpuwm 3.0.10) comes in as shipped: `woof adjoint-test`
+  and `woof sensitivity` run on a card architecture their kernels were not
+  checked on with one warning line instead of refusing, and global
+  `gfs_v17` fast mode loses its shape list.
 - Where the fork and upstream 1.2.0 fixed the same thing, the fork now uses
   upstream's code: among others the typed `StepStabilityError` and
   `DeferredHealthError` (in `woof.core.health`; `woof.core.lagged_health`
