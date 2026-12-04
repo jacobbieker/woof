@@ -92,6 +92,13 @@ def refusal(cfg):
         fire = [ref for ref in row.emissions
                 if table.sources[ref["source"]].variables[ref["field"]].get("fire") is not None]
         enabled = [ref for ref in fire if ref["source"] in table.enabled_sources]
+        if len(enabled) > 1:
+            names = sorted(ref["source"] for ref in enabled)
+            return (f"row {row.name!r} would take its fire emission from {names} at "
+                    "once: one row has one diurnal carry and one plume, and two fire "
+                    "products count the same fires twice; enable one fire source "
+                    "(gbbepx is the smoke set's default, rave-3km the North American "
+                    "alternative)")
         if fire and not enabled:
             names = sorted({ref["source"] for ref in fire})
             return (f"row {row.name!r} takes its fire emission from {names}, and "
@@ -130,22 +137,35 @@ RETIRED_MODES = {
 }
 
 
-def trailing_window(start, available_hours, latency_s):
-    """The trailing-24 h window of posted source hours a run started at
-    ``start`` can read: every posted hour from 23 hours before the newest
-    hour available at the start through that hour.  The newest is the hour
-    whose start lies ``latency_s`` (the source row's posting latency) before
-    the forecast start, so a hindcast reads only what a real-time run would
-    have had.  Missing hours inside the window are gaps, not refusals (a
-    fire's mean is over the hours it was seen); an empty window is refused
-    by name, because a run with no fire hours would claim smoke it cannot
-    emit."""
+def newest_source_hour(start, latency_s, period_s=3600):
+    """The newest source hour a run started at ``start`` can read: the last
+    hour of the newest file period (``period_s``: an hourly or a daily file)
+    whose START lies ``latency_s`` (the row's posting latency, measured from
+    the period's start) before the forecast start.  Hourly files: the hour
+    ``latency_s`` before the start, as before.  Daily files (GBBEPx,
+    latency 28 h): the whole of the newest day posted by the start."""
     if start.tzinfo is None:
         raise ValueError("fire source time needs a timezone to prevent selecting the wrong UTC hourly file")
     if not (latency_s >= 0):
         raise ValueError("the source row's latency_s must be a nonnegative number; a negative one would read hours not yet posted")
-    newest = (start.astimezone(timezone.utc) - timedelta(seconds=float(latency_s))).replace(
+    from woof.chem_source_netcdf import period_start
+    posted = (start.astimezone(timezone.utc) - timedelta(seconds=float(latency_s))).replace(
         minute=0, second=0, microsecond=0)
+    return period_start(posted, period_s) + timedelta(seconds=int(period_s) - 3600)
+
+
+def trailing_window(start, available_hours, latency_s, period_s=3600):
+    """The trailing-24 h window of posted source hours a run started at
+    ``start`` can read: every posted hour from 23 hours before the newest
+    hour available at the start through that hour.  The newest is the hour
+    whose start lies ``latency_s`` (the source row's posting latency) before
+    the forecast start (for a multi-hour file, the last hour of the newest
+    period posted by then, :func:`newest_source_hour`), so a hindcast reads
+    only what a real-time run would have had.  Missing hours inside the
+    window are gaps, not refusals (a fire's mean is over the hours it was
+    seen); an empty window is refused by name, because a run with no fire
+    hours would claim smoke it cannot emit."""
+    newest = newest_source_hour(start, latency_s, period_s)
     first = newest - timedelta(hours=23)
     window = tuple(sorted(h for h in frozenset(available_hours) if first <= h <= newest))
     if not window:
@@ -155,7 +175,7 @@ def trailing_window(start, available_hours, latency_s):
     return window
 
 
-def diurnal_factor(xp, longitude_deg, when):
+def diurnal_factor(xp, longitude_deg, when, local_solar_peak_hour=None):
     """The prescribed diurnal multiplier at ``when`` (UTC), mean one over a day.
 
     WRF-Chem v4.7.1's biomass-burning diurnal cycle (chem/
@@ -167,13 +187,25 @@ def diurnal_factor(xp, longitude_deg, when):
     22-23 UTC for the western US), by shifting the curve's clock, which keeps
     the daily mean one.  ``longitude_deg`` is an array (east positive);
     returns float32 on ``xp``.
+
+    ``local_solar_peak_hour`` (a global source's fire metadata,
+    ``diurnal_peak_local_solar_hour``) replaces the North American bands by
+    a peak at that local solar hour everywhere: UTC peak = hour - lon/15.
+    GSL's bands peak at 14.83 h local solar time at each band's centre
+    longitude, so 14.83 continues them around the globe; the bands alone
+    put every fire west of 130 W or east of 0 E at 00 UTC (local night
+    over Europe, Africa and Asia).
     """
     data = _data()
     curve = data["trailing_diurnal"]
     lon = xp.mod(xp.asarray(longitude_deg, dtype=xp.float64), float(data["longitude_period"]))
-    peak = xp.full(lon.shape, float(data["peak_bands"][-1]["hour"]), dtype=xp.float64)
-    for band in reversed(data["peak_bands"][:-1]):
-        peak = xp.where(lon < float(band["longitude_lt"]), float(band["hour"]), peak)
+    if local_solar_peak_hour is not None:
+        east = xp.where(lon > 180.0, lon - 360.0, lon)
+        peak = xp.mod(float(local_solar_peak_hour) - east / 15.0, 24.0)
+    else:
+        peak = xp.full(lon.shape, float(data["peak_bands"][-1]["hour"]), dtype=xp.float64)
+        for band in reversed(data["peak_bands"][:-1]):
+            peak = xp.where(lon < float(band["longitude_lt"]), float(band["hour"]), peak)
     when = when.astimezone(timezone.utc)
     seconds = when.hour * 3600.0 + when.minute * 60.0 + when.second
     bx, cx = float(curve["bx_s"]), float(curve["cx_s"])
@@ -193,14 +225,17 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
     the hour's midpoint.
     """
     import cupy as cp
+    from woof.chem_source_netcdf import _period_s
     chem = ctx.state.chem
     key = (source.name, field, frp_field)
     cache = getattr(chem, "fire_trailing", None)
     if cache is None or cache["key"] != key:
-        latency = float((getattr(source, "time", None) or {}).get("latency_s") or 0.0)
+        timing = getattr(source, "time", None) or {}
+        latency = float(timing.get("latency_s") or 0.0)
         try:
             hours = trailing_window(frames.reference_time,
-                                    frames.available_hours(source.name, field), latency)
+                                    frames.available_hours(source.name, field), latency,
+                                    _period_s(source))
         except FileNotFoundError as missing:
             # The publisher's archive does not reach this date (RAVE's
             # public index starts 2024-09): the run keeps the smoke already
@@ -237,7 +272,9 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
                 "mass": (mass_sum / seen).astype(cp.float32),
                 "frp": (frp_sum / seen).astype(cp.float32)}
     hour = valid.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    factor = diurnal_factor(cp, ctx.met("xlong"), hour + timedelta(minutes=30))
+    fire = ((getattr(source, "variables", None) or {}).get(field) or {}).get("fire") or {}
+    factor = diurnal_factor(cp, ctx.met("xlong"), hour + timedelta(minutes=30),
+                            fire.get("diurnal_peak_local_solar_hour"))
     return cache["mass"] * factor, cache["frp"] * factor, hour
 
 
@@ -314,6 +351,15 @@ def _tables(module=None):
     return data
 
 
+def _enabled(table, ref):
+    """Is ``ref``'s source enabled in this run?  A row may name several fire
+    sources (gbbepx, rave-3km); only the enabled one emits.  A stand-in
+    table with no ``enabled_sources`` attribute (or None) enables them all;
+    a ChemTable always records its list (load_sets)."""
+    enabled = getattr(table, "enabled_sources", None)
+    return enabled is None or ref["source"] in enabled
+
+
 def _require(ctx, fields, arm):
     for name in fields:
         if not ctx.has(name):
@@ -378,7 +424,7 @@ def plume_inputs(ctx, ktau):
     power=None; emission=None
     for row in rows(ctx.table):
         for ref in row.emissions:
-            if ref["vertical"]!="plumerise":
+            if ref["vertical"]!="plumerise" or not _enabled(ctx.table,ref):
                 continue
             source=ctx.table.sources[ref["source"]]
             metadata=source.variables[ref["field"]].get("fire")
@@ -466,7 +512,8 @@ def step(ctx, dt, ktau):
     start_carry(ctx,ktau)
     for r,row in enumerate(active):
         refs=tuple(ref for ref in row.emissions
-                   if ctx.table.sources[ref["source"]].variables[ref["field"]].get("fire") is not None)
+                   if _enabled(ctx.table,ref)
+                   and ctx.table.sources[ref["source"]].variables[ref["field"]].get("fire") is not None)
         if not refs:
             raise ValueError("emission.fire row has no source field with fire metadata; guessing an emitter would inject unrelated inventory mass")
         if len(refs)>1:

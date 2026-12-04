@@ -42,8 +42,24 @@ class _Links(HTMLParser):
             self.links.extend(value for key, value in attrs if key == "href" and value)
 
 
-def parse_listing(text, description):
-    """Match full basenames, keeping the newest creation of each observed hour."""
+def _period_s(row):
+    """Seconds one source file covers (the row's ``time.cadence_s``): 3600
+    for RAVE's hourly files, 86400 for GBBEPx's daily ones."""
+    period = int((getattr(row, "time", None) or {}).get("cadence_s", 3600) or 3600)
+    if period < 3600 or period % 3600:
+        raise EmissionSourceError(
+            f"{getattr(row, 'name', 'source')}: cadence_s {period} is not a whole number "
+            "of hours; the fire clock asks for hourly frames")
+    return period
+
+
+def parse_listing(text, description, period_s=3600):
+    """Match full basenames, keeping the newest creation of each observed hour.
+
+    A file covering ``period_s`` seconds (a daily file) serves every hour it
+    covers: its period's start is parsed from the name and each of its
+    hours maps to it.
+    """
     parser = _Links()
     parser.feed(text)
     pattern = re.compile(description["pattern"])
@@ -58,7 +74,11 @@ def parse_listing(text, description):
         creation = match["creation"]
         if hour not in found or creation > found[hour][0]:
             found[hour] = (creation, href)
-    return {hour: value[1] for hour, value in sorted(found.items())}
+    hours = {}
+    for start, (_creation, href) in sorted(found.items()):
+        for offset in range(0, int(period_s), 3600):
+            hours[start + timedelta(seconds=offset)] = href
+    return dict(sorted(hours.items()))
 
 
 def _hour(hour):
@@ -89,9 +109,9 @@ def listing(row, hour, cache, *, refresh=False):
                 if error.code == 404:
                     return url, {}
                 raise
-            parse_listing(staged.read_text(encoding="utf-8"), description)
+            parse_listing(staged.read_text(encoding="utf-8"), description, _period_s(row))
             staged.replace(path)
-    return url, parse_listing(path.read_text(encoding="utf-8"), description)
+    return url, parse_listing(path.read_text(encoding="utf-8"), description, _period_s(row))
 
 
 def newest_posted_hour(row, cache, *, now=None):
@@ -138,9 +158,88 @@ def fetch_hour(row, hour, cache):
     return path, receipt
 
 
+def period_start(hour, period_s):
+    """The start of the UTC period of ``period_s`` seconds ``hour`` lies in."""
+    hour = _hour(hour)
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    seconds = int((hour - epoch).total_seconds())
+    return epoch + timedelta(seconds=seconds - seconds % int(period_s))
+
+
 def _check_hour(dataset, row, hour):
-    if _hour(dataset.variables[row.grid["time_coordinate"]].times()[0]) != hour:
-        raise EmissionSourceError("NetCDF time differs from the requested emission hour; filename-only identity would apply mass in the wrong interval")
+    period = _period_s(row)
+    stamp = dataset.variables[row.grid["time_coordinate"]].times()[0]
+    if period == 3600:
+        if _hour(stamp) != hour:
+            raise EmissionSourceError("NetCDF time differs from the requested emission hour; filename-only identity would apply mass in the wrong interval")
+        return
+    # A multi-hour file stamps one instant inside its period (GBBEPx: noon
+    # of its day); it serves the hour asked for when both lie in one period.
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    start = period_start(hour, period)
+    if not (start <= stamp.astimezone(timezone.utc) < start + timedelta(seconds=period)):
+        raise EmissionSourceError("NetCDF time lies outside the period of the requested emission hour; filename-only identity would apply mass in the wrong interval")
+
+
+def _regular_axis(axis, name):
+    """A 1-D coordinate axis as exact equal steps from its first value."""
+    import numpy as np
+
+    axis = np.asarray(axis, dtype=np.float64)
+    if axis.size < 2:
+        raise EmissionSourceError(f"{name}: a source axis needs at least two centres")
+    step = (axis[-1] - axis[0]) / (axis.size - 1)
+    exact = axis[0] + step * np.arange(axis.size)
+    if not step > 0 or float(np.max(np.abs(axis - exact))) > 1e-3 * abs(step):
+        raise EmissionSourceError(f"{name}: the axis is not equally spaced and increasing; cell sums would land in wrong cells")
+    return exact
+
+
+def _seam_opposite(lon_axis, model_lon):
+    """A global longitude axis restarted on the far side of the model.
+
+    A domain across the axis seam (the date line of a -180..180 grid)
+    would span the whole axis and lose the reach window (:func:`_window`),
+    carrying every global cell through the remap plan.  The axis instead
+    starts at the first centre past the model's mean longitude + 180 and
+    continues in equal steps (so beyond 180); fields are rolled to match.
+    Returns the axis and the roll (0 for a regional axis).
+    """
+    import numpy as np
+
+    step = float(lon_axis[1] - lon_axis[0])
+    if abs(step * lon_axis.size - 360.0) > 0.5 * step:
+        return lon_axis, 0
+    rad = np.radians(np.asarray(model_lon, dtype=np.float64))
+    centre = float(np.degrees(np.arctan2(np.sin(rad).mean(), np.cos(rad).mean())))
+    seam = (centre + 180.0 - lon_axis[0]) % 360.0
+    roll = int(np.ceil(seam / step - 1e-9)) % lon_axis.size
+    return lon_axis[0] + step * (roll + np.arange(lon_axis.size)), roll
+
+
+#: The sphere source cell areas are measured on (the authalic radius).
+CELL_AREA_EARTH_RADIUS_M = 6371007.2
+
+
+def cell_area_m2(latitude, longitude):
+    """Areas of the cells of a regular latitude/longitude grid of centres
+    (2-D, south-to-north rows, equal spacing), bounded half-way between
+    centres and clipped at the poles: R^2 dlon (sin(north) - sin(south))."""
+    import numpy as np
+
+    lat = np.asarray(latitude, dtype=np.float64)[:, 0]
+    lon = np.asarray(longitude, dtype=np.float64)[0, :]
+    if lat.size < 2 or lon.size < 2:
+        raise EmissionSourceError("a flux-density source needs at least two rows and columns to size its cells")
+    dlat = float(np.median(np.diff(lat)))
+    dlon = float(np.median(np.diff(lon)))
+    if dlat <= 0 or dlon <= 0:
+        raise EmissionSourceError("a flux-density source grid must run south to north and west to east")
+    south = np.radians(np.clip(lat - 0.5 * dlat, -90.0, 90.0))
+    north = np.radians(np.clip(lat + 0.5 * dlat, -90.0, 90.0))
+    band = CELL_AREA_EARTH_RADIUS_M ** 2 * np.radians(dlon) * (np.sin(north) - np.sin(south))
+    return np.repeat(band[:, None], lon.size, axis=1)
 
 
 #: Remap plans by (row, source grid, window, destination grid, split, bound).
@@ -255,8 +354,24 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
     with netcdf_bridge.open_dataset(path) as dataset:
         if valid_hour is not None:
             _check_hour(dataset, row, _hour(valid_hour))
-        full_lat = dataset.variables[row.grid["latitude"]][:]
-        full_lon = dataset.variables[row.grid["longitude"]][:]
+        full_lat = np.asarray(dataset.variables[row.grid["latitude"]][:], dtype=np.float64)
+        full_lon = np.asarray(dataset.variables[row.grid["longitude"]][:], dtype=np.float64)
+        if full_lat.ndim == 1 and full_lon.ndim == 1:
+            # A regular grid stored as 1-D axes (GBBEPx): its cell centres,
+            # rebuilt exactly from the first centre and the mean spacing
+            # (float32 axes drift by ~1e-5 deg, which the split remap reads
+            # as an irregular grid); a real irregularity is refused.
+            full_lat, full_lon = (_regular_axis(full_lat, row.grid["latitude"]),
+                                  _regular_axis(full_lon, row.grid["longitude"]))
+            full_lon, roll = _seam_opposite(full_lon, longitude)
+            full_lat, full_lon = np.meshgrid(full_lat, full_lon, indexing="ij")
+        else:
+            roll = 0
+
+        def orient(array):
+            # Global 1-D grids are read with their longitude seam rolled to
+            # the far side of the model (_seam_opposite), fields alike.
+            return np.roll(array, -roll, axis=-1) if roll else array
         n = remap.emission_split(full_lat, full_lon, dx_m, map_factors) if row.remap == "cell_sum_split" else 1
         window = _window(full_lat, full_lon, latitude, longitude, max_distance_m)
 
@@ -270,6 +385,7 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
         if source_lat.size:
             plan = _plan(row, source_lat, source_lon, window, latitude,
                          longitude, max_distance_m, n)
+        area = None
         for field in fields:
             spec = row.variables[field]
             variable = dataset.variables[spec["selector"]]
@@ -280,9 +396,16 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
             values = variable.read_transformed(cache=False)
             if values.ndim == 3 and values.shape[0] == 1:
                 values = values[0]
+            values = orient(values)
             if values.shape != full_lat.shape:
                 raise EmissionSourceError(f"{field}: emission field does not fill the coordinate grid; mass would be assigned to wrong cells")
             values = remap.emission_values(values, spec.get("no_fire_sentinel"))
+            if spec.get("flux_seconds"):
+                # A flux density (kg m-2 s-1) made the row's extensive mass
+                # per source cell over flux_seconds before the cell sum.
+                if area is None:
+                    area = cell_area_m2(full_lat, full_lon)
+                values = values * area * float(spec["flux_seconds"])
             full_total = float(values[np.isfinite(values)].sum(dtype=np.float64))
             values = take(values)
             window_total = float(values[np.isfinite(values)].sum(dtype=np.float64))
@@ -299,7 +422,7 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
                     mask = dataset.variables[rule["selector"]][:]
                     if mask.ndim == 3 and mask.shape[0] == 1:
                         mask = mask[0]
-                    rules.append((take(mask), rule.get("minimum", float("-inf")),
+                    rules.append((take(orient(mask)), rule.get("minimum", float("-inf")),
                                   rule.get("maximum", float("inf")),
                                   rule.get("nonzero_only", False)))
                 valid = remap.mask_ranges(values, rules)
@@ -312,7 +435,8 @@ def ingest(row, path, fields, *, latitude, longitude, map_factors, dx_m,
             totals["unreachable_mass"] += full_total - window_total
             outputs[field] = out
             receipts[field] = dict(
-                totals, source_sha256=digest, units=spec["units"],
+                totals, source_sha256=digest,
+                units=spec.get("mass_units", spec["units"]),
                 cadence_s=row.time["cadence_s"], split_n=n,
                 aggregation=aggregation,
                 window=None if window is None else [

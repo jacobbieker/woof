@@ -408,6 +408,8 @@ DEFAULT_OFF = frozenset({
     # WRF 4.8.1's fog settling generation (P7), absent unless grav_settling
     # = 1 or 2 reads it.
     "fogdes_version",
+    # WRF 4.8.0's chem_prep dry density (C1), absent unless chem runs.
+    "chem_prep_version",
     # WRF v4.8.0 MYNN-SFC roughness keys, absent at their Registry defaults.
     "sf_mynn_sfcflux_land", "sf_mynn_sfcflux_water", "shalwater_z0",
     # The upstream MYNN v6.1 fixes (correct-mode MY1): default on, echoed

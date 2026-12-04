@@ -243,7 +243,7 @@ cases = {"km4": dict(K4), "km3": dict(K3), "km1": dict(K4, km_opt=1, khdif=100.0
          "sfclay": dict(K4, sf_sfclay_physics=1)}
 for key, over in cases.items():
     try:
-        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, **over)
+        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, **over)
         st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))
         g = M.step_geometry(st, cfg)
         out[key] = f"accepted mix={g.mix is not None}"
@@ -279,7 +279,7 @@ def test_refuses_the_other_diffusion_arithmetic(tmp_path):
         "import woof.core.resident_admission as RA\n"
         "RA.device_free_bytes = lambda: None   # the host facade reports no card\n"
         "from woof.grad.wrfplus import model as M\n"
-        f"cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, **{K4!r})\n"
+        f"cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, **{K4!r})\n"
         "st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))\n"
         "try:\n"
         "    M.step_geometry(st, cfg)\n"

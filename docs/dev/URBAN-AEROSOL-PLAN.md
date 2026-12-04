@@ -110,19 +110,25 @@ the 4.8.1 target.
   and per-pair JSON, like `aeronet_verify`.
 
 **P2 urban and LES integration** (G7-G9).
-- `obstacle_scalar_mask` (opt-in, woof's own option like `obstacle_opt`):
-  zero the SGS diffusive flux of chem rows across faces with a solid
-  neighbour, and move surface/kemit emissions that land in solid cells to
-  the first open cell above (roof) so no mass is released inside a
-  building; the ledger closes.
+- Built as `obstacle_opt = 2` (`woof/core/obstacle_scalars.py`), not as
+  a separate `obstacle_scalar_mask` key. It does not zero the SGS fluxes at
+  walls. Instead, at the end of every chem step it returns each solid
+  cell's chem (whether diffused in, advected in or emitted there) to the
+  open face neighbours, with equal mixing-ratio increments. Cells inside a
+  block return to the roof air. The ledger closes, with the move's rounding
+  in `transport`. Tracer still crosses a wall within a step; flux masking
+  inside the diffusion kernels is the stricter follow-up, if a comparison
+  ever shows that the end-of-step return is not enough.
 - Chem in a PBL-free LES leaf: sets whose only vertical transport is
   `mixing.vertmx` run there on resolved transport plus the dycore's SGS
   scalar diffusion (`km_opt` 2/3), with deposition as the lower boundary
   flux, instead of a refusal.
 - A synthetic street-canyon verification case (analytic buildings, line
   source, passive PM row): mass conservation, positivity, no tracer in solid
-  cells, canyon-to-roof concentration ratio within the published range for
-  the aspect ratio. Runs with SLUCM/BEP parents and an obstacle LES nest.
+  cells. Built as `obstacle_canyon.run_tracer` with the `tracer_test`
+  rows. Still open: the canyon-to-roof concentration ratio against the
+  published range for the aspect ratio, and runs with SLUCM/BEP parents and
+  an obstacle LES nest (G9).
 
 **P3 hex route.** Port P1a/P2 pieces that hex lacks (inventory frames on cell
 centres exist; sulfur oxidants on the mesh for `gocart_simple`; RRFS-SD on
@@ -146,3 +152,29 @@ SORGAM or a GOCART-2G-style scheme (licence check first).
 3. Global fires (G6): GBBEPx (NOAA, no key) or GFAS (CAMS, ADS key).
 4. Temporal profiles: EDGAR's published profiles (CC-BY-4.0) or a generic
    documented profile.
+
+## 6. Round 2 (user decisions 2026-12-03)
+
+The section 5 questions are answered:
+
+1. Anthropogenic inventory: EDGAR (JRC, CC BY 4.0) is the default; CAMS-GLOB-ANT
+   (and CAMS-REG-ANT over Europe) through ECCAD is an opt-in. ECCAD needs a
+   registered account, read from the environment or the user's config only,
+   never from the repository; a missing credential is refused by name.
+2. OpenAQ: no API key; the archive route stays.
+3. PurpleAir: its terms are acceptable for the user's use; add it as an
+   observation source (data stays out of the repository).
+4. Fire emissions: GBBEPx (NOAA, no account) is the default fire source,
+   with a plume-rise treatment because it carries no injection height;
+   GFAS (CAMS via the Atmosphere Data Store, injection heights, a long
+   consistent archive) is the recommended opt-in.
+5. Temporal profiles: yes, diurnal, day-of-week and (for annual
+   inventories) monthly profiles by sector, in local time.
+
+PRs, one item each: R2.1 EDGAR as the `anthro_pm` default (a source `role`
+with `default_for_sets`, resolved into `chem_sources` by `RunConfig`) and a
+footprint-mean remap for model cells larger than the inventory's; R2.2
+CAMS-GLOB-ANT / CAMS-REG-ANT opt-in; R2.3 temporal profiles; R2.4 GBBEPx
+reader with plume rise (default fire source); R2.5 GFAS opt-in with its
+injection heights; R2.6 PurpleAir reader with the optional US EPA humidity
+correction.

@@ -108,8 +108,16 @@ same bytes in either mode; what differs is how its operations compute.
   expf, every positive normal base of powf at 20 exponents, and 2^30
   random powf pairs, with and without FTZ: none differ. The constants
   come from `tools/metal_gfk_fast_constants.py`, and
-  `tests/test_metal_gfk_fast.py` checks they match. `WOOF_METAL_GFK_FAST=0`
-  turns the wrappers off.
+  `tests/test_metal_gfk_fast.py` checks they match. MYNN's copies of the
+  same three routines (`mynn_glibc_logf`, `mynn_glibc_expf` and
+  `mynn_glibc_powf` in `mynn_libm.cuh`, used by the MYNN surface layer,
+  the MYNN PBL and k-epsilon) take the same shortcuts. They fuse the binary64
+  products, so their binary64 words can differ from `glibc_flt32.cuh`'s by a
+  few binary64 ulps. That is far inside the shortcut's margin.
+  `tools/metal_gfk_fast_grade.py --family mynn` grades them the same way.
+  They are rerouted only where `real` is `float` and their definitions and
+  tables match `mynn_libm.cuh`. `WOOF_METAL_GFK_FAST=0` turns the wrappers
+  off.
 
 **Accuracy.** `tools/df64_grade.py host` (x86-64, x87 `long double`
 references, 4 million operands per function over random words, each

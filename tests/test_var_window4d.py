@@ -643,7 +643,7 @@ from woof.da.var import transfer4d as t4, window4d as w4
 nx, ny, nz = 16, 12, 10
 import os
 moist = os.environ["WOOF_TEST_MOIST"] == "1"
-cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1,
+cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1,
                     **(dict(moist=True, moist_adv_opt=0) if moist else {}))
 jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing='ij')
 ridge = 400.0 * np.exp(-(((ii - nx / 2) / (nx / 5)) ** 2 + ((jj - ny / 2) / (ny / 4)) ** 2))
@@ -699,7 +699,7 @@ from woof.grad.wrfplus import window as W
 from woof.da.var import window4d as w4
 from woof.da.var.outer4d import Trajectory
 nx, ny, nz = 16, 12, 10
-cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, moist=True, moist_adv_opt=0)
+cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, moist=True, moist_adv_opt=0)
 jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing='ij')
 ridge = 400.0 * np.exp(-(((ii - nx / 2) / (nx / 5)) ** 2 + ((jj - ny / 2) / (ny / 4)) ** 2))
 geo = dataclasses.replace(H.neutral_geography(cfg), terrain=ridge)

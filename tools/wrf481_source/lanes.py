@@ -248,14 +248,134 @@ F7_LANES = {
     "tools/wrf_exact_diagnostics_oracle.py": "4.7.1",
 }
 
+#: The F8 lanes (WRF-Chem).  Lanes that cite no WRF source path (CAMS
+#: fixtures, F2C transcriptions, modal optics, speciation tables) are not
+#: listed: nothing in them compares to a release.
+F8_LANES = {
+    "tools/chem_ftuv": "4.7.1",
+    "tools/chem_gas_profile": "4.7.1",
+    "tools/chem_gocart": "4.7.1",
+    "tools/chem_radm2": "4.7.1",
+    "tools/chem_sorgam": "4.7.1",
+    "tools/chem_wrf461_verify": "4.6.1",
+    "tools/chem_wrf471_oracle": "4.7.1",
+    "tools/chem_wrf481_oracle": "4.8.1",
+}
+
+#: The F2 lanes (microphysics).  As for F8, lanes that cite no WRF source
+#: path (rcon_wrf471, nssl2_driver_wrf461, nssl2_wrf461_composed_replay,
+#: morrison_constants, tempo_ref, thompson_generation_oracle) are not
+#: listed.  The HRRR-fork lanes (thompson_fork_oracle,
+#: gsd_initial_reflectivity_oracle) grade against NOAA-GSL's WRFV3.9
+#: fork, not a WRF release, so they are not listed.
+F2_LANES = {
+    "tools/cam5_wrf471_oracle": "4.7.1",
+    "tools/etanew_wrf461_oracle": "4.6.1",
+    "tools/fast_sbm_host": "4.8.0",
+    "tools/fast_sbm_wrf480_oracle": "4.8.0",
+    "tools/ferrier_hires_wrf461_oracle": "4.6.1",
+    "tools/fogdes_wrf461_oracle": "4.6.1",
+    "tools/gsfcgce4ice_wrf461_oracle": "4.6.1",
+    "tools/gsfcgce_wrf461_oracle": "4.6.1",
+    "tools/hail_wrf461": "4.6.1",
+    "tools/ishmael_wrf461_oracle": "4.6.1",
+    "tools/kessler_wrf461_oracle": "4.6.1",
+    "tools/lin_wrf461_oracle": "4.6.1",
+    "tools/milbrandt2_wrf461_oracle": "4.6.1",
+    "tools/morrison_aero_wrf461_oracle": "4.6.1",
+    "tools/morrison_wrf461_oracle": "4.6.1",
+    "tools/nssl2_wrf461_column_oracle": "4.6.1",
+    "tools/nssl2_wrf461_fused_gs_oracle": "4.6.1",
+    "tools/nssl2_wrf461_oracle": "4.6.1",
+    "tools/nssl2_wrf461_production_oracle": "4.6.1",
+    "tools/nssl2_wrf461_qvexcess_oracle": "4.6.1",
+    "tools/nssl2_wrf461_variant_oracle": "4.6.1",
+    "tools/ntu_wrf461_oracle": "4.6.1",
+    "tools/ntu_wrf471_oracle": "4.7.1",
+    "tools/ntu_wrf481_oracle": "4.8.1",
+    "tools/p3_table_oracle": "4.8.0",
+    "tools/p3_wrf461_oracle": "4.6.1",
+    "tools/thompson_aerosol_column_oracle": "4.6.1",
+    "tools/thompson_classic_constants": "4.6.1",
+    "tools/thompson_collision_wrf461_oracle": "4.6.1",
+    "tools/thompson_mp8_column_oracle": "4.6.1",
+    "tools/thompson_real_column_parity": "4.6.1",
+    "tools/thompson_wrf461_oracle": "4.6.1",
+    "tools/udm_wrf471_oracle": "4.7.1",
+    "tools/wdm5_wrf461_oracle": "4.6.1",
+    "tools/wdm6_wrf461_oracle": "4.6.1",
+    "tools/wdm7_wrf461_oracle": "4.6.1",
+    "tools/wsm3_wrf461_column_oracle": "4.6.1",
+    "tools/wsm5_wrf461_column_oracle": "4.6.1",
+    "tools/wsm6_wrf461_column_oracle": "4.6.1",
+    "tools/wsm6r_wrf461_column_oracle": "4.6.1",
+    "tools/wsm7_wrf461_column_oracle": "4.6.1",
+}
+#: The F5 lanes (land, urban, lake, ocean mixed layer).  sstskin_wrf461,
+#: urban_default and ruc_spp_wrf cite no WRF source path and are not listed.
+#: noahmp_snow_age compares several releases; its first pin, v4.6.1, is
+#: used (it is held for Noah-MP either way).  The HRRR-fork RUC
+#: lanes (ruc_hrrr_fork_oracle; hf_space's fork columns) are not listed.
+F5_LANES = {
+    "tools/fdda_sfc_wrf461_oracle": "4.6.1",
+    "tools/irrigation_wrf461_oracle": "4.6.1",
+    "tools/lake_wrf461_oracle": "4.6.1",
+    "tools/noah_mosaic_wrf461_oracle": "4.6.1",
+    "tools/noah_mosaic_wrf471_oracle": "4.7.1",
+    "tools/noah_seaice_wrf461_oracle": "4.6.1",
+    "tools/noah_wrf461_oracle": "4.6.1",
+    "tools/noahmp_options_wrf461_oracle": "4.6.1",
+    "tools/noahmp_snow_age_oracle": "4.6.1",
+    "tools/noahmp_soil4_wrf471_oracle": "4.7.1",
+    "tools/noahmp_wrf461_oracle": "4.6.1",
+    "tools/obstacle_heat_bep_oracle": "4.7.1",
+    "tools/oml_wrf461_oracle": "4.6.1",
+    "tools/pxlsm_wrf461_oracle": "4.6.1",
+    "tools/ruc_lsm_gpu_oracle": "4.6.1",
+    "tools/ruc_mosaic_wrf461_oracle": "4.6.1",
+    "tools/ruc_soil_ingest_wrf461_oracle": "4.6.1",
+    "tools/ruc_wrf461_oracle": "4.6.1",
+    "tools/slab_wrf461_oracle": "4.6.1",
+    "tools/ssib_wrf461_oracle": "4.6.1",
+    "tools/sst_surface_wrf461_oracle": "4.7.1",
+    "tools/surface_forcing_wrf461_oracle": "4.6.1",
+    "tools/tmn_wrf461_oracle": "4.6.1",
+    "tools/urban_bem_regime_oracle": "4.7.1",
+    "tools/urban_bep_wrf461_oracle": "4.6.1",
+    "tools/urban_slucm_regime_oracle": "4.7.1",
+    "tools/urban_water_balance_oracle": "4.8.0",
+    "tools/urban_wrf461_oracle": "4.6.1",
+    "tools/urban_wrf471_oracle": "4.7.1",
+    "tools/urban_wrf480_oracle": "4.8.0",
+}
+
+#: The WRFDA / WRFPLUS lanes (P9).  wrfda_oracle's referee is compiled
+#: WRFDA 3D-Var (da_wrfvar.exe, gen_be, da_tune_obs_desroziers);
+#: wrfplus_oracle's is the WRFPLUS routines its drivers call: TL/AD, plus
+#: the NL diffusion, drag and Kessler routines (not NL advance_mu_t).
+DA_LANES = {
+    "tools/wrfda_oracle": "4.7.1",
+    "tools/wrfplus_oracle": "4.7.1",
+}
+
 FAMILIES = {"F1": F1_LANES, "F3": F3_LANES, "F4": F4_LANES, "F6": F6_LANES,
-            "F7": F7_LANES}
+            "F7": F7_LANES, "F8": F8_LANES, "DA": DA_LANES,
+            "F2": F2_LANES, "F5": F5_LANES}
 LANES = {lane: pin for table in FAMILIES.values() for lane, pin in table.items()}
 FAMILY = {lane: family for family, table in FAMILIES.items() for lane in table}
 
 #: Where routines are looked up for the call closure (Noah-MP v5 is never
 #: read: tools/noahmp_options_wrf461_oracle/source_pin.json).
 SCANNED = ("dyn_em", "share", "frame", "phys", "main")
+#: The F8 (WRF-Chem) lanes also resolve calls into chem/.  Only they: the
+#: other lanes' WRF builds have no WRF_CHEM, and a whole-model lane would
+#: otherwise reach chem_driver through solve_em's #ifdef WRF_CHEM call.
+SCANNED_CHEM = SCANNED + ("chem",)
+CHEM_FAMILIES = ("F8",)
+#: The DA lanes also resolve calls into WRFDA (var/da, var/gen_be) and
+#: WRFPLUS's TL/AD (wrftladj).  var/external (CRTM, BUFR, ...) is not read.
+SCANNED_DA = SCANNED + ("var/da", "var/gen_be", "wrftladj")
+DA_FAMILIES = ("DA",)
 _START = re.compile(
     r"^\s*(?:(?:RECURSIVE|PURE|ELEMENTAL|IMPURE)\s+)*"
     r"(?:(?:REAL|INTEGER|LOGICAL|COMPLEX|DOUBLE\s+PRECISION|CHARACTER)"
@@ -263,6 +383,10 @@ _START = re.compile(
 _END = re.compile(r"^\s*END\s*(SUBROUTINE|FUNCTION)\b", re.I)
 _WORD = re.compile(r"[A-Za-z_]\w*")
 _SOURCE_SUFFIXES = (".F", ".F90", ".f90", ".inc", ".h")
+#: 4.8.1's physics submodules carry an MPAS driver beside the WRF one
+#: (phys/GFL/MPAS, phys/MYNN-EDMF/MPAS, phys/MYNN-SFC/MPAS).  The WRF build
+#: compiles only the WRF side, so the MPAS side is no routine a lane runs.
+_MPAS_ONLY = re.compile(r"^phys/[^/]+/MPAS/")
 
 
 def _code(line: str) -> str:
@@ -345,17 +469,17 @@ class TreeIndex:
     ``gamma``, ``driver`` are variables across WRF).
     """
 
-    def __init__(self, tree: Path):
+    def __init__(self, tree: Path, tops: tuple[str, ...] = SCANNED):
         self.defs: dict[tuple[str, str], str] = {}
         self.outside: dict[str, str] = {}
         kind: dict[tuple[str, str], str] = {}
         modules: dict[str, set[str]] = {}
         uses: dict[str, set[str]] = {}
-        for top in SCANNED:
+        for top in tops:
             for path in sorted((tree / top).rglob("*")):
                 rel = path.relative_to(tree).as_posix()
                 if (not path.is_file() or path.suffix not in _SOURCE_SUFFIXES
-                        or rel.startswith(EXCLUDED)):
+                        or rel.startswith(EXCLUDED) or _MPAS_ONLY.match(rel)):
                     continue
                 text = _read(path)
                 kinds: dict[str, str] = {}
@@ -461,14 +585,83 @@ EXTRA_CITED = {
         "phys/MYNN-SFC/WRF/module_sf_mynnsfc_common.F90",
         "phys/MYNN-SFC/WRF/module_sf_mynnsfc_driver.F90",
         "phys/module_surface_driver.F"),
+    # WRFDA's sources are cited from woof/da (the port's docstrings), not
+    # from the oracle's scripts; the gen_be programs and da_advance_time are
+    # the executables run_gen_be.sh, run_hybrid.sh and link_gen_be.sh run.
+    "tools/wrfda_oracle": (
+        "var/da/da_main/da_solve.inc",
+        "var/da/da_minimisation/da_minimise_cg.inc",
+        "var/da/da_minimisation/da_transform_vtoy.inc",
+        "var/da/da_obs/da_add_noise_to_ob.inc",
+        "var/da/da_physics/da_pt_to_rho_lin.inc",
+        "var/da/da_physics/da_tp_to_qs.inc",
+        "var/da/da_setup_structures/da_setup_firstguess.inc",
+        "var/da/da_tools/da_add_noise.inc",
+        "var/da/da_tools/da_get_time_slots.inc",
+        "var/da/da_transfer_model/da_transfer_wrftoxb.inc",
+        "var/da/da_transfer_model/da_transfer_xatowrftl.inc",
+        "var/da/da_vtox_transforms/da_transform_xtoxa.inc",
+        "var/da/da_util/da_advance_time.f90",
+        "var/gen_be/gen_be_ep2.f90",
+        "var/gen_be/gen_be_stage0_wrf.f90",
+        "var/gen_be/gen_be_stage1.f90",
+        "var/gen_be/gen_be_stage2.f90",
+        "var/gen_be/gen_be_stage2a.f90",
+        "var/gen_be/gen_be_stage3.f90",
+        "var/gen_be/gen_be_stage4_regional.f90",
+        "var/gen_be/gen_be_diags.f90",
+        "var/gen_be/gen_be_ensmean.f90"),
+    # The WRFPLUS drivers USE the compiled libwrflib modules by name; these
+    # are the files defining every routine they CALL.
+    "tools/wrfplus_oracle": (
+        "dyn_em/module_diffusion_em.F",
+        "wrftladj/module_advect_em_ad.F",
+        "wrftladj/module_advect_em_tl.F",
+        "wrftladj/module_bc_ad.F",
+        "wrftladj/module_bc_em_ad.F",
+        "wrftladj/module_bc_em_tl.F",
+        "wrftladj/module_bc_tl.F",
+        "wrftladj/module_big_step_utilities_em_ad.F",
+        "wrftladj/module_big_step_utilities_em_tl.F",
+        "wrftladj/module_bl_surface_drag_ad.F",
+        "wrftladj/module_bl_surface_drag_tl.F",
+        "wrftladj/module_cu_du_ad.F",
+        "wrftladj/module_cu_du_tl.F",
+        "wrftladj/module_diffusion_em_ad.F",
+        "wrftladj/module_diffusion_em_tl.F",
+        "wrftladj/module_em_ad.F",
+        "wrftladj/module_em_tl.F",
+        "wrftladj/module_mp_mkessler_ad.F",
+        "wrftladj/module_mp_mkessler_tl.F",
+        "wrftladj/module_small_step_em_ad.F",
+        "wrftladj/module_small_step_em_tl.F"),
 }
 
 #: Lanes held whatever the routine comparison says.
+_NOAHMP_HOLD = ("runs the Noah-MP submodule (phys/noahmp: 848f54ad at "
+                "4.6.1, e5c08598 at 4.7.1, 5da0b241 at 4.8.0, e7b26ca4 at "
+                "4.8.1), which the ledger never opens (Noah-MP v5 licence; "
+                "manifest.EXCLUDED), so nothing shows its words carry")
+
 FORCED_HOLD = {
+    **{lane: _NOAHMP_HOLD for lane in (
+        "tools/noahmp_options_wrf461_oracle",
+        "tools/noahmp_snow_age_oracle",
+        "tools/noahmp_soil4_wrf471_oracle",
+        "tools/noahmp_wrf461_oracle",
+        "tools/urban_water_balance_oracle",
+        "tools/urban_wrf480_oracle")},
     "tools/wrf480_capture": "its dumps come from a solve_em hook instrumented "
                             "into a 4.8.0 tree (instrument.py, targets-480.json) "
                             "of a native 4.8.0 run: relabelling would claim a "
                             "4.8.1 capture; rebuild it with the dycore ports",
+    "tools/wrfda_oracle": "3D-Var carries: WRFDA 4.8.1's da_wrfvar.exe "
+                          "reproduces the 4.7.1 tutorial word for word "
+                          "(wrf481-3dvar-identity.json).  4D-Var does "
+                          "not: its NL model is WRFPLUS's solve_em, which "
+                          "picks up R1 at 4.8.1 while WRFPLUS's TL/AD stay "
+                          "4.7.1's; rebuild the 4D-Var lanes with WRFPLUS "
+                          "4.8.1 (DA worker)",
 }
 #: Lanes whose referee is WRF 4.8.1 itself (fixtures and native runs made
 #: from the pinned 4.8.1 builds), so nothing has to carry over: the verdict
@@ -504,6 +697,12 @@ BUILT_481 = {
                                     "code and module_bl_gwdo object on the "
                                     "same columns, beside the 4.8.0 ones "
                                     "(P5c, P4)",
+    "tools/ntu_wrf481_oracle": "native WRF 4.8.1 NTU (stock gfortran 13.3 "
+                               "build under glibc 2.43), batches A/C/D/E/L "
+                               "(P3c, ntu_version=wrf_481)",
+    "tools/chem_wrf481_oracle": "chem_prep from byte-unmodified WRF 4.8.1 "
+                                "module_chem_utilities.F at use_theta_m 0 "
+                                "and 1 (P8, C1 and C4)",
     "tools/wrf480_solar_replay": "the same calls through the radconst and "
                                  "calc_coszen object code of the strict "
                                  "WRF 4.8.1 serial build (P2, S13 carried "
@@ -522,7 +721,91 @@ _MYNNSFC_REPLAY_ONLY = (
     "locals_unread.py's prose about mynnsfc_driver's call site; "
     "replay_mynnsfc.F90 calls mynnsfc_driver and mynn_seaice_wrapper "
     "directly and never runs surface_driver")
+#: Why the volcanic (C7) hits are inert for the GOCART lane.
+_GOCART_NOT_VOLCANIC = (
+    "C7: reached only through dry_dep_driver's CHEM_VOLC / CHEM_VASH "
+    "branches (vash_settling_select, the new wesely + "
+    "volc_ash_sulf_so2_drydep_driver arm); the lane's GOCART chem_opt "
+    "takes the gocart_drydep_driver and gocart_settling branches, whose "
+    "routines are byte-identical 4.7.1 -> 4.8.1")
+_VASH = {
+    "dry_depvel_ash_sulf_so2": ("added", "7187dbed02aee61a8daa27d6e7ca4a97ed273b198adc11a68aa57b989895b21f"),
+    "sulf_settling": ("added", "cd31bdaac66547a99b0523b786b02f309babee69aa913ae1c0d6be699dbe07df"),
+    "sulf_settling_driver": ("added", "26f476a8ddf016a65e4ac9dfa9095fce8f54e2cf85080b6fa88b1735a5745417"),
+    "vash_settling_driver": ("changed", "6ebe3b5cf52c44aa1171965e6cd5e9a71b258ebc05a489dd9d8f17ed11dbc266"),
+    "volc_ash_sulf_so2_drydep_driver": ("added", "90a5c0d9dd8ef4633cbaa4b45541ffce0aba6c908054cff974adfed712da7e58"),
+    "vsettling": ("changed", "6ac7dfe47703859583b87e8f413760d2a8798b981a431792ae92082c421f0882"),
+}
+_RADAR_INIT = {
+    "phys/module_mp_radar.F:radar_init": {
+        "why": ("4.8.1's radar_init sets up the hail radar globals (xam_h, "
+                "xbm_h, the _h mixing-rule strings, melt_outside_h; added "
+                "after 4.6.1) and guards 1/xam_h, 1/xbm_h against an "
+                "uninitialised zero (4.7.1 -> 4.8.1). The rain, snow and "
+                "graupel set-up is the same statements. Only a scheme "
+                "with hail reads the _h globals, and this lane's scheme "
+                "file is unchanged since its pin, so it reads none of them"),
+        "hit": "changed",
+        "code_sha256_481": "7a49ee70c7b92d698cf6befddbacb1d8575fb669c711d57f4b07f25133815313",
+    },
+}
+#: The F2 lanes whose only changed routine is radar_init (their scheme
+#: files are unchanged since the pin).
+_RADAR_LANES = (
+    "tools/gsfcgce4ice_wrf461_oracle",
+    "tools/gsfcgce_wrf461_oracle",
+    "tools/lin_wrf461_oracle",
+    "tools/morrison_aero_wrf461_oracle",
+    "tools/morrison_wrf461_oracle",
+    "tools/thompson_aerosol_column_oracle",
+    "tools/thompson_classic_constants",
+    "tools/thompson_collision_wrf461_oracle",
+    "tools/thompson_mp8_column_oracle",
+    "tools/thompson_real_column_parity",
+    "tools/thompson_wrf461_oracle",
+)
+
 INERT_HITS = {
+    **{lane: dict(_RADAR_INIT) for lane in _RADAR_LANES},
+    "tools/chem_gocart": {
+        "chem/dry_dep_driver.F:dry_dep_driver": {
+            "why": ("C7: 4.8.1 renames ash_fall to volc_diags(num_volc_diags), "
+                    "adds a CHEM_VOLC arm and excludes CHEM_VOLC from the "
+                    "default Wesely branch; the GOCART branches (the GOCART chem_opt "
+                    "values: gocart_drydep_driver, gocart_settling_driver) "
+                    "are the same statements"),
+            "hit": "changed",
+            "code_sha256_481": "6db9e163192af93a69757094a08e27009b3a6557c85c8c1ae7ac16642d5ad1f3",
+        },
+        **{f"chem/module_vash_settling.F:{name}": {
+            "why": _GOCART_NOT_VOLCANIC, "hit": hit, "code_sha256_481": sha}
+           for name, (hit, sha) in _VASH.items()},
+        # make_gocart_rows.py cites emissions_driver.F's GOCART_SIMPLE
+        # emiss_opt = 6 block, which is the same text at 4.7.1 and 4.8.1.
+        "chem/emissions_driver.F:emissions_driver": {
+            "why": ("C7: 4.8.1 adds DY and the map factors to the argument "
+                    "list (the volcanic cell area), emiss_opt_vol = 3 and the "
+                    "vash PM fractions, all inside the emiss_opt_vol >= 1 "
+                    "block. The CASE (GOCART_SIMPLE) emiss_opt = 6 block "
+                    "the lane reads is the same statements"),
+            "hit": "changed",
+            "code_sha256_481": "e3bf1a7487b74b252e0a4d33522944797792bafe5f8c1a42737334b09108ce9c",
+        },
+        "chem/module_emissions_anthropogenics.F:add_anthropogenics": {
+            "why": ("C7: the HCl/CH3Cl index guards. emissions_driver calls "
+                    "it only from the RADM2-family and GOCARTRACM_KPP/"
+                    "GOCARTRADM2 cases, not from GOCART_SIMPLE"),
+            "hit": "changed",
+            "code_sha256_481": "5b4f2dd051d567886b278e4ebc79edf30e977916403ab0625dfab3dd54a725cf",
+        },
+        "chem/module_uoc_dust.F:uoc_dust_driver": {
+            "why": ("4.8.1 drops the Noah-MP DRYSMC table lookup; reached "
+                    "only under dust_opt = 4 (DUSTUOC), which the lane "
+                    "does not run"),
+            "hit": "changed",
+            "code_sha256_481": "b4120cfa8d6e21807fc0debdd0ec2f635b3864b35c00e61c608bb0b4bd56b50e",
+        },
+    },
     "tools/mynnsfc_wrf480_oracle": {
         "phys/module_surface_driver.F:mynn_seaice_wrapper": {
             "why": ("P13 makes USTM a required INTENT(INOUT) dummy and drops "
@@ -588,28 +871,57 @@ def _code_sha(index: TreeIndex, hit: str) -> str | None:
 NO_FILES_HOLD = ("cites no WRF source path the ledger can compare, so nothing "
                  "shows its words carry to 4.8.1")
 
+ABSENT_481_HOLD = ("a WRF source path it pins is absent at 4.8.1, so nothing "
+                   "shows its words carry to 4.8.1")
+LANE_PIN_HOLD = ("its own SOURCES*.sha256 pins a cited file to bytes other "
+                 "than the pin tree's, so the ledger compared a tree the "
+                 "lane's build would refuse")
+
+
+def lane_source_pins(lane: str) -> dict[str, str]:
+    """The digests a lane's build enforces: its SOURCES*.sha256 files."""
+    pins = {}
+    for path in sorted((ROOT / lane).glob("SOURCES*.sha256")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                pins[parts[1].lstrip("*")] = parts[0]
+    return pins
+
+
 WHOLE_MODEL_SEEDS = {"wrf_init", "wrf_run", "integrate", "solve_interface",
                      "start_domain", "med_initialdata_input"}
 
 
 def build(trees: dict[str, Path]) -> dict:
-    index = {release: TreeIndex(tree) for release, tree in trees.items()}
-    graphs = {release: index[release].graph for release in trees}
-    changed = {release: changed_routines(index[release], index["4.8.1"])
-               for release in trees if release != "4.8.1"}
+    def scan(tops):
+        index = {release: TreeIndex(tree, tops) for release, tree in trees.items()}
+        changed = {release: changed_routines(index[release], index["4.8.1"])
+                   for release in trees if release != "4.8.1"}
+        return index, changed
+    scans = {SCANNED: scan(SCANNED)}
     lanes = {}
     for lane, pin in LANES.items():
         if not (ROOT / lane).exists():
             continue
+        tops = (SCANNED_CHEM if FAMILY[lane] in CHEM_FAMILIES
+                else SCANNED_DA if FAMILY[lane] in DA_FAMILIES else SCANNED)
+        if tops not in scans:
+            scans[tops] = scan(tops)
+        index, changed = scans[tops]
+        graphs = {release: index[release].graph for release in trees}
         words = lane_words(lane)
         old_tree, new_tree = trees[pin], trees["4.8.1"]
         files = {}
+        enforced = lane_source_pins(lane)
         for rel in [*cited_paths((lane,)), *EXTRA_CITED.get(lane, ())]:
             old, new = old_tree / rel, new_tree / rel
             sha_old, sha_new = _sha(old), _sha(new)
             if sha_old is None and sha_new is None:
                 continue
             row = {"sha256_pin": sha_old, "sha256_v4.8.1": sha_new}
+            if enforced.get(rel, sha_old) != sha_old:
+                row["sha256_lane_sources"] = enforced[rel]
             if sha_old != sha_new:
                 row["delta"] = (file_delta(old, new) if rel.endswith(_SOURCE_SUFFIXES)
                                 else "not Fortran: compared as bytes only")
@@ -635,7 +947,11 @@ def build(trees: dict[str, Path]) -> dict:
                  if hits.get(hit) == spec["hit"]
                  and _code_sha(index["4.8.1"], hit) == spec["code_sha256_481"]}
         hits = {hit: why for hit, why in hits.items() if hit not in inert}
-        hold = FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
+        hold = (FORCED_HOLD.get(lane) or (None if files else NO_FILES_HOLD)
+                or (ABSENT_481_HOLD if any(row["sha256_v4.8.1"] is None
+                                           for row in files.values()) else None)
+                or (LANE_PIN_HOLD if any("sha256_lane_sources" in row
+                                         for row in files.values()) else None))
         if lane in BUILT_481:
             verdict, hold = "built 4.8.1", None
         else:

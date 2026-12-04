@@ -22,7 +22,12 @@ def validate(cfg):
     if cfg.afwa_diag_opt and not cfg.moist:
         raise ValueError('AFWA MSLP reads qvapr unconditionally; native WRF leaves it undefined without a water-vapor Registry carrier')
     if cfg.afwa_vis_opt and cfg.chem_sets:
-        raise ValueError("AFWA visibility requires the native five-bin dust concentration coupling; its chemistry-to-AFWA carrier is not yet wired")
+        # WRF-Chem's vis_diagnostics reads the five GOCART dust bins and no
+        # other aerosol; a chem table without them would report a
+        # visibility that silently ignores its aerosol (smoke, PM).
+        from woof.core.afwa_diagnostics import dust_rows
+        if not dust_rows(cfg):
+            raise ValueError("AFWA visibility with chemistry reads the five GOCART dust bins dust_1..dust_5 (WRF-Chem module_diag_afwa.F); add a set that carries them (dust, gocart_primary, gocart_simple, gocart_lite) or turn afwa_vis_opt off. Smoke and other aerosol never enter AFWA visibility")
     # The native radar/VIL routines read these arrays without F_Q* guards.
     # Registry.EM_COMMON:3020-3053 and registry.sbm:318-319 declare them.
     graupel=(2,6,7,8,9,10,16,18,24,26,27,28,29,30,32,38,40,56,97,106)

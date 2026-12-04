@@ -199,7 +199,7 @@ cases = {"ok": dict(DAMP), "off": dict(DAMP, damp_opt=0),
          "limiter": dict(DAMP, upper_wind_limiter_form="noaa_wrf39")}
 for key, over in cases.items():
     try:
-        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, mu_relax_generation='wrf_471', diffusion_generation='wrf_471', terrain_opt=1, **over)
+        cfg = H.make_config(8, 6, 6, h_sca_adv_order=5, terrain_opt=1, **over)
         st = H.make_state(cfg, 1, geography=H.neutral_geography(cfg))
         g = M.step_geometry(st, cfg)
         out[key] = "accepted " + " ".join(sorted({repr(t[2].dampmag) for s in g.stages

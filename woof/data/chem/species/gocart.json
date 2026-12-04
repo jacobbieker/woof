@@ -38,6 +38,13 @@
           "provenance": "EDGAR v8.1 SO2 total flux, kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
         },
         {
+          "source": "synthetic-anthro",
+          "field": "so2",
+          "weight": 56192051946.430244,
+          "vertical": "surface",
+          "provenance": "SO2 flux of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
+        },
+        {
           "source": "edgar-v81",
           "field": "e_so2",
           "weight": 1.0,
@@ -407,19 +414,36 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "gocart_simple"
+        "gocart_simple",
+        "anthro_pm"
       ],
       "transported": true,
       "floor": 1e-16,
       "default_inflow": 1.0,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.inventory",
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart"
       ],
-      "emissions": [],
+      "emissions": [
+        {
+          "source": "edgar-v81",
+          "field": "pm25_unspeciated",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm25 - bc - 1.8 oc, 0) of the EDGAR v8.1 AP 2022 totals in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "pm25_unspeciated",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm25 - bc - 1.8 oc, 0) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
+        }
+      ],
       "boundary": [],
       "drydep": {
         "scheme": "gocart_aerosol"
@@ -442,7 +466,7 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); no inventory row yet (unspeciated PM needs PM minus BC and OC)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set"
     },
     {
       "name": "p10",
@@ -452,19 +476,36 @@
       "phase": "aerosol",
       "family": "pm_other",
       "sets": [
-        "gocart_simple"
+        "gocart_simple",
+        "anthro_pm"
       ],
       "transported": true,
       "floor": 1e-16,
       "default_inflow": 1e-12,
       "molar_mass_g_mol": null,
       "processes": [
+        "emission.inventory",
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart"
       ],
-      "emissions": [],
+      "emissions": [
+        {
+          "source": "edgar-v81",
+          "field": "pm10_coarse",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm10 - pm25, 0) of the EDGAR v8.1 AP 2022 totals in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "pm10_coarse",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm10 - pm25, 0) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
+        }
+      ],
       "boundary": [],
       "drydep": {
         "scheme": "gocart_aerosol"
@@ -475,7 +516,7 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); no inventory row yet (unspeciated PM needs PM minus BC and OC)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set"
     },
     {
       "name": "bc1",
@@ -507,6 +548,13 @@
           "weight": 1000000000.0,
           "vertical": "surface",
           "provenance": "EDGAR v8.1 BC total flux, kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1604-1605)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "bc",
+          "weight": 1000000000.0,
+          "vertical": "surface",
+          "provenance": "BC flux of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1604-1605)"
         }
       ],
       "boundary": [
@@ -718,6 +766,13 @@
           "weight": 1000000000.0,
           "vertical": "surface",
           "provenance": "EDGAR v8.1 OC total flux (carbon mass), kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)"
+        },
+        {
+          "source": "synthetic-anthro",
+          "field": "oc",
+          "weight": 1000000000.0,
+          "vertical": "surface",
+          "provenance": "OC flux (carbon mass) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to ug m-2 s-1 (emissions_driver.F:1606-1607)"
         }
       ],
       "boundary": [
