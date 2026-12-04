@@ -30,7 +30,7 @@ def _kernel():
     return kernel, flag
 
 
-def uninitialized(shape, dtype=np.float32):
+def uninitialized(shape, dtype=np.float64):
     """A C-contiguous facade array of ``shape`` whose words are unspecified."""
     from woof.backend.facade._array import (MAX_ELEMENTS, Storage, ndarray, storage_dtype,
                                             storage_mx_dtype)
