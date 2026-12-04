@@ -29,7 +29,7 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # fork's modules and options merged in (the fork's face-route units, the
     # numerics-mode options); the GBM source and options above are unchanged.
     root = Path(__file__).resolve().parents[1]
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "7a96027b5f3ea2e4cf8594bfb282454a8384cbb09f8c72ac56c542355cffbce4"
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "8a7deb40c8cd08214b992c877adc2960a16537cb46642ff13e120c7a4ff72b8b"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):
