@@ -361,6 +361,34 @@ def test_struct_field_array_of_pointers(cp):
     assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b)).tobytes()
 
 
+_POINTER_ARRAY_FIELD_GROUP = r'''
+struct Tab2 { int n; const float *part[2], scale; };
+struct Tail { int n; const float* tail[]; };
+extern "C" __global__ void pointer_array_field_group(const Tab2* tp, const Tail* tl, float* out) {
+    const Tab2 t = *tp;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]) + (float)tl->n;
+}
+'''
+
+
+def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
+    """``const float *part[2], scale;``: the space qualifies part alone, not the shared decl-specifier
+    (which would qualify ``scale`` too); a flexible array of pointers (``tail[]``) is qualified as well."""
+    import ctypes
+
+    class Tab2(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_int), ("part", ctypes.c_void_p * 2), ("scale", ctypes.c_float)]
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    da, db, out = cp.asarray(a), cp.asarray(b), cp.zeros(32, dtype=cp.float32)
+    t = Tab2(32, (ctypes.c_void_p * 2)(da.data.ptr, db.data.ptr), 0.5)
+    dt = cp.asarray(np.frombuffer(bytes(t), dtype=np.uint8))
+    tail = cp.asarray(np.array([7, 0, 0, 0], dtype=np.int32))
+    cp.RawKernel(_POINTER_ARRAY_FIELD_GROUP, "pointer_array_field_group")((1,), (32,), (dt, tail, out))
+    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b) + np.float32(7)).tobytes()
+
+
 _FAST_TRIG_RINT = r'''
 extern "C" __global__ void fast_trig_rint(const float* x, const double* r, float* s, float* c, float* t,
                                          long long* li, long long* lf, int n) {
@@ -385,8 +413,10 @@ def test_fast_trig_and_llrint(cp):
     cp.RawKernel(_FAST_TRIG_RINT, "fast_trig_rint")((1,), (64,), (cp.asarray(x), cp.asarray(r), s, c, t, li, lf,
                                                                   np.int32(64)))
     assert np.all(cp.asnumpy(s) == 0.0)          # __sincosf's sine is __sinf's
-    np.testing.assert_allclose(cp.asnumpy(c), np.cos(x.astype(np.float64)), rtol=0, atol=2e-6)
-    np.testing.assert_allclose(cp.asnumpy(t), 0.0, rtol=0, atol=1e-5)
+    # fast approximations: MSL bounds fast::sin/cos to 2^-13 absolute on [-pi, pi] (CUDA's are tighter), and
+    # fast::tan is its own approximation, so the tan difference is scaled by tan's derivative 1 + tan^2
+    np.testing.assert_allclose(cp.asnumpy(c), np.cos(x.astype(np.float64)), rtol=0, atol=2.0 ** -13)
+    assert np.all(np.abs(cp.asnumpy(t)) <= 2.0 ** -13 * (1.0 + np.tan(x.astype(np.float64)) ** 2))
     # round half to even, as CUDA's default rounding mode
     assert cp.asnumpy(li).tolist() == np.rint(r).astype(np.int64).tolist()
     assert cp.asnumpy(lf).tolist() == np.rint(r.astype(np.float32)).astype(np.int64).tolist()

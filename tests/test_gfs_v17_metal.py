@@ -4,8 +4,11 @@ gfs_rrtmgp (woof/core/gfs_radiation.py), gfs_rrtmgp_fast (gfs_radiation_fast.py)
 (gfs_radiation_inputs.py) and gfs_v17_start (woof/gfs_v17_start.py) are compiled by their own loaders, so the
 Metal backend translates exactly the text and options CUDA compiles.
 
-* ``test_strict_units_match_the_cuda_receipt``: every kernel family of gfs_v17_start.cu and gfs_radiation_inputs.cu
-  (both precisions their loaders build) on deterministic synthetic inputs, in strict numerics, word for word
+* ``test_strict_units_match_the_cuda_receipt``: the kernel families of gfs_v17_start.cu and gfs_radiation_inputs.cu
+  (both precisions their loaders build) on deterministic synthetic inputs, except gfs_v17_start's indexed remap
+  module (``_INDEXED_REMAP_CUDA_SRC``: remap_gauss_masked_indexed, the chessboard passes), ``raster_points`` and
+  gfs_radiation_fast's fused MERRA-2 kernel, which translate and compile on Metal (the census) but are not run
+  here, in strict numerics, word for word
   against the sha256 of each output CUDA wrote (RTX A6000, ``--write-receipt``).  The inputs use no host libm
   and no ``Generator.uniform`` (its C arithmetic is contracted to an fma on arm64), so both hosts launch the
   same words.  The binary32 builds (gfs_radiation_inputs ``-DREAL=float``, gfs_v17_start float) are compiled

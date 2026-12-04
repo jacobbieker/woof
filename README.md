@@ -441,8 +441,10 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
 - Upstream 1.2.0's GFS v17 units `gfs_rrtmgp`, `gfs_radiation_inputs`,
   `gfs_v17_start` and `gfs_rrtmgp_fast` run on Metal. In strict numerics
   their words are CUDA's, except where CUDA's libdevice `pow`, `logf` or
-  `cosf` rounds differently. The GFS v17 radiation AD twins do not run on
-  Metal yet: their tape struct's pointer field gets two address spaces.
+  `cosf` rounds differently. The cold start's indexed remap and the fused
+  MERRA-2 fast-radiation kernel compile on Metal but are not yet checked
+  against CUDA there. The GFS v17 radiation AD twins do not run on Metal
+  yet: their tape struct's pointer field gets two address spaces.
 
 Notes on the 1.1.7 sync:
 

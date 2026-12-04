@@ -190,8 +190,8 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
             stem = name.split(":", 1)[1]
             mod = importlib.import_module(f"woof.{stem}" if "." in stem else f"woof.core.{stem}")
             source, options = mod.module_source(), tuple(mod.MODULE_OPTIONS)
-        elif _loader_unit(name) is not None:
-            source, options = _loader_unit(name)
+        elif (loaded := _loader_unit(name)) is not None:
+            source, options = loaded
         else:
             source, options = kernels.module_source(name), kernels.module_options(name)
     except Exception as exc:  # noqa: BLE001
