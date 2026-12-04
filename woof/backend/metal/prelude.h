@@ -414,6 +414,12 @@ static inline float fmodf(float a, float b) { return metal::precise::fmod(a, b);
 static inline float __expf(float a) { return metal::fast::exp2(a * 1.4426950408889634f); }
 static inline float __logf(float a) { return metal::fast::log2(a) * 0.6931471805599453f; }
 static inline float __fdividef(float a, float b) { return metal::fast::divide(a, b); }
+// __log2f / __log10f / __exp10f (lg2.approx / ex2.approx in PTX; TEMPO v3.0.3/v3.2.5
+// fast and mixed columns, 1.2.0): CUDA documents __log10f(x) = __log2f(x) * log10(2) and
+// __exp10f(x) = 2^(x log2 10), on Metal's fast:: approximations.  Known deltas, as __expf.
+static inline float __log2f(float a) { return metal::fast::log2(a); }
+static inline float __log10f(float a) { return metal::fast::log2(a) * 0.30102999566398120f; }
+static inline float __exp10f(float a) { return metal::fast::exp2(a * 3.3219280948873622f); }
 // __sinf / __cosf / __tanf / __sincosf (sin.approx, cos.approx in PTX;
 // gfs_rrtmgp_fast's coszen): Metal's fast:: approximations.  Known deltas.
 static inline float __sinf(float a) { return metal::fast::sin(a); }
