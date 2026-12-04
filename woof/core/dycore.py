@@ -1465,6 +1465,11 @@ def _smag_deform_hat_enabled() -> bool:
     forced = os.environ.get("WOOF_SMAG_DEFORM_HAT", "").strip().lower()
     if forced:
         return forced not in ("0", "false", "no", "off")
+    from woof.core import launch_observer
+    if launch_observer.OBSERVER is not None:
+        # a recording adjoint (woof.ad.regional) has handlers for wrf_smag_deform, not the
+        # stored-hat pair; the words are the same either way (tests/test_smag_deform_hat.py)
+        return False
     from woof import backend
     return backend.active() == "mlx"
 

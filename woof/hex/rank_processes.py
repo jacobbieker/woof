@@ -64,6 +64,11 @@ def memfd(name: str, size: int) -> int:
     memfd, not ``/dev/shm``: containers often give ``/dev/shm`` 64 MB, far below one history frame.
     """
     create = getattr(os, "memfd_create", None)
+    if create is None and not sys.platform.startswith("linux"):
+        # macOS (the mlx/Metal backend) has no memfd: say so by name instead of an AttributeError from dlsym.
+        raise RuntimeError(
+            f"woof hex: rank processes share frames and halos through Linux memfd_create, which {sys.platform} "
+            "does not have; on a Mac (one Metal device) run with one rank (no --ranks / --halo process / p2p)")
     if create is not None:
         fd = create(name, getattr(os, "MFD_CLOEXEC", 1))
     else:
