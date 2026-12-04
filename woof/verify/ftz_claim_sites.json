@@ -349,7 +349,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 256,
+      "line": 258,
       "kind": "prose",
       "anchor": "Evidence: the device bit table `tools/ftz_receipt/receipt/bitpatterns.csv` (both",
       "anchor_sha256": "eaf4cae2cb1b51f5062adac0c662cf67998254835525db9ddab6c8dc37cb029e",
@@ -360,7 +360,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 258,
+      "line": 260,
       "kind": "prose",
       "anchor": "`tools/ftz_receipt/receipt/cubin/`, and their disassembly,",
       "anchor_sha256": "1dcd178b198686ff031e349b85c4211d6920e6e4701586aa5a6ff35ae6f89227",
@@ -371,7 +371,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 259,
+      "line": 261,
       "kind": "prose",
       "anchor": "`tools/ftz_receipt/receipt/sass/` (Cuda compilation tools, release 13.0,",
       "anchor_sha256": "a0df53efafa6139081711b4d18a8345397a4fa2a0b50c541a77a45c00c0a4c81",
@@ -382,7 +382,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 260,
+      "line": 262,
       "kind": "prose",
       "anchor": "V13.0.39), all recorded in `tools/ftz_receipt/receipt/receipt.json`.",
       "anchor_sha256": "252b0c72da975fbef06c0d6f79061395ea6a7ac715f960063c887da5f6c0db94",
@@ -393,7 +393,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 261,
+      "line": 263,
       "kind": "prose",
       "anchor": "<!-- END GENERATED ftz-statement: provenance-compile-policy -->",
       "anchor_sha256": "395a7e19ff527fbad73e430e5006d6e2d5beb53ac6a34ec3976d85f15ebf89d8",
@@ -404,7 +404,7 @@
     },
     {
       "file": "PROVENANCE.md",
-      "line": 265,
+      "line": 267,
       "kind": "prose",
       "anchor": "`--ftz=false`, `--prec-div=true`, and `--prec-sqrt=true` (see the NVIDIA",
       "anchor_sha256": "d0681085c70301063199096210eda93b020b4272bcc80e1b9c939fca60538503",
@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1907,
+      "line": 1911,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
