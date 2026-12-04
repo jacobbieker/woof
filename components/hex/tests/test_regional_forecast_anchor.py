@@ -94,8 +94,11 @@ def test_the_named_forecast_pair_is_masked_digest_identical(receipts):
 SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     "src/hexcore/cuda_driver.py": {
         "recorded": "cb6477ef2fd02ad551e9b6c8af0724c94fc4d90bdc712fff1378d218662f5d04",
-        "current": "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65",
+        "current": "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75",
         "why": (
+            "Upstream 1.2.0/1.2.1 sync (2026-12-04): re-derived from the merged "
+            "bytes (upstream 1.2.0 host-side edits plus the fork's; 1.2.1 leaves "
+            "the file as 1.2.0 had it). "
             "Merge of the fork onto WOOF 1.1.7: both sides' host-side edits "
             "combined; re-derived from the merged bytes. "
             "2026-11-19 current-source refresh: host-side merges only "

@@ -148,8 +148,9 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # Measured inert by AST; the rationale lives beside the runner's pin.
         # Re-frozen 2026-10-05 for the startup lane (host-preparation cache);
         # the rationale lives beside the runner's pin.
+        # Re-derived at the upstream 1.2.0/1.2.1 sync (2026-12-04): the merged host-side bytes.
         "src/hexcore/cuda_driver.py": (
-            "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65"
+            "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75"
         ),
         # New pin (startup lane, 2026-10-05): the frozen driver executes host
         # preparation through this module; the rationale lives beside the

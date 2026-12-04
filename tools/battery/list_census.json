@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 40151,
+   "collected_total": 40297,
    "files": {
     "tests/test_runplan.py": 169,
     "tests/test_nest_spawn_soil.py": 20,

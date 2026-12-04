@@ -44,8 +44,9 @@ EXPECTED_SOURCE_SHA256 = {
     # changing dynamics arithmetic or the read-only lifetimes checked below.
     # Re-derived 2026-10-19 after f65ab11c specialized immutable kernel
     # dimensions. The read-only velocity alias checks below still apply.
+    # Re-derived at the upstream 1.2.0/1.2.1 sync (2026-12-04): the merged host-side bytes.
     SRC / "cuda_driver.py": (
-        "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65"
+        "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75"
     ),
     SRC / "cuda_horizontal.py": (
         "97b3ec1656518db03bccfe14c4fbf562dd7a407994ca31c8e2d4462943881b9c"

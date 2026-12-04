@@ -484,8 +484,9 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-derived 2026-11-19 (tools/repin_source_tables.py): the file has since
     # taken host-side merges (scratch outputs #614, opt-in w_damping #420,
     # adaptive readmission); their card evidence is in those PRs, not here.
+    # Re-derived at the upstream 1.2.0/1.2.1 sync (2026-12-04): the merged host-side bytes.
     "src/hexcore/cuda_driver.py": (
-        "4896a6d0eedd8ab124be8096c4eab988f61963e15179aaf4dfd55e4f68060d65"
+        "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75"
     ),
     # THE BREAKAGE THIS PREVENTS: cuda_driver.py now executes host
     # preparation through woof.hex.prep_cache.  Unpinned, an edit to the key
