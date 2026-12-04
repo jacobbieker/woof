@@ -169,7 +169,7 @@ def test_a_step_adds_the_inventory_flux_with_wrf_units_and_closes_mass():
         column_ug = delta[0] * rho[0] * dz[0] * area
         np.testing.assert_allclose(column_ug.sum(), flux.sum() * dt * area,
                                    rtol=2e-3, err_msg=row)
-        receipt = ctx.state.chem.inventory_frames_receipt["synthetic-anthro"]
+        receipt = inv.source_receipt(ctx.state)["synthetic-anthro"]
         total = receipt["totals_per_second"][field] * weight
         np.testing.assert_allclose(total * dt, flux.sum() * dt * area, rtol=1e-6)
         gains[row] = delta[0]
