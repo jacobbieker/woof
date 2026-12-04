@@ -3054,7 +3054,8 @@ def execute_experiment(
                        "domain_start": on_domain_start,
                        "period_begin": on_period_begin,
                        "period_end": on_period_end,
-                       "period_commit": on_period_commit})
+                       "period_commit": on_period_commit},
+            step_observer=step_observer)
         # The end of the run is a checkpoint of truth: the last steps'
         # records are read before anything reports the run complete.
         settle_health("at the end of the run")
@@ -3089,9 +3090,29 @@ def execute_experiment(
 
 
 def _run_schedule(model, *, schedule_dispatch, steppers, adaptive_driver,
-                  clocks, skip_feedback_path, start_period, callbacks):
+                  clocks, skip_feedback_path, start_period, callbacks,
+                  step_observer=None):
     """Hand the executor's callbacks to the schedule walk (or a dispatcher)."""
     from woof.core.clock import execute_schedule
+
+    # OPT-IN STEP TIMER (WOOF_STEP_TIMING; woof/core/step_timer.py).  Off,
+    # from_environment() returns None and every name below keeps the object
+    # it was bound to above.  On, the ops are timed per stage on the card.
+    from woof.core.step_timer import from_environment as _step_timer_on
+    step_timer = _step_timer_on()
+    if step_timer is not None:
+        # Attribute access in a try, never reflection (the clock audit).
+        try:
+            _timer_sink = step_observer.__self__
+        except AttributeError:
+            _timer_sink = None
+        step_timer.leg_begin(sink=_timer_sink)
+        _keys = ("step", "force", "feedback_prepare", "feedback_commit",
+                 "feedback_finalize", "history", "restart", "period_begin",
+                 "period_commit")
+        _timed = step_timer.wrap_callbacks(
+            {k: callbacks[k] for k in _keys}, steppers)
+        callbacks = {**callbacks, **{k: _timed[k] for k in _keys}}
 
     try:
         if schedule_dispatch is not None:
@@ -3130,16 +3151,16 @@ def _run_schedule(model, *, schedule_dispatch, steppers, adaptive_driver,
                     model._resume_committed_history_grid_ids
                     if bool(model._resumed) else ()))
     finally:
-        if adaptive_driver is not None:
-            # THE FOLD IS A MODULE GLOBAL, so it outlives this run.  A
-            # second experiment in the same process -- a chained `woof
-            # go`, a test module -- would otherwise keep launching
-            # w_cfl_stat every RK stage for a run that never asked for
-            # it, hold 4.72 MB per domain, and read this run's row for a
-            # grid_id it reuses.  In a finally so a refused run releases
-            # it too.
-            from woof.core.dycore import reset_wrf_cfl_recording
-            reset_wrf_cfl_recording()
+        # The fold is a module global, so it outlives this run (a chained
+        # `woof go`, a test module); released here, in a finally, even when
+        # the run is refused.  The step timer's leg closes the same way.
+        from contextlib import ExitStack
+        with ExitStack() as cleanup:
+            if step_timer is not None:
+                cleanup.callback(step_timer.leg_end)
+            if adaptive_driver is not None:
+                from woof.core.dycore import reset_wrf_cfl_recording
+                cleanup.callback(reset_wrf_cfl_recording)
     return execution
 
 

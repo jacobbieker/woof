@@ -198,8 +198,8 @@
       }
     },
     {
-      "id": "recast-woof-1.2.0",
-      "engine_commit": "47e70d697ad0d21bc56453d6644b30f4eec3833a",
+      "id": "recast-woof-1.2.1",
+      "engine_commit": "7e598eb6da098e1d3b519e4fff953c7437bb8af6",
       "sources": {
         "woof/core/kernels/rrtmg_sw.cu": "43134d6d6d2be4b3e668c7ab92d5850f1f992a09812dd09c9536fce5d9ab791e",
         "woof/core/rrtmg_legacy_prep.py": "708df127ad31fb63f34b0f3b3fa9380a1ce7df16531b72fc8af4780c450ac19c",
@@ -208,10 +208,10 @@
         "woof/core/rrtmg_sw.py": "fff4c9539f85cadee69c728990810dbcad4c5493f99ff2a99ac2cd84b79f9f4d",
         "woof/ingest/wrf_ozone.py": "f7a38ba78799f033be3ee1412c46ea6a5df4e7986387ffb54b9cc627ed59296f"
       },
-      "description": "Recast WOOF 1.2.0: the radiation helpers of the engine this distribution was assembled from (47e70d697ad0) as it ships them (moved to woof/ and their comments and messages reworded by the assembly; no code token differs); the hex row engine-2.9.12-source was measured on an earlier engine of the same minor and differs from it in rrtmg_lw.py, rrtmg_mcica.py, rrtmg_sw.py, wrf_ozone.py. Admission establishes source identity only."
+      "description": "Recast WOOF 1.2.1: the radiation helpers of the engine this distribution was assembled from (7e598eb6da09) as it ships them (moved to woof/ and their comments and messages reworded by the assembly; no code token differs); the hex row engine-2.9.12-source was measured on an earlier engine of the same minor and differs from it in rrtmg_lw.py, rrtmg_mcica.py, rrtmg_sw.py, wrf_ozone.py. Admission establishes source identity only."
     },
     {
-      "id": "recast-woof-1.2.0-fork-merge",
+      "id": "recast-woof-1.2.1-fork-merge",
       "engine_commit": null,
       "sources": {
         "woof/core/kernels/rrtmg_sw.cu": "502dfc9b15481742ff5d56a7730c372502904dd4abe37dd131a953e4a35f8122",
@@ -221,7 +221,7 @@
         "woof/core/rrtmg_sw.py": "6de0877f4291c82f57eea5e9c5f225ccddda360ec5b8f02f50670178ee9209ee",
         "woof/ingest/wrf_ozone.py": "781e3f72e0fb7478da0b978fd043055ff6f53accc32b3be8d600387cf1da4759"
       },
-      "description": "Recast WOOF 1.2.0 merged with the fork's engine changes (the per-run RRTMG LW layer tier, the surface-solar carriers, the 256-level radiation ceilings and the per-band / per-g-point RRTMG flux outputs, whose spectral-output part comes from the SW scratch, and the RRTMG-K taumol_post hook, which runs nothing unless RRTMG-K passes it, and the solar_ssi_opt band_factor on adjflux, None by default, which leaves every output bitwise unchanged, and rsw_spcvmc_gpt_b's direct-beam transmittance products carried in registers, the same words): the radiation helpers as this tree carries them. Admission establishes source identity only."
+      "description": "Recast WOOF 1.2.1 merged with the fork's engine changes (the per-run RRTMG LW layer tier, the surface-solar carriers, the 256-level radiation ceilings and the per-band / per-g-point RRTMG flux outputs, whose spectral-output part comes from the SW scratch, and the RRTMG-K taumol_post hook, which runs nothing unless RRTMG-K passes it, and the solar_ssi_opt band_factor on adjflux, None by default, which leaves every output bitwise unchanged, and rsw_spcvmc_gpt_b's direct-beam transmittance products carried in registers, the same words): the radiation helpers as this tree carries them. Admission establishes source identity only."
     }
   ]
 }

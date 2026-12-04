@@ -2355,3 +2355,12 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py'].update(
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py']['__init__'] += 3
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['__call__'] += 1
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/rrtmgp.py']['_sw_rte'] += 1
+
+# 3.0.9, the opt-in speed fold: work buffers made once per (device, thread, stream) and handed back on later calls
+# (YSU tiles, MYNN scalar diffusion), the dycore's cached unit map-factor slab, and four more sites in the fused
+# physics preparation. Recorded at today's counts, so any growth fails.
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/ysu.py"]["_borrow_ysu_workspace"] = 2
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/mynn_pbl_runtime.py"]["_borrow_mynn_scalar_work"] = 2
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/dycore.py"]["_cached_unit_msf"] = 1
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/dycore.py"]["_cached_unit_msf_ready"] = 1
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/physics.py"]["_prepare_atmosphere_fused"] = 9

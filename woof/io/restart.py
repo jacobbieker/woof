@@ -1279,6 +1279,9 @@ REBUILT_SCRATCH_PREFIXES = (
     # at every physics step before the end-of-step call reads them, and that
     # call's work planes.
     "solar_step_",
+    # WOOF_REGIONAL_YSU_REUSE (physics.ysu_reused_outputs): YSU writes every one of these output buffers on
+    # each call before anything reads it. Unclassified, a fast-mode YSU run stopped at its first checkpoint.
+    "ysu_out_",
     # tempo_profile gfs_v17 (woof.core.tempo): the zero planes TEMPO reads for the aerosol and hail
     # species the GFS v17 scalar set does not carry, refilled before every call.
     "mp_tempo_absent_",
