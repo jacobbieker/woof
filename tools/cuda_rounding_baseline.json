@@ -5667,7 +5667,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "7d50440b1320d26f8ee317fb6f24e44d38a5e277ac9d150da61d1a231a971b87"
+    "sha256": "2447a561217246cefef71775a5af542102cd08a0d2e3460af298862e9db49285"
    },
    {
     "file": "woof/chem_micm.py",
