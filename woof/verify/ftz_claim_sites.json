@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6911,
+  "site_count": 6910,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6844
+    "prose": 6843
   },
   "sites": [
     {
@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1706,
+      "line": 1709,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -595,17 +595,6 @@
       "kind": "prose",
       "anchor": "with `--fmad=false --ftz=false --prec-div=true --prec-sqrt=true`.",
       "anchor_sha256": "aec4308057b7c411662a9d1abce4ea502370397404ae24acb02d09ec3c098163",
-      "route": null,
-      "mechanism": null,
-      "asserted_token": null,
-      "attribution": "unattributed"
-    },
-    {
-      "file": "docs/dev/URBAN-LES-SPEED.md",
-      "line": 274,
-      "kind": "prose",
-      "anchor": "| 7 | Batch `wrf_smag_vd_s` (10 launches to 1, multi-row like `flux_s_multi`) | about **1.02x** | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu so the smag2d.cu pins do not move | M (mostly process: new pins and FTZ claims) |",
-      "anchor_sha256": "dd687d43e1170ab58155264655c9b9d851f65e6bdc5c6a685823245601ebdcea",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
