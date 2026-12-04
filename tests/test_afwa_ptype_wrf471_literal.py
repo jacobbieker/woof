@@ -1,11 +1,12 @@
-"""AFWA precipitation type follows WRF's literal cloud-top test.
+"""AFWA precipitation type follows WRF's literal cloud-top test in exact mode (cloud_top_intent = 0),
+and the evident intent under correct-mode FQ18 (afwa_ptype_cloud_top_intent, cloud_top_intent = 1).
 
 WRF 4.7.1 phys/module_diag_afwa.F:1888 reads
 ``IF (rh(i,k,j) .gt. 80 .and. saturation(i,j) .eqv. .false.)``.  Fortran
 binds ``.and.`` tighter than ``.eqv.``, so the test is
 ``(rh > 80 .and. saturation) .eqv. .false.``: the cloud top moves down at
 every level that is not a saturated continuation, not only where RH first
-passes 80%.  The kernel used ``rh > 80 && !saturation``, which types a cold
+passes 80%.  The evident intent ``rh > 80 && !saturation`` (FQ18) types a cold
 column with a dry layer under a saturated top as snow where WRF gives
 freezing rain.  The reference below transcribes lines 1857-1980 as WRF
 compiles them.
@@ -29,7 +30,7 @@ def _qv(p, t, rh):
     return q / (1.0 - q)
 
 
-def _wrf_precip_type(t, p, q, z, dz, ht, t2, sw):
+def _wrf_precip_type(t, p, q, z, dz, ht, t2, sw, intent=False):
     """module_diag_afwa.F precip_type_diagnostics for one column, k=0 at the
     surface; returns precip_type (0 none, 1 rain, 2 snow, 3 ice) and mod_2m_tmp."""
     nz = len(t)
@@ -43,7 +44,7 @@ def _wrf_precip_type(t, p, q, z, dz, ht, t2, sw):
         if z[k] - ht > 0.0:
             maxtmp = max(maxtmp, t[k])
             rh = _rh(p[k], t[k], q[k])
-            if ((rh > 80) and saturation) == False:  # noqa: E712 (Fortran .eqv. .false.)
+            if ((rh > 80 and not saturation) if intent else (((rh > 80) and saturation) == False)):  # noqa: E712 (Fortran .eqv. .false.)
                 cloud_top_tmp, top, saturation, ptype = t[k], k, True, 2
             if ((rh <= 70) and saturation) == True:  # noqa: E712
                 saturation = False
@@ -84,7 +85,8 @@ def _columns():
 
 @pytest.mark.gpu
 @requires_gpu
-def test_ptype_matches_wrf_literal_cloud_top_test():
+@pytest.mark.parametrize('intent', [0, 1])
+def test_ptype_matches_wrf_literal_cloud_top_test(intent):
     import cupy as cp
     from woof.core.kernels import get_kernel
     columns = _columns()
@@ -106,18 +108,21 @@ def test_ptype_matches_wrf_literal_cloud_top_test():
     args = [cp.asarray(a) for a in (t, p, q, z, dz, ht, t2, sw, precip)]
     get_kernel('afwa_diagnostics', 'afwa_ptype')(
         ((n + 127) // 128,), (128,),
-        (*args, *out, CCN, MELT, np.int32(nz), np.int32(n)))
+        (*args, *out, CCN, MELT, np.int32(nz), np.int32(n), np.int32(intent)))
     rain, snow, ice, frz, snowfall = (cp.asnumpy(a) for a in out)
     got = np.select([ice > 0, snow > 0, rain > 0, frz > 0], [3, 2, 1, 1], 0)
     want, liquid_warm = [], []
     for c in range(n):
         kind, mod = _wrf_precip_type(t[:, c].astype(np.float64), p[:, c], q[:, c],
-                                     z[:, c], dz[:, c], 0.0, float(t2[c]), 0.0)
+                                     z[:, c], dz[:, c], 0.0, float(t2[c]), 0.0, bool(intent))
         want.append(kind)
         liquid_warm.append(mod > 273.15)
     want = np.array(want)
-    assert want[0] == 1 and not liquid_warm[0]  # WRF: freezing rain
-    assert got[0] == 1 and frz[0] == precip[0] and snow[0] == 0.0
+    if intent:  # the evident intent: snow
+        assert want[0] == 2 and got[0] == 2 and snow[0] == precip[0] and frz[0] == 0.0
+    else:
+        assert want[0] == 1 and not liquid_warm[0]  # WRF: freezing rain
+        assert got[0] == 1 and frz[0] == precip[0] and snow[0] == 0.0
     assert np.array_equal(got, want), np.flatnonzero(got != want)
     assert np.array_equal(rain > 0, (want == 1) & np.array(liquid_warm))
     assert np.array_equal(frz > 0, (want == 1) & ~np.array(liquid_warm))

@@ -411,7 +411,8 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     thompson_lamc_updated_rc  noah_land_ice_rain_runoff
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
-    eps_deng_w_factor  rhs_ph_specified_x_fourth  woof_quirk_corrections
+    eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
+    woof_quirk_corrections
     mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
     obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
     obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
@@ -672,6 +673,17 @@ WRF-Solar EPS's Deng hook (`multi_perturb = 1`, `pert_deng`,
 reads. With `true` the Add reads `pert_deng_w`; off, and in exact mode, it
 is WRF's word for word. It is not a WRF namelist key; set it in the TOML.
 
+`afwa_ptype_cloud_top_intent` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ18) is a correction
+to WRF's AFWA precipitation type (`afwa_ptype_opt = 1`). WRF writes the
+cloud-top test as `rh .gt. 80 .and. saturation .eqv. .false.`, which
+Fortran reads as `(rh .gt. 80 .and. saturation) .eqv. .false.`, so the
+cloud top is re-taken at every level that is not a saturated
+continuation. With `true` the cloud top is the first level from the top
+above 80% RH, taken again only after a level at or below 70% ends that
+moist layer; off, and in exact mode, it is WRF's reading word for word.
+It is not a WRF namelist key; set it in the TOML. The hex AFWA
+diagnostics keep WRF's reading.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -791,7 +803,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested)
   `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`) and
   `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
-  specified or nested).
+  specified or nested) and `afwa_ptype_cloud_top_intent = true`
+  (`afwa_ptype_opt = 1`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1145,6 +1158,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `pd_adv_west_courant` | positive-definite transport (`moist_adv_opt = 1`) on a specified or nested domain | FQ13 | the second-order west face forms its Courant number as `ru*dt/dx/mu`, as every other face does, not `(ru/mu)*dt/dx` |
 | `eps_deng_w_factor` | WRF-Solar EPS `pert_deng` with Deng's shallow cumulus (`shcu_physics = 5`) | FQ16 | the Add scales the w Deng reads by `pert_deng_w`, the factor its Remove divides by, not `pert_deng_t` |
 | `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
+| `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.

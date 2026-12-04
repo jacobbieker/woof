@@ -602,6 +602,9 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # specified or nested domain, on in correct mode): step-time;
     # preparation never reads it.
     "run.rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18, afwa_ptype_opt = 1 only, on
+    # in correct mode): step-time diagnostic; preparation never reads it.
+    "run.afwa_ptype_cloud_top_intent",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.

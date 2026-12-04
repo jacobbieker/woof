@@ -386,6 +386,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.pop() == "chem_prep_version"
     assert RunConfig.__dataclass_fields__["chem_prep_version"].default == "wrf_480"
     assert RunConfig.__dataclass_fields__["chem_prep_version"].kw_only
+    # AFWA's precipitation-type cloud top (finding FQ18), appended.
+    assert names.pop() == "afwa_ptype_cloud_top_intent"
+    assert RunConfig.__dataclass_fields__["afwa_ptype_cloud_top_intent"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["afwa_ptype_cloud_top_intent"].kw_only
     # rhs_ph's forced x pickup (finding FQ17), appended.
     assert names.pop() == "rhs_ph_specified_x_fourth"
     assert RunConfig.__dataclass_fields__["rhs_ph_specified_x_fourth"].default is _cm.CORRECT_KEYS_DEFAULT
@@ -1317,6 +1321,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("wdm7_version") == "wrf_481"
     # WRF 4.8.0 chem_prep dry density (C1).
     assert actual.pop("chem_prep_version") == "wrf_480"
+    # AFWA's precipitation-type cloud top (FQ18).
+    assert actual.pop("afwa_ptype_cloud_top_intent") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # rhs_ph's forced x pickup (FQ17).
     assert actual.pop("rhs_ph_specified_x_fourth") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WRF v4.8.0 cu_physics=3 generation: GFDRV stays the default until GFL

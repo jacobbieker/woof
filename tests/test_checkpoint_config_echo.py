@@ -200,6 +200,12 @@ MOVED = {
     "rhs_ph_specified_x_fourth": (
         dict(h_sca_adv_order=5, specified=True),
         {"rhs_ph_specified_x_fourth", "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ18 (on by default): echoed where AFWA's precipitation
+    # type runs.
+    "afwa_ptype_cloud_top_intent": (
+        dict(afwa_diag_opt=1, afwa_ptype_opt=1, moist=True, output_interval_s=600),
+        {"afwa_ptype_cloud_top_intent", "afwa_diag_opt", "afwa_ptype_opt", "afwa_ptype_ccn_tmp",
+         "afwa_ptype_tot_melt", "afwa_therm_opt", "afwa_vil_opt", "afwa_radar_opt", "afwa_vis_opt"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -601,6 +607,9 @@ DEFAULT_OFF = frozenset({
     # rhs_ph's forced x pickup (FQ17), absent unless the sixth-order branch
     # runs on a specified or nested domain.
     "rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18), absent unless
+    # afwa_ptype_opt = 1.
+    "afwa_ptype_cloud_top_intent",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

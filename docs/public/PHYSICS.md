@@ -3979,16 +3979,19 @@ The public source, strict replay tools, exact commands, figures, remaining gaps
 and qualification limits are in `tools/diag_wrf471_oracle/README.md` and the
 lane report. No substitute diagnostic is selected under an unfinished option.
 
-Precipitation type keeps one known difference from WRF's Fortran, by decision
-(2026-11-13). WRF 4.7.1 `precip_type_diagnostics` writes
+Precipitation type carries a quirk correction (finding FQ18,
+`afwa_ptype_cloud_top_intent`, on in correct mode, off in exact mode). WRF
+4.7.1 `precip_type_diagnostics` writes
 `IF (rh .gt. 80 .and. saturation .eqv. .false.)`. Fortran's `.eqv.` binds
 weaker than `.and.`, so this reads `(rh > 80 .and. saturation) .eqv. .false.`
 and re-takes the cloud top at every level that is not both moist and already
 saturated, dry levels included. The CUDA kernel (`afwa_ptype` in
-`woof/core/kernels/afwa_diagnostics.cu`, shared by both routes) implements the
-evident intent, `rh > 80 && !saturation`. Columns with a dry gap between two
-moist layers can get another precipitation type; the hex oracle test pins the
-one such column in its gfortran comparison (`PTYPE_DIVERGES_AT`).
+`woof/core/kernels/afwa_diagnostics.cu`, shared by both routes) takes a
+`cloud_top_intent` argument: 0 is WRF's literal reading (exact mode, and the
+hex route), 1 is the evident intent, `rh > 80 && !saturation`, which the WRF
+route passes in correct mode. Columns with a dry gap between two moist layers
+can get another precipitation type; `tests/test_afwa_ptype_wrf471_literal.py`
+pins both readings against a transcription of the Fortran.
 
 On the hex MPAS v8.4.2 suite route, `&diagnostics config_afwa_*_opt` runs the
 same kernels per mesh column (`woof/hex/mpasdiag/afwa_diag_v842.py`), severe

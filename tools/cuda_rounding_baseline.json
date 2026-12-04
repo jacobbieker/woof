@@ -2853,7 +2853,7 @@
    },
    {
     "file": "woof/core/kernels/afwa_diagnostics.cu",
-    "sha256": "b0c5a8d87a7c7bbfea5cc995568ecdf2041a4ad34bc6508b6c2deec4a7bbacfb"
+    "sha256": "8d03be4b8e781db7857044fcb7f501723fcecc405e2c3bdaa1591cbc3ecd6c4a"
    },
    {
     "file": "woof/core/kernels/afwa_severe.cu",
@@ -10275,13 +10275,13 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "b023597f9f65807bf63b758246a536166ff9c4b51c32d9f2bbc3497870f94ef3",
+    "sha256": "33f8b9ba51deccc5bc8d89a96a99409e6bc23417a74fcdeacdd45d68bb2fb567",
     "sites": {
      "100": 65
     }
    },
    "native_differences": {
-    "sha256": "d160385b08fda2735ba368bf89713c47d91819ae26d1d99dc363cd61771e791e",
+    "sha256": "deb1bcbe37a1eafd4e6c09a35865f1e98da0463755547afbd7061666d4357b2a",
     "sites": {
      "100": 12
     }
@@ -10303,7 +10303,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "d3ee87987a1e3ce72522de23ec79cfd94a94a5e54371fa31872060f88cba773b"
+   "source_sha256": "defdddd9f2b9c34435e8ed89a43ead15ee3664cbba73b2ec7f79060e3654bb64"
   },
   "kernels:afwa_severe": {
    "assessment": "static_diagnostic_only",
