@@ -698,11 +698,14 @@ def refuse_driver(driver) -> None:
 
 
 def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
-           host_mesh: HostMesh | None = None):
+           host_mesh: HostMesh | None = None, qv_index: int | None = None):
     """Build the faces and set ``driver.obstacles``; returns the receipt.
 
     ``morph`` defaults to ``settings.obstacle_file``.  A product with no
     obstacle face attaches nothing (``driver.obstacles`` stays None).
+    ``qv_index`` is the qv row of the scalar block the heat divides theta_m
+    by; None takes it from the driver's WOOF-physics config (the MPAS suite
+    route passes its own scalar names' qv row).
     """
     refuse_driver(driver)
     if getattr(driver, "subcycle_graphs", None) is not None:
@@ -766,7 +769,8 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
             cell=cp.asarray(heat_cells.cell), ts=cp.asarray(heat_cells.ts),
             aov=cp.asarray(heat_cells.aov), dz=cp.asarray(heat_cells.dz),
             count=int(heat_cells.cell.size), nslot=int(heat_cells.ts.shape[1]),
-            z0=float(settings.obstacle_wall_z0), qv_index=_qv_index(driver))
+            z0=float(settings.obstacle_wall_z0),
+            qv_index=_qv_index(driver) if qv_index is None else int(qv_index))
     return receipt
 
 
