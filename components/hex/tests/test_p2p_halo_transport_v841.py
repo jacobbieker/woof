@@ -739,7 +739,9 @@ def test_policy_and_physical_routes(monkeypatch, tmp_path):
     assert tc_mod.p2p_halo_enabled() is False
 
     monkeypatch.setenv("WOOF_HEX_P2P_HALO", "1")
-    assert tc_mod.p2p_halo_enabled() is True
+    with monkeypatch.context() as on_linux:
+        on_linux.setattr(tc_mod.sys, "platform", "linux")
+        assert tc_mod.p2p_halo_enabled() is True
 
     for bad in ("yes", "true", "2", "auto"):
         monkeypatch.setenv("WOOF_HEX_P2P_HALO", bad)
@@ -1880,3 +1882,15 @@ def test_review_round2_shutdown_digest_and_export_free_error_and_group_join_clea
     g_c.ctx, g_c.receivers, g_c.remote = SimpleNamespace(transport=None), {}, []
     with pytest.raises(RuntimeError, match="rank transport close failed"):
         g_c.close()
+
+
+def test_p2p_halo_refuses_by_name_off_linux(monkeypatch):
+    """FU-11: macOS (the Metal backend) has no CUDA IPC/memfd/NVML: WOOF_HEX_P2P_HALO=1 is refused by name, not left
+    to die in a missing cupy.cuda.runtime call; OFF stays OFF."""
+    monkeypatch.setattr(tc_mod, "fwd_speed_enabled", lambda: True)
+    monkeypatch.setattr(tc_mod.sys, "platform", "darwin")
+    monkeypatch.setenv("WOOF_HEX_P2P_HALO", "1")
+    with pytest.raises(RuntimeError, match="p2p_halo_transport_v841.*needs Linux"):
+        tc_mod.p2p_halo_enabled()
+    monkeypatch.setenv("WOOF_HEX_P2P_HALO", "0")
+    assert tc_mod.p2p_halo_enabled() is False
