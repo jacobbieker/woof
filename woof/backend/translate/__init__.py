@@ -3135,6 +3135,20 @@ class _Rewriter:
                         self.refuse(parm, f"cannot respell pointer parameter {parm.spelling!r}")
                     self.edits.insert(ptoks[0].extent.start.offset, "__woof_sptr<", rank=-30_000)
                     self.edits.replace(star.extent.start.offset, star.extent.end.offset, ", __WS> ")
+            if c.kind == K.CONVERSION_FUNCTION and _indirection(c.result_type) in ("ref", "ptr"):
+                # `operator T&() const { return *ptr; }` (RRFS MYNN v6.1.1's
+                # MynnOptionalRef): the reference is into the struct's space
+                mtoks = list(c.get_tokens())
+                op = next((i for i, t in enumerate(mtoks) if t.spelling == "operator"), None)
+                paren = next((i for i in range(op + 1, len(mtoks)) if mtoks[i].spelling == "("), None) \
+                    if op is not None else None
+                if paren is None or paren - op < 3 or mtoks[paren - 1].spelling not in ("&", "*"):
+                    self.refuse(c, f"cannot respell the conversion {c.spelling!r}")
+                mark = mtoks[paren - 1]
+                alias = "__woof_sref" if mark.spelling == "&" else "__woof_sptr"
+                self.edits.insert(mtoks[op + 1].extent.start.offset, f"{alias}<", rank=-30_000)
+                self.edits.replace(mark.extent.start.offset, mark.extent.end.offset, ", __WS> ")
+                continue
             if c.kind in (K.CXX_METHOD, K.FUNCTION_TEMPLATE):
                 kind = _template_return(c) if c.kind == K.FUNCTION_TEMPLATE else _indirection(c.result_type)
                 if kind not in ("ref", "ptr"):

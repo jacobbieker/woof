@@ -68,6 +68,20 @@ def _null_local(e):
     return None
 
 
+def _null_literal(e) -> bool:
+    """``nullptr`` (through implicit conversions and parentheses)."""
+    for _ in range(8):
+        if e.kind.name == "CXX_NULL_PTR_LITERAL_EXPR":
+            return True
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if len(kids) != 1 or not (e.kind.name.startswith("UNEXPOSED") or e.kind.name in ("PAREN_EXPR", "CALL_EXPR")):
+            return False
+        if e.kind.name == "CALL_EXPR" and (e.referenced is None or e.referenced.kind.name != "CONSTRUCTOR"):
+            return False
+        e = kids[0]
+    return False
+
+
 def _copied_local(e):
     """The local variable a by-value argument copies (through the implicit
     copy construction and casts), or None."""
@@ -789,6 +803,19 @@ class SpaceAnalysis:
         return c.kind.name == "LVALUEREFERENCE" and c.get_pointee().is_const_qualified() \
             and self.generic_name(t) is not None
 
+    def _returns_own_storage(self, info) -> bool:
+        """Every return of a pointer- or reference-returning method is the
+        object's own storage (_this_rooted)."""
+        cache = self.__dict__.setdefault("_own_storage", {})
+        usr = info.cursor.get_usr()
+        if usr not in cache:
+            values = []
+            for r in info.cursor.walk_preorder():
+                if r.kind.name == "RETURN_STMT":
+                    values.append(next(r.get_children(), None))
+            cache[usr] = bool(values) and all(v is not None and _this_rooted(v) for v in values)
+        return cache[usr]
+
     def _holds_pointers(self, t) -> bool:
         """Whether the struct ``t`` (through references) has a pointer field, or cannot be told."""
         c = t.get_canonical()
@@ -1121,6 +1148,16 @@ class SpaceAnalysis:
                 s = self.gspace(args[index], env) if index < len(args) else None
                 if s == NULL:
                     s = DEVICE      # a null pointer converted (flg_column's absent aerosol columns)
+                    if _null_literal(args[index]):
+                        # ... and named as that struct, or a call that passes nullptr
+                        # would match every instance (TEMPO's rain_fallspeed(..., nullptr, nullptr)
+                        # beside rain_fallspeed(..., &substeps, &ktop))
+                        t = parm.type.get_pointee() if _indirection(parm.type) == "ref" else parm.type
+                        spelled = self.rw._spell_type(t, drop_const=True).strip()
+                        if spelled.endswith(">"):
+                            start, end = self.rw.span(args[index])
+                            self.null_casts[(start, end)] = \
+                                f"{spelled[:-1].rstrip()}, {self.rw.SPACE_INDEX[s]}>("
                 if s is None and index < len(args):
                     # a local declared empty (`MynnArray<float,2> chem1{};`) and never given
                     # data: it wraps none (RRFS MYNN v6.1.1's absent chemistry), as nullptr does
@@ -1319,6 +1356,16 @@ class SpaceAnalysis:
                 if len(operand) == 1 and _indirection(operand[0].type) == "ptr":
                     return self.space(operand[0], env)
             info = self.resolve_call(e)
+            if info is not None and info.returns and ref is not None and ref.kind.name == "CXX_METHOD" \
+                    and self._returns_own_storage(info):
+                # a member handing out the object's own storage (TEMPO's
+                # TCol<T>::operator[] on its raw bytes): in the object's space
+                obj = self._call_object(e)
+                if obj is not None:
+                    sp = self.space(obj, env, lvalue=True) if _indirection(obj.type) != "ptr" \
+                        else self.space(obj, env)
+                    if sp is not None:
+                        return sp
             if info is not None and info.returns:
                 args = _call_arguments(e)
                 spaces = tuple(((self.gspace(args[i], env) if ind == "gstruct" else
