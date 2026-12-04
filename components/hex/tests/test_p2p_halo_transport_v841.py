@@ -42,9 +42,14 @@ from woof.hex.partition_samehost_transport_v841 import SameHostTransportError
 # ---------------------------------------------------------------------------
 
 def _memfd(name: str, size: int) -> int:
-    fd = os.memfd_create(name, 0)
-    os.ftruncate(fd, int(size))
-    return fd
+    # woof's own memfd: os.memfd_create where there is one, glibc's through ctypes where Python has none (a
+    # conda-forge build), and a named refusal off Linux (FU-11): these transport tests need real Linux memfds.
+    try:
+        return rp_mod.memfd(name, int(size))
+    except RuntimeError as refusal:
+        if "memfd_create" not in str(refusal):
+            raise
+        pytest.skip(f"needs Linux memfd (named refusal): {refusal}")
 
 
 def _make_mesh_links(neighbours: dict[int, list[int]]):
