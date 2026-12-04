@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.1 (on top of 1.2.0; gpuwm 3.0.9, gpuwm-hex
+  0.7.3). The fork's schedule runner wraps its callbacks with upstream's
+  opt-in step timer (`WOOF_STEP_TIMING`); YSU takes upstream's `out`
+  buffers alongside the fork's `surface_heat_exner`; the hex subcycle
+  graph's key switch also clears upstream's zero-copy staging caches; the
+  Noah-MP selected water kernel keeps the fork's `hydro` argument on
+  upstream's `fast_libm` module key.
 - The fork's default-on `smag2d_w_faces` w-stress route is removed in
   favour of upstream 1.2.0's opt-in `smag2d_wfaces`
   (`GPUWM_SMAG_W_STRESS_CACHE=1`); `WOOF_SMAG_W_FACES` is gone. The default
