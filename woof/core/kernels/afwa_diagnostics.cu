@@ -103,7 +103,7 @@ extern "C" __global__ void afwa_ptype(
  const float* t,const float* p,const float* q,const float* z,const float* dz,
  const float* ht,const float* t2,const float* sw,const float* precip,
  float* rain,float* snow,float* ice,float* frz,float* snowfall,
- float ccn,float total_melt,int nz,int n) {
+ float ccn,float total_melt,int nz,int n,int cloud_top_intent) {
  int c=blockIdx.x*blockDim.x+threadIdx.x;if(c>=n||!(precip[c]>0.0f))return;
  float mod=t2[c]+sw[c]/100.0f,maxtmp=mod,melt=0.0f;
  int type=0,top=nz-1;bool saturation=false;
@@ -119,8 +119,13 @@ extern "C" __global__ void afwa_ptype(
     // module_diag_afwa.F:1888 "rh .gt. 80 .and. saturation .eqv. .false.":
     // Fortran binds .and. before .eqv., so WRF tests (rh>80 .and. sat)
     // .eqv. .false. and moves the cloud top down at every level that is not
-    // a saturated continuation.
-    if(!(rh>80.0f&&saturation)){cloudtop=t[x];top=k;saturation=true;type=2;}
+    // a saturated continuation (cloud_top_intent = 0, the exact mode).
+    // cloud_top_intent = 1 (correct mode, RunConfig
+    // afwa_ptype_cloud_top_intent, finding FQ18) keeps the evident intent,
+    // rh>80 && !saturation: the cloud top is the first level from the top
+    // above 80% RH, taken again only after a level at or below 70% has ended
+    // that moist layer.
+    if(cloud_top_intent?(rh>80.0f&&!saturation):!(rh>80.0f&&saturation)){cloudtop=t[x];top=k;saturation=true;type=2;}
     if(rh<=70.0f&&saturation)saturation=false;
    }
   }

@@ -366,6 +366,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # rhs_ph's forced x pickup (FQ17), on the same terms: a [shared] value
     # reaches the h_sca_adv_order = 5 / 6 domains only.
     "rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18), on the same terms: a
+    # [shared] value reaches the afwa_ptype_opt = 1 domains only.
+    "afwa_ptype_cloud_top_intent",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4594,6 +4597,14 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("h_sca_adv_order",
                     shared.get("h_sca_adv_order", RunConfig.h_sca_adv_order))) in (5, 6)
         for dom in domain_tables)
+    # AFWA's precipitation-type cloud top is read only where afwa_ptype_opt
+    # = 1, on the same terms.
+    tree_runs_afwa_ptype = any(
+        physics_mode.settings.get(
+            "afwa_ptype_opt",
+            dom.get("afwa_ptype_opt",
+                    shared.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt))) == 1
+        for dom in domain_tables)
     tree_runs_deng = any(
         physics_mode.settings.get(
             "shcu_physics",
@@ -5267,6 +5278,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("h_sca_adv_order", RunConfig.h_sca_adv_order) not in (5, 6)
                 and "rhs_ph_specified_x_fourth" not in dom):
             kw["rhs_ph_specified_x_fourth"] = False
+        if (tree_runs_afwa_ptype
+                and kw.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt) != 1
+                and "afwa_ptype_cloud_top_intent" not in dom):
+            kw["afwa_ptype_cloud_top_intent"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -6701,6 +6716,7 @@ def _public_config_value(value):
                                   ("pd_adv_west_courant", False),
                                   ("eps_deng_w_factor", False),
                                   ("rhs_ph_specified_x_fourth", False),
+                                  ("afwa_ptype_cloud_top_intent", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)

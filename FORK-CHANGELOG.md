@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New correction `afwa_ptype_cloud_top_intent` (correct-mode FQ18, default
+  on; exact mode keeps WRF's literal reading). The AFWA precipitation-type
+  cloud-top test `rh .gt. 80 .and. saturation .eqv. .false.` binds
+  `.and.` before `.eqv.`, so WRF re-takes the cloud top at every level
+  that is not a saturated continuation; the option keeps the evident
+  intent (`rh > 80 && !saturation`), the fork's behaviour before the 1.2.0
+  sync. `afwa_ptype` takes a `cloud_top_intent` argument; the hex AFWA
+  diagnostics pass 0 (WRF's reading).
+
 - New correction `rhs_ph_specified_x_fourth` (correct-mode FQ17, default
   on; exact mode keeps WRF's form). WRF's `rhs_ph` (h_sca_adv_order 5/6)
   gives a specified or nested domain's x mass columns 2 and nx-3 no

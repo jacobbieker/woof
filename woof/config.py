@@ -3015,6 +3015,21 @@ class RunConfig:
     rhs_ph_specified_x_fourth: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    # Correction of a WRF 4.7.1 quirk (user decision 2026-12-04), appended.
+    # AFWA precipitation type (afwa_ptype_opt = 1) takes the cloud top at
+    # module_diag_afwa.F:1888, ``rh .gt. 80 .and. saturation .eqv. .false.``,
+    # which Fortran reads as ``(rh .gt. 80 .and. saturation) .eqv. .false.``
+    # (.and. binds before .eqv.): the cloud top moves down at every level
+    # that is not a saturated continuation, so a dry layer under a saturated
+    # cold top re-takes it.  True keeps the evident intent, rh > 80 and not
+    # already saturated (the first moist level from the top, again only after
+    # a level at or below 70% RH has ended the layer); False is WRF's
+    # arithmetic word for word.  Read only where afwa_ptype_opt = 1.
+    # Correct-mode finding FQ18: on by default, off in physics.mode =
+    # 'exact'.
+    afwa_ptype_cloud_top_intent: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
     #: chem_prep generation (WRF 4.8.0 change C1, chem/module_chem_utilities.F).
     #: ``wrf_480`` (default): chem's ``rho`` is the dry density ``1/alt``, as
     #: in WRF 4.8.0 and 4.8.1.  ``wrf_471``: WRF 4.6.1 and 4.7.1's moist
@@ -10700,9 +10715,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("eps_deng_w_factor must be true or false")
     if type(cfg.rhs_ph_specified_x_fourth) is not bool:
         raise ConfigurationRefused("rhs_ph_specified_x_fourth must be true or false")
+    if type(cfg.afwa_ptype_cloud_top_intent) is not bool:
+        raise ConfigurationRefused("afwa_ptype_cloud_top_intent must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16, FQ17)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ18)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

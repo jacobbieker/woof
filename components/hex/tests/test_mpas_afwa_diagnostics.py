@@ -331,7 +331,7 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
     cfg = SimpleNamespace(
         nz=nl, ny=1, nx=nc, mp_physics=mp_physics, moist=True, dt=12.0, output_interval_s=3600.0, afwa_bad_data_check=0,
         afwa_diag_opt=1, afwa_icing_opt=int(afwa.ICING_SELECTOR in options), progn=progn,
-        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt,
+        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt, afwa_ptype_cloud_top_intent=False,
         specified=False, nested=False, open_x=False, open_y=False,
         **{s: int(s in options) for s in afwa.SELECTORS if s != "afwa_diag_opt"})
     scratch = {name: cp.zeros(shape, dtype=cp.float32) for name, shape in wrf.scratch_shapes(cfg).items()}
@@ -469,10 +469,11 @@ RTOL = {"afwa_cape": 2e-3, "afwa_cin": 2e-3, "afwa_cape_mu": 2e-3, "afwa_cin_mu"
 DEFAULT_RTOL = 1e-4
 #: THE FINDING.  WRF's precip_type_diagnostics writes ``IF (rh .gt. 80 .and. saturation .eqv. .false.)``, which Fortran
 #: parses as ``(rh .gt. 80 .and. saturation) .eqv. .false.`` (.eqv. binds weakest): the cloud top is re-assigned at every
-#: level that is not (saturated and RH > 80).  woof/core/kernels/afwa_diagnostics.cu afwa_ptype (the WRF route's kernel,
-#: shared by the hex module) tests ``rh > 80 && !saturation``, the intent.  The two agree on every column of the oracle but
-#: these, where a column has a moist layer below another moist layer with a dry gap between them.
-PTYPE_DIVERGES_AT = (15,)
+#: level that is not (saturated and RH > 80).  woof/core/kernels/afwa_diagnostics.cu afwa_ptype takes that literal reading
+#: here (cloud_top_intent = 0, exact mode; the WRF route's correct-mode key afwa_ptype_cloud_top_intent, FQ18, selects the
+#: intent ``rh > 80 && !saturation`` there only), so every column of the oracle agrees.  With the intent, column 15
+#: differs: it has a moist layer below another moist layer with a dry gap between them.
+PTYPE_DIVERGES_AT = ()
 
 
 def _columns_from_file():
@@ -530,7 +531,7 @@ def test_fields_equal_wrf_fortran_on_the_same_columns(cp):
 
 @pytest.mark.gpu
 def test_the_precip_type_divergence_from_wrf_fortran_is_pinned(cp):
-    """If this fails the shared kernel was changed to WRF's actual operator precedence: drop PTYPE_DIVERGES_AT."""
+    """The hex route runs WRF's literal operator precedence, so it matches the oracle on every column."""
     nc, nl, ccn, melt, mass, surface = _columns_from_file()
     oracle = np.fromfile(ORACLE / "oracle.bin", "<f4").reshape(len(ORACLE_FIELDS), nc)
     owner = _owner(cp, mass, surface)
