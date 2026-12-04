@@ -577,7 +577,7 @@ def fetch_listed_emission(row, *, start, end, cache=None, progress=print):
         print(f"warning: {row.name}: the publisher lists no hour between "
               f"{first.isoformat()} and {newest.isoformat()} (the trailing 24 h a "
               f"fire run started at {utc(start).isoformat()} reads); its archive "
-              f"({row.grid['listing'].get('url')}) does not reach this date, so "
+              f"({row.grid['listing'].get('url') or row.grid['listing'].get('dataset')}) does not reach this date, so "
               "this run emits no new fire smoke (HRRR's own smoke and RAP's edge "
               "smoke still run)", file=sys.stderr, flush=True)
     files, periods = [], set()
