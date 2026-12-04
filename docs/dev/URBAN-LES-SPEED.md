@@ -240,9 +240,11 @@ only in x columns 2 and nx-3 of specified or nested domains at h orders
 At dt 0.125 s this harness's interior is the limit, not the boundary: a
 single periodic 10 m domain with the same sounding and jet blows up at
 0.125 s with 8 or 10 sound steps, with epssm 0.7, and with the filter off.
-That differs from the suite's periodic probes above (stable at 0.125/s8),
-which run with map factors, Coriolis and moisture; the dry WK82 harness has
-no map factors and so takes the column w-phi kernel. So the claim this
+That differs from the suite's periodic probes above (stable at 0.125/s8).
+The later section "The interior limit at dt 0.125 s" shows why: the suite
+stays stable dry, without f and without map factors, and the WK82 domain
+still fails with map factors on, so the difference is the WK82 sounding's
+strong stratosphere under smdiv 0.1, not map factors, Coriolis or moisture. So the claim this
 harness supports is: **with FQ17 the nest is as stable as its periodic
 interior.** On d04 that should make 0.125/s8 usable where the periodic
 suite allows it; check it on the real tree before relying on it.
@@ -342,8 +344,11 @@ So the practical limits for a 10 m leaf under a jet are:
 - sound step dtau = dt/ns at or below about 0.0167 s (horizontal acoustic);
 - dt at or below about 0.78·dx/U_max with smdiv 0.2, or 0.91·dx/U_max with
   smdiv 0.3 (smdiv 0.1 only reaches about 0.65);
-- dt 0.2 s at 10 m with 52 m/s (Courant 1.05) fails at any smdiv: that is the
-  real advective limit of the RK3 + 5th-order scheme.
+- dt 0.2 s at 10 m failed in every run with s12 (with the jet at smdiv 0.2
+  and 0.3, and in a jet-free 600 s run at smdiv 0.3). That is not an
+  advective limit (the jet-free Courant number is about 0.08, and RK3 with
+  5th-order advection holds to about 1.4); its cause was not isolated. A
+  jet-free 180 s run at s16 and smdiv 0.1 was stable.
 
 smdiv is a WRF namelist value (default 0.1). Raising it damps the acoustic
 divergence more strongly every substep. It is not word-identical and changes
@@ -405,8 +410,11 @@ turbulence **more energetic**:
 | dt 0.15, s10, smdiv 0.2 | 0.0161 (+26%) | 0.00455 (+46%) | 0.0770 (+17%) | 2.74e-4 (+125%) | 0.0206 (+69%) |
 
 dt 0.2 / s12 / smdiv 0.3 blows up in this 600 s run even though this case
-has no jet (winds of about 4 m/s): the 180 s probes were too short to see
-it. So dt 0.2 s at 10 m is not usable with or without a jet.
+has no jet (winds of about 4 m/s). It is one run, and it changed both the
+sound steps (dtau at the 0.0167 s edge) and smdiv, so it does not show that
+dt 0.2 itself is unusable. It does show that 180 s probes can miss a late
+blow-up, so the settings recommended below were rerun for 900 s (see
+"Long runs").
 
 So **smdiv 0.2 and Kessler are accuracy-neutral** (inside the noise floor in every
 statistic), but **raising dt is not**. It is stable, the mean profiles stay
@@ -421,6 +429,22 @@ are applied once per large step. That was not isolated here; it is the
 next thing to study before any dt above 0.075 s is used for flux or
 variance work.
 
+### Long runs
+
+The 180 s probes can miss a late blow-up, so the three recommended settings
+were rerun in the urban suite with the 52 m/s jet, obstacles and Thompson
+for 720 s each (the probe stops there because it skips radiation and the
+12-min radiation output goes stale):
+
+| dt (s) | sound steps | smdiv | Courant at the jet | 720 s |
+|---|---|---|---|---|
+| 0.125 | 8 | 0.2 | 0.66 | stable, w_max 2.3 m/s |
+| 0.15 | 10 | 0.2 | 0.79 | stable, w_max 2.2 m/s |
+| 0.175 | 12 | 0.3 | 0.92 | stable, w_max 2.3 m/s |
+
+An hour-long run on the real d04 tree is still the check to do before
+relying on any of them.
+
 ## Levers, ranked
 
 "Word-identical" means the default path stays byte-identical in fast, strict
@@ -428,13 +452,13 @@ and exact numerics. Every lever that is not word-identical must be opt-in.
 
 | # | lever | estimated d04/tree speed-up | accuracy / word identity | effort |
 |---|---|---|---|---|
-| 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | **Done (2026-12-03): correct-mode FQ17, `rhs_ph_specified_x_fourth`, on by default.** The cause was WRF's rhs_ph skipping x columns 2/nx-3 on forced domains. dt 0.1/s6 is then a config change. **Extended (2026-12-03):** the remaining interior limit is divergence damping; with `smdiv` 0.2-0.3, dt 0.125/s8 to 0.175/s12 is stable (1.56x modelled to 2.01x measured on d04). Not word-identical (a config value); accuracy in "Accuracy of the dt levers" | done (config) |
-| 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **1.35-1.55x on top of lever 1** (2.7-3.1x against the campaign) | Changes results; opt-in. The upper atmosphere comes from d03 | L, 4-5 PRs; see "Design: a partial-depth LES nest". Needs etac about 0.7 on the whole tree for a 2-3 km interface |
+| 1 | Fix the nest-boundary instability so the jet-limited interior dt applies: dt 0.1/s6, or dt 0.125/s8 | **1.33x** (0.1/s6) to **1.56x** (0.125/s8) | **Done (2026-12-03): correct-mode FQ17, `rhs_ph_specified_x_fourth`, on by default.** The cause was WRF's rhs_ph skipping x columns 2/nx-3 on forced domains. dt 0.1/s6 is then a config change. **Extended (2026-12-03):** the remaining interior limit is divergence damping; with `smdiv` 0.2-0.3, dt 0.125/s8 to 0.175/s12 is stable in the 64x64 suite, the WK82 domain and the nest harness (1.56x modelled to 2.01x measured d04 cost); not yet run on the real d04 tree. Not word-identical (a config value); accuracy in "Accuracy of the dt levers" | done (config) |
+| 2 | Partial-depth LES nest: run d04 only to a few km, below the jet, inside the 40 m parent | **about 1.4x on top of lever 1** (about 2.8x against the campaign) | Changes results; opt-in. The upper atmosphere comes from d03 | L, 4-5 PRs; see "Design: a partial-depth LES nest". Needs etac about 0.7 on the whole tree for a 2-3 km interface |
 | 3 | Cheaper microphysics in the LES leaf (Kessler or a warm-rain scheme; fewer advected scalars) | Kessler measured at **1.32x** on CUDA and **1.62x** on Metal | Changes results; it is a configuration choice. Each advected scalar costs about 2.2 ms per step (advection, PD, diffusion). **Measured:** on the mostly cloud-free suite Kessler differs from Thompson by 0.1-0.6% pointwise and 0.0-0.1% in sigma_w/sigma_theta at 120 s | S (config) |
 | 4 | Diffusion metric cache: compute rho = (1+qv)/alt, rdzw and zx/zy once per step, stored as quotients, instead of in every smag2d kernel at every point | **None measured (2026-12-03).** A rho cache prototype left the smag group at 36.5 ms; the kernels are not bandwidth- or divide-bound | Also not word-identical as prototyped: `smag2d_tke_faces` reads `alt` at k=0 for the surface flux | **dropped** |
 | 5 | Domain split across cards (`[devices] count = 2`) | about **1.7-1.9x** on d04 with two cards (estimate; one halo swap per step on a 3 M-cell leaf) | **Broken with obstacles (2026-12-03):** sequential ranks fail with a shape mismatch (a slab attaches the full-domain faces) and threaded ranks segfault; the `[tiles]` streamed path fails the same way. Both are now **refused by name** with `obstacle_opt` (#1032) | M-L: slab-local face attach, then a byte-identity test against one card |
 | 6 | Metal `mynn_surface_column` anomaly | **1.03x** on Metal only | Word-identical if it is a launch-shape or occupancy fix | S-M: root cause unknown |
-| 7 | Batch `wrf_smag_vd_s` (10 launches to 2, multi-row like `flux_s_multi`) | **1.02x measured**: `vd_s` 3.19 to 0.99 ms, step 91.2 to 89.3 ms | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu (`smag2d_vd_s_multi.cu`) so the smag2d.cu pins do not move | PR #1046, on by default (`WOOF_SMAG_VD_MULTI=0` restores one launch per row) |
+| 7 | Batch `wrf_smag_vd_s` (10 launches to 2, multi-row like `flux_s_multi`) | **1.02x measured**: `vd_s` 3.19 to 0.99 ms, step 91.2 to 89.3 ms | Word-identical by construction (same per-point arithmetic). It goes in a new composed .cu (`smag2d_vd_s_multi.cu`) so the smag2d.cu pins do not move | PR #1046 (open when this was written): on by default once merged, `WOOF_SMAG_VD_MULTI=0` restores one launch per row |
 | 8 | Level-parallel w-phi solve (`WOOF_ACOUSTIC_KPAR=1`, existing) | about **1.01x** (saves about 1 ms) | Not word-identical on CUDA; stays opt-in | none (exists) |
 | 9 | Wider or narrower smag thread blocks | none measured (`_TPB` 32 or 64 against 128) | Word-identical | none |
 | 10 | CUDA graphs, fused launches, fewer syncs | **under 1%** on d04 (GPU-bound); up to about 10% on d01/d02, which are 1.6% of the tree | Word-identical | M; not worth it here |
@@ -507,18 +531,19 @@ with 16 sound steps over 180 s and blows up at 0.3 s with 24 ("What limits
 dt"), but dt 0.2 / s12 / smdiv 0.3 blew up in a 600 s jet-free run
 ("Accuracy of the dt levers"). So 0.2 s is an optimistic planning figure
 that needs its own stability work. At the 0.175 s that is measured stable,
-the band's gain is only the level count (about 1.35x). Estimated wall time per
-simulated hour of d04:
+the band's gain is only the level count. Estimated wall time per simulated
+hour of d04, from the measured d04 steps (90.1 ms at s6, 104.6 ms at s12, so
+about 74.1 ms fixed plus 1.60 ms per substep), with the band at 72% of
+that:
 
 | d04 | ms/step | steps/h | s per simulated h | vs campaign |
 |---|---|---|---|---|
-| full depth, dt 0.075, s6 (campaign) | 92.0 | 48,000 | 4,416 | 1.00x |
-| full depth, dt 0.175, s12, smdiv 0.3 (best measured) | 106.8 | 20,571 | 2,197 | 2.01x |
-| 3 km interface, dt 0.175, s12 | 79.3 | 20,571 | 1,632 | 2.71x |
-| 3 km interface, dt 0.2, s12 (stability unproven) | 79.3 | 18,000 | 1,428 | 3.09x |
+| full depth, dt 0.075, s6 (campaign) | 90.1 | 48,000 | 4,325 | 1.00x |
+| full depth, dt 0.175, s12, smdiv 0.3 | 104.6 | 20,571 | 2,151 | 2.01x |
+| 3 km interface, dt 0.175, s12 | 75.3 | 20,571 | 1,549 | 2.79x |
 
 So on top of the dt levers the partial-depth nest is worth another
-1.35-1.55x on d04, not the 2-2.5x estimated before the dt work, because most
+about 1.4x on d04, not the 2-2.5x estimated before the dt work, because most
 of the dt part of that estimate is now available to a full-depth leaf too.
 
 ### What exists
@@ -547,8 +572,10 @@ one-way band). It is configured with a `[[domain]] partial_nest` table.
    - Effort: M, about one PR, mostly launcher plumbing plus a refusal change.
 2. **Interface height and etac.** The interface must be a pure-pressure level
    strictly above etac. With WRF's default etac 0.2 that means above about
-   11 km, which removes the gain. A 2-3 km interface needs etac of about 0.7
-   on the whole tree (the parent d03 shares the coordinate). That is a valid
+   11 km, which removes the gain. With a 20 km top (p_top about 55 hPa) a
+   3 km interface sits near eta 0.68 and a 2 km one near 0.78, so they
+   need etac of about 0.7 and 0.8 respectively, strictly above the
+   interface's eta, on the whole tree (the parent d03 shares the coordinate). That is a valid
    WRF setting (hybrid_opt 2, etac up to 1 - small), but over steep terrain
    it pulls pressure-coordinate levels close to the ground, so check the
    d03 terrain first. Effort: S (configuration plus a refusal message that
@@ -631,13 +658,16 @@ not worth its accuracy campaign; use the cheaper scheme instead.
      d04, 1.67x on the tree) or **dt 0.175, ns 12, smdiv 0.3** (2.01x /
      1.82x). dt 0.125 / ns 8 / smdiv 0.2 is the conservative choice
      (1.56x / 1.48x);
-   - keep the parent's own dt within its limits when the ratio is 4 (the
-     40 m parent fails at 0.6 s): use `parent_time_step_ratio` 2-3 or a
-     smaller parent dt;
+   - keep the parent's own dt within its limits: at ratio 4 the 40 m
+     parent fails at 0.6 s. Ratio 2 (parent 0.3-0.35 s, 6 sound steps) was
+     tested and is stable; ratio 3 was not. Give the parent the same smdiv
+     as the child;
+   - none of these settings has been run on the real d04 tree (terrain,
+     lateral boundaries, two-way feedback); do a short d04 run first;
    - `mp_physics = 1` (Kessler) in the leaf for a dry or nearly dry case,
      or `0` when fully dry (1.32x CUDA, 1.62x Metal, under 1% difference on
      the suite).
-4. Give LES leaves a partial-depth nest (lever 2, 1.35-1.55x more) only after
+4. Give LES leaves a partial-depth nest (lever 2, about 1.4x more) only after
    the etac question is settled on the target terrain.
 5. `[devices]` and `[tiles]` are refused with `obstacle_opt` (#1032). Making
    them work needs slab-local obstacle faces.
