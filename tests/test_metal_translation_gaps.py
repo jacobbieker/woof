@@ -363,18 +363,18 @@ def test_struct_field_array_of_pointers(cp):
 
 _POINTER_ARRAY_FIELD_GROUP = r'''
 struct Tab2 { int n; const float *part[2], scale; };
-struct Tail { int n; const float* tail[]; };
-extern "C" __global__ void pointer_array_field_group(const Tab2* tp, const Tail* tl, float* out) {
+extern "C" __global__ void pointer_array_field_group(const Tab2* tp, float* out) {
     const Tab2 t = *tp;
     int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]) + (float)tl->n;
+    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]);
 }
 '''
 
 
 def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
     """``const float *part[2], scale;``: the space qualifies part alone, not the shared decl-specifier
-    (which would qualify ``scale`` too); a flexible array of pointers (``tail[]``) is qualified as well."""
+    (which would qualify ``scale`` too).  (A flexible array member, ``T* f[]``, is qualified the same way, but
+    MSL has no flexible array members, so no such unit compiles on Metal.)"""
     import ctypes
 
     class Tab2(ctypes.Structure):
@@ -384,9 +384,8 @@ def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
     da, db, out = cp.asarray(a), cp.asarray(b), cp.zeros(32, dtype=cp.float32)
     t = Tab2(32, (ctypes.c_void_p * 2)(da.data.ptr, db.data.ptr), 0.5)
     dt = cp.asarray(np.frombuffer(bytes(t), dtype=np.uint8))
-    tail = cp.asarray(np.array([7, 0, 0, 0], dtype=np.int32))
-    cp.RawKernel(_POINTER_ARRAY_FIELD_GROUP, "pointer_array_field_group")((1,), (32,), (dt, tail, out))
-    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b) + np.float32(7)).tobytes()
+    cp.RawKernel(_POINTER_ARRAY_FIELD_GROUP, "pointer_array_field_group")((1,), (32,), (dt, out))
+    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b)).tobytes()
 
 
 _FAST_TRIG_RINT = r'''
