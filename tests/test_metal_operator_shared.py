@@ -38,6 +38,7 @@ extern "C" __global__ void tape_ops(const float* x, float* out, float* rec, int 
 
 
 def test_operators_become_named_functions_and_the_array_moves_into_the_kernel():
+    pytest.importorskip("clang.cindex")
     from woof.backend import translate as T
     msl = T.translate(_SOURCE, unit="operator_shared").msl
     body = msl.split("// ---- translated unit: operator_shared", 1)[1]
