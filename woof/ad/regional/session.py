@@ -116,6 +116,24 @@ def _loaders_untouched() -> bool:
     return True
 
 
+def refuse_on_metal():
+    """FU-13a: refuse the regional adjoint on the MLX/Metal backend, by name, before any work starts.
+
+    Its derivative kernels, tape and checkpoint spill have not been ported or gated on Metal (the facade has
+    no ``cupy.cuda.alloc``, and the AD units need translator work), so it neither runs nor falls back to
+    CUDA/CPU there.  This is the one place the refusal lives: delete this function and its call sites
+    (``attach``, ``Adjoint.__init__``, ``door.sensitivity``, ``cli.adjoint_test``) when the Metal gates pass.
+    CUDA is unaffected (an unproven card only warns)."""
+    from woof import backend
+    if backend.requested() == "mlx":
+        from woof.ad.regional.recorder import RefusedKernel
+        raise RefusedKernel(
+            "the regional adjoint (woof sensitivity / woof adjoint-test / woof.ad.regional) is not yet gated on "
+            "Metal (WOOF_BACKEND=mlx): its derivative kernels and tape have no Metal port and checks, so it is "
+            "refused rather than run unchecked or fall back to CUDA/CPU. Run it on a CUDA card (Linux, "
+            "WOOF_BACKEND=cuda); it is tracked as FU-13.")
+
+
 def attach(*, allow_unproven_arch: bool = False):
     """Attach the recorder to the engine's launch observer and seams (once per process).
 
@@ -128,6 +146,7 @@ def attach(*, allow_unproven_arch: bool = False):
     ``allow_unproven_arch=True`` runs them anyway, and its checks are then this
     card's own proof).  A later call returns the recorder already attached.
     """
+    refuse_on_metal()
     from woof import wrf_exact
     from woof.ad.kernels import WRF_EXACT_REFUSAL
     from woof.ad.regional.recorder import RefusedKernel
@@ -274,6 +293,7 @@ class Adjoint:
                  sgs_k="exact", eddy_viscosity="exact", filter6="exact", lowpass="exact", damping="exact",
                  tke: str = "allow", cloud_water: str = "allow", rain_water: str = "refuse",
                  allow_unproven_arch: bool = False):
+        refuse_on_metal()
         from woof.ad.regional import les
         if held_radiation not in HELD_RADIATION:
             raise ValueError(f"held_radiation must be one of {HELD_RADIATION}, not {held_radiation!r}")

@@ -121,6 +121,8 @@ def sensitivity(case: str, steps: int, measure: str, *, slots: int | None = None
     A large-eddy case also needs the ``les`` family proven on this card; it is
     refused by name before it is built otherwise.
     """
+    from woof.ad.regional import session as _session
+    _session.refuse_on_metal()
     from woof.ad.regional.suite import HELD_SWITCHES
     unknown = sorted(set(held) - set(HELD_SWITCHES))
     if unknown:
