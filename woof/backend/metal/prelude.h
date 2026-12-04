@@ -427,6 +427,7 @@ static inline float __cosf(float a) { return metal::fast::cos(a); }
 static inline float __tanf(float a) { return metal::fast::tan(a); }
 static inline void __sincosf(float a, thread float* s, thread float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
 static inline void __sincosf(float a, device float* s, device float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+static inline void __sincosf(float a, threadgroup float* s, threadgroup float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
 // rsqrtf / __powf (1.1.6's keps, qnsesfc): MSL's rsqrt, and __powf as CUDA
 // documents it, exp2f(y * __log2f(x)), on fast:: approximations.  Known
 // deltas, as __expf above.

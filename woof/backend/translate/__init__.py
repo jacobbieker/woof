@@ -595,12 +595,23 @@ def _indirection_kind(t):
     return "ptr" if k == "POINTER" else "ref" if k in ("LVALUEREFERENCE", "RVALUEREFERENCE") else None
 
 
+_ARRAY_KINDS = ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY")
+
+
 def _pointer_array_field(t) -> bool:
-    """``T* f[N]`` (or ``T* f[N][M]``): a fixed array whose elements are pointers."""
+    """``T* f[N]``, ``T* f[N][M]`` or ``T* f[]``: an array whose elements are pointers."""
     c = t.get_canonical()
-    while c.kind.name in ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY"):
+    if c.kind.name not in _ARRAY_KINDS:
+        return False
+    while c.kind.name in _ARRAY_KINDS:
         c = c.element_type.get_canonical()
-    return c.kind.name == "POINTER" and t.get_canonical().kind.name != "POINTER"
+    return c.kind.name == "POINTER"
+
+
+def _space_qualified_field(t) -> bool:
+    """A field whose declaration carries an address space: a pointer, or an array of pointers."""
+    from woof.backend.translate.spaces import _indirection
+    return _indirection(t) == "ptr" or _pointer_array_field(t)
 
 
 def _binary32_of_decimal(text: str):
@@ -3306,9 +3317,10 @@ class _Rewriter:
             if c.kind == K.FIELD_DECL:
                 groups.setdefault(c.extent.start.offset, []).append(c)
         for fields in groups.values():
-            kinds = {(_indirection(f.type), self._field_space(f) if _indirection(f.type) == "ptr" else None)
+            # an array of pointers is qualified as a pointer is (`const float *part[2], scale;`)
+            kinds = {(_space_qualified_field(f.type), self._field_space(f) if _space_qualified_field(f.type) else None)
                      for f in fields}
-            if (len(fields) > 1 and len(kinds) > 1 and any(k[0] == "ptr" for k in kinds)
+            if (len(fields) > 1 and len(kinds) > 1 and any(k[0] for k in kinds)
                     and self._split_field_group(fields)):
                 seen.add(fields[0].extent.start.offset)
         from woof.backend.translate.spaces import _is_table
@@ -3326,7 +3338,7 @@ class _Rewriter:
                                        f"__woof_addr_table<{tspace} {elem}*> ")
                     seen.add(c.extent.start.offset)
                     continue
-            if c.kind == K.FIELD_DECL and (_indirection(c.type) == "ptr" or _pointer_array_field(c.type)):
+            if c.kind == K.FIELD_DECL and _space_qualified_field(c.type):
                 # `T *a, *b;` declares two fields from one decl-specifier;
                 # `const R* kminor[2];` (gfs_rrtmgp's GasTab): an array of
                 # pointers takes the space its elements would as fields
@@ -3390,7 +3402,7 @@ class _Rewriter:
         if len(commas) != len(fields) - 1:
             return False
         def prefix(f):
-            return f"{self._field_space(f)} " if _indirection(f.type) == "ptr" else ""
+            return f"{self._field_space(f)} " if _space_qualified_field(f.type) else ""
 
         def spelled(f):
             # inserted text is not respelled: the element type as the
