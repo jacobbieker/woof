@@ -17,7 +17,8 @@ Metal backend translates exactly the text and options CUDA compiles.
   ulp in 775 of 6000 points; the Noah-MP equilibrium soil moisture (the Newton iteration of find_eq_smc, on
   ``pow``) stays within 2 ulp of CUDA's.
 * ``test_fast_rrtmgp_within_binary32_reach_of_the_fortran``: GfsRadiationFast (gfs_rrtmgp_fast.cu) on the
-  112-column ccpp-physics oracle, with test_gfs_radiation's binary32 bounds.  (GfsRadiation, gfs_rrtmgp.cu,
+  112-column ccpp-physics oracle, with test_gfs_radiation's binary32 bounds, in a child process in fast
+  numerics (GfsRadiationFast refuses strict).  (GfsRadiation, gfs_rrtmgp.cu,
   is test_gfs_radiation's own.)
 
 Rewrite the receipt on a CUDA host: ``python tests/test_gfs_v17_metal.py --write-receipt``.
@@ -271,9 +272,9 @@ def test_strict_units_match_the_cuda_receipt():
             assert _ulps(out[k], words[k]) <= ulps, k
 
 
-@pytest.mark.gpu
-@requires_gpu
-def test_fast_rrtmgp_within_binary32_reach_of_the_fortran():
+def fast_rrtmgp_check():
+    """GfsRadiationFast on the oracle columns; raises AssertionError past the binary32 bounds.  Fast numerics
+    only (GfsRadiationFast refuses strict), so the test runs it in a child process."""
     from woof.core import gfs_radiation_fast as grf
     from woof.core import gfs_radiation_fix as grfix
     o = dict(np.load(ORACLE))
@@ -298,6 +299,19 @@ def test_fast_rrtmgp_within_binary32_reach_of_the_fortran():
     assert np.max(np.abs(g["htrlw"].T - o["ref_htrlw"])) * 86400 < 0.01
     assert np.max(np.abs(g["htrsw"].T - o["ref_htrsw"])) * 86400 < 0.01
     np.testing.assert_array_equal(g["icsdlw"], o["ref_icsdlw"])
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_fast_rrtmgp_within_binary32_reach_of_the_fortran():
+    import os
+    import subprocess
+    env = {**os.environ, "GPUWM_NUMERICS": "fast", "PYTHONPATH": os.pathsep.join(
+        [str(Path(__file__).resolve().parents[1])] + [p for p in [os.environ.get("PYTHONPATH")] if p])}
+    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--fast-rrtmgp"], env=env,
+                          capture_output=True, text=True, timeout=1800)
+    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-4000:]
+    assert "fast rrtmgp ok" in proc.stdout
 
 
 if __name__ == "__main__" and "--write-receipt" in sys.argv:  # pragma: no cover
@@ -328,3 +342,11 @@ if __name__ == "__main__" and "--write-receipt" in sys.argv:  # pragma: no cover
         indent=1) + "\n")
     np.savez_compressed(RECEIPT.with_suffix(".pow.npz"), **{k: flat[k] for k in POW_ULPS})
     print("wrote", RECEIPT)
+
+
+if __name__ == "__main__" and "--fast-rrtmgp" in sys.argv:  # the child of the fast test
+    import woof  # noqa: F401
+    from woof import numerics
+    assert not numerics.is_strict()
+    fast_rrtmgp_check()
+    print("fast rrtmgp ok")
