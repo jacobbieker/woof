@@ -93,6 +93,8 @@ CHEM_CHANGED_VALUES = {
     "photdt": 30.0,
     # The opt-in so2so4 cloud threshold (WRF's qc > 0 at 0).
     "so2so4_qc_threshold": 1e-6,
+    # The inventory temporal profiles off (default "edgar").
+    "inventory_temporal_profiles": "none",
 }
 
 

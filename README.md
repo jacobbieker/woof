@@ -314,6 +314,17 @@ Notes on the 1.1.7 sync:
   and zarr), icechunk, rapidgzip or google-crc32c would switch it back on,
   which is why the environments set it. Details:
   [docs/install.md](docs/install.md), "Free-threaded Pixi environments".
+- **Inventory temporal profiles.** The annual anthropogenic inventory
+  (EDGAR v8.1) is scaled by month, day of week and hour of the local day
+  (`inventory_temporal_profiles = "edgar"`, the default whenever an annual
+  inventory emits; `"none"` restores the constant annual mean). The profiles
+  are EDGAR's published ones (Crippa et al. 2020) reduced to ten sector groups
+  in three latitude bands and mixed per species by its sector shares, since
+  EDGAR's TOTALS grids carry no sector; the annual total is kept exactly.
+  Local time is UTC + round(lon/15) h (`"edgar_solar"`: lon/15 h); civil time
+  zones, daylight saving, per-country profiles and the cell's own sector mix
+  are not modelled
+  ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
 - **WRF-Chem gas and aerosol chemistry,** each piece held word for word to
   WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
   gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
@@ -326,7 +337,7 @@ Notes on the 1.1.7 sync:
   `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
   when `chem_sources` names no inventory. Inventory frames are averaged over
   each model cell's footprint when the cell is larger than half an
-  inventory cell (annual means, no time profile; plan:
+  inventory cell (plan:
   [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
