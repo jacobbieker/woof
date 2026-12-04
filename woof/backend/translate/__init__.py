@@ -999,6 +999,10 @@ class _Rewriter:
                 self._folded.add(self.span(init[-1]))
         if init and self.retain and _is_float(cursor.type):
             self._fold_f32s_initialiser(init[-1])
+        elif init and _is_float(cursor.type) and any(_is_double(n.type) for n in init[-1].walk_preorder()):
+            # a binary32 constant from binary64 operands (`constexpr float g = (float)(9.80616)`): f64's
+            # arithmetic and narrowing are not constexpr, so it folds to its binary32 word, as NVRTC does
+            self._fold_f32s_initialiser(init[-1])
 
     def _fold_f32s_initialiser(self, init) -> bool:
         """f32s arithmetic (and its conversion from an integer) is not
