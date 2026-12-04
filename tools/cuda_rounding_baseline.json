@@ -4117,7 +4117,7 @@
    },
    {
     "file": "woof/core/kernels/obstacle_heat.cu",
-    "sha256": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73"
+    "sha256": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c"
    },
    {
     "file": "woof/core/kernels/oml.cu",
@@ -4566,6 +4566,10 @@
    {
     "file": "woof/core/kernels/smag2d_uv_faces.cu",
     "sha256": "dc9828ca72bc7c7b6acb02b382c7326f33fd3f9eb16ab365e7f3e19a400dabfd"
+   },
+   {
+    "file": "woof/core/kernels/smag2d_vd_s_multi.cu",
+    "sha256": "a33ebcdbc48b05c45fd8e1ed6ddb6177d5b7a669fa14869702b7f4909d3b9692"
    },
    {
     "file": "woof/core/kernels/smag2d_wfaces.cu",
@@ -5487,7 +5491,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "30ddcbd19c40582d2549b23ec4873b15aee7af54f66f05f6ec881dae527a0a02"
+    "sha256": "441086d191355fc91b7c0b34374deafd4c58066b8fbe74e04ff669b884b700bb"
    },
    {
     "file": "woof/core/etanew.py",
@@ -5571,11 +5575,11 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "37357698b55282f36009ec21c3612a4d383f9bb1a37b245145cf295ae5e4c791"
+    "sha256": "f9b7e92b5943b58a60051e9cf5b089bb99c66a4b6960b396725e8f3d4e12298e"
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "8a7deb40c8cd08214b992c877adc2960a16537cb46642ff13e120c7a4ff72b8b"
+    "sha256": "e41a780ae66e9a16a4da086fd2e31b2872c0c4f398909c0cea8b5622839b798b"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -5715,7 +5719,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "0ce91781fde1bd15503988cbe4b15e44dbd955f70f3863f62fa0996260c1b0fc"
+    "sha256": "b099b17c5a2673d3a2ca6fb0452b0666df6d51b105af94837c28b10065e1719e"
    },
    {
     "file": "woof/core/refl.py",
@@ -20290,15 +20294,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "dfdaed79821a1c22d2d7a4c5ecaaa53408d840462f3c7adc3bc1fe844c120e09",
+    "sha256": "9c2d741823caca47a437373cb01411cefc25563a52b74e6cd6f092419466e53c",
     "sites": {
-     "100": 28
+     "100": 42
     }
    },
    "native_differences": {
-    "sha256": "c27ad9090985a330c138d555b1abc8dfed47163b4038a19b0a86d6eb309615bf",
+    "sha256": "d865cf611e388c041ba0597d4b00e7b4bd9d686ab7cf9a106596704b822515b2",
     "sites": {
-     "100": 11
+     "100": 16
     }
    },
    "native_errors": {},
@@ -20318,7 +20322,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c63a7ae0b1a47c285b91dceab62507a26b80a9ff87e5615914d7e2eee0f1e458"
+   "source_sha256": "ab32bf02cf0e6237e073b99250d536b50034c0b5b5e5f0c6fe78fbccb6cea4cb"
   },
   "kernels:oml": {
    "assessment": "static_diagnostic_only",
@@ -23454,6 +23458,61 @@
     ]
    },
    "source_sha256": "80504d4b46f9808e6764c8b18550aedfb642ccd5ba1f7d6e61706e04ff9607f1"
+  },
+  "kernels:smag2d_vd_s_multi": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "5f3db317c00fa0fc5d12b5e1b9b77cf3bff2204a573e3125be409ae75e27611a",
+    "sites": {
+     "100": 480
+    }
+   },
+   "native_differences": {
+    "sha256": "58ac3027ab958bcb814f85cf2432619b9c151fa369d4e4cf438031fce8d4e42e",
+    "sites": {
+     "100": 172
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--prec-div=true",
+     "--prec-sqrt=true",
+     "-DGPUWM_WRF_EXACT_C_DIFFUSION=1",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--prec-div=true",
+     "--prec-sqrt=true",
+     "-DGPUWM_WRF_EXACT_C_DIFFUSION=1",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "c6f932e9138cc6bbe9875dc792b51c882f1d9accc1ca33c5e9912fec682b246a"
   },
   "kernels:smag2d_wfaces": {
    "assessment": "static_diagnostic_only",
