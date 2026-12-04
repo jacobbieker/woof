@@ -43,7 +43,20 @@ attribute, nothing is imported, allocated or launched.
 The ground is not an obstacle (the surface layer or the LES surface owns it);
 the idealised cases (``woof.verify.cases.hex_obstacles``) ask for the same
 wall law on the lowest layer with ``ground_wall=True``.  Scalars are not
-masked and buildings exchange no heat or moisture (phase 1's limitations).
+masked and buildings exchange no moisture; heat only with
+``obstacle_heat_opt = 1`` (HEAT below).
+
+HEAT.  With ``obstacle_heat_opt = 1`` the facades (a solid neighbour across
+an edge, same layer; area over volume ``dvEdge / areaCell``) and roofs (a
+solid layer below; ``1 / dz``) of each fluid cell exchange sensible heat at
+fixed temperatures through WRF BEP+BEM's ``flux_wall`` and ``flux_flat``
+(``kernels/obstacle_heat.cu``, ``obstacle_heat_mesh``), and each RK stage
+subtracts ``(1 + Rv/Rd qv) sum(sf A/V) / (zz cp)`` from the coupled
+``rho_zz theta_m`` tendency after its dynamics and physics.  The flux laws
+keep BEP's own cp (1004, its wall-coefficient cap and roof flux); the
+tendency divides by MPAS's (1004.5), so the air's heat is MPAS's.  This is
+the 0.05% of the two constants, as on the WRF route, which also mixes BEP's
+and WRF's.
 """
 from __future__ import annotations
 
@@ -123,6 +136,11 @@ extern "C" __global__ void hex_obstacle_wfaces_f32(
 '''
 
 
+#: The heat-exchange keys (woof.config.OBSTACLE_HEAT_RUN_DEFAULTS), carried
+#: in settings, receipts and checkpoint identities only when the heat is on.
+HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature")
+
+
 @dataclass(frozen=True)
 class ObstacleSettings:
     """The run's obstacle switches: phase 1's keys, phase 1's defaults."""
@@ -132,6 +150,9 @@ class ObstacleSettings:
     obstacle_relax_factor: float = DEFAULTS["obstacle_relax_factor"]
     obstacle_drag_coefficient: float = DEFAULTS["obstacle_drag_coefficient"]
     obstacle_wall_z0: float = DEFAULTS["obstacle_wall_z0"]
+    obstacle_heat_opt: int = 0
+    obstacle_wall_temperature: float = 0.0
+    obstacle_roof_temperature: float = 0.0
 
     def __post_init__(self):
         s = float(self.obstacle_solid_fraction)
@@ -142,13 +163,25 @@ class ObstacleSettings:
             value = float(getattr(self, name))
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f"{name} {value!r} must be finite and positive")
+        # The WRF route's refusals, word for word (opt in {0, 1}; both
+        # temperatures in range when on; none set when off).
+        from types import SimpleNamespace
+
+        from woof.config import _validate_obstacle_heat
+        _validate_obstacle_heat(SimpleNamespace(
+            obstacle_opt=1, **{key: getattr(self, key) for key in HEAT_KEYS}))
 
     def as_dict(self) -> dict:
-        return dict(obstacle_opt=1, obstacle_file=str(self.obstacle_file),
-                    obstacle_solid_fraction=float(self.obstacle_solid_fraction),
-                    obstacle_relax_factor=float(self.obstacle_relax_factor),
-                    obstacle_drag_coefficient=float(self.obstacle_drag_coefficient),
-                    obstacle_wall_z0=float(self.obstacle_wall_z0))
+        out = dict(obstacle_opt=1, obstacle_file=str(self.obstacle_file),
+                   obstacle_solid_fraction=float(self.obstacle_solid_fraction),
+                   obstacle_relax_factor=float(self.obstacle_relax_factor),
+                   obstacle_drag_coefficient=float(self.obstacle_drag_coefficient),
+                   obstacle_wall_z0=float(self.obstacle_wall_z0))
+        if self.obstacle_heat_opt:
+            out.update(obstacle_heat_opt=int(self.obstacle_heat_opt),
+                       obstacle_wall_temperature=float(self.obstacle_wall_temperature),
+                       obstacle_roof_temperature=float(self.obstacle_roof_temperature))
+        return out
 
 
 @dataclass
@@ -238,15 +271,14 @@ def preflight_product(settings: dict, mesh) -> None:
                         source=f"--obstacle-file {str(path)!r}")
 
 
-def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
-                       ground_wall: bool = False):
-    """Host face coefficients.
+def _solid_layers(mesh: HostMesh, morph, settings: ObstacleSettings):
+    """The product on the mesh's cells and its solid layers.
 
-    Returns ``(edges, wfaces, receipt)``; ``edges`` is ``(flat k*nEdges+e,
-    a, b)`` and ``wfaces`` ``(flat k*nCells+c, a, b)``, only faces with
-    ``a > 0`` or ``b > 0``.
+    Returns ``(morph, verified, z_w, dz, valid, phi, solid)``: ``phi`` the
+    layer fractions (zero off the valid cells), ``solid`` where ``phi``
+    reaches ``obstacle_solid_fraction``.
     """
-    nc, ne = mesh.n_cells, mesh.n_edges
+    nc = mesh.n_cells
     own = nc if mesh.n_product_cells is None else int(mesh.n_product_cells)
     if tuple(morph.shape) not in ((1, nc), (1, own)):
         raise ValueError(f"the buildings product is {tuple(morph.shape)}; this mesh "
@@ -266,6 +298,20 @@ def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
         phi[k] = morph.solid_fraction(z_w[k][None], z_w[k + 1][None])[0]
     phi = np.clip(phi * valid[None], 0.0, 1.0)
     solid = phi >= float(settings.obstacle_solid_fraction)
+    return morph, verified, z_w, dz, valid, phi, solid
+
+
+def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
+                       ground_wall: bool = False):
+    """Host face coefficients.
+
+    Returns ``(edges, wfaces, receipt)``; ``edges`` is ``(flat k*nEdges+e,
+    a, b)`` and ``wfaces`` ``(flat k*nCells+c, a, b)``, only faces with
+    ``a > 0`` or ``b > 0``.
+    """
+    nc, ne = mesh.n_cells, mesh.n_edges
+    morph, verified, z_w, dz, valid, phi, solid = _solid_layers(mesh, morph, settings)
+    nlev = z_w.shape[0] - 1
     volume = (phi * dz).sum(axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
         share = np.where(volume[None] > 0, phi / volume[None], 0.0)
@@ -377,6 +423,95 @@ def build_coefficients(mesh: HostMesh, morph, settings: ObstacleSettings, *,
 
 
 @dataclass
+class HeatCells:
+    """Host list of heated (layer, cell)s, flat ``k * nCells + c``.
+
+    ``ts`` and ``aov`` are ``(n, maxEdges + 1)``: slot ``s < maxEdges`` the
+    facade across the cell's ``s``-th edge, the last slot the roof below;
+    ``ts`` in K (0: no surface there), ``aov`` the surface's area over the
+    cell layer's volume (1/m).  Idealised cases may rewrite ``ts`` per face
+    (heat one wall) before :func:`attach` uploads it.
+    """
+
+    cell: np.ndarray
+    ts: np.ndarray
+    aov: np.ndarray
+    dz: np.ndarray
+    receipt: dict
+
+
+def build_heat_cells(mesh: HostMesh, morph, settings: ObstacleSettings) -> HeatCells:
+    """The fluid layers with a solid cell across an edge (a facade, area
+    ``dvEdge dz``) or directly below (a roof, area ``areaCell``).
+
+    The ground, ceilings under overhangs and porous cells' sub-grid facades
+    exchange nothing (the WRF route's v1 rules).  Facades take
+    ``obstacle_wall_temperature``, roofs ``obstacle_roof_temperature``.
+    """
+    _, _, _, dz, valid, _, solid = _solid_layers(mesh, morph, settings)
+    nc = mesh.n_cells
+    nlev = dz.shape[0]
+    coe = np.asarray(mesh.cells_on_edge, np.int64)
+    eoc = np.asarray(mesh.edges_on_cell, np.int64)
+    neoc = np.asarray(mesh.n_edges_on_cell, np.int64)
+    max_edges = eoc.shape[1]
+    slot_used = np.arange(max_edges)[None, :] < neoc[:, None]
+    slot_edge = np.where(slot_used, eoc, 0)
+    other = np.where(coe[slot_edge, 0] == np.arange(nc)[:, None],
+                     coe[slot_edge, 1], coe[slot_edge, 0])
+    other_ok = slot_used & (other >= 0) & (other < nc)
+    other = np.where(other_ok, other, 0)
+    facade_aov = np.where(other_ok, np.asarray(mesh.dv_edge, np.float64)[slot_edge]
+                          / np.asarray(mesh.area_cell, np.float64)[:, None], 0.0)
+    facade = solid[:, other] & other_ok[None] & ~solid[:, :, None]     # (nlev, nc, maxEdges)
+    roof = np.zeros((nlev, nc), bool)
+    roof[1:] = solid[:-1] & ~solid[1:]
+    hit = facade.any(axis=2) | roof
+    k, c = np.nonzero(hit)
+    cell = (k * nc + c).astype(np.int64)
+    faces = np.concatenate([facade[k, c], roof[k, c][:, None]], axis=1)
+    temperature = np.array([settings.obstacle_wall_temperature] * max_edges
+                           + [settings.obstacle_roof_temperature], np.float64)
+    ts = np.where(faces, temperature[None], 0.0).astype(np.float32)
+    layer = dz[k, c]
+    with np.errstate(divide="ignore"):
+        roof_aov = np.where(roof[k, c], 1.0 / layer, 0.0)
+    aov = np.where(faces, np.concatenate([facade_aov[c], roof_aov[:, None]], axis=1),
+                   0.0).astype(np.float32)
+    area = np.asarray(mesh.area_cell, np.float64)
+    facade_area = float((facade[k, c] * np.asarray(mesh.dv_edge, np.float64)[slot_edge[c]]
+                         * layer[:, None]).sum())
+    receipt = dict(
+        heated_cells=int(cell.size), facade_faces=int(faces[:, :-1].sum()),
+        roof_faces=int(faces[:, -1].sum()), facade_area_m2=facade_area,
+        roof_area_m2=float((roof[k, c] * area[c]).sum()),
+        wall_temperature_k=float(settings.obstacle_wall_temperature),
+        roof_temperature_k=float(settings.obstacle_roof_temperature),
+        levels=[int(k.min()), int(k.max())] if cell.size else [])
+    return HeatCells(cell=cell.astype(np.int32), ts=ts, aov=aov,
+                     dz=layer.astype(np.float32), receipt=receipt)
+
+
+@dataclass
+class HexHeat:
+    """Device heated-cell lists for ``obstacle_heat_mesh``."""
+
+    cell: object
+    ts: object
+    aov: object
+    dz: object
+    count: int
+    nslot: int
+    z0: float
+    #: the qv row of the scalar block, or -1 on a dry run (theta_m = theta)
+    qv_index: int
+    #: optional (count, nslot) device buffer the kernel writes each face's
+    #: flux into (W m-2, positive into the surface); None in forecasts.
+    flux_out: object = None
+    launches: int = 0
+
+
+@dataclass
 class HexObstacles:
     """Device face lists and the mesh tables the two kernels read."""
 
@@ -391,6 +526,8 @@ class HexObstacles:
     receipt: dict = field(default_factory=dict)
     #: host launch calls; a captured subcycle graph replays them uncounted.
     launches: int = 0
+    #: obstacle_heat_opt = 1's heated cells (HexHeat), else None.
+    heat: object = None
 
     def _kernel(self, name):
         return self.cache.raw_kernel(name, _CUDA_SOURCE, module_key="hexcore.obstacles")
@@ -419,6 +556,30 @@ class HexObstacles:
              self.n_edges_on_cell, self.edges_on_cell, self.ke_weight,
              normal_velocity, w, rho_w, tend_rw))
         self.launches += 1
+
+    def apply_heat(self, tend_rt, state, diag, zz, *, dt):
+        """The obstacle surfaces' sensible heat onto the stage's coupled
+        ``rho_zz theta_m`` tendency (``state`` the stage's prognostic state,
+        ``diag`` its diagnostics: ``theta_m``, ``exner``, ``normal_velocity``)."""
+        heat = self.heat
+        if heat is None or heat.count == 0:
+            return
+        from woof.core.obstacles import _heat_module
+        from .cuda_gwdo_v841 import CP_F32
+        from .cuda_physics_v841 import RV_OVER_RD_F32
+
+        nlev, ne, nc, max_edges = self.shape
+        qv = state.scalars[heat.qv_index] if heat.qv_index >= 0 else diag.theta_m
+        _heat_module().get_function("obstacle_heat_mesh")(
+            ((heat.count + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
+                np.int32(heat.count), np.int32(heat.nslot), np.int32(nc), np.int32(ne),
+                np.int32(max_edges), np.int32(heat.qv_index >= 0), np.float32(dt),
+                np.float32(heat.z0), RV_OVER_RD_F32, CP_F32,
+                heat.cell, heat.ts, heat.aov, heat.dz, self.edges_on_cell,
+                self.n_edges_on_cell, self.ke_weight, diag.normal_velocity,
+                diag.theta_m, qv, diag.exner, state.rho, zz, tend_rt,
+                0 if heat.flux_out is None else heat.flux_out))
+        heat.launches += 1
 
 
 def host_mesh_from_driver(driver) -> HostMesh:
@@ -482,7 +643,16 @@ def checkpoint_identity(driver) -> dict | None:
     attached = getattr(driver, "obstacles", None)
     if attached is None:
         return None
-    return {key: attached.receipt.get(key) for key in IDENTITY_KEYS}
+    return {key: attached.receipt.get(key) for key in _identity_keys(attached.receipt)}
+
+
+def _identity_keys(identity) -> tuple:
+    """IDENTITY_KEYS, plus HEAT_KEYS when the heat is on (an off run's
+    identity, and every checkpoint written before the heat existed, keep
+    the keys they had)."""
+    if identity and identity.get("obstacle_heat_opt"):
+        return IDENTITY_KEYS + HEAT_KEYS
+    return IDENTITY_KEYS
 
 
 def check_restart_identity(driver, carried) -> None:
@@ -501,7 +671,7 @@ def check_restart_identity(driver, carried) -> None:
     def describe(identity):
         if identity is None:
             return "obstacles off"
-        return ", ".join(f"{k}={identity.get(k)!r}" for k in IDENTITY_KEYS[1:])
+        return ", ".join(f"{k}={identity.get(k)!r}" for k in _identity_keys(identity)[1:])
     raise ConfigurationRefusal(
         "obstacle_opt", 0 if run is None else 1,
         f"the checkpoint was written with {describe(carried)} and this run has {describe(run)}; "
@@ -559,6 +729,19 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
     if edges[0].size + wfaces[0].size == 0:
         driver.obstacles = None
         return receipt
+    heat_cells = None
+    if settings.obstacle_heat_opt:
+        from .cuda_driver import CudaDryDycoreDriver
+        if (type(driver)._advance_dynamics_subcycle_v841
+                is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841
+                and not getattr(type(driver), "obstacles_heat_subcycle", False)):
+            # A dycore with its own stage loop may carry the momentum terms (obstacles_subcycle) but not the
+            # heat hook, which sits in the shared loop's theta tendency; one that runs the shared loop
+            # declares obstacles_heat_subcycle.
+            raise ValueError(f"obstacle_heat_opt: the {type(driver).__name__} dycore runs its own RK stage loop, "
+                             "which does not carry the obstacle heat; run the MPAS-A dycore")
+        heat_cells = build_heat_cells(mesh, morph, settings)
+        receipt["heat"] = heat_cells.receipt
     cp = driver.cp
     eoc = np.ascontiguousarray(mesh.edges_on_cell, np.int32)
     neoc = np.ascontiguousarray(mesh.n_edges_on_cell, np.int32)
@@ -578,9 +761,36 @@ def attach(driver, settings: ObstacleSettings, morph=None, *, ground_wall=False,
         ke_weight=cp.asarray(np.ascontiguousarray(weight, np.float32)),
         shape=(nlev, mesh.n_edges, mesh.n_cells, int(eoc.shape[1])),
         cache=driver.cache, receipt=receipt)
+    if heat_cells is not None and heat_cells.cell.size:
+        driver.obstacles.heat = HexHeat(
+            cell=cp.asarray(heat_cells.cell), ts=cp.asarray(heat_cells.ts),
+            aov=cp.asarray(heat_cells.aov), dz=cp.asarray(heat_cells.dz),
+            count=int(heat_cells.cell.size), nslot=int(heat_cells.ts.shape[1]),
+            z0=float(settings.obstacle_wall_z0), qv_index=_qv_index(driver))
     return receipt
 
 
-__all__ = ["DEFAULTS", "HexObstacles", "HostMesh", "ObstacleSettings", "attach",
+def _qv_index(driver) -> int:
+    """The qv row of the run's scalar block, -1 on a dry run (whose theta_m
+    is theta).  The WOOF-physics configs name their rows; a moist dycore-only
+    run (``config_moist_physics`` on the regional runtime's one-species block)
+    holds qv in row 0, the row its moist coefficients read
+    (cuda_regional_forecast_v841.moist_coefficients)."""
+    from .config_v841 import V841MpasColumnPhysicsConfig
+
+    config = driver.config
+    if not isinstance(config, V841MpasColumnPhysicsConfig):
+        return 0 if bool(getattr(config, "config_moist_physics", False)) else -1
+    from .arwen_les import model_row
+
+    names = tuple(model_row(config).names())
+    if "qv" not in names:
+        raise ValueError("obstacle_heat_opt: the run's scalar block carries no qv to separate theta "
+                         "from theta_m")
+    return names.index("qv")
+
+
+__all__ = ["DEFAULTS", "HEAT_KEYS", "HeatCells", "HexHeat", "HexObstacles", "HostMesh",
+           "ObstacleSettings", "attach", "build_heat_cells",
            "IDENTITY_KEYS", "build_coefficients", "check_mesh_identity", "check_restart_identity",
            "checkpoint_identity", "host_mesh_from_driver", "preflight_product", "refuse_driver"]

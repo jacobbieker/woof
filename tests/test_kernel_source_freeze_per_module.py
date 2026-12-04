@@ -317,7 +317,10 @@ BASELINE_PINNED: dict[str, str] = {
     # The opt-in obstacle heat exchange (obstacle_heat_opt = 1, woof's own):
     # a new unit, BEP+BEM's flux_wall/flux_flat word for word against a
     # gfortran oracle (tests/test_obstacle_heat.py); off, never loaded.
-    "obstacle_heat": "42f83b386f04675a8d92ef37f90aafbbbfca75af584bf7a10c96ce8ca47c2a73",
+    # Re-pinned for obstacle_heat_mesh, the same flux laws on the hex mesh
+    # (tests/test_hex_obstacle_heat.py: every face's word equals the probe's,
+    # the air gains what the surfaces give); the WRF-route kernels unchanged.
+    "obstacle_heat": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c",
     # e677dccb6: active table edits multiply binary64 values on the GPU,
     # round once to REAL, and reject non-positive crop roughness.
     "physics_params":

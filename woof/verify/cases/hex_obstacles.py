@@ -30,6 +30,8 @@ from pathlib import Path
 import numpy as np
 
 H = 20.0
+#: MPAS cp (7 Rd / 2), the heat kernel's CP_F32.
+CP_DRY = 1004.5
 U_REF = 5.0
 #: Constant-flow-rate drive relaxation time (s), as phase 1.
 DRIVE_TAU_S = 10.0
@@ -491,15 +493,90 @@ def run_cube(*, level=4, zoom=1.0, minutes=15.0, average_minutes=6.0, dt=0.1,
                 state_sha256=_state_sha256(driver))
 
 
+#: run_canyon's heatable walls: the facade a street cell sees to its west
+#: (the upstream bar's lee face) or east (the downstream bar's windward face).
+HEX_HEAT_WALLS = {"leeward": (-1,), "windward": (1,), "walls": (-1, 1)}
+
+
+def heat_walls(driver, mesh, heat: str, delta_t: float):
+    """Hold the ``heat`` walls of the attached obstacles ``delta_t`` K above
+    the air beside them (its initial temperature) and switch every other
+    surface (the other wall, the roofs) off; returns the heated cells' Exner
+    function (host, float64) and gives the kernel a flux buffer."""
+    cp = driver.cp
+    obs = driver.obstacles
+    heat_cells = obs.heat
+    nlev, _, nc, max_edges = obs.shape
+    a = mesh.arrays
+    lon = np.asarray(a["lonCell"], np.float64)
+    coe = np.asarray(a["cellsOnEdge"], np.int64)
+    eoc = cp.asnumpy(obs.edges_on_cell).astype(np.int64)
+    flat = cp.asnumpy(heat_cells.cell).astype(np.int64)
+    c = flat % nc
+    atm = driver.atmosphere
+    theta = cp.asnumpy(atm.saved.theta_m).astype(np.float64).ravel()[flat]
+    exner = cp.asnumpy(atm.saved.exner).astype(np.float64).ravel()[flat]
+    ts = cp.asnumpy(heat_cells.ts)
+    out = np.zeros_like(ts)
+    for s in range(max_edges):
+        on = ts[:, s] > 0
+        edge = eoc[c, s]
+        other = np.where(coe[edge, 0] == c, coe[edge, 1], coe[edge, 0])
+        side = np.sign(np.angle(np.exp(1j * (lon[np.clip(other, 0, None)] - lon[c]))))
+        pick = on & np.isin(side, HEX_HEAT_WALLS[heat])
+        out[pick, s] = (theta[pick] * exner[pick] + delta_t).astype(np.float32)
+    heat_cells.ts = cp.asarray(out)
+    heat_cells.flux_out = cp.zeros(out.shape, cp.float32)
+    return exner
+
+
+def _theta_content(driver, mesh, z_w) -> float:
+    """The domain's mass-weighted potential temperature (K kg): rho_d =
+    rho_zz zz on each cell layer (dry: theta_m = theta)."""
+    cp = driver.cp
+    atm = driver.atmosphere
+    volume = (np.diff(np.asarray(z_w, np.float64)).reshape(-1, 1)
+              * np.asarray(mesh.arrays["areaCell"], np.float64)[None])
+    zz = cp.asnumpy(atm.vertical.zz).astype(np.float64)
+    return float((cp.asnumpy(atm.state.rho_theta).astype(np.float64) * zz * volume).sum())
+
+
+def _surface_theta_watts(driver, mesh) -> float:
+    """The surfaces' heat into the air at the kernel's last stage (theta
+    units, W): -sum(sf A), A = aov times the cell layer's volume."""
+    cp = driver.cp
+    obs = driver.obstacles
+    heat_cells = obs.heat
+    nc = obs.shape[2]
+    flat = cp.asnumpy(heat_cells.cell).astype(np.int64)
+    area = np.asarray(mesh.arrays["areaCell"], np.float64)[flat % nc]
+    volume = area * cp.asnumpy(heat_cells.dz).astype(np.float64)
+    sf = cp.asnumpy(heat_cells.flux_out).astype(np.float64)
+    aov = cp.asnumpy(heat_cells.aov).astype(np.float64)
+    return float(-(sf * aov * volume[:, None]).sum())
+
+
 def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                sub_steps=8, nz=40, aspect=1.0, radius=RADIUS, balanced=True,
-               vertical_mixing=True, lat_extent=88.0, report=None) -> dict:
+               vertical_mixing=True, lat_extent=88.0, report=None,
+               heat: str | None = None, delta_t: float = 10.0) -> dict:
     """The street canyon; metrics as obstacle_canyon (vortices, floor/roof
     wind, vortex centre) from the equatorial band.  The bars run to |lat| <
     ``lat_extent``; bars that stop at 60 degrees leave the street open at both
     ends and the air takes the way round (a uniform -0.2 U(2H) back-flow, no
     vortex, at 2.7 m and at 1.3 m), so the default runs them almost pole to
-    pole, the closed analogue of phase 1's periodic 2-D canyon."""
+    pole, the closed analogue of phase 1's periodic 2-D canyon.
+
+    ``heat`` (``"leeward"``, ``"windward"`` or ``"walls"``) turns on
+    obstacle_heat_opt = 1 with those walls ``delta_t`` K above the air
+    beside them, as obstacle_canyon does on the WRF route, and adds
+    ``wall_flux_w_m2`` (real heat, hc (T_s - T), mean over the heated faces
+    and the averaging window), ``canyon_theta_rise`` (K, street cells below
+    the roofs in the band) and the budget: ``budget_air_j`` (cp times the
+    change of the domain's theta content), ``budget_surface_j`` (the
+    surfaces' heat in the same units: each dynamics subcycle's last RK
+    stage's power times that subcycle's step, summed over the steps) and
+    ``budget_closure`` their ratio."""
     import time
 
     from woof.hex import obstacles as hex_obstacles
@@ -507,9 +584,32 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     height = aspect * H
     mesh, driver, frames = build(level, zoom, nz=nz, ztop=5 * height, dt=dt, sub_steps=sub_steps,
                                  radius=radius, balanced=balanced)
-    receipt = hex_obstacles.attach(driver, hex_obstacles.ObstacleSettings(),
+    settings = hex_obstacles.ObstacleSettings()
+    if heat is not None:
+        # The settings need both temperatures; heat_walls then holds only
+        # the named walls, at the air's own temperature plus delta_t.
+        settings = hex_obstacles.ObstacleSettings(obstacle_heat_opt=1, obstacle_wall_temperature=300.0,
+                                                  obstacle_roof_temperature=300.0)
+    receipt = hex_obstacles.attach(driver, settings,
                                    canyon_morphology(mesh, height=height, lat_extent=lat_extent),
                                    ground_wall=True)
+    if heat is not None:
+        exner = heat_walls(driver, mesh, heat, delta_t)
+        content0 = _theta_content(driver, mesh, frames["z_w"])
+        theta0 = driver.cp.asnumpy(driver.atmosphere.saved.theta_m).astype(np.float64)
+        surface = 0.0
+        flux_sum = 0.0
+        # Each dynamics subcycle's last RK stage advances the state with that stage's tendency over the
+        # subcycle's step: record every launch's surface power and step, and integrate the last stage of each.
+        launches = []
+        apply_heat = driver.obstacles.apply_heat
+
+        def recorded_heat(*args, dt, **kwargs):
+            apply_heat(*args, dt=dt, **kwargs)
+            launches.append((_surface_theta_watts(driver, mesh), float(dt)))
+
+        driver.obstacles.apply_heat = recorded_heat
+        split = int(driver.config.config_dynamics_split_steps)
     drive = Drive(driver, mesh, frames, dt=dt, height=height)
     if vertical_mixing:
         drive.enable_vertical_mixing(mesh, frames, dt=dt)
@@ -536,6 +636,17 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     for step in range(n_total):
         driver.atmosphere = driver.step_device().atmosphere
         drive(driver)
+        if heat is not None:
+            stages = len(launches) // split
+            if stages * split != len(launches) or stages == 0:
+                raise RuntimeError(f"{len(launches)} heat launches in a step of {split} dynamics subcycles")
+            surface += sum(power * step_dt for power, step_dt in launches[stages - 1::stages])
+            launches.clear()
+            if step in sampled:
+                sf = cp.asnumpy(driver.obstacles.heat.flux_out).astype(np.float64)
+                on = cp.asnumpy(driver.obstacles.heat.ts) > 0
+                # Real heat: -pi sf = hc (T_s - T), W m-2 per surface.
+                flux_sum += float((-sf * exner[:, None])[on].mean())
         if step in sampled:
             u = cp.asnumpy(driver.atmosphere.saved.normal_velocity).astype(np.float64)
             east = cell_winds(u, slot, pinv)[:, street, 0]
@@ -555,8 +666,18 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     column = u_bins[in_canyon, centre_col]
     vortices = int(np.count_nonzero(np.diff(np.sign(column)) != 0))
     roof = int(np.argmin(np.abs(z_mass - height)))
+    heated = {}
+    if heat is not None:
+        air = float(CP_DRY) * (_theta_content(driver, mesh, z_w) - content0)
+        theta = cp.asnumpy(driver.atmosphere.saved.theta_m).astype(np.float64)
+        below = np.flatnonzero(z_mass < height)
+        heated = dict(heat=heat, delta_t=delta_t, wall_flux_w_m2=flux_sum / max(len(sampled), 1),
+                      canyon_theta_rise=float((theta - theta0)[np.ix_(below, street)].mean()),
+                      budget_air_j=air, budget_surface_j=surface,
+                      budget_closure=air / surface if surface else float("nan"))
     return dict(vortex_x=float((ix + 0.5) / nbins) if vortices else None,
                 vortex_z=float(z_mass[kz] / height) if vortices else None,
+                vortex_psi=float(-sub[kz, ix] / (ref * height)) if vortices else None, **heated,
                 floor_u=float(u_bins[0, centre_col] / ref), roof_u=float(u_bins[roof, centre_col] / ref),
                 vortices=vortices,
                 centre_u=(column / ref).tolist(), u_ref=ref, cells=int(lat.size),
@@ -576,5 +697,5 @@ def _state_sha256(driver) -> str:
     return h.hexdigest()
 
 
-__all__ = ["CUBE_GATES", "Drive", "build", "canyon_morphology", "cube_morphology",
-           "run_canyon", "run_cube", "sphere_mesh"]
+__all__ = ["CUBE_GATES", "Drive", "HEX_HEAT_WALLS", "build", "canyon_morphology", "cube_morphology",
+           "heat_walls", "run_canyon", "run_cube", "sphere_mesh"]

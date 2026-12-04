@@ -314,6 +314,17 @@ Notes on the 1.1.7 sync:
   and zarr), icechunk, rapidgzip or google-crc32c would switch it back on,
   which is why the environments set it. Details:
   [docs/install.md](docs/install.md), "Free-threaded Pixi environments".
+- **Inventory temporal profiles.** The annual anthropogenic inventory
+  (EDGAR v8.1) is scaled by month, day of week and hour of the local day
+  (`inventory_temporal_profiles = "edgar"`, the default whenever an annual
+  inventory emits; `"none"` restores the constant annual mean). The profiles
+  are EDGAR's published ones (Crippa et al. 2020) reduced to ten sector groups
+  in three latitude bands and mixed per species by its sector shares, since
+  EDGAR's TOTALS grids carry no sector; the annual total is kept exactly.
+  Local time is UTC + round(lon/15) h (`"edgar_solar"`: lon/15 h); civil time
+  zones, daylight saving, per-country profiles and the cell's own sector mix
+  are not modelled
+  ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
 - **WRF-Chem gas and aerosol chemistry,** each piece held word for word to
   WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
   gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
@@ -326,7 +337,7 @@ Notes on the 1.1.7 sync:
   `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
   when `chem_sources` names no inventory. Inventory frames are averaged over
   each model cell's footprint when the cell is larger than half an
-  inventory cell (annual means, no time profile; plan:
+  inventory cell (plan:
   [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
@@ -350,8 +361,12 @@ Notes on the 1.1.7 sync:
   ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
   Wildfire smoke (`chem_sets = "smoke"`) takes NOAA's global daily GBBEPx
   fire emissions by default (public, no account; Freitas plume rise on its
-  daily mean fire power, diurnal cycle in local solar time); `rave-3km`
-  (North America, hourly) is the alternative.
+  daily mean fire power, diurnal cycle in local solar time):
+  `fire_emissions = gbbepx (default) | gfas (recommended; needs ADS key) |
+  rave-3km`, chosen with `chem_sources`. GFAS (CAMS, global daily since
+  2003) injects between its own plume bottom and top altitudes; its key
+  comes from `$ADS_API_KEY` or `~/.adsapirc`, never the repo. `rave-3km`
+  (North America, hourly) is the North American alternative.
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
@@ -1425,9 +1440,10 @@ Notes on the 1.1.7 sync:
   `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
   canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
   published vortex response. The hex (MPAS) dycore takes the same option
-  (momentum only) on the WOOF-physics route (`woof hex forecast
-  --obstacle-opt 1`, product from `woof buildings --hex-mesh`, global or
-  limited-area), on the Voronoi
+  on the WOOF-physics route (`woof hex forecast --obstacle-opt 1`, product
+  from `woof buildings --hex-mesh`, global or limited-area), with the heat
+  too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
+  80 W/m2 and a closed budget), on the Voronoi
   edges and w faces: a cube on a test sphere at 15 cells per H reattaches
   at 1.80 H. A real-data check over Manhattan places the model's
   buildings at their footprint heights (r = 0.99 at 25 m). In lower and
