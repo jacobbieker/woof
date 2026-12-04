@@ -641,6 +641,7 @@ class _Rewriter:
         self._implicit_needs, self._hoisted, self._global_keys = {}, {}, {}
         self._program_vars_done: set = set()
         self._rendered_regions: set = set()
+        self._this_rel: dict = {}
 
     # -- helpers
     def main_file(self, cursor) -> bool:
@@ -2300,7 +2301,7 @@ class _Rewriter:
         instance (an integer address is device memory; null takes device)."""
         plan = []
         for (start, end), spaces in self.spaces.cast_spaces.get(instance, {}).items():
-            if (start, end) in getattr(self, "_table_casts", ()):
+            if (start, end) in getattr(self, "_table_casts", ()) or (start, end) in getattr(self, "_this_casts", ()):
                 continue
             if len(spaces) > 1:
                 self.refuse_at(start, f"a pointer cast reads {' and '.join(sorted(spaces))} pointers")
@@ -2315,8 +2316,9 @@ class _Rewriter:
         (_space_inserts).  Casts the analysis never reached (struct
         methods) take their operand's space read without context."""
         self._table_casts = self._address_table_casts()
+        self._this_casts = self._this_relative_casts()
         multi = {usr for usr, inst in self.spaces.instances.items() if len(inst) > 1}
-        reached = set(self._table_casts)
+        reached = set(self._table_casts) | set(self._this_casts)
         for instance, casts in self.spaces.cast_spaces.items():
             reached.update(casts)
             if instance is None or instance[0] in multi:
@@ -2356,6 +2358,32 @@ class _Rewriter:
             at = self._cast_insert_at(*key)
             if at is not None:
                 self.edits.insert(at, f"{space} ", rank=-25_000)
+
+    def _this_relative_casts(self) -> set:
+        """Pointer casts of the object's own storage in a space-qualified
+        method (TCol's ``reinterpret_cast<T *>(raw + k * ...)``): each copy
+        names its object's space (_this_relative)."""
+        from woof.backend.translate.spaces import _CASTS, _indirection, _this_rooted
+        K = self.ci.CursorKind
+        done = set()
+        if not self.spaces.this_spaces:
+            return done
+        for node in self.tu.cursor.walk_preorder():
+            if node.kind.name not in _CASTS or node.kind == K.CXX_FUNCTIONAL_CAST_EXPR \
+                    or not self.main_file(node) or _indirection(node.type) != "ptr":
+                continue
+            key = (node.extent.start.offset, node.extent.end.offset)
+            usr = self._this_method_at(*key)
+            if usr is None:
+                continue
+            operand = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF)]
+            if not operand or not _this_rooted(operand[-1]):
+                continue
+            at = self._cast_insert_at(*key)
+            if at is not None:
+                done.add(key)
+                self._this_relative(usr, at, "space")
+        return done
 
     def refuse_at(self, offset, what):
         line = self.data[:offset].count(b"\n") + 1
@@ -2421,7 +2449,11 @@ class _Rewriter:
                     def variant(plan, space):
                         moved = [(a, f"{space} " if a == ret_at and t == "thread " else t) for a, t in plan]
                         return moved + [(at, f" {space}")]
+                    plan_spaces = ["thread"] * len(plans) + [space for _ in plans for space in this_spaces]
                     plans = plans + [variant(plan, space) for plan in plans for space in this_spaces]
+                    self._this_relative_return(usr, cursor)
+                else:
+                    plan_spaces = ["thread"] * len(plans)
                 if len(plans) == 1:
                     for at, text in plans[0]:
                         self.edits.insert(at, text, rank=-20_000)
@@ -2433,9 +2465,77 @@ class _Rewriter:
                     continue      # the same declaration reached twice
                 self._rendered_regions.add((start, end))
 
-                def render_all(render, plans=plans):
-                    return "\n".join(render([(at, -20_000, text) for at, text in plan]) for plan in plans)
+                def render_all(render, plans=plans, plan_spaces=plan_spaces, usr=usr):
+                    # the object's own storage (_this_relative) in each copy's object space
+                    return "\n".join(render([(at, -20_000, text) for at, text in plan] +
+                                             [(at, -20_000, self._this_relative_text(kind, space))
+                                              for at, kind in self._this_rel.get(usr, ())])
+                                      for plan, space in zip(plans, plan_spaces))
                 self.edits.region(start, end, render_all)
+
+    def _this_method_at(self, start, end):
+        """The space-qualified method (one with variants for objects in device
+        memory) whose body holds [start, end), or None."""
+        if not hasattr(self, "_this_methods"):
+            self._this_methods = []
+            for usr in self.spaces.this_spaces:
+                info = self.spaces.functions.get(usr)
+                if info is not None and info.cursor.is_definition():
+                    s, e = self.span(info.cursor)
+                    self._this_methods.append((s, e, usr))
+        best = None
+        for s, e, usr in self._this_methods:
+            if s <= start and end <= e and (best is None or s >= best[0]):
+                best = (s, e, usr)
+        return best[2] if best else None
+
+    def _this_relative(self, usr, at, kind):
+        """An insertion naming the object's space in a space-qualified method:
+        ``thread`` in the copy for a thread object, the object's space in
+        each qualified copy (TEMPO's TCol: ``reinterpret_cast<T *>(raw + ...)``
+        and the TSP view its conversion builds)."""
+        self._this_rel.setdefault(usr, []).append((at, kind))
+
+    def _this_relative_text(self, kind, space):
+        return f"{space} " if kind == "space" else f", {self.SPACE_INDEX[space]}"
+
+    def _this_relative_return(self, usr, cursor):
+        """A space-qualified method returning a space-generic struct by value
+        built over the object's own storage (TCol's ``operator TSP<T>()``):
+        its return type names the object's space."""
+        K = self.ci.CursorKind
+        from woof.backend.translate.spaces import _this_rooted
+        names = set(getattr(self, "generic_structs", ()))
+        if not cursor.is_definition() or not names:
+            return
+        toks = list(cursor.get_tokens())
+        name = next((i for i, t in enumerate(toks) if t.spelling == "operator" or t.spelling == cursor.spelling), None)
+        if name is None:
+            return
+        if cursor.kind == K.CONVERSION_FUNCTION:
+            head = name + 1                                 # operator S<T>()
+            limit = next((i for i in range(head, len(toks)) if toks[i].spelling == "("), len(toks))
+        else:
+            head, limit = 0, name
+        head = next((i for i in range(head, limit) if toks[i].spelling in names
+                     and i + 1 < limit and toks[i + 1].spelling == "<"), None)
+        if head is None:
+            return
+        close = self._closing_angle(toks, head + 1)
+        if close is None or close >= limit or not self._lacks_space_argument(toks, head + 1, close, toks[head].spelling):
+            return
+        returns = [r for r in cursor.walk_preorder() if r.kind == K.RETURN_STMT]
+        for r in returns:
+            value = next(r.get_children(), None)
+            while value is not None and value.kind == K.UNEXPOSED_EXPR and len(list(value.get_children())) == 1:
+                value = next(value.get_children())
+            args = [] if value is None else [c for c in value.get_children()
+                                             if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
+            if value is None or value.kind not in (K.CALL_EXPR, K.CXX_FUNCTIONAL_CAST_EXPR, K.UNEXPOSED_EXPR) \
+                    or not args or not _this_rooted(args[0]):
+                return
+        if returns:
+            self._this_relative(usr, toks[close].extent.start.offset, "index")
 
     def _method_qualifier_at(self, cursor):
         """After the parameter list's ')' (and a following ``const``)."""
@@ -2486,6 +2586,14 @@ class _Rewriter:
                     self.refuse(params[index], f"cannot place the address space of {name!r} parameter "
                                                f"{params[index].spelling!r} (spell it {name}<...>)")
                 plan.append((at, f", {self.SPACE_INDEX[space]}"))
+                if self.spaces.const_generic_ref(params[index].type):
+                    # `const S<...>& a` binds as the value `const S<..., space> a` (spaces.py)
+                    amp = next((t for t in params[index].get_tokens() if t.spelling == "&"), None)
+                    if amp is None:
+                        self.refuse(params[index], f"cannot find the '&' of {name!r} parameter "
+                                                   f"{params[index].spelling!r}")
+                    plan.append((amp.extent.start.offset, "/* "))
+                    plan.append((amp.extent.end.offset, " */"))
                 continue
             plan.append((params[index].extent.start.offset, f"{space} "))
         multi = len(self.spaces.instances.get(info.cursor.get_usr(), ())) > 1
@@ -2935,6 +3043,30 @@ class _Rewriter:
                 return None
         return None
 
+    def _lacks_space_argument(self, tokens, open_, close, name) -> bool:
+        """``name<...>`` between ``tokens[open_]`` and ``tokens[close]`` spells
+        every template argument of the space-generic struct but its ``__WS``
+        (``GArray<T>``, RRFS MYNN v6.1.1's ``MynnArray<float, 1>``): the
+        space argument is still to be added."""
+        arity = self.__dict__.setdefault("_generic_arity", {})
+        if name not in arity:
+            K = self.ci.CursorKind
+            kinds = (K.TEMPLATE_TYPE_PARAMETER, K.TEMPLATE_NON_TYPE_PARAMETER, K.TEMPLATE_TEMPLATE_PARAMETER)
+            arity[name] = next((len([c for c in t.get_children() if c.kind in kinds])
+                                for t in self.tu.cursor.walk_preorder()
+                                if t.kind == K.CLASS_TEMPLATE and t.spelling == name), None)
+        depth, count = 0, 1
+        for t in tokens[open_ + 1:close]:
+            if t.spelling in ("<", "(", "[", "{"):
+                depth += 1
+            elif t.spelling in (">", ")", "]", "}"):
+                depth -= 1
+            elif t.spelling == ">>":
+                depth -= 2
+            elif t.spelling == "," and depth == 0:
+                count += 1
+        return count == arity[name]
+
     def generic_struct(self, cursor):
         """A space-generic struct (spaces.py): ``template<..., int __WS = 0>``,
         its pointer field ``__woof_sptr<T, __WS>``, a method's reference or
@@ -3021,7 +3153,7 @@ class _Rewriter:
         names = set(getattr(self, "generic_structs", ()))
         if not names:
             return
-        from woof.backend.translate.spaces import _indirection
+        from woof.backend.translate.spaces import _indirection, _this_rooted
         done = set()
         for c in top:
             if c.kind in (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE, K.CXX_METHOD) and c.is_definition():
@@ -3047,18 +3179,101 @@ class _Rewriter:
                 if close is None or close + 1 >= len(toks) or toks[close + 1].spelling != after:
                     continue
                 at = toks[close].extent.start.offset
-                if at in done or any(t.spelling == "," for t in toks[lead + 2:close]):
+                if at in done or not self._lacks_space_argument(toks, lead + 1, close, toks[lead].spelling):
+                    continue
+                direct = [a for a in node.get_children()
+                          if a.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
+                key = (node.extent.start.offset, node.extent.end.offset)
+                owner = self._this_method_at(*key)
+                if owner is not None and direct and _this_rooted(direct[0]):
+                    # over the object's own storage (TCol's `TSP<T>(&(*this)[0], ...)`)
+                    done.add(at)
+                    self._this_relative(owner, at, "index")
                     continue
                 args = [a for a in node.walk_preorder() if a is not node
                         and a.extent.start.offset > toks[close + 1].extent.start.offset
                         and _indirection(a.type) == "ptr"]
+                if direct and direct[0].type.get_canonical().kind.name == "RECORD":
+                    args = []           # a struct converted, not a pointer inside it
                 if not args:
-                    continue
-                space = self.spaces.space(args[0], {}) or "device"
+                    # no pointer argument: a view converted from a struct
+                    # (TEMPO's `TSP<float>(TEMPO_COL(s, 16, l))`) takes the
+                    # data space of that struct; `S<T>(nullptr)` an arm of
+                    # a conditional takes its other arm's
+                    space = self._construction_gspace(node)
+                    if space is None:
+                        continue
+                else:
+                    space = self.spaces.space(args[0], {}) or "device"
                 if space == "null":
                     space = "device"
                 done.add(at)
                 self.edits.insert(at, f", {self.SPACE_INDEX[space]}", rank=-30_000)
+
+    def _function_env(self, fn) -> dict:
+        """A single-instance function's parameter and single-space local spaces."""
+        from woof.backend.translate.spaces import _indirection
+        info = self.spaces.functions.get(fn.get_usr())
+        if info is None and any(k == fn for k in getattr(self.spaces, "kernel_cursors", ())):
+            # a kernel: its pointer parameters are device memory (spaces.run)
+            instance = ()
+            env = {p.get_usr(): "device" for p in fn.get_children()
+                   if p.kind.name == "PARM_DECL" and _indirection(p.type) in ("ptr", "array")}
+        else:
+            instances = sorted(self.spaces.instances.get(fn.get_usr()) or ()) if info is not None else []
+            if info is None or len(instances) != 1:
+                return {}
+            instance = instances[0]
+            env = {parm.get_usr(): space for (_, parm, _), space in zip(info.slots, instance)}
+        for usr, taken in self.spaces.inst_var_spaces.get((fn.get_usr(), instance), {}).items():
+            if len(taken) == 1:
+                env.setdefault(usr, next(iter(taken)))
+        return env
+
+    def _construction_gspace(self, node):
+        """The data space of a pointer-less ``S<T>(x)`` construction read in
+        its function's (single) instance, or None."""
+        K = self.ci.CursorKind
+        # the enclosing function: libclang expressions carry no parent, so
+        # take the innermost function definition whose extent holds the node
+        if not hasattr(self, "_fn_extents"):
+            self._fn_extents = [(self.span(f.cursor), f.cursor) for f in self.spaces.functions.values()
+                                if f.cursor.is_definition()]
+            self._fn_extents += [(self.span(k), k) for k in getattr(self.spaces, "kernel_cursors", ())]
+        start, end = node.extent.start.offset, node.extent.end.offset
+        fn = None
+        for (s, e), c in self._fn_extents:
+            if s <= start and end <= e and (fn is None or s >= self.span(fn)[0]):
+                fn = c
+        if fn is None:
+            return None
+        env = self._function_env(fn)
+        space = self.spaces.gspace(node, env)
+        if space in self.SPACE_INDEX:
+            return space
+        # an arm of `c ? S<T>(x) : S<T>(nullptr)`: the other arm's space
+        for parent in fn.walk_preorder():
+            if parent.kind != K.CONDITIONAL_OPERATOR:
+                continue
+            arms = list(parent.get_children())[1:]
+            if len(arms) != 2 or not any(self._wraps(a, node) for a in arms):
+                continue
+            other = arms[1] if self._wraps(arms[0], node) else arms[0]
+            space = self.spaces.gspace(other, env)
+            return space if space in self.SPACE_INDEX else None
+        return None
+
+    def _wraps(self, e, node):
+        """Whether e is node through implicit wrappers."""
+        for _ in range(8):
+            if (e.extent.start.offset, e.extent.end.offset) == (node.extent.start.offset, node.extent.end.offset) \
+                    and e.kind == node.kind:
+                return True
+            kids = list(e.get_children())
+            if len(kids) != 1:
+                return False
+            e = kids[0]
+        return False
 
     def _generic_out_of_class_member(self, fn, names):
         """``template<class T> S2<T> S<T>::f() const {...}`` defined outside a
@@ -3094,7 +3309,7 @@ class _Rewriter:
         if head is None:
             return
         close = self._closing_angle(toks, head + 1)
-        if close is None or close >= name or any(t.spelling == "," for t in toks[head + 2:close]):
+        if close is None or close >= name or not self._lacks_space_argument(toks, head + 1, close, toks[head].spelling):
             return
         info = self.spaces.functions.get(fn.get_usr())
         instances = sorted(self.spaces.instances.get(fn.get_usr()) or ()) if info is not None else []
@@ -3103,6 +3318,11 @@ class _Rewriter:
         env = {}
         if info is not None and instances:
             env = {parm.get_usr(): space for (_, parm, _), space in zip(info.slots, instances[0])}
+            # ... and its locals' (RRFS MYNN v6.1.1's mynn_col_view builds `MynnArray<float,1> v;
+            # v.data = ...; return v;`)
+            for usr, taken in self.spaces.inst_var_spaces.get((fn.get_usr(), instances[0]), {}).items():
+                if len(taken) == 1:
+                    env.setdefault(usr, next(iter(taken)))
         spaces = set()
         for r in fn.walk_preorder():
             kids = list(r.get_children())
