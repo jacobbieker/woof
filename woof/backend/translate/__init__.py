@@ -595,6 +595,14 @@ def _indirection_kind(t):
     return "ptr" if k == "POINTER" else "ref" if k in ("LVALUEREFERENCE", "RVALUEREFERENCE") else None
 
 
+def _pointer_array_field(t) -> bool:
+    """``T* f[N]`` (or ``T* f[N][M]``): a fixed array whose elements are pointers."""
+    c = t.get_canonical()
+    while c.kind.name in ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY"):
+        c = c.element_type.get_canonical()
+    return c.kind.name == "POINTER" and t.get_canonical().kind.name != "POINTER"
+
+
 def _binary32_of_decimal(text: str):
     """The binary32 a C float literal names (round to nearest even, from
     the exact decimal), as a Python float; None when it is not finite."""
@@ -3318,8 +3326,10 @@ class _Rewriter:
                                        f"__woof_addr_table<{tspace} {elem}*> ")
                     seen.add(c.extent.start.offset)
                     continue
-            if c.kind == K.FIELD_DECL and _indirection(c.type) == "ptr":
-                # `T *a, *b;` declares two fields from one decl-specifier
+            if c.kind == K.FIELD_DECL and (_indirection(c.type) == "ptr" or _pointer_array_field(c.type)):
+                # `T *a, *b;` declares two fields from one decl-specifier;
+                # `const R* kminor[2];` (gfs_rrtmgp's GasTab): an array of
+                # pointers takes the space its elements would as fields
                 if c.extent.start.offset not in seen:
                     seen.add(c.extent.start.offset)
                     space = self._field_space(c)
