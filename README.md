@@ -359,6 +359,10 @@ Notes on the 1.1.7 sync:
   WRF), so chem runs without dust bins are refused. Icechunk stores name
   `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
   ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  Wildfire smoke (`chem_sets = "smoke"`) takes NOAA's global daily GBBEPx
+  fire emissions by default (public, no account; Freitas plume rise on its
+  daily mean fire power, diurnal cycle in local solar time); `rave-3km`
+  (North America, hourly) is the alternative.
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
@@ -862,7 +866,10 @@ Notes on the 1.1.7 sync:
   add in every stage's mass update. WRFPLUS 4.8.1 did not update its own
   `advance_mu_t` TL/AD, so this is the derivative of woof's primal, not a
   WRFPLUS 4.8.1 replay. Its float base matches the strict primal word for
-  word in both generations.
+  word in both generations. The 4D-Var receipts (L1 gate, OSSE, G3) are
+  recorded at both `wrf_471` and `wrf_481` (`WOOF_VAR4D_GENERATION`); both meet the
+  L1 tolerances against WRFDA 4.7.1 (that oracle lane is not re-pinned: WRFPLUS
+  4.8.1's own TL/AD mismatches its forward).
   The 4.8.1 diffusion changes R2 and R3 are in. Under diff_opt 1, the v
   row of the horizontal mixing now carries the mass term, as u already did.
   Under km_opt 5 (SMS-3DTKE), three fixes apply: the downward free-atmosphere
