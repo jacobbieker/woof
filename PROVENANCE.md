@@ -223,7 +223,7 @@ bytes are outside the numerical oracle.
     and 1 other site(s)
   - `--std=c++17` `--use_fast_math` -- `woof/hex/waves.py:486`
     (cp.RawModule), and 1 other site(s)
-  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1390`
+  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1387`
     (cp.RawModule), and 1 other site(s)
   - `-std=c++17` `--fmad=false` `--ftz=false` --
     `woof/core/thompson_fork.py:123` (compiler.compile_using_nvrtc), and 1
@@ -249,7 +249,7 @@ bytes are outside the numerical oracle.
     architecture at run time -- `woof/core/gfs_surface_f32.py:122`
     (cp.RawModule)
   - `-std=c++17` `--maxrregcount=112` --
-    `woof/core/kernels/__init__.py:1362` (cp.RawModule)
+    `woof/core/kernels/__init__.py:1359` (cp.RawModule)
   - a target flag built from the device architecture at run time a target
     flag built from the device architecture at run time --
     `woof/hex/mpasphys/surface_update_v842.py:152`
