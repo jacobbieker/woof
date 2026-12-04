@@ -27,6 +27,13 @@ releases and is kept as upstream wrote it.
   intent (`rh > 80 && !saturation`), the fork's behaviour before the 1.2.0
   sync. `afwa_ptype` takes a `cloud_top_intent` argument; the hex AFWA
   diagnostics pass 0 (WRF's reading).
+- Upstream 1.2.x features on Metal: the facade gains `a.data + n`,
+  `ndarray(memptr=a.data)`, `degrees`/`radians`, `median` and
+  `random.default_rng` (hex compiled AD engine, eddy sponge, GFS v17 AD
+  check gates); the df64 error-free transforms are `__woof_df_*` (they
+  collided with 1.2.1's df32 cores); the stored-hat smag pair stays off
+  while a recording adjoint observes; hex rank processes refuse by name
+  off Linux instead of an `AttributeError`.
 
 - Smagorinsky scalar vertical diffusion: `wrf_smag_vd_s_multi` does up to
   eight rows per launch with the row-independent K/density averages and rdz
