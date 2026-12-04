@@ -170,13 +170,17 @@ def fpvsx(t: float) -> float:
     return w * pvl + (1.0 - w) * pvi
 
 
-def fpvs_table() -> np.ndarray:
+def fpvs_table(tb=None) -> np.ndarray:
+    """gpvs's record (c1xpvs, c2xpvs, tbpvs).  ``tb``: the 7,501 table words to use; by default fpvsx
+    through the host C library, which is glibc's words only on a glibc host (macOS's pow/exp round 21
+    of them the other way).  NoahmpGFS passes the device-built, SHA-256-checked words instead."""
     nx = 7501
     xmin, xmax = 180.0, 330.0
     xinc = (xmax - xmin) / (nx - 1)
     c2 = 1.0 / xinc
     c1 = 1.0 - xmin * c2
-    tb = np.array([fpvsx(xmin + (j - 1) * xinc) for j in range(1, nx + 1)], dtype=np.float64)
+    if tb is None:
+        tb = np.array([fpvsx(xmin + (j - 1) * xinc) for j in range(1, nx + 1)], dtype=np.float64)
     rec = np.zeros(1, np.dtype([("c1", np.float64), ("c2", np.float64), ("tb", np.float64, (nx,))], align=True))
     rec["c1"], rec["c2"], rec["tb"] = c1, c2, tb
     return rec

@@ -4528,13 +4528,13 @@ VENDOR_LIBM64 = HERE / "vendor_libm64.cuh"
 #: (facade/_ops.py; WOOF_STRICT_POWF=cuda selects the opt-in instead)
 STRICT_POWF = HERE / "strict_powf.cuh"
 F64CR = HERE.parents[1] / "core" / "kernels" / "f64cr.cuh"
-_VENDOR_CALL = re.compile(r"\b(exp|log|log10|sin|cos|tan|atan|pow|atan2|hypot|log2|expm1|tanh|tgammaf?|lgamma|log1pf?|cbrtf?|erfc?)\s*\(")
+_VENDOR_CALL = re.compile(r"\b(exp|log|log10|sin|cos|tan|atan|pow|atan2|hypot|log2|expm1|tanh|tgammaf?|lgamma|log1pf?|cbrtf?|erfc?|acos|asin)\s*\(")
 CR_CBRT = HERE.parents[1] / "core" / "kernels" / "cr_cbrt_flt64.cuh"
 #: binary64 functions the df64 prelude provides (f64_df64_bind.h): under
 #: f64="df64" the vendored libm keeps only its other entry points
 DF64_NATIVE = ("exp", "expm1", "log", "log2", "log10", "log1p", "pow", "sin", "cos", "tan",
                "atan", "atan2", "tanh", "hypot")
-_VENDOR_CALL_DF64 = re.compile(r"\b(tgammaf?|lgamma|log1pf|cbrtf|erfc?)\s*\(")
+_VENDOR_CALL_DF64 = re.compile(r"\b(tgammaf?|lgamma|log1pf|cbrtf|erfc?|acos|asin)\s*\(")
 
 
 def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
