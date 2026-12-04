@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -60,6 +61,9 @@ def test_persistent_arena_cap_and_release_policy(monkeypatch):
     assert pool._should_release_fast_arena_after_step(True, 327681, 55) is False
 
     # 15 km 4-rank L55 (>20M cell-levels): capped persistent 2048 MiB arena, NO per-step thrashing!
+    # The cap scales with free VRAM when a device answers (any card with > 8 GiB free reads the 6 GiB
+    # ceiling, and the Metal backend's cupy answers too), so the floor is read with no device visible.
+    monkeypatch.setitem(sys.modules, "cupy", None)
     assert pool._persistent_fast_arena_cap_bytes(True, 655361, 55) == 2048 * 1024 * 1024
     assert pool._should_release_fast_arena_after_step(True, 655361, 55) is False
 

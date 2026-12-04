@@ -115,6 +115,9 @@ def _pins_stat_signature() -> tuple | None:
                     sig_parts.append((item, _hash_path(hex_root / item[8:])))
             elif item.startswith("py:"):
                 mod_name, qual = item[3:].split(":", 1)
+                # (WOOF) PINS.json names the engine's modules (pins.engine_spelling); import WOOF's.
+                if mod_name == "gpuwm" or mod_name.startswith("gpuwm."):
+                    mod_name = "woof" + mod_name[len("gpuwm"):]
                 obj = _importlib.import_module(mod_name)
                 for part in qual.split("."):
                     obj = getattr(obj, part)

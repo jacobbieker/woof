@@ -874,8 +874,11 @@ def test_no_shipped_data_file_is_swallowed_by_gitignore() -> None:
                     "spring; the gate runs in every real checkout")
     import subprocess
 
-    candidates = sorted(_files_on_disk()
-                        | _files_on_disk(COMPANION_PACKAGE_ROOT, REPO_ROOT))
+    # The externalized tables never ship (pinned above), and a staged dev
+    # copy of one is ignored on purpose so it cannot show up as dirt.
+    candidates = sorted((_files_on_disk()
+                         | _files_on_disk(COMPANION_PACKAGE_ROOT, REPO_ROOT))
+                        - _EXTERNALIZED_FROM_WHEEL)
     assert candidates, "found no data files at all -- the walk is broken"
     # NUL-terminated bytes, deliberately: a text-mode pipe on Windows
     # rewrites "\n" to "\r\n" on the way in, git then finds no path that

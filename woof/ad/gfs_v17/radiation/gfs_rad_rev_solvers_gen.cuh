@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // GENERATED FILE -- DO NOT EDIT BY HAND.
 // Emitted by tools/ad/cuda-ad-gen (--compiled-rev-rrtmgp) directly from:
-//   source: gpuwm/core/kernels/gfs_rrtmgp.cu
+//   source: woof/core/kernels/gfs_rrtmgp.cu
 //   sha256: 4261fb575f51eedf161a8b7b03db071f3982776523a251d81e1e24b8ac4f064c
 //
 // Compiled zero-tape binary64 reverse-mode CUDA functions for:

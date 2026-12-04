@@ -186,7 +186,8 @@ HEX_DOCS = "components/hex/docs/"
 
 
 def _page_for(citer: str, path: str) -> str:
-    if citer.startswith(HEX_PACKAGE):
+    # A folded hex page names its sibling pages the same way (``docs/<page>.md``).
+    if citer.startswith((HEX_PACKAGE, HEX_DOCS)):
         folded = HEX_DOCS + path[len("docs/"):]
         if (REPO_ROOT / folded).is_file():
             return folded
@@ -237,7 +238,7 @@ def _page_refs(listed: set[str], named: set[str]) -> list[tuple[str, str]]:
             for match in DOC_PATH.finditer(line):
                 if OTHER_PACKAGE.search(line[:match.start()]):
                     continue
-                path = match.group(1)
+                path = _page_for(page, match.group(1))
                 refs.append((path, f"{page}:{number}"))
                 if path in listed and path not in seen:
                     todo.append(path)
