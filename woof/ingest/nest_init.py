@@ -952,14 +952,14 @@ def _run_p_top(coord: VerticalCoord, state) -> float:
     """The run's model top, as the experiment states it.
 
     The state keeps ``p_top`` in its FP32 dtype, so a top that FP32 cannot
-    represent (1312.2 Pa is 1312.199951171875 there) came back rounded,
-    and a child's re-derived base then recorded a different p_top from its
+    represent (1312.2 Pa is 1312.199951171875 there) came back rounded, and
+    a child's re-derived base then recorded a different p_top from its
     parent's and the experiment's -- refused by the tree forecast
-    (``prepared p_top differs from the experiment``).  The shared
-    coordinate carries the run's float64 top (``finalize_vertical_coord``),
-    so the re-derived base takes it from there, as the root's base does.
+    ("prepared p_top differs from the experiment").  The shared coordinate
+    carries the run's float64 top (``finalize_vertical_coord``), so the
+    re-derived base takes it from there, as the root's base does
+    (jacobbieker/woof#106).
     """
-
     top = getattr(coord, "p_top", None)
     return float(state.p_top) if top is None else float(top)
 

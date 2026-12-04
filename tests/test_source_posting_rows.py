@@ -133,6 +133,9 @@ def test_the_shapes_are_the_design_s():
     assert {source for source, shape in shapes.items() if shape == "rolling"} == {
         "hrrr", "hrrr-prs", "gfs", "gefs", "rap", "rrfs", "icon-global",
         "icon-global-ml", "icon-eu", "icon-d2", "gem-gdps", "ecmwf-ens", "rrfs-ens",
+        # ECCC's regional and continental GEM rows (b9c9c669cc) post lead
+        # by lead on dd.weather.gc.ca like GDPS.
+        "gem-rdps", "gem-hrdps",
         # The native hybrid products post lead by lead like their
         # pressure-level siblings.
         "hrrr-native", "rap-native"}
@@ -153,15 +156,13 @@ def test_the_load_time_probeable_rule_is_the_fetch_s():
 
     for source in fetch_routes.posting_sources():
         row = fetch_routes.posting_for(source)
-        if row.waited:
-            assert fetch.cycle_is_probeable(source), source
-        elif not fetch.cycle_is_probeable(source):
-            # Nothing to ask a server about (a keyed job API): never waited.
-            assert row.shape in {"brokered", "private"}, source
-        else:
-            # A fixed historical archive route: its objects can be asked
-            # about, but a run never waits for them to post.
-            assert row.shape == "archive", source
+        if row.shape == "archive":
+            # A fixed historical archive (the GEFS v11 archives, the reforecast
+            # and its donors) is a route row: its objects can be asked for, but
+            # no run waits on it posting, so it is probeable and not waited.
+            assert not row.waited and fetch.cycle_is_probeable(source), source
+            continue
+        assert row.waited == fetch.cycle_is_probeable(source), source
 
 
 # --------------------------------------------------------------------------
@@ -225,10 +226,12 @@ def test_check_4_a_waited_row_with_nothing_to_probe_is_refused(monkeypatch):
 
 def test_check_5_an_index_check_on_a_file_without_an_index_is_refused(monkeypatch):
     document = _document()
-    # pgrb2b also selects records by its index (1.1.5), which is refused
-    # for the same absence one check earlier; this case is the probe's.
-    document["routes"]["gefs"]["files"][1].pop("record_index", None)
+    # The GEFS rows also select their records by the .idx since
+    # fix/gefs-record-subset, and a selecting row without its sidecar is
+    # refused by its own file check first; without the selection only
+    # check 5 is left to refuse it.
     document["routes"]["gefs"]["files"][1]["idx_sidecar"] = None
+    document["routes"]["gefs"]["files"][1].pop("record_index", None)
     with pytest.raises(ValueError, match="pgrb2b declare no idx_sidecar"):
         _rebuild(monkeypatch, document)
     document = _document()
@@ -354,8 +357,8 @@ def test_expected_at_is_the_rule_s_arithmetic(source, cycle, rule):
         assert source_posting.expected_at(source, cycle, lead) == (
             cycle + timedelta(hours=cycle_grid_for(source, posting=True).delay(cycle, lead)))
         budget = fetch_routes.posting_for(source).late_after_minutes
-        # An archive is never waited on: it has no lateness budget, and
-        # late_at says so with None rather than a time.
+        # An archive row (the GEFS v11 archives, the reforecast and its
+        # donors) declares no budget: no run waits on it, so it is never late.
         assert source_posting.late_at(source, cycle, lead) == (
             None if budget is None else expected + timedelta(minutes=budget))
         assert source_posting.publication_rule(source, cycle, lead) is rule

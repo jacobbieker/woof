@@ -127,7 +127,10 @@ def test_the_loader_is_the_exact_route():
     from woof.core import pxsfclay
     from woof.core.kernels import module_options
     from woof.wrf_exact import ENABLED
-    assert pxsfclay.MODULE_OPTIONS == ("-std=c++17",)
+    # No FTZ in either mode (A146, 2fe8903a99: IEEE division); strict alone
+    # turns contraction off.
+    assert pxsfclay.MODULE_OPTIONS == ("-std=c++17", "--ftz=false")
+    assert "--ftz=false" in module_options("pxsfclay")
     assert ("--fmad=false" in module_options("pxsfclay")) is ENABLED
     source = pxsfclay.module_source()
     assert "pxsfclay_column" in source and "pxsfclay_seaice_column" in source
@@ -181,9 +184,9 @@ def test_px_uses_the_shared_source_and_scalar_options():
     from woof.core.pxsfclay import MODULE_OPTIONS, module_source as px_source
     from woof.wrf_exact import ENABLED
     if not ENABLED:
-        # The default-mode build keeps FTZ off like every other PBL unit
-        # (module_options); exact mode adds --fmad=false beside it.
-        assert module_options("pxsfclay") == MODULE_OPTIONS + ("--ftz=false",)
+        # The default-mode build keeps FTZ off (upstream carries --ftz=false
+        # in MODULE_OPTIONS); exact mode adds --fmad=false beside it.
+        assert module_options("pxsfclay") == MODULE_OPTIONS
     assert module_source("pxsfclay") == px_source()
 
 

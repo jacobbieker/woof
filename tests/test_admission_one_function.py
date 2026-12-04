@@ -213,8 +213,8 @@ def _built_model_stub(monkeypatch, exp, ledger_estimate):
     from woof.io import wrfout as io_wrfout
 
     live = st._config_tree_nodes(exp.domains)
-    # The hydro receipt reads the root clock before the writers open
-    # (runtime._run_built_experiment); a cold start is at elapsed zero.
+    # A built root's clock at t = 0: the run reads its elapsed time for the
+    # hydro window before the [tiles] pass.
     live[0].clock = SimpleNamespace(elapsed_seconds=0.0)
     model = SimpleNamespace(
         walk_parent_first=lambda: live,
@@ -242,6 +242,8 @@ def _built_model_stub(monkeypatch, exp, ledger_estimate):
 
     @contextlib.contextmanager
     def writers(*args, **kwargs):
+        # attach_progress_callback: run_experiment's step log shares the
+        # writer set's landing slot.
         yield SimpleNamespace(attach_writers=lambda *a, **k: None,
                               attach_progress_callback=lambda *a, **k: None)
 

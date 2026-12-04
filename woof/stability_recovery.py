@@ -2,9 +2,8 @@
 
 Only a typed model-state health failure enters this path: the full-state
 validator's :class:`~woof.core.health.HealthCheckError` or the per-step
-stability gate's :class:`~woof.core.lagged_health.StepStabilityError`.
-Every such failure is recorded in the receipt, and a recovery that cannot
-run says why there (``refusal``). The original gate
+stability gate's :class:`~woof.core.health.StepStabilityError`. Every
+such failure is recorded in the receipt. The original gate
 and complete restart identity checks remain unchanged. Fixed clocks, moving
 topologies and ensemble capture fail closed because their rollback has not
 been qualified here.
@@ -18,8 +17,8 @@ from pathlib import Path
 import json
 import re
 
-from woof.core.health import HealthCheckError
-from woof.core.lagged_health import StepStabilityError
+from woof.core.health import HealthCheckError, StepStabilityError
+from woof.core.health_ledger import DeferredHealthError
 
 MAX_HEALTH_RETRIES = 2
 RECOVERY_RECEIPT = "stability-recovery.json"
@@ -29,9 +28,11 @@ class RecoveryRefused(ValueError):
     """No proven checkpoint or safe adaptive policy is available."""
 
 
-#: The model-state failures recovery answers.  Anything else (memory,
-#: configuration, an untyped floating-point error) propagates untouched.
-HEALTH_FAILURES = (HealthCheckError, StepStabilityError)
+#: The model-state failures recovery answers: the full-state validator, the
+#: per-step gate, and a non-finite state found at a deferred health drain.
+#: Anything else (memory, configuration, an untyped floating-point error)
+#: propagates untouched.
+HEALTH_FAILURES = (HealthCheckError, StepStabilityError, DeferredHealthError)
 
 
 def _failure_site(error) -> tuple[str, str | None]:

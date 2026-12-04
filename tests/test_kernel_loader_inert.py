@@ -140,8 +140,6 @@ _EXPECTED_HEADERS = {
     "smag2d": ("glibc_flt32.cuh",),
     # use_theta_m = 1's diff_opt = 2 hflux composes smag2d.cu (a new unit).
     "smag2d_theta_m": ("glibc_flt32.cuh", "smag2d.cu"),
-    # wrf_smag_hd_w on stored face stresses composes smag2d.cu (a new unit).
-    "smag2d_w_faces": ("glibc_flt32.cuh", "smag2d.cu"),
     # wrf_smag_hd_u / wrf_smag_hd_v on stored stresses composes smag2d.cu (a new unit).
     "smag2d_uv_faces": ("glibc_flt32.cuh", "smag2d.cu"),
     # wrf_tke_rhs on stored defor13/defor23 faces composes smag2d.cu (a new unit).
@@ -362,7 +360,7 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     no_ftz = {"kf_old", "camzm", "cammgmp", "uwshcu", "gsfcsw", "sbu_ylin", "sbu_ylin_edge", "kfcup", "gsfcgce", "gsfcgce_refl", "g3", "sfclay", "sfclay_tofd", "myjsfc", "mynn_surface", "mynn_pbl", "thompson_column",
               "ysu_480", "shinhong_480", "wsm6r", "aer_opt2"}
     diffusion = {"smag2d", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
-                 "smag2d_theta_m", "smag2d_w_faces", "smag2d_uv_faces",
+                 "smag2d_wfaces", "smag2d_theta_m", "smag2d_uv_faces",
                  "smag2d_tke_faces", "smag2d_vd_s_multi"}
     expected = {name: ("-std=c++17", "--fmad=false") for name in no_fmad}
     expected.update({name: ("-std=c++17", "--fmad=false", "--ftz=false")
@@ -445,6 +443,9 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     expected["ishmael"] = (("-std=c++17", "--ftz=false", "--fmad=false")
                            if strict else ("-std=c++17", "--ftz=false"))
     expected["bmj"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # GFS v17 photochemistry (oz_phys_2015 / h2o_phys, experimental, opt-in) compiles as the column-exact
+    # ports do: no contraction, subnormals kept, on the direct IEEE-division route (_PORT_IEEE_DIVISION_MODULES).
+    expected["gfs_photochem"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     expected["gd"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     from woof.numerics import mode
     gfs_options = ("-std=c++17", "--ftz=false")
@@ -601,6 +602,10 @@ def test_non_aerosol_module_source_is_byte_identical(name):
         pytest.skip(f"{name} is an allow-listed aerosol module")
     assembled = kernel_loader.module_source(name)
     expected = _pre_hook_source(name)
+    if name == "smag2d_wfaces":
+        # The one composed unit (GPUWM_SMAG_W_STRESS_CACHE, opt-in): smag2d's
+        # own module source, then its unit's text, byte for byte.
+        expected = kernel_loader.module_source("smag2d") + _unit_file_text(name)
     assert assembled == expected, (
         f"{name}.cu no longer assembles its pre-hook source string; the "
         "mp=8 numerics guarantee rests on this being byte-identical")
@@ -614,6 +619,10 @@ def test_non_aerosol_int_define_source_is_byte_identical(name):
     defines = (("KMAX", 64), ("NLEVELS", 3))
     prefix = "\n".join(f"#define {key} {value}" for key, value in defines)
     assembled = kernel_loader.module_source_int_defines(name, defines)
+    if name == "smag2d_wfaces":
+        assert assembled == (kernel_loader.module_source_int_defines("smag2d", defines)
+                             + _unit_file_text(name))
+        return
     assert assembled == _pre_hook_source_int_defines(name, prefix)
 
 
@@ -674,7 +683,6 @@ def test_allow_listed_headers_exist_and_translation_units_are_explicit():
                 ("sfclay_dx2d", "sfclay.cu"), ("sfclay_tofd", "sfclay.cu"),
                 ("nest_top", "acoustic.cu"),
                 ("smag2d_theta_m", "smag2d.cu"),
-                ("smag2d_w_faces", "smag2d.cu"),
                 ("smag2d_uv_faces", "smag2d.cu"),
                 ("smag2d_tke_faces", "smag2d.cu"),
                 ("smag2d_vd_s_multi", "smag2d.cu")), (

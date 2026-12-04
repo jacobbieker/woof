@@ -545,11 +545,11 @@ def _parser(*, prog: str = "woof-wrf-init", add_help: bool = True,
              "source names where with --author-input-manifest, beside the "
              "fetched files)",
     )
-    # store_true with a falsy default, not store_false/default=True:
-    # `_active_action_arguments` reads every non-None, non-False namespace
-    # entry as a supplied argument, so a flag whose DEFAULT is True makes
-    # `--validate-hrrr-domain` and its siblings believe the caller combined
-    # them with something.  Same shape as --author-only for the same reason.
+    # store_true with a falsy default, not store_false/default=True: a
+    # namespace entry is read by more than `_active_action_arguments` (which
+    # now skips any value still at its parser default), and a truthy default
+    # reads as "supplied" to a door that is not handed the parser.  Same
+    # shape as --author-only for the same reason.
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument(
         "--no-stock-wrf-export",
@@ -611,8 +611,11 @@ def _active_action_arguments(
 ) -> list[str]:
     """Return non-empty CLI destinations outside one inventory action.
 
-    With ``parser``, an option left at its own non-empty default (the storm
-    merge widths, ``--vortex-init off``) is not active either.
+    A destination still at its parser default was not supplied.  Without
+    that comparison every option registered with a real default (the
+    storm-merge widths, ``--vortex-init off``) read as an argument the
+    caller combined with the inventory action, and ``--validate-hrrr-domain``
+    refused every invocation.
     """
 
     active = []
@@ -622,6 +625,8 @@ def _active_action_arguments(
         if parser is not None and value == parser.get_default(name):
             continue
         if isinstance(value, (list, tuple)) and not value:
+            continue
+        if parser is not None and value == parser.get_default(name):
             continue
         active.append("--" + name.replace("_", "-"))
     return sorted(active)

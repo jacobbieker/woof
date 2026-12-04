@@ -27,7 +27,9 @@ from woof import fetch_endpoints, fetch_routes
 
 
 NOW = datetime(2026, 9, 28, 12)
-_STAMP = re.compile(r"_(\d{10})_")
+#: The run a probe URL names: the retired trees' ``_YYYYMMDDHH_`` file
+#: stamp, or DWD's v1 tree's ``/r/YYYY-MM-DDTHH:00/`` directory.
+_STAMP = re.compile(r"_(\d{10})_|/r/(\d{4})-(\d{2})-(\d{2})T(\d{2}):00/")
 
 
 def _rolling_door(source: str, *, lag_hours: int = 3, dropped=()):
@@ -43,7 +45,9 @@ def _rolling_door(source: str, *, lag_hours: int = 3, dropped=()):
 
     def probe(url):
         stamp = _STAMP.search(url)
-        return bool(stamp) and stamp.group(1) in held
+        if not stamp:
+            return False
+        return (stamp.group(1) or "".join(stamp.group(2, 3, 4, 5))) in held
     return probe
 
 
@@ -229,6 +233,8 @@ def test_an_ecmwf_cycle_past_the_doors_window_goes_straight_to_the_mirror(source
     recent = NOW - timedelta(hours=48)
     dropped = NOW - timedelta(hours=96)
 
+    # Google's open-data mirror is the last archive rung on every ECMWF
+    # route since 99be4d7144 (the AWS mirror answered 503 to every GET).
     assert [rung.name for rung in fetch_endpoints.serving_ladder(
         source, cycle=recent, now=NOW)] == ["ecmwf", "aws", "google"]
     assert [rung.name for rung in fetch_endpoints.serving_ladder(

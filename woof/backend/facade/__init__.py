@@ -164,6 +164,15 @@ def sort(a, axis=-1):
     return asarray(np.sort(asnumpy(a), axis=axis))
 
 
+def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
+    # a host reduction like sort/unique above (woof.ad.gfs_v17.check gates, hex ad_doors spacing)
+    r = asarray(np.median(asnumpy(a), axis=axis, keepdims=keepdims))
+    if out is not None:
+        out[...] = r
+        return out
+    return r
+
+
 def argsort(a, axis=-1, kind=None):
     # CuPy's signature: the MPAS longwave groups columns with kind='stable'.
     return asarray(np.argsort(asnumpy(a), axis=axis, kind=kind))
@@ -384,9 +393,26 @@ class _RandomState:
         return asarray(self._rs.randint(low, high, size).astype(dtype))
 
 
+class _Generator(_RandomState):
+    """``cupy.random.default_rng(seed)``: NumPy's Generator on the host, draws uploaded
+    (1.2.0's gfs_v17 adjoint checks draw their directions with it)."""
+
+    def __init__(self, seed=None):
+        self._rs = np.random.default_rng(seed)
+
+    def random(self, size=None, dtype=float):
+        return self._up(self._rs.random(size), dtype)
+
+    random_sample = random
+
+    def integers(self, low, high=None, size=None, dtype=np.int64):
+        return asarray(self._rs.integers(low, high, size).astype(dtype))
+
+
 _GLOBAL_RANDOM = _RandomState()
 random = types.SimpleNamespace(
-    RandomState=_RandomState, seed=_GLOBAL_RANDOM.seed,
+    RandomState=_RandomState, seed=_GLOBAL_RANDOM.seed, default_rng=_Generator,
+    Generator=_Generator,
     **{n: getattr(_GLOBAL_RANDOM, n) for n in ("random_sample", "random", "rand", "randn",
                                                "standard_normal", "uniform", "normal", "randint")})
 

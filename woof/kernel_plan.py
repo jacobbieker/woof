@@ -538,6 +538,8 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
             elif process_compile:
                 target = _device_arch() if arguments["arch"] == "device" else arguments["arch"]
                 result = _submit_and_wait(arguments, target, _state["replay"])
+                from woof.kernel_aot import count_compile
+                count_compile()  # NVRTC ran in a compile worker, for this thread's request
             else:
                 result = call()
         except BaseException as error:
@@ -660,9 +662,9 @@ def _warm_images():
         return images
 
 
-#: Peak resident memory of one spawn compile worker, measured: 0.96-1.02 GB
-#: for each of four workers compiling a cold 9 km WOOF Regional kernel set
-#: on an RTX A6000 host (2026-11-09).
+#: Peak resident memory of one spawn compile worker: 0.96-1.02 GB for each
+#: of four workers compiling a cold 9 km regional kernel set (measured in
+#: jacobbieker/woof#239, 2026-11-09).
 COMPILE_WORKER_BYTES = 1 << 30
 #: The share of the host's available memory the compile pool may plan on;
 #: the forecast beside it is still growing while the pool compiles.
@@ -693,7 +695,7 @@ def _workers() -> int:
     The default is also capped by available memory (:data:`COMPILE_WORKER_BYTES`
     per worker within :data:`COMPILE_MEMORY_SHARE` of it): 32 spawn workers on
     a 32-core host peaked at 13-15 GB host RSS for one cold compile
-    (2026-11-08 benchmark).  ``WOOF_KERNEL_PLAN_WORKERS`` overrides the memory
+    (jacobbieker/woof#239).  ``WOOF_KERNEL_PLAN_WORKERS`` overrides the memory
     cap; the CPU budget still bounds it.
     """
     from woof.ingest.preparation_workers import cpu_budget

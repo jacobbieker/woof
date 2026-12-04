@@ -9,7 +9,8 @@ import pytest
 from woof.domain_wizard import render_config
 from woof.namelist_import import import_namelists
 from ishmael_retirement import requested_by_own_number, without_retired_line
-from test_audit_parent_generic_bytes import without_import_capability_lines
+from test_audit_parent_generic_bytes import (
+    without_import_capability_lines, without_recipe_capability_lines)
 from wrf_clock_lines import without_wrf_clock_lines
 from woof_engine_spelling import engine_spelling
 
@@ -36,17 +37,8 @@ RECIPE_GENERATION_LINES = {
 }
 
 
-#: Lines every wizard recipe gained after the parent was pinned: 1.1.6's
-#: default-on 0-1/0-2/0-3 km updraft-helicity maxima (woof/core/uh_layers.py,
-#: woof.domain_wizard's ``uh_layers = 1``).  Each appears exactly once.
-RECIPE_CAPABILITY_LINES = ("uh_layers = 1\n",)
-
-
 def without_recipe_generation(source, emitted):
     """``emitted`` with the source row's declared generation taken back out."""
-    for line in RECIPE_CAPABILITY_LINES:
-        assert emitted.count(line) == 1, (line, emitted)
-        emitted = emitted.replace(line, "")
     if source not in RECIPE_GENERATION_LINES:
         return emitted
     parent, now = RECIPE_GENERATION_LINES[source]
@@ -99,5 +91,9 @@ def test_ordinary_ysu_noah_recipe_bytes_match_tolerance_original_parent(source):
         root_dx_m=recipe["root_dx_m"], fetch_hints={"source": source},
         case_data=None, profile=recipe["profile"],
     )
+    # ... and exactly the lines every wizard recipe gained since (the
+    # UH-layers line, on the GFS route the lake-ice table), as the sibling
+    # audit-parent controls take them out.
     _assert_old_bytes("stable-recipes", pins, "recipe/" + source,
-                      without_recipe_generation(source, emitted))
+                      without_recipe_capability_lines(
+                          source, without_recipe_generation(source, emitted)))

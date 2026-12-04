@@ -681,6 +681,8 @@ class _Rewriter:
         self.emit_decl_sites()
         self.thread_builtins(top)
         self.inline_pointer_functions()
+        self.pointer_template_defaults()
+        self.pointer_type_aliases()
         self.table_parameters()
         self.table_field_stores(top)
         self.generic_constructions(top)
@@ -2788,6 +2790,72 @@ class _Rewriter:
             self.edits.insert(at, "__attribute__((always_inline)) " if inline
                               else "__attribute__((noinline)) ", rank=-70_000)
 
+    def pointer_template_defaults(self):
+        """A template type parameter defaulted to a pointer type (upstream
+        1.2.0's ``template <class _BP = const real*> struct YsuBep``, which
+        its AD build instantiates on ``ad_t*``) names device memory: MSL
+        needs the space spelled, as on a pointer field."""
+        K = self.ci.CursorKind
+        done = set()
+        for node in self.tu.cursor.walk_preorder():
+            if node.kind != K.TEMPLATE_TYPE_PARAMETER or not self.main_file(node):
+                continue
+            toks = list(node.get_tokens())
+            eq = next((i for i, t in enumerate(toks) if t.spelling == "="), None)
+            if eq is None or eq + 1 >= len(toks) or not any(t.spelling == "*" for t in toks[eq + 1:]):
+                continue
+            if any(t.spelling in ("device", "constant", "thread", "threadgroup") for t in toks[eq + 1:]):
+                continue
+            at = toks[eq + 1].extent.start.offset
+            if at in done:
+                continue
+            done.add(at)
+            self.edits.insert(at, "device ", rank=-30_000)
+
+    def pointer_type_aliases(self):
+        """An alias of a pointer type (upstream 1.2.0's ``using sm_tbl_ptr_t =
+        const double*;``, which its AD build points at ``ad_scalar_t``)
+        cannot carry the space its uses are given: the alias names the
+        pointee and every use spells the ``*`` after it, so a use's
+        ``device`` qualifies the pointee as on a plain pointer."""
+        K = self.ci.CursorKind
+        aliases = {}
+        for node in self.tu.cursor.walk_preorder():
+            if node.kind not in (K.TYPE_ALIAS_DECL, K.TYPEDEF_DECL) or not self.main_file(node):
+                continue
+            under = node.underlying_typedef_type
+            if under.kind.name != "POINTER" or under.get_pointee().get_canonical().kind.name in (
+                    "POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO", "RECORD"):
+                continue
+            toks = list(node.get_tokens())
+            if node.kind == K.TYPE_ALIAS_DECL:
+                # `using N = T*;`: the last `*` before the end
+                if not toks or toks[-1].spelling != "*":
+                    continue
+                star = toks[-1]
+            else:
+                # `typedef T* N;`: the `*` just before the name
+                if len(toks) < 2 or toks[-1].spelling != node.spelling or toks[-2].spelling != "*":
+                    continue
+                star = toks[-2]
+            aliases[node.get_usr()] = star
+        if not aliases:
+            return
+        for star in aliases.values():
+            self.edits.replace(star.extent.start.offset, star.extent.end.offset, "")
+        done = set()
+        for node in self.tu.cursor.walk_preorder():
+            if node.kind != K.TYPE_REF or not self.main_file(node):
+                continue
+            ref = node.referenced
+            if ref is None or ref.get_usr() not in aliases:
+                continue
+            end = node.extent.end.offset
+            if end in done:
+                continue
+            done.add(end)
+            self.edits.insert(end, "*", rank=30_000)
+
     def _attribute_site(self, node, tokens):
         """Where a function attribute goes: before the return type, or
         before a constructor's / destructor's name."""
@@ -2819,9 +2887,10 @@ class _Rewriter:
             for j, t in enumerate(tokens):
                 if t.spelling == "<":
                     depth += 1
-                elif t.spelling == ">":
-                    depth -= 1
-                    if depth == 0:
+                elif t.spelling in (">", ">>"):
+                    # `class _TopoT = YsuTopo<>>` closes two lists in one token
+                    depth -= len(t.spelling)
+                    if depth <= 0:
                         i = j + 1
                         break
         skip = {"static", "inline", "constexpr", "extern", "__forceinline__", "__device__", "__host__"}

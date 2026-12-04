@@ -454,10 +454,10 @@ class LiveSimulatedRadar:
                 parent = self.outdir / ".radar-scratch"
                 parent.mkdir(parents=True, exist_ok=True)
                 # Resolved, as output_committed resolves each landing: the
-                # snapshots are owned by path, and on macOS (/var is
-                # /private/var) an unresolved one never matched its landing,
-                # so none was released, the scratch slots ran out and the
-                # next capture waited for ever.
+                # snapshots are owned by path, and through a symlinked or
+                # relative run directory an unresolved one never matched its
+                # landing, so none was released, the scratch slots ran out and
+                # the next capture waited for ever (jacobbieker/woof#150).
                 self._scratch_dir = Path(tempfile.mkdtemp(prefix="frames-", dir=parent)).resolve()
             gid = int(node.cfg.grid_id)
             path = self._scratch_dir / wrfout_filename(valid_time, gid)

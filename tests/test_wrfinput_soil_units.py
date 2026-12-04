@@ -64,14 +64,12 @@ def test_invalid_layer_geometry_fails_at_read_before_gpu(tmp_path, thickness):
     cfg = _cfg()
     path = _soil(tmp_path / "input", cfg, "mm", thickness=thickness)
     if np.isnan(thickness):
-        # A non-finite DZS never reaches the soil-layer conversion: the
-        # reader's numeric guard (woof.ingest.wrfinput._read_numeric)
-        # refuses every non-finite WRF input variable by name first.
-        from woof.config import ConfigurationRefused
-        with pytest.raises(ConfigurationRefused, match="WRF input DZS contains non-finite values"):
-            _read(path, cfg)
-        return
-    with pytest.raises(wi.netcdf_bridge.NetcdfDecodeError, match="thickness.*finite and positive"):
+        # A NaN DZS is refused where every WRF input float is read
+        # (wrfinput._read_numeric), before the layer conversion sees it.
+        error, message = wi.ConfigurationRefused, "WRF input DZS contains non-finite values"
+    else:
+        error, message = wi.netcdf_bridge.NetcdfDecodeError, "thickness.*finite and positive"
+    with pytest.raises(error, match=message):
         _read(path, cfg)
 
 

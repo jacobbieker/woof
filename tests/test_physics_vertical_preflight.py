@@ -121,7 +121,9 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
         "RTE+RRTMGP longwave": (281, 281),
         "RTE+RRTMGP shortwave": (257, 257),
     }
-    # The 1 hPa top: no LW cap layer (nint(100/400) = 0), one SW layer.
+    # The 1 hPa top: nint(100/400) = 0 LW cap layers, but upstream 1.2.0's
+    # longwave takes at least SW's one closing layer (woof.core.rrtmgp), so
+    # both carry one.
     receipt = validate_resolved_physics_vertical_levels(
         _selection(256, **selector), p_top=100.0)
     totals = {
@@ -129,7 +131,7 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
         for check in receipt["checks"]
         if check["component"].startswith("RTE+RRTMGP")
     }
-    assert totals == {"RTE+RRTMGP longwave": 256,
+    assert totals == {"RTE+RRTMGP longwave": 257,
                       "RTE+RRTMGP shortwave": 257}
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
@@ -140,6 +142,40 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
             "(plus 25 cap layers above the model top), got 257+25=282"
             ) in message
     assert "RTE+RRTMGP shortwave requires model levels nz <= 256" in message
+
+
+def test_the_rrtmgp_receipt_bound_is_the_solvers_index_bound():
+    """The receipt's number is the solver's 32-bit index bound, not a copy.
+
+    It binds the contract constant to ``RRTMGP_INDEX_LIMIT``, the default
+    column chunk and the longwave g-point count through the solver's own
+    ``check_index_extent``: the largest depth it admits at that chunk is
+    the constant, and one more layer is refused.  A change to any of the
+    three moves the solver's bound and fails here until the receipt does.
+    """
+    from woof.config import DEFAULT_COLUMN_CHUNK
+    from woof.core import rrtmgp
+    from woof.physics_vertical_contract import (
+        ACOUSTIC_VERTICAL_LEVEL_BOUNDS,
+        RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS,
+        rrtmgp_above_model_layer_counts,
+    )
+
+    # The solver sizes the cube at the larger of the active spectra's
+    # g-point counts; longwave's is the larger, so it sets the bound.
+    ngpt = rrtmgp.gas_table_shape("lw").ngpt
+    assert ngpt >= rrtmgp.gas_table_shape("sw").ngpt
+    bound = RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS
+    assert bound == (rrtmgp.RRTMGP_INDEX_LIMIT - 1) // (
+        DEFAULT_COLUMN_CHUNK * ngpt) - 1
+    rrtmgp.check_index_extent(DEFAULT_COLUMN_CHUNK, bound, ngpt)
+    with pytest.raises(ValueError, match="32-bit indices"):
+        rrtmgp.check_index_extent(DEFAULT_COLUMN_CHUNK, bound + 1, ngpt)
+    # Why the preflight records it and does not refuse by it: the deepest
+    # column the acoustic core admits, under the deepest cap any top below
+    # 1000 hPa builds, stays under it at the default chunk.
+    deepest_cap, _ = rrtmgp_above_model_layer_counts(99_999.0)
+    assert ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1] + deepest_cap < bound
 
 
 def test_legacy_rrtmg_engine_bounds_inside_and_outside():
@@ -233,7 +269,7 @@ def test_preflight_aggregates_more_than_one_resolved_component_failure():
     assert "NSSL-2 microphysics" not in message
 
 
-@pytest.mark.parametrize("p_top", (0.0, 10000.0, 26000.0))
+@pytest.mark.parametrize("p_top", (0.0, 139.2, 10000.0, 26000.0))
 def test_lightweight_layer_count_contract_matches_both_runtime_adapters(
         p_top):
     from woof.core.rrtmg_legacy import (

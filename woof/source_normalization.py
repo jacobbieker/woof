@@ -100,9 +100,6 @@ class NormalizationSpec:
     path: Path
     document: Mapping[str, object]
     pattern: re.Pattern = _field(repr=False, default=None)  # type: ignore[assignment]
-    #: A path-matched document's grammar for the file names of the layout
-    #: it replaced, still accepted; None when it declares none.
-    name_pattern: re.Pattern | None = _field(repr=False, default=None)
 
     @property
     def fields(self) -> Mapping[str, Mapping[str, object]]:
@@ -144,11 +141,11 @@ class NormalizationSpec:
             f"{self.source_id} publishes cycles "
             f"{sorted(self.cadence['cycle_hours'])} UTC, not {cycle_hour:02d}")
 
-    def levels_for(self, name: str) -> tuple[int | str, ...]:
+    def levels_for(self, name: str) -> tuple[int, ...]:
         levels = self.fields[name].get("levels")
         if levels is None:
             return ()
-        return tuple(_level_key(x) for x in levels["values"])
+        return tuple(int(x) for x in levels["values"])
 
     def selector_for(self, name: str, level: int | None):
         """The seven message-metadata values the native side checks."""
@@ -176,106 +173,10 @@ class NormalizationSpec:
                 int(s["level_type"]), float(first),
                 int(s["second_level_type"]), float(second))
 
-    @property
-    def matches_paths(self) -> bool:
-        """Whether objects are named by their key path, not their file name.
-
-        DWD's open-data v1 tree calls every object ``PT{HHH}H00M.grib2``;
-        the field, level and run are the directories above it, so a
-        document reading that layout declares ``objects.match = "path"``.
-        """
-
-        return self.document["objects"].get("match") == "path"  # type: ignore[index]
-
     def output_name(self, path: Path) -> str:
         rename = self.document["objects"]["output_rename"]  # type: ignore[index]
         return path.name.removesuffix(".bz2").replace(
             rename["from"], rename["to"], 1)
-
-    def output_name_for(self, obj: "InputObject") -> str:
-        """One object's normalized file name, from what it IS.
-
-        A path-matched object's own file name says only its step, so its
-        output is named from its identity through ``objects.output_template``
-        (tokens ``{kind}``, ``{cycle}``, ``{field}``, ``{lead_part}`` --
-        ``_FFF`` or empty -- and ``{level_part}`` -- ``_LEVEL`` or empty).
-        """
-
-        if not self.matches_paths:
-            return self.output_name(obj.path)
-        template = str(self.document["objects"]["output_template"])  # type: ignore[index]
-        return template.format(
-            kind=obj.kind, cycle=obj.cycle, field=obj.field,
-            lead_part="" if obj.lead is None else f"_{obj.lead:03d}",
-            level_part="" if obj.level is None else f"_{obj.level}")
-
-
-def _level_key(value) -> int | str:
-    """A ladder key: an integer, or the publisher's own decimal spelling."""
-
-    text = str(value)
-    return int(text) if text.isdigit() else text
-
-
-#: The tokens a path-matched document's ``output_template`` may spell.
-OUTPUT_TEMPLATE_TOKENS = frozenset({"kind", "cycle", "field", "lead_part",
-                                    "level_part"})
-#: How a path-matched document reads a level directory: as a ladder KEY
-#: (the default), or as the field's first fixed-surface VALUE, which is
-#: what DWD v1 names its level directories by (85000 Pa, 0.005 m).
-PATH_LEVEL_MATCHES = frozenset({"key", "first_surface_value"})
-
-
-def _check_path_objects(objects, path: Path) -> None:
-    """A path-matched document's ``objects`` block, checked at load."""
-
-    try:
-        pattern = re.compile(str(objects.get("pattern")))
-    except re.error as exc:
-        raise ValueError(f"{path.name} objects.pattern does not compile: {exc}") from exc
-    groups = set(pattern.groupindex)
-    if not {"field", "cycle", "lead"} <= groups:
-        raise ValueError(
-            f"{path.name} objects.pattern must capture field, cycle and lead; "
-            f"it captures {sorted(groups)}")
-    if objects.get("name_pattern") is not None:
-        try:
-            legacy = re.compile(str(objects["name_pattern"]))
-        except re.error as exc:
-            raise ValueError(
-                f"{path.name} objects.name_pattern does not compile: {exc}") from exc
-        if not {"kind", "cycle", "lead", "level", "field"} <= set(legacy.groupindex):
-            raise ValueError(
-                f"{path.name} objects.name_pattern must capture kind, cycle, "
-                "lead, level and field")
-    formats = objects.get("path_cycle_format")
-    if not (isinstance(formats, str) or (
-            isinstance(formats, list) and formats
-            and all(isinstance(item, str) for item in formats))):
-        raise ValueError(
-            f"{path.name} objects must name its path_cycle_format (one "
-            "strptime format, or a list of them tried in order)")
-    if objects.get("level_match", "key") not in PATH_LEVEL_MATCHES:
-        raise ValueError(
-            f"{path.name} objects.level_match is {objects.get('level_match')!r}; "
-            f"the stage reads {sorted(PATH_LEVEL_MATCHES)}")
-    template = objects.get("output_template")
-    if not isinstance(template, str):
-        raise ValueError(f"{path.name} objects must name its output_template")
-    import string
-    tokens = {name for _text, name, _spec, _conv in string.Formatter().parse(template)
-              if name is not None}
-    # Named breakage: a template without the cycle, lead or level names
-    # distinct inputs alike, and each normalized output overwrites the
-    # last, leaving one lead of a field where the series had several.
-    required = OUTPUT_TEMPLATE_TOKENS - {"kind"}
-    if not tokens <= OUTPUT_TEMPLATE_TOKENS or not required <= tokens:
-        raise ValueError(
-            f"{path.name} objects.output_template spells {sorted(tokens)}; it "
-            f"must name {sorted(required)} and reads only "
-            f"{sorted(OUTPUT_TEMPLATE_TOKENS)}")
-    if "/" in template or "\\" in template:
-        raise ValueError(f"{path.name} objects.output_template must name a file")
 
 
 def _check_document(document, path: Path) -> None:
@@ -289,13 +190,6 @@ def _check_document(document, path: Path) -> None:
                 "target", "limits", "fields", "methods"):
         if key not in document:
             raise ValueError(f"{path.name} omits the required key {key!r}")
-    objects = document["objects"]
-    if objects.get("match", "name") not in ("name", "path"):
-        raise ValueError(
-            f"{path.name} objects.match is {objects.get('match')!r}; the stage "
-            "matches an object by its file 'name' or its key 'path'")
-    if objects.get("match") == "path":
-        _check_path_objects(objects, path)
     fields = document["fields"]
     for name, row in fields.items():
         if row.get("mode") not in REMAP_METHODS:
@@ -356,9 +250,7 @@ def load_document(path: Path) -> NormalizationSpec:
         bridge=str(document["bridge"]), source_id=str(document["source_id"]),
         profile=str(document["profile"]), path=path,
         document=MappingProxyType(document),
-        pattern=re.compile(str(document["objects"]["pattern"])),
-        name_pattern=(re.compile(str(document["objects"]["name_pattern"]))
-                      if document["objects"].get("name_pattern") else None))
+        pattern=re.compile(str(document["objects"]["pattern"])))
 
 
 def load_normalization(name: str) -> NormalizationSpec:
@@ -389,7 +281,7 @@ class InputObject:
     kind: str
     field: str
     lead: int | None
-    level: int | str | None
+    level: int | None
 
     @property
     def identity(self):
@@ -399,7 +291,7 @@ class InputObject:
     def output_name(self) -> str:
         # The name describes the output, and paths are never taken from an
         # upstream object or receipt without confinement checks.
-        return self.spec.output_name_for(self)
+        return self.spec.output_name(self.path)
 
     @property
     def mode(self) -> str:
@@ -415,126 +307,10 @@ class InputObject:
         return self.spec.selector_for(self.field, self.level)
 
 
-def _path_level(spec: NormalizationSpec, field: str, surface: str | None,
-                text: str) -> int | None:
-    """The ladder key a v1 level directory names, or None when it names none.
-
-    ``surface`` (the ``lvt1`` directory) must be the field's own first
-    fixed-surface type.  With ``level_match = "first_surface_value"`` the
-    directory is the surface VALUE the selector resolves to -- 85000 for
-    the 850 hPa key, 0.005 for soil key 5 -- so the ladder the document
-    already declares is the whole translation and no second table can
-    disagree with it.
-    """
-
-    row = spec.fields[field]
-    if row.get("levels") is None:
-        return None
-    if surface is not None and int(surface) != int(row["selector"]["level_type"]):
-        return None
-    if spec.document["objects"].get("level_match", "key") == "first_surface_value":
-        try:
-            value = float(text)
-        except ValueError:
-            return None
-        for key in spec.levels_for(field):
-            first = spec.selector_for(field, key)[4]
-            if math.isclose(first, value, rel_tol=1e-9, abs_tol=1e-12):
-                return key
-        return None
-    keys = {str(key) for key in row["levels"]["values"]}
-    # A decimal key is the publisher's own spelling (DWD v1 soil "0.005").
-    return _level_key(text) if text in keys else None
-
-
-def path_cycle_formats(objects: Mapping[str, object]) -> tuple[str, ...]:
-    """A path-matched document's run spellings, in the order they are tried.
-
-    One format, or a list: the fetch writes DWD's v1 run directory without
-    its colon (``2026-10-11T0000``, as Windows file systems require) while
-    the key, and trees fetched before that change, spell it
-    ``2026-10-11T00:00``, so a document names both.
-    """
-
-    formats = objects["path_cycle_format"]
-    return (formats,) if isinstance(formats, str) else tuple(formats)  # type: ignore[arg-type]
-
-
-def _path_cycle(spec: NormalizationSpec, text: str, label: str) -> datetime:
-    for fmt in path_cycle_formats(spec.document["objects"]):  # type: ignore[arg-type]
-        try:
-            return datetime.strptime(text, fmt)
-        except ValueError:
-            continue
-    raise ValueError(f"invalid {spec.source_id} run in {label}")
-
-
-def _parse_path_object(spec: NormalizationSpec, path: Path) -> InputObject:
-    """One object of a key-path layout (``objects.match = "path"``).
-
-    The pattern is searched against the TAIL of the POSIX path, so the
-    object can sit under any output directory; the kind comes from the
-    field's own row, and a time-invariant object, which the publisher
-    posts at step 0 only, carries no lead.
-    """
-
-    text = path.as_posix()
-    match = spec.pattern.search(text)
-    if match is None:
-        raise ValueError(
-            f"{spec.source_id} requires its publisher's key layout "
-            f"(FIELD[/lvt1/TYPE/lv1/LEVEL]/r/RUN/s/STEP.grib2), not {text!r}")
-    g = match.groupdict()
-    moment = _path_cycle(spec, g["cycle"], text)
-    if moment.minute or moment.second:
-        raise ValueError(f"invalid {spec.source_id} run in {text}")
-    if moment.hour not in spec.cadence["cycle_hours"]:
-        raise ValueError(
-            f"{spec.source_id} cycles are "
-            + ", ".join(f"{h:02d}" for h in spec.cadence["cycle_hours"])
-            + " UTC")
-    cycle = moment.strftime(spec.cycle_format)
-    field = g["field"]
-    row = spec.fields.get(field)
-    lead = int(g["lead"])
-    level_text, surface = g.get("level"), g.get("surface")
-    valid = row is not None
-    level = None
-    kind = str(row["kind"]) if row is not None else ""
-    if valid:
-        declared = spec.levels_for(field)
-        if level_text is None:
-            valid = not declared and surface is None
-        else:
-            level = _path_level(spec, field, surface, level_text)
-            valid = level is not None
-    if valid and kind == INVARIANT_KIND:
-        valid = lead == 0
-        lead = None
-    elif valid:
-        step = int(spec.cadence["step_hours"])
-        valid = 0 <= lead <= spec.horizon_hours(moment.hour) and lead % step == 0
-    if not valid:
-        raise ValueError(
-            f"object is outside the {spec.source_id} product/cadence "
-            f"contract: {text}")
-    return InputObject(spec, path, cycle, kind, field, lead, level)
-
-
 def parse_object(spec: NormalizationSpec, path: str | Path) -> InputObject:
     path = Path(path).resolve()
     _path_token(path)
-    pattern = spec.pattern
-    if spec.matches_paths:
-        # A path-matched document may still name the file-name grammar of
-        # the layout it replaced (``objects.name_pattern``), so bytes
-        # already on disk from that layout still prepare.
-        if spec.name_pattern is None or spec.pattern.search(path.as_posix()):
-            return _parse_path_object(spec, path)
-        if spec.name_pattern.fullmatch(path.name) is None:
-            return _parse_path_object(spec, path)
-        pattern = spec.name_pattern
-    match = pattern.fullmatch(path.name)
+    match = spec.pattern.fullmatch(path.name)
     if match is None:
         raise ValueError(
             f"{spec.source_id} requires its publisher's native object names, "
@@ -634,8 +410,7 @@ def validate_inventory(spec: NormalizationSpec,
                 f" ({len(missing)} missing records)")
     return tuple(sorted(objects,
                         key=lambda o: (o.lead if o.lead is not None else -1,
-                                       o.kind, o.field,
-                                       0.0 if o.level is None else float(o.level))))
+                                       o.kind, o.field, o.level or 0)))
 
 
 # ---------------------------------------------------------------------------
@@ -900,9 +675,9 @@ def _check_cache(spec: NormalizationSpec, directory: Path, request: dict) -> dic
             or not all(isinstance(row, dict) for row in rows)):
         raise ValueError("normalization cache lacks its output inventory")
     geometry = set(spec.names_with_role("geometry"))
-    parsed = [parse_object(spec, row["path"]) for row in request["inputs"]]
-    expected_names = {obj.output_name for obj in parsed
-                      if obj.field not in geometry}
+    expected_names = {parse_object(spec, row["path"]).output_name
+                      for row in request["inputs"]
+                      if parse_object(spec, row["path"]).field not in geometry}
     if any(not isinstance(row.get("name"), str) for row in rows):
         raise ValueError("cache output names must be strings")
     if ({row["name"] for row in rows} != expected_names

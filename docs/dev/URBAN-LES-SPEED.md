@@ -65,7 +65,7 @@ The acoustic group breaks down as advance_w_phi_msf 7.2-7.8 ms, mu_th
 | kernel | ms/step |
 |---|---|
 | `wrf_smag_flux_s_multi` (3 launches) | 5.9 |
-| `wrf_smag_hd_w_faces` | 5.8 |
+| `wrf_smag_hd_w_faces` (see note below) | 5.8 |
 | `wrf_smag_hd_s_multi` | 4.8 |
 | `wrf_smag_deform` | 4.1 |
 | `wrf_smag_vd_s` (10 launches) | 3.2 |
@@ -73,6 +73,15 @@ The acoustic group breaks down as advance_w_phi_msf 7.2-7.8 ms, mu_th
 | `wrf_smag_vd_v` | 1.4 |
 | `wrf_smag_hd_u_faces` | 1.4 |
 | `wrf_smag_hd_v_faces` | 1.4 |
+
+Note (2026-12-04, upstream 1.2.0 sync): `wrf_smag_hd_w_faces` above was the
+fork's default-on `smag2d_w_faces` route. The sync dropped it in favour of
+upstream's opt-in `smag2d_wfaces` (`GPUWM_SMAG_W_STRESS_CACHE=1`), so the
+default w stress is the per-point `wrf_smag_hd_w` again. Same suite and card,
+one run each: fork route 90.3 ms/step, default after the sync 104.6 ms/step
+(about 1.16x slower), upstream's opt-in route 90.8 ms/step. Upstream's route
+is not word for word the reference under default numerics on real data
+(smag2d_wfaces.cu header), which is why it is opt-in.
 
 The parent domains, measured the same way:
 

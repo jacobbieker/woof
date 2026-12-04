@@ -121,26 +121,28 @@ def test_the_default_column_workers_give_the_serial_bytes_on_the_rh_lane():
 
 
 def test_every_column_pool_returns_its_threads_freed_memory(monkeypatch):
-    from contextlib import contextmanager
-
-    from woof.ingest import preparation_workers
+    import contextlib
 
     pools, trims = [], []
-    # The column pools now borrow the process's shared host threads
-    # (woof.ingest.host_parallel) rather than constructing an executor, so
-    # a pool is counted where it opens: real._column_pool.  The worker
-    # count is capped by this host's CPUs and RAM (effective_workers); the
-    # host facts are pinned so three workers are three on any runner.
+    # Since 118b67a1cb a column helper's pool is a block of the process's
+    # reused host threads (real._column_pool over host_parallel's shared
+    # executor), not a ThreadPoolExecutor started per call, so the pools
+    # counted are the multi-thread blocks the helpers open.
+    original = real._column_pool
+    # The worker count is capped by this host's CPUs and RAM
+    # (effective_workers); the host facts are pinned so three workers are
+    # three on any runner.
+    from woof.ingest import preparation_workers
     monkeypatch.setattr(preparation_workers, "cpu_budget", lambda: {
         "affinity_cpus": 4, "cgroup_cpus": None, "available_cpus": 4})
     monkeypatch.setattr(preparation_workers, "memory_worker_limit",
                         lambda: None)
-    column_pool = real._column_pool
 
-    @contextmanager
+    @contextlib.contextmanager
     def counting_pool(max_workers):
-        pools.append(max_workers)
-        with column_pool(max_workers) as executor:
+        if int(max_workers) > 1:
+            pools.append(1)
+        with original(max_workers) as executor:
             yield executor
 
     monkeypatch.setattr(real, "_column_pool", counting_pool)

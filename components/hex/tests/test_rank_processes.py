@@ -216,3 +216,12 @@ def test_aborted_deferred_checks_queue_no_device_work():
     checks.poll(block=True)
     assert checks.prefer_earlier(RuntimeError, RuntimeError("halo"), None) is False
     assert not checks._pending
+
+
+def test_memfd_refuses_by_name_where_the_os_has_none(monkeypatch):
+    """macOS (the Metal backend) has no memfd_create: the shared frames are
+    refused by name instead of an AttributeError from the ctypes lookup."""
+    monkeypatch.delattr(rp.os, "memfd_create", raising=False)
+    monkeypatch.setattr(rp.sys, "platform", "darwin")
+    with pytest.raises(RuntimeError, match="memfd_create"):
+        rp.memfd("woof-test", 4096)

@@ -159,7 +159,45 @@ def source_absent_fill(names, mp_physics, assignments=None):
         _, values = source_absent_microphysics(SimpleNamespace(**settings))
     except ValueError:
         return {}
+    values = dict(values)
+    # A boundary layer that advects its own scalar (SA-TKE-EDMF's tke_edmf) starts it where the engine's own state
+    # does (woof.core.physics_inventory.PBL_ADVECTED_SCALARS).  THE BREAKAGE: started at the allocation zero, the
+    # column would open on no turbulence at all, a start the engine never makes.  Only a name the run's block
+    # carries is filled, so a selection without such a PBL is unchanged.
+    try:
+        from woof.core.physics_inventory import PBL_ADVECTED_SCALARS
+    except ImportError:
+        PBL_ADVECTED_SCALARS = {}
+    for name, start in PBL_ADVECTED_SCALARS.get(int(settings.get("bl_pbl_physics", 0) or 0), ()):
+        values.setdefault(name, start)
     return {name: float(value) for name, value in values.items() if name in names and float(value) != 0.0}
+
+
+def _forecast_row(physics, selectors):
+    """The species row the forecast's column seam checks its scalar block against.
+
+    The resolved column profile names it (column_profile['microphysics']): a declared row by the microphysics
+    selector, or the row derived from the engine's plan when the selection transports more than the declared row
+    (a boundary layer's own scalar).  THE BREAKAGE: the block was sized from the microphysics selector's declared
+    row, so a selection whose plan adds a scalar stopped at its first step ("the selection's species row
+    'mp_tempo@900' carries [...] not the scalar block [...]").  Without a column profile, the selector's row.
+    """
+    from .species_row import species_row_for_scheme
+    profile = physics.get("column_profile") if isinstance(physics, dict) else None
+    if isinstance(profile, str):
+        # The resolution receipt names the profile by id; the profile itself is registered in this process.
+        try:
+            from .cuda_suite_physics_v841 import physics_suite
+            profile = physics_suite(profile)
+        except Exception:
+            profile = None
+    name = (profile or {}).get("microphysics") if hasattr(profile, "get") else None
+    if name:
+        try:
+            return species_row_for_scheme(str(name))
+        except Exception:
+            pass
+    return species_row_for_scheme(selectors["config_microp_scheme"])
 
 
 def _scheme_start(selectors, engine_physics=None):
@@ -309,9 +347,12 @@ def initialize_species(engine, output, selection, arguments):
                     lon = column("longitude", cells).reshape(1, cells)
                     pressure = column("pressure", cells * levels).reshape(cells, levels).T[:, None, :]
                     phb = column("phb", cells * (levels + 1)).reshape(cells, levels + 1).T[:, None, :]
+                    # A level above the climatology's top (a lid above about 70 km) takes the column's
+                    # top-level value, as levels below its bottom take the bottom value; a grid inside it is
+                    # interpolated as before.  The GFS v17 127-level grid's top layer sits at 1.2 Pa.
                     fields, _ = wif_fields_for_grid(load_wif_climatology(resolution.path), lat, lon,
                         arguments.start_time, np.ascontiguousarray(pressure), np.ascontiguousarray(phb),
-                        backend="rust")
+                        backend="rust", above_top="constant")
                     for name in ("nwfa", "nifa"):
                         values = np.ascontiguousarray(np.asarray(fields[name], dtype=np.float32)[:, 0, :].T)
                         if values.shape != (cells, levels):
@@ -345,15 +386,34 @@ def initialize_species(engine, output, selection, arguments):
     return receipt
 
 
-def prepare_forecast_init(init, destination, physics, start_time):
+def prepare_forecast_init(init, destination, physics, start_time, mesh=None):
     """Complete selected physics from source analysis before opening the driver.
 
     The point chain selects physics at forecast time. A legacy four-layer
     initializer therefore needs replay from its recorded MET, not padding.
     The caller's input stays intact; the derived file has its own receipt.
+    ``mesh`` is the forecast's mesh name; the gfs_v17 start reads the drag statistics its forecast reads.
     """
     if physics is None:
         return init, None
+    from .gfs_v17_start import is_gfs_v17
+    if is_gfs_v17(physics):
+        # gfs_v17 (experimental, opt-in): the GFS v17 start and fixed fields beside the ordinary physics init,
+        # which the suite's species row needs as every suite does (tke_edmf, o3mr planes).  No other suite
+        # reaches this line, so every other start is unchanged.
+        from .gfs_v17_start import prepare_gfs_v17_init
+        return prepare_gfs_v17_init(init, destination, physics, start_time, ordinary=_prepare_ordinary_init,
+                                    mesh=mesh)
+    return _prepare_ordinary_init(init, destination, physics, start_time)
+
+
+def _prepare_ordinary_init(init, destination, physics, start_time, *, in_place=False, source_init=None):
+    """prepare_forecast_init's body for every suite (gfs_v17 calls it after its own start).
+
+    When ``in_place=True``, ``init`` is already a private writable working copy of ``source_init``
+    owned by the caller; augmentation runs directly on that working file and promotes it atomically
+    to ``destination``, avoiding a second full-file copy of multi-GB init files.
+    """
     from netCDF4 import Dataset
     from .physics_suites import load_table
     from .species_row import species_row_for_scheme
@@ -370,12 +430,13 @@ def prepare_forecast_init(init, destination, physics, start_time):
     land = options["config_lsm_scheme"].get(selectors["config_lsm_scheme"], {}).get("carried")
     if land is None:
         return init, None
-    names = species_row_for_scheme(selectors["config_microp_scheme"]).names()
+    names = _forecast_row(physics, selectors).names()
     # Engine-only rows (including non-aerosol Thompson) have no legacy
     # carried block. Aerosol requirements remain explicit metadata, as for TEMPO.
     required = (options["config_microp_scheme"].get(selectors["config_microp_scheme"], {})
                 .get("carried", {}).get("requires_aerosol_climatology", False))
-    synthetic_source = required and _synthetic_source(init)
+    provenance_source = Path(source_init) if source_init is not None else Path(init)
+    synthetic_source = required and _synthetic_source(provenance_source)
     with Dataset(init) as ds:
         soil = len(ds.dimensions["nSoilLevels"])
         missing = set(names) - set(ds.variables)
@@ -384,6 +445,13 @@ def prepare_forecast_init(init, destination, physics, start_time):
                 start_time = str(ds.getncattr("config_start_time"))
             elif "xtime" in ds.variables:
                 start_time = ds.variables["xtime"][0].tobytes().decode("ascii").strip(" \0")
+    if "o3mr" in missing:
+        # THE BREAKAGE THIS PREVENTS: oz_phys_2015's prognostic ozone started at the allocation zero gives the
+        # radiation an ozone-free stratosphere (the tracer replaces the climatology) and leaves the photochemistry
+        # to build the layer up from nothing over weeks.  The start is the analysis ozone or nothing.
+        raise ValueError(
+            f"oz_phys_2015 carries the prognostic ozone o3mr, which starts from the analysis; {init} has no o3mr. "
+            "Put the GFS O3MR analysis on the init first (python -m woof.hex.ozone_start INIT O3MR.nc)")
     soil_change = soil != land["n_soil_levels"]
     engine = None
     aerosol_change = False
@@ -406,64 +474,125 @@ def prepare_forecast_init(init, destination, physics, start_time):
             if soil_change:
                 raise ValueError(_predates_suite_init(
                     engine, f"{land['land_surface_scheme']} with {land['n_soil_levels']} soil levels"))
+            if missing:
+                raise ValueError(_predates_suite_init(
+                    engine, f"missing physics species ({', '.join(sorted(missing))})"))
             print(f"PHYSICS-INIT shoreline soil-category check not run: the installed rw_mpas_init ({engine}) "
                   f"predates {SUITE_INIT_FLAG} (gpuwm 2.9.0's suite-aware init); the init's categories are "
                   "used as written, as a bare default run uses them", flush=True)
+            if in_place:
+                work, dst = Path(init), Path(destination)
+                if dst.exists():
+                    raise ValueError(f"physics initialization destination already exists: {dst}")
+                work.replace(dst)
+                return dst, None
             return init, None
         aerosol_change = "nwfa" in names and (bool(missing) or not state["analysis_pair"] or synthetic_source)
         category_change = land["land_surface_scheme"] != "noah" and state.get("soil_category_mismatches", 0) > 0
     if not missing and not soil_change and not aerosol_change and not category_change:
+        if in_place:
+            work, dst = Path(init), Path(destination)
+            if dst.exists():
+                raise ValueError(f"physics initialization destination already exists: {dst}")
+            work.replace(dst)
+            return dst, None
         return init, None
     if not start_time:
         raise ValueError("physics initialization needs the initial state's valid time for source analysis and monthly climatology")
     engine = engine or resolve_engine(None)
     init, destination = Path(init), Path(destination)
+    provenance_source = Path(source_init) if source_init is not None else init
     if destination.exists():
         raise ValueError(f"physics initialization destination already exists: {destination}")
+
+    def _stream_sha256(path: Path) -> str:
+        import hashlib
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 22), b""):
+                h.update(block)
+        return h.hexdigest()
+
     replay = None
+    import os as _os, uuid as _uuid
+    private_target = None
     if soil_change:
-        source_receipt = init.with_name(init.name + ".provenance.json")
+        source_receipt = provenance_source.with_name(provenance_source.name + ".provenance.json")
         if not source_receipt.is_file():
             raise ValueError(f"{land['land_surface_scheme']} needs {land['n_soil_levels']} soil levels; "
-                f"{init} has {soil} and no source-analysis provenance. Reinitialize from MET with the forecast suite; four-to-nine padding is not valid")
+                f"{provenance_source} has {soil} and no source-analysis provenance. Reinitialize from MET with the forecast suite; four-to-nine padding is not valid")
         source = json.loads(source_receipt.read_text())
         original = source["engine_argv"]
         flags = dict(zip(original[1::2], original[2::2]))
-        import hashlib
         described = source["inputs"]["met"]
         met = Path(described["path"])
         if not met.is_file():
             raise ValueError(f"soil replay needs the recorded source analysis at {met}; it has been removed")
-        if hashlib.sha256(met.read_bytes()).hexdigest() != described["sha256"]:
+        if _stream_sha256(met) != described["sha256"]:
             raise ValueError(f"soil replay refuses changed source analysis: {met}")
         recorded_output = source["output"]
-        if hashlib.sha256(init.read_bytes()).hexdigest() != recorded_output["sha256"]:
-            raise ValueError(f"soil replay refuses changed initial state: {init}; its provenance describes different fields")
+        if _stream_sha256(provenance_source) != recorded_output["sha256"]:
+            raise ValueError(f"soil replay refuses changed initial state: {provenance_source}; its provenance describes different fields")
         controls = ("nfglevels", "nfgsoillevels", "extrap-airtemp", "use-spechumd",
             "theta-adv-order", "coef-3rd-order", "virtual-factor", "deep-soil-moisture",
             "landuse-table", "frac-seaice", "tsk-seaice-threshold", "oned-underflow",
             "model-name", "core-name", "model-version", "git-version")
         for key in ("--static", "--capsule", "--reference"):
-            if not Path(flags[key]).is_file():
+            inp_p = Path(flags[key])
+            if not inp_p.is_file():
                 raise ValueError(f"soil replay needs its original {key} input at {flags[key]}; it has been removed")
+            rec_in = source.get("inputs", {}).get(key.lstrip("-"))
+            if isinstance(rec_in, dict) and rec_in.get("sha256"):
+                if _stream_sha256(inp_p) != rec_in["sha256"]:
+                    raise ValueError(f"soil replay refuses changed {key} input: {inp_p}")
+        private_target = destination.with_name(f"{destination.name}.{_os.getpid()}.{_uuid.uuid4().hex[:8]}.replay.nc")
+        target = private_target
         replay = [str(engine), "--met", str(met), "--static", flags["--static"],
-            "--capsule", flags["--capsule"], "--reference", flags["--reference"], "--out", str(destination),
+            "--capsule", flags["--capsule"], "--reference", flags["--reference"], "--out", str(target),
             "--start-time", start_time, "--land-surface", land["land_surface_scheme"]]
         for key in controls:
             replay.extend(("--" + key, flags["--" + key]))
-        completed = subprocess.run(replay, capture_output=True, text=True)
-        if completed.returncode:
-            raise ValueError("source-analysis soil replay failed: " + completed.stderr)
+    elif in_place:
+        target = init
     else:
-        shutil.copyfile(init, destination)
-    selection = {"land_surface": land["land_surface_scheme"], "scalar_names": names, "requires_climatology": required,
-                 "force_climatology": synthetic_source,
-                 "scalar_fill": source_absent_fill(
-                     names, species_row_for_scheme(selectors["config_microp_scheme"]).mp_physics,
-                     physics.get("engine_physics"))}
-    receipt = initialize_species(engine, destination, selection,
-        Namespace(start_time=start_time, wif_climatology=None))
-    receipt.update(source_init=str(init), soil_levels=land["n_soil_levels"], replay_argv=replay)
-    destination.with_name(destination.name + ".provenance.json").write_text(
-        json.dumps(receipt, indent=2) + "\n")
+        private_target = destination.with_name(f"{destination.name}.{_os.getpid()}.{_uuid.uuid4().hex[:8]}.part.nc")
+        target = private_target
+
+    try:
+        if soil_change:
+            completed = subprocess.run(replay, capture_output=True, text=True)
+            if completed.returncode:
+                raise ValueError("source-analysis soil replay failed: " + completed.stderr)
+            if in_place and init != provenance_source:
+                with Dataset(init) as src_o3, Dataset(target, "a") as dst_o3:
+                    if "o3mr" in src_o3.variables:
+                        o3 = src_o3.variables["o3mr"]
+                        if "o3mr" not in dst_o3.variables:
+                            var = dst_o3.createVariable("o3mr", o3.dtype, o3.dimensions)
+                            var.setncatts({k: o3.getncattr(k) for k in o3.ncattrs() if k != "_FillValue"})
+                        else:
+                            var = dst_o3.variables["o3mr"]
+                        var[...] = o3[...]
+        elif not in_place:
+            shutil.copyfile(init, target)
+        selection = {"land_surface": land["land_surface_scheme"], "scalar_names": names, "requires_climatology": required,
+                     "force_climatology": synthetic_source,
+                     "scalar_fill": source_absent_fill(
+                         names, _forecast_row(physics, selectors).mp_physics,
+                         physics.get("engine_physics"))}
+        receipt = initialize_species(engine, target, selection,
+            Namespace(start_time=start_time, wif_climatology=None))
+        receipt.update(source_init=str(provenance_source), soil_levels=land["n_soil_levels"], replay_argv=replay)
+        prov_path = destination.with_name(destination.name + ".provenance.json")
+        prov_tmp = destination.with_name(f"{destination.name}.{_os.getpid()}.{_uuid.uuid4().hex[:8]}.provenance.tmp")
+        try:
+            prov_tmp.write_text(json.dumps(receipt, indent=2) + "\n")
+            if target != destination:
+                target.replace(destination)
+            prov_tmp.replace(prov_path)
+        finally:
+            prov_tmp.unlink(missing_ok=True)
+    finally:
+        if private_target is not None:
+            private_target.unlink(missing_ok=True)
     return destination, receipt

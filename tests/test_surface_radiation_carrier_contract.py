@@ -762,6 +762,11 @@ def _hand_built_compute_driver(monkeypatch, *, carriers):
     driver.shallow_cumulus = None
     # And the inactive WRF-Solar EPS pattern provider (multi_perturb = 0).
     driver.multi_perturb = None
+    # The constructor's tropical-cyclone surface slot (ba5f12d375); None
+    # when no TC surface is configured, as here.
+    driver.tc_surface = None
+    # And its fog-settling slot, None without fog settling.
+    driver.fog_settling = None
     driver.stepbl = 1
     driver.radt_minutes = 12.0
     driver.radt_seconds = 720.0

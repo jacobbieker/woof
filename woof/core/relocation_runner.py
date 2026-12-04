@@ -684,16 +684,16 @@ class RelocationRunner:
         """The governance block a containment slide is judged against.
 
         Built from the fields that govern a slide and nothing else:
-        authority (enabled, mode, the sliding parent's grid id) and the
-        two magnitude bounds the caller names.  It used to be the
-        mover's whole config re-aimed with ``_replace``, which carried
-        every mover-scoped field along -- and one of them, the mover's
+        authority (enabled, mode, the sliding parent's grid id) and the two
+        magnitude bounds the caller names.  It used to be the mover's whole
+        config re-aimed with ``_replace``, which carried every mover-scoped
+        field along -- and one of them, the mover's
         ``max_move_parent_cells``, refused every slide the containment's
-        own cap admitted past it (MEASURED: rows capped at 10,
-        containment cap 19, a run ended at a 17-cell d02 slide).  A
-        field added to ``RelocationConfig`` tomorrow reaches a slide only
-        if it is passed here on purpose.  ``grid_id`` defaults to the
-        containment ancestor's.
+        own cap admitted past it (jacobbieker/woof#109: rows capped at 10,
+        containment cap 19, a run ended at a 17-cell d02 slide).  A field
+        added to ``RelocationConfig`` reaches a slide only if it is passed
+        here on purpose.  ``grid_id`` defaults to the containment
+        ancestor's.
         """
         from woof.experiment import RelocationConfig
 
@@ -839,7 +839,8 @@ class RelocationRunner:
             # re-grounded by relocate_child, which refuses -- after the
             # parent is already rebuilt -- one carried entirely off its
             # own old ground.  Judged here, before anything moves, so a
-            # wide slide is walked back to one each descendant survives.
+            # wide slide is walked back to one each descendant survives
+            # (jacobbieker/woof#109).
             from woof.core.nest_relocation import (
                 descendant_regroundings, plan_descendant_reground)
             for node, delta_i, delta_j in descendant_regroundings(

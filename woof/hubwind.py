@@ -101,11 +101,11 @@ def render(args):
         # with "missing native field V".  Named hub_* products still refuse.
         if args.engine == 'matplotlib':
             return None
-        # An input whose variables cannot be read is not known to carry
-        # them either: the pre-check abstains and the ordinary render
-        # decides, so `woof render missing.nc` is refused by the render
-        # door in its own words, not as an "unreadable hubwind input" the
-        # reader never asked for.
+        # Inputs whose variables cannot be read (a missing or unreadable
+        # file) abstain too: the ordinary render reports them under its own
+        # law, with its --explain pointer.  They used to fall through to
+        # "unreadable hubwind input", a refusal about a product the user
+        # never asked for.
         variables = rendering._file_variables(Path(args.wrfout[0]))
         if variables is None or not _HUB_FIELDS <= variables:
             return None

@@ -267,14 +267,7 @@ class HealthLedger:
         if not flagged:
             return
         site, i = flagged[0]
-        try:
-            refuse(site, int(host[i]), descriptions.get(site))
-        except BaseException as exc:
-            try:
-                exc._woof_deferred_health = True
-            except AttributeError:                         # pragma: no cover
-                pass
-            raise
+        _refuse_deferred(site, int(host[i]), descriptions.get(site))
 
     @property
     def slots(self):
@@ -377,14 +370,7 @@ class HealthLedger:
             self._slots[self._capacity:].fill(cp.uint32(_NO_ORDER))
             flagged.sort(key=lambda item: int(host[self._capacity + item[1]]))
         site, i = flagged[0]
-        try:
-            refuse(site, int(host[i]), self._describe.get(site))
-        except BaseException as exc:
-            try:
-                exc._woof_deferred_health = True
-            except AttributeError:                         # pragma: no cover
-                pass
-            raise
+        _refuse_deferred(site, int(host[i]), self._describe.get(site))
 
     def close(self) -> None:
         self.drain()
@@ -408,6 +394,30 @@ def refuse(site: str, flags: int, describe: Callable[[int], None] | None
     raise FloatingPointError(                              # pragma: no cover
         f"{site} reported health flags {flags:#x} but its "
         "description did not raise; a health site must refuse")
+
+
+def _refuse_deferred(site: str, flags: int,
+                     describe: Callable[[int], None] | None) -> None:
+    """:func:`refuse` at a deferred drain: the site's own error, typed.
+
+    A FloatingPointError becomes a :class:`DeferredHealthError` with the
+    site's own text, so the nested health recovery answers a non-finite
+    state found here as it answers the step gate; every exception raised
+    here carries ``_woof_deferred_health = True``.
+    """
+    try:
+        try:
+            refuse(site, flags, describe)
+        except DeferredHealthError:
+            raise
+        except FloatingPointError as error:
+            raise DeferredHealthError(str(error), site=site) from error
+    except BaseException as exc:
+        try:
+            exc._woof_deferred_health = True
+        except AttributeError:                             # pragma: no cover
+            pass
+        raise
 
 
 #: The "no failure recorded yet" sequence number of an ordered slot.
@@ -751,7 +761,28 @@ def check_finite(array, *, site: str, message: str) -> bool:
 
 
 def _raise_nonfinite(message: str) -> None:
-    raise FloatingPointError(message + deferred_note())
+    raise DeferredHealthError(message + deferred_note())
+
+
+class DeferredHealthError(FloatingPointError):
+    """A non-finite model state found at a deferred health drain, typed.
+
+    Still a :class:`FloatingPointError` with the site's own text, so every
+    reader that matched the untyped error still matches.  Typed so that the
+    nested health recovery (:mod:`woof.stability_recovery`) answers it.
+    THE BREAKAGE: on a default run the ledger is on, and a blow-up is nearly
+    always found here (the step's own arrays are checked a few steps late)
+    rather than at the per-step gate; the recovery took only the gate's and
+    the full-state validator's types, so a nested run that blew up ended with
+    a receipt of ``attempts: []`` and ``failures: []`` and no retry (3.0.5
+    front-door run, a 12-3 km nest started at a 600 s step).
+    """
+
+    def __init__(self, message, *, site=None):
+        super().__init__(message)
+        self.site = None if site is None else str(site)
+        self.phase = self.site or ""
+        self.variable = None
 
 
 def _capturing() -> bool:
@@ -777,7 +808,8 @@ def deferred_note(ledger: "HealthLedger | None" = None) -> str:
                 "itself and, for a hex column scheme, names the column)")
     return (" (detected at a deferred health drain, so the run advanced past "
             "the step that produced it; re-run with the ledger disabled to "
-            "stop on the exact step)")
+            "stop on the exact step: run the forecast stage again with "
+            "--health-debug, e.g. woof sim ... --health-debug)")
 
 
 def masked_clear(mask, array) -> None:

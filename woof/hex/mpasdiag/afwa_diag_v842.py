@@ -88,13 +88,12 @@ Severe (``config_afwa_severe_opt``).  As in WRF (and woof.core.afwa_severe) the 
   ``wspd10max``, ``w_up_max`` and ``w_dn_max`` are one WRF array each, written by this package and by
   nwp_diagnostics; ``config_nwp_diagnostics`` together with ``config_afwa_severe_opt`` is refused.
 
-One known difference from WRF's Fortran, inherited from the WRF route's kernel and kept by decision (2026-11-13;
-pinned by components/hex/tests/test_mpas_afwa_diagnostics.py against the gfortran oracle): precip_type_diagnostics
+WRF's literal operator precedence, kept here (the kernel's cloud_top_intent = 0; the WRF route's correct-mode key
+afwa_ptype_cloud_top_intent, FQ18, selects the evident intent there only): precip_type_diagnostics
 writes ``rh .gt. 80 .and. saturation .eqv. .false.``, which Fortran reads as
 ``(rh .gt. 80 .and. saturation) .eqv. .false.`` (``.eqv.`` binds weaker than ``.and.``), true at every level that is
 not both moist and already saturated, so WRF re-takes the cloud top at dry levels too.
-woof/core/kernels/afwa_diagnostics.cu afwa_ptype implements the evident intent (``rh > 80 && !saturation``).
-Columns with a dry gap between two moist layers can get another precipitation type.  Every other field agrees with
+woof/core/kernels/afwa_diagnostics.cu afwa_ptype runs that literal reading here, as the oracle does.  Every other field agrees with
 the Fortran to libm round-off.
 
 Icing (``config_afwa_icing_opt``).  WRF 4.7.1 calls icing_diagnostics only when the Registry carries ``QC``,
@@ -494,7 +493,7 @@ class AfwaModule:
                 (col["t"], col["p"], col["qv"], col["z"], col["dz"], col["ht"], self._plane("diag_physics", "t2m"),
                  self._plane("diag_physics", "swdnb"), w["afwa_precip"], *(w[n] for n in PTYPE_NAMES),
                  np.float32(self.config.ptype_ccn_tmp), np.float32(self.config.ptype_tot_melt),
-                 np.int32(nl), np.int32(nc)))
+                 np.int32(nl), np.int32(nc), np.int32(0)))
 
     def _severe(self, col):
         """woof.core.afwa_severe.update on the mesh columns (WRF 4.7.1 afwa_diagnostics_driver's severe blocks)."""

@@ -80,7 +80,12 @@ def prepare_upper_wind_limiter(state, cfg, dtau):
             np.int32(_mass_w_boundary_zone(cfg)), np.int32(cfg.nz),
             np.int32(cfg.ny), np.int32(cfg.nx))
     grid = ((cfg.ny * cfg.nx + _THREADS - 1) // _THREADS,)
-    return lambda: kernel(grid, (_THREADS,), args)
+
+    def launch() -> None:
+        kernel(grid, (_THREADS,), args)
+
+    launch.graph_operands = (kernel, grid, (_THREADS,), *args)
+    return launch
 
 
 #: Strict mode: WRF's grid%muts through one acoustic loop (see
@@ -705,7 +710,11 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
     if frame_kernel is not None:
         frame_launch = _frame_ring_launch(state, cfg, dtau_arg, c2a, nz, ny, nx)
         if frame_launch is None:
-            frame_launch = lambda: frame_kernel(column_grid, block, frame_args)
+            def frame_launch() -> None:
+                frame_kernel(column_grid, block, frame_args)
+
+            frame_launch.graph_operands = (frame_kernel, column_grid, block,
+                                           *frame_args)
 
     radiative_x = cfg.open_x and not _boundary_forced(cfg)
     radiative_y = cfg.open_y and not _boundary_forced(cfg)
@@ -780,6 +789,32 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
         + (("sumflux",) if joined_written.get("ru_m") is not None else ()))
     launch.joined = (joined_uv is not None, joined_column is not None)
     launch.joined_written = joined_written
+    # Everything this substep hands a kernel (WOOF_ACOUSTIC_GRAPH, opt-in:
+    # woof.core.dycore._replay_acoustic_graph keys its captured graph on
+    # these and recaptures when any of them changes).  None where the
+    # substep also runs CuPy array statements, whose temporaries a captured
+    # graph would keep pointing at: the radiative open-boundary faces.
+    if radiative_x or radiative_y:
+        launch.graph_operands = None
+    else:
+        operands = [block, uv_grid, column_grid, w_grid, w_block]
+        if joined_uv is not None:
+            operands += [joined_uv[0], *joined_uv[1], *joined_uv[2]]
+        else:
+            operands += [uv_kernel, *uv_first_args, *uv_later_args]
+        if joined_column is not None:
+            operands += [joined_column[0], *joined_column[1], *joined_column[2]]
+            if frame_after_column:
+                operands += [*frame_launch.graph_operands]
+        else:
+            operands += [mu_kernel, *mu_args, w_kernel, *w_args]
+            if exact_frame_kernel is not None:
+                operands += [exact_frame_kernel, *exact_frame_args]
+            if upper_wind_limiter is not None:
+                operands += [*upper_wind_limiter.graph_operands]
+            if frame_launch is not None:
+                operands += [*frame_launch.graph_operands]
+        launch.graph_operands = tuple(operands)
     return launch
 
 
@@ -809,7 +844,12 @@ def _frame_ring_launch(state, cfg, dtau_arg, c2a, nz, ny, nx):
         np.int32(_frame_takes_table_w(cfg)),
         np.int32(nz), np.int32(ny), np.int32(nx),
     )
-    return lambda: kernel(grid, _FRAME_RING_BLOCK, args)
+
+    def launch() -> None:
+        kernel(grid, _FRAME_RING_BLOCK, args)
+
+    launch.graph_operands = (kernel, grid, _FRAME_RING_BLOCK, *args)
+    return launch
 
 
 _SEPARATE_SUBSTEP_WARNED: set = set()

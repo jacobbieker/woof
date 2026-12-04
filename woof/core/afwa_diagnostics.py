@@ -240,7 +240,7 @@ def update(state,cfg):
         get_kernel('afwa_diagnostics','afwa_ptype')(*launch,
             (s('afwa_temperature'),state.p,state.qv,s('afwa_z'),s('afwa_dz'),state.ht,
              fields['t2'],fields['swdown'],s('afwa_precip'),*(s(k) for k in PTYPE_HISTORY),
-             np.float32(cfg.afwa_ptype_ccn_tmp),np.float32(cfg.afwa_ptype_tot_melt),i32(cfg.nz),i32(n)))
+             np.float32(cfg.afwa_ptype_ccn_tmp),np.float32(cfg.afwa_ptype_tot_melt),i32(cfg.nz),i32(n),i32(bool(cfg.afwa_ptype_cloud_top_intent))))
     if due and (cfg.afwa_radar_opt or cfg.afwa_vil_opt):
         get_kernel('afwa_diagnostics','afwa_dbz')(((n*cfg.nz+127)//128,),(128,),
             (s('afwa_rho'),s('afwa_temperature'),state.qr,state.qs,state.qg,s('afwa_ze'),i32(n*cfg.nz)))
