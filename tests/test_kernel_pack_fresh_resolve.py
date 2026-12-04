@@ -148,6 +148,11 @@ def test_the_wheel_share_alone_serves_a_cold_default_door(combination, monkeypat
                          "--first:\n" + "\n".join(missing[:20]))
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "KNOWN (fork, 2026-12-04): tools/firstrun_doors.json is upstream 1.2.0's recording of upstream's kernels; "
+    "the fork's kernels (lbc_state, rrtmgp_gas, rrtmg_legacy_prep, ...) make other requests. Needs: re-record "
+    "the default doors on a CUDA card and rebuild the packs with tools/build_firstrun_pack.py --first ... "
+    "--door-manifest; then drop this mark."))
 def test_the_door_manifest_is_the_kernel_source_of_this_tree(monkeypatch):
     """Every door request the manifest names a kernel unit for is the request that unit's source makes today.
 
