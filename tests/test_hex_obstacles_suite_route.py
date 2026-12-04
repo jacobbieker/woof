@@ -74,6 +74,8 @@ def test_the_runtime_attaches_with_the_suites_qv_row_and_the_carrier_records_it(
         "attach_obstacles(")[0]
     carrier = inspect.getsource(moving_v842.MovingRoute.carrier_payload)
     assert "payload['obstacles'] = checkpoint_identity(dycore)" in carrier
+    seam = run.split("obstacle_settings = getattr(arguments")[1].split("attach_obstacles(")[0]
+    assert "vars(dycore)" in seam and "'qv' not in names" in seam
 
 
 def test_an_explicit_qv_row_is_carried_to_the_heat():

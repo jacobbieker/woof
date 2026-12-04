@@ -2433,6 +2433,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             from ..obstacles import ObstacleSettings, attach as attach_obstacles
             settings = dict(obstacle_settings)
             settings.pop('obstacle_opt', None)
+            if '_advance_dynamics_subcycle_v841' in vars(dycore):
+                # install_fast_native_dycore (GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE) binds a fast subcycle onto the
+                # instance; it carries no obstacle terms, so the run would print a receipt and never apply them.
+                raise ValueError('--obstacle-opt with the fast native dycore (GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE): '
+                                 'its subcycle carries no obstacle terms and would accept the flag and never apply it')
+            if 'qv' not in names and settings.get('obstacle_heat_opt'):
+                raise ValueError('--obstacle-heat-opt needs a qv scalar row: the heat divides the suite theta_m by it')
             qv_row = list(names).index('qv') if 'qv' in names else -1
             obstacle_receipt = attach_obstacles(dycore, ObstacleSettings(**settings), qv_index=qv_row)
             receipt['obstacles'] = obstacle_receipt
