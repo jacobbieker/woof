@@ -67,10 +67,6 @@ def test_the_unit_is_smag2d_with_the_route_appended():
 
 
 def _launch(dycore, state, cfg, km, initial, monkeypatch, enabled):
-    # The fork's default-on, word-exact W face route (WOOF_SMAG_W_FACES,
-    # smag2d_w_faces.cu) would otherwise take the switch-off launch; this
-    # test compares upstream's opt-in route with the wrf_smag_hd_w reference.
-    monkeypatch.setenv("WOOF_SMAG_W_FACES", "0")
     if enabled:
         monkeypatch.setenv(SWITCH, "1")
     else:

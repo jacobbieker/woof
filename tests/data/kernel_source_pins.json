@@ -353,10 +353,6 @@
       "glibc_flt32.cuh",
       "smag2d.cu"
     ],
-    "smag2d_w_faces": [
-      "glibc_flt32.cuh",
-      "smag2d.cu"
-    ],
     "smag2d_uv_faces": [
       "glibc_flt32.cuh",
       "smag2d.cu"
@@ -581,7 +577,6 @@
     "shcu_nscv": "9406ee37c4e73226725f194cdd4aa35a52a35a9b83f7eb8ec0f3bab02dd52b08",
     "slab": "b8eec66caf0178220a5cf9e44b43c8b54be6e62b9c18b697a3b6320309e7ddda",
     "smag2d_theta_m": "85e469baf5494063679403def8bc1256932ebe972cf4ebb53fd1b44bbe2b9f5a",
-    "smag2d_w_faces": "09a35fbd19ac813b0bbc73c6eab5bc513dc5b565de8abdb13f19787ca00b4060",
     "smag2d_uv_faces": "dc9828ca72bc7c7b6acb02b382c7326f33fd3f9eb16ab365e7f3e19a400dabfd",
     "smag2d_tke_faces": "36b322176076c25c1d14bb2512af740c635fe21a820495be183c39642f067d8e",
     "obstacle_drag": "8d267bf826a42f2737397864eb190b3a6c1c34ad7f63d2e3c787698e32088598",
