@@ -1707,6 +1707,10 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/chem_plumerise.py, the fork's flaming fraction"),
     "aer_drydep_opt": (
         "woof/core/chem_vertmx.py, the fork's smoke deposition velocity"),
+    # Not a WRF key: the annual inventory's sector temporal profiles,
+    # applied to the emission frames at forecast time.
+    "inventory_temporal_profiles": (
+        "woof/core/chem_inventory.py, the inventory temporal profiles"),
     # The per-run smoke-off sentence (woof/smoke_execution.py): launch
     # metadata with no WRF spelling, read by the run's receipts.  A run
     # whose card could not hold the smoke envelope was refused at emission

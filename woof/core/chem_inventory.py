@@ -220,49 +220,81 @@ def init(ctx):
         raise ValueError(conflict)
 
 
-def inventory_frame(ctx, source: str, field: str):
+def temporal_profiles(cfg) -> str:
+    """The run's ``inventory_temporal_profiles`` (RunConfig; default
+    woof.chem_temporal_profiles.DEFAULT_PROFILES)."""
+    from woof.chem_temporal_profiles import DEFAULT_PROFILES
+
+    return getattr(cfg, "inventory_temporal_profiles", DEFAULT_PROFILES)
+
+
+def build_provider(ctx):
+    """An InventoryFrames on the domain's mass points, with each point's
+    cell area when the run has map factors and dx/dy, and the run's
+    temporal profiles.  Shared by emission.inventory and emission.radm2
+    (woof.core.chem_radm2_emiss), which keep one each."""
+    import cupy as cp
+    from woof.chem_inventory_frames import InventoryFrames
+
+    lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
+    lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
+    area = None
+    msft = getattr(ctx.state, "msft", None)
+    dx, dy = getattr(ctx.cfg, "dx", None), getattr(ctx.cfg, "dy", None)
+    if msft is not None and dx and dy:
+        area = float(dx) * float(dy) / np.asarray(cp.asnumpy(msft), np.float64) ** 2
+    return InventoryFrames(lat, lon, cell_area_m2=area,
+                           temporal_profiles=temporal_profiles(ctx.cfg))
+
+
+def inventory_frame(ctx, source: str, field: str, valid_time=None):
     """The ``(ny, nx)`` float32 device frame of an annual inventory's
-    ``field`` (woof.chem_inventory_frames.inventory_field), built once per
-    domain: the inventories are annual means, constant through a run."""
+    ``field`` at ``valid_time`` (woof.chem_inventory_frames.inventory_field).
+    The provider is built once per domain; the frame is rebuilt only when
+    the source's temporal profiles move to a new evaluation instant (once
+    per UTC hour with the default nominal-zone local time), and never for a
+    source that is constant in time."""
     chem = ctx.state.chem
     cache = getattr(chem, "inventory_frames", None)
     if cache is None:
         cache = chem.inventory_frames = {}
-    frame = cache.get((source, field))
-    if frame is not None:
-        return frame
-    import cupy as cp
-    from woof.chem_inventory_frames import (InventoryFrames, inventory_field,
-                                            inventory_receipt)
-
     provider = getattr(chem, "inventory_provider", None)
     if provider is None:
-        lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
-        lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
-        area = None
-        msft = getattr(ctx.state, "msft", None)
-        dx, dy = getattr(ctx.cfg, "dx", None), getattr(ctx.cfg, "dy", None)
-        if msft is not None and dx and dy:
-            area = (float(dx) * float(dy)
-                    / np.asarray(cp.asnumpy(msft), np.float64) ** 2)
-        provider = chem.inventory_provider = InventoryFrames(
-            lat, lon, cell_area_m2=area)
+        provider = chem.inventory_provider = build_provider(ctx)
         chem.inventory_host = {}
-    host = inventory_field(provider, source, field)
+    key = provider.time_key(source, valid_time)
+    cached = cache.get((source, field))
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    import cupy as cp
+    from woof.chem_inventory_frames import inventory_field
+
+    host = inventory_field(provider, source, field, valid_time)
     chem.inventory_host[(source, field)] = host
-    chem.inventory_frames_receipt = {
-        name: inventory_receipt(provider, name, {
-            f: a for (s, f), a in chem.inventory_host.items() if s == name})
-        for name in sorted({s for s, _f in chem.inventory_host})}
-    frame = cache[(source, field)] = cp.asarray(
-        np.ascontiguousarray(host, np.float32))
+    chem.inventory_valid_time = valid_time
+    chem.inventory_frames_receipt = None        # built on demand
+    frame = cp.asarray(np.ascontiguousarray(host, np.float32))
+    cache[(source, field)] = (key, frame)
     return frame
 
 
 def source_receipt(state):
     """What the annual-inventory frames came from (chem_driver puts it in
-    the receipt); None when no inventory source emitted."""
-    return getattr(state.chem, "inventory_frames_receipt", None)
+    the receipt), built from the latest host frames when first asked for
+    after they changed; None when no inventory source emitted."""
+    chem = state.chem
+    receipt = getattr(chem, "inventory_frames_receipt", None)
+    host = getattr(chem, "inventory_host", None)
+    if receipt is None and host:
+        from woof.chem_inventory_frames import inventory_receipt
+
+        provider = chem.inventory_provider
+        when = getattr(chem, "inventory_valid_time", None)
+        receipt = chem.inventory_frames_receipt = {
+            name: inventory_receipt(provider, name, {
+                f: a for (s, f), a in host.items() if s == name}, when)
+            for name in sorted({s for s, _f in host})}
+    return receipt
 
 
 def step(ctx, dt, ktau):
@@ -271,7 +303,7 @@ def step(ctx, dt, ktau):
         return
     when = _valid_time(ctx)
     fields = [ctx.field(ctx.table.row(t.row)) for t in terms]
-    emis = [inventory_frame(ctx, t.source, t.field)
+    emis = [inventory_frame(ctx, t.source, t.field, when)
             if _annual_inventory(t.source)
             else ctx.frames.at(t.source, t.field, when) for t in terms]
     kemit = int(getattr(ctx.cfg, "kemit", WRF_KEMIT_DEFAULT))

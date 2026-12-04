@@ -3816,6 +3816,21 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"smag2d_tke_faces": 0}),
 ),)
 
+# wrf_smag_vd_s for several scalar rows (kernels/smag2d_vd_s_multi.cu, which
+# composes smag2d.cu), production loader, default and strict
+# (GPUWM_WRF_EXACT=1) numerics, read 2026-12-03 on the RTX A6000 CUDA host
+# with get_kernel + kernel_local_size_bytes: wrf_smag_vd_s_multi 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False)
+    if "smag2d_vd_s_multi" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="pb", device="NVIDIA RTX A6000",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-03", complete=False,
+    frames=MappingProxyType({"smag2d_vd_s_multi": 0}),
+),)
+
 # The opt-in porous immersed obstacles (kernels/obstacle_drag.cu), production
 # loader (no contraction), default and strict
 # (GPUWM_WRF_EXACT=1) numerics, read 2026-11-17 on the RTX A6000 CUDA host

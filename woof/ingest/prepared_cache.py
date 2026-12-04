@@ -1204,6 +1204,10 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # only (woof/core/chem_radm2.py); the chem cold start runs in the
     # forecast, so one prepared bundle serves every value.
     "run.so2so4_qc_threshold",
+    # The inventory temporal profiles scale the chem step's emission frames
+    # (woof/core/chem_inventory.py, chem_radm2_emiss.py); preparation never
+    # reads them, so one prepared bundle serves every value.
+    "run.inventory_temporal_profiles",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",

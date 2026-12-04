@@ -3530,6 +3530,8 @@ def _resolve_w_damping(arguments) -> float | None:
 
 _OBSTACLE_KEYS = ("obstacle_solid_fraction", "obstacle_relax_factor", "obstacle_drag_coefficient",
                   "obstacle_wall_z0")
+#: The opt-in heat exchange (woof.hex.obstacles HEAT, the WRF route's obstacle_heat_opt).
+_OBSTACLE_HEAT_KEYS = ("obstacle_heat_opt", "obstacle_wall_temperature", "obstacle_roof_temperature")
 
 
 def _resolve_obstacles(arguments, collected: list[str] | None = None) -> dict | None:
@@ -3541,8 +3543,9 @@ def _resolve_obstacles(arguments, collected: list[str] | None = None) -> dict | 
     opt = getattr(arguments, "obstacle_opt", None)
     path = getattr(arguments, "obstacle_file", None)
     given = {key: getattr(arguments, key, None) for key in _OBSTACLE_KEYS}
+    heat = {key: getattr(arguments, key, None) for key in _OBSTACLE_HEAT_KEYS}
     if not opt:
-        named = [f"--{key.replace('_', '-')}" for key, value in given.items() if value is not None]
+        named = [f"--{key.replace('_', '-')}" for key, value in {**given, **heat}.items() if value is not None]
         if path is not None:
             named.insert(0, "--obstacle-file")
         if named:
@@ -3567,7 +3570,9 @@ def _resolve_obstacles(arguments, collected: list[str] | None = None) -> dict | 
 
     try:
         settings = ObstacleSettings(obstacle_file=str(Path(path).resolve()),
-                                    **{key: float(value) for key, value in given.items() if value is not None})
+                                    **{key: float(value) for key, value in given.items() if value is not None},
+                                    **{key: (int(value) if key == "obstacle_heat_opt" else float(value))
+                                       for key, value in heat.items() if value is not None})
     except ValueError as error:
         raise _refuse(str(error)) from error
     return settings.as_dict()
@@ -6226,7 +6231,7 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                              "analyses, and an analysis without a configuration would never be read")
         if native_config is not None:
             if getattr(arguments, "obstacle_opt", None) or getattr(arguments, "obstacle_file", None) is not None \
-                    or any(getattr(arguments, key, None) is not None for key in _OBSTACLE_KEYS):
+                    or any(getattr(arguments, key, None) is not None for key in _OBSTACLE_KEYS + _OBSTACLE_HEAT_KEYS):
                 raise ValueError("--obstacle-opt and the other --obstacle-* flags are carried by the WOOF-physics "
                                  "route's dycore driver; the MPAS suite route would accept them and never apply them")
             from . import turbo_controls as _tc_nat
@@ -6944,6 +6949,15 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                       ("obstacle_wall_z0", "wall roughness length in metres (default 0.01)")):
         parser.add_argument(f"--{key.replace('_', '-')}", type=float, default=None, metavar="X",
                             help=f"{text}; read only with --obstacle-opt 1")
+    parser.add_argument("--obstacle-heat-opt", type=int, default=None, choices=(0, 1), metavar="N",
+                        help="1: the obstacles' facades and roofs, held at --obstacle-wall-temperature and "
+                             "--obstacle-roof-temperature, exchange sensible heat with the air (WRF BEP+BEM "
+                             "flux_wall / flux_flat, as the WRF route's obstacle_heat_opt); needs --obstacle-opt 1; "
+                             "default off")
+    for key, text in (("obstacle_wall_temperature", "facade temperature in K (150-400)"),
+                      ("obstacle_roof_temperature", "roof temperature in K (150-400)")):
+        parser.add_argument(f"--{key.replace('_', '-')}", type=float, default=None, metavar="K",
+                            help=f"{text}; read only with --obstacle-heat-opt 1")
     parser.add_argument("--inflow-perturbation", action="store_true",
                         help="WRF's inflow perturbation on a regional mesh: cell-blocked theta increments "
                              "(Eckert amplitude, PBL depth, 100 s holds) on the inflow faces' relaxation-zone "

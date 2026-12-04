@@ -502,13 +502,72 @@ would never be applied); the RRFS fork dycore and the pre-v8.4.1 step loop.
 A regional mesh keeps buildings out of its boundary rings.
 
 A hex checkpoint (`--checkpoint-hours`) written with obstacles attached
-carries their identity: the five settings and the sha256 of the product
+carries their identity: the five settings (eight with heat) and the sha256 of the product
 file (not its path). `--restart-from` refuses by name, as `obstacle_opt`,
 a run whose obstacles differ from the checkpoint's: obstacles on to off, off
 to on, another product or another setting. The obstacles hold no state of
 their own, so a restart with the same product continues word for word like
 the unbroken run (tested on CUDA and Metal). A checkpoint of a run with no
 obstacles has no such entry and is byte- and key-identical to before.
+
+**Heat** (`--obstacle-heat-opt 1`, with `--obstacle-wall-temperature` and
+`--obstacle-roof-temperature` in K) is `obstacle_heat_opt = 1` on the hex
+mesh, with the same flux laws (BEP+BEM's `flux_wall` for facades and the
+sensible part of `flux_flat` for roofs, the device functions the gfortran
+oracle grades). A facade is the face across a Voronoi edge between a fluid
+cell and a solid neighbour in the same layer, with area over volume
+`dvEdge / areaCell`; a roof is a solid layer directly below a fluid cell,
+`1 / dz`. The wind is the cell's speed in MPAS's kinetic-energy form
+(`sum ke_weight u^2` over the cell's edges). The prognostic is MPAS's
+coupled `rho_zz theta_m`, so each RK stage, after its dynamics and physics
+tendencies, subtracts `(1 + Rv/Rd qv) sum(sf A/V) / (zz cp)` from `tend_rt`
+in the heated cells, with dt the large step. One kernel
+(`obstacle_heat_mesh` in `kernels/obstacle_heat.cu`) runs one thread per
+heated cell. The heat settings join the checkpoint identity only when the
+heat is on, so earlier checkpoints still restart. Heat flags without
+`--obstacle-opt 1` are refused as never read. `obstacles-receipt.json`
+gains a `heat` entry: heated cells, facade and roof faces and areas, the
+temperatures.
+
+**Checks** (`tests/test_hex_obstacle_heat.py`, CUDA and Metal): the
+kernel's per-face fluxes equal the oracle-graded probe word for word; its
+tendency equals a float32 replay; the heat the surfaces give up equals
+the heat the air gains (rtol 1e-5). Heat off, heat on with an empty
+product, and heat on with every surface at 0 K (none) step to the words of
+the momentum-only run, in fast, strict and wrf_exact numerics. A solid
+column gets one facade per neighbour per layer and one roof.
+
+The hex canyon (`woof.verify.cases.hex_obstacles.run_canyon(heat=...)`,
+H/W = 1, 2.7 m cells, 10 minutes, one wall held 10 K above the air at its
+cell, RTX A6000):
+
+| heated wall | wall flux (W m-2) | canyon warming (K) | heat budget (air / surfaces) | vortex strength psi / (U H) | floor wind / U(2H) |
+|---|---|---|---|---|---|
+| none | | | | 0.045 | -0.03 |
+| leeward (upstream) | 80 | 1.51 | 1.000 | 0.069 | -0.09 |
+| windward (downstream) | 81 | 1.40 | 1.000 | 0.082 | -0.06 |
+
+The budget closes as on the WRF route; the wall flux is higher (80
+against 58 W m-2) and the canyon warms more (1.4 to 1.5 K against 0.7 to
+1.0 K). The leeward wall strengthens the vortex as there. The windward wall strengthens it too,
+where the WRF route and the literature weaken it. The cause has not been
+established; the hex canyon's unheated vortex is weak and sits high
+(z/H = 0.81, table below), unlike the WRF route's. Each heated run takes
+about 1.2 times the unheated run's time (229 s and 218 s against 191 s for
+6000 steps).
+
+On the variable mesh (`zoom = 1.3`: about 2.1 m cells at the zoom centre and
+3.5 m opposite, dt = 0.05 s, which the uniform case's 0.1 s does not hold),
+the heat is the same and the vortex is not:
+
+| heated wall | wall flux (W m-2) | canyon warming (K) | heat budget | recirculation cells | psi / (U H) |
+|---|---|---|---|---|---|
+| none | | | | 0 | |
+| leeward | 80 | 1.45 | 1.000 | 1 | 0.056 |
+| windward | 82 | 1.35 | 1.000 | 1 | 0.053 |
+
+The unheated canyon on this mesh forms no single vortex in 10 minutes. Either
+heated wall gives it one.
 
 **Benchmarks** (`woof.verify.cases.hex_obstacles`). There is no planar
 periodic hex mesh, so the cases run on a small icosahedral sphere whose
@@ -1028,7 +1087,7 @@ database you share publicly must itself be under ODbL.
   rows out of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md));
   theta, moisture and TKE are still not masked. Buildings exchange no
   moisture. Their surface temperatures are prescribed, with no wall layers,
-  indoor air, radiation or shading, and the hex route has no heat yet.
+  indoor air, radiation or shading.
 - Buildings in the specified or nested boundary ring of a domain, or
   within two cells of an open edge, are dropped, so the boundary update
   and the obstacles never fight. A periodic axis keeps every cell.

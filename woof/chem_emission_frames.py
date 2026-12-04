@@ -139,6 +139,8 @@ class EmissionFrames:
                 fire = row.variables[ref["field"]].get("fire") or {}
                 if fire.get("frp"):
                     fields.add(fire["frp"])
+                # GFAS's plume heights ride the same frame (one ingest).
+                fields.update((fire.get("injection") or {}).values())
         fields.update(name for name, binding in row.variables.items()
                       if binding.get("process"))
         return frozenset(fields)
