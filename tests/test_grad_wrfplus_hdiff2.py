@@ -226,15 +226,14 @@ def test_float_base_state_is_the_strict_primal(backend, route, tmp_path):
     """The float build's base state gives woof's strict diff_opt 2 words
     through dycore.launch_wrf_smag2d_hd as the model launches it (u/v:
     wrf_smag_uv_coef_faces + wrf_smag_hd_u/v_faces, or the per-point
-    wrf_smag_hd_u/v with WOOF_SMAG_UV_FACES=0; w: wrf_smag_w_defor_faces +
-    wrf_smag_hd_w_faces, or wrf_smag_hd_w with WOOF_SMAG_W_FACES=0; scalars:
+    wrf_smag_hd_u/v with WOOF_SMAG_UV_FACES=0; w: wrf_smag_hd_w; scalars:
     wrf_smag_flux_s + wrf_smag_hd_s, and the multi-row pair), so the
     adjoint is bound to the model woof runs: a primal edit fails here until
     the TL/AD is re-derived.  The rows add every point; the model zeroes
     the open strips afterwards.  Host and CUDA; Metal is not checked here."""
     env = dict(STRICT_ENV)
     if route == "per_point":
-        env.update(WOOF_SMAG_UV_FACES="0", WOOF_SMAG_W_FACES="0")
+        env.update(WOOF_SMAG_UV_FACES="0")
     out = _run(backend, f'''
 from types import SimpleNamespace as NS
 from woof.core import dycore

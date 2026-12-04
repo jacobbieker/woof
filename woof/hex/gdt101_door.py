@@ -16,12 +16,11 @@ WHAT THIS MODULE OWNS, and nothing else:
 
 * the product table (:data:`ICON_GLOBAL_PL`, :data:`ICON_GLOBAL_ML`): every
   native record a lead needs, its seven GRIB selector values, the remap
-  method its level admits, and its path in DWD's v1 open-data tree
-  ``<PARAM>[/lvt1/<type>/lv1/<value>]/r/<YYYY-MM-DDTHH:MM>/s/PT<HHH>H00M.grib2``
-  (the tree ``woof fetch --source icon-global`` mirrors under its ``--out``,
-  with the run directory spelt ``YYYY-MM-DDTHHMM``: Windows file systems
-  refuse the key's colon.  The colon spelling, which fetches before
-  2026-10-11 wrote, is read as well);
+  method its level admits, and its file name as ``woof fetch --source
+  icon-global|icon-global-ml`` writes it under its ``--out`` (the route
+  table's ``local`` template, asked of
+  :func:`woof.fetch_routes.local_object_name`; DWD's v1 keys alone would
+  all end in ``PT<HHH>H00M.grib2``);
 * locating those files, all of them, refusing with the missing ones named;
 * the window: :func:`choose_remap` reads the target mesh and decides between
   the regional window and a global target.  A global target is refused here
@@ -80,13 +79,6 @@ def _refuse(message: str) -> NoReturn:
 # ---------------------------------------------------------------------------
 # the product table
 # ---------------------------------------------------------------------------
-#: A run directory's on-disk spellings, in the order they are looked for:
-#: ``2026-10-11T0000``, which ``woof fetch`` writes (a colon is not a legal
-#: file-name character on Windows), then DWD's key spelling
-#: ``2026-10-11T00:00``, which fetches before 2026-10-11 wrote.
-RUN_DIR_FORMATS = ("%Y-%m-%dT%H%M", "%Y-%m-%dT%H:%M")
-
-
 @dataclass(frozen=True)
 class NativeRecord:
     """One native field object: where it sits in the tree, how it is read."""
@@ -99,32 +91,26 @@ class NativeRecord:
     #: The remapper's method; the level type constrains it (100 takes idw4
     #: or nearest, 106 takes soil-nearest).
     method: str
-    #: The ``lvt1`` directory, or None for a single-level field.
+    #: The ``lvt1`` type the publisher's key names, or None for a
+    #: single-level field.
     level_type: int | None = None
-    #: The ``lv1`` directory, spelled as the publisher spells it.
+    #: The level, spelled as the publisher's key spells it.
     level: str | None = None
 
     @property
     def label(self) -> str:
         return self.param if self.level is None else f"{self.param}@{self.level}"
 
-    def relative(self, cycle: datetime, lead: int,
-                 run_format: str | None = None) -> Path:
-        """The object's path below the tree root; the run directory spelt
-        ``run_format``, by default the colon-free form ``woof fetch``
-        writes (:data:`RUN_DIR_FORMATS`)."""
+    def relative(self, source: str, cycle: datetime, lead: int) -> Path:
+        """The object's file name below ``--grib-dir``, as the route's
+        ``local`` template names it for ``source`` (``icon-global`` or
+        ``icon-global-ml``)."""
 
-        parts = [self.param]
-        if self.level_type is not None:
-            parts += ["lvt1", str(self.level_type), "lv1", str(self.level)]
-        run = f"{cycle:{run_format or RUN_DIR_FORMATS[0]}}"
-        parts += ["r", run, "s", f"PT{int(lead):03d}H00M.grib2"]
-        return Path(*parts)
+        from woof import fetch_routes
 
-    def spellings(self, cycle: datetime, lead: int) -> tuple[Path, ...]:
-        """:meth:`relative` in every on-disk run spelling, in look-up order."""
-
-        return tuple(self.relative(cycle, lead, fmt) for fmt in RUN_DIR_FORMATS)
+        return Path(fetch_routes.local_object_name(
+            source, self.param, cycle, lead, level=self.level,
+            leveltype="single-level" if self.level is None else None))
 
     def job_tokens(self) -> list[str]:
         d, c, p, t1, v1, t2, v2 = self.selector
@@ -283,20 +269,6 @@ class LocatedFieldFiles:
     leads: dict[int, list[tuple[NativeRecord, Path]]]
 
 
-def _tree_root(product: FieldFileProduct, grib_dir: Path, cycle: datetime) -> Path:
-    """``--grib-dir`` itself, or its ``p/`` child, whichever holds this cycle."""
-
-    probes = product.geometry[0].spellings(cycle, 0)
-    candidates = [root for root in (grib_dir, grib_dir / "p")
-                  if any((root / probe).is_file() for probe in probes)]
-    if len(candidates) > 1:
-        _refuse(
-            f"{grib_dir} and {grib_dir / 'p'} both hold {probes[0]}; one --grib-dir is one "
-            f"tree, so move one aside"
-        )
-    return candidates[0] if candidates else grib_dir
-
-
 def locate_field_files(product: FieldFileProduct, grib_dir: Path, cycle: datetime,
                        leads: Sequence[int]) -> LocatedFieldFiles:
     """Every file the run reads, or one refusal naming the missing ones."""
@@ -305,20 +277,15 @@ def locate_field_files(product: FieldFileProduct, grib_dir: Path, cycle: datetim
     if not root.is_dir():
         _refuse(f"--grib-dir {root} is not a directory")
     product.refuse_unpublished(cycle, leads)
-    root = _tree_root(product, root, cycle)
     # (lead, param) -> [(record, relative path)], in table order.
     missing: dict[tuple[int, str], list[tuple[NativeRecord, Path]]] = {}
 
     def find(record: NativeRecord, lead: int) -> Path:
-        # The colon-free run directory first, then the colon one an older
-        # fetch wrote; a missing object is named by the colon-free path.
-        for relative in record.spellings(cycle, lead):
-            if (root / relative).is_file():
-                return root / relative
-        relative = record.relative(cycle, lead)
-        group = missing.setdefault((int(lead), record.param), [])
-        if all(seen != relative for _, seen in group):
-            group.append((record, relative))
+        relative = record.relative(product.name, cycle, lead)
+        if not (root / relative).is_file():
+            group = missing.setdefault((int(lead), record.param), [])
+            if all(seen != relative for _, seen in group):
+                group.append((record, relative))
         return root / relative
 
     geometry = [find(record, 0) for record in product.geometry]
@@ -342,8 +309,8 @@ def locate_field_files(product: FieldFileProduct, grib_dir: Path, cycle: datetim
         more = f"; and {len(lines) - MISSING_NAMED} more" if len(lines) > MISSING_NAMED else ""
         _refuse(
             f"{root} is missing {count} {product.name} {cycle:%Y-%m-%dT%H}Z "
-            f"file(s) in DWD's v1 layout: {named}{more}.  `woof fetch --source "
-            f"icon-global --cycle {cycle:%Y-%m-%dT%H} ... --out {Path(grib_dir).expanduser()}` "
+            f"file(s) as `woof fetch` names them: {named}{more}.  `woof fetch --source "
+            f"{product.name} --cycle {cycle:%Y-%m-%dT%H} ... --out {Path(grib_dir).expanduser()}` "
             f"writes them (from {product.publisher}, or {product.archive} for an aged-out "
             f"cycle)"
         )
@@ -691,7 +658,6 @@ __all__ = [
     "LocatedFieldFiles",
     "NativeRecord",
     "REMAP_CONTRACT",
-    "RUN_DIR_FORMATS",
     "RegionalWindow",
     "RemapChoice",
     "RemapResult",

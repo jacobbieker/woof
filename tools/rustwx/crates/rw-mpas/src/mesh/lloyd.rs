@@ -341,7 +341,10 @@ pub fn relax_masked<F: DensityField + Sync>(
             || {
                 (0..points.len())
                     .into_par_iter()
-                    .map(|i| cell_step(points, &rings, spec, i))
+                    .map_init(
+                        || (Vec::<V3>::with_capacity(16), Vec::<Option<(V3, f64)>>::with_capacity(16)),
+                        |(verts, radial), i| cell_step_with_scratch(points, &rings, spec, i, verts, radial),
+                    )
                     .collect()
             },
         );
@@ -531,15 +534,24 @@ pub fn relax_masked<F: DensityField + Sync>(
 /// read on a finished mesh. The regional window's halo report is measured
 /// with it.
 pub fn centroid_residual<F: DensityField>(points: &[V3], rings: &Rings, field: &F, i: usize) -> f64 {
-    cell_step(points, rings, field, i).1
+    cell_step_with_scratch(points, rings, field, i, &mut Vec::new(), &mut Vec::new()).1
 }
 
-/// One cell's density-weighted centroid and its normalised displacement.
-fn cell_step<F: DensityField>(points: &[V3], rings: &Rings, spec: &F, i: usize) -> (V3, f64) {
+/// One cell's density-weighted centroid and its normalised displacement,
+/// reusing worker-local `verts` and `radial` buffers across cells.
+fn cell_step_with_scratch<F: DensityField>(
+    points: &[V3],
+    rings: &Rings,
+    spec: &F,
+    i: usize,
+    verts: &mut Vec<V3>,
+    radial: &mut Vec<Option<(V3, f64)>>,
+) -> (V3, f64) {
     let ring = rings.ring(i);
     let deg = ring.len();
     let centre = points[i];
-    let mut verts: Vec<V3> = Vec::with_capacity(deg);
+    verts.clear();
+    radial.clear();
     for j in 0..deg {
         let prev = ring[(j + deg - 1) % deg] as usize;
         let cur = ring[j] as usize;
@@ -564,9 +576,9 @@ fn cell_step<F: DensityField>(points: &[V3], rings: &Rings, spec: &F, i: usize) 
     // This is a MEMO, not a rewrite: the same points, the same values, the
     // same accumulation order into `moment`. Nothing about the arithmetic
     // moves, which is what lets the class-A arm keep it.
-    let radial: Vec<Option<(V3, f64)>> = (0..deg)
-        .map(|j| unit(add(centre, verts[j])).map(|m| (m, spec.density(m))))
-        .collect();
+    for j in 0..deg {
+        radial.push(unit(add(centre, verts[j])).map(|m| (m, spec.density(m))));
+    }
     let mut moment: V3 = [0.0; 3];
     let mut area = 0.0f64;
     for j in 0..deg {

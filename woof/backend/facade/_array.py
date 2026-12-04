@@ -529,6 +529,8 @@ class ndarray:
             # CuPy's ndarray(shape, dtype, memptr=...): a view of existing memory
             if isinstance(memptr, tuple):
                 memptr = memptr[0]
+            if isinstance(memptr, _Pointer):        # ``a.data`` passed as is (woof.hex.ad.compiled.engine)
+                memptr = memptr + 0
             if not isinstance(memptr, MemoryPointer):
                 raise TypeError("the facade's ndarray(memptr=) takes a facade MemoryPointer")
             _storage, _offset = memptr.storage, memptr.offset
@@ -1092,6 +1094,11 @@ class _Pointer:
 
     def __init__(self, a):
         self._a = a
+
+    def __add__(self, nbytes):
+        # CuPy's ``a.data + nbytes``: a MemoryPointer that many bytes into the view's storage
+        # (woof.hex.ad.compiled.engine views a gradient slab with ndarray(memptr=...)).
+        return MemoryPointer(self._a._st, self._a._offset + int(nbytes))
 
     @property
     def ptr(self):

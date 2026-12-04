@@ -178,15 +178,25 @@ def install_numpy_cupy() -> None:
         def __enter__(self): return self
         def __exit__(self, *args): return False
     class CensusEvent:
-        # PX's table upload (woof.core.device_cache, ready=True) records one.
+        # Host-side ordering only: the stand-in runs no launches to wait on.
         def __init__(self, *args, **kwargs): pass
-        def record(self, *args): pass
-        def synchronize(self): pass
+        def record(self, *args, **kwargs): return None
+        def synchronize(self): return None
+        def query(self): return True
+    class CensusStream:
+        ptr = 0
+        null = None
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def synchronize(self): return None
+        def wait_event(self, *args): return None
+        def record(self, *args, **kwargs): return CensusEvent()
     shim.cuda = types.SimpleNamespace(
-        Device=CensusDevice, runtime=types.SimpleNamespace(getDevice=lambda: 0),
-        Event=CensusEvent,
-        get_current_stream=lambda: types.SimpleNamespace(
-            ptr=0, wait_event=lambda event: None))
+        Device=CensusDevice, Event=CensusEvent, Stream=CensusStream,
+        get_current_stream=lambda *args: CensusStream(),
+        get_elapsed_time=lambda *args: 0.0,
+        runtime=types.SimpleNamespace(getDevice=lambda: 0))
     shim.RawModule = _RawModule
     shim.RawKernel = lambda *args, **kwargs: _Launch()
     sys.modules["cupy"] = shim
@@ -267,13 +277,9 @@ def driver_arrays(driver, state) -> dict[str, tuple[tuple[int, ...], int]]:
     return {path: (shape, nbytes) for path, shape, nbytes in found.values()}
 
 
-def census() -> dict[str, dict]:
-    import datetime
-
+def _install_driver_stubs() -> None:
+    """The stand-in's answers at the compile and solar boundaries."""
     from woof.core import solar
-    from woof.core.physics import initialize_physics
-    from woof.core.preflight import physics_array_shapes
-    from woof.core.state import DomainState
 
     # The WRF solar geometry (radconst + calc_coszen, both generations) is a
     # compiled unit reached through the device-keyed module cache, which the
@@ -303,66 +309,144 @@ def census() -> dict[str, dict]:
 
     ieee_module.compile_module = compile_module
 
-    # SSiB (lsm 8) loads its integer-define tier through the no-FTZ direct
-    # NVRTC path (woof.core.kernels.compile_noftz_module); a no-op likewise.
+    # The same at the no-FTZ direct-NVRTC boundary (woof.core.kernels),
+    # which SSiB's table-specialized module reaches during construction.
     from woof.core import kernels
 
-    def compile_noftz_module(name, src, key):
-        module = _RawModule()
-        module.code = src
-        return module
-
-    kernels.compile_noftz_module = compile_noftz_module
-
-    # Its table lives in that module's __constant__ storage, not in a
-    # driver buffer, so its upload is a no-op here.
+    kernels.compile_noftz_module = lambda name, src, key: _RawModule()
+    # SSiB writes its lookup table into the module's __constant__ storage,
+    # which is part of the module image, not a pool allocation: a host
+    # buffer stands in for the view, so nothing is counted for it.
     from woof.core import ssib
 
-    ssib._table_view = lambda module: types.SimpleNamespace(
-        set=lambda table: None)
+    class _ConstantView(np.ndarray):
+        def set(self, value):
+            self[...] = value
 
-    # The load-time table admission (woof.tables) asks whether coefficient
-    # files are on disk, not what the driver allocates.  On a fresh host it
-    # would generate SATMEDMF's fpvs table (pbl 901) with a compiled unit,
-    # which the stand-in cannot run, and its deferral for host stand-ins
-    # keys on a cupy without cuda.Device, which this one carries.  The
-    # census builds drivers without it, whatever the host has cached.
-    from woof import tables
+    ssib._table_view = lambda module: np.zeros(
+        ssib.NTAB, np.float32).view(_ConstantView)
 
-    tables._ensure_for_load = lambda *args, **kwargs: None
+
+def build_row(cfg, start, *, bind_eclipse: bool = False) -> dict:
+    """One built driver's allocations beside the inventory for its window."""
+    import datetime
+
+    from woof.core.physics import initialize_physics
+    from woof.core.preflight import physics_array_shapes
+    from woof.core.state import DomainState
+    from woof.eclipse_windows import eclipses_during
+
+    # The construction's own run window, as the run door prices it.
+    eclipse_window = bool(eclipses_during(
+        start, start + datetime.timedelta(seconds=float(cfg.run_seconds))))
+    latitude = np.full((cfg.ny, cfg.nx), 40.0)
+    # PX weights its land and soil tables by the category fractions WRF
+    # hands it (VEGELAND, SOILPROP) and refuses without them; the census
+    # passes them at the widest table the inventory prices (61 MODIS land
+    # categories, 16 STATSGO soil), as a prepared door would.
+    fractions = {}
+    if cfg.sf_surface_physics == 7:
+        land = np.zeros((61, cfg.ny, cfg.nx), dtype=np.float32)
+        land[9] = 1.0
+        soil = np.zeros((16, cfg.ny, cfg.nx), dtype=np.float32)
+        soil[2] = 1.0
+        fractions = {"landusef": land, "soilctop": soil, "soilcbot": soil}
+    try:
+        state = DomainState(cfg)
+        driver = initialize_physics(
+            state, cfg, glw=300.0, **fractions,
+            thermal_inertia=0.04 if cfg.sf_surface_physics == 1 else None,
+            radiation_start_time=start,
+            radiation_latitude=latitude, radiation_longitude=latitude - 135.0,
+            noahmp_start_time=start,
+            noahmp_latitude=latitude,
+            noahmp_longitude=latitude - 135.0)
+        if bind_eclipse:
+            # The first radiation call binds the clear-sky copies
+            # (EclipseRadiation.capture); bind is that allocation alone.
+            if driver.eclipse is None:
+                raise AssertionError("no eclipse attached in an eclipse window")
+            driver.eclipse.bind(driver)
+    except Exception as exc:  # reported, and failed, by the test
+        return {"error": f"{type(exc).__name__}: {exc}"}
+    allocated = driver_arrays(driver, state)
+    return {
+        "eclipse_window": eclipse_window,
+        "allocated": {path: [list(shape), nbytes]
+                      for path, (shape, nbytes) in allocated.items()},
+        "inventory": {key: list(shape) for key, shape in
+                      physics_array_shapes(
+                          cfg, eclipse_window=eclipse_window).items()},
+    }
+
+
+#: A run window inside the 2017-08-21 total eclipse over the census grid's
+#: (40 N, 95 W): the path crossed Missouri near 18:00 UTC.
+ECLIPSE_START = (2017, 8, 21, 17, 59)
+
+
+def census() -> dict[str, dict]:
+    import datetime
+
+    _install_driver_stubs()
+    start = datetime.datetime(2020, 6, 1, 12)
+    return {cell_id(cell): build_row(cell_config(cell), start)
+            for cell in admitted_cells()}
+
+
+def eclipse_census() -> dict[str, dict]:
+    """Shortwave on, inside a table eclipse, after the clear-sky bind."""
+    import datetime
+    from dataclasses import replace
+
+    from woof.config import validate_run_config
+
+    _install_driver_stubs()
+    start = datetime.datetime(*ECLIPSE_START)
+    report = {}
+    for cell in ((1, 1, 2, 0.0), (5, 5, 2, 0.0)):
+        cfg = validate_run_config(replace(
+            cell_config(cell), ra_lw_physics=1, ra_sw_physics=1,
+            ra_rrtmg_variant="rrtmg_legacy"))
+        report["eclipse-" + cell_id(cell)] = build_row(
+            cfg, start, bind_eclipse=True)
+    return report
+
+
+def satmedmf_held_census() -> dict[str, dict]:
+    """CCPP TKE-EDMF's held extra-scalar names, driver against estimator.
+
+    The driver reads them off the built state
+    (:func:`woof.core.physics.satmedmf_held_scalar_names`); preflight
+    prices them from the config alone.  For every microphysics selector the
+    door admits beside bl_pbl_physics = 901 at a positive bldt, build the
+    real state on the stand-in and report both spellings.
+    """
+    from woof.config import (MP_PHYSICS_ACCEPTED, RunConfig,
+                              validate_run_config, validated_soil_layer_count)
+    from woof.core.physics import satmedmf_held_scalar_names
+    from woof.core.preflight import satmedmf_held_scalar_names_for_config
+    from woof.core.state import DomainState
 
     report: dict[str, dict] = {}
-    for cell in admitted_cells():
-        cfg = cell_config(cell)
-        latitude = np.full((cfg.ny, cfg.nx), 40.0)
-        # PX land (lsm 7) refuses to start without WRF's category fractions
-        # (61 MODIS land categories, the count the inventory prices, and the
-        # 16 STATSGO soil categories).
-        px = {}
-        if cfg.sf_surface_physics == 7:
-            px = {"landusef": np.full((61, cfg.ny, cfg.nx), 1.0 / 61),
-                  "soilcbot": np.full((16, cfg.ny, cfg.nx), 1.0 / 16)}
+    for mp in MP_PHYSICS_ACCEPTED:
+        cfg = RunConfig(
+            **GRID, dx=3000.0, dy=3000.0, ztop=12000.0, dt=12.0,
+            run_seconds=60.0, time_step_sound=4, moist=bool(mp),
+            mp_physics=mp, sf_sfclay_physics=1, bl_pbl_physics=901,
+            sf_surface_physics=2,
+            num_soil_layers=validated_soil_layer_count(2), bldt=5.0)
+        try:
+            cfg = validate_run_config(cfg)
+        except ValueError:
+            continue
         try:
             state = DomainState(cfg)
-            driver = initialize_physics(
-                state, cfg, glw=300.0,
-                thermal_inertia=0.04 if cfg.sf_surface_physics == 1 else None,
-                radiation_start_time=datetime.datetime(2020, 6, 1, 12),
-                radiation_latitude=latitude, radiation_longitude=latitude - 135.0,
-                noahmp_start_time=datetime.datetime(2020, 6, 1, 12),
-                noahmp_latitude=latitude,
-                noahmp_longitude=latitude - 135.0, **px)
+            report[str(mp)] = {
+                "driver": sorted(satmedmf_held_scalar_names(cfg, state)),
+                "config": sorted(satmedmf_held_scalar_names_for_config(cfg))}
         except Exception as exc:  # reported, and failed, by the test
-            report[cell_id(cell)] = {
-                "error": f"{type(exc).__name__}: {exc}"}
-            continue
-        allocated = driver_arrays(driver, state)
-        report[cell_id(cell)] = {
-            "allocated": {path: [list(shape), nbytes]
-                          for path, (shape, nbytes) in allocated.items()},
-            "inventory": {key: list(shape) for key, shape in
-                          physics_array_shapes(cfg).items()},
-        }
+            report[str(mp)] = {"error": f"{type(exc).__name__}: {exc}"}
     return report
 
 
@@ -411,4 +495,6 @@ def scalar_pblmix_census() -> dict[str, list]:
 if __name__ == "__main__":
     install_numpy_cupy()
     json.dump(scalar_pblmix_census() if "--scalar-pblmix" in sys.argv
+              else satmedmf_held_census() if "--satmedmf-held" in sys.argv
+              else eclipse_census() if "--eclipse" in sys.argv
               else census(), sys.stdout)

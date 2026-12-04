@@ -102,6 +102,11 @@ class EmissionFrames:
         #: depend on which thread read them.
         self._prefetch = bool(prefetch)
         self._pending: dict = {}
+        #: Ingested multi-hour files, by (source, path, fields): at most the
+        #: current and the next period's.
+        import threading
+        self._ingested: dict = {}
+        self._ingested_lock = threading.Lock()
 
     def _row(self, source: str):
         row = self.table.sources.get(source)
@@ -134,6 +139,8 @@ class EmissionFrames:
                 fire = row.variables[ref["field"]].get("fire") or {}
                 if fire.get("frp"):
                     fields.add(fire["frp"])
+                # GFAS's plume heights ride the same frame (one ingest).
+                fields.update((fire.get("injection") or {}).values())
         fields.update(name for name, binding in row.variables.items()
                       if binding.get("process"))
         return frozenset(fields)
@@ -175,13 +182,29 @@ class EmissionFrames:
         return {name: frame[name] for name in fields}
 
     def _read(self, row, source: str, hour: datetime, wanted) -> tuple:
-        """Fetch and ingest one source hour: ``(values, receipts, wanted)``."""
+        """Fetch and ingest one source hour: ``(values, receipts, wanted)``.
+
+        A file that covers several hours (a daily GBBEPx file) is ingested
+        once for all of them: the hours of one period share its frame."""
+        from woof.chem_source_netcdf import _period_s, period_start
+
+        period = _period_s(row)
+        key = (source, period_start(hour, period), tuple(wanted))
+        held = self._ingested.get(key) if period > 3600 else None
+        if held is not None:
+            return held
         path, _fetch_receipt = self._fetch(row, hour, source_cache_dir(source))
         values, receipts = self._ingest(
             row, path, wanted, latitude=self.latitude,
             longitude=self.longitude, map_factors=self.map_factors,
             dx_m=self.dx_m, max_distance_m=self.dx_m, valid_hour=hour)
-        return values, receipts, tuple(wanted)
+        result = (values, receipts, tuple(wanted))
+        if period > 3600:
+            with self._ingested_lock:
+                self._ingested[key] = result
+                while len(self._ingested) > 2:
+                    self._ingested.pop(next(iter(self._ingested)))
+        return result
 
     def _schedule(self, row, source: str, hour: datetime, wanted) -> None:
         """Start reading ``hour`` in the background if it is posted.
@@ -223,7 +246,9 @@ class EmissionFrames:
 
         Read from the publisher's listings for each month from 26 hours
         before the start (the trailing-24 h hours ``trailing_24h_dcycle`` and
-        ``daily_mean_dcycle`` read) through the run's end, once per run.
+        ``daily_mean_dcycle`` read), or the source's latency plus a day and
+        its file period if longer (GBBEPx's daily files posted 28 h after
+        their day starts), through the run's end, once per run.
         ``field`` is accepted for the SourceFrames call shape; a source's
         files carry all of its fields.
         """
@@ -232,7 +257,11 @@ class EmissionFrames:
         if posted is None:
             row = self._row(source)
             months = []
-            month = (self.reference_time - timedelta(hours=26)).replace(
+            from woof.chem_source_netcdf import _period_s
+
+            latency = float((row.time or {}).get("latency_s", 0.0) or 0.0)
+            lead = max(26 * 3600.0, latency + 86400.0 + _period_s(row))
+            month = (self.reference_time - timedelta(seconds=lead)).replace(
                 day=1, hour=0, minute=0, second=0, microsecond=0)
             while month <= self.end_time:
                 months.append(month)

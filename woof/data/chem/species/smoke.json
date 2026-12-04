@@ -32,6 +32,20 @@
           "weight": 1.0,
           "vertical": "plumerise",
           "provenance": "RAVE's own hourly fire PM2.5 emission (kg per cell per hour) is the smoke source mass, as DESIGN 5.2 chose; RRFS-SD instead forms it from FRE with a vegetation emission-factor map (see the rave-3km source row); weight 1 because smoke is PM2.5 mass."
+        },
+        {
+          "source": "gbbepx",
+          "field": "PM25",
+          "weight": 1.0,
+          "vertical": "plumerise",
+          "provenance": "GBBEPx's daily mean fire PM2.5 flux, made kg per source cell per hour (see the gbbepx source row), is the smoke source mass as RAVE's is; weight 1 because smoke is PM2.5 mass. The default fire source of the smoke set when chem_sources names none."
+        },
+        {
+          "source": "gfas",
+          "field": "PM25",
+          "weight": 1.0,
+          "vertical": "plumerise",
+          "provenance": "GFAS's daily fire PM2.5 flux made kg per source cell per hour, injected between GFAS's own plume bottom and top altitudes (the gfas source row), not the Freitas plume; weight 1 because smoke is PM2.5 mass. Opt-in (chem_sources = \"gfas\", needs an ADS key)."
         }
       ],
       "boundary": [

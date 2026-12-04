@@ -102,7 +102,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16 and FQ17 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ18 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -187,6 +187,14 @@ FQ17 WRF's rhs_ph (h_sca_adv_order = 5, 6) on a specified or nested
      columns y's fourth-order stencil (``rhs_ph_specified_x_fourth``).
      Without it a fast flow across a nest's west boundary grows a 2-dz
      u/phi mode in the relaxation zone.
+FQ18 WRF's AFWA precipitation type (afwa_ptype_opt = 1) writes its cloud-top
+     test as ``rh .gt. 80 .and. saturation .eqv. .false.``
+     (module_diag_afwa.F:1888), which Fortran reads as ``(rh .gt. 80 .and.
+     saturation) .eqv. .false.``: the cloud top is re-taken at every level
+     that is not a saturated continuation, so a cold column with a dry layer
+     under a saturated top can type as freezing rain where the evident
+     reading gives snow.  The key keeps the evident intent, rh > 80 and not
+     already saturated (``afwa_ptype_cloud_top_intent``).
 
 WHICH SCHEMES CARRY EACH FINDING is data too (:attr:`Correction.carriers`),
 separate from which schemes a key corrects (:data:`KEY_SCOPE`).  A domain
@@ -471,6 +479,16 @@ CORRECTIONS: tuple[Correction, ...] = (
             "where WRF gives them none"),
         carriers=(("h_sca_adv_order", (5, 6)),),
     ),
+    Correction(
+        finding="FQ18",
+        keys=("afwa_ptype_cloud_top_intent",),
+        summary=(
+            "AFWA precipitation type takes the cloud top at the first moist "
+            "level from the top (rh > 80 and not already saturated), where "
+            "WRF's .and./.eqv. precedence re-takes it at every level that is "
+            "not a saturated continuation"),
+        carriers=(("afwa_ptype_opt", (1,)),),
+    ),
 )
 
 #: Finding -> ``(selector, absent value, values)``: a carrier that is a
@@ -558,6 +576,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     # FQ17: rhs_ph's sixth-order branch (read on a forced domain,
     # KEY_READ_WHEN).
     "rhs_ph_specified_x_fourth": ("h_sca_adv_order", (5, 6)),
+    # FQ18: AFWA's precipitation type (afwa_ptype_opt = 1).
+    "afwa_ptype_cloud_top_intent": ("afwa_ptype_opt", (1,)),
 }
 
 #: A launch setting, not a RunConfig field, that :data:`KEY_UNREAD` reads

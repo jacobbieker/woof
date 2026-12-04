@@ -1,6 +1,6 @@
 # Recast WOOF
 
-**Weather Observations and Open Forecasting: GPU-native weather models you run on your own card.**
+**Weather Observations and Open Forecasting: GPU-native weather models that run on a single card.**
 
 > **This is a fork.** WOOF is written and maintained by Recast Systems at
 > [github.com/recastsystems/woof](https://github.com/recastsystems/woof),
@@ -19,17 +19,18 @@ command.
 
 | Model | What it is | Command |
 | --- | --- | --- |
-| WOOF-ArWen | The WRF engine: WRF-ARW on GPUs for regions you draw, with nests and storm-following runs. Fast numerics by default; an exact mode is checked against native WRF 4.8.0 on the cases its verification page names. | `woof` |
-| WOOF-HEX-A | The MPAS engine: MPAS-Atmosphere v8.4.2 and NOAA's hrrrv5 (RRFS v2) configuration on GPUs, on hexagonal meshes: whole globes, zoom globes, limited-area and storm-following regions, with a tangent-linear and adjoint for sensitivity work. | `woof hex`, `woof hex global` |
+| WOOF-ArWen | The WRF engine: WRF-ARW on GPUs for user-drawn regions, with nests and storm-following runs. Fast numerics by default; an exact mode is checked against native WRF 4.8.0 on the cases its verification page names. | `woof` |
+| WOOF-HEX-A | The MPAS engine: MPAS-Atmosphere v8.4.2 and NOAA's hrrrv5 (RRFS v2) configuration on GPUs, on hexagonal meshes: whole globes, zoom globes, limited-area and storm-following regions, with an opt-in tangent-linear and adjoint of its exact-mode hrrrv5 forecast for sensitivity work. Experimental and opt-in: GFS v17 physics (`--physics-suite gfs_v17`), the UFS develop GFS v17 suite with TEMPO and RRTMGP. | `woof hex`, `woof hex global` |
 
 WRF and MPAS are developed at NCAR; WOOF is not affiliated with or endorsed
 by NCAR or UCAR.
 
 Each engine keeps its own version number. WOOF-ArWen is also released on its
-own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.1.7
-carries gpuwm 3.0.4 and gpuwm-hex 0.6.2. Install `recast-woof`, or `gpuwm`
-and `gpuwm-hex`, not both in one environment: they install the same
-top-level packages and the same `rw-wps` command.
+own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.2
+carries gpuwm 3.0.10 and gpuwm-hex 0.7.3. In one environment install either
+`recast-woof`, or the pair `gpuwm` and `gpuwm-hex`, never `recast-woof`
+beside either of them: they install the same top-level packages and the same
+`rw-wps` command.
 
 The WOOF site's API keeps its own values for the two models:
 
@@ -37,11 +38,6 @@ The WOOF site's API keeps its own values for the two models:
 | --- | --- |
 | `regional`, `cyclone` (and `kind: arwen` in run lists) | WOOF-ArWen |
 | `hex` | WOOF-HEX-A |
-
-Separate projects, not part of this package: woof-nam
-([recastsystems/woof-nam](https://github.com/recastsystems/woof-nam)) and
-ArWen Global
-([FahrenheitResearch/gpuwm-global](https://github.com/FahrenheitResearch/gpuwm-global)).
 
 WOOF-ArWen is the production model: its commands and their config and
 checkpoint formats are covered by the major-version promise. That is not a
@@ -51,10 +47,37 @@ WOOF-HEX-A is a preview: it is in the package, documented and tested on CPU,
 and its command says preview each time it runs; its config and checkpoint
 formats may change in a minor release.
 
+## Separate projects
+
+ArWen Global, woof-nam and recast-woof-ocean are separate projects, not part
+of this package and not extras of it. Each installs in a Python environment
+of its own, because WOOF carries the engine inside `woof`, while these need
+the engine's own `gpuwm` package, whose wheel writes the same top-level
+packages (`configs`, `docs`, `mpas_cycle_bridge`, `tilestream`, `tools`) and
+the same `rw-wps` command as `recast-woof`'s.
+
+| Project | Package | Needs |
+| --- | --- | --- |
+| ArWen Global | [`gpuwm-global`](https://pypi.org/project/gpuwm-global/) 0.5.0 | Python 3.11 or newer; its `ocean` extra brings `recast-woof-ocean` |
+| woof-nam | [`recast-woof-nam`](https://pypi.org/project/recast-woof-nam/) 0.3.0 | Python 3.12 or newer and a CUDA 13 driver |
+| recast-woof-ocean | [`recast-woof-ocean`](https://pypi.org/project/recast-woof-ocean/) 0.1.0 | Python 3.11 or newer |
+
+One line each, each in a new environment (for woof-nam, `python3` must be
+3.12 or newer). Install recast-woof-ocean on its own only for the ocean and
+sea-ice model by itself: ArWen Global's line already brings it.
+
+```bash
+python3 -m venv ~/gpuwm-global && ~/gpuwm-global/bin/python -m pip install 'gpuwm-global[gpu-cu13,ocean]'
+python3 -m venv ~/woof-nam && ~/woof-nam/bin/python -m pip install recast-woof-nam
+python3 -m venv ~/woof-ocean && ~/woof-ocean/bin/python -m pip install 'recast-woof-ocean[gpu-cu13]'
+```
+
 ## Install
 
 Linux on x86_64, Python 3.11 or newer, an NVIDIA GPU and driver. WOOF has
-no Windows build of the native tools yet.
+no Windows build of the native tools yet. The block below takes the
+`all-cu12` extra, which works on a CUDA 12 or CUDA 13 driver; for a CUDA 13
+setup use `all-cu13` instead (more below).
 
 With Pixi (Python and the Rust/build toolchain managed in one env):
 
@@ -87,6 +110,9 @@ woof fetch-geog --datasets wrf
 woof doctor
 ```
 
+On Debian and Ubuntu, install the system package `python3-venv` first if
+`python3 -m venv` reports that it is missing.
+
 For WOOF-HEX-A, add the geography its meshes read, then check it:
 
 ```bash
@@ -97,7 +123,7 @@ woof hex doctor
 For a driver that serves only CUDA 12, install `all-cu12` explicitly
 instead; in this fork `all` and `gpu` mean the CUDA 13 pair. WOOF-HEX-A runs on either extra:
 `all-cu12` works on a CUDA 12 or CUDA 13 driver, `all-cu13` needs a CUDA 13
-driver, and `woof hex doctor` names the one for your driver. Install one
+driver, and `woof hex doctor` names the one for the installed driver. Install one
 CuPy/CUDA major per environment.
 The Linux wheel carries the native tools (GRIB and NetCDF decoding, the
 WPS-equivalent preprocessor, the renderer).
@@ -127,7 +153,7 @@ woof go forecast.toml --dry-run
 woof go forecast.toml
 ```
 
-`--dry-run` reviews the route, sizes it for your card and names anything
+`--dry-run` reviews the route, sizes it for the card and names anything
 missing; the second line fetches, prepares, runs and draws. Pictures are drawn
 as each history frame lands, beside the running forecast.
 
@@ -144,22 +170,121 @@ woof render --diff runA/ runB/ --out diff/
 The pair must share the grid and the valid times; a mismatch is refused by
 name.
 
-WOOF-HEX-A, a 120 km global forecast in one command (it fetches its mesh,
-start and kernels itself):
+`--source hrrr` covers the contiguous US; `woof sources` lists the others.
+
+WOOF-HEX-A, a 120 km global forecast in one command (with the mesh geography
+from `woof fetch-geog --datasets mesh` in place, it fetches its mesh, start
+and kernels itself):
 
 ```bash
 woof hex global --row global-120km --cycle 2026-10-11T12 --work-dir RUN
 ```
 
-## The derivative commands (WOOF-HEX-A)
+## GFS v17 physics (WOOF-HEX-A, experimental, opt-in)
+
+`--physics-suite gfs_v17` runs GFS v17's physics on WOOF-HEX-A's MPAS
+dynamics: the UFS develop GFS v17 suite with TEMPO and RRTMGP, that is the
+schemes and call order of ufsatm's `suite_FV3_GFS_v17_p8_ugwpv1_tempo` with
+the RRTMGP radiation group, called each step as GFS's physics group, from
+CUDA ports of ccpp-physics 8b1a00854f (the ccpp-physics of ufsatm 88bf5f91).
+It is not the operational GFS v17
+configuration, which runs Thompson microphysics and RRTMG. It is off unless
+named, and no other suite changes.
+
+```bash
+woof hex global --row global-60km --cycle 2026-10-11T12 --work-dir RUN-GFSV17 \
+     --forecast-arg=--physics-suite=gfs_v17
+```
+
+On `woof hex forecast` the switch is `--physics-suite gfs_v17`. The start
+adds GFS v17's surface, land, sea-ice and ozone fields, made from the GFS
+analysis, and before the forecast takes a card the run fetches the NOAA GFS
+fix files the suite reads and two months of the MERRA-2 aerosol climatology
+(about 1 GB a month) from NOAA's public bucket, each checked by size and
+SHA-256; none of them is inside a wheel. Beside its history the run writes a
+GFS-format stream (`gfs-sfcf.<valid>.nc`) with GFS's names and units.
+
+Card memory, measured on one card per run: 60 km on 55 levels held
+40,923 MiB at its peak, so the default needs a card with more than 32 GB.
+With `WOOF_GFS_V17_FP32_POOL=1` (experimental, fast numerics only) the GFS
+physics state is held in single precision, which changes values. 60 km on
+55 levels ran on a 32 GB card that had 31,642.6 MiB free (four runs, peaks
+26,668 to 30,548 MiB). The run is admitted only with at least 31,642.6 MiB
+free. That is about all a 32 GB card has free, so a 32 GB card with even a
+little less is refused by name: a release check on a 32 GB card that showed
+31,642.6 MiB free was refused, short by less than 0.1 MiB. The command:
+
+```bash
+WOOF_GFS_V17_FP32_POOL=1 woof hex global --row global-60km --cycle 2026-10-11T12 \
+     --work-dir RUN-GFSV17-F32 --forecast-arg=--physics-suite=gfs_v17
+```
+
+The runs behind these numbers are global, at 60 km on 55 levels, up to 5
+days long. GFS v17's own 127 levels are opt-in
+(`--vertical-spec gfs-v17-l127`): 60 km on 127 levels held 84,199 MiB over
+24 h on one 96 GB card. In strict
+numerics each scheme was compared with that ccpp-physics, built unchanged,
+on 2,048 real columns of the 60 km mesh: most match in every value and the
+rest to rounding. Every setting with its source, the levels and the
+scheme-by-scheme results are in `components/hex/docs/gfs-v17.md`.
+
+The WOOF-HEX-A derivative commands also run `gfs_v17` (experimental,
+opt-in): `woof hex tangent`, `adjoint-test`, `sensitivity` and `param-grad`
+with `--suite gfs_v17 --mesh MESH --init RUN`, where RUN is the folder of a
+`woof hex global` run made with `--forecast-arg=--physics-suite=gfs_v17`, its analysis
+files still in place. Each runs the coupled step over a window of that
+forecast's own steps on one card and ends with its own check: PASS, AGREES
+TO FIRST ORDER, FAIL or NOT JUDGEABLE (a result that reads NOT JUDGEABLE is
+not offered). Read at 120 km over 2 steps on one 96 GB card: `tangent` and
+`sensitivity` AGREE TO FIRST ORDER; `adjoint-test` and `param-grad` did not
+complete their check on this release's code (on earlier builds of the same
+window they read AGREES TO FIRST ORDER and AGREES). One limit is known: the
+adjoint of the step that hands the microphysics' precipitation to the land
+surface of the next step fails an independent transpose check over the
+forecast window, so a sensitivity that passes through that hand-over is not
+verified to the transpose bar in this release. Every reading, and what is not
+offered, is in `components/hex/docs/gfs-v17-sensitivity.md`.
+`woof adjoint-test --suite gfs_v17` (experimental) lists which pieces of a
+`gfs_v17` step have a tangent-linear and adjoint twin; with `--columns` it
+checks them on real columns.
+
+## The derivative commands
+
+Every derivative command is opt-in, and with them unused a forecast is
+unchanged.
+
+### WOOF-ArWen (experimental)
+
+`woof adjoint-test` and `woof sensitivity` run the tangent-linear and
+adjoint of the regional engine for one physics suite: Thompson, YSU, the
+revised MM5 surface layer, Noah, RTE+RRTMGP, no cumulus, specified
+boundaries and no sea ice. Any other configuration, and a CUDA major its
+kernels were not checked on, is refused by name before anything runs. They
+were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
+13; on a card of any other compute capability they run, and one warning line
+says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
+configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
+`les-tke-kessler`, `les-tke-thompson`).
+
+```bash
+woof adjoint-test storm32 --steps 1
+```
+
+This checks an install on a built-in 32 x 32 x 35 case, in about 10 GB of
+card memory, and prints one line per check. `--wrfinput DIR` on either
+command takes a real domain from a WRF-style start folder (one domain, a
+cold start, the suite above). `woof adjoint-test --kernels` checks the
+derivatives of the engine's own kernels (`--reach` for the 95 it offers).
+
+### WOOF-HEX-A
 
 `woof hex tangent`, `adjoint-test`, `sensitivity` and `param-grad` run the
 tangent-linear and adjoint of the exact-mode hrrrv5 forecast
 (`--physics-mode exact`), not of the correct-mode forecast `woof hex
-forecast` runs by default. They run on NVIDIA cards of compute capability
-12.0 (GeForce RTX 50 series, RTX PRO Blackwell) and need the `ad` extra, in
-a Python 3.14 environment of its own (the extra brings its own CuPy package,
-and one environment holds one):
+forecast` runs by default, and `gfs_v17` in its own window (the GFS v17
+section above). Every other suite is refused by name. They run only on NVIDIA cards of compute capability 12.0 and need the
+`ad` extra, in a Python 3.14 environment of its own (the extra brings its
+own CuPy package, and one environment holds one):
 
 ```bash
 python3.14 -m venv ~/woof-ad
@@ -169,7 +294,7 @@ python3.14 -m venv ~/woof-ad
 ```
 
 The last command is the 12 km example: one card with 28,700 MiB free (a 32 GB
-GeForce RTX 5090 runs it) and 47,104 MiB of host memory. It fetches its own
+card runs it) and 47,104 MiB of host memory. It fetches its own
 1.20 GB of inputs and ends PASS when the adjoint passes its transpose check
 over the window and the gradient test (the real model rerun from a nudged
 start, against the 1 per cent bar) finds no test direction outside the bar
@@ -178,8 +303,14 @@ named. No PASS covers a measure of the storm itself (rain water, cloud water
 or updraft), and a measure built on radar reflectivity is refused. What each example row holds, and every
 measured limit, is in `components/hex/docs/differentiable/` (`LIMITS.md`).
 
+Experimental and off by default: `--reverse compiled` on `woof hex
+adjoint-test` and `woof hex sensitivity` runs the tangent and adjoint of the
+dry dynamical core step through compiled derivative rules, on one card of
+compute capability 12.0, on global meshes of 60 km spacing or coarser
+(`components/hex/docs/differentiable/COMPILED-REVERSE.md`).
+
 The learned column correction (`WOOF_HEX_LEARNED_CORRECTION`, from a
-checkpoint of your own; no weights ship) and the two network options on the
+user-supplied checkpoint; no weights ship) and the two network options on the
 hrrrv5 suite (the surface-flux network and the neural boundary layer) need
 PyTorch, from the `torch` extra, which adds it to the `ad` environment:
 `~/woof-ad/bin/python -m pip install 'recast-woof[torch]'`. Each is off
@@ -189,7 +320,8 @@ unless named, and no skill is claimed for them; the User Manual's chapter 11
 ## Documentation
 
 - [FAMILY.md](FAMILY.md): the two models, their packages, commands and
-  versions, and which installs can share an environment.
+  versions, which installs can share an environment, and the separate
+  projects.
 - `docs/public/`: the CLI manual, physics, hardware guidance and data sources.
   The [WRF comparison](docs/public/README-EVIDENCE.md#wrf-comparison) names
   the grids, physics and fields of WOOF-ArWen's exact-mode cases, and the
@@ -200,11 +332,12 @@ unless named, and no skill is claimed for them; the User Manual's chapter 11
   OpenStreetMap or your own grid data, with line rating, icing and power
   products.
 - [Stage contract](docs/public/PIPELINE-STAGES.md) for running preprocessing,
-  the simulation and rendering on your own terms.
+  the simulation and rendering stage by stage, outside `woof go`.
 - [Smoke, dust and air quality](docs/public/SMOKE-AND-AIR-QUALITY.md): wildfire
   smoke, dust, sea salt, carbon and CAMS air-quality species are an opt-in
   product, off unless a configuration names `chem_sets`.
-- `components/hex/`: WOOF-HEX-A's manual, tests and tools.
+- `components/hex/`: WOOF-HEX-A's manual, tests and tools;
+  `components/hex/docs/gfs-v17.md` for the GFS v17 suite.
 - `woof --help-all` lists every command; `woof hex --help` lists WOOF-HEX-A's
   commands.
 
@@ -219,15 +352,16 @@ belongs to the build, reference version and configuration it tested. None
 establishes general equivalence with WRF or skill for every combination of
 physics, input data and hardware.
 
-In strict numerics, a build of gpuwm 3.0.3 (the release before gpuwm 3.0.4,
-which WOOF-ArWen carries here) matched stock WRF 4.8.0 in every stored value on two one-hour, 3 km
-cases (40 x 40 x 50 points), on one card and one process. With
+In strict numerics, a build of gpuwm 3.0.3 matched stock WRF 4.8.0 in every
+stored value on two one-hour, 3 km cases (40 x 40 x 50 points), on one card
+and one process. With
 `--physics-mode exact --numerics strict`, gpuwm-hex 0.6.0's one-hour hrrrv5
 forecasts on a 12 km and a 3 km limited-area mesh matched the patched native
 RRFS-MPAS 44c0849 reference in every stored value, on one card and one
 process. The default forecasts (fast numerics, and correct mode on
 WOOF-HEX-A) are not bit for bit, by design, and other meshes, dates and
-lengths are not claimed by these lines.
+lengths are not claimed by these lines. No forecast skill is claimed for the
+`gfs_v17` suite.
 
 **Solution verification** estimates numerical error in a particular run.
 Routine numerical-error budgets for weather forecasts remain a gap.
@@ -254,7 +388,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.1.7 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.2 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -268,6 +402,44 @@ storm merge), coupled ocean waves and storm surge, a GPU mixed-layer ocean
 and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
+
+Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
+
+- Upstream 1.2.1 (gpuwm 3.0.9, gpuwm-hex 0.7.3) comes in as upstream
+  ships it: the opt-in `GPUWM_FWD_SPEED=1` regional speed folds
+  (`woof.core.regional_speed`, off by default and refused in exact
+  numerics), the opt-in step timer (`WOOF_STEP_TIMING`), the GFS v17
+  speed and adjoint work, `woof hex doctor` exiting 0 before
+  `fetch-geog`, and wind barbs clipped to the domain. The fork's
+  schedule runner carries upstream's step timer; YSU's `out` buffers and
+  the fork's `surface_heat_exner` (FQ2) combine. The opt-in speed folds
+  have not been checked on Metal.
+- Upstream 1.2.2 (gpuwm 3.0.10) comes in as shipped: `woof adjoint-test`
+  and `woof sensitivity` run on a card architecture their kernels were not
+  checked on with one warning line instead of refusing, and global
+  `gfs_v17` fast mode loses its shape list.
+- Where the fork and upstream 1.2.0 fixed the same thing, the fork now uses
+  upstream's code: among others the typed `StepStabilityError` and
+  `DeferredHealthError` (in `woof.core.health`; `woof.core.lagged_health`
+  re-exports the error for old imports), the SATMEDMF held-rate names, the
+  frame-ring launch, the MYNN arena layout, the ICON-EU/D2 DWD v1 rows, the
+  ACSPO lake-temperature sources, the island-column RUC soil fix and the
+  Rainier snow ceiling.
+- The fork's default-on `smag2d_w_faces` w-stress route is gone; upstream's
+  opt-in `smag2d_wfaces` (`GPUWM_SMAG_W_STRESS_CACHE=1`) replaces it. The
+  default w stress is the per-point `wrf_smag_hd_w` (about 1.16x slower
+  step on the 10 m urban LES suite; the opt-in route recovers it).
+- Fork behaviour upstream lacks stays on top of upstream's code: 256-level
+  RTE+RRTMGP and legacy-LW radiation, the KF capped-downdraft rain floor
+  as correction FQ11, the source.coop archive rung of the `icon-global`
+  and `icon-global-ml` rows (upstream's row form), ERA5 lake-state chains,
+  the SNODAS init cap and the HAILCAST `wrf_481` generation (now on
+  upstream's column workspace).
+- AFWA precipitation type: exact mode finds the cloud top as WRF does
+  (upstream 1.2.0's literal reading); corrected mode keeps the evident
+  intent through correction FQ18 (`afwa_ptype_cloud_top_intent`).
+- Upstream 1.2.0's GFS v17 units `gfs_rrtmgp`, `gfs_radiation_inputs`,
+  `gfs_v17_start` and `gfs_rrtmgp_fast` do not yet translate to Metal.
 
 Notes on the 1.1.7 sync:
 
@@ -314,6 +486,17 @@ Notes on the 1.1.7 sync:
   and zarr), icechunk, rapidgzip or google-crc32c would switch it back on,
   which is why the environments set it. Details:
   [docs/install.md](docs/install.md), "Free-threaded Pixi environments".
+- **Inventory temporal profiles.** The annual anthropogenic inventory
+  (EDGAR v8.1) is scaled by month, day of week and hour of the local day
+  (`inventory_temporal_profiles = "edgar"`, the default whenever an annual
+  inventory emits; `"none"` restores the constant annual mean). The profiles
+  are EDGAR's published ones (Crippa et al. 2020) reduced to ten sector groups
+  in three latitude bands and mixed per species by its sector shares, since
+  EDGAR's TOTALS grids carry no sector; the annual total is kept exactly.
+  Local time is UTC + round(lon/15) h (`"edgar_solar"`: lon/15 h); civil time
+  zones, daylight saving, per-country profiles and the cell's own sector mix
+  are not modelled
+  ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
 - **WRF-Chem gas and aerosol chemistry,** each piece held word for word to
   WRF's chem code (v4.7.1; the earlier pieces v4.6.1, being re-pinned): RADM2
   gas phase, MADE/SORGAM aerosol dynamics, SORGAM initial and boundary
@@ -326,7 +509,7 @@ Notes on the 1.1.7 sync:
   `gocart_primary` and `smoke` for urban PM2.5 and takes EDGAR by default
   when `chem_sources` names no inventory. Inventory frames are averaged over
   each model cell's footprint when the cell is larger than half an
-  inventory cell (annual means, no time profile; plan:
+  inventory cell (plan:
   [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
@@ -348,6 +531,14 @@ Notes on the 1.1.7 sync:
   WRF), so chem runs without dust bins are refused. Icechunk stores name
   `PM2_5_DRY`, `PM10`, `DUST_SFC`, `SMOKE_SFC` and `SMOKE_COLUMN` ERA5-style
   ([docs/public/SMOKE-AND-AIR-QUALITY.md](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  Wildfire smoke (`chem_sets = "smoke"`) takes NOAA's global daily GBBEPx
+  fire emissions by default (public, no account; Freitas plume rise on its
+  daily mean fire power, diurnal cycle in local solar time):
+  `fire_emissions = gbbepx (default) | gfas (recommended; needs ADS key) |
+  rave-3km`, chosen with `chem_sources`. GFAS (CAMS, global daily since
+  2003) injects between its own plume bottom and top altitudes; its key
+  comes from `$ADS_API_KEY` or `~/.adsapirc`, never the repo. `rave-3km`
+  (North America, hourly) is the North American alternative.
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface
@@ -851,7 +1042,10 @@ Notes on the 1.1.7 sync:
   add in every stage's mass update. WRFPLUS 4.8.1 did not update its own
   `advance_mu_t` TL/AD, so this is the derivative of woof's primal, not a
   WRFPLUS 4.8.1 replay. Its float base matches the strict primal word for
-  word in both generations.
+  word in both generations. The 4D-Var receipts (L1 gate, OSSE, G3) are
+  recorded at both `wrf_471` and `wrf_481` (`WOOF_VAR4D_GENERATION`); both meet the
+  L1 tolerances against WRFDA 4.7.1 (that oracle lane is not re-pinned: WRFPLUS
+  4.8.1's own TL/AD mismatches its forward).
   The 4.8.1 diffusion changes R2 and R3 are in. Under diff_opt 1, the v
   row of the horizontal mixing now carries the mass term, as u already did.
   Under km_opt 5 (SMS-3DTKE), three fixes apply: the downward free-atmosphere
@@ -1083,8 +1277,8 @@ Notes on the 1.1.7 sync:
     `thompson_lamc_updated_rc`, `noah_land_ice_rain_runoff`,
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
-    `pd_adv_west_courant`, `eps_deng_w_factor` and
-    `rhs_ph_specified_x_fourth` (WRF route);
+    `pd_adv_west_courant`, `eps_deng_w_factor`,
+    `rhs_ph_specified_x_fourth` and `afwa_ptype_cloud_top_intent` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1207,6 +1401,16 @@ Notes on the 1.1.7 sync:
     0.1 s with WRF's form and runs with the option. The option gives those
     columns y's fourth-order stencil; off (exact mode) they are WRF's word
     for word (finding FQ17).
+  - `afwa_ptype_cloud_top_intent` (`afwa_ptype_opt = 1`, WRF route). WRF's
+    AFWA precipitation type writes its cloud-top test as
+    `rh .gt. 80 .and. saturation .eqv. .false.`, which Fortran reads as
+    `(rh .gt. 80 .and. saturation) .eqv. .false.`: the cloud top is
+    re-taken at every level that is not a saturated continuation, so a
+    cold column with a dry layer under a saturated top types as freezing
+    rain. The option keeps the evident intent, rh > 80 and not already
+    saturated (snow for that column); off (exact mode) it is WRF's
+    reading word for word (finding FQ18). The hex AFWA diagnostics stay on
+    WRF's reading.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -1540,12 +1744,12 @@ Notes on the 1.1.7 sync:
   positive-definite flux and renormalisation launches take 64 x 4 blocks
   on CUDA (word-identical in fast and strict; 3-11 % less kernel time,
   e.g. 257 -> 230 us at 50x150x186; `WOOF_PD_BLOCK=BXxBY` overrides, width
-  a multiple of 32; Metal keeps the rows). Its advection receipts for the RTX 5090 and RTX PRO 6000
-  (Blackwell) are **not re-pinned**: no Blackwell card was available, so
+  a multiple of 32; Metal keeps the rows). Its advection receipts for the 32 GB and 96 GB sm_120
+  (Blackwell) cards are **not re-pinned**: no Blackwell card was available, so
   `certified_unrepinned` in each fixture's `gpu-receipts.json` records the
   pins and the commit, and the gate warns rather than fails for those pins.
-  They are marked stale pending a re-record on an RTX 5090; until then the
-  RTX A6000 receipt stands in and gates kernel edits (`certified_stand_in`). An RK stage's lateral specified/relaxation
+  They are marked stale pending a re-record on a 32 GB sm_120 card; until then the
+  48 GB sm_86 receipt stands in and gates kernel edits (`certified_stand_in`). An RK stage's lateral specified/relaxation
   rows (u, v, theta, phi, w, mu) are one launch that also absorbs their held
   zero-fills and interior ufuncs (`state_relaxation_multi`, byte-identical;
   about 33 launches, 15 memsets and 15 strided adds fewer per nested domain
@@ -1573,6 +1777,9 @@ Notes on the 1.1.7 sync:
   horizontal flux and divergence launches four rows at a time with the face
   and cell metrics formed once (`wrf_smag_flux_s_multi`/`wrf_smag_hd_s_multi`,
   byte-identical; `WOOF_SMAG_MULTI=0` restores one launch pair per row).
+  Their vertical diffusion takes up to eight rows per launch with the
+  K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
+  byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).
   The u and v Smagorinsky stress divergences read the stress coefficients
   (rho K, rhoavg kavg) stored once per step (`smag2d_uv_faces`,
   byte-identical in fast and strict numerics) where each point re-evaluated
@@ -1583,13 +1790,13 @@ Notes on the 1.1.7 sync:
   (`smag2d_tke_faces`, the `wrf_tke_rhs` statements on the stored words,
   byte-identical in fast and strict numerics) where each mass point
   re-evaluated up to six of them (`WOOF_TKE_FACES=0` restores the
-  per-point kernel). The w stress divergence reads the defor13/defor23
-  faces stored once and keeps the stresses' density and K averages at the
-  reader (`smag2d_w_faces`, byte-identical in fast and strict numerics; the
-  earlier stored-stress route moved fast-numerics words through FMA
-  contraction): 9.0 -> 2.6 ms at 49x120x150 and 60 -> 17 ms at 49x300x300
-  on an A6000, 18 -> 3.4 ms and 75 -> 22 ms on an M3 Max
-  (`WOOF_SMAG_W_FACES=0` restores the per-point kernel).
+  per-point kernel). The w stress divergence runs the per-point
+  `wrf_smag_hd_w` by default; upstream's opt-in face route
+  (`GPUWM_SMAG_W_STRESS_CACHE=1`, `smag2d_wfaces`) stores each face's
+  deformation once. The fork's own default-on face route
+  (`smag2d_w_faces`) was dropped in the 1.2.0 sync in favour of
+  upstream's: on the 10 m urban LES suite (152x160x124, A6000) the step
+  goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
   `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
   x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
   A6000): opt-in, because on CUDA its words are the column kernel's generic
@@ -1647,7 +1854,8 @@ Notes on the 1.1.7 sync:
   (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
   strict numerics on CUDA and Metal; Alps 3 km variable-resolution, 11
   tracers: 28 -> 2-3 ms per launch on an M3 Max, 15 -> 0.55 ms on an A6000;
-  `WOOF_HEX_REGIONAL_EDGE_HOIST=0` restores the element kernel).
+  upstream 1.2.0's kernel since the sync; `WOOF_HEX_REGIONAL_TRANSPORT_HOIST=0`
+  restores the element kernel).
   Hex regional forecasts keep each LBC interval's expanded driving
   tendencies for the whole interval (up to 256 MiB per rank;
   `WOOF_HEX_LBC_TEND_CACHE_MB` sets the cap, 0 expands on every call), and
@@ -2270,8 +2478,8 @@ Notes on the 1.1.7 sync:
   spanning zero): no evidence of skill. Results and per-step costs are in
   [docs/nn-physics.md](docs/nn-physics.md).
 - **How long a run takes (`woof estimate`).** Gives a low-high wall clock
-  for a configuration on this box, a card from a built-in table (A6000,
-  A100, H100, L4, L40S, RTX 30/40/50 series, Apple M-series) or a
+  for a configuration on this box, a card from a built-in table (24-96 GB cards
+  from sm_80 to sm_120, and Apple M-series) or a
   `[runner]` TOML. It breaks the time into prepare, compile, model steps,
   radiation, output, restart writes and DA. Each figure is labelled
   measured, scaled by memory bandwidth, calibrated or substituted, and the
@@ -2285,7 +2493,7 @@ Notes on the 1.1.7 sync:
   `woof energy worker` command to run it. Every option goes through
   multi-run's own admission (priced memory, margin, slot and CPU caps), so
   it never recommends a packing admission would refuse. Contention comes
-  from measured rows: on an RTX A6000, two to eight runs sharing the card
+  from measured rows: on a 48 GB sm_86 card, two to eight runs sharing the card
   without MPS each ran 2.2-9.1x slower, so packing gains only start-up
   overlap there. MPS options compete on their measured makespan like the
   others ([docs/public/HARDWARE.md](docs/public/HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
@@ -2494,7 +2702,7 @@ on it:
 ### Limitations of the host backend
 
 - **It is slow.** On a 128×128×40 moist bubble it runs about 100× slower
-  than an RTX A6000. It is for checking results and for machines with no
+  than a 48 GB sm_86 card. It is for checking results and for machines with no
   GPU, not for production forecasts.
 - **The first run compiles.** Each unit is built once and then cached in
   `~/.cache/woof/host-kernels`.

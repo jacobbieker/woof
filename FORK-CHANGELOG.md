@@ -7,6 +7,46 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.2 (1.2.0, then 1.2.1 and 1.2.2 on top; gpuwm
+  3.0.10, gpuwm-hex 0.7.3). The fork's schedule runner wraps its callbacks with upstream's
+  opt-in step timer (`WOOF_STEP_TIMING`); YSU takes upstream's `out`
+  buffers alongside the fork's `surface_heat_exner`; the hex subcycle
+  graph's key switch also clears upstream's zero-copy staging caches; the
+  Noah-MP selected water kernel keeps the fork's `hydro` argument on
+  upstream's `fast_libm` module key.
+- The fork's default-on `smag2d_w_faces` w-stress route is removed in
+  favour of upstream 1.2.0's opt-in `smag2d_wfaces`
+  (`GPUWM_SMAG_W_STRESS_CACHE=1`); `WOOF_SMAG_W_FACES` is gone. The default
+  w stress is the per-point `wrf_smag_hd_w` (10 m urban LES step on an
+  A6000: 90.3 -> 104.6 ms; 90.8 ms with the opt-in route).
+- New correction `afwa_ptype_cloud_top_intent` (correct-mode FQ18, default
+  on; exact mode keeps WRF's literal reading). The AFWA precipitation-type
+  cloud-top test `rh .gt. 80 .and. saturation .eqv. .false.` binds
+  `.and.` before `.eqv.`, so WRF re-takes the cloud top at every level
+  that is not a saturated continuation; the option keeps the evident
+  intent (`rh > 80 && !saturation`), the fork's behaviour before the 1.2.0
+  sync. `afwa_ptype` takes a `cloud_top_intent` argument; the hex AFWA
+  diagnostics pass 0 (WRF's reading).
+- Upstream 1.2.x features on Metal: the facade gains `a.data + n`,
+  `ndarray(memptr=a.data)`, `degrees`/`radians`, `median` and
+  `random.default_rng` (hex compiled AD engine, eddy sponge, GFS v17 AD
+  check gates); the df64 error-free transforms are `__woof_df_*` (they
+  collided with 1.2.1's df32 cores); the stored-hat smag pair stays off
+  while a recording adjoint observes; hex rank processes refuse by name
+  off Linux instead of an `AttributeError`.
+
+- Smagorinsky scalar vertical diffusion: `wrf_smag_vd_s_multi` does up to
+  eight rows per launch with the row-independent K/density averages and rdz
+  formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
+  fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
+  row).
+- New key `inventory_temporal_profiles` (default `"edgar"`): annual
+  anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
+  and local hour with EDGAR's published sector temporal profiles (Crippa et
+  al. 2020) reduced to ten sector groups in three latitude bands and mixed
+  per species by its 2022 sector shares; the annual total is kept exactly.
+  Local time is UTC + round(lon/15) h (`"edgar_solar"`: lon/15 h); `"none"`
+  restores the constant annual mean. Receipts name the table and its sha256.
 - New correction `rhs_ph_specified_x_fourth` (correct-mode FQ17, default
   on; exact mode keeps WRF's form). WRF's `rhs_ph` (h_sca_adv_order 5/6)
   gives a specified or nested domain's x mass columns 2 and nx-3 no

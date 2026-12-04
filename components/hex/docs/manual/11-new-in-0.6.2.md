@@ -29,7 +29,7 @@ value, so a run with all seven set to `0` writes the same bytes as before they e
 | Setting | What it does |
 |---|---|
 | `GPUWM_HEX_LIMITER_BATCH` | The monotonic limiter handles 7 species per halo exchange, so 13 tracers take two exchanges a step instead of thirteen. A number sets the batch size. |
-| `GPUWM_HEX_HALO_PARALLEL_RECV` | Each peer's halo receive runs on its own stream. |
+| `WOOF_HEX_HALO_PARALLEL_RECV` | Each peer's halo receive runs on its own stream. |
 | `WOOF_HEX_HALO_TABLE_CACHE` | Halo descriptor tables are kept between steps and uploaded from pinned memory. |
 | `WOOF_HEX_PUBLISH_LEAN` | Host copies of the pools are downloaded only when something reads them. |
 | `GPUWM_HEX_PUBLISH_FAST` | Those downloads are transposed on the card. |
@@ -275,7 +275,7 @@ Missouri, 35,043 cells). With hrrrv5 the region builds its own static and asks f
 
 ```sh
 woof fetch-geog --root ~/.local/share/woof/WPS_GEOG --datasets lai_modis_30s,modis_landuse_20class_15s,bnu_soiltype_top
-woof hex regional --point 38.5,-93.0 --radius-km 800 --fine-dx-m 10000 --background-km 80 --source hrrr --cycle 2024-05-21T15 --hours 1 --geog ~/.local/share/woof/WPS_GEOG --forecast-arg=--physics-suite=hrrrv5 --forecast-arg=--physics=config_convection_scheme=cu_grell_freitas --work-dir GF
+woof hex regional --point 38.5,-93.0 --radius-km 800 --fine-dx-m 10000 --background-km 80 --source hrrr --cycle 2024-05-21T15 --hours 1 --geog ~/.local/share/woof/WPS_GEOG --work-dir ~/hex-gf --forecast-arg=--physics-suite=hrrrv5 --forecast-arg=--physics=config_convection_scheme=cu_grell_freitas
 ```
 
 A convection choice with no GPU route beside hrrrv5's other schemes (`cu_tiedtke`, `cu_kain_fritsch`) stops at

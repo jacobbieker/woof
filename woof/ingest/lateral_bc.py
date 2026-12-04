@@ -1,6 +1,7 @@
 """WRF specified/relaxation lateral-boundary arrays and GPU application."""
 
 from __future__ import annotations
+from woof.core.ad_seams import seam as _ad_seam
 
 import bisect
 import os
@@ -1613,6 +1614,7 @@ def _resident_weights(state, width, spec_zone, relax_zone, dt, spec_exp, *,
     return hit
 
 
+@_ad_seam('lateral_bc.apply_specified_relaxation')
 def apply_specified_relaxation(field, tendency, boundary: FieldBoundary, *,
                                dtbc, dt, spec_zone=1, relax_zone=4,
                                spec_exp=0.0, apply_relax=True,
@@ -1686,6 +1688,7 @@ def apply_specified_relaxation(field, tendency, boundary: FieldBoundary, *,
             np.int32(nz), np.int32(ny), np.int32(nx)))
 
 
+@_ad_seam('lateral_bc._apply_legacy_held_interior')
 def _apply_legacy_held_interior(tendency, held, msft, active_width, *,
                                 divide_msf, add_held):
     """Restore legacy whole-array ufunc effects outside the CUDA frame.
@@ -1795,6 +1798,15 @@ _LBC_MULTI_ROW_WORDS = 16
 #: relaxation into the held row, frame add, interior ufuncs) for A/B and
 #: byte-identity checks.
 LBC_RELAX_MULTI_ENABLED = os.environ.get("WOOF_LBC_RELAX_MULTI", "1") != "0"
+
+
+def _launch_stream_recorded() -> bool:
+    """True while woof.ad / the regional adjoint records the launch stream: the table launches
+    (state_relaxation_multi, finalize_state_multi) give the per-row launches words, but the recorders
+    handlers know only the per-row kernels, so a recorded window takes those."""
+    from woof.core import ad_seams, launch_observer
+    return ad_seams.HANDLER is not None or launch_observer.OBSERVER is not None
+
 _LBC_KINDS = {"u": 0, "v": 1, "theta": 2, "phi": 3, "mu": 4, "qv": 5, "w": 6}
 
 
@@ -1833,7 +1845,7 @@ def _run_relaxation_rows(state, rows, common, weights) -> None:
     """Run the rows of one RK stage: one fused launch when every row
     qualifies (:func:`_launch_relaxation_multi`), else each row's own
     launches in the order the rows were given."""
-    if LBC_RELAX_MULTI_ENABLED and _relaxation_multi_rows(state, rows):
+    if LBC_RELAX_MULTI_ENABLED and not _launch_stream_recorded() and _relaxation_multi_rows(state, rows):
         _launch_relaxation_multi(state, rows, dtbc=common["dtbc"],
                                  spec_zone=common["spec_zone"],
                                  relax_zone=common["relax_zone"],
@@ -3328,6 +3340,7 @@ def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
     _run_relaxation_rows(state, plan, common, weights)
 
 
+@_ad_seam('lateral_bc.apply_state_scalar_lateral_boundary')
 def apply_state_scalar_lateral_boundary(state, cfg, field_name, tendency, *,
                                         apply_relax=True,
                                         source_field=None) -> None:
@@ -3676,7 +3689,7 @@ def apply_state_boundary_values(state, cfg, elapsed_seconds=None) -> None:
     forced = [name for name in names
               if name in device_interval.fields
               and not (name == "qv" and state.qv is None)]
-    if not (LBC_FINAL_MULTI_ENABLED and _launch_finalize_multi(
+    if not (LBC_FINAL_MULTI_ENABLED and not _launch_stream_recorded() and _launch_finalize_multi(
             state, forced, device_interval, old_mup_frame, dtbc,
             cfg.spec_zone)):
         for name in forced:

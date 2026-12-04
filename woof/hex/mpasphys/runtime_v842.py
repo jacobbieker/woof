@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from ..stage_timing import stage as timed_stage
@@ -267,14 +268,37 @@ class ResidentNativeCoupling:
         held_shape, outputs, scratch, invalid, entity_pools = self._wind_storage
         if held_shape != shape:
             raise ValueError('resident wind extent changed during forecast')
-        _launch(self.physics_cache, 'reconstruct_winds_v841_f32', shape[1], (
-            np.int32(shape[0]), np.int32(shape[1]), np.int32(geometry.n_edges),
-            np.int32(geometry.max_edges), atmosphere.saved.normal_velocity,
-            geometry._edges_on_cell, geometry._n_edges_on_cell,
-            geometry._coeffs_reconstruct, geometry._lat_cell, geometry._lon_cell,
-            geometry._sealed_edges_on_cell, geometry._sealed_n_edges_on_cell,
-            geometry._sealed_coeffs_reconstruct, geometry._sealed_lat_cell,
-            geometry._sealed_lon_cell, *scratch, outputs.u_p, outputs.v_p, invalid))
+        from ..turbo_controls import fwd_speed_enabled as _fwd_winds
+        _fwd_w = _fwd_winds()
+        _geom_key = None
+        if _fwd_w:
+            _geom_key = (
+                int(geometry._edges_on_cell.data.ptr),
+                int(geometry._coeffs_reconstruct.data.ptr),
+                int(geometry._lat_cell.data.ptr),
+                int(geometry._lon_cell.data.ptr),
+            )
+        if _fwd_w and getattr(self, '_wind_geom_verified', None) == _geom_key:
+            from ..cuda_dycore_fast_v841 import launch_reconstruct_winds_fast
+            launch_reconstruct_winds_fast(
+                self.physics_cache,
+                shape[0], shape[1], geometry.n_edges, geometry.max_edges,
+                atmosphere.saved.normal_velocity,
+                geometry._edges_on_cell, geometry._n_edges_on_cell,
+                geometry._coeffs_reconstruct, geometry._lat_cell, geometry._lon_cell,
+                outputs.u_p, outputs.v_p, invalid,
+            )
+        else:
+            _launch(self.physics_cache, 'reconstruct_winds_v841_f32', shape[1], (
+                np.int32(shape[0]), np.int32(shape[1]), np.int32(geometry.n_edges),
+                np.int32(geometry.max_edges), atmosphere.saved.normal_velocity,
+                geometry._edges_on_cell, geometry._n_edges_on_cell,
+                geometry._coeffs_reconstruct, geometry._lat_cell, geometry._lon_cell,
+                geometry._sealed_edges_on_cell, geometry._sealed_n_edges_on_cell,
+                geometry._sealed_coeffs_reconstruct, geometry._sealed_lat_cell,
+                geometry._sealed_lon_cell, *scratch, outputs.u_p, outputs.v_p, invalid))
+            if _fwd_w:
+                self._wind_geom_verified = _geom_key
         if entity_pools is not None:
             # The garbage column has nEdgesOnCell = 0, so the kernel leaves it at u = v = 0.  It is lent the donor
             # column's wind, exactly as prepare_mpas_to_phys_cuda_v841 does (YSU refused a zero-shear sounding
@@ -393,19 +417,37 @@ class ResidentNativeCoupling:
         from ..cuda_physics_v841 import CudaMpasStageSourcesV842
         cp = self.cp
 
-        def pad(value, like):
+        from ..turbo_controls import fwd_speed_enabled as _fwd_pad_reg
+        _fast_pad = bool(_fwd_pad_reg())
+        _pad_cache = None
+        if _fast_pad:
+            _pad_cache = getattr(self, '_fast_regional_pad_bufs', None)
+            if _pad_cache is None:
+                _pad_cache = self._fast_regional_pad_bufs = {}
+
+        def pad(slot_name, value, like):
             if value is None or value.shape == like.shape:
                 return value
             if value.shape[:-1] != like.shape[:-1] or value.shape[-1] + 1 != like.shape[-1]:
                 raise ValueError(f'limited-area physics source extent {value.shape} does not fit the regional '
                                  f'dycore extent {like.shape}')
+            if _fast_pad:
+                buf = _pad_cache.get(slot_name)
+                if buf is None or buf.shape != like.shape or buf.dtype != value.dtype:
+                    buf = cp.empty(like.shape, dtype=value.dtype)
+                    _pad_cache[slot_name] = buf
+                buf[..., :value.shape[-1]] = value
+                buf[..., -1] = 0
+                return buf
             padded = cp.zeros(like.shape, dtype=value.dtype)
             padded[..., :value.shape[-1]] = value
             return padded
 
-        return CudaMpasStageSourcesV842(pad(sources.rho, state.rho), pad(sources.rho_u, saved.normal_velocity),
-                                        pad(sources.rho_theta, state.rho), pad(sources.scalars, state.scalars),
-                                        diabatic_theta=pad(sources.diabatic_theta, state.rho))
+        return CudaMpasStageSourcesV842(pad('rho', sources.rho, state.rho),
+                                        pad('rho_u', sources.rho_u, saved.normal_velocity),
+                                        pad('rho_theta', sources.rho_theta, state.rho),
+                                        pad('scalars', sources.scalars, state.scalars),
+                                        diabatic_theta=pad('diabatic_theta', sources.diabatic_theta, state.rho))
 
     def release_dynamics_sources(self):
         """Keep only the scalar source once the last RK stage has run.
@@ -421,6 +463,10 @@ class ResidentNativeCoupling:
             self.sources = CudaMpasStageSourcesV842(
                 rho=None, rho_u=None, rho_theta=None,
                 scalars=self.sources.scalars, diabatic_theta=None)
+        _pad_cache = getattr(self, '_fast_regional_pad_bufs', None)
+        if _pad_cache is not None:
+            for _dead_slot in ('rho', 'rho_u', 'rho_theta', 'diabatic_theta'):
+                _pad_cache.pop(_dead_slot, None)
         return self.sources
 
     def post_transport(self, *, state, saved, outer_state, modified_theta_dynamics_rate):
@@ -450,8 +496,13 @@ class ResidentNativeCoupling:
             target[..., :value.shape[-1]] = value
         # Native keeps rtheta_p after the rounded product/subtraction, then
         # recovers full rtheta by adding the base (mpas_atmphys_interface.F:923-926).
-        state.rho_theta[...] = saved.rho_theta_perturbation
-        self.dycore._add(state.rho_theta,self.dycore.atmosphere.reference.rho_theta_base)
+        from ..turbo_controls import fwd_speed_enabled as _fwd_post_tr
+        if _fwd_post_tr():
+            self.cp.add(saved.rho_theta_perturbation, self.dycore.atmosphere.reference.rho_theta_base,
+                        out=state.rho_theta)
+        else:
+            state.rho_theta[...] = saved.rho_theta_perturbation
+            self.dycore._add(state.rho_theta,self.dycore.atmosphere.reference.rho_theta_base)
         self.transport=None
 
     def boundary_forcing_columns(self):
@@ -526,10 +577,17 @@ class ResidentNativeCoupling:
         if boundary is not None:
             # LB1 (see boundary_forcing_columns): the convective closure reads no boundary-zone relaxation as
             # resolved advection.  ``rate`` is the dycore's own array, so the theta forcing is copied first.
-            if rate is not None:
-                rth = rth.copy()
-            rth[:, boundary] = 0
-            rqv[:, boundary] = 0
+            from ..turbo_controls import fwd_speed_enabled as _fwd_bdy
+            if _fwd_bdy():
+                _z0 = self.cp.float32(0.0)
+                rth = self.cp.where(boundary, _z0, rth)
+                if convection in ('cu_grell_freitas', 'cu_ntiedtke'):
+                    rqv = self.cp.where(boundary, _z0, rqv)
+            else:
+                if rate is not None:
+                    rth = rth.copy()
+                rth[:, boundary] = 0
+                rqv[:, boundary] = 0
         atmosphere=self.dycore.atmosphere
         candidate=DeviceAtmosphere(atmosphere.mesh,state,atmosphere.vertical,
                     atmosphere.reference,saved,atmosphere.terrain,atmosphere.h2d)
@@ -1950,6 +2008,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             verify_tables = getattr(framework_entry(config, 'initialization'), 'verify_strict_tables', None)
             if verify_tables is not None:
                 verify_tables(layout.configs, named_tables, cuda_resources, future=read_ahead, **source)
+    from ..turbo_controls import fwd_speed_enabled as _fwd_prewarm_rt
+    if _fwd_prewarm_rt():
+        from ..fwd_speed_prewarm import start_background_prewarm as _start_fwd_prewarm
+        _start_fwd_prewarm(config, layout)
     with timed_stage(timings, 'dycore-inputs', parallelism={'device':'CPU','host_threads':host_threads(),
                      'host_schedule':'main-thread chain (mesh, vertical grid, state) with threaded reads and copies; payload on a side thread'},
                      timeline='prep.native.dycore_inputs'):
@@ -2084,6 +2146,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             raise RuntimeError('execution-built dycore lacks the required physics callback interface') from error
     if execution is not None:
         execution.bind_dycore(dycore)
+    from ..turbo_controls import fwd_speed_enabled as _fwd_speed_rt
+    if _fwd_speed_rt():
+        from ..cuda_regional_forecast_fast_v841 import install_fast_native_dycore
+        install_fast_native_dycore(dycore)
     from woof.hip_backend import active as hip_active
     if hip_active():
         # from_host has finished uploading these initial conditions. No later
@@ -2609,10 +2675,21 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # same atmosphere the next outer-physics stage would synchronise again (G6).
             synchronized_after = None
             columns = None
+            from ..turbo_controls import fwd_speed_enabled as _fwd_speed_step_ctx, set_step_context as _turbo_set_step
+            _fwd_ctx_active = _fwd_speed_step_ctx()
             for step in range(steps+1):
                 if step and nest_look is not None:
                     nest_look.begin(step)
                 if step:
+                    if _fwd_ctx_active:
+                        _step_is_hist = (step == steps) or bool(
+                            native_publication_required(
+                                native, streams, step=step, steps=steps,
+                                moving=None, lazy=lazy_publication, output=output,
+                                when=output.current_time(step=step, dt=dt),
+                            )
+                        )
+                        _turbo_set_step(step, is_history=_step_is_hist)
                     if step == 1:
                         time_ledger.end_if_open("forecast.construct")
                         time_ledger.emit("forecast.integrate", "begin", attrs=card_attrs)
@@ -2735,11 +2812,13 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             deferred_checks.before_output()
                         # Moving diagnostics explicitly consume psfc_p from a
                         # complete preparation at this publication boundary.
+                        synchronizing = perf_counter()
                         if moving_columns:
                             columns=coupling.synchronize(dycore.atmosphere, prepared_columns=True)
                         else:
                             columns=coupling.synchronize(dycore.atmosphere)
                             synchronized_after = step
+                        timing['synchronize_seconds'] = perf_counter() - synchronizing
                         # Synchronization can add a wind-reconstruction refusal.
                         # The writer snapshots these too; host consumers wait here.
                         if host_check_wait or consumer_publication or moving_pools or moving_columns:
@@ -2751,8 +2830,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                         if consumer_publication or moving_pools:
                             session.publish()
                             timing['pools_downloaded'] = True
+                        writing = perf_counter()
                         write_native_output(native,streams,step=step,receipt=receipt,session=session,
                                             time_seconds=step*dt,output=output,dt=dt)
+                        timing['write_seconds'] = perf_counter() - writing
                         if wave_binding is not None:
                             wave_binding.service.output(wave_offset+step*dt)
                     elif diagnostics is not None:
@@ -2784,6 +2865,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                     # The controller asked to stop at this frame: the carrier below seals this instant.
                     stopped_at=step
                     break
+            if _fwd_ctx_active:
+                _turbo_set_step(None, is_history=False)
             deferred_checks.finish()
             receipt['deferred_checks'] = deferred_checks.receipt()
             time_ledger.end_if_open("forecast.integrate")

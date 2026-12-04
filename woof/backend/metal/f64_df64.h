@@ -1,3 +1,6 @@
+// The error-free transforms are __woof_df_*: upstream 1.2.1's binary32 double-float
+// columns (satmedmf/samf/radiation df32 cores) define their own df_two_sum, df_two_prod
+// and df_sqrt returning df32, which collided with these by name.
 // Double-float ("df64") binary64 for the MLX backend's fast numerics.
 //
 // Apple GPUs have no binary64.  Strict numerics (GPUWM_WRF_EXACT=1) computes
@@ -139,7 +142,7 @@ DF_FN df64 df_make(float hi, float lo) { df64 r; r.hi = hi; r.lo = lo; return r;
 // ---- end generated
 
 // Error-free transformations (Knuth TwoSum, Dekker Fast2Sum, TwoProd by fma).
-DF_FN df64 df_two_sum(float a, float b) {
+DF_FN df64 __woof_df_two_sum(float a, float b) {
   float s = a + b;
   float bb = s - a;
   float e = (a - (s - bb)) + (b - bb);
@@ -149,7 +152,7 @@ DF_FN df64 df_fast_two_sum(float a, float b) {   // |a| >= |b| (or a == 0)
   float s = a + b;
   return df_make(s, b - (s - a));
 }
-DF_FN df64 df_two_prod(float a, float b) {
+DF_FN df64 __woof_df_two_prod(float a, float b) {
   float p = a * b;
   return df_make(p, df_fma32(a, b, -p));
 }
@@ -158,8 +161,8 @@ DF_FN df64 df_neg(df64 a) { return df_make(-a.hi, -a.lo); }
 // Accurate addition (two TwoSums): relative error ~ 2^-47 of the sum, also
 // under cancellation.
 DF_FN df64 df_add(df64 a, df64 b) {
-  df64 s = df_two_sum(a.hi, b.hi);
-  df64 t = df_two_sum(a.lo, b.lo);
+  df64 s = __woof_df_two_sum(a.hi, b.hi);
+  df64 t = __woof_df_two_sum(a.lo, b.lo);
   s.lo += t.hi;
   s = df_fast_two_sum(s.hi, s.lo);
   s.lo += t.lo;
@@ -167,23 +170,23 @@ DF_FN df64 df_add(df64 a, df64 b) {
 }
 DF_FN df64 df_sub(df64 a, df64 b) { return df_add(a, df_neg(b)); }
 DF_FN df64 df_add_f(df64 a, float b) {
-  df64 s = df_two_sum(a.hi, b);
+  df64 s = __woof_df_two_sum(a.hi, b);
   s.lo += a.lo;
   return df_fast_two_sum(s.hi, s.lo);
 }
 DF_FN df64 df_mul(df64 a, df64 b) {
-  df64 p = df_two_prod(a.hi, b.hi);
+  df64 p = __woof_df_two_prod(a.hi, b.hi);
   p.lo = df_fma32(a.hi, b.lo, p.lo);
   p.lo = df_fma32(a.lo, b.hi, p.lo);
   return df_fast_two_sum(p.hi, p.lo);
 }
 DF_FN df64 df_mul_f(df64 a, float b) {
-  df64 p = df_two_prod(a.hi, b);
+  df64 p = __woof_df_two_prod(a.hi, b);
   p.lo = df_fma32(a.lo, b, p.lo);
   return df_fast_two_sum(p.hi, p.lo);
 }
 DF_FN df64 df_sqr(df64 a) {
-  df64 p = df_two_prod(a.hi, a.hi);
+  df64 p = __woof_df_two_prod(a.hi, a.hi);
   p.lo = df_fma32(2.0f * a.hi, a.lo, p.lo);
   return df_fast_two_sum(p.hi, p.lo);
 }
@@ -200,10 +203,10 @@ DF_FN df64 df_div(df64 a, df64 b) {
 }
 // One Newton correction of the correctly rounded binary32 root, a >= 0:
 // y + (a - y^2) / 2y, the residual exact (TwoProd).
-DF_FN df64 df_sqrt(df64 a) {
+DF_FN df64 __woof_df_sqrt(df64 a) {
   if (a.hi <= 0.0f) return df_make(0.0f, 0.0f);
   float y = df_sqrt32(a.hi);
-  df64 d = df_sub(a, df_two_prod(y, y));
+  df64 d = df_sub(a, __woof_df_two_prod(y, y));
   return df_fast_two_sum(y, d.hi / (2.0f * y));
 }
 DF_FN df64 df_fma(df64 a, df64 b, df64 c) { return df_add(df_mul(a, b), c); }
@@ -219,7 +222,7 @@ DF_FN df64 df_from_u64(f64_u64 v) {
   float c2 = (float)(f64_u32)(v >> 42) * 4398046511104.0f;          // 2^42
   float c1 = (float)(f64_u32)((v >> 21) & 0x1FFFFFu) * 2097152.0f;    // 2^21
   float c0 = (float)(f64_u32)(v & 0x1FFFFFu);
-  return df_add_f(df_two_sum(c2, c1), c0);
+  return df_add_f(__woof_df_two_sum(c2, c1), c0);
 }
 DF_FN df64 df_from_i64(f64_i64 v) {
   df64 m = df_from_u64(v < 0 ? (f64_u64)0 - (f64_u64)v : (f64_u64)v);
@@ -353,7 +356,7 @@ DF_OP f64_u64 f64_df_sqrt(f64_u64 a) {
   f64_i32 t = (e & 1) ? 53 : 52;
   df64 x = df_unpack(a).m;
   if (t == 53) x = df_scale(x, 2.0f);
-  df64 r = df_sqrt(x);                                  // root * 2^-52
+  df64 r = __woof_df_sqrt(x);                                  // root * 2^-52
   f64_u64 Rt = (f64_u64)(r.hi * 4503599627370496.0f) + (f64_u64)(f64_i64)(r.lo * 4503599627370496.0f);
   f64_u64 N = M << t;                                   // low 64 bits of M 2^t
   f64_i64 R = (f64_i64)(N - Rt * Rt);                    // exact: |R| < 2^62
@@ -437,18 +440,18 @@ DF_FN df64x3 df_split3(f64_u64 u) {
 }
 // e ln2 for an integer |e| < 2^11, to ~2^-60: e C1 is exact.
 DF_FN df64 df_e_ln2(float e) {
-  df64 r = df_add(df_make(e * DF_LN2_C1, 0.0f), df_two_prod(e, DF_LN2_C2));
-  return df_add(r, df_two_prod(e, DF_LN2_C3));
+  df64 r = df_add(df_make(e * DF_LN2_C1, 0.0f), __woof_df_two_prod(e, DF_LN2_C2));
+  return df_add(r, __woof_df_two_prod(e, DF_LN2_C3));
 }
 // exp(x) = (1 + p) 2^k, |x - k ln2| <= ln2/2, x = x0 + x1 + x2 exactly
 // (|x| < 746); p = expm1 of the reduced argument: Taylor on r/16 through
 // degree 9, then four exact-form doublings p <- p (p + 2).
 DF_FN df64e df_expm1_reduced(df64x3 x) {
   float k = df_rint32((x.x0 + x.x1) * DF_INV_LN2_F);
-  df64 r = df_two_sum(x.x0 - k * DF_LN2_C1, x.x1);   // x0 - k C1 is exact
+  df64 r = __woof_df_two_sum(x.x0 - k * DF_LN2_C1, x.x1);   // x0 - k C1 is exact
   r = df_add_f(r, x.x2);
-  r = df_sub(r, df_two_prod(k, DF_LN2_C2));
-  r = df_sub(r, df_two_prod(k, DF_LN2_C3));
+  r = df_sub(r, __woof_df_two_prod(k, DF_LN2_C2));
+  r = df_sub(r, __woof_df_two_prod(k, DF_LN2_C3));
   df64 s = df_scale(r, 0.0625f);                   // 2^-4
   df64 t = df_add(df_mul(DF_INV_FACT9, s), DF_INV_FACT8);
   t = df_add(df_mul(t, s), DF_INV_FACT7);
@@ -814,7 +817,7 @@ DF_OP f64_u64 df_hypot_word(f64_u64 x, f64_u64 y) {
   f64_i32 d = l.e - s.e;
   if (d > 60) return ax;
   df64 sm = df_scale(s.m, df_pow2f(-d));
-  return df_pack(df_sqrt(df_add(df_sqr(l.m), df_sqr(sm))), l.e);
+  return df_pack(__woof_df_sqrt(df_add(df_sqr(l.m), df_sqr(sm))), l.e);
 }
 
 DF_OP f64_u64 df_cbrt_word(f64_u64 u) {

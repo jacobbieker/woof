@@ -8,15 +8,19 @@ use rw_mpas::convert::{
     convert_frame, convert_frame_composite, convert_frame_remapped, CompositeGather,
     CompositeLayer, ConvertOptions, TerrainAuthority,
 };
-use rw_mpas::remap::{read_mesh_topology, ProductRemap};
-use rw_mpas::history::{
-    assert_mesh_agrees, read_history_on_mesh_with_field_set, read_init_fields, MpasFrame,
-    Timestamp,
+use rw_mpas::remap::{
+    read_mesh_topology_from_file_with_area, remap_cache_key, save_remap_cache,
+    try_load_remap_cache, ProductRemap, RemapCacheExpectation,
 };
-use rw_mpas::sha256_file;
+use rw_mpas::history::{
+    assert_mesh_agrees, read_history_on_mesh_with_field_set,
+    read_history_on_open_mesh_with_field_set, read_init_fields, MpasFrame, Timestamp,
+};
+use rw_mpas::{sha256_file, sha256_open_file};
 use rw_mpas::weights::{
-    build_weights, read_boundary_rings, read_mesh_cell_spacing, read_mesh_coordinates,
-    ON_MESH_SPACING_FACTOR,
+    build_weights, build_weights_on, read_mesh_cell_spacing,
+    read_mesh_cell_spacing_and_area_from_file, read_mesh_coordinates,
+    read_mesh_coordinates_from_file, KdTree, ON_MESH_SPACING_FACTOR,
 };
 use rw_mpas::window::{Window, GLOBAL_MESH_WINDOW, REGION_LATLON_SPEC_PREFIX, REGION_SPEC_PREFIX};
 use rw_store::netcdf_classic::NcFormat;
@@ -27,12 +31,28 @@ usage: rw_mpas_convert --history FILE... --mesh FILE --out-dir DIR
                        [--window focus|global|global-mesh|mesh|composite|region:...|region-latlon:...|latlon:...|lambert:...]
                        [--terrain-authority FIXED_CF_FRAME]
                        [--compose SOURCES.json] [--compose-base-only]
-                       [--field-set full|surface]
+                       [--field-set full|surface|record]
                        [--simulation-start YYYY-MM-DD_HH:MM:SS]
                        [--prefix NAME] [--format cdf2|cdf5] [--clobber]
                        [--json FILE] [--model-label NAME] [--grid-label TEXT]
                        [--remap nearest|product] [--keep-boundary-zone]
+       rw_mpas_convert --views all|NAME,... --plan VIEWS.json --history FILE... --mesh FILE
+                       --out-dir DIR [--remap cells|product] [--view-jobs N] [--init FILE] ...
        rw_mpas_convert --help | --abi
+
+--views all|NAME,... converts every listed view of a store plan (--plan: the
+store's views.json or index.json; each view names its window, and its grid
+label is the store's) from ONE read of each history: the mesh, its k-d tree
+and each view's maps are built once a call, the init is read once, and each
+history is read and hashed once.  Each view's frame and its receipt (the
+single-view schema) are written under OUT-DIR/<view>/; stdout lines carry a
+VIEW<TAB><name> prefix, and KEEP_TIMING lines time each stage.  Under
+--remap cells no conservative weights are built (nothing under cells takes
+them; they fed only the BUDGET line): every variable is the same words as one
+call a view, and the frame's MPAS_PRODUCT_REMAP says \"conservative\": null.
+--no-history-digest (with --views, opt-in) does not hash the history: the
+frames' MPAS_HISTORY_SHA256 and the receipts' history_sha256 then say so in
+words.  At 15 km the digest of the 13.5 GB history is the read's long pole.
 
 windows:
   focus   a fixed 240x150 Lambert box at 22 km over the CONUS. Frozen
@@ -157,7 +177,7 @@ const MESH_WINDOW: &str = "mesh";
 /// so a converter staged before 2.9.0 in `~/.gpuwm/bridges` passed `gpuwm
 /// doctor` and `fetch-bridges` as current, and the gpuwm-hex product stage
 /// then died on `rw_mpas_convert: unknown flag --remap` with no maps drawn.
-const ABI: &str = "gpuwm-rw-mpas-convert-v1\tCONVERTED\tWINDOW\tWEIGHTS\tFINISHED\tREMAP\tBUDGET\t--remap nearest|product\t--jobs N\t--terrain-authority FILE\t--window latlon:S,N,W,E,SPACING";
+const ABI: &str = "gpuwm-rw-mpas-convert-v1\tCONVERTED\tWINDOW\tWEIGHTS\tFINISHED\tREMAP\tBUDGET\t--remap nearest|product\t--jobs N\t--terrain-authority FILE\t--window latlon:S,N,W,E,SPACING\t--field-set record\t--views all|NAME,...\t--plan FILE";
 
 /// `GPUWM_BRIDGE_SOURCE_REV=<40-hex commit>`: the source revision this
 /// binary was built from, embedded so the gpuwm release cut can prove a
@@ -191,6 +211,14 @@ struct Args {
     jobs: usize,
     terrain_authority: Option<PathBuf>,
     keep_boundary_zone: bool,
+    /// `--views all|NAME,...`: every listed view of `--plan` from one read of each history.
+    views: Option<String>,
+    /// `--plan FILE`: the store plan (`views.json`, or a store's `index.json`).
+    plan: Option<PathBuf>,
+    /// `--view-jobs N`: views converted at a time (0: sized from memory).
+    view_jobs: usize,
+    /// `--no-history-digest` (with `--views`): the history is not hashed; frames say so.
+    no_history_digest: bool,
 }
 
 /// One run named in a `--compose` source list.
@@ -239,6 +267,10 @@ fn parse() -> Result<Args, String> {
         jobs: 0,
         terrain_authority: None,
         keep_boundary_zone: false,
+        views: None,
+        plan: None,
+        view_jobs: 0,
+        no_history_digest: false,
     };
     let mut raw = std::env::args().skip(1).peekable();
     while let Some(flag) = raw.next() {
@@ -290,8 +322,8 @@ fn parse() -> Result<Args, String> {
             }
             "--remap" => {
                 args.remap = value()?;
-                if !matches!(args.remap.as_str(), "nearest" | "product") {
-                    return Err(format!("--remap '{}' is not nearest or product", args.remap));
+                if !matches!(args.remap.as_str(), "nearest" | "product" | "cells") {
+                    return Err(format!("--remap '{}' is not nearest, product or cells", args.remap));
                 }
             }
             "--jobs" => {
@@ -300,6 +332,16 @@ fn parse() -> Result<Args, String> {
                     .ok()
                     .filter(|n| (1..=64).contains(n))
                     .ok_or("--jobs takes a whole number from 1 to 64")?;
+            }
+            "--views" => args.views = Some(value()?),
+            "--no-history-digest" => args.no_history_digest = true,
+            "--plan" => args.plan = Some(PathBuf::from(value()?)),
+            "--view-jobs" => {
+                args.view_jobs = value()?
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=256).contains(n))
+                    .ok_or("--view-jobs takes a whole number from 1 to 256")?;
             }
             other => return Err(format!("unknown flag {other}")),
         }
@@ -672,9 +714,114 @@ fn run_compose(args: Args, spec_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileIdentity {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    mtime: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+fn file_identity_from_meta(meta: &std::fs::Metadata) -> FileIdentity {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        FileIdentity {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            ctime: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        FileIdentity {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
+fn pin_and_hash_mesh(path: &Path) -> Result<(std::fs::File, FileIdentity, String), String> {
+    let mut pinned = std::fs::File::open(path)
+        .map_err(|e| rw_mpas::MpasError::Io(e).to_string())?;
+    let id_before = file_identity_from_meta(
+        &pinned.metadata().map_err(|e| rw_mpas::MpasError::Io(e).to_string())?,
+    );
+    // Hash strictly via the open file descriptor (never re-resolving `path`).
+    let digest = sha256_open_file(&mut pinned).map_err(|e| e.to_string())?;
+    verify_open_mesh_unchanged(&pinned, path, &id_before)?;
+    Ok((pinned, id_before, digest))
+}
+
+fn open_netcrust_from_pinned(
+    pinned: &std::fs::File,
+    display_path: &Path,
+    expected: &FileIdentity,
+) -> Result<netcrust::File, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::io::AsRawFd;
+        // Opening `/proc/self/fd/<fd>` binds both netcrust backends (classic
+        // and HDF5) directly to the exact pinned inode, bypassing any symlink
+        // or pathname swap on `display_path`.
+        let fd_path = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+        let file = netcrust::File::open(&fd_path)
+            .map_err(|e| rw_mpas::MpasError::from(e).to_string())?;
+        verify_open_mesh_unchanged(pinned, display_path, expected)?;
+        Ok(file)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let file = netcrust::File::open(display_path)
+            .map_err(|e| rw_mpas::MpasError::from(e).to_string())?;
+        let path_meta = std::fs::metadata(display_path).map_err(|e| e.to_string())?;
+        if file_identity_from_meta(&path_meta) != *expected {
+            return Err(format!(
+                "mesh {} changed on disk while reading; refusing mismatched digest/contents",
+                display_path.display()
+            ));
+        }
+        verify_open_mesh_unchanged(pinned, display_path, expected)?;
+        Ok(file)
+    }
+}
+
+fn verify_open_mesh_unchanged(
+    pinned: &std::fs::File,
+    display_path: &Path,
+    expected: &FileIdentity,
+) -> Result<(), String> {
+    let fd_meta = pinned.metadata().map_err(|e| e.to_string())?;
+    if file_identity_from_meta(&fd_meta) != *expected {
+        return Err(format!(
+            "mesh {} was modified in place while reading; refusing mismatched digest/contents",
+            display_path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args = parse()?;
     if let Some(spec) = args.compose.clone() {
+        if args.views.is_some() {
+            return Err("--compose frames several runs on one window; --views frames one run on a store's views".into());
+        }
         if args.terrain_authority.is_some() {
             return Err("--terrain-authority binds a single-source segment export; compose segments after exporting each source".into());
         }
@@ -687,6 +834,12 @@ fn run() -> Result<(), String> {
         }
         return run_compose(args, &spec);
     }
+    if let Some(selection) = args.views.clone() {
+        return run_views(args, &selection);
+    }
+    if args.plan.is_some() || args.view_jobs > 0 || args.no_history_digest {
+        return Err("--plan, --view-jobs and --no-history-digest belong to --views".to_string());
+    }
     let mesh_path = args.mesh.ok_or("--mesh is required")?;
     let out_dir = args.out_dir.ok_or("--out-dir is required")?;
     if args.history.is_empty() {
@@ -698,16 +851,38 @@ fn run() -> Result<(), String> {
     };
 
     let started = std::time::Instant::now();
-    let mesh = read_mesh_coordinates(&mesh_path, args.mesh_sha256.as_deref())
+    // Bind the digest and the single netcrust handle to the same immutable file
+    // revision: hold the hashed File open across netcrust::File::open and verify
+    // file identity before & after opening and before publishing to cache.
+    let (hashed_mesh_file, mesh_identity, mesh_digest) =
+        pin_and_hash_mesh(&mesh_path)?;
+    if let Some(want) = args.mesh_sha256.as_deref() {
+        if mesh_digest != want {
+            return Err(format!(
+                "mesh {} is sha256 {mesh_digest}, expected {want}",
+                mesh_path.display()
+            ));
+        }
+    }
+    let mesh_file = open_netcrust_from_pinned(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
+    let mesh = read_mesh_coordinates_from_file(&mesh_file, &mesh_path, mesh_digest)
         .map_err(|e| e.to_string())?;
     let mesh_seconds = started.elapsed().as_secs_f64();
+
+    // Cache spacing (+ raw areaCell) and raw bdyMaskCell lazily in this single
+    // open handle so each array is read at most once while preserving the exact
+    // validation order and error wording for every window mode.
+    let mut cached_spacing: Option<(rw_mpas::weights::MeshSpacing, Option<Vec<f64>>)> = None;
+    let mut cached_bdy_raw: Option<Option<Vec<f64>>> = None;
 
     // The window is built AFTER the mesh, and the order is the point: a
     // derived window is a property OF the mesh, so it cannot be named before
     // the mesh has been read. The two fixed windows do not care when they are
     // built, and their geometry is untouched by the move.
     let window = if args.window == MESH_WINDOW {
-        let spacing = read_mesh_cell_spacing(&mesh_path).map_err(|e| e.to_string())?;
+        let (spacing, raw_area) =
+            read_mesh_cell_spacing_and_area_from_file(&mesh_file, &mesh_path)
+                .map_err(|e| e.to_string())?;
         if spacing.spacing_metres.len() != mesh.n_cells() {
             return Err(format!(
                 "mesh {} carries {} cell centre(s) but {} spacing value(s); a window derived \
@@ -718,23 +893,20 @@ fn run() -> Result<(), String> {
                 spacing.spacing_metres.len()
             ));
         }
-        let source = netcrust::File::open(&mesh_path).map_err(|e| e.to_string())?;
-        let is_regional = if source.variable("bdyMaskCell").is_some() {
-            let mask = source.read_f64("bdyMaskCell").map_err(|e| e.to_string())?;
+        let raw_bdy = if mesh_file.variable("bdyMaskCell").is_some() {
+            let mask = mesh_file
+                .read_f64("bdyMaskCell")
+                .map_err(|e| e.to_string())?;
             if mask.len() != mesh.n_cells()
                 || mask.iter().any(|v| !v.is_finite() || *v < 0.0 || *v > 7.0 || v.fract() != 0.0)
             {
                 return Err("bdyMaskCell must contain one finite integer ring 0..7 per cell".to_string());
             }
-            mask.iter().any(|v| *v > 0.0)
+            Some(mask)
         } else {
-            false
+            None
         };
-        // A global mesh with no refined region (a quasi-uniform x1 globe) has
-        // no focus to derive: its own window IS the whole sphere at its own
-        // spacing, which is what `--window global-mesh` draws. `mesh` is the
-        // render door's default, so refusing here stopped every plain render
-        // of a uniform globe.
+        let is_regional = raw_bdy.as_ref().is_some_and(|m| m.iter().any(|&v| v > 0.0));
         let uniform_globe =
             !is_regional && Window::refined_region(&spacing.spacing_metres).is_err();
         let derived = if uniform_globe {
@@ -759,12 +931,16 @@ fn run() -> Result<(), String> {
             spacing.source.label(),
             derived.description()
         );
+        cached_spacing = Some((spacing, raw_area));
+        cached_bdy_raw = Some(raw_bdy);
         derived
     } else if args.window == GLOBAL_MESH_WINDOW
         || args.window.starts_with(REGION_SPEC_PREFIX)
         || args.window.starts_with(REGION_LATLON_SPEC_PREFIX)
     {
-        let spacing = read_mesh_cell_spacing(&mesh_path).map_err(|e| e.to_string())?;
+        let (spacing, raw_area) =
+            read_mesh_cell_spacing_and_area_from_file(&mesh_file, &mesh_path)
+                .map_err(|e| e.to_string())?;
         if spacing.spacing_metres.len() != mesh.n_cells() {
             return Err(format!(
                 "mesh {} carries {} cell centre(s) but {} spacing value(s); a window sized \
@@ -793,27 +969,17 @@ fn run() -> Result<(), String> {
             spacing.source.label(),
             derived.description()
         );
+        cached_spacing = Some((spacing, raw_area));
         derived
     } else {
         Window::named(&args.window).map_err(|e| e.to_string())?
     };
 
-    let mut weights =
-        build_weights(&mesh, &args.window, &window).map_err(|e| e.to_string())?;
-    // A mesh that does not cover the sphere has a FOOTPRINT, and a window is
-    // a rectangle: the points outside the footprint have to be marked, or the
-    // nearest-cell resample fills them with the furthest cell it can reach.
-    //
-    // MEASURED (2026-08-26, r4.75.11020): the first weather field ever
-    // rendered from a limited-area forecast came out with radial streaks of
-    // the outermost ring's reflectivity across three corners of the frame, at
-    // a maximum nearest-cell distance of 195.8 km on a 4.6 km mesh.  A reader
-    // cannot tell a streak from a squall line.
-    //
-    // A GLOBAL mesh covers every window point by construction, so its
-    // footprint marks nothing and its output bytes are unchanged -- which is
-    // why this is unconditional rather than a regional switch.
-    let footprint_spacing = read_mesh_cell_spacing(&mesh_path).map_err(|e| e.to_string())?;
+    let (footprint_spacing, raw_area_cell) = match cached_spacing {
+        Some(pair) => pair,
+        None => read_mesh_cell_spacing_and_area_from_file(&mesh_file, &mesh_path)
+            .map_err(|e| e.to_string())?,
+    };
     if footprint_spacing.spacing_metres.len() != mesh.n_cells() {
         return Err(format!(
             "mesh {} carries {} cell centre(s) but {} spacing value(s); a \
@@ -824,21 +990,123 @@ fn run() -> Result<(), String> {
             footprint_spacing.spacing_metres.len()
         ));
     }
-    let off_mesh = weights
-        .mark_footprint(&footprint_spacing.spacing_metres, ON_MESH_SPACING_FACTOR)
-        .map_err(|e| e.to_string())?;
-    // A limited-area mesh's boundary rings are the parent's state forced in,
-    // not this model's forecast: hidden like the off-mesh points (before the
-    // product remap is built, so every remap honours it), unless asked for.
-    // Measured breakage: weights.rs NearestCellWeights::mask_boundary_zone.
-    let boundary_zone = match read_boundary_rings(&mesh_path).map_err(|e| e.to_string())? {
-        Some(rings) => {
-            let zone_cells = rings.iter().filter(|&&r| r > 0).count();
-            let hidden = if args.keep_boundary_zone {
-                0
+
+    let boundary_rings: Option<Vec<i32>> = match cached_bdy_raw {
+        Some(Some(raw)) => {
+            let rings: Vec<i32> = raw.iter().map(|&v| v as i32).collect();
+            if rings.iter().any(|&r| r > 0) { Some(rings) } else { None }
+        }
+        Some(None) => None,
+        None => {
+            if mesh_file.variable("bdyMaskCell").is_none() {
+                None
             } else {
-                weights.mask_boundary_zone(&rings).map_err(|e| e.to_string())?
+                let raw = mesh_file
+                    .read_f64("bdyMaskCell")
+                    .map_err(|e| rw_mpas::MpasError::from(e).to_string())?;
+                if raw
+                    .iter()
+                    .any(|v| !v.is_finite() || *v < 0.0 || *v > 7.0 || v.fract() != 0.0)
+                {
+                    return Err(format!(
+                        "mesh {} bdyMaskCell holds a value that is not a ring 0..7; a boundary zone \
+                         read from it would hide or draw the wrong cells",
+                        mesh_path.display()
+                    ));
+                }
+                let rings: Vec<i32> = raw.iter().map(|&v| v as i32).collect();
+                if rings.iter().any(|&r| r > 0) { Some(rings) } else { None }
+            }
+        }
+    };
+    if !args.keep_boundary_zone {
+        if let Some(ref rings) = boundary_rings {
+            if rings.len() != mesh.n_cells() {
+                return Err(format!(
+                    "the boundary zone needs one bdyMaskCell per cell; got {} for {} cells",
+                    rings.len(),
+                    mesh.n_cells()
+                ));
+            }
+        }
+    }
+
+    let want_product = args.remap == "product" || args.remap == "cells";
+    let mesh_area_unit: Option<Vec<f64>> = if want_product {
+        raw_area_cell.as_deref().and_then(|area| {
+            if area.len() != mesh.n_cells() {
+                return None;
+            }
+            let r = footprint_spacing.sphere_radius;
+            if !r.is_finite() || r <= 0.0 {
+                return None;
+            }
+            let scale = 1.0 / (r * r);
+            Some(area.iter().map(|&a| a * scale).collect())
+        })
+    } else {
+        None
+    };
+    let cache_expect = RemapCacheExpectation {
+        window_name: &args.window,
+        window: &window,
+        remap_mode: &args.remap,
+        keep_boundary_zone: args.keep_boundary_zone,
+        footprint_factor: ON_MESH_SPACING_FACTOR,
+        spacing_metres: &footprint_spacing.spacing_metres,
+        boundary_rings: boundary_rings.as_deref(),
+        mesh_area_unit: mesh_area_unit.as_deref(),
+        expect_product: want_product,
+        expect_cells_flag: args.remap == "cells",
+        expect_conservative_built: want_product,
+    };
+    let cache_key = remap_cache_key(
+        &mesh.source_sha256,
+        &args.window,
+        &window.spec_json_compact(),
+        &args.remap,
+        args.keep_boundary_zone,
+        ON_MESH_SPACING_FACTOR,
+    );
+    verify_open_mesh_unchanged(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
+    let cached_bundle = try_load_remap_cache(&cache_key, &mesh, &cache_expect);
+
+    let (weights, off_mesh, boundary_zone_pair, shared_tree, cached_product_payload, cached_prod_load_s) =
+        if let Some(bundle) = cached_bundle {
+            (
+                bundle.weights,
+                bundle.off_mesh_points,
+                bundle.boundary_zone,
+                None,
+                bundle.product,
+                bundle.product_load_seconds,
+            )
+        } else {
+            let weights_started = std::time::Instant::now();
+            let tree = KdTree::build_from_mesh(&mesh);
+            let mut w = build_weights_on(&mesh, &tree, &args.window, &window)
+                .map_err(|e| e.to_string())?;
+            w.build_seconds = weights_started.elapsed().as_secs_f64();
+            let off_mesh = w
+                .mark_footprint(&footprint_spacing.spacing_metres, ON_MESH_SPACING_FACTOR)
+                .map_err(|e| e.to_string())?;
+            let bdy = match boundary_rings.as_deref() {
+                Some(rings) => {
+                    let zone_cells = rings.iter().filter(|&&r| r > 0).count();
+                    let hidden = if args.keep_boundary_zone {
+                        0
+                    } else {
+                        w.mask_boundary_zone(rings).map_err(|e| e.to_string())?
+                    };
+                    Some((zone_cells, hidden))
+                }
+                None => None,
             };
+            (w, off_mesh, bdy, Some(tree), None, 0.0)
+        };
+
+    let boundary_zone = match boundary_zone_pair {
+        Some((zone_cells, hidden)) => {
             println!(
                 "BOUNDARY_ZONE\tzone_cells={zone_cells}\thidden_points={hidden}\tkept={}",
                 args.keep_boundary_zone
@@ -850,15 +1118,8 @@ fn run() -> Result<(), String> {
         }
         None => "null".to_string(),
     };
-    // The headline's grid name, from the mesh this run has just read: the
-    // footprint pass already holds every cell's spacing.
     let mesh_grid_label =
         rw_mpas::convert::grid_label(args.model_label.as_deref(), &footprint_spacing.spacing_metres);
-    // A caller's --grid-label names THIS picture instead (Project ruling, 2026-10-30: the
-    // core picture of run_713c9e1913164e02 read `(hex 133-6.9 km)` under the
-    // site's `Core zoom · 8 → 38 km`); `{spacing}` is the cells the window
-    // samples, read after the footprint and boundary rings are marked so a
-    // hidden point names no cell.
     let grid_label = match &args.grid_label {
         None => mesh_grid_label.clone(),
         Some(text) => {
@@ -902,17 +1163,49 @@ fn run() -> Result<(), String> {
         ON_MESH_SPACING_FACTOR
     );
 
-    let product = if args.remap == "product" {
-        let topology = read_mesh_topology(&mesh_path, mesh.n_cells()).map_err(|e| e.to_string())?;
-        let remap = ProductRemap::build(
-            &mesh,
-            &topology,
-            &footprint_spacing.spacing_metres,
-            &weights,
-        )
-        .map_err(|e| e.to_string())?;
+    let product = if want_product {
+        let remap = if let Some(payload) = cached_product_payload {
+            verify_open_mesh_unchanged(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
+            payload.into_remap(&weights, cached_prod_load_s)
+        } else {
+            let topology = read_mesh_topology_from_file_with_area(
+                &mesh_file,
+                &mesh_path,
+                mesh.n_cells(),
+                raw_area_cell.as_deref(),
+            )
+            .map_err(|e| e.to_string())?;
+            verify_open_mesh_unchanged(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
+            let tree_owned;
+            let tree_ref = match shared_tree.as_ref() {
+                Some(t) => t,
+                None => {
+                    tree_owned = KdTree::build_from_mesh(&mesh);
+                    &tree_owned
+                }
+            };
+            let mut remap = ProductRemap::build_with_tree(
+                &mesh,
+                &topology,
+                &footprint_spacing.spacing_metres,
+                &weights,
+                tree_ref,
+            )
+            .map_err(|e| e.to_string())?;
+            remap.cells = args.remap == "cells";
+            verify_open_mesh_unchanged(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
+            save_remap_cache(
+                &cache_key,
+                &args.remap,
+                args.keep_boundary_zone,
+                &weights,
+                Some(&remap),
+            );
+            remap
+        };
         println!(
-            "REMAP\tproduct\t{}\tbuild_s={:.3}\tlinear_contained={}\tlinear_widened={}\tlinear_clamped={}\tsamples_per_pixel={}..{}",
+            "REMAP\t{}\t{}\tbuild_s={:.3}\tlinear_contained={}\tlinear_widened={}\tlinear_clamped={}\tsamples_per_pixel={}..{}",
+            args.remap,
             remap.sha256,
             remap.build_seconds,
             remap.linear.contained,
@@ -923,8 +1216,19 @@ fn run() -> Result<(), String> {
         );
         Some(remap)
     } else {
+        verify_open_mesh_unchanged(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
+        if shared_tree.is_some() {
+            save_remap_cache(
+                &cache_key,
+                &args.remap,
+                args.keep_boundary_zone,
+                &weights,
+                None,
+            );
+        }
         None
     };
+    drop(shared_tree);
 
     // One frame: what it prints, in order, and its receipt record.  Frames
     // share only read-only state (the mesh, the weights, the remap), so
@@ -943,15 +1247,17 @@ fn run() -> Result<(), String> {
         .transpose().map_err(|e|e.to_string())?;
     let convert_one = |history: &PathBuf| -> Result<(Vec<String>, String), String> {
         let mut lines: Vec<String> = Vec::new();
-        let frame = read_history_on_mesh_with_field_set(
+        let frame = read_history_on_open_mesh_with_field_set(
             history,
             init_fields.as_ref(),
             None,
             None,
             Some(&mesh),
+            Some(&mesh_file),
             &args.field_set,
         )
         .map_err(|e| e.to_string())?;
+        verify_open_mesh_unchanged(&hashed_mesh_file, &mesh_path, &mesh_identity)?;
         let (dlat, dlon) =
             assert_mesh_agrees(&frame, &mesh, 1.0e-4).map_err(|e| e.to_string())?;
         // A split-stream history (RRFS-MPAS) took its centres from --mesh and
@@ -1095,7 +1401,7 @@ fn run() -> Result<(), String> {
         // every frame the converter had just written.
         let output_sha256 = sha256_file(&emitted.path).map_err(|e| e.to_string())?;
         let record = format!(
-            "{{\"output\": \"{}\", \"output_sha256\": \"{}\", \"output_bytes\": {}, \"valid_time\": \"{}\", \"simulation_start\": \"{}\", \"lead_seconds\": {}, \"convert_seconds\": {}, \"history_sha256\": \"{}\", \"init_sha256\": \"{}\", \"max_latitude_error_degrees\": {:e}, \"max_longitude_error_degrees\": {:e}, \"written_variables\": [{}], \"absent_wrf_fields\": [{}], \"precipitation_budget\": {}{}}}",
+            "{{\"output\": \"{}\", \"output_sha256\": \"{}\", \"output_bytes\": {}, \"valid_time\": \"{}\", \"simulation_start\": \"{}\", \"lead_seconds\": {}, \"convert_seconds\": {}, \"history_sha256\": \"{}\", \"init_sha256\": \"{}\", \"max_latitude_error_degrees\": {:e}, \"max_longitude_error_degrees\": {:e}, \"written_variables\": [{}], \"absent_wrf_fields\": [{}], \"record_planes\": {}, \"planes_not_kept\": [{}], \"precipitation_budget\": {}{}}}",
             json_escape(&emitted.path.display().to_string()),
             output_sha256,
             emitted.bytes,
@@ -1119,9 +1425,19 @@ fn run() -> Result<(), String> {
                 .map(|n| format!("\"{n}\""))
                 .collect::<Vec<_>>()
                 .join(", "),
+            frame.passthrough.len(),
+            frame
+                .not_kept
+                .iter()
+                .map(|line| format!("\"{}\"", json_escape(line)))
+                .collect::<Vec<_>>()
+                .join(", "),
             budget_json,
             split_json,
         );
+        for line in &frame.not_kept {
+            lines.push(format!("NOT-KEPT\t{}\t{line}", emitted.path.display()));
+        }
         Ok((lines, record))
     };
     let jobs = if args.jobs > 0 { args.jobs } else { auto_frame_jobs(&args.history) };
@@ -1185,6 +1501,523 @@ fn run() -> Result<(), String> {
         started.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// `KEEP_TIMING stage=<name> wall_s=<x> cpu_s=<y> rss_gb=<z>`: the line the store bench parses, CPU and peak RSS of
+/// this process so far.
+fn keep_timing(stage: &str, wall_s: f64) {
+    let (cpu_s, rss_gb) = process_usage();
+    println!("KEEP_TIMING stage={stage} wall_s={wall_s:.3} cpu_s={cpu_s:.2} rss_gb={rss_gb:.3}");
+}
+
+#[cfg(unix)]
+fn process_usage() -> (f64, f64) {
+    // /proc/self/stat utime+stime (clock ticks) and /proc/self/status VmHWM (kB): no libc binding needed.
+    let ticks = 100.0;
+    let cpu = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| {
+            let after = s.rsplit_once(')')?.1;
+            let fields: Vec<&str> = after.split_whitespace().collect();
+            let utime: f64 = fields.get(11)?.parse().ok()?;
+            let stime: f64 = fields.get(12)?.parse().ok()?;
+            Some((utime + stime) / ticks)
+        })
+        .unwrap_or(-1.0);
+    let rss = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            let line = s.lines().find(|l| l.starts_with("VmHWM:"))?;
+            let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+            Some(kb / 1024.0 / 1024.0)
+        })
+        .unwrap_or(-1.0);
+    (cpu, rss)
+}
+
+#[cfg(not(unix))]
+fn process_usage() -> (f64, f64) {
+    (-1.0, -1.0)
+}
+
+/// `--views`: every selected view of a store plan from one read of each history.
+///
+/// THE COST THIS REMOVES (hex store keep, 27 Nov 2026): the store converted each view of each hour in its own
+/// process, so every view read the mesh five times, rebuilt its k-d tree, spacing, rings, triangles and conservative
+/// weights, and read and hashed the whole history: 2 x 13.5 GB a view at 15 km, ten reads of 3.4 GB an hour on the
+/// variable mesh. Here the mesh is read and its tree built once a call, each view's maps once a call, the init once,
+/// and each history once (hashed once beside the read, because every frame carries the digest). Under `--remap
+/// cells` no conservative weights are built (`ProductRemap::cells_only`); the frames' variables are the same words as
+/// one call a view, which `BUILD-A.md` proves view by view.
+fn run_views(args: Args, selection: &str) -> Result<(), String> {
+    use rw_mpas::keep::maps::{plan_views, prepare_view, MeshParts};
+    use rw_mpas::history::{read_history_with, HistoryRead};
+    use rw_mpas::remap::ProductRemap;
+    use rayon::prelude::*;
+
+    if args.terrain_authority.is_some() || args.grid_label.is_some() || args.window != "focus" {
+        return Err("--views takes each view's window and grid label from --plan; --window, --grid-label and \
+                    --terrain-authority belong to a single-view call"
+            .to_string());
+    }
+    if !matches!(args.remap.as_str(), "cells" | "product") {
+        return Err(format!(
+            "--views converts a store's views, which keep --remap cells (or product, by name); --remap {} is not one",
+            args.remap
+        ));
+    }
+    let plan_path = args.plan.clone().ok_or("--views needs --plan VIEWS.json (or the store's index.json)")?;
+    let mesh_path = args.mesh.clone().ok_or("--mesh is required")?;
+    let out_dir = args.out_dir.clone().ok_or("--out-dir is required")?;
+    if args.history.is_empty() {
+        return Err("--history is required".to_string());
+    }
+    let simulation_start = match &args.simulation_start {
+        Some(text) => Some(Timestamp::parse(text).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let started = std::time::Instant::now();
+    let plan_bytes =
+        std::fs::read(&plan_path).map_err(|e| format!("read {}: {e}", plan_path.display()))?;
+    let plan: serde_json::Value = serde_json::from_slice(&plan_bytes)
+        .map_err(|e| format!("parse {}: {e}", plan_path.display()))?;
+    let planned = plan_views(&plan).map_err(|e| e.to_string())?;
+    let chosen: Vec<_> = if selection == "all" {
+        planned
+    } else {
+        let names: Vec<&str> = selection.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let mut out = Vec::new();
+        for name in &names {
+            match planned.iter().find(|v| v.name == *name) {
+                Some(view) => out.push(view.clone()),
+                None => {
+                    return Err(format!(
+                        "--views names {name}, which {} does not plan (it plans {})",
+                        plan_path.display(),
+                        planned.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ")
+                    ))
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err("--views names no view".to_string());
+        }
+        out
+    };
+
+    // The mesh, once.
+    let parts = MeshParts::read(&mesh_path, args.mesh_sha256.as_deref()).map_err(|e| e.to_string())?;
+    keep_timing("mesh-read", parts.read_seconds);
+    // Each view's maps, once a call, side by side.
+    let prep_started = std::time::Instant::now();
+    let prepared: Vec<_> = chosen
+        .par_iter()
+        .map(|v| {
+            prepare_view(&parts, &v.name, &v.window, Some(v.grid_label.clone()), v.role.clone(), args.keep_boundary_zone)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    keep_timing("views-prepare", prep_started.elapsed().as_secs_f64());
+    let mesh_grid_label = rw_mpas::convert::grid_label(args.model_label.as_deref(), &parts.spacing.spacing_metres);
+    let spacing_stats = spacing_summary_km(&parts.spacing.spacing_metres);
+
+    // The remap of each view: the cells remap from the triangles already built, or the product remap by name.
+    let remap_started = std::time::Instant::now();
+    let (views, bound_linears): (
+        Vec<(rw_mpas::keep::maps::PreparedView, f64)>,
+        Vec<rw_mpas::remap::BoundLinear>,
+    ) = prepared
+        .into_iter()
+        .map(|mut view| {
+            let bound = view.take_bound_linear();
+            ((view, 0.0), bound)
+        })
+        .unzip();
+    let remaps: Vec<ProductRemap<'_>> = views
+        .par_iter()
+        .zip(bound_linears.into_par_iter())
+        .map(|((view, _), bound)| -> Result<ProductRemap<'_>, String> {
+            if args.remap == "cells" {
+                Ok(ProductRemap::cells_only(
+                    &view.weights,
+                    bound.into_inner(),
+                    parts.topology.area_unit.clone(),
+                    view.seconds,
+                ))
+            } else {
+                ProductRemap::build_with_bound_linear(
+                    &parts.coords,
+                    &parts.topology,
+                    &parts.spacing.spacing_metres,
+                    &view.weights,
+                    &parts.tree,
+                    bound,
+                )
+                .map_err(|e| e.to_string())
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    keep_timing("views-remap", remap_started.elapsed().as_secs_f64());
+    for ((view, _), remap) in views.iter().zip(remaps.iter()) {
+        let name = &view.name;
+        if let Some((zone_cells, hidden)) = view.boundary_zone {
+            println!(
+                "VIEW\t{name}\tBOUNDARY_ZONE\tzone_cells={zone_cells}\thidden_points={hidden}\tkept={}",
+                args.keep_boundary_zone
+            );
+        }
+        if let Some(label) = &view.grid_label {
+            println!("VIEW\t{name}\tGRID_LABEL\t{label}\tmesh={}", mesh_grid_label.as_deref().unwrap_or("-"));
+        }
+        let w = &view.weights;
+        println!("VIEW\t{name}\tWINDOW\t{}\t{}x{}\tcells={}", view.window_spec, w.ny, w.nx, w.n_cells);
+        println!(
+            "VIEW\t{name}\tWEIGHTS\t{}\tbuild_s={:.3}\tmesh_read_s={:.3}\tmax_nn_km={:.3}\tmean_nn_km={:.3}",
+            w.weights_sha256,
+            w.build_seconds,
+            parts.read_seconds,
+            w.max_distance_km(),
+            w.mean_distance_km()
+        );
+        println!(
+            "VIEW\t{name}\tFOOTPRINT\toff_mesh_points={}\tof={}\ton_mesh_max_nn_km={:.3}\tfactor={:.1}",
+            view.off_mesh_points,
+            w.ny * w.nx,
+            w.max_on_mesh_distance_km(),
+            rw_mpas::weights::ON_MESH_SPACING_FACTOR
+        );
+        println!(
+            "VIEW\t{name}\tREMAP\t{}\t{}\tbuild_s={:.3}\tlinear_contained={}\tlinear_widened={}\tlinear_clamped={}\tsamples_per_pixel={}..{}",
+            args.remap,
+            remap.sha256,
+            remap.build_seconds,
+            remap.linear.contained,
+            remap.linear.widened,
+            remap.linear.clamped,
+            remap.conservative.samples_min,
+            remap.conservative.samples_max
+        );
+    }
+
+    let init_started = std::time::Instant::now();
+    let init_fields = match args.init.as_deref() {
+        Some(path) => Some(read_init_fields(path, args.init_sha256.as_deref()).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    keep_timing("init-read", init_started.elapsed().as_secs_f64());
+
+    let mut records: Vec<Vec<String>> = vec![Vec::new(); views.len()];
+    for history in &args.history {
+        let read_started = std::time::Instant::now();
+        let frame = read_history_with(
+            history,
+            init_fields.as_ref(),
+            None,
+            Some(&parts.coords),
+            &args.field_set,
+            &HistoryRead { hash: !args.no_history_digest, ..HistoryRead::default() },
+        )
+        .map_err(|e| e.to_string())?;
+        let (dlat, dlon) = assert_mesh_agrees(&frame, &parts.coords, 1.0e-4).map_err(|e| e.to_string())?;
+        keep_timing("history-read", read_started.elapsed().as_secs_f64());
+        let split_json = split_receipt(&frame, history);
+        let stamp = frame.valid_time.label().replace(':', "_");
+        // Views in flight at once: each holds up to eight gridded fields of its own; the frame is shared.
+        let max_levels = frame.fields.values().map(|(_, l)| *l).max().unwrap_or(1).max(1);
+        let jobs = if args.view_jobs > 0 {
+            args.view_jobs
+        } else {
+            let largest = views.iter().map(|(v, _)| v.weights.nx * v.weights.ny).max().unwrap_or(1);
+            // eight slabs with their staggered copies and the radar winds: about 12 field-planes of the largest view
+            // (measured at 15 km: 18 GB a view in flight beside the 22.7 GB hour)
+            let per_view = (largest as u64) * (max_levels as u64) * 4 * 12 + (256u64 << 20);
+            let by_memory = rw_host_memory::available_bytes()
+                .map(|a| ((a / 2) / per_view.max(1)).max(1) as usize)
+                .unwrap_or(1);
+            let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+            views.len().min(by_memory).min(cores).max(1)
+        };
+        let write_started = std::time::Instant::now();
+        let order: Vec<usize> = (0..views.len()).collect();
+        type Converted = (Vec<String>, rw_mpas::convert::EmittedFrame, String);
+        let mut done: Vec<(usize, Result<(Vec<String>, String), String>)> = Vec::new();
+        // Each frame's receipt digest is taken on a thread of its own while the next views convert (a 15 km frame is
+        // 9.8 GB: hashing it in line held the next view back by about 11 s).
+        std::thread::scope(|scope| {
+        let mut pending = Vec::new();
+        for chunk in order.chunks(jobs) {
+            let results: Vec<(usize, Result<Converted, String>)> = chunk
+                .par_iter()
+                .map(|&i| {
+                    let (view, _) = &views[i];
+                    let remap = &remaps[i];
+                    let destination = out_dir.join(&view.name).join(format!("{}_{stamp}", args.prefix));
+                    let options = ConvertOptions {
+                        simulation_start,
+                        field_set: args.field_set.clone(),
+                        format: args.format,
+                        clobber: args.clobber,
+                        model_label: args.model_label.clone(),
+                        grid_label: view.grid_label.clone(),
+                        ..ConvertOptions::default()
+                    };
+                    let result = (|| -> Result<Converted, String> {
+                        let emitted = convert_frame_remapped(&frame, remap, &destination, &options)
+                            .map_err(|e| e.to_string())?;
+                        let mut lines = vec![format!(
+                            "CONVERTED\t{}\t{:.3}s\t{} bytes\t{} written\t{} absent",
+                            emitted.path.display(),
+                            emitted.seconds,
+                            emitted.bytes,
+                            emitted.written.len(),
+                            emitted.absent.len()
+                        )];
+                        let budget_json = budget_receipt(&frame, remap, &mut lines);
+                        Ok((lines, emitted, budget_json))
+                    })();
+                    (i, result)
+                })
+                .collect();
+            for (i, result) in results {
+                match result {
+                    Ok((lines, emitted, budget_json)) => {
+                        let path = emitted.path.clone();
+                        let digest = scope.spawn(move || sha256_file(&path).map_err(|e| e.to_string()));
+                        pending.push((i, lines, emitted, budget_json, digest));
+                    }
+                    Err(e) => done.push((i, Err(e))),
+                }
+            }
+        }
+        for (i, mut lines, emitted, budget_json, digest) in pending {
+            let result = match digest.join() {
+                Ok(Ok(output_sha256)) => {
+                    let record =
+                        frame_record(&emitted, &output_sha256, &frame, dlat, dlon, &budget_json, &split_json);
+                    for line in &frame.not_kept {
+                        lines.push(format!("NOT-KEPT\t{}\t{line}", emitted.path.display()));
+                    }
+                    Ok((lines, record))
+                }
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err("the frame digest thread panicked".to_string()),
+            };
+            done.push((i, result));
+        }
+        });
+        done.sort_by_key(|(i, _)| *i);
+        for (i, result) in done {
+            let (lines, record) = result.map_err(|e| format!("view {}: {e}", views[i].0.name))?;
+            for line in lines {
+                println!("VIEW\t{}\t{line}", views[i].0.name);
+            }
+            records[i].push(record);
+        }
+        keep_timing("frames-write", write_started.elapsed().as_secs_f64());
+    }
+
+    // One receipt a view, in the single-view schema, beside its frames.
+    for (i, (view, _)) in views.iter().enumerate() {
+        let remap = &remaps[i];
+        let path = out_dir.join(&view.name).join("convert.json");
+        let boundary_zone = match view.boundary_zone {
+            Some((zone_cells, hidden)) => format!(
+                "{{\"rings\": \"1-7\", \"zone_cells\": {zone_cells}, \"hidden_points\": {hidden}, \"kept\": {}}}",
+                args.keep_boundary_zone
+            ),
+            None => "null".to_string(),
+        };
+        let quoted = |label: &Option<String>| match label {
+            Some(label) => format!("\"{}\"", json_escape(label)),
+            None => "null".to_string(),
+        };
+        let body = format!(
+            "{{\n  \"schema\": \"{}\",\n  \"engine\": \"rw-mpas {} (rust)\",\n  \"product_remap\": {},\n  \"boundary_zone\": {},\n  \"window\": \"{}\",\n  \"window_spec\": {},\n  \"window_description\": \"{}\",\n  \"grid_label\": {},\n  \"mesh_grid_label\": {},\n  \"mesh_spacing_km\": {},\n  \"mesh_sha256\": \"{}\",\n  \"weights_sha256\": \"{}\",\n  \"resample_method\": \"{}\",\n  \"field_set\": \"{}\",\n  \"weights_build_seconds\": {},\n  \"view\": \"{}\",\n  \"frames\": [\n    {}\n  ]\n}}\n",
+            rw_mpas::convert::BRIDGE_SCHEMA,
+            env!("CARGO_PKG_VERSION"),
+            remap.summary_json(),
+            boundary_zone,
+            json_escape(&view.window_spec),
+            view.window.spec_json(),
+            json_escape(view.window.description()),
+            quoted(&view.grid_label),
+            quoted(&mesh_grid_label),
+            spacing_stats,
+            view.weights.mesh_sha256,
+            view.weights.weights_sha256,
+            rw_mpas::remap::PRODUCT_REMAP_METHOD,
+            args.field_set,
+            view.weights.build_seconds,
+            json_escape(&view.name),
+            records[i].join(",\n    ")
+        );
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, body).map_err(|e| e.to_string())?;
+        println!("VIEW\t{}\tREPORT\t{}", view.name, path.display());
+    }
+    if let Some(path) = &args.json {
+        // The call's own record: which views, where their receipts are.
+        let body = format!(
+            "{{\n  \"schema\": \"rw-mpas.convert-views/v1\",\n  \"plan\": \"{}\",\n  \"plan_sha256\": \"{}\",\n  \"views\": [{}],\n  \"frames\": {},\n  \"elapsed_s\": {:.3}\n}}\n",
+            json_escape(&plan_path.display().to_string()),
+            rw_mpas::keep::maps::sha256_hex(&plan_bytes),
+            views
+                .iter()
+                .map(|(v, _)| format!(
+                    "{{\"name\": \"{}\", \"receipt\": \"{}\"}}",
+                    json_escape(&v.name),
+                    json_escape(&out_dir.join(&v.name).join("convert.json").display().to_string())
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            args.history.len(),
+            started.elapsed().as_secs_f64()
+        );
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, body).map_err(|e| e.to_string())?;
+        println!("REPORT\t{}", path.display());
+    }
+    keep_timing("convert-total", started.elapsed().as_secs_f64());
+    println!(
+        "FINISHED\tframes={}\tviews={}\telapsed_s={:.3}",
+        args.history.len(),
+        views.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// The receipt's `split_streams` / `diag_stream` members, as the single-view route writes them (and its advisory).
+fn split_receipt(frame: &MpasFrame, history: &Path) -> String {
+    let split_json = match &frame.split {
+        None => String::new(),
+        Some(split) => {
+            eprintln!(
+                "rw_mpas_convert: advisory: history {} carries no cell centres; they are the mesh's {} (static \
+                 fields agreeing cell for cell: {}); {} field(s) from the diag stream {}: {}",
+                history.display(),
+                split.coordinates_path.display(),
+                if split.agreed_static_fields.is_empty() {
+                    "none".to_string()
+                } else {
+                    split.agreed_static_fields.join(", ")
+                },
+                split.diag_fields.len(),
+                split
+                    .diag_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "(none beside it)".to_string()),
+                split.diag_fields.join(", ")
+            );
+            format!(
+                ", \"split_streams\": {{\"cell_centres_from\": \"{}\", \"cell_centres_sha256\": \"{}\", \"agreed_static_fields\": [{}], \"diag\": {}, \"diag_sha256\": {}, \"diag_fields\": [{}]}}",
+                json_escape(&split.coordinates_path.display().to_string()),
+                split.coordinates_sha256,
+                split.agreed_static_fields.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "),
+                match &split.diag_path {
+                    Some(p) => format!("\"{}\"", json_escape(&p.display().to_string())),
+                    None => "null".to_string(),
+                },
+                match &split.diag_sha256 {
+                    Some(d) => format!("\"{d}\""),
+                    None => "null".to_string(),
+                },
+                split.diag_fields.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
+            )
+        }
+    };
+    match &frame.companion_diag {
+        None => split_json,
+        Some(diag) => format!(
+            "{split_json}, \"diag_stream\": {{\"diag\": \"{}\", \"diag_sha256\": {}, \"diag_fields\": [{}]}}",
+            json_escape(&diag.path.display().to_string()),
+            match &diag.sha256 {
+                Some(d) => format!("\"{d}\""),
+                None => "null".to_string(),
+            },
+            diag.fields.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// The precipitation budget, only when the remap built its conservative weights (the product remap).
+fn budget_receipt(frame: &MpasFrame, remap: &rw_mpas::remap::ProductRemap<'_>, lines: &mut Vec<String>) -> String {
+    if !remap.conservative_built {
+        return "null".to_string();
+    }
+    let (Some((rc, 1)), Some((rnc, 1))) = (
+        frame.fields.get("RAINC").map(|(v, l)| (v, *l)),
+        frame.fields.get("RAINNC").map(|(v, l)| (v, *l)),
+    ) else {
+        return "null".to_string();
+    };
+    let total: Vec<f32> = rc.iter().zip(rnc.iter()).map(|(a, b)| a + b).collect();
+    let remapped = remap.conservative.gather(&total, 1);
+    let (mesh_integral, grid_integral, covered) = remap.conservative.budget(&total, &remap.area_unit, &remapped);
+    let whole = (covered - 1.0).abs() <= 1.0e-3;
+    let rel = if !whole {
+        None
+    } else if mesh_integral != 0.0 {
+        Some(grid_integral / mesh_integral - 1.0)
+    } else {
+        Some(0.0)
+    };
+    let rel_text = match rel {
+        Some(v) => format!("{v:.3e}"),
+        None => "n/a(partial-window)".to_string(),
+    };
+    lines.push(format!(
+        "BUDGET\t{}\tRAINC+RAINNC\tmesh={:.9e}\tgrid={:.9e}\trel={}\tcovered={:.9}",
+        frame.valid_time.label(),
+        mesh_integral,
+        grid_integral,
+        rel_text,
+        covered
+    ));
+    format!(
+        "{{\"field\": \"RAINC+RAINNC\", \"mesh_integral_unit_sphere_mm\": {mesh_integral:e}, \"grid_integral_unit_sphere_mm\": {grid_integral:e}, \"relative_difference\": {}, \"covered_mesh_area_fraction\": {covered}}}",
+        match rel {
+            Some(v) => format!("{v:e}"),
+            None => "null".to_string(),
+        }
+    )
+}
+
+/// One frame's receipt record, in the single-view schema.
+fn frame_record(
+    emitted: &rw_mpas::convert::EmittedFrame,
+    output_sha256: &str,
+    frame: &MpasFrame,
+    dlat: f64,
+    dlon: f64,
+    budget_json: &str,
+    split_json: &str,
+) -> String {
+    format!(
+        "{{\"output\": \"{}\", \"output_sha256\": \"{}\", \"output_bytes\": {}, \"valid_time\": \"{}\", \"simulation_start\": \"{}\", \"lead_seconds\": {}, \"convert_seconds\": {}, \"history_sha256\": \"{}\", \"init_sha256\": \"{}\", \"max_latitude_error_degrees\": {:e}, \"max_longitude_error_degrees\": {:e}, \"written_variables\": [{}], \"absent_wrf_fields\": [{}], \"record_planes\": {}, \"planes_not_kept\": [{}], \"precipitation_budget\": {}{}}}",
+        json_escape(&emitted.path.display().to_string()),
+        output_sha256,
+        emitted.bytes,
+        emitted.valid_time.iso(),
+        emitted.simulation_start.iso(),
+        emitted.lead_seconds,
+        emitted.seconds,
+        frame.history_sha256,
+        frame.init_sha256.clone().unwrap_or_default(),
+        dlat,
+        dlon,
+        emitted.written.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "),
+        emitted.absent.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "),
+        frame.passthrough.len(),
+        frame.not_kept.iter().map(|line| format!("\"{}\"", json_escape(line))).collect::<Vec<_>>().join(", "),
+        budget_json,
+        split_json,
+    )
 }
 
 /// Frames converted at a time when --jobs is not given: every frame, up to the

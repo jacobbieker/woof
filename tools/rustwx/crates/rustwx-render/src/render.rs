@@ -1392,7 +1392,7 @@ fn draw_projected_lines(
     // NOTE: GPU linework swap was tried (cuda_draw_linework) but caused a
     // 100x regression because the per-polyline-launch ordering preservation
     // serializes sync overhead per polyline. Re-enable only when the canvas
-    // can stay GPU-resident across multiple draw passes: see the
+    // can stay GPU-resident across multiple draw passes — see the
     // canvas-resident pipeline plan.
     for (points, color, width) in chunks {
         draw::draw_polyline_aa_clipped(img, &points, color, width, pixel_clip);
@@ -1422,6 +1422,9 @@ fn draw_projected_points(
         let width = point.width_px.max(1);
         match point.shape {
             ProjectedMarkerShape::Circle => {
+                if let Some(fill) = point.fill {
+                    draw::draw_circle_fill_aa(img, x, y, radius, fill);
+                }
                 draw::draw_circle_stroke_aa(img, x, y, radius, point.color, width);
             }
             ProjectedMarkerShape::Plus => {
@@ -1429,6 +1432,10 @@ fn draw_projected_points(
             }
             ProjectedMarkerShape::Cross => {
                 draw::draw_cross_marker_aa(img, x, y, radius, point.color, width);
+            }
+            shape => {
+                let corners = draw::marker_corners(shape, x, y, radius);
+                draw::draw_polygon_marker_aa(img, &corners, point.color, width, point.fill);
             }
         }
     }
@@ -1684,21 +1691,28 @@ fn draw_projected_place_labels(
         };
 
         let bold = place_label.style.label_bold;
+        // A user's label size multiplies the priority's own size factor
+        // (1000 permille leaves it untouched).
+        let text_size_factor = if place_label.style.label_size_permille == 1000 {
+            adjustments.text_size_factor
+        } else {
+            adjustments.text_size_factor * f32::from(place_label.style.label_size_permille) / 1000.0
+        };
         let scale = place_label.style.label_scale.max(1);
         let fitted_label = ellipsize_text_to_width_with_factor(
             label,
             available_width.max(1),
             scale,
-            adjustments.text_size_factor,
+            text_size_factor,
             bold,
         );
         let label_width = measure_text_width_with_factor(
             &fitted_label,
             scale,
-            adjustments.text_size_factor,
+            text_size_factor,
             bold,
         );
-        let label_height = label_line_height_with_factor(scale, adjustments.text_size_factor, bold);
+        let label_height = label_line_height_with_factor(scale, text_size_factor, bold);
         if label_width == 0 || label_height == 0 || label_height > available_height {
             continue;
         }
@@ -1737,7 +1751,7 @@ fn draw_projected_place_labels(
                 adjustments.halo_width_factor,
             ),
             scale,
-            adjustments.text_size_factor,
+            text_size_factor,
             bold,
         );
     }
@@ -2342,7 +2356,7 @@ fn overlay_frame_padding_px(opts: &RenderOpts, layout: &Layout) -> u32 {
                 measure_text_width_with_factor(
                     text,
                     style.label_scale.max(1),
-                    1.0,
+                    f32::from(style.label_size_permille) / 1000.0,
                     style.label_bold,
                 )
             })
@@ -3037,7 +3051,7 @@ struct ContourLabelPlacer {
 
 impl ContourLabelPlacer {
     fn can_place(&mut self, rect: LabelRect) -> bool {
-        let padded = rect.padded(4);
+        let padded = rect.padded(mark_rules().label_pad_px);
         if self
             .occupied
             .iter()
@@ -3098,8 +3112,9 @@ struct ContourLevelLabelState {
 impl ContourLevelLabelState {
     fn new(enabled: bool, layout: &Layout) -> Self {
         let map_area = layout.map_w as u64 * layout.map_h as u64;
-        let max_labels = ((map_area / 430_000) as usize).clamp(1, 3);
-        let min_spacing = (layout.map_w.max(layout.map_h) as f64 / 6.5).clamp(120.0, 240.0);
+        let r = mark_rules();
+        let max_labels = ((map_area / r.label_area_per as u64) as usize).clamp(r.label_max_min, r.label_max_max);
+        let min_spacing = (layout.map_w.max(layout.map_h) as f64 / r.label_spacing_div).clamp(r.label_spacing_min, r.label_spacing_max);
         Self {
             enabled,
             max_labels,
@@ -3391,53 +3406,89 @@ fn build_contour_buckets(
     pixel_points: Option<&[Option<(f32, f32)>]>,
     cell_step: usize,
 ) -> Vec<Vec<u32>> {
-    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); overlay.levels.len()];
-    if overlay.levels.is_empty() {
+    let n_levels = overlay.levels.len();
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); n_levels];
+    if n_levels == 0 {
         return buckets;
     }
     let cell_step = cell_step.max(1);
+    let rows: Vec<usize> = (0..overlay.ny.saturating_sub(cell_step))
+        .step_by(cell_step)
+        .collect();
+    if rows.is_empty() {
+        return buckets;
+    }
+    let nx_end = overlay.nx.saturating_sub(cell_step);
+    let band_rows = (rows.len() / (rayon::current_num_threads() * 2).max(1)).clamp(8, 64);
+    let scan_band = |row_slice: &[usize]| -> Vec<Vec<u32>> {
+        let mut local: Vec<Vec<u32>> = vec![Vec::new(); n_levels];
+        for &j in row_slice {
+            let row_base = j * overlay.nx;
+            for i in (0..nx_end).step_by(cell_step) {
+                let base = row_base + i;
+                if let Some(points) = pixel_points {
+                    if !matches!(
+                        (
+                            points[base],
+                            points[base + cell_step],
+                            points[base + cell_step * overlay.nx + cell_step],
+                            points[base + cell_step * overlay.nx]
+                        ),
+                        (Some(_), Some(_), Some(_), Some(_))
+                    ) {
+                        continue;
+                    }
+                }
 
-    for j in (0..overlay.ny.saturating_sub(cell_step)).step_by(cell_step) {
-        let row_base = j * overlay.nx;
-        for i in (0..overlay.nx.saturating_sub(cell_step)).step_by(cell_step) {
-            let base = row_base + i;
-            if let Some(points) = pixel_points {
-                if !matches!(
-                    (
-                        points[base],
-                        points[base + cell_step],
-                        points[base + cell_step * overlay.nx + cell_step],
-                        points[base + cell_step * overlay.nx]
-                    ),
-                    (Some(_), Some(_), Some(_), Some(_))
-                ) {
+                let Some((min_v, max_v)) = finite_minmax_4(
+                    overlay.data[base],
+                    overlay.data[base + cell_step],
+                    overlay.data[base + cell_step * overlay.nx + cell_step],
+                    overlay.data[base + cell_step * overlay.nx],
+                ) else {
+                    continue;
+                };
+
+                let lo = lower_bound(&overlay.levels, min_v);
+                let hi = upper_bound(&overlay.levels, max_v);
+                if lo >= hi {
                     continue;
                 }
-            }
 
-            let Some((min_v, max_v)) = finite_minmax_4(
-                overlay.data[base],
-                overlay.data[base + cell_step],
-                overlay.data[base + cell_step * overlay.nx + cell_step],
-                overlay.data[base + cell_step * overlay.nx],
-            ) else {
-                continue;
-            };
-
-            let lo = lower_bound(&overlay.levels, min_v);
-            let hi = upper_bound(&overlay.levels, max_v);
-            if lo >= hi {
-                continue;
-            }
-
-            let cell_id = base as u32;
-            for bucket in &mut buckets[lo..hi] {
-                bucket.push(cell_id);
+                let cell_id = base as u32;
+                for bucket in &mut local[lo..hi] {
+                    bucket.push(cell_id);
+                }
             }
         }
+        local
+    };
+    if rayon::current_num_threads() <= 1 || rows.len() <= band_rows || nx_end < 64 {
+        return scan_band(&rows);
     }
-
-    buckets
+    use rayon::prelude::*;
+    let mut partials: Vec<Vec<Vec<u32>>> = rows.par_chunks(band_rows).map(scan_band).collect();
+    if partials.is_empty() {
+        return buckets;
+    }
+    // Reuse band 0's Vecs directly and merge one level at a time, freeing each
+    // band's level buffer immediately so peak live capacity never holds two
+    // complete copies of every level simultaneously.
+    let mut partials_iter = partials.into_iter();
+    let mut merged = partials_iter.next().unwrap();
+    let mut rest: Vec<Vec<Vec<u32>>> = partials_iter.collect();
+    for level in 0..n_levels {
+        let extra: usize = rest.iter().map(|p| p[level].len()).sum();
+        if extra == 0 {
+            continue;
+        }
+        merged[level].reserve_exact(extra);
+        for p in &mut rest {
+            let chunk = std::mem::take(&mut p[level]);
+            merged[level].extend_from_slice(&chunk);
+        }
+    }
+    merged
 }
 
 fn draw_contours_bucketed(
@@ -3816,6 +3867,7 @@ fn draw_extrema_labels(
     img: &mut RgbaImage,
     layout: &Layout,
     overlay: &ContourOverlay,
+    contour_index: usize,
     pixel_points: Option<&[Option<(f32, f32)>]>,
     clip_mask: Option<&RgbaImage>,
 ) {
@@ -3823,51 +3875,9 @@ fn draw_extrema_labels(
     let source_nx = overlay.nx;
     let source_data = &overlay.data;
     let analysis_stride = extrema_analysis_stride(source_nx, source_ny);
-    let (analysis_data, nx, ny) =
-        extrema_analysis_grid(source_data, source_nx, source_ny, analysis_stride);
-    if nx < 3 || ny < 3 {
-        return;
-    }
-    let data = &analysis_data;
-
-    // Box-blur smoothing (3 passes ≈ Gaussian sigma~3)
-    let mut smoothed = data.clone();
-    let r = 5usize.min(ny / 4).min(nx / 4).max(1);
-    for _ in 0..3 {
-        smoothed = finite_box_blur(&smoothed, nx, ny, r);
-    }
-
-    // Find local extrema
-    let source_window = (source_ny / 10).max(10).min(30);
-    let window = source_window.div_ceil(analysis_stride).max(2).min(30);
-    let edge = ((source_ny / 15).max(8)).div_ceil(analysis_stride).max(1);
-    if nx <= edge.saturating_mul(2) || ny <= edge.saturating_mul(2) {
-        return;
-    }
-    let local_max = sliding_window_extrema(&smoothed, nx, ny, window, true);
-    let local_min = sliding_window_extrema(&smoothed, nx, ny, window, false);
-    let Some((p20, p90)) = percentile_pair(data, 20, 90) else {
+    let Some((highs, lows)) = extrema_candidates_strided(source_data, source_nx, source_ny, analysis_stride) else {
         return;
     };
-    let mut highs: Vec<(usize, usize, f64, f64)> = Vec::new();
-    let mut lows: Vec<(usize, usize, f64, f64)> = Vec::new();
-
-    for j in edge..(ny - edge) {
-        for i in edge..(nx - edge) {
-            let idx = j * nx + i;
-            let val = smoothed[j * nx + i];
-            if !val.is_finite() {
-                continue;
-            }
-            let raw_value = data[idx];
-            if raw_value > p90 && val == local_max[idx] {
-                highs.push((j, i, raw_value, val));
-            }
-            if raw_value < p20 && val == local_min[idx] {
-                lows.push((j, i, raw_value, val));
-            }
-        }
-    }
 
     // Convert grid (j,i) to pixel coordinates
     let to_px = |j: usize, i: usize| -> Option<(i32, i32)> {
@@ -3917,6 +3927,8 @@ fn draw_extrema_labels(
                     score,
                     px,
                     py,
+                    j,
+                    i,
                 })
             })
             .collect(),
@@ -3932,17 +3944,29 @@ fn draw_extrema_labels(
                     score,
                     px,
                     py,
+                    j,
+                    i,
                 })
             })
             .collect(),
         false,
         layout,
     );
+    // The marks this picture shows, in grid space (a second output gives a globe the renderer's own choice for
+    // this grid: `sink::note_extrema`). With the analysis stride above 1 the place is the analysis cell's.
+    let grid_of = |c: &ExtremaCandidate| {
+        (
+            (c.j * analysis_stride + analysis_stride / 2).min(source_ny.saturating_sub(1)),
+            (c.i * analysis_stride + analysis_stride / 2).min(source_nx.saturating_sub(1)),
+            c.value,
+            c.score,
+        )
+    };
+    crate::sink::note_extrema(contour_index, highs.iter().map(grid_of).collect(), lows.iter().map(grid_of).collect());
 
-    // Deep royal blue for H, brick red for L: saturated enough to read as
+    // Deep royal blue for H, brick red for L — saturated enough to read as
     // labels but muted so they don't feel neon over colored data.
-    let h_color = Rgba::new(24, 84, 168);
-    let l_color = Rgba::new(176, 46, 42);
+    let (h_color, l_color) = extrema_colors();
     let halo = Rgba { a: 230, ..layout.halo };
 
     for point in &highs {
@@ -3972,12 +3996,130 @@ fn draw_extrema_labels(
     }
 }
 
+/// How the PNG lane spaces its contour labels and its H/L marks on a map of a given size, and the marks'
+/// colours: named once here, used by the drawing below, and handed to other outputs (the data tiles write
+/// them beside each contour plane, so a globe spaces the renderer's marks by the renderer's own rules on its
+/// own screen).
+#[derive(Debug, Clone, Copy)]
+pub struct MarkRules {
+    /// A level's labels: at least `max(w, h) / label_spacing_div` apart, clamped to the min and max.
+    pub label_spacing_div: f64,
+    pub label_spacing_min: f64,
+    pub label_spacing_max: f64,
+    /// A level's labels: one per `label_area_per` square pixels of map, clamped to the min and max.
+    pub label_area_per: f64,
+    pub label_max_min: usize,
+    pub label_max_max: usize,
+    /// Labels keep this many pixels between their boxes.
+    pub label_pad_px: i32,
+    /// H and L: at least `min(w, h) * extrema_spacing_frac` apart, clamped; one per `extrema_area_per`, clamped.
+    pub extrema_spacing_frac: f64,
+    pub extrema_spacing_min: f64,
+    pub extrema_spacing_max: f64,
+    pub extrema_area_per: f64,
+    pub extrema_max_min: usize,
+    pub extrema_max_max: usize,
+    pub high: Rgba,
+    pub low: Rgba,
+}
+
+pub fn mark_rules() -> MarkRules {
+    MarkRules {
+        label_spacing_div: 6.5,
+        label_spacing_min: 120.0,
+        label_spacing_max: 240.0,
+        label_area_per: 430_000.0,
+        label_max_min: 1,
+        label_max_max: 3,
+        label_pad_px: 4,
+        extrema_spacing_frac: 0.24,
+        extrema_spacing_min: 170.0,
+        extrema_spacing_max: 280.0,
+        extrema_area_per: 450_000.0,
+        extrema_max_min: 2,
+        extrema_max_max: 3,
+        // Deep royal blue for H, brick red for L: saturated enough to read as labels but muted so they don't
+        // feel neon over coloured data.
+        high: Rgba::new(24, 84, 168),
+        low: Rgba::new(176, 46, 42),
+    }
+}
+
+fn extrema_colors() -> (Rgba, Rgba) {
+    let r = mark_rules();
+    (r.high, r.low)
+}
+
+/// The H and L candidates the PNG lane's extrema pass finds on a grid, in grid space and before its spacing on
+/// a picture: `(row, column, value, smoothed score)`, highs then lows. `None` where the grid is too small.
+pub fn contour_extrema_candidates(data: &[f64], nx: usize, ny: usize) -> Option<(Vec<(usize, usize, f64, f64)>, Vec<(usize, usize, f64, f64)>)> {
+    extrema_candidates_strided(data, nx, ny, 1)
+}
+
+#[allow(clippy::type_complexity)]
+fn extrema_candidates_strided(
+    source_data: &[f64],
+    source_nx: usize,
+    source_ny: usize,
+    analysis_stride: usize,
+) -> Option<(Vec<(usize, usize, f64, f64)>, Vec<(usize, usize, f64, f64)>)> {
+    let (analysis_data, nx, ny) =
+        extrema_analysis_grid(source_data, source_nx, source_ny, analysis_stride);
+    if nx < 3 || ny < 3 {
+        return None;
+    }
+    let data = &analysis_data;
+
+    // Box-blur smoothing (3 passes ≈ Gaussian sigma~3)
+    let mut smoothed = data.clone();
+    let r = 5usize.min(ny / 4).min(nx / 4).max(1);
+    for _ in 0..3 {
+        smoothed = finite_box_blur(&smoothed, nx, ny, r);
+    }
+
+    // Find local extrema
+    let source_window = (source_ny / 10).max(10).min(30);
+    let window = source_window.div_ceil(analysis_stride).max(2).min(30);
+    let edge = ((source_ny / 15).max(8)).div_ceil(analysis_stride).max(1);
+    if nx <= edge.saturating_mul(2) || ny <= edge.saturating_mul(2) {
+        return None;
+    }
+    let local_max = sliding_window_extrema(&smoothed, nx, ny, window, true);
+    let local_min = sliding_window_extrema(&smoothed, nx, ny, window, false);
+    let Some((p20, p90)) = percentile_pair(data, 20, 90) else {
+        return None;
+    };
+    let mut highs: Vec<(usize, usize, f64, f64)> = Vec::new();
+    let mut lows: Vec<(usize, usize, f64, f64)> = Vec::new();
+
+    for j in edge..(ny - edge) {
+        for i in edge..(nx - edge) {
+            let idx = j * nx + i;
+            let val = smoothed[j * nx + i];
+            if !val.is_finite() {
+                continue;
+            }
+            let raw_value = data[idx];
+            if raw_value > p90 && val == local_max[idx] {
+                highs.push((j, i, raw_value, val));
+            }
+            if raw_value < p20 && val == local_min[idx] {
+                lows.push((j, i, raw_value, val));
+            }
+        }
+    }
+    Some((highs, lows))
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ExtremaCandidate {
     value: f64,
     score: f64,
     px: i32,
     py: i32,
+    /// The candidate's analysis cell (row, column).
+    j: usize,
+    i: usize,
 }
 
 fn select_extrema_labels(
@@ -4011,12 +4153,14 @@ fn select_extrema_labels(
 }
 
 fn extrema_label_min_spacing_px(layout: &Layout) -> f64 {
-    (layout.map_w.min(layout.map_h) as f64 * 0.24).clamp(170.0, 280.0)
+    let r = mark_rules();
+    (layout.map_w.min(layout.map_h) as f64 * r.extrema_spacing_frac).clamp(r.extrema_spacing_min, r.extrema_spacing_max)
 }
 
 fn extrema_label_max_per_kind(layout: &Layout) -> usize {
     let area = layout.map_w as f64 * layout.map_h as f64;
-    ((area / 450_000.0).round() as usize).clamp(2, 3)
+    let r = mark_rules();
+    ((area / r.extrema_area_per).round() as usize).clamp(r.extrema_max_min, r.extrema_max_max)
 }
 
 fn draw_extrema_marker(
@@ -4309,6 +4453,7 @@ fn draw_barbs(
     overlay: &BarbOverlay,
     pixel_points: Option<&[Option<(f32, f32)>]>,
     clip_mask: Option<&RgbaImage>,
+    footprint_mask: Option<&RgbaImage>,
 ) {
     if overlay.nx == 0 || overlay.ny == 0 {
         return;
@@ -4384,6 +4529,13 @@ fn draw_barbs(
                     Some(vector) => vector, None => continue,
                 }
             } else { (overlay.u[idx] as f64, overlay.v[idx] as f64) };
+            // The whole glyph, not only its anchor, inside the drawn domain: the anchor test above
+            // let a shaft and its feathers cross the edge of the masked or projected domain.
+            if [clip_mask, footprint_mask].into_iter().flatten().any(|mask| {
+                !barb_glyph_inside_mask(mask, local_x, local_y, u, v, overlay.length_px, overlay.direction_arrows)
+            }) {
+                continue;
+            }
             draw_wind_barb_with_halo(img, overlay, x, y, u, v);
         }
     }
@@ -4500,6 +4652,65 @@ fn draw_wind_barb_with_halo(
         overlay.length_px,
         overlay.width,
     );
+}
+
+/// Whether a barb (or direction arrow) anchored at map-local (x, y) lies wholly inside `mask`.
+/// Samples the outline of the region `draw::draw_wind_barb` can paint: the shaft from the anchor to
+/// the tail, the feathers and pennants on the counterclockwise side out to 0.40 of the shaft and up
+/// to a quarter shaft past the tail.  A calm point is its 2 px dot; an arrow is its centred shaft.
+fn barb_glyph_inside_mask(
+    mask: &RgbaImage,
+    x: f64,
+    y: f64,
+    u: f64,
+    v: f64,
+    length_px: f64,
+    direction_arrows: bool,
+) -> bool {
+    let speed = u.hypot(v);
+    if !speed.is_finite() {
+        return false;
+    }
+    if !mask_contains_local_pixel(mask, x, y) {
+        return false;
+    }
+    let length = length_px.max(0.0);
+    if direction_arrows {
+        if speed <= 0.0 {
+            return true;
+        }
+        let (dx, dy) = (u / speed, -v / speed);
+        let half = length * 0.5;
+        let head = length * 0.28;
+        return [
+            (x + dx * half, y + dy * half),
+            (x - dx * half, y - dy * half),
+            (x + dx * half - head * dx + head * 0.5 * dy, y + dy * half - head * dy - head * 0.5 * dx),
+            (x + dx * half - head * dx - head * 0.5 * dy, y + dy * half - head * dy + head * 0.5 * dx),
+        ]
+        .iter()
+        .all(|&(px, py)| mask_contains_local_pixel(mask, px, py));
+    }
+    if speed < 2.5 {
+        return [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)]
+            .iter()
+            .all(|&(ox, oy)| mask_contains_local_pixel(mask, x + ox, y + oy));
+    }
+    // draw::draw_wind_barb's frame: tail direction t and the feathered side p
+    let (tx, ty) = (-u / speed, v / speed);
+    let (px_, py_) = (-ty, tx);
+    let reach = length * 1.25;
+    let height = length * 0.40;
+    let mut corners = Vec::with_capacity(12);
+    for &(along, side) in &[(0.0, 0.0), (reach, 0.0), (reach, height), (0.0, height)] {
+        corners.push((x + tx * along + px_ * side, y + ty * along + py_ * side));
+    }
+    // the outline's edge midpoints too, so a curved limb between two corners is not missed
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        corners.push(((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5));
+    }
+    corners.iter().all(|&(cx, cy)| mask_contains_local_pixel(mask, cx, cy))
 }
 
 fn barb_glyph_fits_map_rect(
@@ -4871,8 +5082,25 @@ fn draw_variable_layers(
     let contour_line_ms = contour_start.elapsed().as_millis();
 
     let barb_start = Instant::now();
+    // The projected grid's own footprint: every barb glyph lies wholly inside it.  A frame with no
+    // domain frame (a whole-globe Robinson view) has no other edge, and an anchor on the outermost
+    // row (the poles' flat edges, the limbs) drew its shaft and feathers past the globe's edge.
+    let barb_footprint_mask = if opts.barbs.is_empty() {
+        None
+    } else {
+        match (opts.projected_grid.as_ref(), projected_pixels) {
+            (Some(grid), Some(pixel_points)) => Some(rasterize::rasterize_projected_coverage_mask(
+                grid.ny,
+                grid.nx,
+                pixel_points,
+                layout.map_w,
+                layout.map_h,
+            )),
+            _ => None,
+        }
+    };
     for barb in &opts.barbs {
-        draw_barbs(img, layout, barb, projected_pixels, draw_clip_mask);
+        draw_barbs(img, layout, barb, projected_pixels, draw_clip_mask, barb_footprint_mask.as_ref());
     }
     let barb_ms = streamline_ms.saturating_add(barb_start.elapsed().as_millis());
 
@@ -4885,10 +5113,10 @@ fn draw_variable_layers(
     contour_profile.label_draw_ms = contour_profile
         .label_draw_ms
         .saturating_add(label_draw_start.elapsed().as_millis());
-    for contour in &opts.contours {
+    for (contour_index, contour) in opts.contours.iter().enumerate() {
         if contour.show_extrema && contour.nx >= 20 && contour.ny >= 20 {
             let extrema_start = Instant::now();
-            draw_extrema_labels(img, layout, contour, projected_pixels, draw_clip_mask);
+            draw_extrema_labels(img, layout, contour, contour_index, projected_pixels, draw_clip_mask);
             contour_profile.extrema_ms = contour_profile
                 .extrema_ms
                 .saturating_add(extrema_start.elapsed().as_millis());
@@ -6058,7 +6286,7 @@ pub fn encode_rgba_png_profile_with_options(
 ) -> (Vec<u8>, u128) {
     let encode_start = Instant::now();
     // Filter selection note: `Adaptive` tries all 5 filter types per
-    // scanline and picks the best, that's expensive (~30-40% of encode
+    // scanline and picks the best — that's expensive (~30-40% of encode
     // time for typical RGBA8 image content). `Up` is the next-best
     // single-filter choice for our typical map images and is well
     // within 5% of Adaptive's compressed size on this workload.

@@ -316,25 +316,37 @@ def step(ctx,dt,ktau):
     inputs=dict(inputs)
     inputs={name:(value if name=='parameters' else cp.asarray(value,dtype=cp.int32 if name=='kpbl' else cp.float32)) for name,value in inputs.items()}
     only_rebuilt = rebuilt is not None and not due
-    if only_rebuilt and arm=='frp':
+    if only_rebuilt and arm=='frp' and 'frp_inst' in inputs:
         inputs['frp_inst']=cp.where(rebuilt,inputs['frp_inst'],cp.float32(0))
+    top=inputs.pop('plume_top_asl',None); bottom=inputs.pop('plume_bottom_asl',None)
     emitted=inputs.pop('ebu_in',None)
     if emitted is not None:
         unit[:,cp.max(emitted,axis=0)==0]=0.
-    result=launch(met,unit,arm=arm,**inputs)
-    scatter(result,ctx.diag['plume_k_min'],ctx.diag['plume_k_max'],
-            ctx.diag['plume_flam_frac'],ctx.diag['plume_top'])
-    flam_part=float(getattr(ctx.cfg,'flam_part',-1.0))
-    if flam_part!=-1.0 and result['columns'].size:
-        # HRRR v4.1.21 fork (smoke/module_plumerise1.F:141, :176-180): one
-        # flaming fraction, config_flags%flam_part, on every plume column.
-        ctx.diag['plume_flam_frac'].ravel()[result['columns']]=np.float32(flam_part)
-    if arm=='frp':
-        inactive=inputs['frp_inst']<np.float32(inputs.get('parameters',defaults).frp_min)
+    if top is not None:
+        # The fire source supplies its plume (GFAS's plume bottom and top):
+        # the injection bounds come from those altitudes, no Freitas solve.
+        emitting=(cp.max(emitted,axis=0)>0) if emitted is not None else top>0
+        firing=emitting&rebuilt if only_rebuilt else emitting
+        k_min,k_max,frac,plume_top=height_bounds(met['z_at_w'],top,bottom)
+        for name,value in (('plume_k_min',k_min),('plume_k_max',k_max),
+                           ('plume_flam_frac',frac),('plume_top',plume_top)):
+            ctx.diag[name][firing]=value[firing]
+        inactive=~emitting
     else:
-        m=inputs['mean_fct']; f=inputs['firesize']
-        inactive=((((m[0]+m[1])+m[2])+m[3])<np.float32(defaults.landuse_gate))|((((f[0]+f[1])+f[2])+f[3])<np.float32(defaults.landuse_gate))
-        if emitted is not None: inactive|=cp.max(emitted,axis=0)==0
+        result=launch(met,unit,arm=arm,**inputs)
+        scatter(result,ctx.diag['plume_k_min'],ctx.diag['plume_k_max'],
+                ctx.diag['plume_flam_frac'],ctx.diag['plume_top'])
+        flam_part=float(getattr(ctx.cfg,'flam_part',-1.0))
+        if flam_part!=-1.0 and result['columns'].size:
+            # HRRR v4.1.21 fork (smoke/module_plumerise1.F:141, :176-180): one
+            # flaming fraction, config_flags%flam_part, on every plume column.
+            ctx.diag['plume_flam_frac'].ravel()[result['columns']]=np.float32(flam_part)
+        if arm=='frp':
+            inactive=inputs['frp_inst']<np.float32(inputs.get('parameters',defaults).frp_min)
+        else:
+            m=inputs['mean_fct']; f=inputs['firesize']
+            inactive=((((m[0]+m[1])+m[2])+m[3])<np.float32(defaults.landuse_gate))|((((f[0]+f[1])+f[2])+f[3])<np.float32(defaults.landuse_gate))
+            if emitted is not None: inactive|=cp.max(emitted,axis=0)==0
     retired=inactive&(ctx.diag['plume_k_max']>2)
     if only_rebuilt:
         retired &= rebuilt
@@ -346,14 +358,56 @@ def step(ctx,dt,ktau):
     ctx.state.chem.plume_ran_columns=rebuilt if only_rebuilt else None
 
 
+def height_bounds(z_at_w,top,bottom):
+    """Injection bounds from a source's plume altitudes (GFAS APT/APB).
+
+    ``z_at_w`` (nz+1, ny, nx) and ``top``/``bottom`` are metres above sea
+    level.  Returns the plume cache's ``(k_min, k_max, flam_frac, top)``:
+    one-based layer bounds with exclusive k_max, as the Freitas solve
+    leaves them for :func:`distribute_cached`, which spreads ``flam_frac``
+    of the column's emission over layers k_min..k_max-1 by thickness and
+    emits the rest in the lowest layer.  The plume part above the first
+    model interface ``z_at_w[1]`` is lofted: k_min is the layer holding
+    max(bottom, z_at_w[1]) and k_max-1 the layer holding the top;
+    flam_frac = (top - max(bottom, z_at_w[1])) / (top - max(bottom,
+    z_at_w[0])), the share of the plume's depth above the model ground
+    that lies above the lowest layer (1 for a zero-depth plume above it):
+    a source plume bottom below the model terrain (orography differences)
+    does not inflate the surface share.  A plume whose top lies in the
+    lowest layer (or a column with no heights) is emitted at the surface:
+    (1, 2, 0, 0).  The returned top is above ground (``top - z_at_w[0]``),
+    as the Freitas plume's PLUME_TOP output is.
+    """
+    cp=_device()
+    z=cp.asarray(z_at_w,dtype=cp.float32)
+    top=cp.asarray(top,dtype=cp.float32); bottom=cp.asarray(bottom,dtype=cp.float32)
+    nz=z.shape[0]-1
+    first=z[1]
+    lofted=cp.isfinite(top)&cp.isfinite(bottom)&(top>first)
+    base=cp.maximum(bottom,first)
+    interior=z[1:nz]
+    lo=cp.minimum(cp.sum(interior<=base[None],axis=0),nz-1)
+    hi=cp.clip(cp.sum(interior<top[None],axis=0)+1,lo+1,nz)
+    depth=top-cp.maximum(bottom,z[0])
+    share=cp.where(depth>0,(top-base)/cp.where(depth>0,depth,1),1)
+    share=cp.clip(share,0,1).astype(cp.float32)
+    k_min=cp.where(lofted,lo+1,1).astype(cp.int32)
+    k_max=cp.where(lofted,hi+1,2).astype(cp.int32)
+    frac=cp.where(lofted,share,0).astype(cp.float32)
+    plume_top=cp.where(lofted,top-z[0],0).astype(cp.float32)
+    return k_min,k_max,frac,plume_top
+
+
 def frame_inputs(ctx,valid_time):
     """Resolve table-declared process input roles through SourceFrames.at.
 
     A source variable may carry {process: KEY, input: <launcher parameter>}.
     No product name, species name or species slot determines the route.
     """
+    from woof.core.chem_fire import _enabled
     active=rows(ctx.table)
-    sources={e['source'] for row in active for e in row.emissions if e.get('vertical')=='plumerise'}
+    sources={e['source'] for row in active for e in row.emissions if e.get('vertical')=='plumerise'
+             and _enabled(ctx.table,e)}
     result={}
     for source in sorted(sources):
         row=ctx.table.sources[source]

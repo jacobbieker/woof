@@ -5,9 +5,13 @@ import pytest
 from woof.core import kernels
 import woof.wrf_exact as exact
 # RTE pin/header composition refreshed to verified lane BASE ff16d3378bb.
-# rrtmgp_gas_default.cu re-pinned at the 1.1.0 upstream merge: the fork's
-# one-layer Planck window (no pfrac[128] layer ceiling; previously d13b914a).
-PINS = {'rrtmgp_gas_default.cu': '66557cb1680e4ee29c86845f408dbf0cf3108ae0e158e830554e5b15b5b2c3ba', 'rrtmgp_rte_default.cu': '87739565485ef21a0dfb9e6de5496338e0b7269cf277521921546391c0984ff3', 'rrtmgp_cloud.cu': '512157c75edf4637d99a1cad490e8db71e51cd2c3643ff129adebefa81557560', 'rrtmgp_planck_common_default.cuh': '4e1a8214ea8e2a3dbd88cc2cda260a21ff678d98acf4f22c971ba0b51b4eba36'}
+# RE-PINNED for 3.0.8 (05): rrtmgp_gas_default.cu moved by the differentiation-tool
+# hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was d13b914a.
+# RE-PINNED for 3.0.8 (08): rrtmgp_rte_default.cu moved by the differentiation-tool
+# hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was 731bd847.
+# RE-PINNED for 3.0.8 (k2arch p1): rrtmgp_cloud.cu moved by the differentiation-tool
+# hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-k2arch-cloud-mynn.md. Was 512157c7.
+PINS = {'rrtmgp_gas_default.cu': '057bb354209bf2f4c901e0f9d0d1e6158023c89cc9c727b9b15f19ba64dc43e2', 'rrtmgp_rte_default.cu': '8828f3a98e34c56a1d11959a816ada11ee3033445a1a617dc53e68e5afbba318', 'rrtmgp_cloud.cu': '606b4aa314abbcff1b7ef69fdb179a1d0f71e5c749d2184528e3b45aa26fb8b0', 'rrtmgp_planck_common_default.cuh': '4e1a8214ea8e2a3dbd88cc2cda260a21ff678d98acf4f22c971ba0b51b4eba36'}
 BASE_HEADERS = {'rrtmgp_gas': (), 'rrtmgp_rte': ('rrtmgp_planck_common.cuh', 'rrtmgp_planck_staged_default.cuh'), 'rrtmgp_cloud': ()}
 @pytest.mark.parametrize("name", ("rrtmgp_gas", "rrtmgp_rte", "rrtmgp_cloud"))
 def test_default_source_keeps_the_base_unit_and_headers(monkeypatch,name):

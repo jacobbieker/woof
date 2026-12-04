@@ -1457,15 +1457,10 @@ class LiveProducts:
                 if self._abandoned:
                     return
                 if _render_was_stopped(priority_done.returncode):
-                    # Stopped in the headline pass: said as the full pass
-                    # says it, and the full pass is not started.
-                    self._warn(
-                        "live_products_stopped",
-                        f"drawing {frame.name} was stopped before it finished "
-                        f"(render exited {priority_done.returncode}), so none of "
-                        "it was published; the frame is on disk and draws "
-                        "with woof render",
-                        frame=str(frame))
+                    # Said as the full pass says it. THE BREAKAGE: a render
+                    # stopped in this first pass returned without a word, so
+                    # a frame was neither drawn nor said as left undrawn.
+                    self._warn_stopped(frame, priority_done.returncode)
                     return
                 pictures = finished_pictures(scratch, iter_rendered(scratch),
                                              priority_done.returncode)
@@ -1485,13 +1480,7 @@ class LiveProducts:
                 # nothing it left is published.
                 return
             if _render_was_stopped(completed.returncode):
-                self._warn(
-                    "live_products_stopped",
-                    f"drawing {frame.name} was stopped before it finished "
-                    f"(render exited {completed.returncode}), so none of "
-                    "it was published; the frame is on disk and draws "
-                    "with woof render",
-                    frame=str(frame))
+                self._warn_stopped(frame, completed.returncode)
                 return
             written = finished_pictures(scratch, iter_rendered(scratch),
                                         completed.returncode)
@@ -1528,6 +1517,15 @@ class LiveProducts:
                         descend=True),
                 ignore_errors=True)
         self._report(published)
+
+    def _warn_stopped(self, frame: Path, returncode: int) -> None:
+        self._warn(
+            "live_products_stopped",
+            f"drawing {frame.name} was stopped before it finished "
+            f"(render exited {returncode}), so none of "
+            "it was published; the frame is on disk and draws "
+            "with woof render",
+            frame=str(frame))
 
     def publish_first(self, receipt):
         from woof.product_publish import instant

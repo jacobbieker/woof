@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16 and FQ17
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ18
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -161,6 +161,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "rhs_ph gives a forced domain's x mass columns 2 and nx-3 the fourth-order geopotential advection "
         "y's rows get, where WRF gives them none",
         active=lambda get: int(get("h_sca_adv_order") or 0) in (5, 6)),
+    QuirkCorrection(
+        "afwa_ptype_cloud_top_intent", "wrf", False, True, "afwa_ptype_opt = 1",
+        "AFWA precipitation type takes the cloud top at the first moist level from the top (rh > 80 and not "
+        "already saturated), where WRF's .and./.eqv. precedence re-takes it at every level that is not a "
+        "saturated continuation",
+        active=lambda get: int(get("afwa_ptype_opt") or 0) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

@@ -13,7 +13,7 @@
 // (c1 = 1, c2 = 0, base3d = 0) everything reduces to the Phase 1 forms.
 //
 // Map-scale factors (Phase 3 Task 3): u_pp/v_pp/w_pp are the msf-coupled
-// WRF small-step momenta ((c1h*mu+c2h)*u/msfu)'' etc. the coupling and
+// WRF small-step momenta ((c1h*mu+c2h)*u/msfu)'' etc. — the coupling and
 // uncoupling live in dycore._init_small_steps/_finish_small_steps.
 // advance_uv is msf-free in the isotropic single-msf-per-staggering case
 // gpuwm carries (the Fortran's msfux/msfuy and msfvy/msfvx pressure-

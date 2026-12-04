@@ -409,10 +409,15 @@ def render_target_domain(exp) -> str:
     run = root.run
     projection = exp.projection
     if projection is None:
+        # A configuration with no [projection] names its grid only through
+        # the WPS namelist beside it; there is no d01 document to write from
+        # it.  Refused as a route-input error (a ValueError), which is what
+        # beside_root_disagreement reads as "the writer cannot carry this".
         raise HrrrRouteInputError(
-            "the nested HRRR route is Lambert-only; this experiment has no "
-            "[projection] table.  Re-run the wizard with --projection "
-            "lambert, or add a lambert [projection] table to the TOML.")
+            "the nested HRRR route writes d01's Lambert projection from the "
+            "configuration's [projection] table, and this configuration has "
+            "none.  Add [projection] (woof domain writes it), or keep the "
+            "complete namelist set a door wrote beside the configuration.")
     if projection.map_proj != "lambert":
         raise HrrrRouteInputError(
             f"the nested HRRR route is Lambert-only; this domain is "
@@ -1702,6 +1707,10 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/chem_plumerise.py, the fork's flaming fraction"),
     "aer_drydep_opt": (
         "woof/core/chem_vertmx.py, the fork's smoke deposition velocity"),
+    # Not a WRF key: the annual inventory's sector temporal profiles,
+    # applied to the emission frames at forecast time.
+    "inventory_temporal_profiles": (
+        "woof/core/chem_inventory.py, the inventory temporal profiles"),
     # The per-run smoke-off sentence (woof/smoke_execution.py): launch
     # metadata with no WRF spelling, read by the run's receipts.  A run
     # whose card could not hold the smoke envelope was refused at emission
@@ -1742,6 +1751,48 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     # The moving nest's fixed-frame precipitation archive (tc/nest, 1.1.1):
     # a woof policy WRF has no namelist key for, so the pair cannot spell
     # it.  Preparation-inert (prepared_cache PREPARATION_INERT_RUN_FIELDS);
+    # Controls added after this table with no reader named here, so the
+    # round trip compared them and refused any TOML that set one on this
+    # route although the forecast reads each from its bound TOML and the
+    # pair has nowhere to spell it.  WRF 4.8.0's dynamic lightning charge
+    # and current controls (b43fa1bcd8; the pair spells only the
+    # dyn_lightning_option selector, as with the lightning controls above):
+    **dict.fromkeys(
+        ("coul_pos", "coul_neg", "coul_neu", "j_pos", "j_neg", "j_neu"),
+        "woof/core/dyn_lightning.py, the dynamic lightning step"),
+    # The ocean start and mixed-layer inputs woof adds (no WRF key):
+    "ocean_analysis": "woof/core/surface_ocean.py, the ocean start state",
+    "ocean_analysis_source": "woof/core/surface_ocean.py, the ocean start state",
+    "ocean_mld_climatology": "woof/core/surface_ocean.py, the mixed-layer depth",
+    "ocean_config": "woof/ocean/door.py, the coupled ocean's configuration",
+    # Numerics selectors of the GFS SAS, sa-TKE-EDMF and TEMPO ports:
+    "gfs_sas_precision": "woof/core/sas.py, the SAS kernel numerics",
+    # GFS v17 photochemistry (column seam only; the ARW step refuses it):
+    "oz_phys_2015": "woof/core/gfs_photochem.py, prognostic ozone and its photochemistry",
+    "h2o_phys": "woof/core/mpas_column_suite.py, stratospheric water-vapour photochemistry (woof/core/gfs_photochem.py)",
+    "gfs_photochem_precision": "woof/core/mpas_column_suite.py, the photochemistry kernel numerics (woof/core/gfs_photochem.py)",
+    "satmedmf_precision": "woof/core/satmedmf.py, the sa-TKE-EDMF kernel numerics",
+    "satmedmf_options": "woof/core/satmedmf.py, the sa-TKE-EDMF scheme options (hr4 or gfs_v17)",
+    "tempo_precision": "woof/core/tempo.py, the TEMPO kernel numerics",
+    "physics_order": "woof/core/gfs_physics_order.py, the phase-one physics order",
+    "tempo_inner_seconds": "woof/core/tempo_substep.py, TEMPO's inner time step",
+    "tempo_sedi_semi": "woof/core/tempo_substep.py, TEMPO's semi-Lagrangian sedimentation",
+    "tempo_decfl": "woof/core/tempo_substep.py, the semi-Lagrangian sub-step Courant limit",
+    "tempo_profile": "woof/core/tempo_profile.py, one named TEMPO configuration (gfs_v17)",
+    "tempo_hailhyperaware": "woof/core/tempo.py, TEMPO's hail-aware switch",
+    "tempo_rain_snow_limiter": "woof/core/tempo.py, TEMPO's rain/snow limiter",
+    # Noah-MP SNICAR light-absorbing particles (woof's deposition inputs):
+    "snicar_lap_opt": "woof/core/noahmp_runtime.py, the SNICAR snow albedo",
+    "snicar_lap_series": "woof/core/snow_papers.py, the deposition series",
+    "snicar_lap_table": "woof/core/snow_papers.py, the deposition table",
+    # The tropical-cyclone surface line (opt-in, no WRF key):
+    "tc_fetch_m": "woof/tc/waves.py, the wave fetch",
+    "tc_wave_source": "woof/tc/waves.py, the wave state source",
+    "tc_flux_curve": "woof/tc/surface.py, the high-wind flux curve",
+    "tc_spray": "woof/tc/surface.py, the sea-spray flux",
+    "tc_spray_partition": "woof/tc/surface.py, the sea-spray partition",
+    "tc_wave_roughness": "woof/tc/surface.py, the wave roughness",
+    "tc_horizontal_length_m": "woof/core/dycore.py, the TC horizontal mixing length",
 })
 
 

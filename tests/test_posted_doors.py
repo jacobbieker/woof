@@ -866,10 +866,13 @@ def test_only_a_runner_that_waits_on_posted_leads_prepares_as_posted():
 # ---------------------------------------------------------------------------
 
 def _flaky_reads(monkeypatch, path: Path, failures: int):
-    """``path`` fails to read ``failures`` times, as a read meeting a replace does."""
+    """``path`` fails to read ``failures`` times, as a read meeting a replace does.
 
-    # The reader opens through filesystem_paths.read_shared_bytes (delete
-    # sharing on Windows), so that is where a read meets the replace.
+    The reader takes the file through the delete-sharing open
+    (:func:`woof.filesystem_paths.read_shared_bytes`), so that is where a
+    read meets the writer's replace.
+    """
+
     from woof import filesystem_paths
 
     real = filesystem_paths.read_shared_bytes

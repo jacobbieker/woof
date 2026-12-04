@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 import gzip
 import io
 import tarfile
@@ -174,60 +175,124 @@ def test_unpublished_newest_analysis_falls_back_to_the_previous_one(cached, monk
     assert out["SNOW"].max() == pytest.approx(500.0)
 
 
-@pytest.fixture
-def glacier(tmp_path, monkeypatch):
-    """The 2026-11-06 Mount Rainier shape: a summit block of glacier pixels
-    at the 2-byte ceiling (32 767 mm, depth likewise) and an apron at
-    25 000 mm, in seasonal snow of 500 mm."""
+# The 3 km cell over Mount Rainier's summit glaciers that refused every GFS
+# start of the HRRR recipe's US region (2026-11-27 and 2026-11-29 12Z):
+# SNODAS's 2026-11-27 06Z rasters around it, recorded raw (int16 mm, 11
+# pixels at the 2-byte store's 32 767 maximum), with the 13 x 13 block of
+# the region's own mass points and the snow it carried before and after the
+# analysis (tests/fixtures/snodas_rainier_20261127.README.md).
+RAINIER = Path(__file__).resolve().parent / "fixtures" / "snodas_rainier_20261127.npz"
+RAINIER_DATE = datetime(2026, 11, 27, 6, tzinfo=timezone.utc)
+
+
+def _rainier_cache(root, swe_mm=None):
+    case = np.load(RAINIER)
+    swe = case["snodas_swe_mm"] if swe_mm is None else swe_mm
+    depth = case["snodas_depth_mm"]
+    ny, nx = swe.shape
+    row = sa.load_rules()["analyses"][0]
+    head = "\n".join([
+        "Data units: Meters / 1000.000000", "Data bytes per pixel: 2",
+        "Data intercept: 0.0", "Data slope: 1.0", "No data value: -9999.0",
+        "Maximum data value: 32767.0000000000",
+        f"Number of columns: {nx}", f"Number of rows: {ny}",
+        f"Benchmark x-axis coordinate: {float(case['snodas_x0'])!r}",
+        f"Benchmark y-axis coordinate: {float(case['snodas_y0'])!r}",
+        f"X-axis resolution: {float(case['snodas_res_x'])!r}",
+        f"Y-axis resolution: {float(case['snodas_res_y'])!r}"]) + "\n"
+    (root / "snodas-conus").mkdir()
+    with tarfile.open(root / "snodas-conus" / "SNODAS_20261127.tar", "w") as archive:
+        for key, values in (("snow_water", swe), ("snow_depth", depth)):
+            stem = sa._fill(row["members"][key], RAINIER_DATE)
+            for suffix, payload in ((".txt.gz", head.encode()),
+                                    (".dat.gz", np.asarray(values).astype(">i2").tobytes())):
+                data = gzip.compress(payload)
+                info = tarfile.TarInfo(stem + suffix)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+    return case
+
+
+def _rainier_start(case):
+    lat, lon = case["lat"], case["lon"]
+    context = SimpleNamespace(valid_time=datetime(2026, 11, 27, 12), latitude=lat,
+                              longitude=lon, grid=SimpleNamespace(latlon_mass=lambda: (lat, lon)))
+    fields = {"SNOW": case["gfs_snow"], "SNOWH": case["gfs_snowh"]}
+    return sa.apply_snow_analysis(fields, context=context, landmask=case["landmask"])
+
+
+def _soil_fields(snow_fields):
+    shape = np.shape(next(iter(snow_fields.values())))
+    fields = {"LANDSEA": np.ones(shape), "SKINTEMP": np.full(shape, 265.0),
+              "TMN": np.full(shape, 272.0), **snow_fields}
+    for name in ("ST000007", "ST007028", "ST028100", "ST100289"):
+        fields[name] = np.full(shape, 268.0)
+    for name in ("SM000007", "SM007028", "SM028100", "SM100289"):
+        fields[name] = np.full(shape, 0.3)
+    return fields, np.full(shape, 6.0)
+
+
+def test_rainier_glacier_store_is_admitted_as_the_analysis_gives_it(tmp_path, monkeypatch):
+    """SNODAS's store on permanent ice is a value, not a unit error.
+
+    Before, the snow-water ceiling (20 000 kg m-2) refused this one cell of
+    1 446 412 and with it every GFS start of the HRRR recipe's US region.
+    real.exe bounds SNOW nowhere (module_initialize_real.F v4.6.1 :517-543),
+    so the start carries the analysis's value as it gives it.
+    """
+    from woof.ingest.soil import cap_snow_water, preprocess_noah_soil
+
     monkeypatch.setenv("WOOF_SNOW_ANALYSIS_CACHE", str(tmp_path))
     monkeypatch.delenv("WOOF_SNOW_ANALYSIS", raising=False)
-    swe = np.full((30, 40), 500, np.int16)
-    swe[12:18, 3:9] = 25000
-    swe[14:17, 4:7] = 32767
-    depth = np.full((30, 40), 1000, np.int16)
-    depth[12:18, 3:9] = 30000
-    depth[14:17, 4:7] = 32767
-    (tmp_path / "snodas-conus").mkdir()
-    _tar(tmp_path / "snodas-conus" / "SNODAS_20230427.tar", swe, depth)
-    return tmp_path
+    case = _rainier_cache(tmp_path)
+    out, receipt = _rainier_start(case)
+    assert receipt["analysis_time"] == "2026-11-27T06Z"
+    # The footprint mean the region's run itself carried into the gate.
+    assert out["SNOW"][6, 6] == pytest.approx(25358.066666666666, abs=1e-9)
+    np.testing.assert_allclose(out["SNOW"], case["run_snow"], rtol=0, atol=1e-9)
+    fields, soil_type = _soil_fields({"SNOW": out["SNOW"], "SNOWH": out["SNOWH"]})
+    soil = preprocess_noah_soil(fields, soil_type=soil_type)
+    # Fork delta: the init cap (NOAHMP_INIT, woof.ingest.soil.cap_snow_water)
+    # then puts the admitted store on 2000 kg m-2, density kept.
+    snow, snowh, _ = cap_snow_water(out["SNOW"], out["SNOWH"])
+    np.testing.assert_array_equal(soil.snow_water, snow)
+    np.testing.assert_array_equal(soil.snow_depth, snowh)
 
 
-def test_glacier_pixels_enter_on_the_snow_water_cap_density_kept(glacier):
-    from woof.ingest.soil import (SNOW_WATER_CAP_KG_M2, _SNOW_WATER_CEILING_KG_M2,
-                                  _admitted_snow_field)
+def test_a_footprint_wholly_at_the_store_maximum_is_admitted(tmp_path, monkeypatch):
+    """The ceiling sits one past the largest value the analysis can store.
 
-    lat, lon = _grid()
-    snow = np.full(lat.shape, 0.2, np.float32)
-    out, receipt = sa.apply_snow_analysis({"SNOW": snow, "SNOWH": snow * np.float32(0.005)},
-                                          context=_context(lat, lon),
-                                          landmask=np.ones(lat.shape))
-    # Cell (0, 0)'s footprint is all summit pixels: exactly the cap, and the
-    # pixel density (32 767 / 32 767 -> 1000 kg m-3) is kept, not invented.
-    assert out["SNOW"][0, 0] == SNOW_WATER_CAP_KG_M2
-    assert out["SNOWH"][0, 0] == pytest.approx(SNOW_WATER_CAP_KG_M2 / 1000.0)
-    assert out["SNOW"].max() <= SNOW_WATER_CAP_KG_M2
-    # Seasonal snow off the glacier is untouched.
-    assert out["SNOW"][:, -1] == pytest.approx(500.0)
-    assert receipt["perennial_cap_cells"] > 0
-    assert receipt["perennial_raw_max_kg_m2"] == pytest.approx(32767.0)
-    # The preparation's plausibility ceiling now admits the field; before
-    # the cap the summit cell carried 32 767 kg m-2 and was refused.
-    admitted = _admitted_snow_field("snow water", out["SNOW"], lat.shape,
-                                    _SNOW_WATER_CEILING_KG_M2, "kg m-2",
-                                    land_ice=np.zeros(lat.shape, bool))
-    assert admitted.max() == SNOW_WATER_CAP_KG_M2
+    A footprint of nothing but 32 767 mm pixels maps to 32 767 kg m-2 give
+    or take a rounding, and the depth real.exe's 5:1 rule derives from it
+    (163.835 m) is inside the depth bound, the same column at 200 kg m-3.
+    """
+    from woof.ingest.soil import cap_snow_water, preprocess_noah_soil
+
+    monkeypatch.setenv("WOOF_SNOW_ANALYSIS_CACHE", str(tmp_path))
+    monkeypatch.delenv("WOOF_SNOW_ANALYSIS", raising=False)
+    shape = np.load(RAINIER)["snodas_swe_mm"].shape
+    case = _rainier_cache(tmp_path, swe_mm=np.full(shape, 32767, np.int16))
+    out, _ = _rainier_start(case)
+    assert out["SNOW"].max() == pytest.approx(32767.0)
+    fields, soil_type = _soil_fields({"SNOW": out["SNOW"]})
+    soil = preprocess_noah_soil(fields, soil_type=soil_type)
+    # Admitted (163.835 m by the 5:1 rule is inside the depth bound), then
+    # the fork's init cap puts it on 2000 kg m-2 with its density kept.
+    snow, snowh, _ = cap_snow_water(out["SNOW"], out["SNOW"] / 1000.0 * 5.0)
+    np.testing.assert_array_equal(soil.snow_water, snow)
+    assert soil.snow_depth.max() == pytest.approx(163.835 * 2000.0 / 32767.0)
 
 
-def test_cap_perennial_pixels_leaves_rasters_below_the_cap_untouched():
-    swe = np.array([[0.1, np.nan], [1.9, 2.0]])
-    depth = swe * 3
-    out_swe, out_depth, capped = sa.cap_perennial_pixels(swe, depth)
-    assert out_swe is swe and out_depth is depth
-    assert not capped.any()
-    over = np.array([[25.0, np.nan], [32.767, 0.5]])
-    deep = np.array([[30.0, np.nan], [32.767, 1.0]])
-    out_swe, out_depth, capped = sa.cap_perennial_pixels(over, deep)
-    assert capped.tolist() == [[True, False], [True, False]]
-    assert out_swe[0, 0] == 2.0 and out_depth[0, 0] == pytest.approx(30.0 * 2.0 / 25.0)
-    assert np.isnan(out_swe[0, 1]) and np.isnan(out_depth[0, 1])
-    assert out_swe[1, 1] == 0.5 and out_depth[1, 1] == 1.0
+def test_rainier_snow_read_as_metres_is_still_refused(tmp_path, monkeypatch):
+    """Watched firing on the real field: the gate still names a factor of 1000.
+
+    The same start's snow water handed on under a name that means metres
+    (ERA5's SNOW_EC) is the unit error the ceiling exists for, and it is
+    refused with its numbers.
+    """
+    from woof.ingest.soil import preprocess_noah_soil
+
+    case = np.load(RAINIER)
+    fields, soil_type = _soil_fields({"SNOW_EC": case["run_snow"]})
+    with pytest.raises(ValueError, match="plausibility ceiling of 32768 kg m-2"):
+        preprocess_noah_soil(fields, soil_type=soil_type)

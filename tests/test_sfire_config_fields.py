@@ -13,43 +13,39 @@ from woof.sfire_config import FireRunFields
 
 
 def test_fire_fields_follow_every_existing_field_in_order():
-    names = [f.name for f in dataclasses.fields(RunConfig)]
+    fields = dataclasses.fields(RunConfig)
+    names = [f.name for f in fields]
     fire = [f.name for f in dataclasses.fields(FireRunFields)]
+    # One block in declaration order, after every positional field.
+    # Keyword-only fields appended later (the TC bundle ahead of it,
+    # kf_edrates and the WRF 4.8.0 keys after it) do not move it. Two
+    # keyword-only fields sit inside it, placed there by the 3.0.0 port
+    # merge c35dbafafb (fog settling and the KF trigger); moving them now
+    # would reorder every config echo, so they are named and no other may
+    # join them.
     start = names.index(fire[0])
-    # One contiguous block, in FireRunFields' order.  The WRF 4.7.1 fog and KF
-    # switches were declared inside the block (keyword-only, so no positional
-    # field moved; moving them would reorder every echoed configuration), so
-    # they are the only fields allowed between two fire fields.
-    interlopers = {"grav_settling", "kfeta_trigger"}
-    block = [n for n in names[start:start + len(fire) + len(interlopers)]
-             if n not in interlopers]
-    assert block == fire
-    assert interlopers <= set(names[start:start + len(fire) + len(interlopers)])
-    # Every positional field precedes it: the block is never ahead of an
-    # existing field.  The last positional field is the chem block's last;
-    # 253 positional fields since the urban line appended
-    # surface_energy_diag (was 252), 259 since the 2.8.8 line declared six
-    # more ahead of the chem block: cycling (01402fcb1) and the five RRFS
-    # aer3/MYNN/TEMPO switches (809cdc87b).
+    end = names.index(fire[-1]) + 1
+    inside = names[start:end]
+    assert [name for name in inside if name in set(fire)] == fire
+    assert [name for name in inside if name not in set(fire)] == [
+        "grav_settling", "kfeta_trigger"]
+    positional = [f.name for f in fields if not f.kw_only]
+    assert start > names.index(positional[-1])
+    assert all(f.kw_only for f in fields[start:])
+    # The last positional field is the chem block's last; 253 positional
+    # fields since the urban line appended surface_energy_diag (was 252),
+    # 259 since the 2.8.8 line declared six more ahead of the chem block:
+    # cycling (01402fcb1) and the five RRFS aer3/MYNN/TEMPO switches
+    # (809cdc87b).
     # 305 at 2.9.0 (the solar, YSU, lightning and correct-mode lines added
     # positional fields without moving this count; the test failed there),
     # 309 since WRF's ocean mixed layer (sf_ocean_physics and its three
-    # oml_* settings, beside the CLM lake), 321 in the 1.1.x exports.
-    positional = [f.name for f in dataclasses.fields(RunConfig) if not f.kw_only]
+    # oml_* settings, beside the CLM lake). Those counts were of every field
+    # ahead of the block while it was last; the positional API is the
+    # guard: 299 positional fields at 009f5f0259, 302 since the three
+    # correct-mode WB5 switches (wsm3/5/7_conservative_surface, 785951fcfe).
+    assert len(positional) == 302
     assert positional[-1] == "aerosol_mp_coupling"
-    # The declaration index of that last positional field is not pinned: the
-    # keyword-only keys declared among the positional ones (47 more by 1.1.7)
-    # moved it from 320 to 367 without moving any positional field.
-    chem_end = names.index("aerosol_mp_coupling")
-    assert chem_end < start
-    # Right after the chem block: the four HRRR v4.1.21 fork smoke keys,
-    # keyword-only so the positional API is unchanged.
-    assert names[chem_end + 1:chem_end + 5] == ["simple_dir_fdb", "enh_vermix",
-                                                "flam_part", "aer_drydep_opt"]
-    # Keys declared after the fire namelist (ocean door, hail, sea ice,
-    # eclipse, lake state, WRF-Solar, radtran, theta_m, MAD-WRF, ...) are
-    # all keyword-only appends, so no positional field moved.
-    assert all(f.kw_only for f in dataclasses.fields(RunConfig)[start:])
 
 
 def test_fire_fields_match_their_declaration():

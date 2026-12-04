@@ -196,10 +196,6 @@ def render_routes(receipt: dict, *, indent: str = "  ") -> str:
     return "\n".join(lines)
 
 
-#: Group key for sites whose options argument is not a literal sequence.
-_NON_LITERAL = ("<non-literal options expression>",)
-
-
 def package_tuples(inventory: dict) -> list[tuple[tuple, list[dict]]]:
     """Distinct literal option tuples over the shipped package surface."""
     groups: dict[tuple, list[dict]] = {}
@@ -209,10 +205,8 @@ def package_tuples(inventory: dict) -> list[tuple[tuple, list[dict]]]:
         options = record.get("options")
         if options:
             key = tuple(options)
-        elif record.get("options_argument_present") and options is None:
-            # Supplied, but not as a sequence display the scan can read
-            # (a module constant, a call): not "no caller options".
-            key = _NON_LITERAL
+        elif record.get("options_argument_present"):
+            key = None      # an options expression, not a literal tuple
         else:
             key = ()
         groups.setdefault(key, []).append(record)
@@ -223,9 +217,8 @@ def package_tuples(inventory: dict) -> list[tuple[tuple, list[dict]]]:
 def render_tuples(inventory: dict, *, indent: str = "  ") -> str:
     lines = []
     for options, records in package_tuples(inventory):
-        if options == _NON_LITERAL:
-            shown = ("caller options passed as a name or call the scan "
-                     "does not evaluate")
+        if options is None:
+            shown = "options computed at run time, not a literal tuple"
         elif options:
             shown = " ".join(
                 f"`{item}`" if item is not None
@@ -247,8 +240,11 @@ def render_tuples(inventory: dict, *, indent: str = "  ") -> str:
 def tuple_lead_in(inventory: dict) -> str:
     groups = package_tuples(inventory)
     sites = sum(len(records) for _key, records in groups)
-    return (f"The inventory records {len(groups)} distinct caller-supplied "
-            f"option tuples across the {sites} compile sites in the shipped "
+    literal = sum(1 for key, _records in groups if key is not None)
+    computed = sum(len(records) for key, records in groups if key is None)
+    return (f"The inventory records {literal} distinct caller-supplied "
+            f"option tuples, and {computed} sites whose options are computed "
+            f"at run time, across the {sites} compile sites in the shipped "
             f"package, each listed here with a site that supplies it:")
 
 

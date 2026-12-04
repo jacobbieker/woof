@@ -53,6 +53,21 @@ class FnInfo:
     decls: list = field(default_factory=list)  # prototypes (non-definitions)
 
 
+def _null_local(e):
+    """The local variable an argument names, through implicit casts, or None."""
+    while e is not None:
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if e.kind.name == "DECL_REF_EXPR":
+            d = e.referenced
+            return d if d is not None and d.kind.name == "VAR_DECL" else None
+        if len(kids) == 1 and (e.kind.name.startswith("UNEXPOSED") or e.kind.name in (
+                "PAREN_EXPR", "CSTYLE_CAST_EXPR", "CXX_STATIC_CAST_EXPR")):
+            e = kids[0]
+            continue
+        return None
+    return None
+
+
 def _indirection(t) -> str | None:
     kind = t.get_canonical().kind.name
     if kind == "POINTER":
@@ -85,6 +100,8 @@ class SpaceAnalysis:
         self.returns: dict[tuple, str | None] = {}
         self._work: list = []
         self._analysing: set = set()
+        #: pointer locals initialised with nullptr (a fallback space when handed on)
+        self.null_locals: set = set()
         #: (start, end) of a nullptr argument -> the cast's opening text
         self.null_casts: dict = {}
         #: function USR -> const pointer parameters read through __woof_vptr
@@ -438,6 +455,8 @@ class SpaceAnalysis:
                 init = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
                 if init:
                     space = self.space(init[-1], env, lvalue=_indirection(node.type) == "ref")
+                    if space == NULL:
+                        self.null_locals.add(node.get_usr())
                     if space not in (None, NULL):
                         env[node.get_usr()] = space
                         self.var_spaces.setdefault(node.get_usr(), set()).add(space)
@@ -914,6 +933,16 @@ class SpaceAnalysis:
             s = self.space(args[index], env, lvalue=(ind == "ref"))
             if ind == "ref" and s in (None, NULL):
                 s = THREAD  # a temporary (a literal, an rvalue) bound to a const reference
+            if s is None and ind != "ref":
+                # a pointer local that only ever holds nullptr (satmedmf's
+                # `double* dtend=(double*)nullptr` handed on unread): device
+                d = _null_local(args[index])
+                if d is not None and d.get_usr() in self.null_locals:
+                    s = DEVICE
+                    env[d.get_usr()] = s
+                    self.var_spaces.setdefault(d.get_usr(), set()).add(s)
+                    self.inst_var_spaces.setdefault(self._instance, {}).setdefault(
+                        d.get_usr(), set()).add(s)
             if s is None:
                 if ind == "ref":
                     s = THREAD

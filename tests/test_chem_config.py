@@ -196,7 +196,7 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "boulac_generation", "fogdes_version", "ruc_generation",
             *MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS,
             "eps_deng_w_factor", "wdm7_version", "rhs_ph_specified_x_fourth",
-            "chem_prep_version"]
+            "afwa_ptype_cloud_top_intent", "chem_prep_version"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

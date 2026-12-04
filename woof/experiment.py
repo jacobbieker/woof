@@ -366,6 +366,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # rhs_ph's forced x pickup (FQ17), on the same terms: a [shared] value
     # reaches the h_sca_adv_order = 5 / 6 domains only.
     "rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18), on the same terms: a
+    # [shared] value reaches the afwa_ptype_opt = 1 domains only.
+    "afwa_ptype_cloud_top_intent",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4594,6 +4597,14 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("h_sca_adv_order",
                     shared.get("h_sca_adv_order", RunConfig.h_sca_adv_order))) in (5, 6)
         for dom in domain_tables)
+    # AFWA's precipitation-type cloud top is read only where afwa_ptype_opt
+    # = 1, on the same terms.
+    tree_runs_afwa_ptype = any(
+        physics_mode.settings.get(
+            "afwa_ptype_opt",
+            dom.get("afwa_ptype_opt",
+                    shared.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt))) == 1
+        for dom in domain_tables)
     tree_runs_deng = any(
         physics_mode.settings.get(
             "shcu_physics",
@@ -5267,6 +5278,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("h_sca_adv_order", RunConfig.h_sca_adv_order) not in (5, 6)
                 and "rhs_ph_specified_x_fourth" not in dom):
             kw["rhs_ph_specified_x_fourth"] = False
+        if (tree_runs_afwa_ptype
+                and kw.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt) != 1
+                and "afwa_ptype_cloud_top_intent" not in dom):
+            kw["afwa_ptype_cloud_top_intent"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -5485,9 +5500,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 why="Registry.EM_COMMON:312 declares tke with no i and no "
                     "f flag; woof/core/nest_fields.py carries no tke "
                     "row. The measured nested km_opt=2 tree had a "
-                    "km_opt=4 parent "
-                    "(docs/internal/receipts/les/"
-                    "nested-les-km2-2026-08-02.md).")
+                    "km_opt=4 parent (measured 2026-08-02).")
         if dc.run.km_opt == 5:
             warn_once(
                 f"nested-km5-{dc.run.grid_id}-{parent.grid_id}",
@@ -6169,9 +6182,8 @@ def _refuse_inflow_seeding_under_a_pbl_off_parent(
             "eddies already ARE this child's inflow turbulence -- "
             "seeding here would double-count them.  The seeding belongs "
             "on the FIRST domain whose parent parameterizes turbulence "
-            "(bl_pbl_physics != 0), which is where G4 rules it ON "
-            "(docs/internal/specs/"
-            "P6-LES-DECISIONS-RATIFIED-2026-08-05.md).  Refused at the "
+            "(bl_pbl_physics != 0), which is where decision G4 of the "
+            "2026-08-05 LES decisions turns it ON.  Refused at the "
             "config load rather than at the first nest bind because the "
             "same pairing used to be admitted, prepared and placed on "
             "the card, and then killed the run twelve seconds in at "
@@ -6704,6 +6716,7 @@ def _public_config_value(value):
                                   ("pd_adv_west_courant", False),
                                   ("eps_deng_w_factor", False),
                                   ("rhs_ph_specified_x_fourth", False),
+                                  ("afwa_ptype_cloud_top_intent", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)
@@ -6743,6 +6756,28 @@ def _public_config_value(value):
                 run_document.pop("tempo_hailhyperaware", None)
             if run_document.get("tempo_hailhyperaware", True) is True:
                 run_document.pop("tempo_hailhyperaware", None)
+            if run_document.get("tempo_rain_snow_limiter", "auto") == "auto":
+                run_document.pop("tempo_rain_snow_limiter", None)
+            for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):
+                if run_document.get(_key, "double") == "double":
+                    run_document.pop(_key, None)
+            for _key in ("oz_phys_2015", "h2o_phys"):
+                if run_document.get(_key, False) is False:
+                    run_document.pop(_key, None)
+            if run_document.get("satmedmf_options", "hr4") == "hr4":
+                run_document.pop("satmedmf_options", None)
+            if run_document.get("tempo_precision", "auto") == "auto":
+                run_document.pop("tempo_precision", None)
+            if run_document.get("physics_order", "wrf") == "wrf":
+                run_document.pop("physics_order", None)
+            if not run_document.get("tempo_inner_seconds", 0.0):
+                run_document.pop("tempo_inner_seconds", None)
+            if run_document.get("tempo_sedi_semi", -1) == -1:
+                run_document.pop("tempo_sedi_semi", None)
+            if not run_document.get("tempo_decfl", 0):
+                run_document.pop("tempo_decfl", None)
+            if not run_document.get("tempo_profile", ""):
+                run_document.pop("tempo_profile", None)
             if run_document.get("sf_surface_physics", 0) != 4:
                 run_document.pop("noahmp_snow_age", None)
             # WRF 4.8.0 assembly and the MYNN v6.1 option, by the checkpoint

@@ -192,39 +192,61 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 585 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 15 distinct caller-supplied option tuples across the
-  359 compile sites in the shipped package, each listed here with a site
-  that supplies it:
-  - caller options passed as a name or call the scan does not evaluate --
-    `woof/backend/__init__.py:243` (self.xp.RawModule), and 221 other
-    site(s)
+  The inventory records 21 distinct caller-supplied option tuples, and 309
+  sites whose options are computed at run time, across the 464 compile sites
+  in the shipped package, each listed here with a site that supplies it:
+  - options computed at run time, not a literal tuple --
+    `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py:744` (self.cp.RawModule),
+    and 308 other site(s)
   - no caller options -- `woof/backend/facade/_ops.py:355`
-    (ElementwiseKernel), and 69 other site(s)
+    (ElementwiseKernel), and 66 other site(s)
   - `-std=c++17` -- `woof/core/acoustic_fusion.py:405` (cp.RawModule), and
-    19 other site(s)
+    21 other site(s)
   - `--std=c++17` -- `woof/ensemble/batch_perturbation.py:51`
-    (xp.RawModule), and 18 other site(s)
+    (xp.RawModule), and 19 other site(s)
+  - `-std=c++17` `--fmad=false` `-DGPUWM_AD_NO_CONTRACTION=1` --
+    `woof/ad/regional/families/acoustic_adv/acoustic_simple_ad.py:617`
+    (cp.RawModule), and 6 other site(s)
   - `--std=c++11` -- `woof/hex/cuda_courant_fullstep_lts.py:52`
     (cp.RawKernel), and 5 other site(s)
   - `-std=c++17` `--ftz=false` -- `woof/core/chem_plumerise_cache.py:37`
     (compiler.compile_using_nvrtc), and 5 other site(s)
-  - `--fmad=false` -- `woof/chem_micm.py:684` (cp.RawKernel), and 2 other
-    site(s)
-  - `-fmad=false` -- `woof/core/dycore.py:354` (cp.ElementwiseKernel), and 2
+  - `--fmad=false` -- `woof/ad/regional/reference.py:132` (cp.RawModule),
+    and 3 other site(s)
+  - `-fmad=false` -- `woof/core/dycore.py:354` (cp.ElementwiseKernel), and 3
     other site(s)
+  - `-std=c++17` `--fmad=true` --
+    `woof/ad/gfsv17_drag_photochem/photochem.py:39` (cp.RawModule), and 2
+    other site(s)
+  - `--std=c++17` `--fmad=false` `-DGPUWM_AD_NO_CONTRACTION=1` --
+    `woof/ad/regional/families/dycore_core/handlers.py:34` (cp.RawModule),
+    and 1 other site(s)
   - `--std=c++17` `--use_fast_math` -- `woof/hex/waves.py:486`
     (cp.RawModule), and 1 other site(s)
-  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1361`
+  - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1446`
     (cp.RawModule), and 1 other site(s)
   - `-std=c++17` `--fmad=false` `--ftz=false` --
     `woof/core/thompson_fork.py:123` (compiler.compile_using_nvrtc), and 1
     other site(s)
   - `--fmad=false` `-std=c++14` -- `woof/da/letkf_device.py:363`
     (cp.RawModule)
+  - `--std=c++17` `--fmad=false` `--prec-div=true` `--prec-sqrt=true` --
+    `woof/hex/ad/compiled/halo_ad.py:227` (cp.RawModule)
   - `--std=c++17` a target flag built from the device architecture at run
     time -- `woof/ocean/waves/model.py:73` (cp.RawModule)
+  - `-std=c++17` `--fmad=false` `-DSCAT_REAL=double` a target flag built
+    from the device architecture at run time --
+    `woof/hex/ad/compiled/kernels/det_scatter_parallel.py:131`
+    (cp.RawModule)
+  - `-std=c++17` `--fmad=false` `-DSCAT_REAL=float` a target flag built from
+    the device architecture at run time --
+    `woof/hex/ad/compiled/kernels/det_scatter_parallel.py:138`
+    (cp.RawModule)
+  - `-std=c++17` `--fmad=true` a target flag built from the device
+    architecture at run time -- `woof/core/gfs_surface_f32.py:169`
+    (cp.RawModule)
   - `-std=c++17` `--maxrregcount=112` --
-    `woof/core/kernels/__init__.py:1333` (cp.RawModule)
+    `woof/core/kernels/__init__.py:1418` (cp.RawModule)
   - a target flag built from the device architecture at run time a target
     flag built from the device architecture at run time --
     `woof/hex/mpasphys/surface_update_v842.py:152`
@@ -507,12 +529,11 @@ the 2.8.7 release carries the file; later releases point at it there.
     `_weights` with `spec_exp = 0` is therefore a stated transliteration of
     that branch instead of a default-value coincidence.
   - **Moving nests** (`num_moves`/`move_*`/`vortex_*`/corral keys),
-    **vertical nesting beyond WRF's `vert_refine_method = 2`** (per-domain
-    `p_top` differences and integer refinement, `vert_refine_method = 1`; WRF
-    only calls `init_domain_vert_nesting` when a nest refines the vertical
-    grid, guarded by `nest%e_vert /= parent%e_vert` at
-    share/mediation_integrate.F:663 with the call at :665; a nest's own
-    `eta_levels` under the shared `p_top` IS ported, woof/core/nest_vertical.py),
+    **vertical nesting** (per-domain `e_vert`/`eta_levels`/`p_top`
+    differences and `vert_refine_method != 0`; WRF only calls
+    `init_domain_vert_nesting` when a nest refines the vertical grid, guarded
+    by `nest%e_vert /= parent%e_vert` at
+    share/mediation_integrate.F:663 with the call at :665),
     **adaptive time step** (`use_adaptive_time_step`), and
     **`input_from_hires`** terrain are rejected design-scope options that the
     bundle namelist never exercises.
@@ -1783,96 +1804,3 @@ PNG it writes carries an `experimental` stamp.
   `DONE,complete` triggers a frame-inventory check of every admitted
   member against the manifest before anything renders, and stamps the
   override on every panel.
-
-## EXPERIMENTAL WRFDA 3D-Var (`woof.da.var`, docs/dev/WRFDA-3DVAR-PLAN.md)
-
-- **Source**: WRFDA as distributed in WRF v4.7.1 (`var/da/`), public
-  domain under the WRF Public Domain Notice
-  (`licenses/LICENSE-WRF-public-domain.txt`). The following files transcribe
-  WRFDA routines statement by statement, in WRFDA's operation order, so the
-  oracle tier can agree with a serial WRFDA build word for word:
-  `woof/da/var/be_dat.py` (`da_setup_be_regional`,
-  `da_get_vertical_truncation`, `da_allocate_background_errors`,
-  `da_rescale_background_errors`), `woof/da/var/reference.py`
-  (`da_recursive_filter_1d(_adj)`, `da_calculate_rf_factors`,
-  `da_transform_through_rf(_adj)`, `da_transform_vvtovp(_adj)`,
-  `da_transform_vptox(_adj)`, `da_psichi_to_uv(_adj)`,
-  `da_transform_xtoxa(_adj)`, `da_pt_to_rho_lin/_adj`, `da_cv_to_vv`,
-  `da_vv_to_cv`), `woof/da/var/kernels/var_u.cu` (the same transforms as
-  device kernels, in the reference's order), `woof/da/var/control.py`
-  (`da_dot`/`da_dot_cv` serial order as the `wrfda-serial` reduction),
-  `woof/da/var/obs_wrfda.py` (`da_read_obs_ascii`,
-  `da_obs_proc_station`, `da_ffdduv`, `da_llxy`, `da_llxy_wrf`,
-  `da_llxy_lc`, `da_map_set`/`da_set_lc`/`da_lc_cone`, `da_togrid`,
-  `da_get_julian_time`, `da_tp_to_qs`, `da_get_q_error`, `f_qv_from_rh`,
-  `da_msl2geo1`, the transfer part of `da_fill_obs_structures`,
-  `da_store_obs_grid_info`), `woof/da/var/innov_wrfda.py`
-  (`da_get_innov_vector_{synop,metar,ships,buoy,sonde_sfc,sound,airep,pilot,profiler,geoamv,polaramv,qscat}`,
-  `da_get_innov_vector_{gpspw,gpsref,satem}`, `da_qc_gpsref`,
-  `da_tv_profile`, `da_find_layer`, `da_thickness`, `da_to_zk`, `da_convert_zk`, `da_interp_lin_3d`, `da_interp_lin_2d`,
-  `da_obs_sfc_correction`, `da_mo_correction`, `da_intpsfc_prs`,
-  `da_intpsfc_tem`, `da_check_max_iv_*`, `da_max_error_qc`,
-  `da_residual`, `da_jo_and_grady_*`, `da_jo_*_uvtq`, `da_jo_and_grady`'s
-  sum), `woof/da/var/obsop_wrfda.py` (`da_transform_xtoy_*` and `_adj` for
-  those types and for gpspw, gpsref and satem, `da_transform_xtotpw(_adj)`,
-  `da_transform_xtogpsref_lin`/`_adj`, `da_tv_profile_tl`/`_adj`,
-  `da_find_layer_tl`/`_adj`, `da_thickness_tl`/`_adj`,
-  `da_interp_lin_3d_adj`, `da_interp_lin_2d_adj`,
-  `da_transform_xtoy_adj`'s type order),
-  `woof/da/var/cost.py` (`da_calculate_j`,
-  `da_calculate_gradj`, `da_calculate_residual`/`da_residual`,
-  `da_calculate_grady`, `da_jo_and_grady` and its per-type `jo` sums,
-  `da_transform_vtoy(_adj)` for 3D-Var, `da_check_gradient`),
-  `woof/da/var/minimise.py` (`da_minimise_cg` with its stdout formats, and
-  `da_solve`'s outer loop), `woof/da/var/analysis.py`
-  (`da_transfer_wrftoxb`, `da_setup_firstguess`'s map coefficients,
-  `da_roughness_from_lanu`, `da_tpq_to_rh`'s `es`/`qs`, `da_integrat_dz`,
-  `da_transform_xtogpsref`'s `ref`, `da_transform_vtox`,
-  `da_transfer_xatowrf`, `da_check_rh_simple`), and `tools/wrfda_oracle/woof_dump.inc` (debug
-  dumps hooked into a copy of the WRFDA tree, never the pinned tree).
-  `woof/core/crmath.py` (moved from `woof/da/var/`) is woof's own: correctly rounded `sin`, `cos`,
-  `tan`, `exp`, `log`, `log10` and `pow`, evaluated in Python's `decimal`, with no
-  libm code in it.
-- **Not used**: the CRTM 2.3.0 copy bundled in WRF (it carries GPL-headed
-  files) is never compiled, linked or vendored by woof.
-- **Oracle**: WRF v4.7.1 tarball, `./configure wrfda` option 32 (serial GNU,
-  `-fdefault-real-8`), tutorial case from `WRFDAV3.9-testdata.tar.gz`
-  (sha256 `c6467c17a0beb9c41b3660c0e6bcf5e6c671b002015daf576573ae18900ef9a0`);
-  `tests/data/wrfda471/manifest.json` records the `be.dat` hash and the
-  gate digests. No WRFDA data file is committed.
-- **Scope**: experimental; nothing here is on a forecast path
-  (`tests/test_var_import_graph.py`): only the `woof var` door
-  (`woof/var_cli.py`) imports it, and its analysis reaches a forecast only as
-  a `wrf-analysis-bundle/1` read by `woof run --analysis`.
-
-## Attribution defects in this repository's own history (2026-07-26)
-
-This register exists so a provenance claim is never re-derived from memory.
-Attribution is a provenance claim, so known defects in it are recorded here
-rather than only in a lane's tracking document, which may be retired.
-
-Every commit produced under agent delegation on this project must end with the
-trailer
-`Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`.
-One commit does not:
-
-| Commit | Subject | Defect |
-|---|---|---|
-| `ab60dc8` | `feat(noahmp): route sf_surface_physics=4 to a real runner and admit it` | no trailer at all; `git log -1 --format='%(trailers:only=true)' ab60dc8` prints empty |
-
-**Not repaired, deliberately.**  The omission was found after the branch
-(`codex/mynn-noahmp-ruc-cuda`) had advanced past that commit and other lanes
-had built on it, so `git commit --amend`/rebase would have rewritten history
-shared with concurrent work.  The lane flagged it instead of rewriting shared
-history.  Recording it here is the repair: the commit's authorship is not in
-doubt, the trailer is simply absent, and this row is what prevents a later
-reader from treating the absence as evidence of an unattributed change.
-
-Verification, on any checkout of the branch:
-
-    git log --format='%h %s%n  trailers:[%(trailers:only=true,valueonly=true)]' -12
-
-The narrative context of that commit -- Noah-MP's runtime admission -- is in
-`docs/wrf_noahmp_runtime_admission.md`, and the same fact is duplicated in
-`docs/mynn_noahmp_ruc_completion_plan.md` under "Provenance and process
-record".

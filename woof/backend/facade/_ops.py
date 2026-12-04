@@ -474,7 +474,7 @@ _UNARY = {
     "arccos": "arccos", "arctan": "arctan", "sinh": "sinh", "cosh": "cosh", "tanh": "tanh",
     "floor": "floor", "ceil": "ceil", "trunc": None, "rint": "round", "round": "round",
     "sign": "sign", "square": "square", "reciprocal": "reciprocal", "deg2rad": "radians",
-    "rad2deg": "degrees", "cbrt": None, "exp2": None, "erf": "erf",
+    "rad2deg": "degrees", "degrees": "degrees", "radians": "radians", "cbrt": None, "exp2": None, "erf": "erf",
 }
 _PREDICATE = {"isfinite": "isfinite", "isnan": "isnan", "isinf": "isinf",
               "logical_not": "logical_not", "signbit": None}

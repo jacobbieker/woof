@@ -272,8 +272,9 @@ def _planned_objects(source: str, request: Mapping[str, Any], row: Mapping[str, 
         for when in stand_ins:
             try:
                 # A route whose object names carry a selector (HAFS's
-                # storm ID) is resolved with the request's own, as the
-                # fetch is; without it every such request was refused.
+                # storm id) is resolved with the request's own, as the
+                # fetch is; without it every such request was refused
+                # (jacobbieker/woof#190).
                 plan = fetch_routes.resolve_request(
                     source, cycle=when, hours=hours, cadence=cadence,
                     start_hour=start, member=request.get("member"),
@@ -346,9 +347,8 @@ def _objects_for_selectors(source: str, request: Mapping[str, Any],
     sizes under each.  ``objects_when`` lists the measured sizes per
     selector value; the first entry whose selectors all match the
     request's resolved ones (defaults included) prices it, and ``objects``
-    otherwise.
+    otherwise.  From jacobbieker/woof#190.
     """
-
     overrides = row.get("objects_when") or ()
     if overrides:
         from woof import fetch_routes

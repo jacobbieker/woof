@@ -200,6 +200,12 @@ MOVED = {
     "rhs_ph_specified_x_fourth": (
         dict(h_sca_adv_order=5, specified=True),
         {"rhs_ph_specified_x_fourth", "mu_relax_generation", "pd_adv_west_courant"}),
+    # Correct-mode FQ18 (on by default): echoed where AFWA's precipitation
+    # type runs.
+    "afwa_ptype_cloud_top_intent": (
+        dict(afwa_diag_opt=1, afwa_ptype_opt=1, moist=True, output_interval_s=600),
+        {"afwa_ptype_cloud_top_intent", "afwa_diag_opt", "afwa_ptype_opt", "afwa_ptype_ccn_tmp",
+         "afwa_ptype_tot_melt", "afwa_therm_opt", "afwa_vil_opt", "afwa_radar_opt", "afwa_vis_opt"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -439,6 +445,20 @@ DEFAULT_OFF = frozenset({
     # The TEMPO generation and its hail switch, absent unless TEMPO runs
     # v3.2.5 (a header without them ran v3.0.3).
     "tempo_version", "tempo_hailhyperaware",
+    # TEMPO's limiter, absent at "auto".
+    "tempo_rain_snow_limiter",
+    # The SA-TKE-EDMF and GFS SAS column arithmetic, absent at "double".
+    "satmedmf_precision", "gfs_sas_precision",
+    # TEMPO's arithmetic, absent at "auto".
+    "tempo_precision",
+    # The phase-one physics order, absent at "wrf".
+    "physics_order",
+    # SA-TKE-EDMF's option set (absent at "hr4") and GFS photochemistry (absent off, "double").
+    "satmedmf_options", "oz_phys_2015", "h2o_phys", "gfs_photochem_precision",
+    # TEMPO's inner step (opt-in), absent at 0 (off).
+    "tempo_inner_seconds",
+    # TEMPO's sedimentation words (opt-in), absent at -1 (explicit) and 0 (decfl 10).
+    "tempo_sedi_semi", "tempo_decfl", "tempo_profile",
     # The RUC sea-ice threshold switch, absent at 0 as in a 2.8.5 header.
     "fractional_seaice",
     # real.exe's seaice_threshold at its 100 K Registry default (converts
@@ -587,6 +607,9 @@ DEFAULT_OFF = frozenset({
     # rhs_ph's forced x pickup (FQ17), absent unless the sixth-order branch
     # runs on a specified or nested domain.
     "rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18), absent unless
+    # afwa_ptype_opt = 1.
+    "afwa_ptype_cloud_top_intent",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

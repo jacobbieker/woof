@@ -1491,6 +1491,9 @@ def test_without_the_configuration_an_added_knob_is_named(monkeypatch):
         "opt_scf",
         "snicar_fresh_grain_opt",
     }
+    # aercu_fct and ocean_mld_climatology left this set when they took their
+    # citations (3.0.8): aercu_fct is then an active part as aercu_opt is,
+    # and ocean_mld_climatology an added one, as the other ocean rows are.
     assert unread <= set(added)
     added = sorted(set(added) - unread)
     assert {"mosaic_cat", "use_rap_aero_icbc", "tracer_opt", "acc_phy_tend"} <= set(added)

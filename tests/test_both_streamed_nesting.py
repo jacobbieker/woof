@@ -181,6 +181,7 @@ def _force_tables_land_late(monkeypatch, milliseconds=200.):
     exactly as an undelayed run does; one that is not copies the poison (or
     the previous interval) into its tile buffers.  This is the race a
     streamed child had: d02 differed run to run while d01 was identical.
+    Brought from jacobbieker/woof#85 (Apache-2.0).
     """
     import cupy as cp
     from woof.core import nest
@@ -191,8 +192,7 @@ extern "C" __global__ void spin(long long cycles) {
     long long start = clock64();
     while (clock64() - start < cycles) {}
 }''', "spin")
-    # cudaDevAttrClockRate (kHz): still an attribute where CUDA 13 dropped
-    # cudaDeviceProp.clockRate.
+    # cudaDevAttrClockRate (kHz).
     rate_khz = cp.cuda.Device().attributes["ClockRate"]
     cycles = np.int64(milliseconds * rate_khz)
     calls = []
@@ -216,10 +216,9 @@ extern "C" __global__ void spin(long long cycles) {
 @requires_gpu
 @pytest.mark.gpu
 def test_streamed_child_is_deterministic_when_force_lands_late(monkeypatch):
-    # No cumulus, like the 1 km / 333 m Greenland tree that showed it: the
-    # Kain-Fritsch expiry probe in the tile inventory happens to block the
-    # host on the caller's stream before the first tile steps, which hid
-    # the race.
+    # No cumulus: the Kain-Fritsch expiry probe in the tile inventory blocks
+    # the host on the caller's stream before the first tile steps, which
+    # hides the race.
     first = trajectory(monkeypatch, mode="both", feedback=0, cumulus=False)
     second = trajectory(monkeypatch, mode="both", feedback=0, cumulus=False)
     assert second["domains"] == first["domains"]

@@ -1,0 +1,19 @@
+{
+  "source": "gpuwm/core/kernels/face_mass.cu",
+  "source_sha256": "8c22f9a1a5aae26e6018e498db033f5468cd9484c54f30fb916cbb944b8a104d",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "average_mass_faces",
+      "tl_name": "average_mass_faces_tl",
+      "ad_name": "average_mass_faces_ad",
+      "args": [
+        {"name": "mu", "type": "float", "role": "in", "array_id": 0},
+        {"name": "out", "type": "float", "role": "out"},
+        {"name": "ny", "type": "int", "role": "passive_scalar"},
+        {"name": "nx", "type": "int", "role": "passive_scalar"},
+        {"name": "yface", "type": "int", "role": "passive_scalar"}
+      ]
+    }
+  ]
+}

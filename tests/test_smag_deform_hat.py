@@ -96,6 +96,21 @@ def test_stored_hats_are_metal_only_by_default(monkeypatch):
             assert not dycore._smag_deform_hat_enabled(), off
 
 
+def test_a_recording_adjoint_keeps_wrf_smag_deform(monkeypatch):
+    """While a launch observer is attached (woof.ad.regional's recorder) the
+    stored-hat pair stays off, Metal included: the adjoint has handlers for
+    wrf_smag_deform, not for wrf_smag_uvhat, and the words are the same."""
+    import woof.backend as wb
+    from woof.core import dycore, launch_observer
+
+    monkeypatch.delenv("WOOF_SMAG_DEFORM_HAT", raising=False)
+    monkeypatch.setattr(wb, "active", lambda: "mlx")
+    monkeypatch.setattr(launch_observer, "OBSERVER", object())
+    assert not dycore._smag_deform_hat_enabled()
+    monkeypatch.setenv("WOOF_SMAG_DEFORM_HAT", "1")
+    assert dycore._smag_deform_hat_enabled()
+
+
 def test_overlapping_hat_backings_are_refused():
     """The hats need two separate backings (diff6_x and diff6_y)."""
     from woof.core.dycore import _disjoint

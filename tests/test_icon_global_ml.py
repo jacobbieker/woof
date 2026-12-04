@@ -1,4 +1,4 @@
-"""ICON global on its 120 model levels is rows on the DWD v1 route.
+"""ICON global on its 120 model levels is rows on the DWD v1 route (upstream's form: `local` names, remote levels).
 
 Every assertion reads a shipped document -- the registry row, the fetch route
 table, the normalization authority or the packaged profile -- so a fact that
@@ -25,10 +25,8 @@ FIXTURE = (Path(__file__).with_name("fixtures")
 NORMALIZER = "icon-global-ml-gdt101-model-level-v1"
 PROFILE = "icon-global-ml-grib2-v1"
 CYCLE = datetime(2026, 10, 11, 0)
-#: The run as DWD's key spells it, and as the fetch writes it on disk
-#: (no colon: Windows file systems refuse one in a file name).
+#: The run as DWD's key spells it.
 RUN = "2026-10-11T00:00"
-LOCAL_RUN = "2026-10-11T0000"
 MODEL_LEVELS = tuple(range(1, 121))
 HALF_LEVELS = tuple(range(1, 122))
 MESH_CELLS = 2949120
@@ -36,6 +34,21 @@ MESH_CELLS = 2949120
 PER_LEAD = 626
 #: 121 HHL, HSURF, FR_LAND, CLAT and CLON once per run.
 PER_RUN = 125
+
+
+def local_name(key: str) -> str:
+    """The file name ``woof fetch`` gives the object DWD's v1 ``key`` names."""
+
+    import re
+
+    match = re.fullmatch(
+        r"(?P<field>[A-Z][A-Z0-9_]*)(?:/lvt1/\d+/lv1/(?P<level>[0-9.]+))?"
+        r"/r/(?P<run>[^/]+)/s/PT(?P<lead>\d{3})H00M\.grib2", key)
+    assert match, key
+    return fetch_routes.local_object_name(
+        "icon-global-ml", match["field"],
+        datetime.strptime(match["run"], "%Y-%m-%dT%H:%M"), int(match["lead"]),
+        level=match["level"])
 
 
 @pytest.fixture(scope="module")
@@ -152,30 +165,34 @@ def test_height_places_every_mass_level_and_pressure_is_published(mapping):
 # The fetch: v1 tokens, the tree layout, and the window ceiling
 # ---------------------------------------------------------------------------
 
-def test_objects_are_named_by_the_v1_tree_below_p_on_both_rungs():
+def test_objects_are_named_by_the_local_template_on_both_rungs():
     # Four hours after the cycle, while DWD still serves it (it keeps about
     # 27 h): a run DWD has dropped is planned on the source.coop mirror.
     plan = fetch_routes.resolve_request("icon-global-ml", cycle=CYCLE, hours=1,
                                         cadence=1, now=CYCLE + timedelta(hours=4))
     names = {obj.relpath for obj in plan.objects}
-    assert f"T/lvt1/150/lv1/120/r/{LOCAL_RUN}/s/PT001H00M.grib2" in names
-    assert f"HHL/lvt1/150/lv1/121/r/{LOCAL_RUN}/s/PT000H00M.grib2" in names
-    assert f"T_SO/lvt1/106/lv1/0.005/r/{LOCAL_RUN}/s/PT000H00M.grib2" in names
-    assert f"W_SO/lvt1/106/lv1/7.29/r/{LOCAL_RUN}/s/PT001H00M.grib2" in names
-    assert f"PS/r/{LOCAL_RUN}/s/PT001H00M.grib2" in names
+    stem = "icon_global_ml_icosahedral_"
+    assert f"{stem}model-level_2026101100_001_120_T.grib2" in names
+    assert f"{stem}time-invariant_2026101100_000_121_HHL.grib2" in names
+    assert f"{stem}soil-level_2026101100_000_5_T_SO.grib2" in names
+    assert f"{stem}soil-level_2026101100_001_729_W_SO.grib2" in names
+    assert f"{stem}single-level_2026101100_001_PS.grib2" in names
     # HHL is published at step 0 only, whatever lead the window starts at.
-    assert not any(name.startswith("HHL/") and "PT000H00M" not in name
-                   for name in names)
-    # The key keeps DWD's colon; the local path is the key below p/ with
-    # the run directory's colon dropped.
+    assert not any("_HHL" in name and "_000_" not in name for name in names)
+    # The key keeps DWD's colon and its remote levels (metres for soil);
+    # the local name is flat and colon-free, and the same on either rung.
     for obj in plan.objects:
         assert obj.key.startswith("p/") and f"/r/{RUN}/" in obj.key
-        assert obj.relpath == obj.key[2:].replace(RUN, LOCAL_RUN)
-        assert ":" not in obj.relpath
+        assert "/" not in obj.relpath and ":" not in obj.relpath
         assert obj.url == f"https://opendata.dwd.de/weather/nwp/v1/m/icon/{obj.key}"
-    assert plan.supplement_files == (Path(f"HSURF/r/{LOCAL_RUN}/s/PT000H00M.grib2"),)
+    keys = {obj.key for obj in plan.objects}
+    assert f"p/T_SO/lvt1/106/lv1/0.005/r/{RUN}/s/PT000H00M.grib2" in keys
+    assert f"p/W_SO/lvt1/106/lv1/7.29/r/{RUN}/s/PT001H00M.grib2" in keys
+    assert f"p/HHL/lvt1/150/lv1/121/r/{RUN}/s/PT000H00M.grib2" in keys
+    assert plan.supplement_files == (
+        Path(f"{stem}time-invariant_2026101100_HSURF.grib2"),)
     route = fetch_routes.route_for("icon-global-ml")
-    assert (route.layout, route.mirror_prefix) == ("mirror", "p/")
+    assert route.layout == "flat"
     assert route.attribution == "Source: Deutscher Wetterdienst (DWD), CC BY 4.0"
     # The same two rungs as icon-global, the mirror's runs listed first.
     pressure = fetch_routes.route_for("icon-global")
@@ -224,29 +241,27 @@ def test_the_normalization_bound_holds_the_largest_window_the_route_takes(spec):
     assert spec.limits["max_input_files"] == limit * PER_LEAD + PER_RUN
 
 
-def test_the_route_table_loader_refuses_an_unknown_layout_or_bare_ceiling(monkeypatch):
+def test_the_route_table_loader_refuses_a_bare_ceiling(monkeypatch):
     document = json.loads(fetch_routes._table_path().read_text(encoding="utf-8"))
-    for change, words in (
-            (lambda row: row.update(layout="tree"), "declares layout 'tree'"),
-            (lambda row: row.update(window_limit={"max_leads": 13}), "window_limit")):
-        broken = json.loads(json.dumps(document))
-        change(broken["routes"]["icon-global-ml"])
-        monkeypatch.setattr(fetch_routes, "_load_table", lambda doc=broken: doc)
-        with pytest.raises(ValueError, match=words):
-            fetch_routes._build_routes()
+    broken = json.loads(json.dumps(document))
+    broken["routes"]["icon-global-ml"].update(window_limit={"max_leads": 13})
+    monkeypatch.setattr(fetch_routes, "_load_table", lambda: broken)
+    with pytest.raises(ValueError, match="window_limit"):
+        fetch_routes._build_routes()
 
 
-def test_tokens_render_the_v1_spellings():
-    context = fetch_routes._cycle_context(datetime(2026, 8, 25, 12))
-    assert context["RUN_ISO"] == "2026-08-25T12:00"
-    cycle = datetime(2026, 8, 25, 12)
-    assert fetch_routes._lead_context(context, cycle, 7)["STEP_ISO"] == "PT007H00M"
-    assert fetch_routes._lead_context(context, cycle, 180)["STEP_ISO"] == "PT180H00M"
-    assert {"RUN_ISO", "STEP_ISO"} <= fetch_routes.PATH_TOKENS
-    route = SimpleNamespace(axes=MappingProxyType({"soil": (MappingProxyType({
-        "names": ["T_SO"], "levels": ["0.0", "0.005", "14.58"]}),)}))
-    assert [entry["LEVEL"] for entry in fetch_routes._axis_entries(route, "soil")] \
-        == ["0.0", "0.005", "14.58"]
+def test_local_names_come_from_the_route_by_the_publishers_level_spelling():
+    assert fetch_routes.local_object_name(
+        "icon-global-ml", "T_SO", CYCLE, 3, level="0.005") == (
+        "icon_global_ml_icosahedral_soil-level_2026101100_003_5_T_SO.grib2")
+    assert fetch_routes.local_object_name(
+        "icon-global-ml", "T", CYCLE, 3, level="90") == (
+        "icon_global_ml_icosahedral_model-level_2026101100_003_90_T.grib2")
+    assert fetch_routes.local_object_name("icon-global", "T", CYCLE, 3, level="85000") == (
+        "icon_global_icosahedral_pressure-level_2026101100_003_850_T.grib2")
+    assert "7.29" in fetch_routes.local_levels("icon-global-ml", "W_SO")
+    with pytest.raises(ValueError, match="does not fetch"):
+        fetch_routes.local_object_name("icon-global", "T", CYCLE, 3, level="85")
 
 
 # ---------------------------------------------------------------------------
@@ -272,55 +287,51 @@ def test_a_fetched_window_is_exactly_the_inventory_the_normalization_accepts(spe
 def test_every_invariant_height_is_required(spec):
     plan = fetch_routes.resolve_request("icon-global-ml", cycle=CYCLE, hours=3)
     paths = [Path("/x") / name for name in plan.primary_files
-             if not str(name).startswith("HHL/lvt1/150/lv1/121/")]
+             if not str(name).endswith("_000_121_HHL.grib2")]
     with pytest.raises(ValueError, match="missing coordinate/invariant"):
         norm.validate_inventory(spec, paths)
 
 
-@pytest.mark.parametrize("run", [LOCAL_RUN, RUN])
-def test_both_run_directory_spellings_read_as_one_object(run, spec):
-    """The colon-free directory the fetch writes, and the colon one that
-    fetches before it wrote, are the same object with the same output."""
+def test_the_fetched_names_read_as_their_objects(spec):
+    """The names the route writes are the objects the normalization reads."""
 
-    t90 = norm.parse_object(
-        spec, Path(f"/data/icon/T/lvt1/150/lv1/90/r/{run}/s/PT003H00M.grib2"))
+    t90 = norm.parse_object(spec, Path(
+        "/data/icon/icon_global_ml_icosahedral_model-level_2026101100_003_90_T.grib2"))
     assert t90.identity == ("2026101100", "model-level", "T", 3, 90)
     assert t90.output_name == (
         "icon_global_ml_regular-lat-lon_model-level_2026101100_003_90_T.grib2")
-    soil = norm.parse_object(
-        spec, Path(f"/data/icon/T_SO/lvt1/106/lv1/0.005/r/{run}/s/PT000H00M.grib2"))
-    assert (soil.field, soil.level, soil.lead) == ("T_SO", "0.005", 0)
-    hhl = norm.parse_object(
-        spec, Path(f"/data/icon/HHL/lvt1/150/lv1/121/r/{run}/s/PT000H00M.grib2"))
+    soil = norm.parse_object(spec, Path(
+        "/data/icon/icon_global_ml_icosahedral_soil-level_2026101100_000_5_T_SO.grib2"))
+    assert (soil.field, soil.level, soil.lead) == ("T_SO", 5, 0)
+    assert soil.selector[4] == 0.005
+    hhl = norm.parse_object(spec, Path(
+        "/data/icon/icon_global_ml_icosahedral_time-invariant_2026101100_000_121_HHL.grib2"))
     assert (hhl.kind, hhl.level, hhl.lead) == ("time-invariant", 121, None)
 
 
-@pytest.mark.parametrize("key", [
+@pytest.mark.parametrize("name", [
     # temperature on a pressure level is not a model level
-    f"T/lvt1/100/lv1/100/r/{RUN}/s/PT000H00M.grib2",
+    "icon_global_ml_icosahedral_pressure-level_2026101100_000_100_T.grib2",
     # a full level past the 120 DWD publishes
-    f"T/lvt1/150/lv1/121/r/{RUN}/s/PT000H00M.grib2",
+    "icon_global_ml_icosahedral_model-level_2026101100_000_121_T.grib2",
     # half-level heights only exist at step 0
-    f"HHL/lvt1/150/lv1/10/r/{RUN}/s/PT003H00M.grib2",
+    "icon_global_ml_icosahedral_time-invariant_2026101100_003_10_HHL.grib2",
     # a level on a single-level field
-    f"PS/lvt1/150/lv1/1/r/{RUN}/s/PT000H00M.grib2",
+    "icon_global_ml_icosahedral_single-level_2026101100_000_1_PS.grib2",
     # a soil depth the TERRA column does not have
-    f"T_SO/lvt1/106/lv1/0.1/r/{RUN}/s/PT000H00M.grib2",
+    "icon_global_ml_icosahedral_soil-level_2026101100_000_100_T_SO.grib2",
     # a field the route does not read
-    f"QC/lvt1/150/lv1/1/r/{RUN}/s/PT000H00M.grib2",
+    "icon_global_ml_icosahedral_model-level_2026101100_000_1_QC.grib2",
     # past the 06Z horizon
-    "T/lvt1/150/lv1/1/r/2026-10-11T06:00/s/PT123H00M.grib2",
-    # not a cycle hour, and not on the hour
-    "PS/r/2026-10-11T03:00/s/PT000H00M.grib2",
-    "PS/r/2026-10-11T00:30/s/PT000H00M.grib2",
-    "PS/r/2026-10-11T0300/s/PT000H00M.grib2",
-    "PS/r/2026-10-11T0030/s/PT000H00M.grib2",
-    # the legacy flat name is a different product's grammar
+    "icon_global_ml_icosahedral_model-level_2026101106_123_1_T.grib2",
+    # not a cycle hour
+    "icon_global_ml_icosahedral_single-level_2026101103_000_PS.grib2",
+    # the pressure-level product's names are a different product's grammar
     "icon_global_icosahedral_single-level_2026101100_000_PS.grib2",
 ])
-def test_the_path_grammar_refuses_what_this_route_does_not_read(key, spec):
+def test_the_name_grammar_refuses_what_this_route_does_not_read(name, spec):
     with pytest.raises(ValueError):
-        norm.parse_object(spec, Path("/data/icon") / key)
+        norm.parse_object(spec, Path("/data/icon") / name)
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +351,7 @@ def test_every_real_object_carries_its_declared_selector(headers, spec, mapping,
     from woof.mapped_source import _selector_matches_record
 
     row = headers[index]
-    obj = norm.parse_object(spec, Path("/data/icon") / row["key"])
+    obj = norm.parse_object(spec, Path("/data/icon") / local_name(row["key"]))
     seen = (row["discipline"], row["category"], row["parameter"],
             row["level_type"], row["level_value"], row["second_level_type"],
             row["second_level_value"])

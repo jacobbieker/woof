@@ -158,19 +158,12 @@ def export_policy_from_table(block, *, source="<config>") -> ExportPolicy:
 def _config_document(config):
     """The TOML document at CONFIG, or None when there is none to read.
 
-    A multi-run child reads the configuration it was started with from the
-    captured payload (woof.config_authority), never from the source path,
-    which may have changed since the capture."""
+    Read through :func:`_config_payload`, so a multi-run child reads the
+    captured configuration it was started with (woof.config_authority)."""
     if not config or Path(config).suffix != ".toml":
         return None
-    from woof.config_authority import CONFIG_SOURCE_ENV, read_config_authority
-    bound = os.environ.get(CONFIG_SOURCE_ENV)
-    if bound and Path(bound).expanduser().resolve() == Path(config).expanduser().resolve():
-        return tomllib.loads(read_config_authority(config).payload.decode("utf-8"))
-    if not Path(config).is_file():
-        return None
-    with Path(config).open("rb") as stream:
-        return tomllib.load(stream)
+    payload = _config_payload(config)
+    return None if payload is None else tomllib.loads(payload.decode("utf-8"))
 
 
 def _output_block(arguments):
@@ -205,6 +198,22 @@ def add_arguments(parser):
                         help="delete each history frame once the store has committed it, so the "
                              "disk holds only the export's backlog; the model waits for space when "
                              "the disk runs low (same as [output] icechunk_delete_after_commit)")
+
+
+def _config_payload(config):
+    """The bytes of ``config`` that this process is bound to.
+
+    A multi-run child is bound to a captured copy of its config: the original
+    may be edited after capture, and every other loader reads the capture
+    (``woof.config_authority``).  This one read the original, so an edited
+    ``[output]`` block reached a run that had captured another.
+    """
+    from woof.config_authority import CONFIG_SOURCE_ENV, read_config_authority
+    bound = os.environ.get(CONFIG_SOURCE_ENV)
+    if bound and Path(bound).expanduser().resolve() == Path(config).expanduser().resolve():
+        return read_config_authority(config).payload
+    path = Path(config)
+    return path.read_bytes() if path.is_file() else None
 
 
 def options(arguments):
