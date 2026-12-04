@@ -265,6 +265,9 @@ were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
 says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
 configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
 `les-tke-kessler`, `les-tke-thompson`).
+On the MLX/Metal backend the regional adjoint is not yet gated, so all of
+these commands refuse by name before any work starts (no fallback to CUDA or
+CPU); run them on a CUDA card.
 
 ```bash
 woof adjoint-test storm32 --steps 1
