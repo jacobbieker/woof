@@ -2668,6 +2668,11 @@ on it:
     a launch-by-launch trace shows the difference is contraction.
   - Single-precision libm calls that are not woof's own glibc ports use
     Metal's `precise::` functions, a recorded vendor-libm difference.
+  - Binary64 `acos` and `asin` (Noah-MP GFS, `noahmp_gfs`) are Rust libm
+    0.2.16 transcriptions in both numerics modes, graded against CUDA's by
+    `tools/vendor_libm64_grade.py`. Noah-MP GFS's saturation-pressure table
+    is SATMEDMF's device-built, SHA-256-checked table on every backend, so
+    it no longer depends on the host's libm.
   - NaN payloads can differ.
 - **The first run compiles.** Every kernel unit is translated and compiled on
   first load. Pipelines are then kept on disk (`~/.cache/woof/metal-pipelines`),
