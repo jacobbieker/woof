@@ -9,11 +9,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 876,
+  "site_count": 877,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
     "cupy.RawKernel": 128,
-    "cupy.RawModule": 433,
+    "cupy.RawModule": 434,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 236
   },
@@ -34,7 +34,7 @@
     "tests": {
       "cupy.ElementwiseKernel": 7,
       "cupy.RawKernel": 51,
-      "cupy.RawModule": 128,
+      "cupy.RawModule": 129,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
     },
@@ -1966,6 +1966,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "add = cp.ElementwiseKernel(\"float32 delta\", \"float32 u\","
+    },
+    {
+      "file": "tests/test_facade_creation_dtype.py",
+      "line": 31,
+      "column": 8,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_a_double_kernel_fills_a_default_zeros",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = cp.RawModule(code=src).get_function(\"fill\")"
     },
     {
       "file": "tests/test_facade_cufft.py",
