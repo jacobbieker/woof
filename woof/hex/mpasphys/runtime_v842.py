@@ -868,6 +868,12 @@ def with_stage_density(base):
                     state=state, saved=kwargs['time_level_one'], diagnostics=kwargs['initial_diagnostics'])
             return super()._advance_dynamics_subcycle_v841(state, **kwargs)
 
+    # It hands the subcycle to the base class's stage loop, so the obstacle terms (woof.hex.obstacles.refuse_driver)
+    # run wherever the base class carries them.
+    from ..cuda_driver import CudaDryDycoreDriver
+    shared = base._advance_dynamics_subcycle_v841 is CudaDryDycoreDriver._advance_dynamics_subcycle_v841
+    StageDensityDycore.obstacles_subcycle = shared or getattr(base, 'obstacles_subcycle', False)
+    StageDensityDycore.obstacles_heat_subcycle = shared or getattr(base, 'obstacles_heat_subcycle', False)
     StageDensityDycore.__name__ = StageDensityDycore.__qualname__ = base.__name__ + 'StageDensity'
     return StageDensityDycore
 
@@ -2406,6 +2412,46 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 undriven = attach_undriven(dycore, names, undriven_mode)
                 receipt['undriven_species_boundary'] = undriven
                 print(json.dumps({'undriven_species_boundary': undriven}), flush=True)
+        # --obstacle-opt (woof.hex.obstacles; the door resolved it: forecast_door._resolve_obstacles): buildings as
+        # porous immersed obstacles, and with obstacle_heat_opt their surfaces' heat, in the same resident dycore's
+        # RK stage the WOOF-physics route uses.  theta_m is moist here, so the heat takes this route's qv row.  Off
+        # (the default) builds nothing and leaves every word as it was.
+        obstacle_settings = getattr(arguments, 'obstacle_settings', None)
+        obstacles_carried = moving.carrier.get('obstacles') if resumed else None
+        if obstacle_settings is not None:
+            if moves or rank_execution:
+                raise ValueError('--obstacle-opt acts in the one-card resident dycore; '
+                                 + ('a moving run remaps onto other meshes' if moves else
+                                    f"this run's {type(execution).__name__} executor is not that seat")
+                                 + ', so it would be accepted and never applied')
+            if layout.configs['config_do_restart'] and not resumed:
+                # THE BREAKAGE THIS PREVENTS: the pristine Registry restart stream holds no obstacle identity, so a
+                # native-file restart could continue a run written under other buildings (or none) unnoticed.
+                raise ValueError('--obstacle-opt on a native-file restart: the restart stream does not record the '
+                                 'obstacles the run was written with; resume from a woof checkpoint (its carrier '
+                                 'records them) or start cold')
+            from ..obstacles import ObstacleSettings, attach as attach_obstacles
+            settings = dict(obstacle_settings)
+            settings.pop('obstacle_opt', None)
+            if '_advance_dynamics_subcycle_v841' in vars(dycore):
+                # install_fast_native_dycore (GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE) binds a fast subcycle onto the
+                # instance; it carries no obstacle terms, so the run would print a receipt and never apply them.
+                raise ValueError('--obstacle-opt with the fast native dycore (GPUWM_FWD_SPEED / WOOF_HEX_FAST_DYCORE): '
+                                 'its subcycle carries no obstacle terms and would accept the flag and never apply it')
+            if 'qv' not in names and settings.get('obstacle_heat_opt'):
+                raise ValueError('--obstacle-heat-opt needs a qv scalar row: the heat divides the suite theta_m by it')
+            qv_row = list(names).index('qv') if 'qv' in names else -1
+            obstacle_receipt = attach_obstacles(dycore, ObstacleSettings(**settings), qv_index=qv_row)
+            receipt['obstacles'] = obstacle_receipt
+            print(json.dumps({'obstacles': obstacle_receipt}, default=str), flush=True)
+            out.mkdir(parents=True, exist_ok=True)
+            (out/'obstacles-receipt.json').write_text(
+                json.dumps(obstacle_receipt, indent=2, sort_keys=True, default=str)+'\n', encoding='utf-8',
+                newline='\n')
+        if resumed and (obstacles_carried is not None or getattr(dycore, 'obstacles', None) is not None):
+            # A resume continues the run its carrier was sealed by: same obstacles (or none), same product bytes.
+            from ..obstacles import check_restart_identity
+            check_restart_identity(dycore, obstacles_carried)
         # --nn (woof.nn.hex_seat, WOOF_NN_CONFIG): the opt-in NN column seat on the held sources.  Without it nothing
         # from woof.nn is imported; a resume refuses a carrier an applying seat sealed (it would splice trajectories).
         nn_carried = moving.carrier.get('nn') if resumed else None
