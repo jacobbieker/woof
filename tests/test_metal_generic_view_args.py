@@ -159,3 +159,25 @@ def test_generic_views_run(cp):
     w = cp.asnumpy(works).reshape(threads, 12)
     assert w[:, 0:4].tobytes() == np.tile(np.float32([1, 2, 3, 4]), (threads, 1)).tobytes()
     assert w[:, 8:12].tobytes() == np.tile(np.float32([0, 100, 200, 300]), (threads, 1)).tobytes()
+
+
+_POINTER_VIEW = r'''
+template<class T> struct PView {
+    T* p; int s;
+    __device__ T& operator[](int i) const { return p[i * s]; }
+    template<class... A> __device__ T& operator()(A... a) const { int v[] = {int(a)...}; return (*this)[v[0]]; }
+};
+__device__ void bump(float& x) { x += 1.0f; }
+extern "C" __global__ void pointer_view(float* q) {
+    PView<float> v; v.p = q; v.s = 1;
+    bump(v(threadIdx.x));
+}
+'''
+
+
+def test_a_member_handing_out_a_pointer_fields_data_is_not_own_storage():
+    # urban BEP's BepArray::operator() returns (*this)[i], whose operator[] returns p[i]:
+    # the reference is into the data's space, not the local view's
+    from woof.backend.translate import translate
+    msl = translate(_POINTER_VIEW, unit="pointer_view").msl
+    assert "bump(device float& x)" in msl

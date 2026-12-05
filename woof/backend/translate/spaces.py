@@ -112,12 +112,37 @@ def _indirection(t) -> str | None:
     return None
 
 
-def _this_rooted(e) -> bool:
+def _subscripts_storage(base, depth) -> bool:
+    """``base[k]`` indexes memory (an array or pointer), or an object whose
+    ``operator[]`` hands out its own storage.  In a class template clang keeps
+    ``(*this)[k]`` a subscript of the object: the operator decides."""
+    kind = base.type.get_canonical().kind.name
+    if kind in ("POINTER", "CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTSIZEDARRAY"):
+        return True
+    decl = base.type.get_canonical().get_declaration()
+    if decl is None or decl.kind.name == "NO_DECL_FOUND":
+        decl = base.type.get_declaration()
+    if decl is None or decl.kind.name == "NO_DECL_FOUND":
+        return False
+    ops = [m for m in decl.get_children() if m.spelling == "operator[]"
+           and m.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE")]
+    for m in ops:
+        values = [next(r.get_children(), None) for r in m.walk_preorder() if r.kind.name == "RETURN_STMT"]
+        if not values or not all(v is not None and _this_rooted(v, depth + 1) for v in values):
+            return False
+    return bool(ops)
+
+
+def _this_rooted(e, depth=0) -> bool:
     """Whether an expression addresses the object's own storage (a member
     array of ``this``, ``(*this)[k]`` through a reference-returning member
-    operator, ``raw + k``): a method qualified for an object in device memory
-    sees that storage in device memory.  A pointer or reference member holds
-    its own space and is not the object's."""
+    operator that itself hands out own storage, ``raw + k``): a method
+    qualified for an object in device memory sees that storage in device
+    memory.  A pointer or reference member holds its own space and is not
+    the object's (urban BEP's ``BepArray::operator()`` returns
+    ``(*this)[index]``, whose ``operator[]`` returns ``p[i]``: the data's space)."""
+    if depth > 4:
+        return False
     for _ in range(32):
         if e is None:
             return False
@@ -135,6 +160,8 @@ def _this_rooted(e) -> bool:
         elif k in _PASS_THROUGH or k == "UNARY_OPERATOR" or k == "ARRAY_SUBSCRIPT_EXPR":
             if not kids:
                 return False
+            if k == "ARRAY_SUBSCRIPT_EXPR" and not _subscripts_storage(kids[0], depth):
+                return False
             e = kids[0] if k == "ARRAY_SUBSCRIPT_EXPR" else kids[-1]
         elif k == "BINARY_OPERATOR" and len(kids) == 2:
             data = [c for c in kids if c.type.get_canonical().kind.name not in _INTEGER_KINDS]
@@ -145,6 +172,10 @@ def _this_rooted(e) -> bool:
             ref = e.referenced
             if ref is None or ref.kind.name != "CXX_METHOD" or _indirection(ref.result_type) not in ("ptr", "ref"):
                 return False
+            body = ref.get_definition() or ref
+            values = [next(r.get_children(), None) for r in body.walk_preorder() if r.kind.name == "RETURN_STMT"]
+            if not values or not all(v is not None and _this_rooted(v, depth + 1) for v in values):
+                return False                                # the member hands out what a pointer field holds
             head = kids[0]
             while head.kind.name == "UNEXPOSED_EXPR" and len(list(head.get_children())) == 1:
                 head = next(head.get_children())
