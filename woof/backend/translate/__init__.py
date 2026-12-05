@@ -2310,25 +2310,31 @@ class _Rewriter:
         op = next((c for c in kids if c.spelling == node.spelling and c.kind.name == "UNEXPOSED_EXPR"), None)
         if op is None:
             return False
+        done = self.__dict__.setdefault("_operator_calls_respelled", set())
+        if self.span(node) in done:
+            return True             # one call reached from two walks (a lambda in its function)
+        done.add(self.span(node))
         args = [c for c in kids if c is not op]
         s, e = self.span(node)
         os_, oe = self.span(op)
         # an outer call's opening before an inner one's at the same byte, and
-        # its closing after; both outside every rewrite inside the operands
-        n = e - s
+        # its closing after; both outside every rewrite inside the operands,
+        # the opening after the leading arguments of a call it is the first
+        # argument of (rank -40_000)
+        n = min(e - s, 9_999)
         name = self._operator_function(node, node.spelling)
         if callee.cursor.kind.name == "CXX_METHOD":
             if len(args) != 2 or os_ <= s:
                 self.refuse(node, f"cannot respell the member operator call {node.spelling!r}")
             self.edits.replace(os_, oe, f".{name}({extra}, ")
         elif len(args) == 2 and os_ > s:
-            self.edits.insert(s, f"{name}({extra}, ", rank=-1_000_000 - n)
+            self.edits.insert(s, f"{name}({extra}, ", rank=-30_000 - n)
             self.edits.replace(os_, oe, ",")
         elif len(args) == 1 and os_ == s:
             self.edits.replace(os_, oe, f"{name}({extra}, ")
         else:
             self.refuse(node, f"cannot respell the operator call {node.spelling!r}")
-        self.edits.insert(e, ")", rank=1_000_000 + n)
+        self.edits.insert(e, ")", rank=30_000 + n)
         return True
 
     def _call_paren(self, call):
