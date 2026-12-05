@@ -29,6 +29,7 @@ spaces where one is required, is a :class:`TranslationError` naming it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 DEVICE, CONSTANT, THREADGROUP, THREAD, NULL = "device", "constant", "threadgroup", "thread", "null"
@@ -847,6 +848,21 @@ class SpaceAnalysis:
             cache[usr] = bool(values) and all(v is not None and _this_rooted(v) for v in values)
         return cache[usr]
 
+    def _views_own_storage(self, method) -> bool:
+        """Every return of ``method`` constructs a view over the object's own storage
+        (``return TSP<T>(raw, 1);``), not over other data (a constant table)."""
+        body = method.get_definition() or method
+        values = [next(r.get_children(), None) for r in body.walk_preorder() if r.kind.name == "RETURN_STMT"]
+        for v in values:
+            while v is not None and v.kind.name == "UNEXPOSED_EXPR" and len(list(v.get_children())) == 1:
+                v = next(v.get_children())
+            args = [] if v is None else [c for c in v.get_children()
+                                         if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+            if v is None or v.kind.name not in ("CALL_EXPR", "CXX_FUNCTIONAL_CAST_EXPR", "UNEXPOSED_EXPR") \
+                    or not args or not _this_rooted(args[0]):
+                return False
+        return bool(values)
+
     def _holds_pointers(self, t) -> bool:
         """Whether the struct ``t`` (through references) has a pointer field, or cannot be told."""
         c = t.get_canonical()
@@ -1025,10 +1041,9 @@ class SpaceAnalysis:
                             and not self.generic_name(obj.type) and not self._generic_method(ref):
                         # a plain struct's method making one (MPAS Thompson's TcWs::ff(i) wraps
                         # its own `float* f`): the data space its returns give
-                        if not self._holds_pointers(obj.type):
-                            # ... and a struct holding no pointer can only hand out its own
-                            # storage (TEMPO's TCol<T>::operator TSP<T>() views its raw
-                            # bytes): the object's space
+                        if not self._holds_pointers(obj.type) and self._views_own_storage(ref):
+                            # ... and a view of the struct's own storage (TEMPO's
+                            # TCol<T>::operator TSP<T>() views its raw bytes): the object's space
                             return self.space(obj, env, lvalue=True)
                         made = self._method_return_gspace(ref)
                         if made is not None:
@@ -1184,7 +1199,8 @@ class SpaceAnalysis:
                         # would match every instance (TEMPO's rain_fallspeed(..., nullptr, nullptr)
                         # beside rain_fallspeed(..., &substeps, &ktop))
                         t = parm.type.get_pointee() if _indirection(parm.type) == "ref" else parm.type
-                        spelled = self.rw._spell_type(t, drop_const=True).strip()
+                        # only the outer const goes: View<const float> stays a view of const data
+                        spelled = re.sub(r"^const\s+|\s+const$", "", self.rw._spell_type(t, drop_const=False).strip())
                         if spelled.endswith(">"):
                             start, end = self.rw.span(args[index])
                             self.null_casts[(start, end)] = \

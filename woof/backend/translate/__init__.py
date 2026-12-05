@@ -2554,7 +2554,7 @@ class _Rewriter:
                     or not args or not _this_rooted(args[0]):
                 return
         if returns:
-            self._this_relative(usr, toks[close].extent.start.offset, "index")
+            self._this_relative(usr, self._closing_angle_offset(toks, head + 1, close), "index")
 
     def _method_qualifier_at(self, cursor):
         """After the parameter list's ')' (and a following ``const``)."""
@@ -2599,12 +2599,15 @@ class _Rewriter:
             if ind == "gstruct":
                 name = self.spaces.generic_name(params[index].type)
                 at = self.generic_type_close(list(params[index].get_tokens()), name)
+                spelled_alias = False
                 if at is None:
-                    at = self._spell_out_generic_alias(params[index], params[index], name)
+                    # the alias's closing `>` goes in each copy's plan, ahead of a `&` commented out
+                    at = self._spell_out_generic_alias(params[index], params[index], name, close=False)
+                    spelled_alias = at is not None
                 if at is None:
                     self.refuse(params[index], f"cannot place the address space of {name!r} parameter "
                                                f"{params[index].spelling!r} (spell it {name}<...>)")
-                plan.append((at, f", {self.SPACE_INDEX[space]}"))
+                plan.append((at, f", {self.SPACE_INDEX[space]}" + (">" if spelled_alias else "")))
                 if self.spaces.const_generic_ref(params[index].type):
                     # `const S<...>& a` binds as the value `const S<..., space> a` (spaces.py)
                     amp = next((t for t in params[index].get_tokens() if t.spelling == "&"), None)
@@ -3062,6 +3065,18 @@ class _Rewriter:
                 return None
         return None
 
+    @staticmethod
+    def _closing_angle_offset(tokens, open_, close):
+        """The source offset of the ``>`` closing the ``<`` at ``tokens[open_]``:
+        ``View<Pair<float, float>>`` closes both lists with one ``>>`` token,
+        whose second character is the outer list's."""
+        depth = 0
+        for j in range(open_, close):
+            t = tokens[j].spelling
+            depth += 1 if t == "<" else -len(t) if t in (">", ">>") else 0
+        at = tokens[close].extent.start.offset
+        return at + 1 if tokens[close].spelling == ">>" and depth == 2 else at
+
     def _lacks_space_argument(self, tokens, open_, close, name) -> bool:
         """``name<...>`` between ``tokens[open_]`` and ``tokens[close]`` spells
         every template argument of the space-generic struct but its ``__WS``
@@ -3211,7 +3226,7 @@ class _Rewriter:
                 after = ")" if lead else "("
                 if close is None or close + 1 >= len(toks) or toks[close + 1].spelling != after:
                     continue
-                at = toks[close].extent.start.offset
+                at = self._closing_angle_offset(toks, lead + 1, close)
                 if at in done or not self._lacks_space_argument(toks, lead + 1, close, toks[lead].spelling):
                     continue
                 direct = [a for a in node.get_children()
@@ -3369,7 +3384,10 @@ class _Rewriter:
         space = next(iter(spaces))
         if space not in self.SPACE_INDEX:
             return
-        self.edits.insert(toks[close].extent.start.offset, f", {self.SPACE_INDEX[space]}", rank=-30_000)
+        if self.spaces._views_own_storage(fn):
+            return      # a view of the object's own storage: its space is the object's (_this_relative)
+        self.edits.insert(self._closing_angle_offset(toks, head + 1, close), f", {self.SPACE_INDEX[space]}",
+                          rank=-30_000)
 
     def _operand_spaces(self, e) -> set:
         """Every space a pointer operand takes over the function's instances."""
@@ -3422,8 +3440,8 @@ class _Rewriter:
     def _generic_return_type(self, method):
         name = self.spaces.generic_name(method.result_type)
         space = self.spaces._method_return_gspace(method)
-        if space not in self.SPACE_INDEX:
-            return
+        if space not in self.SPACE_INDEX or self.spaces._views_own_storage(method):
+            return      # (a view of the object's own storage takes the object's space: _this_relative)
         tokens = list(method.get_tokens())
         head = []
         for t in tokens:
@@ -3495,14 +3513,17 @@ class _Rewriter:
             done.add(at)
             self.edits.insert(at, f", {self.SPACE_INDEX[space]}", rank=-20_000)
 
-    def _spell_out_generic_alias(self, stmt, var, name):
+    def _spell_out_generic_alias(self, stmt, var, name, close=True):
         """A generic local spelled through an alias (Grell-Freitas's
         ``typedef GFLanePtr<GFReal> GFP; ... GFP zo;``): the alias cannot take
         the space argument, so the statement spells the template out
         (``GFLanePtr<float`` ... ``>``) and the space goes before its ``>``.
         The offset that takes the space, or None."""
-        alias = var.type.spelling.replace("const ", "").strip()
-        full = var.type.get_canonical().spelling.replace("const ", "").strip()
+        t = var.type
+        if t.get_canonical().kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE"):
+            t = t.get_pointee()         # `const V& v` (a parameter bound by value): V's spelling
+        alias = t.spelling.replace("const ", "").strip()
+        full = t.get_canonical().spelling.replace("const ", "").strip()
         if not full.startswith(name + "<") or not full.endswith(">") or alias == full or "<" in alias:
             return None
         token = next((t for t in stmt.get_tokens() if t.spelling == alias), None)
@@ -3515,7 +3536,8 @@ class _Rewriter:
         if start not in done:
             done.add(start)
             self.edits.replace(start, end, full[:-1])
-            self.edits.insert(end, ">", rank=20_000)
+            if close:
+                self.edits.insert(end, ">", rank=20_000)
         return end
 
     def generic_type_close(self, tokens, name):
@@ -3524,7 +3546,7 @@ class _Rewriter:
             if tokens[i].spelling == name and tokens[i + 1].spelling == "<":
                 j = self._closing_angle(tokens, i + 1)
                 if j is not None:
-                    return tokens[j].extent.start.offset
+                    return self._closing_angle_offset(tokens, i + 1, j)
         return None
 
     def struct_fields(self, cursor):

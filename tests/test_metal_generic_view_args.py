@@ -181,3 +181,75 @@ def test_a_member_handing_out_a_pointer_fields_data_is_not_own_storage():
     from woof.backend.translate import translate
     msl = translate(_POINTER_VIEW, unit="pointer_view").msl
     assert "bump(device float& x)" in msl
+
+
+_REVIEW_CASES = r'''
+template<class T> struct View {
+    T* p; int s;
+    __device__ View(T* q, int st) : p(q), s(st) {}
+    __device__ T& operator[](int k) const { return p[k * s]; }
+};
+template<class A, class B> struct Pair { A a; B b; };
+__constant__ float table[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+struct Tag {
+    int n;
+    __device__ View<const float> look() const { return View<const float>(table, 1); }
+};
+struct Own {
+    float raw[4];
+    __device__ View<float> get() { return View<float>(&raw[0], 1); }
+};
+__device__ float first(View<const float> v) { return v[0]; }
+__device__ float sum(View<float> v) { return v[0] + v[1]; }
+extern "C" __global__ void review_cases(float* out, Own* owns) {
+    int i = threadIdx.x;
+    Tag t; t.n = i;
+    Pair<float, float> pairs[2];
+    View<Pair<float, float>> pv(pairs, 1);
+    pv[0].a = 1.0f;
+    Own mine; mine.raw[0] = 1.0f; mine.raw[1] = 2.0f;
+    out[i] = first(t.look()) + pv[0].a + sum(mine.get()) + sum(owns[i].get());
+}
+'''
+
+
+def test_review_cases_translate():
+    from woof.backend.translate import translate
+    msl = translate(_REVIEW_CASES, unit="review_cases").msl
+    # `>>` closing two lists: the space argument is the outer view's
+    assert "View<Pair<float, float>, 0> pv(pairs, 1)" in msl
+    # a plain struct handing out a view of constant data: the data's space, not the object's
+    assert "View<const float, 2> look()" in msl
+    # a view of the object's own storage: one space argument, the object's, in each copy
+    assert "View<float, 0> get()" in msl and "View<float, 1> get() device" in msl
+
+
+def test_review_cases_run(cp):
+    threads = 4
+    out = cp.zeros(threads, dtype=cp.float32)
+    owns = cp.asarray(np.tile(np.float32([10, 20, 0, 0]), threads))
+    cp.RawKernel(_REVIEW_CASES, "review_cases")((1,), (threads,), (out, owns))
+    # table[0] + pairs[0].a + (1 + 2) + (10 + 20)
+    assert (cp.asnumpy(out) == np.float32(35.0)).all()
+
+
+_ALIAS_REF = r'''
+template<class T> struct View {
+    T* p; int s;
+    __device__ T& operator[](int k) const { return p[k * s]; }
+};
+using V = View<float>;
+__device__ float first(const V& v) { return v[0]; }
+extern "C" __global__ void alias_ref(float* out) {
+    float local[2] = {1.0f, 2.0f};
+    V a; a.p = local; a.s = 1;
+    V b; b.p = out; b.s = 1;
+    out[threadIdx.x] = first(a) + first(b);
+}
+'''
+
+
+def test_a_const_reference_spelled_through_an_alias_binds_by_value():
+    from woof.backend.translate import translate
+    msl = translate(_ALIAS_REF, unit="alias_ref").msl
+    assert "first(const View<float, 0>/* & */ v)" in msl and "first(const View<float, 1>/* & */ v)" in msl
