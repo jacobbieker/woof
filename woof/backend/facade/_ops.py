@@ -105,7 +105,7 @@ def _host(x):
 
 # ---------------------------------------------------------------- creation
 
-def empty(shape, dtype=np.float32, order="C"):
+def empty(shape, dtype=np.float64, order="C"):
     """CuPy's ``empty``.  MLX has no uninitialized allocation, so it is
     ``zeros`` unless ``WOOF_METAL_SCRATCH_UNINIT=all`` (woof.backend.scratch)
     leaves a C-ordered buffer unfilled, or ``all`` with WOOF_SCRATCH_POISON
@@ -121,13 +121,13 @@ def empty(shape, dtype=np.float32, order="C"):
     return out if fill == "none" else _poison_fill(out, fill)
 
 
-def zeros(shape, dtype=np.float32, order="C"):
+def zeros(shape, dtype=np.float64, order="C"):
     if order == "F":
         return _fortran_from_host(np.zeros(shape, dtype=dtype, order="F"))
     return ndarray(shape, dtype)
 
 
-def ones(shape, dtype=np.float32, order="C"):
+def ones(shape, dtype=np.float64, order="C"):
     return full(shape, 1, dtype, order)
 
 
