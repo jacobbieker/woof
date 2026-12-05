@@ -335,6 +335,11 @@ def _regional_test(args) -> int:
     from woof.ad.regional.suite import RefusedOption
     allow = bool(getattr(args, "allow_unproven_arch", False))
     try:
+        session.refuse_on_metal()
+    except RefusedRegional as refusal:
+        print(f"woof adjoint-test: REFUSED {refusal}")
+        return 2
+    try:
         arch = card_arch()
     except Exception as exc:                                    # noqa: BLE001 -- no card, no driver
         print(f"woof adjoint-test: the regional adjoint runs on a CUDA card, and this host has none ({exc})")

@@ -265,6 +265,9 @@ were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
 says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
 configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
 `les-tke-kessler`, `les-tke-thompson`).
+On the MLX/Metal backend the regional adjoint is not yet gated, so all of
+these commands refuse by name before any work starts (no fallback to CUDA or
+CPU); run them on a CUDA card.
 
 ```bash
 woof adjoint-test storm32 --steps 1
@@ -1622,10 +1625,13 @@ Notes on the 1.1.7 sync:
   `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
   canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
   published vortex response. The hex (MPAS) dycore takes the same option
-  on the WOOF-physics route (`woof hex forecast --obstacle-opt 1`, product
+  on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
+  forecast --obstacle-opt 1`, product
   from `woof buildings --hex-mesh`, global or limited-area), with the heat
   too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
-  80 W/m2 and a closed budget), on the Voronoi
+  80 W/m2 and a closed budget; the suite route refuses a native-file
+  restart, the fast dycore, a moving region, `--samehost-devices` and
+  `--hosts`), on the Voronoi
   edges and w faces: a cube on a test sphere at 15 cells per H reattaches
   at 1.80 H. A real-data check over Manhattan places the model's
   buildings at their footprint heights (r = 0.99 at 25 m). In lower and
