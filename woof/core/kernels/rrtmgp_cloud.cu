@@ -160,6 +160,20 @@ extern "C" __global__ void rrtmgp_clear_upper_layers(
   }
 }
 
+// Raise the top n interfaces of every column onto the pressure ladder (max, NaN of the column kept), in place.
+// A launch, not array ops, so a captured step replays it (the mlx graph capture records launches only).
+extern "C" __global__ void rrtmgp_raise_top_interfaces(
+    float* plev, const float* ladder, int ncol, int nlev, int n, int nladder) {
+  const int index = blockDim.x * blockIdx.x + threadIdx.x;
+  if (index >= ncol * n) return;
+  const int col = index / n;
+  const int k = index % n;
+  float* p = plev + (long long)col * nlev + (nlev - n + k);
+  const float v = *p;
+  const float l = ladder[nladder - n + k];
+  *p = (v >= l || v != v) ? v : l;
+}
+
 // Copy the two model-interface flux fields, optionally applying daylight.
 extern "C" __global__ void rrtmgp_store_model_flux_pair(
     const float* up, const float* dn, const unsigned char* daylight,
