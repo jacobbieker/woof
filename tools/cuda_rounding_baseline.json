@@ -2489,7 +2489,7 @@
    },
    {
     "file": "woof/ad/headers/ad_dual_rev.cuh",
-    "sha256": "85b7d2826f5e72d66f3dc0352d0d8ff62cbf0eb771edb4e6d6a34315ee3dfcbe"
+    "sha256": "192baa3ad380c33b556e9e7574de508c4caca69e77e8f53658e4a392b37d5668"
    },
    {
     "file": "woof/ad/kernels/generated/coriolis_map_ad.cu",
@@ -5551,7 +5551,7 @@
    },
    {
     "file": "woof/ad/kernels.py",
-    "sha256": "a152069e634bc86628f3045740f68b294880002abd563d5e2c331c00cf63bee7"
+    "sha256": "b3af221d711ce092121beab98b5f243eab542a2c572c0451727b4b602ef86b1f"
    },
    {
     "file": "woof/ad/reach.py",
@@ -5591,7 +5591,7 @@
    },
    {
     "file": "woof/ad/regional/families/les/handlers.py",
-    "sha256": "776d24958c7f60a1cec9f1c446a8d07cdb1af24cedc30079a889bf8c35ec4ef9"
+    "sha256": "1d019b8406bd5e48e32fc7e81d0adf0a3671125e2fbb2638572ef05b329adcb1"
    },
    {
     "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
@@ -5639,7 +5639,7 @@
    },
    {
     "file": "woof/backend/facade/__init__.py",
-    "sha256": "941c78822eab412a22ca9a5a5d7dfb44372ffebae2f846c67c00bbbd776c88ff"
+    "sha256": "2fbcf8b815314f0eea2441ab1e08b02b95077f7a6c32087513ad1c766ab99ab2"
    },
    {
     "file": "woof/backend/facade/_elementwise.py",
@@ -5651,7 +5651,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "11966e5789f44eac7244e5508aec6eb006ce26aa5f5c894b89cf377dd1823e17"
+    "sha256": "32d1c2d61954e1e952818a89ae04aa574754bf1d82bec717d315c4d374b96c37"
    },
    {
     "file": "woof/backend/host/loader.py",
@@ -5667,7 +5667,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "ffdee7fba0b90cc433d5ccbfcc0e4340fcab071f92b59461b05e608c1fe4389a"
+    "sha256": "75be44279b26be9463bfd76f37ddab5815e86faa9a11b8a3ab265da4b231f8d0"
    },
    {
     "file": "woof/chem_micm.py",
@@ -6343,7 +6343,7 @@
    },
    {
     "file": "woof/nvrtc_ptx_cache.py",
-    "sha256": "a1c5522c1fe8bcb6e3169aef27d37713ddd3c6d0972d087812c4fbeba48fa438"
+    "sha256": "94533af472a85db56495f3eee8b090fbfe0b1c7ad1ae4d96e7f7bde24ee8c8e0"
    },
    {
     "file": "woof/ocean/coupling.py",
