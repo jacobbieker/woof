@@ -4169,8 +4169,7 @@ class _Rewriter:
                 children = list(node.get_children())
                 if len(children) == 1 and _is_double(children[0].type) and not _is_double(node.type):
                     target = _canonical(node.type).replace("const ", "").strip()
-                    sugared = node.type.kind.name == "ELABORATED" and self.retain \
-                        and node.type.get_canonical().kind.name != "RECORD"
+                    sugared = node.type.kind.name == "ELABORATED" and self.retain and target == "float"
                     # a typedef's name (`ad_scalar_t`, f32s in a unit that keeps subnormals):
                     # f64 converts to f32s only explicitly
                     if target and target not in ("void",) and (node.type.kind.name not in ("RECORD", "ELABORATED")
