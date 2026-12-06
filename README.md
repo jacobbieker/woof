@@ -2684,6 +2684,10 @@ on it:
     `tools/vendor_libm64_grade.py`. Noah-MP GFS's saturation-pressure table
     (forward, TL/AD and the fast FP32 driver) is `gfs_funcphys.gpvs()`'s
     glibc words on every host, so it no longer depends on the host's libm.
+  - The fast TEMPO v3.2.5 adjoint (`tempo325_ad_fast`) runs on Metal. On an
+    Apple GPU it keeps its semi-Lagrangian tape in threadgroup memory, and its
+    operators that touch the tape become named functions; its sub-step and
+    transpose tests pass there as they do on CUDA.
   - NaN payloads can differ.
 - **The first run compiles.** Every kernel unit is translated and compiled on
   first load. Pipelines are then kept on disk (`~/.cache/woof/metal-pipelines`),

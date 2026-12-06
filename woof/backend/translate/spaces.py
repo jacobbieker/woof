@@ -259,6 +259,9 @@ class SpaceAnalysis:
         #: space-generic struct names (the translator's detection pass)
         self.generic = set(getattr(rewriter, "generic_structs", ()) or ())
         self._instance = None
+        self.kernel_cursors: list = []
+        #: (function usr, parameter index) -> functions passed by name there (lazy)
+        self._passed_functions = None
 
     # ---------------------------------------------------------- collection
     def collect(self, cursors):
@@ -1190,11 +1193,82 @@ class SpaceAnalysis:
                 return found[0]
         return usr
 
+    def _passed_function_map(self):
+        """(function usr, parameter index) -> the functions passed by name as that
+        argument somewhere (TEMPO's ``surface_diags_eval(P, C, adp_f::freezing_rain, ...)``)."""
+        if self._passed_functions is not None:
+            return self._passed_functions
+        self._passed_functions = {}
+        roots = [info.cursor for info in list(self.functions.values())] + list(self.kernel_cursors)
+        for root in roots:
+            for n in root.walk_preorder():
+                if n.kind.name != "CALL_EXPR":
+                    continue
+                args = _call_arguments(n)
+                passed = []
+                for i, a in enumerate(args):
+                    e = a
+                    while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR", "UNARY_OPERATOR") \
+                            and len(list(e.get_children())) == 1:
+                        e = list(e.get_children())[0]
+                    if e.kind.name == "DECL_REF_EXPR" and e.referenced is not None \
+                            and e.referenced.kind.name == "FUNCTION_DECL":
+                        f = self.functions.get(e.referenced.get_usr())
+                        if f is not None:
+                            passed.append((i, f))
+                if not passed:
+                    continue
+                target = self.resolve_call(n)
+                if target is None:
+                    continue
+                for i, f in passed:
+                    lst = self._passed_functions.setdefault((target.cursor.get_usr(), i), [])
+                    if f not in lst:
+                        lst.append(f)
+        return self._passed_functions
+
+    def _called_parameter(self, node):
+        """The functions a call through a callable parameter (``frz_fn(...)``) may reach:
+        those passed by name for that parameter."""
+        kids = list(node.get_children())
+        if not kids:
+            return []
+        callee = kids[0]
+        while callee.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and list(callee.get_children()):
+            callee = list(callee.get_children())[0]
+        parm = callee.referenced if callee.kind.name == "DECL_REF_EXPR" else None
+        if parm is None or parm.kind.name != "PARM_DECL":
+            return []
+        owner = parm.semantic_parent
+        if owner is None:
+            return []
+        params = [c for c in owner.get_children() if c.kind.name == "PARM_DECL"]
+        index = next((i for i, c in enumerate(params) if c.get_usr() == parm.get_usr()), None)
+        if index is None:
+            return []
+        return self._passed_function_map().get((owner.get_usr(), index), [])
+
     def call(self, node, env):
         self._record_this_space(node, env)
         info = self.resolve_call(node)
         if info is None:
+            # through a callable parameter: each function passed for it, with the call's spaces.
+            # A nullptr argument keeps a cast only where every such function names the same one:
+            # the body is shared by their instantiations (apply(f) and apply(g) over fn(nullptr))
+            casts = {}
+            for passed in self._called_parameter(node):
+                before = dict(self.null_casts)
+                self._call_info(node, env, passed)
+                for span, text in self.null_casts.items():
+                    if before.get(span) != text:
+                        casts.setdefault(span, set()).add(text)
+            for span, texts in casts.items():
+                if len(texts) > 1:
+                    del self.null_casts[span]
             return
+        self._call_info(node, env, info)
+
+    def _call_info(self, node, env, info):
         if not info.slots:
             self.request(info, (), node)
             return
