@@ -47,11 +47,17 @@ def test_fpvs_table_equals_gpvs():
     import platform
     if platform.libc_ver()[0] != "glibc":
         pytest.skip("host fpvsx goes through the C library, glibc's words only on a glibc host; "
-                    "the kernel's table is the device-built one (test_kernel_fpvs_table_equals_gpvs)")
+                    "the kernels read gpvs_fpvs_table (test_gpvs_fpvs_table_equals_the_fixture)")
     ref = np.frombuffer((FIX / "fpvs_table.bin").read_bytes(), np.float64)
     mine = T.fpvs_table()
     assert mine["c1"][0] == ref[0] and mine["c2"][0] == ref[1]
     assert mine["tb"][0].tobytes() == ref[2:].tobytes()
+
+
+def test_gpvs_fpvs_table_equals_the_fixture():
+    """The record the kernels read is gfs_funcphys.gpvs's glibc words on every host."""
+    ref = np.frombuffer((FIX / "fpvs_table.bin").read_bytes(), np.float64)
+    assert T.gpvs_fpvs_table().tobytes() == ref.tobytes()
 
 
 def test_kernel_fpvs_table_equals_gpvs():

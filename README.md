@@ -2677,8 +2677,8 @@ on it:
   - Binary64 `acos` and `asin` (Noah-MP GFS, `noahmp_gfs`) are Rust libm
     0.2.16 transcriptions in both numerics modes, graded against CUDA's by
     `tools/vendor_libm64_grade.py`. Noah-MP GFS's saturation-pressure table
-    is SATMEDMF's device-built, SHA-256-checked table on every backend, so
-    it no longer depends on the host's libm.
+    (forward, TL/AD and the fast FP32 driver) is `gfs_funcphys.gpvs()`'s
+    glibc words on every host, so it no longer depends on the host's libm.
   - NaN payloads can differ.
 - **The first run compiles.** Every kernel unit is translated and compiled on
   first load. Pipelines are then kept on disk (`~/.cache/woof/metal-pipelines`),

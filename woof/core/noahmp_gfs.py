@@ -89,7 +89,7 @@ class NoahmpGFS:
         tabs = _tables.build_tables(table_file or (KDIR / "noahmptable.tbl"), self.layout, tm)
         rec = _tables.pack_tables(tabs, self.layout, fp32=(precision == "f32"))
         self.d_tables = cp.asarray(rec.view(np.uint8))
-        self.d_fpvs = cp.asarray(_tables.device_fpvs_table().view(np.uint8))
+        self.d_fpvs = cp.asarray(_tables.gpvs_fpvs_table().view(np.uint8))
         src = (KDIR / "noahmp_gfs_gen.cuh").read_text()
         if precision == "f64":
             src = GLIBC64.read_text() + "\n#define NMP_GLIBC64 1\n" + src
