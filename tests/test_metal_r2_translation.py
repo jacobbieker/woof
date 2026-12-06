@@ -98,8 +98,7 @@ __device__ float total(Col<float> c) { float s = 0; for (int i = 0; i < c.n; i++
 '''
 
 
-def test_space_generic_locals_without_initialisers(cp):
-    src = GENERIC + r'''
+_GENERIC_LOCALS = GENERIC + r'''
     extern "C" __global__ void k(float* out, float* buf) {
         float local[4] = {1, 2, 3, 4};
         Col<float> t; t.data = local; t.n = 4;          // thread data
@@ -114,9 +113,24 @@ def test_space_generic_locals_without_initialisers(cp):
             out[4] = total(m);
         }
     }'''
+
+
+def test_space_generic_locals_without_initialisers(cp):
+    src = _GENERIC_LOCALS
     buf = cp.asarray(np.arange(8, dtype=np.float32))
     _, out = _run(cp, src, "k", 5, buf)
     np.testing.assert_array_equal(out, np.float32([10, 6, 6, 22, 22]))
+
+
+def test_a_generic_local_through_an_alias_is_spelled_as_the_unit_spells_floats():
+    """A local declared through ``typedef Col<float> ColF`` has its template spelled out; the spelling takes the
+    unit's float type (f32s when the unit retains subnormals, as GPUWM_WRF_EXACT=1 and --ftz=false do), else it
+    named ``Col<float, 1>`` beside ``total(Col<f32s, 1>)`` and Metal found no matching function."""
+    from woof.backend.metal import loader
+    retained = loader.translate_unit("alias_retain", _GENERIC_LOCALS, options=("--ftz=false",)).msl
+    assert "Col<f32s, 1> z" in retained and "Col<float" not in retained
+    plain = loader.translate_unit("alias_plain", _GENERIC_LOCALS, options=()).msl
+    assert "Col<float, 1> z" in plain
 
 
 def test_a_member_operator_call_maps_its_parameters_past_its_object(cp):
