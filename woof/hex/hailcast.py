@@ -70,6 +70,11 @@ DEFAULT_VERSION = "wrf_39_noaa"
 #: comparison stands behind, under the same names.  The WRF 4.8.1 P6 port (the hailcast_columns_wrf481 entry, word for
 #: word with WRF 4.8.1's Fortran in exact mode; the two older stone models' bytes are unchanged) adds hailcast_wrf481.cuh,
 #: hailcast_libm.cuh and the glibc headers wrf_481's intrinsics compile from to every generation's pin set.
+#: The ``workspace`` row was re-pinned after 5559cfd4f (the merge of upstream 1.2.0): hail.cu then carries the
+#: hailcast_columns_wrf481 launch with the workspace pointer, and hailcast_wrf481.cuh keeps its seven column arrays in
+#: that workspace (HailColumnWrf481 no longer a template over NZ), the same transformation hailcast_wrf.cuh took in
+#: 3d956b8dd; no statement of the stone integration changed.  The ``frame`` row is the 3.0.x bytes and no longer
+#: matches any tree (launch_generation is ``workspace``).
 SHARED_GENERATIONS = {
     "frame": {
         "hail.cu": "eaa6302d020f5c8b",
@@ -82,11 +87,11 @@ SHARED_GENERATIONS = {
         "glibc_flt64.cuh": "a14aff39d4acc74d", "glibc_trig_flt32.cuh": "bbdb54c85d361d20",
     },
     "workspace": {
-        "hail.cu": "cd47cb8654b908ed",
+        "hail.cu": "250e2352490e9c79",
         "hailcast_support.cuh": "a6b82a22fc3d4a80",
         "hailcast_wrf.cuh": "09f89a2439f6a0d4",
         "hailcast_wrf39.cuh": "68bb879352c31fb3",
-        "hailcast_wrf481.cuh": "f3acee877f6aecb2",
+        "hailcast_wrf481.cuh": "180481c2d4193e62",
         "hailcast_libm.cuh": "557019115aba6e0a",
         "glibc_flt32.cuh": "a8676c8fe5c52073", "glibc_flt32_extra.cuh": "aaec88d638b359b6",
         "glibc_flt64.cuh": "a14aff39d4acc74d", "glibc_trig_flt32.cuh": "bbdb54c85d361d20",
