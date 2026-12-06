@@ -460,8 +460,10 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   words where the forward alone shows its step crossing a switch: TEMPO
   crosses switches at h = 1e-5 that h = 1e-4 misses, and without this a
   correct tangent failed on real columns. The tangent is never used to
-  pick those words. On a stand-in pool (not NOAA's reference pool) the
-  verdicts match the gate before this change.
+  pick those words. On a stand-in pool built by woof (not NOAA's
+  reference pool), mp_tempo's verdicts on the columns tried match the
+  gate before the stricter scoring, and every other slot's verdicts on
+  all 2048 columns are unchanged.
 
 Notes on the 1.1.7 sync:
 
