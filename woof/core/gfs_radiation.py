@@ -224,34 +224,11 @@ def load_cloud_table(path, nrghice=3):
 # funcphys gpvs table (fpvsx), radiation_astronomy sol_update, radiation_gases gas_update
 # --------------------------------------------------------------------------------------------
 def fpvs_table():
-    nx = 7501
-    xmin, xmax = 180.0, 330.0
-    xinc = (xmax - xmin) / (nx - 1)
-    c2 = 1.0 / xinc
-    c1 = 1.0 - xmin * c2
-    tliq, tice = CON_TTP, CON_TTP - 20.0
-    dldtl = CON_CVAP - CON_CLIQ
-    xponal = -dldtl / CON_RV
-    xponbl = -dldtl / CON_RV + CON_HVAP / (CON_RV * CON_TTP)
-    dldti = CON_CVAP - CON_CSOL
-    heati = CON_HVAP + CON_HFUS
-    xponai = -dldti / CON_RV
-    xponbi = -dldti / CON_RV + heati / (CON_RV * CON_TTP)
-    tb = np.empty(nx)
-    for jx in range(1, nx + 1):
-        t = xmin + (jx - 1) * xinc
-        tr = CON_TTP / t
-        if t >= tliq:
-            v = CON_PSAT * (tr ** xponal) * math.exp(xponbl * (1.0 - tr))
-        elif t < tice:
-            v = CON_PSAT * (tr ** xponai) * math.exp(xponbi * (1.0 - tr))
-        else:
-            w = (t - tice) / (tliq - tice)
-            pvl = CON_PSAT * (tr ** xponal) * math.exp(xponbl * (1.0 - tr))
-            pvi = CON_PSAT * (tr ** xponai) * math.exp(xponbi * (1.0 - tr))
-            v = w * pvl + (1.0 - w) * pvi
-        tb[jx - 1] = v
-    return tb, c1, c2, nx
+    """(tbpvs, c1xpvs, c2xpvs, nxpvs): woof.core.gfs_funcphys.gpvs (funcphys gpvs/fpvsx), glibc's words on
+    every host (macOS's pow/exp are 1-2 ULP off on 21 of the 7501 words)."""
+    from woof.core import gfs_funcphys as fp
+    c1, c2, tb = fp.gpvs()
+    return np.array(tb, dtype=np.float64), c1, c2, len(tb)
 
 
 def _ftrunc_div(a, b):
