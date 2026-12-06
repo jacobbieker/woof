@@ -126,23 +126,36 @@ def test_a_correct_tangent_passes_along_every_direction(toy):
 
 
 def test_a_coarse_estimate_is_believed_no_closer_than_the_finer_ones_allow():
-    cp = _cupy()
+    # host arrays: the rule itself needs no card
     from woof.ad.gfs_v17.check import credible_deviations
-    t = cp.ones((1, 4))
-    every = cp.ones((1, 4), dtype=bool)
-    few = cp.asarray([[True, False, False, False]])
+    t = np.ones((1, 4))
+    every = np.ones((1, 4), dtype=bool)
+    few = np.asarray([[True, False, False, False]])
 
-    def est(r, val, good=every, resolved=True, nz=0.0):
-        return {"r": r, "val": cp.full((1, 4), val), "nz": cp.full((1, 4), nz), "good": good, "resolved": resolved}
+    def est(h, r, val, good=every, resolved=True, nz=0.0, kind="central", span=None):
+        return {"h": h, "span": span or h, "estimate": kind, "r": r, "val": np.full((1, 4), val),
+                "nz": np.full((1, 4), nz), "good": good, "resolved": resolved}
     # the coarse size kept one word and reads 1; the finer one, on that word and on all four, reads the error
-    got = credible_deviations(t, [est(1.0, 1.0, good=few), est(1.0 - 1e-5, 1.0 - 1e-5)])
+    got = credible_deviations(t, [est(1e-2, 1.0, 1.0, good=few), est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5)])
     assert got[0] == pytest.approx(1e-5) and got[1] == pytest.approx(1e-5)
+    # the order of the list does not matter: finer means a smaller size
+    got = credible_deviations(t, [est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5), est(1e-2, 1.0, 1.0, good=few)])
+    assert got[1] == pytest.approx(1e-5) and got[0] == pytest.approx(1e-5)
     # a finer estimate within its own rounding does not contradict it (k = 4 times that rounding, over the words)
-    got = credible_deviations(t, [est(1.0, 1.0), est(None, 1.0 - 4e-5, resolved=False, nz=1e-5 * 2)])
+    got = credible_deviations(t, [est(1e-2, 1.0, 1.0), est(1e-3, None, 1.0 - 4e-5, resolved=False, nz=2e-5)])
     assert got == [0.0, None]
     # a finer estimate with no ratio of its own (it dropped every word) still reads on the coarse one's words
-    got = credible_deviations(t, [est(1.0, 1.0), est(None, 1.0 - 1e-5, good=~every)])
+    got = credible_deviations(t, [est(1e-2, 1.0, 1.0), est(1e-3, None, 1.0 - 1e-5, good=~every)])
     assert got[0] == pytest.approx(1e-5) and got[1] is None
+    # the Richardson value beside a centred one also reads the larger step: on the centred one's words it is asked
+    # only where the forward shows that step crosses no switch of its own, and on its own words
+    rich = est(1e-3, None, 1.0 - 1e-3, good=~every, kind="richardson", span=1e-2)
+    rich["smooth_over_span"] = ~every
+    assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich]) == [0.0, None]
+    rich["smooth_over_span"] = every
+    assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich])[0] == pytest.approx(1e-3)
+    rich = est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5, kind="richardson", span=1e-2)
+    assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich])[0] == pytest.approx(1e-5)
 
 
 def test_held_branch_at_a_kink_passes_and_its_columns_are_counted():
