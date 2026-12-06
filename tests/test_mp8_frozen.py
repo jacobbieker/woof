@@ -1862,10 +1862,10 @@ FROZEN_MODULE_DIGESTS = {
         '502dfc9b15481742ff5d56a7730c372502904dd4abe37dd131a953e4a35f8122',
         'fbbaebbf9c7a773228db9dbbf771a52a4eb9a3502e12b8bde7780139fda955f8'),
     'rrtmgp_cloud': (
-        # Re-pinned for fused profile preparation, broadcasts, temperature casts and flux copies.
-        # Exact-array gates and all five seeded digests match the base.
-        '606b4aa314abbcff1b7ef69fdb179a1d0f71e5c749d2184528e3b45aa26fb8b0',
-        '48f8b781d3c46d085fc8b46ac050e29d1d710b9a029c75998cf910f48aeef363'),
+        # Re-pinned for the top-interface ladder as one kernel (rrtmgp_raise_top_interfaces, #1064);
+        # bitwise equal to the array formula (tests/test_rrtmgp_table_bound.py). Was 606b4aa3.
+        '2a1483321793121c4c291351cecce567239470604e6c4ab1d43b8b28b565330b',
+        '238b88fbf47caeffa86b3feb90260a1b5481b4034ba3f64b88222c97da61520b'),
     'rrtmgp_gas': (
         # Re-pinned for shared flavor weights, four cells and the frozen oracle.
         # Exact-array gates and all five seeded digests match the base.

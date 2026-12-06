@@ -5062,6 +5062,16 @@ def _bound_top_interfaces(plev):
     import cupy as cp
 
     n = min(TOP_LADDER_INTERFACES, int(plev.shape[1]))
+    if (hasattr(cp, "RawModule") and plev.dtype == np.float32 and plev.ndim == 2 and n > 0
+            and plev.flags.c_contiguous):
+        from woof.core.kernels import get_kernel
+        ncol, nlev = int(plev.shape[0]), int(plev.shape[1])
+        threads = 256
+        get_kernel("rrtmgp_cloud", "rrtmgp_raise_top_interfaces")(
+            ((ncol * n + threads - 1) // threads,), (threads,),
+            (plev, _top_ladder_device(), np.int32(ncol), np.int32(nlev), np.int32(n),
+             np.int32(TOP_LADDER_INTERFACES)))
+        return plev
     plev[:, -n:] = cp.maximum(plev[:, -n:], _top_ladder_device()[-n:])
     return plev
 
