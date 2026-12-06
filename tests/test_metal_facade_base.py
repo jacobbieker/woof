@@ -1,12 +1,14 @@
-"""``ndarray.base`` on the Metal facade follows CuPy's (woof/backend/facade/_array.py).
+"""``ndarray.base`` on the Metal facade (woof/backend/facade/_array.py): by buffer, as woof's regional adjoint needs.
 
 THE BREAKAGE THIS PREVENTS: the facade's ``base`` was always None, so woof's regional adjoint
 (``woof.ad.regional.recorder._root_array``, which climbs ``.base`` to the owning buffer) took a view such
 as ``held[:, aw:ny-aw, aw:nx-aw]`` for its own root: a buffer the size of the view with the strides of
 its parent.  The gradient view built over it ran past its end, and storm32's adjoint-test died in a
-segmentation fault in the first backward step on Metal (FU-13).
+segmentation fault in the first backward step on Metal (FU-13).  Every array over one buffer must reach
+the same root, whatever order the arrays were made or died in, and the root covers the whole buffer.
 """
 
+import copy
 import gc
 import importlib.util
 
@@ -25,6 +27,10 @@ def cp():
     return cupy
 
 
+def _whole(root, st_bytes):
+    return root is not None and root.base is None and int(root.nbytes) == st_bytes
+
+
 def test_a_view_reaches_its_owner_and_an_owner_has_no_base(cp):
     a = cp.zeros((36, 32, 32), dtype=cp.float32)
     assert a.base is None
@@ -34,17 +40,24 @@ def test_a_view_reaches_its_owner_and_an_owner_has_no_base(cp):
     assert cp.exp(a).base is None
 
 
-def test_an_array_over_memptr_has_no_base_as_in_cupy(cp):
-    a = cp.zeros(64, dtype=cp.float32)
-    assert cp.ndarray((10,), dtype=cp.float32, memptr=a.data + 40).base is None
-    x = cp.ndarray((8,), dtype=cp.float64, memptr=cp.cuda.alloc(64))
-    assert x.base is None and x[2:].base is x
-
-
-def test_a_view_that_outlives_its_owner_still_reaches_the_whole_buffer(cp):
-    b = cp.zeros(8)[2:6]
+def test_a_dead_owner_is_replaced_by_one_whole_buffer_root(cp):
+    v = cp.zeros((4, 8), dtype=cp.float32)[:, 2:6]   # the owner dies here
     gc.collect()
-    assert b.base is not None and b.base.size == 8 and b[1:3].base is b.base
+    r = v.base
+    assert _whole(r, 4 * 8 * 4) and r.dtype == cp.float32 and v[1:].base is r
+    assert v.view(cp.uint32).base is r                 # a reinterpreting view: the root keeps the buffer's dtype
+
+
+def test_arrays_over_memptr_parts_of_one_buffer_share_its_root(cp):
+    from woof.ad.regional.recorder import _root_array
+    arena = cp.zeros(64, dtype=cp.float32)
+    x = cp.ndarray((4, 4), dtype=cp.float32, memptr=arena.data + 64)
+    assert _root_array(x) is arena and _root_array(x[:, 1:]) is arena
+    tmp_ptr = cp.zeros(64, dtype=cp.float32).data       # the arena's array dies: only the pointer is left
+    y = cp.ndarray((4, 4), dtype=cp.float32, memptr=tmp_ptr + 64)
+    z = cp.ndarray((8,), dtype=cp.float32, memptr=tmp_ptr + 16)
+    gc.collect()
+    assert _whole(y.base, 64 * 4) and _root_array(z) is _root_array(y) and _root_array(y[1:]) is y.base
 
 
 def test_the_regional_recorder_finds_a_views_buffer(cp):
@@ -55,7 +68,18 @@ def test_the_regional_recorder_finds_a_views_buffer(cp):
     assert root is a and int(v.data.ptr) - int(root.data.ptr) == (2 * 12 + 2) * 4
 
 
-def test_set_shape_and_strides_rewrites_a_views_metadata(cp):
+def test_a_deep_copy_has_its_own_root(cp):
+    a = cp.zeros((4, 6), dtype=cp.float32)
+    holder = {"a": a, "v": a[:, 1:4]}
+    c = copy.deepcopy(holder)
+    assert c["v"].base is not a and c["v"].base is not None and c["v"].base._st is c["v"]._st
+
+
+def test_set_shape_and_strides_rewrites_a_views_metadata_inside_its_buffer(cp):
     v = cp.zeros((4, 6))[:, 1:4]
     v._set_shape_and_strides((3, 4), (8, 32), True, False)
     assert v.shape == (3, 4) and v.strides == (8, 32)
+    with pytest.raises(ValueError):
+        v._set_shape_and_strides((3, 4), (8,), True, False)
+    with pytest.raises(ValueError):
+        v._set_shape_and_strides((4, 6), (48, 8), True, False)    # past the end of the 24-element buffer

@@ -5,6 +5,7 @@
     python tools/ad/gfs_v17_mp_post_check.py --mesh x1.163842 --init CASE --out OUT [--steps 2] [--chunk-cols N]
                                              [--sizes 0.05,0.01] [--link-sizes 0.01,0.001] [--dump-pool]
                                              [--skip unit,link,atm,fd,nolink,dot]
+                                             [--dump-reference-pool STEPS [--reference-pool-columns 2048]]
 
 Run in strict numerics (GPUWM_NUMERICS=strict WOOF_HEX_NUMERICS=strict), as the gfs_v17 doors run their window.
 
@@ -14,7 +15,12 @@ What it runs, on the door's own window (woof.hex.ad.gfs_v17_door.Run: the same m
    after the microphysics wrote for the next step's land surface (the precipitation amount, Noah-MP's rate).  With
    ``--dump-pool`` the GFS pool after every step is written (``pool-stepK.npz``, with the dycore state
    ``state-stepK.npz`` and the column state handed to the physics ``atm-stepK.npz``) for a comparison with a forecast
-   (tools/ad/gfs_v17_forecast_pool_compare.py).
+   (tools/ad/gfs_v17_forecast_pool_compare.py).  With ``--dump-reference-pool 1,2`` the pool as the physics group
+   receives it at those steps (before get_prs_fv3) is written in the reference harness's layout
+   (``reference-pool-stepK/00_pool_before_get_prs_fv3.nc``: woof/data/gfs_v17_pool_template.json's variables,
+   dimensions and dtypes, ``--reference-pool-columns`` columns stratified over ocean, land, sea ice, high terrain
+   and convective columns, plus cell_index and column_class), a stand-in pool for
+   ``woof adjoint-test --suite gfs_v17 --columns``.  ``--skip unit,link,atm,cut,dot`` makes that a forward-only run.
 2. UNIT (real columns).  On the three column chunks with the most rain in step 1, the engine's twin
    (woof.ad.gfs_v17.after_microphysics.AfterMicrophysics) alone: the forward repeated gives the same bytes; the
    generated kernels' values are the forward's; the tangent against central differences of the host's own method
@@ -103,6 +109,177 @@ def gather_deriv(pools: dict, name: str, like: np.ndarray, chunks: list) -> np.n
         if a is not None:
             out[..., sl] = np.asarray(a, np.float64)
     return out
+
+
+#: column classes of a reference-layout pool (``column_class``), the kinds of column the reference harness sampled
+REFERENCE_CLASSES = ("ocean", "land", "sea ice", "high terrain (land above 1500 m)", "convective")
+
+
+def _host_value(v):
+    """A pool entry on the host: arrays as numpy, 0-d values as Python numbers (None for anything else)."""
+    if hasattr(v, "get") and hasattr(v, "shape") and not isinstance(v, np.ndarray):
+        v = v.get()
+    if isinstance(v, np.ndarray):
+        return v.item() if v.ndim == 0 else v
+    if isinstance(v, (bool, int, float, np.integer, np.floating, np.bool_)):
+        return v.item() if hasattr(v, "item") else v
+    return None
+
+
+def reference_capture(op, steps: set, candidates: np.ndarray):
+    """Wrap GfsV17StepTwin.record so the phase-one call of each step in ``steps`` (counted from 1) keeps the pool as
+    the physics group receives it: after the hand-over, the host's clock and reset and the radiation on its cadence,
+    before get_prs_fv3 (where the reference harness writes ``00_pool_before_get_prs_fv3.nc``).  Only the
+    ``candidates`` columns (mesh indices) are kept, so a 60 km mesh's pool is never held on the host whole.
+    Returns (captured, restore): captured[kdt] = {"ctx": (dt, kdt, dtf), "chunks": {start: (columns, fields)}}."""
+    from woof.ad.gfs_v17 import step as S
+    from woof.core.gfs_v17_host import _template
+    tarr = _template()["arrays"]
+    original = S.GfsV17StepTwin.record
+    captured: dict = {}
+
+    def record(self, state, ctx, *args, **kw):
+        sched = getattr(self, "schedule", ())
+        kdt = int(ctx.kdt)
+        sl = getattr(op, "chunk_slice", None)
+        if op.keep and kdt in steps and sched and sched[0][0] == "get_prs_fv3" and sl is not None:
+            start, stop = int(sl.start or 0), int(sl.stop)
+            row = captured.setdefault(kdt, {"ctx": (float(ctx.dt), kdt, float(ctx.extra.get("dtf", ctx.dt))),
+                                            "chunks": {}})
+            if start not in row["chunks"]:
+                pick = candidates[(candidates >= start) & (candidates < stop)]
+                local = pick - start
+                n = stop - start
+                kept = {}
+                for name, v in state.fields.items():
+                    # a column field by the template's dimensions (a name it lacks: by its trailing size)
+                    by_col = tarr[name][0][-1] == "col" if name in tarr else getattr(v, "shape", (None,))[-1:] == (n,)
+                    if by_col and hasattr(v, "shape") and getattr(v, "ndim", 0) >= 1 and v.shape[-1] == n:
+                        kept[name] = np.array(_host_value(v[..., local]))
+                    else:
+                        hv = _host_value(v)
+                        if hv is not None:
+                            kept[name] = np.array(hv) if isinstance(hv, np.ndarray) else hv
+                row["chunks"][start] = (pick, kept)
+        return original(self, state, ctx, *args, **kw)
+
+    S.GfsV17StepTwin.record = record
+
+    def restore():
+        S.GfsV17StepTwin.record = original
+    return captured, restore
+
+
+def reference_classes(f: dict) -> np.ndarray:
+    """Each column's REFERENCE_CLASSES index: the surface kind, high terrain, and convective columns (convective
+    precipitation so far, else, before any, the top 5 % of the column's largest cloud condensate)."""
+    area = np.rint(np.asarray(f["area_type"], np.float64))
+    cls = np.where(area == 2, 2, np.where(area == 1, 1, 0)).astype(np.int32)
+    hgt = f.get("height_above_mean_sea_level")
+    if isinstance(hgt, np.ndarray):
+        cls[(cls == 1) & (hgt > 1500.0)] = 3
+    conv = f.get("cumulative_lwe_thickness_of_convective_precipitation_amount")
+    wet = conv > 0.0 if isinstance(conv, np.ndarray) else np.zeros(cls.shape, bool)
+    if not wet.any() and isinstance(f.get("tracer_concentration"), np.ndarray):
+        q = f["tracer_concentration"]
+        cond = (q[1] + q[3]).max(axis=0)
+        wet = cond > np.quantile(cond, 0.95)
+    cls[wet] = 4
+    return cls
+
+
+def write_reference_pool(path: Path, row: dict, ncol_out: int, seed: int) -> dict:
+    """Write one captured step in the reference harness's pool layout: every variable of
+    woof/data/gfs_v17_pool_template.json under its CCPP standard name, with its dimensions and dtype, on ``ncol_out``
+    columns drawn evenly over REFERENCE_CLASSES, plus cell_index (the mesh cell) and column_class.  Returns the
+    schema check against the template (what the window's pool lacks, shapes that differ, names it has beyond)."""
+    import netCDF4
+    from woof.core import gfs_v17_bind as B
+    from woof.core.gfs_v17_host import _template
+    t = _template()
+    starts = sorted(row["chunks"])
+    cols = np.concatenate([row["chunks"][s][0] for s in starts])
+    names = set().union(*[set(row["chunks"][s][1]) for s in starts])
+    f: dict = {}
+    for name in names:
+        parts = [row["chunks"][s][1].get(name) for s in starts]
+        if all(isinstance(p, np.ndarray) and p.ndim >= 1 and p.shape[-1] == len(row["chunks"][s][0])
+               for p, s in zip(parts, starts)) and t["arrays"].get(name, [["col"]])[0][-1] == "col":
+            f[name] = np.concatenate(parts, axis=-1)
+        elif t["arrays"].get(name, [[""]])[0][-1] != "col":
+            f[name] = parts[0]
+        # else: a column field some chunk lacks is left out, so the schema check lists it as missing
+    # a slice name the reference pool holds as an array of its own, the window's pool as a row of its base
+    for name, (base, k) in {**B._SLICES, **B._TRACER_SLICES}.items():
+        if name not in f and name in t["arrays"] and isinstance(f.get(base), np.ndarray):
+            f[name] = np.array(f[base][k])
+    cls = reference_classes(f)
+    rng = np.random.default_rng(seed)
+    want = min(int(ncol_out), cols.size)
+    share = want // len(REFERENCE_CLASSES)
+    chosen = [rng.choice(np.flatnonzero(cls == c), size=min(share, int((cls == c).sum())), replace=False)
+              for c in range(len(REFERENCE_CLASSES))]
+    chosen = np.concatenate(chosen)
+    rest = np.setdiff1d(np.arange(cols.size), chosen)
+    chosen = np.sort(np.concatenate([chosen, rng.choice(rest, size=want - chosen.size, replace=False)]))
+    dt, kdt, dtf = row["ctx"]
+    f.update(timestep_for_physics=dt, timestep_for_dynamics=dtf, index_of_timestep=kdt)
+    # the sizes as the written pool has them (the captured ones are a chunk's), as pool_for_columns sets them
+    nlev = int(f.get("vertical_layer_dimension", t["dims"]["lev"]))
+    for k in ("horizontal_dimension", "horizontal_loop_extent", "number_of_points_in_x_direction_for_this_MPI_rank",
+              "number_of_x_points_for_current_cubed_sphere_tile"):
+        f[k] = want
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dims = dict(t["dims"], col=want, lev=nlev, levi=nlev + 1)
+    written, missing, mismatched = [], [], []
+    with netCDF4.Dataset(path, "w") as d:
+        d.source = ("woof hex stand-in for the reference harness's 00_pool_before_get_prs_fv3.nc: the gfs_v17 "
+                    "window's GFS pool before get_prs_fv3 (tools/ad/gfs_v17_mp_post_check.py --dump-reference-pool)")
+        made: dict = {}
+
+        def dim(name, size):
+            key = name if dims.get(name) == size else f"{name}_{size}"
+            if key not in made:
+                d.createDimension(key, size)
+                made[key] = size
+            return key
+
+        for name, value in sorted(t["scalars"].items()):
+            have = f.get(name, value)
+            if isinstance(have, np.ndarray):
+                have = have.item() if have.size == 1 else value
+            if name not in f:
+                missing.append(name)
+            v = d.createVariable(name, "i4" if isinstance(value, int) else "f8", ())
+            v.assignValue(int(have) if isinstance(value, int) else float(have))
+            written.append(name)
+        for name, (dnames, dtype) in sorted(t["arrays"].items()):
+            a = f.get(name)
+            if not isinstance(a, np.ndarray):
+                missing.append(name)
+                continue
+            if dnames[-1] == "col":
+                a = a[..., chosen]
+            if a.ndim != len(dnames):
+                mismatched.append(f"{name}: shape {a.shape} against {dnames}")
+                continue
+            if any(dims.get(n) != s for n, s in zip(dnames, a.shape)):
+                mismatched.append(f"{name}: shape {a.shape} against {[dims.get(n) for n in dnames]}")
+            v = d.createVariable(name, "i4" if dtype.startswith("int") else "f8",
+                                 tuple(dim(n, s) for n, s in zip(dnames, a.shape)))
+            v[...] = a.astype(np.int32 if dtype.startswith("int") else np.float64)
+            written.append(name)
+        v = d.createVariable("cell_index", "i8", (dim("col", want),))
+        v[...] = cols[chosen]
+        v = d.createVariable("column_class", "i4", (dim("col", want),))
+        v[...] = cls[chosen]
+        v.classes = "; ".join(f"{i} {c}" for i, c in enumerate(REFERENCE_CLASSES))
+    return {"path": str(path), "index_of_timestep": int(kdt), "columns": want,
+            "columns_by_class": {REFERENCE_CLASSES[c]: int(n)
+                                 for c, n in zip(*np.unique(cls[chosen], return_counts=True))},
+            "written": len(written), "template_variables": len(t["arrays"]) + len(t["scalars"]),
+            "missing_from_pool": sorted(missing), "shape_differs": mismatched,
+            "not_in_template": sorted(n for n in f if n not in t["arrays"] and n not in t["scalars"])}
 
 
 def stats(tl: np.ndarray, fd: np.ndarray, mask: np.ndarray) -> dict:
@@ -426,10 +603,27 @@ def main(argv=None) -> int:
     ap.add_argument("--skip", default="", help="comma-separated: unit, link, cut (the rain path alone), atm (the "
                                                "moistening's tangent and everything of it), fd, nolink, dot")
     ap.add_argument("--dump-pool", action="store_true", help="write the GFS pool after every step (pool-stepK.npz)")
+    ap.add_argument("--dump-reference-pool", default="",
+                    help="comma-separated steps (from 1): write the pool before get_prs_fv3 at each in the reference "
+                         "harness's layout (reference-pool-stepK/00_pool_before_get_prs_fv3.nc)")
+    ap.add_argument("--reference-pool-columns", type=int, default=2048,
+                    help="columns of each reference-layout pool (the reference harness's sample is 2,048)")
     args = ap.parse_args(argv)
+    try:
+        ref_steps = {int(x) for x in args.dump_reference_pool.split(",") if x.strip()}
+    except ValueError:
+        say(f"--dump-reference-pool {args.dump_reference_pool}: comma-separated step numbers. Nothing ran")
+        return 2
+    if ref_steps and (min(ref_steps) < 1 or max(ref_steps) > int(args.steps) or args.reference_pool_columns < 1):
+        say(f"--dump-reference-pool {args.dump_reference_pool} --reference-pool-columns {args.reference_pool_columns}:"
+            f" steps run from 1 to --steps {args.steps}, at least one column. Nothing ran")
+        return 2
     skip = {s.strip() for s in args.skip.split(",") if s.strip()}
     lk = int(args.link_step) - 1          # the link step, counted from 0 as the window counts
-    if lk < 0 or int(args.steps) < lk + 2:
+    # the land of the step after the link step is read by the link, the moistening and the rain path; a run that
+    # skips all three (a forward-only dump) needs only the link step itself
+    after = 1 if {"link", "atm", "cut"} <= skip else 2
+    if lk < 0 or int(args.steps) < lk + after:
         say(f"--link-step {args.link_step} with --steps {args.steps}: the land of the step after it is read. "
             "Nothing ran")
         return 2
@@ -500,8 +694,51 @@ def main(argv=None) -> int:
                 states_after[k] = {key: np.asarray(v) for key, v in E.snapshot_dycore_state(win.dycore).items()
                                    if not key.startswith("saved.")}
         op.after_microphysics = dumping
-    r.forward()
+    ref_restore = None
+    if ref_steps:
+        # a candidate sample 8 times the pool's size, drawn before the forward, so no step's whole pool is kept
+        n_cand = min(r.cells, 8 * int(args.reference_pool_columns))
+        cand = np.sort(np.random.default_rng(11).choice(r.cells, size=n_cand, replace=False))
+        ref_captured, ref_restore = reference_capture(op, ref_steps, cand)
+    try:
+        r.forward()
+    except Exception:
+        if ref_steps and ref_captured:
+            # the pools are kept as the physics group received them: a failure later in the window (phase two,
+            # a later step) leaves a step whose every chunk was captured whole, so those are written before the
+            # failure is raised on; a step the failure cut short is not
+            n_chunks = len(W.column_chunks(r.cells, op.chunk_cols))
+            for kdt in sorted(ref_captured):
+                if len(ref_captured[kdt]["chunks"]) < n_chunks:
+                    say(f"the forward failed in step {kdt} before every chunk was captured "
+                        f"({len(ref_captured[kdt]['chunks'])} of {n_chunks}); its reference pool is not written")
+                    continue
+                try:
+                    rep = write_reference_pool(out / f"reference-pool-step{kdt}" / "00_pool_before_get_prs_fv3.nc",
+                                               ref_captured[kdt], args.reference_pool_columns, seed=kdt)
+                except Exception as e:      # the forward's failure is the one raised
+                    say(f"reference pool of step {kdt} not written ({type(e).__name__}: {e})")
+                    continue
+                say(f"the forward failed; reference pool of step {kdt} written before it: {rep['path']} "
+                    f"({json.dumps({k: v for k, v in rep.items() if k != 'not_in_template'})})")
+        raise
+    finally:
+        if ref_restore is not None:
+            ref_restore()
     twin.record = record
+    if ref_steps:
+        doc["reference_pools"] = []
+        for kdt in sorted(ref_steps):
+            if kdt not in ref_captured:
+                say(f"reference pool: step {kdt} was not captured")
+                doc["reference_pools"].append({"index_of_timestep": kdt, "captured": False})
+                continue
+            rep = write_reference_pool(out / f"reference-pool-step{kdt}" / "00_pool_before_get_prs_fv3.nc",
+                                       ref_captured.pop(kdt), args.reference_pool_columns, seed=kdt)
+            doc["reference_pools"].append(rep)
+            say(f"reference pool of step {kdt}: {rep['path']}: {rep['written']} of {rep['template_variables']} "
+                f"template variables, {len(rep['missing_from_pool'])} not in the window's pool, "
+                f"{len(rep['shape_differs'])} with another shape; columns {rep['columns_by_class']}")
     op.after_microphysics = after0
     ncol = r.cells
     chunks = W.column_chunks(ncol, op.chunk_cols)
