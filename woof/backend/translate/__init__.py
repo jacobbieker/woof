@@ -3825,7 +3825,9 @@ class _Rewriter:
         if t.get_canonical().kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE"):
             t = t.get_pointee()         # `const V& v` (a parameter bound by value): V's spelling
         alias = t.spelling.replace("const ", "").strip()
-        full = t.get_canonical().spelling.replace("const ", "").strip()
+        # spelled as the translator spells types (f32s in a subnormal-retaining unit, f64): the replacement text
+        # is not rewritten afterwards, and `Col<float, 1>` beside the unit's `total(Col<f32s, 1>)` matches no call
+        full = self._spell_type(t.get_canonical(), drop_const=True)
         # the canonical type names the struct's namespace (woof.ad's
         # ``using ad_in_ptr = ad::DualInPtr<ad_scalar_t>``: ad::DualInPtr<double>)
         if not re.match(rf"(\w+::)*{re.escape(name)}<", full) or not full.endswith(">") or alias == full \
