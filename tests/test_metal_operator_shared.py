@@ -65,3 +65,33 @@ def test_operator_tape_words_match_the_host():
     want = np.stack([x, np.full(n, two), ab, ab3, aa, s, -s, np.full(n, -1.0, np.float32)], axis=1)
     assert cp.asnumpy(out).tobytes() == (-s).astype(np.float32).tobytes()
     assert cp.asnumpy(rec).reshape(n, 8).tobytes() == want.astype(np.float32).tobytes()
+
+
+_PASSED_FN = r'''
+__device__ __noinline__ void halve(float x, float* out) { *out = 0.5f * x; }
+template <class Fn> __device__ inline float apply(Fn fn, const float& x) { float r = 0.0f; fn(x, &r); return r; }
+extern "C" __global__ void passed_fn(const float* x, float* out, int n) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c < n) out[c] = apply(halve, x[c]);
+}
+'''
+
+
+def test_a_function_passed_by_name_takes_the_spaces_of_its_calls():
+    """``fn(x, &r)`` through a callable parameter reaches the function passed for it (TEMPO's
+    ``surface_diags_eval(P, C, adp_f::freezing_rain, ...)``): its pointer is the local's, thread."""
+    pytest.importorskip("clang.cindex")
+    from woof.backend import translate as T
+    msl = T.translate(_PASSED_FN, unit="passed_fn").msl
+    body = msl.split("// ---- translated unit: passed_fn", 1)[1]
+    assert "thread float* out" in body.replace("thread float *", "thread float* ")
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_a_function_passed_by_name_runs():
+    import cupy as cp
+    x = cp.asarray(np.arange(40, dtype=np.float32) - np.float32(7.5))
+    out = cp.zeros(40, cp.float32)
+    cp.RawKernel(_PASSED_FN, "passed_fn")((1,), (64,), (x, out, np.int32(40)))
+    np.testing.assert_array_equal(cp.asnumpy(out), np.float32(0.5) * cp.asnumpy(x))
