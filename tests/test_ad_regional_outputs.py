@@ -13,7 +13,7 @@ from woof.ad.regional.recorder import (DEFAULT_OUT_INDICES, PASSIVE_KERNELS, POI
                                         _argument_outputs)
 
 CENSUS = """
-rk_copy_words calc_p_alpha rrtmgp_validate_call rrtmgp_append_lw_profile rrtmgp_clear_upper_layers
+rk_copy_words calc_p_alpha rrtmgp_validate_call rrtmgp_append_lw_profile rrtmgp_clear_upper_layers rrtmgp_raise_top_interfaces
 rrtmgp_solver_temperatures rrtmgp_interpolation_prepass rrtmgp_gas_vmr_fill rrtmgp_gas_optics
 rrtmgp_cloud_optics rrtmgp_mcica_maxran rrtmgp_lw_noscat_pair rrtmgp_store_model_flux_pair rls_radconst
 rls_calc_coszen_hrang rrtmgp_append_profile_fp32 rrtmgp_prepare_sw_inputs rrtmgp_sw_2stream_pair

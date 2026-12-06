@@ -5515,7 +5515,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/radiation/twin.py",
-    "sha256": "b9136044a97be14486c430f3c569f7d4088c669c95b4aed2642c59ea6b1ef1a1"
+    "sha256": "b5775295846cd2a7d0ec79ae9ead052b4afef6023cc97a98856f4b2899f8dc4d"
    },
    {
     "file": "woof/ad/gfsv17/noahmp_fast.py",
@@ -5599,7 +5599,7 @@
    },
    {
     "file": "woof/ad/regional/families/rrtmgp_rad/handlers.py",
-    "sha256": "e5ff61fe1ee6c3ff93218130081c08083510dfcbc054b80beaad734e425bdd7c"
+    "sha256": "900b59cbd0f029a91040f4ee9e2c1abc2ee2f99b7700090d5f21dfe6a222d6e1"
    },
    {
     "file": "woof/ad/regional/families/thompson_mp/handlers.py",
@@ -5607,7 +5607,7 @@
    },
    {
     "file": "woof/ad/regional/recorder.py",
-    "sha256": "0e61585f829f539d1b72e442ac4acfb1e6f8441799e19f4ec80fb94d85a41b26"
+    "sha256": "e71956ad04e8087d48d4324c4ee99ca72875a1b875998eb53e3a7823d97a049b"
    },
    {
     "file": "woof/ad/regional/reference.py",
@@ -5763,7 +5763,7 @@
    },
    {
     "file": "woof/core/gfs_radiation.py",
-    "sha256": "024764cec553e65c368176f959fe953752243c5e8b5fb362eaca3455bc4d3594"
+    "sha256": "451de87b2f1967e0c3feda73019ded49dee727b7a1d8ee4ed08495b050950677"
    },
    {
     "file": "woof/core/gfs_radiation_fast.py",

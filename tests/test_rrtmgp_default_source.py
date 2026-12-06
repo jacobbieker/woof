@@ -13,7 +13,12 @@ import woof.wrf_exact as exact
 # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-k2arch-cloud-mynn.md. Was 512157c7.
 # RE-PINNED for #1064: rrtmgp_cloud.cu gains rrtmgp_raise_top_interfaces (bitwise equal to
 # the array formula, tests/test_rrtmgp_table_bound.py). Was 606b4aa3.
-PINS = {'rrtmgp_gas_default.cu': '057bb354209bf2f4c901e0f9d0d1e6158023c89cc9c727b9b15f19ba64dc43e2', 'rrtmgp_rte_default.cu': '8828f3a98e34c56a1d11959a816ada11ee3033445a1a617dc53e68e5afbba318', 'rrtmgp_cloud.cu': '2a1483321793121c4c291351cecce567239470604e6c4ab1d43b8b28b565330b', 'rrtmgp_planck_common_default.cuh': '4e1a8214ea8e2a3dbd88cc2cda260a21ff678d98acf4f22c971ba0b51b4eba36'}
+# RE-PINNED after the 1.2.0 merge (5559cfd4f): the merge took upstream's pins for the two files below and so
+# dropped the fork's own. rrtmgp_gas_default.cu keeps the fork's one-layer Planck window (no pfrac[128] ceiling,
+# bit-identical words, was 66557cb1 at the 1.1.0 merge) on top of upstream 3.0.8's hooks. Was 057bb354 (upstream's).
+# rrtmgp_rte_default.cu keeps 99d24f488's clear-sky clr_dir fold row (SWDDIRC; other words unchanged, was 87739565).
+# Was 8828f3a9 (upstream's).
+PINS = {'rrtmgp_gas_default.cu': '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19', 'rrtmgp_rte_default.cu': '09fcc4ebfd0c2eaf3e1d4ea31ed848cd8127ac7ebb275cf1cb5e725b22ed07c8', 'rrtmgp_cloud.cu': '2a1483321793121c4c291351cecce567239470604e6c4ab1d43b8b28b565330b', 'rrtmgp_planck_common_default.cuh': '4e1a8214ea8e2a3dbd88cc2cda260a21ff678d98acf4f22c971ba0b51b4eba36'}
 BASE_HEADERS = {'rrtmgp_gas': (), 'rrtmgp_rte': ('rrtmgp_planck_common.cuh', 'rrtmgp_planck_staged_default.cuh'), 'rrtmgp_cloud': ()}
 @pytest.mark.parametrize("name", ("rrtmgp_gas", "rrtmgp_rte", "rrtmgp_cloud"))
 def test_default_source_keeps_the_base_unit_and_headers(monkeypatch,name):

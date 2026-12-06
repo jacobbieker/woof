@@ -183,6 +183,7 @@ DEFAULT_OUT_INDICES: dict[str, set[int]] = {
     "rrtmgp_append_lw_profile": {10, 11, 12, 13, 14},
     "rrtmgp_append_profile_fp32": {10, 11, 12, 13, 14},
     "rrtmgp_clear_upper_layers": {5, 6, 7, 8, 9},
+    "rrtmgp_raise_top_interfaces": {0},
     "rrtmgp_solver_temperatures": {2, 3},
     "rrtmgp_interpolation_prepass": {8, 9},
     "rrtmgp_gas_vmr_fill": {4},

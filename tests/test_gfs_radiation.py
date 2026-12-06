@@ -29,6 +29,21 @@ def _times(o):
     return idate4, jdate8
 
 
+def test_fpvs_table_is_glibcs_words_on_every_host():
+    """The radiation fpvs table is funcphys's gpvs, byte for byte (SATMEDMF's manifest SHA-256), whatever the
+    host libm: macOS's pow/exp differ from glibc on 21 of the 7501 words."""
+    import hashlib
+
+    from woof.core import gfs_funcphys as fp
+    from woof.core import gfs_radiation as gr
+    from woof.core import satmedmf
+    c1, c2, tb = fp.gpvs()
+    t, r1, r2, nx = gr.fpvs_table()
+    assert hashlib.sha256(t.tobytes()).hexdigest() == satmedmf._table_manifest()["sha256"]
+    assert nx == 7501 and t.dtype == np.float64 and np.array_equal(t.view(np.uint64), tb.view(np.uint64))
+    assert np.float64(r1).tobytes() == np.float64(c1).tobytes() and np.float64(r2).tobytes() == np.float64(c2).tobytes()
+
+
 def test_time_scalars_are_the_fortrans():
     from woof.core import gfs_radiation as gr
     o = _oracle()
@@ -109,8 +124,8 @@ def test_strict_reproduces_the_fortran_to_rounding():
         np.testing.assert_array_equal(g[k].T, o["ref_" + k2], err_msg=k)
     for k, k2 in (("lwp", "cld_lwp"), ("iwp", "cld_iwp"), ("rwp", "cld_rwp"), ("swp", "cld_swp")):
         np.testing.assert_allclose(g[k].T, o["ref_" + k2], rtol=1e-14, atol=0, err_msg=k)
-    # relhum reads the fpvs table, which the host builds with its C library's pow and exp, as the
-    # Fortran's host did: bitwise on the reference's host, within an ulp or two elsewhere
+    # relhum reads the fpvs table, now glibc's words on every host (test_fpvs_table_is_glibcs_words_on_every_host);
+    # the tolerance is the reference's own rounding of the relhum expression
     np.testing.assert_allclose(g["relhum"].T, o["ref_relhum"], rtol=1e-13, atol=0)
     assert np.max(np.abs(g["cf"].T - o["ref_cld_frac"])) < 1e-13
     np.testing.assert_array_equal(g["icsdsw"], o["ref_icsdsw"])
