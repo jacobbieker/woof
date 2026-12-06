@@ -76,7 +76,7 @@ def main(argv=None):
 
     import cupy as cp
     from woof.ad import gates
-    from woof.ad.gfs_v17.check import switch_only
+    from woof.ad.gfs_v17.check import credible_central, switch_only
     from woof.ad.gfsv17_drag_photochem.drag import ACTIVE, ACTIVE_IFACE, OUTPUTS, GfsV17DragTwin
     from woof.core import ugwpv1_gsldrag as m
 
@@ -163,6 +163,7 @@ def main(argv=None):
                 row = {"input": name, "output": o, "tl_norm": tt ** 0.5, "by_size": []}
                 best = None
                 badc_at = {}
+                goods, resolveds = {}, {}
                 for h in SIZES:
                     fd, ymag = fds[h][o]
                     ff = float(cp.sum(fd * fd))
@@ -184,8 +185,18 @@ def main(argv=None):
                     row["by_size"].append({"h": h, "ratio": ratio, "ratio_off_switch": r_off,
                                            "switch_columns": int(cp.sum(badc)), "switch_points": npts,
                                            "resolved": bool(resolved), "noise_over_tl": noise / max(tt ** 0.5, 1e-300)})
-                    if resolved and r_off is not None and (best is None or abs(r_off - 1) < best[0]):
-                        best = (abs(r_off - 1), h, badc)
+                    goods[h], resolveds[h] = good, bool(resolved) and r_off is not None
+                if goods:
+                    # the size closest to 1 as the slot gates read it (check.credible_central): a size is believed
+                    # no closer to 1 than the finer sizes let it be
+                    got = credible_central(t, list(goods), {h: fds[h][o][0] for h in goods},
+                                           {h: fds[h][o][1] for h in goods}, goods, resolveds)
+                    if got["dev"] is not None:
+                        best = (got["dev"], got["h"], badc_at[got["h"]])
+                    elif got["unchecked_on_switches"]:
+                        row["resolved_but_unchecked_on_switches"] = True
+                        res["failures"].append(f"{name} -> {o}: resolved, but no finer size checked it off the "
+                                               f"forward's switches")
                 if best is not None:
                     row["best"] = {"h": best[1], "dev": best[0]}
                     worst = max(worst, best[0])

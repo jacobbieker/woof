@@ -23,6 +23,7 @@ import refio  # noqa: E402
 import cupy as cp  # noqa: E402
 from woof.core import gfs_radiation as gr  # noqa: E402
 from woof.ad.gfs_v17.radiation import twin as tw  # noqa: E402
+from woof.ad.gfs_v17.check import credible_central  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("cols")
@@ -130,6 +131,7 @@ if a.only in ("all", "tl"):
                 continue
             best = None
             curve = {}
+            fds_, ymags_, offs_, ons_ = {}, {}, {}, {}
             for h in SIZES:
                 rp, rm = runs[h]
                 rp2, rm2 = runs[h / 2]
@@ -147,16 +149,29 @@ if a.only in ("all", "tl"):
                 r_all = float(ci_f.sum().get()) / tt
                 curve[h] = {"ratio_off_switch": r_off, "ratio_all": r_all, "on_switch": int(on.sum().get()),
                             "on_mask": int(sw_at[h].sum().get())}
-                if r_off is not None and (best is None or abs(r_off - 1) < abs(best[1] - 1)):
-                    best = (h, r_off, on)
+                fds_[h], ymags_[h] = fd, cp.maximum(cp.abs(rp[o]), cp.abs(rm[o]))
+                offs_[h], ons_[h] = r_off is not None, on
+            # the size closest to 1 as the slot gates read it (check.credible_central): a size is believed no closer
+            # to 1 than the finer sizes let it be.  A word is a column's; the columns a size reads are its off-switch
+            # columns, every size a candidate where it reads any.
+            goods = {h: cp.broadcast_to(((ci_t > 0) & ~ons_[h])[None, :], (t_.size // nc, nc)) for h in SIZES}
+            got = credible_central(t_, list(SIZES), fds_, ymags_, goods, offs_)
+            if got["dev"] is not None:
+                h = got["h"]
+                best = (h, curve[h]["ratio_off_switch"], ons_[h], got["dev"])
             if best is None:
                 rows[o] = {"curve": curve, "best": None}
+                if got["unchecked_on_switches"]:
+                    rows[o]["unchecked_on_switches"] = True
+                    if worst[0] < float("inf"):
+                        worst = (float("inf"), f"{k}->{o} unchecked on switches")
                 continue
-            h, r, on = best
-            rows[o] = {"best_h": h, "ratio_off_switch": r, "on_switch_columns": int(on.sum().get()), "curve": curve}
+            h, r, on, dev = best
+            rows[o] = {"best_h": h, "ratio_off_switch": r, "credible_dev": dev, "on_switch_columns": int(on.sum().get()),
+                       "curve": curve}
             switch_cols_all |= set(cp.where(on)[0].get().tolist())
-            if abs(r - 1) > worst[0]:
-                worst = (abs(r - 1), f"{k}->{o} at h={h}")
+            if dev > worst[0]:
+                worst = (dev, f"{k}->{o} at h={h}")
         table[k] = rows
         print(k, {o: (r.get("best_h"), round(r.get("ratio_off_switch") or 0, 12), r.get("on_switch_columns"))
                   for o, r in rows.items() if "best_h" in r}, flush=True)
@@ -242,17 +257,24 @@ if a.only in ("all", "dcyc"):
             tt = float((tk[o] * tk[o]).sum().get())
             if tt == 0.0:
                 continue
-            r_best = None
-            for h in (1e-3, 1e-4, 1e-5, 1e-6, 1e-7):
+            dsz = (1e-3, 1e-4, 1e-5, 1e-6, 1e-7)
+            fds_, ymags_, ratios_ = {}, {}, {}
+            for h in dsz:
                 ip = dict(inp); ip[k] = cp.asarray(inp[k]) + h * dx[k]
                 im = dict(inp); im[k] = cp.asarray(inp[k]) - h * dx[k]
-                fd = (fwd.dcyc2t3(ip, *scal)[o] - fwd.dcyc2t3(im, *scal)[o]) / (2 * h)
-                r = float((fd * tk[o]).sum().get()) / tt
-                if r_best is None or abs(r - 1) < abs(r_best[1] - 1):
-                    r_best = (h, r)
+                yp, ym = fwd.dcyc2t3(ip, *scal)[o], fwd.dcyc2t3(im, *scal)[o]
+                fds_[h], ymags_[h] = (yp - ym) / (2 * h), cp.maximum(cp.abs(yp), cp.abs(ym))
+                ratios_[h] = float((fds_[h] * tk[o]).sum().get()) / tt
+            # the size closest to 1 as the slot gates read it (check.credible_central), every size a candidate
+            got = credible_central(tk[o], list(dsz), fds_, ymags_, resolved={h: True for h in dsz})
+            if got["dev"] is not None:
+                r_best = (got["h"], ratios_[got["h"]], got["dev"])
+            else:
+                hb = min(dsz, key=lambda h: abs(ratios_[h] - 1))
+                r_best = (hb, ratios_[hb], float("inf"))
             best[o] = r_best
         rows[k] = best
-    worst = max(((abs(r - 1), f"{k}->{o} h={h}") for k, bb in rows.items() for o, (h, r) in bb.items()), default=(0, None))
+    worst = max(((dev, f"{k}->{o} h={h}") for k, bb in rows.items() for o, (h, r, dev) in bb.items()), default=(0, None))
     ad_d = tw.GfsRadiationTwin(nlay=L, data_dir=a.data, mode="ad")
     w = {o: cp.asarray(rng.standard_normal(base_d[o].shape)) for o in DOUT}
     _, tk = tw.dcyc2t3_tl(tld, inp, dx, *scal)

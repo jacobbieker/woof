@@ -373,6 +373,7 @@ def carried(pool, sizes, seed=11):
         row = {"step": j + 1, "by_size": []}
         tn2 = float(cp.sum(tt * tt))
         best = None
+        goods, resolveds = {}, {}
         for h in sizes:
             fd, ymag = fds[h][j]
             tol = 1e-6 * cp.maximum(cp.abs(fd), cp.abs(tt)) + 64 * eps * ymag / h + 1e-300
@@ -385,8 +386,18 @@ def carried(pool, sizes, seed=11):
             ent = {"h": h, "ratio": float(cp.sum(fd * tt)) / max(tn2, 1e-300), "ratio_off_switch": r_off,
                    "switch_columns": int(cp.sum(cp.any(badp, axis=0))), "resolved": bool(tn2 ** 0.5 > 1e6 * noise)}
             row["by_size"].append(ent)
-            if ent["resolved"] and r_off is not None and (best is None or abs(r_off - 1) < best["dev"]):
-                best = {"dev": abs(r_off - 1), "h": h, "switch_columns": ent["switch_columns"]}
+            goods[h], resolveds[h] = good, ent["resolved"] and r_off is not None
+        if tn2 > 0:
+            # the size closest to 1 as the slot gates read it (check.credible_central): a size is believed no
+            # closer to 1 than the finer sizes let it be
+            from woof.ad.gfs_v17.check import credible_central
+            got = credible_central(tt, list(sizes), {h: fds[h][j][0] for h in sizes}, {h: fds[h][j][1] for h in sizes},
+                                   goods, resolveds)
+            if got["dev"] is not None:
+                ent = next(e for e in row["by_size"] if e["h"] == got["h"])
+                best = {"dev": got["dev"], "h": got["h"], "switch_columns": ent["switch_columns"]}
+            elif got["unchecked_on_switches"]:
+                row["resolved_but_unchecked_on_switches"] = True
         row["tl_norm"] = tn2 ** 0.5
         row["best"] = best
         res["by_step"].append(row)
