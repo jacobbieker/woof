@@ -809,6 +809,14 @@ class SpaceAnalysis:
                         space = self.space(kids[1], env)
                         if space not in (None, NULL):
                             self.var_spaces.setdefault(arr.get_usr(), set()).add(space)
+                    field = _pointer_array_field(kids[0])
+                    if field is not None and op == "=":
+                        # `s.ps[k] = p` into a field that is an array of pointers: the
+                        # elements take the space of what is stored, as `s.p = p` does
+                        sp = self.space(kids[1], env)
+                        if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
+                            self.field_spaces.setdefault(field_key(field), set()).add(sp)
+                            self._field_evidence(field_key(field), sp)
                 elif len(kids) == 2 and kids[0].kind == K.MEMBER_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "FIELD_DECL":
                     # `s.text = "..."` outside the struct's own methods (WSM6's
@@ -1594,6 +1602,24 @@ def _is_table(t) -> bool:
     """``T**`` / ``T* const*``: a pointer whose pointee is a pointer."""
     c = t.get_canonical()
     return c.kind.name == "POINTER" and c.get_pointee().get_canonical().kind.name == "POINTER"
+
+
+def _pointer_array_field(node):
+    """The field ``s.ps`` an element store ``s.ps[k] = ...`` writes, when the
+    field is an array of pointers; else None."""
+    kids = list(node.get_children())
+    if not kids:
+        return None
+    base = kids[0]
+    while base.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(base.get_children())) == 1:
+        base = list(base.get_children())[0]
+    ref = base.referenced if base.kind.name == "MEMBER_REF_EXPR" else None
+    if ref is None or ref.kind.name != "FIELD_DECL":
+        return None
+    t = ref.type.get_canonical()
+    if t.kind.name not in ("CONSTANTARRAY", "INCOMPLETEARRAY"):
+        return None
+    return ref if t.element_type.get_canonical().kind.name == "POINTER" else None
 
 
 def _local_pointer_array(e):

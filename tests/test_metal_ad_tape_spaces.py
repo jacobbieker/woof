@@ -150,3 +150,29 @@ def test_field_reached_through_a_template_runs(cp):
     out = cp.zeros(2 * 4, dtype=cp.float32)
     cp.RawKernel(_TEMPLATE_PATH, "template_path")((1,), (4,), (out,))
     assert (cp.asnumpy(out).reshape(4, 2) == np.float32(2.0)).all()
+
+
+_POINTER_ARRAY_FIELD = r'''
+struct Ptrs { float* ps[2]; int n; };
+__device__ float firsts(const Ptrs& q) { return q.ps[0][0] + q.ps[1][0]; }
+extern "C" __global__ void pointer_array_field(const float* x, float* out) {
+    float a[1] = {x[threadIdx.x]}, b[1] = {2.0f * x[threadIdx.x]};
+    Ptrs q; q.ps[0] = a; q.ps[1] = b; q.n = 2;
+    out[threadIdx.x] = firsts(q);
+}
+'''
+
+
+def test_a_thread_pointer_stored_into_a_pointer_array_field_makes_it_thread():
+    # `q.ps[k] = a` gives the elements of an array-of-pointers field the stored
+    # pointer's space, as `q.p = a` does a pointer field
+    from woof.backend.translate import translate
+    msl = translate(_POINTER_ARRAY_FIELD, unit="pointer_array_field").msl
+    assert "struct Ptrs { thread float* ps[2]; int n; };" in msl
+
+
+def test_a_pointer_array_field_holding_thread_pointers_runs(cp):
+    x = np.arange(1, 9, dtype=np.float32)
+    out = cp.zeros(8, dtype=cp.float32)
+    cp.RawKernel(_POINTER_ARRAY_FIELD, "pointer_array_field")((1,), (8,), (cp.asarray(x), out))
+    assert cp.asnumpy(out).tolist() == (3.0 * x).tolist()
