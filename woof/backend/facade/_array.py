@@ -137,7 +137,7 @@ class Storage:
     filled array can be one scalar with stride 0), and a kernel bound to
     such a buffer would read and write past the one element it holds."""
 
-    __slots__ = ("arr", "dtype", "_aliases", "_alias_of", "_memory", "_address", "__weakref__")
+    __slots__ = ("arr", "dtype", "_aliases", "_alias_of", "_memory", "_address", "_owner", "__weakref__")
 
     def __init__(self, arr, dtype: np.dtype, *, fresh: bool = False, ready: bool = False):
         """``fresh``: ``arr`` is a newly computed value no other array holds
@@ -161,6 +161,7 @@ class Storage:
         self._alias_of = None         # the storage this one reinterprets (alias)
         self._memory = None
         self._address = None
+        self._owner = None            # weak reference to the first ndarray over it (ndarray.base)
         _count_allocation(self)
         if MEMORY_HOOKS:
             # cupy.cuda.MemoryHook: a new storage is a device allocation
@@ -555,6 +556,19 @@ class ndarray:
         self.shape = shape
         self.strides = _strides if _strides is not None else _contiguous_strides(shape, dtype.itemsize)
         self._offset = int(_offset)
+        # ``base`` as CuPy's: the first array over a storage owns it (None); a view made from an array
+        # (slice, reshape, view, transpose) has the owner as its base; an array over ``memptr=`` has none
+        self._base = None
+        owner = None if _storage._owner is None else _storage._owner()
+        if owner is None and _storage._owner is not None and memptr is None \
+                and _storage.nbytes % dtype.itemsize == 0:
+            # the owner is gone (a view outlived it): an array over the whole buffer stands in for it
+            _storage._owner = None
+            owner = ndarray((_storage.nbytes // dtype.itemsize,), dtype, _storage=_storage)
+        if owner is None:
+            _storage._owner = weakref.ref(self)
+        elif memptr is None:
+            self._base = owner   # held, as CuPy's view holds its base
 
     # ---------------------------------------------------------- properties
     @property
@@ -579,7 +593,14 @@ class ndarray:
 
     @property
     def base(self):
-        return None
+        """CuPy's ``base``: the array owning the memory this view reads, or None for an owner (and for
+        an array over ``memptr=``, as in CuPy).  woof's regional adjoint finds a view's buffer so."""
+        return self._base
+
+    def _set_shape_and_strides(self, shape, strides, update_c_contiguity=True, update_f_contiguity=True):
+        """CuPy's in-place reshape of a view's metadata (the memory and offset kept)."""
+        self.shape = _normalize_shape(shape)
+        self.strides = tuple(int(x) for x in strides)
 
     @property
     def data(self):

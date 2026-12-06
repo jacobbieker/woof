@@ -5611,7 +5611,7 @@
    },
    {
     "file": "woof/ad/regional/reference.py",
-    "sha256": "cd8f50b6ad234687fc01677e154f829ab420e581817bddcd9c7a9c9caef1800f"
+    "sha256": "a7b9bc7d2f906aa5e146adb2e033ed8d75fd72e5dfcdc5198fae96abc85f070a"
    },
    {
     "file": "woof/ad/samf_host_probe.py",
@@ -5651,7 +5651,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "32d1c2d61954e1e952818a89ae04aa574754bf1d82bec717d315c4d374b96c37"
+    "sha256": "01ee16789f24b7cbaf6642d4cdb4cb4f4cd3a818c30184c5c375d8c4f941d7c5"
    },
    {
     "file": "woof/backend/host/loader.py",
