@@ -4169,11 +4169,7 @@ class _Rewriter:
                 children = list(node.get_children())
                 if len(children) == 1 and _is_double(children[0].type) and not _is_double(node.type):
                     target = _canonical(node.type).replace("const ", "").strip()
-                    sugared = node.type.kind.name == "ELABORATED" and self.retain and target == "float"
-                    # a typedef's name (`ad_scalar_t`, f32s in a unit that keeps subnormals):
-                    # f64 converts to f32s only explicitly
-                    if target and target not in ("void",) and (node.type.kind.name not in ("RECORD", "ELABORATED")
-                                                               or sugared):
+                    if target and target not in ("void",) and node.type.kind.name not in ("RECORD", "ELABORATED"):
                         s, e = self.span(children[0])
                         if s < e:
                             spelled = self._spell_type(node.type, drop_const=True)
@@ -4189,6 +4185,8 @@ class _Rewriter:
                     if s < e:
                         via = f"({self._spell_type(children[0].type, drop_const=True)})"
                         self.edits.wrap(s, e, f"(({self._spell_type(node.type, drop_const=True)}){via}(", "))", d)
+            if kind == K.RETURN_STMT and self.retain:
+                self.f32s_typedef_return(node, d)
             if self.retain and self.f32s_vector_component(node, d):
                 pass
             elif kind == K.COMPOUND_ASSIGNMENT_OPERATOR:
@@ -4389,6 +4387,22 @@ class _Rewriter:
         if found is not None:
             at = i + 1 + found.start()
             self.edits.replace(at, at + len(b"static"), "")
+
+    def f32s_typedef_return(self, node, depth):
+        """``return <double>;`` from a function returning a typedef of float
+        (woof.ad's ``ad_scalar_t``), in a unit that keeps subnormals: f64
+        converts to f32s only explicitly, and a return is no assignment
+        (f32s's ``operator=`` from f64 takes the others)."""
+        kids = list(node.get_children())
+        if len(kids) != 1 or kids[0].kind != self.ci.CursorKind.UNEXPOSED_EXPR:
+            return
+        inner = list(kids[0].get_children())
+        if len(inner) != 1 or not _is_double(inner[0].type) or kids[0].type.kind.name != "ELABORATED" \
+                or _canonical(kids[0].type).replace("const ", "").strip() != "float":
+            return
+        s, e = self.span(inner[0])
+        if s < e:
+            self.edits.wrap(s, e, f"(({self._spell_type(kids[0].type, drop_const=True)})(", "))", depth)
 
     def fold_to_double(self, node):
         """``(double)<integer or float literal>``, implicit: the exact word,
