@@ -100,6 +100,9 @@ def test_diverging_columns_record_in_one_launch():
     """Mixed-phase, warm and cold columns side by side: the record runs (count-only and kept, pruned tape), the
     tape passes its dot test, and every column's outputs are word-identical to the column recorded alone.  A child
     process runs it, since an illegal address leaves the CUDA context unusable."""
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("CUDA only: the Metal path for this twin is refused by name (f64 atomicAdd)")
     cp = pytest.importorskip("cupy")
     try:
         if cp.cuda.runtime.getDeviceCount() < 1:
