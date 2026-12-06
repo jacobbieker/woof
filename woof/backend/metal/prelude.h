@@ -414,6 +414,20 @@ static inline float fmodf(float a, float b) { return metal::precise::fmod(a, b);
 static inline float __expf(float a) { return metal::fast::exp2(a * 1.4426950408889634f); }
 static inline float __logf(float a) { return metal::fast::log2(a) * 0.6931471805599453f; }
 static inline float __fdividef(float a, float b) { return metal::fast::divide(a, b); }
+// __log2f / __log10f / __exp10f (lg2.approx / ex2.approx in PTX; TEMPO v3.0.3/v3.2.5
+// fast and mixed columns, 1.2.0): CUDA documents __log10f(x) = __log2f(x) * log10(2) and
+// __exp10f(x) = 2^(x log2 10), on Metal's fast:: approximations.  Known deltas, as __expf.
+static inline float __log2f(float a) { return metal::fast::log2(a); }
+static inline float __log10f(float a) { return metal::fast::log2(a) * 0.30102999566398120f; }
+static inline float __exp10f(float a) { return metal::fast::exp2(a * 3.3219280948873622f); }
+// __sinf / __cosf / __tanf / __sincosf (sin.approx, cos.approx in PTX;
+// gfs_rrtmgp_fast's coszen): Metal's fast:: approximations.  Known deltas.
+static inline float __sinf(float a) { return metal::fast::sin(a); }
+static inline float __cosf(float a) { return metal::fast::cos(a); }
+static inline float __tanf(float a) { return metal::fast::tan(a); }
+static inline void __sincosf(float a, thread float* s, thread float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+static inline void __sincosf(float a, device float* s, device float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+static inline void __sincosf(float a, threadgroup float* s, threadgroup float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
 // rsqrtf / __powf (1.1.6's keps, qnsesfc): MSL's rsqrt, and __powf as CUDA
 // documents it, exp2f(y * __log2f(x)), on fast:: approximations.  Known
 // deltas, as __expf above.
@@ -835,6 +849,12 @@ static inline long llroundf(float a) { return (long)metal::round(a); }
 static inline long lround(f64 a) { return f64_to_i64(round(a).b); }
 static inline long llround(f64 a) { return f64_to_i64(round(a).b); }
 static inline long lround(float a) { return (long)metal::round(a); }
+// lrint / llrint (the AD twins' Dual and RevVar overloads call ::llrint): round half to
+// even, as the default rounding mode CUDA runs in.
+static inline long lrintf(float a) { return (long)metal::rint(a); }
+static inline long llrintf(float a) { return (long)metal::rint(a); }
+static inline long lrint(f64 a) { return f64_to_i64(rint(a).b); }
+static inline long llrint(f64 a) { return f64_to_i64(rint(a).b); }
 static inline long __float2ll_rz(float a) { return (long)a; }
 static inline long __float2ll_rn(float a) { return (long)metal::rint(a); }
 // No trap on Metal: the thread carries on (woof's kernels trap only on

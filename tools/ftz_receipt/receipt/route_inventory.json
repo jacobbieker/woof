@@ -9,10 +9,10 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 877,
+  "site_count": 882,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
-    "cupy.RawKernel": 128,
+    "cupy.RawKernel": 133,
     "cupy.RawModule": 434,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 236
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
-      "cupy.RawKernel": 51,
+      "cupy.RawKernel": 56,
       "cupy.RawModule": 129,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -2566,6 +2566,38 @@
       "text": "bump = cp.RawKernel(_BUMP, \"bump\")"
     },
     {
+      "file": "tests/test_metal_generic_view_args.py",
+      "line": 136,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_generic_views_run",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SOURCE, \"generic_views\")((1,), (threads,), (dp, works, dextra, out, np.int32(n)))"
+    },
+    {
+      "file": "tests/test_metal_generic_view_args.py",
+      "line": 233,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_review_cases_run",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_REVIEW_CASES, \"review_cases\")((1,), (threads,), (out, owns))"
+    },
+    {
       "file": "tests/test_metal_goto_dispatch.py",
       "line": 44,
       "column": 13,
@@ -3135,7 +3167,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 75,
+      "line": 82,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3151,7 +3183,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 118,
+      "line": 125,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3171,7 +3203,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 142,
+      "line": 149,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3187,7 +3219,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 166,
+      "line": 173,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3203,7 +3235,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 194,
+      "line": 201,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3219,7 +3251,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 219,
+      "line": 226,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3235,7 +3267,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 233,
+      "line": 240,
       "column": 17,
       "surface": "tests",
       "constructor": "cp.ElementwiseKernel",
@@ -3251,7 +3283,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 292,
+      "line": 299,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3267,7 +3299,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 328,
+      "line": 335,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3280,6 +3312,54 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "cp.RawKernel(_TEMPLATE_POINTER_ARRAY, \"template_pointer_array\")((1,), (32,), (da, db, out, np.int32(32)))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 360,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_struct_field_array_of_pointers",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_POINTER_ARRAY_FIELD, \"pointer_array_field\")((1,), (32,), (dt, out))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 387,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_struct_field_array_of_pointers_sharing_a_declaration",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_POINTER_ARRAY_FIELD_GROUP, \"pointer_array_field_group\")((1,), (32,), (dt, out))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 412,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_fast_trig_and_llrint",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_FAST_TRIG_RINT, \"fast_trig_rint\")((1,), (64,), (cp.asarray(x), cp.asarray(r), s, c, t, li, lf,"
     },
     {
       "file": "tests/test_milbrandt2_wrf461_exact_gpu.py",

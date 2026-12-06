@@ -70,6 +70,31 @@ if str(ROOT) not in sys.path:
 GATE_FAILURES = frozenset({"refused", "metal_error", "crash", "timeout"})
 
 
+def _loader_unit(name: str):
+    """(source, options) of a .cu unit its own loader reads raw, without the
+    woof.core.kernels preamble (whose ``typedef float real`` such a unit
+    redefines), as that loader composes it for strict numerics.  The texts
+    and options mirror the loaders (pinned files, so they are not refactored
+    to share them): GFS v17's woof/core/gfs_radiation.py (GfsRadiation,
+    precision double, 64 layers), gfs_radiation_fast.py (init_fast_backend),
+    gfs_radiation_inputs.py (_module(fast=False)) and woof/gfs_v17_start.py
+    (_module("double")).  None for any other unit."""
+    k = ROOT / "woof" / "core" / "kernels"
+    rrtmgp = ("-std=c++14", "-DMAXLAY=64", "-DNGPT_LW=128", "-DNGPT_SW=112")
+    if name == "gfs_rrtmgp":
+        return (k / "gfs_rrtmgp.cu").read_text(), rrtmgp + ("-DGFS_FP64", "--fmad=false")
+    if name == "gfs_rrtmgp_fast":
+        return (k / "gfs_rrtmgp_fast.cu").read_text(), rrtmgp
+    if name == "gfs_radiation_inputs":
+        return ((k / "glibc_flt64.cuh").read_text() + "\n#define GPUWM_STRICT 1\n"
+                + (k / "gfs_radiation_inputs.cu").read_text(),
+                ("-std=c++17", "-DREAL=double", "--fmad=false", "--ftz=false", "--prec-div=true",
+                 "--prec-sqrt=true"))
+    if name == "gfs_v17_start":
+        return (k / "gfs_v17_start.cu").read_text(), ("-DGFS_V17_START_REAL=double", "--fmad=false")
+    return None
+
+
 def units() -> list[str]:
     kernels = ROOT / "woof" / "core" / "kernels"
     return sorted(p.stem for p in kernels.glob("*.cu")) + composed_units()
@@ -165,6 +190,8 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
             stem = name.split(":", 1)[1]
             mod = importlib.import_module(f"woof.{stem}" if "." in stem else f"woof.core.{stem}")
             source, options = mod.module_source(), tuple(mod.MODULE_OPTIONS)
+        elif (loaded := _loader_unit(name)) is not None:
+            source, options = loaded
         else:
             source, options = kernels.module_source(name), kernels.module_options(name)
     except Exception as exc:  # noqa: BLE001
