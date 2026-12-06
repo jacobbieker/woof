@@ -2047,6 +2047,8 @@ class _Rewriter:
                     callee = self.spaces.resolve_call(node)
                     if callee is not None:
                         callees.add(callee.cursor.get_usr())
+                    else:   # through a callable parameter: every function passed for it
+                        callees |= {f.cursor.get_usr() for f in self.spaces._called_parameter(node)}
                 elif node.kind == K.VAR_DECL and info is not None and any(
                         c.kind == K.ANNOTATE_ATTR and c.spelling == _SHARED for c in node.get_children()):
                     if node.type.get_canonical().kind.name == "INCOMPLETEARRAY":
@@ -2081,6 +2083,7 @@ class _Rewriter:
 
     def _emit_implicit(self, K, functions, kernels, needs, hoisted):
         order = self._implicit_order
+        self._operator_calls_respelled = set()
         globals_by_key = {key: usr for usr, key in self._global_keys.items()}
 
         def param(key):
@@ -2123,7 +2126,14 @@ class _Rewriter:
             name = f"__woof_sh_{key[3:]}"
             if owner is None:           # program scope: the declaration goes, every reference is renamed
                 start, end = list(node.get_tokens())[0].extent.start.offset, node.extent.end.offset
-                self.edits.replace(start, end + (1 if self.data[end:end + 1] == b";" else 0), "")
+                tail = end
+                while self.data[tail:tail + 1] in (b" ", b"\t", b"\r", b"\n"):
+                    tail += 1
+                if self.data[tail:tail + 1] != b";" or any(
+                        t.spelling in ("static", "extern") for t in node.get_tokens()):
+                    # `__shared__ float a[64], b[64];`, or a storage class the extent may not hold
+                    self.refuse(node, f"program-scope __shared__ {node.spelling!r} is not a lone declaration")
+                self.edits.replace(start, tail + 1, "")
                 for ref in self.tu.cursor.walk_preorder():
                     if ref.kind == K.DECL_REF_EXPR and ref.referenced is not None and self.main_file(ref) \
                             and ref.referenced.get_usr() == node.get_usr():
@@ -2196,6 +2206,21 @@ class _Rewriter:
                     continue
                 callee = self.spaces.resolve_call(node)
                 if callee is None:
+                    # through a callable parameter: the functions passed for it agree, or refuse
+                    passed = {tuple(order(needs.get(f.cursor.get_usr(), ())))
+                              for f in self.spaces._called_parameter(node)}
+                    if len(passed) > 1:
+                        self.refuse(node, "the functions passed for a callable parameter need different "
+                                          "threadgroup resources")
+                    keys = list(next(iter(passed))) if passed else []
+                    if keys:
+                        paren = self._call_paren(node)
+                        if paren is None:
+                            self.refuse(node, "cannot find the argument list of a call through a parameter")
+                        in_kernel = fn in kernels
+                        has_args = len(list(node.get_arguments())) > 0
+                        self.edits.insert(paren, ", ".join(arg(k, in_kernel) for k in keys)
+                                          + (", " if has_args else ""), rank=-40_000)
                     continue
                 keys = order(needs.get(callee.cursor.get_usr(), ()))
                 if not keys:
@@ -2327,14 +2352,17 @@ class _Rewriter:
         through: respell it as a call, ``operator*(extra, a, b)``,
         ``operator-(extra, a)`` or ``a.operator+=(extra, b)`` (a member).
         False for a call that is not one."""
-        if not node.spelling.startswith("operator") or \
-                any(t.spelling == "operator" for t in node.get_tokens()):
+        if not node.spelling.startswith("operator"):
             return False
         kids = list(node.get_children())
         op = next((c for c in kids if c.spelling == node.spelling and c.kind.name == "UNEXPOSED_EXPR"), None)
+        if op is not None and any(t.spelling == "operator" for t in op.get_tokens()):
+            return False            # operator*(a, b), spelled out: the callee names it
         if op is None:
-            return False
-        done = self.__dict__.setdefault("_operator_calls_respelled", set())
+            if kids and any(t.spelling == "operator" for t in kids[0].get_tokens()):
+                return False
+            self.refuse(node, f"cannot find the operator of the call {node.spelling!r}")
+        done = self._operator_calls_respelled
         if self.span(node) in done:
             return True             # one call reached from two walks (a lambda in its function)
         done.add(self.span(node))
@@ -2347,10 +2375,14 @@ class _Rewriter:
         # argument of (rank -40_000)
         n = min(e - s, 9_999)
         name = self._operator_function(node, node.spelling)
-        if callee.cursor.kind.name == "CXX_METHOD":
+        owner = callee.cursor.semantic_parent
+        if callee.cursor.kind.name == "CXX_METHOD" or (owner is not None and owner.kind.name in (
+                "STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE", "CLASS_TEMPLATE_PARTIAL_SPECIALIZATION")):
             if len(args) != 2 or os_ <= s:
                 self.refuse(node, f"cannot respell the member operator call {node.spelling!r}")
-            self.edits.replace(os_, oe, f".{name}({extra}, ")
+            # (object).name(extra, rhs): `*p += b` keeps its object whole
+            self.edits.insert(s, "(", rank=-30_000 - n)
+            self.edits.replace(os_, oe, f").{name}({extra}, ")
         elif len(args) == 2 and os_ > s:
             self.edits.insert(s, f"{name}({extra}, ", rank=-30_000 - n)
             self.edits.replace(os_, oe, ",")

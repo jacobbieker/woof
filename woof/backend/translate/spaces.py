@@ -260,7 +260,7 @@ class SpaceAnalysis:
         self.generic = set(getattr(rewriter, "generic_structs", ()) or ())
         self._instance = None
         self.kernel_cursors: list = []
-        #: (function name, parameter index) -> functions passed by name there (lazy)
+        #: (function usr, parameter index) -> functions passed by name there (lazy)
         self._passed_functions = None
 
     # ---------------------------------------------------------- collection
@@ -1194,7 +1194,7 @@ class SpaceAnalysis:
         return usr
 
     def _passed_function_map(self):
-        """(function name, parameter index) -> the functions passed by name as that
+        """(function usr, parameter index) -> the functions passed by name as that
         argument somewhere (TEMPO's ``surface_diags_eval(P, C, adp_f::freezing_rain, ...)``)."""
         if self._passed_functions is not None:
             return self._passed_functions
@@ -1222,7 +1222,7 @@ class SpaceAnalysis:
                 if target is None:
                     continue
                 for i, f in passed:
-                    lst = self._passed_functions.setdefault((target.name, i), [])
+                    lst = self._passed_functions.setdefault((target.cursor.get_usr(), i), [])
                     if f not in lst:
                         lst.append(f)
         return self._passed_functions
@@ -1246,7 +1246,7 @@ class SpaceAnalysis:
         index = next((i for i, c in enumerate(params) if c.get_usr() == parm.get_usr()), None)
         if index is None:
             return []
-        return self._passed_function_map().get((owner.spelling, index), [])
+        return self._passed_function_map().get((owner.get_usr(), index), [])
 
     def call(self, node, env):
         self._record_this_space(node, env)

@@ -95,3 +95,54 @@ def test_a_function_passed_by_name_runs():
     out = cp.zeros(40, cp.float32)
     cp.RawKernel(_PASSED_FN, "passed_fn")((1,), (64,), (x, out, np.int32(40)))
     np.testing.assert_array_equal(cp.asnumpy(out), np.float32(0.5) * cp.asnumpy(x))
+
+
+_NESTED = r'''
+struct Tape { float w[8]; int n; };
+__shared__ Tape g_tape[64];
+struct V {
+    float v;
+    __device__ V& operator+=(const V& b) { g_tape[threadIdx.x].n++; v += b.v; return *this; }
+};
+__device__ inline V mk(float v) { Tape& t = g_tape[threadIdx.x]; t.w[t.n++] = v; V z; z.v = v; return z; }
+__device__ inline V operator*(const V& a, const V& b) { return mk(a.v * b.v); }
+__device__ inline V operator+(const V& a, const V& b) { return mk(a.v + b.v); }
+__device__ __noinline__ void store(float x, float* out) { *out = mk(x).v; }
+template <class Fn> __device__ inline float apply(Fn fn, float x) { float r = 0.0f; fn(x, &r); return r; }
+extern "C" __global__ void nested(const float* x, float* out, int n) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    g_tape[threadIdx.x].n = 0;
+    if (c >= n) return;
+    V a = mk(x[c]), b = mk(2.0f);
+    V d = b + operator*(a, a);
+    V* p = &d;
+    *p += a;
+    out[c] = d.v + apply(store, x[c]);
+}
+'''
+
+
+def test_nested_explicit_member_and_passed_operator_calls_translate():
+    """An explicit ``operator*(a, a)`` inside ``b + ...``, a member ``*p += a`` (its object kept whole)
+    and a function passed by name that reaches the tape each take the leading arguments once."""
+    pytest.importorskip("clang.cindex")
+    from woof.backend import translate as T
+    msl = T.translate(_NESTED, unit="nested_ops").msl
+    body = msl.split("// ---- translated unit: nested_ops", 1)[1]
+    kernel = body[body.index("void nested("):]
+    assert "__woof_op_add(" in kernel and "__woof_op_mul(" in kernel
+    assert "(*p).__woof_op_add_assign(" in kernel.replace(" ", "")
+    assert "operator" not in kernel
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_nested_operator_calls_run():
+    import cupy as cp
+    n = 40
+    x = np.arange(n, dtype=np.float32) * np.float32(0.25) - np.float32(3.0)
+    out = cp.zeros(n, cp.float32)
+    cp.RawKernel(_NESTED, "nested")((1,), (64,), (cp.asarray(x), out, np.int32(n)))
+    two = np.float32(2.0)
+    want = (two + x * x) + x + x
+    np.testing.assert_array_equal(cp.asnumpy(out), want)
