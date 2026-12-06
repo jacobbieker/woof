@@ -852,6 +852,11 @@ class MovingRoute:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
             # (hex_seat.check_carried).  Absent from every other carrier, whose words are unchanged.
             payload['nn'] = nn_seat.identity()
+        if getattr(dycore, 'obstacles', None) is not None:
+            # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
+            # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
+            from ..obstacles import checkpoint_identity
+            payload['obstacles'] = checkpoint_identity(dycore)
         return payload, dict(
             physics_fields=len(rows), physics_words=int(sum(np.asarray(v).size for v in pools.values())),
             state={k: list(v.shape) for k, v in state.items()})
