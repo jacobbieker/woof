@@ -86,7 +86,13 @@ def _glibc_words(tb: np.ndarray) -> np.ndarray:
     from woof.core import satmedmf
     if hashlib.sha256(tb.tobytes()).hexdigest() == satmedmf._table_manifest()["sha256"]:
         return tb
-    import cupy as cp
+    try:
+        import cupy as cp
+    except ImportError:
+        import warnings
+        warnings.warn("funcphys fpvs: no device to build the glibc table on; the host C library's "
+                      "pow/exp words differ from glibc's on this host", RuntimeWarning, stacklevel=3)
+        return tb
     return np.array(cp.asnumpy(satmedmf._table()), dtype=np.float64)
 
 
