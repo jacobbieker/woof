@@ -29,6 +29,7 @@ def cp():
 _SOURCE = r'''
 typedef double acc;
 template <class A, class B> __device__ auto tmax(A a, B b) -> decltype(a + b) { return a > b ? a : b; }
+template <class A> __device__ double pick(A a, double d) { return a > 0 ? a : d; }
 __device__ float halve(float x) { return 0.5f * x; }
 __device__ acc third(double x) { return x / 3.0; }
 extern "C" __global__ void common_type(const float* x, const double* y, const int* k, double* out, int n) {
@@ -40,6 +41,7 @@ extern "C" __global__ void common_type(const float* x, const double* y, const in
     acc a = third(y[i]);
     out[4 * i + 3] = k[i] > 2 ? a : 2;                          // double, literal int
     out[4 * n + i] = tmax(x[i], y[i]) + tmax(x[i], x[i]);       // template: float, double
+    out[5 * n + i] = pick(x[i], y[i]);                          // template: float, concrete double
 }
 '''
 
@@ -51,6 +53,7 @@ def test_mixed_arms_translate_cast_to_the_common_type():
     assert "? third(y[i]) : ((acc)(x[i]))" in msl
     assert "? ((f64)(k[i])) : y[i]" in msl
     assert "a > b ? ((__woof_common_t<A, B>)(a)) : ((__woof_common_t<A, B>)(b))" in msl
+    assert "a > 0 ? ((__woof_common_t<A, f64>)(a)) : ((__woof_common_t<A, f64>)(d))" in msl
 
 
 def test_mixed_arms_run(cp):
@@ -59,7 +62,7 @@ def test_mixed_arms_run(cp):
     x = rng.standard_normal(n).astype(np.float32)
     y = rng.standard_normal(n)
     k = rng.integers(0, 5, n).astype(np.int32)
-    out = cp.zeros(5 * n, dtype=cp.float64)
+    out = cp.zeros(6 * n, dtype=cp.float64)
     cp.RawKernel(_SOURCE, "common_type")((1,), (n,), (cp.asarray(x), cp.asarray(y), cp.asarray(k), out, np.int32(n)))
     third = y / 3.0
     want = np.empty((n, 4))
@@ -69,4 +72,5 @@ def test_mixed_arms_run(cp):
     want[:, 3] = np.where(k > 2, third, 2.0)
     got = cp.asnumpy(out)
     assert got[:4 * n].reshape(n, 4).tobytes() == want.tobytes()
-    assert got[4 * n:].tobytes() == (np.maximum(x.astype(np.float64), y) + x.astype(np.float64)).tobytes()
+    assert got[4 * n:5 * n].tobytes() == (np.maximum(x.astype(np.float64), y) + x.astype(np.float64)).tobytes()
+    assert got[5 * n:].tobytes() == np.where(x > 0, x.astype(np.float64), y).tobytes()

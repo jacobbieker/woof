@@ -4241,11 +4241,16 @@ class _Rewriter:
         float against double).  Such an arm is cast to the common type."""
         kids = list(node.get_children())
         if len(kids) == 3:
-            # in a template, arms of two type parameters (TEMPO's tmax(A a, B b), float
-            # against double where it is called): each cast to their common type
+            # in a template, an arm of a type parameter against one of another type
+            # parameter (TEMPO's tmax(A a, B b), float against double where it is
+            # called) or of an arithmetic type: each cast to their common type
             canon = [k.type.get_canonical().spelling.replace("const ", "").strip() for k in kids[1:]]
-            if all(c.startswith("type-parameter-") for c in canon) and canon[0] != canon[1]:
-                a, b = (re.sub(r"\bconst\b", "", k.type.spelling).strip() for k in kids[1:])
+            param = [re.fullmatch(r"type-parameter-\d+-\d+", c) is not None for c in canon]
+            arith = [_is_float(k.type) or _is_double(k.type)
+                     or k.type.get_canonical().kind.name in _INTEGRAL_KINDS for k in kids[1:]]
+            if any(param) and all(p or q for p, q in zip(param, arith)) and canon[0] != canon[1]:
+                a, b = (re.sub(r"\bconst\b", "", k.type.spelling).strip() if p
+                        else self._spell_type(k.type, drop_const=True) for k, p in zip(kids[1:], param))
                 for arm in kids[1:]:
                     s, e = self.span(arm)
                     if s < e:
