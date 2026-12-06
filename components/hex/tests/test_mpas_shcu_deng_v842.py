@@ -345,7 +345,8 @@ def test_cloudiness_merges_the_convective_cloud_in_wrf_order(scheme):
     off = _cloud_pools(cp, np.random.default_rng(1), nz, nc, halo)
     on = _cloud_pools(cp, np.random.default_rng(1), nz, nc, halo, cloud)
     plain = _cloud_pools(cp, np.random.default_rng(1), nz, nc, halo, {"deng": None, "feedback": False})
-    call = lambda pools: SimpleNamespace(scheme=scheme, pools=pools)
+    # options: cloudiness_slot reads config_hex_icloud_bl from the call (Recast 1.1.4, 6aed31a31); off by default
+    call = lambda pools: SimpleNamespace(scheme=scheme, pools=pools, options={}, itimestep=0)
     base = rs.cloudiness_slot(call(off))
     rs.cloudiness_slot(call(plain))
     rs.cloudiness_slot(call(on))

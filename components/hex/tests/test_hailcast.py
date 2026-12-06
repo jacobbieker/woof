@@ -41,11 +41,11 @@ def test_installed_gpuwm_carries_the_proven_stone_model():
 
 
 def test_generations_differ_only_where_the_launch_moved():
-    """The two generations share hailcast_support.cuh; the 3.0.8 candidate's c0b307503d moved the other three."""
+    """The two generations share hailcast_support.cuh; the 3.0.8 candidate's c0b307503d moved three; the fork's wrf_481 stone model moved with them in 5559cfd4f."""
     frame, workspace = hailcast.SHARED_GENERATIONS["frame"], hailcast.SHARED_GENERATIONS["workspace"]
     assert set(frame) == set(workspace) == set(hailcast.SHARED_FILES)
     assert {name for name in frame if frame[name] != workspace[name]} == {
-        "hail.cu", "hailcast_wrf.cuh", "hailcast_wrf39.cuh"}
+        "hail.cu", "hailcast_wrf.cuh", "hailcast_wrf39.cuh", "hailcast_wrf481.cuh"}
 
 
 def test_a_kernel_generation_under_the_other_launch_is_refused(monkeypatch):

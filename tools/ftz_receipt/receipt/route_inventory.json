@@ -2807,7 +2807,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 453,
+      "line": 456,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -2823,7 +2823,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 473,
+      "line": 476,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -2839,7 +2839,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 518,
+      "line": 521,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3051,7 +3051,7 @@
     },
     {
       "file": "tests/test_metal_r2_translation.py",
-      "line": 161,
+      "line": 176,
       "column": 15,
       "surface": "tests",
       "constructor": "compiler.compile_using_nvrtc",
@@ -3071,7 +3071,7 @@
     },
     {
       "file": "tests/test_metal_r2_translation.py",
-      "line": 170,
+      "line": 185,
       "column": 14,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -9007,7 +9007,7 @@
     },
     {
       "file": "woof/core/gfs_radiation.py",
-      "line": 438,
+      "line": 415,
       "column": 19,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -12939,7 +12939,7 @@
     },
     {
       "file": "woof/hex/hailcast.py",
-      "line": 325,
+      "line": 330,
       "column": 22,
       "surface": "package",
       "constructor": "cp.RawModule",
