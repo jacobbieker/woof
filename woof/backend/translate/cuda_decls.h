@@ -46,6 +46,8 @@ float __sinf(float); float __cosf(float); float __tanf(float);
 void __sincosf(float, float*, float*);
 float __exp10f(float); float __log2f(float); float __log10f(float);
 float __fdividef(float, float);
+unsigned int __isGlobal(const void*); unsigned int __isShared(const void*);
+unsigned int __isLocal(const void*); unsigned int __isConstant(const void*);
 
 // binary64 rounded operations and conversions
 double __dadd_rn(double, double); double __dsub_rn(double, double);

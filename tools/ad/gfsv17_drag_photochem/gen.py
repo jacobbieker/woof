@@ -118,7 +118,8 @@ def detemplate_photochem(text: str) -> str:
 
 
 def preprocess(src: Path, defines: dict, keep: tuple[str, ...]) -> str:
-    cmd = ["cpp", "-P", "-x", "c++"] + [f"-D{k}={v}" for k, v in defines.items()] + [str(src)]
+    # -xc++ joined: macOS's cpp wrapper takes a separate `-x c++` as its input and finds no file
+    cmd = ["cpp", "-P", "-xc++"] + [f"-D{k}={v}" for k, v in defines.items()] + [str(src)]
     text = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     out = []
     for line in text.splitlines():
