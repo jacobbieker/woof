@@ -1,0 +1,117 @@
+"""Reverse-mode tapes on the MLX backend: the address spaces of woof.ad's constructs.
+
+These are the constructs that kept the generated adjoint units (woof/ad) off Metal.
+
+* A class template's pointer field takes the spaces the kernels give it. A member no
+  kernel reaches (a converter, an overload for an object in another space) is not
+  evidence: ``RevVar(T, uint32_t, RevTape<T>* t)`` is only ever handed the kernel's
+  local tape, so the tape pointer is a thread pointer and RevVar is not space-generic.
+* A construction from numbers (``RevVar<T>(1.0)``, an argument of a template's type
+  parameter) holds no data; it takes the tape of the variable handed beside it.
+* ``f(this)`` in a method passes a pointer into the space of the object the method's
+  copy is qualified for (``record_store(this)``).
+* ``__isGlobal`` and its family answer for the pointer's address space.
+* A ``--pre-include`` header is included ahead of the unit, as nvcc does.
+"""
+
+import importlib.util
+
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.skipif(importlib.util.find_spec("mlx") is None,
+                                reason="needs mlx (Apple silicon)")
+
+
+@pytest.fixture
+def cp():
+    from woof import backend
+    if backend.active() != "mlx":
+        pytest.skip("runs under WOOF_BACKEND=mlx")
+    import cupy
+    return cupy
+
+
+_SOURCE = r'''
+template <class T> struct RevTape {
+    T* adj; unsigned n;
+    __device__ RevTape(T* a) : adj(a), n(0) {}
+    __device__ unsigned push() { adj[n] = T(0); return n++; }
+};
+template <class T> struct RevVar {
+    T v; unsigned idx; RevTape<T>* tape;
+    __device__ RevVar() : v(0), idx(0), tape(nullptr) {}
+    __device__ RevVar(T x) : v(x), idx(0), tape(nullptr) {}
+    __device__ RevVar(T x, unsigned i, RevTape<T>* t) : v(x), idx(i), tape(t) {}
+    __device__ RevVar& operator=(const RevVar& o) { v = o.v; idx = o.idx; tape = o.tape; record_store(this); return *this; }
+};
+template <class T> __device__ void record_store(const RevVar<T>* p) { if (p->tape) p->tape->n += 0; }
+template <class T> __device__ RevVar<T> mul(const RevVar<T>& a, const RevVar<T>& b) {
+    RevTape<T>* t = a.tape ? a.tape : b.tape;
+    return RevVar<T>(a.v * b.v, t ? t->push() : 0u, t);
+}
+template <class T, class U> __device__ RevVar<T> scale(U s, const RevVar<T>& b) { return mul(RevVar<T>(s), b); }
+extern "C" __global__ void tape_spaces(const float* x, float* adj, float* y, unsigned* where) {
+    int i = threadIdx.x;
+    RevTape<float> tape(adj + 4 * i);
+    RevVar<float> a(x[i], tape.push(), &tape);
+    RevVar<float> b;
+    b = scale(3.0f, a);
+    b = mul(b, a);
+    y[i] = b.v;
+    where[2 * i] = __isGlobal(adj) + 2u * __isLocal(&tape);
+    where[2 * i + 1] = tape.n;
+}
+'''
+
+
+def test_tape_translates_without_space_generic_structs():
+    from woof.backend.translate import translate
+    msl = translate(_SOURCE, unit="tape_spaces").msl
+    # the tape pointer is the kernel's local tape: a thread pointer, no space parameter
+    assert "thread RevTape<T>* tape;" in msl
+    assert "RevVar<T, " not in msl and "RevTape<T, " not in msl
+
+
+def test_operator_reading_a_global_is_refused_by_name():
+    from woof.backend.translate import TranslationError, translate
+    src = r'''
+struct Ctx { float* log; };
+__device__ Ctx g_ctx;
+struct AV {
+    float v;
+    __device__ AV(float x) : v(x) {}
+    __device__ AV& operator+=(const AV& o) { v += o.v; g_ctx.log[threadIdx.x] += 1.0f; return *this; }
+};
+extern "C" __global__ void opglob(const float* x, float* y, float* log) {
+    if (threadIdx.x == 0) g_ctx.log = log;
+    AV a(x[threadIdx.x]);
+    a += AV(1.0f);
+    y[threadIdx.x] = a.v;
+}
+'''
+    with pytest.raises(TranslationError, match="an operator call has no argument list to carry them"):
+        translate(src, unit="opglob")
+
+
+def test_pre_include_is_included_ahead_of_the_unit():
+    from woof.backend.translate import option_pre_includes
+    assert option_pre_includes(("-std=c++17", "--pre-include=a.h", "-include", "b.h",
+                                "--pre-include", "c.h")) == ("a.h", "b.h", "c.h")
+
+
+def test_tape_runs(cp):
+    threads = 8
+    x = np.linspace(-1.5, 2.0, threads).astype(np.float32)
+    dx = cp.asarray(x)
+    adj = cp.full(4 * threads, 7.0, dtype=cp.float32)
+    y = cp.zeros(threads, dtype=cp.float32)
+    where = cp.zeros(2 * threads, dtype=cp.uint32)
+    cp.RawKernel(_SOURCE, "tape_spaces")((1,), (threads,), (dx, adj, y, where))
+    want = (np.float32(3.0) * x) * x
+    assert cp.asnumpy(y).tobytes() == want.astype(np.float32).tobytes()
+    w = cp.asnumpy(where).reshape(threads, 2)
+    assert (w[:, 0] == 3).all()         # adj is global memory, the tape a local
+    assert (w[:, 1] == 3).all()         # three pushes: a, scale, mul
+    a = cp.asnumpy(adj).reshape(threads, 4)
+    assert (a[:, :3] == 0).all() and (a[:, 3] == 7).all()

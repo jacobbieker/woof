@@ -741,27 +741,43 @@ class _Rewriter:
         self.generic_structs = set()
         self._reference_field_seed = {}
         self._constant_fields = {}
-        self._probing_fields = True
-        try:
-            probe = self.spaces = SpaceAnalysis(self)
-            probe.collect(top)
-            probe.run(self._kernel_cursors)
-        except TranslationError:
-            return set()        # the real pass names what it cannot do
-        finally:
-            self._probing_fields = False
-            self.spaces = None
+        # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
+        # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
+        # reach into device memory, but the probe still sees the constructors' unbound parameters).
+        named = self._space_named_fields(top)
+        # Making a struct generic can give another struct's field two spaces: a pointer copied out of
+        # a generic struct's field has that struct's space, one per instance (woof.ad's RevWide takes
+        # the tape of a RevVar).  The probe runs again with the structs found so far generic, until
+        # no new struct is found.
+        generic, probe = set(), None
+        while True:
+            self.generic_structs = set(generic)
+            self._probing_fields = True
+            try:
+                attempt = self.spaces = SpaceAnalysis(self)
+                attempt.collect(top)
+                attempt.run(self._kernel_cursors)
+            except TranslationError:
+                if probe is None:
+                    self.generic_structs = set()
+                    return set()        # the real pass names what it cannot do
+                break                   # keep the last probe that ran through
+            finally:
+                self._probing_fields = False
+                self.spaces = None
+            probe = attempt
+            found = {key[0] for key, spaces in probe.field_spaces.items() if len(spaces) > 1 and key not in named}
+            grown = self._generic_companions(top, generic | found)
+            if grown <= generic:
+                break
+            generic = grown
+        self.generic_structs = set()
         self._constant_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
                                  if spaces in ({"constant"}, {"threadgroup"})}
         # A reference member's binding is recorded where its constructor runs, which the real pass may
         # reach after a function that reads through the member: the probe's whole-unit record seeds it.
         self._reference_field_seed = {key: set(spaces) for key, spaces in probe.ref_field_spaces.items()}
-        # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
-        # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
-        # reach into device memory, but the probe still sees the constructors' unbound parameters).
-        named = self._space_named_fields(top)
-        generic = {key[0] for key, spaces in probe.field_spaces.items() if len(spaces) > 1 and key not in named}
-        return self._generic_companions(top, generic)
+        return generic
 
     def _space_named_fields(self, top) -> set:
         """field_key of every pointer field annotated with an explicit address space."""
@@ -1239,6 +1255,8 @@ class _Rewriter:
                     at = self.generic_type_close(list(stmt.get_tokens()), name)
                     if at is None:
                         at = self._spell_out_generic_alias(stmt, n, name)
+                    if at is None and any(t.spelling == "auto" for t in stmt.get_tokens()):
+                        continue        # `auto v = s + k;`: the type comes with its space (woof.ad's mx + k)
                     if at is None:
                         self.refuse(n, f"cannot place the address space of {name!r} local {n.spelling!r}")
                     site = self._generic_sites.setdefault(at, (stmt, [], owner.get_usr()))
@@ -2165,6 +2183,15 @@ class _Rewriter:
                 if not keys:
                     continue
                 paren = self._call_paren(node)
+                if paren is None and node.spelling.startswith("operator"):
+                    # Metal has no mutable program-scope variable and gives a thread its position only
+                    # as kernel parameters: woof passes them down as leading parameters, which an
+                    # operator written as an operator cannot take (gfs_rad_rev.cuh's AV::operator=
+                    # tapes through the module global gad_ctx)
+                    used = sorted(self.module_globals[globals_by_key[k]]["name"] if k.startswith("g:") else
+                                  {"builtins": "threadIdx/blockIdx"}.get(k, k) for k in keys)
+                    self.refuse(node, f"{node.spelling!r} reads {', '.join(used)}, which Metal passes as "
+                                      "parameters; an operator call has no argument list to carry them")
                 if paren is None:
                     self.refuse(node, f"cannot find the argument list of a call to {node.spelling!r}")
                 has_args = len(list(node.get_arguments())) > 0
@@ -2272,9 +2299,15 @@ class _Rewriter:
         if not kids:
             return None
         callee_end = kids[0].extent.end.offset
+        operator_syntax = call.spelling.startswith("operator")
         for t in call.get_tokens():
             if t.extent.start.offset >= callee_end and t.spelling == "(":
                 return t.extent.end.offset
+            if operator_syntax and t.extent.start.offset >= callee_end:
+                # `a += S(1.0f)`: the first child is the left operand and the next token
+                # the operator; that `(` is an operand's own (`a.operator+=(x)` and `f(x)`
+                # through operator() have their list right after the callee)
+                return None
         return None
 
     # -- address spaces
@@ -3145,6 +3178,8 @@ class _Rewriter:
                     if ind == "ref":
                         self.edits.insert(ptoks[0].extent.start.offset, "thread ", rank=-30_000)
                         continue
+                    if parm.type.get_canonical().get_pointee().kind.name == "POINTER":
+                        continue        # a table of pointers (woof.ad's `T* const* grad_inputs`): its own rewrite
                     star = next((t for t in ptoks if t.spelling == "*"), None)
                     if star is None:
                         self.refuse(parm, f"cannot respell pointer parameter {parm.spelling!r}")
@@ -3524,7 +3559,10 @@ class _Rewriter:
             t = t.get_pointee()         # `const V& v` (a parameter bound by value): V's spelling
         alias = t.spelling.replace("const ", "").strip()
         full = t.get_canonical().spelling.replace("const ", "").strip()
-        if not full.startswith(name + "<") or not full.endswith(">") or alias == full or "<" in alias:
+        # the canonical type names the struct's namespace (woof.ad's
+        # ``using ad_in_ptr = ad::DualInPtr<ad_scalar_t>``: ad::DualInPtr<double>)
+        if not re.match(rf"(\w+::)*{re.escape(name)}<", full) or not full.endswith(">") or alias == full \
+                or "<" in alias:
             return None
         token = next((t for t in stmt.get_tokens() if t.spelling == alias), None)
         if token is None:
@@ -3724,7 +3762,23 @@ class _Rewriter:
             sp = self.spaces.space(inits[-1], {})
             if sp in ("constant", "device", "threadgroup", "thread"):
                 return sp
-        # `this->f = e` / `f = e` / `: f(e)` in the struct's own constructors
+        # `this->f = e` / `f = e` / `: f(e)` in the struct's own constructors.  A copy
+        # (`f = o.f`, woof.ad's RevVar::operator=) asks for f's own space: no evidence
+        key = field_key(field)
+        active = self.__dict__.setdefault("_field_space_active", set())
+        if key in active:
+            return None
+        active.add(key)
+        try:
+            spaces = self._assigned_field_spaces(field)
+        finally:
+            active.discard(key)
+        if len(spaces) == 1:
+            return spaces.pop()
+        return "device"
+
+    def _assigned_field_spaces(self, field):
+        """The spaces a struct's own constructors and methods assign its pointer field."""
         parent = field.semantic_parent
         spaces = set()
         if parent is not None:
@@ -3746,9 +3800,7 @@ class _Rewriter:
                             sp = self.spaces.space(kids[1], {})
                             if sp in ("constant", "device", "threadgroup", "thread"):
                                 spaces.add(sp)
-        if len(spaces) == 1:
-            return spaces.pop()
-        return "device"
+        return spaces
 
     def _arithmetic_constructor(self, struct, ctor):
         """``S(double x)``: CUDA converts any arithmetic argument to double
@@ -4922,6 +4974,17 @@ def option_include_dirs(options) -> tuple[str, ...]:
             out.append(o.split("=", 1)[1])
         elif o.startswith("-I") and len(o) > 2:
             out.append(o[2:])
+    return tuple(d for d in out if d)
+
+
+def option_pre_includes(options) -> tuple[str, ...]:
+    """The headers NVRTC includes ahead of the unit (``--pre-include=FILE``, ``-include FILE``)."""
+    out, it = [], iter(options or ())
+    for o in it:
+        if o in ("-include", "--pre-include"):
+            out.append(next(it, ""))
+        elif o.startswith("--pre-include="):
+            out.append(o.split("=", 1)[1])
     return tuple(d for d in out if d)
 
 

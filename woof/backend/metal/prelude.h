@@ -428,6 +428,24 @@ static inline float __tanf(float a) { return metal::fast::tan(a); }
 static inline void __sincosf(float a, thread float* s, thread float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
 static inline void __sincosf(float a, device float* s, device float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
 static inline void __sincosf(float a, threadgroup float* s, threadgroup float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+// __isGlobal / __isShared / __isLocal / __isConstant (woof.ad's AV::operator=, which tapes a store
+// to global memory): an MSL pointer's address space is its type, so each is an overload on it.
+template <typename T> static inline unsigned int __isGlobal(const device T*) { return 1u; }
+template <typename T> static inline unsigned int __isGlobal(const thread T*) { return 0u; }
+template <typename T> static inline unsigned int __isGlobal(const threadgroup T*) { return 0u; }
+template <typename T> static inline unsigned int __isGlobal(const constant T*) { return 0u; }
+template <typename T> static inline unsigned int __isShared(const device T*) { return 0u; }
+template <typename T> static inline unsigned int __isShared(const thread T*) { return 0u; }
+template <typename T> static inline unsigned int __isShared(const threadgroup T*) { return 1u; }
+template <typename T> static inline unsigned int __isShared(const constant T*) { return 0u; }
+template <typename T> static inline unsigned int __isLocal(const device T*) { return 0u; }
+template <typename T> static inline unsigned int __isLocal(const thread T*) { return 1u; }
+template <typename T> static inline unsigned int __isLocal(const threadgroup T*) { return 0u; }
+template <typename T> static inline unsigned int __isLocal(const constant T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const device T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const thread T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const threadgroup T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const constant T*) { return 1u; }
 // rsqrtf / __powf (1.1.6's keps, qnsesfc): MSL's rsqrt, and __powf as CUDA
 // documents it, exp2f(y * __log2f(x)), on fast:: approximations.  Known
 // deltas, as __expf above.
