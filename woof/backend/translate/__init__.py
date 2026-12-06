@@ -807,7 +807,8 @@ class _Rewriter:
         reach = prune.Reach(top, self._kernel_cursors)
         dropped, refused = set(), []
         for usr, fn in reach.defs.items():
-            for call, name, msl in prune.missing_builtin_calls(fn, self.provided_builtins, self.retain):
+            for call, name, msl in prune.missing_builtin_calls(fn, self.provided_builtins, self.retain,
+                                                               reach.global_names):
                 if usr in reach.reached:
                     refused.append((fn.spelling == name, call, name, msl, fn))
                 dropped.add(usr)
@@ -3141,9 +3142,14 @@ class _Rewriter:
             return tokens[idx + 1].extent.start.offset if idx + 1 < len(tokens) else None
         i = 0
         if tokens and tokens[0].spelling == "template":
-            depth = 0
+            depth = parens = 0
             for j, t in enumerate(tokens):
-                if t.spelling == "<":
+                if t.spelling in ("(", ")"):
+                    # `(sizeof(U) > sizeof(T))` in a default argument compares
+                    parens += 1 if t.spelling == "(" else -1
+                elif parens:
+                    continue
+                elif t.spelling == "<":
                     depth += 1
                 elif t.spelling in (">", ">>"):
                     # `class _TopoT = YsuTopo<>>` closes two lists in one token
@@ -3719,6 +3725,10 @@ class _Rewriter:
                 # CamState::abs_args = descriptors + worker*41): the table type
                 target = c.type.get_canonical().get_pointee().get_pointee()
                 tspace = "const device" if target.is_const_qualified() else "device"
+                if "type-parameter-" in target.spelling:
+                    # a class template's `T* const* grad_inputs` (woof.ad's RevSweepGuard):
+                    # the written type keeps the parameter's name, as for a table parameter
+                    target = c.type.get_pointee().get_pointee()
                 elem = self._spell_type(target, drop_const=True)
                 toks = list(c.get_tokens())
                 name = next((t for t in toks if t.spelling == c.spelling), None)
@@ -4159,7 +4169,12 @@ class _Rewriter:
                 children = list(node.get_children())
                 if len(children) == 1 and _is_double(children[0].type) and not _is_double(node.type):
                     target = _canonical(node.type).replace("const ", "").strip()
-                    if target and target not in ("void",) and node.type.kind.name not in ("RECORD", "ELABORATED"):
+                    sugared = node.type.kind.name == "ELABORATED" and self.retain \
+                        and node.type.get_canonical().kind.name != "RECORD"
+                    # a typedef's name (`ad_scalar_t`, f32s in a unit that keeps subnormals):
+                    # f64 converts to f32s only explicitly
+                    if target and target not in ("void",) and (node.type.kind.name not in ("RECORD", "ELABORATED")
+                                                               or sugared):
                         s, e = self.span(children[0])
                         if s < e:
                             spelled = self._spell_type(node.type, drop_const=True)
@@ -5637,7 +5652,9 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     text = hoist_block_prototypes(text)
     tu = parse(text)
     from woof.backend.translate.prune import provided
-    have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=True, f64=f64))
+    # what every such unit's prelude defines: f32s.h's overloads come with the IEEE helpers
+    # only where the translation turns out to use them
+    have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
                        macros=_integer_macros(source, defines), provided_builtins=have).run()
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,

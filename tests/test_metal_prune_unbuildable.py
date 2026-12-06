@@ -130,3 +130,33 @@ def test_pruning_never_removes_a_function_a_kernel_reaches(monkeypatch, name, pa
     if stem is None:
         # the twin's binary64 wrappers Metal lacks (p_sinh(double), ...) are what goes
         assert "p_sinh" in seen["pruned"].values()
+
+
+def test_an_unreached_double_atomic_and_global_dependent_call_are_dropped(monkeypatch):
+    # woof.ad's ad_atomic_add(double*, double) beside the float one, and RevWide<T>'s
+    # `::sinh(x.v)`: Metal has no binary64 atomicAdd, and no global sinh in a unit that
+    # flushes, so neither builds; no kernel reaches them
+    from woof.backend.translate import translate
+    seen = _capture(monkeypatch)
+    src = r'''
+__device__ void add_f(float* a, float v) { atomicAdd(a, v); }
+__device__ void add_d(double* a, double v) { atomicAdd(a, v); }
+namespace w { template <class T> struct Wide { T v; };
+template <class T> __device__ Wide<T> sinh(const Wide<T>& x) { return Wide<T>{::sinh(x.v)}; } }
+extern "C" __global__ void prune_a(float* y) { add_f(y, 1.0f); }
+'''
+    msl = translate(src, unit="prune_a").msl
+    assert sorted(seen["pruned"].values()) == ["add_d", "sinh"]
+    body = msl.split("// ---- translated unit: prune_a", 1)[1]
+    assert "add_d" not in body and "::sinh" not in body and "add_f" in body
+
+
+def test_a_reached_double_atomic_is_refused_by_name():
+    from woof.backend.translate import TranslationError, translate
+    src = r'''
+__device__ void add_d(double* a, double v) { atomicAdd(a, v); }
+extern "C" __global__ void prune_ad(double* y) { add_d(y, 1.0); }
+'''
+    with pytest.raises(TranslationError, match=r"atomicAdd\(f64\) has no Metal implementation, "
+                                               r"and 'add_d', which calls it, is reached from a kernel"):
+        translate(src, unit="prune_ad")

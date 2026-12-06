@@ -23,7 +23,8 @@ _FUNCTIONS = ("FUNCTION_DECL", "CXX_METHOD", "FUNCTION_TEMPLATE", "CONSTRUCTOR",
               "DESTRUCTOR")
 
 #: a prelude definition: `<type> name(<first parameter type> ...`
-_DEFINED = re.compile(r"\b(?:inline|static)\b[^;{()]*?\b([A-Za-z_]\w*)\s*\(\s*(?:const\s+)?([A-Za-z_]\w*)")
+_DEFINED = re.compile(r"\b(?:inline|static)\b[^;{()]*?\b([A-Za-z_]\w*)\s*\(\s*(?:const\s+)?"
+                      r"(?:(?:device|thread|threadgroup|constant|AS)\s+)?(?:const\s+)?([A-Za-z_]\w*)")
 
 
 _CONCRETE = frozenset({"float", "f32s", "f64", "half", "int", "uint", "long", "ulong", "short", "ushort",
@@ -38,23 +39,33 @@ _MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^)]*)\)((?:[^\
 def _expanded(text: str) -> str:
     """The definitions the prelude's function-like macros generate
     (``WOOF_F32S_VENDOR1(exp)``: ``static inline f32s expf(f32s a)``), each
-    invocation's body with its arguments substituted (``##`` pasted)."""
-    out = []
+    invocation outside a ``#define`` with its arguments substituted (``##``
+    pasted), and the invocations those expand to, in turn."""
+    macros, bodies = [], []
     for m in _MACRO.finditer(text):
-        name, params = m.group(1), [p.strip() for p in m.group(2).split(",") if p.strip()]
-        body = m.group(3).replace("\\\n", " ")
-        if not params or not _DEFINED.search(body.replace("##", "")):
-            continue
-        for call in re.finditer(rf"(?<![\w#])\b{name}\(([^()]*)\)", text):
-            if text[:call.start()].rsplit("\n", 1)[-1].lstrip().startswith("#"):
-                continue        # the #define itself, or another macro's body
-            args = [a.strip() for a in call.group(1).split(",")]
-            if len(args) != len(params):
-                continue
-            sub = body
-            for p, a in zip(params, args):
-                sub = re.sub(rf"\b{p}\b", a, sub)
-            out.append(sub.replace(" ## ", "").replace("##", ""))
+        params = [p.strip() for p in m.group(2).split(",") if p.strip()]
+        bodies.append((m.start(), m.end()))
+        if params:
+            macros.append((m.group(1), params, m.group(3).replace("\\\n", " ")))
+    plain = list(text)
+    for a, b in bodies:
+        plain[a:b] = " " * (b - a)
+    pending, out = "".join(plain), []
+    for _ in range(4):
+        made = []
+        for name, params, body in macros:
+            for call in re.finditer(rf"(?<![\w#])\b{name}\(([^()]*)\)", pending):
+                args = [a.strip() for a in call.group(1).split(",")]
+                if len(args) != len(params):
+                    continue
+                sub = body
+                for p, a in zip(params, args):
+                    sub = re.sub(rf"\b{p}\b", a, sub)
+                made.append(sub.replace(" ## ", "").replace("##", ""))
+        if not made:
+            break
+        out += made
+        pending = "\n".join(made)
     return "\n".join(out)
 
 
@@ -116,6 +127,10 @@ class Reach:
             if k in ("LINKAGE_SPEC", "NAMESPACE", "STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE",
                      "CLASS_TEMPLATE_PARTIAL_SPECIALIZATION", "UNION_DECL"):
                 stack.extend(c.get_children())
+        #: names with a definition at global scope (``::name`` finds one)
+        self.global_names = {c.spelling.split("<", 1)[0] for c in self.defs.values()
+                             if c.semantic_parent is not None
+                             and c.semantic_parent.kind.name in ("TRANSLATION_UNIT", "LINKAGE_SPEC")}
         #: usr -> what it may call (reach); usr -> the definitions its resolved calls name
         self.calls, self.exact = {}, {}
         for usr, c in self.defs.items():
@@ -173,13 +188,32 @@ class Reach:
         return seen
 
 
-def missing_builtin_calls(fn, have: set, retain: bool):
+def _first_param_type(t) -> str:
+    """float or double for a float/double parameter, or a pointer to one
+    (``atomicAdd(double*, double)``); else the canonical spelling."""
+    c = t.get_canonical()
+    if c.kind.name == "POINTER":
+        c = c.get_pointee().get_canonical()
+    return c.spelling.replace("const ", "").replace("volatile ", "").strip()
+
+
+def missing_builtin_calls(fn, have: set, retain: bool, global_defs=frozenset()):
     """The calls in ``fn`` to a math builtin (declared, never defined in the
-    unit) taking a float or double that the prelude does not define: (call,
-    name, MSL type).  A float argument with an unqualified call to a name
-    without the C ``f`` suffix finds Metal's own overload (metal::sinh)."""
+    unit) taking a float or double (or a pointer to one) that the prelude
+    does not define: (call, name, MSL type).  A float argument with an
+    unqualified call to a name without the C ``f`` suffix finds Metal's own
+    overload (metal::sinh).  In a template, a dependent call qualified to the
+    global namespace (``::sinh(x.v)``) needs a global function of that name
+    when the template is parsed: none in the prelude or the unit
+    (``global_defs``) is one Metal cannot build."""
     for n in fn.walk_preorder():
-        if n.kind.name != "CALL_EXPR" or n.referenced is None:
+        if n.kind.name != "CALL_EXPR":
+            continue
+        if n.referenced is None:
+            toks = [t.spelling for t in list(n.get_tokens())[:3]]
+            if len(toks) == 3 and toks[0] == "::" and toks[2] == "(" and toks[1] not in have \
+                    and toks[1] not in global_defs and re.fullmatch(r"[a-z]\w*", toks[1]):
+                yield n, toks[1], "dependent"
             continue
         ref = n.referenced
         if ref.kind.name != "FUNCTION_DECL" or ref.get_definition() is not None:
@@ -187,9 +221,9 @@ def missing_builtin_calls(fn, have: set, retain: bool):
         args = list(n.get_arguments())
         if not args:
             continue
-        canon = args[0].type.get_canonical().spelling.replace("const ", "").strip()
+        canon = _first_param_type(args[0].type)
         params = [p for p in ref.get_children() if p.kind.name == "PARM_DECL"]
-        ptype = params[0].type.get_canonical().spelling.replace("const ", "").strip() if params else canon
+        ptype = _first_param_type(params[0].type) if params else canon
         if ptype not in ("float", "double"):
             continue
         name = ref.spelling

@@ -176,3 +176,40 @@ def test_a_pointer_array_field_holding_thread_pointers_runs(cp):
     out = cp.zeros(8, dtype=cp.float32)
     cp.RawKernel(_POINTER_ARRAY_FIELD, "pointer_array_field")((1,), (8,), (cp.asarray(x), out))
     assert cp.asnumpy(out).tolist() == (3.0 * x).tolist()
+
+
+_AD_HEADER_CONSTRUCTS = r'''
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+template <class T> struct is_arith { static const bool value = true; };
+template <class T> struct D {
+    T v;
+    template <typename U, typename = typename enable_if<is_arith<U>::value && (sizeof(U) > sizeof(T))>::type>
+    __device__ operator D<U>() const { return D<U>{static_cast<U>(v)}; }
+    template <typename U, typename = typename enable_if<is_arith<U>::value && (sizeof(U) > sizeof(T))>::type>
+    __device__ D<U> widen() const { return D<U>{static_cast<U>(v)}; }
+};
+template <class T> struct Guard { T* const* grad_inputs; int n; };
+template <class T> __device__ T first(const Guard<T>& g) { return g.grad_inputs ? g.grad_inputs[0][0] : T(0); }
+using scalar_t = float;
+template <typename A, typename = typename enable_if<is_arith<A>::value>::type>
+__device__ scalar_t root(A x) { if constexpr (sizeof(scalar_t) == 8) return ::sqrt((double)x); else return ::sqrtf((float)x); }
+extern "C" __global__ void ad_header_constructs(float* const* tab, float* out) {
+    D<float> d{out[threadIdx.x]};
+    Guard<float> g{tab, 1};
+    out[threadIdx.x] = (float)d.widen<double>().v + first(g) + root(out[threadIdx.x]);
+}
+'''
+
+
+def test_woof_ad_header_constructs_translate():
+    # the attribute goes after a template parameter list whose default compares
+    # sizes in parentheses; a class template's `T* const*` field keeps T in its table
+    # type; f64 returned through a typedef of float is converted explicitly (f32s)
+    from woof.backend.translate import translate
+    msl = translate(_AD_HEADER_CONSTRUCTS, unit="ad_header_constructs", retain_subnormals=True).msl
+    body = msl.split("// ---- translated unit: ad_header_constructs", 1)[1]
+    assert "(sizeof(U) > sizeof(T))>::type>" in body
+    assert "__attribute__((always_inline)) D<U> widen() const" in body
+    assert "type-parameter" not in body and "__woof_addr_table<device T*> grad_inputs" in body
+    assert "return ((scalar_t)(::sqrt((f64)x)));" in body
