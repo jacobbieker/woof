@@ -31,11 +31,39 @@ _CONCRETE = frozenset({"float", "f32s", "f64", "half", "int", "uint", "long", "u
                        "threadgroup", "void"})
 
 
+#: a function-like macro: name, parameters, body (continuation lines joined)
+_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)", re.M)
+
+
+def _expanded(text: str) -> str:
+    """The definitions the prelude's function-like macros generate
+    (``WOOF_F32S_VENDOR1(exp)``: ``static inline f32s expf(f32s a)``), each
+    invocation's body with its arguments substituted (``##`` pasted)."""
+    out = []
+    for m in _MACRO.finditer(text):
+        name, params = m.group(1), [p.strip() for p in m.group(2).split(",") if p.strip()]
+        body = m.group(3).replace("\\\n", " ")
+        if not params or not _DEFINED.search(body.replace("##", "")):
+            continue
+        for call in re.finditer(rf"(?<![\w#])\b{name}\(([^()]*)\)", text):
+            if text[:call.start()].rsplit("\n", 1)[-1].lstrip().startswith("#"):
+                continue        # the #define itself, or another macro's body
+            args = [a.strip() for a in call.group(1).split(",")]
+            if len(args) != len(params):
+                continue
+            sub = body
+            for p, a in zip(params, args):
+                sub = re.sub(rf"\b{p}\b", a, sub)
+            out.append(sub.replace(" ## ", "").replace("##", ""))
+    return "\n".join(out)
+
+
 def provided(prelude_text: str) -> dict:
     """name -> the first parameter types of the prelude's functions of that
-    name (``*``: a macro, or a template's own parameter: any type)."""
+    name (``*``: a macro, or a template's own parameter: any type), with the
+    definitions its function-like macros generate."""
     out = {}
-    for m in _DEFINED.finditer(prelude_text):
+    for m in _DEFINED.finditer(prelude_text + "\n" + _expanded(prelude_text)):
         t = m.group(2)
         out.setdefault(m.group(1), set()).add(t if t in _CONCRETE else "*")
     for m in re.finditer(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)", prelude_text, re.M):

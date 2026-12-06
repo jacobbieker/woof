@@ -55,6 +55,20 @@ def test_reached_function_calling_a_missing_builtin_is_refused_by_name():
         translate(src, unit="prune_r")
 
 
+def test_a_builtin_a_prelude_macro_defines_is_not_missing(monkeypatch):
+    # f32s.h defines expf(f32s), logf(f32s), ... through WOOF_F32S_VENDOR1(exp); a unit that
+    # keeps subnormals calls them on f32s
+    from woof.backend.translate import translate
+    seen = _capture(monkeypatch)
+    src = r'''
+__device__ float lg(float x) { return ::logf(x) + ::expf(x) + ::log10f(x) + ::tanhf(x); }
+extern "C" __global__ void prune_m(const float* x, float* y) { y[threadIdx.x] = lg(x[threadIdx.x]); }
+'''
+    msl = translate(src, unit="prune_m", retain_subnormals=True).msl
+    assert seen["pruned"] == {}
+    assert "f32s lg(f32s x)" in msl
+
+
 def test_a_call_a_template_leaves_unresolved_counts_as_reached():
     # the kernel reaches Col<N>::diag only through a dependent member call
     # (RRFS MYNN's MynnColumn<N>): diag is reached, so it is refused, not dropped
