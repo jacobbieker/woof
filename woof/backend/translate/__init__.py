@@ -764,9 +764,10 @@ class _Rewriter:
         """An explicit specialization whose arguments name the same MSL type as
         an earlier one's (woof.ad's ``is_arith<long>`` and ``is_arith<long long>``:
         both are ``long`` in MSL, ``unsigned long`` and ``unsigned long long`` both
-        ``ulong``) would define it twice: the later one goes."""
+        ``ulong``) would define it twice: the later one goes when its body is the
+        same, and is refused by name when not."""
         same = {"LONGLONG": "LONG", "ULONGLONG": "ULONG"}
-        seen = set()
+        seen = {}
         stack = list(top)
         while stack:
             c = stack.pop(0)
@@ -790,7 +791,13 @@ class _Rewriter:
             if args is None:
                 args = [c.type.get_canonical().spelling]
             key = (c.semantic_parent.get_usr() if c.semantic_parent else "", c.spelling.split("<", 1)[0], tuple(args))
+            s0, e0 = self.span(c)
+            text = self.data[s0:e0]
+            body = re.sub(rb"\s+", b" ", text[text.find(b"{"):]) if b"{" in text else text
             if key in seen:
+                if seen[key] != body:
+                    self.refuse(c, f"{c.spelling} and an earlier specialization name the same Metal type "
+                                   "with different members")
                 start, end = self.span(c)
                 # the declaration's `template <>` and its closing `;`
                 head = self.data.rfind(b"template", 0, start)
@@ -800,7 +807,7 @@ class _Rewriter:
                     end += 1
                 self.edits.delete(start, end)
             else:
-                seen.add(key)
+                seen[key] = body
 
     def _prune_unbuildable(self, top):
         """Drop the functions no kernel reaches that call a math builtin the

@@ -481,9 +481,11 @@ class SpaceAnalysis:
         # Functions no kernel reaches still have to compile: give them the
         # all-device instance and follow their calls too.
         self._instance = None
+        pruned = getattr(self.rw, "pruned", {})
         for usr, info in list(self.functions.items()):
-            if usr not in self.instances:
-                # pointers default to buffers; references to objects (locals)
+            if usr not in self.instances and usr not in pruned:
+                # pointers default to buffers; references to objects (locals); a function
+                # the translation drops (prune.py) is not compiled, so not analysed
                 spaces = tuple(self._assumed_slot_space(info, parm, ind) for _, parm, ind in info.slots)
                 self._assumed.add((usr, spaces))
                 self.request(info, spaces, None)
@@ -1422,7 +1424,10 @@ class SpaceAnalysis:
                 # a defaulted argument: the callee's own default (nullptr)
                 spaces.append(THREAD if ind == "ref" else DEVICE)
                 continue
-            s = self.space(args[index], env, lvalue=(ind == "ref"))
+            if ind == "ptr" and _is_this(args[index]):
+                s = THREAD      # f(this): the method's own copy; a copy for another space: _this_arguments
+            else:
+                s = self.space(args[index], env, lvalue=(ind == "ref"))
             if ind == "ref" and s in (None, NULL):
                 s = THREAD  # a temporary (a literal, an rvalue) bound to a const reference
             if s is None and ind != "ref":
@@ -1521,8 +1526,6 @@ class SpaceAnalysis:
             return NULL
         if kind == "STRING_LITERAL":
             return CONSTANT     # program-scope data, as Metal places a string literal
-        if kind == "CXX_THIS_EXPR":
-            return THREAD       # the method's own copy; a copy for another space: _this_arguments
         if kind == "DECL_REF_EXPR":
             d = e.referenced
             if d is None:
@@ -1530,8 +1533,9 @@ class SpaceAnalysis:
             usr = d.get_usr()
             if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.generic_name(d.type) \
                     and d.semantic_parent is not None and d.semantic_parent.kind.name in (
-                        "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR"):
-                # a space-generic struct local is a thread object; env holds the space of
+                        "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR") \
+                    and not any(c.kind == K.ANNOTATE_ATTR and c.spelling == "woof_shared" for c in d.get_children()):
+                # a space-generic struct local (not __shared__) is a thread object; env holds the space of
                 # its data (woof.ad's `RevTape<T> _ad_tape(...)` and `&_ad_tape`)
                 return THREAD
             if usr in env:

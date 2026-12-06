@@ -160,3 +160,29 @@ extern "C" __global__ void prune_ad(double* y) { add_d(y, 1.0); }
     with pytest.raises(TranslationError, match=r"atomicAdd\(f64\) has no Metal implementation, "
                                                r"and 'add_d', which calls it, is reached from a kernel"):
         translate(src, unit="prune_ad")
+
+
+def test_a_reached_builtin_call_does_not_reach_definitions_of_its_name(monkeypatch):
+    # the kernel calls the float builtin sinh (metal::sinh); RevWide<T>'s sinh beside it,
+    # which no kernel calls, is still dropped
+    from woof.backend.translate import translate
+    seen = _capture(monkeypatch)
+    src = r'''
+namespace w { template <class T> struct Wide { T v; };
+template <class T> __device__ Wide<T> sinh(const Wide<T>& x) { return Wide<T>{::sinh(x.v)}; } }
+extern "C" __global__ void prune_b(float* y) { y[threadIdx.x] = sinh(y[threadIdx.x]); }
+'''
+    msl = translate(src, unit="prune_b").msl
+    assert sorted(seen["pruned"].values()) == ["sinh"]
+    assert "::sinh" not in msl.split("// ---- translated unit: prune_b", 1)[1]
+
+
+def test_a_reached_function_template_specialization_is_refused():
+    from woof.backend.translate import TranslationError, translate
+    src = r'''
+template <class T> __device__ T sh(T x) { return ::sinh(x); }
+extern "C" __global__ void prune_s(double* y) { y[threadIdx.x] = sh<double>(y[threadIdx.x]); }
+'''
+    with pytest.raises(TranslationError, match=r"sinh\(dependent\) has no Metal implementation, "
+                                               r"and 'sh', which calls it, is reached from a kernel"):
+        translate(src, unit="prune_s")

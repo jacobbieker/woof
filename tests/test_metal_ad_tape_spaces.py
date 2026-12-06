@@ -75,8 +75,10 @@ def test_tape_translates_without_space_generic_structs():
     assert "RevVar<T, " not in msl and "RevTape<T, " not in msl
 
 
-def test_operator_reading_a_global_is_refused_by_name():
-    from woof.backend.translate import TranslationError, translate
+def test_operator_reading_a_global_becomes_a_named_function():
+    # Metal passes a module global and the thread position as parameters, which an
+    # operator spelled as an operator cannot take: it is called as a named function
+    from woof.backend.translate import translate
     src = r'''
 struct Ctx { float* log; };
 __device__ Ctx g_ctx;
@@ -92,8 +94,8 @@ extern "C" __global__ void opglob(const float* x, float* y, float* log) {
     y[threadIdx.x] = a.v;
 }
 '''
-    with pytest.raises(TranslationError, match="an operator call has no argument list to carry them"):
-        translate(src, unit="opglob")
+    msl = translate(src, unit="opglob").msl
+    assert "(a ).__woof_op_add_assign(__woof_tid, __woof_bid, __woof_bdim, __woof_gdim, __woof_g_0,  AV(1.0f));" in msl
 
 
 def test_pre_include_is_included_ahead_of_the_unit():

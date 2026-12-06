@@ -17,6 +17,7 @@ compile with an undeclared name; it never changes a result.
 
 from __future__ import annotations
 
+import functools
 import re
 
 _FUNCTIONS = ("FUNCTION_DECL", "CXX_METHOD", "FUNCTION_TEMPLATE", "CONSTRUCTOR", "CONVERSION_FUNCTION",
@@ -69,6 +70,7 @@ def _expanded(text: str) -> str:
     return "\n".join(out)
 
 
+@functools.lru_cache(maxsize=16)
 def provided(prelude_text: str) -> dict:
     """name -> the first parameter types of the prelude's functions of that
     name (``*``: a macro, or a template's own parameter: any type), with the
@@ -143,10 +145,21 @@ class Reach:
         for d in (ref, ref.get_definition(), ref.canonical):
             if d is not None and d.get_usr() in self.defs:
                 return {d.get_usr()}
-        if ref.kind.name in _FUNCTIONS:
+        if ref.kind.name in _FUNCTIONS and not self._builtin(ref):
             # a template's specialization: its pattern, by name
             return set(self.by_name.get(_base_name(ref.spelling), ()))
         return set()
+
+    @staticmethod
+    def _builtin(ref) -> bool:
+        """A global function declared, never defined, and no template's
+        specialization (``sinh``, ``atomicAdd``): no definition of that
+        name is reached through it."""
+        if ref.kind.name != "FUNCTION_DECL" or ref.get_definition() is not None:
+            return False
+        if ref.semantic_parent is None or ref.semantic_parent.kind.name not in ("TRANSLATION_UNIT", "LINKAGE_SPEC"):
+            return False
+        return "<" not in ref.displayname.split("(", 1)[0]
 
     def _exact(self, ref):
         for d in (ref, ref.get_definition(), ref.canonical):
@@ -228,8 +241,8 @@ def missing_builtin_calls(fn, have: set, retain: bool, global_defs=frozenset()):
             continue
         name = ref.spelling
         msl = "f64" if ptype == "double" else ("f32s" if retain else "float")
-        if _has(have, name, msl):
-            continue
+        if _has(have, name, msl) or (msl == "f32s" and _has(have, name, "float")):
+            continue                # (a retain unit keeps some floats float: _keep_float_ranges)
         if ptype == "float" and not name.endswith("f") \
                 and not any(t.spelling == "::" for t in list(n.get_tokens())[:2]):
             continue                # metal::name
