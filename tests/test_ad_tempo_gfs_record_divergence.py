@@ -81,8 +81,18 @@ for c in range(ncol):
     one = {k: cp.ascontiguousarray(cp.asarray(v[:, c:c + 1])) for k, v in host.items()}
     y1 = cp.asnumpy(tw.record(one, ctx, np.arange(1, dtype=np.int32), keep=False)["yout"])
     assert np.array_equal(y1[:, 0], y_all[:, c]), c
+# a tile whose columns never diverge (eight copies of one column) records the same words in the old 32-wide launch
+same = {k: cp.ascontiguousarray(cp.asarray(np.repeat(v[:, :1], ncol, 1))) for k, v in host.items()}
+y_one = cp.asnumpy(tw.record(same, ctx, np.arange(ncol, dtype=np.int32), keep=False)["yout"])
+R.AD_RECORD_BLOCK = 32
+y_wide = cp.asnumpy(tw.record(same, ctx, np.arange(ncol, dtype=np.int32), keep=False)["yout"])
+R.AD_RECORD_BLOCK = 1
+assert np.array_equal(y_one, y_wide)
+assert np.array_equal(y_one[:, 0], y_all[:, 0])
 cp.cuda.Device().synchronize()
-print("RECORD_OK", ncol)
+props = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
+print("RECORD_OK", ncol, props["name"].decode(), "sm_%d%d" % (props["major"], props["minor"]),
+      "nvrtc", cp.cuda.nvrtc.getVersion())
 '''
 
 
@@ -102,3 +112,5 @@ def test_diverging_columns_record_in_one_launch():
     tail = (r.stdout + r.stderr)[-4000:]
     assert "ILLEGAL_ADDRESS" not in tail and "IllegalAddress" not in tail, tail
     assert r.returncode == 0 and "RECORD_OK 8" in r.stdout, tail
+    # the fault was seen on sm_86 with NVRTC 13.4; say which card and compiler this pass ran on
+    print(r.stdout.strip().splitlines()[-1])
