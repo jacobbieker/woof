@@ -137,7 +137,7 @@ class Storage:
     filled array can be one scalar with stride 0), and a kernel bound to
     such a buffer would read and write past the one element it holds."""
 
-    __slots__ = ("arr", "dtype", "_aliases", "_alias_of", "_memory", "_address", "__weakref__")
+    __slots__ = ("arr", "dtype", "_aliases", "_alias_of", "_memory", "_address", "_root", "__weakref__")
 
     def __init__(self, arr, dtype: np.dtype, *, fresh: bool = False, ready: bool = False):
         """``fresh``: ``arr`` is a newly computed value no other array holds
@@ -161,6 +161,7 @@ class Storage:
         self._alias_of = None         # the storage this one reinterprets (alias)
         self._memory = None
         self._address = None
+        self._root = None             # weak reference to the array over its whole buffer (ndarray.base)
         _count_allocation(self)
         if MEMORY_HOOKS:
             # cupy.cuda.MemoryHook: a new storage is a device allocation
@@ -176,6 +177,12 @@ class Storage:
     @property
     def nbytes(self) -> int:
         return int(self.arr.size) * self.dtype.itemsize
+
+    def _live_root(self):
+        """The root array (ndarray.base) if it is alive and still over this storage (a deep copy shares
+        the weak reference, not the array), else None."""
+        root = None if self._root is None else self._root()
+        return root if root is not None and root._st is self else None
 
     def rebind(self, arr):
         """A new value for a storage nobody can address yet (creation)."""
@@ -555,6 +562,11 @@ class ndarray:
         self.shape = shape
         self.strides = _strides if _strides is not None else _contiguous_strides(shape, dtype.itemsize)
         self._offset = int(_offset)
+        # ``base``: one root array per storage, the array over the whole buffer in its element dtype (the
+        # first such array made, or a stand-in made when a view asks); every other array has it as its base
+        self._base = None
+        if self._covers(_storage) and _storage._live_root() is None:
+            _storage._root = weakref.ref(self)
 
     # ---------------------------------------------------------- properties
     @property
@@ -579,7 +591,41 @@ class ndarray:
 
     @property
     def base(self):
-        return None
+        """CuPy's ``base``, by buffer: None for the storage's root (the array over its whole buffer in its
+        element dtype), the root for every other array over it -- a stand-in over the whole buffer if none
+        is alive, held by the view as CuPy's view holds its base.  Two arrays over one buffer therefore
+        always reach the same root (woof's regional adjoint keys gradients by it).  Unlike CuPy, an array
+        over ``memptr=`` part of a buffer reaches the buffer's root too, not None."""
+        st = self._st
+        root = st._live_root()
+        if root is self:
+            return None
+        if root is None:
+            if self._covers(st):
+                st._root = weakref.ref(self)
+                return None
+            root = ndarray((st.nbytes // st.dtype.itemsize,), st.dtype, _storage=st)
+        self._base = root
+        return root
+
+    def _covers(self, st) -> bool:
+        return (self._offset == 0 and storage_dtype(self.dtype) == st.dtype and self.nbytes == st.nbytes
+                and self.is_c_contiguous())
+
+    def _set_shape_and_strides(self, shape, strides, update_c_contiguity=True, update_f_contiguity=True):
+        """CuPy's in-place rewrite of a view's metadata (the memory and offset kept; the facade derives
+        its contiguity flags from shape and strides, so the update flags need no action)."""
+        shape = _normalize_shape(shape)
+        strides = tuple(int(x) for x in strides)
+        if len(shape) != len(strides):
+            raise ValueError(f"shape {shape} and strides {strides} differ in length")
+        if all(shape):
+            lo = self._offset + sum((n - 1) * s for n, s in zip(shape, strides) if s < 0)
+            hi = self._offset + sum((n - 1) * s for n, s in zip(shape, strides) if s > 0) + self.itemsize
+            if lo < 0 or hi > self._st.nbytes:
+                raise ValueError(f"shape {shape} with strides {strides} at byte {self._offset} reaches outside "
+                                 f"the {self._st.nbytes}-byte buffer")
+        self.shape, self.strides = shape, strides
 
     @property
     def data(self):

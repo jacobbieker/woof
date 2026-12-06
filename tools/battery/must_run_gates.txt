@@ -238,6 +238,7 @@ tests/test_metal_conditional_common_type.py  needs the mlx package (an Apple-sil
 tests/test_metal_r2_translation.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (the hex R2 suite on Metal).
 tests/test_metal_generic_view_args.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-2, space-generic view arguments).
 tests/test_metal_view_ctor_pointer.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-4, a view constructed over a returned pointer).
+tests/test_metal_facade_base.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (facade ndarray.base by buffer, the regional recorder's view roots).
 tests/test_metal_ad_tape_spaces.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-3, reverse-mode tape address spaces).
 tests/test_metal_hex_translation.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (c5bb90602).
 tests/test_metal_facade_hex.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (16a201877).
