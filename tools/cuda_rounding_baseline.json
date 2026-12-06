@@ -6023,7 +6023,7 @@
    },
    {
     "file": "woof/core/samf_ccpp.py",
-    "sha256": "a9d990552e8c4bfe9fe41ce761ca612b2ccfecc60257f367972c12c6e8d037c2"
+    "sha256": "46db60ee13129f0e581ddab69c44eac5e088d7c59438ecebab2ccdb22e8d1c83"
    },
    {
     "file": "woof/core/samf_shallow.py",
