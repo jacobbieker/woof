@@ -225,7 +225,8 @@ def test_a_store_into_an_input_view_does_not_compile(view, init):
     import cupy as cp
     from woof.ad.kernels import HEADER_DIR
     src = _WRITES_INPUT % (view, init)
-    with pytest.raises(Exception, match="no operator|operator=|const"):
+    # NVRTC: "no operator = matches"; the Metal translator's parse: "no viable overloaded '='"
+    with pytest.raises(Exception, match="no operator|operator=|overloaded '='|const"):
         cp.RawModule(code=src, options=("-std=c++17", f"-I{HEADER_DIR}", "-DAD_REAL=float")).compile()
 
 

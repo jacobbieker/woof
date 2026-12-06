@@ -464,6 +464,9 @@ static inline f32s remainderf(float a, f32s b) { return remainderf(f32s(a), b); 
 static inline long lroundf(f32s a) { return (long)roundf(a).v; }
 static inline long lrintf(f32s a) { return (long)rintf(a).v; }
 static inline long llroundf(f32s a) { return (long)roundf(a).v; }
+static inline long llrintf(f32s a) { return (long)rintf(a).v; }
+static inline long __float2ll_rz(f32s a) { return (long)a.v; }
+static inline long __float2ll_rn(f32s a) { return (long)metal::rint(a.v); }
 // Atomics: CUDA's atom.add.f32 flushes subnormal inputs and results even in
 // a --ftz=false unit (PTX ISA), as Metal's hardware float atomics do, so
 // f32s atomics are the hardware ones on the same words.

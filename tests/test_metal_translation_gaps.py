@@ -42,6 +42,31 @@
 * ``__sincosf`` (gfs_rrtmgp_fast's coszen), ``__sinf``, ``__cosf``,
   ``__tanf``, ``llrint`` and ``llrintf`` (the GFS v17 AD twins' Dual and
   RevVar overloads) had no declaration or Metal definition.
+* A template kernel named by a RawModule name expression (woof.ad's
+  ``ad::ad_deterministic_scatter_kernel<float>``) was never instantiated:
+  the facade dropped ``name_expressions``, so ``get_function`` found no
+  kernel.  Each expression is now an MSL explicit instantiation under a
+  host name, and ``get_function`` takes the expression.
+* woof.ad's reverse tape lives in a kernel's own storage, and the structs
+  pointing at it were typed ``device``: a field set only through a
+  constructor (``RevVar``'s ``tape``), a pointer argument of a dependent
+  member call (``tape->find_store(p, &i)``), pointer arithmetic a template
+  with an ``operator+`` in scope leaves unresolved (``base + i``), and a
+  ``T* const*`` field initialised from a local array of pointers
+  (``RevSweepGuard{&tape, grad_inputs}``).  A struct only ever declared as
+  a local (never a kernel parameter's pointee, a global, a by-value field
+  or a cast target) is now pointed at in thread memory, and such a field is
+  a thread pointer, not an address table.
+* An address kept as an integer in a template's struct (woof.ad's tape seeds
+  through ``*reinterpret_cast<const T*>(nd.leaf.global_idx)``) was cast to a
+  ``thread`` pointer: the dependent member access had no type, so the cast
+  took the local ``nd``'s space.  The field it names is an integer: the
+  cast is a device address.
+* In an ``--ftz=false`` unit a trait specialised for ``float`` is spelled
+  for ``f32s``, but a float literal is MSL's ``float``: ``Dual<f32s>(0.0f)``
+  found no constructor (the GFS v17 AD twins under GPUWM_WRF_EXACT=1).  A
+  ``float`` twin of such a trait reads the ``f32s`` one.  ``llrintf`` and
+  ``__float2ll_rn``/``_rz`` had no ``f32s`` overloads.
 """
 
 import importlib.util
@@ -419,3 +444,164 @@ def test_fast_trig_and_llrint(cp):
     # round half to even, as CUDA's default rounding mode
     assert cp.asnumpy(li).tolist() == np.rint(r).astype(np.int64).tolist()
     assert cp.asnumpy(lf).tolist() == np.rint(r.astype(np.float32)).astype(np.int64).tolist()
+
+
+_TEMPLATE_KERNEL = r'''
+namespace ns {
+template <typename T, int K>
+__global__ void scaled_copy(const T* x, T* const* outs, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) outs[0][i] = x[i] * (T)K;
+}
+}
+'''
+
+
+def test_template_kernel_named_by_expression(cp):
+    names = ("ns::scaled_copy<float, 2>", "ns::scaled_copy<int, 3>")
+    module = cp.RawModule(code=_TEMPLATE_KERNEL, options=("-std=c++17",), name_expressions=names)
+    for name, dtype, k in ((names[0], np.float32, 2), (names[1], np.int32, 3)):
+        x = cp.asarray(np.arange(40, dtype=dtype))
+        out = cp.zeros(40, dtype=dtype)
+        table = cp.asarray(np.array([out.data.ptr], dtype=np.uint64))
+        module.get_function(name)((1,), (64,), (x, table, np.int32(40)))
+        assert cp.asnumpy(out).tolist() == (np.arange(40, dtype=dtype) * k).tolist()
+
+
+def test_template_kernel_with_a_dependent_scalar_is_refused():
+    from woof.backend.translate import TranslationError, translate
+    source = ('template <typename T> __global__ void fill(T* x, T v, int n) '
+              '{ int i = threadIdx.x; if (i < n) x[i] = v; }')
+    with pytest.raises(TranslationError, match="depends on a template parameter"):
+        translate(source, unit="dependent_scalar", name_expressions=("fill<float>",))
+    with pytest.raises(TranslationError, match="names no kernel"):
+        translate(source, unit="unnamed", name_expressions=("other<float>",))
+
+
+_LOCAL_TAPE = r'''
+template <typename T> struct Tape;
+template <typename T> struct Var {
+    T v;
+    unsigned id;
+    Tape<T>* tape;
+    __device__ Var(T x, unsigned i, Tape<T>* t) : v(x), id(i), tape(t) {}
+};
+template <typename T> struct Tape {
+    T vals[8];
+    unsigned n;
+    __device__ Var<T> make(T x) { vals[n] = x; return Var<T>(x, n++, this); }
+    __device__ bool find(T x, unsigned* at) const {
+        for (unsigned i = 0; i < n; ++i) if (vals[i] == x) { *at = i; return true; }
+        return false;
+    }
+};
+template <typename T> struct Guard {
+    Tape<T>* tape;
+    T* const* outs;
+    unsigned at;
+    __device__ ~Guard() { for (unsigned i = 0; i < tape->n; ++i) outs[0][at * 4 + i] = tape->vals[i]; }
+};
+template <typename T> __device__ Var<T> operator+(const Var<T>& a, const Var<T>& b) {
+    return a.tape->make(a.v + b.v);
+}
+template <typename T> __device__ void put(T* p, T v) { *p = v; }
+template <typename T> __device__ void fill(T* base, unsigned i, T v) { put(base + i, v); put(base - i + 3, v); }
+template <typename T> __device__ T twice_total(const Var<T>& a) {
+    Var<T> b = a.tape->make(a.v * 2);
+    unsigned at = 0;
+    b.tape->find(b.v, &at);
+    return b.tape->vals[0] + b.tape->vals[at];
+}
+extern "C" __global__ void local_tape(const float* x, float* out, float* rows) {
+    Tape<float> tape;
+    tape.n = 0;
+    float* outs[1] = {rows};
+    Guard<float> g{&tape, outs, threadIdx.x};
+    Var<float> a = tape.make(x[threadIdx.x]);
+    float loc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    fill(loc, 1u, x[threadIdx.x]);
+    out[threadIdx.x] = twice_total(a) + loc[1] + loc[2];
+}
+'''
+
+
+def test_structs_pointing_at_a_kernel_local_tape(cp):
+    x = np.arange(1, 33, dtype=np.float32)
+    out, rows = cp.zeros(32, dtype=cp.float32), cp.zeros(128, dtype=cp.float32)
+    cp.RawKernel(_LOCAL_TAPE, "local_tape")((1,), (32,), (cp.asarray(x), out, rows))
+    assert cp.asnumpy(out).tolist() == (x + np.float32(2) * x + x + x).tolist()
+    want = np.zeros((32, 4), dtype=np.float32)
+    want[:, 0], want[:, 1] = x, np.float32(2) * x
+    assert cp.asnumpy(rows).tolist() == want.ravel().tolist()
+
+
+def test_local_tape_spaces_in_the_translation():
+    from woof.backend.translate import translate
+    msl = translate(_LOCAL_TAPE, unit="local_tape").msl.split("// ---- translated unit:", 1)[1]
+    assert "thread Tape<T>* tape;" in msl                     # set only by Var's constructor
+    assert "bool find(T x, thread unsigned* at)" in msl         # a dependent member call's argument
+    assert "void put(thread T* p, T v)" in msl                  # base + i, base - i + 3
+    assert "device T* const thread* outs;" in msl               # Guard{&tape, outs}: a local array
+    assert "__woof_addr_table" not in msl
+
+
+_ADDRESS_IN_TEMPLATE = r'''
+#include <stdint.h>
+template <typename T> struct Node {
+    unsigned p1;
+    union {
+        struct { T w0; T w1; } op;
+        struct { uint64_t global_idx; } leaf;
+    };
+};
+template <typename T> struct Book {
+    Node<T> nodes[4];
+    __device__ T read(unsigned i) const {
+        const Node<T> nd = nodes[i];
+        return *reinterpret_cast<const T*>(nd.leaf.global_idx);
+    }
+    __device__ void put(unsigned i, const T* p) { nodes[i].leaf.global_idx = reinterpret_cast<uint64_t>(p); }
+};
+extern "C" __global__ void address_in_template(const float* x, float* out) {
+    Book<float> b;
+    b.put(0, x + threadIdx.x);
+    out[threadIdx.x] = b.read(0);
+}
+'''
+
+
+def test_integer_address_in_a_template_struct_is_a_device_pointer(cp):
+    x = np.arange(1, 33, dtype=np.float32)
+    out = cp.zeros(32, dtype=cp.float32)
+    cp.RawKernel(_ADDRESS_IN_TEMPLATE, "address_in_template")((1,), (32,), (cp.asarray(x), out))
+    assert cp.asnumpy(out).tolist() == x.tolist()
+
+
+_FLOAT_TRAIT = r'''
+template <bool B, typename T = void> struct enable_if {};
+template <typename T> struct enable_if<true, T> { typedef T type; };
+template <typename T> struct is_arith { static constexpr bool value = false; };
+template <> struct is_arith<float> { static constexpr bool value = true; };
+template <> struct is_arith<int> { static constexpr bool value = true; };
+template <typename T> struct Dual {
+    T v, d;
+    template <typename U, typename = typename enable_if<is_arith<U>::value>::type>
+    __device__ Dual(U val) : v(static_cast<T>(val)), d(T(0)) {}
+};
+extern "C" __global__ void float_trait(const float* x, float* out, long long* r) {
+    Dual<float> a(0.5f);
+    Dual<float> b = Dual<float>(2);
+    out[threadIdx.x] = a.v + b.v + x[threadIdx.x];
+    r[threadIdx.x] = llrintf(x[threadIdx.x]) + __float2ll_rn(x[threadIdx.x]) * 10 + __float2ll_rz(x[threadIdx.x]) * 100;
+}
+'''
+
+
+def test_float_trait_and_integer_conversions_in_an_ftz_false_unit(cp):
+    x = np.array([0.5, 1.5, 2.5, -1.7] * 8, dtype=np.float32)
+    out, r = cp.zeros(32, dtype=cp.float32), cp.zeros(32, dtype=cp.int64)
+    module = cp.RawModule(code=_FLOAT_TRAIT, options=("--ftz=false",))
+    module.get_function("float_trait")((1,), (32,), (cp.asarray(x), out, r))
+    assert cp.asnumpy(out).tolist() == (np.float32(2.5) + x).tolist()
+    want = np.rint(x).astype(np.int64) * 11 + np.trunc(x).astype(np.int64) * 100
+    assert cp.asnumpy(r).tolist() == want.tolist()

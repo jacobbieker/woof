@@ -701,13 +701,12 @@ class using_allocator:
         return False
 def _compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu", name_expressions=None,
                          log_stream=None, cache_in_memory=False, jitify=False, method=None):
-    """CuPy's direct NVRTC call: a translated image and no name mapping.
+    """CuPy's direct NVRTC call: a translated image and no name mapping
+    (the loaded module's ``get_function`` takes each name expression).
     The unit is translated and its Metal library built here, so a unit that
     does not compile fails at this call, as it does under NVRTC; loading the
     image (``function.Module().load``) then finds the library built."""
-    if name_expressions:
-        raise AttributeError("NVRTC name expressions are not supported by woof's mlx backend")
-    image = translated_image(source, tuple(options or ()), filename)
+    image = translated_image(source, tuple(options or ()), filename, name_expressions)
     _FunctionModule().load(image)
     return image, None
 
@@ -717,7 +716,7 @@ def _compile_with_cache_cuda(source, options, arch=None, cache_dir=None, extra_s
                              log_stream=None, jitify=False, *args, **kwargs):
     """CuPy's cached compile behind every RawModule: the translated module."""
     module = _FunctionModule()
-    module.load(translated_image(source, tuple(options or ()), "kern.cu"))
+    module.load(translated_image(source, tuple(options or ()), "kern.cu", name_expressions))
     return module
 
 
@@ -819,7 +818,7 @@ nvrtc = types.SimpleNamespace(
 _MARK = b"// woof-metal-image "
 
 
-def translated_image(source: str, options: tuple, filename: str = "kern.cu") -> bytes:
+def translated_image(source: str, options: tuple, filename: str = "kern.cu", name_expressions=None) -> bytes:
     """What woof.nvrtc_ptx_cache.compile_using_nvrtc returns on a facade
     backend: PTX-looking (callers test ``startswith(b"//")``) and
     self-contained -- the source and options travel compressed inside it,
@@ -827,8 +826,10 @@ def translated_image(source: str, options: tuple, filename: str = "kern.cu") -> 
     import hashlib
     import json
     import zlib
-    payload = zlib.compress(json.dumps({"source": source, "options": list(options),
-                                        "filename": filename}).encode())
+    data = {"source": source, "options": list(options), "filename": filename}
+    if name_expressions:
+        data["name_expressions"] = [str(e) for e in name_expressions]
+    payload = zlib.compress(json.dumps(data).encode())
     digest = hashlib.sha256(payload).hexdigest()
     return _MARK + digest.encode() + b"\n" + payload
 
@@ -841,7 +842,8 @@ def _read_image(image: bytes):
         raise RuntimeError("the mlx backend loads only images from woof's compile route "
                            "(compiled PTX/cubin cannot run on Metal)")
     data = json.loads(zlib.decompress(payload))
-    return data["source"], tuple(data["options"]), data["filename"], head[len(_MARK):].decode()
+    return (data["source"], tuple(data["options"]), data["filename"], head[len(_MARK):].decode(),
+            tuple(data.get("name_expressions") or ()))
 
 
 class _FunctionModule:
@@ -853,9 +855,10 @@ class _FunctionModule:
     def load(self, image):
         if isinstance(image, str):
             image = image.encode()
-        source, options, filename, digest = _read_image(bytes(image))
+        source, options, filename, digest, names = _read_image(bytes(image))
         from woof.backend.metal.loader import load_unit
-        self._module = load_unit(filename.rsplit(".", 1)[0] + ":" + digest[:12], source, options=options)
+        self._module = load_unit(filename.rsplit(".", 1)[0] + ":" + digest[:12], source, options=options,
+                                 name_expressions=names)
 
     def load_file(self, path):
         with open(path, "rb") as f:
