@@ -446,6 +446,7 @@ class Edits:
         self.replacements: list[tuple[int, int, str]] = []
         self.inserts: list[tuple[int, int, str]] = []
         self.regions: list[tuple[int, int, object]] = []
+        self.deleted: list[tuple[int, int]] = []
 
     def replace(self, start: int, end: int, text: str):
         self.replacements.append((start, end, text))
@@ -459,6 +460,10 @@ class Edits:
 
     def region(self, start: int, end: int, callback):
         self.regions.append((start, end, callback))
+
+    def delete(self, start: int, end: int):
+        """Drop [start, end) and every edit inside it."""
+        self.deleted.append((start, end))
 
     @staticmethod
     def _drop_deleted(reps):
@@ -507,6 +512,16 @@ class Edits:
         return "".join(out)
 
     def apply(self) -> str:
+        if self.deleted:
+            def gone(s, e):
+                return any(ds <= s and e <= de for ds, de in self.deleted)
+            self.regions = [r for r in self.regions if not gone(r[0], r[1])]
+            self.replacements = [r for r in self.replacements if not gone(r[0], r[1])]
+            # an insertion at a deleted range's end belongs to what follows
+            self.inserts = [i for i in self.inserts
+                            if not any(ds <= i[0] < de for ds, de in self.deleted)]
+            self.replacements += [(ds, de, "") for ds, de in self.deleted]
+            self.deleted = []
         regions = sorted(self.regions, key=lambda r: (r[0], r[1]))
         for (s0, e0, _), (s1, e1, _) in zip(regions, regions[1:]):
             if s1 < e0:
@@ -632,7 +647,8 @@ def _binary32_of_decimal(text: str):
 
 
 class _Rewriter:
-    def __init__(self, text: str, tu, *, unit: str, retain_subnormals: bool = False, macros=None):
+    def __init__(self, text: str, tu, *, unit: str, retain_subnormals: bool = False, macros=None,
+                 provided_builtins=None):
         import clang.cindex as ci
         self.ci = ci
         self.text = text
@@ -640,6 +656,8 @@ class _Rewriter:
         self.tu = tu
         self.unit = unit
         self.retain = retain_subnormals
+        #: name -> first parameter types of the prelude's functions (prune.provided); None: no pruning
+        self.provided_builtins = provided_builtins
         #: the largest integer value each macro is #defined to in the unit as given
         self.macros = dict(macros or {})
         self.edits = Edits(self.data)
@@ -689,6 +707,7 @@ class _Rewriter:
         top = [c for c in self.tu.cursor.get_children() if self.main_file(c)]
         from woof.backend.translate.spaces import SpaceAnalysis
         self._kernel_cursors = self._kernels(top)
+        self._prune_unbuildable(top)
         self.generic_structs = self._space_generic_structs(top)
         self.spaces = SpaceAnalysis(self)
         # a field given constant (or threadgroup) data anywhere (the probe saw
@@ -713,6 +732,9 @@ class _Rewriter:
         self.table_field_stores(top)
         self.generic_constructions(top)
         self.rewrite_tokens()
+        for fn in self.pruned.values():
+            self.edits.delete(*self.span(fn))
+        self.merged_specializations(top)
         msl = self.edits.apply()
         # a wrapper opened on a source line that holds a directive (`do {`
         # before `#pragma unroll 1`): a directive starts its own line
@@ -738,6 +760,87 @@ class _Rewriter:
             **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init")}
                for g in self.module_globals.values()}})
 
+    def merged_specializations(self, top):
+        """An explicit specialization whose arguments name the same MSL type as
+        an earlier one's (woof.ad's ``is_arith<long>`` and ``is_arith<long long>``:
+        both are ``long`` in MSL, ``unsigned long`` and ``unsigned long long`` both
+        ``ulong``) would define it twice: the later one goes when its body is the
+        same, and is refused by name when not."""
+        same = {"LONGLONG": "LONG", "ULONGLONG": "ULONG"}
+        seen = {}
+        stack = list(top)
+        while stack:
+            c = stack.pop(0)
+            k = c.kind.name
+            if k in ("LINKAGE_SPEC", "NAMESPACE"):
+                stack[:0] = list(c.get_children())
+                continue
+            if k not in ("STRUCT_DECL", "CLASS_DECL") or not c.is_definition():
+                continue
+            n = c.type.get_num_template_arguments()
+            if n <= 0:
+                continue
+            args = []
+            for i in range(n):
+                t = c.type.get_template_argument_type(i).get_canonical()
+                if t.kind.name in ("INVALID", "RECORD", "ELABORATED", "UNEXPOSED", "POINTER", "ENUM",
+                                   "CONSTANTARRAY", "LVALUEREFERENCE", "RVALUEREFERENCE"):
+                    args = None         # a value, or a type named by more than its kind: as spelled
+                    break
+                args.append(same.get(t.kind.name, t.kind.name))
+            if args is None:
+                args = [c.type.get_canonical().spelling]
+            key = (c.semantic_parent.get_usr() if c.semantic_parent else "", c.spelling.split("<", 1)[0], tuple(args))
+            s0, e0 = self.span(c)
+            text = self.data[s0:e0]
+            body = re.sub(rb"\s+", b" ", text[text.find(b"{"):]) if b"{" in text else text
+            if key in seen:
+                if seen[key] != body:
+                    self.refuse(c, f"{c.spelling} and an earlier specialization name the same Metal type "
+                                   "with different members")
+                start, end = self.span(c)
+                # the declaration's `template <>` and its closing `;`
+                head = self.data.rfind(b"template", 0, start)
+                if head >= 0 and re.fullmatch(rb"template\s*<\s*>\s*", self.data[head:start]):
+                    start = head
+                if self.data[end:end + 1] == b";":
+                    end += 1
+                self.edits.delete(start, end)
+            else:
+                seen[key] = body
+
+    def _prune_unbuildable(self, top):
+        """Drop the functions no kernel reaches that call a math builtin the
+        prelude lacks (and the unreached functions calling those); refuse a
+        reached one by name (woof/backend/translate/prune.py)."""
+        from woof.backend.translate import prune
+        self.pruned = {}
+        if self.provided_builtins is None:
+            return
+        reach = prune.Reach(top, self._kernel_cursors)
+        dropped, refused = set(), []
+        for usr, fn in reach.defs.items():
+            for call, name, msl in prune.missing_builtin_calls(fn, self.provided_builtins, self.retain,
+                                                               reach.global_names):
+                if usr in reach.reached:
+                    refused.append((fn.spelling == name, call, name, msl, fn))
+                dropped.add(usr)
+        if refused:
+            # named by a function of its own name (p_log calling logf) before an overload of the builtin's
+            _, call, name, msl, fn = min(refused, key=lambda r: r[0])
+            self.refuse(call, f"{name}({msl}) has no Metal implementation, and "
+                              f"{fn.spelling!r}, which calls it, is reached from a kernel")
+        # an unreached function whose resolved call names a dropped one goes too (a template's
+        # dependent call is checked only where it is instantiated, which no kernel does)
+        changed = bool(dropped)
+        while changed:
+            changed = False
+            for usr, callees in reach.exact.items():
+                if usr not in dropped and usr not in reach.reached and callees & dropped:
+                    dropped.add(usr)
+                    changed = True
+        self.pruned = {usr: reach.defs[usr] for usr in dropped}
+
     def _space_generic_structs(self, top) -> set:
         """Structs whose pointer field is given pointers in two address
         spaces: a probe of the space analysis records every field's spaces
@@ -747,27 +850,43 @@ class _Rewriter:
         self.generic_structs = set()
         self._reference_field_seed = {}
         self._constant_fields = {}
-        self._probing_fields = True
-        try:
-            probe = self.spaces = SpaceAnalysis(self)
-            probe.collect(top)
-            probe.run(self._kernel_cursors)
-        except TranslationError:
-            return set()        # the real pass names what it cannot do
-        finally:
-            self._probing_fields = False
-            self.spaces = None
+        # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
+        # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
+        # reach into device memory, but the probe still sees the constructors' unbound parameters).
+        named = self._space_named_fields(top)
+        # Making a struct generic can give another struct's field two spaces: a pointer copied out of
+        # a generic struct's field has that struct's space, one per instance (woof.ad's RevWide takes
+        # the tape of a RevVar).  The probe runs again with the structs found so far generic, until
+        # no new struct is found.
+        generic, probe = set(), None
+        while True:
+            self.generic_structs = set(generic)
+            self._probing_fields = True
+            try:
+                attempt = self.spaces = SpaceAnalysis(self)
+                attempt.collect(top)
+                attempt.run(self._kernel_cursors)
+            except TranslationError:
+                if probe is None:
+                    self.generic_structs = set()
+                    return set()        # the real pass names what it cannot do
+                break                   # keep the last probe that ran through
+            finally:
+                self._probing_fields = False
+                self.spaces = None
+            probe = attempt
+            found = {key[0] for key, spaces in probe.field_spaces.items() if len(spaces) > 1 and key not in named}
+            grown = self._generic_companions(top, generic | found)
+            if grown <= generic:
+                break
+            generic = grown
+        self.generic_structs = set()
         self._constant_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
                                  if spaces in ({"constant"}, {"threadgroup"})}
         # A reference member's binding is recorded where its constructor runs, which the real pass may
         # reach after a function that reads through the member: the probe's whole-unit record seeds it.
         self._reference_field_seed = {key: set(spaces) for key, spaces in probe.ref_field_spaces.items()}
-        # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
-        # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
-        # reach into device memory, but the probe still sees the constructors' unbound parameters).
-        named = self._space_named_fields(top)
-        generic = {key[0] for key, spaces in probe.field_spaces.items() if len(spaces) > 1 and key not in named}
-        return self._generic_companions(top, generic)
+        return generic
 
     def _space_named_fields(self, top) -> set:
         """field_key of every pointer field annotated with an explicit address space."""
@@ -1249,6 +1368,8 @@ class _Rewriter:
                     at = self.generic_type_close(list(stmt.get_tokens()), name)
                     if at is None:
                         at = self._spell_out_generic_alias(stmt, n, name)
+                    if at is None and any(t.spelling == "auto" for t in stmt.get_tokens()):
+                        continue        # `auto v = s + k;`: the type comes with its space (woof.ad's mx + k)
                     if at is None:
                         self.refuse(n, f"cannot place the address space of {name!r} local {n.spelling!r}")
                     site = self._generic_sites.setdefault(at, (stmt, [], owner.get_usr()))
@@ -2236,6 +2357,15 @@ class _Rewriter:
                 if self._operator_token_call(node, callee, ", ".join(arg(k, in_kernel) for k in keys)):
                     continue
                 paren = self._call_paren(node)
+                if paren is None and node.spelling.startswith("operator"):
+                    # Metal has no mutable program-scope variable and gives a thread its position only
+                    # as kernel parameters: woof passes them down as leading parameters, which an
+                    # operator written as an operator cannot take (gfs_rad_rev.cuh's AV::operator=
+                    # tapes through the module global gad_ctx)
+                    used = sorted(self.module_globals[globals_by_key[k]]["name"] if k.startswith("g:") else
+                                  {"builtins": "threadIdx/blockIdx"}.get(k, k) for k in keys)
+                    self.refuse(node, f"{node.spelling!r} reads {', '.join(used)}, which Metal passes as "
+                                      "parameters; an operator call has no argument list to carry them")
                 if paren is None:
                     self.refuse(node, f"cannot find the argument list of a call to {node.spelling!r}")
                 if _is_operator_name(node.spelling):          # operator*(a, b), spelled out
@@ -2431,9 +2561,15 @@ class _Rewriter:
         if not kids:
             return None
         callee_end = kids[0].extent.end.offset
+        operator_syntax = call.spelling.startswith("operator")
         for t in call.get_tokens():
             if t.extent.start.offset >= callee_end and t.spelling == "(":
                 return t.extent.end.offset
+            if operator_syntax and t.extent.start.offset >= callee_end:
+                # `a += S(1.0f)`: the first child is the left operand and the next token
+                # the operator; that `(` is an operand's own (`a.operator+=(x)` and `f(x)`
+                # through operator() have their list right after the callee)
+                return None
         return None
 
     # -- address spaces
@@ -3172,9 +3308,14 @@ class _Rewriter:
             return tokens[idx + 1].extent.start.offset if idx + 1 < len(tokens) else None
         i = 0
         if tokens and tokens[0].spelling == "template":
-            depth = 0
+            depth = parens = 0
             for j, t in enumerate(tokens):
-                if t.spelling == "<":
+                if t.spelling in ("(", ")"):
+                    # `(sizeof(U) > sizeof(T))` in a default argument compares
+                    parens += 1 if t.spelling == "(" else -1
+                elif parens:
+                    continue
+                elif t.spelling == "<":
                     depth += 1
                 elif t.spelling in (">", ">>"):
                     # `class _TopoT = YsuTopo<>>` closes two lists in one token
@@ -3304,6 +3445,8 @@ class _Rewriter:
                     if ind == "ref":
                         self.edits.insert(ptoks[0].extent.start.offset, "thread ", rank=-30_000)
                         continue
+                    if parm.type.get_canonical().get_pointee().kind.name == "POINTER":
+                        continue        # a table of pointers (woof.ad's `T* const* grad_inputs`): its own rewrite
                     star = next((t for t in ptoks if t.spelling == "*"), None)
                     if star is None:
                         self.refuse(parm, f"cannot respell pointer parameter {parm.spelling!r}")
@@ -3683,7 +3826,10 @@ class _Rewriter:
             t = t.get_pointee()         # `const V& v` (a parameter bound by value): V's spelling
         alias = t.spelling.replace("const ", "").strip()
         full = t.get_canonical().spelling.replace("const ", "").strip()
-        if not full.startswith(name + "<") or not full.endswith(">") or alias == full or "<" in alias:
+        # the canonical type names the struct's namespace (woof.ad's
+        # ``using ad_in_ptr = ad::DualInPtr<ad_scalar_t>``: ad::DualInPtr<double>)
+        if not re.match(rf"(\w+::)*{re.escape(name)}<", full) or not full.endswith(">") or alias == full \
+                or "<" in alias:
             return None
         token = next((t for t in stmt.get_tokens() if t.spelling == alias), None)
         if token is None:
@@ -3745,6 +3891,10 @@ class _Rewriter:
                 # CamState::abs_args = descriptors + worker*41): the table type
                 target = c.type.get_canonical().get_pointee().get_pointee()
                 tspace = "const device" if target.is_const_qualified() else "device"
+                if "type-parameter-" in target.spelling:
+                    # a class template's `T* const* grad_inputs` (woof.ad's RevSweepGuard):
+                    # the written type keeps the parameter's name, as for a table parameter
+                    target = c.type.get_pointee().get_pointee()
                 elem = self._spell_type(target, drop_const=True)
                 toks = list(c.get_tokens())
                 name = next((t for t in toks if t.spelling == c.spelling), None)
@@ -3883,7 +4033,23 @@ class _Rewriter:
             sp = self.spaces.space(inits[-1], {})
             if sp in ("constant", "device", "threadgroup", "thread"):
                 return sp
-        # `this->f = e` / `f = e` / `: f(e)` in the struct's own constructors
+        # `this->f = e` / `f = e` / `: f(e)` in the struct's own constructors.  A copy
+        # (`f = o.f`, woof.ad's RevVar::operator=) asks for f's own space: no evidence
+        key = field_key(field)
+        active = self.__dict__.setdefault("_field_space_active", set())
+        if key in active:
+            return None
+        active.add(key)
+        try:
+            spaces = self._assigned_field_spaces(field)
+        finally:
+            active.discard(key)
+        if len(spaces) == 1:
+            return spaces.pop()
+        return "device"
+
+    def _assigned_field_spaces(self, field):
+        """The spaces a struct's own constructors and methods assign its pointer field."""
         parent = field.semantic_parent
         spaces = set()
         if parent is not None:
@@ -3905,9 +4071,7 @@ class _Rewriter:
                             sp = self.spaces.space(kids[1], {})
                             if sp in ("constant", "device", "threadgroup", "thread"):
                                 spaces.add(sp)
-        if len(spaces) == 1:
-            return spaces.pop()
-        return "device"
+        return spaces
 
     def _arithmetic_constructor(self, struct, ctor):
         """``S(double x)``: CUDA converts any arithmetic argument to double
@@ -4189,6 +4353,8 @@ class _Rewriter:
                     if s < e:
                         via = f"({self._spell_type(children[0].type, drop_const=True)})"
                         self.edits.wrap(s, e, f"(({self._spell_type(node.type, drop_const=True)}){via}(", "))", d)
+            if kind == K.RETURN_STMT and self.retain:
+                self.f32s_typedef_return(node, d)
             if self.retain and self.f32s_vector_component(node, d):
                 pass
             elif kind == K.COMPOUND_ASSIGNMENT_OPERATOR:
@@ -4438,6 +4604,22 @@ class _Rewriter:
             s, e = self.span(inner[0])
             if inside(s, e):
                 self.edits.wrap(s, e, f"(({target})(", "))", depth)
+
+    def f32s_typedef_return(self, node, depth):
+        """``return <double>;`` from a function returning a typedef of float
+        (woof.ad's ``ad_scalar_t``), in a unit that keeps subnormals: f64
+        converts to f32s only explicitly, and a return is no assignment
+        (f32s's ``operator=`` from f64 takes the others)."""
+        kids = list(node.get_children())
+        if len(kids) != 1 or kids[0].kind != self.ci.CursorKind.UNEXPOSED_EXPR:
+            return
+        inner = list(kids[0].get_children())
+        if len(inner) != 1 or not _is_double(inner[0].type) or kids[0].type.kind.name != "ELABORATED" \
+                or _canonical(kids[0].type).replace("const ", "").strip() != "float":
+            return
+        s, e = self.span(inner[0])
+        if s < e:
+            self.edits.wrap(s, e, f"(({self._spell_type(kids[0].type, drop_const=True)})(", "))", depth)
 
     def fold_to_double(self, node):
         """``(double)<integer or float literal>``, implicit: the exact word,
@@ -5044,7 +5226,8 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
         raise TranslationError("f64cr.cuh no longer defines its CUDA platform-sin hook as expected")
     f64cr = f64cr.replace(hook, "#define WCR_PLATFORM_SIN(x) wlm_sin_huge(x)")
     cbrt = ""
-    if re.search(r"\bcbrt\s*\(", source) and "cr_cbrt(" not in source:
+    both = source + "\n" + (expanded or "")      # (a header's call: woof.ad's p_cbrt)
+    if re.search(r"\bcbrt\s*\(", both) and "cr_cbrt(" not in both:
         # binary64 cbrt: CORE-MATH's correctly rounded cr_cbrt
         cbrt = (CR_CBRT.read_text(encoding="utf-8")
                 + "\n__device__ __forceinline__ double cbrt(double x) { return g64_cbrt::cr_cbrt(x); }\n")
@@ -5132,6 +5315,17 @@ def option_include_dirs(options) -> tuple[str, ...]:
             out.append(o.split("=", 1)[1])
         elif o.startswith("-I") and len(o) > 2:
             out.append(o[2:])
+    return tuple(d for d in out if d)
+
+
+def option_pre_includes(options) -> tuple[str, ...]:
+    """The headers NVRTC includes ahead of the unit (``--pre-include=FILE``, ``-include FILE``)."""
+    out, it = [], iter(options or ())
+    for o in it:
+        if o in ("-include", "--pre-include"):
+            out.append(next(it, ""))
+        elif o.startswith("--pre-include="):
+            out.append(o.split("=", 1)[1])
     return tuple(d for d in out if d)
 
 
@@ -5687,8 +5881,12 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     text = flatten_inheritance(text, unit)
     text = hoist_block_prototypes(text)
     tu = parse(text)
+    from woof.backend.translate.prune import provided
+    # what every such unit's prelude defines: f32s.h's overloads come with the IEEE helpers
+    # only where the translation turns out to use them
+    have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
-                       macros=_integer_macros(source, defines)).run()
+                       macros=_integer_macros(source, defines), provided_builtins=have).run()
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
                    ieee_helpers="__woof_ieee_" in result.msl, f64=f64)
     if "__woof_gfk_" in result.msl:

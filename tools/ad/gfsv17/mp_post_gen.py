@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -98,8 +99,21 @@ class ForwardMoved(RuntimeError):
     """The forward text no longer has the words a counted rewrite expects."""
 
 
+def _spaced(words: str) -> re.Pattern:
+    """``words`` as a pattern that takes any spacing between its tokens: GNU cpp and clang's (macOS) lay the
+    same expansion out differently (``__dadd_rn((w),(q[c][ik]))`` from GNU is ``__dadd_rn((w),( q[c][ik]))``
+    from clang, and clang breaks long lines)."""
+    tokens = re.findall(r"\w+|\S", words)
+    out = re.escape(tokens[0])
+    for a, b in zip(tokens, tokens[1:]):
+        word = re.fullmatch(r"\w+", a) and re.fullmatch(r"\w+", b)     # two words keep a space between them
+        out += (r"\s+" if word else r"\s*") + re.escape(b)
+    return re.compile(out)
+
+
 def derivative_copy() -> str:
-    text = subprocess.run(["cpp", "-P", "-x", "c++", str(FWD)], check=True, capture_output=True, text=True).stdout
+    # -xc++ joined: macOS's cpp wrapper takes a separate `-x c++` as its input and finds no file
+    text = subprocess.run(["cpp", "-P", "-xc++", str(FWD)], check=True, capture_output=True, text=True).stdout
     out = []
     for line in text.splitlines():
         s = line.lstrip()
@@ -108,10 +122,11 @@ def derivative_copy() -> str:
         out.append(line)
     text = "\n".join(out) + "\n"
     for old, new, count in REWRITES:
-        found = text.count(old)
+        words = _spaced(old)
+        found = len(words.findall(text))
         if found != count:
             raise ForwardMoved(f"{LABEL}: expected {count} of {old!r} in the preprocessed forward, found {found}")
-        text = text.replace(old, new)
+        text = words.sub(lambda _: new, text)
     return "\n".join(s for s, _ in STANDINS) + "\n" + text
 
 

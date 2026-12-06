@@ -9,10 +9,10 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 886,
+  "site_count": 890,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
-    "cupy.RawKernel": 137,
+    "cupy.RawKernel": 141,
     "cupy.RawModule": 434,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 236
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
-      "cupy.RawKernel": 60,
+      "cupy.RawKernel": 64,
       "cupy.RawModule": 129,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -2478,6 +2478,54 @@
       "text": "assert nvrtc_ptx_cache.compile_using_nvrtc(\"k2\", (\"--ftz=false\",)) == (\"image\", None)"
     },
     {
+      "file": "tests/test_metal_ad_tape_spaces.py",
+      "line": 114,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_tape_runs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SOURCE, \"tape_spaces\")((1,), (threads,), (dx, adj, y, where))"
+    },
+    {
+      "file": "tests/test_metal_ad_tape_spaces.py",
+      "line": 153,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_field_reached_through_a_template_runs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_TEMPLATE_PATH, \"template_path\")((1,), (4,), (out,))"
+    },
+    {
+      "file": "tests/test_metal_ad_tape_spaces.py",
+      "line": 179,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_a_pointer_array_field_holding_thread_pointers_runs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_POINTER_ARRAY_FIELD, \"pointer_array_field\")((1,), (8,), (cp.asarray(x), out))"
+    },
+    {
       "file": "tests/test_metal_df64.py",
       "line": 155,
       "column": 9,
@@ -3424,6 +3472,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "cp.RawKernel(_FAST_TRIG_RINT, \"fast_trig_rint\")((1,), (64,), (cp.asarray(x), cp.asarray(r), s, c, t, li, lf,"
+    },
+    {
+      "file": "tests/test_metal_view_ctor_pointer.py",
+      "line": 69,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_view_over_a_returned_pointer_runs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SOURCE, \"view_ctor_pointer\")((1,), (threads,), (scratch, out, np.int32(l)))"
     },
     {
       "file": "tests/test_milbrandt2_wrf461_exact_gpu.py",

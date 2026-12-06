@@ -649,8 +649,10 @@ _TRANSLATE_LOCK = threading.RLock()
 def translate_unit(name: str, source: str, *, options=()) -> TranslatedUnit:
     """The MSL ``load_unit`` would compile, without touching a Metal device."""
     from woof import numerics
-    from woof.backend.translate import gfk_fast_enabled, option_defines, option_include_dirs
+    from woof.backend.translate import gfk_fast_enabled, option_defines, option_include_dirs, option_pre_includes
     effective = numerics.effective_options(tuple(options or ()))
+    # NVRTC's pre-included headers (woof.ad's gfs_v17 after-microphysics twin: glibc_flt64.cuh) open the unit
+    source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
     with _TRANSLATE_LOCK:
         # WOOF_METAL_GFK_FAST is read here, so it is part of the cache key
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
