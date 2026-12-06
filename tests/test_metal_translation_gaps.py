@@ -67,6 +67,11 @@
   found no constructor (the GFS v17 AD twins under GPUWM_WRF_EXACT=1).  A
   ``float`` twin of such a trait reads the ``f32s`` one.  ``llrintf`` and
   ``__float2ll_rn``/``_rz`` had no ``f32s`` overloads.
+* A float argument promoted to a ``double`` parameter beside an overload
+  taking a struct (the GFS v17 AD twins' ``glibc_exp(x.v)`` beside
+  ``glibc_exp(const Dual&)``) is a standard conversion in CUDA but a
+  user-defined one to MSL's ``f64``: the call was ambiguous.  The argument
+  is now converted explicitly.
 """
 
 import importlib.util
@@ -476,6 +481,8 @@ def test_template_kernel_with_a_dependent_scalar_is_refused():
         translate(source, unit="dependent_scalar", name_expressions=("fill<float>",))
     with pytest.raises(TranslationError, match="names no kernel"):
         translate(source, unit="unnamed", name_expressions=("other<float>",))
+    plain = "namespace ns { __global__ void plain(float* x) { x[threadIdx.x] = 1.0f; } }"
+    assert translate(plain, unit="plain", name_expressions=("ns::plain",)).aliases == {"ns::plain": "plain"}
 
 
 _LOCAL_TAPE = r'''
@@ -605,3 +612,23 @@ def test_float_trait_and_integer_conversions_in_an_ftz_false_unit(cp):
     assert cp.asnumpy(out).tolist() == (np.float32(2.5) + x).tolist()
     want = np.rint(x).astype(np.int64) * 11 + np.trunc(x).astype(np.int64) * 100
     assert cp.asnumpy(r).tolist() == want.tolist()
+
+
+_PROMOTED_ARGUMENT = r'''
+struct D { float v, d; template <typename U> __device__ D(U x) : v((float)x), d(0.0f) {} };
+__device__ double gexp(double x) { return x * 2.0; }
+namespace nsx {
+__device__ double gexp(double x) { return ::gexp(x); }
+__device__ D gexp(const D& x) { float v = gexp(x.v); return D(v); }
+}
+extern "C" __global__ void promoted_argument(const float* x, float* out) {
+    out[threadIdx.x] = nsx::gexp(D(x[threadIdx.x])).v + (float)nsx::gexp(x[threadIdx.x] + 1.0f);
+}
+'''
+
+
+def test_float_promoted_to_double_beside_a_struct_overload(cp):
+    x = np.arange(32, dtype=np.float32)
+    out = cp.zeros(32, dtype=cp.float32)
+    cp.RawKernel(_PROMOTED_ARGUMENT, "promoted_argument")((1,), (32,), (cp.asarray(x), out))
+    assert cp.asnumpy(out).tolist() == (np.float32(4) * x + np.float32(2)).tolist()

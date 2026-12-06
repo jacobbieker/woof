@@ -743,6 +743,7 @@ class _Rewriter:
         for fn in self.pruned.values():
             self.edits.delete(*self.span(fn))
         self.merged_specializations(top)
+        self.promoted_float_arguments(top)
         if self.retain:
             self.float_trait_twins(top)
         msl = self.edits.apply()
@@ -819,6 +820,66 @@ class _Rewriter:
                 self.edits.delete(start, end)
             else:
                 seen[key] = body
+
+    def promoted_float_arguments(self, top):
+        """A float argument CUDA promotes to a ``double`` parameter (woof.ad's
+        ``glibc_exp(x.v)``, ``x.v`` a float, beside ``glibc_exp(const Dual&)``)
+        is a standard conversion there, which beats Dual's converting
+        constructor.  In MSL ``double`` is the ``f64`` struct, so both are
+        user-defined conversions and the call is ambiguous: where an
+        overload of the callee takes a struct at that position, the
+        argument is converted explicitly, ``f64(x.v)``.  And a namespace's
+        function called with an ``f64`` beside a global one of its name is
+        called as ``(name)(...)``, without argument-dependent lookup."""
+        K = self.ci.CursorKind
+
+        def struct_param(t):
+            c = t.get_canonical()
+            if c.kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE"):
+                c = c.get_pointee().get_canonical()
+            return c.kind.name == "RECORD"
+        overloads = {}
+        globals_ = {f.spelling for f in self.tu.cursor.get_children()
+                    if f.kind in (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE)}
+        for c in top:
+            for node in c.walk_preorder():
+                if node.kind != K.CALL_EXPR or not self.main_file(node):
+                    continue
+                callee = node.referenced
+                if callee is None or callee.kind not in (K.FUNCTION_DECL, K.CXX_METHOD):
+                    continue
+                args = list(node.get_arguments())
+                toks = list(node.get_tokens())
+                if callee.kind == K.FUNCTION_DECL and callee.spelling in globals_ and toks \
+                        and toks[0].spelling == callee.spelling and len(toks) > 1 and toks[1].spelling == "(" \
+                        and callee.semantic_parent is not None and callee.semantic_parent.kind == K.NAMESPACE \
+                        and any(a.type.get_canonical().kind.name == "DOUBLE" for a in args):
+                    # `glibc_exp(v)` in a namespace beside a global `::glibc_exp(double)`: MSL's
+                    # f64 is a struct of the global namespace, so argument-dependent lookup
+                    # would add the global one; CUDA's double has no namespace.  `(glibc_exp)(v)`
+                    # is the unqualified lookup alone.
+                    self.edits.wrap(toks[0].extent.start.offset, toks[0].extent.end.offset, "(", ")", 2_000)
+                promoted = []
+                for i, a in enumerate(args):
+                    kids = list(a.get_children())
+                    if a.kind == K.UNEXPOSED_EXPR and a.type.get_canonical().kind.name == "DOUBLE" \
+                            and len(kids) == 1 and kids[0].type.get_canonical().kind.name == "FLOAT":
+                        promoted.append((i, a))
+                if not promoted:
+                    continue
+                scope = callee.semantic_parent
+                key = (scope.get_usr() if scope is not None else "", callee.spelling)
+                if key not in overloads:
+                    overloads[key] = [f for f in (scope.get_children() if scope is not None else ())
+                                      if f.kind in (K.FUNCTION_DECL, K.CXX_METHOD, K.FUNCTION_TEMPLATE)
+                                      and f.spelling == callee.spelling]
+                for i, a in promoted:
+                    rivals = [f for f in overloads[key]
+                              if len(ps := [p for p in f.get_children() if p.kind == K.PARM_DECL]) > i
+                              and struct_param(ps[i].type)]
+                    if rivals:
+                        s0, e0 = self.span(a)
+                        self.edits.wrap(s0, e0, "f64(", ")", 2_000)
 
     def float_trait_twins(self, top):
         """In a unit that keeps subnormals ``float`` is ``f32s``, so a trait's
