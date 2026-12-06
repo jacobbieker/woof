@@ -210,6 +210,12 @@ def test_a_finer_estimate_is_not_read_where_the_forward_shows_its_step_crosses_a
     assert credible_deviations(t, [e, f])[0] > 1.0                  # read on every word of E: the switch is "wrong"
     f["smooth_over_span"] = np.asarray([[False, True, True, True]])
     assert credible_deviations(t, [e, f])[0] == pytest.approx(3e-7)
+    # where the mask takes every word F would read on E's, and F has no words of its own, nothing finer checked E:
+    # it is not believed on its own (a truncation cancelling a tangent error would stand)
+    f["smooth_over_span"] = ~every
+    assert credible_deviations(t, [e, f]) == [None, None]
+    # the finest estimate, with nothing finer at all, keeps |r - 1|
+    assert credible_deviations(t, [e]) == [pytest.approx(3e-7)]
     # the mask itself, from the forward: centred differences at 1e-2 .. 1e-6 of a smooth forward (truncation c h^2)
     # but with a jump of 0.5 across one step on word 0 only.  Each size reads the three sizes centred on it, the
     # smallest the three smallest: a switch of the middle size 1e-4 is in every three; one of the smallest step only

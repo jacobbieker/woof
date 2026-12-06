@@ -522,7 +522,9 @@ def credible_deviations(t, ests, k=None) -> list:
     one; all of them where it has none and reads no larger step than E; none where it has none and reads a larger
     step (as the Richardson value beside E does: E does not see that step's switches).  Over the words where F is
     finite, noise_F is the rounding that ratio can carry, relative to the tangent (``k`` defaults to
-    FINER_NOISE_K); any other estimate reads None.  NumPy or CuPy arrays alike.
+    FINER_NOISE_K).  A resolved estimate that has finer estimates, none of which reads any word (on E's words or
+    its own) because F's switch mask removed every word of E's it would have read, reads None: nothing finer
+    checked it.  Any other estimate reads None.  NumPy or CuPy arrays alike.
 
     THE BREAKAGE THIS PREVENTS: the pair took the estimate whose ratio sat closest to 1.  A centred difference's h^2
     truncation is of either sign word by word, so at one size it can cancel a real tangent error (a tangent wrong by
@@ -552,6 +554,7 @@ def credible_deviations(t, ests, k=None) -> list:
             continue
         d = abs(e["r"] - 1.0)
         tg_e = tc * e["good"]
+        checked = masked = False
         for f in ests:
             if f is e or not _finer(f, e):
                 continue
@@ -561,6 +564,9 @@ def credible_deviations(t, ests, k=None) -> list:
             sets = []
             if f.get("smooth_over_span") is not None:
                 sets.append(tg_e * f["smooth_over_span"])
+                if f["span"] <= e["span"] and not bool(xp.any((tg_e != 0) & fin & f["smooth_over_span"])):
+                    # every word F would have read on E's lies on F's switches
+                    masked = masked or bool(xp.any((tg_e != 0) & fin))
             elif f["span"] <= e["span"]:
                 sets.append(tg_e)
             if f.get("r") is not None:
@@ -571,10 +577,13 @@ def credible_deviations(t, ests, k=None) -> list:
                 tff = float(xp.sum(tf * tf))
                 if tff <= 0.0:
                     continue
+                checked = True
                 rf = float(xp.sum(xp.where(ok, f["val"], 0.0) * tf)) / tff
                 nf = float(xp.sqrt(xp.sum(xp.where(ok, f["nz"], 0.0) ** 2))) / tff ** 0.5
                 d = max(d, abs(e["r"] - rf) - k * nf)
-        out.append(d)
+        # an estimate whose every finer check the switch masks took away is not believed on its own (a truncation
+        # that cancels a tangent error would stand unchallenged); one with no finer estimate at all keeps |r - 1|
+        out.append(None if masked and not checked else d)
     return out
 
 
