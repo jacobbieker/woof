@@ -2,7 +2,7 @@
 # Adjoint and tangent-linear handlers written by hand from woof's RTE+RRTMGP radiation kernels (rrtmgp_gas.cu, rrtmgp_cloud.cu, rrtmgp_rte.cu) and solar geometry.
 # Lineage of the forward code: port of RTE+RRTMGP (BSD 3-Clause); the notice ships with this package as licenses/LICENSE-RTE-RRTMGP-BSD-3-Clause.txt.
 """Reverse-Mode Adjoint & JVP Module for WOOF-ArWen Regional
-(woof) Family 6: RTE+RRTMGP Radiation & Solar Geometry (16 Kernels).
+(woof) Family 6: RTE+RRTMGP Radiation & Solar Geometry (18 Kernels).
 
 Exports:
   HANDLERS: dict[str, Callable]
