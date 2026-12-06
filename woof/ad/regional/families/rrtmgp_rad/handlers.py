@@ -182,30 +182,30 @@ def jvp_rls_calc_coszen_hrang(meta_launch, pre_args, tangents_in):
 # a NaN of the column kept).  The ladder is a constant: the derivative is 1 where the column's own value
 # is kept (v >= ladder, v == ladder included, or v NaN) and 0 where the ladder replaces it.
 # ============================================================================
-def _raise_top_keep(pre_args):
+def _raise_top_pass(pre_args, x):
+    """x (a cotangent or tangent of plev) as float64 (ncol, nlev), zero where the ladder replaced the column's
+    value.  Selected, not multiplied, so a NaN/inf in x where the derivative is 0 does not leak through."""
     plev, ladder = pre_args[0], pre_args[1]
     ncol, nlev, n, nladder = (int(pre_args[i]) for i in range(2, 6))
     v = plev.reshape(ncol, nlev)[:, nlev - n:]
     rung = ladder[nladder - n:nladder].reshape(1, n)
-    keep = cp.ones((ncol, nlev), dtype=cp.float64)
-    keep[:, nlev - n:] = ((v >= rung) | cp.isnan(v)).astype(cp.float64)
-    return keep
+    out = x.astype(cp.float64, copy=True).reshape(ncol, nlev)
+    out[:, nlev - n:] = cp.where((v >= rung) | cp.isnan(v), out[:, nlev - n:], 0.0)
+    return out
 
 
 def bwd_rrtmgp_raise_top_interfaces(meta_launch, pre_args, cotangents_out, grads_in):
     c = _cot_f64(cotangents_out, 0)
     if c is None or grads_in.get(0) is None:
         return
-    keep = _raise_top_keep(pre_args)
-    grads_in[0] += (c.reshape(keep.shape) * keep).reshape(grads_in[0].shape)
+    grads_in[0] += _raise_top_pass(pre_args, c).reshape(grads_in[0].shape)
 
 
 def jvp_rrtmgp_raise_top_interfaces(meta_launch, pre_args, tangents_in):
-    keep = _raise_top_keep(pre_args)
     t = tangents_in.get(0)
     if t is None:
         return {0: cp.zeros(pre_args[0].shape, dtype=cp.float64)}
-    return {0: (t.astype(cp.float64, copy=False).reshape(keep.shape) * keep).reshape(pre_args[0].shape)}
+    return {0: _raise_top_pass(pre_args, t).reshape(pre_args[0].shape)}
 
 
 # ============================================================================
