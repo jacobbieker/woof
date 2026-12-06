@@ -636,3 +636,37 @@ def test_concurrent_whole_downloads_publish_the_same_object(tmp_path):
         server.shutdown()
         server.server_close()
         worker.join()
+
+
+def test_a_reused_or_staged_gfs_product_records_its_idx_url(tmp_path):
+    """fetch_o3mr reads O3MR by byte range and needs the pgrb2's .idx URL in the init receipt, also when the
+    product was reused from a prior run or staged and so was not fetched this time."""
+    cycle = src.Cycle.parse("2026-10-03T12")
+    plans = src.plan_products(src.resolve_source(TABLE, "gfs"), cycle, None)
+    primary = plans[0]
+    assert primary.index_url and primary.index_url.endswith(".pgrb2.0p25.f000.idx")
+    products = tmp_path / "products"
+    products.mkdir()
+    (products / primary.filename).write_bytes(b"GRIB-bytes")
+    reused = src.acquire([primary], products, cycle)[0]
+    assert reused["reused"] is True and reused["index_url"] == primary.index_url
+    assert reused["index_format"] == "ncep-idx"
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / primary.filename).write_bytes(b"GRIB-bytes")
+    got = src.acquire([primary], tmp_path / "p2", cycle, staged=[staged])[0]
+    assert got["index_url"] == primary.index_url and got["url"] == primary.url
+
+
+def test_a_whole_file_fetch_keeps_its_own_index_url(tmp_path, monkeypatch):
+    """A fetch's own record (here a whole-file mirror with no index) overrides the plan's primary index."""
+    cycle = src.Cycle.parse("2026-10-03T12")
+    plan = src.plan_products(src.resolve_source(TABLE, "gfs"), cycle, None)[0]
+
+    def selected(plan, target, jobs):
+        target.write_bytes(b"GRIB")
+        return {"url": "https://mirror.invalid/x", "index_url": None}
+
+    monkeypatch.setattr(src, "_fetch_selected", selected)
+    got = src.acquire([plan], tmp_path, cycle, jobs=1)[0]
+    assert got["url"] == "https://mirror.invalid/x" and got["index_url"] is None
