@@ -238,6 +238,9 @@ def _call_arguments(node) -> list:
     return args
 
 
+_VECTOR_TYPE = re.compile(r"(?:u?char|u?short|u?int|u?long|longlong|ulonglong|float|double)[1-4]")
+
+
 def _record_name(t):
     """The struct a type names, through pointers, references, arrays and
     qualifiers, as its unqualified template name (``RevTape<T>*`` and
@@ -331,11 +334,12 @@ class SpaceAnalysis:
         (woof.ad's ``RevTape<T> _ad_tape(...)``, a kernel local): declared as
         a local somewhere (or held by value in such a struct), and never a
         kernel parameter's pointee, a program-scope or ``__shared__``
-        variable, held by value in a struct that is not one, or the target
-        of a cast.  A pointer to one points into thread memory."""
+        variable, held by value in (or pointed to from) a struct that is not
+        one, the target of a cast, or a CUDA vector type.  A pointer to one
+        points into thread memory."""
         if self._local_only is not None:
             return self._local_only
-        locals_, barred, held = set(), set(), {}
+        locals_, barred, held, pointed = set(), set(), {}, {}
         stack = [c for c in self.rw.tu.cursor.get_children() if self.rw.main_file(c)]
         while stack:
             c = stack.pop()
@@ -361,6 +365,18 @@ class SpaceAnalysis:
                         held.setdefault(name, set()).add(holder)
                     else:
                         barred.add(name)
+            elif k == "FIELD_DECL" and _indirection(c.type) == "ptr":
+                name = _pointer_record(c.type)
+                parent = c.semantic_parent
+                if name is not None:
+                    # pointed to from a struct: local only if every such struct is
+                    # (RevVar's RevTape* in woof.ad), not when the struct may live in
+                    # device memory (RRTMGP's scratch descriptor's float2* rows)
+                    holder = parent.spelling.split("<", 1)[0] if parent is not None and parent.spelling else None
+                    if holder:
+                        pointed.setdefault(name, set()).add(holder)
+                    else:
+                        barred.add(name)
             elif k == "PARM_DECL" and c.semantic_parent is not None \
                     and c.semantic_parent.get_usr() in self._kernel_usrs():
                 name = _record_name(c.type)
@@ -371,9 +387,13 @@ class SpaceAnalysis:
                 if name is not None:
                     barred.add(name)
             stack.extend(c.get_children())
+        # CUDA's vector types (float2, uint4) are the element types of device
+        # arrays: never local-only, whatever locals hold them
+        barred |= {n for n in locals_ | set(held) if _VECTOR_TYPE.fullmatch(n)}
         local = (locals_ | set(held)) - barred
         while True:
-            dropped = {name for name in local if any(h not in local for h in held.get(name, ()))}
+            dropped = {name for name in local
+                       if any(h not in local for h in held.get(name, ()) | pointed.get(name, set()))}
             if not dropped:
                 break
             local -= dropped

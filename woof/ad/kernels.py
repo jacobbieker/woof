@@ -50,6 +50,19 @@ class RefusedKernel(ValueError):
     """A derivative kernel or launch mode that would give a wrong gradient."""
 
 
+def refuse_float64_atomic_on_metal(what: str, float64: bool, atomic: bool) -> None:
+    """Metal has no float64 atomic add (nor a 64-bit compare-and-swap to build one), so a
+    float64 adjoint that adds leaf adjoints with atomics is refused there by name; its device
+    body (``ad_atomic_add(double*)`` under ``__WOOF_METAL__``) writes NaN if reached anyway."""
+    if not (float64 and atomic):
+        return
+    from woof import backend
+    if backend.requested() == "mlx":
+        raise RefusedKernel(
+            f"{what}: atomic leaf-adjoint scatter in float64 needs a float64 atomic add, which Metal "
+            "(WOOF_BACKEND=mlx) does not have; use the deterministic scatter (or float32) there")
+
+
 def read_meta(stem: str, generated_dir: Path = GENERATED_DIR) -> dict:
     return json.loads((Path(generated_dir) / f"{stem}_ad_meta.json").read_text(encoding="utf-8"))
 
@@ -287,6 +300,7 @@ class DerivativeKernels:
                 "only if each thread reads words no other thread reads, or use 'deterministic' "
                 "or 'atomic'")
         self._refuse_rounded_doubles(kernel)
+        refuse_float64_atomic_on_metal(kernel, self.precision == "float64", scatter == "atomic")
         launch, outs, grads, grad_order, passthrough = [], {}, {}, [], []
         for a in self.args(kernel):
             name, role = a["name"], a["role"]

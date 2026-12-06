@@ -152,7 +152,14 @@ def test_read_after_write_last_store_and_untouched_words(tmp_path, precision):
 
     # Adjoint by hand: only the last store of y and z seeds; untouched q words pass through.
     seeds = {"q": cp.asarray(wq), "y": cp.asarray(wy), "z": cp.asarray(wz)}
+    from woof import backend
+    from woof.ad.kernels import RefusedKernel
     for scatter in ("deterministic", "atomic"):
+        if scatter == "atomic" and precision == "float64" and backend.requested() == "mlx":
+            # Metal has no float64 atomic add: refused by name (refuse_float64_atomic_on_metal)
+            with pytest.raises(RefusedKernel, match="float64 atomic add"):
+                dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
+            continue
         outs_a, g, _ = dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
         np.testing.assert_allclose(cp.asnumpy(outs_a["q"]), q_ref, rtol=tol)
         gx_ref = (2 * x + 1) * (wq[0:2 * n:2] + wq[3 * n:]) + 6 * x * wq[1:2 * n:2] + 5 * wy
@@ -334,3 +341,15 @@ def test_float32_kernels_refuse_to_round_an_active_double_array(tmp_path):
         dk.tangent("s", (1, 1, 1), (1, 1, 1), {}, {}, {})
     with pytest.raises(RefusedKernel, match="rounded to float"):
         dk.adjoint("s", (1, 1, 1), (1, 1, 1), {}, {}, {})
+
+
+def test_float64_atomic_scatter_is_refused_on_metal_by_name(monkeypatch):
+    from woof import backend
+    from woof.ad.kernels import RefusedKernel, refuse_float64_atomic_on_metal
+    monkeypatch.setattr(backend, "requested", lambda: "mlx")
+    with pytest.raises(RefusedKernel, match="rw: atomic leaf-adjoint scatter in float64"):
+        refuse_float64_atomic_on_metal("rw", True, True)
+    refuse_float64_atomic_on_metal("rw", False, True)       # float32 atomics exist on Metal
+    refuse_float64_atomic_on_metal("rw", True, False)       # the deterministic scatter has none
+    monkeypatch.setattr(backend, "requested", lambda: "cuda")
+    refuse_float64_atomic_on_metal("rw", True, True)

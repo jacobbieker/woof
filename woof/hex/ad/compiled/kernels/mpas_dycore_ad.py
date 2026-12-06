@@ -501,6 +501,8 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
                     raise ValueError(f"Unexpected role {role} for {name} arg {i}")
 
             do_det_scatter = bool(use_scatter and not FAST_ATOMIC_SCATTER)
+            from woof.ad.kernels import refuse_float64_atomic_on_metal
+            refuse_float64_atomic_on_metal(name, is_f64, bool(use_scatter and not do_det_scatter))
             use_atomic_mode = np.int32((2 if do_det_scatter else 1) if use_scatter else 0)
             call_args.extend([
                 nodes_buf,

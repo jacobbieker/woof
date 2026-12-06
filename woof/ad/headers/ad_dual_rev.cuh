@@ -252,7 +252,15 @@ __device__ __forceinline__ void ad_atomic_add(float* addr, float val) {
     atomicAdd(addr, val);
 }
 __device__ __forceinline__ void ad_atomic_add(double* addr, double val) {
+#ifdef __WOOF_METAL__
+    // Metal has no float64 atomic (nor a 64-bit compare-and-swap to build one): the host
+    // refuses scatter='atomic' in float64 there by name (woof.ad.kernels); a launch that
+    // reaches this anyway poisons the gradient with NaN rather than race silently.
+    (void)val;
+    *addr = __longlong_as_double(0x7FF8000000000000LL);
+#else
     atomicAdd(addr, val);
+#endif
 }
 
 // Flat dense thread ID for 1D, 2D, and 3D launch grids
