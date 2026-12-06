@@ -304,10 +304,12 @@ class HostModule:
 
     def __init__(self, name: str, source: str, *, options=(), name_expressions=None, ftz=None):
         from woof import numerics
-        from woof.backend.translate import KERNEL_INCLUDE_DIRS, option_defines, option_include_dirs
+        from woof.backend.translate import KERNEL_INCLUDE_DIRS, option_defines, option_include_dirs, option_pre_includes
         runtime()
         self.name = name
         effective = numerics.effective_options(tuple(options or ()))
+        # NVRTC's pre-included headers (--pre-include=FILE, -include FILE) open the unit
+        source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
         defines = option_defines(effective)
         include_dirs = (*option_include_dirs(effective), *map(str, KERNEL_INCLUDE_DIRS))
         if ftz is None:

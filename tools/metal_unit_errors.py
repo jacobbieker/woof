@@ -28,8 +28,9 @@ def main(argv=None):
     src = kernels.module_source(args.unit)
     opts = kernels.module_options(args.unit)
     from woof import numerics
-    from woof.backend.translate import option_defines, option_include_dirs
+    from woof.backend.translate import option_defines, option_include_dirs, option_pre_includes
     effective = numerics.effective_options(tuple(opts or ()))
+    src = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + src
     unit = _translated(src, args.unit, contracts(opts), retains_subnormals(args.unit, src, opts),
                        option_defines(effective), option_include_dirs(effective))
     lines = unit.msl.splitlines()

@@ -44,10 +44,29 @@ def test_tables_equal_fortran_reader_word_for_word():
 
 
 def test_fpvs_table_equals_gpvs():
+    import platform
+    if platform.libc_ver()[0] != "glibc":
+        pytest.skip("host fpvsx goes through the C library, glibc's words only on a glibc host; "
+                    "the kernels read gpvs_fpvs_table (test_gpvs_fpvs_table_equals_the_fixture)")
     ref = np.frombuffer((FIX / "fpvs_table.bin").read_bytes(), np.float64)
     mine = T.fpvs_table()
     assert mine["c1"][0] == ref[0] and mine["c2"][0] == ref[1]
     assert mine["tb"][0].tobytes() == ref[2:].tobytes()
+
+
+def test_gpvs_fpvs_table_equals_the_fixture():
+    """The record the kernels read is gfs_funcphys.gpvs's glibc words on every host."""
+    ref = np.frombuffer((FIX / "fpvs_table.bin").read_bytes(), np.float64)
+    assert T.gpvs_fpvs_table().tobytes() == ref.tobytes()
+
+
+def test_kernel_fpvs_table_equals_gpvs():
+    """The table the kernel reads is gpvs's words on every backend (CUDA and Metal alike)."""
+    cp = _device_or_skip()
+    from woof.core.noahmp_gfs import NoahmpGFS
+    ref = np.frombuffer((FIX / "fpvs_table.bin").read_bytes(), np.float64)
+    mine = cp.asnumpy(NoahmpGFS("f32").d_fpvs).view(np.float64)
+    assert mine.tobytes() == ref.tobytes()
 
 
 def test_only_the_verified_option_set_is_accepted():
