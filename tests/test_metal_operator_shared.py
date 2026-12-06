@@ -146,3 +146,45 @@ def test_nested_operator_calls_run():
     two = np.float32(2.0)
     want = (two + x * x) + x + x
     np.testing.assert_array_equal(cp.asnumpy(out), want)
+
+
+_CONVERTED = r'''
+__shared__ double g_acc[64];
+struct D { double v; };
+__device__ inline double operator*(const D& a, const D& b) { g_acc[threadIdx.x] += 1.0; return a.v * b.v; }
+__device__ inline float operator_scale(float x) { return x * (float)(threadIdx.x % 2 + 1); }
+extern "C" __global__ void converted(const float* x, float* out, int n) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    g_acc[threadIdx.x] = 0.0;
+    if (c >= n) return;
+    D a{x[c]}, b{2.0};
+    float y = a * b;
+    out[c] = operator_scale(y) + (float)g_acc[threadIdx.x];
+}
+'''
+
+
+def test_a_conversion_over_a_respelled_operator_call_encloses_it():
+    """``float y = a * b`` with a binary64 operator: the narrowing wraps the whole respelled call,
+    and ``operator_scale`` (a name, not an operator) keeps its name and takes the builtins."""
+    pytest.importorskip("clang.cindex")
+    from woof.backend import translate as T
+    msl = T.translate(_CONVERTED, unit="converted_ops").msl
+    body = msl.split("// ---- translated unit: converted_ops", 1)[1]
+    kernel = body[body.index("void converted("):].replace(" ", "")
+    assert "floaty=" in kernel and "__woof_op_mul(" in kernel
+    assert "floaty=((float)(__woof_op_mul(" in kernel
+    assert "operator_scale(__woof_tid" in kernel
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_a_conversion_over_a_respelled_operator_call_runs():
+    import cupy as cp
+    n = 40
+    x = np.arange(n, dtype=np.float32) * np.float32(0.5) - np.float32(6.0)
+    out = cp.zeros(n, cp.float32)
+    cp.RawKernel(_CONVERTED, "converted")((1,), (64,), (cp.asarray(x), out, np.int32(n)))
+    y = (x.astype(np.float64) * 2.0).astype(np.float32)
+    want = y * (np.arange(n) % 2 + 1).astype(np.float32) + np.float32(1.0)
+    np.testing.assert_array_equal(cp.asnumpy(out), want)

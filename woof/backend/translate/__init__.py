@@ -422,6 +422,12 @@ def parse(text: str):
 _GOTO_CLOSE = -200_000_000
 
 
+def _is_operator_name(spelling: str) -> bool:
+    """An operator function's spelling (``operator*``, ``operator+=``), not a name that begins with
+    the word (``operator_scale``)."""
+    return re.match(r"operator(?![A-Za-z0-9_])", spelling) is not None
+
+
 class Edits:
     """Byte-range edits on one text, applied in one pass.
 
@@ -2084,6 +2090,7 @@ class _Rewriter:
     def _emit_implicit(self, K, functions, kernels, needs, hoisted):
         order = self._implicit_order
         self._operator_calls_respelled = set()
+        self._expr_depths = None
         globals_by_key = {key: usr for usr, key in self._global_keys.items()}
 
         def param(key):
@@ -2168,7 +2175,7 @@ class _Rewriter:
                 has_params = any(c.kind == K.PARM_DECL for c in cursor.get_children())
                 # before the first parameter's address-space qualifier
                 self.edits.insert(paren, text + (", " if has_params else ""), rank=-40_000)
-                if cursor.spelling.startswith("operator"):
+                if _is_operator_name(cursor.spelling):
                     # an operator takes exactly its operands: it becomes a named function
                     toks = list(cursor.get_tokens())
                     i = next(i for i, t in enumerate(toks) if t.spelling == "operator")
@@ -2231,7 +2238,7 @@ class _Rewriter:
                 paren = self._call_paren(node)
                 if paren is None:
                     self.refuse(node, f"cannot find the argument list of a call to {node.spelling!r}")
-                if node.spelling.startswith("operator"):          # operator*(a, b), spelled out
+                if _is_operator_name(node.spelling):          # operator*(a, b), spelled out
                     tok = next(t for t in node.get_tokens() if t.spelling == "operator")
                     self.edits.replace(tok.extent.start.offset, paren - 1,
                                        self._operator_function(node, node.spelling))
@@ -2325,9 +2332,10 @@ class _Rewriter:
     def _open_paren(self, cursor):
         """Byte offset just after the '(' opening ``cursor``'s parameters."""
         tokens = list(cursor.get_tokens())
-        name = cursor.spelling.split("<", 1)[0] if not cursor.spelling.startswith("operator") else cursor.spelling
+        op = _is_operator_name(cursor.spelling)
+        name = cursor.spelling.split("<", 1)[0] if not op else cursor.spelling
         for i, t in enumerate(tokens):
-            if t.spelling == name or (cursor.spelling.startswith("operator") and t.spelling == "operator"):
+            if t.spelling == name or (op and t.spelling == "operator"):
                 for u in tokens[i + 1:]:
                     if u.spelling == "(":
                         return u.extent.end.offset
@@ -2346,13 +2354,36 @@ class _Rewriter:
             self.refuse(cursor, f"{spelling!r} needs threadgroup resources and has no function spelling")
         return "__woof_op_" + name
 
+    def _expr_depth(self, node):
+        """``node``'s depth below its top-level declaration, as visit_expr_tree counts it (a
+        conversion's wrap ranks by that depth): a respelled operator call opens inside the
+        conversions over it and outside the ones in its operands."""
+        if self._expr_depths is None:
+            K = self.ci.CursorKind
+            self._expr_depths = {}
+            tops = list(self.tu.cursor.get_children())
+            while tops:
+                top = tops.pop()
+                if top.kind in (K.LINKAGE_SPEC, K.NAMESPACE):
+                    tops.extend(top.get_children())
+                    continue
+                if not self.main_file(top):
+                    continue
+                stack = [(top, 0)]
+                while stack:
+                    n, d = stack.pop()
+                    if n.kind == K.CALL_EXPR:
+                        self._expr_depths.setdefault((*self.span(n), n.spelling), d)
+                    stack.extend((c, d + 1) for c in n.get_children())
+        return self._expr_depths.get((*self.span(node), node.spelling))
+
     def _operator_token_call(self, node, callee, extra: str) -> bool:
         """A call spelled with its operator token (``a * b``, ``-a``,
         ``a += b``) has no argument list to pass threadgroup resources
         through: respell it as a call, ``operator*(extra, a, b)``,
         ``operator-(extra, a)`` or ``a.operator+=(extra, b)`` (a member).
         False for a call that is not one."""
-        if not node.spelling.startswith("operator"):
+        if not _is_operator_name(node.spelling):
             return False
         kids = list(node.get_children())
         op = next((c for c in kids if c.spelling == node.spelling and c.kind.name == "UNEXPOSED_EXPR"), None)
@@ -2369,11 +2400,13 @@ class _Rewriter:
         args = [c for c in kids if c is not op]
         s, e = self.span(node)
         os_, oe = self.span(op)
-        # an outer call's opening before an inner one's at the same byte, and
-        # its closing after; both outside every rewrite inside the operands,
-        # the opening after the leading arguments of a call it is the first
-        # argument of (rank -40_000)
-        n = min(e - s, 9_999)
+        # ranked by depth, as the conversion wraps are: an outer call's opening
+        # before an inner one's at the same byte and its closing after, inside a
+        # conversion over the call and outside those over its operands, and after
+        # the leading arguments of a call it is the first argument of (rank -40_000)
+        n = self._expr_depth(node)
+        if n is None:
+            self.refuse(node, f"cannot place the operator call {node.spelling!r} among its rewrites")
         name = self._operator_function(node, node.spelling)
         owner = callee.cursor.semantic_parent
         if callee.cursor.kind.name == "CXX_METHOD" or (owner is not None and owner.kind.name in (
@@ -2381,16 +2414,16 @@ class _Rewriter:
             if len(args) != 2 or os_ <= s:
                 self.refuse(node, f"cannot respell the member operator call {node.spelling!r}")
             # (object).name(extra, rhs): `*p += b` keeps its object whole
-            self.edits.insert(s, "(", rank=-30_000 - n)
+            self.edits.insert(s, "(", rank=n)
             self.edits.replace(os_, oe, f").{name}({extra}, ")
         elif len(args) == 2 and os_ > s:
-            self.edits.insert(s, f"{name}({extra}, ", rank=-30_000 - n)
+            self.edits.insert(s, f"{name}({extra}, ", rank=n)
             self.edits.replace(os_, oe, ",")
         elif len(args) == 1 and os_ == s:
             self.edits.replace(os_, oe, f"{name}({extra}, ")
         else:
             self.refuse(node, f"cannot respell the operator call {node.spelling!r}")
-        self.edits.insert(e, ")", rank=30_000 + n)
+        self.edits.insert(e, ")", rank=-n)
         return True
 
     def _call_paren(self, call):

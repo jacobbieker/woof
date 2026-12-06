@@ -1252,8 +1252,19 @@ class SpaceAnalysis:
         self._record_this_space(node, env)
         info = self.resolve_call(node)
         if info is None:
+            # through a callable parameter: each function passed for it, with the call's spaces.
+            # A nullptr argument keeps a cast only where every such function names the same one:
+            # the body is shared by their instantiations (apply(f) and apply(g) over fn(nullptr))
+            casts = {}
             for passed in self._called_parameter(node):
+                before = dict(self.null_casts)
                 self._call_info(node, env, passed)
+                for span, text in self.null_casts.items():
+                    if before.get(span) != text:
+                        casts.setdefault(span, set()).add(text)
+            for span, texts in casts.items():
+                if len(texts) > 1:
+                    del self.null_casts[span]
             return
         self._call_info(node, env, info)
 
