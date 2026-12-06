@@ -2188,7 +2188,7 @@ class NoahmpGfsCompactF32:
         tabs = _tables.build_tables(kdir / "noahmptable.tbl", self.layout, tm)
         rec = _tables.pack_tables(tabs, self.layout, fp32=True)
         self.d_tables = cp.asarray(rec.view(np.uint8))
-        fp_f64 = _tables.fpvs_table()
+        fp_f64 = _tables.device_fpvs_table()
         dt_f32 = np.dtype([("c1xpvs", np.float32), ("c2xpvs", np.float32), ("tbpvs", np.float32, (7501,))], align=True)
         fp_rec = np.zeros(1, dtype=dt_f32)
         fp_rec["c1xpvs"] = np.float32(fp_f64["c1"][0])

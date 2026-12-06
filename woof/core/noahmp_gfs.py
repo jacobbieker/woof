@@ -89,10 +89,7 @@ class NoahmpGFS:
         tabs = _tables.build_tables(table_file or (KDIR / "noahmptable.tbl"), self.layout, tm)
         rec = _tables.pack_tables(tabs, self.layout, fp32=(precision == "f32"))
         self.d_tables = cp.asarray(rec.view(np.uint8))
-        # funcphys gpvs: SATMEDMF's device-built table is the same 7,501 words (its manifest SHA-256 is
-        # the Fortran reader's), with glibc's exp/pow on every backend; the host's libm is glibc only on Linux
-        from woof.core.satmedmf import _table as _gpvs_words
-        self.d_fpvs = cp.asarray(_tables.fpvs_table(cp.asnumpy(_gpvs_words())).view(np.uint8))
+        self.d_fpvs = cp.asarray(_tables.device_fpvs_table().view(np.uint8))
         src = (KDIR / "noahmp_gfs_gen.cuh").read_text()
         if precision == "f64":
             src = GLIBC64.read_text() + "\n#define NMP_GLIBC64 1\n" + src

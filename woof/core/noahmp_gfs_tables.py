@@ -173,7 +173,7 @@ def fpvsx(t: float) -> float:
 def fpvs_table(tb=None) -> np.ndarray:
     """gpvs's record (c1xpvs, c2xpvs, tbpvs).  ``tb``: the 7,501 table words to use; by default fpvsx
     through the host C library, which is glibc's words only on a glibc host (macOS's pow/exp round 21
-    of them the other way).  NoahmpGFS passes the device-built, SHA-256-checked words instead."""
+    of them the other way).  The kernels read :func:`device_fpvs_table` instead."""
     nx = 7501
     xmin, xmax = 180.0, 330.0
     xinc = (xmax - xmin) / (nx - 1)
@@ -184,6 +184,15 @@ def fpvs_table(tb=None) -> np.ndarray:
     rec = np.zeros(1, np.dtype([("c1", np.float64), ("c2", np.float64), ("tb", np.float64, (nx,))], align=True))
     rec["c1"], rec["c2"], rec["tb"] = c1, c2, tb
     return rec
+
+
+def device_fpvs_table() -> np.ndarray:
+    """:func:`fpvs_table` over SATMEDMF's device-built gpvs words (its manifest SHA-256 is the Fortran
+    reader's): glibc's exp/pow on every backend, where the host's libm is glibc only on Linux.  The
+    forward NoahmpGFS and its TL/AD read this one record."""
+    import cupy as cp
+    from woof.core.satmedmf import _table
+    return fpvs_table(cp.asnumpy(_table()))
 
 
 def load_layout() -> dict:

@@ -101,7 +101,7 @@ class NoahmpAdFastTwin:
             tm = json.loads((self.fwd.KDIR / "noahmp_gfs_table_map.json").read_text())
             tabs = _tables.build_tables(self.fwd.KDIR / "noahmptable.tbl", self.layout, tm)
             rec = _tables.pack_tables(tabs, self.layout, fp32=True)
-            fp64 = _tables.fpvs_table()
+            fp64 = _tables.device_fpvs_table()
             fp32 = np.zeros(1, np.dtype([("c1", np.float32), ("c2", np.float32),
                                          ("tb", np.float32, (fp64["tb"].shape[-1],))], align=True))
             fp32["c1"] = fp64["c1"].astype(np.float32)

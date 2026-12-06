@@ -95,7 +95,7 @@ class NoahmpGFSTwin:
             tm = json.loads((self.fwd.KDIR / "noahmp_gfs_table_map.json").read_text())
             tabs = _tables.build_tables(self.fwd.KDIR / "noahmptable.tbl", self.layout, tm)
             rec = _tables.pack_tables(tabs, self.layout, fp32=False)
-            self._tabs = (cp.asarray(rec.view(np.uint8)), cp.asarray(_tables.fpvs_table().view(np.uint8)))
+            self._tabs = (cp.asarray(rec.view(np.uint8)), cp.asarray(_tables.device_fpvs_table().view(np.uint8)))
         return self._tabs
 
     def _values(self, values: dict, ncol: int) -> dict:
