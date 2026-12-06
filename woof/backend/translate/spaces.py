@@ -334,9 +334,9 @@ class SpaceAnalysis:
         (woof.ad's ``RevTape<T> _ad_tape(...)``, a kernel local): declared as
         a local somewhere (or held by value in such a struct), and never a
         kernel parameter's pointee, a program-scope or ``__shared__``
-        variable, held by value in (or pointed to from) a struct that is not
-        one, the target of a cast, or a CUDA vector type.  A pointer to one
-        points into thread memory."""
+        variable, held by value in a struct that is not one, pointed to from a
+        struct in device memory, the target of a cast, or a CUDA vector type.
+        A pointer to one points into thread memory."""
         if self._local_only is not None:
             return self._local_only
         locals_, barred, held, pointed = set(), set(), {}, {}
@@ -369,9 +369,10 @@ class SpaceAnalysis:
                 name = _pointer_record(c.type)
                 parent = c.semantic_parent
                 if name is not None:
-                    # pointed to from a struct: local only if every such struct is
-                    # (RevVar's RevTape* in woof.ad), not when the struct may live in
-                    # device memory (RRTMGP's scratch descriptor's float2* rows)
+                    # pointed to from a struct: not local when that struct lives in
+                    # device memory (a kernel parameter's pointee and what it points to);
+                    # woof.ad's RevInPtr{&tape, ...} wrappers, kernel temporaries, keep
+                    # RevTape local
                     holder = parent.spelling.split("<", 1)[0] if parent is not None and parent.spelling else None
                     if holder:
                         pointed.setdefault(name, set()).add(holder)
@@ -394,10 +395,16 @@ class SpaceAnalysis:
         # instantiates it (`k<S>`): the structs named there are kernel pointees
         for expr in getattr(self.rw, "name_expressions", ()) or ():
             barred |= set(re.findall(r"[A-Za-z_]\w*", expr.partition("<")[2]))
+        # pointed to from a struct that lives in device memory (barred, or
+        # itself pointed to from one): device memory too
+        while True:
+            more = {name for name, holders in pointed.items() if name not in barred and holders & barred}
+            if not more:
+                break
+            barred |= more
         local = (locals_ | set(held)) - barred
         while True:
-            dropped = {name for name in local
-                       if any(h not in local for h in held.get(name, set()) | pointed.get(name, set()))}
+            dropped = {name for name in local if any(h not in local for h in held.get(name, ()))}
             if not dropped:
                 break
             local -= dropped
