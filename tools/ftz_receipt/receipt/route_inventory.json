@@ -2807,7 +2807,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 453,
+      "line": 456,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -2823,7 +2823,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 473,
+      "line": 476,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -2839,7 +2839,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 518,
+      "line": 521,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
