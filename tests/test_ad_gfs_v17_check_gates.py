@@ -289,18 +289,23 @@ def test_a_kink_beside_a_floor_value_of_a_large_output_is_not_a_wrong_word():
 
 
 def test_wrong_words_that_carry_nothing_of_the_pair_are_counted_not_failed():
-    # one column whose tangent is 1e-12 of the others' and wrong by half: nothing at the 1e-6 bar can move
+    # one column whose tangent is 1e-12 of the others' and wrong by half: nothing at the 1e-6 bar can move.  Along every
+    # direction: the share of a one-column error is its own direction component over the norm of the pair, so it is
+    # a draw of the direction (4.7e-4 at seed 4 on Metal), not a property of the column.
     cp = _cupy()
     x = np.random.default_rng(13).uniform(0.5, 1.0, 256)
     tiny = cp.asarray(np.arange(256) == 5)
     fwd = lambda a: cp.where(tiny, 1e-12, 1.0) * cp.exp(a)
-    r = _gates(cp, fwd, lambda a: cp.where(tiny, 0.5e-12, 1.0) * cp.exp(a), x)
-    w = r["pairs"][0]["wrong_words"]
-    assert w["columns"] == 1 and w["worst_relative_gap"] > 0.4 and w["amplitude_share"] < 1e-6 and not w["fails"], w
-    assert _passes(r)
-    # the same error on a column that carries its share fails
-    r = _gates(cp, lambda a: cp.exp(a), lambda a: cp.where(tiny, 0.5, 1.0) * cp.exp(a), x)
-    assert not _passes(r) and r["pairs"][0]["wrong_words"]["amplitude_share"] > 1e-3
+    for s in range(SEEDS):
+        r = _gates(cp, fwd, lambda a: cp.where(tiny, 0.5e-12, 1.0) * cp.exp(a), x, seed=s)
+        w = r["pairs"][0]["wrong_words"]
+        assert w["columns"] == 1 and w["worst_relative_gap"] > 0.4 and w["amplitude_share"] < 1e-6 and not w["fails"], (s, w)
+        assert _passes(r), s
+    # the same error on a column that carries its share fails: the share is above the 1e-6 bar below which a wrong word
+    # is only counted (it is a few 1e-3 for most directions and under 1e-3 for those that put little on this column)
+    for s in range(SEEDS):
+        r = _gates(cp, lambda a: cp.exp(a), lambda a: cp.where(tiny, 0.5, 1.0) * cp.exp(a), x, seed=s)
+        assert not _passes(r) and r["pairs"][0]["wrong_words"]["amplitude_share"] > 1e-5, (s, r["pairs"][0])
 
 
 def test_a_difference_under_the_quantum_of_the_output_is_not_a_wrong_word():
