@@ -4399,6 +4399,11 @@ class _Rewriter:
         (TEMPO v3.0.3/v3.2.5 mixed mode's ``t <= 0 ? rsif(...) : rslf(...)``,
         float against double).  Such an arm is cast to the common type."""
         kids = list(node.get_children())
+        n0, n1 = self.span(node)
+
+        def inside(s, e):
+            # an arm spelled inside the conditional (a macro's arm maps to the whole invocation)
+            return n0 < s < e <= n1
         if len(kids) == 3:
             # in a template, an arm of a type parameter against one of another type
             # parameter (TEMPO's tmax(A a, B b), float against double where it is
@@ -4410,9 +4415,9 @@ class _Rewriter:
             if any(param) and all(p or q for p, q in zip(param, arith)) and canon[0] != canon[1]:
                 a, b = (re.sub(r"\bconst\b", "", k.type.spelling).strip() if p
                         else self._spell_type(k.type, drop_const=True) for k, p in zip(kids[1:], param))
-                for arm in kids[1:]:
-                    s, e = self.span(arm)
-                    if s < e:
+                spans = [self.span(arm) for arm in kids[1:]]
+                if all(inside(s, e) for s, e in spans):
+                    for s, e in spans:
                         self.edits.wrap(s, e, f"((__woof_common_t<{a}, {b}>)(", "))", depth)
                 return
         if not (_is_double(node.type) or (self.retain and _is_float(node.type))):
@@ -4431,7 +4436,7 @@ class _Rewriter:
             if _is_double(node.type) and self.fold_to_double(arm) is not None:
                 continue        # a literal: respelled as the exact f64 word
             s, e = self.span(inner[0])
-            if s < e:
+            if inside(s, e):
                 self.edits.wrap(s, e, f"(({target})(", "))", depth)
 
     def fold_to_double(self, node):

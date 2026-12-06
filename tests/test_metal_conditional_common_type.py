@@ -56,6 +56,19 @@ def test_mixed_arms_translate_cast_to_the_common_type():
     assert "a > 0 ? ((__woof_common_t<A, f64>)(a)) : ((__woof_common_t<A, f64>)(d))" in msl
 
 
+def test_a_macro_conditional_casts_its_arm():
+    # the translation expands function-like macros first, so the arm is cast, not the invocation
+    from woof.backend.translate import translate
+    src = r'''
+#define PICK(c, a, b) ((c) ? (a) : (b))
+extern "C" __global__ void macro_pick(const float* x, const double* y, double* out) {
+    out[threadIdx.x] = PICK(x[threadIdx.x] > 0.0f, x[threadIdx.x], y[threadIdx.x]);
+}
+'''
+    msl = translate(src, unit="macro_pick").msl.split("// ---- translated unit: macro_pick", 1)[1]
+    assert "? ((f64)((x[__woof_tid.x]))) : (y[__woof_tid.x])" in msl
+
+
 def test_mixed_arms_run(cp):
     n = 64
     rng = np.random.default_rng(15)
