@@ -101,6 +101,13 @@ __device__ __noinline__ void sweep_to(
 {
     if (tape.n_nodes > local_peak) local_peak = tape.n_nodes;
     if (tape.overflow && *tape.overflow) return;
+#ifdef __WOOF_METAL__
+    // Metal has no float64 atomic add: code 2, raised by the host as a RefusedKernel
+    if (sizeof(T) >= 8 && use_atomic && grad_inputs) {
+        if (tape.overflow) atomicExch(tape.overflow, 2);
+        return;
+    }
+#endif
 #ifdef AD_TAPE_SOA
     if (!tape.p0_arr || !tape.adj_arr) return;
     const size_t st = tape.stride;

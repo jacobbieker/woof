@@ -50,6 +50,33 @@ class RefusedKernel(ValueError):
     """A derivative kernel or launch mode that would give a wrong gradient."""
 
 
+#: The tape's overflow word when a float64 atomic scatter reached a reverse sweep on Metal
+#: (``__WOOF_METAL__`` only in woof/ad/headers/ad_dual_rev.cuh): nothing was added.
+FLOAT64_ATOMIC_CODE = 2
+_FLOAT64_ATOMIC = "f64 atomic scatter is not available on Metal"
+
+
+def refuse_float64_atomic_on_metal(what: str, float64: bool, atomic: bool) -> None:
+    """Metal has no float64 atomic add (nor a 64-bit compare-and-swap to build one), so a
+    float64 adjoint that adds leaf adjoints with atomics is refused there by name, before
+    launch; a launch that gets past this returns code 2 (:func:`check_float64_atomic_code`)."""
+    if not (float64 and atomic):
+        return
+    from woof import backend
+    if backend.active() == "mlx":
+        raise RefusedKernel(
+            f"{what}: {_FLOAT64_ATOMIC} (WOOF_BACKEND=mlx: no float64 atomic add); use the "
+            "deterministic scatter (or float32) there")
+
+
+def check_float64_atomic_code(what: str, code: int) -> None:
+    """The overflow word after an adjoint launch: code 2 is a float64 atomic scatter that a
+    Metal reverse sweep refused (it added nothing), raised by name, not as a tape overflow."""
+    if int(code) == FLOAT64_ATOMIC_CODE:
+        raise RefusedKernel(f"{what}: {_FLOAT64_ATOMIC}; the reverse sweep added nothing "
+                            "(use the deterministic scatter or float32)")
+
+
 def read_meta(stem: str, generated_dir: Path = GENERATED_DIR) -> dict:
     return json.loads((Path(generated_dir) / f"{stem}_ad_meta.json").read_text(encoding="utf-8"))
 
@@ -287,6 +314,7 @@ class DerivativeKernels:
                 "only if each thread reads words no other thread reads, or use 'deterministic' "
                 "or 'atomic'")
         self._refuse_rounded_doubles(kernel)
+        refuse_float64_atomic_on_metal(kernel, self.precision == "float64", scatter == "atomic")
         launch, outs, grads, grad_order, passthrough = [], {}, {}, [], []
         for a in self.args(kernel):
             name, role = a["name"], a["role"]
@@ -331,7 +359,9 @@ class DerivativeKernels:
                    thread_nodes if thread_nodes is not None else np.uint64(0), peak]
         module, fn = self._function("ad", kernel, scatter == "deterministic")
         fn(tuple(grid), tuple(block), tuple(launch))
-        if int(overflow.get()[0]):
+        code = int(overflow.get()[0])
+        check_float64_atomic_code(kernel, code)
+        if code:
             raise TapeOverflow(
                 f"{kernel}: a thread's tape passed {max_nodes:,} nodes (tape nodes plus one per output "
                 f"word the thread stores; peak seen {int(peak.get()[0]):,}); no gradient was formed. "

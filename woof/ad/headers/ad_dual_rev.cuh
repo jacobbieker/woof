@@ -252,7 +252,16 @@ __device__ __forceinline__ void ad_atomic_add(float* addr, float val) {
     atomicAdd(addr, val);
 }
 __device__ __forceinline__ void ad_atomic_add(double* addr, double val) {
+#ifdef __WOOF_METAL__
+    // Metal has no float64 atomic (nor a 64-bit compare-and-swap to build one): the host
+    // refuses a float64 atomic scatter there before launch (woof.ad.kernels), and the
+    // reverse sweeps return with code 2 before reaching this; were it reached, it poisons
+    // the gradient with NaN rather than add without an atomic.
+    (void)val;
+    *addr = __longlong_as_double(0x7FF8000000000000LL);
+#else
     atomicAdd(addr, val);
+#endif
 }
 
 // Flat dense thread ID for 1D, 2D, and 3D launch grids
@@ -1131,6 +1140,14 @@ struct RevTape {
         if (thread_n_nodes_slot) *thread_n_nodes_slot = n_nodes;
         if (!p0_arr || !adj_arr || n_nodes == 0) return;
         if (overflow && *overflow) return;
+#ifdef __WOOF_METAL__
+        // Metal has no float64 atomic add: a float64 atomic scatter adds nothing and writes
+        // code 2, which the host raises as a RefusedKernel (woof.ad.kernels.FLOAT64_ATOMIC_CODE)
+        if (sizeof(T) >= 8 && use_atomic && !local_only && grad_inputs) {
+            if (overflow) atomicExch(overflow, 2);
+            return;
+        }
+#endif
         const size_t st = stride;
         const size_t t = tid;
         // Seed only the final store per output address (a word stored twice is seeded once)
@@ -1521,6 +1538,14 @@ struct RevTape {
         if (!nodes_lane || !adj_lane || n_nodes == 0) return;
 #endif
         if (overflow && *overflow) return;
+#ifdef __WOOF_METAL__
+        // Metal has no float64 atomic add: a float64 atomic scatter adds nothing and writes
+        // code 2, which the host raises as a RefusedKernel (woof.ad.kernels.FLOAT64_ATOMIC_CODE)
+        if (sizeof(T) >= 8 && use_atomic && !local_only && grad_inputs) {
+            if (overflow) atomicExch(overflow, 2);
+            return;
+        }
+#endif
         // Seed only the final store per output address (a word stored twice is seeded once)
 #ifdef AD_FAST_STORE_TABLE
         for (uint32_t s = 0u; s < static_cast<uint32_t>(n_stores); ++s) {

@@ -765,11 +765,18 @@ def _scan_out(r, out):
     return out
 
 
-# .real / .imag: the array itself and zeros for a real dtype; the parts,
-# computed on the host words, for a complex one
-ndarray.real = property(lambda self: from_host(np.ascontiguousarray(self.get().real))
-                        if self.dtype.kind == "c" else self)
-ndarray.imag = property(lambda self: from_host(np.ascontiguousarray(self.get().imag))
+# .real / .imag: the array itself and zeros for a real dtype; for a complex
+# one, views of the parts over the same storage (the real part at the
+# element's offset, the imaginary half an element on), so that writes
+# through them land in the array, as CuPy's and NumPy's do
+def _complex_part(a, imag):
+    part = np.dtype(a.dtype.char.lower())
+    return ndarray(a.shape, part, _storage=a._st, _offset=a._offset + (part.itemsize if imag else 0),
+                   _strides=a.strides)
+
+
+ndarray.real = property(lambda self: _complex_part(self, False) if self.dtype.kind == "c" else self)
+ndarray.imag = property(lambda self: _complex_part(self, True)
                         if self.dtype.kind == "c" else zeros(self.shape, self.dtype))
 
 METHODS = {name: fn for name, fn in REDUCTIONS.items()}
