@@ -288,18 +288,21 @@ def test_a_kink_beside_a_floor_value_of_a_large_output_is_not_a_wrong_word():
     assert not _passes(r)
 
 
-def test_wrong_words_that_carry_nothing_of_the_pair_are_counted_not_failed():
+@pytest.mark.parametrize("seed", range(32))
+def test_wrong_words_that_carry_nothing_of_the_pair_are_counted_not_failed(seed):
     # one column whose tangent is 1e-12 of the others' and wrong by half: nothing at the 1e-6 bar can move
     cp = _cupy()
-    x = np.random.default_rng(13).uniform(0.5, 1.0, 256)
+    x = np.random.default_rng(1300 + seed).uniform(0.5, 1.0, 256)
     tiny = cp.asarray(np.arange(256) == 5)
     fwd = lambda a: cp.where(tiny, 1e-12, 1.0) * cp.exp(a)
     r = _gates(cp, fwd, lambda a: cp.where(tiny, 0.5e-12, 1.0) * cp.exp(a), x)
     w = r["pairs"][0]["wrong_words"]
     assert w["columns"] == 1 and w["worst_relative_gap"] > 0.4 and w["amplitude_share"] < 1e-6 and not w["fails"], w
     assert _passes(r)
-    # the same error on a column that carries its share fails
-    r = _gates(cp, lambda a: cp.exp(a), lambda a: cp.where(tiny, 0.5, 1.0) * cp.exp(a), x)
+    # the same error on a column that carries its share fails.  The column holds about 1/256 of the amplitude whatever
+    # the draw, so the tangent is dropped from it (a gap of 1, a share of a few 1e-3 for every seed) and the share is
+    # held to a bar that no draw of x can move it under
+    r = _gates(cp, lambda a: cp.exp(a), lambda a: cp.where(tiny, 0.0, 1.0) * cp.exp(a), x)
     assert not _passes(r) and r["pairs"][0]["wrong_words"]["amplitude_share"] > 1e-3
 
 
