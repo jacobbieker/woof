@@ -13,13 +13,14 @@ its author writes the handler, makes it passive, or lists it here knowing it is 
 """
 import importlib
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from woof.ad.regional import session
 from woof.ad.regional.recorder import PASSIVE_KERNELS
 
 ROOT = Path(__file__).resolve().parents[1]
-_KERNEL = re.compile(r"__global__\s+(?:__launch_bounds__\([^)]*\)\s*)?void\s+(\w+)")
+_KERNEL = re.compile(r"__global__\s+(?:(?:static|inline|__launch_bounds__\([^)]*\))\s*)*void\s+(\w+)")
 
 #: file (relative to the repo) -> its kernels that have no regional handler and are not passive (snapshot of
 #: 2026-12-06; a name here that gains a handler, or leaves the file, must be removed)
@@ -139,12 +140,13 @@ NOT_ON_THE_RECORDED_PATH = {
 }
 
 
+@lru_cache(maxsize=1)
 def _handled():
     names = set()
     for fam in session.FAMILIES:
         mod = importlib.import_module(f"woof.ad.regional.families.{fam}.handlers")
         names |= {k.split("::")[-1] for k in getattr(mod, "HANDLERS", {})}
-    return names
+    return frozenset(names)
 
 
 def _kernels(path):
@@ -153,6 +155,7 @@ def _kernels(path):
     return _KERNEL.findall(text)
 
 
+@lru_cache(maxsize=1)
 def _recorded_modules():
     """{repo-relative file: [its kernels]} for every forward source with a handled or passive kernel."""
     handled = _handled()
