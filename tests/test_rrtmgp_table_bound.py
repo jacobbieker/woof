@@ -80,3 +80,19 @@ def test_the_ladder_is_uploaded_once_and_a_captured_firing_replays_it_word_for_w
         graph.launch(stream)
     stream.synchronize()
     assert cp.asnumpy(plev).tobytes() == eager.tobytes()
+
+
+def test_the_ladder_kernel_matches_the_array_formula_word_for_word():
+    """The raise is one launch (so a captured step replays it on Metal); it must equal max(plev, ladder) on the top
+    interfaces, NaN kept, every lower interface untouched."""
+    from woof.core.rrtmgp import TOP_LADDER_INTERFACES, _bound_top_interfaces, _top_ladder_device
+    rng = np.random.default_rng(11)
+    col = rng.uniform(0.2, 3.0e3, (37, 20)).astype(DTYPE)
+    col[3, -2] = np.nan
+    col[5, -1] = _top_ladder_device().get()[-1] if hasattr(_top_ladder_device(), "get") else 0.0
+    n = TOP_LADDER_INTERFACES
+    ladder = cp.asnumpy(_top_ladder_device())
+    want = col.copy()
+    want[:, -n:] = np.where(np.isnan(want[:, -n:]) | (want[:, -n:] >= ladder[-n:]), want[:, -n:], ladder[-n:])
+    got = cp.asnumpy(_bound_top_interfaces(cp.asarray(col.copy())))
+    assert got.tobytes() == want.tobytes()

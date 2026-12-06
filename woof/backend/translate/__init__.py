@@ -422,6 +422,12 @@ def parse(text: str):
 _GOTO_CLOSE = -200_000_000
 
 
+def _is_operator_name(spelling: str) -> bool:
+    """An operator function's spelling (``operator*``, ``operator+=``), not a name that begins with
+    the word (``operator_scale``)."""
+    return re.match(r"operator(?![A-Za-z0-9_])", spelling) is not None
+
+
 class Edits:
     """Byte-range edits on one text, applied in one pass.
 
@@ -2126,6 +2132,19 @@ class _Rewriter:
         kernels = list(self._kernel_cursors)
         own, calls, hoisted = {}, {}, {}
         global_keys = {usr: f"g:{i}" for i, usr in enumerate(self.module_globals)}
+        # a program-scope __shared__ array: declared in each kernel that reaches it, passed down
+        program_shared = {}
+        for node in self.tu.cursor.walk_preorder():
+            if node.kind != K.VAR_DECL or not self.main_file(node) or node.semantic_parent is None \
+                    or node.semantic_parent.kind.name not in ("TRANSLATION_UNIT", "NAMESPACE") \
+                    or not any(c.kind == K.ANNOTATE_ATTR and c.spelling == _SHARED for c in node.get_children()) \
+                    or node.type.get_canonical().kind.name == "INCOMPLETEARRAY":
+                continue
+            if not node.type.get_canonical().kind.name.endswith("ARRAY"):
+                self.refuse(node, f"program-scope __shared__ scalar {node.spelling!r}")
+            key = f"sh:{len(hoisted)}"
+            hoisted[key] = (node, None)
+            program_shared[node.get_usr()] = key
         for usr, info in list(functions.items()) + [(k.get_usr(), None) for k in kernels]:
             cursor = info.cursor if info is not None else next(k for k in kernels if k.get_usr() == usr)
             uses, callees = set(), set()
@@ -2136,6 +2155,9 @@ class _Rewriter:
                         and node.referenced.get_usr() in global_keys:
                     uses.add(global_keys[node.referenced.get_usr()])
                 elif node.kind == K.DECL_REF_EXPR and node.referenced is not None \
+                        and node.referenced.get_usr() in program_shared:
+                    uses.add(program_shared[node.referenced.get_usr()])
+                elif node.kind == K.DECL_REF_EXPR and node.referenced is not None \
                         and node.referenced.get_usr() in self.dynamic_shared and info is not None:
                     # dynamic shared memory read in a device function: passed down by name
                     uses.add("dyn:" + node.referenced.get_usr())
@@ -2145,6 +2167,8 @@ class _Rewriter:
                     callee = self.spaces.resolve_call(node)
                     if callee is not None:
                         callees.add(callee.cursor.get_usr())
+                    else:   # through a callable parameter: every function passed for it
+                        callees |= {f.cursor.get_usr() for f in self.spaces._called_parameter(node)}
                 elif node.kind == K.VAR_DECL and info is not None and any(
                         c.kind == K.ANNOTATE_ATTR and c.spelling == _SHARED for c in node.get_children()):
                     if node.type.get_canonical().kind.name == "INCOMPLETEARRAY":
@@ -2179,6 +2203,8 @@ class _Rewriter:
 
     def _emit_implicit(self, K, functions, kernels, needs, hoisted):
         order = self._implicit_order
+        self._operator_calls_respelled = set()
+        self._expr_depths = None
         globals_by_key = {key: usr for usr, key in self._global_keys.items()}
 
         def param(key):
@@ -2219,6 +2245,22 @@ class _Rewriter:
         # hoist each device function's __shared__ arrays out of its body
         for key, (node, owner) in hoisted.items():
             name = f"__woof_sh_{key[3:]}"
+            if owner is None:           # program scope: the declaration goes, every reference is renamed
+                start, end = list(node.get_tokens())[0].extent.start.offset, node.extent.end.offset
+                tail = end
+                while self.data[tail:tail + 1] in (b" ", b"\t", b"\r", b"\n"):
+                    tail += 1
+                if self.data[tail:tail + 1] != b";" or any(
+                        t.spelling in ("static", "extern") for t in node.get_tokens()):
+                    # `__shared__ float a[64], b[64];`, or a storage class the extent may not hold
+                    self.refuse(node, f"program-scope __shared__ {node.spelling!r} is not a lone declaration")
+                self.edits.replace(start, tail + 1, "")
+                for ref in self.tu.cursor.walk_preorder():
+                    if ref.kind == K.DECL_REF_EXPR and ref.referenced is not None and self.main_file(ref) \
+                            and ref.referenced.get_usr() == node.get_usr():
+                        rs, re_ = self.span(ref)
+                        self.edits.replace(rs, re_, name)
+                continue
             stmt = self._decl_stmt_of(node)
             if stmt is None:
                 self.refuse(node, f"__shared__ {node.spelling!r} is not a declaration statement")
@@ -2247,6 +2289,12 @@ class _Rewriter:
                 has_params = any(c.kind == K.PARM_DECL for c in cursor.get_children())
                 # before the first parameter's address-space qualifier
                 self.edits.insert(paren, text + (", " if has_params else ""), rank=-40_000)
+                if _is_operator_name(cursor.spelling):
+                    # an operator takes exactly its operands: it becomes a named function
+                    toks = list(cursor.get_tokens())
+                    i = next(i for i, t in enumerate(toks) if t.spelling == "operator")
+                    self.edits.replace(toks[i].extent.start.offset, paren - 1,
+                                       self._operator_function(cursor, cursor.spelling))
         # kernels: declare the threadgroup resources their callees need
         for k in kernels:
             keys = order(k_ for k_ in needs.get(k.get_usr(), ()) - {"builtins"}
@@ -2259,7 +2307,8 @@ class _Rewriter:
                 else:
                     node, owner = hoisted[key]
                     elem, dims = self._array_shape(node.type)
-                    dims = self._bound_template_dims(functions[owner].cursor, dims)
+                    if owner is not None:
+                        dims = self._bound_template_dims(functions[owner].cursor, dims)
                     decls.append(f"threadgroup {elem} __woof_sh_{key[3:]}" + "".join(f"[{d}]" for d in dims) + ";")
             if decls and body is not None:
                 self.edits.insert(body.extent.start.offset + 1, "\n    " + " ".join(decls), rank=9_000)
@@ -2278,9 +2327,27 @@ class _Rewriter:
                     continue
                 callee = self.spaces.resolve_call(node)
                 if callee is None:
+                    # through a callable parameter: the functions passed for it agree, or refuse
+                    passed = {tuple(order(needs.get(f.cursor.get_usr(), ())))
+                              for f in self.spaces._called_parameter(node)}
+                    if len(passed) > 1:
+                        self.refuse(node, "the functions passed for a callable parameter need different "
+                                          "threadgroup resources")
+                    keys = list(next(iter(passed))) if passed else []
+                    if keys:
+                        paren = self._call_paren(node)
+                        if paren is None:
+                            self.refuse(node, "cannot find the argument list of a call through a parameter")
+                        in_kernel = fn in kernels
+                        has_args = len(list(node.get_arguments())) > 0
+                        self.edits.insert(paren, ", ".join(arg(k, in_kernel) for k in keys)
+                                          + (", " if has_args else ""), rank=-40_000)
                     continue
                 keys = order(needs.get(callee.cursor.get_usr(), ()))
                 if not keys:
+                    continue
+                in_kernel = fn in kernels
+                if self._operator_token_call(node, callee, ", ".join(arg(k, in_kernel) for k in keys)):
                     continue
                 paren = self._call_paren(node)
                 if paren is None and node.spelling.startswith("operator"):
@@ -2294,8 +2361,11 @@ class _Rewriter:
                                       "parameters; an operator call has no argument list to carry them")
                 if paren is None:
                     self.refuse(node, f"cannot find the argument list of a call to {node.spelling!r}")
+                if _is_operator_name(node.spelling):          # operator*(a, b), spelled out
+                    tok = next(t for t in node.get_tokens() if t.spelling == "operator")
+                    self.edits.replace(tok.extent.start.offset, paren - 1,
+                                       self._operator_function(node, node.spelling))
                 has_args = len(list(node.get_arguments())) > 0
-                in_kernel = fn in kernels
                 self.edits.insert(paren, ", ".join(arg(k, in_kernel) for k in keys) + (", " if has_args else ""),
                                   rank=-40_000)
 
@@ -2385,14 +2455,99 @@ class _Rewriter:
     def _open_paren(self, cursor):
         """Byte offset just after the '(' opening ``cursor``'s parameters."""
         tokens = list(cursor.get_tokens())
-        name = cursor.spelling.split("<", 1)[0] if not cursor.spelling.startswith("operator") else cursor.spelling
+        op = _is_operator_name(cursor.spelling)
+        name = cursor.spelling.split("<", 1)[0] if not op else cursor.spelling
         for i, t in enumerate(tokens):
-            if t.spelling == name or (cursor.spelling.startswith("operator") and t.spelling == "operator"):
+            if t.spelling == name or (op and t.spelling == "operator"):
                 for u in tokens[i + 1:]:
                     if u.spelling == "(":
                         return u.extent.end.offset
                 return None
         return None
+
+    _OPERATOR_NAMES = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "+=": "add_assign",
+                       "-=": "sub_assign", "*=": "mul_assign", "/=": "div_assign", "<": "lt", ">": "gt",
+                       "<=": "le", ">=": "ge", "==": "eq", "!=": "ne", "!": "not", "&&": "and", "||": "or"}
+
+    def _operator_function(self, cursor, spelling: str) -> str:
+        """The function name an operator that needs threadgroup resources
+        takes (C++ fixes an operator's parameter count): ``__woof_op_mul``."""
+        name = self._OPERATOR_NAMES.get(spelling[len("operator"):].strip())
+        if name is None:
+            self.refuse(cursor, f"{spelling!r} needs threadgroup resources and has no function spelling")
+        return "__woof_op_" + name
+
+    def _expr_depth(self, node):
+        """``node``'s depth below its top-level declaration, as visit_expr_tree counts it (a
+        conversion's wrap ranks by that depth): a respelled operator call opens inside the
+        conversions over it and outside the ones in its operands."""
+        if self._expr_depths is None:
+            K = self.ci.CursorKind
+            self._expr_depths = {}
+            tops = list(self.tu.cursor.get_children())
+            while tops:
+                top = tops.pop()
+                if top.kind in (K.LINKAGE_SPEC, K.NAMESPACE):
+                    tops.extend(top.get_children())
+                    continue
+                if not self.main_file(top):
+                    continue
+                stack = [(top, 0)]
+                while stack:
+                    n, d = stack.pop()
+                    if n.kind == K.CALL_EXPR:
+                        self._expr_depths.setdefault((*self.span(n), n.spelling), d)
+                    stack.extend((c, d + 1) for c in n.get_children())
+        return self._expr_depths.get((*self.span(node), node.spelling))
+
+    def _operator_token_call(self, node, callee, extra: str) -> bool:
+        """A call spelled with its operator token (``a * b``, ``-a``,
+        ``a += b``) has no argument list to pass threadgroup resources
+        through: respell it as a call, ``operator*(extra, a, b)``,
+        ``operator-(extra, a)`` or ``a.operator+=(extra, b)`` (a member).
+        False for a call that is not one."""
+        if not _is_operator_name(node.spelling):
+            return False
+        kids = list(node.get_children())
+        op = next((c for c in kids if c.spelling == node.spelling and c.kind.name == "UNEXPOSED_EXPR"), None)
+        if op is not None and any(t.spelling == "operator" for t in op.get_tokens()):
+            return False            # operator*(a, b), spelled out: the callee names it
+        if op is None:
+            if kids and any(t.spelling == "operator" for t in kids[0].get_tokens()):
+                return False
+            self.refuse(node, f"cannot find the operator of the call {node.spelling!r}")
+        done = self._operator_calls_respelled
+        if self.span(node) in done:
+            return True             # one call reached from two walks (a lambda in its function)
+        done.add(self.span(node))
+        args = [c for c in kids if c is not op]
+        s, e = self.span(node)
+        os_, oe = self.span(op)
+        # ranked by depth, as the conversion wraps are: an outer call's opening
+        # before an inner one's at the same byte and its closing after, inside a
+        # conversion over the call and outside those over its operands, and after
+        # the leading arguments of a call it is the first argument of (rank -40_000)
+        n = self._expr_depth(node)
+        if n is None:
+            self.refuse(node, f"cannot place the operator call {node.spelling!r} among its rewrites")
+        name = self._operator_function(node, node.spelling)
+        owner = callee.cursor.semantic_parent
+        if callee.cursor.kind.name == "CXX_METHOD" or (owner is not None and owner.kind.name in (
+                "STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE", "CLASS_TEMPLATE_PARTIAL_SPECIALIZATION")):
+            if len(args) != 2 or os_ <= s:
+                self.refuse(node, f"cannot respell the member operator call {node.spelling!r}")
+            # (object).name(extra, rhs): `*p += b` keeps its object whole
+            self.edits.insert(s, "(", rank=n)
+            self.edits.replace(os_, oe, f").{name}({extra}, ")
+        elif len(args) == 2 and os_ > s:
+            self.edits.insert(s, f"{name}({extra}, ", rank=n)
+            self.edits.replace(os_, oe, ",")
+        elif len(args) == 1 and os_ == s:
+            self.edits.replace(os_, oe, f"{name}({extra}, ")
+        else:
+            self.refuse(node, f"cannot respell the operator call {node.spelling!r}")
+        self.edits.insert(e, ")", rank=-n)
+        return True
 
     def _call_paren(self, call):
         kids = list(call.get_children())

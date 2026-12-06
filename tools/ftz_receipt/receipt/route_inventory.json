@@ -9,10 +9,10 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 882,
+  "site_count": 886,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
-    "cupy.RawKernel": 133,
+    "cupy.RawKernel": 137,
     "cupy.RawModule": 434,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 236
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
-      "cupy.RawKernel": 56,
+      "cupy.RawKernel": 60,
       "cupy.RawModule": 129,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -2872,6 +2872,70 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "kernel = cp.RawModule(code=_COLUMN_MAJOR_INDEX).get_function(\"column_major_index\")"
+    },
+    {
+      "file": "tests/test_metal_operator_shared.py",
+      "line": 59,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_operator_tape_words_match_the_host",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SOURCE, \"tape_ops\")((1,), (64,), (cp.asarray(x), out, rec, np.int32(n)))"
+    },
+    {
+      "file": "tests/test_metal_operator_shared.py",
+      "line": 96,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_a_function_passed_by_name_runs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_PASSED_FN, \"passed_fn\")((1,), (64,), (x, out, np.int32(40)))"
+    },
+    {
+      "file": "tests/test_metal_operator_shared.py",
+      "line": 145,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_nested_operator_calls_run",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_NESTED, \"nested\")((1,), (64,), (cp.asarray(x), out, np.int32(n)))"
+    },
+    {
+      "file": "tests/test_metal_operator_shared.py",
+      "line": 187,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_a_conversion_over_a_respelled_operator_call_runs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_CONVERTED, \"converted\")((1,), (64,), (cp.asarray(x), out, np.int32(n)))"
     },
     {
       "file": "tests/test_metal_private_array_constant_index.py",
