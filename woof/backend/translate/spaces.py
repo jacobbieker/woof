@@ -281,6 +281,17 @@ def _dependent_type(t) -> bool:
     return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
 
 
+def _pointer_valued(e) -> bool:
+    """``e`` is a pointer: by its type, or, in a template where ``&val`` has a
+    dependent type, by an address-of."""
+    if _indirection(e.type) == "ptr":
+        return True
+    while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    first = next(e.get_tokens(), None)
+    return e.kind.name == "UNARY_OPERATOR" and first is not None and first.spelling == "&"
+
+
 def _template_typed_name(e) -> bool:
     """``e`` names a variable or parameter of a template type parameter's
     type (woof.ad's generated ``YsuCol{ws_xkzh}`` with ``_AdP55 ws_xkzh``):
@@ -933,10 +944,12 @@ class SpaceAnalysis:
             if kind in (K.VAR_DECL, K.CALL_EXPR):
                 # in a template the list itself is untyped: the variable's
                 # type, or the type a braced construction names (woof.ad's
-                # regional ``return ColScalarPtr<Dual<T>>{&val};``)
+                # regional ``return ColScalarPtr<Dual<T>>{&val};``); a braced
+                # temporary is evidence through its pointer elements only
+                # (``D<U>{static_cast<U>(v)}`` holds a value, in no space)
                 for il in node.get_children():
                     if il.kind == K.INIT_LIST_EXPR and il.type.get_canonical().kind.name == "VOID":
-                        self._aggregate_fields(il, env, node.type)
+                        self._aggregate_fields(il, env, node.type, pointers_only=kind == K.CALL_EXPR)
             if kind.name in _CASTS and _indirection(node.type) == "ptr":
                 operand = [c for c in node.get_children()
                            if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
@@ -1055,7 +1068,7 @@ class SpaceAnalysis:
             if len(info.slots) == 1 and info.slots[0][2] == "ref" and _record_name(info.slots[0][1].type) == name:
                 self.request(info, (space,), node)
 
-    def _aggregate_fields(self, node, env, t):
+    def _aggregate_fields(self, node, env, t, pointers_only=False):
         """``S s = {p, ...}``: the space each pointer field is given."""
         decl = t.get_canonical().get_declaration()
         if decl is None or decl.kind.name == "NO_DECL_FOUND":
@@ -1076,6 +1089,8 @@ class SpaceAnalysis:
                 continue
             if _template_typed_name(elem):
                 continue        # a value whose type the template's caller decides: no evidence
+            if pointers_only and not _pointer_valued(elem):
+                continue
             sp = self.space(elem, env)
             if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                 self.field_spaces.setdefault(field_key(field), set()).add(sp)
