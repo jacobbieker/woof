@@ -17,3 +17,7 @@ Used by `tests/test_seaice_class_crossing.py`.
   step. `f_*` field planes, `a_*` the two lowest atmosphere planes, the solar zenith cosine, ZSOIL, the step and the
   glacier options. That run (recorded again with the gate raised at once) stopped there with
   `NOAHMP_GLACIER native balance gate code 4`.
+- `melt_crossing_after-metal.json`: the Metal translation's words for `after_xice` and the ice state (tools/record_metal_pins.py
+  seaice_crossing, woof/verify/platform_pins.py). The recorded run's `after_ice_ocean_exchange` carries NVRTC's multiply-add
+  contraction (4 of 10 words). Under `WOOF_FMAD_OFF=1` CUDA gives exactly the Metal words for every field (RTX A6000, 2026-12-04),
+  so the pin records a compiler difference, not a translation error.

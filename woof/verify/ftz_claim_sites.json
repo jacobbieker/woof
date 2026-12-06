@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1911,
+      "line": 1917,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -24835,7 +24835,7 @@
     },
     {
       "file": "tests/test_samf_shallow.py",
-      "line": 114,
+      "line": 127,
       "kind": "prose",
       "anchor": "\"\"\"CuPy's RawModule appends -ftz=true after its caller's options, so an arm that asks for --ftz=false",
       "anchor_sha256": "bccfc654fc0da503f5ed7010a669b586204d6b703845299432ccd88639572c90",
@@ -24846,7 +24846,7 @@
     },
     {
       "file": "tests/test_samf_shallow.py",
-      "line": 133,
+      "line": 146,
       "kind": "prose",
       "anchor": "monkeypatch.setattr(kernels, \"compile_no_ftz\", direct)",
       "anchor_sha256": "e735f1f2db47882632fb281f96db782342f3d8446d0639cae7717ef758cc9225",
@@ -24857,7 +24857,7 @@
     },
     {
       "file": "tests/test_samf_shallow.py",
-      "line": 139,
+      "line": 152,
       "kind": "prose",
       "anchor": "assert \"--ftz=false\" in ss._unit(precision)[1] and \"--fmad=false\" in ss._unit(precision)[1]",
       "anchor_sha256": "fc465b372a2bd9bba258a74783552e550c4b4b6238669695dcb0a38874143c0f",
@@ -24868,7 +24868,7 @@
     },
     {
       "file": "tests/test_samf_shallow.py",
-      "line": 150,
+      "line": 163,
       "kind": "prose",
       "anchor": "\"\"\"A146: under -ftz=true NVRTC compiles a binary32 x / C for compute_100/120 as x * RN(1/C).  The",
       "anchor_sha256": "ae649c5a6ecc22c522ae1797a640cf4dc242eee8403c7de6a15f38093f7b31bc",
@@ -24879,7 +24879,7 @@
     },
     {
       "file": "tests/test_samf_shallow.py",
-      "line": 164,
+      "line": 180,
       "kind": "prose",
       "anchor": "flushing = tuple(o for o in options if \"ftz\" not in o)          # RawModule's -ftz=true wins",
       "anchor_sha256": "d7f2665f000164a42f29b94ab3e6322e64be888c24ef3b6c60064c3a070807ef",
