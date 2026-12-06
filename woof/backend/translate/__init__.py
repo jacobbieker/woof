@@ -4297,6 +4297,8 @@ class _Rewriter:
                 self.flushing_negation(node)
             if kind == K.CONDITIONAL_OPERATOR and _is_float(node.type):
                 self.select_minmax(node)
+            if kind == K.CONDITIONAL_OPERATOR:
+                self.conditional_common_type(node, d)
             if kind == K.CXX_STATIC_CAST_EXPR:
                 self.volatile_load(node)
             if kind == K.UNARY_OPERATOR and _is_double(node.type):
@@ -4553,6 +4555,55 @@ class _Rewriter:
         if found is not None:
             at = i + 1 + found.start()
             self.edits.replace(at, at + len(b"static"), "")
+
+    def conditional_common_type(self, node, depth):
+        """``c ? a : b`` whose arms C++ brings to a common type that MSL holds
+        as a class (``f64`` for double; ``f32s`` for float in a unit that keeps
+        subnormals): an arm of another arithmetic type converts implicitly in
+        C++ (the usual arithmetic conversions), but MSL sees two class
+        conversions, one each way, and refuses the expression as ambiguous
+        (TEMPO v3.0.3/v3.2.5 mixed mode's ``t <= 0 ? rsif(...) : rslf(...)``,
+        float against double).  Such an arm is cast to the common type."""
+        kids = list(node.get_children())
+        n0, n1 = self.span(node)
+
+        def inside(s, e):
+            # an arm spelled inside the conditional (a macro's arm maps to the whole invocation)
+            return n0 < s < e <= n1
+        if len(kids) == 3:
+            # in a template, an arm of a type parameter against one of another type
+            # parameter (TEMPO's tmax(A a, B b), float against double where it is
+            # called) or of a concrete type: each cast to their common type
+            canon = [k.type.get_canonical().spelling.replace("const ", "").strip() for k in kids[1:]]
+            param = [re.fullmatch(r"type-parameter-\d+-\d+", c) is not None for c in canon]
+            # (a concrete arm MSL holds as a class: double, or float in a unit keeping subnormals)
+            arith = [_is_double(k.type) or (self.retain and _is_float(k.type)) for k in kids[1:]]
+            if any(param) and all(p or q for p, q in zip(param, arith)) and canon[0] != canon[1]:
+                a, b = (re.sub(r"\bconst\b", "", k.type.spelling).strip() if p
+                        else self._spell_type(k.type, drop_const=True) for k, p in zip(kids[1:], param))
+                spans = [self.span(arm) for arm in kids[1:]]
+                if all(inside(s, e) for s, e in spans):
+                    for s, e in spans:
+                        self.edits.wrap(s, e, f"((__woof_common_t<{a}, {b}>)(", "))", depth)
+                return
+        if not (_is_double(node.type) or (self.retain and _is_float(node.type))):
+            return
+        target = self._spell_type(node.type, drop_const=True)
+        common = _canonical(node.type).replace("const ", "").replace("volatile ", "").strip()
+        for arm in list(node.get_children())[1:]:
+            inner = list(arm.get_children())
+            if arm.kind != self.ci.CursorKind.UNEXPOSED_EXPR or len(inner) != 1:
+                continue
+            own = inner[0].type
+            spelled = _canonical(own).replace("const ", "").replace("volatile ", "").strip()
+            if spelled == common or not (_is_float(own) or _is_double(own)
+                                         or own.get_canonical().kind.name in _INTEGRAL_KINDS):
+                continue
+            if _is_double(node.type) and self.fold_to_double(arm) is not None:
+                continue        # a literal: respelled as the exact f64 word
+            s, e = self.span(inner[0])
+            if inside(s, e):
+                self.edits.wrap(s, e, f"(({target})(", "))", depth)
 
     def f32s_typedef_return(self, node, depth):
         """``return <double>;`` from a function returning a typedef of float
