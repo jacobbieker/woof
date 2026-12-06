@@ -1,0 +1,118 @@
+"""The Metal translation drops what no kernel reaches and Metal cannot build.
+
+A function no kernel reaches that calls a math builtin the prelude lacks
+(binary64 ``sinh``, ``asinhf``: woof.ad's primal-math wrappers ``p_sinh(double)``
+beside ``p_sinh(float)``) is dropped, with the unreached functions that call
+it; a reached one is refused by name.  Pruning never removes a function a
+kernel reaches: checked against the space analysis's own record of the calls
+from each kernel, on woof.ad's generated units.
+"""
+
+from pathlib import Path
+
+import pytest
+
+_SOURCE = r'''
+__device__ double unused_sinh(double x) { return ::sinh(x); }
+__device__ double calls_unused(double x) { return unused_sinh(x) + 1.0; }
+__device__ float used_sinhf(float x) { return ::sinhf(x); }
+extern "C" __global__ void prune_k(const float* x, float* y) {
+    y[threadIdx.x] = used_sinhf(x[threadIdx.x]);
+}
+'''
+
+
+def _capture(monkeypatch):
+    import woof.backend.translate as T
+    seen = {}
+    run = T._Rewriter.run
+
+    def capturing(self):
+        out = run(self)
+        seen["pruned"] = {usr: fn.spelling for usr, fn in self.pruned.items()}
+        seen["spaces"] = self.spaces
+        seen["kernels"] = list(self._kernel_cursors)
+        return out
+    monkeypatch.setattr(T._Rewriter, "run", capturing)
+    return seen
+
+
+def test_unreached_function_calling_a_missing_builtin_is_dropped(monkeypatch):
+    from woof.backend.translate import translate
+    seen = _capture(monkeypatch)
+    msl = translate(_SOURCE, unit="prune_k").msl
+    assert sorted(seen["pruned"].values()) == ["calls_unused", "unused_sinh"]
+    body = msl.split("// ---- translated unit: prune_k", 1)[1]
+    assert "unused_sinh" not in body and "calls_unused" not in body
+    assert "used_sinhf" in body
+
+
+def test_reached_function_calling_a_missing_builtin_is_refused_by_name():
+    from woof.backend.translate import TranslationError, translate
+    src = _SOURCE.replace("used_sinhf(x[threadIdx.x])", "(float)calls_unused(x[threadIdx.x])")
+    with pytest.raises(TranslationError, match=r"prune_r: line \d+: sinh\(f64\) has no Metal implementation, "
+                                               r"and 'unused_sinh', which calls it, is reached from a kernel"):
+        translate(src, unit="prune_r")
+
+
+def test_a_call_a_template_leaves_unresolved_counts_as_reached():
+    # the kernel reaches Col<N>::diag only through a dependent member call
+    # (RRFS MYNN's MynnColumn<N>): diag is reached, so it is refused, not dropped
+    from woof.backend.translate import TranslationError, translate
+    src = r'''
+template <int N> struct Col {
+    __device__ double diag(double v) { return ::sinh(v) * N; }
+    __device__ void run(float* out) { out[0] = (float)diag(out[0]); }
+};
+template <int N> __device__ void column(float* out) { Col<N> c; c.run(out + threadIdx.x); }
+extern "C" __global__ void prune_t(float* out) { column<1>(out); }
+'''
+    with pytest.raises(TranslationError, match=r"sinh\(f64\) has no Metal implementation"):
+        translate(src, unit="prune_t")
+
+
+def _ad_units():
+    import woof.ad.kernels as K
+    rows = []
+    for stem in ("coriolis_map", "diffusion"):
+        rows.append((f"generated/{stem}_ad", K.GENERATED_DIR / f"{stem}_ad.cu", stem))
+    from woof.ad.gfs_v17 import after_microphysics as AM
+    rows.append((f"gfs_v17/{AM.STEM}_ad", AM.GENERATED / f"{AM.STEM}_ad.cu", None))
+    return rows
+
+
+@pytest.mark.parametrize("name,path,stem", _ad_units(), ids=lambda v: v if isinstance(v, str) else "")
+def test_pruning_never_removes_a_function_a_kernel_reaches(monkeypatch, name, path, stem):
+    """The space analysis records each call it follows from a kernel
+    (instance_calls); no function in that closure is pruned."""
+    import woof.ad.kernels as K
+    from woof.backend.metal.loader import translate_unit
+    if stem is None:
+        from woof.ad.gfs_v17 import after_microphysics as AM
+        opts = tuple(K.forward_options("gfs_mp_post")) + ("-diag-suppress=177,550,549",
+                                                          f"--pre-include={AM.GLIBC64}")
+        opts += (f"-I{K.HEADER_DIR}", "-DAD_REAL=double")
+    else:
+        try:
+            opts = tuple(K.forward_options(stem))
+        except Exception:           # a stem with no registered forward (as woof.ad's own loader)
+            opts = ("-std=c++17",)
+        opts += (f"-I{K.HEADER_DIR}", "-DAD_REAL=double")
+    monkeypatch.setenv("WOOF_METAL_TRANSLATION_DIR", "off")
+    seen = _capture(monkeypatch)
+    translate_unit(name, Path(path).read_text(), options=opts)
+    spaces = seen["spaces"]
+    reached, work = set(), [(k.get_usr(), ()) for k in seen["kernels"]]
+    while work:
+        key = work.pop()
+        if key in reached:
+            continue
+        reached.add(key)
+        work.extend(spaces.instance_calls.get(key, ()))
+    reached_usrs = {usr for usr, _ in reached}
+    assert reached_usrs, "the space analysis followed no kernel"
+    assert not reached_usrs & set(seen["pruned"]), \
+        sorted(seen["pruned"][u] for u in reached_usrs & set(seen["pruned"]))
+    if stem is None:
+        # the twin's binary64 wrappers Metal lacks (p_sinh(double), ...) are what goes
+        assert "p_sinh" in seen["pruned"].values()

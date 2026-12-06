@@ -266,6 +266,9 @@ static inline f64 frexp(f64 a, thread int* e) {
   *e = (int)((u >> 52) & 0x7FF) - 1022 + bias;
   return f64::bits((u & 0x800FFFFFFFFFFFFFUL) | 0x3FE0000000000000UL);
 }
+// ... into an exponent in device or threadgroup memory (woof.ad's p_frexp(x, int* e))
+static inline f64 frexp(f64 a, device int* e) { int k; f64 r = frexp(a, &k); *e = k; return r; }
+static inline f64 frexp(f64 a, threadgroup int* e) { int k; f64 r = frexp(a, &k); *e = k; return r; }
 
 // CUDA's binary64 intrinsics.
 static inline f64 __dadd_rn(f64 a, f64 b) { return a + b; }
@@ -385,6 +388,8 @@ static inline float frexpf(float a, thread int* e) {
   *e = (int)(mag >> 23) - 126;
   return as_type<float>((u & 0x807FFFFFu) | 0x3F000000u);
 }
+static inline float frexpf(float a, device int* e) { int k; float r = frexpf(a, &k); *e = k; return r; }
+static inline float frexpf(float a, threadgroup int* e) { int k; float r = frexpf(a, &k); *e = k; return r; }
 static inline bool isnan(float a) { return metal::isnan(a); }
 static inline bool isinf(float a) { return metal::isinf(a); }
 static inline bool isfinite(float a) { return metal::isfinite(a); }

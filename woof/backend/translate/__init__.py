@@ -440,6 +440,7 @@ class Edits:
         self.replacements: list[tuple[int, int, str]] = []
         self.inserts: list[tuple[int, int, str]] = []
         self.regions: list[tuple[int, int, object]] = []
+        self.deleted: list[tuple[int, int]] = []
 
     def replace(self, start: int, end: int, text: str):
         self.replacements.append((start, end, text))
@@ -453,6 +454,10 @@ class Edits:
 
     def region(self, start: int, end: int, callback):
         self.regions.append((start, end, callback))
+
+    def delete(self, start: int, end: int):
+        """Drop [start, end) and every edit inside it."""
+        self.deleted.append((start, end))
 
     @staticmethod
     def _drop_deleted(reps):
@@ -501,6 +506,16 @@ class Edits:
         return "".join(out)
 
     def apply(self) -> str:
+        if self.deleted:
+            def gone(s, e):
+                return any(ds <= s and e <= de for ds, de in self.deleted)
+            self.regions = [r for r in self.regions if not gone(r[0], r[1])]
+            self.replacements = [r for r in self.replacements if not gone(r[0], r[1])]
+            # an insertion at a deleted range's end belongs to what follows
+            self.inserts = [i for i in self.inserts
+                            if not any(ds <= i[0] < de for ds, de in self.deleted)]
+            self.replacements += [(ds, de, "") for ds, de in self.deleted]
+            self.deleted = []
         regions = sorted(self.regions, key=lambda r: (r[0], r[1]))
         for (s0, e0, _), (s1, e1, _) in zip(regions, regions[1:]):
             if s1 < e0:
@@ -626,7 +641,8 @@ def _binary32_of_decimal(text: str):
 
 
 class _Rewriter:
-    def __init__(self, text: str, tu, *, unit: str, retain_subnormals: bool = False, macros=None):
+    def __init__(self, text: str, tu, *, unit: str, retain_subnormals: bool = False, macros=None,
+                 provided_builtins=None):
         import clang.cindex as ci
         self.ci = ci
         self.text = text
@@ -634,6 +650,8 @@ class _Rewriter:
         self.tu = tu
         self.unit = unit
         self.retain = retain_subnormals
+        #: name -> first parameter types of the prelude's functions (prune.provided); None: no pruning
+        self.provided_builtins = provided_builtins
         #: the largest integer value each macro is #defined to in the unit as given
         self.macros = dict(macros or {})
         self.edits = Edits(self.data)
@@ -683,6 +701,7 @@ class _Rewriter:
         top = [c for c in self.tu.cursor.get_children() if self.main_file(c)]
         from woof.backend.translate.spaces import SpaceAnalysis
         self._kernel_cursors = self._kernels(top)
+        self._prune_unbuildable(top)
         self.generic_structs = self._space_generic_structs(top)
         self.spaces = SpaceAnalysis(self)
         # a field given constant (or threadgroup) data anywhere (the probe saw
@@ -707,6 +726,9 @@ class _Rewriter:
         self.table_field_stores(top)
         self.generic_constructions(top)
         self.rewrite_tokens()
+        for fn in self.pruned.values():
+            self.edits.delete(*self.span(fn))
+        self.merged_specializations(top)
         msl = self.edits.apply()
         # a wrapper opened on a source line that holds a directive (`do {`
         # before `#pragma unroll 1`): a directive starts its own line
@@ -731,6 +753,75 @@ class _Rewriter:
                for g in self.host_mirrors.values()},
             **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init")}
                for g in self.module_globals.values()}})
+
+    def merged_specializations(self, top):
+        """An explicit specialization whose arguments name the same MSL type as
+        an earlier one's (woof.ad's ``is_arith<long>`` and ``is_arith<long long>``:
+        both are ``long`` in MSL, ``unsigned long`` and ``unsigned long long`` both
+        ``ulong``) would define it twice: the later one goes."""
+        same = {"LONGLONG": "LONG", "ULONGLONG": "ULONG"}
+        seen = set()
+        stack = list(top)
+        while stack:
+            c = stack.pop(0)
+            k = c.kind.name
+            if k in ("LINKAGE_SPEC", "NAMESPACE"):
+                stack[:0] = list(c.get_children())
+                continue
+            if k not in ("STRUCT_DECL", "CLASS_DECL") or not c.is_definition():
+                continue
+            n = c.type.get_num_template_arguments()
+            if n <= 0:
+                continue
+            args = []
+            for i in range(n):
+                t = c.type.get_template_argument_type(i).get_canonical()
+                if t.kind.name in ("INVALID", "RECORD", "ELABORATED", "UNEXPOSED", "POINTER", "ENUM",
+                                   "CONSTANTARRAY", "LVALUEREFERENCE", "RVALUEREFERENCE"):
+                    args = None         # a value, or a type named by more than its kind: as spelled
+                    break
+                args.append(same.get(t.kind.name, t.kind.name))
+            if args is None:
+                args = [c.type.get_canonical().spelling]
+            key = (c.semantic_parent.get_usr() if c.semantic_parent else "", c.spelling.split("<", 1)[0], tuple(args))
+            if key in seen:
+                start, end = self.span(c)
+                # the declaration's `template <>` and its closing `;`
+                head = self.data.rfind(b"template", 0, start)
+                if head >= 0 and re.fullmatch(rb"template\s*<\s*>\s*", self.data[head:start]):
+                    start = head
+                if self.data[end:end + 1] == b";":
+                    end += 1
+                self.edits.delete(start, end)
+            else:
+                seen.add(key)
+
+    def _prune_unbuildable(self, top):
+        """Drop the functions no kernel reaches that call a math builtin the
+        prelude lacks (and the unreached functions calling those); refuse a
+        reached one by name (woof/backend/translate/prune.py)."""
+        from woof.backend.translate import prune
+        self.pruned = {}
+        if self.provided_builtins is None:
+            return
+        reach = prune.Reach(top, self._kernel_cursors)
+        dropped = set()
+        for usr, fn in reach.defs.items():
+            for call, name, msl in prune.missing_builtin_calls(fn, self.provided_builtins, self.retain):
+                if usr in reach.reached:
+                    self.refuse(call, f"{name}({msl}) has no Metal implementation, and "
+                                      f"{fn.spelling!r}, which calls it, is reached from a kernel")
+                dropped.add(usr)
+        # an unreached function whose resolved call names a dropped one goes too (a template's
+        # dependent call is checked only where it is instantiated, which no kernel does)
+        changed = bool(dropped)
+        while changed:
+            changed = False
+            for usr, callees in reach.exact.items():
+                if usr not in dropped and usr not in reach.reached and callees & dropped:
+                    dropped.add(usr)
+                    changed = True
+        self.pruned = {usr: reach.defs[usr] for usr in dropped}
 
     def _space_generic_structs(self, top) -> set:
         """Structs whose pointer field is given pointers in two address
@@ -4886,7 +4977,8 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
         raise TranslationError("f64cr.cuh no longer defines its CUDA platform-sin hook as expected")
     f64cr = f64cr.replace(hook, "#define WCR_PLATFORM_SIN(x) wlm_sin_huge(x)")
     cbrt = ""
-    if re.search(r"\bcbrt\s*\(", source) and "cr_cbrt(" not in source:
+    both = source + "\n" + (expanded or "")      # (a header's call: woof.ad's p_cbrt)
+    if re.search(r"\bcbrt\s*\(", both) and "cr_cbrt(" not in both:
         # binary64 cbrt: CORE-MATH's correctly rounded cr_cbrt
         cbrt = (CR_CBRT.read_text(encoding="utf-8")
                 + "\n__device__ __forceinline__ double cbrt(double x) { return g64_cbrt::cr_cbrt(x); }\n")
@@ -5540,8 +5632,10 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     text = flatten_inheritance(text, unit)
     text = hoist_block_prototypes(text)
     tu = parse(text)
+    from woof.backend.translate.prune import provided
+    have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=True, f64=f64))
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
-                       macros=_integer_macros(source, defines)).run()
+                       macros=_integer_macros(source, defines), provided_builtins=have).run()
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
                    ieee_helpers="__woof_ieee_" in result.msl, f64=f64)
     if "__woof_gfk_" in result.msl:
