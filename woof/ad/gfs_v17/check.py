@@ -522,9 +522,10 @@ def credible_deviations(t, ests, k=None) -> list:
     one; all of them where it has none and reads no larger step than E; none where it has none and reads a larger
     step (as the Richardson value beside E does: E does not see that step's switches).  Over the words where F is
     finite, noise_F is the rounding that ratio can carry, relative to the tangent (``k`` defaults to
-    FINER_NOISE_K).  A resolved estimate that has finer estimates, none of which reads any word (on E's words or
-    its own) because F's switch mask removed every word of E's it would have read, reads None: nothing finer
-    checked it.  Any other estimate reads None.  NumPy or CuPy arrays alike.
+    FINER_NOISE_K).  A resolved estimate that some finer estimate's switch mask kept from every word of E's, and
+    that no finer estimate reads on any of E's words, reads None: nothing finer checked it on its words (F's own
+    words are chosen against the tangent, as E's are).  Any other estimate reads None.  NumPy or CuPy arrays
+    alike.
 
     THE BREAKAGE THIS PREVENTS: the pair took the estimate whose ratio sat closest to 1.  A centred difference's h^2
     truncation is of either sign word by word, so at one size it can cancel a real tangent error (a tangent wrong by
@@ -563,26 +564,27 @@ def credible_deviations(t, ests, k=None) -> list:
             # forward); where F cannot tell, all of them, or none where F also reads a larger step than E
             sets = []
             if f.get("smooth_over_span") is not None:
-                sets.append(tg_e * f["smooth_over_span"])
+                sets.append((tg_e * f["smooth_over_span"], True))
                 if f["span"] <= e["span"] and not bool(xp.any((tg_e != 0) & fin & f["smooth_over_span"])):
                     # every word F would have read on E's lies on F's switches
                     masked = masked or bool(xp.any((tg_e != 0) & fin))
             elif f["span"] <= e["span"]:
-                sets.append(tg_e)
+                sets.append((tg_e, True))
             if f.get("r") is not None:
-                sets.append(tc * f["good"])
-            for tg in sets:
+                sets.append((tc * f["good"], False))
+            for tg, on_e in sets:
                 ok = (tg != 0) & fin
                 tf = xp.where(ok, tg, 0.0)
                 tff = float(xp.sum(tf * tf))
                 if tff <= 0.0:
                     continue
-                checked = True
+                checked = checked or on_e
                 rf = float(xp.sum(xp.where(ok, f["val"], 0.0) * tf)) / tff
                 nf = float(xp.sqrt(xp.sum(xp.where(ok, f["nz"], 0.0) ** 2))) / tff ** 0.5
                 d = max(d, abs(e["r"] - rf) - k * nf)
-        # an estimate whose every finer check the switch masks took away is not believed on its own (a truncation
-        # that cancels a tangent error would stand unchallenged); one with no finer estimate at all keeps |r - 1|
+        # an estimate whose every finer check on its words the switch masks took away is not believed on its own (a
+        # truncation that cancels a tangent error would stand unchallenged: F's own words are chosen against the
+        # tangent as E's are, so they are no independent check); one with no finer estimate at all keeps |r - 1|
         out.append(None if masked and not checked else d)
     return out
 
@@ -593,28 +595,54 @@ def _smooth_steps(hs, fd, rq) -> list:
     sizes, ``rq`` their rounding word by word (of y(x + h v) - y(x - h v), not divided by h).
 
     At three consecutive sizes ha > hb > hc the change of the centred difference from ha to hb scales as h^2 against
-    its change from hb to hc where the forward is smooth: d1 = fd(ha) - fd(hb) equals rho d2, d2 = fd(hb) - fd(hc),
-    rho = (ha^2 - hb^2) / (hb^2 - hc^2), within half of d1 (the higher-order truncation) and the differences'
-    rounding.  A switch crossed by any of the three steps alone moves its difference and breaks that, most plainly
-    the middle one's (it moves d1 and rho d2 together, (1 + rho) times its own move) and the smallest's (rho times),
-    where a switch of the largest step alone must outgrow the finer sizes' rounding amplified by rho.  So each size
-    takes the three centred on it, the smallest size the three smallest (the coarsest takes the three largest; it
-    is never a finer estimate), and an estimate that reads two sizes (the Richardson value) takes both sizes'
-    masks.  The tangent is never read, so a wrong tangent cannot move the mask (see :func:`credible_deviations`)."""
+    its change from hb to hc where the forward is smooth: R = d1 - rho d2 = 0, d1 = fd(ha) - fd(hb), d2 = fd(hb) -
+    fd(hc), rho = (ha^2 - hb^2) / (hb^2 - hc^2), within half of d1 (the higher-order truncation) and the
+    differences' rounding.  A switch crossed by one step alone moves that size's difference by some D, and R of each
+    three holding it by D (largest), -(1 + rho) D (middle) or rho D (smallest).  Where some three break, each size
+    is tried as the only one crossing: D fitted to the threes holding it (least squares), the size crosses when every
+    three then holds; where no single size explains them (several cross), every size of a broken three is taken as
+    crossing.  So a switch of one size does not mask its neighbours (a finer size read on a coarser one's words is
+    not lost to the coarser one's switch), and a switch of the largest step of a three is still found by the three
+    centred on it, where the finer sizes' rounding, amplified by rho, cannot hide it.  The tangent is never read, so
+    a wrong tangent cannot move the mask (see :func:`credible_deviations`)."""
     n = len(hs)
     if n < 3:
         return [None] * n
     xp = _xp(fd[0])
+    win = range(1, n - 1)
+    rho = {j: (hs[j - 1] ** 2 - hs[j] ** 2) / (hs[j] ** 2 - hs[j + 1] ** 2) for j in win}
+    d1 = {j: fd[j - 1] - fd[j] for j in win}
+    res = {j: d1[j] - rho[j] * (fd[j] - fd[j + 1]) for j in win}
+    rnd = {j: 4 * (rq[j - 1] / hs[j - 1] + rq[j] / hs[j] + rho[j] * (rq[j] / hs[j] + rq[j + 1] / hs[j + 1]))
+           for j in win}
 
-    def three(i):
-        ha, hb, hc = hs[i - 1], hs[i], hs[i + 1]
-        rho = (ha * ha - hb * hb) / (hb * hb - hc * hc)
-        d1, d2 = fd[i - 1] - fd[i], fd[i] - fd[i + 1]
-        return _cols(xp.abs(d1 - rho * d2) <= 0.5 * xp.abs(d1)
-                     + 4 * (rq[i - 1] / ha + rq[i] / hb + rho * (rq[i] / hb + rq[i + 1] / hc)))
+    def coef(j, k):
+        """How a move of size k's difference moves R of the three centred on j (and d1 there)."""
+        return {j - 1: (1.0, 1.0), j: (-(1.0 + rho[j]), -1.0), j + 1: (rho[j], 0.0)}.get(k, (0.0, 0.0))
 
-    win = [three(i) for i in range(1, n - 1)]
-    return [win[0]] + win + [win[-1]]
+    broken = {j: ~(xp.abs(res[j]) <= 0.5 * xp.abs(d1[j]) + rnd[j]) for j in win}
+    some = None
+    for j in win:
+        some = broken[j] if some is None else some | broken[j]
+    fits, nfit = [], 0
+    for i in range(n):
+        held = [j for j in win if coef(j, i)[0] != 0.0]
+        dl = sum(res[j] * coef(j, i)[0] for j in held) / sum(coef(j, i)[0] ** 2 for j in held)
+        ok = None
+        for j in win:
+            c, c1 = coef(j, i)
+            o = xp.abs(res[j] - c * dl) <= 0.5 * xp.abs(d1[j] - c1 * dl) + rnd[j]
+            ok = o if ok is None else ok & o
+        fits.append(ok)
+        nfit = nfit + ok.astype(np.int8)
+    out = []
+    for i in range(n):
+        inb = None
+        for j in win:
+            if coef(j, i)[0] != 0.0:
+                inb = broken[j] if inb is None else inb | broken[j]
+        out.append(_cols(~(some & (fits[i] | ((nfit == 0) & inb)))))
+    return out
 
 
 def _credible_best(t, ests):
