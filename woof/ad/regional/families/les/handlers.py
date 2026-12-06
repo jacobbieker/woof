@@ -491,8 +491,6 @@ def make_bwd_advance_uv(real: str = "double") -> Callable:
 def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nodes: int = 2048,
              real: str = "double", atomic: bool = False) -> Callable:
     """The adjoint handler (``real="float"``: the single-precision build, for the dot test only)."""
-    from woof.ad.kernels import refuse_float64_atomic_on_metal
-    refuse_float64_atomic_on_metal(f"{stem}.{kname}", real == "double", atomic)
     if stem == "acoustic" and kname == "advance_uv" and colored and not atomic:
         return make_bwd_advance_uv(real=real)
     specs = _meta(stem)[kname]

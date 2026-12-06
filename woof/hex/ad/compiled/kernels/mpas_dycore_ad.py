@@ -438,7 +438,7 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
 
     def bwd_fn(inputs_dev: dict[int, cp.ndarray], cotangents_dev: dict[int, cp.ndarray], meta: dict[str, Any], precision: str = "f32", fwd_outputs: dict[int, cp.ndarray] | None = None) -> dict[int, cp.ndarray]:
         is_f64 = (precision == "f64")
-        from woof.ad.kernels import refuse_float64_atomic_on_metal
+        from woof.ad.kernels import check_float64_atomic_code, refuse_float64_atomic_on_metal
         refuse_float64_atomic_on_metal(name, is_f64, bool(use_scatter and FAST_ATOMIC_SCATTER))
         rdt = cp.float64 if is_f64 else cp.float32
         mod = _get_raw_module(f"{stem}_ad", GEN_DIR / f"{stem}_ad.cu", precision=precision)
@@ -527,6 +527,7 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
                 call_args.append(fwd_out)
 
             fn(grid, block, tuple(call_args))
+            check_float64_atomic_code(name, int(overflow_buf[0].item()))
             if int(overflow_buf[0].item()) != 0:
                 pk_val = int(peak_buf[0].item())
                 if pk_val > max_nodes:

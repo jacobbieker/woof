@@ -157,7 +157,7 @@ def test_read_after_write_last_store_and_untouched_words(tmp_path, precision):
     for scatter in ("deterministic", "atomic"):
         if scatter == "atomic" and precision == "float64" and backend.active() == "mlx":
             # Metal has no float64 atomic add: refused by name (refuse_float64_atomic_on_metal)
-            with pytest.raises(RefusedKernel, match="float64 atomic add"):
+            with pytest.raises(RefusedKernel, match="f64 atomic scatter is not available on Metal"):
                 dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
             continue
         outs_a, g, _ = dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
@@ -347,9 +347,37 @@ def test_float64_atomic_scatter_is_refused_on_metal_by_name(monkeypatch):
     from woof import backend
     from woof.ad.kernels import RefusedKernel, refuse_float64_atomic_on_metal
     monkeypatch.setattr(backend, "active", lambda: "mlx")
-    with pytest.raises(RefusedKernel, match="rw: atomic leaf-adjoint scatter in float64"):
+    with pytest.raises(RefusedKernel, match="rw: f64 atomic scatter is not available on Metal"):
         refuse_float64_atomic_on_metal("rw", True, True)
     refuse_float64_atomic_on_metal("rw", False, True)       # float32 atomics exist on Metal
     refuse_float64_atomic_on_metal("rw", True, False)       # the deterministic scatter has none
     monkeypatch.setattr(backend, "active", lambda: "cuda")
     refuse_float64_atomic_on_metal("rw", True, True)
+
+
+def test_overflow_code_2_is_the_float64_atomic_refusal_not_a_tape_overflow():
+    from woof.ad.kernels import FLOAT64_ATOMIC_CODE, RefusedKernel, check_float64_atomic_code
+    assert FLOAT64_ATOMIC_CODE == 2
+    with pytest.raises(RefusedKernel, match="k: f64 atomic scatter is not available on Metal"):
+        check_float64_atomic_code("k", 2)
+    check_float64_atomic_code("k", 0)
+    check_float64_atomic_code("k", 1)       # a tape overflow: TapeOverflow, raised by the caller
+
+
+@requires_gpu
+def test_a_forced_float64_atomic_scatter_on_metal_returns_code_2(tmp_path, monkeypatch):
+    """Past the host's early refusal (patched out here), the Metal reverse sweep itself
+    refuses a float64 atomic scatter (use_atomic == 1): it adds nothing, writes code 2,
+    and the launcher raises the named RefusedKernel, not a TapeOverflow or a gradient."""
+    from woof import backend
+    if backend.active() != "mlx":
+        pytest.skip("the code-2 path exists only in the translated Metal unit")
+    import cupy as cp
+    import woof.ad.kernels as AK
+    monkeypatch.setattr(AK, "refuse_float64_atomic_on_metal", lambda *a, **k: None)
+    dk = _store_kernels(tmp_path, "float64")
+    n = 32
+    values = {"x": cp.ones(n), "q": cp.ones(4 * n), "y": cp.zeros(n), "z": cp.zeros(n)}
+    seeds = {"y": cp.ones(n)}
+    with pytest.raises(AK.RefusedKernel, match="f64 atomic scatter is not available on Metal"):
+        dk.adjoint("rw", (1, 1, 1), (n, 1, 1), values, seeds, {"n": n}, scatter="atomic", max_nodes=64)

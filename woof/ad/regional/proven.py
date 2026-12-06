@@ -59,7 +59,10 @@ def kernel_files(family: str) -> list[str]:
 
 
 def file_sha256(rel: str) -> str:
-    return hashlib.sha256((KERNEL_FILES_ROOT / rel).read_bytes()).hexdigest()
+    """The digest a proof records: of the file's CUDA text (woof.ad.cuda_text; its
+    ``__WOOF_METAL__`` branches are not part of a CUDA proof)."""
+    from woof.ad.cuda_text import cuda_sha256
+    return cuda_sha256(KERNEL_FILES_ROOT / rel)
 
 
 def _record() -> dict:

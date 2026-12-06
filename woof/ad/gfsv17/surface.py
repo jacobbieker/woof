@@ -29,11 +29,12 @@ Nothing here is imported by a forecast.  All arrays are binary64 CuPy arrays.
 """
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
 import numpy as np
+
+from woof.ad.cuda_text import cuda_sha256
 
 _ROOT = Path(__file__).resolve().parents[3]
 _HERE = Path(__file__).resolve().parent
@@ -62,7 +63,7 @@ def forward_changes(root: Path = _ROOT) -> dict:
     out = {}
     for rel, pin in FORWARD_SHA256.items():
         p = root / rel
-        found = hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else "missing"
+        found = cuda_sha256(p) if p.exists() else "missing"
         if found != pin:
             out[rel] = (pin, found)
     return out
