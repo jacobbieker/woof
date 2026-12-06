@@ -1040,6 +1040,10 @@ def probe_cumulus(physics: Mapping[str, Any]) -> dict:
         else:
             # ``shalconv`` is CU_SAS's switch (validate_shalconv_config refuses a non-default value under any
             # other cumulus), so a selection that sets it to anything but its default is probed with CU_SAS.
+            # The resolved profile's physics mapping does not carry the registered cumulus's cu_physics (only the
+            # plan does), so the surface-statics check (forecast_door) reaches here with none.  Only a selection
+            # that registers CU_SAS (cu_gfs_sas) can set shalconv and bind; an ``auto`` cumulus that the bind
+            # resolves to another scheme is still refused by validate_shalconv_config at the bind, as before.
             if probe.get("shalconv", 1) != 1:
                 from woof.config import SAS_CU_PHYSICS
                 probe["cu_physics"] = SAS_CU_PHYSICS
