@@ -98,7 +98,7 @@ woof adjoint-test --suite gfs_v17
 woof adjoint-test --suite gfs_v17 --columns 00_pool_before_get_prs_fv3.nc --json gfs-columns.json
 ```
 
-The first command prints coverage and exits 2 because it has no columns to check. With columns, the engine records the forward before each slot, including both passes through the surface loop. It tests the tangent of each active input/output pair against centred differences of the real forward at several perturbation sizes. It names columns where a switch changes branch and tests discrepancies on smooth columns. A size's ratio counts only as far as the finer sizes and the Richardson extrapolation agree with it on the same words, so the truncation at one size cannot cancel a tangent error.
+The first command prints coverage and exits 2 because it has no columns to check. With columns, the engine records the forward before each slot, including both passes through the surface loop. It tests the tangent of each active input/output pair against centred differences of the real forward at several perturbation sizes. It names columns where a switch changes branch and tests discrepancies on smooth columns. A size's ratio counts only as far as the finer sizes and the Richardson extrapolation agree with it on the same words, so the truncation at one size cannot cancel a tangent error. A finer size is read on a coarser size's words only where the forward alone shows that the finer step crosses no switch, because a finer step can cross a switch that a coarser one misses (TEMPO does).
 
 For a tangent map `M` and its adjoint `A`, the transpose checks use two different output seeds.
 
