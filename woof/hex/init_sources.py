@@ -1405,7 +1405,10 @@ def acquire(plans: list[ProductPlan], dest: Path, cycle: Cycle, *, staged: list[
         return {"role": plan.role, "file": str(target), "bytes": target.stat().st_size,
                 "sha256": _sha256_file(target), "url": how.get("url", plan.url), "transport": plan.transport,
                 "fields": plan.fields, "reason": plan.reason, "id": plan.product_id,
-                "remap": plan.remap, **how}
+                "remap": plan.remap,
+                # A reused or staged file carries no fetch record, yet fetch_o3mr's ranged read needs the object's
+                # .idx beside its URL; a fetch that read the index (or a whole-file mirror) overrides this via ``how``.
+                **({"index_url": plan.index_url} if plan.index_url is not None else {}), **how}
 
     # Objects that each come on one stream go several at once (SINGLE_STREAM_OBJECTS_AT_ONCE); every other product
     # keeps its own parallel range streams and goes one after another. The receipt keeps the plans' order.
