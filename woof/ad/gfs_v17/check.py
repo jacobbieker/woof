@@ -704,7 +704,7 @@ def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> d
     tc = _cols(t)
     tt = float(xp.sum(tc * tc))
     hs = sorted(sizes, reverse=True)
-    out = {"dev": None, "h": None, "ratios": {}}
+    out = {"dev": None, "h": None, "ratios": {}, "unchecked_on_switches": False}
     if tt <= 0.0:
         return out
     rq = central_rounding(hs, fd, ymag) if rq is None else rq
