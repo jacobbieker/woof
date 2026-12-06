@@ -122,13 +122,14 @@ def test_space_generic_locals_without_initialisers(cp):
     np.testing.assert_array_equal(out, np.float32([10, 6, 6, 22, 22]))
 
 
-def test_a_generic_local_through_an_alias_is_spelled_as_the_unit_spells_floats():
+def test_a_generic_local_through_an_alias_is_spelled_as_the_unit_spells_floats(monkeypatch):
     """A local declared through ``typedef Col<float> ColF`` has its template spelled out; the spelling takes the
     unit's float type (f32s when the unit retains subnormals, as GPUWM_WRF_EXACT=1 and --ftz=false do), else it
     named ``Col<float, 1>`` beside ``total(Col<f32s, 1>)`` and Metal found no matching function."""
     from woof.backend.metal import loader
     retained = loader.translate_unit("alias_retain", _GENERIC_LOCALS, options=("--ftz=false",)).msl
     assert "Col<f32s, 1> z" in retained and "Col<float" not in retained
+    monkeypatch.delenv("GPUWM_WRF_EXACT", raising=False)       # exact mode retains subnormals in every unit
     plain = loader.translate_unit("alias_plain", _GENERIC_LOCALS, options=()).msl
     assert "Col<float, 1> z" in plain
 
