@@ -54,7 +54,9 @@ def test_nothing_of_the_engine_outlives_it():
     mpas_dycore_ad._MOD_CACHE["x"] = object()
     eng.close()
     assert getattr(fg._MESH_CACHE, "active_cells_on_edge", None) is None
-    assert not mpas_dycore_ad._MOD_CACHE and fg._FAST_MOD is None and E._OPEN_ENGINE is None
+    assert not mpas_dycore_ad._MOD_CACHE and E._OPEN_ENGINE is None
+    assert not (fg._FAST_MODS or fg._FAST_MODS2 or fg._FAST_MODS3 or fg._FAST_MODS4)
+    assert not (fg._FN1_CACHE or fg._FN2_CACHE or fg._FN3_CACHE or fg._FN4_CACHE)
     assert eng.registry == {}
     E.NativeCompiledAdjointEngine().close()   # a second engine opens once the first is closed
 
