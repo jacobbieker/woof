@@ -440,6 +440,14 @@ WOOF_F32S_VLOAD(thread) WOOF_F32S_VLOAD(device) WOOF_F32S_VLOAD(threadgroup)
 #undef WOOF_F32S_VLOAD
 static inline f32s __expf(f32s a) { return f32s(__expf(a.v)); }
 static inline f32s __logf(f32s a) { return f32s(__logf(a.v)); }
+// the fast trig intrinsics (prelude.h __sinf ... __sincosf), on the same fast:: words, for a subnormal-retaining unit
+static inline f32s __sinf(f32s a) { return f32s(__sinf(a.v)); }
+static inline f32s __cosf(f32s a) { return f32s(__cosf(a.v)); }
+static inline f32s __tanf(f32s a) { return f32s(__tanf(a.v)); }
+#define WOOF_F32S_SINCOSF(AS) \
+  static inline void __sincosf(f32s a, AS f32s* s, AS f32s* c) { *s = f32s(__sinf(a.v)); *c = f32s(__cosf(a.v)); }
+WOOF_F32S_SINCOSF(thread) WOOF_F32S_SINCOSF(device) WOOF_F32S_SINCOSF(threadgroup)
+#undef WOOF_F32S_SINCOSF
 static inline f32s powf(f32s a, f32s b) { return f32s(powf(a.v, b.v)); }
 static inline f32s atan2f(f32s a, f32s b) { return f32s(atan2f(a.v, b.v)); }
 static inline f32s fmodf(f32s a, f32s b) { return f32s(__woof_n(fmod(f64(a), f64(b)).b)); }
@@ -464,6 +472,9 @@ static inline f32s remainderf(float a, f32s b) { return remainderf(f32s(a), b); 
 static inline long lroundf(f32s a) { return (long)roundf(a).v; }
 static inline long lrintf(f32s a) { return (long)rintf(a).v; }
 static inline long llroundf(f32s a) { return (long)roundf(a).v; }
+static inline long llrintf(f32s a) { return (long)rintf(a).v; }
+static inline long __float2ll_rz(f32s a) { return (long)a.v; }
+static inline long __float2ll_rn(f32s a) { return (long)metal::rint(a.v); }
 // Atomics: CUDA's atom.add.f32 flushes subnormal inputs and results even in
 // a --ftz=false unit (PTX ISA), as Metal's hardware float atomics do, so
 // f32s atomics are the hardware ones on the same words.

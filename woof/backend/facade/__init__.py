@@ -446,8 +446,9 @@ class RawModule:
             if data.startswith(_MARK):
                 # an image this facade's compile_using_nvrtc wrote (a direct compiler's cached
                 # ".cubin", e.g. MPAS Noah's): its source and options, as cupy loads a cubin
-                code, image_options, _filename, _digest = _read_image(data)
+                code, image_options, _filename, _digest, image_names = _read_image(data)
                 options = tuple(options or ()) or image_options
+                name_expressions = name_expressions or image_names
             else:
                 code = data.decode("utf-8")
         if code is None:
@@ -455,7 +456,8 @@ class RawModule:
         from woof.backend.metal.loader import load_unit
         import hashlib
         name = "rawmodule-" + hashlib.sha256(code.encode()).hexdigest()[:12]
-        self._module = load_unit(name, code, options=tuple(options or ()))
+        self._module = load_unit(name, code, options=tuple(options or ()),
+                                 name_expressions=tuple(name_expressions or ()))
         self.code = code
         self.options = tuple(options or ())
 

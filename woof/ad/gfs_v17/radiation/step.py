@@ -151,7 +151,8 @@ def _inputs_dual_module():
         if src.count(_DUAL_REAL) != 1:
             raise RuntimeError(f"gfs_v17 radiation step twin: {_INPUTS_CU} no longer declares its real type as "
                                "the twin expects; re-prove the twin")
-        hsha = hashlib.sha256((T._HEADERS / "ad_dual_rev.cuh").read_bytes()).hexdigest()
+        from woof.ad.cuda_text import cuda_sha256
+        hsha = cuda_sha256(T._HEADERS / "ad_dual_rev.cuh")       # its CUDA text: the source is as proven
         if f32:
             hdr = (f'// ad_dual_rev.cuh sha256 {hsha}\n#include "ad_dual_rev.cuh"\n'
                    "using ad_scalar_t = float;\nusing namespace ad;\nAD_DECLARE_FP64_LITERAL_SHIMS()\n")

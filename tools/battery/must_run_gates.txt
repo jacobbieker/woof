@@ -246,6 +246,7 @@ tests/test_metal_ext_build_lock.py  needs the mlx package (an Apple-silicon Meta
 tests/test_metal_facade_device_copy.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (3d401509d).
 tests/test_metal_facade_get_out.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (19cb1f543).
 tests/test_metal_facade_inplace_arith.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (9566d7978).
+tests/test_metal_facade_complex_parts.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-3b, complex .real/.imag views).
 tests/test_metal_facade_ready_uploads.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (bed8ae6ca).
 tests/test_metal_table_resolution.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (d2dd11b76).
 tests/test_posted_model_source.py  needs WOOF_POSTED_TEST_INPUTS naming real posted GRIB2 files and WOOF_POSTED_TEST_LIBRARY naming a built native GRIB2 reader, neither of which ships in this repository; a leg that stages both runs it (9c5ebdda9).

@@ -277,7 +277,7 @@ def compile_using_nvrtc(source, options=(), arch=None, filename="kern.cu",
             from woof.backend.hostfacade.cuda import host_image
             return host_image(source, tuple(options or ()), filename), ""
         from woof.backend.facade.cuda import translated_image
-        return translated_image(source, tuple(options or ()), filename), ""
+        return translated_image(source, tuple(options or ()), filename, name_expressions), ""
     from woof.hip_backend import active, compile_source
     if active():
         return compile_source(source, options, arch, filename, name_expressions,

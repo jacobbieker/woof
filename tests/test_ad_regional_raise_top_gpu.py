@@ -63,6 +63,29 @@ def test_the_tangent_is_the_kernels_switch_and_the_adjoint_its_transpose():
     lhs, rhs = float(np.sum(j * c)), float(np.sum(t * g))
     assert abs(lhs - rhs) <= 1e-13 * max(1.0, abs(lhs))
 
+    # the adjoint is the tangent's transpose, built independently of the expected mask: the dense Jacobian
+    # from the JVP of each unit tangent against the one from the bwd of each unit cotangent
+    m = ncol * nlev
+    jac_t, jac_a = np.zeros((m, m)), np.zeros((m, m))
+    for k in range(m):
+        e = np.zeros(m)
+        e[k] = 1.0
+        e = cp.asarray(e.reshape(ncol, nlev))
+        jac_t[:, k] = cp.asnumpy(H.JVP_HANDLERS["rrtmgp_raise_top_interfaces"](None, pre, {0: e})[0]).ravel()
+        gk = {0: cp.zeros((ncol, nlev), dtype=cp.float64)}
+        H.HANDLERS["rrtmgp_raise_top_interfaces"](None, pre, {0: e}, gk)
+        jac_a[k, :] = cp.asnumpy(gk[0]).ravel()
+    np.testing.assert_array_equal(jac_t, jac_a)
+
+    # a non-finite cotangent/tangent where the ladder replaced the value has derivative 0: nothing leaks
+    bad = np.where(raised, np.nan, c)
+    bad[raised.nonzero()[0][0], raised.nonzero()[1][0]] = np.inf
+    gb = {0: cp.zeros((ncol, nlev), dtype=cp.float64)}
+    H.HANDLERS["rrtmgp_raise_top_interfaces"](None, pre, {0: cp.asarray(bad)}, gb)
+    np.testing.assert_array_equal(cp.asnumpy(gb[0]), np.where(kept, c, 0.0))
+    jb = cp.asnumpy(H.JVP_HANDLERS["rrtmgp_raise_top_interfaces"](None, pre, {0: cp.asarray(bad)})[0])
+    np.testing.assert_array_equal(jb, np.where(kept, c, 0.0))
+
 
 @pytest.mark.gpu
 @requires_gpu

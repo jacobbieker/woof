@@ -39,6 +39,15 @@ def test_no_forecast_module_imports_the_twin():
                 assert not any(n.startswith("woof.ad.gfs_v17") for n in names), p
 
 
+def _ad_twin_refused_on_metal():
+    """The ad twin's generic sweep (gad_sweep, gfs_rad_rev.cuh) adds leaf adjoints with float64
+    atomicAdd, which Metal has not: the translator refuses it by name
+    (test_the_ad_twin_is_refused_on_metal_by_name), so its gradient tests run on CUDA only."""
+    from woof import backend
+    if backend.active() == "mlx":
+        pytest.skip("float64 atomicAdd in gad_sweep: the ad twin is refused on Metal by name")
+
+
 def _cols(ncol=None):
     o = dict(np.load(ORACLE))
     sel = np.arange(o["in_p_lay"].shape[0] if ncol is None else ncol)
@@ -101,6 +110,7 @@ def test_twin_replays_the_forward_and_its_tangent_matches_finite_differences():
 @pytest.mark.gpu
 @requires_gpu
 def test_adjoint_is_the_transpose_of_the_tangent():
+    _ad_twin_refused_on_metal()
     import cupy as cp
     from woof.core import gfs_radiation as gr
     from woof.ad.gfs_v17.radiation import twin as tw
@@ -165,6 +175,7 @@ def test_compiled_solver_reverse_generated_and_no_float_atomics():
 @pytest.mark.gpu
 @requires_gpu
 def test_ad_tape_under_100mb_and_clear_sky_false_and_aerosols():
+    _ad_twin_refused_on_metal()
     import cupy as cp
     from woof.ad.gfs_v17.radiation import twin as tw
     o, sel, cols, idate4, jdate8 = _cols(16)
@@ -197,6 +208,7 @@ def _aerosols(cp, rng, L, nc, lw, sw):
 @pytest.mark.gpu
 @requires_gpu
 def test_the_adjoint_with_aerosols_is_the_transpose_and_two_runs_give_the_same_bits():
+    _ad_twin_refused_on_metal()
     """THE BREAKAGE: aerosol adjoints added with floating-point atomics into a band several g-points share differed
     in the last bits across runs. The compiled reverse reduces each band in fixed ascending lane order
     (gad_gen_warp_band_add): the same bits on every run, and the tangent's transpose with aerosols as inputs."""
@@ -301,6 +313,7 @@ def test_tangent_and_adjoint_hold_near_k_mu0_one_and_the_values_stay_the_forward
     (2 eps / |1 - k mu0|; the twin keeps those values) where that is more; the generated reverse kernel is the
     tangent's transpose to 1e-12, and so is the taped twin of the same lines; the twin's values are the forward's
     bytes."""
+    _ad_twin_refused_on_metal()       # the taped transpose runs gad_sweep
     import cupy as cp
     ref = _beam_reference()
     for r in ref.measure(cp):
@@ -309,3 +322,15 @@ def test_tangent_and_adjoint_hold_near_k_mu0_one_and_the_values_stay_the_forward
         assert r["tangent_error"] <= bar, (r, bar)
         assert r["transpose"] <= 1e-12, r
         assert r["transpose_taped"] <= 1e-12, r
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_the_ad_twin_is_refused_on_metal_by_name():
+    from woof import backend
+    if backend.active() != "mlx":
+        pytest.skip("Metal only: CUDA has float64 atomicAdd")
+    from woof.ad.gfs_v17.radiation import twin as tw
+    from woof.backend.translate import TranslationError
+    with pytest.raises(TranslationError, match=r"atomicAdd\(f64\) has no Metal implementation.*'gad_sweep'"):
+        tw.GfsRadiationTwin(nlay=_cols(1)[2]["prsl"].shape[0], mode="ad", data_dir=_data())

@@ -168,6 +168,8 @@ class TranslatedUnit:
     key: str = ""
     #: module globals: name -> {"nbytes", "ctype", "space"}
     globals: dict = field(default_factory=dict)
+    #: a RawModule name expression (``ns::k<float>``) -> the kernel it names
+    aliases: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- toolchain
@@ -648,7 +650,7 @@ def _binary32_of_decimal(text: str):
 
 class _Rewriter:
     def __init__(self, text: str, tu, *, unit: str, retain_subnormals: bool = False, macros=None,
-                 provided_builtins=None):
+                 provided_builtins=None, name_expressions=()):
         import clang.cindex as ci
         self.ci = ci
         self.text = text
@@ -663,6 +665,12 @@ class _Rewriter:
         self.edits = Edits(self.data)
         self._indirect_kernels: set = set()
         self.kernels: dict[str, KernelSignature] = {}
+        #: CuPy's RawModule name expressions: a template kernel's are
+        #: instantiated (:meth:`instantiate_kernel`)
+        self.name_expressions = tuple(name_expressions)
+        #: expression -> kernel; an instantiation's kernel -> its template's
+        self.aliases: dict[str, str] = {}
+        self._instances: dict[str, str] = {}
         self._handled_literals: set[int] = set()
         #: spans already replaced by a folded constant (not visited again)
         self._folded: set = set()
@@ -735,6 +743,9 @@ class _Rewriter:
         for fn in self.pruned.values():
             self.edits.delete(*self.span(fn))
         self.merged_specializations(top)
+        self.promoted_float_arguments(top)
+        if self.retain:
+            self.float_trait_twins(top)
         msl = self.edits.apply()
         # a wrapper opened on a source line that holds a directive (`do {`
         # before `#pragma unroll 1`): a directive starts its own line
@@ -748,13 +759,16 @@ class _Rewriter:
             # only the kernels whose calls reach a cast (every kernel when
             # that cannot be told: kernels_reaching_address_casts)
             casting = self.spaces.kernels_reaching_address_casts(self._kernel_cursors)
-            if casting is not None and not set(self.kernels) <= {c.spelling for c in self._kernel_cursors}:
+            if casting is not None and not {self._instances.get(k, k) for k in self.kernels} \
+                    <= {c.spelling for c in self._kernel_cursors}:
                 casting = None
-            self.kernels = {k: replace(v, indirect=True) if casting is None or k in casting else v
+            self.kernels = {k: replace(v, indirect=True)
+                            if casting is None or self._instances.get(k, k) in casting else v
                             for k, v in self.kernels.items()}
-        self.kernels = {k: replace(v, indirect=True) if k in self._indirect_kernels else v
+        self.kernels = {k: replace(v, indirect=True) if self._instances.get(k, k) in self._indirect_kernels else v
                         for k, v in self.kernels.items()}
-        return TranslatedUnit(msl=msl, kernels=self.kernels, globals={
+        self.alias_plain_kernels()
+        return TranslatedUnit(msl=msl, kernels=self.kernels, aliases=dict(self.aliases), globals={
             **{g["name"]: {key: g[key] for key in ("nbytes", "ctype", "space", "init", "mirror")}
                for g in self.host_mirrors.values()},
             **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init")}
@@ -808,6 +822,125 @@ class _Rewriter:
                 self.edits.delete(start, end)
             else:
                 seen[key] = body
+
+    def promoted_float_arguments(self, top):
+        """A float argument CUDA promotes to a ``double`` parameter (woof.ad's
+        ``glibc_exp(x.v)``, ``x.v`` a float, beside ``glibc_exp(const Dual&)``)
+        is a standard conversion there, which beats Dual's converting
+        constructor.  In MSL ``double`` is the ``f64`` struct, so both are
+        user-defined conversions and the call is ambiguous: where an
+        overload of the callee takes a struct at that position, the
+        argument is converted explicitly, ``f64(x.v)``.  And a namespace's
+        function called with an ``f64`` beside a global one of its name is
+        called as ``(name)(...)``, without argument-dependent lookup."""
+        K = self.ci.CursorKind
+
+        def struct_param(t):
+            c = t.get_canonical()
+            if c.kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE"):
+                c = c.get_pointee().get_canonical()
+            return c.kind.name == "RECORD"
+        overloads = {}
+        globals_ = {f.spelling for f in self.tu.cursor.get_children()
+                    if f.kind in (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE)}
+        namespaces = {}
+        for c in top:
+            for node in c.walk_preorder():
+                if node.kind == K.NAMESPACE:
+                    namespaces.setdefault(node.get_usr(), []).append(
+                        (node.extent.start.offset, node.extent.end.offset))
+
+        def inside(scope, node):
+            at = node.extent.start.offset
+            return any(a <= at < b for a, b in namespaces.get(scope.get_usr(), ()))
+        for c in top:
+            for node in c.walk_preorder():
+                if node.kind != K.CALL_EXPR or not self.main_file(node):
+                    continue
+                callee = node.referenced
+                if callee is None or callee.kind not in (K.FUNCTION_DECL, K.CXX_METHOD):
+                    continue
+                args = list(node.get_arguments())
+                toks = list(node.get_tokens())
+                if callee.kind == K.FUNCTION_DECL and callee.spelling in globals_ and toks \
+                        and toks[0].spelling == callee.spelling and len(toks) > 1 and toks[1].spelling == "(" \
+                        and callee.semantic_parent is not None and callee.semantic_parent.kind == K.NAMESPACE \
+                        and inside(callee.semantic_parent, node) \
+                        and any(a.type.get_canonical().kind.name == "DOUBLE" for a in args):
+                    # `glibc_exp(v)` in a namespace beside a global `::glibc_exp(double)`: MSL's
+                    # f64 is a struct of the global namespace, so argument-dependent lookup
+                    # would add the global one; CUDA's double has no namespace.  `(glibc_exp)(v)`
+                    # is the unqualified lookup alone, which inside the namespace finds it (a call
+                    # from outside, found by ADL only, is left alone).
+                    self.edits.wrap(toks[0].extent.start.offset, toks[0].extent.end.offset, "(", ")", 2_000)
+                promoted = []
+                for i, a in enumerate(args):
+                    kids = list(a.get_children())
+                    if a.kind == K.UNEXPOSED_EXPR and a.type.get_canonical().kind.name == "DOUBLE" \
+                            and len(kids) == 1 and kids[0].type.get_canonical().kind.name == "FLOAT":
+                        promoted.append((i, a))
+                if not promoted:
+                    continue
+                scope = callee.semantic_parent
+                key = (scope.get_usr() if scope is not None else "", callee.spelling)
+                if key not in overloads:
+                    overloads[key] = [f for f in (scope.get_children() if scope is not None else ())
+                                      if f.kind in (K.FUNCTION_DECL, K.CXX_METHOD, K.FUNCTION_TEMPLATE)
+                                      and f.spelling == callee.spelling]
+                for i, a in promoted:
+                    rivals = [f for f in overloads[key]
+                              if len(ps := [p for p in f.get_children() if p.kind == K.PARM_DECL]) > i
+                              and struct_param(ps[i].type)]
+                    if rivals:
+                        s0, e0 = self.span(a)
+                        self.edits.wrap(s0, e0, "f64(", ")", 2_000)
+
+    def float_trait_twins(self, top):
+        """In a unit that keeps subnormals ``float`` is ``f32s``, so a trait's
+        explicit specialization for ``float`` (woof.ad's ``is_arith<float>``)
+        is spelled for ``f32s``; but a float literal is still MSL's
+        ``float``, and ``Dual<f32s>(0.0f)`` found no constructor.  A
+        specialization holding only static constants and type aliases gets
+        a ``float`` twin that reads them from the ``f32s`` one."""
+        K = self.ci.CursorKind
+        stack = list(top)
+        while stack:
+            c = stack.pop(0)
+            if c.kind in (K.LINKAGE_SPEC, K.NAMESPACE):
+                stack[:0] = list(c.get_children())
+                continue
+            if c.kind not in (K.STRUCT_DECL, K.CLASS_DECL) or not c.is_definition() or not self.main_file(c):
+                continue
+            n = c.type.get_num_template_arguments()
+            if n <= 0:
+                continue
+            kinds = [c.type.get_template_argument_type(i).get_canonical().kind.name for i in range(n)]
+            if "FLOAT" not in kinds or "INVALID" in kinds:
+                continue
+            spelled = [self._spell_type_text(c.type.get_template_argument_type(i).spelling) for i in range(n)]
+            name = c.spelling.split("<", 1)[0]
+            source = f"{name}<{', '.join(spelled)}>"
+            twin = f"{name}<{', '.join('float' if k == 'FLOAT' else a for k, a in zip(kinds, spelled))}>"
+            members = []
+            for m in c.get_children():
+                if m.kind == K.VAR_DECL and any(t.spelling == "constexpr" for t in m.get_tokens()):
+                    members.append(f"constant static constexpr {self._spell_type(m.type, drop_const=True)} "
+                                   f"{m.spelling} = {source}::{m.spelling};")
+                elif m.kind in (K.TYPE_ALIAS_DECL, K.TYPEDEF_DECL):
+                    members.append(f"using {m.spelling} = typename {source}::{m.spelling};")
+                else:
+                    members = None
+                    break
+            if not members:
+                continue
+            end = c.extent.end.offset
+            if self.data[end:end + 1] == b";":
+                end += 1
+            keyword = "struct" if c.kind == K.STRUCT_DECL else "class"
+            access = "" if keyword == "struct" else "public: "
+            # (the byte an empty struct spells, as struct_fields gives the original)
+            self.edits.insert(end, f"\ntemplate <> {keyword} {twin} {{ {access}char __woof_empty; "
+                                   f"{' '.join(members)} }};", rank=30_000)
 
     def _prune_unbuildable(self, top):
         """Drop the functions no kernel reaches that call a math builtin the
@@ -2588,14 +2721,14 @@ class _Rewriter:
         an integer address.  Metal has no pointer-to-pointer it can spell
         here, so the cast builds the table wrapper over the address's words:
         ``__woof_addr_table<const device T*>(reinterpret_cast<const device ulong*>(address))``."""
-        from woof.backend.translate.spaces import _CASTS, _INTEGER_KINDS, _is_table
+        from woof.backend.translate.spaces import _CASTS, _is_table
         K = self.ci.CursorKind
         done = set()
         for node in self.tu.cursor.walk_preorder():
             if node.kind.name not in _CASTS or not self.main_file(node) or not _is_table(node.type):
                 continue
             operand = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF)]
-            if not operand or operand[-1].type.get_canonical().kind.name not in _INTEGER_KINDS:
+            if not operand or not self.spaces.integral(operand[-1]):
                 continue
             key = (node.extent.start.offset, node.extent.end.offset)
             if key in done:
@@ -2640,7 +2773,7 @@ class _Rewriter:
             for at, text in self.cast_plan(instance):
                 self.edits.insert(at, text, rank=-25_000)
         K = self.ci.CursorKind
-        from woof.backend.translate.spaces import _CASTS, _INTEGER_KINDS, _indirection
+        from woof.backend.translate.spaces import _CASTS, _indirection
         generic = [self.span(c) for c in self.tu.cursor.walk_preorder()
                    if c.kind == K.CLASS_TEMPLATE and c.spelling in getattr(self, "generic_structs", ())
                    and self.main_file(c)]
@@ -2665,7 +2798,7 @@ class _Rewriter:
                         continue
             operand = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF)]
             space = "device"
-            if operand and operand[-1].type.get_canonical().kind.name not in _INTEGER_KINDS:
+            if operand and not self.spaces.integral(operand[-1]):
                 space = self.spaces.space(operand[-1], {}) or "device"
                 if space == "null":
                     space = "device"
@@ -2976,6 +3109,61 @@ class _Rewriter:
                 self.edits.replace(ie, op.extent.end.offset, ", ")
                 self.edits.insert(kids[1].extent.end.offset, ")", rank=50_000)
 
+    def _table_field_storage(self) -> dict:
+        """field_key -> where the tables stored in a ``T**`` / ``T* const*`` field
+        live: "thread" for a local array of pointers (woof.ad's
+        ``RevSweepGuard<T>{&tape, grad_inputs, ...}``, ``T* grad_inputs[N]`` a
+        kernel local), else "device" (a kernel's address table).  From aggregate
+        initialisations, constructors' member initialisers and assignments to
+        the field."""
+        cached = self.__dict__.get("_table_fields")
+        if cached is not None:
+            return cached
+        from woof.backend.translate.spaces import _is_table, _local_pointer_array, field_key
+        out = {}
+        templates = {}
+        for node in self.tu.cursor.walk_preorder():
+            if node.kind.name == "CLASS_TEMPLATE" and node.is_definition() and self.main_file(node):
+                templates.setdefault(node.spelling, node)
+
+        def classify(value):
+            bare = value
+            while bare.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(bare.get_children())) == 1:
+                bare = list(bare.get_children())[0]
+            return "thread" if _local_pointer_array(bare) is not None else "device"
+        for node in self.tu.cursor.walk_preorder():
+            if not self.main_file(node):
+                continue
+            if node.kind.name == "INIT_LIST_EXPR":
+                decl = node.type.get_canonical().get_declaration()
+                if decl is None or decl.kind.name not in ("STRUCT_DECL", "CLASS_DECL"):
+                    continue
+                fields = [f for f in decl.get_children() if f.kind.name == "FIELD_DECL"]
+                if not fields:
+                    # an implicit instantiation lists no members: its class template's
+                    pattern = templates.get(decl.spelling.split("<", 1)[0])
+                    fields = [f for f in pattern.get_children() if f.kind.name == "FIELD_DECL"] if pattern else []
+                for f, value in zip(fields, node.get_children()):
+                    if _is_table(f.type):
+                        out.setdefault(field_key(f), set()).add(classify(value))
+            elif node.kind.name == "CONSTRUCTOR":
+                # member initialisers, `: grad_inputs(g)`: a MEMBER_REF then its value
+                kids = list(node.get_children())
+                for ref, value in zip(kids, kids[1:]):
+                    f = ref.referenced if ref.kind.name == "MEMBER_REF" else None
+                    if f is not None and f.kind.name == "FIELD_DECL" and _is_table(f.type):
+                        out.setdefault(field_key(f), set()).add(classify(value))
+            elif node.kind.name == "BINARY_OPERATOR":
+                kids = list(node.get_children())
+                if len(kids) != 2 or kids[0].kind.name != "MEMBER_REF_EXPR":
+                    continue
+                f = kids[0].referenced
+                op = [x.spelling for x in node.get_tokens() if x.extent.start.offset >= kids[0].extent.end.offset][:1]
+                if f is not None and f.kind.name == "FIELD_DECL" and _is_table(f.type) and op == ["="]:
+                    out.setdefault(field_key(f), set()).add(classify(kids[1]))
+        self.__dict__["_table_fields"] = out
+        return out
+
     def table_parameters(self):
         """A device function's ``T**`` / ``T* const*`` parameter receives a
         kernel's address table (rewrite_kernel): it is declared as the same
@@ -3021,6 +3209,13 @@ class _Rewriter:
                 ref = arg
                 while ref.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(ref.get_children())) == 1:
                     ref = list(ref.get_children())[0]
+                if ref.kind.name == "MEMBER_REF_EXPR" and ref.referenced is not None \
+                        and ref.referenced.kind.name == "FIELD_DECL":
+                    from woof.backend.translate.spaces import field_key
+                    held = self._table_field_storage().get(field_key(ref.referenced), set())
+                    storage.setdefault((fn.get_usr(), i), set()).update(
+                        {"thread"} if held == {"thread"} else {"device"})
+                    continue
                 d = ref.referenced if ref.kind.name == "DECL_REF_EXPR" else None
                 owner = d.semantic_parent if d is not None and d.kind == K.PARM_DECL else None
                 if owner is not None and owner.kind in kinds and not self.is_kernel(owner):
@@ -3825,7 +4020,9 @@ class _Rewriter:
         if t.get_canonical().kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE"):
             t = t.get_pointee()         # `const V& v` (a parameter bound by value): V's spelling
         alias = t.spelling.replace("const ", "").strip()
-        full = t.get_canonical().spelling.replace("const ", "").strip()
+        # spelled as the translator spells types (f32s in a subnormal-retaining unit, f64): the replacement text
+        # is not rewritten afterwards, and `Col<float, 1>` beside the unit's `total(Col<f32s, 1>)` matches no call
+        full = self._spell_type(t.get_canonical(), drop_const=True)
         # the canonical type names the struct's namespace (woof.ad's
         # ``using ad_in_ptr = ad::DualInPtr<ad_scalar_t>``: ad::DualInPtr<double>)
         if not re.match(rf"(\w+::)*{re.escape(name)}<", full) or not full.endswith(">") or alias == full \
@@ -3899,8 +4096,15 @@ class _Rewriter:
                 toks = list(c.get_tokens())
                 name = next((t for t in toks if t.spelling == c.spelling), None)
                 if name is not None and toks:
-                    self.edits.replace(toks[0].extent.start.offset, name.extent.start.offset,
-                                       f"__woof_addr_table<{tspace} {elem}*> ")
+                    from woof.backend.translate.spaces import field_key
+                    if self._table_field_storage().get(field_key(c)) == {"thread"}:
+                        # every store is a local array of pointers: a pointer into thread memory
+                        inner = " const" if c.type.get_canonical().get_pointee().is_const_qualified() else ""
+                        self.edits.replace(toks[0].extent.start.offset, name.extent.start.offset,
+                                           f"{tspace} {elem}*{inner} thread* ")
+                    else:
+                        self.edits.replace(toks[0].extent.start.offset, name.extent.start.offset,
+                                           f"__woof_addr_table<{tspace} {elem}*> ")
                     seen.add(c.extent.start.offset)
                     continue
             if c.kind == K.FIELD_DECL and _space_qualified_field(c.type):
@@ -4046,6 +4250,10 @@ class _Rewriter:
             active.discard(key)
         if len(spaces) == 1:
             return spaces.pop()
+        if self.spaces is not None:
+            from woof.backend.translate.spaces import _pointer_record
+            if _pointer_record(field.type) in self.spaces.local_only():
+                return "thread"     # a pointer to a struct that lives only in functions' storage
         return "device"
 
     def _assigned_field_spaces(self, field):
@@ -4249,11 +4457,114 @@ class _Rewriter:
             name, tuple(meta), dynamic_shared=bool(uses),
             pointer_mode="table" if table else "direct", table_slot=table_slot,
             scalar_slot=scalar_slot, scalar_size=scalar_size)
+        if fn.kind == K.FUNCTION_TEMPLATE:
+            self.instantiate_kernel(fn, sig_params, structs)
+
+    def _qualified_name(self, fn) -> str:
+        K = self.ci.CursorKind
+        scope, p = [], fn.semantic_parent
+        while p is not None and p.kind in (K.NAMESPACE, K.LINKAGE_SPEC):
+            if p.kind == K.NAMESPACE:
+                scope.insert(0, p.spelling)
+            p = p.semantic_parent
+        return "::".join([*scope, fn.spelling])
+
+    def instantiate_kernel(self, fn, sig_params, structs):
+        """A template kernel named by a RawModule name expression
+        (``ns::k<float>``, CuPy's ``name_expressions``): NVRTC instantiates
+        it and maps the expression to the mangled name; here an MSL explicit
+        instantiation, ``template [[host_name("h")]] [[kernel]] void
+        k<float>(...);``, with the expression an alias of ``h``.  An
+        expression naming the template with other arguments, or a template
+        whose packed scalars or pointer table depend on its parameters
+        (one struct outside the template), is refused."""
+        from dataclasses import replace
+        K = self.ci.CursorKind
+        name = fn.spelling
+        qualified = self._qualified_name(fn)
+        cursors = [c for c in fn.get_children()
+                   if c.kind in (K.TEMPLATE_TYPE_PARAMETER, K.TEMPLATE_NON_TYPE_PARAMETER,
+                                 K.TEMPLATE_TEMPLATE_PARAMETER)]
+        params = [c.spelling for c in cursors]
+        spellings = [[t.spelling for t in c.get_tokens()] for c in cursors]
+        if any("..." in t for t in spellings):
+            self.refuse(fn, f"kernel {name}: a template parameter pack has no MSL explicit instantiation here")
+        required = len([t for t in spellings if "=" not in t])
+        base = self.kernels[name]
+        made = {}
+        for expr in self.name_expressions:
+            head, lt, rest = expr.partition("<")
+            if not lt or "".join(head.split()).lstrip(":") != qualified:
+                continue
+            rest = rest.strip()
+            if not rest.endswith(">"):
+                self.refuse(fn, f"kernel {name}: name expression {expr!r} is not {qualified}<arguments>")
+            args, depth, word = [], 0, ""
+            for ch in rest[:-1]:
+                depth += ch in "<([{"
+                depth -= ch in ">)]}"
+                if ch == "," and depth == 0:
+                    args.append(word.strip())
+                    word = ""
+                else:
+                    word += ch
+            args.append(word.strip())
+            if not required <= len(args) <= len(params) or not all(args):
+                self.refuse(fn, f"kernel {name}: name expression {expr!r} gives {len(args)} template "
+                                f"arguments for {len(params)} parameters ({required} without a default)")
+            given = tuple("".join(a.split()) for a in args)
+            if given in made:
+                self.aliases[expr] = made[given]       # `k<float>` and `k< float >`: one instance
+                continue
+            spelled_args = [self._spell_type_text(a) for a in args]
+            names = {**dict(zip(params, spelled_args)),
+                     **{f"type-parameter-0-{i}": a for i, a in enumerate(spelled_args)}}
+            pattern = re.compile(r"type-parameter-0-\d+|\b(?:" + "|".join(map(re.escape, params)) + r")\b")
+            defaulted = re.compile(r"type-parameter-0-(?:" + "|".join(str(i) for i in range(len(args), len(params)))
+                                   + r")\b|\b(?:" + "|".join(map(re.escape, params[len(args):])) + r")\b") \
+                if len(args) < len(params) else None
+            if defaulted is not None and any(defaulted.search(sp) for sp in [*sig_params, *(p.ctype for p in base.params)]):
+                self.refuse(fn, f"kernel {name}: name expression {expr!r} leaves a defaulted template parameter "
+                                "that the kernel's parameters use; name it in the expression")
+            if any(pattern.search(st) for st in structs):
+                self.refuse(fn, f"kernel {name}: a by-value parameter or pointer table depends on a template "
+                                "parameter; its packed struct is one for every instantiation")
+            # readable, and made unique by a digest of the arguments (`k<float*>` and `k<float>`)
+            digest = hashlib.sha256(",".join(given).encode()).hexdigest()[:8]
+            host = "__woof_" + re.sub(r"\W+", "_", f"{qualified}<{','.join(args)}>").strip("_") + "_" + digest
+            spelled = [pattern.sub(lambda m: names[m.group(0)], sp) for sp in sig_params]
+            self.edits.insert(fn.extent.end.offset,
+                              f"\ntemplate [[host_name(\"{host}\")]] [[kernel]] void {name}<{', '.join(spelled_args)}>(\n    "
+                              + ",\n    ".join(spelled) + ");\n", rank=30_000)
+            c_names = {**dict(zip(params, args)), **{f"type-parameter-0-{i}": a for i, a in enumerate(args)}}
+            self.kernels[host] = replace(base, name=host, params=tuple(
+                replace(p, ctype=pattern.sub(lambda m: c_names[m.group(0)], p.ctype)) for p in base.params))
+            self.aliases[expr] = host
+            self._instances[host] = name
+            made[given] = host
+
+    def alias_plain_kernels(self):
+        """A name expression naming a non-template kernel (``ns::k``) is that
+        kernel; one naming no kernel of the unit is refused, as NVRTC fails
+        on it."""
+        plain = {self._qualified_name(c): c.spelling for c in self._kernel_cursors}
+        for expr in self.name_expressions:
+            if expr in self.aliases:
+                continue
+            key = "".join(expr.split()).lstrip(":")
+            if key not in plain:
+                raise TranslationError(f"{self.unit}: name expression {expr!r} names no kernel of the unit "
+                                       f"(kernels: {', '.join(sorted(self.kernels))})")
+            self.aliases[expr] = plain[key]
 
     def _spell_type(self, t, *, drop_const: bool) -> str:
         spelled = t.spelling
         if drop_const:
             spelled = re.sub(r"\bconst\b", "", spelled)
+        return self._spell_type_text(spelled)
+
+    def _spell_type_text(self, spelled: str) -> str:
+        """A C type's spelling as the unit's MSL spells it."""
         spelled = re.sub(r"\b__restrict__\b|\brestrict\b|\bvolatile\b", "", spelled)
         spelled = re.sub(r"\bunsigned long long\b", "ulong", spelled)
         spelled = re.sub(r"\blong long\b", "long", spelled)
@@ -5635,7 +5946,7 @@ def _translation_dir() -> Path | None:
     return (base / "woof" / "metal-translations").expanduser()
 
 
-def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64):
+def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):
     """``(cached unit or None, store)``: translations persist across processes
     under :func:`_translation_dir`, keyed by the PREPROCESSED text (so an
     edited header is a new key), the unit's name and flags (``f64`` among them), the integer
@@ -5646,7 +5957,8 @@ def _translation_cache(text, unit, contract, retain_subnormals, source, defines,
         return None, lambda result: None
     key = hashlib.sha256("\0".join((
         translator_digest(), unit, str(bool(contract)), str(bool(retain_subnormals)), f64,
-        repr(sorted(_integer_macros(source, defines).items())), text)).encode()).hexdigest()
+        repr(sorted(_integer_macros(source, defines).items())), text,
+        *([repr(tuple(name_expressions))] if name_expressions else []))).encode()).hexdigest()
     path = directory / f"{key}.pickle"
     try:
         with open(path, "rb") as f:
@@ -5846,7 +6158,7 @@ def _with_gfk_fast(head: str, contract: bool) -> str:
 
 def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
               retain_subnormals: bool = False, defines=(), include_dirs=(),
-              f64: str = "soft", gfk: bool | None = None) -> TranslatedUnit:
+              f64: str = "soft", gfk: bool | None = None, name_expressions=()) -> TranslatedUnit:
     """CUDA unit text -> :class:`TranslatedUnit` (MSL plus kernel signatures).
 
     ``retain_subnormals``: the unit's ``float`` is ``f32s`` (gradual
@@ -5859,22 +6171,27 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     ``gfk``: route glibc_flt32.cuh's gfk_log/gfk_exp/gfk_pow through
     gfk_fast.h (:func:`gfk_fast`, the same words); None reads
     ``WOOF_METAL_GFK_FAST``.
+    ``name_expressions``: CuPy's RawModule name expressions; a template
+    kernel's are instantiated (``TranslatedUnit.aliases``).
     """
     text = preprocess(source, defines, include_dirs)
     if compose(source, text, f64) is not source:
         text = preprocess(compose(source, text, f64), defines, include_dirs)
     text = gfk_fast(text, gfk)
-    cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64)
+    name_expressions = tuple(str(e) for e in name_expressions)
+    cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64,
+                                       name_expressions)
     if cached is not None:
         return cached
     result = _translate_preprocessed(text, source, unit=unit, contract=contract,
-                                     retain_subnormals=retain_subnormals, defines=defines, f64=f64)
+                                     retain_subnormals=retain_subnormals, defines=defines, f64=f64,
+                                     name_expressions=name_expressions)
     store(result)
     return result
 
 
 def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool,
-                            retain_subnormals: bool, defines, f64: str) -> TranslatedUnit:
+                            retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:
     text = rewrite_ptx_asm(text, unit)
     if retain_subnormals:
         text = explicit_float_to_integral(text)
@@ -5886,7 +6203,8 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     # only where the translation turns out to use them
     have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
-                       macros=_integer_macros(source, defines), provided_builtins=have).run()
+                       macros=_integer_macros(source, defines), provided_builtins=have,
+                       name_expressions=name_expressions).run()
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
                    ieee_helpers="__woof_ieee_" in result.msl, f64=f64)
     if "__woof_gfk_" in result.msl:

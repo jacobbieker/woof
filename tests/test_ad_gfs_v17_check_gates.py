@@ -11,7 +11,10 @@ pair reads 1.000000); (5) a tangent missing a weak dependence of a large output 
 passed, because the smallest size is below the difference's rounding there and "within rounding at some size" was
 enough, though four larger sizes resolve it; (6) an output with GFS HUGE filler words (a surface field over a
 surface type the column does not have) had its rounding sized by the 1e36 words, so its pairs were never resolved
-and, in the whole-step gate, the field dropped out of the worst ratio without a word.
+and, in the whole-step gate, the field dropped out of the worst ratio without a word; (7) a tangent wrong by 1e-5
+passed on about half the random directions, because the pair took the estimate closest to 1: at one size the
+centred difference's h^2 truncation cancelled the error on the words it kept (the rest dropped as switch points),
+while the finer sizes, where the error drops every word, gave no ratio to contradict it.
 """
 from __future__ import annotations
 
@@ -55,7 +58,7 @@ class _Twin:
         a("yout")[...] = 0.0
 
 
-def _gates(cp, forward, deriv, x):
+def _gates(cp, forward, deriv, x, seed=7):
     from woof.ad.gfs_v17.check import slot_gates
     n = x.size
     pool = {"xin": cp.asarray(x, dtype=cp.float64), "yout": cp.zeros(n),
@@ -65,7 +68,7 @@ def _gates(cp, forward, deriv, x):
         f = state.fields
         f["yout"][...] = forward(f["xin"])
 
-    return slot_gates(binding, _Twin(deriv), pool, SimpleNamespace(iteration=0), seed=7)
+    return slot_gates(binding, _Twin(deriv), pool, SimpleNamespace(iteration=0), seed=seed)
 
 
 def _passes(r):
@@ -87,6 +90,72 @@ def test_a_tangent_wrong_by_1e_5_still_fails():
     x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
     r = _gates(cp, lambda a: 2e10 + cp.exp(10 * a), lambda a: 10 * cp.exp(10 * a) * (1 + 1e-5), x)
     assert not _passes(r)
+
+
+#: the directions of the seed-robust tests: every seed of 0..SEEDS-1 must give the same verdict
+SEEDS = 32
+
+# (forward, derivative): a large offset, where only the two largest sizes resolve the pair and their truncation can
+# cancel the error on the words each keeps; and no offset, where every size resolves and the error drops every word
+# at the small ones
+_TOYS = {
+    "offset": (lambda cp: (lambda a: 2e10 + cp.exp(10 * a), lambda a: 10 * cp.exp(10 * a))),
+    "plain": (lambda cp: (lambda a: cp.exp(10 * a), lambda a: 10 * cp.exp(10 * a))),
+}
+
+
+@pytest.mark.parametrize("toy", sorted(_TOYS))
+@pytest.mark.parametrize("error", [1e-5, -1e-5, 2e-6])
+def test_a_wrong_tangent_fails_along_every_direction(toy, error):
+    # the truncation of a coarse size can cancel the error on some words; the finer estimates read it on the same words
+    cp = _cupy()
+    fw, dv = _TOYS[toy](cp)
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    passed = [s for s in range(SEEDS)
+              if _passes(_gates(cp, fw, lambda a: dv(a) * (1 + error), x, seed=s))]
+    assert passed == [], f"a tangent wrong by {error:g} passed along directions {passed}"
+
+
+@pytest.mark.parametrize("toy", sorted(_TOYS))
+def test_a_correct_tangent_passes_along_every_direction(toy):
+    cp = _cupy()
+    fw, dv = _TOYS[toy](cp)
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    failed = [s for s in range(SEEDS) if not _passes(_gates(cp, fw, dv, x, seed=s))]
+    assert failed == [], f"a correct tangent failed along directions {failed}"
+
+
+def test_a_coarse_estimate_is_believed_no_closer_than_the_finer_ones_allow():
+    # host arrays: the rule itself needs no card
+    from woof.ad.gfs_v17.check import credible_deviations
+    t = np.ones((1, 4))
+    every = np.ones((1, 4), dtype=bool)
+    few = np.asarray([[True, False, False, False]])
+
+    def est(h, r, val, good=every, resolved=True, nz=0.0, kind="central", span=None):
+        return {"h": h, "span": span or h, "estimate": kind, "r": r, "val": np.full((1, 4), val),
+                "nz": np.full((1, 4), nz), "good": good, "resolved": resolved}
+    # the coarse size kept one word and reads 1; the finer one, on that word and on all four, reads the error
+    got = credible_deviations(t, [est(1e-2, 1.0, 1.0, good=few), est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5)])
+    assert got[0] == pytest.approx(1e-5) and got[1] == pytest.approx(1e-5)
+    # the order of the list does not matter: finer means a smaller size
+    got = credible_deviations(t, [est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5), est(1e-2, 1.0, 1.0, good=few)])
+    assert got[1] == pytest.approx(1e-5) and got[0] == pytest.approx(1e-5)
+    # a finer estimate within its own rounding does not contradict it (k = 4 times that rounding, over the words)
+    got = credible_deviations(t, [est(1e-2, 1.0, 1.0), est(1e-3, None, 1.0 - 4e-5, resolved=False, nz=2e-5)])
+    assert got == [0.0, None]
+    # a finer estimate with no ratio of its own (it dropped every word) still reads on the coarse one's words
+    got = credible_deviations(t, [est(1e-2, 1.0, 1.0), est(1e-3, None, 1.0 - 1e-5, good=~every)])
+    assert got[0] == pytest.approx(1e-5) and got[1] is None
+    # the Richardson value beside a centred one also reads the larger step: on the centred one's words it is asked
+    # only where the forward shows that step crosses no switch of its own, and on its own words
+    rich = est(1e-3, None, 1.0 - 1e-3, good=~every, kind="richardson", span=1e-2)
+    rich["smooth_over_span"] = ~every
+    assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich]) == [0.0, None]
+    rich["smooth_over_span"] = every
+    assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich])[0] == pytest.approx(1e-3)
+    rich = est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5, kind="richardson", span=1e-2)
+    assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich])[0] == pytest.approx(1e-5)
 
 
 def test_held_branch_at_a_kink_passes_and_its_columns_are_counted():
@@ -220,18 +289,23 @@ def test_a_kink_beside_a_floor_value_of_a_large_output_is_not_a_wrong_word():
 
 
 def test_wrong_words_that_carry_nothing_of_the_pair_are_counted_not_failed():
-    # one column whose tangent is 1e-12 of the others' and wrong by half: nothing at the 1e-6 bar can move
+    # one column whose tangent is 1e-12 of the others' and wrong by half: nothing at the 1e-6 bar can move.  Along every
+    # direction: the share of a one-column error is its own direction component over the norm of the pair, so it is
+    # a draw of the direction (4.7e-4 at seed 4 on Metal), not a property of the column.
     cp = _cupy()
     x = np.random.default_rng(13).uniform(0.5, 1.0, 256)
     tiny = cp.asarray(np.arange(256) == 5)
     fwd = lambda a: cp.where(tiny, 1e-12, 1.0) * cp.exp(a)
-    r = _gates(cp, fwd, lambda a: cp.where(tiny, 0.5e-12, 1.0) * cp.exp(a), x)
-    w = r["pairs"][0]["wrong_words"]
-    assert w["columns"] == 1 and w["worst_relative_gap"] > 0.4 and w["amplitude_share"] < 1e-6 and not w["fails"], w
-    assert _passes(r)
-    # the same error on a column that carries its share fails
-    r = _gates(cp, lambda a: cp.exp(a), lambda a: cp.where(tiny, 0.5, 1.0) * cp.exp(a), x)
-    assert not _passes(r) and r["pairs"][0]["wrong_words"]["amplitude_share"] > 1e-3
+    for s in range(SEEDS):
+        r = _gates(cp, fwd, lambda a: cp.where(tiny, 0.5e-12, 1.0) * cp.exp(a), x, seed=s)
+        w = r["pairs"][0]["wrong_words"]
+        assert w["columns"] == 1 and w["worst_relative_gap"] > 0.4 and w["amplitude_share"] < 1e-6 and not w["fails"], (s, w)
+        assert _passes(r), s
+    # the same error on a column that carries its share fails: the share is above the 1e-6 bar below which a wrong word
+    # is only counted (it is a few 1e-3 for most directions and under 1e-3 for those that put little on this column)
+    for s in range(SEEDS):
+        r = _gates(cp, lambda a: cp.exp(a), lambda a: cp.where(tiny, 0.5, 1.0) * cp.exp(a), x, seed=s)
+        assert not _passes(r) and r["pairs"][0]["wrong_words"]["amplitude_share"] > 1e-5, (s, r["pairs"][0])
 
 
 def test_a_difference_under_the_quantum_of_the_output_is_not_a_wrong_word():

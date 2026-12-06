@@ -502,9 +502,10 @@ class MetalModule:
     def get_function(self, name: str) -> MetalFunction:
         fn = self._functions.get(name)
         if fn is None:
-            if name in self.unit.kernels:
-                self._build((name,))
-            fn = self._functions[name] = MetalFunction(self.unit, name, self.library_key, self)
+            kernel = getattr(self.unit, "aliases", {}).get(name, name)
+            if kernel in self.unit.kernels:
+                self._build((kernel,))
+            fn = self._functions[name] = MetalFunction(self.unit, kernel, self.library_key, self)
         return fn
 
     def compile(self, *a, **k):
@@ -637,16 +638,16 @@ def f64_mode(name: str, source: str, options) -> str:
 
 @lru_cache(maxsize=None)
 def _translated(source: str, unit: str, contract: bool, retain: bool, defines=(),
-                include_dirs=(), f64: str = "soft", gfk: bool = True) -> TranslatedUnit:
+                include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=()) -> TranslatedUnit:
     return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,
-                     include_dirs=include_dirs, f64=f64, gfk=gfk)
+                     include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions)
 
 
 #: translations run one at a time: the compile prefetch translates on its own thread
 _TRANSLATE_LOCK = threading.RLock()
 
 
-def translate_unit(name: str, source: str, *, options=()) -> TranslatedUnit:
+def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -> TranslatedUnit:
     """The MSL ``load_unit`` would compile, without touching a Metal device."""
     from woof import numerics
     from woof.backend.translate import gfk_fast_enabled, option_defines, option_include_dirs, option_pre_includes
@@ -657,14 +658,17 @@ def translate_unit(name: str, source: str, *, options=()) -> TranslatedUnit:
         # WOOF_METAL_GFK_FAST is read here, so it is part of the cache key
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
                            option_defines(effective), option_include_dirs(effective), f64_mode(name, source, options),
-                           gfk_fast_enabled())
+                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())))
 
 
-def load_unit(name: str, source: str, *, options=()) -> MetalModule:
+def load_unit(name: str, source: str, *, options=(), name_expressions=()) -> MetalModule:
+    """``name_expressions``: CuPy's RawModule argument; ``get_function``
+    takes each (a template kernel's ``ns::k<float>``)."""
     from woof.backend.metal import prefetch
     prefetch.start()          # last run's units, built in parallel (once per process)
-    module = MetalModule(_with_nonce(translate_unit(name, source, options=options)), name)
-    prefetch.note_unit(module.library_key, name, source, options)
+    names = tuple(str(e) for e in (name_expressions or ()))
+    module = MetalModule(_with_nonce(translate_unit(name, source, options=options, name_expressions=names)), name)
+    prefetch.note_unit(module.library_key, name, source, options, names)
     return module
 
 

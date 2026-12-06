@@ -150,7 +150,8 @@ def _translate(rows, root: Path, builds: queue.Queue, workers: int) -> None:
                 source = (root / "src" / f"{row['source']}.cu").read_text(encoding="utf-8")
                 if _digest(source) != row["source"]:
                     raise ValueError("stored source does not match its key")
-                unit = _with_nonce(translate_unit(row["name"], source, options=tuple(row["options"])))
+                unit = _with_nonce(translate_unit(row["name"], source, options=tuple(row["options"]),
+                                                  name_expressions=tuple(row.get("name_expressions", ()))))
                 builds.put((f"woof:{row['name']}:{unit.key[:24]}", unit.msl, list(row["kernels"])))
             except Exception:  # noqa: BLE001 -- the forecast's own load reports a failure
                 _state["failed"] += 1
@@ -177,18 +178,19 @@ def _build(builds: queue.Queue) -> None:
             _state["failed"] += 1
 
 
-def _unit_id(name: str, source_digest: str, options) -> str:
-    return _digest("\0".join([name, source_digest, *[str(o) for o in options]]))
+def _unit_id(name: str, source_digest: str, options, name_expressions=()) -> str:
+    return _digest("\0".join([name, source_digest, *[str(o) for o in options],
+                              *[f"name_expression:{e}" for e in name_expressions]]))
 
 
-def note_unit(library_key: str, name: str, source: str, options) -> None:
+def note_unit(library_key: str, name: str, source: str, options, name_expressions=()) -> None:
     """A unit this run loaded (woof.backend.metal.loader.load_unit)."""
     path, entries = _plan()
     if not path:
         return
     with _lock:
         digest = _digest(source)
-        unit = _unit_id(name, digest, options)
+        unit = _unit_id(name, digest, options, name_expressions)
         _state["used"].add(unit)
         _state["by_library"][library_key] = unit
         row = entries.get(unit)
@@ -196,6 +198,8 @@ def note_unit(library_key: str, name: str, source: str, options) -> None:
             _store_source(path.parent, digest, source)
             entries[unit] = {"unit": unit, "name": name, "source": digest,
                              "options": [str(o) for o in options], "kernels": [], "misses": 0}
+            if name_expressions:
+                entries[unit]["name_expressions"] = list(name_expressions)
             _write(path, entries, final=False)
         else:
             row["misses"] = 0

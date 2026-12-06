@@ -152,7 +152,14 @@ def test_read_after_write_last_store_and_untouched_words(tmp_path, precision):
 
     # Adjoint by hand: only the last store of y and z seeds; untouched q words pass through.
     seeds = {"q": cp.asarray(wq), "y": cp.asarray(wy), "z": cp.asarray(wz)}
+    from woof import backend
+    from woof.ad.kernels import RefusedKernel
     for scatter in ("deterministic", "atomic"):
+        if scatter == "atomic" and precision == "float64" and backend.active() == "mlx":
+            # Metal has no float64 atomic add: refused by name (refuse_float64_atomic_on_metal)
+            with pytest.raises(RefusedKernel, match="f64 atomic scatter is not available on Metal"):
+                dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
+            continue
         outs_a, g, _ = dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
         np.testing.assert_allclose(cp.asnumpy(outs_a["q"]), q_ref, rtol=tol)
         gx_ref = (2 * x + 1) * (wq[0:2 * n:2] + wq[3 * n:]) + 6 * x * wq[1:2 * n:2] + 5 * wy
@@ -225,7 +232,8 @@ def test_a_store_into_an_input_view_does_not_compile(view, init):
     import cupy as cp
     from woof.ad.kernels import HEADER_DIR
     src = _WRITES_INPUT % (view, init)
-    with pytest.raises(Exception, match="no operator|operator=|const"):
+    # NVRTC: "no operator = matches"; the Metal translator's parse: "no viable overloaded '='"
+    with pytest.raises(Exception, match="no operator|operator=|overloaded '='|const"):
         cp.RawModule(code=src, options=("-std=c++17", f"-I{HEADER_DIR}", "-DAD_REAL=float")).compile()
 
 
@@ -333,3 +341,43 @@ def test_float32_kernels_refuse_to_round_an_active_double_array(tmp_path):
         dk.tangent("s", (1, 1, 1), (1, 1, 1), {}, {}, {})
     with pytest.raises(RefusedKernel, match="rounded to float"):
         dk.adjoint("s", (1, 1, 1), (1, 1, 1), {}, {}, {})
+
+
+def test_float64_atomic_scatter_is_refused_on_metal_by_name(monkeypatch):
+    from woof import backend
+    from woof.ad.kernels import RefusedKernel, refuse_float64_atomic_on_metal
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    with pytest.raises(RefusedKernel, match="rw: f64 atomic scatter is not available on Metal"):
+        refuse_float64_atomic_on_metal("rw", True, True)
+    refuse_float64_atomic_on_metal("rw", False, True)       # float32 atomics exist on Metal
+    refuse_float64_atomic_on_metal("rw", True, False)       # the deterministic scatter has none
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
+    refuse_float64_atomic_on_metal("rw", True, True)
+
+
+def test_overflow_code_2_is_the_float64_atomic_refusal_not_a_tape_overflow():
+    from woof.ad.kernels import FLOAT64_ATOMIC_CODE, RefusedKernel, check_float64_atomic_code
+    assert FLOAT64_ATOMIC_CODE == 2
+    with pytest.raises(RefusedKernel, match="k: f64 atomic scatter is not available on Metal"):
+        check_float64_atomic_code("k", 2)
+    check_float64_atomic_code("k", 0)
+    check_float64_atomic_code("k", 1)       # a tape overflow: TapeOverflow, raised by the caller
+
+
+@requires_gpu
+def test_a_forced_float64_atomic_scatter_on_metal_returns_code_2(tmp_path, monkeypatch):
+    """Past the host's early refusal (patched out here), the Metal reverse sweep itself
+    refuses a float64 atomic scatter (use_atomic == 1): it adds nothing, writes code 2,
+    and the launcher raises the named RefusedKernel, not a TapeOverflow or a gradient."""
+    from woof import backend
+    if backend.active() != "mlx":
+        pytest.skip("the code-2 path exists only in the translated Metal unit")
+    import cupy as cp
+    import woof.ad.kernels as AK
+    monkeypatch.setattr(AK, "refuse_float64_atomic_on_metal", lambda *a, **k: None)
+    dk = _store_kernels(tmp_path, "float64")
+    n = 32
+    values = {"x": cp.ones(n), "q": cp.ones(4 * n), "y": cp.zeros(n), "z": cp.zeros(n)}
+    seeds = {"y": cp.ones(n)}
+    with pytest.raises(AK.RefusedKernel, match="f64 atomic scatter is not available on Metal"):
+        dk.adjoint("rw", (1, 1, 1), (n, 1, 1), values, seeds, {"n": n}, scatter="atomic", max_nodes=64)
