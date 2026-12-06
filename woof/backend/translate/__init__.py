@@ -805,13 +805,17 @@ class _Rewriter:
         if self.provided_builtins is None:
             return
         reach = prune.Reach(top, self._kernel_cursors)
-        dropped = set()
+        dropped, refused = set(), []
         for usr, fn in reach.defs.items():
             for call, name, msl in prune.missing_builtin_calls(fn, self.provided_builtins, self.retain):
                 if usr in reach.reached:
-                    self.refuse(call, f"{name}({msl}) has no Metal implementation, and "
-                                      f"{fn.spelling!r}, which calls it, is reached from a kernel")
+                    refused.append((fn.spelling == name, call, name, msl, fn))
                 dropped.add(usr)
+        if refused:
+            # named by a function of its own name (p_log calling logf) before an overload of the builtin's
+            _, call, name, msl, fn = min(refused, key=lambda r: r[0])
+            self.refuse(call, f"{name}({msl}) has no Metal implementation, and "
+                              f"{fn.spelling!r}, which calls it, is reached from a kernel")
         # an unreached function whose resolved call names a dropped one goes too (a template's
         # dependent call is checked only where it is instantiated, which no kernel does)
         changed = bool(dropped)
