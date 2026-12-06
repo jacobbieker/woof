@@ -152,6 +152,9 @@ def test_binary32_arms_hold_no_division_a_flushing_compile_rewrites(precision):
     factor); compiled as RawModule compiles them, the binary32 arms must hold none, on either
     architecture.  Needs NVRTC, no card."""
     try:
+        from woof import backend
+        if backend.active() != "cuda":
+            pytest.skip(f"NVRTC's census reads CUDA's own compile (the {backend.active()} backend has none)")
         from cupy.cuda import nvrtc
         nvrtc.getVersion()
     except Exception as exc:
