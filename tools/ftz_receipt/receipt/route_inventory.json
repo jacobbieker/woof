@@ -9,10 +9,10 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 880,
+  "site_count": 882,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
-    "cupy.RawKernel": 131,
+    "cupy.RawKernel": 133,
     "cupy.RawModule": 434,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 236
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
-      "cupy.RawKernel": 54,
+      "cupy.RawKernel": 56,
       "cupy.RawModule": 129,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -2564,6 +2564,38 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "bump = cp.RawKernel(_BUMP, \"bump\")"
+    },
+    {
+      "file": "tests/test_metal_generic_view_args.py",
+      "line": 136,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_generic_views_run",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SOURCE, \"generic_views\")((1,), (threads,), (dp, works, dextra, out, np.int32(n)))"
+    },
+    {
+      "file": "tests/test_metal_generic_view_args.py",
+      "line": 233,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_review_cases_run",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_REVIEW_CASES, \"review_cases\")((1,), (threads,), (out, owns))"
     },
     {
       "file": "tests/test_metal_goto_dispatch.py",

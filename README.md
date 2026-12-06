@@ -2690,8 +2690,9 @@ on it:
   own run does with contraction off. Within hex:
   - the MPAS v8.4.2 suite route (R2) runs end to end on a Mac (a new
     12 km geometry for 1 h took about 10 minutes of wall time), but some
-    kernel units are refused by name: TEMPO on macOS, Grell-Freitas
-    `gfl_columns` and RRFS `mynnedmf_run_l1` on Metal;
+    kernel units are refused by name: TEMPO on macOS and Grell-Freitas
+    `gfl_columns` on Metal. RRFS `mynnedmf_run_l1` (strict and its fast
+    v6.1.1 units) compiles and runs on Metal;
   - the LTS executor's scalar kernels run without 64-bit atomics on Metal:
     the reserve census counts with two 32-bit atomics and a carry (the same
     words as CUDA), and the binary64 receipt sums are gathered per element
