@@ -43,6 +43,7 @@ float __int2float_rn(int); float __uint2float_rn(unsigned int);
 float __saturatef(float);
 float __expf(float); float __logf(float); float __powf(float, float);
 float __sinf(float); float __cosf(float); float __tanf(float);
+void __sincosf(float, float*, float*);
 float __exp10f(float); float __log2f(float); float __log10f(float);
 float __fdividef(float, float);
 
@@ -115,7 +116,7 @@ float frexpf(float, int*); double frexp(double, int*);
 float modff(float, float*); double modf(double, double*);
 void sincosf(float, float*, float*); void sincos(double, double*, double*);
 long lroundf(float); long lround(double); long long llroundf(float); long long llround(double);
-long lrintf(float); long lrint(double);
+long lrintf(float); long lrint(double); long long llrintf(float); long long llrint(double);
 int isnan(float); int isnan(double); int isinf(float); int isinf(double);
 int isfinite(float); int isfinite(double); int signbit(float); int signbit(double);
 int abs(int); long long llabs(long long); long labs(long);
