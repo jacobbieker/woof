@@ -452,7 +452,8 @@ report the same.
 
 ### On the hex (MPAS) dycore
 
-`woof hex forecast` takes the same option on the WOOF-physics route:
+`woof hex forecast` takes the same option on the WOOF-physics route and on
+the MPAS suite route (the default):
 
 ```bash
 woof hex forecast ... --obstacle-opt 1 --obstacle-file buildings_hex.nc
@@ -496,10 +497,19 @@ strict and wrf_exact numerics, on CUDA and Metal).
 
 Refused, by name: any obstacle flag without `--obstacle-opt 1`; opt 1
 without a file or with a missing file; a product that is not `(1, nCells)`;
-obstacle cells with spacing over 500 m; the MPAS suite route; the
-partitioned executor; local time stepping and partial nests (the obstacles
+obstacle cells with spacing over 500 m; the
+partitioned executor (`--samehost-devices`), `--hosts` and a moving region; local time stepping and partial nests (the obstacles
 would never be applied); the RRFS fork dycore and the pre-v8.4.1 step loop.
 A regional mesh keeps buildings out of its boundary rings.
+
+On the MPAS suite route the obstacles attach to the same resident dycore
+driver, so the momentum and heat terms run at the same points of its RK
+stage. The suite's theta_m is moist, so the heat divides it by
+`1 + Rv/Rd qv` with the suite's own qv row (`tests/test_hex_obstacles_suite_route.py`
+replays the moist kernel word for word). A suite checkpoint's carrier
+records the obstacle identity and a resume checks it as below; a native-file
+restart (`config_do_restart`) with obstacles is refused, since the MPAS
+restart stream cannot record which buildings the run had.
 
 A hex checkpoint (`--checkpoint-hours`) written with obstacles attached
 carries their identity: the five settings (eight with heat) and the sha256 of the product

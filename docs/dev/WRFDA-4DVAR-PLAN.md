@@ -408,6 +408,11 @@ take the generation from `WOOF_VAR4D_GENERATION` (G3: `--generation`), default `
   (`wrf_481`); binary32 1.37 / 3.49 / 4.41 and 1.14 / 2.71 / 3.32. `WindowModel` on lane
   L1: 1.59 / 3.07 / 3.98 and 1.59 / 3.11 / 5.17 (one run each; the `slot` AD ratio differs most). The `wrf_471` row is a re-run on current
   main, not the 2026-11-28 table's numbers.
+- G3 on Metal (M-series, binary32 only, one job under the Metal lock, 2026-12-04), ratio to
+  the forward window (TL / AD `all` / AD `slot`): 1.54 / 3.26 / 4.13 (`wrf_471`) and
+  1.57 / 3.26 / 4.22 (`wrf_481`); the binary32 forecast ratio of the window's forward is 0.65
+  and 0.63. Every row is inside G3's ~5x against the same-precision forward window, in both
+  generations.
 
 ## 4D.5 (L0) (2026-11-28)
 

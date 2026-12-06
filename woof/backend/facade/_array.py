@@ -521,7 +521,7 @@ class ndarray:
     __woof_facade__ = True
     __array_priority__ = 100
 
-    def __init__(self, shape, dtype=np.float32, memptr=None, strides=None, order="C", *,
+    def __init__(self, shape, dtype=np.float64, memptr=None, strides=None, order="C", *,
                  _storage=None, _offset=0, _strides=None):
         shape = _normalize_shape(shape)
         dtype = np.dtype(dtype)
