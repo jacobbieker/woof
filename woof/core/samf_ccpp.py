@@ -24,7 +24,6 @@ WOOF-ArWen contribution, Apache-2.0.
 from __future__ import annotations
 
 import json
-import math
 import os
 from dataclasses import dataclass, field
 
@@ -124,37 +123,11 @@ GFSV17_TEMPO = TracerTable()
 
 
 def fpvs_table():
-    """funcphys gpvs/fpvsx (ccpp-physics physics/tools/funcphys.f90), operation for operation through the C
-    library's pow and exp (math.pow / math.exp); [c1xpvs, c2xpvs, tbpvs(1:7501)]."""
-    c = PHYSCONS
-    ttp, psat, rv = c["ttp"], c["psat"], c["rv"]
-    tliq, tice = ttp, ttp - 20.0
-    dldtl, heatl = c["cvap"] - c["cliq"], c["hvap"]
-    xponal = -(dldtl / rv)
-    xponbl = -(dldtl / rv) + heatl / (rv * ttp)
-    dldti, heati = c["cvap"] - c["csol"], c["hvap"] + c["hfus"]
-    xponai = -(dldti / rv)
-    xponbi = -(dldti / rv) + heati / (rv * ttp)
-    xmin, xmax, n = 180.0, 330.0, 7501
-    xinc = (xmax - xmin) / float(n - 1)
-    c2 = 1.0 / xinc
-    c1 = 1.0 - xmin * c2
-    tb = np.empty(n + 2)
-    tb[0], tb[1] = c1, c2
-    for jx in range(1, n + 1):
-        t = xmin + float(jx - 1) * xinc
-        tr = ttp / t
-        if t >= tliq:
-            v = psat * math.pow(tr, xponal) * math.exp(xponbl * (1.0 - tr))
-        elif t < tice:
-            v = psat * math.pow(tr, xponai) * math.exp(xponbi * (1.0 - tr))
-        else:
-            w = (t - tice) / (tliq - tice)
-            pvl = psat * math.pow(tr, xponal) * math.exp(xponbl * (1.0 - tr))
-            pvi = psat * math.pow(tr, xponai) * math.exp(xponbi * (1.0 - tr))
-            v = w * pvl + (1.0 - w) * pvi
-        tb[jx + 1] = v
-    return tb
+    """[c1xpvs, c2xpvs, tbpvs(1:7501)]: woof.core.gfs_funcphys.gpvs (funcphys gpvs/fpvsx), glibc's
+    words on every host."""
+    from woof.core import gfs_funcphys as fp
+    c1, c2, tb = fp.gpvs()
+    return np.concatenate((np.array([c1, c2]), tb))
 
 
 _MODULES: dict = {}

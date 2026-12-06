@@ -265,6 +265,9 @@ were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
 says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
 configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
 `les-tke-kessler`, `les-tke-thompson`).
+On the MLX/Metal backend the regional adjoint is not yet gated, so all of
+these commands refuse by name before any work starts (no fallback to CUDA or
+CPU); run them on a CUDA card.
 
 ```bash
 woof adjoint-test storm32 --steps 1
@@ -439,7 +442,12 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   (upstream 1.2.0's literal reading); corrected mode keeps the evident
   intent through correction FQ18 (`afwa_ptype_cloud_top_intent`).
 - Upstream 1.2.0's GFS v17 units `gfs_rrtmgp`, `gfs_radiation_inputs`,
-  `gfs_v17_start` and `gfs_rrtmgp_fast` do not yet translate to Metal.
+  `gfs_v17_start` and `gfs_rrtmgp_fast` run on Metal. In strict numerics
+  their words are CUDA's, except where CUDA's libdevice `pow`, `logf` or
+  `cosf` rounds differently. The cold start's indexed remap and the fused
+  MERRA-2 fast-radiation kernel compile on Metal but are not yet checked
+  against CUDA there. The GFS v17 radiation AD twins do not run on Metal
+  yet: their tape struct's pointer field gets two address spaces.
 
 Notes on the 1.1.7 sync:
 
@@ -1622,10 +1630,13 @@ Notes on the 1.1.7 sync:
   `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
   canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
   published vortex response. The hex (MPAS) dycore takes the same option
-  on the WOOF-physics route (`woof hex forecast --obstacle-opt 1`, product
+  on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
+  forecast --obstacle-opt 1`, product
   from `woof buildings --hex-mesh`, global or limited-area), with the heat
   too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
-  80 W/m2 and a closed budget), on the Voronoi
+  80 W/m2 and a closed budget; the suite route refuses a native-file
+  restart, the fast dycore, a moving region, `--samehost-devices` and
+  `--hosts`), on the Voronoi
   edges and w faces: a cube on a test sphere at 15 cells per H reattaches
   at 1.80 H. A real-data check over Manhattan places the model's
   buildings at their footprint heights (r = 0.99 at 25 m). In lower and
@@ -2679,8 +2690,9 @@ on it:
   own run does with contraction off. Within hex:
   - the MPAS v8.4.2 suite route (R2) runs end to end on a Mac (a new
     12 km geometry for 1 h took about 10 minutes of wall time), but some
-    kernel units are refused by name: TEMPO on macOS, Grell-Freitas
-    `gfl_columns` and RRFS `mynnedmf_run_l1` on Metal;
+    kernel units are refused by name: TEMPO on macOS and Grell-Freitas
+    `gfl_columns` on Metal. RRFS `mynnedmf_run_l1` (strict and its fast
+    v6.1.1 units) compiles and runs on Metal;
   - the LTS executor's scalar kernels run without 64-bit atomics on Metal:
     the reserve census counts with two 32-bit atomics and a carry (the same
     words as CUDA), and the binary64 receipt sums are gathered per element

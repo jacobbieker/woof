@@ -164,8 +164,18 @@ def bookkeeping():
     _write(BOOKKEEPING_DIR / "measurements.json", pins)
 
 
+def seaice_crossing():
+    """The ice step's words on tests/test_seaice_class_crossing.py's recorded columns."""
+    import cupy as cp
+    sys.path.insert(0, str(ROOT / "tests"))
+    import test_seaice_class_crossing as t
+    from woof.ocean.seaice import STATE
+    _, f = t._recorded_step(cp)
+    _write(t.AFTER_PIN, {"after": {n: f[n].view(np.uint32).tolist() for n in ("xice", *STATE)}})
+
+
 FAMILIES = {f.__name__: f for f in (momentum, prep, rk, vertical, horizontal, coupling,
-                                    bookkeeping)}
+                                    bookkeeping, seaice_crossing)}
 
 
 def main(argv=None):

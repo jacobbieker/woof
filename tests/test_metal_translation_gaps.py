@@ -35,6 +35,13 @@
   address space, its element assignments were not seen, and passing it to a
   ``float* const*`` parameter through an unresolved template call kept the
   address-table overload, so the P3 unit did not compile.
+* A struct field that is an array of pointers (gfs_rrtmgp's GasTab
+  ``const R* kminor[2]``) got no address space, so the GFS v17 RRTMGP unit
+  did not compile ("pointer type must have explicit address space").  It now
+  takes the space a plain pointer field takes.
+* ``__sincosf`` (gfs_rrtmgp_fast's coszen), ``__sinf``, ``__cosf``,
+  ``__tanf``, ``llrint`` and ``llrintf`` (the GFS v17 AD twins' Dual and
+  RevVar overloads) had no declaration or Metal definition.
 """
 
 import importlib.util
@@ -328,3 +335,87 @@ def test_template_sized_local_pointer_array(cp):
     cp.RawKernel(_TEMPLATE_POINTER_ARRAY, "template_pointer_array")((1,), (32,), (da, db, out, np.int32(32)))
     assert cp.asnumpy(out).tobytes() == (2 * a + 2 * b).tobytes()
     assert cp.asnumpy(da).tobytes() == (2 * a).tobytes()
+
+
+_POINTER_ARRAY_FIELD = r'''
+struct Tab { int n; const float* part[2]; float scale; };
+extern "C" __global__ void pointer_array_field(const Tab* tp, float* out) {
+    const Tab t = *tp;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]);
+}
+'''
+
+
+def test_struct_field_array_of_pointers(cp):
+    import ctypes
+
+    class Tab(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_int), ("part", ctypes.c_void_p * 2), ("scale", ctypes.c_float)]
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    da, db, out = cp.asarray(a), cp.asarray(b), cp.zeros(32, dtype=cp.float32)
+    t = Tab(32, (ctypes.c_void_p * 2)(da.data.ptr, db.data.ptr), 0.5)
+    dt = cp.asarray(np.frombuffer(bytes(t), dtype=np.uint8))
+    cp.RawKernel(_POINTER_ARRAY_FIELD, "pointer_array_field")((1,), (32,), (dt, out))
+    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b)).tobytes()
+
+
+_POINTER_ARRAY_FIELD_GROUP = r'''
+struct Tab2 { int n; const float *part[2], scale; };
+extern "C" __global__ void pointer_array_field_group(const Tab2* tp, float* out) {
+    const Tab2 t = *tp;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]);
+}
+'''
+
+
+def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
+    """``const float *part[2], scale;``: the space qualifies part alone, not the shared decl-specifier
+    (which would qualify ``scale`` too).  (A flexible array member, ``T* f[]``, is qualified the same way, but
+    MSL has no flexible array members, so no such unit compiles on Metal.)"""
+    import ctypes
+
+    class Tab2(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_int), ("part", ctypes.c_void_p * 2), ("scale", ctypes.c_float)]
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    da, db, out = cp.asarray(a), cp.asarray(b), cp.zeros(32, dtype=cp.float32)
+    t = Tab2(32, (ctypes.c_void_p * 2)(da.data.ptr, db.data.ptr), 0.5)
+    dt = cp.asarray(np.frombuffer(bytes(t), dtype=np.uint8))
+    cp.RawKernel(_POINTER_ARRAY_FIELD_GROUP, "pointer_array_field_group")((1,), (32,), (dt, out))
+    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b)).tobytes()
+
+
+_FAST_TRIG_RINT = r'''
+extern "C" __global__ void fast_trig_rint(const float* x, const double* r, float* s, float* c, float* t,
+                                         long long* li, long long* lf, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float sv, cv;
+    __sincosf(x[i], &sv, &cv);
+    s[i] = sv - __sinf(x[i]);
+    c[i] = cv;
+    t[i] = __tanf(x[i]) - __sinf(x[i]) / __cosf(x[i]);
+    li[i] = llrint(r[i]);
+    lf[i] = llrintf((float)r[i]);
+}
+'''
+
+
+def test_fast_trig_and_llrint(cp):
+    x = np.linspace(-1.5, 1.5, 64, dtype=np.float32)
+    r = np.array([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.49, -3.51] * 8, dtype=np.float64)
+    s, c, t = (cp.zeros(64, dtype=cp.float32) for _ in range(3))
+    li, lf = cp.zeros(64, dtype=cp.int64), cp.zeros(64, dtype=cp.int64)
+    cp.RawKernel(_FAST_TRIG_RINT, "fast_trig_rint")((1,), (64,), (cp.asarray(x), cp.asarray(r), s, c, t, li, lf,
+                                                                  np.int32(64)))
+    assert np.all(cp.asnumpy(s) == 0.0)          # __sincosf's sine is __sinf's
+    # fast approximations: MSL bounds fast::sin/cos to 2^-13 absolute on [-pi, pi] (CUDA's are tighter), and
+    # fast::tan is its own approximation, so the tan difference is scaled by tan's derivative 1 + tan^2
+    np.testing.assert_allclose(cp.asnumpy(c), np.cos(x.astype(np.float64)), rtol=0, atol=2.0 ** -13)
+    assert np.all(np.abs(cp.asnumpy(t)) <= 2.0 ** -13 * (1.0 + np.tan(x.astype(np.float64)) ** 2))
+    # round half to even, as CUDA's default rounding mode
+    assert cp.asnumpy(li).tolist() == np.rint(r).astype(np.int64).tolist()
+    assert cp.asnumpy(lf).tolist() == np.rint(r.astype(np.float32)).astype(np.int64).tolist()

@@ -41,6 +41,19 @@ def test_fpvs_table_endpoints():
     assert np.all(np.diff(tb) > 0)
 
 
+def test_fpvs_table_is_glibcs_words_on_every_host():
+    """gpvs is funcphys's table under gfortran and glibc (SATMEDMF's manifest SHA-256) whatever the
+    host libm: macOS's pow/exp differ on 21 words, which moved every strict SAMF word on Metal."""
+    import hashlib
+
+    from woof.core import satmedmf
+    from woof.core.samf_ccpp import fpvs_table
+    c1, c2, tb = fp.gpvs()
+    assert hashlib.sha256(tb.tobytes()).hexdigest() == satmedmf._table_manifest()["sha256"]
+    t = fpvs_table()
+    assert t[0] == c1 and t[1] == c2 and np.array_equal(t[2:].view(np.uint64), tb.view(np.uint64))
+
+
 def test_refuses_options_gfs_v17_does_not_run():
     for name in ("hwrf_samfshal", "progsigma", "progomega"):
         with pytest.raises(ValueError, match=name):
@@ -152,6 +165,9 @@ def test_binary32_arms_hold_no_division_a_flushing_compile_rewrites(precision):
     factor); compiled as RawModule compiles them, the binary32 arms must hold none, on either
     architecture.  Needs NVRTC, no card."""
     try:
+        from woof import backend
+        if backend.active() != "cuda":
+            pytest.skip(f"NVRTC's census reads CUDA's own compile (the {backend.active()} backend has none)")
         from cupy.cuda import nvrtc
         nvrtc.getVersion()
     except Exception as exc:
