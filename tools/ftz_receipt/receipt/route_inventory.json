@@ -3051,7 +3051,7 @@
     },
     {
       "file": "tests/test_metal_r2_translation.py",
-      "line": 161,
+      "line": 176,
       "column": 15,
       "surface": "tests",
       "constructor": "compiler.compile_using_nvrtc",
@@ -3071,7 +3071,7 @@
     },
     {
       "file": "tests/test_metal_r2_translation.py",
-      "line": 170,
+      "line": 185,
       "column": 14,
       "surface": "tests",
       "constructor": "cp.RawModule",
