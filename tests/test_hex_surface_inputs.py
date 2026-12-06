@@ -747,3 +747,16 @@ def test_verify_sidecar_holds_the_file_to_the_runs_cells(tmp_path):
     assert si.verify_sidecar(path, latitude_rad=lat, longitude_rad=lon) == {}
     with pytest.raises(ConfigurationRefusal, match="other cells"):
         si.verify_sidecar(path, latitude_rad=lat[::-1], longitude_rad=lon[::-1])
+
+
+def test_the_cumulus_probe_gives_a_shalconv_selection_cu_sas_so_validation_passes():
+    """A suite that sets shalconv=0 carries no cumulus until the bind decides it; the surface-statics probe
+    must judge it under CU_SAS (cu_physics=94), the only scheme that reads shalconv."""
+    from woof.hex.physics_suites import probe_cumulus
+    physics = {"mp_physics": 6, "bl_pbl_physics": 1, "sf_sfclay_physics": 1,
+               "sf_surface_physics": 4, "shalconv": 0}
+    assert probe_cumulus(physics)["cu_physics"] == 94
+    assert probe_cumulus({**physics, "cu_physics": 16})["cu_physics"] == 16
+    assert "cu_physics" not in probe_cumulus({**physics, "shalconv": 1})
+    cfg = si.plan_config(physics)
+    assert cfg.cu_physics == 94 and cfg.shalconv == 0

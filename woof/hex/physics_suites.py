@@ -1037,6 +1037,12 @@ def probe_cumulus(physics: Mapping[str, Any]) -> dict:
             if probe.get(name):
                 probe["cu_physics"] = number
                 break
+        else:
+            # ``shalconv`` is CU_SAS's switch (validate_shalconv_config refuses a non-default value under any
+            # other cumulus), so a selection that sets it to anything but its default is probed with CU_SAS.
+            if probe.get("shalconv", 1) != 1:
+                from woof.config import SAS_CU_PHYSICS
+                probe["cu_physics"] = SAS_CU_PHYSICS
     return probe
 
 
