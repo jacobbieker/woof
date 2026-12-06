@@ -381,6 +381,9 @@ def fast(monkeypatch):
     """Fast numerics for this test (the battery runs strict)."""
     from woof import numerics
     monkeypatch.setattr(numerics, "_mode", "fast")
+    # GPUWM_WRF_EXACT=1 (the exact gate pass) adds --fmad=false through woof.wrf_exact.effective_options, so every
+    # unit is uncontracted there by design; these tests are about fast numerics' default contraction.
+    monkeypatch.delenv("GPUWM_WRF_EXACT", raising=False)
 
 
 def test_a_registered_source_never_contracts(fast):

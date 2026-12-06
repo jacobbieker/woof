@@ -2901,19 +2901,19 @@
    },
    {
     "file": "woof/ad/kernels/samf/samf_chain_f32_rev.cuh",
-    "sha256": "a34c131d4b4d6c68b8a09082551ae1e25df615166f33c7ead143f78ad74043ad"
+    "sha256": "3c00bc01a4092013286d8a16c3b7666893edaf366c767e3303616dea545ae136"
    },
    {
     "file": "woof/ad/kernels/samf/samf_chain_twin.cuh",
-    "sha256": "8be4685227d99beac626ea50e9414920ffdea1048c56d6b06f9e3d266b7fbcbe"
+    "sha256": "1a506e2c76f61e6c716d7b8b08bbbe2f5b82b1923d080a88f3ccfb2fcaf6449a"
    },
    {
     "file": "woof/ad/kernels/samf/samf_cnvc90_f32_rev.cuh",
-    "sha256": "67208391ec229e8c77b53118d287d681ebe3810421067a230a5fd2b6e86d3b94"
+    "sha256": "a39ea3097458d0925f6946f42b5d7e4772c344f2113948b2c49d180b925eeb24"
    },
    {
     "file": "woof/ad/kernels/samf/samf_cnvc90_twin.cuh",
-    "sha256": "44d58be71c6a8691623ed34ca1d9a1f458411bda45a72bbb4eb88cb9d9bd28f0"
+    "sha256": "7c3709dd23a0397b82006dc0728e78e19355f32b72b1452840a13aea4828a4b8"
    },
    {
     "file": "woof/ad/kernels/samf/samf_df32_core.cuh",
@@ -5599,7 +5599,7 @@
    },
    {
     "file": "woof/ad/regional/families/rrtmgp_rad/handlers.py",
-    "sha256": "900b59cbd0f029a91040f4ee9e2c1abc2ee2f99b7700090d5f21dfe6a222d6e1"
+    "sha256": "8c577e5e5e5a84b1689b5781c165694846a54c6cebe8496992d8916dabc75209"
    },
    {
     "file": "woof/ad/regional/families/thompson_mp/handlers.py",
@@ -5647,7 +5647,7 @@
    },
    {
     "file": "woof/backend/facade/_ops.py",
-    "sha256": "e6e80d63a501765fc3532690ff4ace99408cc3baaf01b88a564fab33cb06360a"
+    "sha256": "885a07e479a5189d56b5559fb4e24b01f1546f821c80f9d224f2fc8ec8e137b8"
    },
    {
     "file": "woof/backend/facade/cuda.py",
@@ -5667,7 +5667,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "df2dcd1de3546bc5961dc872b98fc9fa4c49a70b594f959d21cc20a3ce4f8fbb"
+    "sha256": "eb5a528e3f0c41b0d1543510acce8ff4e57addc65a3d40ab0e4c331315a6154b"
    },
    {
     "file": "woof/chem_micm.py",
