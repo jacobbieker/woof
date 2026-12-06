@@ -209,8 +209,8 @@
    "words": "km"
   }
  ],
- "chain_f32_rev_sha256": "a34c131d4b4d6c68b8a09082551ae1e25df615166f33c7ead143f78ad74043ad",
- "cnvc90_f32_rev_sha256": "67208391ec229e8c77b53118d287d681ebe3810421067a230a5fd2b6e86d3b94",
+ "chain_f32_rev_sha256": "3c00bc01a4092013286d8a16c3b7666893edaf366c767e3303616dea545ae136",
+ "cnvc90_f32_rev_sha256": "a39ea3097458d0925f6946f42b5d7e4772c344f2113948b2c49d180b925eeb24",
  "cnvc90_inputs": [
   "rn",
   "prsi",
@@ -229,7 +229,7 @@
   "cvb",
   "cvt"
  ],
- "cnvc90_twin_sha256": "44d58be71c6a8691623ed34ca1d9a1f458411bda45a72bbb4eb88cb9d9bd28f0",
+ "cnvc90_twin_sha256": "7c3709dd23a0397b82006dc0728e78e19355f32b72b1452840a13aea4828a4b8",
  "deep_locals": {
   "progsigma_calc": [
    {
@@ -1152,12 +1152,12 @@
   ]
  },
  "forward_sha256": {
-  "gpuwm/core/kernels/glibc_flt64.cuh": "a14aff39d4acc74d9c782726d17d0bf7ef726c40235ddeb86d6a1a0bd7c4fcb8",
-  "gpuwm/core/kernels/samf_deep_ccpp.cuh": "d8aa6eea15689407c6f7bdbc8e22f47890477ac1765021ff59799198a885833e",
-  "gpuwm/core/kernels/samf_deep_ccpp.json": "3809f1bfe529d3f931f03ae4c43fc805e7def53bbd8ae0adff7c7b01ab160783",
-  "gpuwm/core/kernels/samf_post.cu": "e0db6b9f933305354c28005511605d6b74433791794eead83487409feff94b12",
-  "gpuwm/core/kernels/samf_shal_ccpp.cuh": "2809bce2cb84504f638e7dbad494b9237611e9f5bb2a21d5e9e5a8fee8df67b0",
-  "gpuwm/core/kernels/samf_shal_ccpp.json": "b9c577fe7db032815e4c789c124590d4ad02519bea53f1384990b12917fffa73"
+  "woof/core/kernels/glibc_flt64.cuh": "a14aff39d4acc74d9c782726d17d0bf7ef726c40235ddeb86d6a1a0bd7c4fcb8",
+  "woof/core/kernels/samf_deep_ccpp.cuh": "d8aa6eea15689407c6f7bdbc8e22f47890477ac1765021ff59799198a885833e",
+  "woof/core/kernels/samf_deep_ccpp.json": "3809f1bfe529d3f931f03ae4c43fc805e7def53bbd8ae0adff7c7b01ab160783",
+  "woof/core/kernels/samf_post.cu": "e0db6b9f933305354c28005511605d6b74433791794eead83487409feff94b12",
+  "woof/core/kernels/samf_shal_ccpp.cuh": "2809bce2cb84504f638e7dbad494b9237611e9f5bb2a21d5e9e5a8fee8df67b0",
+  "woof/core/kernels/samf_shal_ccpp.json": "b9c577fe7db032815e4c789c124590d4ad02519bea53f1384990b12917fffa73"
  },
  "generator": "tools/ad/samf_twin_gen.py",
  "ints": [
@@ -1935,6 +1935,6 @@
    "hwrf_samfshal"
   ]
  },
- "twin_sha256": "8be4685227d99beac626ea50e9414920ffdea1048c56d6b06f9e3d266b7fbcbe",
- "what": "TL/AD twin of gpuwm.core.samf_ccpp.SamfGfsV17.chain and .cnvc90 (GFS v17 convection)"
+ "twin_sha256": "1a506e2c76f61e6c716d7b8b08bbbe2f5b82b1923d080a88f3ccfb2fcaf6449a",
+ "what": "TL/AD twin of woof.core.samf_ccpp.SamfGfsV17.chain and .cnvc90 (GFS v17 convection)"
 }
