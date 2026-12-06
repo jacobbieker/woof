@@ -210,13 +210,17 @@ def test_a_finer_estimate_is_not_read_where_the_forward_shows_its_step_crosses_a
     assert credible_deviations(t, [e, f])[0] > 1.0                  # read on every word of E: the switch is "wrong"
     f["smooth_over_span"] = np.asarray([[False, True, True, True]])
     assert credible_deviations(t, [e, f])[0] == pytest.approx(3e-7)
-    # the mask itself, from the forward: centred differences at 1e-3 .. 1e-6 of a smooth forward (truncation c h^2)
-    # but with a jump of 0.5 across the 1e-5 step on word 0 only
-    hs = [1e-3, 1e-4, 1e-5, 1e-6]
-    fd = [np.full((1, 4), 1.0 + 0.01 * h * h) for h in hs]
-    fd[2] = fd[2] + np.asarray([[0.5 / (2 * 1e-5), 0.0, 0.0, 0.0]])
-    m = _smooth_steps(hs, fd, [np.full((1, 4), 1e-16)] * 4)
-    assert [mi.tolist() for mi in m] == [[[False, True, True, True]]] * 4
+    # the mask itself, from the forward: centred differences at 1e-2 .. 1e-6 of a smooth forward (truncation c h^2)
+    # but with a jump of 0.5 across one step on word 0 only.  Each size reads the three sizes centred on it, the
+    # smallest the three smallest: a switch of the middle size 1e-4 is in every three; one of the smallest step only
+    # in the three smallest, so the sizes 1e-2 .. 1e-4 keep that word
+    hs = [1e-2, 1e-3, 1e-4, 1e-5, 1e-6]
+    clean, hit = [[True, True, True, True]], [[False, True, True, True]]
+    for j, want in ((2, [hit] * 5), (4, [clean, clean, clean, hit, hit])):
+        fd = [np.full((1, 4), 1.0 + 0.01 * h * h) for h in hs]
+        fd[j] = fd[j] + np.asarray([[0.5 / (2 * hs[j]), 0.0, 0.0, 0.0]])
+        m = _smooth_steps(hs, fd, [np.full((1, 4), 1e-16)] * 5)
+        assert [mi.tolist() for mi in m] == want, j
     assert _smooth_steps(hs[:2], fd[:2], [np.zeros((1, 4))] * 2) == [None, None]
 
 

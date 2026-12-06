@@ -586,11 +586,12 @@ def _smooth_steps(hs, fd, rq) -> list:
     At three consecutive sizes ha > hb > hc the change of the centred difference from ha to hb scales as h^2 against
     its change from hb to hc where the forward is smooth: d1 = fd(ha) - fd(hb) equals rho d2, d2 = fd(hb) - fd(hc),
     rho = (ha^2 - hb^2) / (hb^2 - hc^2), within half of d1 (the higher-order truncation) and the differences'
-    rounding.  A switch crossed by any of the three steps alone moves its difference and breaks that.  A size is
-    taken as crossing none where every such three that holds it agrees: the one where it is the smallest reads its
-    switch past the coarser sizes' rounding only, where the finer sizes' rounding, amplified by rho, can hide it from
-    the others.  The tangent is never read, so a wrong tangent cannot move the mask (see
-    :func:`credible_deviations`)."""
+    rounding.  A switch crossed by any of the three steps alone moves its difference and breaks that, most plainly
+    the middle one's (it moves d1 and rho d2 together, (1 + rho) times its own move) and the smallest's (rho times),
+    where a switch of the largest step alone must outgrow the finer sizes' rounding amplified by rho.  So each size
+    takes the three centred on it, the smallest size the three smallest (the coarsest takes the three largest; it
+    is never a finer estimate), and an estimate that reads two sizes (the Richardson value) takes both sizes'
+    masks.  The tangent is never read, so a wrong tangent cannot move the mask (see :func:`credible_deviations`)."""
     n = len(hs)
     if n < 3:
         return [None] * n
@@ -603,15 +604,8 @@ def _smooth_steps(hs, fd, rq) -> list:
         return _cols(xp.abs(d1 - rho * d2) <= 0.5 * xp.abs(d1)
                      + 4 * (rq[i - 1] / ha + rq[i] / hb + rho * (rq[i] / hb + rq[i + 1] / hc)))
 
-    win = {i: three(i) for i in range(1, n - 1)}
-    out = []
-    for i in range(n):
-        m = None
-        for j in (i - 1, i, i + 1):
-            if j in win:
-                m = win[j] if m is None else m & win[j]
-        out.append(m)
-    return out
+    win = [three(i) for i in range(1, n - 1)]
+    return [win[0]] + win + [win[-1]]
 
 
 def _credible_best(t, ests):
@@ -833,7 +827,9 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
             # output (its difference is a whole number of steps); and where the forward alone shows the steps around
             # it cross no switch (_smooth_steps: a finer estimate is read on a coarser one's words only there)
             rqs = [cp.maximum(cp.maximum(EPS * fds[h_][o][1], 0.5 * rnd), 0.5 * quantum) for h_ in done]
-            smooth = _smooth_steps(done, [fds[h_][o][0] for h_ in done], rqs)
+            # (no estimate of a pair with no tangent is ever resolved, so the mask is never read there)
+            smooth = (_smooth_steps(done, [fds[h_][o][0] for h_ in done], rqs) if tt > 0
+                      else [None] * len(done))
             filler = 0                                   # filler output words that carry a tangent
             prev = None                                  # (h, fd, noise, badp, ymag) of the next larger size
             explained = {}                               # size -> switch columns, where every differing point is explained
@@ -913,6 +909,9 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 if examples:
                     ent["unexplained_examples"] = examples
                 rq = rqs[k]
+                if smooth[k] is not None:
+                    # the words a coarser estimate is not checked on at this size (its step crosses a switch)
+                    ent["forward_switch_words"] = int(cp.sum(~smooth[k]))
                 ests.append({"val": _cols(fd), "nz": _cols(rq) / h, "good": ~badp, "r": r_off,
                              "resolved": bool(resolved_off), "h": h, "span": h, "smooth_over_span": smooth[k],
                              "badc": badc, "estimate": "central", "ent": ent})
@@ -950,6 +949,8 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     # (credible_deviations): a switch of the larger step alone would move it where the centred
                     # difference at h, which keeps its words, never sees one
                     smooth_q = None if smooth[k] is None else smooth[k] & smooth[k - 1]
+                    if smooth_q is not None:
+                        ent["richardson"]["forward_switch_words"] = int(cp.sum(~smooth_q))
                     ests.append({"val": _cols(fr), "nz": (q2 * _cols(rq) / h + _cols(rqq) / hq) / (q2 - 1.0),
                                  "good": goodr, "r": rr, "resolved": bool(res_r), "h": h, "span": hq,
                                  "smooth_over_span": smooth_q, "badc": cp.any(badr, axis=0),
@@ -1293,10 +1294,12 @@ def step_gates(step, pre: dict, ctx, *, inputs, sizes=(1e-4, 1e-5, 1e-6, 1e-7), 
             for h_ in hs:
                 rnd = cp.maximum(rnd, cp.abs(2 * h_ * (fds[h_][o][0] - med)))
             rnd = cp.minimum(cp.where(cp.isfinite(rnd), rnd, 0.0), 2.0 ** 20 * EPS * ymx)
-        # where the forward alone shows each size's steps cross no switch (_smooth_steps, on the rounding below)
+        # each size's rounding word by word as the point tolerance below allows it (64 eps |y|), or the measured
+        # rounding; and where the forward alone shows each size's steps cross no switch (_smooth_steps)
+        rq_ = {h_: cp.maximum(64 * EPS * fds[h_][o][1], 0.5 * rnd) for h_ in sizes}
         hs_ = sorted(sizes, reverse=True)
-        smooth = dict(zip(hs_, _smooth_steps(hs_, [fds[h_][o][0] for h_ in hs_],
-                                             [cp.maximum(64 * EPS * fds[h_][o][1], 0.5 * rnd) for h_ in hs_])))
+        smooth = dict(zip(hs_, _smooth_steps(hs_, [fds[h_][o][0] for h_ in hs_], [rq_[h_] for h_ in hs_])
+                          if tt > 0 else [None] * len(hs_)))
         for h in sizes:
             fd, ymag = fds[h][o]
             noise = float(cp.sqrt(cp.sum(ymag * ymag))) * EPS / h
@@ -1313,8 +1316,7 @@ def step_gates(step, pre: dict, ctx, *, inputs, sizes=(1e-4, 1e-5, 1e-6, 1e-7), 
             resolved = tt ** 0.5 > 1e6 * noise
             row["by_size"].append({"h": h, "ratio": ratio, "ratio_off_switch": r_off, "resolved": bool(resolved),
                                    "switch_columns": int(cp.sum(cp.any(badp, axis=0)))})
-            # rounding word by word as the point tolerance above allows it (64 eps |y|), or the measured rounding
-            ests.append({"val": _cols(fd), "nz": _cols(cp.maximum(64 * EPS * ymag, 0.5 * rnd)) / h, "good": good,
+            ests.append({"val": _cols(fd), "nz": _cols(rq_[h]) / h, "good": good,
                          "r": r_off, "resolved": bool(resolved), "h": h, "span": h, "smooth_over_span": smooth[h],
                          "estimate": "central", "ent": row["by_size"][-1]})
         got_ = _credible_best(t, ests)
