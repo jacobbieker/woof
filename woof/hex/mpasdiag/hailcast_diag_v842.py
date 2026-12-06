@@ -240,7 +240,7 @@ class HailcastModule:
     def update(self):
         if self._step is None or not self.nc:
             return
-        from woof.core.kernels import get_kernel
+        from woof.core.hail import launch_hailcast, workspace_shape
         if self._reset:
             for name in WINDOW:
                 self.w[name].fill(0)
@@ -251,11 +251,18 @@ class HailcastModule:
         self.w["hailcast_wdur"][...] = dur
         if not self.due():
             return
-        i32, nc, nl, w = np.int32, self.nc, self.nl, self.w
-        get_kernel("hail", HAILCAST_KERNELS[self.config.version])(((nc + 31) // 32,), (32,),
-            (col["t"], col["z"], col["p"], col["rho"], col["qv"], *(self._scalar(n) for n in SPECIES[1:]),
-             col["w"], col["ht"], dur, *(w[n] for n in EMBRYOS), w["hailcast_diam_max"], w["hailcast_diam_mean"],
-             w["hailcast_diam_std"], w["hailcast_runmax"], i32(nc), i32(1), i32(nl)))
+        nc, nl, w = self.nc, self.nl, self.w
+        # woof.core.hail's workspace generation (upstream 1.2.0): the kernel takes the stone model's column arrays in
+        # a global workspace as one more pointer (26 parameters; the 25-argument launch of the frame generation is
+        # refused), shaped by workspace_shape and kept for the run
+        workspace = getattr(self, "_workspace", None)
+        if workspace is None:
+            workspace = self._workspace = self.cp.zeros(workspace_shape(nl, nc), self.cp.float32)
+        launch_hailcast(self.config.version,
+            (col["t"], col["z"], col["p"], col["rho"], col["qv"], *(self._scalar(n) for n in SPECIES[1:]), col["w"]),
+            col["ht"], dur,
+            (*(w[n] for n in EMBRYOS), w["hailcast_diam_max"], w["hailcast_diam_mean"],
+             w["hailcast_diam_std"], w["hailcast_runmax"]), nc, 1, nl, workspace)
         self.calls += 1
 
     # -- publication and reset -------------------------------------------------------------------------
