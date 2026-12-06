@@ -463,7 +463,10 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   pick those words. On a stand-in pool built by woof (not NOAA's
   reference pool), mp_tempo now passes on all 2048 columns (worst
   2.8e-7; before this change it failed at 1.05e2), and every other
-  slot's verdicts on all 2048 columns are unchanged.
+  slot's verdicts on all 2048 columns are unchanged. The other gates that
+  took the closest size (the hand-over, the drag pool, the radiation
+  proof, the surface twins and the carried radiation step) now read their
+  pairs by the same rule; on the stand-in pool no verdict changed.
 
 Notes on the 1.1.7 sync:
 
