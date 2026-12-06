@@ -1141,6 +1141,10 @@ class SpaceAnalysis:
                 return env.get(d.get_usr())
             if kind == "INIT_LIST_EXPR":
                 return self.space(kids[0], env) if kids else None
+            if _indirection(e.type) == "ptr":
+                # the pointer a constructor wraps, made by a call or an expression
+                # (satmedmf's `SMView<float> al(ws.alloc<float>(n), ...)`): its memory
+                return self.space(e, env)
             if kind == "CONDITIONAL_OPERATOR" and len(kids) == 3:
                 # `flag ? TSP<float>(col) : TSP<float>(nullptr)` (TEMPO's optional hail
                 # columns): the one space of the branches that hold data
