@@ -393,7 +393,7 @@ class SpaceAnalysis:
         local = (locals_ | set(held)) - barred
         while True:
             dropped = {name for name in local
-                       if any(h not in local for h in held.get(name, ()) | pointed.get(name, set()))}
+                       if any(h not in local for h in held.get(name, set()) | pointed.get(name, set()))}
             if not dropped:
                 break
             local -= dropped
