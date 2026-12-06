@@ -448,6 +448,16 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   MERRA-2 fast-radiation kernel compile on Metal but are not yet checked
   against CUDA there. The GFS v17 radiation AD twins do not run on Metal
   yet: their tape struct's pointer field gets two address spaces.
+- The `gfs_v17` column check's tangent test is stricter than upstream's.
+  Upstream scores each pair by the step size whose ratio is closest to 1,
+  so at one size the centred difference's truncation could cancel a
+  tangent error: a tangent wrong by 1e-5 passed for about half of the
+  random directions. Here each size's ratio counts only as far as the
+  finer sizes and the Richardson extrapolation agree with it on the same
+  words. On toy slots, tangent errors of 2e-6 and more now fail for all
+  32 directions tried, on CUDA and on Metal. An error of exactly 1e-6
+  sits on the 1e-6 bar and can still pass. The real-column verdicts were
+  not re-run, because the reference-harness pool was not available.
 
 Notes on the 1.1.7 sync:
 

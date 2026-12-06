@@ -497,6 +497,59 @@ def one_sided_pointwise(t, fd, fp, fm, ymag, h, smaller=None, corner_ok=None):
     return every, int(xp.sum(on_switch)), xp.any(on_switch, axis=0)
 
 
+#: How many times its own rounding bound a finer estimate may differ from a coarser one before the difference is read
+#: as the coarser one's truncation (see :func:`credible_deviations`).
+FINER_NOISE_K = 4.0
+
+
+def credible_deviations(t, ests, k=None) -> list:
+    """Each estimate's deviation from 1, as far as the finer estimates let it be believed.
+
+    ``t`` is the pair's tangent, (n, col).  ``ests`` lists the pair's ratio estimates from the coarsest to the finest
+    (the centred difference at each size, then the Richardson extrapolation of that size and the next larger one),
+    each a dict with ``val`` (the estimate word by word, like ``t``), ``nz`` (its rounding word by word), ``good``
+    (the words its ratio reads: off its switch points), ``r`` (that ratio, or None) and ``resolved``.  A resolved
+    estimate E reads max(|r_E - 1|, |r_E - r_F| - k noise_F) over every finer estimate F, where r_F is F's ratio
+    over E's OWN words and noise_F the rounding that ratio can carry, relative to the tangent (``k`` defaults to
+    FINER_NOISE_K); any other estimate reads None.
+
+    THE BREAKAGE THIS PREVENTS: the pair took the estimate whose ratio sat closest to 1.  A centred difference's h^2
+    truncation is of either sign word by word, so at one size it can cancel a real tangent error (a tangent wrong by
+    1e-5 read 5e-7 at h = 1e-3, where the truncation is about 1.7e-5), and the words where the two do not cancel were
+    dropped from that size's ratio as switch points.  At the finer sizes the same error drops EVERY word (none agrees
+    with the tangent within 1e-6), so those sizes give no ratio of their own and the coarse one stood alone.  On the
+    coarse estimate's own words a finer difference carries less truncation and no more switches (a switch the finer
+    step crosses the coarser one crosses too), so it reads the error itself: a coarse estimate is believed no closer
+    to 1 than its disagreement there, beyond the finer one's rounding.  A correct tangent loses nothing: on those
+    words the finer estimates agree with it within its own truncation, which is then under the bar."""
+    import cupy as cp
+    k = FINER_NOISE_K if k is None else k
+    tc = _cols(t)
+    out = []
+    for i, e in enumerate(ests):
+        if not e.get("resolved") or e.get("r") is None:
+            out.append(None)
+            continue
+        d = abs(e["r"] - 1.0)
+        for f in ests[i + 1:]:
+            # F on E's words, and F on its own words (where F's ratio is defined)
+            for words in (e["good"], f["good"] if f.get("r") is not None else None):
+                if words is None:
+                    continue
+                tg = tc * words
+                tgg = float(cp.sum(tg * tg))
+                ok = (tg != 0) & cp.isfinite(f["val"]) & cp.isfinite(f["nz"])
+                tf = cp.where(ok, tg, 0.0)
+                tff = float(cp.sum(tf * tf))
+                if tff <= 0.0 or tff < 0.5 * tgg:      # F lost most of these words (refused or not finite)
+                    continue
+                rf = float(cp.sum(cp.where(ok, f["val"], 0.0) * tf)) / tff
+                nf = float(cp.sqrt(cp.sum(cp.where(ok, f["nz"], 0.0) ** 2))) / tff ** 0.5
+                d = max(d, abs(e["r"] - rf) - k * nf)
+        out.append(d)
+    return out
+
+
 def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, classes=None,
                iteration=0) -> dict:
     import cupy as cp
@@ -701,6 +754,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
             filler = 0                                   # filler output words that carry a tangent
             prev = None                                  # (h, fd, noise, badp, ymag) of the next larger size
             explained = {}                               # size -> switch columns, where every differing point is explained
+            ests = []                                    # the ratio estimates, coarse to fine (credible_deviations)
             for k, h in enumerate(done):
                 fd, ymag, dp, dm, ymag3, live, _ = fds[h][o]
                 ff = float(cp.sum(fd * fd))
@@ -775,10 +829,9 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                        "noise_over_tl_off_switch": noise_off / max(tgg ** 0.5, 1e-300)}
                 if examples:
                     ent["unexplained_examples"] = examples
-                if resolved_off and r_off is not None:
-                    dev = abs(r_off - 1.0)
-                    if best is None or dev < best[0]:
-                        best = (dev, h, badc, "central")
+                ests.append({"val": _cols(fd), "nz": _cols(cp.maximum(EPS * ymag, 0.5 * rnd)) / h, "good": ~badp,
+                             "r": r_off, "resolved": bool(resolved_off), "h": h, "badc": badc, "estimate": "central",
+                             "ent": ent})
                 # Richardson extrapolation of this size and the next larger one, (q^2 FD(h) - FD(qh)) / (q^2 - 1):
                 # it removes the centred difference's h^2 truncation term, which at a resolved size can by itself
                 # exceed the 1e-6 bar for a correct tangent of small sensitivity.  Its rounding is bounded the same
@@ -807,12 +860,22 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     ent["richardson"] = {"with_h": hq, "ratio_off_switch": rr, "resolved": bool(res_r),
                                          "switch_points": int(cp.sum(badr)),
                                          "noise_over_tl": noise_r / max(tgg ** 0.5, 1e-300)}
-                    if res_r and rr is not None:
-                        dev = abs(rr - 1.0)
-                        if best is None or dev < best[0]:
-                            best = (dev, h, cp.any(badr, axis=0), "richardson")
+                    ests.append({"val": _cols(fr),
+                                 "nz": (q2 * _cols(cp.maximum(EPS * ymag, 0.5 * rnd)) / h
+                                        + _cols(cp.maximum(EPS * ymagq, 0.5 * rnd)) / hq) / (q2 - 1.0),
+                                 "good": goodr, "r": rr, "resolved": bool(res_r), "h": h, "badc": cp.any(badr, axis=0),
+                                 "estimate": "richardson", "ent": ent["richardson"]})
                 prev = (h, fd, noise, badp, ymag)
                 row["by_size"].append(ent)
+            # the pair's estimate: the one closest to 1 among the resolved ones, each read no closer to 1 than its
+            # disagreement with the finer estimates (credible_deviations)
+            for e_, dev in zip(ests, credible_deviations(t, ests)):
+                if dev is None:
+                    continue
+                if dev > abs(e_["r"] - 1.0):
+                    e_["ent"]["finer_estimates_disagree"] = dev
+                if best is None or dev < best[0]:
+                    best = (dev, e_["h"], e_["badc"], e_["estimate"])
             if filler:
                 row["tangent_on_filler_words"] = filler
                 res["tangent_on_filler_words"] = res.get("tangent_on_filler_words", 0) + filler
@@ -1132,6 +1195,7 @@ def step_gates(step, pre: dict, ctx, *, inputs, sizes=(1e-4, 1e-5, 1e-6, 1e-7), 
         tt = float(cp.sum(t * t))
         row = {"output": o, "tl_norm": tt ** 0.5, "by_size": []}
         best = None
+        ests = []                                     # the ratio estimates, coarse to fine (credible_deviations)
         for h in sizes:
             fd, ymag = fds[h][o]
             noise = float(cp.sqrt(cp.sum(ymag * ymag))) * EPS / h
@@ -1148,8 +1212,15 @@ def step_gates(step, pre: dict, ctx, *, inputs, sizes=(1e-4, 1e-5, 1e-6, 1e-7), 
             resolved = tt ** 0.5 > 1e6 * noise
             row["by_size"].append({"h": h, "ratio": ratio, "ratio_off_switch": r_off, "resolved": bool(resolved),
                                    "switch_columns": int(cp.sum(cp.any(badp, axis=0)))})
-            if resolved and r_off is not None and (best is None or abs(r_off - 1) < best[0]):
-                best = (abs(r_off - 1), h, int(cp.sum(cp.any(badp, axis=0))))
+            ests.append({"val": _cols(fd), "nz": _cols(EPS * ymag) / h, "good": good, "r": r_off,
+                         "resolved": bool(resolved), "h": h, "ent": row["by_size"][-1]})
+        for e_, dev in zip(ests, credible_deviations(t, ests)):
+            if dev is None:
+                continue
+            if dev > abs(e_["r"] - 1.0):
+                e_["ent"]["finer_estimates_disagree"] = dev
+            if best is None or dev < best[0]:
+                best = (dev, e_["h"], e_["ent"]["switch_columns"])
         if best is not None:
             row["best"] = {"dev": best[0], "h": best[1], "switch_columns": best[2]}
             worst = max(worst, best[0])
