@@ -606,6 +606,15 @@ class PinnedMemoryPointer:
         return self.ptr
 
 
+def alloc(size):
+    """``cupy.cuda.alloc``: a fresh device allocation of ``size`` bytes from
+    the pool, untyped (an ndarray over it with ``memptr=`` takes its dtype),
+    as CuPy's is.  The regional adjoint reads a spilled tape copy back so."""
+    mem = _POOL.malloc(size)
+    mem.untyped = True
+    return mem
+
+
 def alloc_pinned_memory(nbytes):
     return PinnedMemoryPointer(nbytes)
 

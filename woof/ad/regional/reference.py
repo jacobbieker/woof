@@ -207,8 +207,8 @@ def record_check(dist="recast-woof") -> dict:
 
 
 def info() -> dict:
-    import cupy as cp
     import woof
+    import cupy as cp
     p = cp.cuda.runtime.getDeviceProperties(0)
     return {"woof": woof.__version__, "gpuwm_file": woof.__file__, "cupy": cp.__version__,
             "card": p["name"].decode(), "python": sys.executable,
@@ -394,6 +394,7 @@ def _fd_job(cases, case, n, cfg, start, base, dirs_path, grads_path, sizes, out,
 
 
 def main(argv) -> int:
+    import woof  # noqa: F401 -- selects the backend first: on MLX, `import cupy` is woof's facade
     mode = argv[1]
     cases = _cases()
     t0 = time.time()
