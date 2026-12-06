@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 7195,
+  "site_count": 7196,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 7128
+    "prose": 7129
   },
   "sites": [
     {
@@ -66195,7 +66195,18 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 467,
+      "line": 443,
+      "kind": "prose",
+      "anchor": "// the fast trig intrinsics (prelude.h __sinf ... __sincosf), on the same fast:: words, for a subnormal-retaining unit",
+      "anchor_sha256": "577e3b8b845ce0a353b5a4801e1baade0931147d4abab2d1aef7b76a5589786b",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/backend/metal/f32s.h",
+      "line": 476,
       "kind": "prose",
       "anchor": "// Atomics: CUDA's atom.add.f32 flushes subnormal inputs and results even in",
       "anchor_sha256": "ba849cc3680a817a72527efc477c4e1de1dedc2a9d25d76eb98d930550d67632",
@@ -66206,7 +66217,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 468,
+      "line": 477,
       "kind": "prose",
       "anchor": "// a --ftz=false unit (PTX ISA), as Metal's hardware float atomics do, so",
       "anchor_sha256": "33632a7057cc1783e586e8a0fc150c47ec19614da35aae559142febdc84a4897",
@@ -66217,7 +66228,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 476,
+      "line": 485,
       "kind": "prose",
       "anchor": "// PTX arithmetic without .ftz (add/sub/mul/div.rn.f32, min/max.f32): IEEE",
       "anchor_sha256": "e163d89ad8ef3a6aafbc2d0efd2901feb1f8ce5d2b30f55588fc7e7e3d96bda5",
@@ -66228,7 +66239,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 477,
+      "line": 486,
       "kind": "prose",
       "anchor": "// binary32 with its subnormals in any unit, flushing or not -- CUDA executes",
       "anchor_sha256": "512e3b56571264d466cdeef5db92decc1b572c2d62a4f204d6a317b006e9b564",
@@ -66239,7 +66250,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 478,
+      "line": 487,
       "kind": "prose",
       "anchor": "// these unflushed whatever -ftz says, and woof's kernels use them to pin a",
       "anchor_sha256": "3ba8001c742832f8460df34aa282b67e8f24b9d715bc1bccd084d6057d00ff66",
@@ -66250,7 +66261,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 492,
+      "line": 501,
       "kind": "prose",
       "anchor": "// setp.<cmp>.f32 without .ftz: an ordered comparison that reads a subnormal",
       "anchor_sha256": "ffe29dbbe9f1cb125dcad78019598c5ef1f960c57425396a414804ac48bb3388",
@@ -66261,7 +66272,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 513,
+      "line": 522,
       "kind": "prose",
       "anchor": "#ifdef WOOF_RETAIN_SUBNORMALS",
       "anchor_sha256": "112246682a3ea8b544b550fc958493dfd7d4601f623cb60b6da2c1400766064c",
@@ -66272,7 +66283,7 @@
     },
     {
       "file": "woof/backend/metal/f32s.h",
-      "line": 514,
+      "line": 523,
       "kind": "prose",
       "anchor": "// In an --ftz=false unit float is f32s, so the bit casts return f32s too.",
       "anchor_sha256": "a419d9df6bab19bb5a0baddd628d29b6d49c710394f729d7c9bdb10595175b9c",
