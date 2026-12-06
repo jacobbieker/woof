@@ -485,6 +485,45 @@ def test_template_kernel_with_a_dependent_scalar_is_refused():
     assert translate(plain, unit="plain", name_expressions=("ns::plain",)).aliases == {"ns::plain": "plain"}
 
 
+def test_template_kernel_instances_are_distinct_and_defaults_apply():
+    """``k<float>`` and ``k<float*>`` are two instances (host names that a
+    plain ``\\W+`` spelling would make equal), ``k< float >`` is ``k<float>``
+    again, a defaulted parameter may be left out unless the kernel's
+    parameters use it, and a parameter pack is refused by name."""
+    from woof.backend.translate import TranslationError, translate
+    source = ('template <typename T, int B = 64> __global__ void put(T* x, int n) '
+              '{ int i = threadIdx.x; if (i < n && i < B) x[i] = T(); }')
+    unit = translate(source, unit="instances", name_expressions=("put<float>", "put<float*>", "put< float >"))
+    a, b, c = (unit.aliases[e] for e in ("put<float>", "put<float*>", "put< float >"))
+    assert a != b and a == c and a in unit.kernels and b in unit.kernels
+    assert unit.msl.count(f'[[host_name("{a}")]]') == 1 and unit.msl.count(f'[[host_name("{b}")]]') == 1
+    used = 'template <typename T, int B = 4> __global__ void put(T (*x)[B]) { x[0][threadIdx.x] = T(); }'
+    with pytest.raises(TranslationError, match="defaulted template parameter|depends on a template"):
+        translate(used, unit="default_used", name_expressions=("put<float>",))
+    pack = 'template <typename... Ts> __global__ void none(int* x) { x[threadIdx.x] = sizeof...(Ts); }'
+    with pytest.raises(TranslationError, match="parameter pack"):
+        translate(pack, unit="pack", name_expressions=("none<float>",))
+
+
+def test_namespace_call_with_a_double_found_by_adl_is_left_alone():
+    """``(f)(...)`` (no argument-dependent lookup) is written only for a call
+    inside the callee's namespace; a call from outside it that found
+    ``ns::f`` through its struct argument keeps the plain spelling."""
+    from woof.backend.translate import translate
+    source = r'''
+__device__ double f(double v) { return v; }
+namespace ns {
+struct S { double w; };
+__device__ double f(double v) { return ::f(v) + 1.0; }
+__device__ double f(S s, double v) { return s.w * v; }
+__device__ double inner(double v) { return f(v); }
+}
+__global__ void k(double* x) { ns::S s{2.0}; x[threadIdx.x] = f(s, x[threadIdx.x]) + ns::inner(1.0); }
+'''
+    msl = translate(source, unit="adl").msl
+    assert "(f)(v)" in msl and "f(s, " in msl and "(f)(s" not in msl
+
+
 _LOCAL_TAPE = r'''
 template <typename T> struct Tape;
 template <typename T> struct Var {

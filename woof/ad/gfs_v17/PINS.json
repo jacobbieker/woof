@@ -115,7 +115,7 @@
   "file:core/kernels/gfs_rrtmgp.cu": "4261fb575f51eedf161a8b7b03db071f3982776523a251d81e1e24b8ac4f064c"
  },
  "dynamics": {
-  "hexfile:ad/compiled/kernels/mpas_dycore_ad.py": "54b9e3ba7b6fd18a2416f6e5cf59d523a1a05d3760aa822bf6acd6100f586668",
+  "hexfile:ad/compiled/kernels/mpas_dycore_ad.py": "cedc3f44f9fef9f2cefdec1d40e78aca99cd30eaed683f73b934268e0c17f28f",
   "hexfile:ad/external_tendency.py": "64e48bdc0774d52d49be40f90731f2834cde9da907ca6d63dd93a61e131a62ea",
   "hexfile:cuda_driver.py": "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75",
   "hexfile:cuda_physics_prep_v841.py": "e5d03958105ea00631086d7cd1b8aab076498a5708005a7e550ac466ddcfc9c5",

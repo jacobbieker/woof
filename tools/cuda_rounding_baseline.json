@@ -5551,7 +5551,7 @@
    },
    {
     "file": "woof/ad/kernels.py",
-    "sha256": "b3af221d711ce092121beab98b5f243eab542a2c572c0451727b4b602ef86b1f"
+    "sha256": "0db85a11a86961aabedd0752b1aadf2d5823e54c60cebdf61ea74fb131802052"
    },
    {
     "file": "woof/ad/reach.py",
@@ -5667,7 +5667,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "75be44279b26be9463bfd76f37ddab5815e86faa9a11b8a3ab265da4b231f8d0"
+    "sha256": "df2dcd1de3546bc5961dc872b98fc9fa4c49a70b594f959d21cc20a3ce4f8fbb"
    },
    {
     "file": "woof/chem_micm.py",

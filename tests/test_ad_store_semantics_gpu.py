@@ -155,7 +155,7 @@ def test_read_after_write_last_store_and_untouched_words(tmp_path, precision):
     from woof import backend
     from woof.ad.kernels import RefusedKernel
     for scatter in ("deterministic", "atomic"):
-        if scatter == "atomic" and precision == "float64" and backend.requested() == "mlx":
+        if scatter == "atomic" and precision == "float64" and backend.active() == "mlx":
             # Metal has no float64 atomic add: refused by name (refuse_float64_atomic_on_metal)
             with pytest.raises(RefusedKernel, match="float64 atomic add"):
                 dk.adjoint("rw", grid, block, values, seeds, {"n": n}, scatter=scatter, max_nodes=64)
@@ -346,10 +346,10 @@ def test_float32_kernels_refuse_to_round_an_active_double_array(tmp_path):
 def test_float64_atomic_scatter_is_refused_on_metal_by_name(monkeypatch):
     from woof import backend
     from woof.ad.kernels import RefusedKernel, refuse_float64_atomic_on_metal
-    monkeypatch.setattr(backend, "requested", lambda: "mlx")
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
     with pytest.raises(RefusedKernel, match="rw: atomic leaf-adjoint scatter in float64"):
         refuse_float64_atomic_on_metal("rw", True, True)
     refuse_float64_atomic_on_metal("rw", False, True)       # float32 atomics exist on Metal
     refuse_float64_atomic_on_metal("rw", True, False)       # the deterministic scatter has none
-    monkeypatch.setattr(backend, "requested", lambda: "cuda")
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
     refuse_float64_atomic_on_metal("rw", True, True)

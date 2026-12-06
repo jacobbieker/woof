@@ -759,9 +759,11 @@ class _Rewriter:
             # only the kernels whose calls reach a cast (every kernel when
             # that cannot be told: kernels_reaching_address_casts)
             casting = self.spaces.kernels_reaching_address_casts(self._kernel_cursors)
-            if casting is not None and not set(self.kernels) <= {c.spelling for c in self._kernel_cursors}:
+            if casting is not None and not {self._instances.get(k, k) for k in self.kernels} \
+                    <= {c.spelling for c in self._kernel_cursors}:
                 casting = None
-            self.kernels = {k: replace(v, indirect=True) if casting is None or k in casting else v
+            self.kernels = {k: replace(v, indirect=True)
+                            if casting is None or self._instances.get(k, k) in casting else v
                             for k, v in self.kernels.items()}
         self.kernels = {k: replace(v, indirect=True) if self._instances.get(k, k) in self._indirect_kernels else v
                         for k, v in self.kernels.items()}
@@ -841,6 +843,16 @@ class _Rewriter:
         overloads = {}
         globals_ = {f.spelling for f in self.tu.cursor.get_children()
                     if f.kind in (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE)}
+        namespaces = {}
+        for c in top:
+            for node in c.walk_preorder():
+                if node.kind == K.NAMESPACE:
+                    namespaces.setdefault(node.get_usr(), []).append(
+                        (node.extent.start.offset, node.extent.end.offset))
+
+        def inside(scope, node):
+            at = node.extent.start.offset
+            return any(a <= at < b for a, b in namespaces.get(scope.get_usr(), ()))
         for c in top:
             for node in c.walk_preorder():
                 if node.kind != K.CALL_EXPR or not self.main_file(node):
@@ -853,11 +865,13 @@ class _Rewriter:
                 if callee.kind == K.FUNCTION_DECL and callee.spelling in globals_ and toks \
                         and toks[0].spelling == callee.spelling and len(toks) > 1 and toks[1].spelling == "(" \
                         and callee.semantic_parent is not None and callee.semantic_parent.kind == K.NAMESPACE \
+                        and inside(callee.semantic_parent, node) \
                         and any(a.type.get_canonical().kind.name == "DOUBLE" for a in args):
                     # `glibc_exp(v)` in a namespace beside a global `::glibc_exp(double)`: MSL's
                     # f64 is a struct of the global namespace, so argument-dependent lookup
                     # would add the global one; CUDA's double has no namespace.  `(glibc_exp)(v)`
-                    # is the unqualified lookup alone.
+                    # is the unqualified lookup alone, which inside the namespace finds it (a call
+                    # from outside, found by ADL only, is left alone).
                     self.edits.wrap(toks[0].extent.start.offset, toks[0].extent.end.offset, "(", ")", 2_000)
                 promoted = []
                 for i, a in enumerate(args):
@@ -3100,7 +3114,8 @@ class _Rewriter:
         live: "thread" for a local array of pointers (woof.ad's
         ``RevSweepGuard<T>{&tape, grad_inputs, ...}``, ``T* grad_inputs[N]`` a
         kernel local), else "device" (a kernel's address table).  From aggregate
-        initialisations and assignments to the field."""
+        initialisations, constructors' member initialisers and assignments to
+        the field."""
         cached = self.__dict__.get("_table_fields")
         if cached is not None:
             return cached
@@ -3130,6 +3145,13 @@ class _Rewriter:
                     fields = [f for f in pattern.get_children() if f.kind.name == "FIELD_DECL"] if pattern else []
                 for f, value in zip(fields, node.get_children()):
                     if _is_table(f.type):
+                        out.setdefault(field_key(f), set()).add(classify(value))
+            elif node.kind.name == "CONSTRUCTOR":
+                # member initialisers, `: grad_inputs(g)`: a MEMBER_REF then its value
+                kids = list(node.get_children())
+                for ref, value in zip(kids, kids[1:]):
+                    f = ref.referenced if ref.kind.name == "MEMBER_REF" else None
+                    if f is not None and f.kind.name == "FIELD_DECL" and _is_table(f.type):
                         out.setdefault(field_key(f), set()).add(classify(value))
             elif node.kind.name == "BINARY_OPERATOR":
                 kids = list(node.get_children())
@@ -4458,10 +4480,16 @@ class _Rewriter:
         K = self.ci.CursorKind
         name = fn.spelling
         qualified = self._qualified_name(fn)
-        params = [c.spelling for c in fn.get_children()
-                  if c.kind in (K.TEMPLATE_TYPE_PARAMETER, K.TEMPLATE_NON_TYPE_PARAMETER,
-                                K.TEMPLATE_TEMPLATE_PARAMETER)]
+        cursors = [c for c in fn.get_children()
+                   if c.kind in (K.TEMPLATE_TYPE_PARAMETER, K.TEMPLATE_NON_TYPE_PARAMETER,
+                                 K.TEMPLATE_TEMPLATE_PARAMETER)]
+        params = [c.spelling for c in cursors]
+        spellings = [[t.spelling for t in c.get_tokens()] for c in cursors]
+        if any("..." in t for t in spellings):
+            self.refuse(fn, f"kernel {name}: a template parameter pack has no MSL explicit instantiation here")
+        required = len([t for t in spellings if "=" not in t])
         base = self.kernels[name]
+        made = {}
         for expr in self.name_expressions:
             head, lt, rest = expr.partition("<")
             if not lt or "".join(head.split()).lstrip(":") != qualified:
@@ -4479,17 +4507,29 @@ class _Rewriter:
                 else:
                     word += ch
             args.append(word.strip())
-            if len(args) != len(params) or not all(args):
+            if not required <= len(args) <= len(params) or not all(args):
                 self.refuse(fn, f"kernel {name}: name expression {expr!r} gives {len(args)} template "
-                                f"arguments for {len(params)} parameters")
+                                f"arguments for {len(params)} parameters ({required} without a default)")
+            given = tuple("".join(a.split()) for a in args)
+            if given in made:
+                self.aliases[expr] = made[given]       # `k<float>` and `k< float >`: one instance
+                continue
             spelled_args = [self._spell_type_text(a) for a in args]
             names = {**dict(zip(params, spelled_args)),
                      **{f"type-parameter-0-{i}": a for i, a in enumerate(spelled_args)}}
             pattern = re.compile(r"type-parameter-0-\d+|\b(?:" + "|".join(map(re.escape, params)) + r")\b")
+            defaulted = re.compile(r"type-parameter-0-(?:" + "|".join(str(i) for i in range(len(args), len(params)))
+                                   + r")\b|\b(?:" + "|".join(map(re.escape, params[len(args):])) + r")\b") \
+                if len(args) < len(params) else None
+            if defaulted is not None and any(defaulted.search(sp) for sp in [*sig_params, *(p.ctype for p in base.params)]):
+                self.refuse(fn, f"kernel {name}: name expression {expr!r} leaves a defaulted template parameter "
+                                "that the kernel's parameters use; name it in the expression")
             if any(pattern.search(st) for st in structs):
                 self.refuse(fn, f"kernel {name}: a by-value parameter or pointer table depends on a template "
                                 "parameter; its packed struct is one for every instantiation")
-            host = "__woof_" + re.sub(r"\W+", "_", f"{qualified}<{','.join(args)}>").strip("_")
+            # readable, and made unique by a digest of the arguments (`k<float*>` and `k<float>`)
+            digest = hashlib.sha256(",".join(given).encode()).hexdigest()[:8]
+            host = "__woof_" + re.sub(r"\W+", "_", f"{qualified}<{','.join(args)}>").strip("_") + "_" + digest
             spelled = [pattern.sub(lambda m: names[m.group(0)], sp) for sp in sig_params]
             self.edits.insert(fn.extent.end.offset,
                               f"\ntemplate [[host_name(\"{host}\")]] [[kernel]] void {name}<{', '.join(spelled_args)}>(\n    "
@@ -4499,6 +4539,7 @@ class _Rewriter:
                 replace(p, ctype=pattern.sub(lambda m: c_names[m.group(0)], p.ctype)) for p in base.params))
             self.aliases[expr] = host
             self._instances[host] = name
+            made[given] = host
 
     def alias_plain_kernels(self):
         """A name expression naming a non-template kernel (``ns::k``) is that

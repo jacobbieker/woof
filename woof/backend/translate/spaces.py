@@ -390,6 +390,10 @@ class SpaceAnalysis:
         # CUDA's vector types (float2, uint4) are the element types of device
         # arrays: never local-only, whatever locals hold them
         barred |= {n for n in locals_ | set(held) if _VECTOR_TYPE.fullmatch(n)}
+        # a template kernel's `T* buf` names no struct until a name expression
+        # instantiates it (`k<S>`): the structs named there are kernel pointees
+        for expr in getattr(self.rw, "name_expressions", ()) or ():
+            barred |= set(re.findall(r"[A-Za-z_]\w*", expr.partition("<")[2]))
         local = (locals_ | set(held)) - barred
         while True:
             dropped = {name for name in local

@@ -57,7 +57,7 @@ def refuse_float64_atomic_on_metal(what: str, float64: bool, atomic: bool) -> No
     if not (float64 and atomic):
         return
     from woof import backend
-    if backend.requested() == "mlx":
+    if backend.active() == "mlx":
         raise RefusedKernel(
             f"{what}: atomic leaf-adjoint scatter in float64 needs a float64 atomic add, which Metal "
             "(WOOF_BACKEND=mlx) does not have; use the deterministic scatter (or float32) there")
