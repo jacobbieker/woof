@@ -456,8 +456,12 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   finer sizes and the Richardson extrapolation agree with it on the same
   words. On toy slots, tangent errors of 2e-6 and more now fail for all
   32 directions tried, on CUDA and on Metal. An error of exactly 1e-6
-  sits on the 1e-6 bar and can still pass. The real-column verdicts were
-  not re-run, because the reference-harness pool was not available.
+  sits on the 1e-6 bar and can still pass. A finer size is not read on
+  words where the forward alone shows its step crossing a switch: TEMPO
+  crosses switches at h = 1e-5 that h = 1e-4 misses, and without this a
+  correct tangent failed on real columns. The tangent is never used to
+  pick those words. On a stand-in pool (not NOAA's reference pool) the
+  verdicts match the gate before this change.
 
 Notes on the 1.1.7 sync:
 

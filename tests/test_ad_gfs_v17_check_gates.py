@@ -14,7 +14,10 @@ surface type the column does not have) had its rounding sized by the 1e36 words,
 and, in the whole-step gate, the field dropped out of the worst ratio without a word; (7) a tangent wrong by 1e-5
 passed on about half the random directions, because the pair took the estimate closest to 1: at one size the
 centred difference's h^2 truncation cancelled the error on the words it kept (the rest dropped as switch points),
-while the finer sizes, where the error drops every word, gave no ratio to contradict it.
+while the finer sizes, where the error drops every word, gave no ratio to contradict it; (8) a correct tangent failed
+when a FINER step crossed a switch the coarser one did not (TEMPO's rain number tendency on real columns: 3 switch
+points at h = 1e-5, none at 1e-4 or 1e-6), because the fix for (7) read the finer difference on the coarser
+estimate's words, switch and all.
 """
 from __future__ import annotations
 
@@ -156,6 +159,65 @@ def test_a_coarse_estimate_is_believed_no_closer_than_the_finer_ones_allow():
     assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich])[0] == pytest.approx(1e-3)
     rich = est(1e-3, 1.0 - 1e-5, 1.0 - 1e-5, kind="richardson", span=1e-2)
     assert credible_deviations(t, [est(1e-3, 1.0, 1.0), rich])[0] == pytest.approx(1e-5)
+
+
+def _band_toy(cp, x):
+    """(forward, derivative): the large-offset toy (only the largest sizes resolve) with a jump on a band of the
+    perturbation, 0.5e-4 to 2e-4 of the direction's size on the + side: it holds no x, so the derivative is that of
+    the smooth part, and on most words the step h = 1e-4 lands in it while h = 1e-3 and h = 1e-5 step past or short
+    of it: a switch a finer step crosses and a coarser one does not."""
+    x0 = cp.asarray(x, dtype=cp.float64)
+    d0 = cp.abs(x0) + 1e-3 * float(cp.sqrt(cp.mean(x0 * x0)))        # check._dir, the size of the direction
+    lo = 0.5e-4
+
+    def fw(a):
+        u = (a - x0) / d0
+        return 2e10 + cp.exp(10 * a) + 1.0 * ((u > lo) & (u < 4 * lo))
+    return fw, lambda a: 10 * cp.exp(10 * a)
+
+
+def test_a_switch_crossed_by_a_finer_step_alone_does_not_fail_a_correct_tangent():
+    # without the forward's own switch mask on the finer estimates, 21 of these 32 directions failed (CUDA)
+    cp = _cupy()
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    fw, dv = _band_toy(cp, x)
+    failed = [s for s in range(SEEDS) if not _passes(_gates(cp, fw, dv, x, seed=s))]
+    assert failed == [], f"a correct tangent failed along directions {failed}"
+
+
+@pytest.mark.parametrize("error", [1e-5, -1e-5, 5e-6])
+def test_a_wrong_tangent_still_fails_where_a_finer_step_alone_crosses_a_switch(error):
+    # the mask is read from the forward alone, so it drops no word a wrong tangent could hide on
+    cp = _cupy()
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    fw, dv = _band_toy(cp, x)
+    passed = [s for s in range(SEEDS)
+              if _passes(_gates(cp, fw, lambda a: dv(a) * (1 + error), x, seed=s))]
+    assert passed == [], f"a tangent wrong by {error:g} passed along directions {passed}"
+
+
+def test_a_finer_estimate_is_not_read_where_the_forward_shows_its_step_crosses_a_switch():
+    # host arrays: E clean at 1e-4 reads 1 + 3e-7; F at 1e-5 crossed a switch on one of E's words, which the forward
+    # alone shows (smooth_over_span False there); F's other words agree with E
+    from woof.ad.gfs_v17.check import _smooth_steps, credible_deviations
+    t = np.ones((1, 4))
+    every = np.ones((1, 4), dtype=bool)
+    f_val = np.asarray([[1.0 + 1e3, 1.0, 1.0, 1.0]])
+    e = {"h": 1e-4, "span": 1e-4, "estimate": "central", "r": 1.0 + 3e-7, "val": np.full((1, 4), 1.0 + 3e-7),
+         "nz": np.zeros((1, 4)), "good": every, "resolved": True}
+    f = {"h": 1e-5, "span": 1e-5, "estimate": "central", "r": None, "val": f_val, "nz": np.full((1, 4), 1e-9),
+         "good": ~every, "resolved": False}
+    assert credible_deviations(t, [e, f])[0] > 1.0                  # read on every word of E: the switch is "wrong"
+    f["smooth_over_span"] = np.asarray([[False, True, True, True]])
+    assert credible_deviations(t, [e, f])[0] == pytest.approx(3e-7)
+    # the mask itself, from the forward: centred differences at 1e-3 .. 1e-6 of a smooth forward (truncation c h^2)
+    # but with a jump of 0.5 across the 1e-5 step on word 0 only
+    hs = [1e-3, 1e-4, 1e-5, 1e-6]
+    fd = [np.full((1, 4), 1.0 + 0.01 * h * h) for h in hs]
+    fd[2] = fd[2] + np.asarray([[0.5 / (2 * 1e-5), 0.0, 0.0, 0.0]])
+    m = _smooth_steps(hs, fd, [np.full((1, 4), 1e-16)] * 4)
+    assert [mi.tolist() for mi in m] == [[[False, True, True, True]]] * 4
+    assert _smooth_steps(hs[:2], fd[:2], [np.zeros((1, 4))] * 2) == [None, None]
 
 
 def test_held_branch_at_a_kink_passes_and_its_columns_are_counted():
