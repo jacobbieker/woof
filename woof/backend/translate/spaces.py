@@ -264,6 +264,37 @@ def _record_name(t):
     return None
 
 
+def _null_operand(cast) -> bool:
+    """The operand of ``cast`` is ``nullptr``, ``NULL`` or the literal 0."""
+    kids = [k for k in cast.get_children() if k.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+    e = kids[-1] if kids else None
+    while e is not None and e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    if e is None:
+        return False
+    if e.kind.name in ("CXX_NULL_PTR_LITERAL_EXPR", "GNU_NULL_EXPR"):
+        return True
+    return e.kind.name == "INTEGER_LITERAL" and [t.spelling for t in e.get_tokens()] == ["0"]
+
+
+def _dependent_type(t) -> bool:
+    return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
+
+
+def _template_typed_name(e) -> bool:
+    """``e`` names a variable or parameter of a template type parameter's
+    type (woof.ad's generated ``YsuCol{ws_xkzh}`` with ``_AdP55 ws_xkzh``):
+    whether it is a pointer, and into which space, is the instantiation's."""
+    while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    if e.kind.name != "DECL_REF_EXPR" or e.referenced is None \
+            or e.referenced.kind.name not in ("PARM_DECL", "VAR_DECL"):
+        return False
+    t = e.referenced.type
+    return t.get_canonical().spelling.startswith("type-parameter-") or t.kind.name == "AUTO" \
+        and t.get_canonical().kind.name in ("UNEXPOSED", "DEPENDENT")
+
+
 def _pointer_record(t):
     """The struct a pointer type points to (``RevTape<T>*``: ``RevTape``), else None."""
     if _indirection(t) != "ptr":
@@ -385,7 +416,9 @@ class SpaceAnalysis:
                     barred.add(name)
             elif k in ("CSTYLE_CAST_EXPR", "CXX_REINTERPRET_CAST_EXPR", "CXX_STATIC_CAST_EXPR"):
                 name = _pointer_record(c.type)
-                if name is not None:
+                # a null pointer spelled with its type (woof.ad's generated
+                # ``(ad_t*)nullptr``) points at no object anywhere
+                if name is not None and not _null_operand(c):
                     barred.add(name)
             stack.extend(c.get_children())
         # CUDA's vector types (float2, uint4) are the element types of device
@@ -403,8 +436,12 @@ class SpaceAnalysis:
                 break
             barred |= more
         local = (locals_ | set(held)) - barred
+        # a holder no translation unit declares (a header struct this unit never
+        # instantiates: the compat header's ColCellRev4L in sfclay_ad) or makes
+        # only as a temporary lives in thread memory: it bars nothing it holds
+        known = locals_ | set(held) | barred
         while True:
-            dropped = {name for name in local if any(h not in local for h in held.get(name, ()))}
+            dropped = {name for name in local if any(h not in local and h in known for h in held.get(name, ()))}
             if not dropped:
                 break
             local -= dropped
@@ -887,12 +924,16 @@ class SpaceAnalysis:
                 self.call(node, env)
             elif kind == K.BINARY_OPERATOR and self.generic_name(node.type):
                 self._generic_local_assignment(node, env)
+            if kind in (K.BINARY_OPERATOR, K.COMPOUND_ASSIGNMENT_OPERATOR) and _dependent_type(node.type):
+                self._dependent_assignment(node, env)
             if kind == K.CONDITIONAL_OPERATOR and _indirection(node.type) == "ptr":
                 self.space(node, env)       # names a `(T*)0` branch after the other
             if kind == K.INIT_LIST_EXPR:
                 self._aggregate_fields(node, env, node.type)
-            if kind == K.VAR_DECL:
-                # in a template the list itself is untyped: the variable's type
+            if kind in (K.VAR_DECL, K.CALL_EXPR):
+                # in a template the list itself is untyped: the variable's
+                # type, or the type a braced construction names (woof.ad's
+                # regional ``return ColScalarPtr<Dual<T>>{&val};``)
                 for il in node.get_children():
                     if il.kind == K.INIT_LIST_EXPR and il.type.get_canonical().kind.name == "VOID":
                         self._aggregate_fields(il, env, node.type)
@@ -991,6 +1032,29 @@ class SpaceAnalysis:
                                f"({', '.join(sorted(returned))})")
         return next(iter(returned), None)
 
+    def _dependent_assignment(self, node, env):
+        """``a = b`` in a template whose ``a`` has a dependent type (woof.ad's
+        generated ``exch_h[k * st + col] = xkzh[k - 1]``, exch_h an output
+        pointer the caller picks): clang leaves the operator unresolved, so no
+        call names the space of ``b``.  Every assignment operator taking a
+        reference to ``b``'s struct gets the copy for that space."""
+        kids = list(node.get_children())
+        if len(kids) != 2:
+            return
+        lhs_end = kids[0].extent.end.offset
+        op = next((t.spelling for t in node.get_tokens() if t.extent.start.offset >= lhs_end), None)
+        if op not in ("=", "+=", "-=", "*=", "/="):
+            return
+        name = _record_name(kids[1].type)
+        if name is None or _indirection(kids[1].type) == "ptr":
+            return
+        space = self.space(kids[1], env, lvalue=True)
+        if space in (None, NULL):
+            space = THREAD      # a temporary, as a call binds one to a const reference
+        for info in self.by_name.get("operator" + op, []):
+            if len(info.slots) == 1 and info.slots[0][2] == "ref" and _record_name(info.slots[0][1].type) == name:
+                self.request(info, (space,), node)
+
     def _aggregate_fields(self, node, env, t):
         """``S s = {p, ...}``: the space each pointer field is given."""
         decl = t.get_canonical().get_declaration()
@@ -1010,6 +1074,8 @@ class SpaceAnalysis:
             if _indirection(field.type) != "ptr" and "DEPENDENT" not in field.type.get_canonical().kind.name \
                     and field.type.get_canonical().kind.name != "UNEXPOSED":
                 continue
+            if _template_typed_name(elem):
+                continue        # a value whose type the template's caller decides: no evidence
             sp = self.space(elem, env)
             if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                 self.field_spaces.setdefault(field_key(field), set()).add(sp)

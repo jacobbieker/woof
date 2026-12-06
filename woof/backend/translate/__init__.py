@@ -618,6 +618,12 @@ def _indirection_kind(t):
     return "ptr" if k == "POINTER" else "ref" if k in ("LVALUEREFERENCE", "RVALUEREFERENCE") else None
 
 
+def _dependent(t) -> bool:
+    """A type known only at a template's instantiation (clang spells it
+    ``<dependent type>``)."""
+    return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
+
+
 _ARRAY_KINDS = ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY")
 
 
@@ -718,9 +724,10 @@ class _Rewriter:
         self._prune_unbuildable(top)
         self.generic_structs = self._space_generic_structs(top)
         self.spaces = SpaceAnalysis(self)
-        # a field given constant (or threadgroup) data anywhere (the probe saw
-        # every function) is in that space before the first call passes it on,
-        # so a method analysed earlier returns references into it
+        # a field given constant (or threadgroup, or only thread) data anywhere
+        # (the probe saw every function) is in that space before the first call
+        # passes it on, so a method analysed earlier returns references into it
+        # (woof.ad's regional ColScalarPtr, built over a cell's own value)
         self.spaces.field_spaces.update(self._constant_fields)
         self.spaces.collect(top)
         self.spaces.run(self._kernel_cursors)
@@ -1015,7 +1022,7 @@ class _Rewriter:
             generic = grown
         self.generic_structs = set()
         self._constant_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
-                                 if spaces in ({"constant"}, {"threadgroup"})}
+                                 if spaces in ({"constant"}, {"threadgroup"}, {"thread"})}
         # A reference member's binding is recorded where its constructor runs, which the real pass may
         # reach after a function that reads through the member: the probe's whole-unit record seeds it.
         self._reference_field_seed = {key: set(spaces) for key, spaces in probe.ref_field_spaces.items()}
@@ -2870,6 +2877,7 @@ class _Rewriter:
                 self.edits.replace(at, at + len(name), f"__woof_vp_{name}")
                 prologue.append(f"__woof_vptr<{elem}> {name}(__woof_vp_{name});")
             self.edits.insert(body.extent.start.offset + 1, "\n    " + "\n    ".join(prologue), rank=10_001)
+        self.rvalue_reference_params()
         for usr, info in self.spaces.functions.items():
             this_spaces = sorted(self.spaces.this_spaces.get(usr, ()))
             if not info.slots and not info.returns and not this_spaces:
@@ -2919,6 +2927,28 @@ class _Rewriter:
                                               for at, kind in self._this_rel.get(usr, ())])
                                       for plan, space in zip(plans, plan_spaces))
                 self.edits.region(start, end, render_all)
+
+    def rvalue_reference_params(self):
+        """``T&& x`` parameters (woof.ad's generated regional units take
+        their outputs as forwarding references, ``template <typename R>
+        void f(..., R&& out)``): MSL wants every reference type's space
+        spelled, and ``thread T&&`` is right for any argument -- a
+        forwarding reference deduces ``device float&`` for a device lvalue
+        and collapses to it, a thread lvalue or a temporary stays thread."""
+        K = self.ci.CursorKind
+        done = set()
+        for info in self.spaces.functions.values():
+            for cursor in [info.cursor] + info.decls:
+                for parm in (p for p in cursor.get_children() if p.kind == K.PARM_DECL):
+                    if parm.type.kind.name != "RVALUEREFERENCE" \
+                            and parm.type.get_canonical().kind.name != "RVALUEREFERENCE":
+                        continue
+                    toks = list(parm.get_tokens())
+                    if not toks or toks[0].spelling in ("thread", "device", "constant", "threadgroup") \
+                            or toks[0].extent.start.offset in done:
+                        continue
+                    done.add(toks[0].extent.start.offset)
+                    self.edits.insert(toks[0].extent.start.offset, "thread ", rank=-20_000)
 
     def _this_method_at(self, start, end):
         """The space-qualified method (one with variants for objects in device
@@ -4559,6 +4589,9 @@ class _Rewriter:
 
     def _spell_type(self, t, *, drop_const: bool) -> str:
         spelled = t.spelling
+        if "<dependent type>" in spelled:
+            raise TranslationError(f"{self.unit}: a cast to a template-dependent type has no spelling "
+                                   "before instantiation")
         if drop_const:
             spelled = re.sub(r"\bconst\b", "", spelled)
         return self._spell_type_text(spelled)
@@ -5363,6 +5396,12 @@ class _Rewriter:
             return
         lhs, rhs = children
         if _is_double(lhs.type) or not _is_double(rhs.type):
+            return
+        if _dependent(lhs.type):
+            # a template's member of a dependent object (``r.v += b`` in
+            # ``template <int N> ... DualN<N> r``): the type is known only at
+            # instantiation, where an f64 target takes f64's own ``+=`` and
+            # anything else fails to compile by name; no cast can be spelled
             return
         lhs_text = self.src(lhs)
         if not re.fullmatch(r"[\w\s\.\[\]\(\)\->+*]*", lhs_text) or "++" in lhs_text or "--" in lhs_text:
