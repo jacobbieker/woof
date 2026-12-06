@@ -178,6 +178,37 @@ def jvp_rls_calc_coszen_hrang(meta_launch, pre_args, tangents_in):
 
 
 # ============================================================================
+# rrtmgp_raise_top_interfaces (in place: plev's top n interfaces of each column = max(plev, ladder),
+# a NaN of the column kept).  The ladder is a constant: the derivative is 1 where the column's own value
+# is kept (v >= ladder, v == ladder included, or v NaN) and 0 where the ladder replaces it.
+# ============================================================================
+def _raise_top_keep(pre_args):
+    plev, ladder = pre_args[0], pre_args[1]
+    ncol, nlev, n, nladder = (int(pre_args[i]) for i in range(2, 6))
+    v = plev.reshape(ncol, nlev)[:, nlev - n:]
+    rung = ladder[nladder - n:nladder].reshape(1, n)
+    keep = cp.ones((ncol, nlev), dtype=cp.float64)
+    keep[:, nlev - n:] = ((v >= rung) | cp.isnan(v)).astype(cp.float64)
+    return keep
+
+
+def bwd_rrtmgp_raise_top_interfaces(meta_launch, pre_args, cotangents_out, grads_in):
+    c = _cot_f64(cotangents_out, 0)
+    if c is None or grads_in.get(0) is None:
+        return
+    keep = _raise_top_keep(pre_args)
+    grads_in[0] += (c.reshape(keep.shape) * keep).reshape(grads_in[0].shape)
+
+
+def jvp_rrtmgp_raise_top_interfaces(meta_launch, pre_args, tangents_in):
+    keep = _raise_top_keep(pre_args)
+    t = tangents_in.get(0)
+    if t is None:
+        return {0: cp.zeros(pre_args[0].shape, dtype=cp.float64)}
+    return {0: (t.astype(cp.float64, copy=False).reshape(keep.shape) * keep).reshape(pre_args[0].shape)}
+
+
+# ============================================================================
 # 5. rrtmgp_clear_upper_layers
 # ============================================================================
 def bwd_rrtmgp_clear_upper_layers(meta_launch, pre_args, cotangents_out, grads_in):
@@ -1023,6 +1054,7 @@ HANDLERS: dict[str, Callable[..., Any]] = {
     "rrtmgp_validate_call": bwd_rrtmgp_validate_call,
     "rrtmgp_append_lw_profile": bwd_rrtmgp_append_lw_profile,
     "rrtmgp_clear_upper_layers": bwd_rrtmgp_clear_upper_layers,
+    "rrtmgp_raise_top_interfaces": bwd_rrtmgp_raise_top_interfaces,
     "rrtmgp_solver_temperatures": bwd_rrtmgp_solver_temperatures,
     "rrtmgp_cloud_optics": bwd_rrtmgp_cloud_optics,
     "rrtmgp_store_model_flux_pair": bwd_rrtmgp_store_model_flux_pair,
@@ -1043,6 +1075,7 @@ JVP_HANDLERS: dict[str, Callable[..., Any]] = {
     "rrtmgp_validate_call": jvp_rrtmgp_validate_call,
     "rrtmgp_append_lw_profile": jvp_rrtmgp_append_lw_profile,
     "rrtmgp_clear_upper_layers": jvp_rrtmgp_clear_upper_layers,
+    "rrtmgp_raise_top_interfaces": jvp_rrtmgp_raise_top_interfaces,
     "rrtmgp_solver_temperatures": jvp_rrtmgp_solver_temperatures,
     "rrtmgp_cloud_optics": jvp_rrtmgp_cloud_optics,
     "rrtmgp_store_model_flux_pair": jvp_rrtmgp_store_model_flux_pair,
