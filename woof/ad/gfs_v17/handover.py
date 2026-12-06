@@ -47,7 +47,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     """TL against centred FD of the real from_column_state / tendencies, per input, and the dot test (both forms),
     on the columns of a harness pool."""
     import cupy as cp
-    from .check import _dot_forms, _scale, credible_central
+    from .check import EPS, _dot_forms, _scale, credible_central
     from .pool import DerivPool, pool_shapes
     atm, scal = column_state_from_pool(pool, seed)
     st = GS.from_column_state(atm, scal)
@@ -56,14 +56,19 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     names = [("atm", k) for k in ATM_KEYS] + [("scal", k) for k in scal]
     out = {"state_in": [], "state_out": []}
 
-    def _judged(name, tls, fds, sizes):
+    def _judged(name, tls, fds, sizes, scale=1.0):
         """One input's verdict: each output's estimate as the slot gates read it (:func:`credible_central`: the size
         closest to 1, believed no closer than the finer sizes let it be), the worst of them.  The hand-over is
         smooth algebra, so no word is a switch; an output whose resolved estimate no finer size checked reads as
         infinitely far from 1 (nothing accepts it pointwise here)."""
         worst, at, unchecked = None, None, []
         for o, fd in fds.items():
-            got = credible_central(tls[o], sizes, {h: x[0] for h, x in fd.items()}, {h: x[1] for h, x in fd.items()})
+            tt = float(cp.sqrt(cp.sum(tls[o] * tls[o])))
+            # resolved as the gate always judged it (``scale`` carries dt for the tendencies); the rounding of the
+            # difference itself is the output's own, eps |y|
+            res = {h: tt > 1e6 * float(cp.sqrt(cp.sum(x[1] * x[1]))) * EPS / h * scale for h, x in fd.items()}
+            got = credible_central(tls[o], sizes, {h: x[0] for h, x in fd.items()}, {h: x[1] for h, x in fd.items()},
+                                   resolved=res)
             dev = got["dev"]
             if dev is None and got["unchecked_on_switches"]:
                 unchecked.append(o[0] if o[1] is None else f"{o[0]}[{o[1]}]")
@@ -124,10 +129,9 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
             tp = GS.tendencies(GS.GfsState(fields=fp, present=st.present), dt)
             tm = GS.tendencies(GS.GfsState(fields=fm, present=st.present), dt)
             for o in tl:
-                # the magnitude carries dt as the rounding bound always has (|y| dt eps / h)
                 fds.setdefault((o, None), {})[h] = ((tp[o] - tm[o]) / (2 * h),
-                                                    cp.maximum(cp.abs(tp[o]), cp.abs(tm[o])) * dt)
-        out["state_out"].append(_judged(name, {(o, None): tl[o] for o in tl}, fds, sizes))
+                                                    cp.maximum(cp.abs(tp[o]), cp.abs(tm[o])))
+        out["state_out"].append(_judged(name, {(o, None): tl[o] for o in tl}, fds, sizes, scale=dt))
     # dot tests (sum of squares form judged)
     va, vs = {k: rng.standard_normal(atm[k].shape) * _scale(atm[k]) for k in ATM_KEYS}, \
         {k: rng.standard_normal(scal[k].shape) * _scale(scal[k]) for k in scal}

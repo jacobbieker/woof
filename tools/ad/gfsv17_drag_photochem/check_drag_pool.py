@@ -194,9 +194,12 @@ def main(argv=None):
                     if got["dev"] is not None:
                         best = (got["dev"], got["h"], badc_at[got["h"]])
                     elif got["unchecked_on_switches"]:
+                        # refused outright: not switch-only, not rounding-limited, not judged pointwise
                         row["resolved_but_unchecked_on_switches"] = True
                         res["failures"].append(f"{name} -> {o}: resolved, but no finer size checked it off the "
                                                f"forward's switches")
+                        res["pairs"].append(row)
+                        continue
                 if best is not None:
                     row["best"] = {"h": best[1], "dev": best[0]}
                     worst = max(worst, best[0])

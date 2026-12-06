@@ -398,6 +398,8 @@ def carried(pool, sizes, seed=11):
                 best = {"dev": got["dev"], "h": got["h"], "switch_columns": ent["switch_columns"]}
             elif got["unchecked_on_switches"]:
                 row["resolved_but_unchecked_on_switches"] = True
+                res.setdefault("failures", []).append(f"carried step {j + 1}: resolved, but no finer size checked it "
+                                                      f"off the forward's switches")
         row["tl_norm"] = tn2 ** 0.5
         row["best"] = best
         res["by_step"].append(row)
@@ -694,6 +696,8 @@ def main(argv=None):
         for row in rep["carried"]["by_step"]:
             print("carried step", row["step"], "tl norm", row["tl_norm"], "best", row["best"],
                   [(e["h"], e["ratio_off_switch"], e["switch_columns"], e["resolved"]) for e in row["by_size"]])
+        for f in rep["carried"].get("failures", []):
+            print("carried FAIL", f)
         print("carried dot", json.dumps(rep["carried"]["dot"], default=str)[:300])
     print("wall", rep["wall_s"])
 
