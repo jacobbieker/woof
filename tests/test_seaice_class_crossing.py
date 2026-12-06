@@ -18,6 +18,7 @@ model.
 """
 from pathlib import Path
 from types import SimpleNamespace
+import json
 import os
 
 import numpy as np
@@ -26,6 +27,20 @@ import pytest
 FIXTURE = Path(__file__).resolve().parent / "data" / "seaice_class_crossing"
 ICE = FIXTURE / "melt_crossing_columns.ice.npz"
 GLACIER = FIXTURE / "glacier_gate_columns.npz"
+#: The ice step's words on a compile platform other than the recorded run's: there is no CUDA file
+#: (the recorded run's ``after_*`` are CUDA's), and ``melt_crossing_after-metal.json`` holds the Metal
+#: translation's (woof/verify/platform_pins.py).  The recorded run's ice_ocean_exchange carries NVRTC's
+#: multiply-add contraction; Metal's words are CUDA's ``--fmad=false`` words (WOOF_FMAD_OFF=1).
+AFTER_PIN = FIXTURE / "melt_crossing_after.json"
+
+
+def _after_words(rec):
+    """The words the recorded ice step left, as this backend computes them."""
+    from woof.verify.platform_pins import pin_path
+    pin = pin_path(AFTER_PIN)
+    if pin.exists():
+        return {k: np.asarray(v, np.uint32) for k, v in json.loads(pin.read_text())["after"].items()}
+    return {k[len("after_"):]: rec[k].view(np.uint32) for k in rec.files if k.startswith("after_")}
 
 
 @pytest.fixture
@@ -96,8 +111,9 @@ def test_recorded_columns_melted_across_the_threshold_become_open_water(cp):
     assert np.all(f["smois"] == 1) and np.all(f["sh2o"] == 1)
     # The ice model's own state and XICE are what the ice step left in the recorded run.
     from woof.ocean.seaice import STATE
+    after = _after_words(rec)
     for name in ("xice", *STATE):
-        assert np.array_equal(f[name].view(np.uint32), rec["after_" + name].view(np.uint32)), name
+        assert np.array_equal(f[name].view(np.uint32), after[name]), name
 
 
 @pytest.mark.gpu

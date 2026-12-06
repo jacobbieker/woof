@@ -16,6 +16,7 @@ def _load(tag):
 
 
 def _run(tag, numerics, precision="double"):
+    import woof  # noqa: F401  (installs the backend's cupy: the fast child imports no conftest)
     import cupy as cp
     from woof.core import samf_ccpp as S
     z, sc = _load(tag)

@@ -155,3 +155,19 @@ def test_kernel_g2_holds_within_the_measured_rounding_floor_and_no_further():
     assert plain["holds"] and plain["held_by"] == "relative"
     assert not kernel_dot_test(12169756.895366596, 50213523.57289856, 1.6e10)["holds"]
     assert not kernel_dot_test(0.0, 1e-30, 1.0)["holds"]   # both sides must be non-zero, as the relative rule asks
+
+
+def test_the_regional_adjoint_refuses_by_name_on_the_mlx_backend(monkeypatch):
+    """FU-13a: on Metal every entry point refuses before any work (no cupy.cuda.alloc death, no warn-and-run);
+    CUDA keeps warning on an unproven card."""
+    import pytest
+    from woof.ad.regional import door, session
+    from woof.ad.regional.recorder import RefusedKernel
+    monkeypatch.setenv("WOOF_BACKEND", "mlx")
+    monkeypatch.setattr(session, "_loaders_untouched", lambda: pytest.fail("attach went past the refusal"))
+    for call in (session.attach, lambda: session.Adjoint(None, None),
+                 lambda: door.sensitivity("storm32", 1, "thp"), session.refuse_on_metal):
+        with pytest.raises(RefusedKernel, match=r"not yet gated on Metal.*FU-13"):
+            call()
+    monkeypatch.setenv("WOOF_BACKEND", "cuda")
+    session.refuse_on_metal()
