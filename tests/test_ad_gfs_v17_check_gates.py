@@ -17,7 +17,8 @@ centred difference's h^2 truncation cancelled the error on the words it kept (th
 while the finer sizes, where the error drops every word, gave no ratio to contradict it; (8) a correct tangent failed
 when a FINER step crossed a switch the coarser one did not (TEMPO's rain number tendency on real columns: 3 switch
 points at h = 1e-5, none at 1e-4 or 1e-6), because the fix for (7) read the finer difference on the coarser
-estimate's words, switch and all.
+estimate's words, switch and all; (9) once (8) masked those words, a pair whose every finer check lay on a switch
+fell to the rounding-limited pointwise acceptance and passed a tangent wrong by 1e-5.
 """
 from __future__ import annotations
 
@@ -194,6 +195,30 @@ def test_a_wrong_tangent_still_fails_where_a_finer_step_alone_crosses_a_switch(e
     passed = [s for s in range(SEEDS)
               if _passes(_gates(cp, fw, lambda a: dv(a) * (1 + error), x, seed=s))]
     assert passed == [], f"a tangent wrong by {error:g} passed along directions {passed}"
+
+
+def test_a_pair_whose_finer_checks_all_lie_on_switches_is_not_accepted_pointwise():
+    # one word, switch bands that the 1e-4 and 1e-7 steps land in: on some directions every finer check of the
+    # resolved estimate is masked.  Such a pair must not fall to the rounding-limited pointwise acceptance (it passed
+    # a tangent wrong by 1e-5 there); only higher precision may judge it
+    cp = _cupy()
+    x = np.full(1, 0.75)
+    x0 = cp.asarray(x)
+    d0 = cp.abs(x0) + 1e-3 * float(cp.sqrt(cp.mean(x0 * x0)))
+
+    def fw(a):
+        z = a - x0
+        u = z / d0
+        return z + 100 * z * z + 10 * z ** 3 + 1.0 * ((u > 5e-5) & (u < 2e-4)) + 1.0 * ((u > 5e-8) & (u < 2e-7))
+
+    hit = []
+    for s in range(SEEDS):
+        r = _gates(cp, fw, lambda a: 1.00001 + 200 * (a - x0), x, seed=s)
+        row = r["pairs"][0]
+        if row.get("resolved_but_unchecked_on_switches"):
+            hit.append(s)
+            assert not row.get("pointwise_within_rounding") and not _passes(r), f"direction {s} passed"
+    assert hit, "no direction masked every finer check"
 
 
 def test_a_finer_estimate_is_not_read_where_the_forward_shows_its_step_crosses_a_switch():

@@ -524,8 +524,9 @@ def credible_deviations(t, ests, k=None) -> list:
     finite, noise_F is the rounding that ratio can carry, relative to the tangent (``k`` defaults to
     FINER_NOISE_K).  A resolved estimate that some finer estimate's switch mask kept from every word of E's, and
     that no finer estimate reads on any of E's words, reads None: nothing finer checked it on its words (F's own
-    words are chosen against the tangent, as E's are).  Any other estimate reads None.  NumPy or CuPy arrays
-    alike.
+    words are chosen against the tangent, as E's are), and is marked ``unchecked_on_switches``: such a pair is not
+    rounding-limited, so :func:`slot_gates` does not accept it pointwise.  Any other estimate reads None.  NumPy or
+    CuPy arrays alike.
 
     THE BREAKAGE THIS PREVENTS: the pair took the estimate whose ratio sat closest to 1.  A centred difference's h^2
     truncation is of either sign word by word, so at one size it can cancel a real tangent error (a tangent wrong by
@@ -585,7 +586,15 @@ def credible_deviations(t, ests, k=None) -> list:
         # an estimate whose every finer check on its words the switch masks took away is not believed on its own (a
         # truncation that cancels a tangent error would stand unchallenged: F's own words are chosen against the
         # tangent as E's are, so they are no independent check); one with no finer estimate at all keeps |r - 1|
-        out.append(None if masked and not checked else d)
+        if masked and not checked:
+            # the caller must not accept such a pair pointwise either (slot_gates): its estimate resolved the
+            # tangent, and only the forward's switches kept the finer sizes from checking it
+            e["unchecked_on_switches"] = True
+            if e.get("ent") is not None:
+                e["ent"]["finer_checks_all_on_switches"] = True
+            out.append(None)
+        else:
+            out.append(d)
     return out
 
 
@@ -1107,11 +1116,17 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 # never resolved off the switch points: the tangent is below binary64 FD's rounding at every size,
                 # or every point that moves sits on a switch.  Judged pointwise: at some size TL and FD are both
                 # exactly zero, or every point where they differ is explained as a switch (counted above).
-                row["rounding_limited"] = True
-                row["pointwise_within_rounding"] = any(
+                # unless some size resolved the tangent and only the switch masks kept the finer sizes from
+                # checking it (credible_deviations): that pair is not below rounding, and a pointwise match within
+                # rounding would accept a tangent wrong by more than the bar (only higher precision may judge it)
+                unchecked = any(e_.get("unchecked_on_switches") for e_ in ests)
+                row["rounding_limited"] = not unchecked
+                if unchecked:
+                    row["resolved_but_unchecked_on_switches"] = True
+                row["pointwise_within_rounding"] = not unchecked and any(
                     e.get("both_zero") or e.get("switch_points_unexplained", e.get("switch_points", 0)) == 0
                     for e in row["by_size"])
-                if not row["pointwise_within_rounding"] and o in next(iter(sides.values()), {}):
+                if not unchecked and not row["pointwise_within_rounding"] and o in next(iter(sides.values()), {}):
                     # the tangent is exactly zero: at a size where every word equals the centred or a one-sided
                     # difference, the words that equal only one side are on a switch at the trajectory, counted
                     for e in row["by_size"]:
