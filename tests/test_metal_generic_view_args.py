@@ -119,6 +119,8 @@ def test_generic_views_translate_with_their_data_spaces():
     # a conversion of the object's own storage: one copy per object space
     assert "operator View<T, 0>()" in msl and "operator View<T, 1>() device" in msl
     assert "reinterpret_cast<device T*>(raw + 4 * k)" in msl
+    # ... also through `(*this)[0]`, a subscript of the dependent object in the class template
+    assert "return View<T, 0>(&(*this)[0], 1)" in msl and "return View<T, 1>(&(*this)[0], 1)" in msl
     assert "reinterpret_cast<thread T*>(raw + 4 * k)" in msl
     assert "View<float, 1>(w.spare) : View<float, 1>(nullptr)" in msl
 

@@ -124,6 +124,17 @@ def _subscripts_storage(base, depth) -> bool:
     if decl is None or decl.kind.name == "NO_DECL_FOUND":
         decl = base.type.get_declaration()
     if decl is None or decl.kind.name == "NO_DECL_FOUND":
+        # in a class template `(*this)` has a dependent type: the class is this's pointee
+        e = base
+        while e is not None and e.kind.name in ("PAREN_EXPR", "UNEXPOSED_EXPR", "UNARY_OPERATOR"):
+            if e.kind.name == "UNARY_OPERATOR" and next(e.get_tokens(), None) is not None \
+                    and next(e.get_tokens()).spelling != "*":
+                return False
+            e = next(e.get_children(), None)
+        if e is None or e.kind.name != "CXX_THIS_EXPR":
+            return False
+        decl = e.type.get_pointee().get_declaration()
+    if decl is None or decl.kind.name == "NO_DECL_FOUND":
         return False
     ops = [m for m in decl.get_children() if m.spelling == "operator[]"
            and m.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE")]
