@@ -19775,7 +19775,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 505,
+      "line": 508,
       "kind": "prose",
       "anchor": "def test_local_constexpr_floats_in_a_subnormal_retaining_unit(cp):",
       "anchor_sha256": "48a5fcad010cde5e451d47ecc58cc8d59192d8be715afce99fcdeba3f80b0560",
@@ -19786,7 +19786,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 506,
+      "line": 509,
       "kind": "prose",
       "anchor": "\"\"\"Strict hex MYNN (``--ftz=false``) declares ``constexpr float rbm_st = 1.f / bm_st`` and",
       "anchor_sha256": "0b3fe46e2b9f210fd8bb8c2f52e112fdc678bedd21a33828b8f35a468c866ab6",
@@ -19797,7 +19797,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 509,
+      "line": 512,
       "kind": "prose",
       "anchor": "at the first MYNN call).  Each folds to the binary32 word NVRTC folds; the subnormal stays.\"\"\"",
       "anchor_sha256": "a811b5afb4c215868ec8b99f5e24f6046c30e6cfe6d2148230979b4b943d76b5",
@@ -19808,7 +19808,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 511,
+      "line": 514,
       "kind": "prose",
       "anchor": "msl = loader.translate_unit(\"local_constexpr\", _LOCAL_CONSTEXPR, options=(\"--ftz=false\",)).msl",
       "anchor_sha256": "5e864a6201977d74c11a54813d2e331022adf3355797752e0d666ae016926833",
@@ -19819,7 +19819,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 518,
+      "line": 521,
       "kind": "prose",
       "anchor": "module = cp.RawModule(code=_LOCAL_CONSTEXPR, options=(\"--ftz=false\",))",
       "anchor_sha256": "4238d0d8f509de4972ac07625c80591a7d66777ead2ab14cff9dbb28d9f22f22",
@@ -19830,7 +19830,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 525,
+      "line": 528,
       "kind": "prose",
       "anchor": "\"\"\"The whole strict MYNN unit (bl_mynn_v842, ``--ftz=false``) translates and compiles on Metal",
       "anchor_sha256": "102535c5674a7099d58f6b3f33be3eecdba29fa03f666c293cd48cec3aad1311",
