@@ -262,6 +262,10 @@ class SpaceAnalysis:
         self.field_spaces: dict = {}
         #: reference member key -> spaces its constructors bind it to
         self.ref_field_spaces: dict = {}
+        #: instance -> field_key -> the spaces the instance's walk stores in the field (see run)
+        self.field_stores: dict = {}
+        #: the instances run() assumes for functions no kernel reaches
+        self._assumed: set = set()
         #: local pointer/reference variable usr -> spaces it took (all instances)
         self.var_spaces: dict = {}
         #: function usr -> PARM_DECLs copied to a thread local at entry
@@ -471,28 +475,57 @@ class SpaceAnalysis:
         self.drain()
         self._implicit_this_spaces()
         self._this_arguments()
-        reached = {key: set(spaces) for key, spaces in self.field_spaces.items()}
         # Functions no kernel reaches still have to compile: give them the
         # all-device instance and follow their calls too.
         self._instance = None
         for usr, info in list(self.functions.items()):
             if usr not in self.instances:
                 # pointers default to buffers; references to objects (locals)
-                self.request(info, tuple(self._assumed_slot_space(info, parm, ind)
-                                         for _, parm, ind in info.slots), None)
+                spaces = tuple(self._assumed_slot_space(info, parm, ind) for _, parm, ind in info.slots)
+                self._assumed.add((usr, spaces))
+                self.request(info, spaces, None)
         self.drain()
         self._implicit_this_spaces()
         self._this_arguments()
-        # ... but a class template's member is compiled only where it is used: what the
-        # kernels give a template's pointer field is its space, not what an assumed copy of
-        # an unused member would store there (woof.ad's RevVar(T, uint32_t, RevTape<T>* t)
-        # is handed only the kernel's local tape; RevInPtr's vout only by unused converters)
+        # ... but a class template's member is compiled only where it is used: what an
+        # assumed copy of the template's own member would store in its pointer field is
+        # no evidence of the field's space (woof.ad's RevVar(T, uint32_t, RevTape<T>* t)
+        # is handed only the kernel's local tape; RevInPtr's vout only by unused
+        # converters).  What other code stores there is, kernel-reached or not: the walk
+        # does not follow every call into a template (RRFS MYNN v6.1.1's kernels reach
+        # MynnColumn<N>'s f_mynnedmf_diags2d, which hands MynnOptionalRef<float> its
+        # thread locals, through rrfs_mynnedmf_column<N>)
+        evidence = self._evidenced_field_spaces()
         for key in list(self.field_spaces):
-            if self.field_spaces[key] != reached.get(key) and self._class_template(key[0]) is not None:
-                if reached.get(key):
-                    self.field_spaces[key] = set(reached[key])
+            if self._class_template(key[0]) is not None:
+                if evidence.get(key):
+                    self.field_spaces[key] = set(evidence[key])
                 else:
-                    del self.field_spaces[key]      # a field no kernel gives anything
+                    del self.field_spaces[key]      # a field nothing gives anything
+
+    def _field_evidence(self, key, sp):
+        """Note that the walk of the current instance stores a pointer into ``sp`` in field ``key``."""
+        self.field_stores.setdefault(self._instance, {}).setdefault(key, set()).add(sp)
+
+    def _evidenced_field_spaces(self) -> dict:
+        """field_key -> the spaces stored in it by any instance but an assumed copy of a
+        member of the field's own struct that only the assumption (or another such copy) calls."""
+        def owner(inst):
+            info = self.functions.get(inst[0]) if inst else None
+            parent = info.cursor.semantic_parent if info is not None else None
+            return parent.spelling.split("<", 1)[0] if parent is not None else None
+        callers = {}
+        for caller, calls in self.instance_calls.items():
+            for inst in calls:
+                callers.setdefault(inst, set()).add(caller)
+        out = {}
+        for inst, stores in self.field_stores.items():
+            for key, spaces in stores.items():
+                guessed = inst in self._assumed and owner(inst) == key[0] and all(
+                    c is None or (c in self._assumed and owner(c) == key[0]) for c in callers.get(inst, ()))
+                if not guessed:
+                    out.setdefault(key, set()).update(spaces)
+        return out
 
     def _this_arguments(self):
         """``f(this)`` in a method (woof.ad's ``AV::operator=`` tapes the
@@ -680,6 +713,8 @@ class SpaceAnalysis:
                     if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                         spaces = self.ref_field_spaces if ref else self.field_spaces
                         spaces.setdefault(field_key(k.referenced), set()).add(sp)
+                        if not ref:
+                            self._field_evidence(field_key(k.referenced), sp)
         stack = [fn]
         while stack:
             node = stack.pop()
@@ -787,6 +822,7 @@ class SpaceAnalysis:
                         sp = self.space(kids[1], env)
                         if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
                             self.field_spaces.setdefault(field_key(kids[0].referenced), set()).add(sp)
+                            self._field_evidence(field_key(kids[0].referenced), sp)
                             # `a.data = p` on a space-generic local declared without an initialiser
                             # (MPAS MYNN's `MynnArray<float,2> a_dz; a_dz.data=dz;`): the local's data
                             # space, as an initialiser would give it
@@ -837,6 +873,7 @@ class SpaceAnalysis:
             sp = self.space(elem, env)
             if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                 self.field_spaces.setdefault(field_key(field), set()).add(sp)
+                self._field_evidence(field_key(field), sp)
 
     def _class_template(self, name):
         if not hasattr(self, "_templates"):

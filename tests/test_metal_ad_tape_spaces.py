@@ -6,6 +6,8 @@ These are the constructs that kept the generated adjoint units (woof/ad) off Met
   kernel reaches (a converter, an overload for an object in another space) is not
   evidence: ``RevVar(T, uint32_t, RevTape<T>* t)`` is only ever handed the kernel's
   local tape, so the tape pointer is a thread pointer and RevVar is not space-generic.
+  A field no kernel visibly gives anything keeps every space the assumed copies give it:
+  the walk does not follow each call into a template (RRFS MYNN's MynnColumn<N> members).
 * A construction from numbers (``RevVar<T>(1.0)``, an argument of a template's type
   parameter) holds no data; it takes the tape of the variable handed beside it.
 * ``f(this)`` in a method passes a pointer into the space of the object the method's
@@ -115,3 +117,36 @@ def test_tape_runs(cp):
     assert (w[:, 1] == 3).all()         # three pushes: a, scale, mul
     a = cp.asnumpy(adj).reshape(threads, 4)
     assert (a[:, :3] == 0).all() and (a[:, 3] == 7).all()
+
+
+_TEMPLATE_PATH = r'''
+template <class T> struct OptRef {
+    T* ptr;
+    __device__ explicit OptRef(T* p) : ptr(p) {}
+    __device__ OptRef& operator=(T v) { *ptr = v; return *this; }
+};
+template <int N> struct Col {
+    __device__ void diag(OptRef<float> a, float v) { a = v * N; }
+    __device__ void run(float* out) {
+        float local = 0.0f;
+        diag(OptRef<float>(&local), 2.0f);
+        diag(OptRef<float>(out + 1), local);
+        out[0] = local;
+    }
+};
+template <int N> __device__ void column(float* out) { Col<N> c; c.run(out + 2 * threadIdx.x); }
+extern "C" __global__ void template_path(float* out) { column<1>(out); }
+'''
+
+
+def test_field_reached_through_a_template_keeps_both_spaces():
+    from woof.backend.translate import translate
+    msl = translate(_TEMPLATE_PATH, unit="template_path").msl
+    # OptRef is handed a local and a buffer: space-generic, not a device field fed a thread pointer
+    assert "OptRef<float, 0>" in msl and "OptRef<float, 1>" in msl
+
+
+def test_field_reached_through_a_template_runs(cp):
+    out = cp.zeros(2 * 4, dtype=cp.float32)
+    cp.RawKernel(_TEMPLATE_PATH, "template_path")((1,), (4,), (out,))
+    assert (cp.asnumpy(out).reshape(4, 2) == np.float32(2.0)).all()
