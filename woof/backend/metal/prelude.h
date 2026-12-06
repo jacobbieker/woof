@@ -105,6 +105,13 @@ WOOF_F64_MIXED(<=, bool)
 WOOF_F64_MIXED(>, bool)
 WOOF_F64_MIXED(>=, bool)
 #undef WOOF_F64_MIXED
+// `c ? a : b` in a template whose arms are two type parameters (TEMPO's
+// tmax(A a, B b)): C++'s common type, the usual arithmetic conversions, as
+// `a + b` gives it (an arm of the same type keeps it).  Spelled as a cast
+// on each arm, so f64 against float is not two conversions each way.
+template <class X, class Y> struct __woof_common { typedef decltype(*(thread X*)0 + *(thread Y*)0) type; };
+template <class X> struct __woof_common<X, X> { typedef X type; };
+template <class X, class Y> using __woof_common_t = typename __woof_common<X, Y>::type;
 
 #define WOOF_F64_ASSIGN(AS)                                                              \
   static inline AS f64& operator+=(AS f64& a, f64 b) { a.b = f64_add(a.b, b.b); return a; } \

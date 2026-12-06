@@ -3983,6 +3983,18 @@ class _Rewriter:
         conversions, one each way, and refuses the expression as ambiguous
         (TEMPO v3.0.3/v3.2.5 mixed mode's ``t <= 0 ? rsif(...) : rslf(...)``,
         float against double).  Such an arm is cast to the common type."""
+        kids = list(node.get_children())
+        if len(kids) == 3:
+            # in a template, arms of two type parameters (TEMPO's tmax(A a, B b), float
+            # against double where it is called): each cast to their common type
+            canon = [k.type.get_canonical().spelling.replace("const ", "").strip() for k in kids[1:]]
+            if all(c.startswith("type-parameter-") for c in canon) and canon[0] != canon[1]:
+                a, b = (re.sub(r"\bconst\b", "", k.type.spelling).strip() for k in kids[1:])
+                for arm in kids[1:]:
+                    s, e = self.span(arm)
+                    if s < e:
+                        self.edits.wrap(s, e, f"((__woof_common_t<{a}, {b}>)(", "))", depth)
+                return
         if not (_is_double(node.type) or (self.retain and _is_float(node.type))):
             return
         target = self._spell_type(node.type, drop_const=True)
