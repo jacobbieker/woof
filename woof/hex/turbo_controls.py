@@ -47,6 +47,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from contextvars import ContextVar
 import os
+import sys
 from typing import Any, Sequence
 
 import numpy as np
@@ -231,6 +232,12 @@ def p2p_halo_enabled() -> bool:
     if val == "0":
         return False
     if val == "1":
+        if not sys.platform.startswith("linux"):
+            # CUDA IPC handles, memfd and NVML are Linux/NVIDIA only: refuse by name rather than die later in a
+            # missing cupy.cuda.runtime IPC call (FU-11; macOS / the Metal backend).
+            raise RuntimeError(
+                f"WOOF_HEX_P2P_HALO=1 (GPU-Direct P2P halo exchange, p2p_halo_transport_v841) needs Linux with NVIDIA "
+                f"CUDA IPC; {sys.platform} has none (the Metal backend runs one device). Unset WOOF_HEX_P2P_HALO.")
         return True
     raise ValueError(f"WOOF_HEX_P2P_HALO must be 0 or 1, got {raw!r}")
 

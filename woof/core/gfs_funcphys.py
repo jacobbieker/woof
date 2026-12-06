@@ -70,8 +70,30 @@ def gpvs() -> tuple[float, float, np.ndarray]:
     for jx in range(1, NXPVS + 1):
         x = xmin + (jx - 1) * xinc
         tb[jx - 1] = fpvsx(x)
+    tb = _glibc_words(tb)
     tb.setflags(write=False)
     return c1xpvs, c2xpvs, tb
+
+
+def _glibc_words(tb: np.ndarray) -> np.ndarray:
+    """``tb`` when its words are funcphys's under gfortran and glibc (woof.core.satmedmf's
+    manifest SHA-256), else SATMEDMF's table built on the device: the same words, from WOOF's
+    binary64 routines.  fpvsx's math.pow and math.exp are the host C library, and macOS's libm
+    differs from glibc on 21 of the 7501 words (1-2 ULP); every strict SAMF word on Metal moved
+    with them."""
+    import hashlib
+
+    from woof.core import satmedmf
+    if hashlib.sha256(tb.tobytes()).hexdigest() == satmedmf._table_manifest()["sha256"]:
+        return tb
+    try:
+        import cupy as cp
+    except ImportError:
+        import warnings
+        warnings.warn("funcphys fpvs: no device to build the glibc table on; the host C library's "
+                      "pow/exp words differ from glibc's on this host", RuntimeWarning, stacklevel=3)
+        return tb
+    return np.array(cp.asnumpy(satmedmf._table()), dtype=np.float64)
 
 
 def fpvs(t: np.ndarray) -> np.ndarray:
