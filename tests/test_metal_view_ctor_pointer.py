@@ -46,6 +46,7 @@ __device__ void fill(int l, float* raw, WS& ws) {
 extern "C" __global__ void view_ctor_pointer(float* scratch, float* out, int l) {
     WS ws(scratch + threadIdx.x * 64);
     V<float> o(ws.alloc<float>(l), l);
+    V<float> o2({scratch}, l);
     fill(l, o.p, ws);
     for (int i = 1; i <= l; ++i) out[threadIdx.x * l + i - 1] = o(i);
 }
@@ -58,6 +59,7 @@ def test_view_over_a_returned_pointer_translates_in_its_space():
     assert "V<float, 1> t(ws.alloc<float>(l), l);" in msl
     assert "V<float, 1> o(ws.alloc<float>(l), l);" in msl
     assert "V<float, 0> b(loc, l);" in msl
+    assert "V<float, 1> o2({scratch}, l);" in msl       # a braced pointer: its element's space
 
 
 def test_view_over_a_returned_pointer_runs(cp):
