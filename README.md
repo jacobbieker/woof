@@ -2413,7 +2413,14 @@ Notes on the 1.1.7 sync:
   `woof.da.tree_increments` writes WRF-named increments onto each member
   of a nested tree checkpoint set, which `woof run --analysis` cannot do.
   The thresholds are not calibrated and there is no scored case yet. GSI's
-  lightning-to-reflectivity proxy is LGPL-3.0 and is not ported
+  lightning-to-reflectivity proxy (`convert_lghtn2ref`, LGPL-3.0) is an
+  explicit opt-in, `WOOF_ENABLE_GSI_LIGHTNING=1` (`optional/gsi_lightning`,
+  never in the wheels or the sdist), bitwise against the unchanged GSI
+  Fortran. It writes `[radar_heating]` windows from flashes, so the radar
+  latent-heating door heats a forecast from lightning alone. That door now
+  runs on prepared trees (every domain from its own `<windows>/dNN`), takes
+  `woof sim --radar-heating-table`, and with `anchor = "restart"` heats each
+  restart leg of a cycle from its own windows
   ([docs/lightning-da.md](docs/lightning-da.md)).
 - **SatWeave imager reader (opt-in; in progress).** `woof fetch satweave`
   subsets and caches Google's SatWeave geostationary mosaic (17 bands at

@@ -2127,6 +2127,7 @@ def preflight_prepared_tree(
     devices: int | None = None,
     devices_options=None,
     simulated_radar=None,
+    radar_heating=None,
 ) -> PreparedTreeInputs:
     """Verify the complete hierarchy and resolve a runnable CPU-only plan.
 
@@ -2144,7 +2145,8 @@ def preflight_prepared_tree(
         experiment_config_sha256=experiment_config_sha256,
         physics_profile=physics_profile, devices=devices,
         devices_options=devices_options,
-        **({} if simulated_radar is None else {"simulated_radar": simulated_radar})))
+        **({} if simulated_radar is None else {"simulated_radar": simulated_radar}),
+        **({} if radar_heating is None else {"radar_heating": radar_heating})))
     if (preparation_receipt_sha256 is None) == (prepared_head_sha256 is None):
         raise ValueError(
             "a prepared tree binds its sealed preparation receipt or its "
@@ -2232,6 +2234,13 @@ def preflight_prepared_tree(
         exp = replace(exp, devices=override_device_count(exp.devices, devices))
     from woof.simulated_radar_config import apply_execution_options
     exp = apply_execution_options(exp, simulated_radar)
+    # [radar_heating] rides beside the bound experiment as on the
+    # single-domain door; on a tree EVERY domain is heated from its own
+    # <windows>/dNN (woof.da.forecast_heating.TreeForecastHeating).
+    from woof.da import forecast_heating
+    exp = forecast_heating.apply_execution_options(exp, radar_heating)
+    if forecast_heating.enabled(exp):
+        forecast_heating.TreeForecastHeating.refuse_unsupported(exp)
     if exp.simulated_radar.enabled:
         # Before the model is built or a card allocated, not at the first
         # history: a missing or stale rw_simradar, or a scan the host
@@ -5238,6 +5247,19 @@ def run_prepared_tree(
             any(d.run.sf_surface_physics == 7 and d.run.pxlsm_soil_nudge for d in exp.domains)):
         from woof.spectral_nudging.prepared import PreparedTreeNudging
         nudging_forcings = PreparedTreeNudging(model, nodes, inputs, steppers)
+    # RADAR LATENT HEATING ([radar_heating]) on every domain, each from its
+    # own <windows>/dNN, attached after the restore with the steppers known.
+    radar_heating_hook = None
+    from woof.da import forecast_heating as _forecast_heating
+    if not already_complete and _forecast_heating.enabled(exp):
+        radar_heating_hook = _forecast_heating.TreeForecastHeating(
+            exp.radar_heating, start_time=exp.start_time,
+            domain_dirs={int(d.grid_id): d.bundle for d in inputs.domains},
+            restored_seconds=(None if restart is None else {
+                int(gid): float(node.clock.elapsed_seconds)
+                for gid, node in nodes.items()}))
+        radar_heating_hook.validate({int(gid): node.cfg.run for gid, node in nodes.items()})
+        radar_heating_hook.attach(model, nodes, steppers)
 
     def finish_dfi_checkpoint():
         # Native DFL alarms move to the filtered midpoint. An explicit
@@ -5344,6 +5366,8 @@ def run_prepared_tree(
             step_forcings.detach()
         if nudging_forcings is not None:
             nudging_forcings.detach()
+        if radar_heating_hook is not None:
+            radar_heating_hook.detach()
     if step_forcings is not None and not already_complete:
         step_forcings.require_applied()
     runtime._finalizing_progress(observer, "synchronize-device")
@@ -5712,6 +5736,9 @@ def run_prepared_tree(
         report["radar_tendency"] = step_forcings.receipt()
     if nudging_forcings is not None:
         report['nudging'] = nudging_forcings.receipt()
+    if radar_heating_hook is not None:
+        report["radar_heating"] = radar_heating_hook.receipt()
+        radar_heating_hook.require_applied()
     if split_ids:
         report["devices"] = _devices_tree_receipt(
             exp, split_ids, early_steppers, cold_decisions, devices_admission)
@@ -6132,6 +6159,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_progress_arguments(parser)
     from woof.simulated_radar_config import add_execution_argument
     add_execution_argument(parser)
+    from woof.da.forecast_heating import add_execution_argument as add_heating_argument
+    add_heating_argument(parser)
     return parser
 
 
@@ -6238,6 +6267,8 @@ def main(argv=None, *, observer=None) -> int:
         if getattr(args, "simulated_radar_table", None) is not None:
             from woof.simulated_radar_config import execution_argument
             binding["simulated_radar"] = execution_argument(args.simulated_radar_table)
+        if getattr(args, "radar_heating_table", None) is not None:
+            binding["radar_heating"] = args.radar_heating_table
         if (args.preparation_receipt_sha256 is None) \
                 == (args.prepared_head_sha256 is None):
             raise ValueError(

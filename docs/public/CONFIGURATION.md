@@ -1299,6 +1299,7 @@ latent_heat_period_min = 20      # NOAA dt_cond
 strict_suppression = false       # observed clear means exactly zero heating
 pbl_extension = false            # heat down to the PBL top where 200 hPa is observed
 mp_tend_lim = 0.07               # HRRR's microphysics clamp, K/s, only while forced
+anchor = "start"                 # or "restart": a resumed leg is its own forced period
 ```
 
 | key | type | default | meaning |
@@ -1310,6 +1311,7 @@ mp_tend_lim = 0.07               # HRRR's microphysics clamp, K/s, only while fo
 | `strict_suppression` | bool | false | WOOF option, as in DA lane 6 |
 | `pbl_extension` | bool | false | WOOF option, as in DA lane 6 |
 | `mp_tend_lim` | number | 0.07 | HRRR's microphysics clamp, applied only while forced |
+| `anchor` | string | `"start"` | `"restart"`: a leg resumed from a checkpoint is forced from the restart, its windows ending at restart + n × `window_minutes` (a cycle's legs) |
 
 The forcing attaches at the run start and reads the window ending at start
 plus n times `window_minutes`, for n = 1 to `active_minutes /
@@ -1327,7 +1329,15 @@ the rest to the preparation, writing that copy beside the config as
 `<name>.bound-<digest>.toml` so the config's relative paths still resolve.
 When the preparation was made from the config with the table in it, the
 door keeps the config whole instead. `woof go` on the HRRR route forwards
-the table as the flag and prepares without it.
+the table as the flag and prepares without it. `woof sim
+--radar-heating-table` relays it to either prepared runner.
+
+On a prepared tree the runner heats EVERY domain, each from its own
+`<windows>/dNN` (`tools/radar_tten_windows.py --grid-prepared` on that
+domain's `hierarchy-head/domains/dNN`, or the `gsi_lightning` opt-in's
+windows tool, which writes every domain). A window receipt with
+`cone_filled: true` is already through the cone-of-silence fill (GSI's
+lightning proxy) and the door does not fill it again.
 
 Every window is read by the strict reader: its schema, status, digest and
 grid identity must match, the identity is the run's own
@@ -1341,10 +1351,12 @@ when the forced period ends.
 
 A present table binds the restart identity (without the windows path); an
 absent table leaves every fingerprint untouched. Refusals (never silent):
-a nested or tree run; a tile-streamed or batched-ensemble state;
+a nested run on the single-domain door; a tree domain without windows, a
+moving nest (`[relocation]`) or a child not yet running at the attach; a
+tile-streamed or batched-ensemble state;
 `mp_physics = 0`; a window gridded onto another grid; a missing window or a
 `window_minutes` that does not divide `active_minutes`; resuming from a
-checkpoint inside the forced period; any route other than the prepared door
+checkpoint inside the forced period (unless `anchor = "restart"`); any route other than the prepared door
 (the table would otherwise be dropped). A multi-card (`[devices]`) run
 builds every slot on the first card and hands each card its slab, so the
 heating is the one-card heating by construction; the box test that proves

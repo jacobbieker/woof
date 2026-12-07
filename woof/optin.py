@@ -18,6 +18,8 @@ opt-in          environment variable        licence
 ``wrfchem_pnnl`` ``WOOF_ENABLE_WRFCHEM_PNNL=1`` Battelle/PNNL's WRF-Chem terms
                                             (research and educational use;
                                             commercial use by request)
+``gsi_lightning`` ``WOOF_ENABLE_GSI_LIGHTNING=1`` LGPL-3.0 (NOAA-EMC GSI's
+                                            ``gsdcloud`` lightning proxy)
 ==============  ==========================  ==================================
 
 ``WOOF_OPTIONAL_ROOT`` points at another ``optional/`` directory (an install
@@ -46,6 +48,9 @@ OPT_INS = {
                      "Battelle/PNNL's WRF-Chem terms of use (research and "
                      "educational purposes; commercial use only by request to "
                      "the authors), which are not a licence grant"),
+    "gsi_lightning": ("WOOF_ENABLE_GSI_LIGHTNING", "woof_gsi_lightning",
+                      "the GNU LGPL v3.0 (NOAA-EMC GSI's gsdcloud), which the "
+                      "default build and the wheels do not carry"),
 }
 
 

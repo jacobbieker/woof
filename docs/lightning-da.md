@@ -112,11 +112,57 @@ Not yet shown:
 
 Run a smoke cycle before trusting a campaign.
 
+## Lightning as reflectivity: the `gsi_lightning` opt-in
+
+GSI's `convert_lghtn2ref` (NOAA-EMC/GSI `src/GSD/gsdcloud`, f5be29ce,
+LGPL-3.0) is an explicit opt-in: `WOOF_ENABLE_GSI_LIGHTNING=1`, source
+under `optional/gsi_lightning`, not in the wheels or the sdist, and default
+code never imports it. The port matches the unchanged Fortran bit for bit
+(`tests/test_gsi_lightning_parity.py`, 10 cases in GSI's summer and the
+unreachable winter table).
+
+What GSI does: on the RAP/HRRR/RRFS cloud analysis a preprocessor counts
+NLDN cloud-to-ground strokes per analysis cell within ±10 min of the
+analysis time. `convert_lghtn2ref` maps each cell with more than 0.1
+strokes through a 30-entry table (`min(30, int(count))` strokes to a
+column maximum of 30.1–43.7 dBZ; GSI hard-wires the summer table) and
+spreads it from 750 m to 12 km above the ground with one of three
+tabulated profiles, linearly interpolated in height. It merges with `max`
+into the reflectivity the radar tendency is built from, after the
+cone-of-silence fill. Columns without lightning stay no coverage
+(-99999): no lightning is not evidence of no echo.
+
+The adapter (`woof_gsi_lightning.adapter`) uses flashes per model mass
+cell as strokes (times `--scale`, default 1; MTG LI counts total flashes,
+NLDN counted CG strokes, and nothing calibrates the two). It takes `h_bk`
+as the mid-layer height above ground from the prepared start state. With
+no radar the field is the cone-filled reflectivity, so each window's
+receipt sets `cone_filled: true` and the door skips its own cone fill.
+Each receipt lists these assumptions.
+
+Windows, then a heated leg of a nested cycle (`d01`/`d02` read
+`<windows>/d01`, `<windows>/d02`):
+
+```bash
+WOOF_ENABLE_GSI_LIGHTNING=1 python optional/gsi_lightning/tools/lightning_ref_windows.py \
+    --prepared PREPARED --flashes 'LI/*.nc' --out W/leg-1200 \
+    --start 2026-02-09T12:00Z --window-minutes 10 --windows 1 --after-minutes 0
+woof sim PREPARED --experiment-config exp.toml --outdir run-1200 \
+    --restart CHECKPOINT_AT_1200 \
+    --radar-heating-table '{"windows": "W/leg-1200", "window_minutes": 10,
+                            "active_minutes": 10, "anchor": "restart"}'
+```
+
+`anchor = "restart"` makes the resumed leg its own forced period: its
+windows end at the restart time plus n × `window_minutes`. Every leg must
+pass the same table apart from `windows`, because the table (without
+`windows`) is part of the restart identity. For an hourly leg, use
+`--windows 6` and `active_minutes = 60`, or a single window of 60 min.
+`--after-minutes 0` is the real-time choice. GSI's own window is
+`--before-minutes 10 --after-minutes 10`.
+
 ## What is not here
 
-* **GSI/HRRR lightning-to-reflectivity proxy (`convert_lghtn2ref`).** The
-  `gsdcloud` source is LGPL-3.0, so it could only come in as an opt-in (see
-  the fork's LGPL rule). It is not ported.
 * **Per-step nudging inside the engine.** Upstream WRF 4.7.1 carries only
   Registry stubs for it (`nudge_lightning`, `ltg_dat`) and no code.
 * **All-sky radiance assimilation.** `woof var` assimilates clear-sky
