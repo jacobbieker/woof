@@ -47,7 +47,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     """TL against centred FD of the real from_column_state / tendencies, per input, and the dot test (both forms),
     on the columns of a harness pool."""
     import cupy as cp
-    from .check import EPS, _dot_forms, _scale
+    from .check import EPS, _dot_forms, _scale, credible_central
     from .pool import DerivPool, pool_shapes
     atm, scal = column_state_from_pool(pool, seed)
     st = GS.from_column_state(atm, scal)
@@ -56,23 +56,47 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     names = [("atm", k) for k in ATM_KEYS] + [("scal", k) for k in scal]
     out = {"state_in": [], "state_out": []}
 
-    def ratio(fd, tl):
-        tt = float(cp.sum(tl * tl))
-        return float(cp.sum(fd * tl)) / tt if tt > 0 else None
+    def _judged(name, tls, fds, sides, sizes, scale=1.0):
+        """One input's verdict: each output's estimate as the slot gates read it (:func:`credible_central`: the size
+        closest to 1, believed no closer than the finer sizes let it be), the worst of them.  The hand-over is
+        smooth algebra but for the ``max(qv, 0)`` of the moist conversion (words of qv exactly 0 are a kink the tangent
+        does not know of), so each size reads only the words where the forward alone shows its step crosses no switch
+        (``forward_mask``: :func:`.check._smooth_steps`); an output whose resolved estimate no finer size checked reads as
+        infinitely far from 1 (nothing accepts it pointwise here)."""
+        worst, at, unchecked = None, None, []
+        for o, fd in fds.items():
+            tt = float(cp.sqrt(cp.sum(tls[o] * tls[o])))
+            # resolved as the gate always judged it (``scale`` carries dt for the tendencies); the rounding of the
+            # difference itself is the output's own, eps |y|
+            res = {h: tt > 1e6 * float(cp.sqrt(cp.sum(x[1] * x[1]))) * EPS / h * scale for h, x in fd.items()}
+            got = credible_central(tls[o], sizes, {h: x[0] for h, x in fd.items()}, {h: x[1] for h, x in fd.items()},
+                                   resolved=res, forward_mask=True,
+                                   sides={h: sides[o][h] for h in fd})
+            dev = got["dev"]
+            if dev is None and got["unchecked_on_switches"]:
+                unchecked.append(o[0] if o[1] is None else f"{o[0]}[{o[1]}]")
+                dev = float("inf")
+            if dev is not None and (worst is None or dev > worst):
+                worst, at = dev, got["h"]
+        row = {"input": name, "worst_dev": worst, "h": at}
+        if unchecked:
+            row["unchecked_on_switches"] = unchecked
+        return row
 
     for kind, key in names:
         src = atm if kind == "atm" else scal
         v = rng.standard_normal(src[key].shape) * _scale(src[key])
         d = DerivPool(shapes)
         state_in_tl(atm, scal, {key: v} if kind == "atm" else {}, {key: v} if kind == "scal" else {}, d)
-        best = None
+        fds = {}                                 # (output, tracer) -> size -> (fd, |y| magnitude)
+        sds = {}                                 # (output, tracer) -> size -> (y+ - y, y - y-)
+        tls = {}
         for h in sizes:
             p_, m_ = dict(src), dict(src)
             p_[key] = src[key] + h * v
             m_[key] = src[key] - h * v
             fp = GS.from_column_state(p_ if kind == "atm" else atm, p_ if kind == "scal" else scal).fields
             fm = GS.from_column_state(m_ if kind == "atm" else atm, m_ if kind == "scal" else scal).fields
-            devs = []
             for o in fp:
                 if not hasattr(fp[o], "shape") or o not in d:
                     continue
@@ -80,16 +104,11 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
                 parts = range(fp[o].shape[0]) if fp[o].ndim == 3 else [None]
                 for n in parts:
                     sel = (lambda a: a[n]) if n is not None else (lambda a: a)  # noqa: E731
-                    fd = (sel(fp[o]) - sel(fm[o])) / (2 * h)
-                    tl = sel(d[o])
-                    tt = float(cp.sqrt(cp.sum(tl * tl)))
-                    noise = float(cp.sqrt(cp.sum(cp.maximum(cp.abs(sel(fp[o])), cp.abs(sel(fm[o]))) ** 2))) * EPS / h
-                    if tt > 1e6 * noise:
-                        devs.append(abs(ratio(fd, tl) - 1.0))
-            if devs and (best is None or max(devs) < best[0]):
-                best = (max(devs), h)
-        out["state_in"].append({"input": f"{kind}:{key}", "worst_dev": None if best is None else best[0],
-                                "h": None if best is None else best[1]})
+                    tls[(o, n)] = sel(d[o])
+                    fds.setdefault((o, n), {})[h] = ((sel(fp[o]) - sel(fm[o])) / (2 * h),
+                                                     cp.maximum(cp.abs(sel(fp[o])), cp.abs(sel(fm[o]))))
+                    sds.setdefault((o, n), {})[h] = (sel(fp[o]) - sel(st.fields[o]), sel(st.fields[o]) - sel(fm[o]))
+        out["state_in"].append(_judged(f"{kind}:{key}", tls, fds, sds, sizes))
     # tendencies: the state as a step leaves it (the start state plus increments of a step's size)
     f = st.fields
     f["air_temperature"] += 0.5 * rng.standard_normal(f["air_temperature"].shape)
@@ -99,12 +118,14 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     ins = ["air_temperature", "physics_timestep_initial_air_temperature", "x_wind", "physics_timestep_initial_x_wind",
            "y_wind", "physics_timestep_initial_y_wind", "tracer_concentration",
            "physics_timestep_initial_tracer_concentration", "_mpas_exner"]
+    t0 = GS.tendencies(st, dt)                    # the state the steps' increments are taken about (fixed from here)
     for name in ins:
         v = rng.standard_normal(f[name].shape) * _scale(f[name])
         d = DerivPool(shapes)
         d(name)[...] = v
         tl = state_out_tl(st, d, dt)
-        best = None
+        fds = {}
+        sds = {}
         for h in sizes:
             fp = {k: (a.copy() if hasattr(a, "copy") else a) for k, a in f.items()}
             fm = {k: (a.copy() if hasattr(a, "copy") else a) for k, a in f.items()}
@@ -114,17 +135,11 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
                 fp["specific_humidity"], fm["specific_humidity"] = fp[name][0], fm[name][0]
             tp = GS.tendencies(GS.GfsState(fields=fp, present=st.present), dt)
             tm = GS.tendencies(GS.GfsState(fields=fm, present=st.present), dt)
-            devs = []
             for o in tl:
-                fd = (tp[o] - tm[o]) / (2 * h)
-                tt = float(cp.sqrt(cp.sum(tl[o] * tl[o])))
-                noise = float(cp.sqrt(cp.sum(cp.maximum(cp.abs(tp[o]), cp.abs(tm[o])) ** 2))) * EPS / h * dt
-                if tt > 1e6 * noise:
-                    devs.append(abs(ratio(fd, tl[o]) - 1.0))
-            if devs and (best is None or max(devs) < best[0]):
-                best = (max(devs), h)
-        out["state_out"].append({"input": name, "worst_dev": None if best is None else best[0],
-                                 "h": None if best is None else best[1]})
+                fds.setdefault((o, None), {})[h] = ((tp[o] - tm[o]) / (2 * h),
+                                                    cp.maximum(cp.abs(tp[o]), cp.abs(tm[o])))
+                sds.setdefault((o, None), {})[h] = (tp[o] - t0[o], t0[o] - tm[o])
+        out["state_out"].append(_judged(name, {(o, None): tl[o] for o in tl}, fds, sds, sizes, scale=dt))
     # dot tests (sum of squares form judged)
     va, vs = {k: rng.standard_normal(atm[k].shape) * _scale(atm[k]) for k in ATM_KEYS}, \
         {k: rng.standard_normal(scal[k].shape) * _scale(scal[k]) for k in scal}

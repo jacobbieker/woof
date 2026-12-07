@@ -1358,15 +1358,19 @@ def acquire(plans: list[ProductPlan], dest: Path, cycle: Cycle, *, staged: list[
     def one(plan: ProductPlan) -> dict[str, Any]:
         target = dest / plan.filename
         how: dict[str, Any]
+        # A reused or staged file carries no fetch record, yet fetch_o3mr's ranged read needs the object's .idx
+        # beside its URL (the plan's primary pair; a fetch that read an index records its own).
+        index = ({"index_url": plan.index_url, "index_format": plan.index_format or "ecmwf-jsonl"}
+                 if plan.transport == "https" and plan.index_url is not None else {})
         found = next((directory / plan.filename for directory in staged
                       if (directory / plan.filename).is_file()), None)
         if found is not None:
             if found.resolve() != target.resolve():
                 target.unlink(missing_ok=True)
                 os.symlink(found.resolve(), target)
-            how = {"staged_from": str(found.resolve())}
+            how = {"staged_from": str(found.resolve()), **index}
         elif target.is_file() and plan.transport != "engine-fetch":
-            how = {"reused": True}
+            how = {"reused": True, **index}
         elif plan.transport == "zarr":
             from woof.zarr_bridge import extract_regular_zarr
             request = {**plan.request, "times": [cycle.when.strftime("%Y-%m-%dT%H:%M:%SZ")]}

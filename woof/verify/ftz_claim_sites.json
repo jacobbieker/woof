@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1932,
+      "line": 1941,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -19962,7 +19962,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 153,
+      "line": 165,
       "kind": "prose",
       "anchor": "def test_float_vector_components_keep_subnormals_in_an_ftz_false_unit(cp):",
       "anchor_sha256": "1b1abcf9936472fb04e302c16f4bee6024c287b587e84778b36078394b251e73",
@@ -19973,7 +19973,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 154,
+      "line": 166,
       "kind": "prose",
       "anchor": "tiny = np.float32(np.finfo(np.float32).tiny)  # halves to a subnormal",
       "anchor_sha256": "b636ec17506c559b1b1fbd0639bb001aace27c02f80f4dbf40b20ce074fb87e4",
@@ -19984,7 +19984,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 155,
+      "line": 167,
       "kind": "prose",
       "anchor": "module = cp.RawModule(code=_VECTOR_F32S, options=(\"--ftz=false\",))",
       "anchor_sha256": "cece08f096896e53624abc667153d4ec112f59492d59ff0f33ba09584058517d",
@@ -19995,7 +19995,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 248,
+      "line": 260,
       "kind": "prose",
       "anchor": "@pytest.mark.parametrize(\"options\", [(), (\"--ftz=false\",)], ids=[\"default\", \"ftz-false\"])",
       "anchor_sha256": "5036b89492850224e769c7539da136869560efacd57a82add46bfeaa942d31f2",
@@ -20006,7 +20006,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 249,
+      "line": 261,
       "kind": "prose",
       "anchor": "def test_frexpf_and_scalbnf_are_exact_on_normals_and_subnormals(cp, options):",
       "anchor_sha256": "00cb8803683c685fc9ad01915f6b4f5963e20ff6352636f422c601d7fc5d932c",
@@ -20017,7 +20017,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 252,
+      "line": 264,
       "kind": "prose",
       "anchor": "info.smallest_subnormal, -info.smallest_subnormal * 37,",
       "anchor_sha256": "e3519418e006a123cbdd710d2fb608435061fc3af47f91ed9cba4a10fb49ef62",
@@ -20028,7 +20028,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 265,
+      "line": 277,
       "kind": "prose",
       "anchor": "if options:  # ftz=false keeps the subnormal results scalbnf rebuilds",
       "anchor_sha256": "6a49f4167de15ea40aca37febc943177c00280be8d0def7be557be8e7c913d35",
@@ -20039,7 +20039,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 285,
+      "line": 297,
       "kind": "prose",
       "anchor": "def test_strict_compare_and_minmax_keep_subnormals(cp, monkeypatch, name):",
       "anchor_sha256": "e263fe240bce1e3d41729806e3b4fd1723809b03d8f9f4a45710bc6e0323a794",
@@ -20050,7 +20050,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 288,
+      "line": 300,
       "kind": "prose",
       "anchor": "x = np.array([info.smallest_subnormal, -info.smallest_subnormal, 3e-39, -0.0,",
       "anchor_sha256": "a7eb33730749b3045414c18b95e19173b75bbc555848c1a6630dae56f0aaf3f8",
@@ -20061,7 +20061,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 646,
+      "line": 658,
       "kind": "prose",
       "anchor": "def test_float_trait_and_integer_conversions_in_an_ftz_false_unit(cp):",
       "anchor_sha256": "4b8dd239a3c3d372f4ccbcd0cb3b64eaab818692d6fd1c0e933a1f7628492f32",
@@ -20072,7 +20072,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 649,
+      "line": 661,
       "kind": "prose",
       "anchor": "module = cp.RawModule(code=_FLOAT_TRAIT, options=(\"--ftz=false\",))",
       "anchor_sha256": "8a973d00eb8472e61e165f6d2ff52e7cfcfff6f972342cdb9920828629f0db50",
@@ -66954,7 +66954,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 899,
+      "line": 900,
       "kind": "prose",
       "anchor": "\"\"\"In a unit that keeps subnormals ``float`` is ``f32s``, so a trait's",
       "anchor_sha256": "39fde7e60e9496e5030ffd4653a69e6556d4c81e2f99188a5b0db6cb388a2c6f",
@@ -66965,7 +66965,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 1268,
+      "line": 1269,
       "kind": "prose",
       "anchor": "to exact words.  (In a subnormal-retaining unit binary32 constants",
       "anchor_sha256": "a996d253054b57641107eaed548e14d0e5b98a24214a28dcb843335c81847436",
@@ -66976,7 +66976,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 1304,
+      "line": 1305,
       "kind": "prose",
       "anchor": "subnormal-retaining unit: c is an f32s, whose arithmetic and integer",
       "anchor_sha256": "c06d62839e97af94258d34f8bfc4b2adebc397654ac92a46906810a045e4ecf2",
@@ -66987,7 +66987,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4023,
+      "line": 4047,
       "kind": "prose",
       "anchor": "# spelled as the translator spells types (f32s in a subnormal-retaining unit, f64): the replacement text",
       "anchor_sha256": "29e31fa8a46f6033a6937345aac24c01af002129c1dc586ae0b82a701c82fb4c",
@@ -66998,7 +66998,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4814,
+      "line": 4841,
       "kind": "prose",
       "anchor": "\"\"\"``-x`` on a binary32 value in a -ftz=true unit: CUDA's neg.ftz",
       "anchor_sha256": "6a004e80fe164bd982a267040947baea0cea8d8d482c7071cd4c9b721bb9d331",
@@ -67009,7 +67009,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4815,
+      "line": 4842,
       "kind": "prose",
       "anchor": "flushes a subnormal x to -0, Metal's negation flips the bit and keeps",
       "anchor_sha256": "6e6b096bcb33a4faa1f0627210c7289959330dd61379f474a383b199a25423d9",
@@ -67020,7 +67020,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4873,
+      "line": 4900,
       "kind": "prose",
       "anchor": "subnormals): an arm of another arithmetic type converts implicitly in",
       "anchor_sha256": "4696eb3385d8feab45d7479825a1af0a44a608ad67baadd061e9a145f088886c",
@@ -67031,7 +67031,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4890,
+      "line": 4917,
       "kind": "prose",
       "anchor": "# (a concrete arm MSL holds as a class: double, or float in a unit keeping subnormals)",
       "anchor_sha256": "cfeadfeacc5e0e62c7b43884d61510ca6af011adb73cf97efd24c2171c021460",
@@ -67042,7 +67042,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4921,
+      "line": 4948,
       "kind": "prose",
       "anchor": "(woof.ad's ``ad_scalar_t``), in a unit that keeps subnormals: f64",
       "anchor_sha256": "ccb45b24a362ee6331f8db254badcb6f726701fbfd1a03e18cdc7dd62f1f9526",
@@ -67053,7 +67053,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4976,
+      "line": 5003,
       "kind": "prose",
       "anchor": "\"\"\"In a subnormal-retaining unit ``float`` is ``f32s``, but a float",
       "anchor_sha256": "b20dd5541efeb12fafa00081793a92b06bf52512e3e8dbff7a73d4e220cb293b",
@@ -67064,7 +67064,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5305,
+      "line": 5332,
       "kind": "prose",
       "anchor": "\"\"\"``retain_subnormals``: float vector components stay ``float`` (a",
       "anchor_sha256": "425d6634b3426123a07cb7f50d6a03668330502bf2e5cd1b8d755c4db57e52d1",
@@ -67075,7 +67075,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5310,
+      "line": 5337,
       "kind": "prose",
       "anchor": "keeps subnormals, as CUDA's --ftz=false does;",
       "anchor_sha256": "7b3cc7a06f756827321c22a31bb98b2962ad9d4c3eed6bace57828bcba4847a0",
@@ -67086,7 +67086,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5461,
+      "line": 5494,
       "kind": "prose",
       "anchor": "def prelude(*, contract: bool, retain_subnormals: bool = False, ieee_helpers: bool = False,",
       "anchor_sha256": "e39fe1ef71800a02605ec1326b414358052821d8cbe99709214b8c369cba68a7",
@@ -67097,7 +67097,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5463,
+      "line": 5496,
       "kind": "prose",
       "anchor": "\"\"\"``retain_subnormals``: the unit is --ftz=false (float is f32s);",
       "anchor_sha256": "5db4f8ba7ba2cfd0444abcd53d8613c6444d3a2d7e866579bc3dd34ef6a25ae1",
@@ -67108,7 +67108,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5464,
+      "line": 5497,
       "kind": "prose",
       "anchor": "``ieee_helpers``: it uses the subnormal-keeping ops of non-.ftz PTX,",
       "anchor_sha256": "57d2b149ff107b2be641232518c75d1844af0937289d0f3731f77e9169ddbb41",
@@ -67119,7 +67119,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5470,
+      "line": 5503,
       "kind": "prose",
       "anchor": "return _df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "e6584e21d16826daf39622dede5db885753fb59fd6a3436b242b11a1889874c9",
@@ -67130,7 +67130,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5480,
+      "line": 5513,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -67141,7 +67141,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5481,
+      "line": 5514,
       "kind": "prose",
       "anchor": "text = \"#define WOOF_RETAIN_SUBNORMALS 1\\n\" + text",
       "anchor_sha256": "4b3c45afa52c0b892352effc29d7f8635ff93fbb80865a365900bd5125d28078",
@@ -67152,7 +67152,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5482,
+      "line": 5515,
       "kind": "prose",
       "anchor": "if retain_subnormals or ieee_helpers:",
       "anchor_sha256": "4437f4782795f6038d9c103293cd2b9cef1a91888afa6339960c2a105df25069",
@@ -67163,7 +67163,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5491,
+      "line": 5524,
       "kind": "prose",
       "anchor": "def _df64_prelude(soft: str, *, contract: bool, retain_subnormals: bool, ieee_helpers: bool) -> str:",
       "anchor_sha256": "473c4352f33e0711603d25e896f51524322d04b823a2c0482a871f8c3675d8fc",
@@ -67174,7 +67174,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5498,
+      "line": 5531,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -67185,7 +67185,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5499,
+      "line": 5532,
       "kind": "prose",
       "anchor": "text = \"#define WOOF_RETAIN_SUBNORMALS 1\\n\" + text",
       "anchor_sha256": "4b3c45afa52c0b892352effc29d7f8635ff93fbb80865a365900bd5125d28078",
@@ -67196,7 +67196,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5500,
+      "line": 5533,
       "kind": "prose",
       "anchor": "if retain_subnormals or ieee_helpers:",
       "anchor_sha256": "4437f4782795f6038d9c103293cd2b9cef1a91888afa6339960c2a105df25069",
@@ -67207,7 +67207,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5644,
+      "line": 5677,
       "kind": "prose",
       "anchor": "\"\"\"``retain_subnormals`` with inheritance: ``f32s`` converts to the",
       "anchor_sha256": "12b6d2626363800c88805ed13cbec521d5d3b83fca81a41a14a441a1b9c5a075",
@@ -67218,7 +67218,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5949,
+      "line": 5982,
       "kind": "prose",
       "anchor": "def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):",
       "anchor_sha256": "ab9bee21e1ac666a9ff380ee86b7fb8beb5302ef882ab52923da660cb7ae86ab",
@@ -67229,7 +67229,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5959,
+      "line": 5992,
       "kind": "prose",
       "anchor": "translator_digest(), unit, str(bool(contract)), str(bool(retain_subnormals)), f64,",
       "anchor_sha256": "d8c48ca337ca927ae3b4f780ba61d526c5fabcfbef563c3c84dd5c6fb2d679e8",
@@ -67240,7 +67240,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6160,
+      "line": 6193,
       "kind": "prose",
       "anchor": "retain_subnormals: bool = False, defines=(), include_dirs=(),",
       "anchor_sha256": "dde70b43f1af78f5922e985f385ee8bd5dadabddf41cc4dc8502495923480ad1",
@@ -67251,7 +67251,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6164,
+      "line": 6197,
       "kind": "prose",
       "anchor": "``retain_subnormals``: the unit's ``float`` is ``f32s`` (gradual",
       "anchor_sha256": "462887cb8437e000a5a26f34dc6f0238ecf1081bee9e8728a5ed4a8f7bd4c853",
@@ -67262,7 +67262,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6166,
+      "line": 6199,
       "kind": "prose",
       "anchor": "f32s.h) -- CUDA's --ftz=false.",
       "anchor_sha256": "9b45fddd4b1773c521d687ae9d3267b6cff3522013530e18c9d88932ca68cbff",
@@ -67273,7 +67273,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6182,
+      "line": 6215,
       "kind": "prose",
       "anchor": "cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64,",
       "anchor_sha256": "8cd1d5ce478aa623fdf2b5b6e37f9af9fda5b694e8f203cd3913a662caeaa24b",
@@ -67284,7 +67284,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6187,
+      "line": 6220,
       "kind": "prose",
       "anchor": "retain_subnormals=retain_subnormals, defines=defines, f64=f64,",
       "anchor_sha256": "e37c4fd85db4c9ec5074f99b1c5d8e888c66bf7b7867a0f1519437380adbba27",
@@ -67295,7 +67295,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6194,
+      "line": 6227,
       "kind": "prose",
       "anchor": "retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:",
       "anchor_sha256": "0f29f53f6a467f30bd10e27dfe1857e2917f9bab998eded505342e03e3a90fb9",
@@ -67306,7 +67306,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6196,
+      "line": 6229,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -67317,7 +67317,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6204,
+      "line": 6237,
       "kind": "prose",
       "anchor": "have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))",
       "anchor_sha256": "06f68b441d91a956d8a815a5912efde10e53cbe92cff17fe50370da1975ef8fd",
@@ -67328,7 +67328,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6205,
+      "line": 6238,
       "kind": "prose",
       "anchor": "result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "22ac765d2130695c1bc0cd1ff567ecfa927cca0ef9a3e1254530b4453c41e017",
@@ -67339,7 +67339,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6208,
+      "line": 6241,
       "kind": "prose",
       "anchor": "head = prelude(contract=contract, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "566041581e5e4c4195e6135af94ee2cc6ef9e015dfb9b1e095ecc0a1b50e1ac9",

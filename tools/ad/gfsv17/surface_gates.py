@@ -227,6 +227,7 @@ def _scale(cp, x):
 
 
 def run_case(case, classes, h=1e-6, seed=7):
+    from woof.ad.gfs_v17.check import credible_central
     cp = case.cp
     X = case.call["X"]
     n = case.n
@@ -303,7 +304,7 @@ def run_case(case, classes, h=1e-6, seed=7):
             den = float(cp.sum(t * t))
             if den == 0.0:
                 continue
-            best = None
+            cands = {}
             for hh in ladder:
                 f = fds[hh][k][m]
                 if not bool(cp.all(cp.isfinite(f))):
@@ -312,18 +313,29 @@ def run_case(case, classes, h=1e-6, seed=7):
                 # FD rounding floor at this size, relative to the signal: eps |Y| / (h |TL|)
                 floor = float(cp.sum(2.2e-16 * cp.abs(Y0[k][m]) * cp.abs(t))) / (hh * den)
                 colrel = cp.abs(f - t) / cp.maximum(cp.abs(t), 2.2e-16 * cp.abs(Y0[k][m]) / hh + 1e-300)
-                cand = dict(h=hh, ratio=ratio, rounding_floor=floor, worst_column_rel=float(cp.max(colrel)),
-                            columns_within_1e6=int(cp.count_nonzero(colrel <= 1e-6)))
-                if best is None or abs(ratio - 1.0) < abs(best["ratio"] - 1.0):
-                    best = cand
-            if best is None:
+                cands[hh] = dict(h=hh, ratio=ratio, rounding_floor=floor, worst_column_rel=float(cp.max(colrel)),
+                                 columns_within_1e6=int(cp.count_nonzero(colrel <= 1e-6)))
+            if not cands:
                 continue
+            # the size closest to 1 as the slot gates read it (check.credible_central): a size is believed no closer
+            # to 1 than the finer sizes let it be.  Every finite size is a candidate, as it always was.
+            y0m = cp.abs(Y0[k][m])
+            got = credible_central(t, list(cands), {hh: fds[hh][k][m] for hh in cands}, {hh: y0m for hh in cands},
+                                   resolved={hh: True for hh in cands})
+            if got["dev"] is not None:
+                best = dict(cands[got["h"]], dev=got["dev"])
+            else:
+                # no finer size checked the sizes that resolved it (the forward's switches took the checks away):
+                # read at the size closest to 1, with nothing believed
+                best = dict(min(cands.values(), key=lambda c: abs(c["ratio"] - 1.0)), dev=float("inf"),
+                            unchecked_on_switches=True)
             best.update(input=name, output=case.names_out[k], columns=int(cp.count_nonzero(m)),
                         on_switch=int(cp.count_nonzero(live[k] & sw)),
-                        under_fd_rounding=bool(best["rounding_floor"] > 1e-7))
+                        under_fd_rounding=bool(best["rounding_floor"] > 1e-7)
+                        and not best.get("unchecked_on_switches"))
             pairs.append(best)
             if not best["under_fd_rounding"]:
-                worst["ratio_dev"] = max(worst["ratio_dev"], abs(best["ratio"] - 1.0))
+                worst["ratio_dev"] = max(worst["ratio_dev"], best["dev"])
                 worst["col_rel"] = max(worst["col_rel"], best["worst_column_rel"])
     judged = [p for p in pairs if not p["under_fd_rounding"]]
     rec["pairs_tested"] = len(pairs)
@@ -333,14 +345,14 @@ def run_case(case, classes, h=1e-6, seed=7):
     rec["inputs_tested"] = len({p["input"] for p in pairs})
     rec["worst_ratio_dev"] = worst["ratio_dev"]
     rec["worst_column_rel"] = worst["col_rel"]
-    rec["pairs_ratio_within_1e6"] = sum(1 for p in judged if abs(p["ratio"] - 1.0) <= 1e-6)
+    rec["pairs_ratio_within_1e6"] = sum(1 for p in judged if p["dev"] <= 1e-6)
     rec["columns_on_switch"] = int(cp.count_nonzero(switch_any))
     rec["switch_share_of_column_input_pairs"] = sw_pairs / max(1, live_pairs)
     rec["switch_share_of_changed"] = (int(cp.count_nonzero(switch_any & changed)) / max(1, rec["columns_changed"]))
     if classes is not None:
         sw = cp.asnumpy(switch_any)
         rec["switch_by_class"] = {int(c): int(sw[classes == c].sum()) for c in np.unique(classes)}
-    rec["pairs"] = sorted(judged, key=lambda p: -abs(p["ratio"] - 1.0))[:40]
+    rec["pairs"] = sorted(judged, key=lambda p: -p["dev"])[:40]
     # dot test (non-finite words of the forward, e.g. arithmetic on absent-surface fill values, are counted
     # and left out of both sides: their tangent is not part of the map)
     rng = cp.random.default_rng(seed)
