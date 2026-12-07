@@ -269,28 +269,45 @@ inventory of the JCSDA skylab 2.4.1 package (section 11.3) was consulted:
   (channel 8 `nan`), and the 2026 SpcCoeff, in either byte order, fails
   CRTM's byte-order check.
 
-## Clear-sky brightness temperatures from CRTM (opt-in)
+## Clear-sky brightness temperatures from CRTM
 
 `woof.rtm` simulates clear-sky infrared brightness temperatures, and their
-Jacobians, with JCSDA CRTM v2.4 or later. CRTM is public domain (CC0). woof
-ships no CRTM, no compiled library and no coefficients. You build the
-library yourself from a CRTM checkout:
+Jacobians, with JCSDA CRTM v2.4 or later. CRTM is public domain (CC0). One
+command sets it up, and `woof var --radiance-scene` and
+`woof.rtm.crtm.ClearSkyOperator` then find it with no environment variables:
 
 ```
-git clone --branch v2.4.1-jedi.2 https://github.com/JCSDA/crtm CRTM_SRC
-pixi exec -s netcdf-fortran -s gfortran -- python -m woof.rtm.crtm_build --source CRTM_SRC --out CRTM_LIB
+python -m woof.rtm.crtm_build --install
 ```
 
-JCSDA tags the 2.4.1 release `v2.4.1-jedi.N`; woof is tested with
-`v2.4.1-jedi.2`. The builder refuses a tree that is not the CC0 CRTM v2.4+. That includes
-the CRTM 2.3.0 copy inside WRF, which carries GPL files. The builder writes
-`libwoof_crtm` and a `build-receipt.json` with the version, the licence
-hash and the library hash.
+The command:
 
-The coefficients come from CRTM's own coefficient package. Put each
-sensor's `<sensor>.SpcCoeff.bin` and `<sensor>.TauCoeff.bin` (ODPS) and the
-infrared emissivity files in one directory. Then set `WOOF_CRTM_LIB` (the
-library or its directory) and `WOOF_CRTM_COEFFS` (that directory).
+- clones the pinned CC0 tag `v2.4.1-jedi.2` (the builder refuses a tree that
+  is not the CC0 CRTM v2.4+, which includes the CRTM 2.3.0 copy inside WRF,
+  as it carries GPL files);
+- builds `libwoof_crtm`, using `pixi exec -s netcdf-fortran -s gfortran` when
+  the machine has no netCDF-Fortran, and copies the runtime libraries it
+  needs beside it, so it keeps loading after pixi's cache is cleared;
+- streams CRTM's own coefficient package once (about 4.5 GB read, nothing
+  of it stored) and keeps only what woof's imager sensors need: the little-endian
+  ODPS `SpcCoeff`/`TauCoeff` files for `abi_g16`, `abi_g17`, `abi_g18`,
+  `ahi_himawari8`, `ahi_himawari9`, `seviri_m08` to `seviri_m11`, and the
+  emissivity files (about 35 MB in all);
+- writes `build-receipt.json` with the CRTM version, the licence hash, the
+  library hash and each coefficient file's SHA-256.
+
+Everything lands in `$WOOF_CRTM_HOME`, default `~/.woof/crtm` (`lib/` and
+`coeffs/`). `WOOF_CRTM_LIB` and `WOOF_CRTM_COEFFS`, or the `library=` and
+`coefficients=` arguments, override it. `--install --force` rebuilds. Without
+an install, the operator's errors name the command. The manual route still
+works: `crtm_build --source CRTM_SRC --out DIR` with your own checkout.
+
+The wheel does not carry CRTM, because the library needs netCDF-Fortran and
+the gfortran runtime on each platform. It does not carry the coefficients
+either. The JCSDA repository's `LICENSE` is the CC0 dedication of the
+software, and its `README` points at the SSEC FTP/HTTP package for `fix/`.
+That package (`fix_REL-2.4.1_20221109.tgz`) holds no licence or terms file.
+So woof downloads the coefficients from SSEC and never redistributes them.
 
 - `woof.rtm.profiles.profiles_from_wrf_state` turns woof's prognostic
   columns into CRTM layers: `T`, `P`/`PB`, `QVAPOR`, `PSFC`, `P_TOP`,

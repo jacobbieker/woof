@@ -2430,10 +2430,11 @@ Notes on the 1.1.7 sync:
   and reflectance with no quality flag, and Meteosat SEVIRI (`--satellite msg`,
   `rss` or `odegree`) and MTG FCI (`--satellite fci`) from Satpy-calibrated
   stores. GK-2A is refused, and FCI cannot be simulated: CRTM v2.4 has no AMI
-  or FCI coefficients. `woof.rtm` adds an opt-in clear-sky
-  infrared operator. It uses JCSDA CRTM v2.4+ (CC0), which you build
-  yourself with `python -m woof.rtm.crtm_build`, together with CRTM's own
-  coefficients. It gives brightness temperatures and Jacobians from woof
+  or FCI coefficients. `woof.rtm` adds a clear-sky
+  infrared operator. It uses JCSDA CRTM v2.4+ (CC0). One command,
+  `python -m woof.rtm.crtm_build --install`, clones it, builds it and
+  fetches only the imager sensors' coefficients into `~/.woof/crtm`, where
+  woof finds them with no environment variables. It gives brightness temperatures and Jacobians from woof
   columns or from an isobaric analysis. `woof.da.obs_radiance` (opt-in) turns a scene
   into LETKF batches. It thins the scene, runs H(x) per member through
   CRTM, screens for clear sky, applies a static bias correction and a gross
