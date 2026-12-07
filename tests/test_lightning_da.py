@@ -253,3 +253,16 @@ def test_pseudo_reports_iterator_is_written(tmp_path):
     counts = ld.write_obs_gts([], iter(reports), path, ObsErrTable.load())   # an iterator, not a list
     assert counts[35] == len(reports) == 1
     assert path.read_text().count("FM-35") == 1
+
+
+def test_mixing_ratios_are_floored_at_zero(tmp_path):
+    from woof.da.tree_increments import floor_mixing_ratios
+
+    qv = np.full((2, 3, 4), 1e-3, dtype=np.float32)
+    np.savez(tmp_path / "rst.npz", **{"state/qv": qv, "state/u": np.zeros((2, 3, 5), np.float32)})
+    inc = {"qv": np.full((2, 3, 4), -2e-3), "u": np.ones((2, 3, 5))}
+    inc["qv"][0, 0, 0] = -5e-4
+    clipped = floor_mixing_ratios(tmp_path / "rst.npz", inc)
+    assert clipped == {"qv": 23}
+    assert (qv + inc["qv"] >= 0).all() and inc["qv"][0, 0, 0] == -5e-4
+    assert (inc["u"] == 1).all()   # winds are not mixing ratios
