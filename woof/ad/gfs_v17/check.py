@@ -1278,7 +1278,8 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 row["pointwise_within_rounding"] = not unchecked and any(
                     e.get("both_zero")
                     or (e.get("switch_points", 0) == 0 and e.get("within_tight", True))
-                    or (not contradicted and e.get("switch_points_unexplained", e.get("switch_points", 0)) == 0)
+                    or (not contradicted and e.get("switch_points", 0) > 0
+                        and e.get("switch_points_unexplained", e.get("switch_points", 0)) == 0)
                     for e in row["by_size"])
                 if not unchecked and not row["pointwise_within_rounding"] and o in next(iter(sides.values()), {}):
                     # the tangent is exactly zero: at a size where every word equals the centred or a one-sided

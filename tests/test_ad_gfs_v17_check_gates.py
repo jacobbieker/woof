@@ -245,6 +245,23 @@ def test_a_wrong_tangent_on_few_words_is_not_accepted_pointwise_beside_switch_ba
     assert passed == [], f"a tangent wrong by {error:g} on {nwords} word(s) passed along directions {passed}"
 
 
+def test_a_correct_tangent_still_passes_on_many_words_beside_switch_bands():
+    # the tightening must not turn a correct tangent away where the band-hit sizes leave sizes that read it
+    cp = _cupy()
+    nwords = 16
+    x = np.linspace(0.6, 0.9, nwords)
+    x0 = cp.asarray(x)
+    d0 = cp.abs(x0) + 1e-3 * float(cp.sqrt(cp.mean(x0 * x0)))
+
+    def fw(a):
+        z = a - x0
+        u = z / d0
+        return z + 100 * z * z + 10 * z ** 3 + 1.0 * ((u > 5e-5) & (u < 2e-4)) + 1.0 * ((u > 5e-8) & (u < 2e-7))
+
+    failed = [s for s in range(SEEDS) if not _passes(_gates(cp, fw, lambda a: 1.0 + 200 * (a - x0), x, seed=s))]
+    assert failed == [], f"a correct tangent failed along directions {failed}"
+
+
 def test_a_band_hit_size_does_not_lift_the_rounding_allowance_of_the_others():
     cp = _cupy()
     from woof.ad.gfs_v17.check import _measured_rounding
