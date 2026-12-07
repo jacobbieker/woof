@@ -2756,6 +2756,14 @@
     "sha256": "a4bbd01981e09f982d1f90f7f914126e4ec7fd318f9079f7d8f26e775a0b48b3"
    },
    {
+    "file": "woof/ad/kernels/reach/rrtmgp_cloud_ad.cu",
+    "sha256": "0e4b63ef5343d9082d47da84606b61f88878a36cb7eacdf6de6f1f1f7becb3b3"
+   },
+   {
+    "file": "woof/ad/kernels/reach/rrtmgp_cloud_tl.cu",
+    "sha256": "cc6ec654cc110fac0535ac48f653ce07cd4d27bd5898472a3251530a017c58b8"
+   },
+   {
     "file": "woof/ad/kernels/reach/sbu_ylin_edge_ad.cu",
     "sha256": "3bf7a8c70ba16f496fe663561319d639453cb5a9c0cd6c57c5a566bc95c58797"
    },
@@ -5555,7 +5563,7 @@
    },
    {
     "file": "woof/ad/reach.py",
-    "sha256": "39138636de45e0e5586d61c35f70f06ff9f0e1d16ce51efbdda6941e3e1be868"
+    "sha256": "5609f4cd3628b674506cbb45a2ab7063fc9c7373eb9bbd810a1d808075f0c8dc"
    },
    {
     "file": "woof/ad/regional/families/acoustic_adv/acoustic_col_ad.py",
