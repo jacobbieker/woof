@@ -309,47 +309,95 @@ def _under_pixi(argv: list[str]) -> None:
     os.execve(pixi, cmd, env)
 
 
-def installed(root: Path | None = None) -> bool:
-    root = Path(root) if root else default_root()
+COMPLETE_MARKER = "install-complete.json"
+
+
+def _files_present(root: Path) -> bool:
     return (root / "lib" / library_name()).is_file() and (root / "lib" / "build-receipt.json").is_file() \
         and all((root / "coeffs" / n).is_file() for n in wanted_coefficients())
 
 
+def installed(root: Path | None = None) -> bool:
+    """True once an install passed its load check (the marker is written only after it)."""
+    root = Path(root) if root else default_root()
+    return _files_present(root) and (root / COMPLETE_MARKER).is_file()
+
+
+def _validate(root: Path) -> None:
+    """A library that does not load is an install failure, not a later surprise."""
+    import ctypes
+
+    try:
+        ctypes.CDLL(str(root / "lib" / library_name()))
+    except OSError as error:
+        raise CrtmBuildError(f"the built library does not load: {error}") from error
+
+
+def _mark_complete(root: Path, receipt: dict) -> dict:
+    (root / COMPLETE_MARKER).write_text(json.dumps({"library_sha256": receipt.get("library_sha256")}) + "\n")
+    return receipt
+
+
 def install(root: Path | None = None, *, force: bool = False, jobs: int = 4, fc: str | None = None) -> dict:
-    """Clone the pinned CC0 tag, build the library, bundle its runtime, fetch the coefficients, write the receipt."""
+    """Clone the pinned CC0 tag, build the library, bundle its runtime, fetch the coefficients, write the receipt.
+
+    The build happens in a staging directory beside the install and replaces
+    ``lib/`` and ``coeffs/`` only after the library loads, so a failed
+    ``--force`` rebuild leaves a working install in place.  Files from an
+    earlier install that never reached the completion marker are checked
+    again rather than trusted.
+    """
 
     root = (Path(root) if root else default_root()).resolve()
-    if installed(root) and not force:
-        return json.loads((root / "lib" / "build-receipt.json").read_text())
+    if not force and _files_present(root):
+        receipt = json.loads((root / "lib" / "build-receipt.json").read_text())
+        if installed(root):
+            return receipt
+        try:
+            _validate(root)
+            return _mark_complete(root, receipt)
+        except CrtmBuildError as error:
+            print(f"crtm_build: the existing install is incomplete ({error}); rebuilding")
     if shutil.which("git") is None:
         raise CrtmBuildError("git not found (the install clones " + CRTM_REPO + ")")
-    work = root / "_build"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    stage = root / "_staging"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
     try:
+        work = stage / "_build"
+        work.mkdir()
         run = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", CRTM_TAG, CRTM_REPO,
                               str(work / "src")], capture_output=True, text=True)
         if run.returncode:
             raise CrtmBuildError(f"git clone of {CRTM_REPO} {CRTM_TAG} failed\n{run.stderr[-1000:]}")
-        lib_dir = root / "lib"
-        shutil.rmtree(lib_dir, ignore_errors=True)
+        lib_dir = stage / "lib"
         receipt = build(work / "src", lib_dir, fc=fc, jobs=jobs)
-    finally:
         shutil.rmtree(work, ignore_errors=True)
-    shutil.rmtree(lib_dir / "obj", ignore_errors=True)
-    nf = shutil.which("nf-config")
-    prefix = Path(nf).resolve().parent.parent if nf else None
-    library = lib_dir / library_name()
-    bundled = vendor_runtime(library, prefix)
-    print(f"crtm_build: fetching CRTM coefficients (one streaming read of {COEFFICIENT_URL}, about 4.5 GB)")
-    coefficients = fetch_coefficients(root / "coeffs")
-    receipt.update(source=f"{CRTM_REPO} {CRTM_TAG}", library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
-                   bundled_runtime=sorted(bundled), coefficient_url=COEFFICIENT_URL,
-                   coefficients_sha256=coefficients, sensors=list(SENSORS))
-    (lib_dir / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    import ctypes
-    ctypes.CDLL(str(library))  # a library that does not load is an install failure, not a later surprise
-    return receipt
+        shutil.rmtree(lib_dir / "obj", ignore_errors=True)
+        nf = shutil.which("nf-config")
+        prefix = Path(nf).resolve().parent.parent if nf else None
+        library = lib_dir / library_name()
+        bundled = vendor_runtime(library, prefix)
+        print(f"crtm_build: fetching CRTM coefficients (one streaming read of {COEFFICIENT_URL}, about 4.5 GB)")
+        coefficients = fetch_coefficients(stage / "coeffs")
+        receipt.update(source=f"{CRTM_REPO} {CRTM_TAG}",
+                       library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
+                       bundled_runtime=sorted(bundled), coefficient_url=COEFFICIENT_URL,
+                       coefficients_sha256=coefficients, sensors=list(SENSORS))
+        (lib_dir / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        _validate(stage)
+        # the library's rpath is relative (@loader_path / $ORIGIN), so the validated tree moves as is
+        (root / COMPLETE_MARKER).unlink(missing_ok=True)
+        for name in ("lib", "coeffs"):
+            old = root / f"{name}.old"
+            shutil.rmtree(old, ignore_errors=True)
+            if (root / name).exists():
+                (root / name).rename(old)
+            (stage / name).rename(root / name)
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return _mark_complete(root, receipt)
 
 
 def main(argv=None) -> int:
@@ -365,7 +413,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(raw)
     try:
         if args.install:
-            _under_pixi(raw)
+            if args.force or not installed():
+                _under_pixi(raw)  # a complete install needs no toolchain to report itself
             receipt = install(force=args.force, jobs=args.jobs, fc=args.fc)
             print(f"crtm_build: installed in {default_root()}")
             print(json.dumps({k: receipt[k] for k in ("crtm_version", "library", "library_sha256")}, indent=2))

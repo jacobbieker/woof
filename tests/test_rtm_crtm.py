@@ -174,3 +174,24 @@ def test_install_layout_and_wanted_files(monkeypatch, tmp_path):
         assert f"{sensor}.SpcCoeff.bin" in wanted and f"{sensor}.TauCoeff.bin" in wanted
     assert all("Little_Endian" in path for path in wanted.values())
     assert any("IRwater" in name for name in wanted) and not crtm_build.installed()
+
+
+def test_install_is_complete_only_after_the_load_check(tmp_path, monkeypatch):
+    from woof.rtm import crtm_build
+
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "coeffs").mkdir()
+    (tmp_path / "lib" / crtm_build.library_name()).write_bytes(b"not a library")
+    (tmp_path / "lib" / "build-receipt.json").write_text('{"library_sha256": "x"}')
+    for name in crtm_build.wanted_coefficients():
+        (tmp_path / "coeffs" / name).write_bytes(b"")
+    assert not crtm_build.installed(tmp_path)  # files alone are not a finished install
+    # a library that fails to load is rebuilt, and a rebuild that cannot start keeps the old files
+    monkeypatch.setattr(crtm_build.shutil, "which", lambda _: None)
+    with pytest.raises(crtm_build.CrtmBuildError, match="git not found"):
+        crtm_build.install(tmp_path)
+    assert (tmp_path / "lib" / crtm_build.library_name()).read_bytes() == b"not a library"
+    assert not crtm_build.installed(tmp_path)
+    monkeypatch.setattr(crtm_build, "_validate", lambda root: None)
+    assert crtm_build.install(tmp_path) == {"library_sha256": "x"}
+    assert crtm_build.installed(tmp_path)
