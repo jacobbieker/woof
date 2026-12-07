@@ -116,22 +116,34 @@ def _loaders_untouched() -> bool:
     return True
 
 
-def refuse_on_metal():
-    """FU-13a: refuse the regional adjoint on the MLX/Metal backend, by name, before any work starts.
+#: The one regional derivative unit still refused on Metal, by name: the generated YSU adjoint
+#: (families/pbl_sfclay_noah/generated/ysu_480_ad.cu) does not compile there yet -- its device RevVar
+#: workspace holds thread-local tape pointers (a translator follow-up gives it a Metal-only device scratch
+#: slot).  Holding both YSU switches uses the analytic held adjoint (ysu_held_ad.cu) instead, which does.
+YSU_AD_METAL_REFUSAL = (
+    "the generated YSU adjoint (woof/ad/regional/families/pbl_sfclay_noah/generated/ysu_480_ad.cu, kernel "
+    "ysu_column_ad) does not compile on Metal yet (WOOF_BACKEND=mlx: its RevVar workspace holds thread-local "
+    "tape pointers), so a window with the YSU boundary layer (bl_pbl_physics = 1) is refused here rather than "
+    "run without that derivative or fall back to CUDA/CPU. Hold both YSU switches (Adjoint(pbl_top='held', "
+    "cloud_top_mixing='held'); woof sensitivity --held pbl_top,cloud_top_mixing), which uses the analytic held "
+    "YSU adjoint, or run on a CUDA card.")
 
-    Its derivative kernels, tape and checkpoint spill have not been ported or gated on Metal (the facade has
-    no ``cupy.cuda.alloc``, and the AD units need translator work), so it neither runs nor falls back to
-    CUDA/CPU there.  This is the one place the refusal lives: delete this function and its call sites
-    (``attach``, ``Adjoint.__init__``, ``door.sensitivity``, ``cli.adjoint_test``) when the Metal gates pass.
-    CUDA is unaffected (an unproven card only warns)."""
+
+def uses_ysu(cfg) -> bool:
+    """True when ``cfg`` runs the YSU boundary layer (bl_pbl_physics = 1)."""
+    return int(getattr(cfg, "bl_pbl_physics", 0) or 0) == 1
+
+
+def refuse_generated_ysu_adjoint_on_metal(cfg=None, held: tuple[str, ...] = ()) -> None:
+    """Refuse, by name, a window that needs the generated YSU adjoint on the MLX/Metal backend
+    (``YSU_AD_METAL_REFUSAL``); ``cfg=None`` asks for the unit itself.  CUDA is unaffected."""
     from woof import backend
-    if backend.requested() == "mlx":
-        from woof.ad.regional.recorder import RefusedKernel
-        raise RefusedKernel(
-            "the regional adjoint (woof sensitivity / woof adjoint-test / woof.ad.regional) is not yet gated on "
-            "Metal (WOOF_BACKEND=mlx): its derivative kernels and tape have no Metal port and checks, so it is "
-            "refused rather than run unchecked or fall back to CUDA/CPU. Run it on a CUDA card (Linux, "
-            "WOOF_BACKEND=cuda); it is tracked as FU-13.")
+    if backend.requested() != "mlx":
+        return
+    if cfg is not None and (not uses_ysu(cfg) or ("pbl_top" in held and "cloud_top_mixing" in held)):
+        return
+    from woof.ad.regional.recorder import RefusedKernel
+    raise RefusedKernel(YSU_AD_METAL_REFUSAL)
 
 
 def attach(*, allow_unproven_arch: bool = False):
@@ -146,7 +158,6 @@ def attach(*, allow_unproven_arch: bool = False):
     ``allow_unproven_arch=True`` runs them anyway, and its checks are then this
     card's own proof).  A later call returns the recorder already attached.
     """
-    refuse_on_metal()
     from woof import wrf_exact
     from woof.ad.kernels import WRF_EXACT_REFUSAL
     from woof.ad.regional.recorder import RefusedKernel
@@ -293,7 +304,6 @@ class Adjoint:
                  sgs_k="exact", eddy_viscosity="exact", filter6="exact", lowpass="exact", damping="exact",
                  tke: str = "allow", cloud_water: str = "allow", rain_water: str = "refuse",
                  allow_unproven_arch: bool = False):
-        refuse_on_metal()
         from woof.ad.regional import les
         if held_radiation not in HELD_RADIATION:
             raise ValueError(f"held_radiation must be one of {HELD_RADIATION}, not {held_radiation!r}")
@@ -306,6 +316,7 @@ class Adjoint:
             raise ValueError(f"checkpoints must be one of {CHECKPOINTS}, not {checkpoints!r}")
         self.held_radiation = held_radiation
         self.held = tuple(n for n in HELD_SWITCHES if switches[n] == "held")
+        refuse_generated_ysu_adjoint_on_metal(cfg, self.held)
         self.checkpoints = checkpoints
         self._overrides = _held_handlers(self.held)
         self._held_prefixes = tuple(p for n in self.held for p in HELD_PREFIXES.get(n, ()))
