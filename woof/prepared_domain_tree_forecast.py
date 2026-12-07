@@ -5263,7 +5263,9 @@ def run_prepared_tree(
             domain_dirs={int(d.grid_id): d.bundle for d in inputs.domains},
             restored_seconds=(None if restart is None else {
                 int(gid): float(node.clock.elapsed_seconds)
-                for gid, node in nodes.items()}))
+                for gid, node in nodes.items()}),
+            stop_time=exp.start_time + timedelta(seconds=float(exp.run_seconds)),
+            feedback=exp.feedback)
         radar_heating_hook.validate({int(gid): node.cfg.run for gid, node in nodes.items()})
         radar_heating_hook.attach(model, nodes, steppers)
 

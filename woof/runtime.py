@@ -4698,6 +4698,10 @@ def write_case_output(prepared, output_dir: Path, valid_time: datetime, *,
             from woof.core.refl import consume_refl_10cm
             consume_refl_10cm(state)
     frame.update(_metadata_frame(prepared.grid, prepared.static_fields))
+    from woof.io.history_layout import vertical_history_fields
+    for name, value in vertical_history_fields(
+            prepared.initial_result.coord, prepared.cfg).items():
+        frame.setdefault(name, value)   # words the state already wrote stay
     if analysis_refl:
         if isinstance(captured_refl, np.ndarray):
             frame["REFL_10CM"] = captured_refl

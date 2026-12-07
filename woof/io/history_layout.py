@@ -1030,6 +1030,43 @@ WRF_FILE_STATIC_HISTORY_FIELDS = (
     "SHDMAX", "SHDMIN", "PCB")
 
 
+#: WRF's &dynamics base-state constants as wrf.exe writes them to history
+#: (Registry.EM_COMMON:2905-2910 defaults; woof builds its base state on
+#: exactly these, with the run's ``base_temp``: woof.core.grid / woof.ingest.real).
+BASE_STATE_HISTORY_DEFAULTS = (
+    ("P00", 100000.0), ("TLP", 50.0), ("TISO", 200.0),
+    ("TLP_STRAT", -11.0), ("P_STRAT", 0.0))
+
+
+def vertical_history_fields(coord, cfg=None) -> dict[str, np.ndarray]:
+    """The vertical-coordinate and base-state words of a domain's history,
+    from the coordinate the model integrates on.
+
+    wrf.exe writes these to every frame (WRF_FILE_STATIC_HISTORY_FIELDS);
+    woof wrote them only for a domain that entered through a WRF file,
+    which carries them.  A domain prepared from GRIB (``woof go``'s mapped
+    route) had ZNU/ZNW and P_TOP and nothing else, so a WRFDA-style
+    analysis of its history (``woof var``) could not rebuild the column:
+    it needs DNW/RDNW/RDN, the hybrid C1..C4 pairs and the base state.  A
+    WRF file's own words still win where the caller merges both (the
+    file's are what WRF wrote).  Empty without a finalized coordinate.
+    """
+    if coord is None or getattr(coord, "p_top", None) is None:
+        return {}
+    out = {}
+    for name in ("DNW", "RDNW", "DN", "RDN", "FNM", "FNP",
+                 "C1H", "C2H", "C3H", "C4H", "C1F", "C2F", "C3F", "C4F"):
+        value = getattr(coord, name.lower(), None)
+        if value is not None:
+            out[name] = np.asarray(value, dtype=np.float32)
+    for name, value in BASE_STATE_HISTORY_DEFAULTS:
+        out[name] = np.asarray(value, dtype=np.float32).reshape(())
+    base_temp = getattr(getattr(cfg, "run", cfg), "base_temp", None)
+    out["T00"] = np.asarray(290.0 if base_temp is None else base_temp,
+                            dtype=np.float32).reshape(())
+    return out
+
+
 def _file_static_words(path, names) -> dict[str, np.ndarray]:
     """``names`` read from the input file at ``path`` as stored float32
     words (one Time record removed); names the file lacks are skipped."""

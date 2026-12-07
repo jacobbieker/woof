@@ -1012,9 +1012,16 @@ def write_bundle(out, first_guess, wrf: dict, *, recipe: dict, grid_id: str, phy
     """
     from woof.io.analysis_bundle import make_bundle
 
+    import dataclasses
+
+    from woof.io.analysis_bundle import classic_copy
+
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess)
     recipe_bytes = json.dumps(recipe, sort_keys=True).encode()
     with tempfile.TemporaryDirectory(prefix="woof-var-") as tmp:
+        # A compressed (NetCDF-4) woof history frame is the template as a
+        # classic copy: the bundle's files are patched copies of it.
+        fg = dataclasses.replace(fg, path=classic_copy(fg.path, Path(tmp) / "first_guess.nc"))
         a = write_analysis_file(fg, wrf, Path(tmp) / "analysis.nc")
         bundle, record = make_bundle(
             out, background=fg.path, analysis=a, grid_id=grid_id, static_builder="wrf first guess",
