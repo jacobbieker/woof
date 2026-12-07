@@ -53,7 +53,7 @@ def test_strict_prelude_is_soft_float_with_exact_division():
             fast = prelude(contract=contract, retain_subnormals=retain, f64="df64")
             assert "#define WOOF_DF64_ARITH 1" in fast and "df_exp_word(a.b)" in fast
             # the df64 text sits beside the soft-float text, which it falls back on
-            assert "F64_OP f64_u64 f64_div(" in fast
+            assert "F64_OP f64_u64 f64_div_body(" in fast
     with pytest.raises(ValueError):
         prelude(contract=False, f64="quad")
 

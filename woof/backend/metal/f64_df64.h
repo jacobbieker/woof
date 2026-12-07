@@ -39,7 +39,10 @@
 
 #if defined(__METAL_VERSION__)
 #define DF_FN static inline
-#define DF_OP static __attribute__((noinline))
+// Out of line as f64_soft.h's operations are: each body inlined into one
+// out-of-line copy, entered with constant operands passed through memory
+// (F64_ENTRYn, f64_soft.h).
+#define DF_OP static inline __attribute__((always_inline))
 #define DF_CONSTANT constant
 static inline float df_fma32(float a, float b, float c) { return metal::fma(a, b, c); }
 static inline float df_sqrt32(float a) { return metal::precise::sqrt(a); }
@@ -324,7 +327,7 @@ DF_FN f64_u64 df_word(df64 v) {
 // fixed by the exact integer remainder, then rounded (a quotient is never
 // a tie).  Zero, subnormal, infinite and NaN operands, and subnormal or
 // overflowing quotients, take f64_div.
-DF_OP f64_u64 f64_df_div(f64_u64 a, f64_u64 b) {
+DF_OP f64_u64 f64_df_div_body(f64_u64 a, f64_u64 b) {
   if (!df_word_normal(a) || !df_word_normal(b)) return f64_div(a, b);
   f64_u64 Ma = (a & DF_FRAC_MASK) | 0x0010000000000000UL;
   f64_u64 Mb = (b & DF_FRAC_MASK) | 0x0010000000000000UL;
@@ -346,10 +349,11 @@ DF_OP f64_u64 f64_df_div(f64_u64 a, f64_u64 b) {
   if (Q >> 53) { Q >>= 1; ez += 1; if (ez > 0x7FE) return f64_div(a, b); }
   return ((a ^ b) & DF_SIGN_MASK) | ((f64_u64)ez << 52) | (Q & DF_FRAC_MASK);
 }
+F64_ENTRY2(f64_df_div)
 
 // sqrt(a) correctly rounded: Rt = floor(sqrt(M 2^t)) from a df64 root,
 // fixed by the exact remainder M 2^t - Rt^2, then rounded (never a tie).
-DF_OP f64_u64 f64_df_sqrt(f64_u64 a) {
+DF_OP f64_u64 f64_df_sqrt_body(f64_u64 a) {
   if (!df_word_normal(a) || (a >> 63)) return f64_sqrt(a);
   f64_i32 e = (f64_i32)((a >> 52) & 0x7FF) - 1023;
   f64_u64 M = (a & DF_FRAC_MASK) | 0x0010000000000000UL;
@@ -371,6 +375,7 @@ DF_OP f64_u64 f64_df_sqrt(f64_u64 a) {
   if (Rt >> 53) { Rt >>= 1; ez += 1; }
   return ((f64_u64)ez << 52) | (Rt & DF_FRAC_MASK);
 }
+F64_ENTRY1(f64_df_sqrt)
 
 // Below: the fast numerics' only.  The strict prelude leaves it out
 // (WOOF_DF64_NO_LIBM) and takes only the exact division and square root.
@@ -378,12 +383,13 @@ DF_OP f64_u64 f64_df_sqrt(f64_u64 a) {
 
 // The df64 primitive operations on words (graded, and selectable for the
 // arithmetic with WOOF_DF64_ARITH_FULL; not the default, see above).
-DF_OP f64_u64 f64_df_mul(f64_u64 a, f64_u64 b) {
+DF_OP f64_u64 f64_df_mul_body(f64_u64 a, f64_u64 b) {
   if (!df_word_normal(a) || !df_word_normal(b)) return f64_mul(a, b);
   df64e x = df_unpack(a), y = df_unpack(b);
   if (x.e + y.e > 1000 || x.e + y.e < -1000) return f64_mul(a, b);
   return df_pack(df_mul(x.m, y.m), x.e + y.e);
 }
+F64_ENTRY2(f64_df_mul)
 DF_FN f64_u64 df_add_words(f64_u64 a, f64_u64 b, df64e x, df64e y) {
   if (x.e < y.e) { df64e t = x; x = y; y = t; f64_u64 w = a; a = b; b = w; }
   f64_i32 d = x.e - y.e;
@@ -393,16 +399,18 @@ DF_FN f64_u64 df_add_words(f64_u64 a, f64_u64 b, df64e x, df64e y) {
   if (s.hi == 0.0f) return f64_add(a, b);
   return df_pack(s, x.e);
 }
-DF_OP f64_u64 f64_df_add(f64_u64 a, f64_u64 b) {
+DF_OP f64_u64 f64_df_add_body(f64_u64 a, f64_u64 b) {
   if (!df_word_normal(a) || !df_word_normal(b)) return f64_add(a, b);
   return df_add_words(a, b, df_unpack(a), df_unpack(b));
 }
-DF_OP f64_u64 f64_df_sub(f64_u64 a, f64_u64 b) {
+F64_ENTRY2(f64_df_add)
+DF_OP f64_u64 f64_df_sub_body(f64_u64 a, f64_u64 b) {
   if (!df_word_normal(a) || !df_word_normal(b)) return f64_sub(a, b);
   b ^= DF_SIGN_MASK;
   return df_add_words(a, b, df_unpack(a), df_unpack(b));
 }
-DF_OP f64_u64 f64_df_fma(f64_u64 a, f64_u64 b, f64_u64 c) {
+F64_ENTRY2(f64_df_sub)
+DF_OP f64_u64 f64_df_fma_body(f64_u64 a, f64_u64 b, f64_u64 c) {
   if (!df_word_normal(a) || !df_word_normal(b) || !df_word_normal(c)) return f64_fma(a, b, c);
   df64e x = df_unpack(a), y = df_unpack(b), z = df_unpack(c);
   df64e p; p.m = df_mul(x.m, y.m); p.e = x.e + y.e;
@@ -414,6 +422,7 @@ DF_OP f64_u64 f64_df_fma(f64_u64 a, f64_u64 b, f64_u64 c) {
   if (s.hi == 0.0f) return f64_fma(a, b, c);
   return df_pack(s, d >= 0 ? p.e : z.e);
 }
+F64_ENTRY3(f64_df_fma)
 
 // ------------------------------------------------------------------ libm
 //
@@ -467,7 +476,7 @@ DF_FN df64e df_expm1_reduced(df64x3 x) {
 }
 DF_FN df64x3 df_x3(df64 v) { df64x3 r; r.x0 = v.hi; r.x1 = v.lo; r.x2 = 0.0f; return r; }
 
-DF_OP f64_u64 df_exp_word(f64_u64 u) {
+DF_OP f64_u64 df_exp_word_body(f64_u64 u) {
   f64_u64 au = u & ~DF_SIGN_MASK;
   if (au > DF_INF_WORD) return u | DF_QUIET;
   if (!(u >> 63) && au > 0x40862E42FEFA39EFUL) return DF_INF_WORD;        // x > log(DBL_MAX)
@@ -477,8 +486,9 @@ DF_OP f64_u64 df_exp_word(f64_u64 u) {
   f64_u64 w = df_pack(df_add_f(r.m, 1.0f), r.e);
   return w == DF_INF_WORD ? 0x7FEFFFFFFFFFFFFFUL : w;                     // finite here
 }
+F64_ENTRY1(df_exp_word)
 
-DF_OP f64_u64 df_expm1_word(f64_u64 u) {
+DF_OP f64_u64 df_expm1_word_body(f64_u64 u) {
   f64_u64 au = u & ~DF_SIGN_MASK;
   if (au > DF_INF_WORD) return u | DF_QUIET;
   if (u >> 63) { if (au >= 0x4044000000000000UL) return 0xBFF0000000000000UL; }   // x <= -40: -1
@@ -490,6 +500,7 @@ DF_OP f64_u64 df_expm1_word(f64_u64 u) {
   df64 v = df_add_f(df_scale(df_add_f(r.m, 1.0f), df_pow2f(r.e)), -1.0f);
   return df_word(v);
 }
+F64_ENTRY1(df_expm1_word)
 
 // log(1 + f) + e ln2 for f in about [-0.30, 0.42]: 2 atanh(f / (2 + f)).
 DF_FN df64 df_log1p_core(df64 f) {
@@ -536,7 +547,7 @@ DF_FN f64_u64 df_log_special(f64_u64 u) {   // 0 when u is a positive finite non
   if (au == DF_INF_WORD) return DF_INF_WORD;
   return 0;
 }
-DF_OP f64_u64 df_log_word(f64_u64 u) {
+DF_OP f64_u64 df_log_word_body(f64_u64 u) {
   f64_u64 sp = df_log_special(u);
   if (sp) return sp;
   if (u == DF_ONE_WORD) return 0;
@@ -544,14 +555,16 @@ DF_OP f64_u64 df_log_word(f64_u64 u) {
   df64 l = df_add(df_e_ln2((float)s.e), df_log1p_core(s.f));
   return df_word(l);
 }
-DF_OP f64_u64 df_log2_word(f64_u64 u) {
+F64_ENTRY1(df_log_word)
+DF_OP f64_u64 df_log2_word_body(f64_u64 u) {
   f64_u64 sp = df_log_special(u);
   if (sp) return sp;
   df64f s = df_log_split(u);
   if (s.f.hi == 0.0f) return f64_from_i32(s.e);
   return df_word(df_add_f(df_mul(df_log1p_core(s.f), DF_INV_LN2), (float)s.e));
 }
-DF_OP f64_u64 df_log10_word(f64_u64 u) {
+F64_ENTRY1(df_log2_word)
+DF_OP f64_u64 df_log10_word_body(f64_u64 u) {
   f64_u64 sp = df_log_special(u);
   if (sp) return sp;
   if (u == DF_ONE_WORD) return 0;
@@ -559,7 +572,8 @@ DF_OP f64_u64 df_log10_word(f64_u64 u) {
   df64 l = df_add(df_e_ln2((float)s.e), df_log1p_core(s.f));
   return df_word(df_mul(l, DF_INV_LN10));
 }
-DF_OP f64_u64 df_log1p_word(f64_u64 u) {
+F64_ENTRY1(df_log10_word)
+DF_OP f64_u64 df_log1p_word_body(f64_u64 u) {
   f64_u64 au = u & ~DF_SIGN_MASK;
   if (au > DF_INF_WORD) return u | DF_QUIET;
   if (u == 0xBFF0000000000000UL) return 0xFFF0000000000000UL;
@@ -573,6 +587,7 @@ DF_OP f64_u64 df_log1p_word(f64_u64 u) {
   // one rounding at 2^-53, below df64's own error
   return df_log_word(f64_add(DF_ONE_WORD, u));
 }
+F64_ENTRY1(df_log1p_word)
 
 DF_FN f64_i32 df_int_class(f64_u64 y) {   // 0: not an integer, 1: odd, 2: even
   f64_i32 e = (f64_i32)((y >> 52) & 0x7FF);
@@ -584,7 +599,7 @@ DF_FN f64_i32 df_int_class(f64_u64 y) {   // 0: not an integer, 1: odd, 2: even
   if (m & ((1UL << sh) - 1)) return 0;
   return ((m >> sh) & 1) ? 1 : 2;
 }
-DF_OP f64_u64 df_pow_word(f64_u64 x, f64_u64 y) {
+DF_OP f64_u64 df_pow_word_body(f64_u64 x, f64_u64 y) {
   f64_u64 ax = x & ~DF_SIGN_MASK, ay = y & ~DF_SIGN_MASK;
   if (ay == 0 || x == DF_ONE_WORD) return DF_ONE_WORD;
   if (ax > DF_INF_WORD || ay > DF_INF_WORD) return (ax > DF_INF_WORD ? x : y) | DF_QUIET;
@@ -621,6 +636,7 @@ DF_OP f64_u64 df_pow_word(f64_u64 x, f64_u64 y) {
   if (w == DF_INF_WORD && r.e == 1024 && r.m.hi < 9.3e-10f) w = 0x7FEFFFFFFFFFFFFFUL;
   return sign | w;
 }
+F64_ENTRY2(df_pow_word)
 
 // sin and cos on |r| <= pi/4 (Taylor through r^19 and r^18).
 DF_FN df64 df_sin_poly(df64 r) {
@@ -734,9 +750,12 @@ DF_FN f64_u64 df_trig_word(f64_u64 u, int which) {
   if (which != 1 && (u >> 63)) res = df_neg(res);
   return df_word(res);
 }
-DF_OP f64_u64 df_sin_word(f64_u64 u) { return df_trig_word(u, 0); }
-DF_OP f64_u64 df_cos_word(f64_u64 u) { return df_trig_word(u, 1); }
-DF_OP f64_u64 df_tan_word(f64_u64 u) { return df_trig_word(u, 2); }
+DF_OP f64_u64 df_sin_word_body(f64_u64 u) { return df_trig_word(u, 0); }
+F64_ENTRY1(df_sin_word)
+DF_OP f64_u64 df_cos_word_body(f64_u64 u) { return df_trig_word(u, 1); }
+F64_ENTRY1(df_cos_word)
+DF_OP f64_u64 df_tan_word_body(f64_u64 u) { return df_trig_word(u, 2); }
+F64_ENTRY1(df_tan_word)
 
 // atan(a), 0 <= a <= 1: atan(c) + atan((a - c) / (1 + a c)) with c = k/8
 // nearest a (|reduced| <= 1/15), then the series through u^13.
@@ -757,7 +776,7 @@ DF_FN df64 df_atan_core(df64 a) {
 }
 #define DF_PI_2_WORD 0x3FF921FB54442D18UL
 #define DF_PI_WORD 0x400921FB54442D18UL
-DF_OP f64_u64 df_atan_word(f64_u64 u) {
+DF_OP f64_u64 df_atan_word_body(f64_u64 u) {
   f64_u64 au = u & ~DF_SIGN_MASK, sg = u & DF_SIGN_MASK;
   if (au > DF_INF_WORD) return u | DF_QUIET;
   if (au >= 0x43B0000000000000UL) return sg | DF_PI_2_WORD;     // |x| >= 2^60
@@ -767,7 +786,8 @@ DF_OP f64_u64 df_atan_word(f64_u64 u) {
   f64_u64 w = df_word(r);
   return sg | w;
 }
-DF_OP f64_u64 df_atan2_word(f64_u64 y, f64_u64 x) {
+F64_ENTRY1(df_atan_word)
+DF_OP f64_u64 df_atan2_word_body(f64_u64 y, f64_u64 x) {
   f64_u64 ay = y & ~DF_SIGN_MASK, ax = x & ~DF_SIGN_MASK, sy = y & DF_SIGN_MASK;
   bool xneg = (x >> 63) != 0;
   if (ay > DF_INF_WORD) return y | DF_QUIET;
@@ -793,8 +813,9 @@ DF_OP f64_u64 df_atan2_word(f64_u64 y, f64_u64 x) {
   if (xneg) r = df_sub(DF_PI, r);
   return sy | df_word(r);
 }
+F64_ENTRY2(df_atan2_word)
 
-DF_OP f64_u64 df_tanh_word(f64_u64 u) {
+DF_OP f64_u64 df_tanh_word_body(f64_u64 u) {
   f64_u64 au = u & ~DF_SIGN_MASK, sg = u & DF_SIGN_MASK;
   if (au > DF_INF_WORD) return u | DF_QUIET;
   if (au >= 0x4036000000000000UL) return sg | DF_ONE_WORD;      // |x| >= 22
@@ -805,8 +826,9 @@ DF_OP f64_u64 df_tanh_word(f64_u64 u) {
   df64 t = r.e == 0 ? r.m : df_add_f(df_scale(df_add_f(r.m, 1.0f), df_pow2f(r.e)), -1.0f);
   return sg | df_word(df_div(t, df_add_f(t, 2.0f)));
 }
+F64_ENTRY1(df_tanh_word)
 
-DF_OP f64_u64 df_hypot_word(f64_u64 x, f64_u64 y) {
+DF_OP f64_u64 df_hypot_word_body(f64_u64 x, f64_u64 y) {
   f64_u64 ax = x & ~DF_SIGN_MASK, ay = y & ~DF_SIGN_MASK;
   if (ax == DF_INF_WORD || ay == DF_INF_WORD) return DF_INF_WORD;
   if (ax > DF_INF_WORD) return x | DF_QUIET;
@@ -819,8 +841,9 @@ DF_OP f64_u64 df_hypot_word(f64_u64 x, f64_u64 y) {
   df64 sm = df_scale(s.m, df_pow2f(-d));
   return df_pack(__woof_df_sqrt(df_add(df_sqr(l.m), df_sqr(sm))), l.e);
 }
+F64_ENTRY2(df_hypot_word)
 
-DF_OP f64_u64 df_cbrt_word(f64_u64 u) {
+DF_OP f64_u64 df_cbrt_word_body(f64_u64 u) {
   f64_u64 au = u & ~DF_SIGN_MASK, sg = u & DF_SIGN_MASK;
   if (au >= DF_INF_WORD) return au > DF_INF_WORD ? (u | DF_QUIET) : u;
   if (au == 0) return u;
@@ -833,6 +856,7 @@ DF_OP f64_u64 df_cbrt_word(f64_u64 u) {
     y = df_div(df_add(df_scale(y, 2.0f), df_div(m, df_sqr(y))), df_make(3.0f, 0.0f));
   return sg | df_pack(y, q);
 }
+F64_ENTRY1(df_cbrt_word)
 
 #endif  // !WOOF_DF64_NO_LIBM
 
