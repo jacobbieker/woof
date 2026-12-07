@@ -277,17 +277,19 @@ def _null_operand(cast) -> bool:
     return e.kind.name == "INTEGER_LITERAL" and [t.spelling for t in e.get_tokens()] == ["0"]
 
 
-def _dependent_type(t) -> bool:
+def _dependent(t) -> bool:
+    """A type known only at a template's instantiation (clang spells it
+    ``<dependent type>``)."""
     return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
 
 
-_ARRAY_TYPE_KINDS = ("CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTSIZEDARRAY")
+_ARRAY_KINDS = ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY")
 
 
 def _pointer_valued(e) -> bool:
     """``e`` is a pointer: by its type (an array decays to one), or, in a
     template where ``&val`` has a dependent type, by an address-of."""
-    if _indirection(e.type) in ("ptr", "array") or e.type.get_canonical().kind.name in _ARRAY_TYPE_KINDS:
+    if _indirection(e.type) in ("ptr", "array") or e.type.get_canonical().kind.name in _ARRAY_KINDS:
         return True
     while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
         e = next(e.get_children())
@@ -305,7 +307,7 @@ def _template_typed_name(e) -> bool:
             or e.referenced.kind.name not in ("PARM_DECL", "VAR_DECL"):
         return False
     t = e.referenced.type
-    if t.get_canonical().kind.name in _ARRAY_TYPE_KINDS:
+    if t.get_canonical().kind.name in _ARRAY_KINDS:
         return False    # ``T a[2]``: an array of them is an address the unit owns
     return t.get_canonical().spelling.startswith("type-parameter-") or t.kind.name == "AUTO" \
         and t.get_canonical().kind.name in ("UNEXPOSED", "DEPENDENT")
@@ -940,7 +942,7 @@ class SpaceAnalysis:
                 self.call(node, env)
             elif kind == K.BINARY_OPERATOR and self.generic_name(node.type):
                 self._generic_local_assignment(node, env)
-            if kind in (K.BINARY_OPERATOR, K.COMPOUND_ASSIGNMENT_OPERATOR) and _dependent_type(node.type):
+            if kind in (K.BINARY_OPERATOR, K.COMPOUND_ASSIGNMENT_OPERATOR) and _dependent(node.type):
                 self._dependent_assignment(node, env)
             if kind == K.CONDITIONAL_OPERATOR and _indirection(node.type) == "ptr":
                 self.space(node, env)       # names a `(T*)0` branch after the other

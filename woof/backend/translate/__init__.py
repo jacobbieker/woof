@@ -618,13 +618,7 @@ def _indirection_kind(t):
     return "ptr" if k == "POINTER" else "ref" if k in ("LVALUEREFERENCE", "RVALUEREFERENCE") else None
 
 
-def _dependent(t) -> bool:
-    """A type known only at a template's instantiation (clang spells it
-    ``<dependent type>``)."""
-    return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
-
-
-_ARRAY_KINDS = ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY")
+from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent  # noqa: E402  (spaces is a leaf module)
 
 
 def _pointer_array_field(t) -> bool:
@@ -728,7 +722,7 @@ class _Rewriter:
         # (the probe saw every function) is in that space before the first call
         # passes it on, so a method analysed earlier returns references into it
         # (woof.ad's regional ColScalarPtr, built over a cell's own value)
-        self.spaces.field_spaces.update(self._constant_fields)
+        self.spaces.field_spaces.update(self._seeded_fields)
         self.spaces.collect(top)
         self.spaces.run(self._kernel_cursors)
         self.eliminate_gotos()
@@ -989,7 +983,7 @@ class _Rewriter:
         from woof.backend.translate.spaces import SpaceAnalysis
         self.generic_structs = set()
         self._reference_field_seed = {}
-        self._constant_fields = {}
+        self._seeded_fields = {}
         # A field that names its space outright (``annotate("woof_space:...")``, _field_space) keeps it:
         # its struct is not made generic (GFL's Metal lowering moves every local a lane pointer can
         # reach into device memory, but the probe still sees the constructors' unbound parameters).
@@ -1021,7 +1015,7 @@ class _Rewriter:
                 break
             generic = grown
         self.generic_structs = set()
-        self._constant_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
+        self._seeded_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
                                  if spaces in ({"constant"}, {"threadgroup"}, {"thread"})}
         # A reference member's binding is recorded where its constructor runs, which the real pass may
         # reach after a function that reads through the member: the probe's whole-unit record seeds it.
