@@ -56,7 +56,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     names = [("atm", k) for k in ATM_KEYS] + [("scal", k) for k in scal]
     out = {"state_in": [], "state_out": []}
 
-    def _judged(name, tls, fds, sizes, scale=1.0, sides=None):
+    def _judged(name, tls, fds, sides, sizes, scale=1.0):
         """One input's verdict: each output's estimate as the slot gates read it (:func:`credible_central`: the size
         closest to 1, believed no closer than the finer sizes let it be), the worst of them.  The hand-over is
         smooth algebra but for the ``max(qv, 0)`` of the moist conversion (words of qv exactly 0 are a kink the tangent
@@ -71,7 +71,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
             res = {h: tt > 1e6 * float(cp.sqrt(cp.sum(x[1] * x[1]))) * EPS / h * scale for h, x in fd.items()}
             got = credible_central(tls[o], sizes, {h: x[0] for h, x in fd.items()}, {h: x[1] for h, x in fd.items()},
                                    resolved=res, forward_mask=True,
-                                   sides=None if sides is None else {h: sides[o][h] for h in fd})
+                                   sides={h: sides[o][h] for h in fd})
             dev = got["dev"]
             if dev is None and got["unchecked_on_switches"]:
                 unchecked.append(o[0] if o[1] is None else f"{o[0]}[{o[1]}]")
@@ -108,7 +108,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
                     fds.setdefault((o, n), {})[h] = ((sel(fp[o]) - sel(fm[o])) / (2 * h),
                                                      cp.maximum(cp.abs(sel(fp[o])), cp.abs(sel(fm[o]))))
                     sds.setdefault((o, n), {})[h] = (sel(fp[o]) - sel(st.fields[o]), sel(st.fields[o]) - sel(fm[o]))
-        out["state_in"].append(_judged(f"{kind}:{key}", tls, fds, sizes, sides=sds))
+        out["state_in"].append(_judged(f"{kind}:{key}", tls, fds, sds, sizes))
     # tendencies: the state as a step leaves it (the start state plus increments of a step's size)
     f = st.fields
     f["air_temperature"] += 0.5 * rng.standard_normal(f["air_temperature"].shape)
@@ -118,6 +118,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
     ins = ["air_temperature", "physics_timestep_initial_air_temperature", "x_wind", "physics_timestep_initial_x_wind",
            "y_wind", "physics_timestep_initial_y_wind", "tracer_concentration",
            "physics_timestep_initial_tracer_concentration", "_mpas_exner"]
+    t0 = GS.tendencies(st, dt)                    # the state the steps' increments are taken about (fixed from here)
     for name in ins:
         v = rng.standard_normal(f[name].shape) * _scale(f[name])
         d = DerivPool(shapes)
@@ -125,7 +126,6 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
         tl = state_out_tl(st, d, dt)
         fds = {}
         sds = {}
-        t0 = GS.tendencies(st, dt)
         for h in sizes:
             fp = {k: (a.copy() if hasattr(a, "copy") else a) for k, a in f.items()}
             fm = {k: (a.copy() if hasattr(a, "copy") else a) for k, a in f.items()}
@@ -139,7 +139,7 @@ def gates(pool: dict, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, dt=360
                 fds.setdefault((o, None), {})[h] = ((tp[o] - tm[o]) / (2 * h),
                                                     cp.maximum(cp.abs(tp[o]), cp.abs(tm[o])))
                 sds.setdefault((o, None), {})[h] = (tp[o] - t0[o], t0[o] - tm[o])
-        out["state_out"].append(_judged(name, {(o, None): tl[o] for o in tl}, fds, sizes, scale=dt, sides=sds))
+        out["state_out"].append(_judged(name, {(o, None): tl[o] for o in tl}, fds, sds, sizes, scale=dt))
     # dot tests (sum of squares form judged)
     va, vs = {k: rng.standard_normal(atm[k].shape) * _scale(atm[k]) for k in ATM_KEYS}, \
         {k: rng.standard_normal(scal[k].shape) * _scale(scal[k]) for k in scal}
