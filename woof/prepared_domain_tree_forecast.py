@@ -5181,7 +5181,13 @@ def run_prepared_tree(
         model=model, experiment=exp, output_directory=outdir,
         writers=writers, history=history, observer=observer,
         before_rewind=rearm_products,
-        sealed_forcing_extension=sealed_forcing_extension)
+        sealed_forcing_extension=sealed_forcing_extension,
+        # The heating forcings keep their own window clocks, which a
+        # checkpoint restore would not rewind: a retry would heat the
+        # wrong window, so a heated tree is not rolled back automatically.
+        refusal=lambda: (None if radar_heating_hook is None else
+                         "automatic rollback of a [radar_heating] tree is not qualified: "
+                         "the heating windows' clocks are not restored with the checkpoint"))
 
     def _newborn_stepper(grid_id, _node):
         # A spawned nest was priced by the cold plan before the first step

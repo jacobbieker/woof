@@ -131,6 +131,10 @@ def windows_for_domain(domain_dir, flashes, ends, out_dir, *, before_minutes=10.
     wrf_grid = WrfGrid(np.asarray(grid.lat, dtype=np.float64),
                        np.asarray(grid.lon, dtype=np.float64),
                        float(grid.dx_m), float(grid.dy_m), str(domain_dir))
+    names = [f"{_utc(e):%Y%m%dT%H%MZ}" for e in ends]
+    if len(set(names)) != len(names):
+        raise ValueError("window ends must fall on distinct minutes (each window is a directory named "
+                         "by its end minute); use a whole-minute --window-minutes")
     rows = []
     for end in ends:
         end = _utc(end)

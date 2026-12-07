@@ -89,7 +89,7 @@ class NestedHealthRecovery:
 
     def __init__(self, *, model, experiment, output_directory, writers=None,
                  history=None, observer=None, before_rewind=None,
-                 sealed_forcing_extension=False):
+                 sealed_forcing_extension=False, refusal=None):
         self.model = model
         self.experiment = experiment
         self.output_directory = Path(output_directory)
@@ -98,6 +98,9 @@ class NestedHealthRecovery:
         self.observer = observer
         self.before_rewind = before_rewind
         self.sealed_forcing_extension = sealed_forcing_extension
+        # A callable naming why a rollback is not qualified for this run
+        # (None when it is), asked before anything is restored.
+        self.refusal = refusal
         self.receipt = {
             "schema": "gpuwm.nested-health-recovery/v1",
             "enabled_by_default": True, "maximum_retries": MAX_HEALTH_RETRIES,
@@ -199,6 +202,9 @@ class NestedHealthRecovery:
         from woof.supervisor import restart_attempt, validate_manifest_checkpoint
 
         exp = self.experiment
+        reason = self.refusal() if self.refusal is not None else None
+        if reason:
+            raise RecoveryRefused(reason)
         if (exp.relocation.enabled or any(
                 getattr(dc, "spawn", None) is not None
                 or getattr(dc, "follow", None) is not None

@@ -128,7 +128,8 @@ def proxy_reflectivity(counts, height_agl_m, *, scale: float = 1.0,
         ref[1:-1, 1:-1, :] = radar.transpose(2, 1, 0).astype(np.float64)
     convert_lghtn2ref(ref, lightning, hbk, season=season)
     out = np.ascontiguousarray(ref[1:-1, 1:-1, :].transpose(2, 1, 0)).astype(np.float32)
-    lit = int((reports[:, 2] > 0.1).sum()) if reports.size else 0
+    # the converter reads the binary32 grid widened to binary64, so count what it counts
+    lit = int((lightning[1:-1, 1:-1].astype(np.float64) > 0.1).sum())
     receipt = {
         "lit_cells": lit,
         "reports": int(reports.shape[0]),

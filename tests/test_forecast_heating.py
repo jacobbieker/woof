@@ -559,10 +559,27 @@ def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
     with pytest.raises(fh.ForecastHeatingRefused, match="not running"):
         tree.attach(model, {1: SimpleNamespace(state=object(), cfg=SimpleNamespace(
             run=cfgs[1], grid_id=1)), 2: SimpleNamespace(state=None)})
+    # ... nor is one holding its startup state before activation replaces it
+    with pytest.raises(fh.ForecastHeatingRefused, match="not running"):
+        tree.attach(model, {1: SimpleNamespace(state=object(), cfg=SimpleNamespace(
+            run=cfgs[1], grid_id=1)), 2: SimpleNamespace(state=object(), _started=False)})
     with pytest.raises(fh.ForecastHeatingRefused, match="moving nest"):
         fh.TreeForecastHeating.refuse_unsupported(
             SimpleNamespace(relocation=SimpleNamespace(enabled=True)))
+    with pytest.raises(fh.ForecastHeatingRefused, match=r"following nest.*\['d02'\]"):
+        fh.TreeForecastHeating.refuse_unsupported(SimpleNamespace(relocation=None, domains=[
+            SimpleNamespace(grid_id=1, follow=None), SimpleNamespace(grid_id=2, follow=object())]))
     fh.TreeForecastHeating.refuse_unsupported(SimpleNamespace(relocation=None))
+
+
+def test_a_heated_tree_is_not_rolled_back_automatically(tmp_path):
+    from woof.stability_recovery import NestedHealthRecovery, RecoveryRefused
+
+    recovery = NestedHealthRecovery(model=SimpleNamespace(), experiment=SimpleNamespace(),
+                                    output_directory=tmp_path,
+                                    refusal=lambda: "heating clocks are not restored")
+    with pytest.raises(RecoveryRefused, match="heating clocks"):
+        recovery._recover(RuntimeError("unhealthy"))
 
 
 @pytest.mark.parametrize("layout", ["single", "tree"])

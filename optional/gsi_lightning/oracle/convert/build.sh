@@ -24,7 +24,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 fixtures=${3:-${here}/../fixtures}
 mkdir -p "${fixtures}"
 fixtures=$(cd "${fixtures}" && pwd)
-sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+if command -v sha256sum >/dev/null; then sha_cmd=(sha256sum); else sha_cmd=(shasum -a 256); fi
+sha() { "${sha_cmd[@]}" "$@"; }
 
 while read -r sum rel; do
     [[ -z "${sum}" || "${sum}" == \#* ]] && continue
@@ -36,19 +37,19 @@ while read -r sum rel; do
 done < "${here}/SOURCES.sha256"
 
 cd "${build}"
-fc="gfortran -c -O0 -ffp-contract=off -fno-fast-math -I ${build}"
+fc=(gfortran -c -O0 -ffp-contract=off -fno-fast-math -I "${build}")
 g="${src}/src/GSD/gsdcloud"
-${fc} -o kinds.o "${g}/kinds.f90"
-${fc} -o read_Lightning_cld.o "${g}/read_Lightning_cld.f90"
-${fc} -o convert_summer.o "${g}/convert_lghtn2ref.f90"
+"${fc[@]}" -o kinds.o "${g}/kinds.f90"
+"${fc[@]}" -o read_Lightning_cld.o "${g}/read_Lightning_cld.f90"
+"${fc[@]}" -o convert_summer.o "${g}/convert_lghtn2ref.f90"
 sed 's/^  season=1$/  season=2/' "${g}/convert_lghtn2ref.f90" > convert_lghtn2ref_winter.f90
 changed=$(diff "${g}/convert_lghtn2ref.f90" convert_lghtn2ref_winter.f90 | grep -c '^[<>]' || true)
 if [[ "${changed}" != "2" ]] || ! grep -q '^  season=2$' convert_lghtn2ref_winter.f90; then
     echo "the winter copy must differ from GSI's file in the one season line" >&2
     exit 4
 fi
-${fc} -o convert_winter.o convert_lghtn2ref_winter.f90
-${fc} -cpp -o run_convert.o "${here}/run_convert.F90"
+"${fc[@]}" -o convert_winter.o convert_lghtn2ref_winter.f90
+"${fc[@]}" -cpp -o run_convert.o "${here}/run_convert.F90"
 gfortran -o run_convert_summer kinds.o read_Lightning_cld.o convert_summer.o run_convert.o
 gfortran -o run_convert_winter kinds.o read_Lightning_cld.o convert_winter.o run_convert.o
 
@@ -58,7 +59,7 @@ for season in summer winter; do
         "./run_convert_${season}" "${case%/}" > "${build}/$(basename "${case}")-${season}.log"
     done
 done
-(cd "${fixtures}" && find . -name '*.bin' | LC_ALL=C sort | xargs shasum -a 256 > oracle-sha256sums.txt)
+(cd "${fixtures}" && find . -name '*.bin' | LC_ALL=C sort | xargs "${sha_cmd[@]}" > oracle-sha256sums.txt)
 {
     echo "# gfortran: $(gfortran --version | head -1)"
     echo "# flags:    -O0 -ffp-contract=off -fno-fast-math"

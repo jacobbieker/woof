@@ -888,6 +888,13 @@ class TreeForecastHeating:
                 f"{REFUSAL_LABEL} on a tree with a moving nest ([relocation]): "
                 "the windows are gridded onto each domain where it was "
                 "prepared, and a moved nest would be heated at the wrong columns")
+        followers = [domain_label(int(dc.grid_id)) for dc in getattr(exp, "domains", ())
+                     if getattr(dc, "follow", None) is not None]
+        if followers:
+            raise ForecastHeatingRefused(
+                f"{REFUSAL_LABEL} on a tree with a following nest ([[domain]].follow on "
+                f"{followers}): the windows are gridded onto each domain where it was "
+                "prepared, and a moved nest would be heated at the wrong columns")
 
     def validate(self, cfgs) -> None:
         """Host-only: every domain's grid and windows, before a card is used."""
@@ -899,7 +906,10 @@ class TreeForecastHeating:
         # Every domain is checked before any card memory is spent.
         for gid in self.hooks:
             node = nodes.get(gid)
-            if node is None or getattr(node, "state", None) is None:
+            # a delayed child carries a startup state until it starts; its
+            # activation replaces that state, so attaching to it is a refusal
+            if (node is None or getattr(node, "state", None) is None
+                    or getattr(node, "_started", True) is False):
                 raise ForecastHeatingRefused(
                     f"{REFUSAL_LABEL}: {domain_label(gid)} is not running when "
                     "the forcing attaches (a delayed child); its slots would be "

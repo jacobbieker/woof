@@ -129,6 +129,11 @@ def test_the_adapter_is_gsis_no_radar_path(gsi):
     # flashes are scaled before the table, and the scale is recorded
     half, rec = gsi.proxy_reflectivity(counts, height, scale=0.5)
     assert rec["scale"] == 0.5 and (half.max(axis=0) <= ref.max(axis=0)).all()
+    # one flash at scale 0.1 is binary32 0.1000000015 on GSI's grid: lit there, and counted lit
+    one = np.zeros((ny, nx), int)
+    one[4, 6] = 1
+    lit_one, rec_one = gsi.proxy_reflectivity(one, height, scale=0.1)
+    assert rec_one["lit_cells"] == 1 and (lit_one[:, 4, 6] > 0).any()
 
 
 def test_the_windows_are_what_the_heating_door_reads(gsi, tmp_path):
@@ -175,6 +180,9 @@ def test_the_windows_are_what_the_heating_door_reads(gsi, tmp_path):
     short = windows.windows_for_domain(root, flashes, ends, tmp_path / "short",
                                        before_minutes=4.0, after_minutes=0.0)
     assert [r["lit_cells"] for r in short] == [0, 0]
+    # ends that share a minute would share a directory: refused, not overwritten
+    with pytest.raises(ValueError, match="distinct minutes"):
+        windows.windows_for_domain(root, flashes, windows.window_ends(start, 0.25, 4), tmp_path / "sub")
 
 
 def test_the_tool_refuses_by_name_when_off(monkeypatch, capsys):
