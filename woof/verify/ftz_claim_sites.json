@@ -74731,7 +74731,7 @@
     },
     {
       "file": "woof/core/mynn471_gpu.py",
-      "line": 237,
+      "line": 238,
       "kind": "prose",
       "anchor": "command=[nvcc,'--cubin','-std=c++17','-arch='+arch,'--ftz=false',",
       "anchor_sha256": "bd7d876f96d464aa4a64acd0369729bee36aa3db46c72c63cedd6e093b6fc79e",
@@ -74753,7 +74753,7 @@
     },
     {
       "file": "woof/core/mynn480_gpu.py",
-      "line": 158,
+      "line": 159,
       "kind": "prose",
       "anchor": "command=[nvcc,'--cubin','-std=c++17','-arch='+arch,'--ftz=false',",
       "anchor_sha256": "bd7d876f96d464aa4a64acd0369729bee36aa3db46c72c63cedd6e093b6fc79e",
