@@ -5,7 +5,9 @@ CUDA_ERROR_ILLEGAL_ADDRESS once two columns in the same warp took different bran
 beside a warm one).  compute-sanitizer: "Invalid __local__ write of size 4" at cloud_fallspeed's
 ``*ktop_sedi = 1``.  The column's local address sat in a uniform register that a diverged path's
 __noinline__ callee reloaded, so the store went to 0x..00000c.  The record kernels now launch one column
-per warp (runtime.AD_RECORD_BLOCK).  The synthetic case below faulted on that card before the fix.
+per warp (runtime.AD_RECORD_BLOCK).  The synthetic case below faulted on that card before the fix.  The fault is
+a ptxas code-generation bug (NVRTC 12.9 and 13.4.92, ptxas -O1..-O3; -O0 clean), not undefined behaviour in the
+twin: tools/ad_tempo_gfs/record_divergence_repro.py reproduces it and checks the SASS signature.
 """
 from __future__ import annotations
 
@@ -38,25 +40,7 @@ import numpy as np, cupy as cp
 from woof.core.tempo_runtime import TempoRuntime
 from woof.tempo_assets import ensure_tempo_tables
 from woof.ad.tempo_gfs import runtime as R
-
-def column(nz, regime, rng):
-    z_edges = np.concatenate([[0.0], np.cumsum(np.linspace(40.0, 900.0, nz))])
-    zc = 0.5 * (z_edges[1:] + z_edges[:-1])
-    t = np.maximum({"warm": 300.0, "mixed": 278.0, "cold": 250.0}[regime] - 0.0065 * zc, 200.0)
-    p = 100000.0 * np.exp(-zc / 8000.0)
-    f = {"t": t, "p": p, "dz": np.diff(z_edges), "w": np.zeros(nz)}
-    f["qv"] = 0.0038 * np.exp(17.27 * (t - 273.15) / (t - 35.86)) * 1.0e5 / p * rng.uniform(0.85, 1.05, nz)
-    warm = t > 273.15
-    cloud = (zc > 500.0) & (zc < 6000.0)
-    f["qc"] = np.where(cloud & (t > 250.0), 4.0e-4 * rng.uniform(0.5, 1.5, nz), 0.0)
-    f["qr"] = np.where(warm & cloud, 5.0e-5, 1.0e-9)
-    f["nr"] = np.where(warm & cloud, 1.5e3, 0.0)
-    ice = (~warm) & cloud & (regime != "warm")
-    f["qi"] = np.where(ice, 1.0e-4, 0.0)
-    f["ni"] = np.where(ice, 2.0e5, 0.0)
-    f["qs"] = np.where(ice, 1.0e-4, 0.0)
-    f["qg"] = np.where(ice, 2.0e-6, 0.0)
-    return f
+from tools.ad_tempo_gfs.record_divergence_repro import synthetic_column as column
 
 nz = 55
 rng = np.random.default_rng(0)
