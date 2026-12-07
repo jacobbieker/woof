@@ -1,11 +1,12 @@
 """woof.rtm: CRTM atmospheres from model columns, and the opt-in CRTM operator.
 
 The profile tests always run.  The operator tests need a library built by
-``python -m woof.rtm.crtm_build`` and CRTM's coefficients, named by
-WOOF_CRTM_LIB and WOOF_CRTM_COEFFS; without them they skip.
+``python -m woof.rtm.crtm_build --install`` (or WOOF_CRTM_LIB and
+WOOF_CRTM_COEFFS); without them they skip.
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 
@@ -89,9 +90,10 @@ def test_pressure_levels_anchor_on_the_surface_and_drop_levels_below_ground():
     assert standard_ozone_ppmv([10.0])[0] == pytest.approx(7.5)
 
 
-_LIB = os.environ.get("WOOF_CRTM_LIB")
-_COEFFS = os.environ.get("WOOF_CRTM_COEFFS")
-needs_crtm = pytest.mark.skipif(not (_LIB and _COEFFS), reason="WOOF_CRTM_LIB and WOOF_CRTM_COEFFS name no CRTM")
+from woof.rtm.crtm import is_available  # noqa: E402
+
+needs_crtm = pytest.mark.skipif(not is_available(["abi_g16"]),
+                                reason="no CRTM: run `python -m woof.rtm.crtm_build --install` (or set WOOF_CRTM_LIB/WOOF_CRTM_COEFFS)")
 
 
 def _geometry(n):
@@ -141,6 +143,7 @@ def test_crtm_refuses_without_a_library(monkeypatch, tmp_path):
     from woof.rtm.crtm import ClearSkyOperator, CrtmError
 
     monkeypatch.delenv("WOOF_CRTM_LIB", raising=False)
+    monkeypatch.setenv("WOOF_CRTM_HOME", str(tmp_path / "no-install"))
     monkeypatch.setenv("WOOF_CRTM_COEFFS", str(tmp_path))
     with pytest.raises(CrtmError, match="missing CRTM coefficients"):
         ClearSkyOperator(["abi_g16"])
@@ -148,3 +151,60 @@ def test_crtm_refuses_without_a_library(monkeypatch, tmp_path):
         (tmp_path / f"abi_g16.{kind}.bin").write_bytes(b"")
     with pytest.raises(CrtmError, match="crtm_build"):
         ClearSkyOperator(["abi_g16"])
+
+
+def test_install_layout_and_wanted_files(monkeypatch, tmp_path):
+    from woof.rtm import crtm, crtm_build
+
+    monkeypatch.setenv("WOOF_CRTM_HOME", str(tmp_path))
+    monkeypatch.delenv("WOOF_CRTM_LIB", raising=False)
+    monkeypatch.delenv("WOOF_CRTM_COEFFS", raising=False)
+    assert crtm.default_root() == tmp_path == crtm_build.default_root()
+    assert not crtm.is_available()
+    with pytest.raises(crtm.CrtmError, match="crtm_build --install"):
+        crtm._library_path(None)
+    with pytest.raises(crtm.CrtmError, match="crtm_build --install"):
+        crtm._coefficient_path(None)
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "coeffs").mkdir()
+    (tmp_path / "lib" / crtm_build.library_name()).write_bytes(b"")
+    assert crtm._library_path(None).parent == tmp_path / "lib"
+    assert crtm._coefficient_path(None) == tmp_path / "coeffs"
+    wanted = crtm_build.wanted_coefficients()
+    for sensor in crtm_build.SENSORS:
+        assert f"{sensor}.SpcCoeff.bin" in wanted and f"{sensor}.TauCoeff.bin" in wanted
+    assert all("Little_Endian" in path for path in wanted.values())
+    assert any("IRwater" in name for name in wanted) and not crtm_build.installed()
+
+
+def test_install_is_complete_only_after_the_load_check(tmp_path, monkeypatch):
+    from woof.rtm import crtm_build
+
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "coeffs").mkdir()
+    (tmp_path / "lib" / crtm_build.library_name()).write_bytes(b"not a library")
+    (tmp_path / "lib" / "build-receipt.json").write_text(
+        json.dumps({"library_sha256": "x", "max_n_layers": crtm_build.MAX_N_LAYERS}))
+    for name in crtm_build.wanted_coefficients():
+        (tmp_path / "coeffs" / name).write_bytes(b"")
+    assert not crtm_build.installed(tmp_path)  # files alone are not a finished install
+    # a library that fails to load is rebuilt, and a rebuild that cannot start keeps the old files
+    monkeypatch.setattr(crtm_build.shutil, "which", lambda _: None)
+    with pytest.raises(crtm_build.CrtmBuildError, match="git not found"):
+        crtm_build.install(tmp_path)
+    assert (tmp_path / "lib" / crtm_build.library_name()).read_bytes() == b"not a library"
+    assert not crtm_build.installed(tmp_path)
+    monkeypatch.setattr(crtm_build, "_validate", lambda root: None)
+    assert crtm_build.install(tmp_path)["library_sha256"] == "x"
+    assert crtm_build.installed(tmp_path)
+    # a library built with CRTM's upstream 200-layer limit is not current (256-level columns)
+    (tmp_path / "lib" / "build-receipt.json").write_text('{"library_sha256": "x"}')
+    assert not crtm_build.installed(tmp_path)
+
+
+def test_the_build_raises_crtms_layer_limit(tmp_path):
+    from woof.rtm import crtm_build
+
+    text = "  INTEGER, PUBLIC, PARAMETER :: MAX_N_LAYERS   = 200\n"
+    patched, n = crtm_build._LAYERS_RE.subn(lambda m: m.group(1) + str(crtm_build.MAX_N_LAYERS), text)
+    assert n == 1 and f"= {crtm_build.MAX_N_LAYERS}" in patched and crtm_build.MAX_N_LAYERS >= 256

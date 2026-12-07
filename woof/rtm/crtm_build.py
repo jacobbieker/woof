@@ -1,6 +1,14 @@
 """Build JCSDA CRTM v2.4+ (CC0) and woof's C shim into one shared library (opt-in).
 
+    python -m woof.rtm.crtm_build --install [--force]        # everything, into ~/.woof/crtm
     python -m woof.rtm.crtm_build --source CRTM_SRC --out DIR [--fc gfortran] [--jobs N]
+
+``--install`` is the one command: it clones the pinned CC0 tag, builds the
+library (under ``pixi exec`` when there is no netCDF-Fortran), copies the
+runtime libraries beside it, and streams CRTM's own coefficient package once,
+keeping only the files woof's imager sensors need.  The result lives in
+``$WOOF_CRTM_HOME`` or ``~/.woof/crtm`` (``lib/`` and ``coeffs/``), where
+woof finds it with no environment variables.
 
 ``CRTM_SRC`` is a checkout of https://github.com/JCSDA/crtm at a v2.4 or later tag
 (the tree with ``LICENSE`` and ``src/CMakeLists.txt``).  Nothing is downloaded here
@@ -37,6 +45,31 @@ from pathlib import Path
 SHIM = Path(__file__).with_name("woof_crtm_shim.f90")
 LIBRARY_STEM = "libwoof_crtm"
 RECEIPT_SCHEMA = "woof.rtm.crtm-build/v1"
+#: CRTM's compile-time layer limit (CRTM_Parameters.f90 MAX_N_LAYERS, 200 upstream).
+#: It only sizes static work arrays and the layer-count check; woof's
+#: storm-resolving columns carry 256 layers, so the build raises it.
+MAX_N_LAYERS = 512
+_LAYERS_RE = re.compile(r"(INTEGER\s*,\s*PUBLIC\s*,\s*PARAMETER\s*::\s*MAX_N_LAYERS\s*=\s*)(\d+)")
+CRTM_REPO = "https://github.com/JCSDA/crtm"
+CRTM_TAG = "v2.4.1-jedi.2"
+# CRTM's own Get_CRTM_Binary_Files.sh fetches this package from SSEC.  It carries no
+# licence file of its own, so woof never redistributes it: --install downloads it.
+COEFFICIENT_URL = "https://bin.ssec.wisc.edu/pub/s4/CRTM/fix_REL-2.4.1_20221109.tgz"
+COEFFICIENT_PREFIX = "fix_REL-2.4.1_20221109/fix/"
+SENSORS = ("abi_g16", "abi_g17", "abi_g18", "ahi_himawari8", "ahi_himawari9",
+           "seviri_m08", "seviri_m09", "seviri_m10", "seviri_m11")
+_EMISSIVITY = (
+    "EmisCoeff/IR_Land/SEcategory/Little_Endian/NPOESS.IRland.EmisCoeff.bin",
+    "EmisCoeff/IR_Ice/SEcategory/Little_Endian/NPOESS.IRice.EmisCoeff.bin",
+    "EmisCoeff/IR_Snow/SEcategory/Little_Endian/NPOESS.IRsnow.EmisCoeff.bin",
+    "EmisCoeff/IR_Water/Little_Endian/Nalli.IRwater.EmisCoeff.bin",
+    "EmisCoeff/VIS_Land/SEcategory/Little_Endian/NPOESS.VISland.EmisCoeff.bin",
+    "EmisCoeff/VIS_Ice/SEcategory/Little_Endian/NPOESS.VISice.EmisCoeff.bin",
+    "EmisCoeff/VIS_Snow/SEcategory/Little_Endian/NPOESS.VISsnow.EmisCoeff.bin",
+    "EmisCoeff/VIS_Water/SEcategory/Little_Endian/NPOESS.VISwater.EmisCoeff.bin",
+    "EmisCoeff/MW_Water/Little_Endian/FASTEM6.MWwater.EmisCoeff.bin",
+    "EmisCoeff/MW_Water/Little_Endian/MWwaterLUT.bin",
+)
 
 _MODULE = re.compile(r"^\s*module\s+(?!procedure\b)(\w+)", re.I | re.M)
 _USE = re.compile(r"^\s*use\s*(?:,\s*\w+\s*)?(?:::)?\s*(\w+)", re.I | re.M)
@@ -132,6 +165,15 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
     nc_flags, nc_libs = _netcdf_flags()
     objdir = out / "obj"
     objdir.mkdir(parents=True, exist_ok=True)
+    patched = {}
+    for f in files:
+        if f.name == "CRTM_Parameters.f90":
+            text, n = _LAYERS_RE.subn(lambda m: m.group(1) + str(MAX_N_LAYERS), f.read_text())
+            if n != 1:
+                raise CrtmBuildError(f"{f}: MAX_N_LAYERS parameter not found once (found {n})")
+            (objdir / "patched").mkdir(exist_ok=True)
+            patched[f] = objdir / "patched" / f.name
+            patched[f].write_text(text)
     include = sorted({str(f.parent) for f in files} | {str(source / "src")})
     flags = ["-O2", "-fPIC", "-fopenmp", "-ffree-line-length-none", "-fno-range-check", f"-J{objdir}",
              *(f"-I{d}" for d in include), *nc_flags]
@@ -139,7 +181,7 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
     def compile_one(path: Path) -> Path:
         obj = objdir / (path.stem + ".o")
         extra = ["-cpp"] if path.suffix == ".F90" or path.name == "CRTM_K_Matrix_Module.f90" else []
-        run = subprocess.run([fc, *flags, *extra, "-c", str(path), "-o", str(obj)],
+        run = subprocess.run([fc, *flags, *extra, "-c", str(patched.get(path, path)), "-o", str(obj)],
                              capture_output=True, text=True)
         if run.returncode:
             raise CrtmBuildError(f"{path.name}: compile failed\n{run.stderr[-2000:]}")
@@ -151,7 +193,8 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
             objects.extend(pool.map(compile_one, wave))
     shim_obj = compile_one(SHIM)
     library = out / library_name()
-    shared = ["-dynamiclib", f"-Wl,-install_name,@rpath/{library.name}"] if sys.platform == "darwin" else ["-shared"]
+    shared = (["-dynamiclib", f"-Wl,-install_name,@rpath/{library.name}"] if sys.platform == "darwin"
+              else ["-shared", "-Wl,-rpath,$ORIGIN"])
     run = subprocess.run([fc, *shared, "-fopenmp", "-o", str(library), *map(str, objects), str(shim_obj), *nc_libs],
                          capture_output=True, text=True)
     if run.returncode:
@@ -159,21 +202,274 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
     compiler = subprocess.run([fc, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
     receipt = dict(schema=RECEIPT_SCHEMA, crtm_version=tree["version"], licence="CC0-1.0",
                    licence_sha256=tree["licence_sha256"], source=str(source), files=len(files),
-                   compiler=compiler, library=library.name,
+                   compiler=compiler, library=library.name, max_n_layers=MAX_N_LAYERS,
                    library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
                    shim_sha256=hashlib.sha256(SHIM.read_bytes()).hexdigest())
     (out / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return receipt
 
 
+def default_root() -> Path:
+    """Where ``--install`` puts CRTM: ``$WOOF_CRTM_HOME`` or ``~/.woof/crtm``."""
+
+    return Path(os.environ.get("WOOF_CRTM_HOME") or Path.home() / ".woof" / "crtm").expanduser()
+
+
+def wanted_coefficients() -> dict[str, str]:
+    """Archive path (under ``fix/``) of each coefficient file woof's sensors need, by file name."""
+
+    paths = [f"SpcCoeff/Little_Endian/{s}.SpcCoeff.bin" for s in SENSORS]
+    paths += [f"TauCoeff/ODPS/Little_Endian/{s}.TauCoeff.bin" for s in SENSORS]
+    paths += list(_EMISSIVITY)
+    return {p.rsplit("/", 1)[1]: p for p in paths}
+
+
+def fetch_coefficients(dest: Path, *, url: str = COEFFICIENT_URL) -> dict:
+    """Stream CRTM's coefficient package once and keep only the wanted files (little-endian, ODPS)."""
+
+    import tarfile
+    import urllib.request
+
+    dest.mkdir(parents=True, exist_ok=True)
+    wanted = {COEFFICIENT_PREFIX + path: name for name, path in wanted_coefficients().items()}
+    found = {}
+    request = urllib.request.Request(url, headers={"User-Agent": "woof-crtm-install"})
+    with urllib.request.urlopen(request, timeout=120) as response, \
+            tarfile.open(fileobj=response, mode="r|gz") as archive:
+        for member in archive:
+            name = wanted.get(member.name)
+            if name is None or not member.isfile():
+                continue
+            data = archive.extractfile(member).read()
+            (dest / name).write_bytes(data)
+            found[name] = hashlib.sha256(data).hexdigest()
+            if len(found) == len(wanted):
+                break
+    missing = sorted(set(wanted.values()) - set(found))
+    if missing:
+        raise CrtmBuildError(f"{url} lacks {missing}")
+    return found
+
+
+def _otool(flag: str, path: Path) -> list[str]:
+    return subprocess.run(["otool", flag, str(path)], capture_output=True, text=True, check=True).stdout.splitlines()
+
+
+def vendor_runtime(library: Path, prefix: Path | None) -> list[str]:
+    """Copy the non-system shared libraries the library needs beside it, so it loads without the build env.
+
+    The compiler runtime and netCDF-Fortran come from a ``pixi exec`` cache that can be cleared;
+    after this the library resolves them from its own directory.  System-installed ones are left alone.
+    """
+
+    out = library.parent
+    copied: list[str] = []
+    if sys.platform == "darwin":
+        lines = _otool("-l", library)
+        rpaths = [lines[i + 2].split()[1] for i, line in enumerate(lines)
+                  if line.strip() == "cmd LC_RPATH"]
+        search = [Path(r) for r in rpaths if not r.startswith("@")]
+        queue = [library]
+        while queue:
+            current = queue.pop()
+            for line in _otool("-L", current)[1:]:
+                dep = line.strip().split(" (")[0]
+                if not dep.startswith("@rpath/"):
+                    continue
+                name = dep[len("@rpath/"):]
+                if name == library.name or (out / name).exists():
+                    continue
+                source = next((d / name for d in [*search, current.parent] if (d / name).is_file()), None)
+                if source is None:
+                    raise CrtmBuildError(f"cannot find {name} to bundle (searched {[str(d) for d in search]})")
+                shutil.copy2(source.resolve(), out / name)
+                copied.append(name)
+                queue.append(out / name)
+        for rpath in rpaths:
+            subprocess.run(["install_name_tool", "-delete_rpath", rpath, str(library)], capture_output=True, check=True)
+        subprocess.run(["install_name_tool", "-add_rpath", "@loader_path", str(library)], capture_output=True, check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(library)], capture_output=True, check=False)
+    else:
+        if prefix is None or str(prefix) in ("/", "/usr", "/usr/local"):
+            return copied
+        env = dict(os.environ, LD_LIBRARY_PATH=f"{prefix}/lib:" + os.environ.get("LD_LIBRARY_PATH", ""))
+        listing = subprocess.run(["ldd", str(library)], capture_output=True, text=True, env=env, check=True).stdout
+        for line in listing.splitlines():
+            if "=>" not in line:
+                continue
+            path = Path(line.split("=>")[1].split("(")[0].strip())
+            if path.is_file() and str(path.resolve()).startswith(str(prefix.resolve()) + "/") \
+                    and not (out / path.name).exists():
+                shutil.copy2(path.resolve(), out / path.name)
+                copied.append(path.name)
+    return copied
+
+
+def _under_pixi(argv: list[str]) -> None:
+    """Re-run this command with netCDF-Fortran and gfortran from ``pixi exec`` when they are absent."""
+
+    if shutil.which("nf-config") or os.environ.get("WOOF_CRTM_IN_PIXI"):
+        return
+    pixi = shutil.which("pixi")
+    if pixi is None:
+        raise CrtmBuildError("netCDF-Fortran (nf-config) not found and no pixi to fetch it: install "
+                             "netcdf-fortran and gfortran (conda, apt install libnetcdff-dev gfortran, brew)")
+    package_root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ, WOOF_CRTM_IN_PIXI="1",
+               PYTHONPATH=os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH")) if p))
+    cmd = [pixi, "exec", "-s", "netcdf-fortran", "-s", "gfortran", "--", sys.executable, "-m",
+           "woof.rtm.crtm_build", *argv]
+    print("crtm_build: no netCDF-Fortran here; building under `pixi exec -s netcdf-fortran -s gfortran`")
+    os.execve(pixi, cmd, env)
+
+
+COMPLETE_MARKER = "install-complete.json"
+
+
+def _files_present(root: Path) -> bool:
+    return (root / "lib" / library_name()).is_file() and (root / "lib" / "build-receipt.json").is_file() \
+        and all((root / "coeffs" / n).is_file() for n in wanted_coefficients())
+
+
+def _layers(root: Path) -> int:
+    """The layer limit the installed library was built with (200 before the receipt recorded it)."""
+    try:
+        return int(json.loads((root / "lib" / "build-receipt.json").read_text()).get("max_n_layers", 200))
+    except (OSError, ValueError):
+        return 0
+
+
+def installed(root: Path | None = None) -> bool:
+    """True once a current install passed its load check (the marker is written only after it)."""
+    root = Path(root) if root else default_root()
+    return (_files_present(root) and (root / COMPLETE_MARKER).is_file()
+            and _layers(root) >= MAX_N_LAYERS)
+
+
+def _validate(root: Path) -> None:
+    """A library that does not load is an install failure, not a later surprise."""
+    import ctypes
+
+    try:
+        ctypes.CDLL(str(root / "lib" / library_name()))
+    except OSError as error:
+        raise CrtmBuildError(f"the built library does not load: {error}") from error
+
+
+def _reuse_coefficients(root: Path, dest: Path) -> dict | None:
+    """The installed coefficients copied to ``dest`` when the receipt vouches for every wanted file
+    (same package URL, same sha256); None when any is missing or differs."""
+    try:
+        old = json.loads((root / "lib" / "build-receipt.json").read_text())
+    except (OSError, ValueError):
+        return None
+    sums = old.get("coefficients_sha256") or {}
+    if old.get("coefficient_url") != COEFFICIENT_URL or set(sums) != set(wanted_coefficients()):
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, digest in sums.items():
+        src = root / "coeffs" / name
+        if not src.is_file() or hashlib.sha256(src.read_bytes()).hexdigest() != digest:
+            return None
+        shutil.copy2(src, dest / name)
+    print(f"crtm_build: reusing the installed coefficients ({len(sums)} files, sha256 verified)")
+    return dict(sums)
+
+
+def _mark_complete(root: Path, receipt: dict) -> dict:
+    (root / COMPLETE_MARKER).write_text(json.dumps({"library_sha256": receipt.get("library_sha256")}) + "\n")
+    return receipt
+
+
+def install(root: Path | None = None, *, force: bool = False, jobs: int = 4, fc: str | None = None) -> dict:
+    """Clone the pinned CC0 tag, build the library, bundle its runtime, fetch the coefficients, write the receipt.
+
+    The build happens in a staging directory beside the install and replaces
+    ``lib/`` and ``coeffs/`` only after the library loads, so a failed
+    ``--force`` rebuild leaves a working install in place.  Files from an
+    earlier install that never reached the completion marker are checked
+    again rather than trusted.
+    """
+
+    root = (Path(root) if root else default_root()).resolve()
+    if not force and _files_present(root):
+        receipt = json.loads((root / "lib" / "build-receipt.json").read_text())
+        if installed(root):
+            return receipt
+        if _layers(root) < MAX_N_LAYERS:
+            print(f"crtm_build: the installed library allows {_layers(root)} layers, "
+                  f"this build {MAX_N_LAYERS}; rebuilding")
+        else:
+            try:
+                _validate(root)
+                return _mark_complete(root, receipt)
+            except CrtmBuildError as error:
+                print(f"crtm_build: the existing install is incomplete ({error}); rebuilding")
+    if shutil.which("git") is None:
+        raise CrtmBuildError("git not found (the install clones " + CRTM_REPO + ")")
+    stage = root / "_staging"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    try:
+        work = stage / "_build"
+        work.mkdir()
+        run = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", CRTM_TAG, CRTM_REPO,
+                              str(work / "src")], capture_output=True, text=True)
+        if run.returncode:
+            raise CrtmBuildError(f"git clone of {CRTM_REPO} {CRTM_TAG} failed\n{run.stderr[-1000:]}")
+        lib_dir = stage / "lib"
+        receipt = build(work / "src", lib_dir, fc=fc, jobs=jobs)
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(lib_dir / "obj", ignore_errors=True)
+        nf = shutil.which("nf-config")
+        prefix = Path(nf).resolve().parent.parent if nf else None
+        library = lib_dir / library_name()
+        bundled = vendor_runtime(library, prefix)
+        coefficients = _reuse_coefficients(root, stage / "coeffs")
+        if coefficients is None:
+            print(f"crtm_build: fetching CRTM coefficients (one streaming read of {COEFFICIENT_URL}, about 4.5 GB)")
+            coefficients = fetch_coefficients(stage / "coeffs")
+        receipt.update(source=f"{CRTM_REPO} {CRTM_TAG}",
+                       library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
+                       bundled_runtime=sorted(bundled), coefficient_url=COEFFICIENT_URL,
+                       coefficients_sha256=coefficients, sensors=list(SENSORS))
+        (lib_dir / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        _validate(stage)
+        # the library's rpath is relative (@loader_path / $ORIGIN), so the validated tree moves as is
+        (root / COMPLETE_MARKER).unlink(missing_ok=True)
+        for name in ("lib", "coeffs"):
+            old = root / f"{name}.old"
+            shutil.rmtree(old, ignore_errors=True)
+            if (root / name).exists():
+                (root / name).rename(old)
+            (stage / name).rename(root / name)
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return _mark_complete(root, receipt)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m woof.rtm.crtm_build", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--source", required=True, help="a JCSDA CRTM v2.4+ checkout (CC0)")
-    parser.add_argument("--out", required=True, help="directory for the library and its receipt")
+    parser.add_argument("--install", action="store_true",
+                        help=f"clone {CRTM_TAG}, build, fetch the sensors' coefficients into $WOOF_CRTM_HOME or ~/.woof/crtm")
+    parser.add_argument("--force", action="store_true", help="with --install: rebuild even if installed")
+    parser.add_argument("--source", help="a JCSDA CRTM v2.4+ checkout (CC0)")
+    parser.add_argument("--out", help="directory for the library and its receipt")
     parser.add_argument("--fc", default=None, help="Fortran compiler (default $FC or gfortran)")
     parser.add_argument("--jobs", type=int, default=4)
-    args = parser.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(raw)
     try:
+        if args.install:
+            if args.force or not installed():
+                _under_pixi(raw)  # a complete install needs no toolchain to report itself
+            receipt = install(force=args.force, jobs=args.jobs, fc=args.fc)
+            print(f"crtm_build: installed in {default_root()}")
+            print(json.dumps({k: receipt[k] for k in ("crtm_version", "library", "library_sha256")}, indent=2))
+            return 0
+        if not (args.source and args.out):
+            parser.error("give --install, or --source and --out")
         receipt = build(Path(args.source), Path(args.out), fc=args.fc, jobs=args.jobs)
     except CrtmBuildError as error:
         print(f"crtm_build: {error}", file=sys.stderr)
