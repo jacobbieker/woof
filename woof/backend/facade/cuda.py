@@ -606,6 +606,17 @@ class PinnedMemoryPointer:
         return self.ptr
 
 
+class PinnedMemory(PinnedMemoryPointer):
+    """``cupy.cuda.PinnedMemory(size, flags)``: a page-locked host block of
+    ``size`` bytes (hostAlloc; ``flags`` as CuPy's, unused: the block is
+    unified memory the GPU reads either way), held as long as the object.
+    The regional adjoint's host checkpoints (``woof.ad.regional.cases``'
+    ``_PinnedSlab``) stage the model state through one."""
+
+    def __init__(self, size, flags=0):
+        super().__init__(size)
+
+
 def alloc(size):
     """``cupy.cuda.alloc``: a fresh device allocation of ``size`` bytes from
     the pool, untyped (an ndarray over it with ``memptr=`` takes its dtype),
