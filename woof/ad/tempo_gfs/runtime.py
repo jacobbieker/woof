@@ -37,6 +37,15 @@ OUT_SURFACE = ("rain_precip", "ice_liquid_equiv_precip", "snow_liquid_equiv_prec
                "graupel_liquid_equiv_precip", "frz_rain_precip", "frozen_fraction")
 AD_BLOCK = 32
 AD_SWEEP_BLOCK = 32
+#: Threads per block of the record launches (tempo_gfs_ad_record, tempo_gfs_ad_radii_record): one column per warp.
+#: A ptxas code-generation bug (NVRTC 12.9 and 13.4.92, driver JIT 620.70; ptxas -O1..-O3, -O0 clean), not undefined
+#: behaviour in the twin: on sm_86 the kernel faulted (illegal address) when a warp's columns diverged.  It copies the
+#: stack pointer to a uniform register (R2UR UR16, R1), tempo_main_column keeps &ktop_sedi there across the divergent
+#: tempo_any(l_qc) scan, and cloud_fallspeed reloads UR16 (ULDC.64 UR16, c[0x0][0x118]); a lane that reaches the
+#: callee first clobbers the address a lane still scanning then passes, so *ktop_sedi = 1 writes local 0x..00000c.
+#: Repro and SASS check: tools/ad_tempo_gfs/record_divergence_repro.py (two synthetic columns); rerun it on a new
+#: toolchain before raising this.  The kernel is still compiled for AD_BLOCK (its __launch_bounds__ and shared state).
+AD_RECORD_BLOCK = 1
 
 _TAPE = np.dtype([
     ("tag", "<u8"), ("b_buf", "<u8"), ("p_buf", "<u8"),
@@ -246,13 +255,14 @@ class TempoGfsTwin:
         ctx["global_inverse_dt"] = 1.0
         return self.record(fields, ctx, cols, _radii_land=cp.ascontiguousarray(land, dtype=cp.float32), **kw)
 
-    def _launch_record(self, grid, ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg, land):
+    def _launch_record(self, ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg, land):
+        grid = ((n + AD_RECORD_BLOCK - 1) // AD_RECORD_BLOCK,)
         if land is None:
-            self._kern_record(grid, (AD_BLOCK,), (
+            self._kern_record(grid, (AD_RECORD_BLOCK,), (
                 self.rt.blob, ctx, np.int32(nz), np.int32(ncol_total), ptrs, cols, np.int32(n),
                 states, work, yout, oidx, xp_arg))
         else:
-            self._kern_radii(grid, (AD_BLOCK,), (
+            self._kern_radii(grid, (AD_RECORD_BLOCK,), (
                 self.rt.blob, ctx, np.int32(nz), np.int32(ncol_total), ptrs, land, cols, np.int32(n),
                 states, work, yout, oidx, xp_arg))
 
@@ -283,7 +293,6 @@ class TempoGfsTwin:
         yout = cp.empty((nout, n), dtype=cp.float64)
         oidx = cp.empty((nout, n), dtype=cp.int32)
         counts = cp.zeros((n, 6), dtype=cp.int32)
-        grid = ((n + AD_BLOCK - 1) // AD_BLOCK,)
         xp_arg = xpert if xpert is not None else np.uint64(0)
         want_br = bool(log_branches or (replay is not None))
 
@@ -304,7 +313,7 @@ class TempoGfsTwin:
                     count=counts.data.ptr, T=n, nin=nin, log_br=0,
                     slab_ops=ops0, slab_b=nb0, slab_p=np0,
                 )
-                self._launch_record(grid, ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
+                self._launch_record(ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
                                     _radii_land)
                 ovf_any = int(counts[:, 3].max().item()) if n > 0 else 0
                 if ovf_any == 0:
@@ -347,7 +356,7 @@ class TempoGfsTwin:
             if replay is None:
                 states, work = self._ensure_work(n)
                 self._set_tape(count=counts.data.ptr, T=n, nin=nin, log_br=int(want_br))
-                self._launch_record(grid, ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
+                self._launch_record(ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
                                     _radii_land)
                 N_dev = counts[:, 0].astype(cp.int64)
                 n_ops_dev = cp.maximum(N_dev - (nin + 1), 0)
@@ -363,7 +372,7 @@ class TempoGfsTwin:
                 self._set_tape(count=counts.data.ptr, br=br_tmp.data.ptr, il=il_tmp.data.ptr,
                                rbr=replay["br"].data.ptr, ril=replay["il"].data.ptr,
                                T=n, bcap=bcap + 32, icap=icap + 1, nin=nin, log_br=1)
-                self._launch_record(grid, ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
+                self._launch_record(ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
                                     _radii_land)
                 if not keep:
                     cnt = counts.get()
@@ -409,7 +418,7 @@ class TempoGfsTwin:
                 T=n, bcap=(bcap + 32) if want_br else 0, icap=(icap + 1) if want_br else 0,
                 nin=nin, log_br=int(want_br),
             )
-            self._launch_record(grid, ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
+            self._launch_record(ctx, nz, ncol_total, ptrs, cols, n, states, work, yout, oidx, xp_arg,
                                 _radii_land)
 
         if prune and tot_ops > 0:
