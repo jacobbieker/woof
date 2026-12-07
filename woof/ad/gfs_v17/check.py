@@ -313,14 +313,18 @@ def _measured_rounding(sizes, per_size):
     return cen, one
 
 
-def _on_switch(h, dp, dm, h2, dp2, dm2, rd):
+def _on_switch(h, dp, dm, h2, dp2, dm2, rd, rel=0.0):
     """Where the forward is not smooth at x along the direction: the second difference dp - dm (one-sided differences
     y(x + h v) - y(x) and y(x) - y(x - h v)) does not scale as h^2 from ``h`` to ``h2`` (a kink makes it scale as h, a
     jump keeps it).  It sums four differences, two with weight 1 and two with weight q = (h2/h)^2, so rounding ``rd`` a
-    difference moves it by at most (2 + 2 q) rd; a switch is a second difference beyond twice that."""
-    import cupy as cp
+    difference moves it by at most (2 + 2 q) rd; a switch is a second difference beyond twice that.  ``rel`` (default
+    0) adds ``rel`` times the larger of the two scaled second differences: the smooth forward's own O(h^2) departure
+    from the h^2 scaling at the coarse sizes (a kink's is of the order of the second difference itself, as the sizes
+    are a decade apart)."""
+    cp = _xp(dp)
     q = (h2 / h) ** 2
-    return cp.abs((dp2 - dm2) - q * (dp - dm)) > 4 * rd
+    a, b = dp2 - dm2, q * (dp - dm)
+    return cp.abs(a - b) > 4 * rd + rel * cp.maximum(cp.abs(a), cp.abs(b))
 
 
 def _explained(t, h, dp, dm, h2, dp2, dm2, h3, nxt, rd, at_zero=None):
@@ -687,17 +691,25 @@ def central_rounding(sizes, fd, ymag) -> dict:
     return {h_: cp.maximum(64 * EPS * ymag[h_], 0.5 * rnd) for h_ in sizes}
 
 
-def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> dict:
+def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None, forward_mask=False, sides=None) -> dict:
     """The pair's centred-difference estimate under :func:`credible_deviations`, for a gate that reads the tangent
     ``t`` against centred differences at ``sizes`` (any order) and takes the size closest to 1: the same rule as
     :func:`slot_gates` and :func:`step_gates`, so a size is believed no closer to 1 than the finer sizes let it be
     (see :func:`credible_deviations`).  ``fd[h]`` is the centred difference divided by 2h, ``ymag[h]`` is
     max(|y+|, |y-|), both shaped like ``t`` (column last).  Optional: ``good[h]``, the words the size's ratio reads
     (booleans like ``t``; default every word), ``resolved[h]`` (default: the tangent's norm over 1e6 times the
-    rounding eps ||ymag|| / h), ``rq[h]``, the rounding of y+ - y- word by word (default :func:`central_rounding`).
+    rounding eps ||ymag|| / h), ``rq[h]``, the rounding of y+ - y- word by word (default :func:`central_rounding`),
+    ``forward_mask`` (default False): each size's ratio reads only the words where :func:`_smooth_steps` shows the
+    forward crosses no switch within that size's step (the forward alone: the tangent never moves the mask), for a
+    gate whose forward has a kink the tangent knows nothing of (a ``max(x, 0)`` at x = 0), and, where ``sides[h]``
+    gives the one-sided differences (y(x + h v) - y(x), y(x) - y(x - h v)) at each size, also off the words where
+    :func:`_on_switch` finds the second difference not scaling as h^2 between the size and a neighbouring one: a
+    constant offset (a kink crossed by every size, the centred difference reading half the slope jump at all of
+    them) is invisible to the centred differences' own scaling in :func:`_smooth_steps`, the one-sided ones show it.
 
     Returns ``{"dev", "h", "estimate"}`` of the estimate read, ``dev`` None where no resolved size is left, and
-    ``unchecked_on_switches`` True where a resolved size was left unchecked by the forward's switch masks (such a
+    ``unchecked_on_switches`` True where a resolved size was left unchecked by the forward's switch masks (or, with
+    ``forward_mask``, read nothing because they took every word the tangent has) (such a
     pair is not below rounding: a gate that accepts pairs pointwise must not accept it).  ``ratios`` maps each size
     to its off-switch ratio."""
     xp = _xp(t)
@@ -709,9 +721,23 @@ def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> d
         return out
     rq = central_rounding(hs, fd, ymag) if rq is None else rq
     smooth = dict(zip(hs, _smooth_steps(hs, [fd[h_] for h_ in hs], [rq[h_] for h_ in hs])))
+    if forward_mask and sides is not None and len(hs) > 1:
+        # a word is a switch at a size when its second difference mis-scales against either neighbouring size (the
+        # larger one's rounding bounds the check, as _on_switch's rounding is that of its first size)
+        # (folded into ``smooth_over_span``, so that a finer size is read on a coarser one's words only off the kink
+        # too, and an estimate whose every finer check lies on one reads as unchecked)
+        for i, h in enumerate(hs):
+            kink = xp.zeros(_cols(sides[h][0]).shape, bool)
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(hs):
+                    hb, hl = (hs[j], h) if hs[j] > h else (h, hs[j])
+                    kink |= _cols(_on_switch(hb, *sides[hb], hl, *sides[hl], _cols(rq[hb]) / 8, rel=0.5))
+            smooth[h] = ~kink if smooth[h] is None else smooth[h] & ~kink
     ests = []
     for h in hs:
         gd = xp.ones(tc.shape, bool) if good is None or good[h] is None else _cols(good[h])
+        if forward_mask and smooth[h] is not None:
+            gd = gd & smooth[h]
         tg = tc * gd
         tgg = float(xp.sum(tg * tg))
         r = float(xp.sum(_cols(fd[h]) * gd * tg)) / tgg if tgg > 0 else None
@@ -721,12 +747,15 @@ def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> d
             res = tt ** 0.5 > 1e6 * noise
         else:
             res = resolved[h]
+        if forward_mask and res and r is None:
+            # the forward's masks took every word the tangent has from a size that resolves it: nothing was read
+            out["unchecked_on_switches"] = True
         ests.append({"val": _cols(fd[h]), "nz": _cols(rq[h]) / h, "good": gd, "r": r, "resolved": bool(res), "h": h,
                      "span": h, "smooth_over_span": smooth[h], "estimate": "central", "ent": {}})
     got = _credible_best(t, ests)
     if got is not None:
         out.update(dev=got[0], h=got[1]["h"], estimate=got[1]["estimate"])
-    out["unchecked_on_switches"] = any(e.get("unchecked_on_switches") for e in ests)
+    out["unchecked_on_switches"] = out["unchecked_on_switches"] or any(e.get("unchecked_on_switches") for e in ests)
     return out
 
 
