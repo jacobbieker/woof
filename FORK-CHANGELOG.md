@@ -30,6 +30,16 @@ releases and is kept as upstream wrote it.
     leg of a cycle is heated from its own windows. A window receipt with
     `cone_filled: true` skips the door's cone fill (GSI's order for a
     lightning-only field).
+- CRTM setup is one command: `python -m woof.rtm.crtm_build --install`
+  clones the pinned CC0 tag `v2.4.1-jedi.2`, builds `libwoof_crtm` (under
+  `pixi exec` when there is no netCDF-Fortran, with its runtime libraries
+  copied beside it), streams CRTM's coefficient package from SSEC keeping only
+  the imager sensors' files, and writes a receipt, all into
+  `$WOOF_CRTM_HOME` or `~/.woof/crtm`. `ClearSkyOperator` and
+  `woof var --radiance-scene` find it with no environment variables;
+  `WOOF_CRTM_LIB`/`WOOF_CRTM_COEFFS` still override. Not bundled in the
+  wheel: it would need netCDF-Fortran and gfortran runtimes per platform, and
+  the coefficient package carries no licence file.
 - Carries upstream WOOF 1.2.2 (1.2.0, then 1.2.1 and 1.2.2 on top; gpuwm
   3.0.10, gpuwm-hex 0.7.3). The fork's schedule runner wraps its callbacks with upstream's
   opt-in step timer (`WOOF_STEP_TIMING`); YSU takes upstream's `out`
