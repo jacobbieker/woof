@@ -8,6 +8,7 @@ rrtmgp_sw_main, rrtmgp_lw_main, GFS_radiation_post (RRTMGP branch) and dcyc2t3
 (tools/gfs_radiation_reference rebuilds it).
 """
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -53,7 +54,15 @@ def test_time_scalars_are_the_fortrans():
     solc0 = gr.solar_constant_noaa(gr._pinned(d, "solarconstant_noaa_an.txt"), jdate8[0])
     r1, sdec, cdec, slag = gr.solar_position(jdate8)
     assert solc0 / (r1 * r1) == float(o["ref_solcon"])
-    assert (sdec, cdec, slag) == (float(o["ref_sdec"]), float(o["ref_cdec"]), float(o["ref_slag"]))
+    ref = (float(o["ref_sdec"]), float(o["ref_cdec"]), float(o["ref_slag"]))
+    if sys.platform.startswith("linux"):
+        assert (sdec, cdec, slag) == ref
+    else:
+        # The oracle's words are gfortran + glibc's; macOS's sin/tan/atan/asin differ by an ULP, and slag (a small
+        # difference of angles near 1e-2) carries the cancellation: 256 binary64 ULP, 4e-16 absolute.  Still the
+        # same value in the binary32 the kernels consume.
+        assert np.allclose((sdec, cdec, slag), ref, rtol=0.0, atol=1e-15)
+        assert np.array_equal(np.float32((sdec, cdec, slag)), np.float32(ref))
     ipseed, ipsd0 = gr.mcica_ipseed(float(o["sec"]), idate4)
     assert ipsd0 == int(o["ref_ipsd0"])
     assert math.fmod(float(o["sec"]) / 3600.0 + idate4[0], 24.0) == float(o["ref_solhr"])

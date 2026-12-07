@@ -36,14 +36,27 @@ def test_gfs_radiation_fast_rejects_strict_numerics(monkeypatch):
         grf.GfsRadiationFast(55, precision="single")
 
 
+def _fake_cupy_free_bytes(monkeypatch, free_b):
+    """``cupy`` whose memGetInfo reports ``free_b`` free bytes: the width choice reads the device's free memory,
+    which is the host's unified memory on Metal and the card's VRAM on CUDA, so the test pins it."""
+    rt = types.SimpleNamespace(memGetInfo=lambda: (free_b, 2 * free_b))
+    monkeypatch.setitem(__import__("sys").modules, "cupy", types.SimpleNamespace(cuda=types.SimpleNamespace(runtime=rt)))
+
+
 def test_v2_chunk_width_and_graph_switches(monkeypatch):
     monkeypatch.delenv("WOOF_RRTMGP_V2_CHUNK", raising=False)
     monkeypatch.delenv("WOOF_RRTMGP_V2_GRAPH", raising=False)
+    _fake_cupy_free_bytes(monkeypatch, 24 * 1024**3)
     assert grf._v2_chunk_width(327681, 55) == 16384
     assert grf._v2_chunk_width(655361, 55) == 16384
     assert grf._v2_chunk_width(163842, 127) == 8192
     assert grf._v2_chunk_width(512, 55) == 512
     assert grf._v2_graph_enabled() is True
+
+    _fake_cupy_free_bytes(monkeypatch, 64 * 1024**3)
+    assert grf._v2_chunk_width(327681, 55) == 81920
+    assert grf._v2_chunk_width(163842, 127) == 8192
+    assert grf._v2_chunk_width(512, 55) == 512
 
     monkeypatch.setenv("WOOF_RRTMGP_V2_CHUNK", "24576")
     assert grf._v2_chunk_width(327681, 55) == 24576
