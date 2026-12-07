@@ -271,7 +271,7 @@ def every_pair_in_higher_precision(t, fd_coarse, fd_fine, sides, tie_columns, fl
     return j
 
 
-def _measured_rounding(sizes, per_size):
+def _measured_rounding(sizes, per_size, hit=None):
     """The forward's own rounding, per word, MEASURED over the three smallest sizes (the tangent is never read, so a
     wrong tangent cannot raise it), as two numbers:
 
@@ -284,7 +284,13 @@ def _measured_rounding(sizes, per_size):
       intercept a, a kink or a smooth slope is b) and what the fit leaves is rounding.  It is the rounding the
       switch test (_explained) allows, so a jump at x does not hide its own switch.
 
-    Both are capped at 2^20 eps |y| a word: a larger departure is never called rounding."""
+    Both are capped at 2^20 eps |y| a word: a larger departure is never called rounding.
+
+    ``hit`` (size -> words, from :func:`forward_switch_hits`) names the words where the forward alone shows a size
+    crosses a switch.  The ``central`` part leaves those sizes out (their difference is the switch's, not rounding,
+    and the |y| of the far side of a jump sets the cap): THE BREAKAGE THIS PREVENTS: a band the forward jumps by 1
+    in at the smallest size lifted this word's allowance to 2^20 eps * 1 / h at every size, so a tangent wrong by
+    1e-5 on a word of |y| = 1e-5 read as rounding and the pair passed pointwise."""
     import cupy as cp
     if len(sizes) < 3:
         return 0.0, 0.0
@@ -295,9 +301,25 @@ def _measured_rounding(sizes, per_size):
     cap = 2.0 ** 20 * EPS * ymax
     ref = cp.median(cp.stack([per_size[h][0] for h in hs]), axis=0)
     cen = None
-    for h in hs:
-        r = cp.abs(2 * h * per_size[h][0] - 2 * h * ref)
-        cen = r if cen is None else cp.maximum(cen, r)
+    if hit is None:
+        for h in hs:
+            r = cp.abs(2 * h * per_size[h][0] - 2 * h * ref)
+            cen = r if cen is None else cp.maximum(cen, r)
+    else:
+        # only the sizes that cross no switch: the median, the departure and |y| of those alone (a word with fewer
+        # than two such sizes has no measured rounding of its own: eps |y| allowances only)
+        fdk = cp.stack([cp.where(hit[h], cp.nan, per_size[h][0]) for h in hs])
+        nok = cp.sum(~cp.stack([hit[h] for h in hs]), axis=0)
+        with np.errstate(all="ignore"):
+            refk = cp.nanmedian(fdk, axis=0)
+        ymk = None
+        for h in hs:
+            y_ = cp.where(hit[h], 0.0, per_size[h][4])
+            ymk = y_ if ymk is None else cp.maximum(ymk, y_)
+        cap = 2.0 ** 20 * EPS * ymk
+        for h in hs:
+            r = cp.where(hit[h] | (nok < 2), 0.0, cp.abs(2 * h * per_size[h][0] - 2 * h * refk))
+            cen = r if cen is None else cp.maximum(cen, r)
     hbar = sum(hs) / 3.0
     shh = sum((h - hbar) ** 2 for h in hs)
     one = None
@@ -311,6 +333,23 @@ def _measured_rounding(sizes, per_size):
     cen = cp.minimum(cp.where(cp.isfinite(cen), cen, 0.0), cap)
     one = cp.minimum(cp.where(cp.isfinite(one), one, 0.0), cap)
     return cen, one
+
+
+def forward_switch_hits(sizes, per_size) -> dict:
+    """Per size, the words where the forward alone shows that size crosses a switch: the one-sided second difference
+    dp - dm does not scale as h^2 against a neighbouring size (:func:`_on_switch`, the larger size's 8 eps |y|
+    rounding).  ``per_size[h]`` is slot_gates' tuple (the centred difference, |y|, dp, dm, the three values' |y|, ...).
+    The tangent is never read."""
+    import cupy as cp
+    hs = sorted(sizes, reverse=True)
+    out = {h: None for h in hs}
+    for hb, hl in zip(hs, hs[1:]):
+        b, l = per_size[hb], per_size[hl]
+        rd = 8 * EPS * cp.maximum(b[4], l[4])
+        on = _on_switch(hb, b[2], b[3], hl, l[2], l[3], rd)
+        for h_ in (hb, hl):
+            out[h_] = on if out[h_] is None else out[h_] | on
+    return out
 
 
 def _on_switch(h, dp, dm, h2, dp2, dm2, rd):
@@ -925,7 +964,8 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     res["pairs"].append(row)
                     continue
             done = [h for h in sizes if h in fds]
-            rnd, rnd1 = _measured_rounding(done, {h: fds[h][o] for h in done})
+            hits = forward_switch_hits(done, {h: fds[h][o] for h in done}) if len(done) > 1 else None
+            rnd, rnd1 = _measured_rounding(done, {h: fds[h][o] for h in done}, hits)
             at_zero = cp.any(_cols(x == 0), axis=0)
             tie = _ties(x)
             wrong = None                                 # words where the tangent is wrong (see _wrong_words)
