@@ -337,15 +337,17 @@ def _measured_rounding(sizes, per_size, hit=None):
 
 def forward_switch_hits(sizes, per_size) -> dict:
     """Per size, the words where the forward alone shows that size crosses a switch: the one-sided second difference
-    dp - dm does not scale as h^2 against a neighbouring size (:func:`_on_switch`, the larger size's 8 eps |y|
-    rounding).  ``per_size[h]`` is slot_gates' tuple (the centred difference, |y|, dp, dm, the three values' |y|, ...).
-    The tangent is never read."""
+    dp - dm does not scale as h^2 against a neighbouring size by more than 2^20 eps |y|, the most any measured
+    rounding is allowed to be (:func:`_measured_rounding`: a jump under that reads as rounding, one above it is a
+    switch; a forward that iterates carries noise of many ulps in its differences, all of it under the cap).
+    ``per_size[h]`` is slot_gates' tuple (the centred difference, |y|, dp, dm, the three values' |y|, ...).  The
+    tangent is never read."""
     import cupy as cp
     hs = sorted(sizes, reverse=True)
     out = {h: None for h in hs}
     for hb, hl in zip(hs, hs[1:]):
         b, l = per_size[hb], per_size[hl]
-        rd = 8 * EPS * cp.maximum(b[4], l[4])
+        rd = 2.0 ** 20 * EPS * cp.maximum(b[4], l[4])
         on = _on_switch(hb, b[2], b[3], hl, l[2], l[3], rd, rel=0.5)
         for h_ in (hb, hl):
             out[h_] = on if out[h_] is None else out[h_] | on
@@ -972,8 +974,12 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     res["pairs"].append(row)
                     continue
             done = [h for h in sizes if h in fds]
+            rnd, rnd1 = _measured_rounding(done, {h: fds[h][o] for h in done})
+            # the sizes where the forward alone shows a jump above the largest rounding ever measured (a band the
+            # step lands in): a size that crossed one is a switch, not rounding, and must not set the allowance of
+            # the others (rnd_t: the measured rounding of the sizes that crossed none)
             hits = forward_switch_hits(done, {h: fds[h][o] for h in done}) if len(done) > 1 else None
-            rnd, rnd1 = _measured_rounding(done, {h: fds[h][o] for h in done}, hits)
+            rnd_t = rnd if hits is None else _measured_rounding(done, {h: fds[h][o] for h in done}, hits)[0]
             at_zero = cp.any(_cols(x == 0), axis=0)
             tie = _ties(x)
             wrong = None                                 # words where the tangent is wrong (see _wrong_words)
@@ -1083,6 +1089,9 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                        "switch_points": npts, "switch_points_unexplained": nun, "resolved": bool(resolved),
                        "noise_over_tl": noise / max(tt ** 0.5, 1e-300), "resolved_off_switch": bool(resolved_off),
                        "noise_over_tl_off_switch": noise_off / max(tgg ** 0.5, 1e-300)}
+                # every word within the rounding allowance that the sizes crossing no jump measure (rnd_t)
+                ent["within_tight"] = bool(cp.all(cp.abs(fd - t) <= 1e-6 * cp.maximum(cp.abs(fd), cp.abs(t))
+                                                  + cp.maximum(64 * EPS * ymag, 2 * rnd_t) / h + 1e-300))
                 if examples:
                     ent["unexplained_examples"] = examples
                 rq = rqs[k]
@@ -1246,12 +1255,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
             elif any(not e.get("both_zero") for e in row["by_size"]):
                 # never resolved off the switch points: the tangent is below binary64 FD's rounding at every size,
                 # or every point that moves sits on a switch.  Judged pointwise: at some size TL and FD are both
-                # exactly zero, or every word agrees within rounding (no point differs).  A size where the words that
-                # differ are "explained as a switch" is no evidence for the tangent: a switch the neighbouring size
-                # crosses explains the difference of a size that crosses none (a tangent wrong by 1e-5 passed on one
-                # word whose 1e-4 and 1e-7 steps landed in jump bands: the 1e-5 size read as "on a switch" beside
-                # them), so such a size neither passes the pair nor fails it.  A pair that only switch-explained sizes
-                # would pass goes on to the one-sided test of a zero tangent and to higher precision, as any other.
+                # exactly zero, or every point where they differ is explained as a switch (counted above).
                 # unless some size resolved the tangent and only the switch masks kept the finer sizes from
                 # checking it (credible_deviations): that pair is not below rounding, and a pointwise match within
                 # rounding would accept a tangent wrong by more than the bar (only higher precision may judge it)
@@ -1259,8 +1263,23 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 row["rounding_limited"] = not unchecked
                 if unchecked:
                     row["resolved_but_unchecked_on_switches"] = True
+                # THE BREAKAGE THIS PREVENTS: a tangent wrong by 1e-5 passed here on 20 of 32 directions at one word and
+                # 3 of 32 at four (|y| ~ 0 beside jump bands that two of the sizes land in).  Two leaks: (1) a size
+                # "agreed within rounding" on an allowance that a band-hit size had lifted to 2^20 eps * 1 / h
+                # (rnd_t leaves the sizes that crossed a jump out of the measure; ``within_tight``); (2) a size whose
+                # differing words were all "explained as a switch" (a switch the neighbouring size crosses explains
+                # a size that crosses none) passed the pair though the sizes that cross no band read the error.  Such an
+                # explained size passes the pair only while no size but the smallest (which has no neighbour to explain
+                # it) that resolves the pair (its rounding under the tangent) has a quarter or more of its switch
+                # points unexplained
+                contradicted = any(e.get("resolved")
+                                   and e.get("switch_points_unexplained", 0) >= 0.25 * max(e.get("switch_points", 0), 1)
+                                   and e.get("switch_points_unexplained", 0) > 0 for e in row["by_size"][:-1])
                 row["pointwise_within_rounding"] = not unchecked and any(
-                    e.get("both_zero") or e.get("switch_points", 0) == 0 for e in row["by_size"])
+                    e.get("both_zero")
+                    or (e.get("switch_points", 0) == 0 and e.get("within_tight", True))
+                    or (not contradicted and e.get("switch_points_unexplained", e.get("switch_points", 0)) == 0)
+                    for e in row["by_size"])
                 if not unchecked and not row["pointwise_within_rounding"] and o in next(iter(sides.values()), {}):
                     # the tangent is exactly zero: at a size where every word equals the centred or a one-sided
                     # difference, the words that equal only one side are on a switch at the trajectory, counted
