@@ -10197,7 +10197,7 @@
     },
     {
       "file": "woof/core/mynn471_gpu.py",
-      "line": 296,
+      "line": 297,
       "column": 11,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -10217,7 +10217,7 @@
     },
     {
       "file": "woof/core/mynn471_gpu.py",
-      "line": 466,
+      "line": 467,
       "column": 11,
       "surface": "package",
       "constructor": "cp.RawKernel",
