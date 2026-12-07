@@ -48,6 +48,18 @@ def check_f32_pins() -> dict:
     return man
 
 
+def _nvcc_version(nvcc: str) -> str:
+    """The `nvcc --version` banner (cached per path), the release line a cubin was built with."""
+    import subprocess
+    if nvcc not in _NVCC_VERSIONS:
+        r = subprocess.run([nvcc, "--version"], capture_output=True, text=True)
+        _NVCC_VERSIONS[nvcc] = r.stdout.strip() if r.returncode == 0 else f"unknown:{r.returncode}"
+    return _NVCC_VERSIONS[nvcc]
+
+
+_NVCC_VERSIONS: dict = {}
+
+
 def _compile_nvcc_cubin_path(src_path: str, defs: tuple, extra_opts: tuple = ()) -> str:
     """Compile with nvcc directly to cubin (fast, full -O3, cached in CUPY_CACHE_DIR) and return path."""
     import subprocess
@@ -67,6 +79,10 @@ def _compile_nvcc_cubin_path(src_path: str, defs: tuple, extra_opts: tuple = ())
     h.update(b"samf_df32_rev_v3:")
     h.update(arch.encode())
     h.update(repr((opt_lvl, defs, extra_opts)).encode())
+    # The nvcc release is part of the key: a toolkit change must not reuse a cubin another nvcc built.
+    from woof.cuda_toolkit import find_nvcc
+    nvcc = find_nvcc()
+    h.update((_nvcc_version(nvcc) if nvcc else "no-nvcc").encode())
     h.update(src_bytes)
     h.update(hdr_bytes)
     cubin_path = os.path.join(cache_dir, f"samf_f32_{h.hexdigest()[:24]}_{arch}.cubin")

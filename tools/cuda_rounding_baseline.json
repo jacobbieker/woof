@@ -5511,7 +5511,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/analytical/samf_ad_fast.py",
-    "sha256": "6ac8d44c7cc665a173519f3a8e40c7f8e264122896ccd90e3d187a22a7804cbf"
+    "sha256": "ea1b5a37e387736e6fb014fe7ce7585d88b51fcb37437fe2cb310553f4c17ad4"
    },
    {
     "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
@@ -5859,11 +5859,11 @@
    },
    {
     "file": "woof/core/mynn471_gpu.py",
-    "sha256": "b42a24fd23232c751e4a13cea2541bea4ee1b75fd5790c6663592fa82fa9aa7e"
+    "sha256": "8626cadd2c97025430ba608c288ba8b19f6d5fdfa645d9ee919d9bec3fe1c52e"
    },
    {
     "file": "woof/core/mynn480_gpu.py",
-    "sha256": "722628ef51619f46b7889fd9474233bc573d7a6f71825ba61d1748c0ecaffd10"
+    "sha256": "c7f29cc09271cbecb586331aee3a0228f290cd6681a49016cd36704aa5347270"
    },
    {
     "file": "woof/core/mynn_pbl_gpu.py",

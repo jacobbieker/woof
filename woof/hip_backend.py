@@ -475,7 +475,11 @@ def compiler_runtime_identity():
             return identity()
         hipcc, _ = toolchain_identity()
         compiler = os.environ.get('HIPCC_NVIDIA', hipcc)
-        nvcc = Path(os.environ.get('CUDA_PATH', os.environ.get('CUDA_HOME', '/usr/local/cuda'))) / 'bin/nvcc'
+        # The shared lookup (PATH, CUDA_HOME, CUDA_PATH, /usr/local/cuda, /opt/cuda) replaces the old
+        # CUDA_PATH-then-CUDA_HOME-then-/usr/local/cuda order, so the identity binds the same nvcc the
+        # other nvcc routes run; when none is found the old /usr/local/cuda path is still named.
+        from woof.cuda_toolkit import find_nvcc
+        nvcc = find_nvcc() or '/usr/local/cuda/bin/nvcc'
         return dict(nvidia_compiler_identity(str(nvcc)),
                     mode='hipcc-nvidia-aot', launcher=compiler)
     from woof.hiprtc import identity
