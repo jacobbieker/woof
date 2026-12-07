@@ -23,9 +23,8 @@ def _library():
     if active():
         library=compile_shared(source.read_text())
     else:
-        nvcc = shutil.which("nvcc")
-        if nvcc is None:
-            raise FileNotFoundError("nvcc is required for the surge device library")
+        from woof.cuda_toolkit import require_nvcc
+        nvcc = require_nvcc()
         identity = hashlib.sha256(source.read_bytes() + source.with_name("surge.cu").read_bytes()
                                   + subprocess.check_output([nvcc, "--version"])).hexdigest()[:20]
         cache = Path(os.environ.get("WOOF_SURGE_DEVICE_CACHE", os.environ.get(

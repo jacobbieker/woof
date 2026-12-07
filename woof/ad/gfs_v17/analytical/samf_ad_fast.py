@@ -50,7 +50,6 @@ def check_f32_pins() -> dict:
 
 def _compile_nvcc_cubin_path(src_path: str, defs: tuple, extra_opts: tuple = ()) -> str:
     """Compile with nvcc directly to cubin (fast, full -O3, cached in CUPY_CACHE_DIR) and return path."""
-    import shutil
     import subprocess
     import cupy as cp
 
@@ -74,7 +73,8 @@ def _compile_nvcc_cubin_path(src_path: str, defs: tuple, extra_opts: tuple = ())
     if os.path.exists(cubin_path):
         return cubin_path
 
-    nvcc = shutil.which("nvcc") or "/usr/local/cuda/bin/nvcc"
+    from woof.cuda_toolkit import require_nvcc
+    nvcc = require_nvcc()
     tmp_out = cubin_path + f".tmp.{os.getpid()}"
     cmd = [
         nvcc, "-x", "cu", "--cubin", f"-arch={arch}", "-std=c++17", opt_lvl,

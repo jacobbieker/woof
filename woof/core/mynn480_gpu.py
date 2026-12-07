@@ -147,8 +147,9 @@ def image(nz,device,exact):
     cache=Path(os.environ.get('XDG_CACHE_HOME',str(Path.home()/'.cache')))/'woof'/'mynn480'
     binary=prebuilt if prebuilt.exists() else cache/filename
     if not binary.exists():
-        nvcc=shutil.which('nvcc') or '/usr/local/cuda/bin/nvcc'
-        if not Path(nvcc).exists():
+        from woof.cuda_toolkit import find_nvcc
+        nvcc=find_nvcc()
+        if nvcc is None:
             # No shipped image and no nvcc (a pip install): compile through NVRTC.
             return _nvrtc_image(text,device,exact)
         cache.mkdir(parents=True,exist_ok=True)
