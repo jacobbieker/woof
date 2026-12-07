@@ -65,3 +65,10 @@ def test_unset_vars_are_not_listed(nowhere):
     with pytest.raises(ct.NvccNotFound) as e:
         ct.require_nvcc({"PATH": ""})
     assert len(e.value.tried) == 3
+
+
+def test_env_without_path_does_not_fall_back_to_the_process_path(nowhere, monkeypatch):
+    on_path = _fake(nowhere / "ambient")
+    monkeypatch.setenv("PATH", os.path.dirname(on_path))
+    assert ct.find_nvcc({}) is None
+    assert ct.find_nvcc() == on_path

@@ -49,7 +49,7 @@ def _search(env):
     tried = []
     for label, path in _candidates(env):
         if path is None:
-            hit = shutil.which("nvcc", path=env.get("PATH"))
+            hit = shutil.which("nvcc", path=env.get("PATH", ""))
             tried.append("PATH (" + (env.get("PATH") or "<unset>") + ")")
         else:
             hit = str(path) if path.is_file() and os.access(path, os.X_OK) else None
