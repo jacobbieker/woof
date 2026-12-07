@@ -26,3 +26,6 @@ separately. The messages name the missing field or undefined operation.
 Admission tests cover the expanded selector list. The newly admitted NSSL and
 Grell 3D combinations have not yet been run on a device against the WRF 4.6.1
 diagnostic, so no end-to-end parity is claimed for them.
+
+Observed lightning (MTG LI flashes or any flash CSV) is assimilated, not
+simulated, by a separate path: see [lightning-da.md](lightning-da.md).

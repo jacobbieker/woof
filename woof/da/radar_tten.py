@@ -127,7 +127,10 @@ What is deliberately not here
 No NumPy implementation and no host fallback: without a CUDA device the
 builder refuses.  A second implementation would be a second authority for
 the same numbers.  The lightning proxy (``convert_lghtn2ref``) is not
-ported because the tree has no lightning reader.
+ported: GSI's ``gsdcloud`` source is LGPL-3.0, so a port could only be an
+opt-in.  Lightning enters the default build through Fierro-style moisture
+nudging and pseudo-RH observations instead (:mod:`woof.da.lightning`,
+docs/lightning-da.md).
 """
 
 from __future__ import annotations

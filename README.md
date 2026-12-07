@@ -2401,6 +2401,20 @@ Notes on the 1.1.7 sync:
   radiances for initial conditions: Google's SatWeave mosaic and the native
   GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
   the LETKF first and into 3D-Var later. Default runs are not changed.
+- **Lightning and IR cloud analysis for storm-resolving cycles (experimental).**
+  `woof obs lightning` reads MTG LI L2 flashes (`LI-2-LFL` NetCDF) or a
+  flash CSV and grids them onto a WRF grid as flashes per 9 km² per 10 min.
+  `woof.da.lightning` turns the gridded rate into Fierro et al. (2012)
+  moisture nudging in the 0 to -20 C layer: a `QVAPOR` increment, or the
+  same target as pseudo-RH soundings written into a WRFDA `ob.ascii` for
+  `woof var`. `woof.da.satellite_cloud` is a clean-room IR-window cloud
+  analysis: it clears cloud the imager does not see and adds a cloud-top
+  layer where it sees a cold top the model lacks, after parallax correction.
+  `woof.da.tree_increments` writes WRF-named increments onto each member
+  of a nested tree checkpoint set, which `woof run --analysis` cannot do.
+  The thresholds are not calibrated and there is no scored case yet. GSI's
+  lightning-to-reflectivity proxy is LGPL-3.0 and is not ported
+  ([docs/lightning-da.md](docs/lightning-da.md)).
 - **SatWeave imager reader (opt-in; in progress).** `woof fetch satweave`
   subsets and caches Google's SatWeave geostationary mosaic (17 bands at
   0.1°, 2016 onward; CC BY 4.0, attribution kept in every provenance

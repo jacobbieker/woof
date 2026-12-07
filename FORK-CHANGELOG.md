@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Lightning and IR cloud analysis for storm-resolving cycles
+  (experimental, uncalibrated; docs/lightning-da.md):
+  - `woof obs lightning` grids MTG LI flashes or a flash CSV.
+  - `woof.da.lightning` adds Fierro (2012) moisture nudging and pseudo-RH
+    soundings for `woof var`.
+  - `woof.da.satellite_cloud` clears and builds cloud from an
+    IR-window scene, with parallax correction.
+  - `woof.da.tree_increments` writes WRF-named increments onto nested
+    tree checkpoints.
 - Carries upstream WOOF 1.2.2 (1.2.0, then 1.2.1 and 1.2.2 on top; gpuwm
   3.0.10, gpuwm-hex 0.7.3). The fork's schedule runner wraps its callbacks with upstream's
   opt-in step timer (`WOOF_STEP_TIMING`); YSU takes upstream's `out`

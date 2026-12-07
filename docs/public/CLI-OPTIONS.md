@@ -2595,6 +2595,20 @@ Takes no options of its own.
 
 Takes no options of its own.
 
+## `woof obs lightning`
+
+| option | what it does |
+|---|---|
+| `--aggregate` | sum over NxN-cell blocks and spread back (Fierro: a 9 km lightning grid on a 3 km nest is 3) |
+| `--end` | window end, UTC, exclusive |
+| `--flashes` | flash file or glob (LI-2-LFL .nc, or CSV); repeatable |
+| `--grid` | a wrfinput/wrfout/geo_em file giving the mass grid (XLAT, XLONG, DX, DY) |
+| `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
+| `--out` | _(the parser declares no help text for this option)_ |
+| `--reference-area-km2` | _(the parser declares no help text for this option)_ |
+| `--reference-seconds` | _(the parser declares no help text for this option)_ |
+| `--start` | window start, UTC (e.g. 2026-02-09T12:50Z) |
+
 ## `woof obs mrms`
 
 | argument | what it does |
