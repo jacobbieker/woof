@@ -466,7 +466,17 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   slot's verdicts on all 2048 columns are unchanged. The other gates that
   took the closest size (the hand-over, the drag pool, the radiation
   proof, the surface twins and the carried radiation step) now read their
-  pairs by the same rule; on the stand-in pool no verdict changed.
+  pairs by the same rule; on the stand-in pool no verdict changed. The
+  pointwise "below rounding" acceptance is tighter too: a band the forward
+  jumps in at one step size no longer lifts the rounding allowance of the
+  other sizes, and a size whose differing words are all "explained as a
+  switch" no longer passes a pair beside sizes that read the error. A
+  tangent wrong by 5e-6 or 1e-5 on one or four words beside jump bands
+  now fails for all 32 directions tried (it passed for 20 and 3 of 32).
+  Pairs whose tangent is under binary64's own rounding (no step size can
+  resolve a 1e-5 error) can still pass; only higher precision judges those.
+  The hand-over gate also masks its `max(qv, 0)` kink from the forward
+  alone (`scal:qv` read 1.9e-4, now 1e-11).
 
 Notes on the 1.1.7 sync:
 
