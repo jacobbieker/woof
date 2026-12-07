@@ -266,3 +266,7 @@ def test_mixing_ratios_are_floored_at_zero(tmp_path):
     assert clipped == {"qv": 23}
     assert (qv + inc["qv"] >= 0).all() and inc["qv"][0, 0, 0] == -5e-4
     assert (inc["u"] == 1).all()   # winds are not mixing ratios
+
+    bad = {"qv": np.full((2, 3, 4), -np.inf)}
+    assert floor_mixing_ratios(tmp_path / "rst.npz", bad) == {}
+    assert np.isneginf(bad["qv"]).all()   # left for the writer's non-finite refusal

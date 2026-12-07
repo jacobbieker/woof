@@ -115,7 +115,7 @@ def floor_mixing_ratios(src, inc: dict) -> dict:
             value = np.asarray(inc[name], dtype=np.float64)
             if value.shape != bg.shape:
                 continue   # the writer refuses the shape mismatch by name
-            low = value < -bg
+            low = np.isfinite(value) & (value < -bg)   # non-finite stays for the writer to refuse
             if low.any():
                 clipped[name] = int(low.sum())
                 inc[name] = np.where(low, -bg, value)
