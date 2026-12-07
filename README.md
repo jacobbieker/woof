@@ -265,9 +265,13 @@ were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
 says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
 configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
 `les-tke-kessler`, `les-tke-thompson`).
-On the MLX/Metal backend the regional adjoint is not yet gated, so all of
-these commands refuse by name before any work starts (no fallback to CUDA or
-CPU); run them on a CUDA card.
+The same commands run on the MLX/Metal backend, gated on `storm32` there.
+One exception: the generated YSU boundary-layer adjoint (`ysu_480_ad`) does
+not compile on Metal yet, so a window with `bl_pbl_physics = 1` is refused by
+name there (no fallback to CUDA or CPU) unless both YSU switches are held
+(`--held pbl_top,cloud_top_mixing`, the analytic held YSU adjoint). On Metal,
+`woof adjoint-test` holds both switches for a YSU case and says so in its log
+and receipt (`held_by_backend`).
 
 ```bash
 woof adjoint-test storm32 --steps 1
@@ -421,6 +425,10 @@ Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
   and `woof sensitivity` run on a card architecture their kernels were not
   checked on with one warning line instead of refusing, and global
   `gfs_v17` fast mode loses its shape list.
+- The regional adjoint (`woof adjoint-test`, `woof sensitivity`) runs on
+  Metal, gated on `storm32`. The generated YSU adjoint (`ysu_480_ad`) is
+  still refused there by name unless both YSU switches are held; the Metal
+  gates hold them and say so.
 - Where the fork and upstream 1.2.0 fixed the same thing, the fork now uses
   upstream's code: among others the typed `StepStabilityError` and
   `DeferredHealthError` (in `woof.core.health`; `woof.core.lagged_health`
