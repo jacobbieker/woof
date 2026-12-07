@@ -281,10 +281,13 @@ def _dependent_type(t) -> bool:
     return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
 
 
+_ARRAY_TYPE_KINDS = ("CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTSIZEDARRAY")
+
+
 def _pointer_valued(e) -> bool:
-    """``e`` is a pointer: by its type, or, in a template where ``&val`` has a
-    dependent type, by an address-of."""
-    if _indirection(e.type) == "ptr":
+    """``e`` is a pointer: by its type (an array decays to one), or, in a
+    template where ``&val`` has a dependent type, by an address-of."""
+    if _indirection(e.type) in ("ptr", "array") or e.type.get_canonical().kind.name in _ARRAY_TYPE_KINDS:
         return True
     while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
         e = next(e.get_children())
@@ -302,6 +305,8 @@ def _template_typed_name(e) -> bool:
             or e.referenced.kind.name not in ("PARM_DECL", "VAR_DECL"):
         return False
     t = e.referenced.type
+    if t.get_canonical().kind.name in _ARRAY_TYPE_KINDS:
+        return False    # ``T a[2]``: an array of them is an address the unit owns
     return t.get_canonical().spelling.startswith("type-parameter-") or t.kind.name == "AUTO" \
         and t.get_canonical().kind.name in ("UNEXPOSED", "DEPENDENT")
 

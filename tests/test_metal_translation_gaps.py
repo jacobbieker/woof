@@ -701,6 +701,8 @@ template <typename T> struct Cell {
     __device__ ~Cell() { *out = val; }
 };
 template <typename P> __device__ void twice(P p) { p[0] = p[0] + 2.0; }
+template <typename T> struct Row { T* p; __device__ T& operator[](int k) const { return p[k]; } };
+template <typename T> __device__ T row_sum(const T* x) { T a[2] = {x[0], x[1]}; Row<T> r = Row<T>{a}; return r[0] + r[1]; }
 struct Tape { double sum; };
 struct Var { Tape* t; double v; __device__ void push() const { t->sum += v; } };
 struct Unused { Var held; };
@@ -717,7 +719,7 @@ extern "C" __global__ void regional_ad(double* v, double* d, D<double>* ws, doub
     Tape* none = (Tape*)nullptr;
     Var a{&tape, local};
     a.push();
-    x[2] = tape.sum + (none == nullptr ? 10.0 : 0.0);
+    x[2] = tape.sum + (none == nullptr ? 10.0 : 0.0) + row_sum(&ws[1].v);
 }
 """
 
@@ -729,7 +731,7 @@ def test_regional_ad_constructs(cp):
     ws = cp.asarray(np.array([0.0, 0.0, 3.0, 4.0]))
     cp.RawKernel(_REGIONAL_AD, "regional_ad")((1,), (1,), (v, d, ws, x))
     assert cp.asnumpy(v).tolist() == [3.0, 5.0] and cp.asnumpy(d).tolist() == [4.0, 6.0]
-    assert cp.asnumpy(x).tolist() == [1.0, 2.0, 14.0]
+    assert cp.asnumpy(x).tolist() == [1.0, 2.0, 21.0]
 
 
 def test_regional_ad_spaces_in_the_translation():
