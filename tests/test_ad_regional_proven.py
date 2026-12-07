@@ -168,12 +168,19 @@ def test_only_the_generated_ysu_adjoint_is_refused_by_name_on_the_mlx_backend(mo
     from woof.ad.regional.recorder import RefusedKernel
     ysu, no_pbl = SimpleNamespace(bl_pbl_physics=1), SimpleNamespace(bl_pbl_physics=0)
     monkeypatch.setenv("WOOF_BACKEND", "mlx")
+    monkeypatch.setattr(session, "_loaders_untouched", lambda: pytest.fail("attach went past the refusal"))
+    monkeypatch.setattr("woof.ad.regional.cases.build_case", lambda *a, **k: pytest.fail("built past the refusal"))
     for call in (session.refuse_generated_ysu_adjoint_on_metal,
                  lambda: session.refuse_generated_ysu_adjoint_on_metal(ysu, ("pbl_top",)),
                  lambda: session.Adjoint(None, ysu),
                  lambda: door.sensitivity("storm32", 1, "thp")):
         with pytest.raises(RefusedKernel, match=r"generated YSU adjoint .*ysu_480_ad\.cu.*Metal.*pbl_top='held'"):
             call()
+    # a real domain (--wrfinput): its namelist is read on the CPU and the refusal comes before the build
+    run = SimpleNamespace(experiment=SimpleNamespace(domains=[SimpleNamespace(run=ysu)]))
+    monkeypatch.setattr("woof.wrfinput_door.resolve_wrfinput_run", lambda folder, **k: run)
+    with pytest.raises(RefusedKernel, match=r"generated YSU adjoint .*ysu_480_ad\.cu"):
+        door.sensitivity("wrfinput:0:/nonexistent", 1, "thp")
     session.refuse_generated_ysu_adjoint_on_metal(ysu, ("pbl_top", "cloud_top_mixing"))
     session.refuse_generated_ysu_adjoint_on_metal(no_pbl, ())
     assert gates.metal_ysu_held(ysu) == ("pbl_top", "cloud_top_mixing") and gates.metal_ysu_held(no_pbl) == ()

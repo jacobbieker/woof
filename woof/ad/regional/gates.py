@@ -940,8 +940,8 @@ def _adjoint_test(case, steps, directions, sizes, slots, reference_python, kerne
     if kernel_g2:
         cp.get_default_memory_pool().free_all_blocks()
         _, jvp, _ = session.load_handlers()
-        if metal_ysu_held(cfg):    # the tangent-linear matching the held adjoint the gates ran
-            jvp = {**jvp, **session.held_jvp_handlers(metal_ysu_held(cfg))}
+        if receipt["held_by_backend"]:    # the tangent-linear matching the held adjoint the gates ran
+            jvp = {**jvp, **session.held_jvp_handlers(tuple(receipt["held_by_backend"]))}
         rec.capture = True
         rec.captures = {}
         try:
