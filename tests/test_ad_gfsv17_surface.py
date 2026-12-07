@@ -50,10 +50,13 @@ def test_the_ice_fraction_is_held_only_after_composites_pre_and_only_off_the_fla
     names = ["cice", "icy", "wet"]
     X = np.array([[0.5, 0.0, 1.0, 0.5], [1.0, 0.0, 1.0, 1.0], [1.0, 1.0, 0.0, 1.0]])   # icy, wet per word
     for scheme in ("gfs_generic_pre", "gfs_composites_pre"):
-        assert SG.held_ice_words(scheme, names, X, np) is None
+        assert SG.held_ice_words(scheme, names, X) is None
     for scheme in ("gfs_composites_inter", "gfs_sfc_diff", "gfs_composites_post", "gfs_generic_post"):
-        assert SG.held_ice_words(scheme, names, X, np).tolist() == [False, True, True, False]
-    assert SG.held_ice_words("not_a_scheme", names, X, np) is None
+        assert SG.held_ice_words(scheme, names, X).tolist() == [False, True, True, False]
+    assert SG.held_ice_words("not_a_scheme", names, X) is None
+    # the order the kernels run in: the two before composites_pre's flags are final are never held
+    assert SG.SFC_SCHEMES[:2] == ("gfs_generic_pre", "gfs_composites_pre")
+    assert "gfs_composites_pre" not in SG.FLAGS_FINAL and "gfs_composites_post" in SG.FLAGS_FINAL
 
 
 def _cupy():

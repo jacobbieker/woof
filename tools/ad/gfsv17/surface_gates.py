@@ -13,7 +13,8 @@ surface loop) is captured with its inputs, and on each captured call:
 * TL against centred finite differences of the forward kernel, input field by input field, every
   output, at relative size h and h/10; a column whose finite difference changes between the two sizes
   beyond the linear rate, or whose discrete fields differ between +h and -h, sits on a switch and is
-  reported apart (the linearisation holds the trajectory's branch);
+  reported apart (the linearisation holds the trajectory's branch); the ice fraction is not perturbed
+  where the held flags pin it (held_ice_words), counted in the receipt as cice_words_not_perturbed;
 * the dot test <TL dx, w> = <dx, AD w> on random dx, w and in the sum-of-squares form (w = TL dx);
 * cost: forward, TL and AD kernel time (CUDA events, median of 7) and tape memory.
 """
@@ -33,6 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 HUGE_CUT = 1.0e30
 SFC_SCHEMES = ("gfs_generic_pre", "gfs_composites_pre", "gfs_composites_inter", "gfs_sfc_diff", "gfs_loop_part1",
                "gfs_loop_part2", "gfs_composites_post", "gfs_sfc_diag", "gfs_sfc_diag_post", "gfs_generic_post")
+#: the surface kernels that run after gfs_composites_pre: their input flags (icy, wet) are the final ones
+FLAGS_FINAL = SFC_SCHEMES[SFC_SCHEMES.index("gfs_composites_pre") + 1:]
 SFC_DISCRETE = {"islmsk", "islmsk_cice", "dry", "flag_cice", "flag_guess", "flag_iter", "flag_lakefreeze", "icy",
                 "wet", "slmsk", "vegtype", "soiltyp", "slopetyp", "use_lake_model", "lake", "kdt"}
 NSST_DISCRETE = {"ifd"}
@@ -218,7 +221,7 @@ class Case:
         return self.twin.ad(X, Yb, self.scal)
 
 
-def held_ice_words(scheme, names, X, xp):
+def held_ice_words(scheme, names, X):
     """The words of the captured call where ``cice`` is slaved to the held flags and must not be perturbed, or None.
 
     GFS_surface_composites_pre pins cice from the flags it computes: icy false is cice = 0 and wet false is cice = 1,
@@ -228,7 +231,7 @@ def held_ice_words(scheme, names, X, xp):
     |r - 1| = 1.0 on 1104 words, no tangent bug), so the ice fraction is perturbed only where ice and open water both
     are.  The kernels up to and including composites_pre read flags composites_pre recomputes (their icy is stale):
     nothing is held there."""
-    if scheme not in SFC_SCHEMES or SFC_SCHEMES.index(scheme) <= SFC_SCHEMES.index("gfs_composites_pre"):
+    if scheme not in FLAGS_FINAL:
         return None
     return (X[names.index("icy")] == 0) | (X[names.index("wet")] == 0)
 
@@ -275,9 +278,10 @@ def run_case(case, classes, h=1e-6, seed=7):
             continue
         s = _scale(cp, X[j])
         if name == "cice" and case.call["kind"] == "surface":
-            held = held_ice_words(case.call["scheme"], case.names_in, X, cp)
+            held = held_ice_words(case.call["scheme"], case.names_in, X)
             if held is not None:
                 s = cp.where(held, 0.0, s)
+                rec["cice_words_not_perturbed"] = int(cp.count_nonzero(held))
         if not bool(cp.any(s > 0)):
             continue
         u = cp.zeros_like(X)
