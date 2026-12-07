@@ -11,13 +11,17 @@ assumption, and every receipt says so.
 ```
 woof obs lightning --flashes 'LI-2-LFL/*.nc' --grid wrfout_d01_... \
     --start 2026-02-09T12:00 --end 2026-02-09T12:10 --aggregate 3 \
-    [--min-confidence 0.5] --out lightning_1200.nc
+    --out lightning_1200.nc
 ```
 
 * `woof.obs.lightning.read_li_lfl` reads EUMETSAT MTG LI L2 flash files
-  (LI-2-LFL). Variables can sit at the root or in a `data` group. CF packing
+  (LI-2-LFL; use the `CHK-BODY` files of each archive zip). Variables can
+  sit at the root or in a `data` group. CF packing
   is undone, and `flash_time` is counted from 2000-01-01 unless the units
-  attribute says otherwise. `read_flash_csv` takes any `time,lat,lon` table
+  attribute says otherwise. `--min-confidence` filters on
+  `flash_filter_confidence`, but leave it unset. On 9 Feb 2026 over South
+  Africa, about 85% of flashes carried 0 (with 5% at 0.052 and 10% at 1.0),
+  and all three classes sat on the same storms. `read_flash_csv` takes any `time,lat,lon` table
   (ISO times or epoch seconds), so ground networks fit too.
 * Flashes are counted per mass cell in the window [start, end). Cells are
   found with a nearest-neighbour search on the unit sphere. A flash farther
