@@ -260,6 +260,7 @@ def write_obs_gts(reports, pseudo, path, table, *, domain: dict | None = None,
 
     kept = [r for r in reports if r.fm in wis2.FM_PLATFORM and len(r.p)
             and not (r.fm == 88 and r.extras.get("polar") and r.extras.get("imager") not in ("AVHRR", "MODIS"))]
+    pseudo = list(pseudo)
     counts = Counter(r.fm for r in kept) + Counter(35 for _ in pseudo)
     entries = [(r.time, r.fm, r.station, wis2.obs_gts_report(r, table)) for r in kept]
     entries += [(r.time, 35, r.station, _pseudo_lines(r, table, pcfg)) for r in pseudo]

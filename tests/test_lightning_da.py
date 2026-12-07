@@ -215,7 +215,7 @@ def test_scene_to_grid_parallax_moves_cold_tops_toward_the_subpoint(tmp_path):
     bt[1, 7] = 210.0
     platform = SimpleNamespace(sub_longitude_deg=0.0)
     scene = SimpleNamespace(values={11200: bt}, lat=lat, lon=lon, view_zenith=np.full_like(lat, 40.0),
-                            platforms=(platform,))
+                            platforms=(platform,), platform_index=np.zeros(lat.shape, dtype=int))
     grid_bt = sc.scene_to_grid(scene, state)
     j, i = np.unravel_index(np.nanargmin(grid_bt), grid_bt.shape)
     assert j > 1        # moved north (toward the equator) ...
@@ -225,6 +225,31 @@ def test_scene_to_grid_parallax_moves_cold_tops_toward_the_subpoint(tmp_path):
 # ----------------------------------------------------------------------------- tree increments
 def test_wrf_names_map_to_engine_state():
     inc = ti.to_state_names({"T": np.ones(3), "QVAPOR": np.zeros(3), "QGRAUP": np.ones(3), "U": np.ones(2)})
-    assert set(inc) == {"thp", "qg", "u"}          # all-zero fields are dropped
+    assert set(inc) == {"thp", "qv", "qg", "u"}    # zero fields stay when the domain changes (writer validates them)
+    assert ti.to_state_names({"T": np.zeros(3)}) == {}   # a whole-domain no-op is empty
+    with pytest.raises(ValueError):
+        ti.to_state_names({"U": np.ones((2, 3)), "u": np.ones((1, 3))})   # no broadcasting
+    with pytest.raises(ValueError):
+        ti.merge({"T": np.ones((2, 3))}, {"T": np.ones((1, 3))})
     merged = ti.merge({"QVAPOR": np.ones(2)}, {"QVAPOR": np.ones(2), "QICE": np.ones(2)})
     assert merged["QVAPOR"].tolist() == [2.0, 2.0] and "QICE" in merged
+
+
+def test_cloud_top_is_the_first_crossing_not_the_stratosphere():
+    t = np.array([290.0, 250.0, 230.0, 210.0, 240.0])[:, None]
+    assert sc.cloud_top_level(t, np.array([230.0]))[0] == 2
+    assert sc.cloud_top_level(t, np.array([200.0]))[0] == 3     # never reached: the coldest level
+
+
+def test_pseudo_reports_iterator_is_written(tmp_path):
+    from woof.da.var import obs_wrfda as ow
+    from woof.obs.obserr_wrfda import ObsErrTable
+
+    state = ld.read_wrf_state(_write_wrfout(tmp_path / "w.nc", rh=0.5))
+    rate = np.zeros((NY, NX))
+    rate[5, 6] = 40.0
+    reports = ld.pseudo_rh_reports(state, rate)
+    path = tmp_path / "ob.ascii"
+    counts = ld.write_obs_gts([], iter(reports), path, ObsErrTable.load())   # an iterator, not a list
+    assert counts[35] == len(reports) == 1
+    assert path.read_text().count("FM-35") == 1

@@ -33,16 +33,27 @@ WRF_TO_STATE = {
 }
 
 
+def _add(out: dict, key: str, value, name: str) -> None:
+    value = np.asarray(value, dtype=np.float64)
+    if key in out:
+        if out[key].shape != value.shape:
+            raise ValueError(f"increment {name!r} has shape {value.shape}, expected {out[key].shape}")
+        out[key] = out[key] + value
+    else:
+        out[key] = value
+
+
 def to_state_names(increments: Mapping[str, np.ndarray]) -> dict:
-    out = {}
+    """Engine-named increments; empty when every field is zero (a whole-domain no-op).
+
+    Zero fields are kept when any field is non-zero, so the writer still
+    validates them and an explicit zero moment (e.g. ``ni`` beside ``qi``)
+    satisfies its moment contract.
+    """
+    out: dict = {}
     for name, value in increments.items():
-        key = WRF_TO_STATE.get(name, name)
-        value = np.asarray(value, dtype=np.float64)
-        if key in out:
-            out[key] = out[key] + value
-        else:
-            out[key] = value
-    return {k: v for k, v in out.items() if np.any(v)}
+        _add(out, WRF_TO_STATE.get(name, name), value, name)
+    return out if any(np.any(v) for v in out.values()) else {}
 
 
 def merge(*parts: Mapping[str, np.ndarray]) -> dict:
@@ -50,26 +61,39 @@ def merge(*parts: Mapping[str, np.ndarray]) -> dict:
     out: dict = {}
     for part in parts:
         for name, value in part.items():
-            out[name] = out[name] + value if name in out else np.asarray(value, dtype=np.float64)
+            _add(out, name, value, name)
     return out
 
 
-def read_increment_nc(path, fields=("U", "V", "T", "QVAPOR")) -> dict:
-    """The named fields of a bundle's ``increment.nc`` (first record)."""
+def read_increment_nc(path, fields=None) -> dict:
+    """A bundle's ``increment.nc`` fields (first record).
+
+    ``fields=None`` reads every field this module maps (``U V W T PH MU`` and
+    the moisture species) that the file holds, so geopotential and dry mass
+    move with temperature.  An explicit ``fields`` list is a filter, and a
+    name the file lacks is a refusal rather than a silent no-op.
+    """
     import netCDF4
 
     out = {}
     with netCDF4.Dataset(path) as ds:
-        for name in fields:
-            if name in ds.variables:
-                v = ds.variables[name]
-                out[name] = np.asarray(v[0] if v.dimensions and v.dimensions[0] == "Time" else v[:],
-                                       dtype=np.float64)
+        if fields is None:
+            names = [n for n in WRF_TO_STATE if n in ds.variables]
+        else:
+            missing = [n for n in fields if n not in ds.variables]
+            if missing:
+                raise KeyError(f"{path}: no increment field(s) {missing}")
+            names = list(fields)
+        for name in names:
+            v = ds.variables[name]
+            out[name] = np.asarray(v[0] if v.dimensions and v.dimensions[0] == "Time" else v[:],
+                                   dtype=np.float64)
     return out
 
 
 def apply_to_tree(checkpoint, increments_by_grid: Mapping[int, Mapping[str, np.ndarray]], out_dir, *,
-                  mp_physics: int | None = None, moment_repair: bool = True) -> dict:
+                  mp_physics: int | None = None, moment_repair: bool = True,
+                  moment_policy: str = "full-moment") -> dict:
     """Write the analysed checkpoint set under ``out_dir`` and return its root path and receipts.
 
     ``checkpoint`` is any member of the set. A domain with no increments is
@@ -94,13 +118,14 @@ def apply_to_tree(checkpoint, increments_by_grid: Mapping[int, Mapping[str, np.n
                 receipts[gid] = {"copied": str(src)}
                 continue
             r = apply_increments_to_checkpoint(src, inc, dst, publish=False, mp_physics=mp_physics,
-                                               moment_repair=moment_repair)
-            staged.append((Path(r["staged"]), dst))
+                                               moment_policy=moment_policy, moment_repair=moment_repair)
+            staged.append((gid, Path(r["staged"]), dst))
             receipts[gid] = {k: v for k, v in r.items() if k not in ("staged",)}
-        for path, dst in staged:
+        for gid, path, dst in staged:
             publish_staged_analysis(path, dst)
+            receipts[gid]["published"] = True
     except BaseException:
-        for path, _ in staged:
+        for _, path, _ in staged:
             path.unlink(missing_ok=True)
         raise
     root = out_dir / members[min(members)].name

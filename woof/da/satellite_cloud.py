@@ -15,9 +15,12 @@ analysis from one window channel (10.8/11.2 um) for regions with no radar.
 * **Building.** The observation sees an opaque cold top when the window
   brightness temperature is colder than ``build_colder_than_k`` (default
   -20 C). Where the model has no ice there, a cloud-top layer is added:
-  - The layer covers the levels whose temperature lies within
-    ``build_depth_k`` of the observed top temperature, at or below the
-    top's height.
+  - The top is the lowest model level at or colder than the observed
+    temperature (the first crossing from the ground, so the warm lower
+    stratosphere above it is never used). The layer covers the levels at or
+    below that top whose temperature is within ``build_depth_k`` of it.
+  - A clear column is never built, and a state with no ``QICE`` is not
+    built at all (the receipt says so).
   - It is saturated over liquid.
   - It gets ``build_qi_gkg`` of cloud ice.
   It only marks the cloud top that the model lacks. It does not build an
@@ -77,6 +80,19 @@ def _bearing(lat, lon, lat_to, lon_to):
     return np.arctan2(np.sin(dl) * np.cos(lat2), np.cos(lat1) * np.sin(lat2) - np.sin(lat1) * np.cos(lat2) * np.cos(dl))
 
 
+def cloud_top_level(temperature, bt):
+    """Per column, the lowest level at or colder than ``bt`` (the first crossing from the ground).
+
+    ``temperature`` is ``(nz, ...)`` bottom first, ``bt`` broadcasts against
+    ``temperature[0]``.  A stratospheric level warmer than ``bt`` above the
+    crossing is never chosen.  A column that never reaches ``bt`` takes its
+    coldest level.
+    """
+    colder = temperature <= bt[None]
+    first = np.argmax(colder, axis=0)
+    return np.where(colder.any(axis=0), first, np.argmin(temperature, axis=0))
+
+
 def scene_to_grid(scene, state, cfg: CloudConfig = CloudConfig()):
     """Window BT on the state's mass grid (K, NaN where no pixel), parallax-corrected for cold pixels.
 
@@ -89,8 +105,11 @@ def scene_to_grid(scene, state, cfg: CloudConfig = CloudConfig()):
     bt = np.asarray(scene.values[cfg.window_nm], dtype=np.float64)
     lat, lon = np.asarray(scene.lat, dtype=np.float64), np.asarray(scene.lon, dtype=np.float64)
     vza = np.asarray(scene.view_zenith, dtype=np.float64)
-    ok = np.isfinite(bt) & np.isfinite(lat) & np.isfinite(lon) & (vza < cfg.max_view_zenith_deg)
-    bt, lat, lon, vza = bt[ok], lat[ok], lon[ok], vza[ok]
+    pidx = np.asarray(scene.platform_index)
+    # a pixel with no attributed platform (-1) has no sub-satellite point to correct toward: dropped
+    ok = (np.isfinite(bt) & np.isfinite(lat) & np.isfinite(lon) & (vza < cfg.max_view_zenith_deg)
+          & (pidx >= 0))
+    bt, lat, lon, vza, pidx = bt[ok], lat[ok], lon[ok], vza[ok], pidx[ok]
 
     # cloud-top height from the background column nearest each pixel (cold pixels only)
     ny, nx = state.lat.shape
@@ -104,12 +123,11 @@ def scene_to_grid(scene, state, cfg: CloudConfig = CloudConfig()):
     if cold.any():
         tcol = state.temperature[:, jj[cold], ii[cold]]      # (nz, n)
         zcol = state.height[:, jj[cold], ii[cold]]
-        # highest level still warmer than the observed top
-        warmer = tcol >= bt[cold][None]
-        k = np.where(warmer.any(axis=0), warmer.shape[0] - 1 - np.argmax(warmer[::-1], axis=0), 0)
+        k = cloud_top_level(tcol, bt[cold])
         top[cold] = zcol[k, np.arange(k.size)] - state.terrain[jj[cold], ii[cold]]
-    sub_lon = float(scene.platforms[0].sub_longitude_deg) if scene.platforms else 0.0
-    bearing = _bearing(lat, lon, 0.0, sub_lon)
+    # each pixel moves toward its own platform's sub-satellite point (a mosaic holds several)
+    sub_lons = np.array([float(p.sub_longitude_deg) for p in scene.platforms] or [0.0])
+    bearing = _bearing(lat, lon, 0.0, sub_lons[pidx])
     shift = np.maximum(top, 0.0) * np.tan(np.radians(vza))
     plat, plon = _destination(lat, lon, bearing, shift)
 
@@ -157,17 +175,23 @@ def cloud_increments(state, bt_window, cfg: CloudConfig = CloudConfig()):
     inc["QVAPOR"] += np.where(moist, cfg.rh_clear * qs - state.qv, 0.0)
 
     built = np.zeros((ny, nx), dtype=bool)
-    if cfg.build:
-        cold = seen & (bt_window < cfg.build_colder_than_k)
+    build_note = "off"
+    if cfg.build and "QICE" not in state.hydrometeors:
+        build_note = "skipped: the state carries no QICE"
+    elif cfg.build:
+        build_note = "on"
+        cold = seen & ~clear & (bt_window < cfg.build_colder_than_k)
         ice = sum(state.hydrometeors.get(n, 0.0) for n in ("QICE", "QSNOW", "QGRAUP"))
         ice = ice if isinstance(ice, np.ndarray) else np.zeros_like(state.qv)
-        band = (cold[None] & (state.temperature >= bt_window[None])
+        bt_safe = np.where(np.isfinite(bt_window), bt_window, -np.inf)
+        k_top = cloud_top_level(state.temperature, bt_safe)          # (ny, nx)
+        level = np.arange(nz)[:, None, None]
+        band = (cold[None] & (level <= k_top[None])
                 & (state.temperature <= bt_window[None] + cfg.build_depth_k))
         lacking = band & (ice * 1000.0 < cfg.build_if_model_ice_below_gkg)
         inc["QVAPOR"] += np.where(lacking & (state.qv < qs), qs - state.qv, 0.0)
-        if "QICE" in state.hydrometeors:
-            inc["QICE"] = inc.get("QICE", np.zeros_like(state.qv)) + np.where(
-                lacking, cfg.build_qi_gkg / 1000.0, 0.0)
+        inc["QICE"] = inc.get("QICE", np.zeros_like(state.qv)) + np.where(
+            lacking, cfg.build_qi_gkg / 1000.0, 0.0)
         built = lacking.any(axis=0)
     receipt = {
         "config": cfg.record(),
@@ -177,6 +201,7 @@ def cloud_increments(state, bt_window, cfg: CloudConfig = CloudConfig()):
         "removed_condensate_gkg_max": float(-min((v.min(initial=0.0) for k, v in inc.items() if k != "QVAPOR"),
                                                  default=0.0) * 1000.0),
         "built_columns": int(built.sum()),
+        "build": build_note,
         "valid_time": str(state.time) + "Z",
     }
     return {k: v for k, v in inc.items() if np.any(v)}, receipt
