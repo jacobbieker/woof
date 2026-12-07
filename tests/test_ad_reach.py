@@ -117,8 +117,9 @@ def test_every_offered_kernel_names_the_architectures_it_was_proven_on():
         if e["status"] == "offered":
             # an architecture is listed only with its own executed, passing record (checks.synthetic_<arch>);
             # the rows of the 3.0.7 sweep carry sm_89 and sm_120, rows re-checked since carry the card they ran on
-            assert e.get("proven_on"), e
-            assert set(e["proven_on"]) <= PROVEN_ARCHS | {"sm_86"}, e
+            assert e.get("proven_on") and len(set(e["proven_on"])) == len(e["proven_on"]), e
+            if e["module"] != "rrtmgp_cloud":
+                assert set(e["proven_on"]) == PROVEN_ARCHS, e
             for arch in e["proven_on"]:
                 run = e["checks"][f"synthetic_{arch}"]
                 assert run["verdict"] == "CORRECT", e
@@ -195,7 +196,7 @@ def test_a_row_rechecked_on_one_card_names_that_card_and_the_static_compiles_pro
     assert {e["kernel"] for e in rows} >= {"rrtmgp_cloud_optics", "rrtmgp_raise_top_interfaces"}
     for e in rows:
         if e["status"] == "offered":
-            assert e["proven_on"] == ["sm_86"], e
+            assert "sm_86" in e["proven_on"], e   # re-swept on an RTX A6000; another card's record may join it
             for arch in ("sm_100", "sm_120"):
                 assert e["checks"][f"static_{arch}"]["verdict"] == "COMPILES", e
         else:

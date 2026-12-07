@@ -65,3 +65,22 @@ def test_per_arch_records_round_trip_and_replace_only_the_named_module(tmp_path)
     # the same sweep again changes nothing
     again = run(tmp_path, sweep, checks, copy.deepcopy(out))
     assert again == out
+
+
+def test_proven_on_lists_only_passing_architectures_and_a_missing_table_is_an_error(tmp_path):
+    base = json.loads(TABLE_PATH.read_text(encoding="utf-8"))
+    sweep = [{"unit": UNIT, "outcome": "compiles", "generated": ["k_a"]}]
+    rec = {"unit": UNIT, "kernel": "k_a", "inputs": "synthetic", "verdict": "CORRECT", "G3": "taylor", "G4": True}
+    checks = [{**rec, "arch": "sm_86"}, {**rec, "arch": "sm_89", "verdict": "NOT EXERCISED"}]
+    out = run(tmp_path, sweep, checks, copy.deepcopy(base))
+    row = next(e for e in out["kernels"] if e["module"] == "mod_x")
+    assert row["status"] == "offered" and row["proven_on"] == ["sm_86"]
+    assert "synthetic_sm_89" in row["checks"]
+    import pytest
+    with pytest.raises(SystemExit):
+        reach_table.main(["--merge", "--sweep", str(tmp_path / "sweep.json"), "--out", str(tmp_path / "nope.json")])
+    # a compile-fails kernel of a module that compiles, and a --label appended to the table's checked_on
+    out = tmp_path / "REACH.json"
+    reach_table.main(["--merge", "--sweep", str(tmp_path / "sweep.json"), "--checks", str(tmp_path / "checks.json"),
+                      "--out", str(out), "--label", "More text."])
+    assert json.loads(out.read_text(encoding="utf-8"))["checked_on"].endswith(" More text.")

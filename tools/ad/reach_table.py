@@ -65,6 +65,11 @@ def clean(text: str) -> str:
     return _PATH.sub(lambda m: m.group(1), text or "")
 
 
+def swept_known(base: dict, sweep: list) -> bool:
+    have = {e["module"] for e in base["kernels"]}
+    return all(r["unit"].split("/")[-1][:-3] in have for r in sweep)
+
+
 def perarch(c: dict) -> dict:
     """A per-architecture check record as kept: the run's own fields, not the bookkeeping that routes it."""
     return {k: v for k, v in c.items() if k not in ("unit", "kernel", "inputs", "arch", "static")}
@@ -98,7 +103,11 @@ def main(argv=None) -> int:
         for c in json.loads(path.read_text()):
             checks.setdefault((c["unit"], c["kernel"]), []).append(c)
 
-    base = json.loads(args.out.read_text(encoding="utf-8")) if args.merge and args.out.exists() else None
+    if args.merge and not args.out.exists():
+        raise SystemExit(f"reach_table: --merge needs the table to merge into, and {args.out} does not exist")
+    base = json.loads(args.out.read_text(encoding="utf-8")) if args.merge else None
+    if base is not None and not swept_known(base, sweep):
+        print("reach_table: the swept modules are new to the table (their rows are added)")
     swept = {r["unit"].split("/")[-1][:-3] for r in sweep}
     kernels, modules = [], []
     for r in sorted(sweep, key=lambda r: r["unit"]):
@@ -112,7 +121,9 @@ def main(argv=None) -> int:
             e = {"module": module, "kernel": k, "family": family(module)}
             if k in compile_fails:
                 label, _, why = compile_fails[k].partition(": ")
-                e["status"], e["reason"] = "refused", f"the generated {label} file does not compile (NVRTC): {why}"
+                e["status"] = "refused"
+                e["reason"] = (f"the generator refuses the kernel: {why}" if label == "generator"
+                               else f"the generated {label} file does not compile (NVRTC): {why}")
             elif r["outcome"] == "refused":
                 e["status"], e["reason"] = "refused", "the generator refuses the module: " + (r.get("refusals") or ["?"])[0]
             elif r["outcome"] in ("tl-compile-fails", "ad-compile-fails"):
@@ -155,7 +166,7 @@ def main(argv=None) -> int:
                 for c in static:
                     e["checks"][f"static_{c['arch']}"] = perarch(c)
                 if e["status"] == "offered":
-                    e["proven_on"] = sorted(c["arch"] for c in runs if c.get("arch"))
+                    e["proven_on"] = sorted({c["arch"] for c in runs if c.get("arch") and c["verdict"] == "CORRECT"})
             e["reason"] = clean(e.get("reason", ""))
             kernels.append(e)
         if offered_here:
@@ -163,13 +174,17 @@ def main(argv=None) -> int:
 
     selftest, seen = [], set()
     # newly reached first; then the most substantial (the longest tape) that a self-test runs quickly
+    def record(e):
+        c = e["checks"]
+        return c.get("synthetic") or next((v for k, v in sorted(c.items()) if k.startswith("synthetic_")), {})
+
     def peak(e):
-        return e["checks"].get("synthetic", {}).get("tape_peak_nodes") or 0
+        return record(e).get("tape_peak_nodes") or 0
     pool = sorted((e for e in kernels if e["status"] == "offered" and 0 < peak(e) <= 4096
                    and "probe" not in e["kernel"]),
                   key=lambda e: (not e.get("newly_reached"), -peak(e), e["module"], e["kernel"]))
     for e in pool:
-        if e["family"] not in seen and "synthetic" in e["checks"]:
+        if e["family"] not in seen and record(e):
             seen.add(e["family"])
             selftest.append({"family": e["family"], "module": e["module"], "kernel": e["kernel"]})
     if base is not None:
@@ -178,7 +193,9 @@ def main(argv=None) -> int:
         modules = sorted([m for m in base["modules"] if m["module"] not in swept] + modules,
                          key=lambda m: m["module"])
         offered_now = {(e["module"], e["kernel"]) for e in kernels if e["status"] == "offered"}
-        selftest = [t for t in base["selftest"] if (t["module"], t["kernel"]) in offered_now]
+        kept = [t for t in base["selftest"] if (t["module"], t["kernel"]) in offered_now]
+        covered = {t["family"] for t in kept}
+        selftest = kept + [t for t in selftest if t["family"] not in covered]   # a family left without one gets a pick
     counts = {}
     for e in kernels:
         counts[e["status"]] = counts.get(e["status"], 0) + 1
@@ -198,6 +215,8 @@ def main(argv=None) -> int:
     if base is not None:
         for key in ("what", "checks", "checked_on"):
             table[key] = base[key]
+        if args.label:
+            table["checked_on"] = base["checked_on"] + " " + args.label
         table.update({k: v for k, v in base.items() if k not in table})   # notes the writer does not own
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(table, indent=1) + "\n", encoding="utf-8")

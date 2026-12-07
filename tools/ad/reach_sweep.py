@@ -56,12 +56,13 @@ def generate(generator: Path, module: str, out: Path, kernels=None) -> tuple[lis
 def compile_error(gen: Path, module: str, kernel: str) -> str | None:
     """The first NVRTC error of the generated tangent-linear or adjoint file (float32), or None."""
     from woof.ad.kernels import DerivativeKernels, forward_options
-    dk = DerivativeKernels(module, options=forward_options(module), precision="float32", generated_dir=gen)
-    for mode, label in (("tl", "tangent-linear"), ("ad", "adjoint")):
-        try:
-            dk._function(mode, kernel)
-        except Exception as exc:  # noqa: BLE001
-            return f"{label}: {first_error(exc)}"
+    for precision in ("float32", "float64"):   # the table offers both: the engine's and the same-source double
+        dk = DerivativeKernels(module, options=forward_options(module), precision=precision, generated_dir=gen)
+        for mode, label in (("tl", "tangent-linear"), ("ad", "adjoint")):
+            try:
+                dk._function(mode, kernel)
+            except Exception as exc:  # noqa: BLE001
+                return f"{label}: {first_error(exc)}" + ("" if precision == "float32" else " (float64)")
     return None
 
 
@@ -80,10 +81,6 @@ def verdict_of(rec: dict, ins, outs) -> str:
     return "CORRECT" if rec["passed"] else "INCORRECT"
 
 
-def worst(a, b):
-    return b if a is None or (b is not None and b > a) else a
-
-
 def check_kernel(module: str, kernel: str, gen: Path, seeds, arch: str, card: str, nvrtc: str) -> dict:
     from woof.ad import reach
     from woof.ad.kernels import DerivativeKernels, forward_options
@@ -97,7 +94,8 @@ def check_kernel(module: str, kernel: str, gen: Path, seeds, arch: str, card: st
         return out
     recs = [reach.check(module, kernel, seed=s, generated_dir=gen) for s in seeds]
     verdicts = [verdict_of(r, ins, outs) for r in recs]
-    out["verdict"] = next((v for v in verdicts if v != "CORRECT"), "CORRECT")
+    rank = {"CORRECT": 0, "NOT EXERCISED": 1, "NOT TESTED": 2, "INCORRECT": 3}   # the worst seed's verdict stands
+    out["verdict"] = max(verdicts, key=lambda v: rank.get(v, 3))
     out["G1_words"] = max(r["G1"]["words_differing"] for r in recs)
     out["G1_max_relative"] = max(r["G1"]["max_relative"] for r in recs)
     out["G2_float64"] = max(r["G2"]["float64"]["relative"] for r in recs)
@@ -121,14 +119,14 @@ def static_compile(module: str, gen: Path, arch: str, kernels) -> list[dict]:
     nvrtc = ".".join(map(str, cp.cuda.nvrtc.getVersion()))
     cc = int(arch.split("_")[1])
     result = {}
-    for mode in ("tl", "ad"):
+    for mode, real in (("tl", "float"), ("ad", "float"), ("tl", "double"), ("ad", "double")):
         code = (gen / f"{module}_{mode}.cu").read_text(encoding="utf-8")
-        opts = tuple(forward_options(module)) + (f"-I{HEADER_DIR}", "-DAD_REAL=float")
+        opts = tuple(forward_options(module)) + (f"-I{HEADER_DIR}", f"-DAD_REAL={real}")
         try:
             compiler.compile_using_nvrtc(code, options=opts, arch=cc, filename=f"{module}_{mode}.cu")
-            result[mode] = None
+            result.setdefault(f"{mode} {real}", None)
         except Exception as exc:  # noqa: BLE001
-            result[mode] = first_error(exc) or "compile failed"
+            result[f"{mode} {real}"] = first_error(exc) or "compile failed"
     ok = all(v is None for v in result.values())
     unit = f"woof/core/kernels/{module}.cu"
     rec = {"verdict": "COMPILES" if ok else "COMPILE FAILS", "nvrtc": nvrtc}
@@ -172,14 +170,14 @@ def main(argv=None) -> int:
                 for k in list(names):
                     one = Path(tmp) / f"{module}-{k}"
                     one.mkdir()
-                    generate(generator, module, one, [k])
-                    err = compile_error(one, module, k)
+                    _, why = generate(generator, module, one, [k])
+                    err = f"generator: {why[0]}" if why else compile_error(one, module, k)
                     (fails.__setitem__(k, err) if err else good.append(k))
                 if good:
                     for f in gen.iterdir():
                         f.unlink()
-                    generate(generator, module, gen, good)
-                    err = compile_error(gen, module, good[0])
+                    _, why = generate(generator, module, gen, good)
+                    err = f"generator: {why[0]}" if why else compile_error(gen, module, good[0])
                     if err:
                         fails.update({k: err for k in good})
                         good = []

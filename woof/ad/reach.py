@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from woof.ad import gates
-from woof.ad.kernels import (DerivativeKernels, RefusedKernel, UnprovenArchitecture, forward_options,
+from woof.ad.kernels import (DerivativeKernels, RefusedKernel, UnprovenArchitecture, card_arch, forward_options,
                               require_proven)
 
 REACH_DIR = Path(__file__).resolve().parent / "kernels" / "reach"
@@ -173,6 +173,15 @@ def _dot(a: dict, b: dict) -> float:
                      for k in a if k in b))
 
 
+def _launch_record(recs: dict) -> dict:
+    """The per-architecture record whose launch the check repeats: this card's own, else the longest tape."""
+    own = recs.get(f"synthetic_{card_arch()}")
+    if own and own.get("grid"):
+        return own
+    return max((v for k, v in recs.items() if k.startswith("synthetic_") and v.get("grid")),
+               key=lambda v: v.get("tape_peak_nodes") or 0, default={})
+
+
 def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None, grid=None, block=None,
           max_nodes: int = 1 << 12, allow_unproven_arch: bool = False, generated_dir=None) -> dict:
     """The derivative and transpose checks of one offered kernel.
@@ -195,8 +204,7 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
         values, scalars = synthetic_inputs(d64, kernel, seed)
         grid, block = launch_shape(d64, kernel)
         recs = (_entry(module, kernel) or {}).get("checks", {})
-        rec_checks = recs.get("synthetic") or next(
-            (v for k, v in sorted(recs.items()) if k.startswith("synthetic_") and v.get("grid")), {})
+        rec_checks = recs.get("synthetic") or _launch_record(recs)
         if rec_checks.get("grid") and rec_checks.get("block"):
             grid, block = tuple(rec_checks["grid"]), tuple(rec_checks["block"])   # the launch the record used
         peak = rec_checks.get("tape_peak_nodes") or 0
