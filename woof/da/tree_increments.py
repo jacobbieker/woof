@@ -91,13 +91,45 @@ def read_increment_nc(path, fields=None) -> dict:
     return out
 
 
+#: Engine fields that are mixing ratios: an analysis never takes them below zero.
+MIXING_RATIOS = ("qv", "qc", "qr", "qi", "qs", "qg", "qh")
+
+
+def floor_mixing_ratios(src, inc: dict) -> dict:
+    """``inc`` with each mixing-ratio increment held to ``>= -background``.
+
+    WRFDA clips analysed moisture at zero; without that a drying increment
+    larger than the background leaves ``q < 0``, which the engine's health
+    gate refuses at the restore.  The receipt counts what was clipped.
+    """
+    names = [n for n in MIXING_RATIOS if n in inc]
+    if not names:
+        return {}
+    clipped = {}
+    with np.load(src, allow_pickle=False) as data:
+        for name in names:
+            key = f"state/{name}"
+            if key not in data.files:
+                continue
+            bg = np.asarray(data[key], dtype=np.float64)
+            value = np.asarray(inc[name], dtype=np.float64)
+            if value.shape != bg.shape:
+                continue   # the writer refuses the shape mismatch by name
+            low = np.isfinite(value) & (value < -bg)   # non-finite stays for the writer to refuse
+            if low.any():
+                clipped[name] = int(low.sum())
+                inc[name] = np.where(low, -bg, value)
+    return clipped
+
+
 def apply_to_tree(checkpoint, increments_by_grid: Mapping[int, Mapping[str, np.ndarray]], out_dir, *,
                   mp_physics: int | None = None, moment_repair: bool = True,
                   moment_policy: str = "full-moment") -> dict:
     """Write the analysed checkpoint set under ``out_dir`` and return its root path and receipts.
 
     ``checkpoint`` is any member of the set. A domain with no increments is
-    copied unchanged, so the set stays whole.
+    copied unchanged, so the set stays whole.  Mixing ratios are floored at
+    zero (:func:`floor_mixing_ratios`), as WRFDA does.
     """
     from woof.ensemble.increments import apply_increments_to_checkpoint, publish_staged_analysis
     from woof.io.restart import tree_restart_members
@@ -117,10 +149,12 @@ def apply_to_tree(checkpoint, increments_by_grid: Mapping[int, Mapping[str, np.n
                 shutil.copy2(src, dst)
                 receipts[gid] = {"copied": str(src)}
                 continue
+            clipped = floor_mixing_ratios(src, inc)
             r = apply_increments_to_checkpoint(src, inc, dst, publish=False, mp_physics=mp_physics,
                                                moment_policy=moment_policy, moment_repair=moment_repair)
             staged.append((gid, Path(r["staged"]), dst))
             receipts[gid] = {k: v for k, v in r.items() if k not in ("staged",)}
+            receipts[gid]["floored_at_zero"] = clipped
         for gid, path, dst in staged:
             publish_staged_analysis(path, dst)
             receipts[gid]["published"] = True
