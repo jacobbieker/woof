@@ -68,9 +68,8 @@ def _library(build: Path) -> Path:
     source = Path(__file__).parent / "kernels" / "surge.cu"
     from woof.hip_backend import active,compile_shared
     if active(): return compile_shared(source.read_text())
-    nvcc = shutil.which("nvcc")
-    if not nvcc:
-        raise FileNotFoundError("nvcc is required to build the surge CUDA driver")
+    from woof.cuda_toolkit import require_nvcc
+    nvcc = require_nvcc()
     identity = hashlib.sha256(source.read_bytes() + subprocess.check_output([nvcc, "--version"])).hexdigest()[:20]
     build.mkdir(parents=True, exist_ok=True)
     library = build / f"surge-{identity}.so"
