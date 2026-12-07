@@ -9981,7 +9981,11 @@ def _validate_restart(path, state, cfg, *,
     """Load one archive and perform all refusal checks without mutation."""
     path = Path(path)
     header, stored = _load_restart(path, with_arrays=True)
-    if cfg.tslist and cfg.max_ts_locs or "tslist" in header:
+    # A nest checkpointed before its start has written no station output
+    # (header tslist None); its output opens when the nest starts.
+    not_started = (header.get("domain_lifecycle") == "NOT_STARTED"
+                   and header.get("tslist") is None)
+    if (cfg.tslist and cfg.max_ts_locs or "tslist" in header) and not not_started:
         from woof.core.tslist import validate_saved as validate_tslist_saved
         try:
             validate_tslist_saved(header.get("tslist"), cfg)
