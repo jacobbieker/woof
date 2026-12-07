@@ -96,3 +96,54 @@ def test_the_ladder_kernel_matches_the_array_formula_word_for_word():
     want[:, -n:] = np.where(np.isnan(want[:, -n:]) | (want[:, -n:] >= ladder[-n:]), want[:, -n:], ladder[-n:])
     got = cp.asnumpy(_bound_top_interfaces(cp.asarray(col.copy())))
     assert got.tobytes() == want.tobytes()
+
+
+def test_the_radiation_bounds_replay_inside_a_graph_capture_word_for_word():
+    """Breakage this prevents (FU-9, 7 Dec 2026): ``plev[:, -1] = cp.maximum(...)`` and ``_bound_to_gas_tables``
+    returned new arrays, which the Metal facade cannot record, so no captured radiation step could contain them.  The
+    clamp is now the ladder launch alone (its last word is the TOA pressure) and the table bound writes ``out=``
+    buffers; both must replay the eager words, NaN and the clamped edges included."""
+    from types import SimpleNamespace
+
+    from woof.core import rrtmgp as rr
+    tables = (load_gas_tables("lw"), load_gas_tables("sw"))
+    pmin, _, tmin, tmax = _gas_table_bounds(tables)
+    rng = np.random.default_rng(3)
+    ncol, nlev = 21, 30
+    plev = np.sort(rng.uniform(0.2, 1.0e5, (ncol, nlev + 1)), axis=1)[:, ::-1].astype(DTYPE)
+    plev[:, -1] = rng.uniform(0.0, 3.0, ncol).astype(DTYPE)
+    plev[4, -1] = np.nan
+    play = rng.uniform(0.3, 9.0e4, (ncol, nlev)).astype(DTYPE)
+    tlay = rng.uniform(120.0, 340.0, (ncol, nlev)).astype(DTYPE)
+    # the removed clamp was a no-op over the ladder launch: the same words either way
+    clamped = plev.copy()
+    clamped[:, -1] = np.where(np.isnan(clamped[:, -1]), clamped[:, -1],
+                              np.maximum(clamped[:, -1], DTYPE(rr.RRTMGP_TOA_PRESSURE_PA)))
+    assert (cp.asnumpy(rr._bound_top_interfaces(cp.asarray(clamped.copy()))).tobytes()
+            == cp.asnumpy(rr._bound_top_interfaces(cp.asarray(plev.copy()))).tobytes())
+    want_p, want_t = (cp.asnumpy(a) for a in _bound_to_gas_tables(cp.asarray(play), cp.asarray(tlay), tables))
+    want_l = cp.asnumpy(rr._bound_top_interfaces(cp.asarray(plev.copy())))
+    d_plev, d_play, d_tlay = cp.asarray(plev.copy()), cp.asarray(play), cp.asarray(tlay)
+    holder = SimpleNamespace()
+    out = rr.RRTMGPRadiation._gas_bound_out(holder, "play", d_play, d_tlay, force=True)
+    stream = cp.cuda.Stream(non_blocking=True)
+    cp.cuda.get_current_stream().synchronize()
+    with stream:
+        stream.begin_capture()
+        got_out = rr.RRTMGPRadiation._gas_bound_out(holder, "play", d_play, d_tlay)
+        assert got_out[0] is out[0] and got_out[1] is out[1]
+        rr._bound_top_interfaces(d_plev)
+        _bound_to_gas_tables(d_play, d_tlay, tables, out=got_out)
+        graph = stream.end_capture()
+        graph.launch(stream)
+    stream.synchronize()
+    assert cp.asnumpy(d_plev).tobytes() == want_l.tobytes()
+    assert cp.asnumpy(out[0]).tobytes() == want_p.tobytes()
+    assert cp.asnumpy(out[1]).tobytes() == want_t.tobytes()
+    assert np.all(want_p[:, -1] >= pmin) and np.all(want_t <= tmax) and np.all(want_t >= tmin)
+    # a replay reads the buffers' current inputs again
+    d_play[...] = cp.asarray(play[::-1].copy())
+    with stream:
+        graph.launch(stream)
+    stream.synchronize()
+    assert cp.asnumpy(out[0]).tobytes() == np.maximum(play[::-1], pmin).tobytes()

@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 897,
+  "site_count": 899,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
-    "cupy.RawKernel": 146,
+    "cupy.RawKernel": 147,
     "cupy.RawModule": 436,
     "cupy.ReductionKernel": 23,
-    "cupy.cuda.compiler.compile_using_nvrtc": 236
+    "cupy.cuda.compiler.compile_using_nvrtc": 237
   },
   "site_count_by_surface": {
     "other": {
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
-      "cupy.RawKernel": 69,
+      "cupy.RawKernel": 70,
       "cupy.RawModule": 131,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -43,7 +43,7 @@
       "cupy.RawKernel": 23,
       "cupy.RawModule": 76,
       "cupy.ReductionKernel": 2,
-      "cupy.cuda.compiler.compile_using_nvrtc": 18
+      "cupy.cuda.compiler.compile_using_nvrtc": 19
     }
   },
   "distinct_literal_option_tuples": [
@@ -2596,6 +2596,22 @@
       ],
       "options_are_literal": true,
       "text": "fn = cp.RawModule(code=_OPS, options=(\"--ftz=false\",)).get_function(\"ops\")"
+    },
+    {
+      "file": "tests/test_metal_f64_constant_operands.py",
+      "line": 108,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_a_constant_reused_after_an_operation_on_constants",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(src, \"k\")((1,), (n,), (cp.asarray(p), cp.asarray(dn), out, np.int32(n)))"
     },
     {
       "file": "tests/test_metal_facade_device_copy.py",
@@ -5666,6 +5682,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "self.kernel = cp.RawKernel(_COPY, 'copy_windows')"
+    },
+    {
+      "file": "tools/ad/reach_sweep.py",
+      "line": 126,
+      "column": 12,
+      "surface": "tools",
+      "constructor": "compiler.compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "static_compile",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "opts",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "compiler.compile_using_nvrtc(code, options=opts, arch=cc, filename=f\"{module}_{mode}.cu\")"
     },
     {
       "file": "tools/ad/regional/diff6_kernel_check.py",
@@ -10197,7 +10229,7 @@
     },
     {
       "file": "woof/core/mynn471_gpu.py",
-      "line": 296,
+      "line": 297,
       "column": 11,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -10217,7 +10249,7 @@
     },
     {
       "file": "woof/core/mynn471_gpu.py",
-      "line": 466,
+      "line": 467,
       "column": 11,
       "surface": "package",
       "constructor": "cp.RawKernel",

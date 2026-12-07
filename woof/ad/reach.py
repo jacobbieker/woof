@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from woof.ad import gates
-from woof.ad.kernels import (DerivativeKernels, RefusedKernel, UnprovenArchitecture, forward_options,
+from woof.ad.kernels import (DerivativeKernels, RefusedKernel, UnprovenArchitecture, card_arch, forward_options,
                               require_proven)
 
 REACH_DIR = Path(__file__).resolve().parent / "kernels" / "reach"
@@ -173,23 +173,38 @@ def _dot(a: dict, b: dict) -> float:
                      for k in a if k in b))
 
 
+def _launch_record(recs: dict) -> dict:
+    """The per-architecture record whose launch the check repeats: this card's own, else the longest tape."""
+    own = recs.get(f"synthetic_{card_arch()}")
+    if own and own.get("grid"):
+        return own
+    return max((v for k, v in recs.items() if k.startswith("synthetic_") and v.get("grid")),
+               key=lambda v: v.get("tape_peak_nodes") or 0, default={})
+
+
 def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None, grid=None, block=None,
-          max_nodes: int = 1 << 12, allow_unproven_arch: bool = False) -> dict:
+          max_nodes: int = 1 << 12, allow_unproven_arch: bool = False, generated_dir=None) -> dict:
     """The derivative and transpose checks of one offered kernel.
 
     Synthetic inputs unless ``values``/``scalars``/``grid``/``block`` are given
     (for example from :class:`woof.ad.observer.Capture`).  Returns a receipt with
     G1 (the float32 tangent-linear primal against the engine's own kernel), G2
     (float64 and float32), G3 (same-source double Taylor), the float32-to-float64
-    tie, G4 and ``passed`` (G1, G2 float64, G3 and G4 all hold).
+    tie, G4 and ``passed`` (G1, G2 float64, G3 and G4 all hold).  ``generated_dir`` checks the
+    files of a folder that is not the shipped one (tools/ad/reach_sweep.py, before the table lists them).
     """
     import cupy as cp
-    d64 = load(module, kernel, "float64", allow_unproven_arch=allow_unproven_arch)
-    d32 = load(module, kernel, "float32", allow_unproven_arch=allow_unproven_arch)
+    if generated_dir is None:
+        d64 = load(module, kernel, "float64", allow_unproven_arch=allow_unproven_arch)
+        d32 = load(module, kernel, "float32", allow_unproven_arch=allow_unproven_arch)
+    else:
+        d64, d32 = (DerivativeKernels(module, options=forward_options(module), precision=p,
+                                      generated_dir=generated_dir) for p in ("float64", "float32"))
     if values is None:
         values, scalars = synthetic_inputs(d64, kernel, seed)
         grid, block = launch_shape(d64, kernel)
-        rec_checks = (_entry(module, kernel) or {}).get("checks", {}).get("synthetic") or {}
+        recs = (_entry(module, kernel) or {}).get("checks", {})
+        rec_checks = recs.get("synthetic") or _launch_record(recs)
         if rec_checks.get("grid") and rec_checks.get("block"):
             grid, block = tuple(rec_checks["grid"]), tuple(rec_checks["block"])   # the launch the record used
         peak = rec_checks.get("tape_peak_nodes") or 0
