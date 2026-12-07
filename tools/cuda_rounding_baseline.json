@@ -5511,7 +5511,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/analytical/samf_ad_fast.py",
-    "sha256": "ea1b5a37e387736e6fb014fe7ce7585d88b51fcb37437fe2cb310553f4c17ad4"
+    "sha256": "6066f1c163df33ad385de4da23154fa2a72e9229eb4fa3c6ca7e4b022fb0b9c9"
    },
    {
     "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",

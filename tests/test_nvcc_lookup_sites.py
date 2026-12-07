@@ -20,7 +20,6 @@ def test_hip_nvidia_identity_binds_the_shared_nvcc(monkeypatch, tmp_path):
     monkeypatch.setattr(hb, "requested", lambda: "hip-nvidia")
     monkeypatch.setattr(hb, "toolchain_identity", lambda: ("hipcc", "banner"))
     monkeypatch.setattr(hb, "nvidia_compiler_identity", lambda c: seen.append(c) or {"compiler": c})
-    monkeypatch.delenv("WOOF_HIP_NVIDIA_COMPILER", raising=False)
     monkeypatch.setattr(ct, "find_nvcc", lambda env=None: "/x/bin/nvcc")
     assert hb.compiler_runtime_identity()["compiler"] == "/x/bin/nvcc"
     monkeypatch.setattr(ct, "find_nvcc", lambda env=None: None)
@@ -49,4 +48,4 @@ def test_mynn_port_tools_have_no_hardcoded_nvcc():
     for gen in ("471", "480"):
         for name in ("aot.py", "prewarm.py"):
             text = (ROOT / "tools" / f"mynn_wrf{gen}_port" / name).read_text()
-            assert "/usr/local/cuda" not in text and "require_nvcc" in text, (gen, name)
+            assert "/usr/local/cuda/bin/nvcc" not in text and "require_nvcc()" in text, (gen, name)

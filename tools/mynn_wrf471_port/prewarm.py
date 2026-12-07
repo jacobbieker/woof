@@ -9,17 +9,18 @@ import subprocess
 from woof.core.mynn471_gpu import source, DATA
 
 p=argparse.ArgumentParser();p.add_argument('--nz',type=int,default=49)
-p.add_argument('--arch',default='sm_120');p.add_argument('--out',type=Path,default=DATA/'images')
+p.add_argument('--arch',default='sm_120');p.add_argument('--out',type=Path,default=DATA/'images');p.add_argument('--nvcc',default=None)
 a=p.parse_args()
-from woof.cuda_toolkit import require_nvcc
-nvcc=require_nvcc()
+if a.nvcc is None:
+ from woof.cuda_toolkit import require_nvcc
+ a.nvcc=require_nvcc()
 a.out.mkdir(parents=True,exist_ok=True)
 text=source(a.nz);digest=sha256(text.encode()).hexdigest()
 def build(exact):
  mode='strict' if exact else 'fast'
  binary=a.out/f'{a.arch}-nz{a.nz}-{mode}-{digest[:16]}.cubin'
  unit=binary.with_suffix('.cu');unit.write_text(text)
- command=[nvcc,'--cubin','-std=c++17','-arch='+a.arch,
+ command=[a.nvcc,'--cubin','-std=c++17','-arch='+a.arch,
           '--ftz=false','--fmad='+('false' if exact else 'true'),'--prec-div=true',
           '--prec-sqrt=true','--split-compile=4']
  if exact:command+=['-DGPUWM_WRF_EXACT=1']
