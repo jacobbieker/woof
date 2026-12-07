@@ -3,8 +3,8 @@
  "checks": "per kernel, in its own process, at seeds 7 and 13, on each architecture named in proven_on: G1 (float32 tangent-linear primal against the engine's own kernel); dot test float64 (<= 1e-12) and float32 (<= 2e-5), both sides non-zero; same-source double-precision Taylor test (gpuwm.ad.gates, 15 sizes); two adjoint runs the same bytes; zero in, zero out",
  "checked_on": "offered kernels after the merge onto the 3.0.7 header and generator (26 Nov 2026 UTC): synthetic inputs, RTX 4090 (sm_89) and RTX 5070 Ti (sm_120), CuPy 14.2.0, NVRTC 13.4.92. Each offered kernel's checks.synthetic_sm_89 and checks.synthetic_sm_120 hold those runs; its checks.synthetic and checks.captured are the reach work's own runs on the files before the merge (RTX 5070 Ti and RTX PRO 6000, sm_120), kept for their launch shapes. Refusal reasons other than 'a check failed after the merge' are from the reach work's sweep with its own generator.",
  "counts": {
-  "refused": 1547,
-  "offered": 95
+  "refused": 1540,
+  "offered": 103
  },
  "modules": [
   {
@@ -226,6 +226,19 @@
    "module": "rrtmg_smoke_manifest",
    "kernels": [
     "rrtmg_smoke_time_blend"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernels": [
+    "rrtmgp_cloud_optics",
+    "rrtmgp_finalize_cloud_lw",
+    "rrtmgp_finalize_cloud_sw",
+    "rrtmgp_clear_upper_layers",
+    "rrtmgp_raise_top_interfaces",
+    "rrtmgp_store_model_flux_pair",
+    "rrtmgp_prepare_sw_inputs",
+    "rrtmgp_prepare_sw_inputs_fp64"
    ]
   },
   {
@@ -12089,80 +12102,427 @@
   },
   {
    "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_append_lw_profile",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
-  },
-  {
-   "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_append_profile_fp32",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
-  },
-  {
-   "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_append_profile_fp64",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
-  },
-  {
-   "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_clear_upper_layers",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
-  },
-  {
-   "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_cloud_optics",
    "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 4.934370932434737e-16,
+     "G2_float32": 5.15013554529427e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 59
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
   },
   {
    "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_finalize_cloud_lw",
    "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.0371951587318724e-15,
+     "G2_float32": 2.9090500537344002e-08,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 8
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
   },
   {
    "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_finalize_cloud_sw",
    "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 4,
+     "G1_max_relative": 1.1298972855573591e-07,
+     "G2_float64": 2.0239727805153123e-16,
+     "G2_float32": 1.836703920954803e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 28
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_clear_upper_layers",
+   "family": "radiation",
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 1.6582326390934155e-07,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 10
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_raise_top_interfaces",
+   "family": "radiation",
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 3.7999816330375914e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 3
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_store_model_flux_pair",
+   "family": "radiation",
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 7.671107459882894e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 4
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
   },
   {
    "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_prepare_sw_inputs",
    "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.8066553664435186e-16,
+     "G2_float32": 4.1922155410024585e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 6
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
   },
   {
    "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_prepare_sw_inputs_fp64",
    "family": "radiation",
-   "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 2.4538054390346727e-16,
+     "G2_float32": 8.035476194372917e-09,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      2,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 5
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
   },
   {
    "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_solver_temperatures",
    "family": "radiation",
    "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "reason": "NOT TESTED on synthetic inputs: nothing to differentiate: no active input or no active output in the generated signature",
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "NOT TESTED",
+     "reason": "nothing to differentiate: no active input or no active output in the generated signature"
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   }
   },
   {
    "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_store_model_flux_pair",
+   "kernel": "rrtmgp_append_profile_fp32",
    "family": "radiation",
    "status": "refused",
-   "reason": "the generator refuses the module: cast of active value `tlev` to double (its derivative would be dropped) @L246"
+   "reason": "the generated tangent-linear file does not compile (NVRTC): @L236: error: no instance of function template \"ad_rrtmgp_cloud_tl_detail::rrtmgp_append_profile_impl\" matches the argument list"
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_append_profile_fp64",
+   "family": "radiation",
+   "status": "refused",
+   "reason": "the generated tangent-linear file does not compile (NVRTC): @L236: error: no instance of function template \"ad_rrtmgp_cloud_tl_detail::rrtmgp_append_profile_impl\" matches the argument list"
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_append_lw_profile",
+   "family": "radiation",
+   "status": "refused",
+   "reason": "the generated tangent-linear file does not compile (NVRTC): @L236: error: no instance of function template \"ad_rrtmgp_cloud_tl_detail::rrtmgp_append_profile_impl\" matches the argument list"
   },
   {
    "module": "rrtmgp_gas",

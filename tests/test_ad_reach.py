@@ -61,7 +61,7 @@ def test_offered_means_every_check_run_passed_and_refused_names_why():
     for e in TABLE["kernels"]:
         assert e["status"] in ("offered", "refused"), e
         if e["status"] == "offered":
-            runs = e["checks"]
+            runs = {k: v for k, v in e["checks"].items() if not k.startswith("static_")}
             assert any(c["verdict"] == "CORRECT" for c in runs.values()), e
             assert all(c["verdict"] in ("CORRECT", "NOT EXERCISED") for c in runs.values()), e
             for c in runs.values():
@@ -115,8 +115,11 @@ SELFTEST_PROVEN_ARCHS = PROVEN_ARCHS | {"sm_90"}
 def test_every_offered_kernel_names_the_architectures_it_was_proven_on():
     for e in TABLE["kernels"]:
         if e["status"] == "offered":
-            assert set(e.get("proven_on", [])) == PROVEN_ARCHS, e
-            for arch in PROVEN_ARCHS:
+            # an architecture is listed only with its own executed, passing record (checks.synthetic_<arch>);
+            # the rows of the 3.0.7 sweep carry sm_89 and sm_120, rows re-checked since carry the card they ran on
+            assert e.get("proven_on"), e
+            assert set(e["proven_on"]) <= PROVEN_ARCHS | {"sm_86"}, e
+            for arch in e["proven_on"]:
                 run = e["checks"][f"synthetic_{arch}"]
                 assert run["verdict"] == "CORRECT", e
         else:
@@ -185,3 +188,15 @@ def test_no_shipped_or_golden_inout_view_is_restrict():
                 continue
             bad.append(f"{p.relative_to(root)}: {m.group(0)}")
     assert not bad, "; ".join(bad[:20])
+
+
+def test_a_row_rechecked_on_one_card_names_that_card_and_the_static_compiles_prove_nothing():
+    rows = [e for e in TABLE["kernels"] if e["module"] == "rrtmgp_cloud"]
+    assert {e["kernel"] for e in rows} >= {"rrtmgp_cloud_optics", "rrtmgp_raise_top_interfaces"}
+    for e in rows:
+        if e["status"] == "offered":
+            assert e["proven_on"] == ["sm_86"], e
+            for arch in ("sm_100", "sm_120"):
+                assert e["checks"][f"static_{arch}"]["verdict"] == "COMPILES", e
+        else:
+            assert "proven_on" not in e and e["reason"], e
