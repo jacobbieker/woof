@@ -756,7 +756,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 210,
+      "line": 228,
       "kind": "prose",
       "anchor": "* **A `float` literal argument in an `--ftz=false` unit** becomes `f32s(...)`",
       "anchor_sha256": "ac5197aac04643a4c3e3efe66bdb1564e43d3e0473ad651b73c1ba7c97a22fb1",
@@ -767,7 +767,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 214,
+      "line": 232,
       "kind": "prose",
       "anchor": "* **Float vectors in an `--ftz=false` unit** keep `float` components (Metal",
       "anchor_sha256": "f27e60e967870ab4694078c584602f583c62478fa24d42189933e74328e37731",
@@ -778,7 +778,7 @@
     },
     {
       "file": "docs/dev/mlx-backend.md",
-      "line": 659,
+      "line": 677,
       "kind": "prose",
       "anchor": "`.ftz`);",
       "anchor_sha256": "527adfd4b49e44eb59dad37456dfe6dc5874dc4b97390be37d7e0162a40973e3",
@@ -66327,7 +66327,7 @@
     },
     {
       "file": "woof/backend/metal/f64_df64.h",
-      "line": 260,
+      "line": 263,
       "kind": "prose",
       "anchor": "// A normal word (or a subnormal one, normalised first) as m * 2^e with",
       "anchor_sha256": "3c89e55e806c453a931937dd839eeb662ee12e1f221e210d5064e3342c66151c",
@@ -66338,7 +66338,7 @@
     },
     {
       "file": "woof/backend/metal/f64_df64.h",
-      "line": 266,
+      "line": 269,
       "kind": "prose",
       "anchor": "if (e == 0) {                                   // subnormal: normalise",
       "anchor_sha256": "e1c92dc34110f2a2e79a74aa78b24da871dae63ebe3f5752af7329e2da00de69",
@@ -66349,7 +66349,7 @@
     },
     {
       "file": "woof/backend/metal/f64_df64.h",
-      "line": 325,
+      "line": 328,
       "kind": "prose",
       "anchor": "// a tie).  Zero, subnormal, infinite and NaN operands, and subnormal or",
       "anchor_sha256": "fb06cf6ceb81beac353ce1357b04fd48b49538e095888adb9cccea423a804a87",
@@ -66371,7 +66371,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 134,
+      "line": 173,
       "kind": "prose",
       "anchor": "// Normalise a subnormal significand: returns the shift; exp = 1 - shift.",
       "anchor_sha256": "701a8d4baf367608fe6271a06fc865da46cfdd5afd2eef4e9dc1a97a9f64e898",
@@ -66382,7 +66382,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 135,
+      "line": 174,
       "kind": "prose",
       "anchor": "F64_FN f64_i32 f64_norm_subnormal_shift(f64_u64 frac) { return f64_clz64(frac) - 11; }",
       "anchor_sha256": "48cfc034548b7dab9f86a8ebb394195744c72c836f9691c654ef9e23977378ae",
@@ -66393,7 +66393,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 224,
+      "line": 265,
       "kind": "prose",
       "anchor": "f64_i32 s = f64_norm_subnormal_shift(ma); ea = 1 - s; ma <<= s;",
       "anchor_sha256": "690e57b3dee5fd80c7dc8cde4963f39c9c7d898380e7b401bd3b92a205ef93c1",
@@ -66404,7 +66404,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 228,
+      "line": 269,
       "kind": "prose",
       "anchor": "f64_i32 s = f64_norm_subnormal_shift(mb); eb = 1 - s; mb <<= s;",
       "anchor_sha256": "a5229a9456e1d4ea577544163ae543063c901b7d53fe0ad68bccffdf904efd14",
@@ -66415,7 +66415,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 251,
+      "line": 293,
       "kind": "prose",
       "anchor": "f64_i32 s = f64_norm_subnormal_shift(mb); eb = 1 - s; mb <<= s;",
       "anchor_sha256": "a5229a9456e1d4ea577544163ae543063c901b7d53fe0ad68bccffdf904efd14",
@@ -66426,7 +66426,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 255,
+      "line": 297,
       "kind": "prose",
       "anchor": "f64_i32 s = f64_norm_subnormal_shift(ma); ea = 1 - s; ma <<= s;",
       "anchor_sha256": "690e57b3dee5fd80c7dc8cde4963f39c9c7d898380e7b401bd3b92a205ef93c1",
@@ -66437,7 +66437,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 282,
+      "line": 325,
       "kind": "prose",
       "anchor": "f64_i32 s = f64_norm_subnormal_shift(ma); ea = 1 - s; ma <<= s;",
       "anchor_sha256": "690e57b3dee5fd80c7dc8cde4963f39c9c7d898380e7b401bd3b92a205ef93c1",
@@ -66448,7 +66448,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 323,
+      "line": 367,
       "kind": "prose",
       "anchor": "if (!ea) { f64_i32 s = f64_norm_subnormal_shift(ma); ea = 1 - s; ma <<= s; }",
       "anchor_sha256": "86e5a039458eae549568a47c1fa6a5d6ddb815faa1ce44a59ef3dc4aaaf85973",
@@ -66459,7 +66459,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 324,
+      "line": 368,
       "kind": "prose",
       "anchor": "if (!eb) { f64_i32 s = f64_norm_subnormal_shift(mb); eb = 1 - s; mb <<= s; }",
       "anchor_sha256": "926b2ddec09fb71832dbf377d31d818575eb33ef8e47c376f67c1e7758289fb8",
@@ -66470,7 +66470,7 @@
     },
     {
       "file": "woof/backend/metal/f64_soft.h",
-      "line": 339,
+      "line": 383,
       "kind": "prose",
       "anchor": "if (!ec) { f64_i32 s = f64_norm_subnormal_shift(mc); ec = 1 - s; mc <<= s; }",
       "anchor_sha256": "0c7338946c6dffbe278fa62efd6d59c9c12db5f61d9eccb83ccd66202360d5c9",
