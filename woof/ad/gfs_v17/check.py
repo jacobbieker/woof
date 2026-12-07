@@ -1246,7 +1246,12 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
             elif any(not e.get("both_zero") for e in row["by_size"]):
                 # never resolved off the switch points: the tangent is below binary64 FD's rounding at every size,
                 # or every point that moves sits on a switch.  Judged pointwise: at some size TL and FD are both
-                # exactly zero, or every point where they differ is explained as a switch (counted above).
+                # exactly zero, or every word agrees within rounding (no point differs).  A size where the words that
+                # differ are "explained as a switch" is no evidence for the tangent: a switch the neighbouring size
+                # crosses explains the difference of a size that crosses none (a tangent wrong by 1e-5 passed on one
+                # word whose 1e-4 and 1e-7 steps landed in jump bands: the 1e-5 size read as "on a switch" beside
+                # them), so such a size neither passes the pair nor fails it.  A pair that only switch-explained sizes
+                # would pass goes on to the one-sided test of a zero tangent and to higher precision, as any other.
                 # unless some size resolved the tangent and only the switch masks kept the finer sizes from
                 # checking it (credible_deviations): that pair is not below rounding, and a pointwise match within
                 # rounding would accept a tangent wrong by more than the bar (only higher precision may judge it)
@@ -1255,8 +1260,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 if unchecked:
                     row["resolved_but_unchecked_on_switches"] = True
                 row["pointwise_within_rounding"] = not unchecked and any(
-                    e.get("both_zero") or e.get("switch_points_unexplained", e.get("switch_points", 0)) == 0
-                    for e in row["by_size"])
+                    e.get("both_zero") or e.get("switch_points", 0) == 0 for e in row["by_size"])
                 if not unchecked and not row["pointwise_within_rounding"] and o in next(iter(sides.values()), {}):
                     # the tangent is exactly zero: at a size where every word equals the centred or a one-sided
                     # difference, the words that equal only one side are on a switch at the trajectory, counted
