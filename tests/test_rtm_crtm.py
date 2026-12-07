@@ -6,6 +6,7 @@ WOOF_CRTM_COEFFS); without them they skip.
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 
@@ -182,7 +183,8 @@ def test_install_is_complete_only_after_the_load_check(tmp_path, monkeypatch):
     (tmp_path / "lib").mkdir()
     (tmp_path / "coeffs").mkdir()
     (tmp_path / "lib" / crtm_build.library_name()).write_bytes(b"not a library")
-    (tmp_path / "lib" / "build-receipt.json").write_text('{"library_sha256": "x"}')
+    (tmp_path / "lib" / "build-receipt.json").write_text(
+        json.dumps({"library_sha256": "x", "max_n_layers": crtm_build.MAX_N_LAYERS}))
     for name in crtm_build.wanted_coefficients():
         (tmp_path / "coeffs" / name).write_bytes(b"")
     assert not crtm_build.installed(tmp_path)  # files alone are not a finished install
@@ -193,5 +195,16 @@ def test_install_is_complete_only_after_the_load_check(tmp_path, monkeypatch):
     assert (tmp_path / "lib" / crtm_build.library_name()).read_bytes() == b"not a library"
     assert not crtm_build.installed(tmp_path)
     monkeypatch.setattr(crtm_build, "_validate", lambda root: None)
-    assert crtm_build.install(tmp_path) == {"library_sha256": "x"}
+    assert crtm_build.install(tmp_path)["library_sha256"] == "x"
     assert crtm_build.installed(tmp_path)
+    # a library built with CRTM's upstream 200-layer limit is not current (256-level columns)
+    (tmp_path / "lib" / "build-receipt.json").write_text('{"library_sha256": "x"}')
+    assert not crtm_build.installed(tmp_path)
+
+
+def test_the_build_raises_crtms_layer_limit(tmp_path):
+    from woof.rtm import crtm_build
+
+    text = "  INTEGER, PUBLIC, PARAMETER :: MAX_N_LAYERS   = 200\n"
+    patched, n = crtm_build._LAYERS_RE.subn(lambda m: m.group(1) + str(crtm_build.MAX_N_LAYERS), text)
+    assert n == 1 and f"= {crtm_build.MAX_N_LAYERS}" in patched and crtm_build.MAX_N_LAYERS >= 256

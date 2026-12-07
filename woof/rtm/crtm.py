@@ -193,6 +193,10 @@ class ClearSkyOperator:
                 raise CrtmError(f"{sensor} coefficients carry channels {available.tolist()}, not {absent}")
             pick = np.array([int(np.flatnonzero(available == c)[0]) for c in wanted])
         n, nlay = profiles.count, profiles.layers
+        limit = int((self.receipt or {}).get("max_n_layers", 200))
+        if nlay > limit:
+            raise CrtmError(f"{nlay} layers, and this CRTM library was built for at most {limit} "
+                            "(CRTM_Parameters MAX_N_LAYERS); rebuild it: python -m woof.rtm.crtm_build --install")
         geo = np.empty((n, 8))
         for k, name in enumerate(_GEOMETRY):
             geo[:, k] = np.broadcast_to(np.asarray(geometry[name], dtype=float), (n,))

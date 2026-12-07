@@ -45,6 +45,11 @@ from pathlib import Path
 SHIM = Path(__file__).with_name("woof_crtm_shim.f90")
 LIBRARY_STEM = "libwoof_crtm"
 RECEIPT_SCHEMA = "woof.rtm.crtm-build/v1"
+#: CRTM's compile-time layer limit (CRTM_Parameters.f90 MAX_N_LAYERS, 200 upstream).
+#: It only sizes static work arrays and the layer-count check; woof's
+#: storm-resolving columns carry 256 layers, so the build raises it.
+MAX_N_LAYERS = 512
+_LAYERS_RE = re.compile(r"(INTEGER\s*,\s*PUBLIC\s*,\s*PARAMETER\s*::\s*MAX_N_LAYERS\s*=\s*)(\d+)")
 CRTM_REPO = "https://github.com/JCSDA/crtm"
 CRTM_TAG = "v2.4.1-jedi.2"
 # CRTM's own Get_CRTM_Binary_Files.sh fetches this package from SSEC.  It carries no
@@ -160,6 +165,15 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
     nc_flags, nc_libs = _netcdf_flags()
     objdir = out / "obj"
     objdir.mkdir(parents=True, exist_ok=True)
+    patched = {}
+    for f in files:
+        if f.name == "CRTM_Parameters.f90":
+            text, n = _LAYERS_RE.subn(lambda m: m.group(1) + str(MAX_N_LAYERS), f.read_text())
+            if n != 1:
+                raise CrtmBuildError(f"{f}: MAX_N_LAYERS parameter not found once (found {n})")
+            (objdir / "patched").mkdir(exist_ok=True)
+            patched[f] = objdir / "patched" / f.name
+            patched[f].write_text(text)
     include = sorted({str(f.parent) for f in files} | {str(source / "src")})
     flags = ["-O2", "-fPIC", "-fopenmp", "-ffree-line-length-none", "-fno-range-check", f"-J{objdir}",
              *(f"-I{d}" for d in include), *nc_flags]
@@ -167,7 +181,7 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
     def compile_one(path: Path) -> Path:
         obj = objdir / (path.stem + ".o")
         extra = ["-cpp"] if path.suffix == ".F90" or path.name == "CRTM_K_Matrix_Module.f90" else []
-        run = subprocess.run([fc, *flags, *extra, "-c", str(path), "-o", str(obj)],
+        run = subprocess.run([fc, *flags, *extra, "-c", str(patched.get(path, path)), "-o", str(obj)],
                              capture_output=True, text=True)
         if run.returncode:
             raise CrtmBuildError(f"{path.name}: compile failed\n{run.stderr[-2000:]}")
@@ -188,7 +202,7 @@ def build(source: Path, out: Path, *, fc: str | None = None, jobs: int = 4) -> d
     compiler = subprocess.run([fc, "--version"], capture_output=True, text=True).stdout.splitlines()[0]
     receipt = dict(schema=RECEIPT_SCHEMA, crtm_version=tree["version"], licence="CC0-1.0",
                    licence_sha256=tree["licence_sha256"], source=str(source), files=len(files),
-                   compiler=compiler, library=library.name,
+                   compiler=compiler, library=library.name, max_n_layers=MAX_N_LAYERS,
                    library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
                    shim_sha256=hashlib.sha256(SHIM.read_bytes()).hexdigest())
     (out / "build-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -317,10 +331,19 @@ def _files_present(root: Path) -> bool:
         and all((root / "coeffs" / n).is_file() for n in wanted_coefficients())
 
 
+def _layers(root: Path) -> int:
+    """The layer limit the installed library was built with (200 before the receipt recorded it)."""
+    try:
+        return int(json.loads((root / "lib" / "build-receipt.json").read_text()).get("max_n_layers", 200))
+    except (OSError, ValueError):
+        return 0
+
+
 def installed(root: Path | None = None) -> bool:
-    """True once an install passed its load check (the marker is written only after it)."""
+    """True once a current install passed its load check (the marker is written only after it)."""
     root = Path(root) if root else default_root()
-    return _files_present(root) and (root / COMPLETE_MARKER).is_file()
+    return (_files_present(root) and (root / COMPLETE_MARKER).is_file()
+            and _layers(root) >= MAX_N_LAYERS)
 
 
 def _validate(root: Path) -> None:
@@ -331,6 +354,26 @@ def _validate(root: Path) -> None:
         ctypes.CDLL(str(root / "lib" / library_name()))
     except OSError as error:
         raise CrtmBuildError(f"the built library does not load: {error}") from error
+
+
+def _reuse_coefficients(root: Path, dest: Path) -> dict | None:
+    """The installed coefficients copied to ``dest`` when the receipt vouches for every wanted file
+    (same package URL, same sha256); None when any is missing or differs."""
+    try:
+        old = json.loads((root / "lib" / "build-receipt.json").read_text())
+    except (OSError, ValueError):
+        return None
+    sums = old.get("coefficients_sha256") or {}
+    if old.get("coefficient_url") != COEFFICIENT_URL or set(sums) != set(wanted_coefficients()):
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, digest in sums.items():
+        src = root / "coeffs" / name
+        if not src.is_file() or hashlib.sha256(src.read_bytes()).hexdigest() != digest:
+            return None
+        shutil.copy2(src, dest / name)
+    print(f"crtm_build: reusing the installed coefficients ({len(sums)} files, sha256 verified)")
+    return dict(sums)
 
 
 def _mark_complete(root: Path, receipt: dict) -> dict:
@@ -353,11 +396,15 @@ def install(root: Path | None = None, *, force: bool = False, jobs: int = 4, fc:
         receipt = json.loads((root / "lib" / "build-receipt.json").read_text())
         if installed(root):
             return receipt
-        try:
-            _validate(root)
-            return _mark_complete(root, receipt)
-        except CrtmBuildError as error:
-            print(f"crtm_build: the existing install is incomplete ({error}); rebuilding")
+        if _layers(root) < MAX_N_LAYERS:
+            print(f"crtm_build: the installed library allows {_layers(root)} layers, "
+                  f"this build {MAX_N_LAYERS}; rebuilding")
+        else:
+            try:
+                _validate(root)
+                return _mark_complete(root, receipt)
+            except CrtmBuildError as error:
+                print(f"crtm_build: the existing install is incomplete ({error}); rebuilding")
     if shutil.which("git") is None:
         raise CrtmBuildError("git not found (the install clones " + CRTM_REPO + ")")
     stage = root / "_staging"
@@ -378,8 +425,10 @@ def install(root: Path | None = None, *, force: bool = False, jobs: int = 4, fc:
         prefix = Path(nf).resolve().parent.parent if nf else None
         library = lib_dir / library_name()
         bundled = vendor_runtime(library, prefix)
-        print(f"crtm_build: fetching CRTM coefficients (one streaming read of {COEFFICIENT_URL}, about 4.5 GB)")
-        coefficients = fetch_coefficients(stage / "coeffs")
+        coefficients = _reuse_coefficients(root, stage / "coeffs")
+        if coefficients is None:
+            print(f"crtm_build: fetching CRTM coefficients (one streaming read of {COEFFICIENT_URL}, about 4.5 GB)")
+            coefficients = fetch_coefficients(stage / "coeffs")
         receipt.update(source=f"{CRTM_REPO} {CRTM_TAG}",
                        library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
                        bundled_runtime=sorted(bundled), coefficient_url=COEFFICIENT_URL,
