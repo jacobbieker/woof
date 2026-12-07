@@ -85,6 +85,37 @@ def test_a_pair_the_forward_leaves_unresolved_reads_none():
     assert got["dev"] is None and not got["unchecked_on_switches"]
 
 
+def _kink_pair(error, seed, forward_mask):
+    """y = 3 / (1 + max(x, 0)) of words of which 1 in 8 sit exactly at the kink x = 0 (the hand-over's max(qv, 0) on
+    real columns: 391 of 112,640 words), the tangent holding the x >= 0 branch there as the generated code does."""
+    rng = np.random.default_rng(1)
+    x = rng.uniform(0.5, 1.0, 256)
+    x[rng.random(256) < 0.125] = 0.0
+    v = np.random.default_rng(seed).standard_normal(256)
+    t = np.where(x >= 0, -3.0 / (1 + x) ** 2, 0.0) * v * (1 + error)
+    fw = lambda a: 3.0 / (1 + np.maximum(a, 0.0))                      # noqa: E731
+    y0 = fw(x)
+    fd, ym, sd = {}, {}, {}
+    for h in SIZES:
+        yp, yn = fw(x + h * v), fw(x - h * v)
+        fd[h], ym[h], sd[h] = (yp - yn) / (2 * h), np.maximum(np.abs(yp), np.abs(yn)), (yp - y0, y0 - yn)
+    return credible_central(t, SIZES, fd, ym, forward_mask=forward_mask,
+                            sides=sd if forward_mask else None)["dev"]
+
+
+def test_a_kink_every_size_crosses_is_read_off_the_forward_alone():
+    # unmasked, the kink words read half the slope jump at every size: the correct tangent is far from 1
+    assert all(not _passes(_kink_pair(0.0, s, False)) for s in range(SEEDS))
+    failed = [s for s in range(SEEDS) if not _passes(_kink_pair(0.0, s, True))]
+    assert failed == [], f"a correct tangent failed along directions {failed} with the forward's masks"
+
+
+@pytest.mark.parametrize("error", [1e-5, -1e-5, 5e-6])
+def test_the_forward_masks_do_not_pass_a_wrong_tangent(error):
+    passed = [s for s in range(SEEDS) if _passes(_kink_pair(error, s, True))]
+    assert passed == [], f"a tangent wrong by {error:g} passed along directions {passed}"
+
+
 @pytest.mark.parametrize("path", [
     "woof/ad/gfs_v17/handover.py", "tools/ad/gfsv17_drag_photochem/check_drag_pool.py",
     "tools/ad/gfs_v17_radiation/prove.py", "tools/ad/gfsv17/surface_gates.py",

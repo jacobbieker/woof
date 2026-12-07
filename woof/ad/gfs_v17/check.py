@@ -318,7 +318,7 @@ def _on_switch(h, dp, dm, h2, dp2, dm2, rd):
     y(x + h v) - y(x) and y(x) - y(x - h v)) does not scale as h^2 from ``h`` to ``h2`` (a kink makes it scale as h, a
     jump keeps it).  It sums four differences, two with weight 1 and two with weight q = (h2/h)^2, so rounding ``rd`` a
     difference moves it by at most (2 + 2 q) rd; a switch is a second difference beyond twice that."""
-    import cupy as cp
+    cp = _xp(dp)
     q = (h2 / h) ** 2
     return cp.abs((dp2 - dm2) - q * (dp - dm)) > 4 * rd
 
@@ -687,14 +687,21 @@ def central_rounding(sizes, fd, ymag) -> dict:
     return {h_: cp.maximum(64 * EPS * ymag[h_], 0.5 * rnd) for h_ in sizes}
 
 
-def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> dict:
+def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None, forward_mask=False, sides=None) -> dict:
     """The pair's centred-difference estimate under :func:`credible_deviations`, for a gate that reads the tangent
     ``t`` against centred differences at ``sizes`` (any order) and takes the size closest to 1: the same rule as
     :func:`slot_gates` and :func:`step_gates`, so a size is believed no closer to 1 than the finer sizes let it be
     (see :func:`credible_deviations`).  ``fd[h]`` is the centred difference divided by 2h, ``ymag[h]`` is
     max(|y+|, |y-|), both shaped like ``t`` (column last).  Optional: ``good[h]``, the words the size's ratio reads
     (booleans like ``t``; default every word), ``resolved[h]`` (default: the tangent's norm over 1e6 times the
-    rounding eps ||ymag|| / h), ``rq[h]``, the rounding of y+ - y- word by word (default :func:`central_rounding`).
+    rounding eps ||ymag|| / h), ``rq[h]``, the rounding of y+ - y- word by word (default :func:`central_rounding`),
+    ``forward_mask`` (default False): each size's ratio reads only the words where :func:`_smooth_steps` shows the
+    forward crosses no switch within that size's step (the forward alone: the tangent never moves the mask), for a
+    gate whose forward has a kink the tangent knows nothing of (a ``max(x, 0)`` at x = 0), and, where ``sides[h]``
+    gives the one-sided differences (y(x + h v) - y(x), y(x) - y(x - h v)) at each size, also off the words where
+    :func:`_on_switch` finds the second difference not scaling as h^2 between the size and a neighbouring one: a
+    constant offset (a kink crossed by every size, the centred difference reading half the slope jump at all of
+    them) is invisible to the centred differences' own scaling in :func:`_smooth_steps`, the one-sided ones show it.
 
     Returns ``{"dev", "h", "estimate"}`` of the estimate read, ``dev`` None where no resolved size is left, and
     ``unchecked_on_switches`` True where a resolved size was left unchecked by the forward's switch masks (such a
@@ -709,9 +716,23 @@ def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> d
         return out
     rq = central_rounding(hs, fd, ymag) if rq is None else rq
     smooth = dict(zip(hs, _smooth_steps(hs, [fd[h_] for h_ in hs], [rq[h_] for h_ in hs])))
+    kinks = {}
+    if forward_mask and sides is not None and len(hs) > 1:
+        # a word is a switch at a size when its second difference mis-scales against either neighbouring size (the
+        # larger one's rounding bounds the check, as _on_switch's rounding is that of its first size)
+        for i, h in enumerate(hs):
+            kinks[h] = xp.zeros(_cols(sides[h][0]).shape, bool)
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(hs):
+                    hb, hl = (hs[j], h) if hs[j] > h else (h, hs[j])
+                    kinks[h] |= _cols(_on_switch(hb, *sides[hb], hl, *sides[hl], _cols(rq[hb]) / 8))
     ests = []
     for h in hs:
         gd = xp.ones(tc.shape, bool) if good is None or good[h] is None else _cols(good[h])
+        if forward_mask and smooth[h] is not None:
+            gd = gd & smooth[h]
+        if forward_mask and sides is not None and len(hs) > 1:
+            gd = gd & _cols(~kinks[h])
         tg = tc * gd
         tgg = float(xp.sum(tg * tg))
         r = float(xp.sum(_cols(fd[h]) * gd * tg)) / tgg if tgg > 0 else None
