@@ -97,14 +97,16 @@ WRFOUT_WRITER_ENV = "WOOF_WRFOUT_WRITER"
 _WRFOUT_ENGINES = ("rust", "python")
 
 
-def _vertical_words(case, domain) -> dict:
-    """The domain's vertical-coordinate and base-state history words
-    (woof.io.history_layout.vertical_history_fields); a WRF file's own
-    words, merged after these, replace them."""
+def _with_vertical_words(metadata, case, domain):
+    """``metadata`` plus the domain's vertical-coordinate and base-state
+    history words (woof.io.history_layout.vertical_history_fields), or
+    ``metadata`` itself when there are none; a WRF file's own words,
+    merged after these, replace them."""
     from woof.io.history_layout import vertical_history_fields
     initial = getattr(case, "initial_result", None)
-    return vertical_history_fields(getattr(initial, "coord", None),
-                                   getattr(domain, "run", domain))
+    words = vertical_history_fields(getattr(initial, "coord", None),
+                                    getattr(domain, "run", domain))
+    return {**metadata, **words} if words else metadata
 
 
 def resolve_wrfout_engine(engine: str | None = None) -> str:
@@ -3492,8 +3494,8 @@ class PerDomainWrfoutWriters:
             domain_start_time = (
                 start_time if configured_start is None
                 else configured_start)
-            metadata = {**_metadata_frame(node.grid, case.static_fields),
-                        **_vertical_words(case, node.cfg)}
+            metadata = _with_vertical_words(
+                _metadata_frame(node.grid, case.static_fields), case, node.cfg)
             file_grid = getattr(case, "wrf_file_grid", None)
             self._metadata_by_grid_id[node.cfg.grid_id] = (
                 {**metadata, **file_grid} if file_grid else metadata)
@@ -3755,9 +3757,8 @@ class PerDomainWrfoutWriters:
         configured_start = getattr(node.cfg, "start_time", None)
         domain_start_time = (self.start_time if configured_start is None
                              else configured_start)
-        self._metadata_by_grid_id[grid_id] = {
-            **_metadata_frame(grid, static_fields),
-            **_vertical_words(case, node.cfg)}
+        self._metadata_by_grid_id[grid_id] = _with_vertical_words(
+            _metadata_frame(grid, static_fields), case, node.cfg)
         self._episode_by_grid_id[grid_id] = int(episode)
         self._writers[grid_id] = AsyncDomainWrfoutWriter(
             nx=node.cfg.run.nx, ny=node.cfg.run.ny, nz=node.cfg.run.nz,
@@ -3970,8 +3971,8 @@ class PerDomainWrfoutWriters:
         configured_start = getattr(node.cfg, "start_time", None)
         domain_start_time = (self.start_time if configured_start is None
                              else configured_start)
-        metadata = {**_metadata_frame(grid, static_fields),
-                    **_vertical_words(case, node.cfg)}
+        metadata = _with_vertical_words(
+            _metadata_frame(grid, static_fields), case, node.cfg)
         file_grid = getattr(case, "wrf_file_grid", None)
         self._metadata_by_grid_id[grid_id] = (
             {**metadata, **file_grid} if file_grid else metadata)
