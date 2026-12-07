@@ -184,6 +184,24 @@ nondeterministic, three diagnostic variables help:
   liquid-bin words. The other units with `__noinline__` give the same
   results either way and keep it (fully inlined, sfclay compiled for 46
   minutes cold). `WOOF_INLINE_NOINLINE=1|0` forces either, for diagnosis.
+* **An out-of-line call whose operands are all constants is miscompiled.**
+  After such a call, a later use of one of those constants in the caller
+  reads the call's result instead. smag2d's
+  `wrf_smag_hd_w_bwd_stage1_pretau` computed `2.0 * SMAG_G` and then divided
+  `SMAG_G / dn` with 19.62. `exp(2.0)` followed by `2.0 / dn` fails the same
+  way. Every binary64 operation is such a call (f64_soft.h's F64_OP,
+  f64_df64.h's DF_OP), and the constants can come from three places: the
+  source's literals; constants the compiler propagated into a `__noinline__`
+  function; and constants it folds only late, as in `(double)(1 << 20) *
+  9.81`. The fix is in the operations' entries (`F64_ENTRYn`): each operand
+  the compiler knows to be constant passes through memory, after which the
+  call is an ordinary call with a variable operand. Every known-constant
+  operand is guarded, not only all-constant calls, because a late-folded
+  operand is not seen as constant when the guard is decided. In a literal-heavy loop
+  this costs about 2%. Generic out-of-line `int`/`float`/`ulong` helpers
+  did not reproduce the bug. The out-of-line failures above predate this fix
+  and have not been retested under it.
+  `tests/test_metal_f64_constant_operands.py` covers it.
 * **goddard compiles with out-of-line calls** (`INLINE_POLICY_BY_UNIT`).
   Fully inlined, its radiation kernel crashes Metal's compiler service
   (`XPC_ERROR_CONNECTION_INTERRUPTED`). Its device oracle holds the result to
