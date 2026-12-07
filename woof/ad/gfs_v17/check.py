@@ -668,6 +668,68 @@ def _credible_best(t, ests):
     return best
 
 
+def central_rounding(sizes, fd, ymag) -> dict:
+    """Each size's rounding word by word, of y(x + h v) - y(x - h v) (not divided by h): 64 eps |y|, or half the
+    forward's own rounding, measured as :func:`_measured_rounding`'s central part (the departure of the three
+    smallest sizes' differences from their median, capped at 2^20 eps |y|): a whole step that cancels inside keeps
+    more than eps |y| of rounding, and a finer size must not be read past it.  ``fd`` and ``ymag`` map a size to the
+    centred difference (divided by 2h) and to max(|y+|, |y-|), word by word.  NumPy or CuPy arrays alike."""
+    cp = _xp(next(iter(fd.values())))
+    rnd = 0.0
+    if len(sizes) >= 3:
+        hs = sorted(sizes)[:3]
+        med = cp.median(cp.stack([fd[h_] for h_ in hs]), axis=0)
+        ymx = cp.maximum(cp.maximum(ymag[hs[0]], ymag[hs[1]]), ymag[hs[2]])
+        rnd = cp.zeros(med.shape)
+        for h_ in hs:
+            rnd = cp.maximum(rnd, cp.abs(2 * h_ * (fd[h_] - med)))
+        rnd = cp.minimum(cp.where(cp.isfinite(rnd), rnd, 0.0), 2.0 ** 20 * EPS * ymx)
+    return {h_: cp.maximum(64 * EPS * ymag[h_], 0.5 * rnd) for h_ in sizes}
+
+
+def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None) -> dict:
+    """The pair's centred-difference estimate under :func:`credible_deviations`, for a gate that reads the tangent
+    ``t`` against centred differences at ``sizes`` (any order) and takes the size closest to 1: the same rule as
+    :func:`slot_gates` and :func:`step_gates`, so a size is believed no closer to 1 than the finer sizes let it be
+    (see :func:`credible_deviations`).  ``fd[h]`` is the centred difference divided by 2h, ``ymag[h]`` is
+    max(|y+|, |y-|), both shaped like ``t`` (column last).  Optional: ``good[h]``, the words the size's ratio reads
+    (booleans like ``t``; default every word), ``resolved[h]`` (default: the tangent's norm over 1e6 times the
+    rounding eps ||ymag|| / h), ``rq[h]``, the rounding of y+ - y- word by word (default :func:`central_rounding`).
+
+    Returns ``{"dev", "h", "estimate"}`` of the estimate read, ``dev`` None where no resolved size is left, and
+    ``unchecked_on_switches`` True where a resolved size was left unchecked by the forward's switch masks (such a
+    pair is not below rounding: a gate that accepts pairs pointwise must not accept it).  ``ratios`` maps each size
+    to its off-switch ratio."""
+    xp = _xp(t)
+    tc = _cols(t)
+    tt = float(xp.sum(tc * tc))
+    hs = sorted(sizes, reverse=True)
+    out = {"dev": None, "h": None, "ratios": {}, "unchecked_on_switches": False}
+    if tt <= 0.0:
+        return out
+    rq = central_rounding(hs, fd, ymag) if rq is None else rq
+    smooth = dict(zip(hs, _smooth_steps(hs, [fd[h_] for h_ in hs], [rq[h_] for h_ in hs])))
+    ests = []
+    for h in hs:
+        gd = xp.ones(tc.shape, bool) if good is None or good[h] is None else _cols(good[h])
+        tg = tc * gd
+        tgg = float(xp.sum(tg * tg))
+        r = float(xp.sum(_cols(fd[h]) * gd * tg)) / tgg if tgg > 0 else None
+        out["ratios"][h] = r
+        if resolved is None or resolved.get(h) is None:
+            noise = float(xp.sqrt(xp.sum(ymag[h] * ymag[h]))) * EPS / h
+            res = tt ** 0.5 > 1e6 * noise
+        else:
+            res = resolved[h]
+        ests.append({"val": _cols(fd[h]), "nz": _cols(rq[h]) / h, "good": gd, "r": r, "resolved": bool(res), "h": h,
+                     "span": h, "smooth_over_span": smooth[h], "estimate": "central", "ent": {}})
+    got = _credible_best(t, ests)
+    if got is not None:
+        out.update(dev=got[0], h=got[1]["h"], estimate=got[1]["estimate"])
+    out["unchecked_on_switches"] = any(e.get("unchecked_on_switches") for e in ests)
+    return out
+
+
 def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, classes=None,
                iteration=0) -> dict:
     import cupy as cp
@@ -1334,21 +1396,9 @@ def step_gates(step, pre: dict, ctx, *, inputs, sizes=(1e-4, 1e-5, 1e-6, 1e-7), 
         row = {"output": o, "tl_norm": tt ** 0.5, "by_size": []}
         best = None
         ests = []                                     # the ratio estimates, coarse to fine (credible_deviations)
-        # the forward's own rounding, measured as _measured_rounding's central part (the departure of the three
-        # smallest sizes' differences from their median, capped at 2^20 eps |y|): a whole step that cancels inside
-        # keeps more than eps |y| of rounding, and a finer size must not be read past it
-        rnd = 0.0
-        if len(sizes) >= 3:
-            hs = sorted(sizes)[:3]
-            med = cp.median(cp.stack([fds[h_][o][0] for h_ in hs]), axis=0)
-            ymx = cp.maximum(cp.maximum(fds[hs[0]][o][1], fds[hs[1]][o][1]), fds[hs[2]][o][1])
-            rnd = cp.zeros(med.shape)
-            for h_ in hs:
-                rnd = cp.maximum(rnd, cp.abs(2 * h_ * (fds[h_][o][0] - med)))
-            rnd = cp.minimum(cp.where(cp.isfinite(rnd), rnd, 0.0), 2.0 ** 20 * EPS * ymx)
         # each size's rounding word by word as the point tolerance below allows it (64 eps |y|), or the measured
         # rounding; and where the forward alone shows each size's steps cross no switch (_smooth_steps)
-        rq_ = {h_: cp.maximum(64 * EPS * fds[h_][o][1], 0.5 * rnd) for h_ in sizes}
+        rq_ = central_rounding(sizes, {h_: fds[h_][o][0] for h_ in sizes}, {h_: fds[h_][o][1] for h_ in sizes})
         hs_ = sorted(sizes, reverse=True)
         smooth = dict(zip(hs_, _smooth_steps(hs_, [fds[h_][o][0] for h_ in hs_], [rq_[h_] for h_ in hs_])
                           if tt > 0 else [None] * len(hs_)))
