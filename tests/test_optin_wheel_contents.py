@@ -32,6 +32,7 @@ LICENCE_SENTENCES = {
     "wrf_hydro": "revise and copy the WRF-Hydro® software, in both object and source code",
     "nemo": "The Licensee can include the Modified or unmodified Software in a code",
     "wrfchem_pnnl": "The MOSAIC source code is intended for research and educational",
+    "gsi_lightning": "This version of the GNU Lesser General Public License incorporates the",
 }
 MARKER = "WOOF-OPTIN:"
 

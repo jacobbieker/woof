@@ -11768,8 +11768,15 @@ RADAR_HEATING_KEY_ROWS = _key_rows(
             "heat down to the PBL top where 200 hPa of the column is observed"),
     _KeyRow("mp_tend_lim", "number", 0.07,
             "microphysics heating clamp in K/s while forced (HRRR's 0.07)"),
+    _KeyRow("anchor", "string", "start",
+            "window clock origin: 'start' (the run start) or 'restart' (a resumed leg's restart time)"),
 )
 RADAR_HEATING_KEYS = frozenset(RADAR_HEATING_KEY_ROWS)
+#: ``anchor`` values.  ``start``: windows end at run start + n * window_minutes
+#: and a resume inside the forced period is refused.  ``restart``: a resumed
+#: leg (``--restart``) is forced from its restart time, its windows ending at
+#: restart + n * window_minutes; a fresh start is the same as ``start``.
+RADAR_HEATING_ANCHORS = ("start", "restart")
 
 
 @dataclass(frozen=True)
@@ -11796,6 +11803,7 @@ class RadarHeatingConfig:
     strict_suppression: bool = False
     pbl_extension: bool = False
     mp_tend_lim: float = 0.07
+    anchor: str = "start"
 
     @property
     def enabled(self) -> bool:
@@ -11811,7 +11819,13 @@ class RadarHeatingConfig:
                      for n in range(1, self.window_count + 1))
 
     def to_mapping(self) -> dict:
-        return {name: getattr(self, name) for name in RADAR_HEATING_KEY_ROWS}
+        # ``anchor = "start"`` (the default, the only behaviour before the
+        # key existed) is left out, so every heated restart identity and
+        # receipt written before it is unchanged.
+        mapping = {name: getattr(self, name) for name in RADAR_HEATING_KEY_ROWS}
+        if mapping.get("anchor") == "start":
+            mapping.pop("anchor")
+        return mapping
 
     @classmethod
     def from_mapping(cls, table, *, source: str,
@@ -11854,6 +11868,10 @@ class RadarHeatingConfig:
                     f"{where} {name} = {values[name]!r} must be a finite "
                     "positive number")
             values[name] = value
+        if values["anchor"] not in RADAR_HEATING_ANCHORS:
+            raise ConfigurationRefused(
+                f"{where} anchor = {values['anchor']!r} must be one of "
+                f"{list(RADAR_HEATING_ANCHORS)}")
         ratio = values["active_minutes"] / values["window_minutes"]
         if abs(ratio - round(ratio)) > 1e-9 or round(ratio) < 1:
             raise ConfigurationRefused(

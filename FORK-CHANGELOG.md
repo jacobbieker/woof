@@ -16,6 +16,20 @@ releases and is kept as upstream wrote it.
     IR-window scene, with parallax correction.
   - `woof.da.tree_increments` writes WRF-named increments onto nested
     tree checkpoints.
+  - GSI's lightning-to-reflectivity proxy (`convert_lghtn2ref` and
+    `read_Lightning2cld`, NOAA-EMC/GSI f5be29ce, LGPL-3.0) as the explicit
+    opt-in `gsi_lightning` (`WOOF_ENABLE_GSI_LIGHTNING=1`,
+    `optional/gsi_lightning`, not in the wheels or the sdist). Bitwise
+    against the unchanged Fortran (gfortran -O0 -ffp-contract=off, 10
+    cases x 2 seasons). `optional/gsi_lightning/tools/lightning_ref_windows.py`
+    writes `[radar_heating]` windows from LI flashes.
+  - `[radar_heating]` on prepared trees: the tree runner heats every domain
+    from `<windows>/dNN`. `woof sim --radar-heating-table` relays the table to
+    either runner. New key `anchor = "restart"` makes a resumed leg its own
+    forced period (windows end at restart + n x `window_minutes`), so each
+    leg of a cycle is heated from its own windows. A window receipt with
+    `cone_filled: true` skips the door's cone fill (GSI's order for a
+    lightning-only field).
 - CRTM setup is one command: `python -m woof.rtm.crtm_build --install`
   clones the pinned CC0 tag `v2.4.1-jedi.2`, builds `libwoof_crtm` (under
   `pixi exec` when there is no netCDF-Fortran, with its runtime libraries

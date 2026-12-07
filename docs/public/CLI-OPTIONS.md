@@ -3857,6 +3857,7 @@ Takes no options of its own.
 | `--physics-profile ID` | optional assertion that the hash-bound experiment IS this shipped suite; omitted, the experiment's own suite runs as written |
 | `--print-command` | print the exact runner command, with every digest filled in, and exit without running it -- the documented boundary a third-party script writes to. The --outdir in that line is this run's own timestamped folder, named but not created: asking the question spends nothing, and the runner makes the directory when you run the line. The line is quoted for PowerShell on Windows and for a POSIX shell elsewhere |
 | `--progress-format {text,jsonl,off}` | how the run reports progress. Omitted, the runner's own default applies, which is the WRF-shaped `Timing for main:` line per step per domain on this terminal -- watching it run is the reason to run the stage alone. `jsonl` is what `woof go` passes, because it owns the runner's stdout; pass it here when you are hosting this stage the same way |
+| `--radar-heating-table JSON` | [radar_heating] as JSON: radar latent heating windows for the first active_minutes of the run, without editing a prepared configuration |
 | `--render-dir DIR` | picture directory (default OUTDIR/png); ignored without --render-products |
 | `--render-products SPEC` | render selected products from every committed history frame of every grid as it lands, while the forecast runs: comma-separated catalog selectors, 'all', or 'none'. Omitted means no rendering |
 | `--restart RST` | resume a prepared single-domain checkpoint or any member of a hierarchy checkpoint set into a fresh output folder; the runtime validates config, inputs and checkpoint identity without changing settings |
@@ -5030,6 +5031,7 @@ Takes no options of its own.
 | `--progress-output PATH` | where the machine stream is written; defaults to OUTDIR/progress.jsonl. Append-only JSONL at gpuwm.step-log/v3 (gpuwm.step-log/v4 when the run carries an adaptive time step, which adds `dt` to every step record), one record per printed line, with a dense `sequence` so a consumer can detect a lost line. `-` sends the records to stdout instead of to a file, which with --progress-format jsonl is a pure record pipe |
 | `--publish-cmd COMMAND` | optional delivery command; manifest JSON on stdin, no shell (default: off) |
 | `--publish-root DIR` | local static web root (default: run output/www) |
+| `--radar-heating-table JSON` | [radar_heating] as JSON: radar latent heating windows for the first active_minutes of the run, without editing a prepared configuration |
 | `--render-dir DIR` | picture directory (default OUTDIR/png); ignored without --render-products |
 | `--render-products SPEC` | plot selectors for every committed frame of every grid, each drawn as it lands, 'all', or 'none'; omitted means no rendering |
 | `--render-section lat,lon,lat,lon\|FILE.json` | the line every xsec: product is cut along, `woof render --section`'s own value; ignored without --render-products |

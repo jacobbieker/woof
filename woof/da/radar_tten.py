@@ -126,11 +126,14 @@ What is deliberately not here
 -----------------------------
 No NumPy implementation and no host fallback: without a CUDA device the
 builder refuses.  A second implementation would be a second authority for
-the same numbers.  The lightning proxy (``convert_lghtn2ref``) is not
-ported: GSI's ``gsdcloud`` source is LGPL-3.0, so a port could only be an
-opt-in.  Lightning enters the default build through Fierro-style moisture
-nudging and pseudo-RH observations instead (:mod:`woof.da.lightning`,
-docs/lightning-da.md).
+the same numbers.  GSI's lightning proxy (``convert_lghtn2ref``) is not in
+the default build: GSI's ``gsdcloud`` source is LGPL-3.0, so its exact port
+is the ``gsi_lightning`` opt-in (``optional/gsi_lightning``,
+``WOOF_ENABLE_GSI_LIGHTNING=1``), which writes heating windows this module
+reads like any other (their receipts say ``cone_filled``, and
+:func:`build_tendency` then skips the cone fill, GSI's order).  The default
+build takes lightning through Fierro-style moisture nudging and pseudo-RH
+observations (:mod:`woof.da.lightning`, docs/lightning-da.md).
 """
 
 from __future__ import annotations
@@ -1160,7 +1163,7 @@ def _smooth_pass(src, dst, weight):
 
 def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
                    config: RadarTtenConfig | None = None, *,
-                   intermediates: dict | None = None):
+                   intermediates: dict | None = None, cone: bool = True):
     """One tendency slot from reflectivity and a background.
 
     All five inputs are float32 device volumes ``(nz, ny, nx)``:
@@ -1182,6 +1185,13 @@ def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
     ``radar_ref2tten``.  ``intermediates``, when given, receives the
     boundary-layer top and the cone-filled reflectivity (device arrays), for
     the oracle comparison.
+
+    ``cone=False`` skips the cone fill: ``ref`` is already the field NOAA
+    hands ``radar_ref2tten``, after ``build_missing_REFcone``.  That is a
+    window whose receipt says ``cone_filled`` -- GSI's lightning proxy,
+    which GSI merges after the cone fill (``gsdcloudanalysis.F90:688-699``),
+    written by the ``gsi_lightning`` opt-in.  The boundary-layer top is
+    computed either way; the tendency reads it.
     """
     cp = _require_device()
     cfg = RadarTtenConfig() if config is None else config
@@ -1197,7 +1207,7 @@ def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
     dims = (np.int32(nz), np.int32(ny), np.int32(nx))
 
     pblh = pbl_height(qv, theta)
-    refc = cone_fill(ref, height_agl_m, pblh)
+    refc = cone_fill(ref, height_agl_m, pblh) if cone else ref.copy()
     if intermediates is not None:
         intermediates["pblh"] = pblh
         intermediates["ref_cone"] = refc
@@ -1255,6 +1265,8 @@ def build_tendency(ref, theta, pressure_hpa, qv, height_agl_m,
     receipt["boundary_layer_top_level"] = {
         "min": float(pblh.min()), "max": float(pblh.max())}
     receipt["cone_changed_points"] = int(cp.count_nonzero(refc != ref))
+    if not cone:
+        receipt["cone_fill"] = "skipped: the window is already cone-filled"
     receipt["pbl_extended_columns"] = int(cp.count_nonzero(extended))
     receipt["suppression"] = suppression_receipt(slot, refc, cfg)
     receipt["config"] = config_record(cfg)

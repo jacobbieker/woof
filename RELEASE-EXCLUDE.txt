@@ -569,6 +569,8 @@ optional/nemo/**
 # WRF-Chem's Battelle/PNNL files (MOSAIC terms of use: research and educational
 # purposes, commercial use by request to the author).
 optional/wrfchem_pnnl/**
+# GSI's gsdcloud lightning proxy, LGPL-3.0 (opt-in only, like every LGPL port).
+optional/gsi_lightning/**
 
 # Private observation workflow instrumentation has no public runtime caller.
 
