@@ -1,0 +1,155 @@
+{
+  "source": "gpuwm/core/kernels/rrtmgp_cloud.cu",
+  "source_sha256": "238b88fbf47caeffa86b3feb90260a1b5481b4034ba3f64b88222c97da61520b",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "rrtmgp_cloud_optics",
+      "tl_name": "rrtmgp_cloud_optics_tl",
+      "ad_name": "rrtmgp_cloud_optics_ad",
+      "args": [
+        {"name": "clwp", "type": "float", "role": "in", "array_id": 0},
+        {"name": "ciwp", "type": "float", "role": "in", "array_id": 1},
+        {"name": "reliq", "type": "float", "role": "in", "array_id": 2},
+        {"name": "dgice", "type": "float", "role": "in", "array_id": 3},
+        {"name": "extliq", "type": "float", "role": "in", "array_id": 4},
+        {"name": "ssaliq", "type": "float", "role": "in", "array_id": 5},
+        {"name": "asyliq", "type": "float", "role": "in", "array_id": 6},
+        {"name": "extice", "type": "float", "role": "in", "array_id": 7},
+        {"name": "ssaice", "type": "float", "role": "in", "array_id": 8},
+        {"name": "asyice", "type": "float", "role": "in", "array_id": 9},
+        {"name": "tau", "type": "float", "role": "out"},
+        {"name": "ssa", "type": "float", "role": "out"},
+        {"name": "asym", "type": "float", "role": "out"},
+        {"name": "ncell", "type": "int", "role": "passive_scalar"},
+        {"name": "nband", "type": "int", "role": "passive_scalar"},
+        {"name": "nliq", "type": "int", "role": "passive_scalar"},
+        {"name": "nice", "type": "int", "role": "passive_scalar"},
+        {"name": "nrgh", "type": "int", "role": "passive_scalar"},
+        {"name": "liq_offset", "type": "float", "role": "passive_scalar"},
+        {"name": "liq_step", "type": "float", "role": "passive_scalar"},
+        {"name": "ice_offset", "type": "float", "role": "passive_scalar"},
+        {"name": "ice_step", "type": "float", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_finalize_cloud_lw",
+      "tl_name": "rrtmgp_finalize_cloud_lw_tl",
+      "ad_name": "rrtmgp_finalize_cloud_lw_ad",
+      "args": [
+        {"name": "tau_gas", "type": "float", "role": "in", "array_id": 0},
+        {"name": "tau_cloud", "type": "float", "role": "in", "array_id": 1},
+        {"name": "ssa_cloud", "type": "float", "role": "in", "array_id": 2},
+        {"name": "gpoint_bands", "type": "int", "role": "passive_ptr"},
+        {"name": "cloud_mask", "type": "char", "role": "passive_ptr"},
+        {"name": "tau", "type": "float", "role": "out"},
+        {"name": "n", "type": "int", "role": "passive_scalar"},
+        {"name": "ngpt", "type": "int", "role": "passive_scalar"},
+        {"name": "nband", "type": "int", "role": "passive_scalar"},
+        {"name": "have_mask", "type": "int", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_finalize_cloud_sw",
+      "tl_name": "rrtmgp_finalize_cloud_sw_tl",
+      "ad_name": "rrtmgp_finalize_cloud_sw_ad",
+      "args": [
+        {"name": "tau_gas", "type": "float", "role": "in", "array_id": 0},
+        {"name": "ssa_gas", "type": "float", "role": "in", "array_id": 1},
+        {"name": "tau_cloud", "type": "float", "role": "in", "array_id": 2},
+        {"name": "ssa_cloud", "type": "float", "role": "in", "array_id": 3},
+        {"name": "g_cloud", "type": "float", "role": "in", "array_id": 4},
+        {"name": "gpoint_bands", "type": "int", "role": "passive_ptr"},
+        {"name": "cloud_mask", "type": "char", "role": "passive_ptr"},
+        {"name": "tau", "type": "float", "role": "out"},
+        {"name": "ssa", "type": "float", "role": "out"},
+        {"name": "asym", "type": "float", "role": "out"},
+        {"name": "n", "type": "int", "role": "passive_scalar"},
+        {"name": "ngpt", "type": "int", "role": "passive_scalar"},
+        {"name": "nband", "type": "int", "role": "passive_scalar"},
+        {"name": "have_mask", "type": "int", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_clear_upper_layers",
+      "tl_name": "rrtmgp_clear_upper_layers_tl",
+      "ad_name": "rrtmgp_clear_upper_layers_ad",
+      "args": [
+        {"name": "a", "type": "float", "role": "in", "array_id": 0},
+        {"name": "b", "type": "float", "role": "in", "array_id": 1},
+        {"name": "c", "type": "float", "role": "in", "array_id": 2},
+        {"name": "d", "type": "float", "role": "in", "array_id": 3},
+        {"name": "e", "type": "float", "role": "in", "array_id": 4},
+        {"name": "oa", "type": "float", "role": "out"},
+        {"name": "ob", "type": "float", "role": "out"},
+        {"name": "oc", "type": "float", "role": "out"},
+        {"name": "od", "type": "float", "role": "out"},
+        {"name": "oe", "type": "float", "role": "out"},
+        {"name": "ncol", "type": "int", "role": "passive_scalar"},
+        {"name": "model_nlay", "type": "int", "role": "passive_scalar"},
+        {"name": "nlay", "type": "int", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_raise_top_interfaces",
+      "tl_name": "rrtmgp_raise_top_interfaces_tl",
+      "ad_name": "rrtmgp_raise_top_interfaces_ad",
+      "args": [
+        {"name": "plev", "type": "float", "role": "inout", "array_id": 0},
+        {"name": "ladder", "type": "float", "role": "in", "array_id": 1},
+        {"name": "ncol", "type": "int", "role": "passive_scalar"},
+        {"name": "nlev", "type": "int", "role": "passive_scalar"},
+        {"name": "n", "type": "int", "role": "passive_scalar"},
+        {"name": "nladder", "type": "int", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_store_model_flux_pair",
+      "tl_name": "rrtmgp_store_model_flux_pair_tl",
+      "ad_name": "rrtmgp_store_model_flux_pair_ad",
+      "args": [
+        {"name": "up", "type": "float", "role": "in", "array_id": 0},
+        {"name": "dn", "type": "float", "role": "in", "array_id": 1},
+        {"name": "daylight", "type": "char", "role": "passive_ptr"},
+        {"name": "out_up", "type": "float", "role": "out"},
+        {"name": "out_dn", "type": "float", "role": "out"},
+        {"name": "ncol", "type": "int", "role": "passive_scalar"},
+        {"name": "source_nlev", "type": "int", "role": "passive_scalar"},
+        {"name": "model_nlev", "type": "int", "role": "passive_scalar"},
+        {"name": "apply_daylight", "type": "int", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_prepare_sw_inputs",
+      "tl_name": "rrtmgp_prepare_sw_inputs_tl",
+      "ad_name": "rrtmgp_prepare_sw_inputs_ad",
+      "args": [
+        {"name": "albedo", "type": "float", "role": "in", "array_id": 0},
+        {"name": "solar", "type": "float", "role": "in", "array_id": 1},
+        {"name": "mu", "type": "float", "role": "in", "array_id": 2},
+        {"name": "albedo_gpt", "type": "float", "role": "out"},
+        {"name": "inc_gpt", "type": "float", "role": "out"},
+        {"name": "mu0", "type": "float", "role": "out"},
+        {"name": "ncol", "type": "int", "role": "passive_scalar"},
+        {"name": "ngpt", "type": "int", "role": "passive_scalar"},
+        {"name": "nlay", "type": "int", "role": "passive_scalar"}
+      ]
+    },
+    {
+      "name": "rrtmgp_prepare_sw_inputs_fp64",
+      "tl_name": "rrtmgp_prepare_sw_inputs_fp64_tl",
+      "ad_name": "rrtmgp_prepare_sw_inputs_fp64_ad",
+      "args": [
+        {"name": "albedo", "type": "float", "role": "in", "array_id": 0},
+        {"name": "solar", "type": "float", "role": "in", "array_id": 1},
+        {"name": "mu", "type": "double", "role": "passive_ptr"},
+        {"name": "albedo_gpt", "type": "float", "role": "out"},
+        {"name": "inc_gpt", "type": "float", "role": "out"},
+        {"name": "mu0", "type": "float", "role": "out"},
+        {"name": "ncol", "type": "int", "role": "passive_scalar"},
+        {"name": "ngpt", "type": "int", "role": "passive_scalar"},
+        {"name": "nlay", "type": "int", "role": "passive_scalar"}
+      ]
+    }
+  ]
+}
