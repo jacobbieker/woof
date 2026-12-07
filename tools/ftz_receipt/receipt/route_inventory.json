@@ -9,10 +9,10 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 896,
+  "site_count": 897,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
-    "cupy.RawKernel": 145,
+    "cupy.RawKernel": 146,
     "cupy.RawModule": 436,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 236
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
-      "cupy.RawKernel": 68,
+      "cupy.RawKernel": 69,
       "cupy.RawModule": 131,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -3295,7 +3295,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 112,
+      "line": 124,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3311,7 +3311,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 155,
+      "line": 167,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3331,7 +3331,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 179,
+      "line": 191,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3347,7 +3347,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 203,
+      "line": 215,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3363,7 +3363,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 231,
+      "line": 243,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3379,7 +3379,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 256,
+      "line": 268,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3395,7 +3395,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 270,
+      "line": 282,
       "column": 17,
       "surface": "tests",
       "constructor": "cp.ElementwiseKernel",
@@ -3411,7 +3411,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 329,
+      "line": 341,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3427,7 +3427,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 365,
+      "line": 377,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3443,7 +3443,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 390,
+      "line": 402,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3459,7 +3459,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 417,
+      "line": 429,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3475,7 +3475,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 442,
+      "line": 454,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3491,7 +3491,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 467,
+      "line": 479,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3511,7 +3511,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 577,
+      "line": 589,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3527,7 +3527,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 622,
+      "line": 634,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3543,7 +3543,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 649,
+      "line": 661,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3563,7 +3563,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 672,
+      "line": 684,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3576,6 +3576,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "cp.RawKernel(_PROMOTED_ARGUMENT, \"promoted_argument\")((1,), (32,), (cp.asarray(x), out))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 732,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_regional_ad_constructs",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_REGIONAL_AD, \"regional_ad\")((1,), (1,), (v, d, ws, x))"
     },
     {
       "file": "tests/test_metal_view_ctor_pointer.py",

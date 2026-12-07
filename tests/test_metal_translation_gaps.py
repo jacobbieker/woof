@@ -72,6 +72,18 @@
   ``glibc_exp(const Dual&)``) is a standard conversion in CUDA but a
   user-defined one to MSL's ``f64``: the call was ambiguous.  The argument
   is now converted explicitly.
+* The regional AD units (woof/ad/regional/families) did not compile on
+  Metal.  A compound assignment whose left side has a template-dependent
+  type (``r.v += b`` with ``r`` a template parameter) was cast to clang's
+  ``<dependent type>`` spelling; a forwarding reference ``T&&`` had no
+  address space; a braced aggregate built in a call
+  (``ColScalarPtr<T>{&val}``) was not evidence for its field's space, and a
+  field seen only holding thread memory was not seeded as such; a field
+  initialised from a template-typed name was evidenced as thread memory
+  before instantiation; a dependent ``out[k] = col[k]`` found no
+  ``operator=`` for a device right side; ``(T*)nullptr`` barred ``T`` from
+  thread memory; and a struct held by value in a header struct the unit
+  never declares lost its thread placement.
 """
 
 import importlib.util
@@ -671,3 +683,61 @@ def test_float_promoted_to_double_beside_a_struct_overload(cp):
     out = cp.zeros(32, dtype=cp.float32)
     cp.RawKernel(_PROMOTED_ARGUMENT, "promoted_argument")((1,), (32,), (cp.asarray(x), out))
     assert cp.asnumpy(out).tolist() == (np.float32(4) * x + np.float32(2)).tolist()
+
+
+_REGIONAL_AD = r"""
+template <typename T> struct D { T v, d; __device__ D() : v(0), d(0) {} __device__ D(T a, T b) : v(a), d(b) {} };
+template <typename T> struct ORef { T* v; T* d; __device__ D<T> operator=(const D<T>& x) const { *v = x.v; *d = x.d; return x; } };
+template <typename T> struct OPtr { T* v; T* d; __device__ ORef<T> operator[](int i) const { return ORef<T>{v + i, d + i}; } };
+struct Col { D<double>* p; __device__ D<double>& operator[](int k) const { return p[k]; } };
+template <typename P> __device__ void put(P out, Col c, D<double> t) { out[0] = c[1]; out[1] = t; }
+template <typename R> __device__ void acc(R& r, double b) { r.v += b; }
+template <typename T> __device__ void bump(T&& x) { x = x + 1.0; }
+template <typename A> struct SP { A* cell; __device__ A& operator[](int) const { return *cell; } };
+template <typename T> struct Cell {
+    T val; T* out;
+    __device__ Cell(T* o) : val(0), out(o) {}
+    __device__ SP<T> ptr() { return SP<T>{&val}; }
+    __device__ ~Cell() { *out = val; }
+};
+template <typename P> __device__ void twice(P p) { p[0] = p[0] + 2.0; }
+template <typename T> struct Row { T* p; __device__ T& operator[](int k) const { return p[k]; } };
+template <typename T> __device__ T row_sum(const T* x) { T a[2] = {x[0], x[1]}; Row<T> r = Row<T>{a}; return r[0] + r[1]; }
+struct Tape { double sum; };
+struct Var { Tape* t; double v; __device__ void push() const { t->sum += v; } };
+struct Unused { Var held; };
+extern "C" __global__ void regional_ad(double* v, double* d, D<double>* ws, double* x) {
+    OPtr<double> o{v, d};
+    put(o, Col{ws}, D<double>(5.0, 6.0));
+    D<double> r(1.0, 0.0);
+    acc(r, 2.0);
+    double local = r.v;
+    bump(local);
+    bump(x[0]);
+    { Cell<double> c(x + 1); twice(c.ptr()); }
+    Tape tape{0.0};
+    Tape* none = (Tape*)nullptr;
+    Var a{&tape, local};
+    a.push();
+    x[2] = tape.sum + (none == nullptr ? 10.0 : 0.0) + row_sum(&ws[1].v);
+}
+"""
+
+
+def test_regional_ad_constructs(cp):
+    """The constructs that kept woof.ad's regional units (pbl_sfclay_noah,
+    rrtmgp_rad) from compiling on Metal, in one unit that also runs."""
+    v, d, x = cp.zeros(2, dtype=cp.float64), cp.zeros(2, dtype=cp.float64), cp.zeros(3, dtype=cp.float64)
+    ws = cp.asarray(np.array([0.0, 0.0, 3.0, 4.0]))
+    cp.RawKernel(_REGIONAL_AD, "regional_ad")((1,), (1,), (v, d, ws, x))
+    assert cp.asnumpy(v).tolist() == [3.0, 5.0] and cp.asnumpy(d).tolist() == [4.0, 6.0]
+    assert cp.asnumpy(x).tolist() == [1.0, 2.0, 21.0]
+
+
+def test_regional_ad_spaces_in_the_translation():
+    from woof.backend.translate import translate
+    msl = translate(_REGIONAL_AD, unit="regional_ad").msl.split("// ---- translated unit:", 1)[1]
+    assert "<dependent type>" not in msl
+    assert "thread T&& x" in msl                                # a forwarding reference
+    assert "thread A* cell;" in msl                             # SP<T>{&val}: a braced aggregate in a call
+    assert "thread Tape* t;" in msl                             # not barred by (Tape*)nullptr nor by Unused
