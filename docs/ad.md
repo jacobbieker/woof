@@ -256,9 +256,16 @@ that needed them stay refused.
 `python tools/ad/regen.py` regenerates `kernels/reach/` from `REACH.json` (one pair of files per
 module, only its offered kernels; each names its forward module, that text's sha256 and its
 notice); `tests/test_ad_reach.py` fails when a forward kernel changes under them, or when an
-offered kernel does not name both architectures. `tools/ad/reach_table.py` wrote `REACH.json` from
-the reach work's sweep; its refusal reasons are from that sweep's generator, and only the offered
-kernels were checked again on the merged one.
+offered kernel does not name the architectures it was proven on. `tools/ad/reach_table.py` wrote
+`REACH.json` from the reach work's sweep; its refusal reasons are from that sweep's generator, and only
+the offered kernels were checked again on the merged one. Re-checking one module on the card at hand:
+`python tools/ad/reach_sweep.py --module M --out-dir D [--static-arch sm_100 sm_120]` generates it,
+compiles it (a module whose file does not compile as a whole is split kernel by kernel), runs G1-G4 at
+seeds 7 and 13 and writes the records; `reach_table.py --merge --sweep D/sweep.json --checks D/checks.json`
+then replaces only that module's rows. A record names its card architecture
+(`checks.synthetic_sm_86`) and the row's `proven_on` lists the architectures whose records all passed;
+`checks.static_sm_100` and `static_sm_120` are NVRTC compiles that ran nothing and prove nothing.
+Then `python tools/ad/regen.py`.
 
 ## The launch observer
 

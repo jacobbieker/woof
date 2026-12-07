@@ -4128,6 +4128,31 @@ class RRTMGPRadiation:
               * cp.cos(hour_angle))
         return cp.clip(mu, DTYPE(-1.0), DTYPE(1.0))
 
+    def _gas_bound_out(self, role, play, temperature, force=False):
+        """Output buffers for ``_bound_to_gas_tables`` inside a graph capture, else None (fresh arrays, as ever).
+
+        A captured step records ``cp.maximum(a, b, out=c)`` but not an operation that returns a new array (the Metal
+        facade refuses that), so the bounded columns land in buffers the instance keeps, one pair per role and shape.
+        They are allocated at the first captured firing; a Metal capture needs them already (call this with
+        ``force=True`` before ``begin_capture``), a CUDA capture allocates from its pool.  Eager firings never touch them.
+        """
+        from woof.core.rrtm_lw import _stream_is_capturing
+        import cupy as cp
+
+        if _stream_is_capturing(cp) is not True and not force:
+            return None
+        cache = self.__dict__.setdefault("_gas_bound_buffers", {})
+        out = []
+        for slot, array in (("p", play), ("t", temperature)):
+            if array is None:
+                out.append(None)
+                continue
+            key = (role, slot, tuple(array.shape), np.dtype(array.dtype).str)
+            if key not in cache:
+                cache[key] = cp.empty_like(array)
+            out.append(cache[key])
+        return tuple(out)
+
     def _present_tables(self):
         return ((self.lw_tables if self.longwave else None),
                 (self.sw_tables if self.shortwave else None))
@@ -4184,17 +4209,20 @@ class RRTMGPRadiation:
         # Both v1.9 gas tables share their lower pressure bound.  Clamp the
         # interface exactly as the upstream RFMIP example does.  For the reference case
         # this is now the appended TOA interface, not the 100-hPa model top.
-        plev[:, -1] = cp.maximum(plev[:, -1],
-                                 DTYPE(RRTMGP_TOA_PRESSURE_PA))
+        # `_bound_top_interfaces` below holds the clamp: the last word of its ladder is RRTMGP_TOA_PRESSURE_PA, so
+        # its max over the top interface is this very maximum (NaN kept).  A separate `plev[:, -1] = cp.maximum(...)`
+        # here returned a new array under a graph capture, which a Metal capture cannot record.
         _bound_top_interfaces(plev)
         profile_p_top = max(p_top, RRTMGP_TOA_PRESSURE_PA)
         # The interface temperatures are interpolated at the layers' own pressures; only the gas optics reads the
         # bounded ones.  Two adjacent layers bounded onto the same pressure would otherwise divide by zero (the
         # 60 km 127-layer globe at +3 h: "tlev range contains non-finite values").
         play_column = play
-        play, tlay = _bound_to_gas_tables(play, tlay, self._present_tables())
+        play, tlay = _bound_to_gas_tables(play, tlay, self._present_tables(),
+                                          out=self._gas_bound_out("play", play, tlay))
         tlev = _interface_temperatures(play_column, plev, tlay)
-        tlev = _bound_to_gas_tables(None, tlev, self._present_tables())[1]
+        tlev = _bound_to_gas_tables(None, tlev, self._present_tables(),
+                                    out=self._gas_bound_out("tlev", None, tlev))[1]
         tsfc = _device_profile(
             fields["tsk"].reshape(-1), (play.shape[0],), "tsfc")
 
@@ -5109,7 +5137,7 @@ def _gas_table_bounds(tables):
     return inside(pmin, True), inside(pmax, False), inside(tmin, True), inside(tmax, False)
 
 
-def _bound_to_gas_tables(play, temperature, tables):
+def _bound_to_gas_tables(play, temperature, tables, out=None):
     """GFS's bound of the radiation column to the gas tables' range (ccpp-physics GFS_rrtmgp_pre.F90, lines 236-261).
 
     A layer at or above the tables' lowest reference pressure, or a temperature inside their reference range, is
@@ -5117,6 +5145,8 @@ def _bound_to_gas_tables(play, temperature, tables):
     float epsilon; at float32 the edge itself is the nearest value the range accepts).  Before this bound a column
     whose top layer lay above 1.005 Pa (a lid near 80 km: the GFS v17 127-level grid's top layer is at 0.6-1.9 Pa)
     was refused ("play range ... is outside allowed range"), so no run that ran before changes.
+
+    ``out=(play_buffer, temperature_buffer)`` writes the same values into those buffers instead of new arrays.
 
     Only the low-pressure edge of the layer pressures is bounded: that is the edge a high lid reaches.  A layer past
     the tables' highest pressure (about 1,097 hPa) is no column any grid makes; it stays refused with the range
@@ -5128,6 +5158,18 @@ def _bound_to_gas_tables(play, temperature, tables):
     if bounds is None:
         return play, temperature
     pmin, pmax, tmin, tmax = bounds
+    if out is not None:
+        # Inside a graph capture: every operation writes into a caller-held buffer, so each is recorded and replayed
+        # (an operation that returns a new array has no recorded form on Metal).  The same maximum and minimum words.
+        play_out, temperature_out = out
+        if play is not None:
+            cp.maximum(play, pmin, out=play_out)
+            play = play_out
+        if temperature is not None:
+            cp.maximum(temperature, tmin, out=temperature_out)
+            cp.minimum(temperature_out, tmax, out=temperature_out)
+            temperature = temperature_out
+        return play, temperature
     if play is not None:
         play = cp.maximum(play, pmin)
     if temperature is not None:

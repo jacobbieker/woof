@@ -221,6 +221,65 @@ def test_a_pair_whose_finer_checks_all_lie_on_switches_is_not_accepted_pointwise
     assert hit, "no direction masked every finer check"
 
 
+@pytest.mark.parametrize("nwords", [1, 4])
+@pytest.mark.parametrize("error", [1e-5, -1e-5, 5e-6, 2e-6])
+def test_a_wrong_tangent_on_few_words_is_not_accepted_pointwise_beside_switch_bands(nwords, error):
+    # (10) the rounding-limited pointwise acceptance passed a tangent wrong by 1e-5 on 20 of 32 directions at one word
+    # and 3 of 32 at four (CodeRabbit's toy of #1089: |y| ~ 0 beside jump bands the 1e-4 and 1e-7 steps land in).  Two
+    # causes: the forward's measured rounding of the three smallest sizes took the 1.0 jump of a band-hit size as
+    # rounding (2^20 eps * 1 / h at every size), and a size whose differing word was "explained as a switch" (by the
+    # neighbouring band-hit size) counted as a pass.  A correct tangent is not asserted to pass here: with every finer
+    # check on a switch the pair is unjudged in binary64.
+    cp = _cupy()
+    x = np.full(1, 0.75) if nwords == 1 else np.linspace(0.6, 0.9, nwords)
+    x0 = cp.asarray(x)
+    d0 = cp.abs(x0) + 1e-3 * float(cp.sqrt(cp.mean(x0 * x0)))
+
+    def fw(a):
+        z = a - x0
+        u = z / d0
+        return z + 100 * z * z + 10 * z ** 3 + 1.0 * ((u > 5e-5) & (u < 2e-4)) + 1.0 * ((u > 5e-8) & (u < 2e-7))
+
+    passed = [s for s in range(SEEDS)
+              if _passes(_gates(cp, fw, lambda a: (1.0 + error) + 200 * (a - x0), x, seed=s))]
+    assert passed == [], f"a tangent wrong by {error:g} on {nwords} word(s) passed along directions {passed}"
+
+
+def test_a_correct_tangent_still_passes_on_many_words_beside_switch_bands():
+    # the tightening must not turn a correct tangent away where the band-hit sizes leave sizes that read it
+    cp = _cupy()
+    nwords = 16
+    x = np.linspace(0.6, 0.9, nwords)
+    x0 = cp.asarray(x)
+    d0 = cp.abs(x0) + 1e-3 * float(cp.sqrt(cp.mean(x0 * x0)))
+
+    def fw(a):
+        z = a - x0
+        u = z / d0
+        return z + 100 * z * z + 10 * z ** 3 + 1.0 * ((u > 5e-5) & (u < 2e-4)) + 1.0 * ((u > 5e-8) & (u < 2e-7))
+
+    failed = [s for s in range(SEEDS) if not _passes(_gates(cp, fw, lambda a: 1.0 + 200 * (a - x0), x, seed=s))]
+    assert failed == [], f"a correct tangent failed along directions {failed}"
+
+
+def test_a_band_hit_size_does_not_lift_the_rounding_allowance_of_the_others():
+    cp = _cupy()
+    from woof.ad.gfs_v17.check import _measured_rounding
+    hs = (1e-5, 1e-6, 1e-7)
+    z = cp.zeros((1, 1))
+    tl = 1.0 + z
+
+    def tup(h, jump):
+        y_ = 1e-5 + jump
+        fd = (y_ * 0 + tl * 2 * h + jump) / (2 * h)               # the centred difference of a line with a jump
+        return (fd, cp.abs(z + y_), z + h + jump, z + h, cp.abs(z + y_), None, None)
+    per = {hs[0]: tup(hs[0], 0.0), hs[1]: tup(hs[1], 0.0), hs[2]: tup(hs[2], 1.0)}
+    hits = {h: cp.asarray([[h == hs[2]]]) for h in hs}
+    plain, _ = _measured_rounding(list(hs), per)
+    masked, _ = _measured_rounding(list(hs), per, hits)
+    assert float(plain.max()) > 1e-10 and float(masked.max()) == 0.0
+
+
 def test_a_finer_estimate_is_not_read_where_the_forward_shows_its_step_crosses_a_switch():
     # host arrays: E clean at 1e-4 reads 1 + 3e-7; F at 1e-5 crossed a switch on one of E's words, which the forward
     # alone shows (smooth_over_span False there); F's other words agree with E

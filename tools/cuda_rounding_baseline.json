@@ -553,7 +553,7 @@
     "call_sha256": "48e27108571f506536a5b041d2b9a4e8aa899d6324ff9d70ea12f386fe084eb6",
     "constructor": "RawModule",
     "factory": "image",
-    "factory_sha256": "2de0764bf5a875c3793a9497ae897433a55d3a58e457b000ea6547cac618cee3",
+    "factory_sha256": "2b44025d3d8b958e0ce49f1bb96cc831a5a28557f9f2923baedd64411e44e057",
     "file": "woof/core/mynn471_gpu.py",
     "status": "unresolved"
    },
@@ -2754,6 +2754,14 @@
    {
     "file": "woof/ad/kernels/reach/rrtmg_smoke_manifest_tl.cu",
     "sha256": "a4bbd01981e09f982d1f90f7f914126e4ec7fd318f9079f7d8f26e775a0b48b3"
+   },
+   {
+    "file": "woof/ad/kernels/reach/rrtmgp_cloud_ad.cu",
+    "sha256": "0e4b63ef5343d9082d47da84606b61f88878a36cb7eacdf6de6f1f1f7becb3b3"
+   },
+   {
+    "file": "woof/ad/kernels/reach/rrtmgp_cloud_tl.cu",
+    "sha256": "cc6ec654cc110fac0535ac48f653ce07cd4d27bd5898472a3251530a017c58b8"
    },
    {
     "file": "woof/ad/kernels/reach/sbu_ylin_edge_ad.cu",
@@ -5503,7 +5511,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/analytical/samf_ad_fast.py",
-    "sha256": "b7d793f859c3431ca62190e3cabe41128e2cef5b612351746554e6ba05e349ac"
+    "sha256": "6ac8d44c7cc665a173519f3a8e40c7f8e264122896ccd90e3d187a22a7804cbf"
    },
    {
     "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
@@ -5555,7 +5563,7 @@
    },
    {
     "file": "woof/ad/reach.py",
-    "sha256": "39138636de45e0e5586d61c35f70f06ff9f0e1d16ce51efbdda6941e3e1be868"
+    "sha256": "5609f4cd3628b674506cbb45a2ab7063fc9c7373eb9bbd810a1d808075f0c8dc"
    },
    {
     "file": "woof/ad/regional/families/acoustic_adv/acoustic_col_ad.py",
@@ -5851,11 +5859,11 @@
    },
    {
     "file": "woof/core/mynn471_gpu.py",
-    "sha256": "3aaa9da8dffe6cabfc7b83d48598808c07c6a3eb7b5e7e700c2d8b1ef0506c06"
+    "sha256": "b42a24fd23232c751e4a13cea2541bea4ee1b75fd5790c6663592fa82fa9aa7e"
    },
    {
     "file": "woof/core/mynn480_gpu.py",
-    "sha256": "485aa93636bce25cd0cace532f81404f8fb1fb90a04d92f58cfb2eee87f4481c"
+    "sha256": "722628ef51619f46b7889fd9474233bc573d7a6f71825ba61d1748c0ecaffd10"
    },
    {
     "file": "woof/core/mynn_pbl_gpu.py",
