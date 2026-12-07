@@ -85,13 +85,15 @@ from woof.core.tempo_runtime import TempoRuntime
 from woof.tempo_assets import ensure_tempo_tables
 from woof.ad.tempo_gfs import runtime as R
 cubin = os.environ.get("REPRO_CUBIN")
-if cubin:
-    _raw = cp.RawModule
-    def _load(*a, **k):
-        if "tempo_gfs_ad_record" in k.get("code", ""):
+seen_opts = []
+_raw = cp.RawModule
+def _load(*a, **k):
+    if "tempo_gfs_ad_record" in k.get("code", ""):
+        seen_opts.append(tuple(k.get("options", ())))
+        if cubin:
             return _raw(path=cubin)
-        return _raw(*a, **k)
-    cp.RawModule = _load
+    return _raw(*a, **k)
+cp.RawModule = _load
 nz = 55
 rng = np.random.default_rng(0)
 cols = [synthetic_column(nz, r, rng) for r in ("mixed", "warm")]
@@ -101,6 +103,7 @@ rt = TempoRuntime(table_dir=ensure_tempo_tables(), hailaware=False, nz_max=nz, v
 tw = R.TempoGfsTwin(rt, nz)
 if os.environ.get("REPRO_SOURCE"):
     open(os.environ["REPRO_SOURCE"], "w").write(tw.source)
+    open(os.environ["REPRO_SOURCE"] + ".opts", "w").write(repr(seen_opts[-1]))  # the runtime's own NVRTC options
     sys.exit(0)
 props = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
 print("CARD", props["name"].decode(), "sm_%d%d" % (props["major"], props["minor"]), "nvrtc", cp.cuda.nvrtc.getVersion(),
@@ -137,22 +140,22 @@ def main(argv=None) -> int:
     how = "nvrtc cubin"
     with tempfile.TemporaryDirectory() as tmp:
         if a.ptxas:
-            from woof.ad.tempo_gfs.runtime import AD_BLOCK
             src = Path(tmp) / "twin.cu"
             r = _child(env, REPRO_SOURCE=src, REPRO_BLOCK=a.block)
             if r.returncode:
                 print(r.stderr[-2000:])
                 return 2
-            # CuPy's NVRTC call at the runtime's options; CUPY_COMPILE_WITH_PTX makes it stop at PTX
+            # CuPy's NVRTC call at the options the runtime passed (captured by the child); CUPY_COMPILE_WITH_PTX
+            # makes it stop at PTX
             ptx_path = Path(tmp) / "twin.ptx"
-            opts = ("-std=c++17", "-DTEMPO_NZ_MAX=55", "-DTEMPO_GEN=325", "--fmad=false",
-                    "-DGPUWM_AD_NO_CONTRACTION=1", f"-DAD_BLOCK={AD_BLOCK}")
-            subprocess.run([sys.executable, "-c", _PTX, str(src), str(ptx_path), repr(opts)],
+            opts = Path(str(src) + ".opts").read_text()
+            subprocess.run([sys.executable, "-c", _PTX, str(src), str(ptx_path), opts],
                            env=dict(env, CUPY_COMPILE_WITH_PTX="1"), check=True)
             import cupy as cp
-            major, minor = cp.cuda.Device().compute_capability
+            props = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
+            sm = f"{props['major']}{props['minor']}"
             cubin = Path(tmp) / "twin.cubin"
-            subprocess.run([str(a.ptxas), f"-arch=sm_{major}{minor}", f"-O{a.opt}", str(ptx_path), "-o", str(cubin)],
+            subprocess.run([str(a.ptxas), f"-arch=sm_{sm}", f"-O{a.opt}", str(ptx_path), "-o", str(cubin)],
                            check=True)
             nvdisasm = a.ptxas.with_name("nvdisasm")
             if nvdisasm.exists():
