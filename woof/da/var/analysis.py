@@ -502,7 +502,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     Radiances (opt-in, plan section 13): ``radiances`` is a list of
     :class:`~woof.da.var.radiance.RadianceObs`; ``crtm`` an open
     :class:`woof.rtm.crtm.ClearSkyOperator` with their sensors (one is opened
-    from ``WOOF_CRTM_LIB``/``WOOF_CRTM_COEFFS`` when None); ``radiance_qc``
+    from the ``crtm_build --install`` location or ``WOOF_CRTM_LIB``/``WOOF_CRTM_COEFFS`` when None); ``radiance_qc``
     a :class:`~woof.da.var.radiance.RadianceQC`; ``varbc`` a
     :class:`~woof.da.var.varbc.VarBC` whose coefficients are updated in
     place.  Without ``radiances`` nothing here changes.  ``report_fit``

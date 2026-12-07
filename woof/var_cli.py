@@ -9,7 +9,7 @@ minimiser log (``da_minimise_cg``'s lines) as the iterations run.
 Scope is the WRFDA 4.7.1 regional 3D-Var the port gates on (cv5, the
 conventional observation types, GPS PW/refractivity and SATEM); see
 docs/var.md.  Clear-sky geostationary radiances with VarBC are opt-in
-(``--radiance-scene``; CRTM from ``WOOF_CRTM_LIB``/``WOOF_CRTM_COEFFS``).
+(``--radiance-scene``; CRTM from ``python -m woof.rtm.crtm_build --install``, or ``WOOF_CRTM_LIB``/``WOOF_CRTM_COEFFS``).
 Hybrid 3DEnVar is opt-in: ``--ensemble-member`` (members' history files,
 ``gen_be_ep2``'s perturbations) or ``--ep-dir`` (WRFDA ``ep`` files) with
 ``--je-factor``.  FGAT is opt-in: one ``--fgat-obs`` and one

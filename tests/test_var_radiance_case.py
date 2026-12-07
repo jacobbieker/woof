@@ -11,7 +11,7 @@ The case is supplied by the caller and nothing of it is in the repository.
   ``<cache>/goes<N>/<YYYYmmddTHHMM>/<key>`` that ``woof obs geo fetch --cache``
   writes (GOES ABI from ``bkr/geo/virtualized`` only).
 
-CRTM comes from ``WOOF_CRTM_LIB``/``WOOF_CRTM_COEFFS``.  The test runs two
+CRTM comes from ``python -m woof.rtm.crtm_build --install`` (or ``WOOF_CRTM_LIB``/``WOOF_CRTM_COEFFS``).  The test runs two
 analyses on the reference tier, conventional only and conventional plus
 radiances (VarBC cold start), and asserts:
 
@@ -40,8 +40,10 @@ def _case() -> Path:
     d = os.environ.get("WOOF_GRV3_DIR")
     if not d or not all((Path(d) / n).exists() for n in NEED):
         pytest.skip(f"WOOF_GRV3_DIR with {', '.join(NEED)} is not set")
-    if not os.environ.get("WOOF_CRTM_LIB") or not os.environ.get("WOOF_CRTM_COEFFS"):
-        pytest.skip("WOOF_CRTM_LIB and WOOF_CRTM_COEFFS are not set")
+    from woof.rtm.crtm import is_available
+
+    if not is_available(["abi_g16"]):
+        pytest.skip("no CRTM: run `python -m woof.rtm.crtm_build --install`")
     return Path(d)
 
 
