@@ -218,6 +218,21 @@ class Case:
         return self.twin.ad(X, Yb, self.scal)
 
 
+def held_ice_words(scheme, names, X, xp):
+    """The words of the captured call where ``cice`` is slaved to the held flags and must not be perturbed, or None.
+
+    GFS_surface_composites_pre pins cice from the flags it computes: icy false is cice = 0 and wet false is cice = 1,
+    and there the absent surface's coefficients (ch_ice, ch_wat) are the fill value, ~1e37.  A kernel AFTER it sees the
+    final flags in its own input: a direction in cice off those words leaves the forward's domain (the exact
+    derivative is ~1e38 times the slope and the difference saturates to 0: composites_post's cice -> tsfc read
+    |r - 1| = 1.0 on 1104 words, no tangent bug), so the ice fraction is perturbed only where ice and open water both
+    are.  The kernels up to and including composites_pre read flags composites_pre recomputes (their icy is stale):
+    nothing is held there."""
+    if scheme not in SFC_SCHEMES or SFC_SCHEMES.index(scheme) <= SFC_SCHEMES.index("gfs_composites_pre"):
+        return None
+    return (X[names.index("icy")] == 0) | (X[names.index("wet")] == 0)
+
+
 def _scale(cp, x):
     a = cp.abs(x)
     ok = a < HUGE_CUT
@@ -259,6 +274,10 @@ def run_case(case, classes, h=1e-6, seed=7):
         if case.discrete_in[j]:
             continue
         s = _scale(cp, X[j])
+        if name == "cice" and case.call["kind"] == "surface":
+            held = held_ice_words(case.call["scheme"], case.names_in, X, cp)
+            if held is not None:
+                s = cp.where(held, 0.0, s)
         if not bool(cp.any(s > 0)):
             continue
         u = cp.zeros_like(X)
