@@ -206,9 +206,9 @@ def test_analyse_refuses_fgat_setups_before_reading_anything(tmp_path):
         analyse(be, obs, fg, radiances=[object()], **kw)
     with pytest.raises(ValueError, match="xb_override"):
         analyse(be, obs, fg, xb_override={"t": 0.0}, **kw)
-    with pytest.raises(NotImplementedError, match="hybrid"):
+    with pytest.raises(ValueError, match="both an ensemble and a HybridConfig"):
         analyse(be, obs, fg, ensemble=object(), **kw)
-    with pytest.raises(NotImplementedError, match="hybrid"):
+    with pytest.raises(ValueError, match="both an ensemble and a HybridConfig"):
         analyse(be, obs, fg, hybrid=object(), **kw)
     with pytest.raises(ValueError, match="6 observation files for 7"):
         analyse(be, obs[:-1], fg, **kw)
@@ -243,24 +243,6 @@ def test_cli_fgat_flags(tmp_path):
             (dict(fgat_obs=obs[:6] + [tmp_path / "nope"], fgat_first_guess=fgs, first_guess=fg), "not a file")):
         with pytest.raises(ValueError, match=match):
             _fgat_kwargs(_cli_args(**bad))
-
-
-def test_cli_refuses_fgat_with_the_hybrid(tmp_path, capsys):
-    import argparse
-
-    from woof.var_cli import main, register_cli
-
-    obs, fgs = _slot_files(tmp_path)
-    (tmp_path / "be.dat").write_bytes(b"")
-    parser = argparse.ArgumentParser()
-    register_cli(parser.add_subparsers())
-    argv = ["var", "--be", str(tmp_path / "be.dat"), "--first-guess", str(fgs[3]), "--out", str(tmp_path / "out"),
-            "--window-minutes", "180", "--ensemble-member", str(fgs[3]), "--je-factor", "2"]
-    for o, f in zip(obs, fgs):
-        argv += ["--fgat-obs", str(o), "--fgat-first-guess", str(f)]
-    assert main(parser.parse_args(argv)) == 2
-    assert "FGAT with the hybrid" in capsys.readouterr().err
-    assert not (tmp_path / "out").exists()
 
 
 # --------------------------------------------------------------------------- oracle (GV5)

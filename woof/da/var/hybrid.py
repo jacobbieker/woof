@@ -21,8 +21,10 @@ The arithmetic follows WRFDA 4.7.1 in operation order (``da_setup_be_regional``'
 alpha block, ``da_get_alpha_vertloc``, ``da_setup_flow_predictors``,
 ``da_transform_vtovv``/``da_vertical_transform`` for alpha,
 ``da_calc_flow_dependence_xa(_adj)``, ``da_add_xa``), for the default
-``alphacv_method = 2`` (xa space), regional, single resolution, 3D-Var (no
-4DEnVar time levels), no hydrometeor perturbations.
+``alphacv_method = 2`` (xa space), regional, single resolution, no
+hydrometeor perturbations.  4DEnVar (``use_4denvar``, one ensemble per FGAT
+time slot) is :mod:`woof.da.var.envar4d`, built on :meth:`HybridReferenceU.split`
+and :meth:`HybridReferenceU.combine`.
 
 Three tiers, as for the static ``U`` (:mod:`woof.da.var.cost`):
 :class:`HybridReferenceU` (NumPy binary64) and :class:`HybridDeviceU`
@@ -109,12 +111,16 @@ class HybridConfig:
             raise ValueError(f"je_factor must be > 0 (got {self.je_factor})")
 
     def check_options(self) -> None:
-        """The options this port implements (everything but the weights)."""
+        """The options this port implements (everything but the weights).
+
+        ``use_4denvar`` bins the ensemble by FGAT's time slots
+        (:mod:`woof.da.var.envar4d`); with one slot it is 3DEnVar, as WRFDA's
+        ``num_fgat_time = 1``.
+        """
         for key, bad in (
             ("alphacv_method = 1 (vp space)", self.alphacv_method != 2),
             ("alpha_hydrometeors", self.alpha_hydrometeors),
             ("anal_type_hybrid_dual_res", self.anal_type_hybrid_dual_res),
-            ("use_4denvar", self.use_4denvar),
         ):
             if bad:
                 raise NotImplementedError(f"woof var hybrid: {key} is not implemented")
@@ -624,7 +630,10 @@ class HybridReferenceU(_HybridLayout):
             vv[..., n] = ref.transform_through_rf(vv[..., n], a.rf_alpha, self.xb["grid_box_area"], a.rf_passes)
         return vv
 
-    def apply(self, cv, stages: bool = False) -> dict:
+    def split(self, cv):
+        """``da_transform_vtox`` without the ensemble: the static ``xa`` (no
+        ``xtoxa``; zero with ``jb_factor <= 0``), and ``vp%alpha`` with
+        ``vv%alpha`` (``vtovv``'s recursive filter, ``vvtovp``)."""
         cv = np.asarray(_host(cv), dtype=np.float64)
         if cv.size != self.cv_size:
             raise ValueError(f"cv has {cv.size} values; the hybrid's is {self.cv_size}")
@@ -637,19 +646,34 @@ class HybridReferenceU(_HybridLayout):
         a = self.alpha
         vv = self._alpha_vv(cv[jb:])
         vp = np.stack([ref.vvtovp(a.evec, a.val, vv[..., n], nz) for n in range(a.ne)], axis=-1)
-        ens = flow_xa(vp, self.ep)
+        return xa, vp, vv
+
+    def combine(self, static: dict, vp, ep: "Ensemble | None" = None) -> tuple:
+        """``da_transform_vpatox``, ``da_add_xa`` and ``da_transform_xtoxa``: ``(xa, xa_ens)``.
+
+        ``ep`` is one time slot's perturbations (4DEnVar's ``ep`` at
+        ``nobwin``); the constructor's by default.  ``static`` is not changed
+        (4DEnVar's ``xa_static``).
+        """
+        ens = flow_xa(vp, self.ep if ep is None else ep)
+        xa = dict(static)
         for k in ("u", "v", "t", "q", "psfc"):
-            xa[k] = xa[k] + ens[k]
-        xa = ref.xtoxa(xa, self.xb, self.xb["c1h"], self.xb["c2h"])
+            xa[k] = static[k] + ens[k]
+        return ref.xtoxa(xa, self.xb, self.xb["c1h"], self.xb["c2h"]), ens
+
+    def apply(self, cv, stages: bool = False) -> dict:
+        static, vp, vv = self.split(cv)
+        xa, ens = self.combine(static, vp)
         out = {"xa": xa}
         if stages:
             out.update(alpha_vv=vv, alpha_vp=vp, xa_ens=ens)
         return out
 
-    def adjoint(self, xa: dict, stages: bool = False) -> dict:
+    def adjoint(self, xa: dict, stages: bool = False, ep: "Ensemble | None" = None) -> dict:
+        """``U^T``; ``ep`` as :meth:`combine`'s (one slot's ``da_transform_vpatox_adj``)."""
         xa = {k: np.asarray(_host(v), dtype=np.float64) for k, v in xa.items()}
         xa1 = ref.xtoxa_adj(xa, self.xb, self.xb["c1h"], self.xb["c2h"])
-        avp = flow_xa_adj(xa1, self.ep)
+        avp = flow_xa_adj(xa1, self.ep if ep is None else ep)
         parts = []
         if self.cv_size_jb > 0:
             parts.append(ref.transform_u_adj(xa1, self.b, self.xb, with_xtoxa=False)["cv"])

@@ -13,7 +13,10 @@ docs/var.md.  Clear-sky geostationary radiances with VarBC are opt-in
 Hybrid 3DEnVar is opt-in: ``--ensemble-member`` (members' history files,
 ``gen_be_ep2``'s perturbations) or ``--ep-dir`` (WRFDA ``ep`` files) with
 ``--je-factor``.  FGAT is opt-in: one ``--fgat-obs`` and one
-``--fgat-first-guess`` per time slot (WRFDA's ``obNN.ascii`` and ``fgNN``).
+``--fgat-first-guess`` per time slot (WRFDA's ``obNN.ascii`` and ``fgNN``);
+with an ensemble it is WRFDA's FGAT hybrid (one ensemble for every slot), and
+with ``--4denvar`` 4DEnVar (``use_4denvar``: one ensemble per slot,
+``--fgat-ep-dir`` per slot or the members' records at each slot's time).
 4D-Var is opt-in and experimental (``--4dvar``, WRFDA's ``var4d``): the same
 per-slot files, the first guesses being the nonlinear trajectory, with
 WRFPLUS's identity TL model (``enable_identity``) and one outer loop; outer
@@ -104,6 +107,12 @@ def register_cli(subparsers):
     h.add_argument("--max-vert-var-alpha", type=positive_float, default=None,
                    help="percent of the localisation's variance kept (WRFDA max_vert_var_alpha; default 99)")
     h.add_argument("--alpha-std-dev", type=positive_float, default=None, help="WRFDA alpha_std_dev (default 1)")
+    h.add_argument("--4denvar", dest="use_4denvar", action="store_true",
+                   help="4DEnVar (WRFDA use_4denvar): with the FGAT slots, one ensemble per slot: --fgat-ep-dir "
+                        "per slot, or --ensemble-member files read at each slot's first guess time")
+    h.add_argument("--fgat-ep-dir", type=Path, action="append", default=[],
+                   help="one time slot's ep directory (WRFDA's ep01, ep02, ...), in slot order, one per "
+                        "--fgat-obs (--4denvar, with --ensdim-alpha)")
     f = p.add_argument_group("FGAT (opt-in; WRFDA num_fgat_time > 1)")
     f.add_argument("--fgat-obs", type=Path, action="append", default=[],
                    help="one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for "
@@ -164,10 +173,7 @@ def main(args) -> int:
     rad_kw = _radiance_kwargs(args) if args.radiance_scene else {}
     try:
         fgat_kw, fgat_recipe = _fgat_kwargs(args, time_window=var4d_kw.get("time_window"))
-        if fgat_kw and (args.ensemble_member or args.ep_dir):
-            raise ValueError("FGAT with the hybrid (--ensemble-member/--ep-dir) is not ported: WRFDA bins "
-                             "the ensemble by time slot only in 4DEnVar (use_4denvar)")
-        hyb_kw, hyb_recipe = _hybrid_kwargs(args)
+        hyb_kw, hyb_recipe = _hybrid_kwargs(args, slots=fgat_kw.get("fgat"))
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
@@ -310,7 +316,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                          "and has no device tier; use --tier reference")
     if args.radiance_scene:
         raise ValueError("--4dvar with --radiance-scene is not ported (WRFDA bins radiances by time slot)")
-    if args.ensemble_member or args.ep_dir:
+    if args.ensemble_member or args.ep_dir or args.fgat_ep_dir:
         raise ValueError("--4dvar with the hybrid (--ensemble-member/--ep-dir) is not ported")
     from woof.da.var import fgat as fm
     from woof.da.var.fourd import Var4D, check_var4d_bins
@@ -366,24 +372,41 @@ _ALPHA_FLAGS = (("--je-factor", "je_factor"), ("--be-vertloc", "be_vertloc"), ("
 _EP_DIR_FLAGS = (("--ensdim-alpha", "ensdim_alpha"), ("--ep-format", "ep_format"))
 
 
-def _hybrid_kwargs(args) -> tuple[dict, dict | None]:
+def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
     """``analyse``'s ``ensemble``/``hybrid``/``vertloc`` from the hybrid flags, and their recipe entry.
 
-    ``({}, None)`` without an ensemble.  Every refusal is a ValueError the
-    door prints as ``var: ...``.  The recipe entry digests what the
-    analysis uses: the perturbations' words (so a changed member or ep file
-    changes it) and ``be.vertloc.dat``'s bytes.
+    ``({}, None)`` without an ensemble.  ``slots`` are FGAT's first guesses
+    (``--fgat-first-guess``), for 4DEnVar (``--4denvar``): one ensemble per
+    slot, from ``--fgat-ep-dir`` or from the members' records at each
+    slot's time.  Every refusal is a ValueError the door prints as ``var:
+    ...``.  The recipe entry digests what the analysis uses: the
+    perturbations' words (so a changed member or ep file changes it) and
+    ``be.vertloc.dat``'s bytes.
     """
     import hashlib
 
     members, ep_dir = list(args.ensemble_member), args.ep_dir
-    if not members and ep_dir is None:
+    slot_dirs = list(getattr(args, "fgat_ep_dir", []) or [])
+    four = bool(getattr(args, "use_4denvar", False))
+    if slot_dirs and not four:
+        raise ValueError("--fgat-ep-dir is 4DEnVar's (one ep directory per slot): add --4denvar")
+    if four and not slots:
+        raise ValueError("--4denvar bins the ensemble by FGAT's time slots: give --fgat-obs and --fgat-first-guess "
+                         "per slot")
+    if four and ep_dir is not None:
+        raise ValueError("--4denvar reads one ensemble per slot: give --fgat-ep-dir per slot (WRFDA's ep01, ep02, "
+                         "...), not --ep-dir")
+    if not members and ep_dir is None and not slot_dirs:
         given = [flag for flag, key in _ALPHA_FLAGS if getattr(args, key) is not None]
+        if four:
+            given.insert(0, "--4denvar")
         if given:
-            raise ValueError(f"{', '.join(given)} need an ensemble (--ensemble-member or --ep-dir)")
+            raise ValueError(f"{', '.join(given)} need an ensemble (--ensemble-member, --ep-dir or --fgat-ep-dir)")
         return {}, None
-    if members and ep_dir is not None:
-        raise ValueError("give --ensemble-member or --ep-dir, not both")
+    if members and (ep_dir is not None or slot_dirs):
+        raise ValueError("give --ensemble-member or --ep-dir/--fgat-ep-dir, not both")
+    if four and slot_dirs and len(slot_dirs) != len(slots):
+        raise ValueError(f"--4denvar: {len(slot_dirs)} --fgat-ep-dir for {len(slots)} time slots (one per slot)")
     if members:
         given = [flag for flag, key in _EP_DIR_FLAGS if getattr(args, key) is not None]
         if given:
@@ -397,31 +420,44 @@ def _hybrid_kwargs(args) -> tuple[dict, dict | None]:
     fg_shape = _mass_shape(args.first_guess)
     recipe = {}
     if members:
-        indices = []
         for m in members:
             if not Path(m).is_file():
                 raise ValueError(f"--ensemble-member {m} is not a file")
-            times = hy.wrf_times(m)
-            if fg_times[0] not in times:
-                raise ValueError(f"--ensemble-member {m} has no record at the first guess's time {fg_times[0]} "
-                                 f"(its times: {', '.join(times)})")
-            indices.append(times.index(fg_times[0]))
-        perts = hy.ep_from_wrf(members, time_index=indices)
-        recipe["members"] = [Path(m).name for m in members]
-        recipe["member_time"] = fg_times[0]
+        if four:
+            perts = [_slot_members(hy, members, hy.wrf_times(f)[0], n) for n, f in enumerate(slots, start=1)]
+            recipe["members"] = [[Path(m).name for m, _ in p[1]] for p in perts]
+            recipe["member_times"] = [hy.wrf_times(f)[0] for f in slots]
+            perts = [p[0] for p in perts]
+        else:
+            indices = []
+            for m in members:
+                times = hy.wrf_times(m)
+                if fg_times[0] not in times:
+                    raise ValueError(f"--ensemble-member {m} has no record at the first guess's time {fg_times[0]} "
+                                     f"(its times: {', '.join(times)})")
+                indices.append(times.index(fg_times[0]))
+            perts = hy.ep_from_wrf(members, time_index=indices)
+            recipe["members"] = [Path(m).name for m in members]
+            recipe["member_time"] = fg_times[0]
     else:
+        flag = "--fgat-ep-dir" if slot_dirs else "--ep-dir"
         if args.ensdim_alpha is None:
-            raise ValueError("--ep-dir needs --ensdim-alpha")
+            raise ValueError(f"{flag} needs --ensdim-alpha")
         ep_format = 1 if args.ep_format is None else args.ep_format
-        hy.ep_paths(ep_dir, args.ensdim_alpha, ep_format)
-        perts = hy.read_ep(ep_dir, args.ensdim_alpha, ep_format=ep_format, shape=fg_shape)
-        recipe["ep_dir"] = Path(ep_dir).name
+        dirs = slot_dirs or [ep_dir]
+        for d in dirs:
+            hy.ep_paths(d, args.ensdim_alpha, ep_format)
+        perts = [hy.read_ep(d, args.ensdim_alpha, ep_format=ep_format, shape=fg_shape) for d in dirs]
+        recipe["ep_dirs" if slot_dirs else "ep_dir"] = [Path(d).name for d in dirs] if slot_dirs else Path(ep_dir).name
         recipe["ep_format"] = ep_format
-    if perts["t"].shape[1:] != fg_shape:
-        raise ValueError(f"the ensemble is on {perts['t'].shape[1:]}, the first guess on {fg_shape}")
+        if not slot_dirs:
+            perts = perts[0]
+    for p in perts if four else [perts]:
+        if p["t"].shape[1:] != fg_shape:
+            raise ValueError(f"the ensemble is on {p['t'].shape[1:]}, the first guess on {fg_shape}")
     cfg_kw = {k: getattr(args, k) for k in ("alpha_corr_scale", "alpha_std_dev", "alpha_vertloc_opt",
                                              "max_vert_var_alpha") if getattr(args, k) is not None}
-    cfg = hy.HybridConfig(je_factor=args.je_factor, **cfg_kw)
+    cfg = hy.HybridConfig(je_factor=args.je_factor, use_4denvar=four, **cfg_kw)
     cfg.check()
     vertloc = None
     if cfg.alpha_vertloc_opt == 1:
@@ -433,12 +469,32 @@ def _hybrid_kwargs(args) -> tuple[dict, dict | None]:
         recipe["be_vertloc_sha256"] = hashlib.sha256(Path(args.be_vertloc).read_bytes()).hexdigest()
     elif args.be_vertloc is not None:
         raise ValueError("--be-vertloc is read only with --alpha-vertloc-opt 1")
-    ensemble = hy.Ensemble.from_perturbations(perts)
-    recipe.update(ensdim_alpha=ensemble.ne, perturbations_sha256=hy.perturbations_sha256(perts),
-                  je_factor=cfg.je_factor, alpha_corr_scale=cfg.alpha_corr_scale,
+    if four:
+        ensemble = [hy.Ensemble.from_perturbations(p) for p in perts]
+        recipe.update(use_4denvar=True, ensdim_alpha=ensemble[0].ne,
+                      perturbations_sha256=[hy.perturbations_sha256(p) for p in perts])
+    else:
+        ensemble = hy.Ensemble.from_perturbations(perts)
+        recipe.update(ensdim_alpha=ensemble.ne, perturbations_sha256=hy.perturbations_sha256(perts))
+    recipe.update(je_factor=cfg.je_factor, alpha_corr_scale=cfg.alpha_corr_scale,
                   alpha_vertloc_opt=cfg.alpha_vertloc_opt, max_vert_var_alpha=cfg.max_vert_var_alpha,
                   alpha_std_dev=cfg.alpha_std_dev)
     return {"ensemble": ensemble, "hybrid": cfg, "vertloc": vertloc}, recipe
+
+
+def _slot_members(hy, members, when: str, slot: int):
+    """4DEnVar's slot ``slot`` from ``--ensemble-member``: every member file with a
+    record at ``when`` (the slot's first guess time), in the order given, and
+    gen_be_ep2's perturbations of those records; ``(perts, [(file, record)])``."""
+    chosen = []
+    for m in members:
+        times = hy.wrf_times(m)
+        if when in times:
+            chosen.append((m, times.index(when)))
+    if len(chosen) < 2:
+        raise ValueError(f"--4denvar: slot {slot} ({when}) has {len(chosen)} --ensemble-member record(s) at its "
+                         "time; each slot needs every member at its time (at least 2)")
+    return hy.ep_from_wrf([m for m, _ in chosen], time_index=[i for _, i in chosen]), chosen
 
 
 def _mass_shape(path) -> tuple:

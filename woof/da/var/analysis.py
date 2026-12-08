@@ -580,10 +580,17 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                               timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                               precondition_cg=precondition_cg, report_fit=bool(report_fit))
     if fgat is None:
+        if ensemble is not None and hybrid is not None:
+            _ensemble_slots(ensemble, hybrid, None)
         wobs = obs if not isinstance(obs, (str, Path)) else ow.read_obs_ascii(obs, proj, **window)
         iv = iw.innovations(wobs, xb)
     else:
         iv, _ = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
+        if hybrid is not None and hybrid.use_4denvar:
+            return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat),
+                                    ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
+                                    timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
+                                    precondition_cg=precondition_cg, report_fit=bool(report_fit))
     term = FlatObsTerm(iv, xb)
     terms = [term]
     rterm = rreport = None
@@ -633,6 +640,38 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     log = "".join(r.log for r in results)
     return VarResult(log=log, cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid, nobs=int(term.mask.sum()),
                      timings=timings, radiance=rreport, fit=fit)
+
+
+def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
+                     check_rh, write, timings, t0, report_fit=False, **cg_kw) -> VarResult:
+    """:func:`analyse`'s 4DEnVar (:mod:`woof.da.var.envar4d`), after FGAT's innovations.
+
+    The analysis is the static increment plus the ensemble increment of the
+    slot at the analysis time (WRFDA's ``ifgat_ana``, ``da_solve.inc``
+    1018-1024).
+    """
+    from . import envar4d as e4
+    from . import fgat as fm
+    from .minimise import minimise
+
+    nx, ny, nz = xb["t"].shape
+    e4.check_ensembles(ensembles, nslots, (nx, ny, nz))
+    ifgat_ana = fm.time_slots(nslots, window["time_window_min"], window["analysis_date"],
+                              window["time_window_max"])[1]
+    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc)
+    timings["setup_s"] = time.perf_counter() - t0
+    t1 = time.perf_counter()
+    d0 = [np.array(d, dtype=np.float64) for d in cost.d]
+    results, cvt = minimise(cost, max_ext_its=max_ext_its, ntmax=ntmax, eps=eps, write=write, **cg_kw)
+    timings["minimise_s"] = time.perf_counter() - t1
+    fit = _fit(cost, d0, cvt, cost.terms) if report_fit else {}
+    cvt = np.asarray(cvt, dtype=np.float64)
+    t2 = time.perf_counter()
+    xa = cost.slot_xa(cvt, ifgat_ana - 1)
+    wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
+    timings["transfer_s"] = time.perf_counter() - t2
+    return VarResult(log="".join(r.log for r in results), cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid,
+                     nobs=int(cost.term.mask.sum()), timings=timings, fit=fit)
 
 
 def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
@@ -765,8 +804,14 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
     if radiances:
         raise NotImplementedError("FGAT with radiances is not ported (WRFDA bins radiances by time slot)")
     if ensemble is not None or hybrid is not None:
-        raise NotImplementedError("FGAT with the hybrid (ensemble) B is not ported: WRFDA bins the ensemble "
-                                  "by time slot only in 4DEnVar (use_4denvar)")
+        if var4d is not None:
+            raise NotImplementedError("4D-Var with the hybrid (ensemble) B is not ported")
+        if ensemble is None or hybrid is None:
+            raise ValueError("the hybrid needs both an ensemble and a HybridConfig (hybrid=...)")
+        _ensemble_slots(ensemble, hybrid, len(fgat))
+        if hybrid.use_4denvar and tier != "reference":
+            raise NotImplementedError(f"4DEnVar with tier {tier!r}: the slot loop runs on the host in binary64 "
+                                      "(tier 'reference')")
     if xb_override is not None:
         raise ValueError("xb_override replaces the analysis-time background only; it is not FGAT's slots")
     window = obs_window(types.SimpleNamespace(times=fm.first_guess_time(first_guess)), window_minutes)
@@ -789,6 +834,24 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         if sps is not None and bins["steps_per_bin"] is not None and sps != bins["steps_per_bin"]:
             raise ValueError(f"4D-Var: the window model reads a slot every {sps} steps, but var4d_bin / time_step "
                              f"= {bins['var4d_bin']} / {var4d.time_step} = {bins['steps_per_bin']}")
+
+
+def _ensemble_slots(ensemble, hybrid, nslots: int | None) -> list | None:
+    """The hybrid's ensembles by time slot: one per slot with ``use_4denvar``
+    (FGAT's slots, WRFDA's ``ep01`` .. ``epNN``), else None (one ensemble
+    for every slot, or 3D-Var).  Refuses the other combinations."""
+    many = isinstance(ensemble, (list, tuple))
+    if hybrid.use_4denvar and nslots is not None:
+        if not many:
+            raise ValueError("4DEnVar (use_4denvar) needs one ensemble per time slot: ensemble=[ep01, ..., epNN]")
+        from .envar4d import check_ensembles
+
+        check_ensembles(ensemble, nslots)
+        return list(ensemble)
+    if many:
+        raise ValueError("a list of ensembles (one per time slot) is 4DEnVar's: set HybridConfig(use_4denvar=True) "
+                         "and give the FGAT slots")
+    return None
 
 
 def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None:

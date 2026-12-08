@@ -52,7 +52,7 @@ from . import transfer4d as t4
 from .cost import XA_KEYS
 
 __all__ = ["FourDObsTerm", "IdentityModel", "TLModel", "Var4D", "check_var4d_bins", "pt_to_rho_lin",
-           "pt_to_rho_adj"]
+           "pt_to_rho_adj", "slot_jo_groups"]
 
 
 class TLModel(Protocol):
@@ -199,6 +199,25 @@ def _host64(v):
     return np.asarray(v, dtype=np.float64)
 
 
+def slot_jo_groups(terms: Sequence, offsets) -> list:
+    """``da_jo_and_grady``'s groups over per-slot flat terms laid end to end
+    (slot ``n``'s ``y`` at ``offsets[n]``): per type, each variable's indices
+    over every slot in slot order, which is ``iv``'s report order.  Types in
+    ``jo%total``'s order (others after, as first seen), each type's
+    variables in its terms' order (``JO_FIELDS`` for FlatObsTerm)."""
+    from . import innov_wrfda as iw
+
+    per = {}
+    for n, t in enumerate(terms):
+        for kind, variables in t.jo_split():
+            d = per.setdefault(kind, {})
+            for var, idx in variables:
+                d.setdefault(var, []).append(offsets[n] + np.asarray(idx, dtype=np.int64))
+    rank = {k: i for i, k in enumerate(iw.JO_ORDER)}
+    kinds = sorted(per, key=lambda k: (rank.get(k, len(rank)), list(per).index(k)))
+    return [(kind, [(var, np.concatenate(idx)) for var, idx in per[kind].items()]) for kind in kinds]
+
+
 class FourDObsTerm:
     """``H' M`` over the window's slots as a :class:`~woof.da.var.cost.ObsTerm`.
 
@@ -246,24 +265,7 @@ class FourDObsTerm:
         self.d = cat("d", np.float64)
         self.err = cat("err", np.float64)
         self.mask = cat("mask", bool)
-        self._groups = self._join_groups()
-
-    def _join_groups(self):
-        from . import innov_wrfda as iw
-
-        per = {}
-        for n, t in enumerate(self.terms):
-            for kind, variables in t.jo_split():
-                d = per.setdefault(kind, {})
-                for var, idx in variables:
-                    d.setdefault(var, []).append(self.offsets[n] + np.asarray(idx, dtype=np.int64))
-        out = []
-        for kind in iw.JO_ORDER:
-            if kind not in per:
-                continue
-            out.append((kind, [(var, np.concatenate(per[kind][var])) for var in iw.JO_FIELDS[kind]
-                               if var in per[kind]]))
-        return out
+        self._groups = slot_jo_groups(self.terms, self.offsets)
 
     def jo_split(self):
         return self._groups

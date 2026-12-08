@@ -164,8 +164,6 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
   - `--max-ext-its` above 1: WRFDA 4.7.1 re-reads `fgNN` and `fg` from
     disk in every outer loop, which drops the earlier loops' increments.
   - Radiances: WRFDA bins them by time slot, and that is not ported.
-  - The hybrid (ensemble) B: WRFDA bins the ensemble by time slot only in
-    4DEnVar (`use_4denvar`), which is not ported.
   - An analysis-time first guess (`--first-guess`) that is not at one of
     the slot times (WRFDA's `itime_ana`).
   - Mixing `--obs` with `--fgat-obs`.
@@ -188,6 +186,67 @@ observations. The first guesses come from a WRF 4.7.1 forecast from the 12Z
 - **Analysis.** The increments against `wrfvar_output` have max
   |difference| at most 8.4e-5 of the RMS (PSFC; the other fields at most
   1.1e-5) and correlation of at least 0.999999998.
+
+### FGAT with the hybrid, and 4DEnVar (opt-in)
+
+With an ensemble, FGAT runs WRFDA's two ensemble schemes over the window
+(reference tier; one outer loop, as FGAT):
+
+- **The FGAT hybrid** (`use_4denvar = .false.`): one ensemble
+  (`--ensemble-member` read at the analysis time, or `--ep-dir`) for every
+  slot. Only the innovations are per slot, as in FGAT without an ensemble.
+- **4DEnVar** (`--4denvar`, WRFDA's `use_4denvar`; Python:
+  `HybridConfig(use_4denvar=True)` with `ensemble=` one `Ensemble` per slot;
+  `woof.da.var.envar4d`). Each slot has its own perturbations and there is
+  one alpha control variable for the window. Slot `n` sees
+  `xa_static + sum_k alpha_k o x'_k(n)` through `H'` about the analysis
+  time's first guess (`da_transform_vtoy.inc` 166-221 and its adjoint).
+  There is no tangent-linear model: the ensemble carries the time
+  dimension. The analysis is the static increment plus the ensemble
+  increment of the analysis time's slot (`da_solve.inc` 1018-1024).
+
+```
+woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 --je-factor 2 \
+    --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-ep-dir ep01 \
+    --fgat-obs ob02.ascii --fgat-first-guess fg02 --fgat-ep-dir ep02 ... \
+    --4denvar --ensdim-alpha 10
+```
+
+- **Per-slot ensembles.** `--fgat-ep-dir` (one per `--fgat-obs`, in slot
+  order; WRFDA's `ep01/` .. `epNN/`) with `--ensdim-alpha`. Or
+  `--ensemble-member` history files, each slot taking every member's record
+  at its first guess's time; a slot with fewer than two such members is
+  refused. Every slot needs the same member count.
+- **Refused.** `--4denvar` without the FGAT slots, with `--ep-dir`, or with
+  `--4dvar`; `--fgat-ep-dir` without `--4denvar` or with a different count
+  from the slots; the device tiers for 4DEnVar.
+- **The bundle.** `notes.var.hybrid` lists `use_4denvar`, each slot's
+  members (or `ep` directory) and each slot's perturbation SHA-256.
+
+Checked against WRFDA 4.8.1 on the FGAT case above
+(`tests/test_var_4denvar_oracle.py`; `tools/wrfda_oracle/run_4denvar.sh`;
+`WOOF_WRFDA_4DENVAR_DIR`, `WOOF_WRFDA_FGATHYB_DIR`). Each slot had ten of
+WRFDA's gen_be sample forecasts, `je_factor = 2`, `alpha_corr_scale = 200`
+and `alpha_vertloc_opt = 2`:
+
+- **4DEnVar.** All 51 `minimize_cg` lines (50 iterations) follow WRFDA's
+  log to 1.9e-13 relative. The control vector, including the alpha fields,
+  matches WRFDA's `xhat` to 1.6e-13 of its largest value (the alpha section
+  to 1.1e-13), from the 4.7.1 dump build, whose log is 4.8.1's word for
+  word. The increments against WRFDA's analysis have max |difference| at
+  most 3.1e-5 of the RMS (PSFC; the other fields at most 6.0e-6) and
+  correlation of at least 0.99999999983.
+- **The FGAT hybrid.** All 51 lines follow WRFDA's log to 2.2e-14
+  relative (4.7.1's log is the same words). The increments have max
+  |difference| at most 4.6e-5 of the RMS (PSFC; the others at most 6.8e-6)
+  and correlation of at least 0.99999999963.
+- **A WRFDA bug.** WRFDA 4.8.1 (and 4.7.1) 4DEnVar aborts with `free():
+  invalid pointer` in `da_solve`'s deallocations after the last outer loop
+  (with `max_ext_its = 1` in `da_deallocate_y`, before `wrfvar_output` is
+  on disk). The oracle runs `max_ext_its = 2` with
+  `print_detail_outerloop`, which writes the first loop's analysis to
+  `wrfvar_output_01`, and the gate reads that loop. The FGAT hybrid does not
+  abort. woof has no such abort.
 
 ## 4D-Var (opt-in, experimental)
 
