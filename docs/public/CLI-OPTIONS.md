@@ -4679,6 +4679,7 @@ Takes no options of its own.
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
 | `--iau-window-s` | record an IAU window in the bundle (seconds); default: insert at once |
+| `--increment` | also write analysis minus first guess (the bundle's increment.nc form, float64) to this path, for a cycle that applies it to a checkpoint |
 | `--jcdfi-use` | WRFDA jcdfi_use (the digital-filter constraint): not ported, refused |
 | `--je-factor` | WRFDA je_factor (required with an ensemble): Jb is weighted je/(je-1); <= 1 is full-ensemble mode (no static B) |
 | `--landuse-table` | LANDUSE.TBL for the roughness (default: woof's packaged WRF table) |

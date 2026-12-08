@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --increment PATH` also writes the analysis minus the first guess
+  (the bundle's `increment.nc` form, float64) beside a bundle inserted at
+  once, for a nested cycle that applies it to a checkpoint (a bundle carries
+  `increment.nc` only with an IAU window). A test shows that a step from an
+  edited checkpoint re-diagnoses `p`/`al`/`alt` from the edited prognostics.
+  CONFIGURATION.md now says delayed activation runs on the native prepared
+  tree too.
+
 - Nested analysis cycles without driver workarounds:
   - History frames carry the vertical-coordinate and base-state words
     (`DNW`, `RDNW`, `DN`, `RDN`, `FNM`, `FNP`, `C1H`..`C4F`, `P00`, `T00`,
