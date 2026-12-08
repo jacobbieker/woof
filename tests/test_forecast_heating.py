@@ -528,6 +528,7 @@ def _tree_root(tmp_path):
 
 
 def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
+    from dataclasses import replace as _replace
     from datetime import timedelta
 
     domains = _tree_root(tmp_path)
@@ -559,6 +560,28 @@ def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
                                  nx=fh.grid_for_prepared(r).nx) for gid, r in domains.items()}
     tree.validate(cfgs)
     assert {gid: len(h.windows) for gid, h in tree.hooks.items()} == {1: 1, 2: 1}
+    # a dormant nest's dNN that is there but empty is never read: the runner
+    # classifies (idempotent) before it validates
+    import shutil
+    sparse = tmp_path / "sparse"
+    shutil.copytree(windows / "d01", sparse / "d01")
+    (sparse / "d02").mkdir()
+    stop1 = START + timedelta(hours=1)
+    sleeper = SimpleNamespace(state=object(), _started=False,
+                              cfg=SimpleNamespace(run=cfgs[2], grid_id=2, start_time=stop1))
+    runner = SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs[1], grid_id=1))
+
+    def sparse_tree():
+        return fh.TreeForecastHeating(
+            _replace(heating, windows=str(sparse)), start_time=START, domain_dirs=domains,
+            restored_seconds=restored, stop_time=stop1)
+    with pytest.raises(radar_tten.RadarTtenError):
+        sparse_tree().validate(cfgs)
+    classified = sparse_tree()
+    classified.classify({1: runner, 2: sleeper})
+    classified.classify({1: runner, 2: sleeper})
+    classified.validate(cfgs)
+    assert list(classified.hooks) == [1] and "d02" in classified.receipt()["unheated"]
     # a domain's windows are held to ITS grid: d01's windows under d02 refuse
     swapped = fh.TreeForecastHeating(heating, start_time=START,
                                      domain_dirs={1: domains[2], 2: domains[1]},

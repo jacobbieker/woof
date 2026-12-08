@@ -5269,6 +5269,8 @@ def run_prepared_tree(
                 float(exp.run_seconds) if stop_at_restart_seconds is None
                 else min(float(exp.run_seconds), float(stop_at_restart_seconds)))),
             feedback=exp.feedback)
+        # Classified first: a dormant nest's windows are never read.
+        radar_heating_hook.classify(nodes)
         radar_heating_hook.validate({int(gid): node.cfg.run for gid, node in nodes.items()})
         radar_heating_hook.attach(model, nodes, steppers)
 

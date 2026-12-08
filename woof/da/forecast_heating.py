@@ -915,7 +915,8 @@ class TreeForecastHeating:
                 "prepared, and a moved nest would be heated at the wrong columns")
 
     def validate(self, cfgs) -> None:
-        """Host-only: every domain's grid and windows, before a card is used."""
+        """Host-only: every heated domain's grid and windows, before a card is
+        used (after :meth:`classify`, a domain left unheated is not read)."""
         for gid, hook in self.hooks.items():
             if hook.plan["attach"]:
                 hook.validate(cfgs[gid])
@@ -951,7 +952,9 @@ class TreeForecastHeating:
 
     def classify(self, nodes) -> None:
         """Host-only: refuse a domain the forcing cannot serve, and drop
-        (into :attr:`unheated`) the not-yet-started nests it need not."""
+        (into :attr:`unheated`) the not-yet-started nests it need not.
+        Idempotent: the runner calls it before :meth:`validate`, and
+        :meth:`attach` calls it again."""
         for gid in sorted(self.domain_dirs):
             node = nodes.get(gid)
             if node is None or getattr(node, "state", None) is None:
