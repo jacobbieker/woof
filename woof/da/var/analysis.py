@@ -774,7 +774,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
         term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
-                            lightning=liv)
+                            **({"lightning": liv} if liv is not None else {}))
         xbu = {k: xb0[k] for k in _XBU}
         cost = VarCost.reference(b, xbu, [term])
         last["cost"] = cost
