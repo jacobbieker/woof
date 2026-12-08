@@ -233,9 +233,10 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 --je-fac
   max|d|/rms <= 3.4e-5 and correlation >= 0.99999999983 against WRFDA's.
   On the synthetic slots (`test_var_4denvar.py`) the oracle tier is the
   reference's words under fast and strict numerics, and the production
-  tier's words hash to one digest on Metal (strict) and CUDA. The oracle
-  tier takes 17 minutes on the M3 Max for this 89x59x40 case, 7 slots and
-  50 iterations; use `production` there for speed.
+  tier's words hash to one digest on Metal (strict) and CUDA. The two
+  device-tier gates together (reference, oracle and production runs of the
+  89x59x40 case, 7 slots, 50 iterations each) take 17 minutes on the M3
+  Max; the oracle tier is the slow one.
 - **The bundle.** `notes.var.hybrid` lists `use_4denvar`, each slot's
   members (or `ep` directory) and each slot's perturbation SHA-256.
 
