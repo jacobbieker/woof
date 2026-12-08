@@ -32,8 +32,7 @@ def _edit(state):
     k, j, i = np.meshgrid(np.arange(nz), np.arange(ny), np.arange(nx), indexing="ij")
     bump = np.exp(-((j - ny / 2) ** 2 + (i - nx / 2) ** 2) / 4.0 - (k - 2) ** 2 / 2.0)
     state.thp += cp.asarray(0.8 * bump, dtype=state.thp.dtype)
-    if getattr(state, "qv", None) is not None:
-        state.qv += cp.asarray(2.0e-3 * bump, dtype=state.qv.dtype)
+    state.qv += cp.asarray(2.0e-3 * bump, dtype=state.qv.dtype)
 
 
 @requires_gpu
@@ -44,8 +43,9 @@ def test_a_step_rediagnoses_the_eos_from_edited_prognostics():
     from woof.core import dycore
     from woof.core.diagnostics import update_diagnostics
 
-    cfg = RunConfig(**_BASE)
+    cfg = RunConfig(**_BASE, moist=True)
     stale, fresh = _state(cfg), _state(cfg)
+    assert stale.qv is not None  # moist: the EOS reads theta_m
     for state in (stale, fresh):
         _edit(state)
     update_diagnostics(fresh, cfg.hypsometric_opt)
