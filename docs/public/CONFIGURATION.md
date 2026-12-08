@@ -339,11 +339,12 @@ does; every frame after it carries the field. Restart headers persist
 `STARTED`/`NOT_STARTED` lifecycle state, so resuming before the timestamp does
 not initialize the child early.
 
-Delayed activation is a `woof run` capability. The prepared-tree runner
-(`woof-prepared-tree-forecast`, which `woof stream` and the wizard's nested
-route drive) restores every domain from a prepared cache and has no way to
-bring one to life mid-run, so it refuses a delayed `start_time` by name and
-tells you which door runs it.
+Delayed activation runs on `woof run` and on the native prepared domain
+tree (`woof go`, `woof sim`), which restores a child prepared from the
+analysis at its start or, with `start_from = "parent"`, interpolates it from
+its live parent. A route with neither (an external wrfinput/met_em door,
+`woof stream`) starts every node at t = 0, so it refuses a delayed
+`start_time` by name and tells you which door runs it.
 
 A nest's `start_time` may also fall at or after the run's stop. The nest is
 then dormant for the whole run (woof warns): the tree is built and
