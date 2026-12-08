@@ -190,7 +190,7 @@ observations. The first guesses come from a WRF 4.7.1 forecast from the 12Z
 ### FGAT with the hybrid, and 4DEnVar (opt-in)
 
 With an ensemble, FGAT runs WRFDA's two ensemble schemes over the window
-(reference tier; one outer loop, as FGAT):
+(every tier; one outer loop, as FGAT):
 
 - **The FGAT hybrid** (`use_4denvar = .false.`): one ensemble
   (`--ensemble-member` read at the analysis time, or `--ep-dir`) for every
@@ -219,7 +219,24 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 --je-fac
   refused. Every slot needs the same member count.
 - **Refused.** `--4denvar` without the FGAT slots, with `--ep-dir`, or with
   `--4dvar`; `--fgat-ep-dir` without `--4denvar` or with a different count
-  from the slots; the device tiers for 4DEnVar.
+  from the slots.
+- **Device tiers.** `--tier oracle` (binary64 on CUDA, Metal's soft
+  binary64) and `--tier production` (binary32) run 4DEnVar's slot loop on
+  the device: per slot the hybrid's `U` and `U^T` kernels (3DEnVar's
+  `HybridDeviceU`, the static part once per `vtoy`) and that slot's
+  conventional `H'` and `H'^T` kernels. The analysis's `xa` is taken from
+  the solution on the host, as 3D-Var's device tiers do.
+  On the WRFDA 4.8.1 case below (`test_var_4denvar_oracle.py`), the
+  oracle tier's 50 iterations (every `J`, `|g|` and `cvt`) are the
+  reference tier's words on Metal and on CUDA; the production tier ends
+  7.7e-9 from WRFDA's final `J` in the same 50 iterations, with increments
+  max|d|/rms <= 3.4e-5 and correlation >= 0.99999999983 against WRFDA's.
+  On the synthetic slots (`test_var_4denvar.py`) the oracle tier is the
+  reference's words under fast and strict numerics, and the production
+  tier's words hash to one digest on Metal (strict) and CUDA. The two
+  device-tier gates together (reference, oracle and production runs of the
+  89x59x40 case, 7 slots, 50 iterations each) take 17 minutes on the M3
+  Max; the oracle tier is the slow one.
 - **The bundle.** `notes.var.hybrid` lists `use_4denvar`, each slot's
   members (or `ep` directory) and each slot's perturbation SHA-256.
 
@@ -627,6 +644,26 @@ On the tutorial the specified errors are too small for the wind, too large for s
 thickness and GNSS refractivity: the error factors range from 0.34 (satem) to 1.95 (ships v), and the total
 `Jo` factor is 0.978. These tune `R` only; `Jb` has the tool's own `NaN` factor here because 4.7.1 does not
 print `Jb factor used`.
+
+## Metal and 4DEnVar: what is refused (audit, 2026-12-08)
+
+Every refusal of Metal (`mlx`) or of 4DEnVar across `woof/da` and
+`woof/obs`, on main after #1113 and in the open PRs #1111 and #1114. "Fix"
+names the item of the Metal-DA program that lifts it; "keep" marks a
+refusal that is WRFDA's own behaviour or out of this program's scope.
+
+| where | refused | why | fix |
+|---|---|---|---|
+| `woof/da/var/analysis.py` `_fgat_refusals` (was line 916) | 4DEnVar with `tier` `oracle` or `production` | the slot loop ran on the host in binary64 | lifted (M1): the slot loop runs on `HybridDeviceU` |
+| `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | M2: WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
+| #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | M2 (or its own PR): WRFDA bins `iv%instid(:)%info` by slot the same way (`da_transform_vtoy.inc` 210-213) |
+| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 runs the window on the host backend on Macs; step 2 on Metal's soft binary64 |
+| #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |
+| `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
+| `woof/da/var/analysis.py:911` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | keep: the 4D-Var program's item (plan 4D.6.A8), not a Metal refusal |
+| `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | M3 checks it on Metal |
+| `woof/da/obsop.py:877-915`, `woof/da/radar_assimilation.py:1455`, `woof/da/radar_tten.py:960` | reflectivity `H(x)` of Thompson, WDM6, Milbrandt-Yau, NSSL; radar latent heating | "the CUDA path only": the device path, which on a Mac is the Metal facade | M3 checks them on Metal |
+| `woof/da/obsop.py:1036`, `:1100` | schemes with no reflectivity route, or no step-separable `Z` | no operator exists | keep: not a backend refusal |
 
 ## Not yet
 

@@ -24,6 +24,12 @@ first ten iterations' ``J`` and ``|g|`` to 1e-8, the final ``J`` to 1e-6, the
 same iteration count; the analysis increments (``analysis - fg``) against
 WRFDA's to O7's ``max|d|/rms < 0.01`` and correlation >= 0.9999; and the
 alpha fields against WRFDA's ``xhat``.
+
+Device tiers (CUDA, Metal): the oracle tier's 4DEnVar is the reference
+tier's words (every logged ``J`` and ``|g|``, ``cvt``); the production tier
+(binary32) meets the hybrid O6 gate's production tolerances against
+WRFDA 4.8.1 (final ``J`` to 1e-6, the same iteration count) and the
+increments' O7 tolerances above.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import requires_gpu
 
 MANIFEST = Path(__file__).parent / "data" / "wrfda471" / "manifest.json"
 FIELDS = ("U", "V", "T", "QVAPOR", "MU", "P", "PH", "PSFC")
@@ -99,7 +106,7 @@ def _inputs(key: str, env: str):
 
 
 @lru_cache(maxsize=None)
-def _analysis(key: str, env: str):
+def _analysis(key: str, env: str, tier: str = "reference"):
     from woof.da.var.analysis import analyse
 
     d, ens, cfg, vertloc = _inputs(key, env)
@@ -107,7 +114,7 @@ def _analysis(key: str, env: str):
     lines = []
     r = analyse(d / "be.dat", [d / f"ob0{n}.ascii" for n in range(1, 8)], d / "fg",
                 fgat=[d / f"fg0{n}" for n in range(1, 8)], time_window=(w["time_window_min"], w["time_window_max"]),
-                ensemble=ens, hybrid=cfg, vertloc=vertloc, write=lines.append)
+                ensemble=ens, hybrid=cfg, vertloc=vertloc, write=lines.append, tier=tier)
     return d, r
 
 
@@ -131,12 +138,12 @@ def _check_log(key: str, env: str):
     return worst
 
 
-def _check_increments(key: str, env: str):
+def _check_increments(key: str, env: str, tier: str = "reference"):
     import netCDF4
 
     from woof.da.var.analysis import increment_stats
 
-    d, r = _analysis(key, env)
+    d, r = _analysis(key, env, tier)
 
     def field(path, name):
         with netCDF4.Dataset(path) as nc:
@@ -150,7 +157,7 @@ def _check_increments(key: str, env: str):
         rows.append(f"{name:7s} rms {s['rms']:.4e}  max|d|/rms {s['max_over_rms']:.2e}  corr {s['corr']:.12f}")
         assert s["max_over_rms"] < 0.01, (name, s)
         assert s["corr"] >= 0.9999, (name, s)
-    print("\n".join([f"{key} (analysis - fg vs WRFDA's - fg):"] + rows))
+    print("\n".join([f"{key} {tier} (analysis - fg vs WRFDA's - fg):"] + rows))
 
 
 ENVAR = ("envar4d", "WOOF_WRFDA_4DENVAR_DIR")
@@ -195,3 +202,26 @@ def test_fgat_hybrid_minimisation_follows_wrfda_481():
 
 def test_fgat_hybrid_increments_against_wrfda_481():
     _check_increments(*FGATHYB)
+
+
+@requires_gpu
+def test_4denvar_oracle_tier_is_the_reference_word_for_word():
+    _, ref = _analysis(*ENVAR)
+    _, dev = _analysis(*ENVAR, "oracle")
+    a, b = ref.cg[0], dev.cg[0]
+    assert (list(a.j), list(a.g), a.iterations) == (list(b.j), list(b.g), b.iterations)
+    assert np.array_equal(ref.cvt, dev.cvt)
+    print(f"4DEnVar oracle tier: {b.iterations} iterations, J and |g| and cvt the reference's words")
+
+
+@requires_gpu
+def test_4denvar_production_tier_against_wrfda_481():
+    d, r = _analysis(*ENVAR, "production")
+    rows = [s.split() for s in _man("envar4d")["log"]]
+    cg = r.cg[0]
+    jf = _d(rows[-1][3])
+    print(f"4DEnVar production tier: {cg.iterations} iterations, final J {cg.j_final:.9e} vs WRFDA {jf:.9e} "
+          f"({abs(cg.j_final - jf) / jf:.1e})")
+    assert abs(cg.j_final - jf) <= 1e-6 * jf
+    assert cg.iterations == _man("envar4d")["iterations"]
+    _check_increments(*ENVAR, "production")

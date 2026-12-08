@@ -604,7 +604,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     else:
         iv, states = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
         if hybrid is not None and hybrid.use_4denvar:
-            return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat),
+            return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat), tier=tier,
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
                                     timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                                     precondition_cg=precondition_cg, report_fit=bool(report_fit))
@@ -672,7 +672,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
 
 def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
-                     check_rh, write, timings, t0, report_fit=False, **cg_kw) -> VarResult:
+                     check_rh, write, timings, t0, report_fit=False, tier="reference", **cg_kw) -> VarResult:
     """:func:`analyse`'s 4DEnVar (:mod:`woof.da.var.envar4d`), after FGAT's innovations.
 
     The analysis is the static increment plus the ensemble increment of the
@@ -687,14 +687,18 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
     e4.check_ensembles(ensembles, nslots, (nx, ny, nz))
     ifgat_ana = fm.time_slots(nslots, window["time_window_min"], window["analysis_date"],
                               window["time_window_max"])[1]
-    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc)
+    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc, tier=tier)
     timings["setup_s"] = time.perf_counter() - t0
     t1 = time.perf_counter()
     d0 = [np.array(d, dtype=np.float64) for d in cost.d]
     results, cvt = minimise(cost, max_ext_its=max_ext_its, ntmax=ntmax, eps=eps, write=write, **cg_kw)
+    if tier != "reference":
+        import cupy as cp
+
+        cp.cuda.Stream.null.synchronize()
     timings["minimise_s"] = time.perf_counter() - t1
     fit = _fit(cost, d0, cvt, cost.terms) if report_fit else {}
-    cvt = np.asarray(cvt, dtype=np.float64)
+    cvt = np.asarray(cvt.get() if hasattr(cvt, "get") else cvt, dtype=np.float64)
     t2 = time.perf_counter()
     xa = cost.slot_xa(cvt, ifgat_ana - 1)
     wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
@@ -912,9 +916,6 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         if ensemble is None or hybrid is None:
             raise ValueError("the hybrid needs both an ensemble and a HybridConfig (hybrid=...)")
         _ensemble_slots(ensemble, hybrid, len(fgat))
-        if hybrid.use_4denvar and tier != "reference":
-            raise NotImplementedError(f"4DEnVar with tier {tier!r}: the slot loop runs on the host in binary64 "
-                                      "(tier 'reference')")
     if xb_override is not None:
         raise ValueError("xb_override replaces the analysis-time background only; it is not FGAT's slots")
     window = obs_window(types.SimpleNamespace(times=fm.first_guess_time(first_guess)), window_minutes)

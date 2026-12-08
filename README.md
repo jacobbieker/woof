@@ -2385,7 +2385,8 @@ Notes on the 1.1.7 sync:
   tolerances. With an ensemble it runs WRFDA's FGAT hybrid, and with
   `--4denvar` 4DEnVar (one ensemble per slot, `--fgat-ep-dir` or members),
   which follows a compiled WRFDA 4.8.1 4DEnVar run's 50 iterations to
-  1.9e-13 and its alpha fields to 1.1e-13.
+  1.9e-13 and its alpha fields to 1.1e-13; 4DEnVar runs on every tier,
+  CUDA and Metal.
   4D-Var (experimental; `woof var --4dvar` with the FGAT slots runs one loop
   with the identity TL). On the Python door it supports WRFDA's outer loops
   (`max_ext_its`): each loop reruns a nonlinear model you supply, then
