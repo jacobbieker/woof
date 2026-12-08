@@ -15,14 +15,20 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sys
 import time
 
-import numpy as np
+# the window's strict diagnostics (p_perturbation on the state), as tests/test_var_outer4d.py's STRICT
+for _k in ("GPUWM_WRF_EXACT", "WOOF_WRF_EXACT_DIAGNOSTICS", "WOOF_WRF_EXACT_ADVECTION", "GPUWM_WRF_EXACT_DIFFUSION",
+           "GPUWM_WRF_EXACT_BIGSTEP"):
+    os.environ.setdefault(_k, "1")
 
-import woof  # noqa: F401  (installs the backend's cupy)
-import cupy as cp
-from tilestream import harness as H
+import numpy as np  # noqa: E402
+
+import woof  # noqa: F401,E402  (installs the backend's cupy)
+import cupy as cp  # noqa: E402
+from tilestream import harness as H  # noqa: E402
 
 if cp.__name__ != "cupy" or getattr(cp, "__woof_facade__", False):   # the host backend (a smoke run)
     import woof.core.resident_admission as RA
