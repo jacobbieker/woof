@@ -38,7 +38,7 @@ import _var_lightning_case as case
 import _var_wrfda_synthetic as syn
 from woof.da.var import fgat as fm
 from woof.da.var import lightning_wrfda as lw
-from woof.da.var.obs_wrfda import MISSING_DATA, MISSING_R
+from woof.da.var.obs_wrfda import MISSING_DATA
 
 
 # --------------------------------------------------------------------------- a synthetic case
@@ -598,7 +598,6 @@ def test_innovations_against_wrfda(name):
     r, _ = _run(name)
     rep = r.lightning
     assert rep["reports"] == len({w[0] for w in want})
-    from woof.da.var import fgat as fmod
     from woof.da.var.analysis import read_first_guess, wrftoxb
     from woof.da.var.obs_wrfda import LambertWRFDA
 
@@ -611,7 +610,6 @@ def test_innovations_against_wrfda(name):
     else:
         lobs = lw.lightning_obs_fgat([o / f"ob0{n}.lightning" for n in range(1, 8)], proj, xb)
         iv = lw.innovations_fgat(lobs, [wrftoxb(read_first_guess(d / f"fg0{n}"))[0] for n in range(1, 8)])
-        assert fmod is not None
     t = iv.types["lightning"]
     assert t.fields["w"].inv.size == len(want)
     for row, (_, _, vals) in enumerate(want):
@@ -625,7 +623,6 @@ def test_innovations_against_wrfda(name):
     for v, k in zip(lw.FIELDS, range(3)):
         assert rep[v]["used"] == sum(1 for w in want if w[2][k][2] >= 0)
         assert rep[v]["fails_error_max"] == sum(1 for w in want if w[2][k][2] == lw.FAILS_ERROR_MAX)
-    assert MISSING_R < 0
 
 
 @pytest.mark.parametrize("name", CASES)

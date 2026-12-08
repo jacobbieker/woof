@@ -66,7 +66,7 @@ from typing import Sequence
 
 import numpy as np
 
-from .obs_wrfda import (MISSING, MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs, _libm, _read_record,
+from .obs_wrfda import (MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs, _libm, _read_record,
                         fortran_format_fields)
 
 __all__ = ["LightningOptions", "LightningReport", "LightningFile", "LightningTerm", "read_ob_lightning",
