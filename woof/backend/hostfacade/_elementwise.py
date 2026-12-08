@@ -76,7 +76,10 @@ class ElementwiseKernel(ElementwiseSource):
             if k < len(outs):
                 o = outs[k]
                 if not p.raw and not o.flags.c_contiguous:
-                    tmp = np.empty(o.shape, dt)
+                    # The view's own values, not np.empty: CuPy's output
+                    # parameters are read-write ("if (x < 0.0f) x = 0.0f;"
+                    # reads x), so the staged copy must start as the view.
+                    tmp = np.array(np.asarray(o), dtype=dt, order="C")
                     temps.append((o, tmp))
                     call_args.append(tmp)
                 else:

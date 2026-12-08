@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Host backend (`WOOF_BACKEND=host`): an `ElementwiseKernel` output that is
+  a strided view now starts from the view's values, as in CuPy, where output
+  parameters are read-write. The facade staged it through an uninitialised
+  buffer, so `microphysics_zero_out`'s floor on each field's boundary ring
+  wrote garbage into the moisture fields, and a full-physics forecast went
+  non-finite at step 2 on the host while CUDA ran it cleanly
+  (`tests/test_hostfacade_elementwise_inout.py`).
+
 - `woof var` runs WRFDA's ensemble schemes over the FGAT window (reference
   tier): the FGAT hybrid (one ensemble for every slot) and 4DEnVar
   (`--4denvar`, WRFDA `use_4denvar`; one ensemble per slot from
