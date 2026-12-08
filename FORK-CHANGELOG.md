@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --4denvar` runs on the device tiers: `--tier oracle` (binary64 on
+  CUDA and on Metal's soft binary64) gives the reference tier's words, and
+  `--tier production` (binary32) meets the production tolerances against
+  WRFDA 4.8.1's 4DEnVar. docs/var.md lists what is still refused on Metal
+  or with 4DEnVar, and why.
 - Host backend (`WOOF_BACKEND=host`): an `ElementwiseKernel` output that is
   a strided view now starts from the view's values, as in CuPy, where output
   parameters are read-write. The facade staged it through an uninitialised

@@ -563,6 +563,23 @@ the two 4DEnVar runs' minimiser logs are the same words.
 - **`alpha_hydrometeors`**: not ported (needs hydrometeor `ep` fields and
   the cloud control variables; stays under "Not yet").
 
+## 4D.6.M1: 4DEnVar on the device tiers (2026-12-08)
+
+- `HybridDeviceU` gains `split`/`combine` (as `HybridReferenceU`'s, A8)
+  and a per-slot `ep` for `combine` and `adjoint`; `apply` is
+  `combine(split(cv))`, the same launches as before.
+- `FourDEnVarCost` takes the tier from its `U`: on `oracle` and
+  `production` the slot loop (`da_transform_vtoy.inc` 166-221 and its
+  adjoint) runs `HybridDeviceU` with each slot's `ep` on the device, and
+  each slot's conventional `H'` is its `DeviceObsTerm`. `y` and the
+  gradient of `Jo` cross to the host per call, as `VarCost`'s do. The
+  analysis increment is taken on the host from the solution (`slot_xa`
+  through `HybridReferenceU`), as 3D-Var's device tiers do.
+- `analyse(..., tier=)` no longer refuses 4DEnVar on a device tier.
+- The Metal/4DEnVar refusal audit (M0) is the table in docs/var.md
+  ("Metal and 4DEnVar: what is refused").
+- Gates: see docs/var.md, 4DEnVar "Device tiers".
+
 ## 4D.6.A3: lightning (WRFDA `use_lightningobs`) (2026-12-08)
 
 `woof.da.var.lightning_wrfda` ports WRFDA 4.8.1's `var/da/da_lightning` (identical to 4.7.1's) as an
