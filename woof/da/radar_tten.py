@@ -904,7 +904,7 @@ extern "C" __global__ void lhn_apply(
         const float* __restrict__ rainncv, const float dt,
         const float alpha_min, const float alpha_max, const float threshold,
         const float cap_k_per_s, const int thb_full, const int ring,
-        unsigned long long* __restrict__ counts,
+        unsigned int* __restrict__ counts,
         const int nz, const int ny, const int nx) {
     // The model's own microphysics heating at this step, scaled by the
     // ratio of observed to model surface rain rate, in heating points
@@ -941,7 +941,7 @@ extern "C" __global__ void lhn_apply(
     const float t_new = (base + thp[idx] + inc) * exner;
     qv[idx] = qv[idx] * (lhn_qsat(t_new, p[idx]) / lhn_qsat(t_old, p[idx]));
     thp[idx] = thp[idx] + inc;
-    atomicAdd(&counts[inc > 0.0f ? 0 : 1], 1ULL);
+    atomicAdd(&counts[inc > 0.0f ? 0 : 1], 1u);  // 32-bit: Metal has no 64-bit atomic add
 }
 """
 
@@ -2096,7 +2096,10 @@ class LatentHeatNudging:
         self.mp_tend_lim = None
         self.case_mp_tend_lim = None
         self._theta_before = cp.empty(self.shape, dtype=np.float32)
+        # one launch counts into 32 bits (at most nz*ny*nx points; Metal has
+        # no 64-bit atomic add), then adds into the run's 64-bit totals
         self._counts = cp.zeros(2, dtype=np.uint64)
+        self._step_counts = cp.zeros(2, dtype=np.uint32)
         self._pending = None
 
     minutes = RadarTtenForcing.minutes
@@ -2135,8 +2138,10 @@ class LatentHeatNudging:
                      np.float32(c.alpha_max), np.float32(c.threshold_mm_h),
                      np.float32(c.cap_k_per_h / 3600.0),
                      np.int32(1 if thb.ndim == 3 else 0),
-                     np.int32(max(int(ring_width), 0)), self._counts,
+                     np.int32(max(int(ring_width), 0)), self._step_counts,
                      np.int32(nz), np.int32(ny), np.int32(nx)))
+            self._counts += self._step_counts.astype(np.uint64)
+            self._step_counts.fill(0)
             self.calls_by_slot[index] += 1
         else:
             self.calls_skipped_no_mp_heating += 1
