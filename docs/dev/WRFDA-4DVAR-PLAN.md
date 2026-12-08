@@ -580,6 +580,22 @@ the two 4DEnVar runs' minimiser logs are the same words.
   ("Metal and 4DEnVar: what is refused").
 - Gates: see docs/var.md, 4DEnVar "Device tiers".
 
+## 4D.6.M2: lightning with 4DEnVar (2026-12-08)
+
+- WRFDA 4.8.1 supports it: the 4DEnVar branch of `da_transform_vtoy.inc`
+  (205-209) sets `iv%info(:)%n1:n2` from `plocal` for every type, lightning
+  included, and `da_transform_xtoy_lightning` loops over `n1:n2`; it needs
+  `apply_lightning_patch.sh`'s `plocal` fix, as FGAT does.
+- `SlotObsTerm.from_fgat(..., lightning=)`: per slot `fourd._SlotTerm([conventional,
+  LightningTerm(slot n)])`, `H'` about the analysis-time `xb` with `xa%w`
+  zero (FGAT's). On the device tiers the conventional part is the
+  `DeviceObsTerm` and the lightning part stays host binary64.
+- Gate: `run_lightning.sh` on the 4DEnVar oracle run with the FGAT
+  `slots` lightning files (slots 1, 4, 7), WRFDA 4.8.1 patched; results in
+  docs/var.md's lightning table. Plus a synthetic dot-product and Taylor
+  test, and slot `n`'s lightning rows equal to FGAT's `LightningTerm` of
+  slot `n`'s increment word for word.
+
 ## 4D.6.A3: lightning (WRFDA `use_lightningobs`) (2026-12-08)
 
 `woof.da.var.lightning_wrfda` ports WRFDA 4.8.1's `var/da/da_lightning` (identical to 4.7.1's) as an

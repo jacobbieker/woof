@@ -464,11 +464,14 @@ interpolates `xb%w` bilinearly, takes the divergence from `da_div_profile`'s 2x2
 the same stencil on `xa`, and `qv` adds `17.67 * 243.5 / (t_b + 243.5)^2 q_b t'`, a Magnus factor written
 for degrees Celsius but evaluated on kelvin (kept as WRFDA has it). In 3D-Var and FGAT `xa%w` is zero (no
 `cloud_cv_options`, no radar), so the `w` pseudo-observations only add a constant to `Jo`. In 4D-Var each
-slot's `xa%w` is the TL model's `w`, and they act.
+slot's `xa%w` is the TL model's `w`, and they act. In 4DEnVar (`--4denvar`) slot `n`'s lightning sees slot
+`n`'s increment (the static part plus slot `n`'s ensemble part), after that slot's conventional types, as
+WRFDA's 4DEnVar `da_transform_vtoy` takes every type's slot reports (`iv%info(:)%n1:n2`, lines 205-209);
+`xa%w` is zero, as in FGAT.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --lightning-obs ob.lightning
-woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-lightning-obs ob01.lightning ...   # FGAT, --4dvar
+woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-lightning-obs ob01.lightning ...   # FGAT, --4dvar, --4denvar
     [--lightning-use w,div,qv] [--min-flashrate 2] [--lightning-min-rh 85]
 ```
 
@@ -512,6 +515,7 @@ reports at fixed grid fractions, every `wmax` bin, one below `min_flashrate`, `r
 | FGAT, all reports in slot 7 | 60192.141 | 40505.945 (31) | 5e-16; ‖g‖ 9e-15 |
 | FGAT, reports in slots 1, 4, 7 | 60480.938 | 40794.227 (31) | 5e-16; ‖g‖ 2.6e-14 |
 | 4D-Var L1 (adiabatic tutorial, one loop) + lightning in slots 1, 4, 7, WRFDA 4.7.1 4D-Var patched | 63209.740 | 38446.604 (35) | `J0` 4.2e-4, final `J` 1.0e-3, same iterations: the L1 lane's tolerances (`test_l1_4dvar_with_lightning_against_wrfda`, CUDA) |
+| 4DEnVar (the 4DEnVar case below, ten members per slot) + lightning in slots 1, 4, 7, WRFDA 4.8.1 patched | 60480.938 | 33186.355 (50) | all 51 `minimize_cg` lines 1.2e-13; increments max\|d\|/rms <= 3.1e-5 (PSFC), corr >= 0.99999999984 (`test_var_4denvar_oracle.py`, `WOOF_WRFDA_4DENVAR_LIGHTNING_DIR`) |
 
 (FGAT on the patched 4.8.1; 4D-Var on the patched 4.7.1 4D-Var build, whose lightning code is 4.8.1's,
 since the 4.8.1 4D-Var oracle landed after this gate ran. WRFDA's lightning `Jo` at the end of that run:
@@ -655,7 +659,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | where | refused | why | fix |
 |---|---|---|---|
 | `woof/da/var/analysis.py` `_fgat_refusals` (was line 916) | 4DEnVar with `tier` `oracle` or `production` | the slot loop ran on the host in binary64 | lifted (M1): the slot loop runs on `HybridDeviceU` |
-| `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | M2: WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
+| `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | lifted (M2): lightning per slot; WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
 | #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | M2 (or its own PR): WRFDA bins `iv%instid(:)%info` by slot the same way (`da_transform_vtoy.inc` 210-213) |
 | `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 runs the window on the host backend on Macs; step 2 on Metal's soft binary64 |
 | #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |

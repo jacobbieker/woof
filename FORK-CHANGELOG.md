@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --4denvar` takes WRFDA lightning (`--fgat-lightning-obs`, one
+  file per slot): each slot's lightning sees that slot's increment, as in
+  WRFDA's 4DEnVar. Against a lightning-patched WRFDA 4.8.1 4DEnVar run, all
+  51 minimiser lines agree to 1.2e-13. Every tier, CUDA and Metal.
 - `woof var --4denvar` runs on the device tiers: `--tier oracle` (binary64 on
   CUDA and on Metal's soft binary64) gives the reference tier's words, and
   `--tier production` (binary32) meets the production tolerances against
