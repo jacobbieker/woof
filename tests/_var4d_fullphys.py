@@ -199,6 +199,7 @@ def main(lane: Path, work: Path) -> dict:
     lhs = sum(float(cp.sum(r[n] * q[n])) for n in win.inputs)
     rhs = sum(float(cp.sum(p[n] * a[n])) for n in names)
     window_dot = {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / abs(lhs)}
+    print("WINDOW_DOT " + json.dumps(dict(window_dot, tl_s=t_tl, ad_s=t_ad)), flush=True)
 
     class U:
         precision = "reference"
@@ -211,6 +212,8 @@ def main(lane: Path, work: Path) -> dict:
 
         def adjoint(self, xa):
             return {"cv": SIGMA_B * np.asarray(xa["t"], dtype=np.float64).ravel()}
+
+    U.nx, U.ny, U.nz = nx, ny, nz
 
     class PointTerm:
         def __init__(self, d):
