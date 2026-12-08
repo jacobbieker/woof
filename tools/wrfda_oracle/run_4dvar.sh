@@ -44,6 +44,13 @@
 # analysis's coupling, its tendency toward ana02's; later records unchanged
 # (da_update_bc.f90:554-1000).
 #
+# Multi-incremental stages (run_multi_inc.sh drives them): FG and BDY
+# replace the tutorial's 12Z wrfinput and wrfbdy, GRID="e_we e_sn dx
+# time_step" the namelist's grid, MULTI_INC (0, 1 or 2) sets multi_inc and,
+# for 2, OMB_DIR is the stage-1 run whose gts_omb.* files are copied in.
+# Stage 1 (MULTI_INC=1) stops after the innovations: no analysis, no
+# detail files, its gts_omb.* checked instead.
+#
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # usage: run_4dvar.sh lid|l1|l0 NAME
 set -eux
@@ -66,6 +73,10 @@ if [ "$VAR4D_LBC" = 1 ]; then
 fi
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
 case "$MAX_EXT_ITS" in [1-9]) ;; *) echo "MAX_EXT_ITS must be 1-9" >&2; exit 2;; esac
+MULTI_INC=${MULTI_INC:-0}
+case "$MULTI_INC" in 0|1) ;; 2) [ -d "${OMB_DIR:-}" ] || { echo "MULTI_INC=2 needs OMB_DIR" >&2; exit 2; };;
+  *) echo "MULTI_INC must be 0, 1 or 2" >&2; exit 2;; esac
+export MULTI_INC GRID=${GRID:-}
 H="2008-02-05_"
 NL=$S/var/test/4dvar/namelist.input
 [ -s "$NL" ] || { echo "$NL is missing: the 4D-Var tutorial namelist ships with WRFDA" >&2; exit 2; }
@@ -82,15 +93,16 @@ for f in "$PLUS"/run/*_DBL; do [ -e "$f" ] && ln -sf "$f" "$(basename "${f%_DBL}
 ln -sf "$S/var/build/da_wrfvar.exe" .
 ln -sf "$S/run/LANDUSE.TBL" .
 cp "${BE:-$D/be/be.dat}" be.dat
-cp "$D/rc/2008020512/wrfinput_d01" fg
+cp "${FG:-$D/rc/2008020512/wrfinput_d01}" fg
 # WRFPLUS's nonlinear model (the trajectory run inside da_wrfvar.exe) opens
 # wrfinput_d01 by name; the tutorial links it to fg
 ln -sf fg wrfinput_d01
-cp "$D/rc/2008020512/wrfbdy_d01" wrfbdy_d01
+cp "${BDY:-$D/rc/2008020512/wrfbdy_d01}" wrfbdy_d01
 [ "$VAR4D_LBC" = 1 ] && cp "$D/rc/2008020518/wrfinput_d01" fg02
+[ "$MULTI_INC" = 2 ] && cp "$OMB_DIR"/gts_omb.* .
 for n in 1 2 3 4 5 6 7; do h=$((11 + n)); cp "$D/ob/20080205$h/ob0$n.ascii" "ob0$n.ascii"; done
 python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" "$VAR4D_LBC" > namelist.input <<'PY'
-import re, sys
+import os, re, sys
 src, lane, ext_its, narrow, lbc = sys.argv[1:4] + [sys.argv[4] == "1", sys.argv[5] == "1"]
 H = "2008-02-05_"
 want = {
@@ -124,6 +136,11 @@ want = {
     # Registry default 2) and da_wrfvar refuses the mismatch
     "domains": {"hypsometric_opt": "2"},
 }
+if os.environ["MULTI_INC"] != "0":
+    want["wrfvar1"]["multi_inc"] = os.environ["MULTI_INC"]
+if os.environ["GRID"]:
+    e_we, e_sn, dx, time_step = os.environ["GRID"].split()
+    want["domains"].update(e_we=e_we, e_sn=e_sn, dx=dx, dy=dx, time_step=time_step)
 if lane == "l1":
     want["physics"] = {k: "0" for k in ("mp_physics", "cu_physics", "bl_pbl_physics", "ra_lw_physics",
                                         "ra_sw_physics", "sf_sfclay_physics", "sf_surface_physics",
@@ -186,7 +203,6 @@ else
   [ "$status" = 0 ] && grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
     || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
 fi
-grep -E "Starting outer|Final cost|Original gradient|Final: " wrfda.out | tail -$((6 * MAX_EXT_ITS))
 if [ "$VAR4D_LBC" = 1 ]; then
   [ -s ana02 ] || { echo "var4d_lbc: WRFDA wrote no ana02" >&2; exit 1; }
   cp wrfbdy_d01 wrfbdy_d01_updated
@@ -208,6 +224,13 @@ NML
 fi
 ls -la
 shopt -s nullglob
+if [ "$MULTI_INC" = 1 ]; then
+  omb=(gts_omb.*)
+  [ ${#omb[@]} -gt 0 ] || { echo "multi_inc 1 wrote no gts_omb files" >&2; exit 1; }
+  sha256sum namelist.input fg wrfbdy_d01 ob0?.ascii gts_omb.* > files.sha256
+  exit 0
+fi
+grep -E "Starting outer|Final cost|Original gradient|Final: " wrfda.out | tail -$((6 * MAX_EXT_ITS))
 for ((n = 1; n < MAX_EXT_ITS; n++)); do
   [ -s "$(printf wrfvar_output_%02d "$n")" ] || { echo "no analysis for outer loop $n" >&2; exit 1; }
 done
@@ -226,7 +249,7 @@ done
 # not analysis_increments: da_write_increments writes q/ph/mu_cgrid over
 # 1:ix+1, 1:jy+1 and their last row and column are never set, so the file
 # differs run to run there (the analysis itself is wrfvar_output)
-files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii wrfvar_output wrfvar_output_?? cost_fn grad_fn
+files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii gts_omb.* wrfvar_output wrfvar_output_?? cost_fn grad_fn
        woof_*.bin tl_d01_* af_d01_* gradient_d01_* gradient_wrfplus_d01_*
        auxhist*_d01_* nl_d01_*)
 [ "$VAR4D_LBC" = 1 ] && files+=(fg02 ana02 parame.in wrfbdy_d01_updated)

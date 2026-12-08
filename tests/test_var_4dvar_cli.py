@@ -3,8 +3,9 @@
 Breakage this prevents:
 
 - 3D-Var's (and FGAT's) defaults changing because the 4D-Var flags exist;
-- a WRFDA option that is not ported (``jcdfi_use``, ``multi_inc``),
-  ``--var4d-lbc`` without its end-of-window first guess or output directory, a window WRFDA refuses (``var4d_bin`` not dividing it, the
+- a WRFDA option that is not ported (``jcdfi_use``),
+  ``--var4d-lbc`` without its end-of-window first guess or output directory, a ``multi_inc``
+  stage missing its ``--omb-dir`` or given an outer loop, a window WRFDA refuses (``var4d_bin`` not dividing it, the
   time step not dividing the bin), a first guess off the window's start,
   outer loops (the door has no nonlinear model to rerun) or a device tier
   running instead of being refused by name, before any field is read;
@@ -96,8 +97,10 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
     (("--var4d-lbc",), "--var4d-lbc need --4dvar"),
     (("--4dvar", "--tl", "identity", "--var4d-lbc-end", "wrfda"), "--var4d-lbc-end need --var4d-lbc"),
     (("--jcdfi-use",), "WRFDA's jcdfi_use is not ported"),
-    (("--4dvar", "--multi-inc", "1"), "multi_inc"),
-    (("--4dvar", "--multi-inc", "2"), "multi_inc"),
+    (("--4dvar", "--multi-inc", "2"), "--multi-inc 2 needs --omb-dir"),
+    (("--4dvar", "--omb-dir", "omb"), "--omb-dir needs --multi-inc 1 or 2"),
+    (("--4dvar", "--multi-inc", "2", "--omb-dir", "/nonexistent-omb"), "is not a directory"),
+    (("--4dvar", "--multi-inc", "1", "--omb-dir", "omb"), "drop --be"),
     (("--var4d-bin", "3600"), "--var4d-bin need --4dvar"),
     (("--time-step", "60", "--var4d-ph", "hydrostatic"), "--time-step, --var4d-ph need --4dvar"),
     (("--4dvar", "--var4d-bin", "5000"), "4DVAR assimilation window must be evenly divisible by var4d_bin"),

@@ -27,6 +27,10 @@ physics the TL and AD (``--tl window``; ``--tl identity`` is WRFPLUS's
 ``enable_identity``), and every outer loop after the first reruns the
 forecast from the analysis (``--max-ext-its``, WRFDA's ``da_nl_model``).
 ``--fgat-first-guess`` per slot keeps the file trajectory for the slots.
+Multi-incremental (``--multi-inc 1|2``, WRFDA's ``multi_inc``): stage 1 writes the
+innovations to ``--omb-dir`` and stops; stage 2 minimises on a thinned first guess
+with them (the thinning, boundary and increment tools are
+``python -m woof.da.var.multi_inc``).
 """
 
 from __future__ import annotations
@@ -48,12 +52,14 @@ def register_cli(subparsers):
             "Run WRFDA 4.7.1's regional 3D-Var (cv5) on a WRF first guess with OBSPROC "
             "observations and WRFDA's be.dat, print WRFDA's minimiser log, and write the "
             "analysis as a wrf-analysis-bundle/1 for `woof run --analysis BUNDLE`.  Experimental."))
-    p.add_argument("--be", required=True, type=Path, help="WRFDA background-error file (be.dat, cv_options = 5)")
+    p.add_argument("--be", type=Path, default=None,
+                   help="WRFDA background-error file (be.dat, cv_options = 5); required except with --multi-inc 1")
     p.add_argument("--obs", type=Path, default=None,
                    help="OBSPROC observations (ob.ascii); with FGAT give --fgat-obs per slot instead")
     p.add_argument("--first-guess", required=True, type=Path,
                    help="WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg")
-    p.add_argument("--out", required=True, type=Path, help="analysis bundle directory to write (must not exist)")
+    p.add_argument("--out", type=Path, default=None,
+                   help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
     p.add_argument("--tier", choices=TIERS, default="reference",
                    help="reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot "
                         "product; production: GPU binary32")
@@ -188,8 +194,6 @@ def register_cli(subparsers):
                         "none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes)")
     v.add_argument("--jcdfi-use", action="store_true",
                    help="WRFDA jcdfi_use (the digital-filter constraint): not ported, refused")
-    v.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
-                   help="WRFDA multi_inc: only 0 (one resolution) is ported; 1 and 2 are refused")
     lt = p.add_argument_group("lightning (opt-in, experimental; WRFDA use_lightningobs)")
     lt.add_argument("--lightning-obs", type=Path, default=None,
                     help="WRFDA's ob.lightning (flash rates as w, divergence and qv pseudo-observations; "
@@ -203,6 +207,14 @@ def register_cli(subparsers):
                     help="WRFDA min_flashrate: reports below it make no w/div (default 2)")
     lt.add_argument("--lightning-min-rh", type=positive_float, default=None,
                     help="WRFDA lightning_min_rh, percent (default 85)")
+    m = p.add_argument_group("multi-incremental (opt-in; WRFDA multi_inc)")
+    m.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
+                   help="WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations "
+                        "(gts_omb.NNN.<type>) to --omb-dir from the full-resolution first guess(es) and stop (no "
+                        "--be, no --out); 2 stage 2, minimise on the thinned first guess(es) with --omb-dir's "
+                        "innovations.  3D-Var, FGAT or --4dvar; one outer loop")
+    m.add_argument("--omb-dir", type=Path, default=None,
+                   help="the gts_omb files' directory: written by --multi-inc 1, read by --multi-inc 2")
     p.set_defaults(func=main)
     _register_lightning_obs(subparsers)
     return p
@@ -211,11 +223,16 @@ def register_cli(subparsers):
 def main(args) -> int:
     from woof.da.var.analysis import analyse, write_bundle
 
+    try:
+        mi_kw = _multi_inc_kwargs(args)
+    except ValueError as exc:
+        print(f"var: {exc}", file=sys.stderr)
+        return 2
     for flag, path in (("--be", args.be), ("--obs", args.obs), ("--first-guess", args.first_guess)):
         if path is not None and not Path(path).is_file():
             print(f"var: {flag} {path} is not a file", file=sys.stderr)
             return 2
-    if Path(args.out).exists():
+    if args.out is not None and Path(args.out).exists():
         print(f"var: --out {args.out} exists; name a new bundle directory", file=sys.stderr)
         return 2
     if isinstance(args.ntmax, list) and len(args.ntmax) != args.max_ext_its:
@@ -245,6 +262,7 @@ def main(args) -> int:
     rad_kw.update(fgat_kw)
     rad_kw.update(var4d_kw)
     rad_kw.update(lt_kw)
+    rad_kw.update(mi_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
     plan = rad_kw.pop("_forecast", None)
     work = None
@@ -267,6 +285,10 @@ def main(args) -> int:
         if work is not None and args.work is None:
             import shutil
             shutil.rmtree(work, ignore_errors=True)
+    if args.multi_inc == 1:
+        print(f"var: multi_inc 1: {result.nobs} observations, {len(result.omb)} innovation files in {args.omb_dir}")
+        print(json.dumps({"omb_dir": str(args.omb_dir), "files": [Path(f).name for f in result.omb]}))
+        return 0
     if rad_kw.get("varbc") is not None and args.varbc_out is not None:
         rad_kw["varbc"].write(args.varbc_out)
     if args.log is not None:
@@ -289,6 +311,10 @@ def main(args) -> int:
     if lt_recipe:
         recipe["lightning"] = lt_recipe
         notes["var"]["lightning"] = result.lightning
+    if args.multi_inc:
+        recipe["multi_inc"] = notes["var"]["multi_inc"] = {
+            "stage": args.multi_inc, "omb": [{"name": f.name, "sha256": _sha256(f)}
+                                             for f in sorted(Path(args.omb_dir).glob("gts_omb.*"))]}
     if result.radiance is not None:
         recipe["radiance_scenes"] = [Path(d).name for d in args.radiance_scene]
         recipe["varbc"] = bool(args.varbc)
@@ -545,12 +571,45 @@ def _refuse_metal(what: str) -> None:
                          "has no binary64; run on the host (WOOF_BACKEND=host) or CUDA backend")
 
 
+def _multi_inc_kwargs(args) -> dict:
+    """``analyse``'s ``multi_inc`` and ``omb_dir``; which of --be/--out each stage needs.
+    Every refusal is a ValueError the door prints as ``var: ...``."""
+    stage = args.multi_inc
+    if stage == 1:
+        for flag, value in (("--be", args.be), ("--out", args.out)):
+            if value is not None:
+                raise ValueError(f"--multi-inc 1 writes only the innovations (--omb-dir): drop {flag} (WRFDA's "
+                                 "stage 1 reads no be.dat and writes no analysis)")
+    else:
+        for flag, value in (("--be", args.be), ("--out", args.out)):
+            if value is None:
+                raise ValueError(f"{flag} is required" + ("" if not stage else " with --multi-inc 2"))
+    if not stage:
+        if args.omb_dir is not None:
+            raise ValueError("--omb-dir needs --multi-inc 1 or 2")
+        return {}
+    if args.omb_dir is None:
+        raise ValueError(f"--multi-inc {stage} needs --omb-dir (the gts_omb files' directory)")
+    if stage == 2 and not Path(args.omb_dir).is_dir():
+        raise ValueError(f"--omb-dir {args.omb_dir} is not a directory (stage 1's gts_omb files)")
+    if args.max_ext_its > 1:
+        raise ValueError(f"--multi-inc {stage} with --max-ext-its {args.max_ext_its}: one outer loop (WRFDA's "
+                         "stage 2 resets max_ext_its to 1); the multi-resolution outer loops are the driver's")
+    if args.radiance_scene:
+        raise ValueError(f"--multi-inc {stage} with --radiance-scene is not ported")
+    if args.ensemble_member or args.ep_dir:
+        raise ValueError(f"--multi-inc {stage} with the hybrid (--ensemble-member/--ep-dir) is not ported")
+    if args.lightning_obs or args.fgat_lightning_obs:
+        raise ValueError(f"--multi-inc {stage} with lightning (--lightning-obs/--fgat-lightning-obs) is not ported")
+    return {"multi_inc": stage, "omb_dir": args.omb_dir}
+
+
 def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     """``analyse``'s ``var4d`` and ``time_window`` from --4dvar and its flags, and the recipe entry.
 
     ``({}, None)`` without --4dvar.  Every refusal is a ValueError the door
     prints as ``var: ...``: WRFDA's options that are not ported, by their
-    namelist names (``jcdfi_use``, ``multi_inc``), WRFDA's
+    namelist names (``jcdfi_use``), WRFDA's
     window rules (``check_var4d_bins``), a first guess not at the window's
     start, a forecast without its boundary file or namelist, Metal, and the
     device tiers.  When the forecast runs (``--tl window``, the forecast's
@@ -560,9 +619,6 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     """
     if args.jcdfi_use:
         raise ValueError("--jcdfi-use: WRFDA's jcdfi_use is not ported (4D-Var's digital-filter constraint); refused")
-    if args.multi_inc:
-        raise ValueError(f"--multi-inc {args.multi_inc}: WRFDA's multi_inc (multi-resolution incremental 4D-Var) "
-                         "is not ported; only 0")
     if not args.var4d:
         given = [flag for flag, key, default in _VAR4D_FLAGS if getattr(args, key) != default]
         if given:

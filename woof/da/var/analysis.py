@@ -480,6 +480,8 @@ class VarResult:
     #: (``x6a``), ``wrf`` (:func:`xatowrf`'s fields about ``fg02``) and ``increment``
     #: (``Var4D.lbc_end_increment``).  :func:`write_var4d_lbc` writes it and the boundary.
     lbc: dict | None = None
+    #: ``multi_inc = 1``: the innovation files written (``gts_omb.NNN.<type>``); nothing else is set.
+    omb: list | None = None
 
 
 def obs_window(fg: FirstGuess, minutes: float = 60.0) -> dict:
@@ -497,7 +499,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             write=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, report_fit: bool | None = None,
             ensemble=None, hybrid=None, vertloc=None, fgat=None,
             time_window: tuple[str, str] | None = None, var4d=None, lightning=None,
-            lightning_options=None) -> VarResult:
+            lightning_options=None, multi_inc: int = 0, omb_dir=None) -> VarResult:
     """3D-Var from files: ``be.dat``, OBSPROC's ``ob.ascii`` and a WRF first guess.
 
     ``tier`` is ``reference`` (NumPy binary64), ``oracle`` (device binary64,
@@ -567,6 +569,15 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     ``lightning_options`` a :class:`~woof.da.var.lightning_wrfda.LightningOptions`.  The file is read
     against ``first_guess`` (WRFDA reads it before the slots); each slot's innovations are against its own
     first guess; ``H'`` is the analysis-time one in 3D-Var and FGAT and each slot's own in 4D-Var.
+    Multi-incremental (WRFDA ``multi_inc``, :mod:`woof.da.var.multi_inc`):
+    ``multi_inc = 1`` computes the innovations (3D-Var, FGAT or 4D-Var's
+    slots, the nonlinear ones at full resolution), writes them to
+    ``omb_dir`` as ``gts_omb.NNN.<type>`` and returns without reading ``be``
+    or minimising (``be`` may be None; :attr:`VarResult.omb` lists the
+    files); ``multi_inc = 2`` minimises on this (low-resolution) first guess
+    with the innovations, QC and errors replaced from ``omb_dir``'s files
+    (``da_read_iv_for_multi_inc``).  One outer loop (WRFDA resets
+    ``max_ext_its`` to 1, here more is refused); no radiances, no hybrid.
     """
     from . import be_dat as bd
     from . import innov_wrfda as iw
@@ -577,6 +588,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
     if var4d is not None and fgat is None:
         raise ValueError("var4d needs the trajectory: fgat=[fg01, ..., fgNN] at the slot times")
+    _multi_inc_refusals(multi_inc, omb_dir, max_ext_its=max_ext_its, radiances=radiances, ensemble=ensemble,
+                        hybrid=hybrid, xb_override=xb_override, lightning=lightning)
     if fgat is not None:   # every FGAT refusal, before anything is read
         _fgat_refusals(obs, fgat, first_guess, window_minutes=window_minutes, time_window=time_window,
                        max_ext_its=max_ext_its, radiances=radiances, xb_override=xb_override,
@@ -590,6 +603,9 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if xb_override is not None:
         xb = dict(xb, **xb_override)
     nx, ny, nz = xb["t"].shape
+    if multi_inc == 1:   # da_solve.inc:495: no B for stage 1
+        return _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, window_minutes=window_minutes,
+                                 time_window=time_window, landuse_table=landuse_table, timings=timings, t0=t0)
     b = bd.setup_be_regional(be if not isinstance(be, (str, Path)) else bd.read_be_dat(be),
                              ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]))
     proj = ow.LambertWRFDA.from_attributes(fg.attrs)
@@ -601,7 +617,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                               ntmax=ntmax, eps=eps, check_rh=check_rh, landuse_table=landuse_table, write=write,
                               timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                               precondition_cg=precondition_cg, report_fit=bool(report_fit),
-                              lightning=lightning, lightning_options=lightning_options)
+                              lightning=lightning, lightning_options=lightning_options,
+                              omb_dir=omb_dir if multi_inc == 2 else None)
     if fgat is None:
         if ensemble is not None and hybrid is not None:
             _ensemble_slots(ensemble, hybrid, None)
@@ -621,6 +638,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
                                     timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                                     precondition_cg=precondition_cg, report_fit=bool(report_fit), lightning=liv)
+    if multi_inc == 2:   # da_get_innov_vector.inc:185-187
+        from . import multi_inc as mi
+
+        iv = mi.read_iv(iv, omb_dir)
     term = FlatObsTerm(iv, xb)
     terms = [term]
     lreport = None
@@ -736,7 +757,7 @@ def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
 
 def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_its, ntmax, eps, check_rh,
                    landuse_table, write, timings, t0, report_fit=False, lightning=None, lightning_options=None,
-                   **cg_kw) -> VarResult:
+                   omb_dir=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4D-Var: :func:`woof.da.var.outer4d.outer_loops` with
     WRFDA's pieces (after :func:`_fgat_refusals`).
 
@@ -750,7 +771,9 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     The observations are read once; each loop recomputes the innovations
     and QC from them (WRFDA carries the previous loop's QC flags, see
     docs/var.md).  ``report_fit``: :func:`_fit` of the last loop (its
-    innovations, about the last rerun, and its own ``xhat``).
+    innovations, about the last rerun, and its own ``xhat``).  ``omb_dir``
+    (``multi_inc = 2``): loop 1's innovations, QC and errors replaced from its
+    ``gts_omb`` files, as WRFDA's ``da_get_innov_vector`` does after each slot.
     """
     from . import fgat as fm
     from .cost import ReferenceU, VarCost
@@ -801,6 +824,10 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
 
             liv = lw.innovations_fgat(lobs, [x for x, _ in states], options=lightning_options)
             last["lightning"] = _lightning_report(liv)
+        if omb_dir is not None:   # multi_inc = 2 (one outer loop): da_get_innov_vector.inc:185-187
+            from . import multi_inc as mi
+
+            iv = mi.read_iv(iv, omb_dir)
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
         term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
@@ -1032,12 +1059,12 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       at least 2 points each way);
     - not options of :func:`analyse` at all, so nothing can ask for them:
       ``cloud_cv_options`` (always 0 here; the hydrometeor transfers are
-      not ported), rain observations (``use_rainobs``), ``jcdfi_use`` and
-      ``multi_inc``;
+      not ported), rain observations (``use_rainobs``), and ``jcdfi_use``;
     - here: ``var4d.lbc`` without ``var4d.lbc_first_guess`` (or the
       reverse), an unknown ``lbc_end_increment``, and a window model whose
       boundary is not WRFDA's tables (``lbc="wrfda"``); in
       :func:`_fgat_refusals`, ``fg02`` not at the window's end.
+    - ``multi_inc`` is an option of :func:`analyse` (:func:`_multi_inc_refusals`).
     """
     from . import transfer4d as t4
 
@@ -1083,6 +1110,56 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
                                       "transfer assumes terrain-following eta (hybrid_opt <= 0)")
         if names is not None and "DN" not in names:
             raise ValueError(f"4D-Var: {_name(f)} has no DN, which da_transfer_xatowrftl integrates with")
+
+
+def _multi_inc_refusals(multi_inc, omb_dir, *, max_ext_its, radiances, ensemble, hybrid, xb_override,
+                        lightning=None) -> None:
+    """What ``multi_inc`` refuses, before anything is read."""
+    if multi_inc not in (0, 1, 2):
+        raise ValueError(f"multi_inc must be 0, 1 or 2, not {multi_inc!r}")
+    if not multi_inc:
+        return
+    if omb_dir is None:
+        raise ValueError(f"multi_inc = {multi_inc} needs omb_dir: the gts_omb files' directory "
+                         f"({'written' if multi_inc == 1 else 'read'} here)")
+    if max_ext_its != 1:
+        raise NotImplementedError(f"multi_inc = {multi_inc} with max_ext_its = {max_ext_its}: WRFDA's stage 2 "
+                                  "runs one outer loop (da_solve.inc:659-664 resets max_ext_its to 1) and stage 1 "
+                                  "none; the outer loops of the multi-resolution scheme are the driver's")
+    if radiances:
+        raise NotImplementedError("multi_inc with radiances is not ported (da_write_iv_rad_for_multi_inc's "
+                                  "per-sensor files)")
+    if ensemble is not None or hybrid is not None:
+        raise NotImplementedError("multi_inc with the hybrid (ensemble) B is not ported")
+    if xb_override is not None:
+        raise NotImplementedError("multi_inc with xb_override is not supported")
+    if lightning is not None:
+        raise NotImplementedError("multi_inc with lightning is not ported (WRFDA's gts_omb.NNN.lightning records)")
+
+
+def _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, *, window_minutes, time_window, landuse_table,
+                      timings, t0) -> VarResult:
+    """``multi_inc = 1``: the innovations (3D-Var's, or each FGAT / 4D-Var slot's against its
+    own state), written to ``omb_dir`` (da_get_innov_vector.inc:181-183); da_solve returns
+    before B and the minimisation (da_solve.inc:495, 933-937)."""
+    from . import innov_wrfda as iw
+    from . import multi_inc as mi
+    from . import obs_wrfda as ow
+
+    proj = ow.LambertWRFDA.from_attributes(fg.attrs)
+    window = obs_window(fg, window_minutes)
+    if time_window is not None:
+        window.update(time_window_min=time_window[0], time_window_max=time_window[1])
+    if fgat is None:
+        wobs = obs if not isinstance(obs, (str, Path)) else ow.read_obs_ascii(obs, proj, **window)
+        iv = iw.innovations(wobs, xb)
+    else:
+        iv, _ = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
+    paths = mi.write_iv(iv, omb_dir)
+    timings["setup_s"] = time.perf_counter() - t0
+    nobs = int(sum(t.nlocal for t in iv.types.values()))
+    return VarResult(log="", cg=[], cvt=np.zeros(0), xa={}, wrf={}, xb=xb, grid=grid, nobs=nobs, timings=timings,
+                     omb=paths)
 
 
 def _name(f) -> str:
