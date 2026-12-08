@@ -820,6 +820,9 @@ WRFDA's `multi_inc` (MRI-4DVar). `var/da` and `var/mri4dvar` are the same in
   tutorial cropped to 88x58, thinned to 30x20, a 29x19 `be.dat` cut from the
   bin-type-5 file, lane L1. Gate `test_multi_inc_against_wrfda`
   (`tests/_var4d_mi.py`); numbers in docs/var.md.
+  4.7.1: J0 5.2e-4, final J 6.6e-4, increments >= 0.99928. 4.8.1 (`wrf_481`):
+  J0 5.4e-4, final J 7.1e-4, winds/T/QVAPOR >= 0.99923 but MU/PH/PSFC 0.99722;
+  the 4.8.1 mass-field gap on the thinned grid is open (bound 0.995 there).
 - **Refused**: `max_ext_its > 1` (the multi-resolution outer loops are the
   csh driver's), radiances (per-sensor files), lightning (WRFDA's
   `gts_omb.NNN.lightning`), the hybrid and `xb_override`, unported observation types. **Not ported**: the driver,

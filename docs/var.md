@@ -769,23 +769,29 @@ Measured on pb (A6000, CUDA, exact mode, 2026-12-08):
 
 | | WRFDA 4.7.1 lane | WRFDA 4.8.1 lane |
 |---|---|---|
-| stage 1: `gts_omb` files | 46, the same reports in each | MI481_FILES |
-| stage 1: QC flags agree | >= 0.99973 (two metar files; 1.0 elsewhere) | MI481_QC |
-| stage 1: slot-1 O-B | within 5e-12 | MI481_S1 |
-| stage 1: later slots' O-B rms difference / O-B rms | <= 1% in files with more than 10 reports; 6% in a 3-report buoy file | MI481_OMB |
-| stage 2: J0 (woof / WRFDA) | 58172.08 / 58202.26 (5.2e-4) | MI481_J0 |
-| stage 2: \|grad J0\| | 1063.80 / 1082.60 (1.7e-2) | MI481_G0 |
-| stage 2: final J | 43736.44 / 43707.50 (6.6e-4) | MI481_JF |
-| stage 2: iterations | 26 / 27 | MI481_IT |
-| increments, 30x20 and 88x58: corr | >= 0.99928 (PH lowest) | MI481_CORR |
-| increments: rms ratio | within 0.77% (QVAPOR) | MI481_RMS |
-| woof wall time, stage 1 / stage 2 | 59 s / 549 s | MI481_TIME |
+| stage 1: `gts_omb` files | 46, the same reports in each | 46, the same reports in each |
+| stage 1: QC flags agree | >= 0.99973 (two metar files; 1.0 elsewhere) | >= 0.99920 (two metar, one airep file) |
+| stage 1: slot-1 O-B | within 5e-12 | within 1.1e-11 |
+| stage 1: later slots' O-B rms difference / O-B rms | <= 1% in files with more than 10 reports; 6% in a 3-report buoy file | <= 1.2% with more than 10 reports; 5% in a 3-report buoy file |
+| stage 2: J0 (woof / WRFDA) | 58172.08 / 58202.26 (5.2e-4) | 58179.38 / 58210.74 (5.4e-4) |
+| stage 2: \|grad J0\| | 1063.80 / 1082.60 (1.7e-2) | 1063.32 / 1084.32 (1.9e-2) |
+| stage 2: final J | 43736.44 / 43707.50 (6.6e-4) | 43736.66 / 43705.56 (7.1e-4) |
+| stage 2: iterations | 26 / 27 | 26 / 27 |
+| increments, 30x20 and 88x58: corr | >= 0.99928 (PH lowest) | >= 0.99923 for U, V, T, QVAPOR; 0.99722 for MU, PH, PSFC |
+| increments: rms ratio | within 0.77% (QVAPOR) | within 1.43% (MU) |
+| woof wall time, stage 1 / stage 2 | 59 s / 549 s | 54 s / 583 s |
 | WRFDA wall time, stage 1 / stage 2 | 49 s / 6 min 47 s | 58 s / 9 min 12 s |
 
 WRFDA's single-resolution L1 run of the same window takes 1 h 40 min.
 The 4.7.1 and 4.8.1 lanes differ through WRFPLUS's nonlinear model
 (J0 58202.26 against 58210.74, final J 43707.50 against 43705.56, 27
 iterations each); the file tools agree word for word with both.
+On the 4.8.1 lane (woof's window at `wrf_481`), the mass fields' increments
+agree less well than on 4.7.1 (correlation 0.9972 against 0.9993), while J0,
+the final J and the winds, temperature and moisture are as close. The cause
+is not yet found. The 4.8.1 single-resolution L1 gate (360 s steps, 60 km) reaches
+0.99931, so the gap shows on the thinned grid (900 s, 180 km); the gate's mass-field bound is
+0.995 for `wrf_481`.
 
 The speed-up on a case-sized grid (`tests/_var4d_mi_speed.py`, a synthetic
 periodic ridge, 256 levels, one 540 s bin, 3 slots, P3a's window on pb's
