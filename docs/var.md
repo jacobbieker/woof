@@ -226,6 +226,16 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 --je-fac
   `HybridDeviceU`, the static part once per `vtoy`) and that slot's
   conventional `H'` and `H'^T` kernels. The analysis's `xa` is taken from
   the solution on the host, as 3D-Var's device tiers do.
+  On the WRFDA 4.8.1 case below (`test_var_4denvar_oracle.py`), the
+  oracle tier's 50 iterations (every `J`, `|g|` and `cvt`) are the
+  reference tier's words on Metal and on CUDA; the production tier ends
+  7.7e-9 from WRFDA's final `J` in the same 50 iterations, with increments
+  max|d|/rms <= 3.4e-5 and correlation >= 0.99999999983 against WRFDA's.
+  On the synthetic slots (`test_var_4denvar.py`) the oracle tier is the
+  reference's words under fast and strict numerics, and the production
+  tier's words hash to one digest on Metal (strict) and CUDA. The oracle
+  tier takes 17 minutes on the M3 Max for this 89x59x40 case, 7 slots and
+  50 iterations; use `production` there for speed.
 - **The bundle.** `notes.var.hybrid` lists `use_4denvar`, each slot's
   members (or `ep` directory) and each slot's perturbation SHA-256.
 

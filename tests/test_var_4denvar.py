@@ -269,8 +269,8 @@ def test_cli_4denvar_needs_the_slots(slots):
 #: (je_factor, opt) = (2.0, 2) and (1.0, 0): CUDA's, and Metal's under
 #: strict numerics.
 PRODUCTION_DIGESTS = {
-    "production2": None,
-    "production1": None,
+    "production2": "aded5cd153ff802db98d9090bc7be2087aa5d283dd5e3401200a598582ddb783",
+    "production1": "02fe1645865b33022a0be316015c82e3c41354029f697f299e73ccb9c6b19635",
 }
 
 
