@@ -1401,8 +1401,12 @@ def execute_schedule(schedule: Schedule, *,
         # WRF returns from the complete parent/child recursion before the
         # next boundary solve begins.  Consume every same-instant output
         # product now, while all clocks and states describe this boundary.
+        # A nest whose start is this run's stop is not opened here: WRF
+        # leaves the integrate loop at the stop before it opens a nest, and
+        # the checkpoint carries it NOT_STARTED, so the next leg (which may
+        # start from an analysed parent) opens it at its PERIOD_BEGIN.
         for gid, dom in clocks.items():
-            if (gid not in started
+            if (gid not in started and boundary != target_ticks
                     and dom.spec.start_ticks == boundary):
                 if on_domain_start is not None:
                     on_domain_start(gid, dom)

@@ -105,7 +105,8 @@ instead edits the tree checkpoint set between legs.
 `T` is dry perturbation θ, so it equals the `thp` increment only when
 `use_theta_m = 0` (the default).
 
-First guesses: woof's history frames carry the vertical-coordinate and
+First guesses: woof's full history frames (not `[output] preset =
+"minimal"`, which drops analysis inputs) carry the vertical-coordinate and
 base-state words (`DNW`, `RDNW`, `RDN`, `C1H`..`C4F`, `P00`, `T00`, `TISO`,
 ...) on every route, and `woof var` takes the default compressed (NetCDF-4)
 frames as they are, making its own classic copy for the bundle. A cycle
@@ -113,9 +114,12 @@ reads its first guesses straight from the legs' `wrfout`.
 
 Late nests: a nest whose `start_time` is after a leg's stop is carried
 dormant (`NOT_STARTED`) through that leg's checkpoints and starts in the leg
-that holds its timestamp, so the whole cycle runs on one prepared tree. The
-lightning heating leaves a dormant nest, and a delayed child of a one-way
-tree, unheated and names it under `unheated` in its receipt.
+that holds its timestamp, so the whole cycle runs on one prepared tree. A
+start equal to a leg's stop is not opened at that stop: the next leg opens it
+at its first boundary from the analysed parent, and the lightning heating
+attaches to it as it opens. A nest dormant for the whole leg needs no
+`dNN` windows; it and a delayed child of a one-way tree starting mid-leg are
+left unheated and named under `unheated` in the heating receipt.
 
 Shown on a smoke cycle (IFS, 4 members, d01/d02, 06-08Z): every edited
 member is accepted by the tree restart. Not yet shown: that diagnostics

@@ -9125,8 +9125,14 @@ def restore_tree_restart(path, model, *,
             raise RestartMismatchError(
                 f"tree restart d{gid:02d} has invalid exact tick pair "
                 f"{(ticks, den)!r}")
+        # At its start tick a nest is either: STARTED when a run opened it
+        # there, NOT_STARTED when that tick was the stop of the run that
+        # wrote the checkpoint (the clock opens no nest at the stop).
+        start_ticks = node.clock.spec.start_ticks
         expected_lifecycle = (
-            "STARTED" if ticks >= node.clock.spec.start_ticks
+            (lifecycle if lifecycle in ("STARTED", "NOT_STARTED") else "STARTED")
+            if ticks == start_ticks and start_ticks > 0
+            else "STARTED" if ticks >= start_ticks
             else "NOT_STARTED")
         if lifecycle != expected_lifecycle:
             raise RestartMismatchError(
@@ -9239,8 +9245,11 @@ def restore_tree_restart(path, model, *,
 
     model._runtime_status = ModelRuntimeStatus()
     model._resumed = True
+    # A nest restored NOT_STARTED at its start tick wrote no frame there;
+    # the leg that opens it writes its first.
     model._resume_committed_history_grid_ids = frozenset(
-        gid for gid, node in nodes.items() if node.clock.history_due())
+        gid for gid, node in nodes.items()
+        if bool(node._started) and node.clock.history_due())
     root_id = int(model.root.cfg.grid_id)
     model._last_checkpoint = paths[root_id]
     # A checkpoint read beside the leg's preparation (restart_prefetch.prefetch_beside) is applied:

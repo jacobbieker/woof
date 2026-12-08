@@ -18,11 +18,15 @@ releases and is kept as upstream wrote it.
   - A nest whose `start_time` is at or after the run's stop is dormant
     (checkpointed `NOT_STARTED`) instead of refused, so short restart legs
     keep one tree and a late nest starts in the leg that holds its start.
-    A restart of a not-yet-started nest no longer refuses its empty tslist
-    record.
+    A nest whose start is a run's stop is no longer opened at that stop
+    (as in WRF): it is checkpointed `NOT_STARTED` and the next leg opens it
+    from the restored, analysed parent. A restart of a not-yet-started nest
+    no longer refuses its empty tslist record.
   - `[radar_heating]` on a tree leaves a dormant nest, and a delayed child
-    of a one-way tree, unheated and named under `unheated` in its receipt
-    (refused only where feedback = 1 would overwrite a heated parent).
+    of a one-way tree starting mid-leg, unheated and named under `unheated`
+    in its receipt (refused only where feedback = 1 would overwrite a heated
+    parent); a nest opened at a leg's first boundary is heated from its
+    opening, and a dormant nest needs no windows.
 - Lightning and IR cloud analysis for storm-resolving cycles
   (experimental, uncalibrated; docs/lightning-da.md):
   - `woof obs lightning` grids MTG LI flashes or a flash CSV.

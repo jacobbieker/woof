@@ -49,7 +49,7 @@ def test_a_compressed_frame_becomes_a_classic_copy_word_for_word(tmp_path):
         t.units = "K"
         t[0] = np.array([1.5, np.float32(1e-38), -2.0], np.float32)
         times = nc.createVariable("Times", "S1", ("Time", "DateStrLen"))
-        times[0] = netCDF4.stringtochar(np.array(["2026-02-09_08:00:00"], "S19"))
+        times[0] = np.frombuffer(b"2026-02-09_08:00:00", dtype="S1")
     out = classic_copy(src, tmp_path / "fg.nc")
     assert file_format(out) == "Cdf5"
     with netCDF4.Dataset(src) as a, netCDF4.Dataset(out) as b:

@@ -833,6 +833,14 @@ class ForecastHeating:
 TREE_WINDOWS_LAYOUT = "<windows>/dNN/<YYYYmmddTHHMMZ>/ref.f32"
 
 
+def activate_opened_nest(model, node) -> None:
+    """Called as a delayed nest opens: the tree route attaches a nest it held
+    for its opening (:meth:`TreeForecastHeating.activate`); otherwise nothing."""
+    activate = getattr(getattr(model, ROUTE_ATTRIBUTE, None), "activate", None)
+    if activate is not None:
+        activate(model, node)
+
+
 def domain_label(grid_id) -> str:
     return f"d{int(grid_id):02d}"
 
@@ -870,16 +878,15 @@ class TreeForecastHeating:
         self.feedback = int(feedback or 0)
         #: domains not heated in this run and why (receipt ``unheated``).
         self.unheated: dict[int, str] = {}
+        #: nests opened at this run's first boundary, attached as they open.
+        self.pending: set[int] = set()
+        self._model = None
+        self._steppers = None
         self.domain_dirs = {int(gid): Path(path) for gid, path in domain_dirs.items()}
-        missing = [domain_label(gid) for gid in sorted(self.domain_dirs)
-                   if not (root / domain_label(gid)).is_dir()]
-        if missing:
-            raise ForecastHeatingRefused(
-                f"{REFUSAL_LABEL} on the prepared tree reads one window root per "
-                f"domain ({TREE_WINDOWS_LAYOUT}) and {root} has none for "
-                f"{missing}: those domains would run unheated under a heated "
-                "record, and a child's feedback would overwrite heated parent "
-                "cells")
+        # A nest dormant for the whole run needs no windows; which nests are
+        # dormant is known when the nodes are (classify), so the refusal waits.
+        self.missing = {gid for gid in self.domain_dirs
+                        if not (root / domain_label(gid)).is_dir()}
         if not isinstance(restored_seconds, dict):
             restored_seconds = {gid: restored_seconds for gid in self.domain_dirs}
         self.hooks = {
@@ -887,7 +894,9 @@ class TreeForecastHeating:
                 _replace(heating, windows=str(root / domain_label(gid))),
                 start_time=start_time, prepared_root=path,
                 restored_seconds=restored_seconds.get(gid))
-            for gid, path in sorted(self.domain_dirs.items())}
+            for gid, path in sorted(self.domain_dirs.items())
+            if gid not in self.missing}
+        self._windows_root = root
 
     @staticmethod
     def refuse_unsupported(exp) -> None:
@@ -914,30 +923,64 @@ class TreeForecastHeating:
     def attach(self, model, nodes, steppers=None) -> None:
         # Every domain is checked before any card memory is spent.
         self.classify(nodes)
+        self._model, self._steppers = model, steppers
         try:
             for gid, hook in self.hooks.items():
-                hook.attach(model, nodes[gid], steppers)
+                if gid not in self.pending:
+                    hook.attach(model, nodes[gid], steppers)
         except BaseException:
             self.detach()
             raise
         setattr(model, ROUTE_ATTRIBUTE, self)
 
+    def activate(self, model, node) -> None:
+        """A pending nest has just opened (``on_domain_start`` at this run's
+        first boundary, before any step): its slots are built from the state
+        its activation made, and its slot clock starts with the run's."""
+        gid = int(node.cfg.grid_id)
+        if gid not in self.pending:
+            return
+        try:
+            self.hooks[gid].attach(model, node, self._steppers)
+        except BaseException:
+            self.detach()
+            raise
+        finally:
+            setattr(model, ROUTE_ATTRIBUTE, self)
+        self.pending.discard(gid)
+
     def classify(self, nodes) -> None:
         """Host-only: refuse a domain the forcing cannot serve, and drop
         (into :attr:`unheated`) the not-yet-started nests it need not."""
-        for gid in list(self.hooks):
+        for gid in sorted(self.domain_dirs):
             node = nodes.get(gid)
             if node is None or getattr(node, "state", None) is None:
                 raise ForecastHeatingRefused(
                     f"{REFUSAL_LABEL}: {domain_label(gid)} has no state when the "
                     "forcing attaches")
-            if getattr(node, "_started", True) is not False:
+            started = getattr(node, "_started", True) is not False
+            start = getattr(node.cfg, "start_time", None)
+            dormant = (not started and self.stop_time is not None
+                       and start is not None and start >= self.stop_time)
+            if gid in self.missing and not dormant:
+                raise ForecastHeatingRefused(
+                    f"{REFUSAL_LABEL} on the prepared tree reads one window root per "
+                    f"domain ({TREE_WINDOWS_LAYOUT}) and {self._windows_root} has none "
+                    f"for {domain_label(gid)}: that domain would run unheated under a "
+                    "heated record, and a child's feedback would overwrite heated "
+                    "parent cells")
+            if started:
+                continue
+            clock = getattr(node, "clock", None)
+            if (not dormant and clock is not None
+                    and int(clock.ticks) == int(clock.spec.start_ticks)):
+                # Opens at this run's first boundary, before any step (a nest
+                # whose start was the previous leg's stop): attached as it opens.
+                self.pending.add(gid)
                 continue
             # A delayed child carries a startup state until it starts; its
             # activation replaces that state, so its slots cannot be built now.
-            start = getattr(node.cfg, "start_time", None)
-            if (self.stop_time is not None and start is not None
-                    and start >= self.stop_time):
+            if dormant:
                 # Never runs in this window: nothing to heat.
                 self.unheated[gid] = (f"dormant: starts {start.isoformat()}, at or "
                                       "after this run's stop")

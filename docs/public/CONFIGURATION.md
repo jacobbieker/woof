@@ -350,9 +350,11 @@ then dormant for the whole run (woof warns): the tree is built and
 checkpointed with it `NOT_STARTED`, and a restart leg whose window holds the
 timestamp starts it. A cycle of short restart legs (analyse, restart, repeat)
 therefore keeps one domain tree from spin-up to the free forecast, with a
-late nest born from its analysed parent. A nest whose start equals a leg's
-stop writes its initial frame at that stop and is still checkpointed
-`NOT_STARTED`; the next leg initializes it again from the parent's analysis.
+late nest born from its analysed parent. A nest whose start equals a run's
+stop is not opened at that stop (WRF leaves its integrate loop at the stop
+first): it is checkpointed `NOT_STARTED`, writes no frame there, and the next
+leg opens it at its first boundary from the restored (analysed) parent and
+writes its initial frame.
 A start before the run's start is still refused.
 
 External boundary cadence has no whole-hour rule. It must be a positive,

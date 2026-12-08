@@ -2347,11 +2347,13 @@ Notes on the 1.1.7 sync:
   ([docs/var.md](docs/var.md)). On the tutorial case it takes the same 29
   iterations as WRFDA, with every logged cost and gradient within 1e-14
   relative, and its analysis rounds to WRFDA's `wrfvar_output` word for word.
-  `--first-guess` may be any woof history frame: frames carry the
+  `--first-guess` may be any full woof history frame (not one cut down by
+  `[output] preset = "minimal"`, which drops analysis inputs): frames carry the
   vertical-coordinate and base-state words on every route, and a compressed
   (NetCDF-4) frame is copied to classic for the bundle. Nested cycles keep
   one tree across restart legs: a nest that starts after a leg's stop is
-  carried dormant (`NOT_STARTED`) and starts in the leg that holds its start.
+  carried dormant (`NOT_STARTED`) and starts in the leg that holds its start
+  (a start equal to a leg's stop opens in the next leg, from the analysed parent).
   `--tier oracle` runs on CUDA or Metal with the same words;
   `--tier production` (binary32) gives one digest on both. The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with

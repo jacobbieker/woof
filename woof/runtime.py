@@ -4084,7 +4084,7 @@ def _leg_boundary_pass(model, spawn_runner, *, elapsed, writers,
     model._resumed = True
     model._resume_committed_history_grid_ids = frozenset(
         gid for gid, node in model.nodes_by_grid_id.items()
-        if node.clock.history_due())
+        if bool(getattr(node, "_started", True)) and node.clock.history_due())
     # The trigger reads the parent's WHOLE-DOMAIN plane off
     # ``node.state``; a streamed parent's arrays live in its store and
     # its state stopped changing at attach.  Publishing here -- once per
