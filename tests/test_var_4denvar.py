@@ -15,7 +15,12 @@ on test_var_cost's grid, each slot with its own smooth random ensemble.
   1e-12 (the adjoint sums the slots' ``U^T`` in WRFDA's order, so the
   gradient's last bits differ).
 - **Refusals:** a list of ensembles without ``use_4denvar``, ``use_4denvar``
-  with one ensemble, a count or size mismatch, a device tier.
+  with one ensemble, a count or size mismatch.
+- **Device tiers (CUDA and Metal):** the oracle tier's slot loop (``y =
+  H' U v`` per slot, ``U^T H'^T g``, J, grad J, the analysis-slot ``xa``
+  and a 5-iteration minimisation's ``cvt``) is the reference's words; the
+  production tier is within binary32 and, under strict numerics, one
+  digest on CUDA and Metal; both in fast and strict child processes.
 
 The WRFDA 4.8.1 gate is tests/test_var_4denvar_oracle.py.
 """
@@ -23,9 +28,16 @@ The WRFDA 4.8.1 gate is tests/test_var_4denvar_oracle.py.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import requires_gpu
 
 from woof.da.var import envar4d as e4
 from woof.da.var import hybrid as hy
@@ -147,8 +159,6 @@ def test_analyse_refuses_4denvar_setups_before_reading(tmp_path):
     eps = [hy.Ensemble.from_members(_ensemble(scale, seed=s)) for s in range(7)]
     c4 = dataclasses.replace(cfg, use_4denvar=True)
     kw = dict(fgat=fgs, window_minutes=180.0)
-    with pytest.raises(NotImplementedError, match="tier 'oracle'"):
-        analyse(be, obs, fg, ensemble=eps, hybrid=c4, tier="oracle", **kw)
     with pytest.raises(ValueError, match="6 ensembles for 7 time slots"):
         analyse(be, obs, fg, ensemble=eps[:6], hybrid=c4, **kw)
     with pytest.raises(ValueError, match="one ensemble per time slot"):
@@ -251,3 +261,92 @@ def test_cli_4denvar_needs_the_slots(slots):
                                       "--je-factor", "2"])
     with pytest.raises(ValueError, match="FGAT's time slots"):
         _hybrid_kwargs(args)
+
+
+# ------------------------------------------------------------ device tiers
+
+#: SHA-256 of the production tier's y (vtoy) and cv (vtoy_adj) words for
+#: (je_factor, opt) = (2.0, 2) and (1.0, 0): CUDA's, and Metal's under
+#: strict numerics.
+PRODUCTION_DIGESTS = {
+    "production2": None,
+    "production1": None,
+}
+
+
+def _device_words(je_factor, opt, precision):
+    """The device slot loop against the reference: (max rel diffs, sha of the production words)."""
+    rc, b, xb, eps, terms, cfg = _cost(je_factor, opt)
+    dc = e4.envar_cost(b, xb, e4.SlotObsTerm(terms), eps, cfg, tier=precision)
+    rng = np.random.default_rng(7)
+    v = rng.standard_normal(rc.cv_size)
+    g = rng.standard_normal(rc.term.size)
+    pairs = [("y", dc.vtoy(dc.asarray(v))[0], rc.vtoy(v)[0]),
+             ("UT", dc.vtoy_adj([g.astype(dc.dtype)]), rc.vtoy_adj([g]))]
+    words = hashlib.sha256()
+    for _, a, _ in pairs:
+        a = np.asarray(a.get() if hasattr(a, "get") else a)
+        words.update(np.ascontiguousarray(a, dtype=a.dtype.newbyteorder("<")).tobytes())
+    jr, gr = rc.value_and_gradient(v)
+    jd, gd = dc.value_and_gradient(dc.asarray(v))
+    pairs.append(("grad", gd, gr))
+    pairs.append(("xa", dc.slot_xa(v, 1)["t"], rc.slot_xa(v, 1)["t"]))
+    report = {}
+    for name, a, want in pairs:
+        a = np.asarray(a.get() if hasattr(a, "get") else a, dtype=np.float64)
+        d = np.abs(a.reshape(np.shape(want)) - want)
+        report[name] = float(d.max()) / max(float(np.abs(want).max()), 1e-300)
+    report["J"] = abs(jd.total - jr.total) / abs(jr.total)
+    if precision == "oracle":
+        a, f = minimise_cg(rc, ntmax=5, eps=1e-12), minimise_cg(dc, ntmax=5, eps=1e-12)
+        report["cvt"] = float(np.abs(np.asarray(f.xhat.get()) - a.xhat).max())
+        report["j_cg"] = max(abs(x - y) for x, y in zip(a.j, f.j))
+    return report, words.hexdigest()
+
+
+@requires_gpu
+@pytest.mark.parametrize("je_factor,opt", [(2.0, 2), (1.0, 0)])
+def test_oracle_tier_slot_loop_is_the_reference_word_for_word(je_factor, opt):
+    report, _ = _device_words(je_factor, opt, "oracle")
+    bad = {k: v for k, v in report.items() if v != 0.0}
+    assert not bad, bad
+
+
+@requires_gpu
+@pytest.mark.parametrize("je_factor,opt", [(2.0, 2), (1.0, 0)])
+def test_production_tier_slot_loop_is_within_binary32(je_factor, opt):
+    report, _ = _device_words(je_factor, opt, "production")
+    bad = {k: v for k, v in report.items() if not v <= 1e-5}
+    assert not bad, bad
+
+
+_CHILD = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from test_var_4denvar import _device_words
+out = {}
+for je, opt in ((2.0, 2), (1.0, 0)):
+    r, _ = _device_words(je, opt, "oracle")
+    out[f"oracle{int(je)}"] = max(r.values())
+    _, d = _device_words(je, opt, "production")
+    out[f"production{int(je)}"] = d
+print("RESULT " + json.dumps(out))
+"""
+
+
+@requires_gpu
+@pytest.mark.parametrize("mode", ["fast", "strict"])
+def test_slot_loop_words_in_fast_and_strict_child_processes(mode):
+    env = dict(os.environ, GPUWM_NUMERICS=mode)
+    here = Path(__file__).resolve().parent
+    proc = subprocess.run([sys.executable, "-c", _CHILD, str(here)], env=env, capture_output=True, text=True,
+                          timeout=1800, cwd=here.parent)
+    assert proc.returncode == 0, proc.stderr[-4000:]
+    line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]
+    got = json.loads(line[len("RESULT "):])
+    print(f"{mode}: {got}")
+    assert got["oracle2"] == 0.0 and got["oracle1"] == 0.0, got
+    from woof import backend
+
+    if mode == "strict" or backend.active() == "cuda":
+        assert {k: got[k] for k in PRODUCTION_DIGESTS} == PRODUCTION_DIGESTS, got

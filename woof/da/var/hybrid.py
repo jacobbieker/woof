@@ -743,7 +743,15 @@ class HybridDeviceU(_HybridLayout):
         e, v = self.aevec, self.aval
         return self._i(self.nx, self.ny, self.nz, self.alpha.mz, self.alpha.ne, e.shape[1], e.shape[2], v.shape[1])
 
-    def apply(self, cv, stages: bool = False) -> dict:
+    def device_ep(self, ep: "Ensemble") -> tuple:
+        """One time slot's perturbations as this tier's device arrays (4DEnVar's ``ep`` at ``nobwin``)."""
+        import cupy as cp
+
+        return tuple(cp.ascontiguousarray(cp.asarray(a, dtype=self.dtype)) for a in ep.arrays())
+
+    def split(self, cv, stages: bool = False):
+        """:meth:`HybridReferenceU.split` on the device: ``(static xa, vp%alpha, out)``, ``out`` the
+        alpha stages with ``stages``."""
         import cupy as cp
 
         nx, ny, nz, jb = self.nx, self.ny, self.nz, self.cv_size_jb
@@ -763,13 +771,27 @@ class HybridDeviceU(_HybridLayout):
         vp = self.static._zeros(nx, ny, nz, a.ne)
         self._launch("var_alpha_vvtovp", vp.size, self.aevec, self.aval, vv, vp, *self._evec_args())
         out = {"alpha_vv": vv.copy(), "alpha_vp": vp.copy()} if stages else {}
-        self._launch("var_flow_xa", nx * ny * nz, vp, *self.ep, xa["u"], xa["v"], xa["t"], xa["q"], xa["psfc"],
-                     *self._i(nx, ny, nz, a.ne))
+        return xa, vp, out
+
+    def combine(self, static: dict, vp, ep: tuple | None = None) -> dict:
+        """``da_transform_vpatox``, ``da_add_xa`` and ``da_transform_xtoxa`` on the device: ``xa``.
+
+        ``ep`` is one slot's :meth:`device_ep` (the constructor's by
+        default); ``static`` is not changed (4DEnVar's ``xa_static``).
+        """
+        xa = {k: static[k].copy() for k in ("u", "v", "t", "q", "psfc")}
+        self._launch("var_flow_xa", self.nx * self.ny * self.nz, vp, *(self.ep if ep is None else ep), xa["u"],
+                     xa["v"], xa["t"], xa["q"], xa["psfc"], *self._i(self.nx, self.ny, self.nz, self.alpha.ne))
         self.static._xtoxa(xa)
-        out["xa"] = xa
+        return xa
+
+    def apply(self, cv, stages: bool = False) -> dict:
+        static, vp, out = self.split(cv, stages)
+        out["xa"] = self.combine(static, vp)
         return out
 
-    def adjoint(self, xa: dict, stages: bool = False) -> dict:
+    def adjoint(self, xa: dict, stages: bool = False, ep: tuple | None = None) -> dict:
+        """``U^T``; ``ep`` as :meth:`combine`'s (one slot's ``da_transform_vpatox_adj``)."""
         import cupy as cp
 
         from woof.da.var.transforms import XA_KEYS
@@ -780,7 +802,7 @@ class HybridDeviceU(_HybridLayout):
         self.static._xtoxa_adj(a)
         al = self.alpha
         avp = self.static._zeros(nx, ny, nz, al.ne)
-        self._launch("var_flow_xa_adj", avp.size, avp, *self.ep, a["u"], a["v"], a["t"], a["q"], a["psfc"],
+        self._launch("var_flow_xa_adj", avp.size, avp, *(self.ep if ep is None else ep), a["u"], a["v"], a["t"], a["q"], a["psfc"],
                      *self._i(nx, ny, nz, al.ne))
         parts = []
         if self.cv_size_jb > 0:

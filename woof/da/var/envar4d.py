@@ -27,7 +27,13 @@ WRFDA 4.8.1 with ``ensdim_alpha > 0``, ``num_fgat_time > 1``,
 
 The innovations are FGAT's (:mod:`woof.da.var.fgat`): each slot's against
 its own first guess.  No tangent-linear model: the ensemble carries the time
-dimension.  Reference tier (NumPy binary64) only; one outer loop (FGAT's).
+dimension.  One outer loop (FGAT's).  Every tier: ``reference`` (NumPy
+binary64); ``oracle`` (binary64 on CUDA, Metal's soft binary64) and
+``production`` (binary32) run the slot loop with
+:class:`~woof.da.var.hybrid.HybridDeviceU`'s kernels (3DEnVar's), each
+slot's ``H'`` the device form of its conventional term
+(:class:`~woof.da.var.obsop_device.DeviceObsTerm`); the oracle tier gives
+the reference tier's words on CUDA and on Metal.
 
 WRFDA 4.8.1's ``var/da`` is 4.7.1's (identical sources but an unused
 ``da_residual.inc``); line numbers are 4.8.1's.
@@ -94,11 +100,19 @@ class SlotObsTerm:
     def jo_split(self):
         return self._groups
 
-    def tl_slot(self, n: int, xa: dict) -> np.ndarray:
-        return np.asarray(self.terms[n].tl(xa), dtype=np.float64).ravel()
+    def on_device(self, tier: str) -> "SlotObsTerm":
+        """The slots' terms in their device form (:func:`~woof.da.var.cost._on_device`; the same words)."""
+        from .cost import _on_device
+
+        return SlotObsTerm([_on_device(t, tier) for t in self.terms])
+
+    def tl_slot(self, n: int, xa: dict, dtype=np.float64) -> np.ndarray:
+        return np.asarray(_host(self.terms[n].tl(xa)), dtype=dtype).ravel()
 
     def ad_slot(self, n: int, y) -> dict:
-        return self.terms[n].ad(np.asarray(y, dtype=np.float64)[self.offsets[n]:self.offsets[n + 1]])
+        """Slot ``n``'s ``H'^T`` of its part of ``y`` (host binary64, or an array the slot's term takes)."""
+        y = y[self.offsets[n]:self.offsets[n + 1]]
+        return self.terms[n].ad(y if not isinstance(y, np.ndarray) else np.asarray(y, dtype=np.float64))
 
     def tl(self, x):
         raise TypeError("SlotObsTerm: each slot sees its own increment; use FourDEnVarCost")
@@ -125,52 +139,81 @@ def check_ensembles(ensembles: Sequence, nslots: int, shape: tuple | None = None
 
 
 class FourDEnVarCost(VarCost):
-    """:class:`~woof.da.var.cost.VarCost` whose ``H' U`` is 4DEnVar's slot loop (reference tier).
+    """:class:`~woof.da.var.cost.VarCost` whose ``H' U`` is 4DEnVar's slot loop.
 
     ``u`` is the window's :class:`~woof.da.var.hybrid.HybridReferenceU`
-    (its own ``ep`` unused), ``ensembles`` the slots' perturbations,
-    ``term`` the :class:`SlotObsTerm`.  ``Jb``, ``Je``, ``Jo`` and the
-    minimiser are 3DEnVar's.
+    (reference tier) or :class:`~woof.da.var.hybrid.HybridDeviceU`
+    (``oracle``, ``production``; its own ``ep`` unused), ``ensembles`` the
+    slots' perturbations, ``term`` the :class:`SlotObsTerm`.  ``Jb``,
+    ``Je``, ``Jo`` and the minimiser are 3DEnVar's.  On a device tier the
+    slot loop's ``U``, ``U^T`` and ``H'`` run on the device and ``y`` and
+    ``g`` cross to the host per slot, as :class:`~woof.da.var.cost.VarCost`'s
+    host terms do.
     """
 
-    def __init__(self, u, ensembles: Sequence, term: SlotObsTerm, *, jb_factor: float, je_factor: float):
-        from .hybrid import Ensemble, _host
+    def __init__(self, u, ensembles: Sequence, term: SlotObsTerm, *, jb_factor: float, je_factor: float,
+                 reference_u=None):
+        from .hybrid import Ensemble
 
         check_ensembles(ensembles, term.nslots, (u.nx, u.ny, u.nz))
-        super().__init__(u, [term], tier="reference", jb_factor=jb_factor, je_factor=je_factor)
+        tier = getattr(u, "precision", "reference")
+        if tier != "reference":
+            if reference_u is None:
+                raise ValueError("a device tier's 4DEnVar cost needs reference_u (the analysis's host U)")
+            term = term.on_device(tier)
+        self.reference_u = u if tier == "reference" else reference_u
+        super().__init__(u, [term], tier=tier, jb_factor=jb_factor, je_factor=je_factor)
         self.term = term
-        self.ensembles = [Ensemble(*(np.asarray(_host(a), dtype=np.float64) for a in e.arrays()))
-                          for e in ensembles]
+        self.host_ensembles = [Ensemble(*(np.asarray(_host(a), dtype=np.float64) for a in e.arrays()))
+                               for e in ensembles]
+        self.ensembles = (self.host_ensembles if tier == "reference"
+                          else [u.device_ep(e) for e in self.host_ensembles])
 
     def slot_xa(self, cv, n: int) -> dict:
-        """The increment at slot ``n`` (0-based): static plus that slot's ensemble part, through ``xtoxa``."""
-        static, vp, _ = self.u.split(cv)
-        return self.u.combine(static, vp, self.ensembles[n])[0]
+        """The increment at slot ``n`` (0-based): static plus that slot's ensemble part, through ``xtoxa``.
+
+        Host binary64 on every tier (the analysis, as 3D-Var's device tiers
+        take ``xa`` from the reference ``U`` of the solution)."""
+        u = self.reference_u
+        static, vp, _ = u.split(_host(cv))
+        return u.combine(static, vp, self.host_ensembles[n])[0]
+
+    def _combine(self, static, vp, n: int) -> dict:
+        if self.tier == "reference":
+            return self.u.combine(static, vp, self.ensembles[n])[0]
+        return self.u.combine(static, vp, self.ensembles[n])
 
     def vtoy(self, cv) -> list:
         static, vp, _ = self.u.split(cv)
-        y = np.zeros(self.term.size)
+        y = np.zeros(self.term.size, dtype=self.dtype)
         o = self.term.offsets
         for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy.inc: nobwin = num_subtwindow, 1, -1
-            xa, _ = self.u.combine(static, vp, self.ensembles[n])
-            y[o[n]:o[n + 1]] = self.term.tl_slot(n, xa)
+            y[o[n]:o[n + 1]] = self.term.tl_slot(n, self._combine(static, vp, n), self.dtype)
         return [y]
 
     def vtoy_adj(self, gs: Sequence):
         (g,) = gs
-        g = np.asarray(g, dtype=np.float64)
-        cv = np.zeros(self.cv_size)
+        g = np.asarray(_host(g), dtype=self.dtype)
+        if self.tier != "reference":
+            g = self._to_device(g)
+        cv = self.ops.zeros(self.cv_size)
         for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy_adj.inc: last slot to first
             xa = self._fields(self.term.ad_slot(n, g))
             cv = cv + self.u.adjoint({k: xa[k] for k in XA_KEYS}, ep=self.ensembles[n])["cv"]
         return cv
 
 
-def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None) -> FourDEnVarCost:
+def _host(a):
+    return a.get() if hasattr(a, "get") else np.asarray(a)
+
+
+def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None,
+               tier: str = "reference") -> FourDEnVarCost:
     """4DEnVar's cost.  ``obs`` is FGAT's innovations (then ``xb`` also needs
     the observation operators' keys, :func:`~woof.da.var.analysis.wrftoxb`'s
     ``xb``) or a :class:`SlotObsTerm`; ``xb`` as
-    :func:`~woof.da.var.hybrid.hybrid_cost`'s; ``ensembles`` one per slot."""
+    :func:`~woof.da.var.hybrid.hybrid_cost`'s; ``ensembles`` one per slot;
+    ``tier`` ``reference``, ``oracle`` or ``production``."""
     from . import hybrid as hy
 
     config.check()
@@ -181,5 +224,7 @@ def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None) -
     alpha = hy.setup_alpha(ne, jy=ny, kz=int(b.kz), ds=float(xb["ds"]), config=config, rf_passes=b.rf_passes,
                            znw=xb.get("znw"), ptop=xb.get("ptop"), vertloc=vertloc)
     keys = ("grid_box_area", "coefx", "coefy", "qs", "q", "psac", "dnw", "rho", "p", "t", "c1h", "c2h")
-    u = hy.HybridReferenceU(b, alpha, ensembles[0], {k: xb[k] for k in keys}, jb_factor)
-    return FourDEnVarCost(u, ensembles, term, jb_factor=jb_factor, je_factor=config.je_factor)
+    xbu = {k: xb[k] for k in keys}
+    ru = hy.HybridReferenceU(b, alpha, ensembles[0], xbu, jb_factor)
+    u = ru if tier == "reference" else hy.HybridDeviceU(b, alpha, ensembles[0], xbu, jb_factor, tier)
+    return FourDEnVarCost(u, ensembles, term, jb_factor=jb_factor, je_factor=config.je_factor, reference_u=ru)
