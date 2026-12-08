@@ -494,8 +494,11 @@ reports at fixed grid fractions, every `wmax` bin, one below `min_flashrate`, `r
 | lightning only | 4254.150 | 4196.260 (3) | `J0`, ‖g0‖, final `J` equal; ‖g‖ 1.4e-14 |
 | FGAT, all reports in slot 7 | 60192.141 | 40505.945 (31) | 5e-16; ‖g‖ 9e-15 |
 | FGAT, reports in slots 1, 4, 7 | 60480.938 | 40794.227 (31) | 5e-16; ‖g‖ 2.6e-14 |
+| 4D-Var L1 (adiabatic tutorial, one loop) + lightning in slots 1, 4, 7, WRFDA 4.7.1 4D-Var patched | 63209.740 | 38446.604 (35) | `J0` 4.2e-4, final `J` 1.0e-3, same iterations: the L1 lane's tolerances (`test_l1_4dvar_with_lightning_against_wrfda`, CUDA) |
 
-(FGAT on the patched 4.8.1.) Every qc flag is WRFDA's, and every `O-B` and error agrees with
+(FGAT on the patched 4.8.1; 4D-Var on the patched 4.7.1 4D-Var build, whose lightning code is 4.8.1's,
+since the 4.8.1 4D-Var oracle landed after this gate ran. WRFDA's lightning `Jo` at the end of that run:
+`w` 1088.3, `div` 1577.2, `qv` 77.8.) Every qc flag is WRFDA's, and every `O-B` and error agrees with
 `gts_omb_oma_01` to its seven printed decimals. The increments against `wrfvar_output`: max |difference|
 at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation at least 0.999999997;
 lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
