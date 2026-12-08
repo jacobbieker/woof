@@ -203,8 +203,10 @@ def slot_jo_groups(terms: Sequence, offsets) -> list:
     """``da_jo_and_grady``'s groups over per-slot flat terms laid end to end
     (slot ``n``'s ``y`` at ``offsets[n]``): per type, each variable's indices
     over every slot in slot order, which is ``iv``'s report order.  Types in
-    ``jo%total``'s order (others after, as first seen), each type's
-    variables in its terms' order (``JO_FIELDS`` for FlatObsTerm)."""
+    ``jo%total``'s order and each type's variables in ``JO_FIELDS``'
+    order, as ``da_jo_and_grady`` sums them whichever slot a variable first
+    appears in; types and variables WRFDA does not list (synthetic terms)
+    follow, as first seen."""
     from . import innov_wrfda as iw
 
     per = {}
@@ -215,7 +217,12 @@ def slot_jo_groups(terms: Sequence, offsets) -> list:
                 d.setdefault(var, []).append(offsets[n] + np.asarray(idx, dtype=np.int64))
     rank = {k: i for i, k in enumerate(iw.JO_ORDER)}
     kinds = sorted(per, key=lambda k: (rank.get(k, len(rank)), list(per).index(k)))
-    return [(kind, [(var, np.concatenate(idx)) for var, idx in per[kind].items()]) for kind in kinds]
+    out = []
+    for kind in kinds:
+        known = iw.JO_FIELDS.get(kind, ())
+        order = [v for v in known if v in per[kind]] + [v for v in per[kind] if v not in known]
+        out.append((kind, [(var, np.concatenate(per[kind][var])) for var in order]))
+    return out
 
 
 class FourDObsTerm:
