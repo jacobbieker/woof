@@ -735,6 +735,7 @@ low-resolution time step.
     1, and the multi-resolution outer loops are the driver's.
   - Radiances (WRFDA writes them to their own per-sensor files).
   - The hybrid, and `xb_override`.
+  - Lightning (WRFDA writes its pseudo-observations to `gts_omb.NNN.lightning`; not ported).
   - Observation types the files do not cover (radar, rain, lightning, ...).
   - A missing file for a type that has reports in a slot.
   - A grid the thinning rule refuses.

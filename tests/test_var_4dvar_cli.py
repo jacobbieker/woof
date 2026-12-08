@@ -101,6 +101,8 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
     (("--4dvar", "--omb-dir", "omb"), "--omb-dir needs --multi-inc 1 or 2"),
     (("--4dvar", "--multi-inc", "2", "--omb-dir", "/nonexistent-omb"), "is not a directory"),
     (("--4dvar", "--multi-inc", "1", "--omb-dir", "omb"), "drop --be"),
+    (("--4dvar", "--multi-inc", "2", "--omb-dir", ".", "--fgat-lightning-obs", "ob01.lightning"),
+     "with lightning"),
     (("--var4d-bin", "3600"), "--var4d-bin need --4dvar"),
     (("--time-step", "60", "--var4d-ph", "hydrostatic"), "--time-step, --var4d-ph need --4dvar"),
     (("--4dvar", "--var4d-bin", "5000"), "4DVAR assimilation window must be evenly divisible by var4d_bin"),

@@ -821,8 +821,8 @@ WRFDA's `multi_inc` (MRI-4DVar). `var/da` and `var/mri4dvar` are the same in
   bin-type-5 file, lane L1. Gate `test_multi_inc_against_wrfda`
   (`tests/_var4d_mi.py`); numbers in docs/var.md.
 - **Refused**: `max_ext_its > 1` (the multi-resolution outer loops are the
-  csh driver's), radiances (per-sensor files), the hybrid and
-  `xb_override`, unported observation types. **Not ported**: the driver,
+  csh driver's), radiances (per-sensor files), lightning (WRFDA's
+  `gts_omb.NNN.lightning`), the hybrid and `xb_override`, unported observation types. **Not ported**: the driver,
   `var4d_lbc`'s `fg02` regridding, `use_inverse_squarerootb` /
   `use_interpolate_cvt` (`da_vp_bilin`, `da_vp_split`). `da_bdy` ignores
   `hybrid_opt`; 4D-Var refuses `hybrid_opt > 0` anyway.

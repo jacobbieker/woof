@@ -221,6 +221,8 @@ def test_analyse_refusals(tmp_path):
         analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, max_ext_its=2)
     with pytest.raises(NotImplementedError, match="radiances"):
         analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, radiances=[object()])
+    with pytest.raises(NotImplementedError, match="lightning"):
+        analyse(None, "ob", "fg", multi_inc=1, omb_dir=tmp_path, lightning="ob.lightning")
 
 
 # --------------------------------------------------------------------------- against WRFDA's tools

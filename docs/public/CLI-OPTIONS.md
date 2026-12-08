@@ -4677,6 +4677,7 @@ Takes no options of its own.
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--fgat-ep-dir` | one time slot's ep directory (WRFDA's ep01, ep02, ...), in slot order, one per --fgat-obs (--4denvar, with --ensdim-alpha) |
 | `--fgat-first-guess` | one time slot's first guess (fg01, fg02, ...), in slot order, one per --fgat-obs: the window's start, then evenly spaced, the last at its end. --first-guess stays the analysis-time background |
+| `--fgat-lightning-obs` | one time slot's lightning file (ob01.lightning, ob02.lightning, ...), in slot order, one per --fgat-obs (FGAT and --4dvar) |
 | `--fgat-obs` | one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for each slot (instead of --obs) |
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
@@ -4685,9 +4686,13 @@ Takes no options of its own.
 | `--jcdfi-use` | WRFDA jcdfi_use (the digital-filter constraint): not ported, refused |
 | `--je-factor` | WRFDA je_factor (required with an ensemble): Jb is weighted je/(je-1); <= 1 is full-ensemble mode (no static B) |
 | `--landuse-table` | LANDUSE.TBL for the roughness (default: woof's packaged WRF table) |
+| `--lightning-min-rh` | WRFDA lightning_min_rh, percent (default 85) |
+| `--lightning-obs` | WRFDA's ob.lightning (flash rates as w, divergence and qv pseudo-observations; `woof var-lightning-obs` writes it from a flash list); 3D-Var |
+| `--lightning-use` | the pseudo-observations to assimilate (WRFDA use_lightning_w/_div/_qv; default all three) |
 | `--log` | also write the minimiser log to this file |
 | `--max-ext-its` | outer loops (WRFDA max_ext_its; default 1) |
 | `--max-vert-var-alpha` | percent of the localisation's variance kept (WRFDA max_vert_var_alpha; default 99) |
+| `--min-flashrate` | WRFDA min_flashrate: reports below it make no w/div (default 2) |
 | `--multi-inc {0,1,2}` | WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations (gts_omb.NNN.<type>) to --omb-dir from the full-resolution first guess(es) and stop (no --be, no --out); 2 stage 2, minimise on the thinned first guess(es) with --omb-dir's innovations. 3D-Var, FGAT or --4dvar; one outer loop |
 | `--no-orthonorm-gradient` | turn off WRFDA's orthonorm_gradient (on by default, as in the tutorial) |
 | `--no-varbc` | radiances without bias correction |
@@ -4710,6 +4715,27 @@ Takes no options of its own.
 | `--varbc-in` | WRFDA VARBC.in; default: a cold start for every sensor |
 | `--varbc-out` | write the updated coefficients (VARBC.out) |
 | `--window-minutes` | observation window half-width around the first guess's time (default 60; WRFDA's time_window_min/max) |
+
+## `woof var-lightning-obs`
+
+| option | what it does |
+|---|---|
+| `--aggregate` | sum over NxN-cell blocks (grid_flashes) |
+| `--edge` | drop cells within this many points of the edges (default 3) |
+| `--end` | window end, UTC, exclusive |
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+| `--first-guess` | the WRF first guess of the analysis (grid and level heights) |
+| `--flashes` | flash file or glob (LI-2-LFL .nc, or CSV time,lat,lon); repeatable |
+| `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
+| `--min-rate` | drop cells whose rate is not above this |
+| `--out` | directory to write the file(s) into (created) |
+| `--reference-area-km2` | flash rate per this area (default 9) |
+| `--reference-seconds` | flash rate per this time (default 600) |
+| `--rh-indicator` | every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) % of saturation; -1: no qv) |
+| `--slots` | 1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot |
+| `--start` | window start, UTC (e.g. 2026-02-09T12:00Z) |
+| `--w-base` | w profile base, m (default 1000) |
+| `--w-top` | w profile top, m (default 15000) |
 
 ## `woof verify`
 
