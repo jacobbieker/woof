@@ -725,8 +725,8 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
 | `woof/da/var/analysis.py:911` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | keep: the 4D-Var program's item (plan 4D.6.A8), not a Metal refusal |
-| `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | M3 checks it on Metal |
-| `woof/da/obsop.py:877-915`, `woof/da/radar_assimilation.py:1455`, `woof/da/radar_tten.py:960` | reflectivity `H(x)` of Thompson, WDM6, Milbrandt-Yau, NSSL; radar latent heating | "the CUDA path only": the device path, which on a Mac is the Metal facade | M3 checks them on Metal |
+| `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | checked (M3): 3D-Var with lightning on the oracle tier is the reference's words on CUDA and Metal; production within binary32 |
+| `woof/da/obsop.py:877-915`, `woof/da/radar_assimilation.py:1455`, `woof/da/radar_tten.py:960` | reflectivity `H(x)` of Thompson, WDM6, Milbrandt-Yau, NSSL; radar latent heating | "the CUDA path only": the device path, which on a Mac is the Metal facade | checked (M3): `lhn_apply` counted its increments with a 64-bit `atomicAdd`, which Metal lacks; it now counts per step in 32 bits and sums into the 64-bit totals on the device. The Thompson, NSSL, Milbrandt-Yau, P3 and radar latent-heating device tests pass on Metal under strict numerics, as on CUDA |
 | `woof/da/obsop.py:1036`, `:1100` | schemes with no reflectivity route, or no step-separable `Z` | no operator exists | keep: not a backend refusal |
 
 ## Not yet

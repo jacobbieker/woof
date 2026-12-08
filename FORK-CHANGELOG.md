@@ -13,6 +13,10 @@ releases and is kept as upstream wrote it.
   51 minimiser lines of the reference tier agree to 1.2e-13, and the oracle
   tier gives the reference's words on CUDA and Metal; the production tier's
   final J is within 7.3e-9 of WRFDA's.
+- Radar latent-heat nudging (`lhn_apply`) runs on Metal: it counted its
+  increments with a 64-bit `atomicAdd`, which Metal lacks, and now counts
+  each step in 32 bits. Lightning DA is checked on the device tiers (the
+  oracle tier is the reference's words on CUDA and Metal).
 - `woof var --4denvar` runs on the device tiers: `--tier oracle` (binary64 on
   CUDA and on Metal's soft binary64) gives the reference tier's words, and
   `--tier production` (binary32) meets the production tolerances against
