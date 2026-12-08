@@ -100,7 +100,9 @@ instead edits the tree checkpoint set between legs.
   edited member with `woof.ensemble.increments.apply_increments_to_checkpoint`,
   which applies the saturation cap and moment repair, and copies the
   unedited members.
-* `read_increment_nc` reads a `woof var` bundle's `increment.nc`.
+* `read_increment_nc` reads a `woof var` bundle's `increment.nc`, or the
+  file `woof var --increment PATH` writes beside a bundle inserted at once
+  (analysis minus first guess, float64, the same form).
 
 `T` is dry perturbation θ, so it equals the `thp` increment only when
 `use_theta_m = 0` (the default).
@@ -122,8 +124,16 @@ attaches to it as it opens. A nest dormant for the whole leg needs no
 left unheated and named under `unheated` in the heating receipt.
 
 Shown on a smoke cycle (IFS, 4 members, d01/d02, 06-08Z): every edited
-member is accepted by the tree restart. Not yet shown: that diagnostics
-derived from `thp` and `qv` are refreshed on restore.
+member is accepted by the tree restart. The checkpoint's stored `p`, `al`
+and `alt` still describe the background after an edit. In the default mode
+every RK stage re-diagnoses them from the prognostics before any tendency
+reads them, so a step from the edited state is bit-equal to one from the same
+state re-diagnosed first (`tests/test_edited_state_rediagnosis_gpu.py`,
+moist). A strict (`GPUWM_WRF_EXACT=1`) checkpoint carries WRF's `muts` and
+its first step reuses the stored diagnostics, so the checkpoint writer names
+the edited fields in the header (`strict_mass_carriers.edited_fields`) and
+the restore re-diagnoses `p`, `al` and `alt` (and `muts` when `MU` was
+analysed) before that step (`tests/test_analysed_strict_checkpoint.py`).
 
 ## Lightning as reflectivity: the `gsi_lightning` opt-in
 

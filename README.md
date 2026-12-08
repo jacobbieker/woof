@@ -2344,7 +2344,8 @@ Notes on the 1.1.7 sync:
   `woof var --be be.dat --obs ob.ascii --first-guess wrfinput_d01 --out
   BUNDLE` (experimental) runs the whole 3D-Var and writes a
   `wrf-analysis-bundle/1` that `woof run --analysis BUNDLE` starts from
-  ([docs/var.md](docs/var.md)). On the tutorial case it takes the same 29
+  ([docs/var.md](docs/var.md)); `--increment PATH` also writes analysis minus
+  first guess for a cycle that edits checkpoints. On the tutorial case it takes the same 29
   iterations as WRFDA, with every logged cost and gradient within 1e-14
   relative, and its analysis rounds to WRFDA's `wrfvar_output` word for word.
   `--first-guess` may be any full woof history frame (not one cut down by

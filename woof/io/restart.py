@@ -10457,9 +10457,32 @@ def _apply_validated_restart(validated: _ValidatedRestart,
     from woof.core.lightning import invalidate_host_clock
     invalidate_host_clock(state)
     state.elapsed_seconds = elapsed
+    _rediagnose_edited_strict(header, state, cfg)
     return RestartInfo(elapsed_seconds=elapsed,
                        run_trackers=header.get("run_trackers"),
                        header=header)
+
+
+def _rediagnose_edited_strict(header, state, cfg) -> None:
+    """An analysed strict checkpoint: p/al/alt (and muts) from the analysis.
+
+    A strict resume's first step reads the stored p/al/alt without
+    diagnosing (``woof.core.dycore._wrf_reuse_diagnostics``).  A checkpoint
+    the DA writer edited (``woof.ensemble.increments.
+    apply_increments_to_checkpoint`` names the fields in
+    ``strict_mass_carriers.edited_fields``) stores the background's, so
+    they are diagnosed here from the analysed prognostics; an analysed MU
+    also refreshes the carried ``muts`` (MUB + MU, as small_step_prep's
+    rk_step 1 reads it).  An unedited checkpoint is untouched.
+    """
+    edited = (header.get("strict_mass_carriers") or {}).get("edited_fields")
+    if not edited:
+        return
+    from woof.core.dycore import _wrf_muts
+    from woof.core.diagnostics import update_diagnostics
+    if "mup" in edited and state.existing_scratch("wrf_exact_muts") is not None:
+        state.existing_scratch("wrf_exact_muts")[...] = state.mub2d + state.mup
+    update_diagnostics(state, cfg.hypsometric_opt, muts=_wrf_muts(state))
 
 
 def restore_restart(path, state, cfg, *, preserved_forcing_prefix=False) -> RestartInfo:

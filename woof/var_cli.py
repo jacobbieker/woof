@@ -68,6 +68,9 @@ def register_cli(subparsers):
                    help="bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance)")
     p.add_argument("--iau-window-s", type=positive_float, default=None,
                    help="record an IAU window in the bundle (seconds); default: insert at once")
+    p.add_argument("--increment", type=Path, default=None,
+                   help="also write analysis minus first guess (the bundle's increment.nc form, float64) to "
+                        "this path, for a cycle that applies it to a checkpoint")
     p.add_argument("--log", type=Path, default=None, help="also write the minimiser log to this file")
     r = p.add_argument_group("radiances (opt-in; plan section 13)")
     r.add_argument("--radiance-scene", type=Path, action="append", default=[],
@@ -197,7 +200,7 @@ def main(args) -> int:
         notes["var"]["radiance"] = result.radiance
     bundle, _ = write_bundle(args.out, args.first_guess, result.wrf, recipe=recipe,
                              grid_id=args.grid_id or Path(args.first_guess).name, ph=args.ph,
-                             iau_window_s=args.iau_window_s, notes=notes)
+                             iau_window_s=args.iau_window_s, notes=notes, increment_out=args.increment)
     print(f"var: {result.nobs} observations, {sum(r.iterations for r in result.cg)} iterations, "
           f"minimise {result.timings['minimise_s']:.1f} s; bundle {args.out}")
     print(json.dumps({"bundle": str(args.out), "valid_time": bundle.manifest.get("valid_time")}))

@@ -52,6 +52,10 @@ The port lives in `woof.da.var`. Only this command and its tests import it
    - `--ph balance` lets the bundle writer rebuild `PH` instead of keeping
      WRFDA's.
    - `--iau-window-s` records an IAU window.
+   - `--increment PATH` also writes analysis minus first guess (the
+     bundle's `increment.nc` form, float64) beside the bundle, for a nested
+     cycle that applies it to a tree checkpoint
+     (`woof.da.tree_increments`).
    - A first guess from the middle of a forecast keeps the forecast's
      `START_DATE`. As WRFDA's `wrfvar_output` does, the analysis is
      restamped to start at its valid time: `START_DATE`,

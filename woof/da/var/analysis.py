@@ -1000,8 +1000,14 @@ def restamp_start(path, valid_time: str) -> bool:
 
 
 def write_bundle(out, first_guess, wrf: dict, *, recipe: dict, grid_id: str, physics_suite: str = "unspecified",
-                 iau_window_s: float | None = None, ph: str = "analysis", notes: dict | None = None):
+                 iau_window_s: float | None = None, ph: str = "analysis", notes: dict | None = None,
+                 increment_out=None):
     """Write ``wrf`` (from :func:`xatowrf`) as a ``wrf-analysis-bundle/1`` at ``out``.
+
+    ``increment_out`` also writes the bundle's analysis minus the first guess, in
+    the bundle's ``increment.nc`` form (float64), to that path outside the bundle:
+    the increment a cycle applies to a checkpoint when it inserts at once (a bundle
+    carries ``increment.nc`` only beside an IAU window).
 
     The analysis is a patched copy of the first guess (:func:`write_analysis_file`);
     :func:`woof.io.analysis_bundle.make_bundle` then digests it, checks it and
@@ -1016,6 +1022,13 @@ def write_bundle(out, first_guess, wrf: dict, *, recipe: dict, grid_id: str, phy
 
     from woof.io.analysis_bundle import classic_copy
 
+    if increment_out is not None:
+        # Inside the bundle it would be an unlisted file (load_bundle refuses
+        # the bundle) or would overwrite the digested analysis.
+        inc, root = Path(increment_out).resolve(), Path(out).resolve()
+        if inc == root or root in inc.parents:
+            raise ValueError(f"increment_out {increment_out} is inside the bundle {out}; "
+                             "write it beside the bundle (a bundle carries increment.nc only with an IAU window)")
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess)
     recipe_bytes = json.dumps(recipe, sort_keys=True).encode()
     with tempfile.TemporaryDirectory(prefix="woof-var-") as tmp:
@@ -1029,6 +1042,9 @@ def write_bundle(out, first_guess, wrf: dict, *, recipe: dict, grid_id: str, phy
             recipe_id="woof-var-3dvar", recipe_sha256=hashlib.sha256(recipe_bytes).hexdigest(), cycles=1,
             window=None, producer="woof var (WRFDA 4.7.1 3D-Var port)", iau_window_s=iau_window_s, ph=ph,
             hypsometric_opt=int(fg.attrs.get("HYPSOMETRIC_OPT", 2)), notes=notes)
+        if increment_out is not None:
+            from woof.io.analysis_bundle import ANALYSIS, write_increment
+            record["increment_out"] = write_increment(Path(out) / ANALYSIS, fg.path, increment_out)
     return bundle, record
 
 

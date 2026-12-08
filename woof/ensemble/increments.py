@@ -724,6 +724,29 @@ def publish_staged_analysis(staged: str | Path,
     return dst
 
 
+def _mark_strict_diagnostics_stale(payload: dict, edited: list) -> None:
+    """Tell a strict (``GPUWM_WRF_EXACT``) resume that p/al/alt are stale.
+
+    A strict checkpoint carries WRF's ``muts``, and its first step reads the
+    stored p/al/alt without diagnosing (``woof.core.dycore.
+    _wrf_reuse_diagnostics``).  Those describe the background, not the
+    analysis, so the header names the edited fields and the restore
+    re-diagnoses before that step (``woof.io.restart.
+    _rediagnose_edited_strict``).  Default-mode checkpoints carry no
+    ``muts``; every step re-diagnoses there and nothing is marked.
+    """
+    import json
+
+    from woof.io.restart import _HEADER_KEY, _header_member
+    if "scratch/wrf_exact_muts" not in payload or _HEADER_KEY not in payload:
+        return
+    header = json.loads(bytes(bytearray(payload[_HEADER_KEY])).decode("utf-8"))
+    mass = dict(header.get("strict_mass_carriers") or {})
+    mass["edited_fields"] = sorted(set(mass.get("edited_fields", ())) | set(edited))
+    header["strict_mass_carriers"] = mass
+    payload[_HEADER_KEY] = _header_member(header)
+
+
 def apply_increments_to_checkpoint(
         source: str | Path, increments: Mapping[str, object],
         destination: str | Path, *, publish: bool = True,
@@ -833,6 +856,8 @@ def apply_increments_to_checkpoint(
         original = payload[key]
         payload[key] = np.asarray(values, dtype=original.dtype)
 
+    _mark_strict_diagnostics_stale(payload, sorted(set(checked) | set(repaired)
+                                                   | ({"qv"} if cap is not None else set())))
     dst.parent.mkdir(parents=True, exist_ok=True)
     landed = dst if publish else dst.with_name(dst.name + STAGED_SUFFIX)
     # Unique tmp name: a fixed one is a collision between two writers
