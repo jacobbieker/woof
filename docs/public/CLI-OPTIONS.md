@@ -4661,6 +4661,7 @@ Takes no options of its own.
 
 | option | what it does |
 |---|---|
+| `--4denvar` | 4DEnVar (WRFDA use_4denvar): with the FGAT slots, one ensemble per slot: --fgat-ep-dir per slot, or --ensemble-member files read at each slot's first guess time |
 | `--4dvar` | 4D-Var over the --fgat-obs/--fgat-first-guess slots: the first guesses are the nonlinear trajectory (WRFDA's nl_d01 states), --first-guess its start; WRFPLUS's identity TL model (enable_identity), one outer loop |
 | `--alpha-corr-scale` | horizontal localisation, km (WRFDA alpha_corr_scale; default 200) |
 | `--alpha-std-dev` | WRFDA alpha_std_dev (default 1) |
@@ -4674,6 +4675,7 @@ Takes no options of its own.
 | `--ep-format {1,11}` | --ep-dir's ep_format (default 1) |
 | `--eps` | gradient reduction target (WRFDA eps; default 0.01) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+| `--fgat-ep-dir` | one time slot's ep directory (WRFDA's ep01, ep02, ...), in slot order, one per --fgat-obs (--4denvar, with --ensdim-alpha) |
 | `--fgat-first-guess` | one time slot's first guess (fg01, fg02, ...), in slot order, one per --fgat-obs: the window's start, then evenly spaced, the last at its end. --first-guess stays the analysis-time background |
 | `--fgat-obs` | one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for each slot (instead of --obs) |
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |

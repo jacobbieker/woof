@@ -520,3 +520,45 @@ schemes' TL and AD files alone are 2.9 k lines (`module_mp_mkessler`,
 drivers, the tendency coupling and woof's kernels come on top. It was not
 started, pending coordinator sign-off.
 
+
+## 4D.6.A8 Ensemble covariances in the 4D schemes (2026-12-08)
+
+WRFDA 4.8.1's `var/da` is 4.7.1's (identical sources but the unused
+`da_residual.inc`), so the 4.7.1 dump build reproduces 4.8.1's arithmetic;
+the two 4DEnVar runs' minimiser logs are the same words.
+
+- **4DEnVar** (`use_4denvar`, `var4d = .false.`): ported as
+  `woof.da.var.envar4d` (reference tier), on `analyse` and `woof var`
+  (`--4denvar`, `--fgat-ep-dir`). Per-slot `ep` (`epNN`,
+  `da_setup_flow_predictors.inc` 68-77; member `n` of slot `it` at
+  `(it-1)*ne+n`, `da_calc_flow_dependence_xa.inc` 27-28), the slot loop of
+  `da_transform_vtoy.inc` 166-221 and its adjoint (`_adj.inc` 210-260), FGAT
+  innovations, and the analysis at `ifgat_ana` (`da_solve.inc` 1018-1024).
+  `HybridReferenceU` is split into `split`/`combine` so the static part runs
+  once per `vtoy`, as WRFDA's `xa_static`. `fourd.slot_jo_groups` is shared
+  by FGAT-in-4D-Var and 4DEnVar.
+- **The FGAT hybrid** (`use_4denvar = .false.` with `num_fgat_time > 1`): no
+  new code; the FGAT refusal of an ensemble is lifted.
+- **Gate** (`tests/test_var_4denvar_oracle.py`,
+  `tools/wrfda_oracle/run_4denvar.sh`): the FGAT case (7 slots, 69,144
+  observations), ten gen_be sample forecasts per slot (slot `n`: sorted
+  forecasts `n..n+9`), `je_factor = 2`, `alpha_corr_scale = 200`,
+  `alpha_vertloc_opt = 2`. Results in docs/var.md.
+- **WRFDA bug found.** 4.8.1 and 4.7.1 4DEnVar abort with `free():
+  invalid pointer` in `da_solve`'s deallocations after the last outer loop
+  (with `max_ext_its = 1` in `da_deallocate_y`, `da_solve.inc` 1108, before
+  `wrfvar_output` is on disk). With `max_ext_its = 2` and
+  `print_detail_outerloop` loop 1's analysis is written to
+  `wrfvar_output_01` first; the gate reads loop 1. The FGAT hybrid does not
+  abort.
+- **Measured** (Mac, CPU, reference tier): 4DEnVar 51 log lines to
+  1.9e-13, `xhat` to 1.6e-13 (alpha 1.1e-13), increments max|d|/rms
+  <= 3.1e-5, corr >= 0.99999999983; FGAT hybrid 51 lines to 2.2e-14,
+  increments <= 4.6e-5, corr >= 0.99999999963.
+- **Hybrid 4D-Var** (`var4d` with `ensdim_alpha > 0`): WRFDA 4.8.1 allows it
+  (`da_transform_vtoy.inc` 45-50: `vtox` on `cv(1:size_jb)`, `vpatox` and
+  `da_add_xa` before the TL model). Its final analysis (`da_solve.inc`
+  1030-1033) calls `vpatox` but not `da_add_xa`, so WRFDA writes the
+  analysis without the ensemble increment. Not ported here; a separate PR.
+- **`alpha_hydrometeors`**: not ported (needs hydrometeor `ep` fields and
+  the cloud control variables; stays under "Not yet").

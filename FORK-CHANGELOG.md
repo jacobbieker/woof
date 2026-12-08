@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` runs WRFDA's ensemble schemes over the FGAT window (reference
+  tier): the FGAT hybrid (one ensemble for every slot) and 4DEnVar
+  (`--4denvar`, WRFDA `use_4denvar`; one ensemble per slot from
+  `--fgat-ep-dir` or the members' records at each slot's time; Python
+  `woof.da.var.envar4d`). Against WRFDA 4.8.1 on the 7-slot FGAT case with
+  ten members per slot, 4DEnVar follows all 50 iterations to 1.9e-13 and
+  WRFDA's control vector (alpha fields included) to 1.6e-13; the increments
+  meet O7, as do the FGAT hybrid's (`tests/test_var_4denvar_oracle.py`).
+  WRFDA 4.8.1's own 4DEnVar aborts in `da_solve`'s deallocations after the
+  last outer loop; the oracle script works around it. Hybrid 4D-Var
+  (`var4d` with an ensemble) stays refused.
+
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

@@ -1,0 +1,185 @@
+"""WRFDA's 4DEnVar (``use_4denvar = .true.``): the hybrid's ensemble binned by time slot.
+
+WRFDA 4.8.1 with ``ensdim_alpha > 0``, ``num_fgat_time > 1``,
+``use_4denvar`` and ``var4d = .false.``:
+
+* the ensemble perturbations come one set per slot: ``ep01/`` .. ``epNN/``
+  (``da_setup_flow_predictors.inc`` 68-77), member ``n`` of slot ``it`` at
+  ``ep%v1(:,:,:,(it-1)*ne+n)``, each scaled by ``1/sqrt(ne-1)``;
+* one alpha control variable (``ne`` fields, the 3DEnVar's ``U_a``) for
+  the whole window;
+* ``da_transform_vtoy`` (non-``var4d`` branch, 166-221) runs the static
+  ``U`` once (``xa_static``), then for each slot ``nobwin`` from last to
+  first: ``xa_ens = sum_n alpha_n o ep(nobwin)_n``
+  (``da_transform_vpatox`` with ``nobwin``,
+  ``da_calc_flow_dependence_xa.inc`` 27-28), ``xa = xa_static + xa_ens``
+  (``da_add_xa``), ``da_transform_xtoxa`` and ``H'`` over that slot's
+  observations only (``iv%info%n1:n2 = plocal(nobwin-1)+1:plocal(nobwin)``),
+  linearised about ``fg`` (the analysis time's background, as FGAT);
+* ``da_transform_vtoy_adj`` (non-``var4d`` branch, 210-260) is the reverse
+  slot by slot: each slot's ``H'^T`` into a zeroed ``xa``,
+  ``da_transform_xtoxa_adj``, ``da_transform_vpatox_adj`` with that slot's
+  ``ep``, ``da_transform_vtox_adj`` (static and alpha) into a zeroed
+  ``cv_local``, and ``cv = cv + cv_local``, slots last to first;
+* the analysis (``da_solve.inc`` 1004-1029) is the static increment plus
+  the ensemble increment of the analysis time's slot (``ifgat_ana``,
+  ``da_get_time_slots``), then ``da_transform_xtoxa``.
+
+The innovations are FGAT's (:mod:`woof.da.var.fgat`): each slot's against
+its own first guess.  No tangent-linear model: the ensemble carries the time
+dimension.  Reference tier (NumPy binary64) only; one outer loop (FGAT's).
+
+WRFDA 4.8.1's ``var/da`` is 4.7.1's (identical sources but an unused
+``da_residual.inc``); line numbers are 4.8.1's.
+
+Derived from WRFDA 4.8.1 (``var/da/da_minimisation/da_transform_vtoy.inc``,
+``da_transform_vtoy_adj.inc``, ``var/da/da_vtox_transforms/da_transform_vpatox.inc``,
+``da_calc_flow_dependence_xa.inc``, ``da_add_xa.inc``,
+``var/da/da_setup_structures/da_setup_flow_predictors.inc``,
+``var/da/da_main/da_solve.inc``, ``var/da/da_tools/da_get_time_slots.inc``),
+public domain; see ``licenses/LICENSE-WRF-public-domain.txt``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import numpy as np
+
+from .cost import XA_KEYS, VarCost
+
+__all__ = ["FourDEnVarCost", "SlotObsTerm", "check_ensembles", "envar_cost"]
+
+
+class SlotObsTerm:
+    """Per-slot observation terms end to end: slot 1's flat ``y``, then slot 2's, ...
+
+    ``terms`` are :class:`~woof.da.var.cost.ObsTerm` objects, one per slot;
+    :meth:`from_fgat` builds them from FGAT's innovations as one
+    :class:`~woof.da.var.obsop_wrfda.FlatObsTerm` per slot, every slot's
+    ``H'`` linearised about the same ``xb`` (WRFDA's ``grid%xb``, the
+    analysis time's first guess).  :meth:`jo_split` joins the slots' groups
+    in ``iv`` order (:func:`~woof.da.var.fourd.slot_jo_groups`).  ``tl`` and
+    ``ad`` are per slot (:meth:`tl_slot`, :meth:`ad_slot`): the slots see
+    different increments, so :class:`FourDEnVarCost` drives them.
+    """
+
+    def __init__(self, terms: Sequence):
+        from .fourd import slot_jo_groups
+
+        self.terms = list(terms)
+        if not self.terms:
+            raise ValueError("4DEnVar needs at least one time slot")
+        self.nslots = len(self.terms)
+        self.offsets = np.concatenate([[0], np.cumsum([np.size(t.d) for t in self.terms])]).astype(np.int64)
+        self.size = int(self.offsets[-1])
+        cat = (lambda name, dt: np.concatenate([np.asarray(getattr(t, name)) for t in self.terms]).astype(dt))
+        self.d = cat("d", np.float64)
+        self.err = cat("err", np.float64)
+        self.mask = cat("mask", bool)
+        self._groups = slot_jo_groups(self.terms, self.offsets)
+
+    @classmethod
+    def from_fgat(cls, iv, xb: dict, *, libm: str = "correctly-rounded") -> "SlotObsTerm":
+        """FGAT's innovations (``plocal`` set) split by slot: WRFDA's ``iv%info%n1:n2`` per ``nobwin``."""
+        from . import fgat as fm
+        from .obsop_wrfda import FlatObsTerm
+
+        if iv.plocal is None:
+            raise ValueError("4DEnVar needs FGAT's slotted innovations (plocal is None)")
+        nslots = len(next(iter(iv.plocal.values()))) - 1
+        kte = int(np.shape(xb["t"])[2])
+        return cls([FlatObsTerm(fm.concat([fm.slot(iv, n)], kte=kte), xb, libm=libm) for n in range(nslots)])
+
+    def jo_split(self):
+        return self._groups
+
+    def tl_slot(self, n: int, xa: dict) -> np.ndarray:
+        return np.asarray(self.terms[n].tl(xa), dtype=np.float64).ravel()
+
+    def ad_slot(self, n: int, y) -> dict:
+        return self.terms[n].ad(np.asarray(y, dtype=np.float64)[self.offsets[n]:self.offsets[n + 1]])
+
+    def tl(self, x):
+        raise TypeError("SlotObsTerm: each slot sees its own increment; use FourDEnVarCost")
+
+    ad = tl
+
+
+def check_ensembles(ensembles: Sequence, nslots: int, shape: tuple | None = None) -> int:
+    """One :class:`~woof.da.var.hybrid.Ensemble` per slot, all with the same
+    member count (and on ``shape``); returns ``ne``."""
+    ensembles = list(ensembles)
+    if len(ensembles) != nslots:
+        raise ValueError(f"4DEnVar: {len(ensembles)} ensembles for {nslots} time slots (one per slot, WRFDA's "
+                         "ep01 .. epNN)")
+    ne = {e.ne for e in ensembles}
+    if len(ne) != 1:
+        raise ValueError(f"4DEnVar: the slots' ensembles have different sizes {sorted(ne)} (WRFDA's ensdim_alpha "
+                         "is one number)")
+    if shape is not None:
+        for n, e in enumerate(ensembles, start=1):
+            if e.shape != tuple(shape):
+                raise ValueError(f"4DEnVar: slot {n}'s ensemble is on {e.shape}, the first guess on {tuple(shape)}")
+    return ne.pop()
+
+
+class FourDEnVarCost(VarCost):
+    """:class:`~woof.da.var.cost.VarCost` whose ``H' U`` is 4DEnVar's slot loop (reference tier).
+
+    ``u`` is the window's :class:`~woof.da.var.hybrid.HybridReferenceU`
+    (its own ``ep`` unused), ``ensembles`` the slots' perturbations,
+    ``term`` the :class:`SlotObsTerm`.  ``Jb``, ``Je``, ``Jo`` and the
+    minimiser are 3DEnVar's.
+    """
+
+    def __init__(self, u, ensembles: Sequence, term: SlotObsTerm, *, jb_factor: float, je_factor: float):
+        from .hybrid import Ensemble, _host
+
+        check_ensembles(ensembles, term.nslots, (u.nx, u.ny, u.nz))
+        super().__init__(u, [term], tier="reference", jb_factor=jb_factor, je_factor=je_factor)
+        self.term = term
+        self.ensembles = [Ensemble(*(np.asarray(_host(a), dtype=np.float64) for a in e.arrays()))
+                          for e in ensembles]
+
+    def slot_xa(self, cv, n: int) -> dict:
+        """The increment at slot ``n`` (0-based): static plus that slot's ensemble part, through ``xtoxa``."""
+        static, vp, _ = self.u.split(cv)
+        return self.u.combine(static, vp, self.ensembles[n])[0]
+
+    def vtoy(self, cv) -> list:
+        static, vp, _ = self.u.split(cv)
+        y = np.zeros(self.term.size)
+        o = self.term.offsets
+        for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy.inc: nobwin = num_subtwindow, 1, -1
+            xa, _ = self.u.combine(static, vp, self.ensembles[n])
+            y[o[n]:o[n + 1]] = self.term.tl_slot(n, xa)
+        return [y]
+
+    def vtoy_adj(self, gs: Sequence):
+        (g,) = gs
+        g = np.asarray(g, dtype=np.float64)
+        cv = np.zeros(self.cv_size)
+        for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy_adj.inc: last slot to first
+            xa = self._fields(self.term.ad_slot(n, g))
+            cv = cv + self.u.adjoint({k: xa[k] for k in XA_KEYS}, ep=self.ensembles[n])["cv"]
+        return cv
+
+
+def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None) -> FourDEnVarCost:
+    """4DEnVar's cost.  ``obs`` is FGAT's innovations (then ``xb`` also needs
+    the observation operators' keys, :func:`~woof.da.var.analysis.wrftoxb`'s
+    ``xb``) or a :class:`SlotObsTerm`; ``xb`` as
+    :func:`~woof.da.var.hybrid.hybrid_cost`'s; ``ensembles`` one per slot."""
+    from . import hybrid as hy
+
+    config.check()
+    term = obs if isinstance(obs, SlotObsTerm) else SlotObsTerm.from_fgat(obs, xb)
+    nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
+    ne = check_ensembles(ensembles, term.nslots, (nx, ny, int(b.kz)))
+    jb_factor = hy.jb_factor_for(ne, config.je_factor)
+    alpha = hy.setup_alpha(ne, jy=ny, kz=int(b.kz), ds=float(xb["ds"]), config=config, rf_passes=b.rf_passes,
+                           znw=xb.get("znw"), ptop=xb.get("ptop"), vertloc=vertloc)
+    keys = ("grid_box_area", "coefx", "coefy", "qs", "q", "psac", "dnw", "rho", "p", "t", "c1h", "c2h")
+    u = hy.HybridReferenceU(b, alpha, ensembles[0], {k: xb[k] for k in keys}, jb_factor)
+    return FourDEnVarCost(u, ensembles, term, jb_factor=jb_factor, je_factor=config.je_factor)

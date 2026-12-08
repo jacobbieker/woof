@@ -2382,7 +2382,10 @@ Notes on the 1.1.7 sync:
   slot's time, as WRFDA's `num_fgat_time` does. On a 7-slot 12-18Z case
   with first guesses from a WRF 4.7.1 forecast, it takes WRFDA 4.7.1
   FGAT's 31 iterations to its final cost, and the analysis meets O7's
-  tolerances.
+  tolerances. With an ensemble it runs WRFDA's FGAT hybrid, and with
+  `--4denvar` 4DEnVar (one ensemble per slot, `--fgat-ep-dir` or members),
+  which follows a compiled WRFDA 4.8.1 4DEnVar run's 50 iterations to
+  1.9e-13 and its alpha fields to 1.1e-13.
   4D-Var (experimental; `woof var --4dvar` with the FGAT slots runs one loop
   with the identity TL). On the Python door it supports WRFDA's outer loops
   (`max_ext_its`): each loop reruns a nonlinear model you supply, then
