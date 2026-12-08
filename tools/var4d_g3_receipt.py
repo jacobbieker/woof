@@ -74,8 +74,8 @@ def _synthetic(nx, ny, nz, seed=1):
     from woof.core import dycore as D
 
     cfg = H.make_config(nx, ny, nz, h_sca_adv_order=5, terrain_opt=1, moist=True, moist_adv_opt=0,
-                       mu_relax_generation=os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471"),
-                       diffusion_generation=os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471"))
+                       mu_relax_generation=os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481"),
+                       diffusion_generation=os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481"))
     jj, ii = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij")
     ridge = 400.0 * np.exp(-(((ii - nx / 2) / (nx / 5)) ** 2 + ((jj - ny / 2) / (ny / 4)) ** 2))
     geo = dataclasses.replace(H.neutral_geography(cfg), terrain=ridge)
@@ -199,7 +199,7 @@ def main(argv=None):
     p.add_argument("--work", type=Path, default=Path("/tmp/var4d-g3"))
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--generation", default=None, choices=("wrf_471", "wrf_481"),
-                   help="mu_relax / diffusion generation of the window (default wrf_471, the recorded receipt)")
+                   help="mu_relax / diffusion generation of the window (default wrf_481, WRF 4.8.1's; wrf_471 the 4.7.1 receipt)")
     a = p.parse_args(argv)
     if a.nsteps % a.sps:
         p.error("--sps must divide --nsteps")
@@ -207,7 +207,7 @@ def main(argv=None):
         os.environ.setdefault(k, v)
     if a.generation:
         os.environ["WOOF_VAR4D_GENERATION"] = a.generation
-    if os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471") not in ("wrf_471", "wrf_481"):
+    if os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481") not in ("wrf_471", "wrf_481"):
         p.error("WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481")
     import woof  # noqa: F401  (installs the backend's cupy)
     import cupy as cp
@@ -221,7 +221,7 @@ def main(argv=None):
     if metal and "float64" in dtypes:
         p.error("Metal has no binary64")
     cfg, make = _synthetic(a.nx, a.ny, a.nz)
-    rec = {"backend": backend.active(), "generation": os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471"), "case": {"synthetic": [a.nx, a.ny, a.nz], "nsteps": a.nsteps,
+    rec = {"backend": backend.active(), "generation": os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481"), "case": {"synthetic": [a.nx, a.ny, a.nz], "nsteps": a.nsteps,
                                                  "sps": a.sps, "moist": True, "periodic": True},
            "repeats": a.repeats, "window": window_rows(cfg, make, a.nsteps, a.sps, dtypes, a.repeats, metal)}
     if a.out:   # the window rows survive a failing L1 part

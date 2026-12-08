@@ -1,7 +1,7 @@
 """The 4D.5 L0 lane's domain as P3a's window on a woof physics forecast
 (docs/dev/WRFDA-4DVAR-PLAN.md, "4D.5 (L0)"), for tests/_var4d_l0.py.
 
-The WRFDA 4.7.1 4D-Var tutorial case (2008-02-05 12Z, 90x60x41, ``time_step`` 360 s) as
+The WRFDA 4D-Var tutorial case (2008-02-05 12Z, 90x60x41, ``time_step`` 360 s) as
 shipped (``tools/wrfda_oracle/run_4dvar.sh l0``): full physics in the nonlinear model
 (``mp_physics 3``, ``cu_physics 1``, ``bl_pbl_physics 1``, ``sf_sfclay_physics 1``,
 ``sf_surface_physics 1``, ``ra_lw/sw_physics 1``, ``mp_zero_out 2``), ``diff_opt 1`` /
@@ -24,12 +24,21 @@ the lane runs.  The window's boundary tables are the wrfbdy's first interval onl
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import shutil
 import types
 from pathlib import Path
 
 import numpy as np
+
+#: The WRF generation the forecast and the window follow (``mu_relax_generation`` /
+#: ``diffusion_generation``; WOOF_VAR4D_GENERATION, default wrf_481: the gate of record
+#: against WRFDA 4.8.1 + WRFPLUS 4.8.1; wrf_471 for the WRFDA 4.7.1 lane).  The testdata
+#: carry a V3 TITLE, so the door keeps the engine defaults unless told.
+GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481")
+if GENERATION not in ("wrf_471", "wrf_481"):
+    raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 
 #: &groups the woof importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
 _DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
@@ -155,7 +164,8 @@ def build_window(case_dir: Path, work: Path, nsteps: int = 60) -> Case:
     from woof.wrfinput_door import resolve_wrfinput_run
     from woof.wrfinput_forecast import prepare_wrf_run
 
-    run = resolve_wrfinput_run(Path(case_dir))
+    run = resolve_wrfinput_run(Path(case_dir), scheme_selectors={"mu_relax_generation": GENERATION,
+                                                                 "diffusion_generation": GENERATION})
     inputs = prepare_wrf_run(run, Path(work), run_seconds=21600)
     cfg = inputs.experiment.root.run
     # the window's own state: the same start, the first interval's tables, no clock

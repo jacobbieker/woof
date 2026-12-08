@@ -1,7 +1,7 @@
 """The 4D.4 L1 lane's domain as P3a's window (docs/dev/WRFDA-4DVAR-PLAN.md section 4), for
 tests/_var4d_l1.py.
 
-The WRFDA 4.7.1 4D-Var tutorial case (2008-02-05 12Z, 90x60x41, ``time_step`` 360 s) run
+The WRFDA 4D-Var tutorial case (2008-02-05 12Z, 90x60x41, ``time_step`` 360 s) run
 as lane L1 (``tools/wrfda_oracle/run_4dvar.sh l1``): no physics, ``diff_opt = 0``, WRF's
 default dynamics (``damp_opt 3``, ``emdiv 0.01``, ``moist_adv_opt 1``, which P3a's window
 covers; the 4D.4 lane, ``L1_NARROW=1``, set them to 0) and ``mp_zero_out 0``.  The
@@ -9,7 +9,7 @@ woof state comes through woof's wrfinput door from a prepared copy of the lane's
 (:func:`prepare_case`), with two test-side workarounds, each a request in the
 coordinator's P3A-REQUESTS note:
 
-- woof's namelist importer refuses ``diff_opt = 0`` (WRF 4.7.1 runs it: no mixing), so
+- woof's namelist importer refuses ``diff_opt = 0`` (WRF runs it: no mixing), so
   the case imports ``diff_opt = 1, km_opt = 4`` and :func:`build_window` overrides
   ``diff_opt = 0, km_opt = 1`` (``khdif = kvdif = 0``: no constant-K package either) on
   the RunConfig the window is built from;
@@ -36,8 +36,9 @@ from pathlib import Path
 import numpy as np
 
 #: The WRF generation the window's mu_relax and diffusion follow (WOOF_VAR4D_GENERATION, default
-#: wrf_471: the recorded pins; wrf_481 is the receipts' second generation).
-GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
+#: wrf_481: the gate of record against WRFDA 4.8.1 + WRFPLUS 4.8.1; wrf_471 stays selectable, the
+#: generation of the WRFDA 4.7.1 lanes).
+GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481")
 if GENERATION not in ("wrf_471", "wrf_481"):
     raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 

@@ -1,12 +1,15 @@
 """woof.da.var.fgat: WRFDA's FGAT in the 3D-Var port (plan V5.1, gate GV5).
 
 The synthetic tests run everywhere.  The oracle tests need
-``WOOF_WRFDA471_FGAT_DIR``: the ``da`` directory of
-``tools/wrfda_oracle/run_fgat.sh`` (WRFDA 4.7.1, ``num_fgat_time = 7`` on the
-testdata's 12-18Z hourly observations, first guesses from a WRF 4.7.1
-forecast, analysis at 15Z) with ``be.dat``, ``fg``, ``fg01``-``fg07``,
-``ob01.ascii``-``ob07.ascii``, ``woof_iv.bin`` and ``wrfvar_output``; its
-files are pinned in ``tests/data/wrfda471/manifest.json`` (``fgat``).
+``WOOF_WRFDA481_FGAT_DIR`` (the gate of record) or ``WOOF_WRFDA471_FGAT_DIR``: the ``da``
+directory of ``tools/wrfda_oracle/run_fgat.sh`` with ``VER=4.8.1`` (4.7.1): WRFDA,
+``num_fgat_time = 7`` on the testdata's 12-18Z hourly observations, first guesses from a
+WRF 4.8.1 (4.7.1) forecast, analysis at 15Z, with ``be.dat``, ``fg``, ``fg01``-``fg07``,
+``ob01.ascii``-``ob07.ascii``, ``woof_iv.bin`` and ``wrfvar_output``; its files are pinned
+in ``tests/data/wrfda481/manifest.json`` (``tests/data/wrfda471/manifest.json``),
+``fgat``.  With both set the 4.8.1 lane runs.  WRFDA's var/ is the same code in both
+releases (tools/wrfda_oracle/wrf481-3dvar-identity.json); the first guesses differ (WRF
+4.8.1's held lateral MU relaxation), so the pins do.
 
 GV5, measured:
 
@@ -35,7 +38,13 @@ from woof.da.var import fgat as fm
 from woof.da.var import innov_wrfda as iw
 from woof.da.var import obs_wrfda as ow
 
-MANIFEST = Path(__file__).parent / "data" / "wrfda471" / "manifest.json"
+MANIFESTS = {v: Path(__file__).parent / "data" / f"wrfda{v.replace('.', '')}" / "manifest.json"
+             for v in ("4.8.1", "4.7.1")}
+
+
+def _oracle() -> str:
+    """The FGAT lane the oracle tests run: 4.8.1 when ``WOOF_WRFDA481_FGAT_DIR`` is set."""
+    return "4.8.1" if os.environ.get("WOOF_WRFDA481_FGAT_DIR") else "4.7.1"
 M = ow.MISSING_R
 W = ("2008-02-05_12:00:00", "2008-02-05_15:00:00", "2008-02-05_18:00:00")
 
@@ -247,16 +256,17 @@ def test_cli_fgat_flags(tmp_path):
 
 # --------------------------------------------------------------------------- oracle (GV5)
 def _manifest() -> dict:
-    return json.loads(MANIFEST.read_text())["fgat"]
+    return json.loads(MANIFESTS[_oracle()].read_text())["fgat"]
 
 
 @lru_cache(maxsize=1)
 def _dir() -> Path:
-    d = os.environ.get("WOOF_WRFDA471_FGAT_DIR")
+    env = f"WOOF_WRFDA{_oracle().replace('.', '')}_FGAT_DIR"
+    d = os.environ.get(env)
     man = _manifest()
     need = list(man["files_sha256"]) + ["be.dat", "woof_iv.bin", "wrfvar_output"]
     if not d or not all((Path(d) / n).is_file() for n in need):
-        pytest.skip("WOOF_WRFDA471_FGAT_DIR (tools/wrfda_oracle/run_fgat.sh's da directory) is not set")
+        pytest.skip(f"{env} (tools/wrfda_oracle/run_fgat.sh's da directory) is not set")
     import hashlib
 
     d = Path(d)

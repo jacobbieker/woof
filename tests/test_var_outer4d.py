@@ -684,16 +684,37 @@ def test_var4d_lbc_on_the_tutorial_with_the_identity(tmp_path):
     assert paths["ana02"].is_file() and paths["wrfvar_output"].is_file() and "wrfbdy_d01" not in paths
 
 
-@pytest.mark.parametrize("generation", ["wrf_471", "wrf_481"])
-def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
-    """The 4D.4 L1 gate (plan section 4): ``analyse(var4d=..., max_ext_its=N)``
-    against WRFDA 4.7.1 + WRFPLUS 4.7.1 on lane L1 (adiabatic, ``diff_opt 0``, WRF's
-    default dynamics ``damp_opt 3``, ``emdiv 0.01``, ``moist_adv_opt 1``, ``mp_zero_out 0``;
-    ``var4d_lbc`` off).  The 4D.4 lane (``L1_NARROW=1``: ``damp_opt``, ``emdiv`` and
-    ``moist_adv_opt`` 0) passes the same tolerances.
+#: The 4D-Var lanes' (WRFDA oracle, woof generation) pairs.  WRFDA 4.8.1 + WRFPLUS 4.8.1 at
+#: ``wrf_481`` is the gate of record; the WRFDA 4.7.1 lanes stay selectable (``wrf_471``, and
+#: ``wrf_481`` against 4.7.1, the 2026-12-03 receipt).  Each oracle's run directory comes from
+#: ``WOOF_WRFDA481_4DVAR_<LANE>_DIR`` / ``WOOF_WRFDA471_4DVAR_<LANE>_DIR``
+#: (``tools/wrfda_oracle/run_4dvar.sh`` with ``VER=4.8.1`` / ``VER=4.7.1``).
+L1_LANES = [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471"), ("4.7.1", "wrf_481")]
+L0_LANES = [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471")]
 
-    ``WOOF_WRFDA471_4DVAR_L1_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l1``'s run
-    directory with ``MAX_EXT_ITS`` 1 or 2 (``namelist.input``, ``fg``,
+
+def _lane_dir(lane: str, oracle: str) -> Path:
+    env = f"WOOF_WRFDA{oracle.replace('.', '')}_4DVAR_{lane}_DIR"
+    d = os.environ.get(env)
+    if not d:
+        pytest.skip(f"{env} is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
+        pytest.skip(f"the {lane} gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    return Path(d)
+
+
+@pytest.mark.parametrize(("oracle", "generation"), L1_LANES)
+def test_l1_two_outer_loops_against_wrfda(tmp_path, oracle, generation):
+    """The 4D.4 L1 gate (plan section 4): ``analyse(var4d=..., max_ext_its=N)``
+    against WRFDA + WRFPLUS (``oracle``: 4.8.1, the gate of record, or 4.7.1) on lane L1
+    (adiabatic, ``diff_opt 0``, WRF's default dynamics ``damp_opt 3``, ``emdiv 0.01``,
+    ``moist_adv_opt 1``, ``mp_zero_out 0``; ``var4d_lbc`` off).  The 4D.4 lane
+    (``L1_NARROW=1``: ``damp_opt``, ``emdiv`` and ``moist_adv_opt`` 0) passes the same
+    tolerances.
+
+    ``WOOF_WRFDA481_4DVAR_L1_DIR`` (``WOOF_WRFDA471_4DVAR_L1_DIR``) is
+    ``tools/wrfda_oracle/run_4dvar.sh l1``'s run directory with ``VER=4.8.1`` (4.7.1) and
+    ``MAX_EXT_ITS`` 1 or 2 (``namelist.input``, ``fg``,
     ``wrfbdy_d01``, ``be.dat``, ``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out``,
     ``wrfvar_output`` and, for two loops, ``wrfvar_output_01``).  CUDA only
     (``WOOF_TEST_VAR4D_BACKEND=cuda``): tests/_var4d_l1.py runs P3a's binary64
@@ -702,20 +723,14 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
     for word (tests/_var4d_l1.py's docstring), and checks per loop the
     iteration count, ``J0``, the final ``J`` and the gradient norms, the
     increments, and the window's dot product with the boundary tables.  The window
-    follows ``generation`` (``mu_relax_generation`` / ``diffusion_generation``); the
-    oracle stays WRFDA 4.7.1, and both generations meet the same tolerances.
+    follows ``generation`` (``mu_relax_generation`` / ``diffusion_generation``).
 
     A lane run with ``var4d_lbc = .true.`` (``run_4dvar.sh`` ``VAR4D_LBC=1``: ``fg02``,
     ``ana02``, ``wrfbdy_d01_updated``) runs woof's ``Var4D(lbc=True)`` and checks too the
     end-of-window analysis against ``ana02`` and the updated boundary's first-record
     increments (``B`` and ``BT``, every core table) against ``da_update_bc``'s, to the
     same correlation and rms tolerances."""
-    d = os.environ.get("WOOF_WRFDA471_4DVAR_L1_DIR")
-    if not d:
-        pytest.skip("WOOF_WRFDA471_4DVAR_L1_DIR is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip("the L1 gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
-    d = Path(d)
+    d = _lane_dir("L1", oracle)
     m = re.search(r"max_ext_its\s*=\s*(\d+)", (d / "namelist.input").read_text(), re.I)
     loops = int(m.group(1)) if m else 1
     lbc = re.search(r"var4d_lbc\s*=\s*\.true\.", (d / "namelist.input").read_text(), re.I) is not None
@@ -733,9 +748,9 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
         f = [r for r in wrfda if r[0] == it]
         assert w and f, f"loop {it}: no minimize_cg lines"
         # J0 and |grad J0| (the innovations through woof's trajectory, L1_J0_RTOL), the final J
-        assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[it - 1])
-        assert w[0][3] == pytest.approx(f[0][3], rel=L1_G0_RTOL[it - 1])
-        assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[it - 1])
+        assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[oracle][it - 1])
+        assert w[0][3] == pytest.approx(f[0][3], rel=L1_G0_RTOL[oracle][it - 1])
+        assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[oracle][it - 1])
         assert abs(len(w) - len(f)) <= L1_ITER_SLACK
     for name, fields in out["increments"].items():
         for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
@@ -762,34 +777,34 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
 #: loop 2 J0 1.3e-5, |grad J0| 1.1e-2, final J 1.5e-4; 36 iterations; increments >= 0.99931.
 #: var4d_lbc lanes (2026-12-09, plan "4D.6.A5"): J0 <= 4.5e-4, |grad J0| <= 5.0e-3, final J <= 2.5e-4,
 #: 37 iterations each, increments >= 0.99954, wrfbdy B/BT increments >= 0.99939, 4.7.1 and 4.8.1.
-L1_J0_RTOL = (1e-3, 1e-3)
-L1_G0_RTOL = (5e-3, 2e-2)
-L1_JF_RTOL = (3e-3, 1e-3)
+L1_J0_RTOL = {"4.7.1": (1e-3, 1e-3), "4.8.1": (1e-3, 1e-3)}
+L1_G0_RTOL = {"4.7.1": (5e-3, 2e-2), "4.8.1": (5e-3, 2e-2)}
+L1_JF_RTOL = {"4.7.1": (3e-3, 1e-3), "4.8.1": (3e-3, 1e-3)}
 L1_ITER_SLACK = 2
 L1_INC_CORR = 0.999
 
 
-def test_l0_tutorial_against_wrfda(tmp_path):
+@pytest.mark.parametrize(("oracle", "generation"), L0_LANES)
+def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     """The 4D.5 L0 gate (docs/dev/WRFDA-4DVAR-PLAN.md, "4D.5 (L0)"): ``analyse(var4d=...)``
-    against WRFDA 4.7.1 + WRFPLUS 4.7.1 on lane L0, the tutorial as shipped (full physics
-    in the nonlinear model, WRFPLUS's simplified physics in the TL/AD: ``mp_physics_ad``
-    99, surface drag, DUCU, ``mp_zero_out 2``; one outer loop).
+    against WRFDA + WRFPLUS (``oracle``: 4.8.1, the gate of record, or 4.7.1) on lane L0,
+    the tutorial as shipped (full physics in the nonlinear model, WRFPLUS's simplified
+    physics in the TL/AD: ``mp_physics_ad`` 99, surface drag, DUCU, ``mp_zero_out 2``;
+    one outer loop).
 
-    ``WOOF_WRFDA471_4DVAR_L0_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l0``'s run
-    directory.  CUDA only (``WOOF_TEST_VAR4D_BACKEND=cuda``): tests/_var4d_l0.py runs
+    ``WOOF_WRFDA481_4DVAR_L0_DIR`` (``WOOF_WRFDA471_4DVAR_L0_DIR``) is
+    ``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory.  CUDA only
+    (``WOOF_TEST_VAR4D_BACKEND=cuda``): tests/_var4d_l0.py runs
     woof's full-physics forecast of the lane and P3a's binary64 window
-    (``physics="wrfplus"``) linearised about it.  Tolerance-level like L1, and looser:
-    the slots are woof's physics, not WRF's (L0_* below)."""
-    d = os.environ.get("WOOF_WRFDA471_4DVAR_L0_DIR")
-    if not d:
-        pytest.skip("WOOF_WRFDA471_4DVAR_L0_DIR is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip("the L0 gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), **STRICT)
+    (``physics="wrfplus"``) linearised about it, both following ``generation``.
+    Tolerance-level like L1, and looser: the slots are woof's physics, not WRF's (L0_* below)."""
+    d = _lane_dir("L0", oracle)
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation, **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l0.py"), str(d), str(tmp_path)],
                           capture_output=True, text=True, env=env, timeout=7200)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    assert out["generation"] == generation
     assert out["dot"]["rel"] < 1e-10
     w, f = out["woof_cg"], out["wrfda_cg"]
     assert w and f, "no minimize_cg lines"

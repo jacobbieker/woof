@@ -170,11 +170,18 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
 - **The bundle.** Each slot's file names and SHA-256 go into `recipe_sha256`
   and are listed under `notes.var.fgat`.
 
-Checked against WRFDA 4.7.1 FGAT (`tests/test_var_fgat.py`;
-`tools/wrfda_oracle/run_fgat.sh`; `WOOF_WRFDA471_FGAT_DIR`). The case uses the
-testdata's 4D-Var observations: seven hourly files from 12 to 18Z, 69,144
-observations. The first guesses come from a WRF 4.7.1 forecast from the 12Z
-`wrfinput`, and the analysis is at 15Z.
+Checked against WRFDA 4.8.1 FGAT, the gate of record, and WRFDA 4.7.1 FGAT
+(`tests/test_var_fgat.py`; `tools/wrfda_oracle/run_fgat.sh` with `VER=4.8.1`
+or `VER=4.7.1`; `WOOF_WRFDA481_FGAT_DIR` or `WOOF_WRFDA471_FGAT_DIR`). The case
+uses the testdata's 4D-Var observations: seven hourly files from 12 to 18Z.
+The first guesses come from a WRF forecast of the same release from the 12Z
+`wrfinput`, and the analysis is at 15Z. WRFDA's `var/` is the same code in
+both releases, but WRF 4.8.1's forecast differs (the held lateral MU
+relaxation), so each release has its own pins (`tests/data/wrfda481/` and
+`tests/data/wrfda471/`, `fgat`). At 4.8.1 WRFDA uses 69,151 observations,
+`J0` 57277.33, and its final `J` is 37598.32 after 31 iterations. At 4.7.1
+the numbers are 69,144, 57243.18 and 37587.53 after 31 iterations. Both lanes
+pass every check below with the same tolerances.
 
 - **Innovations.** The qc flags equal WRFDA's everywhere. Every innovation
   agrees to 1e-10 relative. The exception is metar `p`, whose O-B is small:
@@ -271,7 +278,8 @@ WRFDA's `var4d`: the increment is at the window's start, and each slot's
 observations see it through the tangent-linear model (`H' M'`), with the
 adjoint for the gradient. The plan is
 [docs/dev/WRFDA-4DVAR-PLAN.md](dev/WRFDA-4DVAR-PLAN.md). Checked against
-compiled WRFDA 4.7.1 + WRFPLUS 4.7.1 on lane L1 (below), to tolerance.
+compiled WRFDA 4.8.1 + WRFPLUS 4.8.1, the gate of record, and 4.7.1 on
+lanes L1 and L0 (below), to tolerance.
 
 The Python door is `analyse(..., fgat=[fg01, ...], var4d=Var4D(...),
 time_window=(tmin, tmax))` with `woof.da.var.fourd.Var4D`:
@@ -292,7 +300,7 @@ time_window=(tmin, tmax))` with `woof.da.var.fourd.Var4D`:
 - `nl_model`, `base_rtol`: see outer loops below.
 
 **Outer loops** (`max_ext_its > 1`, `woof.da.var.outer4d.outer_loops`)
-follow `da_solve`'s var4d branch (WRFDA 4.7.1 `da_solve.inc`). In each loop
+follow `da_solve`'s var4d branch (WRFDA `da_solve.inc`, the same in 4.7.1 and 4.8.1). In each loop
 after the first:
 
 1. `Var4D.nl_model(it, state)` reruns the nonlinear model over the window
@@ -515,8 +523,9 @@ Tests:
     agrees to 5e-14, and TL against finite differences agrees to 1e-6.
 - `tests/test_var_4dvar_cli.py`: the CLI.
 - The L1 gate, `test_l1_two_outer_loops_against_wrfda`
-  (`WOOF_WRFDA471_4DVAR_L1_DIR` = `tools/wrfda_oracle/run_4dvar.sh l1`'s run
-  directory, `MAX_EXT_ITS` 1 or 2; CUDA, `WOOF_TEST_VAR4D_BACKEND=cuda`;
+  (`WOOF_WRFDA481_4DVAR_L1_DIR` or `WOOF_WRFDA471_4DVAR_L1_DIR` =
+  `tools/wrfda_oracle/run_4dvar.sh l1`'s run
+  directory (`VER=4.8.1` or `4.7.1`), `MAX_EXT_ITS` 1 or 2; CUDA, `WOOF_TEST_VAR4D_BACKEND=cuda`;
   `tests/_var4d_l1.py`). L1 is the tutorial case (2008-02-05 12-18Z, 7
   slots) with no physics and `diff_opt 0`, on WRF's default dynamics
   (`damp_opt 3`, `emdiv 0.01`, `moist_adv_opt 1`), which P3a's window
@@ -546,7 +555,8 @@ Tests:
   (`tests/_var4d_l1_case.py`): `diff_opt 0` and a qv-only state at
   `mp_physics 0`.
 - The L0 gate, `test_l0_tutorial_against_wrfda`
-  (`WOOF_WRFDA471_4DVAR_L0_DIR` = `tools/wrfda_oracle/run_4dvar.sh l0`'s run
+  (`WOOF_WRFDA481_4DVAR_L0_DIR` or `WOOF_WRFDA471_4DVAR_L0_DIR` =
+  `tools/wrfda_oracle/run_4dvar.sh l0`'s run
   directory; CUDA; `tests/_var4d_l0.py`). L0 is the tutorial as shipped:
   - the nonlinear model runs full physics (WSM3, Kain-Fritsch, YSU, the
     MM5 surface layer, thermal diffusion, RRTM and Dudhia, and

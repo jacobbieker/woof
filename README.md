@@ -1088,9 +1088,11 @@ Notes on the 1.1.7 sync:
   `advance_mu_t` TL/AD, so this is the derivative of woof's primal, not a
   WRFPLUS 4.8.1 replay. Its float base matches the strict primal word for
   word in both generations. The 4D-Var receipts (L1 gate, OSSE, G3) are
-  recorded at both `wrf_471` and `wrf_481` (`WOOF_VAR4D_GENERATION`); both meet the
-  L1 tolerances against WRFDA 4.7.1 (that oracle lane is not re-pinned: WRFPLUS
-  4.8.1's own TL/AD mismatches its forward).
+  recorded at both `wrf_471` and `wrf_481` (`WOOF_VAR4D_GENERATION`, default
+  `wrf_481`). The 4D-Var gate of record is compiled WRFDA 4.8.1 + WRFPLUS 4.8.1
+  (`tools/wrfda_oracle`, `VER=4.8.1`), and 4.7.1 stays selectable. WRFPLUS
+  4.8.1's own TL/AD still linearise 4.7.1's relaxation, so they mismatch its
+  forward, and woof does not replay that.
   The 4.8.1 diffusion changes R2 and R3 are in. Under diff_opt 1, the v
   row of the horizontal mixing now carries the mass term, as u already did.
   Under km_opt 5 (SMS-3DTKE), three fixes apply: the downward free-atmosphere
@@ -1296,8 +1298,10 @@ Notes on the 1.1.7 sync:
   variables match (`tools/wrfda_oracle/wrf481-3dvar-identity.json`). So
   the 3D-Var port, graded against 4.7.1, carries. The WRFPLUS TL/AD lane
   re-pins: 4.8.1 leaves every TL/AD routine it runs unchanged. 4D-Var
-  stays on 4.7.1. Its nonlinear model picks up the 4.8.1 `advance_mu_t`
-  change, but WRFPLUS 4.8.1's tangent-linear and adjoint code does not.
+  and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1, built from the v4.8.1
+  recursive clone; WRFDA's `var/` has no code change. WRFPLUS 4.8.1's
+  nonlinear model picks up the `advance_mu_t` change, but its
+  tangent-linear and adjoint code does not.
 - **Corrections of WRF/MPAS quirks, on by default (correct mode).**
   Each key changes only the arithmetic it names, where its scheme runs.
   Exact mode turns every one off, so the run is the WRF 4.7.1 / MPAS v8.4.2
@@ -2388,9 +2392,9 @@ Notes on the 1.1.7 sync:
   FGAT (experimental; `woof var --fgat-obs obNN.ascii --fgat-first-guess fgNN`
   per time slot) compares each observation with the first guess at its
   slot's time, as WRFDA's `num_fgat_time` does. On a 7-slot 12-18Z case
-  with first guesses from a WRF 4.7.1 forecast, it takes WRFDA 4.7.1
-  FGAT's 31 iterations to its final cost, and the analysis meets O7's
-  tolerances. With an ensemble it runs WRFDA's FGAT hybrid, and with
+  with first guesses from a WRF 4.8.1 (or 4.7.1) forecast, it takes WRFDA
+  4.8.1 (4.7.1) FGAT's 31 iterations to its final cost, and the analysis
+  meets O7's tolerances. With an ensemble it runs WRFDA's FGAT hybrid, and with
   `--4denvar` 4DEnVar (one ensemble per slot, `--fgat-ep-dir` or members),
   which follows a compiled WRFDA 4.8.1 4DEnVar run's 50 iterations to
   1.9e-13 and its alpha fields to 1.1e-13; 4DEnVar runs on every tier,
@@ -2413,8 +2417,8 @@ Notes on the 1.1.7 sync:
   the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
   checks. The window model perturbs the lateral boundary tables as WRFDA
   does with `var4d_lbc` off, and carries each loop's table increment to
-  the next. Against compiled WRFDA 4.7.1 + WRFPLUS 4.7.1 on the adiabatic
-  L1 lane it agrees to tolerance, not word for word, because woof runs its
+  the next. Against compiled WRFDA 4.8.1 + WRFPLUS 4.8.1 (and 4.7.1) on
+  the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
   own trajectory (docs/var.md). The window model is binary64 and refused
   on Metal.
   WRFDA's lightning assimilation (experimental; `woof var --lightning-obs

@@ -7,6 +7,19 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
+  - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
+    recursive clone of tag v4.8.1. The release tarball lacks the physics
+    submodules that WRFPLUS needs.
+  - `VER=4.7.1` keeps the old oracle. `run_4dvar.sh` takes `NL_SET` to add
+    namelist options, and `run_fgat.sh` runs a serial `wrf.exe`.
+  - The L1, L0 and FGAT gates take `WOOF_WRFDA481_*` run directories.
+    `WOOF_VAR4D_GENERATION` defaults to `wrf_481`.
+  - Diff: WRFDA's `var/` has no code change from 4.7.1. WRFPLUS's TL/AD are
+    unchanged, so there was nothing to port (docs/dev/WRFDA-4DVAR-PLAN.md
+    4D.6.A0).
+
+
 - `woof var` runs WRFDA's multi-incremental 4D-Var (`--multi-inc 1|2`,
   `--omb-dir`; Python `analyse(multi_inc=..., omb_dir=...)` and
   `woof.da.var.multi_inc`): stage 1 writes each slot's full-resolution

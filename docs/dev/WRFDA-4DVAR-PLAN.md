@@ -831,3 +831,60 @@ WRFDA's `multi_inc` (MRI-4DVar). `var/da` and `var/mri4dvar` are the same in
   `hybrid_opt`; 4D-Var refuses `hybrid_opt > 0` anyway.
 - **Case domains**: 98x98 and 102x102 cannot be thinned (97 and 101 are
   prime); 100 or 103 points thin by 3.
+
+## 4D.6.A0 The WRFDA 4.8.1 + WRFPLUS 4.8.1 oracle (2026-12-08)
+
+**Built on pb** (`wrf-oracle:u2404`, GNU serial, r8), as 4D.0 built 4.7.1:
+`tools/wrfda_oracle/build_4dvar.sh` takes `VER=4.8.1` (the default now; `VER=4.7.1` rebuilds
+the earlier pair). WRF 4.8.1 pulls NoahMP, MMM-physics, MYNN-EDMF, MYNN-SFC, TEMPO, GFL and
+fire_behavior in as git submodules, which the v4.8.1 release tarball lacks; WRFPLUS's
+physics does not link without them (`phys/Makefile`'s `submodules` target needs a git
+checkout). So the 4.8.1 `src` step copies a recursive clone of tag v4.8.1 without its
+`.git` directories and checks every file against the clone's sha256 manifest (pinned).
+`run_4dvar.sh` and `run_fgat.sh` take `VER` too; `run_4dvar.sh` gained `NL_SET` (extra
+`group.key=value` namelist entries) for the sibling items' lanes. The pb run directories and
+how to drive them are in `/mnt/NVME2/woof-work/scratch/wrfda/README-481-4dvar.md`.
+
+**What changed from 4.7.1 to 4.8.1** (diff of the two source trees):
+
+- WRFDA (`var/`): no code change. CMake files are added, the unused
+  `da_minimisation/da_residual.inc` is removed, and `#ifndef __GFORTRAN__` guards wrap an
+  external declaration in `da_util/da_advance_time.f90` and three gen_be programs (the P9
+  identity receipt, `tools/wrfda_oracle/wrf481-3dvar-identity.json`). `da_4dvar`,
+  `da_minimisation`, `da_transfer_model`, `da_main/da_solve.inc`, `da_radiance`,
+  `da_lightning`, `da_vtox_transforms` and `Registry/registry.var` are byte-identical, so
+  `var4d_lbc`, `jcdfi_use`, `multi_inc`, lightning, radiances, the hybrid and 4DEnVar
+  behave as at 4.7.1.
+- WRFPLUS nonlinear model (`dyn_em`, the trajectory run inside `da_wrfvar.exe`): R1 (the
+  held lateral MU relaxation, `solve_em.F` / `module_small_step_em.F advance_mu_t`), R2
+  (`diff_opt 1`'s v row with the column mass, `module_big_step_utilities_em.F`
+  `horizontal_diffusion`), R3 (km_opt 5, not on any lane), the GF -> GFL cumulus rename, and
+  Noah-MP / urban / CORDEX plumbing in `start_em.F` and `module_first_rk_step_part1.F`.
+- WRFPLUS TL/AD (`wrftladj`): `g_advance_mu_t` / `a_advance_mu_t`, `g_relax_bdy_dry` /
+  `a_relax_bdy_dry`, the diffusion TL/AD and the simplified physics (`module_mp_mkessler`,
+  `module_bl_surface_drag`, `module_cu_du`, `_tl`/`_ad`) are byte-identical: the TL/AD
+  linearise 4.7.1's relaxation and 4.7.1's `diff_opt 1` v row. `solve_em_ad.F`'s forward
+  sweep (the per-step trajectory recompute) does follow R1 (`zero_tend2d(mu_relax_tend)` and
+  `advance_mu_t(..., mu_tend, mu_relax_tend, ...)`, 4.8.1 `solve_em_ad.F:842-858,1352-1361`).
+  The rest is argument plumbing: the new GWD arguments (`dx_factor`, `if_nonhyd`, `elvmax`)
+  to the nonlinear PBL driver in `module_pbl_driver_ad.F` / `module_first_rk_step_part1_ad.F`,
+  the new urban arguments in `module_physics_init_{tl,ad}.F` / `start_em_{tl,ad}.F`, the GFL
+  rename in `module_cumulus_driver_{tl,ad}.F`, and GWDO units strings in
+  `Registry/registry.wrfplus`.
+- Nothing to port into woof: woof's window already follows R1 and R2 at `wrf_481`
+  (#1041, #1045) in the nonlinear model and, consistently, in its TL/AD. WRFPLUS 4.8.1's
+  TL/AD are not the derivative of its own 4.8.1 forward in the relaxation zone (and under
+  `diff_opt 1`); woof keeps the consistent linearisation rather than replaying that, and the
+  L1/L0 gates below measure the difference to be within the tolerances.
+- `use_theta_m = 1`: still refused by WRFDA 4.8.1 under var4d
+  (`da_med_initialdata_input.inc:169-176`, "4DVAR does not work with moist potential T"),
+  and WRFPLUS 4.8.1's TL/AD have no moist-theta terms (`use_theta_m` reaches only the
+  nonlinear `calc_p_rho_phi` calls in `solve_em_ad.F:3092,4215`).
+- Hybrid 4D-Var: allowed (nothing refuses `ensdim_alpha > 0` with `var4d`). The alpha-CV
+  ensemble increment is formed at the window start and the TL carries it through the window:
+  `alphacv_method = 2` (the default) adds it in `da_transform_vtoy.inc:47-50`
+  (`da_transform_vpatox`) before `da_transfer_xatowrftl`, and `alphacv_method = 1` inside
+  `da_transform_vptox.inc:38` (`da_add_flow_dependence_vp`). `use_4denvar` (time-binned
+  ensemble) is read only in the non-var4d branch (`da_transform_vtoy.inc:185,207`).
+
+Gate numbers at 4.8.1: FGAT and L-id are in; L1 and L0 are pending (they run on pb).
