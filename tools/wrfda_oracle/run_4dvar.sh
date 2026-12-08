@@ -60,7 +60,7 @@ case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;;
 case "$LANE" in lid|l1|l0) ;; *) echo "LANE must be lid, l1 or l0" >&2; exit 2;; esac
 W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME
 S=$W/src/${TREE:-WRFDAV4.7.1-4dvar-dump}
-PLUS=$W/src/WRFPLUSV4.7.1
+PLUS=$W/src/${PLUS_TREE:-WRFPLUSV4.7.1}   # WRFPLUSV4.8.1 with a 4.8.1 TREE
 export HOME=/tmp
 MAX_EXT_ITS=${MAX_EXT_ITS:-1}
 L1_NARROW=${L1_NARROW:-0}

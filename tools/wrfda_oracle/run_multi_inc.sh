@@ -22,14 +22,15 @@
 #               driver's 6 dx lowered to divide var4d_bin), be_lores, stage 1's
 #               gts_omb: the minimisation, wrfvar_output
 #
-# usage: run_multi_inc.sh NAME   (env: TREE, default WRFDAV4.7.1-4dvar-dump;
+# usage: run_multi_inc.sh NAME   (env: TREE, default WRFDAV4.7.1-4dvar-dump, and
+#        PLUS_TREE, default WRFPLUSV4.7.1: WRFDAV4.8.1-4dvar-dump and WRFPLUSV4.8.1 for 4.8.1;
 #        PY, WOOF: python with netCDF4 and the woof tree for PYTHONPATH)
 set -eux
 NAME=${1:?usage: run_multi_inc.sh NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
 HOSTW=/mnt/NVME2/woof-work
 W=$HOSTW/scratch/wrfda; D=$W/data; P=$W/run/$NAME-prep
-TREE=${TREE:-WRFDAV4.7.1-4dvar-dump}
+TREE=${TREE:-WRFDAV4.7.1-4dvar-dump}; PLUS_TREE=${PLUS_TREE:-WRFPLUSV4.7.1}
 PY=${PY:?set PY to a python with netCDF4}; WOOF=${WOOF:?set WOOF to the woof tree}
 HERE=$(cd "$(dirname "$0")" && pwd)
 c() { echo "/d${1#$HOSTW}"; }   # host path -> container path
@@ -48,10 +49,10 @@ in_box "./da_bdy.exe -fg fg_hires -fg02 fg02_hires -bdy $B -o bdy_hires > bdy_hi
         ./da_bdy.exe -fg fg_lores -fg02 fg02_lores -bdy $B -o bdy_lores > bdy_lores.log 2>&1
         ls -la bdy_hires fg_lores fg02_lores bdy_lores"
 CP=$(c "$P"); S=$(c "$HERE")
-in_box -e FG=$CP/fg_hires -e BDY=$CP/bdy_hires -e MULTI_INC=1 -e "GRID=88 58 60000 360" -e TREE=$TREE \
+in_box -e FG=$CP/fg_hires -e BDY=$CP/bdy_hires -e MULTI_INC=1 -e "GRID=88 58 60000 360" -e TREE=$TREE -e PLUS_TREE=$PLUS_TREE \
   "bash $S/run_4dvar.sh l1 $NAME-s1"
 in_box -e FG=$CP/fg_lores -e BDY=$CP/bdy_lores -e BE=$CP/be_lores -e MULTI_INC=2 \
-  -e "GRID=30 20 180000 900" -e OMB_DIR=$(c "$W/run/$NAME-s1") -e TREE=$TREE "bash $S/run_4dvar.sh l1 $NAME-s2"
+  -e "GRID=30 20 180000 900" -e OMB_DIR=$(c "$W/run/$NAME-s1") -e TREE=$TREE -e PLUS_TREE=$PLUS_TREE "bash $S/run_4dvar.sh l1 $NAME-s2"
 in_box "./da_bilin.exe -fg_lores fg_lores -an_lores $(c "$W/run/$NAME-s2")/wrfvar_output -fg_hires fg_hires \
           -ns 3 -o wrfvar_output_hires > bilin.log 2>&1; ls -la wrfvar_output_hires"
 grep -E "minimize_cg" "$W/run/$NAME-s2/wrfda.out" | sed -n '1p;$p'
