@@ -5263,7 +5263,14 @@ def run_prepared_tree(
             domain_dirs={int(d.grid_id): d.bundle for d in inputs.domains},
             restored_seconds=(None if restart is None else {
                 int(gid): float(node.clock.elapsed_seconds)
-                for gid, node in nodes.items()}))
+                for gid, node in nodes.items()}),
+            # This leg's stop: a cycle stop at a restart ends it before the horizon.
+            stop_time=exp.start_time + timedelta(seconds=(
+                float(exp.run_seconds) if stop_at_restart_seconds is None
+                else min(float(exp.run_seconds), float(stop_at_restart_seconds)))),
+            feedback=exp.feedback)
+        # Classified first: a dormant nest's windows are never read.
+        radar_heating_hook.classify(nodes)
         radar_heating_hook.validate({int(gid): node.cfg.run for gid, node in nodes.items()})
         radar_heating_hook.attach(model, nodes, steppers)
 

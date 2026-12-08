@@ -351,6 +351,36 @@ def require_classic(path: str | Path, role: str) -> None:
                       "NETCDF_classic=1, or a copy converted to CDF-2 or CDF-5)")
 
 
+def classic_copy(path: str | Path, out: str | Path) -> Path:
+    """``path`` rewritten as a CDF-5 classic file at ``out``, word for word.
+
+    woof's history frames are NetCDF-4 by default (lossless deflate,
+    ``--history-compression``), which the classic writer cannot patch.
+    The NetCDF-4 classic model holds only classic types, so every
+    dimension, attribute and stored word carries over unchanged; CDF-5
+    because a 256-level frame passes CDF-2's per-variable limit.  A file
+    already classic is not copied (``path`` is returned).
+    """
+    import netCDF4
+
+    path, out = Path(path), Path(out)
+    if file_format(path) in CLASSIC_FORMATS:
+        return path
+    with netCDF4.Dataset(path) as src, netCDF4.Dataset(out, "w", format="NETCDF3_64BIT_DATA") as dst:
+        src.set_auto_maskandscale(False)
+        dst.set_fill_off()
+        dst.setncatts({k: src.getncattr(k) for k in src.ncattrs()})
+        for name, dim in src.dimensions.items():
+            dst.createDimension(name, None if dim.isunlimited() else len(dim))
+        for name, var in src.variables.items():
+            target = dst.createVariable(name, var.dtype, var.dimensions)
+            target.set_auto_maskandscale(False)
+            target.setncatts({k: var.getncattr(k) for k in var.ncattrs()})
+        for name, var in src.variables.items():
+            dst.variables[name][...] = var[...]
+    return out
+
+
 def grid_fingerprint(path: str | Path) -> dict[str, Any]:
     """The run grid a WRF-form file is on: sizes, projection, geolocation, vertical coordinate."""
 

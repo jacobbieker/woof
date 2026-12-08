@@ -2487,6 +2487,11 @@ def execute_experiment(
             validators[grid_id] = health_validator_for_domain(model, node)
             validators[grid_id].require_healthy(
                 phase=f"delayed-start.d{grid_id:02d}")
+        # A forcing route holding this nest for its opening (the tree's
+        # [radar_heating] for a nest opened at the run's first boundary)
+        # builds from the state the activation just made.
+        from woof.da.forecast_heating import activate_opened_nest
+        activate_opened_nest(model, node)
 
     #: Host wall each domain's STEP ops have taken since the run began,
     #: summed per grid.  Forwarded on every period commit so a reader can

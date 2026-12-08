@@ -528,6 +528,7 @@ def _tree_root(tmp_path):
 
 
 def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
+    from dataclasses import replace as _replace
     from datetime import timedelta
 
     domains = _tree_root(tmp_path)
@@ -535,8 +536,19 @@ def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
     heating = RadarHeatingConfig(windows=str(windows), window_minutes=15.0,
                                  active_minutes=15.0, anchor="restart")
     (windows / "d01").mkdir(parents=True)
-    with pytest.raises(fh.ForecastHeatingRefused, match=r"\['d02'\]"):
-        fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains)
+    cfgs0 = {gid: SimpleNamespace(nz=fh.grid_for_prepared(r).nz, ny=fh.grid_for_prepared(r).ny,
+                                  nx=fh.grid_for_prepared(r).nx) for gid, r in domains.items()}
+    live = {gid: SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs0[gid], grid_id=gid))
+            for gid in domains}
+    # a running domain without windows is refused, by name
+    with pytest.raises(fh.ForecastHeatingRefused, match="none for d02"):
+        fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains).classify(live)
+    # ... but a nest dormant for the whole run needs none
+    stop0 = START + timedelta(hours=1)
+    asleep = fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains, stop_time=stop0)
+    asleep.classify({1: live[1], 2: SimpleNamespace(state=object(), _started=False, cfg=SimpleNamespace(
+        run=cfgs0[2], grid_id=2, start_time=stop0))})
+    assert list(asleep.hooks) == [1] and "d02" in asleep.receipt()["unheated"]
     restored = {1: 1800.0, 2: 1800.0}
     for gid, root in domains.items():
         grid = fh.grid_for_prepared(root)
@@ -548,21 +560,77 @@ def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
                                  nx=fh.grid_for_prepared(r).nx) for gid, r in domains.items()}
     tree.validate(cfgs)
     assert {gid: len(h.windows) for gid, h in tree.hooks.items()} == {1: 1, 2: 1}
+    # a dormant nest's dNN that is there but empty is never read: the runner
+    # classifies (idempotent) before it validates
+    import shutil
+    sparse = tmp_path / "sparse"
+    shutil.copytree(windows / "d01", sparse / "d01")
+    (sparse / "d02").mkdir()
+    stop1 = START + timedelta(hours=1)
+    sleeper = SimpleNamespace(state=object(), _started=False,
+                              cfg=SimpleNamespace(run=cfgs[2], grid_id=2, start_time=stop1))
+    runner = SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs[1], grid_id=1))
+
+    def sparse_tree():
+        return fh.TreeForecastHeating(
+            _replace(heating, windows=str(sparse)), start_time=START, domain_dirs=domains,
+            restored_seconds=restored, stop_time=stop1)
+    with pytest.raises(radar_tten.RadarTtenError):
+        sparse_tree().validate(cfgs)
+    classified = sparse_tree()
+    classified.classify({1: runner, 2: sleeper})
+    classified.classify({1: runner, 2: sleeper})
+    classified.validate(cfgs)
+    assert list(classified.hooks) == [1] and "d02" in classified.receipt()["unheated"]
     # a domain's windows are held to ITS grid: d01's windows under d02 refuse
     swapped = fh.TreeForecastHeating(heating, start_time=START,
                                      domain_dirs={1: domains[2], 2: domains[1]},
                                      restored_seconds=restored)
     with pytest.raises(radar_tten.RadarTtenError, match="not the required grid"):
         swapped.validate({1: cfgs[2], 2: cfgs[1]})
-    # a delayed child is not running at the attach
+    # a domain without a state is refused
     model = SimpleNamespace()
-    with pytest.raises(fh.ForecastHeatingRefused, match="not running"):
-        tree.attach(model, {1: SimpleNamespace(state=object(), cfg=SimpleNamespace(
-            run=cfgs[1], grid_id=1)), 2: SimpleNamespace(state=None)})
-    # ... nor is one holding its startup state before activation replaces it
-    with pytest.raises(fh.ForecastHeatingRefused, match="not running"):
-        tree.attach(model, {1: SimpleNamespace(state=object(), cfg=SimpleNamespace(
-            run=cfgs[1], grid_id=1)), 2: SimpleNamespace(state=object(), _started=False)})
+    root_node = SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs[1], grid_id=1))
+    with pytest.raises(fh.ForecastHeatingRefused, match="has no state"):
+        tree.attach(model, {1: root_node, 2: SimpleNamespace(state=None)})
+
+    def waiting(start):
+        return SimpleNamespace(state=object(), _started=False,
+                               cfg=SimpleNamespace(run=cfgs[2], grid_id=2, start_time=start))
+
+    def fresh(**kw):
+        return fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains,
+                                      restored_seconds=restored, **kw)
+
+    stop = START + timedelta(hours=1)
+    # a delayed child holding its startup state is refused where it feeds back
+    with pytest.raises(fh.ForecastHeatingRefused, match="not running.*feedback = 1"):
+        fresh(stop_time=stop, feedback=1).classify(
+            {1: root_node, 2: waiting(START + timedelta(minutes=30))})
+    # ... and left unheated, by name, in a one-way tree
+    one_way = fresh(stop_time=stop)
+    one_way.classify({1: root_node, 2: waiting(START + timedelta(minutes=30))})
+    assert list(one_way.hooks) == [1]
+    assert "one-way" in one_way.receipt()["unheated"]["d02"]
+    # a nest dormant for the whole run is not heated whatever the feedback
+    dormant = fresh(stop_time=stop, feedback=1)
+    dormant.classify({1: root_node, 2: waiting(stop)})
+    assert list(dormant.hooks) == [1]
+    assert dormant.receipt()["unheated"]["d02"].startswith("dormant")
+    # a nest opening at this run's first boundary (its start was the previous
+    # leg's stop) is attached as it opens, from the state its activation made
+    opening = waiting(START + timedelta(minutes=30))
+    opening.clock = SimpleNamespace(ticks=7, spec=SimpleNamespace(start_ticks=7))
+    pending = fresh(stop_time=stop, feedback=1)
+    attached = []
+    for gid, hook in pending.hooks.items():
+        hook.attach = lambda m, node, steppers=None, gid=gid: attached.append(gid)
+    pending.attach(model, {1: root_node, 2: opening})
+    assert attached == [1] and pending.pending == {2}
+    assert getattr(model, fh.ROUTE_ATTRIBUTE) is pending
+    pending.activate(model, opening)
+    assert attached == [1, 2] and not pending.pending
+    assert getattr(model, fh.ROUTE_ATTRIBUTE) is pending and "unheated" not in pending.receipt()
     with pytest.raises(fh.ForecastHeatingRefused, match="moving nest"):
         fh.TreeForecastHeating.refuse_unsupported(
             SimpleNamespace(relocation=SimpleNamespace(enabled=True)))

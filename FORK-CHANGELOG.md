@@ -7,6 +7,26 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Nested analysis cycles without driver workarounds:
+  - History frames carry the vertical-coordinate and base-state words
+    (`DNW`, `RDNW`, `DN`, `RDN`, `FNM`, `FNP`, `C1H`..`C4F`, `P00`, `T00`,
+    `TLP`, `TISO`, `TLP_STRAT`, `P_STRAT`) on every route, not only for a
+    domain read from a WRF file (whose own words still win). `woof var`
+    can analyse a GRIB-prepared domain's history directly.
+  - `woof var` takes compressed (NetCDF-4) history as its first guess and
+    writes the bundle from a word-for-word CDF-5 copy.
+  - A nest whose `start_time` is at or after the run's stop is dormant
+    (checkpointed `NOT_STARTED`) instead of refused, so short restart legs
+    keep one tree and a late nest starts in the leg that holds its start.
+    A nest whose start is a run's stop is no longer opened at that stop
+    (as in WRF): it is checkpointed `NOT_STARTED` and the next leg opens it
+    from the restored, analysed parent. A restart of a not-yet-started nest
+    no longer refuses its empty tslist record.
+  - `[radar_heating]` on a tree leaves a dormant nest, and a delayed child
+    of a one-way tree starting mid-leg, unheated and named under `unheated`
+    in its receipt (refused only where feedback = 1 would overwrite a heated
+    parent); a nest opened at a leg's first boundary is heated from its
+    opening, and a dormant nest needs no windows.
 - Lightning and IR cloud analysis for storm-resolving cycles
   (experimental, uncalibrated; docs/lightning-da.md):
   - `woof obs lightning` grids MTG LI flashes or a flash CSV.

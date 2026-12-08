@@ -1256,6 +1256,17 @@ def test_rejects_delayed_start_between_parent_steps_with_exact_ratio(
         load_experiment(path)
 
 
+def test_a_nest_starting_at_or_after_the_stop_is_dormant(tmp_path, capsys):
+    """A cycle of short restart legs keeps one tree: a nest born after a
+    leg's stop is carried NOT_STARTED, not refused; one before the start is
+    still refused."""
+    exp = load_experiment(_write(tmp_path, d02="start_time = 1974-04-03T13:00:00"))
+    assert exp.domains[1].start_time == datetime(1974, 4, 3, 13)
+    assert "stays dormant" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="must lie in the experiment window"):
+        load_experiment(_write(tmp_path, d02="start_time = 1974-04-03T11:00:00"))
+
+
 # ---------------------------------------------------------------------------
 # CLI routing: [[domain]]/[experiment] sniff -> experiment path.
 # ---------------------------------------------------------------------------

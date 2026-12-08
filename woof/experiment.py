@@ -4737,11 +4737,20 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 "represented on Python's microsecond datetime lattice.")
         stop_time = start_time + timedelta(
             microseconds=int(run_microseconds))
-        if domain_start < start_time or domain_start >= stop_time:
+        if domain_start < start_time or (is_root and domain_start >= stop_time):
             raise ValueError(
                 f"start_time = {domain_start.isoformat()} on d{grid_id:02d} "
                 f"of {source} must lie in the experiment window "
                 f"[{start_time.isoformat()}, {stop_time.isoformat()}).")
+        if domain_start >= stop_time:
+            # A nest born after this run's stop is carried, not run: the
+            # tree is built and checkpointed with it NOT_STARTED, so a
+            # cycle of short restart legs keeps one domain tree and the
+            # nest starts in the leg whose window holds its start.
+            warn(f"d{grid_id:02d} of {source} starts at "
+                 f"{domain_start.isoformat()}, at or after this run's stop "
+                 f"{stop_time.isoformat()}: it stays dormant in this run "
+                 "and its checkpoints carry it NOT_STARTED")
         if not is_root:
             parent_start = by_id[parent_id].start_time
             if parent_start is None:
