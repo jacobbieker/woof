@@ -71,6 +71,12 @@ SANCTIONED_BINDER_MODULES = (
     # (Upstream 1.2.0 removed the first-generation local data assimilation;
     # this fork keeps it, so the caller stays.)
     Path("da") / "spread_vts.py",
+    # Adjudicated (4D.6.A4, 2026-12-08): da/var/nlmodel4d.py, the 4D-Var
+    # nonlinear model (woof var --4dvar --nl-model forecast).  It builds one
+    # single-domain forecast the way the prepared single-domain runner does:
+    # the experiment's resolve_clock domain clock, bound once to the state's
+    # attached boundaries before the first step -- no new clock semantics.
+    Path("da") / "var" / "nlmodel4d.py",
 )
 
 

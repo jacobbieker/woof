@@ -17,11 +17,16 @@ Hybrid 3DEnVar is opt-in: ``--ensemble-member`` (members' history files,
 with an ensemble it is WRFDA's FGAT hybrid (one ensemble for every slot), and
 with ``--4denvar`` 4DEnVar (``use_4denvar``: one ensemble per slot,
 ``--fgat-ep-dir`` per slot or the members' records at each slot's time).
-4D-Var is opt-in and experimental (``--4dvar``, WRFDA's ``var4d``): the same
-per-slot files, the first guesses being the nonlinear trajectory, with
-WRFPLUS's identity TL model (``enable_identity``) and one outer loop; outer
-loops and P3a's window model are on the Python door
-(``analyse(var4d=Var4D(...))``).
+4D-Var is opt-in and experimental (``--4dvar``, WRFDA's ``var4d``): one
+``--fgat-obs`` per slot, the first guess at the window's start, its
+boundary file (``--boundary``) and WRFDA's ``namelist.input``
+(``--namelist``).  woof's forecast of the window (the namelist's full
+physics, :mod:`woof.da.var.nlmodel4d`) is the nonlinear trajectory and
+each slot's first guess, P3a's binary64 window with WRFPLUS's simplified
+physics the TL and AD (``--tl window``; ``--tl identity`` is WRFPLUS's
+``enable_identity``), and every outer loop after the first reruns the
+forecast from the analysis (``--max-ext-its``, WRFDA's ``da_nl_model``).
+``--fgat-first-guess`` per slot keeps the file trajectory for the slots.
 """
 
 from __future__ import annotations
@@ -52,7 +57,8 @@ def register_cli(subparsers):
     p.add_argument("--tier", choices=TIERS, default="reference",
                    help="reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot "
                         "product; production: GPU binary32")
-    p.add_argument("--ntmax", type=positive_int, default=50, help="inner iterations per outer loop (WRFDA ntmax; default 50)")
+    p.add_argument("--ntmax", type=_ntmax, default=50,
+                   help="inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's")
     p.add_argument("--eps", type=positive_float, default=0.01,
                    help="gradient reduction target (WRFDA eps; default 0.01)")
     p.add_argument("--max-ext-its", type=positive_int, default=1, help="outer loops (WRFDA max_ext_its; default 1)")
@@ -123,9 +129,35 @@ def register_cli(subparsers):
                         "analysis-time background")
     v = p.add_argument_group("4D-Var (opt-in, experimental; WRFDA var4d)")
     v.add_argument("--4dvar", dest="var4d", action="store_true",
-                   help="4D-Var over the --fgat-obs/--fgat-first-guess slots: the first guesses are the nonlinear "
-                        "trajectory (WRFDA's nl_d01 states), --first-guess its start; WRFPLUS's identity TL "
-                        "model (enable_identity), one outer loop")
+                   help="4D-Var over the --fgat-obs slots from --first-guess (the window's start): woof's forecast "
+                        "of the window (--namelist's physics, --boundary's tables) is the nonlinear trajectory "
+                        "and each slot's first guess (WRFDA's nl_d01 states); --max-ext-its reruns it from each "
+                        "loop's analysis (da_nl_model)")
+    v.add_argument("--tl", choices=("window", "identity"), default="window",
+                   help="the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about "
+                        "the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, "
+                        "FGAT-like).  window runs on the host or CUDA backend, not Metal")
+    v.add_argument("--trajectory", choices=("forecast", "fgat"), default=None,
+                   help="loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the "
+                        "--fgat-first-guess files (default with them); later loops always rerun the forecast")
+    v.add_argument("--nl-model", choices=("forecast", "window"), default="forecast",
+                   help="the nonlinear model: woof's forecast with the namelist's physics (forecast, default: "
+                        "WRFPLUS's wrf_run), or the TL window's own binary64 run with WRFPLUS's simplified physics "
+                        "(window; needs --tl window; runs WRFDA's adiabatic diff_opt 0 lane, which the forecast "
+                        "refuses)")
+    v.add_argument("--boundary", type=Path, default=None,
+                   help="the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: "
+                        "real.exe's or woof's own WRF export); needed by the forecast")
+    v.add_argument("--namelist", type=Path, default=None,
+                   help="WRFDA's namelist.input (its &time_control, &domains, &physics, &dynamics, &bdy_control "
+                        "drive the forecast; the &wrfvar groups are ignored); needed by the forecast")
+    v.add_argument("--scheme", action="append", default=[], metavar="KEY=VALUE",
+                   help="a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, "
+                        "...); repeat for several")
+    v.add_argument("--work", type=Path, default=None,
+                   help="keep the forecast's prepared cases here (default: a temporary directory, removed)")
+    v.add_argument("--wrfvar-output", type=Path, default=None,
+                   help="also write the analysis at the window's start as a WRF file (WRFDA's wrfvar_output)")
     v.add_argument("--var4d-bin", type=positive_int, default=None,
                    help="WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window "
                         "and be divisible by the time step")
@@ -175,6 +207,11 @@ def main(args) -> int:
     if Path(args.out).exists():
         print(f"var: --out {args.out} exists; name a new bundle directory", file=sys.stderr)
         return 2
+    if isinstance(args.ntmax, list) and len(args.ntmax) != args.max_ext_its:
+        # minimise reads one count per outer loop (WRFDA's ntmax(max_ext_its))
+        print(f"var: --ntmax gives {len(args.ntmax)} counts for {args.max_ext_its} outer loop(s) "
+              "(--max-ext-its); give one count, or one per loop", file=sys.stderr)
+        return 2
 
     def write(line: str) -> None:
         print(line, flush=True)
@@ -186,7 +223,8 @@ def main(args) -> int:
         return 2
     rad_kw = _radiance_kwargs(args) if args.radiance_scene else {}
     try:
-        fgat_kw, fgat_recipe = _fgat_kwargs(args, time_window=var4d_kw.get("time_window"))
+        fgat_kw, fgat_recipe = _fgat_kwargs(args, time_window=var4d_kw.get("time_window"),
+                                            slot_times=(var4d_kw.get("_forecast") or {}).get("slot_times"))
         hyb_kw, hyb_recipe = _hybrid_kwargs(args, slots=fgat_kw.get("fgat"))
         lt_kw, lt_recipe = _lightning_kwargs(args, fgat=bool(fgat_kw))
     except ValueError as exc:
@@ -197,10 +235,27 @@ def main(args) -> int:
     rad_kw.update(var4d_kw)
     rad_kw.update(lt_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
-    result = analyse(args.be, obs, args.first_guess, tier=args.tier, ntmax=args.ntmax, eps=args.eps,
-                     max_ext_its=args.max_ext_its, orthonorm_gradient=args.orthonorm_gradient,
-                     check_rh=args.check_rh, window_minutes=args.window_minutes,
-                     landuse_table=args.landuse_table, write=write, **rad_kw)
+    plan = rad_kw.pop("_forecast", None)
+    work = None
+    if plan is not None:
+        import tempfile
+
+        work = Path(args.work) if args.work is not None else Path(tempfile.mkdtemp(prefix="woof-var4d-"))
+    try:
+        try:
+            if plan is not None:
+                _var4d_forecast(args, plan, rad_kw, work, write)
+        except (ValueError, NotImplementedError) as exc:
+            print(f"var: {exc}", file=sys.stderr)
+            return 2
+        result = analyse(args.be, obs, args.first_guess, tier=args.tier, ntmax=args.ntmax, eps=args.eps,
+                         max_ext_its=args.max_ext_its, orthonorm_gradient=args.orthonorm_gradient,
+                         check_rh=args.check_rh, window_minutes=args.window_minutes,
+                         landuse_table=args.landuse_table, write=write, **rad_kw)
+    finally:
+        if work is not None and args.work is None:
+            import shutil
+            shutil.rmtree(work, ignore_errors=True)
     if rad_kw.get("varbc") is not None and args.varbc_out is not None:
         rad_kw["varbc"].write(args.varbc_out)
     if args.log is not None:
@@ -215,7 +270,11 @@ def main(args) -> int:
         notes["var"]["fgat"] = fgat_recipe
     if var4d_recipe:
         recipe["var4d"] = var4d_recipe
-        notes["var"]["var4d"] = var4d_recipe
+        # each outer loop's J, as WRFDA's da_minimise_cg logs it (not digested: results, not settings)
+        loops = [{"it": r.it, "iterations": r.iterations, "j_start": r.j[0] if r.j else None,
+                  "j_final": r.j_final, "grad_start": r.g[0] if r.g else None, "grad_final": r.g_final}
+                 for r in result.cg]
+        notes["var"]["var4d"] = {**var4d_recipe, "outer_loops": loops}
     if lt_recipe:
         recipe["lightning"] = lt_recipe
         notes["var"]["lightning"] = result.lightning
@@ -226,6 +285,11 @@ def main(args) -> int:
     bundle, _ = write_bundle(args.out, args.first_guess, result.wrf, recipe=recipe,
                              grid_id=args.grid_id or Path(args.first_guess).name, ph=args.ph,
                              iau_window_s=args.iau_window_s, notes=notes, increment_out=args.increment)
+    # after the bundle and log: a failed write loses neither
+    if args.wrfvar_output is not None:
+        from woof.da.var.analysis import write_analysis_file
+
+        write_analysis_file(args.first_guess, result.wrf, args.wrfvar_output)
     print(f"var: {result.nobs} observations, {sum(r.iterations for r in result.cg)} iterations, "
           f"minimise {result.timings['minimise_s']:.1f} s; bundle {args.out}")
     print(json.dumps({"bundle": str(args.out), "valid_time": bundle.manifest.get("valid_time")}))
@@ -253,11 +317,14 @@ def _sha256(path) -> str:
     return h.hexdigest()
 
 
-def _fgat_kwargs(args, time_window: tuple[str, str] | None = None) -> tuple[dict, dict | None]:
+def _fgat_kwargs(args, time_window: tuple[str, str] | None = None,
+                 slot_times: list | None = None) -> tuple[dict, dict | None]:
     """``analyse``'s ``fgat`` from --fgat-obs/--fgat-first-guess, and the recipe entry
     (each slot's file names and sha256).  ``({}, None)`` for 3D-Var; every
     refusal is a ValueError the door prints as ``var: ...``.  ``time_window``
-    (4D-Var's) replaces the window around the first guess."""
+    (4D-Var's) replaces the window around the first guess.  ``slot_times``
+    (4D-Var on the forecast's trajectory): the slots' times, their first
+    guesses the forecast's (``fgat`` None until it has run)."""
     import types
 
     obs, fgs = list(args.fgat_obs), list(args.fgat_first_guess)
@@ -267,9 +334,11 @@ def _fgat_kwargs(args, time_window: tuple[str, str] | None = None) -> tuple[dict
         return {}, None
     if args.obs is not None:
         raise ValueError("give --obs or --fgat-obs, not both")
-    if not obs or not fgs:
+    if slot_times is not None and not fgs:
+        fgs = None
+    elif not obs or not fgs:
         raise ValueError("FGAT needs --fgat-obs and --fgat-first-guess for every time slot")
-    for flag, paths in (("--fgat-obs", obs), ("--fgat-first-guess", fgs)):
+    for flag, paths in (("--fgat-obs", obs), ("--fgat-first-guess", fgs or [])):
         for path in paths:
             if not Path(path).is_file():
                 raise ValueError(f"{flag} {path} is not a file")
@@ -282,14 +351,16 @@ def _fgat_kwargs(args, time_window: tuple[str, str] | None = None) -> tuple[dict
     if time_window is not None:
         window.update(time_window_min=time_window[0], time_window_max=time_window[1])
     try:
-        fm.check_fgat(len(obs), [fm.first_guess_time(f) for f in fgs], time_window_min=window["time_window_min"],
+        times = slot_times if fgs is None else [fm.first_guess_time(f) for f in fgs]
+        fm.check_fgat(len(obs), times, time_window_min=window["time_window_min"],
                       time_window_max=window["time_window_max"],
                       max_ext_its=1 if time_window is not None else args.max_ext_its,
                       analysis_date=window["analysis_date"])
     except NotImplementedError as exc:
         raise ValueError(str(exc)) from None
     recipe = {"obs": [{"name": Path(p).name, "sha256": _sha256(p)} for p in obs],
-              "first_guesses": [{"name": Path(p).name, "sha256": _sha256(p)} for p in fgs]}
+              "first_guesses": "forecast" if fgs is None else [{"name": Path(p).name, "sha256": _sha256(p)}
+                                                              for p in fgs]}
     return {"fgat": fgs}, recipe
 
 
@@ -415,7 +486,42 @@ def lightning_obs_main(args) -> int:
 #: 4D-Var flags that mean nothing without --4dvar (flag, attribute, default).
 _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step", None),
                 ("--time-window-min", "time_window_min", None), ("--time-window-max", "time_window_max", None),
-                ("--var4d-press", "var4d_press", "wrfda"), ("--var4d-ph", "var4d_ph", "zero"))
+                ("--var4d-press", "var4d_press", "wrfda"), ("--var4d-ph", "var4d_ph", "zero"),
+                ("--tl", "tl", "window"), ("--trajectory", "trajectory", None), ("--nl-model", "nl_model", "forecast"),
+                ("--boundary", "boundary", None),
+                ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
+                ("--wrfvar-output", "wrfvar_output", None))
+
+
+def _ntmax(text: str):
+    """--ntmax: one count for every outer loop, or a comma list (WRFDA's per-loop ntmax)."""
+    parts = [positive_int(t) for t in str(text).split(",")]
+    return parts[0] if len(parts) == 1 else parts
+
+
+def _schemes(items) -> dict:
+    out = {}
+    for item in items:
+        key, sep, value = str(item).partition("=")
+        if not sep or not key or not value:
+            raise ValueError(f"--scheme {item!r}: give KEY=VALUE (a scheme generation selector)")
+        out[key.strip()] = value.strip()
+    if out:
+        from woof.wrfinput_door import check_scheme_selectors
+
+        try:
+            check_scheme_selectors(out)
+        except Exception as exc:   # ConfigurationRefused
+            raise ValueError(str(exc)) from None
+    return out
+
+
+def _refuse_metal(what: str) -> None:
+    from woof import backend
+
+    if backend.active() == "mlx":
+        raise ValueError(f"--4dvar {what} on Metal: the 4D-Var window and its trajectory are binary64 and Metal "
+                         "has no binary64; run on the host (WOOF_BACKEND=host) or CUDA backend")
 
 
 def _var4d_kwargs(args) -> tuple[dict, dict | None]:
@@ -425,8 +531,11 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     prints as ``var: ...``: WRFDA's options that are not ported, by their
     namelist names (``var4d_lbc``, ``jcdfi_use``, ``multi_inc``), WRFDA's
     window rules (``check_var4d_bins``), a first guess not at the window's
-    start, and what the door cannot run (outer loops: no nonlinear model to
-    rerun; the device tiers).
+    start, a forecast without its boundary file or namelist, Metal, and the
+    device tiers.  When the forecast runs (``--tl window``, the forecast's
+    trajectory, or outer loops) the kwargs carry its plan under
+    ``_forecast``; :func:`_var4d_forecast` runs it and fills ``var4d.model``,
+    ``var4d.nl_model`` and ``fgat``.
     """
     for flag, name in (("--var4d-lbc", "var4d_lbc"), ("--jcdfi-use", "jcdfi_use")):
         if getattr(args, name):
@@ -441,14 +550,15 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         if given:
             raise ValueError(f"{', '.join(given)} need --4dvar")
         return {}, None
-    if not args.fgat_obs or not args.fgat_first_guess:
-        raise ValueError("--4dvar needs the trajectory: one --fgat-obs and one --fgat-first-guess per time slot "
-                         "(WRFDA's obNN.ascii and the nonlinear run's state at each slot time)")
-    if args.max_ext_its > 1:
-        raise ValueError(f"--4dvar with --max-ext-its {args.max_ext_its}: each outer loop reruns the nonlinear "
-                         "model from the updated analysis (WRFDA's da_nl_model), and the woof var door has no "
-                         "model to rerun; outer loops are on the Python door "
-                         "(analyse(var4d=Var4D(nl_model=...), max_ext_its=...))")
+    if not args.fgat_obs:
+        raise ValueError("--4dvar needs the observations per time slot: one --fgat-obs per slot (WRFDA's "
+                         "obNN.ascii), the first at the window's start")
+    trajectory = args.trajectory or ("fgat" if args.fgat_first_guess else "forecast")
+    if trajectory == "fgat" and not args.fgat_first_guess:
+        raise ValueError("--trajectory fgat needs one --fgat-first-guess per slot (the nonlinear run's states)")
+    if trajectory == "forecast" and args.fgat_first_guess:
+        raise ValueError("--trajectory forecast: the slots' first guesses are the forecast's; drop "
+                         "--fgat-first-guess (or use --trajectory fgat)")
     if args.tier != "reference":
         raise ValueError(f"--4dvar with --tier {args.tier}: the 4D-Var observation term runs on the host in binary64 "
                          "and has no device tier; use --tier reference")
@@ -464,19 +574,94 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
             raise ValueError(f"{flag} {path} is not a file")
     fg_time = fm.first_guess_time(args.first_guess)
     tmin = args.time_window_min or fg_time
-    tmax = args.time_window_max or fm.first_guess_time(args.fgat_first_guess[-1])
-    for flag, stamp in (("--time-window-min", tmin), ("--time-window-max", tmax)):
-        _check_stamp(flag, stamp)
+    _check_stamp("--time-window-min", tmin)
+    if args.time_window_max:
+        tmax = args.time_window_max
+    elif args.fgat_first_guess:
+        tmax = fm.first_guess_time(args.fgat_first_guess[-1])
+    elif args.var4d_bin is not None:
+        import datetime as dt
+
+        t = dt.datetime.strptime(tmin[:19], "%Y-%m-%d_%H:%M:%S")
+        tmax = (t + dt.timedelta(seconds=args.var4d_bin * (len(args.fgat_obs) - 1))).strftime("%Y-%m-%d_%H:%M:%S")
+    else:
+        raise ValueError("--4dvar on the forecast's trajectory: give --time-window-max or --var4d-bin (the slots' "
+                         "times; WRFDA's time_window_max and var4d_bin)")
+    _check_stamp("--time-window-max", tmax)
     if tmin[:16] != fg_time[:16]:
         raise ValueError(f"--4dvar: --first-guess is at {fg_time}, not at the window's start {tmin[:19]} (WRFDA's "
                          "4D-Var analysis is at time_window_min: the TL model starts from it)")
     time_step = args.time_step if args.time_step is not None else _dt_attribute(args.first_guess)
-    bins = check_var4d_bins(tmin, tmax, len(args.fgat_first_guess), var4d_bin=args.var4d_bin, time_step=time_step)
+    bins = check_var4d_bins(tmin, tmax, len(args.fgat_obs), var4d_bin=args.var4d_bin, time_step=time_step)
+    if args.nl_model == "window" and args.tl != "window":
+        raise ValueError("--nl-model window runs the TL window's own base: it needs --tl window")
+    forecast = args.tl == "window" or trajectory == "forecast" or args.max_ext_its > 1
+    plan = None
+    if forecast:
+        need = [f for f, v in (("--boundary", args.boundary), ("--namelist", args.namelist)) if v is None]
+        if need:
+            raise ValueError(f"--4dvar needs {' and '.join(need)}: woof's forecast of the window is the nonlinear "
+                             "model (the trajectory"
+                             + (", every outer loop's rerun" if args.max_ext_its > 1 else "")
+                             + (", the TL/AD's base" if args.tl == "window" else "") + ")")
+        for flag, path in (("--boundary", args.boundary), ("--namelist", args.namelist)):
+            if not Path(path).is_file():
+                raise ValueError(f"{flag} {path} is not a file")
+        _refuse_metal("with the forecast (--tl window, the forecast's trajectory or outer loops)")
+        if args.tl == "window":
+            from woof import wrf_exact
+
+            if not wrf_exact.DIAGNOSTICS_ENABLED:
+                # the window is P3a's port of WRF's strict-order step: it reads the forecast's
+                # p_perturbation, which woof keeps only in strict mode (woof/grad/wrfplus/model.py)
+                raise ValueError("--tl window linearises about WRF's strict-order step: run with "
+                                 "GPUWM_WRF_EXACT=1 (and WOOF_WRF_EXACT_DIAGNOSTICS not 0)")
+        import datetime as dt
+
+        t0 = dt.datetime.strptime(tmin[:19], "%Y-%m-%d_%H:%M:%S")
+        plan = {"trajectory": trajectory, "schemes": _schemes(args.scheme),
+                "steps_per_slot": bins["var4d_bin"] // time_step,
+                "slot_times": ([(t0 + dt.timedelta(seconds=n * bins["var4d_bin"])).strftime("%Y-%m-%d_%H:%M:%S")
+                                for n in range(bins["num_fgat_time"])] if trajectory == "forecast" else None)}
+    elif args.scheme:
+        raise ValueError("--scheme selects the forecast's generations; this run has no forecast")
     var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step)
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
-              "num_fgat_time": bins["num_fgat_time"], "model": "identity", "press": args.var4d_press,
+              "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
-    return {"var4d": var4d, "time_window": (tmin[:19], tmax[:19])}, recipe
+    if forecast:
+        recipe.update(trajectory=trajectory, nonlinear_model=args.nl_model,
+                      boundary={"name": Path(args.boundary).name, "sha256": _sha256(args.boundary)},
+                      namelist={"name": Path(args.namelist).name, "sha256": _sha256(args.namelist)})
+        if plan["schemes"]:
+            recipe["schemes"] = plan["schemes"]
+    kw = {"var4d": var4d, "time_window": (tmin[:19], tmax[:19])}
+    if plan is not None:
+        kw["_forecast"] = plan
+    return kw, recipe
+
+
+def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
+    """Run loop 1's forecast (:class:`woof.da.var.nlmodel4d.ForecastModel`)
+    and fill ``kw`` (``analyse``'s): ``var4d.model`` (the window, or the
+    identity), ``var4d.nl_model`` (outer loops) and ``fgat`` (the forecast's
+    slots, unless --fgat-first-guess gives them)."""
+    from woof.da.var.fourd import IdentityModel
+    from woof.da.var.nlmodel4d import ForecastModel
+
+    var4d = kw["var4d"]
+    model = ForecastModel(args.first_guess, args.boundary, Path(args.namelist).read_text(), work,
+                          nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
+                          time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
+                          scheme_selectors=plan["schemes"], write=write)
+    if args.tl == "window" or plan["trajectory"] == "forecast":
+        first = model.first()
+        if plan["trajectory"] == "forecast":
+            kw["fgat"] = list(first.slots)
+        del first
+    var4d.model = model.window_model() if args.tl == "window" else IdentityModel()
+    if args.max_ext_its > 1:
+        var4d.nl_model = model.nl_model
 
 
 def _check_stamp(flag: str, stamp: str) -> None:

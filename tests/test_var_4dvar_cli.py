@@ -77,7 +77,7 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
     from woof.var_cli import _var4d_kwargs
 
     obs, fgs = _files(tmp_path)
-    kw, recipe = _var4d_kwargs(build_parser().parse_args(_argv(tmp_path, obs, fgs, "--4dvar")))
+    kw, recipe = _var4d_kwargs(build_parser().parse_args(_argv(tmp_path, obs, fgs, "--4dvar", "--tl", "identity")))
     v = kw["var4d"]
     assert kw["time_window"] == W
     assert (v.var4d_bin, v.time_step, v.press, v.ph, v.nl_model) == (3600, 360, "wrfda", "zero", None)
@@ -85,7 +85,8 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
     assert recipe == {"time_window": list(W), "var4d_bin": 3600, "time_step": 360, "num_fgat_time": 7,
                       "model": "identity", "press": "wrfda", "ph": "zero"}
     kw, recipe = _var4d_kwargs(build_parser().parse_args(_argv(
-        tmp_path, obs, fgs, "--4dvar", "--var4d-bin", "3600", "--time-step", "300", "--var4d-press", "dnw",
+        tmp_path, obs, fgs, "--4dvar", "--tl", "identity", "--var4d-bin", "3600", "--time-step", "300",
+        "--var4d-press", "dnw",
         "--var4d-ph", "hydrostatic", "--time-window-max", W[1])))
     assert (kw["var4d"].time_step, kw["var4d"].press, kw["var4d"].ph) == (300, "dnw", "hydrostatic")
 
@@ -102,7 +103,13 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
     (("--4dvar", "--var4d-bin", "1800"), "makes 13 slots"),
     (("--4dvar", "--time-window-min", "2008-02-05_11:00:00"), "not at the window's start"),
     (("--4dvar", "--time-window-max", "2008-02-05 18"), "not YYYY-MM-DD_hh:mm:ss"),
-    (("--4dvar", "--max-ext-its", "2"), "no model to rerun"),
+    (("--4dvar", "--max-ext-its", "2"), "--4dvar needs --boundary and --namelist"),
+    (("--4dvar",), "--4dvar needs --boundary and --namelist"),
+    (("--4dvar", "--tl", "identity", "--nl-model", "window"), "--nl-model window"),
+    (("--4dvar", "--trajectory", "forecast"), "drop --fgat-first-guess"),
+    (("--tl", "identity"), "--tl need --4dvar"),
+    (("--wrfvar-output", "x.nc"), "--wrfvar-output need --4dvar"),
+    (("--4dvar", "--tl", "identity", "--scheme", "mu_relax_generation=wrf_471"), "this run has no forecast"),
     (("--4dvar", "--tier", "oracle"), "use --tier reference"),
 ])
 def test_door_refuses_by_name_before_reading_fields(tmp_path, capsys, extra, match):
@@ -121,11 +128,131 @@ def test_door_refusals_that_need_other_inputs(tmp_path, capsys):
     assert "give --time-step" in capsys.readouterr().err
     obs, fgs = _files(tmp_path)
     assert main(_argv(tmp_path, [], [], "--4dvar", "--obs", str(obs[0]), first=fgs[0])) == 2
-    assert "--4dvar needs the trajectory" in capsys.readouterr().err
+    assert "--4dvar needs the observations per time slot" in capsys.readouterr().err
     # the analysis at the window's start: a mid-window --first-guess is refused
     assert main(_argv(tmp_path, obs, fgs, "--4dvar", "--time-window-min", "2008-02-05_12:00:00",
                       first=fgs[3])) == 2
     assert "not at the window's start" in capsys.readouterr().err
+
+
+def _forecast_argv(tmp_path, obs, *extra, first):
+    (tmp_path / "wrfbdy_d01").write_bytes(b"")
+    (tmp_path / "namelist.input").write_text("&domains\n time_step = 360,\n/\n")
+    argv = ["var", "--be", str(tmp_path / "be.dat"), "--first-guess", str(first), "--out", str(tmp_path / "out"),
+            "--4dvar", "--boundary", str(tmp_path / "wrfbdy_d01"), "--namelist", str(tmp_path / "namelist.input"),
+            *extra]
+    for o in obs:
+        argv += ["--fgat-obs", str(o)]
+    return argv
+
+
+def test_forecast_plan_and_its_refusals(tmp_path, capsys, monkeypatch):
+    """The forecast's trajectory (no --fgat-first-guess): the slots' times from the bin, the
+    forecast's plan, and what it refuses (no window end, Metal) before anything runs."""
+    from woof import backend
+    from woof.var_cli import _var4d_kwargs
+
+    from woof import wrf_exact
+
+    monkeypatch.setattr(backend, "active", lambda: "host")
+    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", True)
+    obs, fgs = _files(tmp_path)
+    assert main(_forecast_argv(tmp_path, obs, first=fgs[0])) == 2
+    assert "give --time-window-max or --var4d-bin" in capsys.readouterr().err
+    kw, recipe = _var4d_kwargs(build_parser().parse_args(_forecast_argv(
+        tmp_path, obs, "--var4d-bin", "3600", "--max-ext-its", "2", "--scheme", "mu_relax_generation=wrf_471",
+        first=fgs[0])))
+    plan = kw["_forecast"]
+    assert kw["time_window"] == W
+    assert plan["trajectory"] == "forecast" and plan["steps_per_slot"] == 10
+    assert plan["schemes"] == {"mu_relax_generation": "wrf_471"}
+    assert plan["slot_times"] == [f"2008-02-05_{12 + n}:00:00" for n in range(7)]
+    assert recipe["model"] == "window" and recipe["nonlinear_model"] == "forecast"
+    assert recipe["boundary"]["name"] == "wrfbdy_d01" and len(recipe["namelist"]["sha256"]) == 64
+    # the FGAT files stay the slots with --trajectory fgat; the forecast is the TL's base
+    kw, _ = _var4d_kwargs(build_parser().parse_args(_forecast_argv(
+        tmp_path, obs, *[a for f in fgs for a in ("--fgat-first-guess", str(f))], first=fgs[0])))
+    assert kw["_forecast"]["trajectory"] == "fgat" and kw["_forecast"]["slot_times"] is None
+    for extra, match in ((("--scheme", "nope=1"), "not a scheme generation selector"),
+                         (("--scheme", "x"), "give KEY=VALUE")):
+        assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", *extra, first=fgs[0])) == 2
+        assert match in capsys.readouterr().err
+    assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", "--ntmax", "50,75", first=fgs[0])) == 2
+    assert "--ntmax gives 2 counts for 1 outer loop(s)" in capsys.readouterr().err
+    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", False)
+    assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", first=fgs[0])) == 2
+    assert "run with GPUWM_WRF_EXACT=1" in capsys.readouterr().err
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", first=fgs[0])) == 2
+    assert "Metal has no binary64" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
+    """The door's wiring (fakes for the forecast and the analysis): the forecast's slots are
+    ``fgat``, its window model ``var4d.model``, its rerun ``var4d.nl_model`` with outer
+    loops; the analysis is written as WRFDA's wrfvar_output and the bundle's notes carry
+    each loop's J; the temporary work directory is removed."""
+    import types
+
+    from woof import backend
+    from woof.da.var import analysis as A
+    from woof.da.var import nlmodel4d as N
+    from woof import wrf_exact
+    from woof.da.var.minimise import CGResult
+
+    monkeypatch.setattr(backend, "active", lambda: "host")
+    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", True)
+    obs, fgs = _files(tmp_path)
+    made = {}
+
+    class FakeModel:
+        def __init__(self, first_guess, boundary, namelist_text, work, **kw):
+            made.update(kw, work=Path(work), namelist=namelist_text)
+            Path(work).mkdir(parents=True, exist_ok=True)
+
+        def first(self):
+            return types.SimpleNamespace(slots=["s%d" % n for n in range(7)], states=None)
+
+        def window_model(self):
+            return "the-window-model"
+
+        def nl_model(self, it, state):
+            return None
+
+    seen = {}
+
+    def fake_analyse(be, obs_, fg, **kw):
+        seen.update(kw, obs=obs_)
+        cg = [CGResult(it=i, xhat=None, j=[10.0 / i, 5.0 / i], g=[2.0, 1.0], iterations=1, j_final=5.0 / i,
+                       g_final=1.0, lines=[f" minimize_cg {i:4d}"]) for i in (1, 2)]
+        return types.SimpleNamespace(cg=cg, wrf={"T": 1}, nobs=3, timings={"minimise_s": 0.0}, radiance=None)
+
+    written = {}
+    monkeypatch.setattr(N, "ForecastModel", FakeModel)
+    monkeypatch.setattr(A, "analyse", fake_analyse)
+    monkeypatch.setattr(A, "write_analysis_file", lambda fg, wrf, out: written.setdefault("wrfvar", Path(out)))
+
+    def fake_bundle(out, fg, wrf, **kw):
+        written["notes"] = kw["notes"]
+        written["recipe"] = kw["recipe"]
+        return types.SimpleNamespace(manifest={"valid_time": "2008-02-05T12:00:00"}), {}
+
+    monkeypatch.setattr(A, "write_bundle", fake_bundle)
+    argv = _forecast_argv(tmp_path, obs, "--var4d-bin", "3600", "--max-ext-its", "2", "--ntmax", "50,75",
+                          "--wrfvar-output", str(tmp_path / "wrfvar_output"), first=fgs[0])
+    assert main(argv) == 0, capsys.readouterr().err
+    assert seen["fgat"] == ["s%d" % n for n in range(7)] and seen["max_ext_its"] == 2
+    assert seen["ntmax"] == [50, 75]
+    v = seen["var4d"]
+    assert v.model == "the-window-model" and v.nl_model.__func__ is FakeModel.nl_model
+    assert (made["nslots"], made["steps_per_slot"], made["time_step"], made["window"], made["nonlinear"]) == (
+        7, 10, 360, True, "forecast")
+    assert written["wrfvar"] == tmp_path / "wrfvar_output"
+    loops = written["notes"]["var"]["var4d"]["outer_loops"]
+    assert [(x["it"], x["j_start"], x["j_final"]) for x in loops] == [(1, 10.0, 5.0), (2, 5.0, 2.5)]
+    assert "outer_loops" not in written["recipe"]["var4d"]
+    assert not made["work"].exists()
 
 
 def test_door_runs_4dvar_on_the_tutorial(tmp_path, capsys):
@@ -142,7 +269,7 @@ def test_door_runs_4dvar_on_the_tutorial(tmp_path, capsys):
     d = Path(d)
     out = tmp_path / "bundle"
     argv = ["var", "--be", str(d / "be.dat"), "--first-guess", str(d / "fg01"), "--out", str(out), "--ntmax", "2",
-            "--4dvar"]
+            "--4dvar", "--tl", "identity"]
     for n in range(1, 8):
         argv += ["--fgat-obs", str(d / f"ob0{n}.ascii"), "--fgat-first-guess", str(d / f"fg0{n}")]
     assert main(argv) == 0
@@ -152,3 +279,129 @@ def test_door_runs_4dvar_on_the_tutorial(tmp_path, capsys):
     v4 = manifest["notes"]["var"]["var4d"]
     assert (v4["var4d_bin"], v4["time_step"], v4["num_fgat_time"], v4["model"]) == (3600, 360, 7, "identity")
     assert manifest["valid_time"].startswith("2008-02-05T12") or "12:00" in manifest["valid_time"]
+
+
+# ------------------------------------------------- the CLI against WRFDA (L1, L0; pb)
+
+STRICT = dict(GPUWM_WRF_EXACT="1", WOOF_WRF_EXACT_DIAGNOSTICS="1", WOOF_WRF_EXACT_ADVECTION="1",
+              GPUWM_WRF_EXACT_DIFFUSION="1", GPUWM_WRF_EXACT_BIGSTEP="1")
+
+
+def _lane_loops(lane: Path) -> int:
+    import re
+
+    m = re.search(r"max_ext_its\s*=\s*(\d+)", (lane / "namelist.input").read_text(), re.I)
+    return int(m.group(1)) if m else 1
+
+
+def _cli_lane(lane: Path, tmp_path: Path, loops: int, *extra) -> dict:
+    """``woof var --4dvar`` on a ``tools/wrfda_oracle/run_4dvar.sh`` run directory, as a
+    child process, from the lane's first guess, boundary file, namelist and per-slot
+    observations only: its CG lines, WRFDA's, and the analysis increment against
+    WRFDA's ``wrfvar_output`` (tests/_var4d_l1.py's measures)."""
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    from tests._var4d_l1 import cg_lines, increment_agreement
+    from woof.da.var.analysis import read_first_guess
+
+    out = tmp_path / "out"
+    argv = [sys.executable, "-m", "woof", "var", "--4dvar", "--be", str(lane / "be.dat"),
+            "--first-guess", str(lane / "fg"), "--boundary", str(lane / "wrfbdy_d01"),
+            "--namelist", str(lane / "namelist.input"), "--out", str(out / "bundle"),
+            "--ntmax", "50" if loops == 1 else ",".join(["50"] + ["75"] * (loops - 1)),
+            "--max-ext-its", str(loops), "--var4d-bin", "3600", "--check-rh", "0",
+            "--log", str(out / "cg.log"), "--wrfvar-output", str(out / "wrfvar_output"),
+            "--increment", str(out / "increment.nc"), "--work", str(tmp_path / "work"), *extra]
+    for n in range(1, 8):
+        argv += ["--fgat-obs", str(lane / f"ob{n:02d}.ascii")]
+    backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND", "cuda")
+    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(root), **STRICT)
+    out.mkdir(parents=True)
+    done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=6 * 3600)
+    assert done.returncode == 0, done.stderr[-4000:]
+    fg = read_first_guess(lane / "fg")
+    manifest = json.loads((out / "bundle" / "manifest.json").read_text())
+    res = {"woof_cg": cg_lines((out / "cg.log").read_text().splitlines()),
+           "wrfda_cg": cg_lines((lane / "wrfda.out").read_text(errors="replace").splitlines()),
+           "final": increment_agreement(fg, read_first_guess(out / "wrfvar_output").fields,
+                                        lane / "wrfvar_output"),
+           "notes": manifest["notes"]["var"]["var4d"], "increment": (out / "increment.nc").is_file()}
+    for it in range(1, loops + 1):   # the gate's numbers, for the record (pytest -s)
+        w = [r for r in res["woof_cg"] if r[0] == it]
+        f = [r for r in res["wrfda_cg"] if r[0] == it]
+        if w and f:
+            print(f"{lane.name} loop {it}: J0 {w[0][2]:.2f}/{f[0][2]:.2f} |g0| {w[0][3]:.2f}/{f[0][3]:.2f} "
+                  f"J {w[-1][2]:.2f}/{f[-1][2]:.2f} lines {len(w)}/{len(f)} (woof/WRFDA)")
+    print(f"{lane.name} increment vs WRFDA: " + ", ".join(
+        f"{k} corr {v['corr']:.4f} rms {v['rms_ratio']:.3f}" for k, v in res["final"].items() if "corr" in v))
+    return res
+
+
+def _check_cg(res: dict, loops: int, j0, g0, jf, slack) -> None:
+    for it in range(1, loops + 1):
+        w = [r for r in res["woof_cg"] if r[0] == it]
+        f = [r for r in res["wrfda_cg"] if r[0] == it]
+        assert w and f, f"loop {it}: no minimize_cg lines"
+        assert w[0][2] == pytest.approx(f[0][2], rel=j0[it - 1])
+        assert w[0][3] == pytest.approx(f[0][3], rel=g0[it - 1])
+        assert w[-1][2] == pytest.approx(f[-1][2], rel=jf[it - 1])
+        assert abs(len(w) - len(f)) <= slack
+    loops_noted = res["notes"]["outer_loops"]
+    assert [x["it"] for x in loops_noted] == list(range(1, loops + 1))
+    assert res["increment"]
+
+
+def test_cli_l1_against_wrfda(tmp_path):
+    """The L1 gate through the door: ``woof var --4dvar --nl-model window`` (the lane's
+    adiabatic ``diff_opt 0``, which woof's forecast refuses, runs on the window's own
+    binary64 model, as tests/_var4d_l1.py) on ``WOOF_WRFDA471_4DVAR_L1_DIR`` with the
+    lane's ``max_ext_its`` (1 or 2), to test_l1_two_outer_loops_against_wrfda's tolerances
+    (test_var_outer4d.L1_*).  ``WOOF_VAR4D_GENERATION`` picks the window's generation
+    (default wrf_471, through ``--scheme``)."""
+    d = os.environ.get("WOOF_WRFDA471_4DVAR_L1_DIR")
+    if not d:
+        pytest.skip("WOOF_WRFDA471_4DVAR_L1_DIR is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host"):
+        pytest.skip("the CLI's L1 gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND)")
+    from test_var_outer4d import L1_G0_RTOL, L1_INC_CORR, L1_ITER_SLACK, L1_J0_RTOL, L1_JF_RTOL
+
+    gen = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
+    lane = Path(d)
+    loops = _lane_loops(lane)
+    res = _cli_lane(lane, tmp_path, loops, "--nl-model", "window", "--scheme", f"mu_relax_generation={gen}",
+                    "--scheme", f"diffusion_generation={gen}")
+    _check_cg(res, loops, L1_J0_RTOL, L1_G0_RTOL, L1_JF_RTOL, L1_ITER_SLACK)
+    for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
+        assert res["final"][k]["corr"] > L1_INC_CORR, (k, res["final"][k])
+        assert abs(res["final"][k]["rms_ratio"] - 1.0) < 0.01, (k, res["final"][k])
+
+
+def test_cli_l0_against_wrfda(tmp_path):
+    """The L0 gate through the door: ``woof var --4dvar`` with woof's full-physics forecast as
+    the nonlinear model and the window (WRFPLUS's simplified physics) as the TL/AD, on
+    ``WOOF_WRFDA471_4DVAR_L0_DIR`` (the tutorial's one loop), to
+    test_l0_tutorial_against_wrfda's tolerances.  Two loops are skipped: loop 2 has no
+    measured tolerances yet, and they wait on the open one-loop final-J drift
+    (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.A4)."""
+    d = os.environ.get("WOOF_WRFDA471_4DVAR_L0_DIR")
+    if not d:
+        pytest.skip("WOOF_WRFDA471_4DVAR_L0_DIR is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host"):
+        pytest.skip("the CLI's L0 gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND)")
+    from test_var_outer4d import (L0_G0_RTOL, L0_INC_CORR, L0_INC_RMS, L0_ITER_SLACK, L0_J0_RTOL, L0_JF_RTOL,
+                                  L0_QV_CORR)
+
+    lane = Path(d)
+    loops = _lane_loops(lane)
+    if loops != 1:
+        pytest.skip("the L0 two-loop gate has no loop-2 tolerances yet; they wait on the open L0 final-J "
+                    "drift (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.A4); docs/var.md records it as pending")
+    res = _cli_lane(lane, tmp_path, loops)
+    _check_cg(res, loops, (L0_J0_RTOL,), (L0_G0_RTOL,), (L0_JF_RTOL,), L0_ITER_SLACK)
+    for k in ("U", "V", "T", "MU", "PH"):
+        assert res["final"][k]["corr"] > L0_INC_CORR, (k, res["final"][k])
+        assert abs(res["final"][k]["rms_ratio"] - 1.0) < L0_INC_RMS, (k, res["final"][k])
+    assert res["final"]["QVAPOR"]["corr"] > L0_QV_CORR, res["final"]["QVAPOR"]
