@@ -39,7 +39,7 @@ from tests._var4d_l1_case import GENERATION, build_window, prepare_case  # noqa:
 from woof.da.var import fourd as f4  # noqa: E402
 from woof.da.var import multi_inc as mi  # noqa: E402
 from woof.da.var import window4d as w4  # noqa: E402
-from woof.da.var.analysis import FirstGuess, analyse, read_first_guess, write_analysis_file  # noqa: E402
+from woof.da.var.analysis import WRF_FIELDS, FirstGuess, _to_file_order, analyse, read_first_guess  # noqa: E402
 
 NSLOTS, VAR4D_BIN = 7, 3600
 WINDOW = ("2008-02-05_12:00:00", "2008-02-05_18:00:00")
@@ -100,6 +100,22 @@ def compare_omb(ours: Path, wrfda: Path) -> dict:
     return out
 
 
+def _write_lores(fg: Path, wrf: dict, out: Path) -> Path:
+    """``fg`` with :data:`WRF_FIELDS` replaced by the analysis's, rounded to the file's type
+    (what da_update_firstguess writes; netCDF4 here, no native bridge)."""
+    import shutil
+
+    import netCDF4
+
+    shutil.copyfile(fg, out)
+    with netCDF4.Dataset(out, "a") as nc:
+        nc.set_auto_maskandscale(False)
+        for k in WRF_FIELDS:
+            v = nc.variables[k]
+            v[0] = _to_file_order(np.asarray(wrf[k], dtype=np.float64)).astype(v.dtype)
+    return out
+
+
 def main(run: Path, work: Path) -> dict:
     prep, s1, s2 = (run.parent / f"{run.name}-{x}" for x in ("prep", "s1", "s2"))
     res, timings = {}, {}
@@ -131,9 +147,10 @@ def main(run: Path, work: Path) -> dict:
     final = {k: r2.wrf[k] for k in ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC", "P") if k in r2.wrf}
     res["stage2"] = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log), "nobs": r2.nobs,
                      "increment": increment_agreement(fg2, final, s2 / "wrfvar_output")}
+    print("PARTIAL " + json.dumps(res), flush=True)
     # stage 3: woof's analysis onto the high-resolution grid
     t = time.perf_counter()
-    an = write_analysis_file(fg2, r2.wrf, work / "wrfvar_output_lores")
+    an = _write_lores(s2 / "fg", r2.wrf, work / "wrfvar_output_lores")
     hires = mi.bilin(prep / "fg_lores", an, prep / "fg_hires", work / "wrfvar_output_hires", 3, missing="wrfda")
     timings["stage3_s"] = time.perf_counter() - t
     fgh = read_first_guess(prep / "fg_hires")
