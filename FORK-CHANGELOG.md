@@ -7,6 +7,21 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` runs WRFDA's multi-incremental 4D-Var (`--multi-inc 1|2`,
+  `--omb-dir`; Python `analyse(multi_inc=..., omb_dir=...)` and
+  `woof.da.var.multi_inc`): stage 1 writes each slot's full-resolution
+  innovations as WRFDA's `gts_omb` files, stage 2 minimises on a thinned grid
+  with them, and `thin`/`bdy`/`bilin` (word for word against `da_thin`,
+  `da_bdy`, `da_bilin`) make the low-resolution inputs and carry the
+  increment back. Against WRFDA 4.7.1 on the cropped tutorial (88x58 thinned
+  to 30x20, lane L1): stage 1's files hold the same reports with slot 1's O-B
+  to 5e-12; stage 2's J0 is within 5.2e-4, the final J within 6.6e-4, 26
+  iterations against 27; increments correlate to >= 0.99928 on both grids.
+  Each inner iteration is 5.5 times cheaper on a 99x99x256 synthetic grid
+  thinned by 3. WRFDA's id-matching and `da_bilin` missing-variable quirks
+  are corrected by default (exact mode keeps them). `max_ext_its > 1`,
+  radiances and the hybrid stay refused with it.
+
 - `woof var --4denvar` takes WRFDA lightning (`--fgat-lightning-obs`, one
   file per slot): each slot's lightning sees that slot's increment, as in
   WRFDA's 4DEnVar. Against a lightning-patched WRFDA 4.8.1 4DEnVar run, all

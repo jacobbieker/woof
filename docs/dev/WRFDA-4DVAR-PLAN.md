@@ -789,3 +789,42 @@ Ported from WRFDA 4.8.1. The `da_4dvar`, `da_transfer_model`, `da_update_bc` and
     `J` is lower: 35138.93 against 35678.27 at 4.7.1.
 - **Open.** `"total"` and `"last"` have no oracle, because WRFDA cannot write
   them. Hybrid `var4d_lbc` (an ensemble with `Jl`) is untested.
+
+## 4D.6.A7 Multi-incremental 4D-Var (2026-12-08)
+
+WRFDA's `multi_inc` (MRI-4DVar). `var/da` and `var/mri4dvar` are the same in
+4.7.1 and 4.8.1; the lanes differ only through WRFPLUS's nonlinear model.
+
+- **Stage 1** (`multi_inc = 1`): no `B` (`da_solve.inc` 495); each slot's
+  innovations are written after `da_get_innov_vector` (181-189,
+  `da_write_iv_for_multi_inc`), and `da_solve` returns (933-937). Ported as
+  `analyse(multi_inc=1, omb_dir=...)` (`_multi_inc_stage1`) and
+  `woof.da.var.multi_inc.write_iv` (gfortran `E22.13`).
+- **Stage 2** (`multi_inc = 2`): the thinned run's innovations, replaced by
+  stage 1's (`da_read_iv_for_multi_inc`, `da_search_obs`), with
+  `max_ext_its` reset to 1 (659-664). Ported as `read_iv`, called from the
+  3D-Var/FGAT path and from `_analyse_var4d`'s setup.
+- **Tools** (`var/mri4dvar`): `da_thin`, `da_bdy`, `da_bilin` as `thin`,
+  `bdy`, `bilin` and `python -m woof.da.var.multi_inc`; word for word
+  against both builds. The driver's stage-2 time step (`6 dx`, lowered to
+  divide `var4d_bin`) is `stage2_time_step`.
+- **WRFDA quirks, corrected by default** (exact mode restores them):
+  `da_search_obs` compares the whole id against the file's five characters,
+  so reports with longer ids (aircraft, `G-2  IR` AMVs, SATEM) keep the
+  low-resolution O-B; woof matches five characters and pairs the k-th report
+  of a key with the k-th record. `da_bilin` does not check `inq_varid`, so a
+  missing variable re-adds the previous one (QRAIN four times on the
+  tutorial); woof skips it.
+- **Oracle** (`tools/wrfda_oracle/run_multi_inc.sh`, `multi_inc_prep.py`,
+  `run_4dvar.sh`'s `FG`/`BDY`/`GRID`/`MULTI_INC`/`OMB_DIR` hooks): the
+  tutorial cropped to 88x58, thinned to 30x20, a 29x19 `be.dat` cut from the
+  bin-type-5 file, lane L1. Gate `test_multi_inc_against_wrfda`
+  (`tests/_var4d_mi.py`); numbers in docs/var.md.
+- **Refused**: `max_ext_its > 1` (the multi-resolution outer loops are the
+  csh driver's), radiances (per-sensor files), the hybrid and
+  `xb_override`, unported observation types. **Not ported**: the driver,
+  `var4d_lbc`'s `fg02` regridding, `use_inverse_squarerootb` /
+  `use_interpolate_cvt` (`da_vp_bilin`, `da_vp_split`). `da_bdy` ignores
+  `hybrid_opt`; 4D-Var refuses `hybrid_opt > 0` anyway.
+- **Case domains**: 98x98 and 102x102 cannot be thinned (97 and 101 are
+  prime); 100 or 103 points thin by 3.
