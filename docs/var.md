@@ -490,10 +490,10 @@ reports at fixed grid fractions, every `wmax` bin, one below `min_flashrate`, `r
 
 | run | `J0` | final `J` (iterations) | woof vs WRFDA |
 |---|---|---|---|
-| tutorial 3D-Var + lightning | 33964.608 | 25877.143 (29) | `J0` and `|g0|` equal to the printed 16 digits; final `J` 4e-16, `|g|` 2e-14 |
-| lightning only | 4254.150 | 4196.260 (3) | `J0`, `|g0|`, final `J` equal; `|g|` 1.4e-14 |
-| FGAT, all reports in slot 7 | 60192.141 | 40505.945 (31) | 5e-16; `|g|` 9e-15 |
-| FGAT, reports in slots 1, 4, 7 | 60480.938 | 40794.227 (31) | 5e-16; `|g|` 2.6e-14 |
+| tutorial 3D-Var + lightning | 33964.608 | 25877.143 (29) | `J0` and ‖g0‖ equal to the printed 16 digits; final `J` 4e-16, ‖g‖ 2e-14 |
+| lightning only | 4254.150 | 4196.260 (3) | `J0`, ‖g0‖, final `J` equal; ‖g‖ 1.4e-14 |
+| FGAT, all reports in slot 7 | 60192.141 | 40505.945 (31) | 5e-16; ‖g‖ 9e-15 |
+| FGAT, reports in slots 1, 4, 7 | 60480.938 | 40794.227 (31) | 5e-16; ‖g‖ 2.6e-14 |
 
 (FGAT on the patched 4.8.1.) Every qc flag is WRFDA's, and every `O-B` and error agrees with
 `gts_omb_oma_01` to its seven printed decimals. The increments against `wrfvar_output`: max |difference|

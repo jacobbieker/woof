@@ -651,11 +651,11 @@ def lightning_slots(flashes, grid, xb: dict, start, end, nslots: int = 1, *, w_b
     if nslots == 1:
         bins = [(t0, t1, None)]
     else:
-        step = (t1 - t0) / (nslots - 1)
-        bins = []
-        for n in range(nslots):
-            tn = t0 + step * n
-            bins.append((max(t0, tn - step / 2), min(t1, tn + step / 2), stamp(tn)))
+        span, m = (t1 - t0).astype(np.int64), nslots - 1
+        unit = (t1 - t0) // span
+        # each boundary once, shared by the slots on either side (no flash falls between slots)
+        edges = [t0] + [t0 + unit * ((2 * n - 1) * span // (2 * m)) for n in range(1, nslots)] + [t1]
+        bins = [(edges[n], edges[n + 1], stamp(t0 + unit * (n * span // m))) for n in range(nslots)]
     for a, b, date in bins:
         reports = flashes_to_reports(flashes, grid, a, b, date=date, **kw) if b > a else []
         info = [f"woof var-lightning-obs: flashes in [{stamp(a)}, {stamp(b)})"]

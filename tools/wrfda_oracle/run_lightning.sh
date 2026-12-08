@@ -20,7 +20,11 @@ LDIR=${3:?usage: run_lightning.sh SRC DEST LDIR}
 W=${W:-/d/scratch/wrfda}; S=$W/src/${TREE:-WRFV4.8.1}
 [ -x "$S/var/build/da_wrfvar.exe" ] || { echo "no da_wrfvar.exe under $S" >&2; exit 2; }
 [ -s "$SRC/namelist.input" ] || { echo "$SRC has no namelist.input" >&2; exit 2; }
-case "$DEST" in "$SRC"|"$SRC"/*) echo "DEST must not be SRC or inside it" >&2; exit 2;; esac
+SRC=$(realpath -e "$SRC"); LDIR=$(realpath -e "$LDIR"); DEST=$(realpath -m "$DEST")
+for d in "$SRC" "$LDIR"; do   # DEST is deleted: it must not be, hold or sit inside an input
+  case "$DEST/" in "$d"/*) echo "DEST must not be $d or inside it" >&2; exit 2;; esac
+  case "$d/" in "$DEST"/*) echo "DEST must not contain $d" >&2; exit 2;; esac
+done
 ls "$LDIR"/*.lightning > /dev/null || { echo "no *.lightning in $LDIR" >&2; exit 2; }
 rm -rf "$DEST"; mkdir -p "$DEST"; cd "$DEST"
 for f in "$SRC"/*; do b=$(basename "$f")
@@ -36,6 +40,7 @@ cp "$LDIR"/*.lightning .
 X="use_lightningobs=.true.,\nuse_lightning_w=.true.,\nuse_lightning_div=.true.,\nuse_lightning_qv=.true.,"
 if [ -n "${ONLY:-}" ]; then
   for t in synop ships metar sound pilot airep geoamv polaramv buoy profiler satem gpspw gpsref qscat bogus; do
+    sed -i "/^ *use_${t}obs *=/Id" namelist.input   # the template's own setting would follow ours and win
     X="$X\nuse_${t}obs=.false.,"
   done
 fi
@@ -47,6 +52,7 @@ for k in use_lightningobs use_lightning_w use_lightning_div use_lightning_qv; do
 done
 sed -i "s/^&wrfvar4\$/\&wrfvar4\n$X/" namelist.input
 status=0
+ulimit -s unlimited   # WRFDA's automatic arrays overrun the default 8 MB stack (as in run_4dvar.sh)
 /usr/bin/time -v ./da_wrfvar.exe > wrfda.out 2> time.txt || status=$?
 grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
   || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }

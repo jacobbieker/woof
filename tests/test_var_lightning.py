@@ -407,6 +407,56 @@ def test_flashes_to_reports_by_slot():
         lw.lightning_slots(fl, _grid(11, 10), xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 3)
 
 
+def test_slots_share_their_boundaries(monkeypatch):
+    from woof.obs.lightning import Flashes
+
+    seen = []
+    monkeypatch.setattr(lw, "flashes_to_reports", lambda fl, g, a, b, **kw: seen.append((a, b)) or [])
+    xb = {"h": np.broadcast_to(np.linspace(50.0, 18000.0, 30), (12, 10, 30))}
+    fl = Flashes(np.zeros(0, dtype="datetime64[ms]"), np.zeros(0), np.zeros(0))
+    t0, t1 = np.datetime64("2008-02-05T12:00:00.000"), np.datetime64("2008-02-05T12:00:01.000")
+    lw.lightning_slots(fl, _grid(), xb, t0, t1, 4)
+    assert seen[0][0] == t0 and seen[-1][1] == t1 and len(seen) == 4
+    assert all(seen[n][1] == seen[n + 1][0] for n in range(3))   # no flash falls between two slots
+
+
+def test_prebuilt_observations_take_the_use_switches():
+    from woof.da.var.analysis import _lightning_use
+
+    obs, _ = _obs()
+    assert _lightning_use(obs, None) is obs and _lightning_use(obs, lw.LightningOptions()) is obs
+    off = _lightning_use(obs, lw.LightningOptions(use_div=False))
+    f, g = obs.types["lightning"].fields, off.types["lightning"].fields
+    assert (g["div"].qc == MISSING_DATA).all() and (f["div"].qc != MISSING_DATA).any()
+    assert np.array_equal(g["w"].qc, f["w"].qc) and np.array_equal(g["qv"].qc, f["qv"].qc)
+    with pytest.raises(ValueError, match="min_flashrate applies when the lightning file is read"):
+        _lightning_use(obs, lw.LightningOptions(min_flashrate=3.0))
+
+
+def test_host_libm_reads_lightning():
+    from woof.da.var.obs_wrfda import _libm
+
+    xb = _xb()
+    assert lw._td1(xb, 3, 2, _libm("host")) == pytest.approx(lw._td1(xb, 3, 2, _libm("correctly-rounded")),
+                                                              rel=1e-14)
+
+
+def test_fit_keeps_fourd_lightning_apart():
+    from woof.da.var.analysis import _fit
+
+    class Term:
+        mask = np.ones(4, bool)
+
+        def jo_split(self):
+            return [("synop", [("u", np.array([0, 1]))]), ("lightning", [("w", np.array([2, 3]))])]
+
+    cost = types.SimpleNamespace(vtoy=lambda cvt: [np.zeros(4)])
+    out = _fit(cost, [np.array([1.0, 1.0, 3.0, 3.0])], None, [Term()])
+    assert out["conventional"] == {"n": 2, "omb_rms": 1.0, "oma_rms": 1.0}
+    assert out["lightning"] == {"n": 2, "omb_rms": 3.0, "oma_rms": 3.0}
+    assert out["lightning:w"]["n"] == 2 and out["synop:u"]["n"] == 2
+
+
 # --------------------------------------------------------------------------- the CLI
 def _args(**kw):
     a = dict(lightning_obs=None, fgat_lightning_obs=[], lightning_use="w,div,qv", min_flashrate=None,

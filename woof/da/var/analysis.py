@@ -849,10 +849,36 @@ def _read_lightning(lightning, fgat, proj, xb, options):
     from .obs_wrfda import WrfdaObs
 
     if isinstance(lightning, WrfdaObs):
-        return lightning
+        return _lightning_use(lightning, options)
     if fgat is None:
         return lw.lightning_obs(lightning, proj, xb, options=options)
     return lw.lightning_obs_fgat(list(lightning), proj, xb, options=options)
+
+
+def _lightning_use(lobs, options):
+    """Prebuilt lightning observations under ``options``: the ``use_*`` switches apply to a copy (a field
+    switched off is not used, as at read time); the options that make the pseudo-observations
+    (``min_flashrate``, ``lightning_min_rh``) apply only when the file is read, so prebuilt observations
+    refuse values other than the defaults."""
+    import copy
+
+    from . import lightning_wrfda as lw
+    from .obs_wrfda import MISSING_DATA
+
+    if options is None:
+        return lobs
+    d = lw.LightningOptions()
+    for k in ("min_flashrate", "lightning_min_rh"):
+        if getattr(options, k) != getattr(d, k):
+            raise ValueError(f"{k} applies when the lightning file is read: pass it to lightning_obs(), "
+                             "or pass the file")
+    off = [v for v in lw.FIELDS if not getattr(options, f"use_{v}")]
+    if not off:
+        return lobs
+    out = copy.deepcopy(lobs)
+    for v in off:
+        out.types["lightning"].fields[v].qc[...] = MISSING_DATA
+    return out
 
 
 def _lightning_report(liv) -> dict:
@@ -1038,7 +1064,17 @@ def _fit(cost, d0, cvt, terms) -> dict:
         a = d - np.asarray(y, np.float64)
         name = "conventional" if not n else getattr(t, "kind", "radiance")
         rms = (lambda v, k: float(np.sqrt(np.mean(v[k] ** 2))) if k.any() else float("nan"))
-        out[name] = {"n": int(m.sum()), "omb_rms": rms(d, m), "oma_rms": rms(a, m)}
+        mc = m
+        if not n:  # 4D-Var's term holds every slot's lightning too: lightning is summarised on its own
+            lt = [np.asarray(idx, dtype=np.int64) for kind, variables in t.jo_split() if kind == "lightning"
+                  for _, idx in variables]
+            if lt:
+                kl = np.zeros(m.size, bool)
+                kl[np.concatenate(lt)] = True
+                mc = m & ~kl
+                out["lightning"] = {"n": int((m & kl).sum()), "omb_rms": rms(d, m & kl),
+                                    "oma_rms": rms(a, m & kl)}
+        out[name] = {"n": int(mc.sum()), "omb_rms": rms(d, mc), "oma_rms": rms(a, mc)}
         if not n:  # per conventional type and variable (``sound:t`` ...), in the term's Jo groups
             for kind, variables in t.jo_split():
                 for var, idx in variables:
