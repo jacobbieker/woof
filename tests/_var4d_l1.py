@@ -11,7 +11,8 @@ increment against WRFDA's (``wrfvar_output_01`` after loop 1 when it ran two,
 
 ``LANE_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l1``'s run directory: ``namelist.input``,
 ``fg``, ``wrfbdy_d01``, ``be.dat``, ``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out`` (the
-log) and the ``wrfvar_output*`` files.
+log) and the ``wrfvar_output*`` files; with ``ob01.lightning`` .. ``ob07.lightning`` (the lane rerun
+through tools/wrfda_oracle/run_lightning.sh) lightning is assimilated too (tests/test_var_lightning.py).
 
 WRFPLUS's per-step states are not readable from this WRFDA build (``trajectory_io =
 .false.`` is broken: tools/wrfda_oracle/run_4dvar.sh), so every trajectory here is woof's:
@@ -163,13 +164,17 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
         return Trajectory(slots=slot_states(state, run), start=x0)
 
     lines = []
+    # WRFDA's lightning (run_lightning.sh on the lane): ob01.lightning .. ob07.lightning beside the ob files
+    lightning = [lane / f"ob{n:02d}.lightning" for n in range(1, NSLOTS + 1)]
+    lightning = lightning if all(p.is_file() for p in lightning) else None
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots1,
+                lightning=lightning,
                 time_window=WINDOW, ntmax=[50] + [75] * (max_ext_its - 1), eps=0.01, max_ext_its=max_ext_its,
                 check_rh=0, var4d=f4.Var4D(model=model, nl_model=nl_model, var4d_bin=VAR4D_BIN,
                                            time_step=TIME_STEP), write=lines.append)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
-           "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs}
+           "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():

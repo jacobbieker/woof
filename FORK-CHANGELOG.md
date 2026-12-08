@@ -27,6 +27,19 @@ releases and is kept as upstream wrote it.
   last outer loop; the oracle script works around it. Hybrid 4D-Var
   (`var4d` with an ensemble) stays refused.
 
+- `woof var` assimilates lightning as WRFDA 4.8.1's `use_lightningobs` does
+  (experimental, `woof.da.var.lightning_wrfda`): `--lightning-obs ob.lightning`
+  for 3D-Var, `--fgat-lightning-obs` per slot for FGAT and `--4dvar`, with
+  `--lightning-use`, `--min-flashrate` and `--lightning-min-rh`. Flash rates
+  become `w`, divergence and saturated-`qv` pseudo-observations with WRFDA's
+  QC, `Jo` and `H'`; in 4D-Var `w` sees the TL model's `w`.
+  `woof var-lightning-obs` writes WRFDA's lightning file(s) from MTG LI
+  flashes or a flash CSV, binned by slot. Against compiled WRFDA 4.8.1 on a
+  synthetic case (3D-Var, lightning only, and FGAT on a patched oracle,
+  `tools/wrfda_oracle/apply_lightning_patch.sh`, because WRFDA 4.8.1 cannot
+  read lightning per slot): `J0` and the final `J` to 5e-16, every qc flag,
+  and the increments to the 3D-Var gate's tolerances (docs/var.md, "Lightning").
+
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

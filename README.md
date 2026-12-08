@@ -2401,6 +2401,13 @@ Notes on the 1.1.7 sync:
   L1 lane it agrees to tolerance, not word for word, because woof runs its
   own trajectory (docs/var.md). The window model is binary64 and refused
   on Metal.
+  WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
+  ob.lightning`, or `--fgat-lightning-obs` per slot for FGAT and 4D-Var):
+  flash rates as `w`, divergence and `qv` pseudo-observations, ported from
+  WRFDA 4.8.1. `woof var-lightning-obs` writes WRFDA's file from MTG LI
+  flashes or a flash CSV. On a synthetic case it matches compiled WRFDA
+  4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
+  oracle needs a patch, because WRFDA cannot read lightning per slot.
   `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
   `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
   ensemble members minus their mean): WRFDA's gen_be stages for

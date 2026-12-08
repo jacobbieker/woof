@@ -562,3 +562,27 @@ the two 4DEnVar runs' minimiser logs are the same words.
   analysis without the ensemble increment. Not ported here; a separate PR.
 - **`alpha_hydrometeors`**: not ported (needs hydrometeor `ep` fields and
   the cloud control variables; stays under "Not yet").
+
+## 4D.6.A3: lightning (WRFDA `use_lightningobs`) (2026-12-08)
+
+`woof.da.var.lightning_wrfda` ports WRFDA 4.8.1's `var/da/da_lightning` (identical to 4.7.1's) as an
+observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the method and the gates.
+
+- **3D-Var and FGAT.** `LightningTerm` beside the conventional `FlatObsTerm`, `H'` about the
+  analysis-time background. `xa%w` is zero, as in WRFDA without `cloud_cv_options`.
+- **4D-Var.** `FourDObsTerm(lightning=)` puts each slot's `LightningTerm` (about the slot's `xb`) after
+  its conventional term (`_SlotTerm`; WRFDA's `da_transform_xtoy_adj` order). `tl_to_xa`'s `w` feeds
+  the `w` pseudo-observations, and the adjoint's `w` goes back through `tl_to_xa_adj` (`a_w_2`).
+  The innovations are recomputed per outer loop against each loop's slot states; the reports are read
+  once against the window-start first guess, as WRFDA reads them.
+- **Oracle.** WRFDA cannot read lightning with `num_fgat_time > 1` (a 14-character file name written
+  into `filename(1:10)`; non-cumulative `plocal`; `nlocal` reset per file).
+  `tools/wrfda_oracle/apply_lightning_patch.sh` fixes the three in a copy of a tree. The 3D-Var run on
+  the patched 4.8.1 build is the unpatched one's to every printed digit.
+- **Gates.** 3D-Var, lightning only and two FGAT cases against WRFDA 4.8.1: `J0` and final `J` to
+  5e-16, final `|g|` to 3e-14, every qc flag, `O-B` to the printed precision, the increments to the
+  3D-Var gate's tolerances (`tests/test_var_lightning.py`).
+  4D-Var L1 + lightning (slots 1, 4, 7) against the patched WRFDA 4.7.1 4D-Var build (lightning code
+  identical to 4.8.1's): `J0` 63236.07 vs 63209.74 (4.2e-4), final `J` 38486.68 vs 38446.60 (1.0e-3),
+  35 iterations each, within the L1 lane's tolerances (CUDA on pb). Open: the same gate on a patched
+  4.8.1 4D-Var build.

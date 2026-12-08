@@ -194,6 +194,36 @@ def pt_to_rho_adj(a: dict, xb: dict) -> dict:
     return out
 
 
+class _SlotTerm:
+    """One slot's terms as one: ``y`` concatenated, ``ad`` summed in list order (WRFDA's
+    ``da_transform_xtoy_adj`` runs lightning after the conventional types)."""
+
+    def __init__(self, terms):
+        self.parts = list(terms)
+        self.offsets = np.concatenate([[0], np.cumsum([p.size for p in self.parts])]).astype(np.int64)
+        self.size = int(self.offsets[-1])
+        self.d = np.concatenate([np.asarray(p.d, np.float64) for p in self.parts])
+        self.err = np.concatenate([np.asarray(p.err, np.float64) for p in self.parts])
+        self.mask = np.concatenate([np.asarray(p.mask, bool) for p in self.parts])
+
+    def jo_split(self):
+        out = []
+        for o, p in zip(self.offsets, self.parts):
+            out += [(kind, [(v, o + np.asarray(i, dtype=np.int64)) for v, i in vs]) for kind, vs in p.jo_split()]
+        return out
+
+    def tl(self, x):
+        return np.concatenate([np.asarray(p.tl(x), np.float64) for p in self.parts])
+
+    def ad(self, y):
+        out = {}
+        for k, p in enumerate(self.parts):
+            a = p.ad(y[self.offsets[k]:self.offsets[k + 1]])
+            for key, v in a.items():
+                out[key] = _host64(v) if key not in out else out[key] + _host64(v)
+        return out
+
+
 def _host64(v):
     v = v.get() if hasattr(v, "get") else v
     return np.asarray(v, dtype=np.float64)
@@ -243,7 +273,7 @@ class FourDObsTerm:
     """
 
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
-                 ph: str = "zero", libm: str = "correctly-rounded"):
+                 ph: str = "zero", libm: str = "correctly-rounded", lightning=None):
         from . import fgat as fm
         from .obsop_wrfda import FlatObsTerm
 
@@ -265,6 +295,13 @@ class FourDObsTerm:
         kte = xb0["t"].shape[2]
         self.terms = [FlatObsTerm(fm.concat([fm.slot(iv, n)], kte=kte), self.slots[n][0], libm=libm)
                       for n in range(self.nslots)]
+        if lightning is not None:   # WRFDA's lightning (obNN.lightning): each slot's H' about its own xb, xa%w live
+            from .lightning_wrfda import LightningTerm
+
+            if len(lightning.plocal["lightning"]) - 1 != self.nslots:
+                raise ValueError(f"{self.nslots} slots but {len(lightning.plocal['lightning']) - 1} lightning slots")
+            self.terms = [_SlotTerm([t, LightningTerm(fm.slot(lightning, n), self.slots[n][0], with_w=True)])
+                          for n, t in enumerate(self.terms)]
         self.offsets = np.concatenate([[0], np.cumsum([t.size for t in self.terms])]).astype(np.int64)
         self.size = int(self.offsets[-1])
         cat = (lambda name, dt: np.concatenate([getattr(t, name) for t in self.terms]).astype(dt)
@@ -298,7 +335,7 @@ class FourDObsTerm:
             a = self.terms[n].ad(y[self.offsets[n]:self.offsets[n + 1]])
             nx, ny, nz = xb["t"].shape
             a = {k: _host64(a[k]) if k in a else np.zeros((nx, ny) if k == "psfc" else (nx, ny, nz))
-                 for k in ("u", "v", "t", "q", "psfc", "p", "rho")}
+                 for k in ("u", "v", "t", "q", "psfc", "p", "rho") + (("w",) if "w" in a else ())}
             a = pt_to_rho_adj(a, xb)
             del a["rho"]
             forcings[n] = t4.tl_to_xa_adj(a, xb, grid)

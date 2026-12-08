@@ -76,7 +76,7 @@ def _libm(name: str = "correctly-rounded"):
     from woof.core.host_libm import scalar
 
     return types.SimpleNamespace(sin=scalar("sin"), cos=scalar("cos"), tan=scalar("tan"),
-                                 exp=scalar("exp"), log10=scalar("log10"), pow_=scalar("pow"),
+                                 exp=scalar("exp"), log=scalar("log"), log10=scalar("log10"), pow_=scalar("pow"),
                                  sqrt=math.sqrt)
 
 
