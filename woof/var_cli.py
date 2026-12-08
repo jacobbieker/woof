@@ -147,7 +147,21 @@ def register_cli(subparsers):
                    help="WRFDA jcdfi_use (the digital-filter constraint): not ported, refused")
     v.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
                    help="WRFDA multi_inc: only 0 (one resolution) is ported; 1 and 2 are refused")
+    lt = p.add_argument_group("lightning (opt-in, experimental; WRFDA use_lightningobs)")
+    lt.add_argument("--lightning-obs", type=Path, default=None,
+                    help="WRFDA's ob.lightning (flash rates as w, divergence and qv pseudo-observations; "
+                         "`woof var-lightning-obs` writes it from a flash list); 3D-Var")
+    lt.add_argument("--fgat-lightning-obs", type=Path, action="append", default=[],
+                    help="one time slot's lightning file (ob01.lightning, ob02.lightning, ...), in slot order, one "
+                         "per --fgat-obs (FGAT and --4dvar)")
+    lt.add_argument("--lightning-use", default="w,div,qv",
+                    help="the pseudo-observations to assimilate (WRFDA use_lightning_w/_div/_qv; default all three)")
+    lt.add_argument("--min-flashrate", type=positive_float, default=None,
+                    help="WRFDA min_flashrate: reports below it make no w/div (default 2)")
+    lt.add_argument("--lightning-min-rh", type=positive_float, default=None,
+                    help="WRFDA lightning_min_rh, percent (default 85)")
     p.set_defaults(func=main)
+    _register_lightning_obs(subparsers)
     return p
 
 
@@ -174,12 +188,14 @@ def main(args) -> int:
     try:
         fgat_kw, fgat_recipe = _fgat_kwargs(args, time_window=var4d_kw.get("time_window"))
         hyb_kw, hyb_recipe = _hybrid_kwargs(args, slots=fgat_kw.get("fgat"))
+        lt_kw, lt_recipe = _lightning_kwargs(args, fgat=bool(fgat_kw))
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
     rad_kw.update(hyb_kw)
     rad_kw.update(fgat_kw)
     rad_kw.update(var4d_kw)
+    rad_kw.update(lt_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
     result = analyse(args.be, obs, args.first_guess, tier=args.tier, ntmax=args.ntmax, eps=args.eps,
                      max_ext_its=args.max_ext_its, orthonorm_gradient=args.orthonorm_gradient,
@@ -200,6 +216,9 @@ def main(args) -> int:
     if var4d_recipe:
         recipe["var4d"] = var4d_recipe
         notes["var"]["var4d"] = var4d_recipe
+    if lt_recipe:
+        recipe["lightning"] = lt_recipe
+        notes["var"]["lightning"] = result.lightning
     if result.radiance is not None:
         recipe["radiance_scenes"] = [Path(d).name for d in args.radiance_scene]
         recipe["varbc"] = bool(args.varbc)
@@ -272,6 +291,125 @@ def _fgat_kwargs(args, time_window: tuple[str, str] | None = None) -> tuple[dict
     recipe = {"obs": [{"name": Path(p).name, "sha256": _sha256(p)} for p in obs],
               "first_guesses": [{"name": Path(p).name, "sha256": _sha256(p)} for p in fgs]}
     return {"fgat": fgs}, recipe
+
+
+def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
+    """``analyse``'s ``lightning``/``lightning_options`` from the lightning flags, and the recipe entry
+    (file names, sha256 and the options).  ``({}, None)`` without lightning; refusals are ValueErrors."""
+    one, slots = args.lightning_obs, list(args.fgat_lightning_obs)
+    opts = {"--lightning-use": args.lightning_use != "w,div,qv", "--min-flashrate": args.min_flashrate is not None,
+            "--lightning-min-rh": args.lightning_min_rh is not None}
+    if one is None and not slots:
+        given = [flag for flag, on in opts.items() if on]
+        if given:
+            raise ValueError(f"{', '.join(given)} need --lightning-obs or --fgat-lightning-obs")
+        return {}, None
+    if fgat:
+        if one is not None:
+            raise ValueError("with FGAT/--4dvar give one --fgat-lightning-obs per slot (WRFDA's obNN.lightning), "
+                             "not --lightning-obs")
+        if len(slots) != len(args.fgat_obs):
+            raise ValueError(f"{len(slots)} --fgat-lightning-obs for {len(args.fgat_obs)} slots: give one per "
+                             "--fgat-obs (an empty slot is a file with TOTAL = 0)")
+        paths = slots
+    else:
+        if slots:
+            raise ValueError("--fgat-lightning-obs needs FGAT (--fgat-obs/--fgat-first-guess); 3D-Var takes "
+                             "--lightning-obs")
+        paths = [one]
+    for path in paths:
+        if not Path(path).is_file():
+            raise ValueError(f"lightning file {path} is not a file")
+    use = [u.strip() for u in str(args.lightning_use).split(",") if u.strip()]
+    bad = sorted(set(use) - {"w", "div", "qv"})
+    if bad or not use:
+        raise ValueError(f"--lightning-use {args.lightning_use!r}: a comma list of w, div, qv")
+    from woof.da.var.lightning_wrfda import LightningOptions
+
+    kw = {"use_w": "w" in use, "use_div": "div" in use, "use_qv": "qv" in use}
+    if args.min_flashrate is not None:
+        kw["min_flashrate"] = float(args.min_flashrate)
+    if args.lightning_min_rh is not None:
+        kw["lightning_min_rh"] = float(args.lightning_min_rh)
+    options = LightningOptions(**kw)
+    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths],
+              "use": [v for v in ("w", "div", "qv") if v in use], "min_flashrate": options.min_flashrate,
+              "lightning_min_rh": options.lightning_min_rh}
+    return {"lightning": paths if fgat else paths[0], "lightning_options": options}, recipe
+
+
+def _register_lightning_obs(subparsers) -> None:
+    p = subparsers.add_parser(
+        "var-lightning-obs",
+        help="flash list (MTG LI-2-LFL NetCDF or time,lat,lon CSV) to WRFDA's lightning observation file(s) "
+             "for `woof var --lightning-obs`/`--fgat-lightning-obs` (EXPERIMENTAL)",
+        description=(
+            "Grid flashes onto the first guess's mass grid (woof.obs.lightning.grid_flashes) and write one "
+            "report per lit cell, at the cell's centre, in WRFDA's ob.lightning format.  With --slots N > 1 the "
+            "window [start, end) is cut into WRFDA's FGAT/4D-Var slots (slot n at start + (n-1) (end-start)/(N-1), "
+            "covering half a slot interval either side, clipped to the window) and ob01.lightning .. "
+            "obNN.lightning are written.  The level table is the first guess's domain-mean mass-level height "
+            "and a half-sine w profile (--w-base to --w-top)."))
+    p.add_argument("--flashes", action="append", required=True,
+                   help="flash file or glob (LI-2-LFL .nc, or CSV time,lat,lon); repeatable")
+    p.add_argument("--first-guess", required=True, type=Path,
+                   help="the WRF first guess of the analysis (grid and level heights)")
+    p.add_argument("--start", required=True, help="window start, UTC (e.g. 2026-02-09T12:00Z)")
+    p.add_argument("--end", required=True, help="window end, UTC, exclusive")
+    p.add_argument("--slots", type=positive_int, default=1,
+                   help="1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot")
+    p.add_argument("--out", required=True, type=Path, help="directory to write the file(s) into (created)")
+    p.add_argument("--aggregate", type=positive_int, default=1, help="sum over NxN-cell blocks (grid_flashes)")
+    p.add_argument("--reference-area-km2", type=positive_float, default=9.0,
+                   help="flash rate per this area (default 9)")
+    p.add_argument("--reference-seconds", type=positive_float, default=600.0,
+                   help="flash rate per this time (default 600)")
+    p.add_argument("--min-rate", type=float, default=0.0, help="drop cells whose rate is not above this")
+    p.add_argument("--rh-indicator", type=int, default=0,
+                   help="every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) %% of saturation; "
+                        "-1: no qv)")
+    p.add_argument("--edge", type=int, default=3, help="drop cells within this many points of the edges (default 3)")
+    p.add_argument("--w-base", type=float, default=1000.0, help="w profile base, m (default 1000)")
+    p.add_argument("--w-top", type=float, default=15000.0, help="w profile top, m (default 15000)")
+    p.add_argument("--min-confidence", type=float, default=None,
+                   help="drop LI flashes whose flash_filter_confidence is below this")
+    p.set_defaults(func=lightning_obs_main)
+
+
+def lightning_obs_main(args) -> int:
+    import glob
+
+    from woof.da.var.analysis import read_first_guess, wrftoxb
+    from woof.da.var.lightning_wrfda import lightning_slots, write_ob_lightning
+    from woof.obs.lightning import WrfGrid, read_flashes
+
+    paths = sorted({p for pattern in args.flashes for p in glob.glob(pattern)})
+    if not paths:
+        print("var-lightning-obs: no flash files match", file=sys.stderr)
+        return 2
+    if not Path(args.first_guess).is_file():
+        print(f"var-lightning-obs: --first-guess {args.first_guess} is not a file", file=sys.stderr)
+        return 2
+    flashes = read_flashes(paths, min_confidence=args.min_confidence)
+    grid = WrfGrid.from_wrf(args.first_guess)
+    xb, _ = wrftoxb(read_first_guess(args.first_guess))
+    try:
+        slots = lightning_slots(flashes, grid, xb, args.start, args.end, args.slots, w_base=args.w_base,
+                                w_top=args.w_top, aggregate=args.aggregate,
+                                reference_area_km2=args.reference_area_km2,
+                                reference_seconds=args.reference_seconds, min_rate=args.min_rate,
+                                rh_indicator=args.rh_indicator, edge=args.edge)
+    except ValueError as exc:
+        print(f"var-lightning-obs: {exc}", file=sys.stderr)
+        return 2
+    Path(args.out).mkdir(parents=True, exist_ok=True)
+    written = []
+    for n, f in enumerate(slots, 1):
+        name = "ob.lightning" if len(slots) == 1 else f"ob{n:02d}.lightning"
+        write_ob_lightning(Path(args.out) / name, f.height, f.coff, f.reports, info=f.info)
+        written.append({"file": name, "reports": len(f.reports)})
+    print(json.dumps({"out": str(args.out), "flash_files": len(paths), "flashes": len(flashes), "slots": written}))
+    return 0
 
 
 #: 4D-Var flags that mean nothing without --4dvar (flag, attribute, default).

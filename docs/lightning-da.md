@@ -184,6 +184,16 @@ pass the same table apart from `windows`, because the table (without
 `--after-minutes 0` is the real-time choice. GSI's own window is
 `--before-minutes 10 --after-minutes 10`.
 
+## Lightning in `woof var`: WRFDA's pseudo-observations
+
+`woof var --lightning-obs` (and `--fgat-lightning-obs` per slot, for FGAT
+and 4D-Var) assimilates flash rates variationally as WRFDA's
+`use_lightningobs` does: `w`, divergence and saturated-`qv`
+pseudo-observations, checked against compiled WRFDA 4.8.1.
+`woof var-lightning-obs` turns the same flash files into WRFDA's
+`ob.lightning`. See [docs/var.md, "Lightning"](var.md#lightning-opt-in-experimental).
+It is independent of the nudging and the GSI proxy above.
+
 ## What is not here
 
 * **Per-step nudging inside the engine.** Upstream WRF 4.7.1 carries only

@@ -425,6 +425,82 @@ Tests:
   stands in for them. QVAPOR's increment follows the moist physics most
   closely, and it is the field that agrees least.
 
+## Lightning (opt-in, experimental)
+
+WRFDA's lightning data assimilation (`use_lightningobs`; `var/da/da_lightning`, by Z. Chen, J. Sun and
+X. Qie, Chen et al. 2020), ported from WRFDA 4.8.1 (its lightning code and `da_max_error_qc` are 4.7.1's
+unchanged) in `woof.da.var.lightning_wrfda`. A flash rate at a point becomes three pseudo-observation
+profiles on the model levels:
+
+- vertical velocity `w(k) = wmax coff(k)`, with `wmax` 5, 8, 12 or 15 m/s for flash rates up to
+  `min_flashrate` + 10, + 20, + 30 and above, error `max(1, 0.2 |w|)`;
+- divergence `-wmax (coff(k) - coff(k-1)) / (height(k) - height(k-1))`, error `max(1e-4, 0.2 |div|)`;
+- water vapour `(2 rh_indicator + lightning_min_rh) %` of the background's saturation `qs`, between the
+  lifting condensation level and 15 km, for flash rates of 10 and above and `rh_indicator > -1`, error
+  `max(0.001, 0.2 qv)`.
+
+`w` and `div` start at level 2, and `Jo` and its gradient sum levels 2 and up. `height` and `coff` (the
+normalised updraft profile) are the observation file's, one row per model level. The innovation
+interpolates `xb%w` bilinearly, takes the divergence from `da_div_profile`'s 2x2 stencil and floors the
+`qv` innovation at zero; the max-innovation check (`max_error_lda_w`, `_div`, `_qv`, default 5) sets
+`fails_error_max`. `H'` is WRFDA's word for word: `w` is `xa%w` at the report's south-west point, `div`
+the same stencil on `xa`, and `qv` adds `17.67 * 243.5 / (t_b + 243.5)^2 q_b t'`, a Magnus factor written
+for degrees Celsius but evaluated on kelvin (kept as WRFDA has it). In 3D-Var and FGAT `xa%w` is zero (no
+`cloud_cv_options`, no radar), so the `w` pseudo-observations only add a constant to `Jo`. In 4D-Var each
+slot's `xa%w` is the TL model's `w`, and they act.
+
+```
+woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --lightning-obs ob.lightning
+woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-lightning-obs ob01.lightning ...   # FGAT, --4dvar
+    [--lightning-use w,div,qv] [--min-flashrate 2] [--lightning-min-rh 85]
+```
+
+- **The file.** WRFDA's own format (`ob.lightning`; `obNN.lightning` per FGAT/4D-Var slot, an empty slot
+  being `TOTAL = 0`). `woof var-lightning-obs --flashes 'LI-2-LFL/*.nc' --first-guess fg --start ...
+  --end ... [--slots N] --out DIR` writes it from a flash list (MTG LI or a `time,lat,lon` CSV, as
+  [`woof obs lightning`](lightning-da.md) reads): one report per lit mass cell at the cell's centre, the
+  flash rate per `--reference-area-km2` per `--reference-seconds` (WRFDA does not fix the unit its
+  `min_flashrate` bins compare with), slot `n` taking the flashes within half a slot interval of its time,
+  and a level table of the first guess's mean level heights with a half-sine `w` profile from
+  `--w-base` to `--w-top`. Python: `lightning_wrfda.lightning_slots`, `flashes_to_reports`,
+  `write_ob_lightning`.
+- **Reading.** As WRFDA, every report in the domain is read (no time window), against the analysis-time
+  first guess (`zlcl`, `qs`), also in FGAT and 4D-Var; each slot's innovations use its own first guess.
+- **Refused.** A report whose divergence stencil leaves the domain (within two points of the east or north
+  edge, where WRFDA reads its halo), a file with more levels than the model, one lightning file for FGAT
+  or one per slot for 3D-Var, and a slot count other than the observation files'.
+- **Differences from WRFDA.** WRFDA 4.8.1 (and 4.7.1) cannot read lightning with `num_fgat_time > 1`: it
+  writes `'ob', n, '.lightning'` into a 10-character name and stops ("End of record",
+  `da_setup_obs_structures_lightning.inc:33`). Past that, its scan stores each file's own count as
+  `plocal(n)` and `da_read_obs_lightning` restarts at 0 for each file, so a later slot overwrites an
+  earlier one. woof keeps every slot's reports (cumulative `plocal`, as WRFDA's other types);
+  `tools/wrfda_oracle/apply_lightning_patch.sh` fixes the three in an oracle copy, and the 3D-Var run is
+  unchanged by it. A variable switched off (`--lightning-use`) is `missing_data` in woof and `qc = 0`,
+  `inv = 0` in WRFDA; `Jo` and the analysis are the same. `proc_domain` is never set by WRFDA's reader; in
+  the 4.8.1 build every report counts, as in woof.
+- **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.lightning`
+  has the report count and per variable the pseudo-observations used and failing the check.
+
+This is a separate method from the lightning nudging and the GSI lightning-to-reflectivity proxy of
+[docs/lightning-da.md](lightning-da.md), which feed the forecast or an LETKF, not `woof var`.
+
+Checked against compiled WRFDA 4.8.1 (`tests/test_var_lightning.py`, `WOOF_WRFDA481_LIGHTNING_DIR`;
+`tools/wrfda_oracle/run_lightning.sh`) with a synthetic case (`tests/_var_lightning_case.py`: twelve
+reports at fixed grid fractions, every `wmax` bin, one below `min_flashrate`, `rh_indicator` -1 to 7):
+
+| run | `J0` | final `J` (iterations) | woof vs WRFDA |
+|---|---|---|---|
+| tutorial 3D-Var + lightning | 33964.608 | 25877.143 (29) | `J0` and `|g0|` equal to the printed 16 digits; final `J` 4e-16, `|g|` 2e-14 |
+| lightning only | 4254.150 | 4196.260 (3) | `J0`, `|g0|`, final `J` equal; `|g|` 1.4e-14 |
+| FGAT, all reports in slot 7 | 60192.141 | 40505.945 (31) | 5e-16; `|g|` 9e-15 |
+| FGAT, reports in slots 1, 4, 7 | 60480.938 | 40794.227 (31) | 5e-16; `|g|` 2.6e-14 |
+
+(FGAT on the patched 4.8.1.) Every qc flag is WRFDA's, and every `O-B` and error agrees with
+`gts_omb_oma_01` to its seven printed decimals. The increments against `wrfvar_output`: max |difference|
+at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation at least 0.999999997;
+lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
+dot-product test with and without `w`, and through `FourDObsTerm` with a TL model that makes `w`.
+
 ## Tiers
 
 | `--tier` | arithmetic | where |

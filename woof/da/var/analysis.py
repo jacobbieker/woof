@@ -472,6 +472,8 @@ class VarResult:
     radiance: dict | None = None
     #: With radiances: O-B and O-A (linearised, ``d - H' U cvt``) per term over the used observations.
     fit: dict = field(default_factory=dict)
+    #: With lightning: reports, and per variable the pseudo-observations used and failing the max-iv check.
+    lightning: dict | None = None
 
 
 def obs_window(fg: FirstGuess, minutes: float = 60.0) -> dict:
@@ -488,7 +490,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             window_minutes: float = 60.0, landuse_table=None, xb_override: dict | None = None,
             write=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, report_fit: bool | None = None,
             ensemble=None, hybrid=None, vertloc=None, fgat=None,
-            time_window: tuple[str, str] | None = None, var4d=None) -> VarResult:
+            time_window: tuple[str, str] | None = None, var4d=None, lightning=None,
+            lightning_options=None) -> VarResult:
     """3D-Var from files: ``be.dat``, OBSPROC's ``ob.ascii`` and a WRF first guess.
 
     ``tier`` is ``reference`` (NumPy binary64), ``oracle`` (device binary64,
@@ -547,6 +550,13 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
     ``time_window`` is WRFDA's ``(time_window_min, time_window_max)``; by
     default the first guess's time plus and minus ``window_minutes``.
+
+    Lightning (opt-in; WRFDA ``use_lightningobs``, :mod:`woof.da.var.lightning_wrfda`): ``lightning`` is
+    WRFDA's ``ob.lightning`` (a path, a ``LightningFile`` or :func:`~woof.da.var.lightning_wrfda.lightning_obs`'s
+    output) for 3D-Var, or one per slot (``obNN.lightning``) with ``fgat`` (FGAT and 4D-Var);
+    ``lightning_options`` a :class:`~woof.da.var.lightning_wrfda.LightningOptions`.  The file is read
+    against ``first_guess`` (WRFDA reads it before the slots); each slot's innovations are against its own
+    first guess; ``H'`` is the analysis-time one in 3D-Var and FGAT and each slot's own in 4D-Var.
     """
     from . import be_dat as bd
     from . import innov_wrfda as iw
@@ -561,6 +571,11 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         _fgat_refusals(obs, fgat, first_guess, window_minutes=window_minutes, time_window=time_window,
                        max_ext_its=max_ext_its, radiances=radiances, xb_override=xb_override,
                        ensemble=ensemble, hybrid=hybrid, var4d=var4d, tier=tier)
+    if lightning is not None:
+        _lightning_refusals(lightning, fgat)
+        if hybrid is not None and getattr(hybrid, "use_4denvar", False):
+            raise ValueError("lightning with 4DEnVar (use_4denvar) is not ported; lightning runs in 3D-Var, "
+                             "FGAT and 4D-Var")
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess)
@@ -578,14 +593,16 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         return _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, max_ext_its=max_ext_its,
                               ntmax=ntmax, eps=eps, check_rh=check_rh, landuse_table=landuse_table, write=write,
                               timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
-                              precondition_cg=precondition_cg, report_fit=bool(report_fit))
+                              precondition_cg=precondition_cg, report_fit=bool(report_fit),
+                              lightning=lightning, lightning_options=lightning_options)
     if fgat is None:
         if ensemble is not None and hybrid is not None:
             _ensemble_slots(ensemble, hybrid, None)
         wobs = obs if not isinstance(obs, (str, Path)) else ow.read_obs_ascii(obs, proj, **window)
         iv = iw.innovations(wobs, xb)
+        states = None
     else:
-        iv, _ = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
+        iv, states = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
         if hybrid is not None and hybrid.use_4denvar:
             return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat),
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
@@ -593,6 +610,18 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                                     precondition_cg=precondition_cg, report_fit=bool(report_fit))
     term = FlatObsTerm(iv, xb)
     terms = [term]
+    lreport = None
+    if lightning is not None:
+        from . import lightning_wrfda as lw
+
+        lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options)
+        if fgat is None:
+            liv = lw.innovations(lobs, xb, options=lightning_options)
+        else:
+            liv = lw.innovations_fgat(lobs, [x for x, _ in states], options=lightning_options)
+        lterm = lw.LightningTerm(liv, xb)   # FGAT: H' about the analysis-time background, as WRFDA
+        terms.append(lterm)
+        lreport = _lightning_report(liv)
     rterm = rreport = None
     if radiances:
         from . import radiance as rad
@@ -639,7 +668,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     timings["transfer_s"] = time.perf_counter() - t2
     log = "".join(r.log for r in results)
     return VarResult(log=log, cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid, nobs=int(term.mask.sum()),
-                     timings=timings, radiance=rreport, fit=fit)
+                     timings=timings, radiance=rreport, fit=fit, lightning=lreport)
 
 
 def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
@@ -687,7 +716,8 @@ def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
 
 
 def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_its, ntmax, eps, check_rh,
-                   landuse_table, write, timings, t0, report_fit=False, **cg_kw) -> VarResult:
+                   landuse_table, write, timings, t0, report_fit=False, lightning=None, lightning_options=None,
+                   **cg_kw) -> VarResult:
     """:func:`analyse`'s 4D-Var: :func:`woof.da.var.outer4d.outer_loops` with
     WRFDA's pieces (after :func:`_fgat_refusals`).
 
@@ -711,6 +741,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     paths = [obs] if isinstance(obs, (str, Path)) else list(obs)
     wobs = fm.read_obs_ascii_fgat(paths, proj, **window)
     nslots = len(fgat)
+    lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options) if lightning is not None else None
     clock = {"setup1_s": 0.0, "setup_s": 0.0, "transfer_s": 0.0, "nl_model_s": 0.0}
     last: dict = {}
 
@@ -734,9 +765,16 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         if it > 1:
             xb0, grid0 = states[0]   # the rerun's start (WRFDA leaves slot 1 in grid)
         iv = fm.innovations_fgat(wobs, [x for x, _ in states])
+        liv = None
+        if lobs is not None:
+            from . import lightning_wrfda as lw
+
+            liv = lw.innovations_fgat(lobs, [x for x, _ in states], options=lightning_options)
+            last["lightning"] = _lightning_report(liv)
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
-        term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph)
+        term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
+                            lightning=liv)
         xbu = {k: xb0[k] for k in _XBU}
         cost = VarCost.reference(b, xbu, [term])
         last["cost"] = cost
@@ -786,7 +824,46 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     log = "".join(r.log for r in results)
     fit = _fit(last["cost"], [term.d], results[-1].xhat, [term]) if report_fit else {}
     return VarResult(log=log, cg=results, cvt=np.asarray(cvt, dtype=np.float64), xa=last["xa"], wrf=last["wrf"],
-                     xb=xb0, grid=grid0, nobs=int(term.mask.sum()), timings=timings, fit=fit)
+                     xb=xb0, grid=grid0, nobs=int(term.mask.sum()), timings=timings, fit=fit,
+                     lightning=last.get("lightning"))
+
+
+def _lightning_refusals(lightning, fgat) -> None:
+    """One lightning source for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.lightning`` / ``obNN.lightning``)."""
+    from .obs_wrfda import WrfdaObs
+
+    single = isinstance(lightning, (str, Path, WrfdaObs)) or not isinstance(lightning, (list, tuple))
+    if fgat is None:
+        if not single:
+            raise ValueError("3D-Var takes one lightning file (WRFDA's ob.lightning); one per slot is FGAT's")
+    elif isinstance(lightning, WrfdaObs):
+        if lightning.plocal is None or len(lightning.plocal["lightning"]) - 1 != len(fgat):
+            raise ValueError(f"FGAT/4D-Var lightning needs {len(fgat)} slots (plocal)")
+    elif single or len(lightning) != len(fgat):
+        raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
+
+
+def _read_lightning(lightning, fgat, proj, xb, options):
+    """The lightning reports, read against ``xb`` (the analysis-time first guess, as WRFDA reads them)."""
+    from . import lightning_wrfda as lw
+    from .obs_wrfda import WrfdaObs
+
+    if isinstance(lightning, WrfdaObs):
+        return lightning
+    if fgat is None:
+        return lw.lightning_obs(lightning, proj, xb, options=options)
+    return lw.lightning_obs_fgat(list(lightning), proj, xb, options=options)
+
+
+def _lightning_report(liv) -> dict:
+    from .lightning_wrfda import FAILS_ERROR_MAX, FIELDS
+
+    t = liv.types["lightning"]
+    out = {"reports": int(t.nlocal), "ntotal": int(liv.ntotal.get("lightning", t.nlocal))}
+    for v in FIELDS:
+        qc = t.fields[v].qc
+        out[v] = {"used": int((qc >= 0).sum()), "fails_error_max": int((qc == FAILS_ERROR_MAX).sum())}
+    return out
 
 
 def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_ext_its, radiances, xb_override,
@@ -959,7 +1036,7 @@ def _fit(cost, d0, cvt, terms) -> dict:
         m = np.asarray(t.mask, bool)
         d = np.asarray(d, np.float64)
         a = d - np.asarray(y, np.float64)
-        name = "radiance" if n else "conventional"
+        name = "conventional" if not n else getattr(t, "kind", "radiance")
         rms = (lambda v, k: float(np.sqrt(np.mean(v[k] ** 2))) if k.any() else float("nan"))
         out[name] = {"n": int(m.sum()), "omb_rms": rms(d, m), "oma_rms": rms(a, m)}
         if not n:  # per conventional type and variable (``sound:t`` ...), in the term's Jo groups
@@ -970,6 +1047,13 @@ def _fit(cost, d0, cvt, terms) -> dict:
                     k[idx] = m[idx]
                     if k.any():
                         out[f"{kind}:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
+        if n and getattr(t, "kind", None) == "lightning":
+            for kind, variables in t.jo_split():
+                for var, idx in variables:
+                    k = np.zeros(m.size, bool)
+                    k[np.asarray(idx, dtype=np.int64)] = m[np.asarray(idx, dtype=np.int64)]
+                    if k.any():
+                        out[f"lightning:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
         if n and hasattr(t, "batches"):
             for k, b in enumerate(t.batches):
                 sl = slice(int(t.offsets[k]), int(t.offsets[k + 1]))
