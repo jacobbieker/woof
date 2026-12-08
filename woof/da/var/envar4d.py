@@ -120,8 +120,9 @@ class SlotObsTerm:
         from .cost import _on_device
         from .fourd import _SlotTerm
 
-        dev = (lambda t: _SlotTerm([_on_device(p, tier) for p in t.parts]) if isinstance(t, _SlotTerm)
-               else _on_device(t, tier))
+        def dev(t):
+            return _SlotTerm([_on_device(p, tier) for p in t.parts]) if isinstance(t, _SlotTerm) else _on_device(t, tier)
+
         return SlotObsTerm([dev(t) for t in self.terms])
 
     def tl_slot(self, n: int, xa: dict, dtype=np.float64) -> np.ndarray:
