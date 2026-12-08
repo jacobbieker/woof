@@ -4662,13 +4662,12 @@ Takes no options of its own.
 | option | what it does |
 |---|---|
 | `--4denvar` | 4DEnVar (WRFDA use_4denvar): with the FGAT slots, one ensemble per slot: --fgat-ep-dir per slot, or --ensemble-member files read at each slot's first guess time |
-| `--4dvar` | 4D-Var over the --fgat-obs slots from --first-guess (the window's start): woof's forecast of the window (--namelist's physics, --boundary's tables) is the nonlinear trajectory and each slot's first guess (WRFDA's nl_d01 states); --max-ext-its reruns it from each loop's analysis (da_nl_model) |
+| `--4dvar` | 4D-Var over the --fgat-obs/--fgat-first-guess slots: the first guesses are the nonlinear trajectory (WRFDA's nl_d01 states), --first-guess its start; WRFPLUS's identity TL model (enable_identity), one outer loop |
 | `--alpha-corr-scale` | horizontal localisation, km (WRFDA alpha_corr_scale; default 200) |
 | `--alpha-std-dev` | WRFDA alpha_std_dev (default 1) |
 | `--alpha-vertloc-opt {0,1,2}` | vertical localisation: 0 none, 1 --be-vertloc file, 2 log-p (default) |
-| `--be` | WRFDA background-error file (be.dat, cv_options = 5) |
+| `--be` | WRFDA background-error file (be.dat, cv_options = 5); required except with --multi-inc 1 |
 | `--be-vertloc` | WRFDA be.vertloc.dat (--alpha-vertloc-opt 1) |
-| `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast, and rewritten into --var4d-lbc-out with --var4d-lbc |
 | `--check-rh {0,1}` | WRFDA check_rh in the analysis transfer (0 or 1; default 0) |
 | `--ensdim-alpha` | members to read from --ep-dir (WRFDA ensdim_alpha) |
 | `--ensemble-member` | a member's history file (wrfout) valid at the analysis time; repeat for each member (perturbations as WRFDA's gen_be_ep2) |
@@ -4678,7 +4677,6 @@ Takes no options of its own.
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--fgat-ep-dir` | one time slot's ep directory (WRFDA's ep01, ep02, ...), in slot order, one per --fgat-obs (--4denvar, with --ensdim-alpha) |
 | `--fgat-first-guess` | one time slot's first guess (fg01, fg02, ...), in slot order, one per --fgat-obs: the window's start, then evenly spaced, the last at its end. --first-guess stays the analysis-time background |
-| `--fgat-lightning-obs` | one time slot's lightning file (ob01.lightning, ob02.lightning, ...), in slot order, one per --fgat-obs (FGAT and --4dvar) |
 | `--fgat-obs` | one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for each slot (instead of --obs) |
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
@@ -4687,65 +4685,31 @@ Takes no options of its own.
 | `--jcdfi-use` | WRFDA jcdfi_use (the digital-filter constraint): not ported, refused |
 | `--je-factor` | WRFDA je_factor (required with an ensemble): Jb is weighted je/(je-1); <= 1 is full-ensemble mode (no static B) |
 | `--landuse-table` | LANDUSE.TBL for the roughness (default: woof's packaged WRF table) |
-| `--lightning-min-rh` | WRFDA lightning_min_rh, percent (default 85) |
-| `--lightning-obs` | WRFDA's ob.lightning (flash rates as w, divergence and qv pseudo-observations; `woof var-lightning-obs` writes it from a flash list); 3D-Var |
-| `--lightning-use` | the pseudo-observations to assimilate (WRFDA use_lightning_w/_div/_qv; default all three) |
 | `--log` | also write the minimiser log to this file |
 | `--max-ext-its` | outer loops (WRFDA max_ext_its; default 1) |
 | `--max-vert-var-alpha` | percent of the localisation's variance kept (WRFDA max_vert_var_alpha; default 99) |
-| `--min-flashrate` | WRFDA min_flashrate: reports below it make no w/div (default 2) |
-| `--multi-inc {0,1,2}` | WRFDA multi_inc: only 0 (one resolution) is ported; 1 and 2 are refused |
-| `--namelist` | WRFDA's namelist.input (its &time_control, &domains, &physics, &dynamics, &bdy_control drive the forecast; the &wrfvar groups are ignored); needed by the forecast |
-| `--nl-model {forecast,window}` | the nonlinear model: woof's forecast with the namelist's physics (forecast, default: WRFPLUS's wrf_run), or the TL window's own binary64 run with WRFPLUS's simplified physics (window; needs --tl window; runs WRFDA's adiabatic diff_opt 0 lane, which the forecast refuses) |
+| `--multi-inc {0,1,2}` | WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations (gts_omb.NNN.<type>) to --omb-dir from the full-resolution first guess(es) and stop (no --be, no --out); 2 stage 2, minimise on the thinned first guess(es) with --omb-dir's innovations. 3D-Var, FGAT or --4dvar; one outer loop |
 | `--no-orthonorm-gradient` | turn off WRFDA's orthonorm_gradient (on by default, as in the tutorial) |
 | `--no-varbc` | radiances without bias correction |
-| `--ntmax` | inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's |
+| `--ntmax` | inner iterations per outer loop (WRFDA ntmax; default 50) |
 | `--obs` | OBSPROC observations (ob.ascii); with FGAT give --fgat-obs per slot instead |
-| `--out` | analysis bundle directory to write (must not exist) |
+| `--omb-dir` | the gts_omb files' directory: written by --multi-inc 1, read by --multi-inc 2 |
+| `--out` | analysis bundle directory to write (must not exist); required except with --multi-inc 1 |
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several |
-| `--scheme KEY=VALUE` | a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, ...); repeat for several |
 | `--thinning-km` | GSI thinning mesh (WRFDA thinning_mesh; default 60 km) |
 | `--tier {reference,oracle,production}` | reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot product; production: GPU binary32 |
 | `--time-step` | WRF time_step in seconds (default: the first guess's DT) |
 | `--time-window-max` | WRFDA time_window_max (default: the last --fgat-first-guess's time) |
 | `--time-window-min` | WRFDA time_window_min, YYYY-MM-DD_hh:mm:ss (default: --first-guess's time); 4D-Var's analysis is at the window's start |
-| `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). window runs on the host or CUDA backend, not Metal |
-| `--trajectory {forecast,fgat}` | loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the --fgat-first-guess files (default with them); later loops always rerun the forecast |
 | `--var4d-bin` | WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window and be divisible by the time step |
-| `--var4d-lbc` | WRFDA var4d_lbc: the boundary at the window's end in the control (needs --var4d-lbc-first-guess and --var4d-lbc-out) |
-| `--var4d-lbc-end {total,last,wrfda}` | var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes) |
-| `--var4d-lbc-first-guess` | var4d_lbc's first guess at the window's end (WRFDA's fg02) |
-| `--var4d-lbc-out` | var4d_lbc: directory (must not exist) for wrfvar_output, ana02 (the end-of-window analysis) and, with --boundary, the updated wrfbdy_d01 (WRFDA's da_update_bc: the first record's tendency runs to ana02) |
+| `--var4d-lbc` | WRFDA var4d_lbc (the boundary control): not ported, refused |
 | `--var4d-ph {zero,hydrostatic}` | the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph |
 | `--var4d-press {wrfda,dnw}` | da_transfer_xatowrftl's g_p integration: WRFDA's (default, word-exact) or the opt-in dnw correction |
 | `--varbc-in` | WRFDA VARBC.in; default: a cold start for every sensor |
 | `--varbc-out` | write the updated coefficients (VARBC.out) |
 | `--window-minutes` | observation window half-width around the first guess's time (default 60; WRFDA's time_window_min/max) |
-| `--work` | keep the forecast's prepared cases here (default: a temporary directory, removed) |
-| `--wrfvar-output` | also write the analysis at the window's start as a WRF file (WRFDA's wrfvar_output) |
-
-## `woof var-lightning-obs`
-
-| option | what it does |
-|---|---|
-| `--aggregate` | sum over NxN-cell blocks (grid_flashes) |
-| `--edge` | drop cells within this many points of the edges (default 3) |
-| `--end` | window end, UTC, exclusive |
-| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
-| `--first-guess` | the WRF first guess of the analysis (grid and level heights) |
-| `--flashes` | flash file or glob (LI-2-LFL .nc, or CSV time,lat,lon); repeatable |
-| `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
-| `--min-rate` | drop cells whose rate is not above this |
-| `--out` | directory to write the file(s) into (created) |
-| `--reference-area-km2` | flash rate per this area (default 9) |
-| `--reference-seconds` | flash rate per this time (default 600) |
-| `--rh-indicator` | every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) % of saturation; -1: no qv) |
-| `--slots` | 1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot |
-| `--start` | window start, UTC (e.g. 2026-02-09T12:00Z) |
-| `--w-base` | w profile base, m (default 1000) |
-| `--w-top` | w profile top, m (default 15000) |
 
 ## `woof verify`
 
