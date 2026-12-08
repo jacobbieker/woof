@@ -492,8 +492,8 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   reference now exists, but loop 2's tolerances are not set until the
   one-loop drift is explained, so the gate is skipped.
 - **Refused by name.**
-  - `--jcdfi-use` (`jcdfi_use`) and `--multi-inc 1|2` (`multi_inc`): not
-    ported.
+  - `--jcdfi-use` (`jcdfi_use`): not ported. `--multi-inc 1|2` is
+    ported ("Multi-incremental" below).
   - `--var4d-lbc` without `--var4d-lbc-first-guess` (at the window's end)
     and a new `--var4d-lbc-out`.
   - WRFDA's bin and time-step rules above.
@@ -659,6 +659,110 @@ at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation
 lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
 dot-product test with and without `w`, and through `FourDObsTerm` with a TL model that makes `w`.
 
+## Multi-incremental (opt-in, experimental)
+
+WRFDA's `multi_inc` (MRI-4DVar, `var/mri4dvar/README.MRI-4DVar`): the
+innovations come from the full-resolution model, and the minimisation (`B`,
+the TL and the AD) runs on a thinned grid. One outer loop of WRFDA's driver
+(`run_mri3d4dvar.csh_pbs`) is three stages. woof ports each stage and the
+three file tools (`woof.da.var.multi_inc`). The sources are the same in
+WRFDA 4.7.1 and 4.8.1.
+
+1. **Stage 1** (`multi_inc = 1`, full resolution). The nonlinear run and
+   every slot's innovations, written per slot as `gts_omb.NNN.<type>`
+   (`da_write_iv_for_multi_inc`). No `be.dat` is read and nothing is
+   minimised.
+2. **Stage 2** (`multi_inc = 2`, low resolution). The first guesses are
+   thinned (`thin`, `da_thin`) and the boundaries are made from them (`bdy`,
+   `da_bdy`). The innovations are computed on the thinned run, then
+   replaced, with their QC and errors, by stage 1's (`read_iv`,
+   `da_read_iv_for_multi_inc`). The minimisation uses a `be.dat` for the
+   thinned grid. One outer loop.
+3. **Stage 3**. The low-resolution increment is interpolated bilinearly
+   and added to the full-resolution first guess (`bilin`, `da_bilin`):
+   `an_hires = fg_hires + S (an_lores - fg_lores)`.
+
+The CLI:
+
+```
+# stage 1: innovations only (no --be, no --out)
+woof var --multi-inc 1 --omb-dir omb --first-guess fg [--4dvar] \
+    --fgat-obs ob01.ascii --fgat-first-guess fg01 ...
+# the low-resolution inputs (WRFDA's tools' flags)
+python -m woof.da.var.multi_inc thin -i fg -o fg_lores -thin 3
+python -m woof.da.var.multi_inc thin -i fg02 -o fg02_lores -thin 3
+python -m woof.da.var.multi_inc bdy -fg fg_lores -fg02 fg02_lores -bdy wrfbdy_d01 -o wrfbdy_lores
+# stage 2: minimise on the thinned grid with stage 1's innovations
+woof var --multi-inc 2 --omb-dir omb --be be_lores.dat --first-guess fg_lores --out bundle [--4dvar] ...
+# stage 3: the increment back onto the full grid
+python -m woof.da.var.multi_inc bilin -fg_lores fg_lores -an_lores an_lores \
+    -fg_hires fg -ns 3 -o an_hires
+```
+
+The Python door is `analyse(..., multi_inc=1|2, omb_dir=...)`. Stage 1
+works with 3D-Var, FGAT and 4D-Var. Its `VarResult.omb` lists the files.
+The stage-2 4D-Var trajectory is the thinned run, as in WRFDA. For P3a's
+window, that is a `WindowModel` on the thinned first guess at the
+low-resolution time step.
+
+- **The grid.** Thinning by an odd `f` needs `(e_we - 1) mod f = 0` and
+  `(e_sn - 1) mod f = 0` (staggered points). Mass points are taken from the
+  `(f + 1) / 2`-th, staggered ones from the first, then every `f`-th. The
+  corners stay, so the domain keeps its extent. WRFDA's driver sets
+  `dx` to `f dx` and the time step to `6 dx` (km), lowered until it divides
+  `var4d_bin` (`stage2_time_step`). The `be.dat` must be the thinned
+  grid's: `setup_be_regional` refuses another size, as WRFDA does.
+- **The files.** These are WRFDA's formatted files: the same text, except
+  `sens`/`imp`, which nothing reads back into the minimisation. Values are
+  `E22.13`, so stage 2's innovations are stage 1's rounded to 13
+  significant digits, as in WRFDA. Either side can read the other's files.
+- **Matching (a WRFDA quirk with a default correction).** WRFDA finds a
+  report by station id, latitude and longitude (`da_search_obs`,
+  1e-6). It compares the report's whole id with the file's five
+  characters, so a report whose id is longer is never found, and it keeps
+  its low-resolution O-B (`found_flag` is never false). On the tutorial
+  this hits every aircraft report, the AMVs whose ids are like `G-2  IR`, and SATEM. woof's
+  default compares five characters on both sides. It pairs the k-th report
+  of an (id, latitude, longitude) key with the k-th record, because one
+  aircraft's reports at one place share a key. `GPUWM_WRF_EXACT=1` (or
+  `read_iv(match="wrfda")`) is WRFDA's matching. In the same way,
+  `da_bilin` does not check that a variable exists. On the tutorial, which
+  has no QICE, QSNOW or QGRAUP, it adds QRAIN's increment four times.
+  woof skips a missing variable unless `GPUWM_WRF_EXACT=1` or
+  `bilin(missing="wrfda")` is set.
+- **Refused by name.**
+  - `--max-ext-its` above 1 with either stage. WRFDA's stage 2 resets it to
+    1, and the multi-resolution outer loops are the driver's.
+  - Radiances (WRFDA writes them to their own per-sensor files).
+  - The hybrid, and `xb_override`.
+  - Observation types the files do not cover (radar, rain, lightning, ...).
+  - A missing file for a type that has reports in a slot.
+  - A grid the thinning rule refuses.
+  - `--be`/`--out` with stage 1; `--omb-dir` without a stage.
+- **Not ported.** The driver itself (it is a csh script; the CLI steps
+  above replace it); `var4d_lbc`'s `fg02` regridding; `use_inverse_squarerootb`
+  / `use_interpolate_cvt` (the stage-to-stage control-vector carry,
+  `da_vp_bilin`/`da_vp_split`).
+
+Tests:
+
+- `tests/test_var_multi_inc.py`: the `E22.13` writer, the read/write round
+  trip, the matching rules, the thinning, the bilinear increment and the
+  refusals. With `WOOF_WRFDA_MULTI_INC_RUN` (the run of
+  `tools/wrfda_oracle/run_multi_inc.sh NAME`) it also checks woof's `thin`,
+  `bdy` and `bilin` word for word against WRFDA's `da_thin`, `da_bdy` and
+  `da_bilin` (both grids). WRFDA's stage-1 files, read into woof's
+  observation set and written back, give the same text (`sens`/`imp`
+  aside), and WRFDA's matching finds exactly the reports whose ids fit in
+  five characters.
+- The gate, `test_multi_inc_against_wrfda` in `tests/test_var_outer4d.py`
+  (CUDA; `tests/_var4d_mi.py`). The tutorial's 90x60 grid cannot be
+  thinned (89 and 59 are prime), so the lane crops it by one point per
+  side to 88x58. That thins by 3 to 30x20 (dx 180 km, time step 900 s, a
+  29x19 `be.dat` from the tutorial's bin-type-5 file). The lane is L1
+  (adiabatic). woof's window is the model on both grids, so this is a
+  tolerance, as for L1 (above).
+
 ## Tiers
 
 | `--tier` | arithmetic | where |
@@ -810,7 +914,8 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 - `cv_options` other than 5.
 - FGAT with outer loops, radiances or PREPBUFR observations.
 - WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
-- 4D-Var: `jcdfi_use`, `multi_inc`, windows longer than one
+- 4D-Var: `jcdfi_use`, the multi-resolution driver's outer loops
+  (`multi_inc` with `max_ext_its > 1`), windows longer than one
   boundary interval, and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).

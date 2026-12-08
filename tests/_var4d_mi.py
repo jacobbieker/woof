@@ -106,6 +106,7 @@ def main(run: Path, work: Path) -> dict:
     # stage 1: high resolution, innovations only
     t = time.perf_counter()
     win1, sps1 = _window(s1, work / "case1", 360)
+    w4.WindowModel(win1, sps1, lbc="wrfda")   # runs the window (its checkpoints are the slots)
     fg1 = read_first_guess(s1 / "fg")
     slots1 = _slots(fg1, win1, sps1)
     r1 = analyse(None, _obs(s1), fg1, fgat=slots1, time_window=WINDOW, check_rh=0, multi_inc=1,

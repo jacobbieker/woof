@@ -110,7 +110,7 @@ Sources: `var/da/da_main/da_solve.inc`, `da_minimisation/da_transform_vtoy.inc`
   - `jcdfi_use` (the digital-filter constraint);
   - `use_rainobs`/`var4d_bin_rain`;
   - radiances under var4d;
-  - `multi_inc`;
+  - `multi_inc` (since ported: 4D.6.A7);
   - `var4d_detail_out`.
 
 **Quirk to keep word-exact, with an opt-in correction:**
@@ -263,7 +263,7 @@ It does not depend on how closely woof's forecast reproduces WRF.
 **Refused throughout:**
 
 - `jcdfi_use`, rain and radiance obs under var4d (`var4d_lbc`: 4D.6.A5);
-- `multi_inc`;
+- `multi_inc` (ported since: 4D.6.A7);
 - a first-guess time other than the window start;
 - a `var4d_bin` that does not divide the window, or that is not divisible
   by the time step.
