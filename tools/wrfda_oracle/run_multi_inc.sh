@@ -10,7 +10,8 @@
 #               $TREE/var/mri4dvar with $TREE's configure.wrf;
 #               fg_hires/fg02_hires: the 12Z and 18Z wrfinputs cropped by one
 #               point a side to 88x58 (multi_inc_prep.py's docstring);
-#               bdy_hires: da_bdy of the two on the tutorial's wrfbdy;
+#               bdy_hires: da_bdy of the two on the tutorial's wrfbdy
+#               (wrfbdy_orig);
 #               fg_lores/fg02_lores: da_thin -thin 3 (30x20), bdy_lores: da_bdy;
 #               be_lores: the tutorial's be.dat on 29x19;
 #               wrfvar_output_hires: da_bilin of stage 2's analysis (stage 3)
@@ -40,7 +41,7 @@ in_box "cd tools/var/mri4dvar && make -j1 da_thin.exe da_bdy.exe da_bilin.exe >m
 PYTHONPATH=$WOOF "$PY" "$HERE/multi_inc_prep.py" crop "$D/rc/2008020512/wrfinput_d01" "$P/fg_hires" 1
 PYTHONPATH=$WOOF "$PY" "$HERE/multi_inc_prep.py" crop "$D/rc/2008020518/wrfinput_d01" "$P/fg02_hires" 1
 PYTHONPATH=$WOOF "$PY" "$HERE/multi_inc_prep.py" be "$D/be/be.dat" "$P/be_lores" 29 19
-B=$(c "$D/rc/2008020512/wrfbdy_d01")
+cp "$D/rc/2008020512/wrfbdy_d01" "$P/wrfbdy_orig"; B=wrfbdy_orig
 in_box "./da_bdy.exe -fg fg_hires -fg02 fg02_hires -bdy $B -o bdy_hires > bdy_hires.log 2>&1
         ./da_thin.exe -i fg_hires -o fg_lores -thin 3 > thin_fg.log 2>&1
         ./da_thin.exe -i fg02_hires -o fg02_lores -thin 3 > thin_fg02.log 2>&1

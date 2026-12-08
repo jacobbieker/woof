@@ -23,12 +23,18 @@ Liu et al. 2020, QJRMS):
 The innovation files are WRFDA's formatted ones byte for byte for the types
 woof reads (``E22.13`` values: 13 significant digits, so stage 2's
 innovations are stage 1's rounded there, as WRFDA's are).  ``sens`` and
-``imp`` are written as 0 (woof carries neither).  :func:`read_iv` keeps
-WRFDA's matching: a report is found by its station id's first five
-characters, latitude and longitude (``da_search_obs.inc``, ``MIN_ERR =
-1e-6``), and a report not found keeps its low-resolution innovation
-(``found_flag`` is always ``.true.``: the not-found branch is commented
-out), so an id longer than five characters is never replaced.
+``imp`` are written as WRFDA's ``missing_r`` (-888888, what most hold
+there; 0 for GPS PW; woof carries neither and nothing reads them back into
+the minimisation).  :func:`read_iv` finds a report by its
+station id, latitude and longitude (``da_search_obs.inc``, ``MIN_ERR =
+1e-6``, the first record that matches); a report not found keeps its
+low-resolution innovation (WRFDA's ``found_flag`` is always ``.true.``:
+the not-found branch is commented out).  WRFDA compares the report's whole
+id with the file's five characters, so a report whose id is longer (every
+aircraft report, the tutorial's ``G-2  IR`` AMVs, SATEM) is never found and
+keeps the low-resolution O-B; woof's default compares the first five
+characters of both (``match="id5"``), and ``match="wrfda"`` (or
+``GPUWM_WRF_EXACT=1``) is WRFDA's.  :func:`bilin`'s ``missing`` likewise.
 
 The tools are file to file (netCDF), as WRFDA's are; each is the Fortran
 program's arithmetic in binary64 (the ``-fdefault-real-8`` build) with its
@@ -47,6 +53,7 @@ import copy
 import math
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -77,6 +84,8 @@ OMB_TYPES = {
 }
 #: da_search_obs's position tolerance (degrees).
 MIN_ERR = 1.0e-6
+#: WRFDA's ``missing_r``: ``sens`` and ``imp``, which nothing sets before the files are written.
+MISSING_R = -888888.0
 
 
 # --------------------------------------------------------------------------- Fortran formatted I/O
@@ -98,6 +107,8 @@ def _e22_13(x: float) -> str:
     return f"{sign}0.{mant}{ex}".rjust(22)
 
 
+_SENS_IMP = _e22_13(MISSING_R)
+_ZERO = _e22_13(0.0)
 _EXP3 = re.compile(r"^([+-]?\d*\.?\d*)([+-]\d+)$")
 
 
@@ -116,8 +127,10 @@ def _read_e(s: str) -> float:
         return float(f"{m.group(1)}e{m.group(2)}")
 
 
-def _field_text(inv, qc, error) -> str:
-    return f"{_e22_13(inv)}{int(qc):8d}{_e22_13(error)}{_e22_13(0.0)}{_e22_13(0.0)}"
+
+
+def _field_text(inv, qc, error, sens_imp: str) -> str:
+    return f"{_e22_13(inv)}{int(qc):8d}{_e22_13(error)}{sens_imp}{sens_imp}"
 
 
 def _parse_fields(line: str, ncoord: int, nfield: int) -> tuple[list, list]:
@@ -182,6 +195,7 @@ def write_iv(iv, directory) -> list:
             if t is None or r1 <= r0:
                 continue
             off = t.offsets
+            si = _ZERO if name == "gpspw" else _SENS_IMP
             lines = [f"{name:>20s}{r1 - r0:8d}"]
             for r in range(r0, r1):
                 sid = str(t.info["id"][r])[:5].ljust(5)
@@ -195,8 +209,8 @@ def write_iv(iv, directory) -> list:
                     levels = [int(off[r])]
                 for lv in levels:
                     s = "".join(_e22_13(t.coords[c][lv]) for c in cnames)
-                    s += "".join(_field_text(t.fields[f].inv[lv], t.fields[f].qc[lv], t.fields[f].error[lv])
-                                 for f in fnames)
+                    s += "".join(_field_text(t.fields[f].inv[lv], t.fields[f].qc[lv], t.fields[f].error[lv],
+                                             si) for f in fnames)
                     lines.append(s)
             path = directory / f"gts_omb.{n + 1:03d}.{name}"
             path.write_text("\n".join(lines) + "\n")
@@ -226,18 +240,34 @@ def _records(path: Path, name: str, multi: bool) -> list:
     return recs
 
 
-def read_iv(iv, directory, *, found=None) -> object:
+def _exact() -> bool:
+    import os
+
+    return os.environ.get("GPUWM_WRF_EXACT", "") == "1"
+
+
+def read_iv(iv, directory, *, found=None, match: str | None = None) -> object:
     """``da_read_iv_for_multi_inc``: ``iv`` with stage 1's innovations where WRFDA finds them.
 
     For each slot and each type with reports in it, ``gts_omb.NNN.<type>``
-    must exist; each report takes the first record whose id (its first five
-    characters, left-adjusted) equals the report's whole id and whose
-    latitude and longitude are within :data:`MIN_ERR`: the coordinates
+    must exist; a report takes a record whose id matches and whose latitude
+    and longitude are within :data:`MIN_ERR`: the coordinates
     (``h``/``p``) and every field's ``inv``, ``qc`` and ``error`` are the
     record's.  A report without a record keeps ``iv``'s values (WRFDA's
-    ``found_flag`` is never false).  Returns a copy; ``found`` (a list), if
-    given, receives ``(type, report, matched)`` per report.
+    ``found_flag`` is never false).  ``match``: ``"id5"`` (the default) compares
+    the report id's first five characters with the record's and pairs the
+    ``k``-th report of a key (id, latitude, longitude) with its ``k``-th record
+    (an aircraft's reports at one place share it); ``"wrfda"`` compares the
+    report's whole id, as ``da_search_obs`` does, so an id longer than five
+    characters never matches, and every report of a key takes its first
+    record (the default under ``GPUWM_WRF_EXACT=1``).
+    Returns a copy; ``found`` (a list), if given, receives ``(type, report,
+    matched)`` per report.
     """
+    if match is None:
+        match = "wrfda" if _exact() else "id5"
+    if match not in ("id5", "wrfda"):
+        raise ValueError(f"match must be 'id5' or 'wrfda', not {match!r}")
     _check_types(iv)
     directory = Path(directory)
     out = copy.deepcopy(iv)
@@ -252,12 +282,24 @@ def read_iv(iv, directory, *, found=None) -> object:
                 raise FileNotFoundError(f"multi_inc = 2: {path} is missing (stage 1 wrote no {name} file for slot "
                                         f"{n + 1}; WRFDA: Cannot open file)")
             recs = _records(path, name, multi)
+            by_id: dict = {}
+            for i, rec in enumerate(recs):
+                by_id.setdefault(rec[0].strip(), []).append(i)
+            taken: dict = {}
             off = t.offsets
             for r in range(r0, r1):
                 rid = str(t.info["id"][r]).rstrip()
+                if match == "id5":
+                    rid = rid[:5].rstrip()
                 lat, lon = float(t.info["lat"][r]), float(t.info["lon"][r])
-                hit = next((rec for rec in recs if rec[0].lstrip().rstrip() == rid
-                            and abs(lat - rec[1]) < MIN_ERR and abs(lon - rec[2]) < MIN_ERR), None)
+                cands = tuple(i for i in by_id.get(rid, ()) if abs(lat - recs[i][1]) < MIN_ERR
+                              and abs(lon - recs[i][2]) < MIN_ERR)
+                if match == "wrfda":
+                    hit = recs[cands[0]] if cands else None
+                else:   # the k-th report with this key takes the k-th record with it
+                    k = taken.get(cands, 0)
+                    taken[cands] = k + 1
+                    hit = recs[cands[k]] if k < len(cands) else None
                 if found is not None:
                     found.append((name, r, hit is not None))
                 if hit is None:
@@ -344,7 +386,8 @@ def thin(src, dst, factor: int = 3) -> Path:
                 o.setncatts({a: v.getncattr(a) for a in v.ncattrs()})
             for k, v in nin.variables.items():
                 a = v[:]
-                shape = tuple(len(nout.dimensions[d]) for d in v.dimensions)
+                shape = tuple(len(nin.dimensions[d]) if nin.dimensions[d].isunlimited() else len(nout.dimensions[d])
+                              for d in v.dimensions)   # the record dimension is empty until written
                 coords = _coordinates14(v)
                 if coords is not None:
                     sx, sy = {"XLONG_V XLAT_V": (off, 0), "XLONG_U XLAT_U": (0, off), "XLONG XLAT": (off, off),
@@ -426,7 +469,7 @@ def _bilin_field(inc: np.ndarray, name: str, ns: int) -> np.ndarray:
     return ov[slon - 1:olon - elon, slat - 1:olat - elat]
 
 
-def bilin(fg_lores, an_lores, fg_hires, out, ns: int = 3, *, missing: str = "skip") -> Path:
+def bilin(fg_lores, an_lores, fg_hires, out, ns: int = 3, *, missing: str | None = None) -> Path:
     """``da_bilin``: ``out = fg_hires + S (an_lores - fg_lores)`` for :data:`BILIN_VARS`.
 
     ``out`` starts as a copy of ``fg_hires``; each variable's low-resolution
@@ -436,8 +479,8 @@ def bilin(fg_lores, an_lores, fg_hires, out, ns: int = 3, *, missing: str = "ski
     to ``out``'s words in binary64, then stored at the file's type.  The
     grids must match ``m = (n - 1) ns + 1`` (staggered points).
 
-    ``missing``: a variable absent from the files.  ``"skip"`` (default)
-    leaves it alone.  ``"wrfda"`` is the tool's own behaviour, whose
+    ``missing``: a variable absent from the files.  ``"skip"`` (the default;
+    ``"wrfda"`` under ``GPUWM_WRF_EXACT=1``) leaves it alone.  ``"wrfda"`` is the tool's own behaviour, whose
     ``nf90_inq_varid`` status is not checked: it regrids the previous
     variable again, adding its increment once more (on the WRFDA tutorial's
     first guess, without QICE, QSNOW and QGRAUP, QRAIN's is added four
@@ -445,6 +488,8 @@ def bilin(fg_lores, an_lores, fg_hires, out, ns: int = 3, *, missing: str = "ski
     """
     import netCDF4
 
+    if missing is None:
+        missing = "wrfda" if _exact() else "skip"
     if missing not in ("skip", "wrfda"):
         raise ValueError(f"missing must be 'skip' or 'wrfda', not {missing!r}")
     out = Path(out)
@@ -643,7 +688,9 @@ def main(argv=None) -> int:
     s.add_argument("-fg_hires", required=True, type=Path)
     s.add_argument("-ns", type=int, default=3)
     s.add_argument("-o", dest="out", required=True, type=Path)
-    s.add_argument("--missing", choices=("skip", "wrfda"), default="skip")
+    s.add_argument("--missing", choices=("skip", "wrfda"), default=None,
+                   help="a variable absent from the files: skip it (default) or da_bilin's re-add of the previous "
+                        "one (wrfda; the default under GPUWM_WRF_EXACT=1)")
     a = p.parse_args(argv)
     try:
         if a.tool == "thin":
@@ -653,7 +700,7 @@ def main(argv=None) -> int:
         else:
             print(bilin(a.fg_lores, a.an_lores, a.fg_hires, a.out, a.ns, missing=a.missing))
     except (ValueError, FileNotFoundError) as exc:
-        print(f"multi_inc {a.tool}: {exc}")
+        print(f"multi_inc {a.tool}: {exc}", file=sys.stderr)
         return 2
     return 0
 
