@@ -125,10 +125,15 @@ left unheated and named under `unheated` in the heating receipt.
 
 Shown on a smoke cycle (IFS, 4 members, d01/d02, 06-08Z): every edited
 member is accepted by the tree restart. The checkpoint's stored `p`, `al`
-and `alt` still describe the background after an edit; every RK stage
-re-diagnoses them from the prognostics before any tendency reads them, so a
-step from the edited state is bit-equal to one from the same state
-re-diagnosed first (`tests/test_edited_state_rediagnosis_gpu.py`, moist).
+and `alt` still describe the background after an edit. In the default mode
+every RK stage re-diagnoses them from the prognostics before any tendency
+reads them, so a step from the edited state is bit-equal to one from the same
+state re-diagnosed first (`tests/test_edited_state_rediagnosis_gpu.py`,
+moist). A strict (`GPUWM_WRF_EXACT=1`) checkpoint carries WRF's `muts` and
+its first step reuses the stored diagnostics, so the checkpoint writer names
+the edited fields in the header (`strict_mass_carriers.edited_fields`) and
+the restore re-diagnoses `p`, `al` and `alt` (and `muts` when `MU` was
+analysed) before that step (`tests/test_analysed_strict_checkpoint.py`).
 
 ## Lightning as reflectivity: the `gsi_lightning` opt-in
 

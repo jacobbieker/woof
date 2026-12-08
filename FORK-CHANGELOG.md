@@ -10,8 +10,11 @@ releases and is kept as upstream wrote it.
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries
-  `increment.nc` only with an IAU window). A test shows that a step from an
-  edited checkpoint re-diagnoses `p`/`al`/`alt` from the edited prognostics.
+  `increment.nc` only with an IAU window), and refuses a path inside the
+  bundle. A test shows that a step from an edited checkpoint re-diagnoses
+  `p`/`al`/`alt` from the edited prognostics. A strict (`GPUWM_WRF_EXACT=1`)
+  checkpoint, whose first step reuses the stored diagnostics, now records the
+  analysed fields and its restore re-diagnoses them (and `muts` for `MU`).
   CONFIGURATION.md now says delayed activation runs on the native prepared
   tree too.
 

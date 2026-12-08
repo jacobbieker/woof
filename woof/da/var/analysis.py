@@ -1022,6 +1022,13 @@ def write_bundle(out, first_guess, wrf: dict, *, recipe: dict, grid_id: str, phy
 
     from woof.io.analysis_bundle import classic_copy
 
+    if increment_out is not None:
+        # Inside the bundle it would be an unlisted file (load_bundle refuses
+        # the bundle) or would overwrite the digested analysis.
+        inc, root = Path(increment_out).resolve(), Path(out).resolve()
+        if inc == root or root in inc.parents:
+            raise ValueError(f"increment_out {increment_out} is inside the bundle {out}; "
+                             "write it beside the bundle (a bundle carries increment.nc only with an IAU window)")
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess)
     recipe_bytes = json.dumps(recipe, sort_keys=True).encode()
     with tempfile.TemporaryDirectory(prefix="woof-var-") as tmp:
