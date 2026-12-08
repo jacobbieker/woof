@@ -105,12 +105,21 @@ instead edits the tree checkpoint set between legs.
 `T` is dry perturbation θ, so it equals the `thp` increment only when
 `use_theta_m = 0` (the default).
 
-Not yet shown:
+First guesses: woof's history frames carry the vertical-coordinate and
+base-state words (`DNW`, `RDNW`, `RDN`, `C1H`..`C4F`, `P00`, `T00`, `TISO`,
+...) on every route, and `woof var` takes the default compressed (NetCDF-4)
+frames as they are, making its own classic copy for the bundle. A cycle
+reads its first guesses straight from the legs' `wrfout`.
 
-* that a tree restart accepts every edited member;
-* that diagnostics derived from `thp` and `qv` are refreshed on restore.
+Late nests: a nest whose `start_time` is after a leg's stop is carried
+dormant (`NOT_STARTED`) through that leg's checkpoints and starts in the leg
+that holds its timestamp, so the whole cycle runs on one prepared tree. The
+lightning heating leaves a dormant nest, and a delayed child of a one-way
+tree, unheated and names it under `unheated` in its receipt.
 
-Run a smoke cycle before trusting a campaign.
+Shown on a smoke cycle (IFS, 4 members, d01/d02, 06-08Z): every edited
+member is accepted by the tree restart. Not yet shown: that diagnostics
+derived from `thp` and `qv` are refreshed on restore.
 
 ## Lightning as reflectivity: the `gsi_lightning` opt-in
 
