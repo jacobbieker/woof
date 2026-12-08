@@ -353,3 +353,79 @@ def test_slot_loop_words_in_fast_and_strict_child_processes(mode):
 
     if mode == "strict" or backend.active() == "cuda":
         assert {k: got[k] for k in PRODUCTION_DIGESTS} == PRODUCTION_DIGESTS, got
+
+
+# ------------------------------------------------------------ lightning per slot (M2)
+
+
+def _lightning_case(tier="reference"):
+    """4DEnVar with WRFDA lightning in slots 1 and 3 (none in slot 2) on the lightning tests' grid
+    (8 x 7 x 40): per slot the conventional term then that slot's :class:`LightningTerm`."""
+    import _var_wrfda_synthetic as syn
+    from test_var_be_dat import _synthetic
+    from test_var_cost import synthetic_obs as sobs
+    from test_var_lightning import POINTS, _file, _Proj
+    from test_var_lightning import _xb as lxb
+    from test_var_transforms_reference import _xb as uxb
+
+    from woof.da.var import be_dat as bd
+    from woof.da.var import fgat as fm
+    from woof.da.var import lightning_wrfda as lw
+    from woof.da.var.fourd import _SlotTerm
+
+    nx, ny, nz = syn.NX, syn.NY, syn.NZ
+    be = _synthetic(ni=nx, nj=ny, nk=nz, nb2d=2, cv_options=5)
+    b = bd.setup_be_regional(be, ix=nx, jy=ny, kz=nz, ds=12000.0, config=bd.BeConfig(cv_options=5))
+    xb = dict(uxb(np.random.default_rng(5), nx, ny, nz), ds=12000.0)
+    xl = lxb()
+    files = [_file(xl, POINTS[:3]), _file(xl, []), _file(xl, POINTS[3:])]
+    liv = lw.innovations_fgat(lw.lightning_obs_fgat(files, _Proj(nx, ny), xl), [xl] * 3)
+    lterms = [lw.LightningTerm(fm.slot(liv, n), xl) for n in range(3)]
+    terms = [_SlotTerm([sobs(b, xb, nobs=60, seed=41 + n), lterms[n]]) for n in range(3)]
+    rng = np.random.default_rng(9)
+    eps = []
+    for _ in range(3):
+        m = {k: 0.3 * rng.standard_normal((NE, nx, ny) if k == "ps" else (NE, nx, ny, nz)) for k in hy.FIELDS}
+        eps.append(hy.Ensemble.from_members(m))
+    cfg = hy.HybridConfig(je_factor=2.0, alpha_vertloc_opt=0, alpha_corr_scale=30.0, use_4denvar=True)
+    return e4.envar_cost(b, xb, e4.SlotObsTerm(terms), eps, cfg, tier=tier), lterms
+
+
+def test_lightning_per_slot_adjoint_and_gradient():
+    cost, _ = _lightning_case()
+    rng = np.random.default_rng(3)
+    v = rng.standard_normal(cost.cv_size)
+    y = rng.standard_normal(cost.term.size)
+    lhs = float(np.dot(cost.vtoy(v)[0], y))
+    rhs = float(np.dot(v, cost.vtoy_adj([y])))
+    assert lhs == pytest.approx(rhs, rel=1e-12)
+    r = check_gradient(cost, 0.1 * rng.standard_normal(cost.cv_size), pdx=1e-16)
+    assert abs(r["best"] - 1.0) <= 1e-6, r
+
+
+def test_lightning_rows_are_the_fgat_term_of_each_slots_increment():
+    """Slot ``n``'s lightning rows are FGAT's lightning term of slot ``n``'s increment, word for word."""
+    cost, lterms = _lightning_case()
+    v = np.random.default_rng(4).standard_normal(cost.cv_size)
+    y = cost.vtoy(v)[0]
+    o = cost.term.offsets
+    assert [t.m for t in lterms] == [lterms[0].m, 0, lterms[2].m] and lterms[0].m and lterms[2].m
+    for n, t in enumerate(cost.term.terms):
+        rows = y[o[n] + t.offsets[1]:o[n] + t.offsets[2]]
+        want = np.asarray(lterms[n].tl(cost.slot_xa(v, n)), dtype=np.float64)
+        assert np.array_equal(rows, want), n
+    kinds = [k for k, _ in cost.term.jo_split() if k == "lightning"]
+    assert kinds == ["lightning"]
+
+
+@requires_gpu
+def test_lightning_oracle_tier_is_the_reference_word_for_word():
+    rc, _ = _lightning_case()
+    dc, _ = _lightning_case("oracle")
+    rng = np.random.default_rng(7)
+    v = rng.standard_normal(rc.cv_size)
+    g = rng.standard_normal(rc.term.size)
+    assert np.array_equal(dc.vtoy(dc.asarray(v))[0], rc.vtoy(v)[0])
+    assert np.array_equal(np.asarray(dc.vtoy_adj([g]).get()), rc.vtoy_adj([g]))
+    a, f = minimise_cg(rc, ntmax=5, eps=1e-12), minimise_cg(dc, ntmax=5, eps=1e-12)
+    assert list(a.j) == list(f.j) and np.array_equal(np.asarray(f.xhat.get()), a.xhat)

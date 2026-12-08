@@ -573,9 +573,6 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                        ensemble=ensemble, hybrid=hybrid, var4d=var4d, tier=tier)
     if lightning is not None:
         _lightning_refusals(lightning, fgat)
-        if hybrid is not None and getattr(hybrid, "use_4denvar", False):
-            raise ValueError("lightning with 4DEnVar (use_4denvar) is not ported; lightning runs in 3D-Var, "
-                             "FGAT and 4D-Var")
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess)
@@ -604,10 +601,16 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     else:
         iv, states = _fgat_innovations(obs, fgat, xb, proj, window, landuse_table=landuse_table)
         if hybrid is not None and hybrid.use_4denvar:
+            liv = None
+            if lightning is not None:   # each slot's lightning with that slot's increment (WRFDA's 4DEnVar vtoy)
+                from . import lightning_wrfda as lw
+
+                liv = lw.innovations_fgat(_read_lightning(lightning, fgat, proj, xb, lightning_options),
+                                          [x for x, _ in states], options=lightning_options)
             return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat), tier=tier,
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
                                     timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
-                                    precondition_cg=precondition_cg, report_fit=bool(report_fit))
+                                    precondition_cg=precondition_cg, report_fit=bool(report_fit), lightning=liv)
     term = FlatObsTerm(iv, xb)
     terms = [term]
     lreport = None
@@ -672,7 +675,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
 
 def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
-                     check_rh, write, timings, t0, report_fit=False, tier="reference", **cg_kw) -> VarResult:
+                     check_rh, write, timings, t0, report_fit=False, tier="reference", lightning=None,
+                     **cg_kw) -> VarResult:
     """:func:`analyse`'s 4DEnVar (:mod:`woof.da.var.envar4d`), after FGAT's innovations.
 
     The analysis is the static increment plus the ensemble increment of the
@@ -687,7 +691,7 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
     e4.check_ensembles(ensembles, nslots, (nx, ny, nz))
     ifgat_ana = fm.time_slots(nslots, window["time_window_min"], window["analysis_date"],
                               window["time_window_max"])[1]
-    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc, tier=tier)
+    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc, tier=tier, lightning=lightning)
     timings["setup_s"] = time.perf_counter() - t0
     t1 = time.perf_counter()
     d0 = [np.array(d, dtype=np.float64) for d in cost.d]
@@ -704,7 +708,8 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
     wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
     timings["transfer_s"] = time.perf_counter() - t2
     return VarResult(log="".join(r.log for r in results), cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid,
-                     nobs=int(cost.term.mask.sum()), timings=timings, fit=fit)
+                     nobs=sum(int(np.sum(getattr(t, "parts", [t])[0].mask)) for t in cost.term.terms),
+                     timings=timings, fit=fit, lightning=_lightning_report(lightning) if lightning is not None else None)
 
 
 def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
