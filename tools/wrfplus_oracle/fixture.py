@@ -1,6 +1,6 @@
 """Make a WRFPLUS 4.7.1 oracle fixture for one TL/AD routine.
 
-    python tools/wrfplus_oracle/fixture.py advance_uv|advance_w|calc_coef_w|advance_mu_t|small_step|rk_stage|advect|bigstep|rhsph|coriolis|w_damp|lbc|lbc_final|diffusion|hdiff|diffusion2|vdiffusion2|kcoef2|emdiv_chain|pdadv|mkessler|sfcdrag|ducu \
+    python tools/wrfplus_oracle/fixture.py advance_uv|advance_w|calc_coef_w|advance_mu_t|small_step|rk_stage|advect|bigstep|rhsph|coriolis|w_damp|lbc|lbc_final|diffusion|hdiff|diffusion2|vdiffusion2|kcoef2|emdiv_chain|pdadv|mkessler|sfcdrag|ducu|sixth \
         --exe /mnt/NVME2/.../wrfplus_advance_uv \
         --runner "docker run --rm -v /mnt/NVME2/woof-work:/mnt/NVME2/woof-work wrf-oracle:u2404" \
         --out tests/data/wrfplus/advance_uv.npz
@@ -3164,6 +3164,131 @@ def ducu(exe: str, runner: list[str], seed: int = 20261201) -> dict:
     return out
 
 
+#: sixth: WRF's sixth_order_diffusion (the "wrf" form's NL, and its finite
+#: differences for the TL) and WRFPLUS's G_/A_SIXTH_ORDER_DIFFUSION (the
+#: "wrfplus" form) per stagger, diff_6th_opt and slope damping.  The
+#: arrays live on (-3:n+5) in i and j; WRFPLUS's TL runs its..ite and
+#: reads that halo (zeros here) at the boundary rows, so the TL is compared
+#: on the interior range woof runs (3 .. n-4) and the AD seeded there only.
+S6_CASES = {
+    "s6_u2": dict(stagger="u", opt=2, slope=1),
+    "s6_v2": dict(stagger="v", opt=2, slope=1),
+    "s6_w2": dict(stagger="w", opt=2, slope=1),
+    "s6_m2": dict(stagger="m", opt=2, slope=1),
+    "s6_u1": dict(stagger="u", opt=1, slope=0),
+    "s6_v1": dict(stagger="v", opt=1, slope=0),
+    "s6_m1": dict(stagger="m", opt=1, slope=0, dt=20.0),
+    "s6_m2_flat": dict(stagger="m", opt=2, slope=0, ny=9, nx=10),
+}
+S6_DIMS = dict(nz=4, ny=11, nx=12, dt=30.0, factor=0.12, thresh=0.10, dx=3000.0, dy=3000.0)
+S6_STEP = 1e-6
+_S6_CODE = {"u": 1, "v": 2, "w": 3, "m": 4}
+
+
+def s6_inputs(dims, seed):
+    """A seeded row: field (a smooth part and noise, so the opt-2 limiter
+    takes both branches), mut, hybrid c1/c2, map factors near 1 and a
+    base geopotential with slopes either side of the damping threshold."""
+    from woof.grad.wrfplus.sixth import SixthGeometry, s6_shapes
+    g = SixthGeometry(dims["nz"], dims["ny"], dims["nx"], dims["stagger"], dims["opt"],
+                      dims["factor"] * 0.015625 / (2.0 * dims["dt"]), slope=dims["slope"],
+                      thresh=dims["thresh"], dx=dims["dx"], dy=dims["dy"])
+    sh = s6_shapes(g)
+    rng = np.random.default_rng(seed)
+    K, J, I = sh["field"]
+    jj, ii = np.meshgrid(np.arange(J), np.arange(I), indexing="ij")
+    smooth = np.sin(0.7 * ii + 0.3 * jj)[None] * (1.0 + np.arange(K))[:, None, None]
+    tr = {"field": smooth + 0.3 * rng.standard_normal(sh["field"]),
+          "mut": 9.0e4 + 2.0e3 * rng.standard_normal(sh["mut"]),
+          "c1": 0.4 + 0.6 * rng.random(sh["c1"]), "c2": 2.0e4 * rng.random(sh["c2"])}
+    for n in ("msfu", "msfv", "msft"):
+        tr[n] = 1.0 + 0.05 * rng.random(sh[n])
+    nzp, ny, nx = sh["phb"]
+    hill = 600.0 * rng.random((ny, nx))
+    tr["phb"] = 9.81 * (np.arange(nzp)[:, None, None] * 800.0
+                        + hill[None] * np.linspace(1.0, 0.2, nzp)[:, None, None])
+    pe = {"field": rng.standard_normal(sh["field"]), "mut": 300.0 * rng.standard_normal(sh["mut"])}
+    tend0 = rng.standard_normal(sh["tend"])
+    seedt = np.zeros(sh["tend"])
+    from woof.grad.wrfplus.sixth import _ranges
+    ks, sj, si = _ranges(g)
+    seedt[ks, sj, si] = rng.standard_normal(seedt[ks, sj, si].shape)
+    return g, sh, tr, pe, tend0, seedt
+
+
+def _s6_run(exe, runner, dims, g, tr, pe, tend0, seedt):
+    nx, ny, nz = g.nx, g.ny, g.nz
+    s3 = (nx + 9, nz + 1, ny + 9)   # (-3:nx+5, 1:nz+1, -3:ny+5)
+    blob = np.array([nx, ny, nz, _S6_CODE[g.stagger], g.opt, g.slope], dtype="<i4").tobytes()
+    blob += np.array([dims["dt"], dims["factor"], dims["thresh"], 1.0 / dims["dx"],
+                      1.0 / dims["dy"]], dtype="<f8").tobytes()
+
+    def p3(a):
+        out = np.zeros(s3, order="F")
+        nk, nj, ni = a.shape
+        out[4:4 + ni, :nk, 4:4 + nj] = np.transpose(a, (2, 0, 1))
+        return out
+
+    def p2(a):
+        out = np.zeros((s3[0], s3[2]), order="F")
+        nj, ni = a.shape
+        out[4:4 + ni, 4:4 + nj] = a.T
+        return out
+    for a in (tr["field"], tend0, pe["field"], seedt, tr["phb"]):
+        blob += p3(a).astype("<f8").tobytes(order="F")
+    for a in (tr["mut"], pe["mut"], tr["msfu"], tr["msfv"], tr["msft"]):
+        blob += p2(a).astype("<f8").tobytes(order="F")
+    c = np.zeros(nz + 1)
+    for n in ("c1", "c2"):
+        c[:] = 0
+        c[:tr[n].size] = tr[n]
+        blob += c.astype("<f8").tobytes()
+    vals = _pd_run(exe, runner, blob)
+    n3, n2 = int(np.prod(s3)), s3[0] * s3[2]
+    assert vals.size == 5 * n3 + n2, (vals.size, n3, n2)
+    x = [vals[i * n3:(i + 1) * n3].reshape(s3, order="F") for i in range(4)]
+    m2 = vals[4 * n3:4 * n3 + n2].reshape((s3[0], s3[2]), order="F")
+    x.append(vals[4 * n3 + n2:].reshape(s3, order="F"))
+
+    def t3(a, shape):
+        nk, nj, ni = shape
+        return np.ascontiguousarray(np.transpose(a[4:4 + ni, :nk, 4:4 + nj], (1, 2, 0)))
+    sh = tr["field"].shape
+    return {"nl_tend": t3(x[0], sh), "tl_tend": t3(x[1], sh), "tl_d_tend": t3(x[2], sh),
+            "ad_field": t3(x[3], sh), "ad_mut": np.ascontiguousarray(m2[4:4 + g.nx, 4:4 + g.ny].T),
+            "adst_tend": t3(x[4], sh)}
+
+
+def sixth(exe: str, runner: list[str], seed: int = 20261208) -> dict:
+    out = {}
+    for n, (name, over) in enumerate(S6_CASES.items()):
+        dims = dict(S6_DIMS)
+        dims.update(over)
+        g, sh, tr, pe, tend0, seedt = s6_inputs(dims, seed + 10 * n)
+        g.validate()
+        exp = _s6_run(exe, runner, dims, g, tr, pe, tend0, seedt)
+        zero = np.zeros_like(tend0)
+        nl = {}
+        for s in (1, -1, 2, -2):
+            t = dict(tr, field=tr["field"] + s * S6_STEP * pe["field"],
+                     mut=tr["mut"] + s * S6_STEP * pe["mut"])
+            nl[s] = _s6_run(exe, runner, dims, g, t, pe, zero, seedt)["nl_tend"]
+        prefix = f"{name}/"
+        out[prefix + "dims"] = np.array(json.dumps(dims))
+        for k, v in tr.items():
+            out[prefix + "traj/" + k] = v
+        for k, v in pe.items():
+            out[prefix + "pert/" + k] = v
+        out[prefix + "tend0"] = tend0
+        out[prefix + "seed/tend"] = seedt
+        for k in ("tl_tend", "tl_d_tend", "ad_field", "ad_mut", "adst_tend"):
+            out[prefix + "wrfplus/" + k] = exp[k]
+        out[prefix + "wrf/nl_tend"] = exp["nl_tend"]
+        out[prefix + "wrf/fd_tend"] = ((8.0 * (nl[1] - nl[-1]) - (nl[2] - nl[-2]))
+                                       / (12.0 * S6_STEP))
+    return out
+
+
 ROUTINES = {"advance_uv": advance_uv, "advance_w": advance_w,
             "calc_coef_w": calc_coef_w, "advance_mu_t": advance_mu_t,
             "small_step": small_step, "rk_stage": rk_stage,
@@ -3172,7 +3297,8 @@ ROUTINES = {"advance_uv": advance_uv, "advance_w": advance_w,
             "lbc": lbc, "lbc_final": lbc_final, "diffusion": diffusion,
             "hdiff": hdiff, "diffusion2": diffusion2, "vdiffusion2": vdiffusion2,
             "kcoef2": kcoef2, "emdiv_chain": emdiv_chain, "pdadv": pdadv,
-            "mkessler": mkessler, "sfcdrag": sfcdrag, "ducu": ducu}
+            "mkessler": mkessler, "sfcdrag": sfcdrag, "ducu": ducu,
+            "sixth": sixth}
 
 
 def main(argv=None) -> int:
@@ -3182,6 +3308,8 @@ def main(argv=None) -> int:
     ap.add_argument("--runner", default="")
     ap.add_argument("--wrfplus-digest", default="",
                     help="sha256 of the WRFPLUS source archive the driver links")
+    ap.add_argument("--wrfplus-version", default="4.7.1",
+                    help="the WRFPLUS release the driver links (provenance)")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
     data = ROUTINES[args.routine](args.exe, shlex.split(args.runner))
@@ -3190,7 +3318,7 @@ def main(argv=None) -> int:
                                                                    args.routine)
     driver = ROOT / "tools/wrfplus_oracle" / f"{stem}.F90"
     data["provenance"] = np.array(
-        f"WRFPLUS 4.7.1 (configure wrfplus 17, real*8, -O0 -ffp-contract=off); "
+        f"WRFPLUS {args.wrfplus_version} (configure wrfplus 17, real*8, -O0 -ffp-contract=off); "
         f"source sha256 {args.wrfplus_digest}; driver sha256 "
         f"{hashlib.sha256(driver.read_bytes()).hexdigest()}")
     args.out.parent.mkdir(parents=True, exist_ok=True)

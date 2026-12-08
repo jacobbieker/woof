@@ -1113,3 +1113,87 @@ operator for it. The vector/scalar split of the profile log is verified at 6 lev
 only; for odd level counts it follows the object code (a scalar `log` after the vector
 loop). No QC filters, bias correction or obs errors beyond `ObsError` (H2b, H3). No
 ctest that fails on the oracle (H0b) was needed.
+
+## 4D.6.A1: the window about a full-physics convective forecast (2026-12-08)
+
+**Status: done.** `Window(physics="wrfplus")` now linearises about a
+forecast with the options a convective case runs. The TL/AD runs them as
+WRFDA 4.8.1's `da_tl_model.inc` / `da_ad_model.inc` and WRFPLUS 4.8.1's
+`wrftladj` do. WRFPLUS's TL/AD files are word-identical in 4.7.1 and
+4.8.1.
+
+- **Moist species.** The step carries WRFPLUS's `g_moist` package for the
+  forecast's `mp_physics` (`registry.var:610-630`; Thompson's
+  `thompson_4dvar` is qv, qc, qr, qi, qs and qg). `calc_cq` sums every
+  species past qv, so the window uses `n_mass 3` with the ice folded into
+  one load (`q_load`). `G_PHY_PREP`'s `qtot` sums them all, and
+  `zero_outb` / `zero_outa` loop over n_moist
+  (`module_microphysics_zero_out_tl.F`). The modified Kessler reads qv, qc
+  and qr only. Number concentrations and other scalars are not TL state
+  (as in WRFPLUS); they stay on the trajectory. This changes L0's window
+  (WSM3's qc and qr now enter `calc_cq`, as in WRFPLUS): L0_RERUN
+- **`diff_opt 2` / `km_opt 4` on a moist state.** Each species gets its
+  horizontal row into its held source (`g_horizontal_diffusion_2`'s moist
+  loop, `module_diffusion_em_tl.F:4114-4123`). There are no vertical rows
+  under a PBL scheme (`module_first_rk_step_part2_tl.F:683-693`). The qv
+  row reads qv0 as its field and as the density's moisture; the binding
+  passes a copy and sums the two adjoints. Moist `diff_opt 2` without a PBL
+  scheme, or without physics, stays refused, as does `km_opt 3` on a moist
+  state.
+- **Sixth-order diffusion** (`woof/grad/wrfplus/sixth.py`, `diff_6th_opt`
+  1 and 2, `diff_6th_slopeopt`, specified domains, with or without
+  physics). The dry rows run at rk_step 1 into the held tendencies
+  (`module_em.F:880-930`, the step's `dt` and `grid%mut`). The scalar rows
+  run in `rk_scalar_tend` at rk_step 1 with `muts` and `dt/3`
+  (`module_em.F:1421-1434`). The default form is WRF 4.8.1's
+  `sixth_order_diffusion` (`module_big_step_utilities_em.F:6220-6636`):
+  hybrid `c1`/`c2`, map factors and the slope damping. Its TL is the
+  derivative of the forward model. WRFPLUS's `G_`/`A_SIXTH_ORDER_DIFFUSION`
+  (`_tl.F:6968-7208`, `_ad.F:14400-14804`) drop all three and read
+  the memory halo next to the boundary.
+  `WOOF_WRFPLUS_SIXTH_FORM=wrfplus` selects that arithmetic on the interior.
+  - Oracle: `tools/wrfplus_oracle/sixth.F90` with fixture `sixth`, built
+    against WRFPLUS 4.8.1's `libwrflib.a`. The 4.7.1 build writes the same
+    words.
+  - On 8 cases (u, v, w, mass; `diff_6th_opt` 1 and 2; slope on and off),
+    the "wrf" form's NL matches WRF to about 5e-16 and its TL matches
+    finite differences to about 2e-10.
+  - The "wrfplus" form's TL/AD matches WRFPLUS to about 3e-16. The dot
+    product holds to 1e-13 in both forms.
+  - Still refused: the NOAA fork's `diff_6th_form noaa_wrf39`, and
+    periodic domains.
+  - The flux limiter (`flux * (f(i) - f(i-1)) <= 0`) jumps where neighbours
+    are equal. This is true in WRF and in WRFPLUS, so finite differences
+    across a uniform field or a zero species region do not converge.
+- **`zadvect_implicit`.** `wrftladj` has no IEVA, so the swapped view sets
+  `zadvect_implicit 0`. `G_`/`A_W_DAMP` measure the excess from `w_beta`
+  (`_tl.F:3028-3048`), so the view also sets `w_crit_cfl 1`. WRF's NL
+  measures the excess from `w_crit_cfl` (`module_big_step_utilities_em.F:2601-2689`).
+- **Physics without mixing** (`diff_opt 0`) is accepted: the start
+  composite fills the held rows.
+- **Host backend.** `cp.broadcast_to` is now as writeable as CuPy's. A
+  real case's physics could not initialise on the host before.
+
+Tests:
+
+- `tests/test_grad_wrfplus_sixth.py`: the oracle, dot and FD tests.
+- `tests/test_grad_wrfplus_fullphys_step.py` covers five cases:
+  - Thompson + MYNN + `diff_opt 2` + `diff_6th_opt 2` with slope +
+    `zadvect_implicit`, over one step and two;
+  - WSM3 + YSU + KF with `diff_6th_opt 1`;
+  - sixth-order without physics;
+  - Thompson + YSU + KF with `diff_opt 0`.
+
+  On these it checks the dot product (1e-12), TL against FD, and that the
+  base-only build reproduces the joint build's words.
+- The gate, `tests/test_var_window_fullphys.py`: GATE_NUMBERS
+
+Phase 2 (not started):
+
+- **Nests.** The window is one domain on specified boundaries. A nest
+  needs the parent's TL boundary tables, with `force_feedback`/`feedback`
+  TL/AD between the two windows. WRFDA's 4D-Var analyses one domain, so
+  there is no WRFDA oracle for this.
+- **Binomial checkpointing.** `WindowModel(checkpoint=)` holds every Nth
+  state. A revolve schedule needs `Window.ad` to recompute segments, and
+  memory is measured below: TIMING

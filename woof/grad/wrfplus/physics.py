@@ -36,6 +36,13 @@ its adjoint is its TL's transpose.  Arrays are woof's (k, j, i) step dict:
 1 reads.  The columns are a specified domain's (the update ranges are
 update_phy_ten's ``specified`` ones).
 
+An ice scheme's other species (``PhysicsSpec.species``: qi, qs, qg under
+Thompson, WRFPLUS's g_moist for that ``mp_physics``) enter g_phy_prep's
+``qtot`` and the zero-outs' n_moist loops; the modified Kessler reads and
+writes qv, qc and qr only.  ``zadvect_implicit`` is off in the swapped
+view: wrftladj has no IEVA, and its G_/A_W_DAMP measure the excess from
+``w_beta`` (so ``w_crit_cfl`` is 1 there).
+
 Kept as WRFPLUS has them (findings for the report, not fixed here):
 
 - g_phy_prep's ``p_hyd_w`` integrates ``(1 + qtot) mut dnw`` down from
@@ -63,6 +70,10 @@ from ._lintape import Tape
 #: The start composite's inputs (time-t copies, the step-start diagnosis),
 #: its passive arrays and the held rows it adds into.
 START_ACTIVE = ("u0", "v0", "thp0", "php0", "qv0", "qc0", "qr0", "mup0", "p_pert", "alt")
+#: The species the composites read (mkessler's three) and the rest of a
+#: scheme's moist species (PhysicsSpec.species): phy_prep's qtot and the
+#: zero-outs loop over every one (n_moist).
+MK_SPECIES = ("qv", "qc", "qr")
 START_PASSIVE = ("pb", "phb", "mub2d", "dnw", "xland", "ht")
 START_HELD = ("smag_ru", "smag_rv", "smag_rth", "smag_rqv")
 #: The microphysics composite's inputs, passive arrays and outputs.
@@ -89,6 +100,9 @@ class PhysicsSpec:
     zero_out: int = 0
     zero_thresh: float = 1.0e-8
     tend_lim: float = 10.0
+    #: every moist species the step carries (WRFPLUS's g_moist: qv, qc, qr
+    #: and, under an ice scheme, qi, qs, qg ...)
+    species: tuple = MK_SPECIES
 
     @property
     def start(self) -> bool:
@@ -137,13 +151,37 @@ def wrfplus_physics(cfg):
     bad = [k for k, v in bad.items() if v]
     if bad:
         raise NotImplementedError("the WRFPLUS physics TL/AD does not cover: " + ", ".join(bad))
+    # WRFPLUS's TL/AD has no IEVA (wrftladj never reads zadvect_implicit,
+    # WRFPLUS 4.8.1 and 4.7.1): the vertical advection is the explicit
+    # one, and G_/A_W_DAMP take w_beta both as the onset and as the level
+    # the excess is measured from (module_big_step_utilities_em_tl.F:3028-
+    # 3048), where WRF's w_damp measures it from w_crit_cfl
+    # (module_big_step_utilities_em.F:2601-2689)
     view = _Swapped(cfg, mp_physics=0, bl_pbl_physics=0, cu_physics=0, ra_lw_physics=0,
-                    ra_sw_physics=0, sf_sfclay_physics=0, sf_surface_physics=0)
+                    ra_sw_physics=0, sf_sfclay_physics=0, sf_surface_physics=0,
+                    zadvect_implicit=0, w_crit_cfl=1.0)
     return view, Selection(mp=mp not in (0, 98), bl=bl > 0, cu=cu > 0)
 
 
-def physics_spec(state, cfg, sel: Selection) -> PhysicsSpec:
-    """The :class:`PhysicsSpec` of ``cfg`` (the forecast's RunConfig)."""
+def start_active(s: PhysicsSpec) -> tuple:
+    """The start composite's inputs: START_ACTIVE and the other species'
+    time-t copies (phy_prep's qtot)."""
+    return START_ACTIVE + tuple(n + "0" for n in s.species if n not in MK_SPECIES)
+
+
+def mp_active(s: PhysicsSpec) -> tuple:
+    """The microphysics composite's inputs: MP_ACTIVE and the other
+    species (the zero-outs)."""
+    return MP_ACTIVE + tuple(n for n in s.species if n not in MK_SPECIES)
+
+
+def mp_written(s: PhysicsSpec) -> tuple:
+    return MP_WRITTEN + tuple(n for n in s.species if n not in MK_SPECIES)
+
+
+def physics_spec(state, cfg, sel: Selection, species=MK_SPECIES) -> PhysicsSpec:
+    """The :class:`PhysicsSpec` of ``cfg`` (the forecast's RunConfig);
+    ``species`` the moist species the step carries."""
     nz, ny, nx = int(cfg.nz), int(cfg.ny), int(cfg.nx)
     dt = float(cfg.dt)
     sz = int(cfg.spec_zone) if cfg.specified else 0
@@ -153,7 +191,8 @@ def physics_spec(state, cfg, sel: Selection) -> PhysicsSpec:
         sd=_sd.SDGeometry(nz, ny, nx) if sel.bl else None,
         cu=_cu.CUGeometry(nz, ny, nx) if sel.cu else None,
         zero_out=int(cfg.mp_zero_out) if sel.mp else 0,
-        zero_thresh=float(cfg.mp_zero_out_thresh), tend_lim=float(cfg.mp_tend_lim))
+        zero_thresh=float(cfg.mp_zero_out_thresh), tend_lim=float(cfg.mp_tend_lim),
+        species=tuple(species))
 
 
 def _dtype(arrs):
@@ -173,7 +212,7 @@ def _half(T, x, key0, key1):
 def _start_record(T, xp, b, s: PhysicsSpec):
     """phy_prep, the drivers, calculate_phy_tend and update_phy_ten's
     increments: ``[(held name, key, base, variable)]``."""
-    d = {n: T.input(b[n].shape) for n in START_ACTIVE}
+    d = {n: T.input(b[n].shape) for n in start_active(s)}
     K, ny, nx = b["thp0"].shape
     # g_phy_prep on every mass column (module_big_step_utilities_em_tl.F)
     th = b["thp0"] + T0
@@ -190,7 +229,12 @@ def _start_record(T, xp, b, s: PhysicsSpec):
     dz8w = zw[1:] - zw[:-1]
     z = 0.5 * (zw[:-1] + zw[1:])
     mu = b["mub2d"] + b["mup0"]                         # grid%mut (rk_step_prep)
+    # G_PHY_PREP's qtot: every moist species past qv
+    # (module_big_step_utilities_em_tl.F:5423)
+    more = [n + "0" for n in s.species if n not in MK_SPECIES]
     qtot = (qv + b["qc0"]) + b["qr0"]
+    for n in more:
+        qtot = qtot + b[n]
     dnw = b["dnw"]
     lev = [None] * (K + 1)
     lev[K] = xp.full_like(mu, b["p_top"])
@@ -208,7 +252,7 @@ def _start_record(T, xp, b, s: PhysicsSpec):
         zwd = T.lin((1.0 / G, d["php0"]))
         dd["dz8w"] = T.lin((1.0, T.pick(zwd, np.s_[1:])), (-1.0, T.pick(zwd, np.s_[:-1])))
         dd["z"] = _half(T, zwd, np.s_[:-1], np.s_[1:])
-        qtotd = T.lin((1.0, d["qv0"]), (1.0, d["qc0"]), (1.0, d["qr0"]))
+        qtotd = T.lin(*((1.0, d[n]) for n in ("qv0", "qc0", "qr0", *more)))
         levd = [None] * (K + 1)
         levd[K] = T.lin(shape=mu.shape)
         for k in range(K - 1, -1, -1):
@@ -257,7 +301,7 @@ def _start_record(T, xp, b, s: PhysicsSpec):
 
 
 def _start_base(x, s):
-    b = {n: x[n] for n in START_ACTIVE + START_PASSIVE}
+    b = {n: x[n] for n in start_active(s) + START_PASSIVE}
     b["p_top"] = s.p_top
     return b
 
@@ -268,11 +312,11 @@ def start_tl(x, dx, s: PhysicsSpec, tl: bool = True) -> None:
     state of ``x`` (the perturbation ``dx``)."""
     import cupy as cp
     b = _start_base(x, s)
-    dtype = _dtype([x[n] for n in START_ACTIVE + START_HELD])
+    dtype = _dtype([x[n] for n in start_active(s) + START_HELD])
     T = Tape(cp, dtype, on=tl)
     d, out = _start_record(T, cp, b, s)
     if tl:
-        r = T.tl({d[n]: dx[n] for n in START_ACTIVE})
+        r = T.tl({d[n]: dx[n] for n in start_active(s)})
         for held, key, _, v in out:
             dx[held][key] += r[v]
     for held, key, base, _ in out:
@@ -283,11 +327,11 @@ def start_ad(ax, base, s: PhysicsSpec) -> None:
     """Adjoint of :func:`start_tl`: the held rows' adjoint (kept: the
     composite adds) into the inputs' (``base`` the state it read)."""
     import cupy as cp
-    dtype = _dtype([base[n] for n in START_ACTIVE] + [ax[n] for n in START_HELD])
+    dtype = _dtype([base[n] for n in start_active(s)] + [ax[n] for n in START_HELD])
     T = Tape(cp, dtype, on=True)
     d, out = _start_record(T, cp, _start_base(base, s), s)
     ins = T.ad({v: ax[held][key].copy() for held, key, _, v in out})
-    for n in START_ACTIVE:
+    for n in start_active(s):
         ax[n] += ins[d[n]]
 
 
@@ -297,7 +341,7 @@ def _mp_record(T, xp, b, s: PhysicsSpec):
     """moist_physics_prep_em, MKESSLER, the zero-outs and
     moist_physics_finish_em: the outputs (whole fields) and their
     variables."""
-    d = {n: T.input(b[n].shape) for n in MP_ACTIVE}
+    d = {n: T.input(b[n].shape) for n in mp_active(s)}
     g = s.mp
     c = g.cols
     sh = b["thp"].shape
@@ -324,24 +368,29 @@ def _mp_record(T, xp, b, s: PhysicsSpec):
     inside[c] = True
     keep = (~inside).astype(b["thp"].dtype)
     out, outd = {}, {}
-    for n in ("qv", "qc", "qr"):
+    for n in MK_SPECIES:
         q = b[n].copy()
         q[c] = ko[n]
         out[n] = q
         outd[n] = T.lin((keep, d[n]), (1.0, T.place(kod[n], c, sh))) if T.on else None
+    for n in s.species:   # the ice: untouched by the modified Kessler
+        if n not in MK_SPECIES:
+            out[n] = b[n]
+            outd[n] = d[n] if T.on else None
     if s.zero_out > 0:
         # zero_outb: the domain's edge rows and columns, every species
-        # (sign(1, q) keeps the tangent where q >= 0)
+        # (sign(1, q) keeps the tangent where q >= 0; the n_moist loops of
+        # module_microphysics_zero_out_tl.F:97-159 and :30-78)
         edge = xp.zeros(sh, dtype=bool)
         edge[:, 0], edge[:, -1], edge[:, :, 0], edge[:, :, -1] = True, True, True, True
-        for n in ("qv", "qc", "qr"):
+        for n in s.species:
             neg = edge & (out[n] < 0)
             out[n] = xp.where(neg, xp.zeros_like(out[n]), out[n])
             if T.on:
                 outd[n] = T.lin(((~neg).astype(keep.dtype), outd[n]))
         # zero_outa on the driver's columns: the condensates under the
         # threshold, and (mode 2) negative vapour
-        for n in ("qc", "qr"):
+        for n in (n for n in s.species if n != "qv"):
             small = inside & (out[n] < s.zero_thresh)
             out[n] = xp.where(small, xp.zeros_like(out[n]), out[n])
             if T.on:
@@ -377,31 +426,31 @@ def mp_tl(x, dx, s: PhysicsSpec, tl: bool = True) -> None:
     """The post-RK microphysics on ``x`` (:data:`MP_WRITTEN`) and, when
     ``tl``, its TL on ``dx``."""
     import cupy as cp
-    b = {n: x[n] for n in MP_ACTIVE + MP_PASSIVE}
-    dtype = _dtype([x[n] for n in MP_ACTIVE + MP_WRITTEN])
+    b = {n: x[n] for n in mp_active(s) + MP_PASSIVE}
+    dtype = _dtype([x[n] for n in mp_active(s) + mp_written(s)])
     T = Tape(cp, dtype, on=tl)
     d, out, outd = _mp_record(T, cp, b, s)
     if tl:
-        r = T.tl({d[n]: dx[n] for n in MP_ACTIVE})
-        for n in MP_WRITTEN:
+        r = T.tl({d[n]: dx[n] for n in mp_active(s)})
+        for n in mp_written(s):
             dx[n][...] = r[outd[n]]
-    for n in MP_WRITTEN:
+    for n in mp_written(s):
         x[n][...] = out[n]
 
 
 def mp_ad(ax, base, s: PhysicsSpec) -> None:
     """Adjoint of :func:`mp_tl` (``base`` the state before it)."""
     import cupy as cp
-    b = {n: base[n] for n in MP_ACTIVE + MP_PASSIVE}
-    dtype = _dtype([base[n] for n in MP_ACTIVE] + [ax[n] for n in MP_WRITTEN])
+    b = {n: base[n] for n in mp_active(s) + MP_PASSIVE}
+    dtype = _dtype([base[n] for n in mp_active(s)] + [ax[n] for n in mp_written(s)])
     T = Tape(cp, dtype, on=True)
     d, _, outd = _mp_record(T, cp, b, s)
     cot = {}
-    for n in MP_WRITTEN:
+    for n in mp_written(s):
         cot[outd[n]] = ax[n].copy()
         ax[n][...] = 0
     ins = T.ad(cot)
-    for n in MP_ACTIVE:
+    for n in mp_active(s):
         ax[n] += ins[d[n]]
 
 

@@ -34,6 +34,16 @@ WRFDA's TL and AD models run it, WRFPLUS's simplified set
 into the held rows, the modified Kessler after the RK loop (then the
 diagnosis again, as solve_em does), and its heating ``h_diabatic``
 carried to the next step and added on every stage (rk_addtend_dry).
+Under ``physics="wrfplus"`` the step also takes (4D.6.A1) every moist
+species of the forecast's scheme (WRFPLUS's g_moist package for its
+mp_physics: qi, qs and qg under Thompson, carried in calc_cq's sum and
+the zero-outs), diff_opt 2 / km_opt 4 on a moist state (each species'
+horizontal row; no vertical rows under a PBL scheme, as WRFPLUS's TL),
+and ``zadvect_implicit`` (WRFPLUS's TL has no IEVA: the explicit vertical
+advection, :func:`physics.wrfplus_physics`).  diff_6th_opt 1 and 2
+(:mod:`woof.grad.wrfplus.sixth`) run with or without physics on a
+specified domain: the dry rows at rk_step 1 into the held tendencies and
+each species' row in the scalar update.
 Everything else is refused by :func:`step_geometry`.
 """
 
@@ -69,6 +79,7 @@ from .diffusion import (DF_PASSIVE, DF_STATE, H2_PASSIVE, DFGeometry, H2Geometry
                         h2_ad, h2_passive, h2_tl, hd_ad, hd_tl, k2_ad, k2_tl, k3_ad,
                         k3_tl, km_ad, km_tl, n2_ad, n2_tl)
 from .pdadv import PDGeometry, pd_ad, pd_tl
+from .sixth import SixthGeometry, s6_ad, s6_tl
 from . import physics as PH
 from .scalar import (SUMFLUX, ScalarGeometry, SumfluxGeometry, su_ad, su_tl,
                      sumflux_accumulate_ad, sumflux_accumulate_tl,
@@ -95,6 +106,29 @@ STEP_INPUTS = PROGNOSTICS + ("p", "al", "alt", "p_pert", "muts")
 #: a moist step also saves at time t, transports and reads from its
 #: predecessor.
 SPECIES = ("qv", "qc", "qr")
+#: With ``physics="wrfplus"`` the step carries every moist species the
+#: forecast's scheme registers (WRFPLUS's g_moist package for
+#: mp_physics_plus = mp_physics, Registry/registry.wrfplus:868, e.g. g_qv
+#: .. g_qg under Thompson), in WRF's moist-array order.  The ice species
+#: are transported, mixed, loaded into calc_cq and the buoyancy and
+#: zeroed by mp_zero_out as WRFPLUS does; the modified Kessler moves qv,
+#: qc and qr only.  Number concentrations, scalars and tracers have no
+#: tangent that reaches the dynamics: the step does not carry them.
+WRFPLUS_SPECIES = ("qv", "qc", "qr", "qi", "qs", "qg", "qh")
+#: The species past qr: calc_cq's and the buoyancy's water load (the
+#: kernels sum qv, qc and qr; ``q_load`` = qr + these stands in for qr).
+_LOAD = ("qi", "qs", "qg", "qh")
+
+
+def tl_species(state, physics: str | None = None) -> tuple:
+    """The species a step of ``state`` carries: none on a dry state,
+    :data:`SPECIES` without physics, the scheme's moist species of
+    :data:`WRFPLUS_SPECIES` with ``physics="wrfplus"``."""
+    if state.qv is None:
+        return ()
+    if physics is None:
+        return SPECIES
+    return tuple(n for n in WRFPLUS_SPECIES if getattr(state, n, None) is not None)
 
 #: Specified lateral boundaries.  The step also carries WRF's mu halo
 #: (dycore.WRF_MU_HALO_SLOT: the ring mass before spec_bdy_final, which
@@ -148,11 +182,17 @@ _MIX_ROWS = (("u", "u", "u0", "smag_km", "c1h", "c2h", "smag_mut"),
 #: small_step_finish: each species' time-t field with the time-t Kh and the
 #: acoustic loop's carried muts, into its held source smag_r<species>
 #: (moist.fixed_scalar_tendencies), which every stage's update adds.
-_MIX_Q = tuple((n, "s", n + "0", "smag_kh", "c1h", "c2h", "muts") for n in SPECIES)
+def _mix_q(species) -> tuple:
+    return tuple((n, "s", n + "0", "smag_kh", "c1h", "c2h", "muts") for n in species)
 
 
 def _q_slot(name):
     return "smag_r" + name
+
+
+def _slot(kind):
+    """A row's held slot: the dry kinds' (_HELD), a species' source."""
+    return _HELD.get(kind) or _q_slot(kind)
 
 
 def step_inputs(geom) -> tuple:
@@ -160,7 +200,7 @@ def step_inputs(geom) -> tuple:
     the species on a moist state, the mu halo on a specified domain and
     with the simplified microphysics its heating (h_diabatic, which the
     next step's stages read)."""
-    return (STEP_INPUTS + (SPECIES if geom.moist else ())
+    return (STEP_INPUTS + (geom.species if geom.moist else ())
             + ((HALO,) if geom.specified else ()) + _heated(geom))
 
 
@@ -224,8 +264,10 @@ class StageSpec:
     su: tuple = ()            # moist: (species, ScalarGeometry) after the stage
     qv_capture: object = None  # moist, rk_step 1, qv tables: qv's held LBCGeometry
     flow: object = None       # moist, specified: FlowGeometry for qc and qr
-    mix_q: tuple = ()         # moist mixing, rk_step 1: (_MIX_Q entry, HDGeometry)
-    q_mix: bool = False       # moist mixing: the species' held sources are their rows
+    mix_q: tuple = ()         # moist mixing, rk_step 1: (_mix_q entry, HDGeometry)
+    q_mix: bool = False       # the species' held sources are their rows (mixing, sixth)
+    six_q: tuple = ()         # sixth order, rk_step 1: (species, SixthGeometry)
+    load: tuple = ()          # ice species summed into q_load for calc_cq and buoyancy
 
 
 @dataclass(frozen=True)
@@ -268,13 +310,19 @@ class StepGeometry:
     couple: tuple = ()        # the held rows divided by their map factor
     v_inv: bool = True        # v's coupling times msfv_inv (BIGSTEP)
     final: tuple = ()         # spec_bdy_final: (kind, FinalGeometry), mu first
-    moist: bool = False       # qv, qc and qr (SPECIES)
+    moist: bool = False       # carries the species
     qv_table: bool = False    # specified, with qv's tables (held capture, final)
     emdiv: bool = False       # mudf carried between substeps, zeroed on rk_step 1
     phys: object = None       # physics.PhysicsSpec: WRFPLUS's simplified physics
+    species: tuple = SPECIES  # the moist species carried (tl_species)
+    sixth: tuple = ()         # diff_6th_opt's dry rows: (kind, SixthGeometry)
+    qheld: tuple = ()         # the species' held sources, zeroed at the step start
 
 
-def _refuse(cfg, state) -> None:
+def _refuse(cfg, state, full=None) -> None:
+    """Raise NotImplementedError naming what the step does not cover.
+    ``full``: with ``physics="wrfplus"`` the forecast's RunConfig (``cfg``
+    is then WRFDA's swapped view of it, :func:`physics.wrfplus_physics`)."""
     # WRF 4.8.1's generations: the chain follows mu_relax_generation (the
     # held mu row, advance_mu_t's mu_relax) and diffusion_generation (diff_opt
     # 1's v-row column mass; km_opt 5 sits behind the TKE scalar refused
@@ -291,7 +339,13 @@ def _refuse(cfg, state) -> None:
         "damp_opt 3 with upper_wind_limiter_form noaa_wrf39": (
             cfg.damp_opt == 3
             and getattr(cfg, "upper_wind_limiter_form", "wrf_461") == "noaa_wrf39"),
-        "diff_6th_opt": bool(cfg.diff_6th_opt),
+        # WRF 4.8.1's sixth_order_diffusion (woof.grad.wrfplus.sixth); the
+        # NOAA fork's form and its edge rows are not ported
+        "diff_6th_form noaa_wrf39": bool(cfg.diff_6th_opt) and (
+            getattr(cfg, "diff_6th_form", "wrf_461") == "noaa_wrf39"),
+        "diff_6th_opt outside 0-2": int(cfg.diff_6th_opt) not in (0, 1, 2),
+        "diff_6th_opt without specified lateral boundaries (the periodic wrap)":
+            bool(cfg.diff_6th_opt) and not cfg.specified,
         "zadvect_implicit": bool(getattr(cfg, "zadvect_implicit", 0)),
         "momentum_adv_opt 3": getattr(cfg, "momentum_adv_opt", 1) == 3,
         "h_sca_adv_order outside 3-6": scalar_horizontal_order(cfg) not in (3, 4, 5, 6),
@@ -326,14 +380,17 @@ def _refuse(cfg, state) -> None:
         "odd time_step_sound": int(cfg.time_step_sound) % 2 != 0,
         # _step_body advances these after the species; the chain does not
         "TKE scalar": getattr(state, "tke", None) is not None,
-        "chem scalars": getattr(state, "chem", None) is not None,
+        # with physics="wrfplus" chem and tracers are held, as WRFPLUS
+        # holds them: no tangent of theirs reaches the dynamics (WRFPLUS
+        # has no chem TL; g_tracer never feeds back)
+        "chem scalars": full is None and getattr(state, "chem", None) is not None,
         # their transport (and, with the mixing, their smag rows)
-        "passive tracers": bool(active_tracers(cfg)),
+        "passive tracers": full is None and bool(active_tracers(cfg)),
     })
     if state.qv is not None:   # the primal's test (dycore._step_body)
-        checks.update(_refuse_moist(cfg, state))
+        checks.update(_refuse_moist(cfg, state, full))
     if _mixes(cfg):
-        checks.update(_refuse_mixing(cfg, state))
+        checks.update(_refuse_mixing(cfg, state, full))
     if cfg.specified:
         checks.update(_refuse_specified(cfg, state))
     bad = [k for k, v in checks.items() if v]
@@ -341,15 +398,26 @@ def _refuse(cfg, state) -> None:
         raise NotImplementedError("the P3a step TL/AD does not cover: " + ", ".join(bad))
 
 
-def _refuse_moist(cfg, state) -> dict:
+def _refuse_moist(cfg, state, full=None) -> dict:
     """What the moist binding does not cover: it takes qv, qc and qr
     (moist.SPECIES) through the scalar update (moist_adv_opt 0, or 1's
     positive-definite final stage), with calc_cq's n_mass 1 and the
-    buoyancy's moist_mode 1 (mp_physics 0)."""
+    buoyancy's moist_mode 1 (mp_physics 0).  With ``physics="wrfplus"``
+    (``full`` given) every moist species of the scheme
+    (:func:`tl_species`), whatever else the state holds."""
     from woof.core.advection import vertical_orders
     from woof.core.moist import extra_moist_species
     species = tuple(getattr(state, "_scheme_base_fields", SPECIES))
     pd = int(cfg.moist_adv_opt) == 1
+    if full is not None:
+        return {
+            "moist_adv_opt other than 0 and 1": int(cfg.moist_adv_opt) not in (0, 1),
+            "moist_adv_opt 1 with v_sca_adv_order 5": pd and vertical_orders(cfg)[0] == 5,
+            "a moist state without qc and qr": any(
+                getattr(state, n, None) is None for n in SPECIES),
+            "etanew restart state": getattr(state, "etanew_restart_state", None) is not None,
+            "moist_cq off": not bool(getattr(cfg, "moist_cq", True)),
+        }
     return {
         "moist_adv_opt other than 0 and 1": int(cfg.moist_adv_opt) not in (0, 1),
         # woof's strict PD stage at order 5 runs the HRRR fork's vertical
@@ -380,8 +448,9 @@ def _diff2(cfg) -> bool:
     return int(cfg.diff_opt) == 2 and _mixes(cfg)
 
 
-def _refuse_mixing(cfg, state) -> dict:
-    """What the mixing binding does not cover."""
+def _refuse_mixing(cfg, state, full=None) -> dict:
+    """What the mixing binding does not cover.  ``full``: as
+    :func:`_refuse`."""
     from woof.core.dycore import coordinate_reference_missing
     out = {}
     if _diff2(cfg):
@@ -393,9 +462,20 @@ def _refuse_mixing(cfg, state) -> dict:
             # the theta row mixes thp as WRF's t_2 = theta - 300, the strict
             # storage; elsewhere thp is theta - thb and the primal adds the base
             "diff_opt 2 outside strict mode (GPUWM_WRF_EXACT=1)": not wrf_exact.ENABLED,
-            # calculate_N2's moist branches, the species' rows and the
-            # moist density are not ported
-            "moist diff_opt 2": state.qv is not None,
+            # calculate_N2's moist branches are not ported; without the
+            # WRFPLUS physics neither are the species' rows (with it the
+            # horizontal rows run per species, WRFPLUS's
+            # g_horizontal_diffusion_2 moist loop, module_diffusion_em_tl.F:4114)
+            "moist diff_opt 2 without physics=\"wrfplus\"": (
+                state.qv is not None and full is None),
+            "moist diff_opt 2 with km_opt 3 (calculate_N2's moist branches)": (
+                state.qv is not None and int(cfg.km_opt) == 3),
+            # WRFPLUS's TL runs vertical_diffusion_2 only at bl_pbl_physics
+            # 0 (module_first_rk_step_part2_tl.F:683-693); its moist rows
+            # are not ported
+            "moist diff_opt 2 without a PBL scheme (vertical_diffusion_2's moist rows)": (
+                state.qv is not None and full is not None
+                and int(getattr(full, "bl_pbl_physics", 0)) == 0),
             # vertical_diffusion_2 runs only with bl_pbl_physics 0
             "diff_opt 2 with a PBL scheme": int(getattr(cfg, "bl_pbl_physics", 0)) != 0,
             "diff_opt 2 with a surface layer (USTM, HFX, QFX)":
@@ -528,18 +608,17 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
     from woof.core.acoustic import damp_magnitude
     from woof.core.advection import scalar_horizontal_order, vertical_orders
     from woof.core.moist import pd_west_symmetric
-    phys = None
+    phys = full = None
+    species = tl_species(state, physics)
     if physics is not None:
         if physics != "wrfplus":
             raise ValueError(f"physics is None or 'wrfplus', got {physics!r}")
         full, (cfg, sel) = cfg, PH.wrfplus_physics(cfg)
         if sel.mp or sel.bl or sel.cu:
-            phys = PH.physics_spec(state, full, sel)
-    _refuse(cfg, state)
+            phys = PH.physics_spec(state, full, sel, species)
+    _refuse(cfg, state, full)
     if phys is not None:
         bad = [k for k, v in {
-            # the composites add into the moist mixing's held rows
-            "WRFPLUS physics without diff_opt 1 / km_opt 4": not (_mixes(cfg) and not _diff2(cfg)),
             "WRFPLUS physics on a dry state": state.qv is None,
             "WRFPLUS surface drag without xland": phys.sd is not None and _xland(state) is None,
         }.items() if v]
@@ -600,7 +679,16 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
         pgf = dataclasses.replace(pgf, moist_cq=1)
         buoy = dataclasses.replace(buoy, moist=1)
     lb = _lbc_geometries(state, cfg, step, msf, qvt) if spec else None
-    mixq = moist and _mixes(cfg)   # the moist rows' held sources
+    mixq = moist and _mixes(cfg) and not _diff2(cfg)   # diff_opt 1's rows at rk_step 1
+    sixth = _sixth_rows(state, cfg, nz, ny, nx)
+    # the species' held sources (moist._wrf_scalar_source): diff_opt 1's or
+    # 2's rows, the sixth-order rows, DUCU's rqvcuten
+    qheld = moist and (_mixes(cfg) or bool(sixth) or (phys is not None and phys.start))
+    # WRFPLUS's calc_cq sums every moist species (G_CALC_CQ,
+    # module_big_step_utilities_em_tl.F:601; g_rk_step_prep passes
+    # num_3d_m, solve_em_tl.F:507): n_mass 3 and the ice in q_load
+    n_mass = 3 if (moist and full is not None) else 1
+    load = tuple(n for n in _LOAD if n in species)
     emdiv = float(cfg.emdiv) > 0.0
     em = {}
     if emdiv:
@@ -640,7 +728,7 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                   and int(cfg.moist_adv_opt) == 1 and not (cfg.open_x or cfg.open_y))
 
             def species_geometry(n):
-                held = int((n == "qv" and qvt) or mixq)
+                held = int((n == "qv" and qvt) or qheld)
                 if pd:
                     return PDGeometry(nz, ny, nx, dx, dy, sdt, vorder=vsca, horder=hsca,
                                       spec=int(spec), spec_zone=szone, has_msf=msf,
@@ -651,15 +739,16 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                                       open_x=bx, open_y=by, spec=int(spec),
                                       spec_zone=szone, has_msf=msf, held=held)
             moist_parts = dict(
-                cq=CQGeometry(nz, ny, nx, n_mass=1),
+                cq=CQGeometry(nz, ny, nx, n_mass=n_mass),
                 sf=SumfluxGeometry(nz, ny, nx, int(nsub)),
-                su=tuple((n, species_geometry(n)) for n in SPECIES),
+                su=tuple((n, species_geometry(n)) for n in species),
                 qv_capture=lb["qv_capture"] if (qvt and istage == 0) else None,
                 flow=FlowGeometry(nz, ny, nx, spec_zone=szone) if spec else None,
                 mix_q=tuple((r, HDGeometry(nz, ny, nx, rdx, rdy, row=r[1], boundary_x=bx,
                                            boundary_y=by))
-                            for r in _MIX_Q) if (mixq and istage == 0) else (),
-                q_mix=mixq)
+                            for r in _mix_q(species)) if (mixq and istage == 0) else (),
+                q_mix=qheld, load=load,
+                six_q=_sixth_species(cfg, species, nz, ny, nx) if istage == 0 else ())
         stages.append(StageSpec(
             rk_step=istage + 1, nsub=int(nsub), diagnose=prp,
             rsp=dataclasses.replace(rsp, halo=halo) if istage == 0 else rsp,
@@ -674,7 +763,12 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
             **moist_parts))
     mix = None
     if _diff2(cfg):
-        mix = _mix2_spec(state, cfg, stages[0].diagnose, rdx, rdy, bx, by)
+        mix = _mix2_spec(state, cfg, stages[0].diagnose, rdx, rdy, bx, by,
+                         species=species,
+                         # WRFPLUS's TL skips vertical_diffusion_2 under
+                         # its surface drag (bl_pbl_physics 98)
+                         vertical=not (full is not None
+                                       and int(getattr(full, "bl_pbl_physics", 0)) > 0))
         held = tuple(_HELD)
     elif _mixes(cfg):
         # launch_wrf_smag2d_km's and launch_coordinate_horizontal's scalars
@@ -692,8 +786,9 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                                       boundary_y=by,
                                       # WRF 4.8.1's v-row column mass (R2)
                                       v_mass=int(D.diff_opt1_v_mass(cfg))))
-                       for r in _MIX_ROWS),
-            moist=tuple(_q_slot(n) for n in SPECIES) if mixq else ())
+                       for r in _MIX_ROWS))
+        held = tuple(_HELD)
+    elif sixth or (phys is not None and phys.start):
         held = tuple(_HELD)
     else:
         held = tuple(lb["fold"]) if spec else ()
@@ -705,6 +800,8 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
                       half_rdy=float(f32(0.5 / dy)), mapped=msf, boundary_x=bx,
                       boundary_y=by, **cf),
         specified=spec, moist=moist, qv_table=qvt, mix=mix, held=held, emdiv=emdiv, phys=phys,
+        species=species, sixth=sixth,
+        qheld=tuple(_q_slot(n) for n in species) if qheld else (),
         couple=held if msf else (), v_inv=bool(D.BIGSTEP_ENABLED),
         **({} if not spec else dict(
             capture=lb["capture"], fold=lb["fold"], fold_msf=bool(msf),
@@ -725,13 +822,15 @@ _MIX2_K = {4: {"km": "smag_km", "kh": "smag_kh", "kmv": "smag_km", "khv": None},
            3: {"km": "smag_km", "kh": "smag_kh", "kmv": "smag_kmv", "khv": "smag_khv"}}
 
 
-def _mix2_bind(kind, g, k):
-    """(H2 name, step name) pairs of one diff_opt 2 row."""
-    names = dict(_MIX2_TIME_T, field="thp0", xk=k)
+def _mix2_bind(kind, g, k, field="thp0"):
+    """(H2 name, step name) pairs of one diff_opt 2 row (``field``: the
+    scalar row's time-t field; the moist density's qv is qv0)."""
+    names = dict(_MIX2_TIME_T, field=field, xk=k, qv="qv0")
     return tuple((n, names.get(n, n)) for n in h2_active(g) + h2_passive(g))
 
 
-def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by) -> MixSpec:
+def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by, *, species=(),
+               vertical: bool = True) -> MixSpec:
     """diff_opt 2's MixSpec: the deformation, the coefficients
     (launch_wrf_smag2d_km or launch_wrf_smag3d_km's scalars), the
     horizontal rows (u, v, w and theta, each followed by its open-strip
@@ -739,7 +838,14 @@ def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by) -> MixSpec:
     of its isfflx case: without a surface layer the USTM stress and the
     HFX / QFX arms are cold (inactive), so isfflx 0 takes the cd0 stress,
     isfflx 0 and 2 the prescribed heat flux.  km_opt 4 leaves xkhv = 0, so
-    its theta row is the heat flux alone (or none)."""
+    its theta row is the heat flux alone (or none).  On a moist state
+    (``species``, physics="wrfplus" only) every row takes the moist
+    density and each species its horizontal scalar row into its held
+    source (WRFPLUS's g_horizontal_diffusion_2 moist loop,
+    module_diffusion_em_tl.F:4114-4123; woof's _launch_wrf_smag_scalar_rows);
+    ``vertical`` False drops the vertical rows (WRFPLUS's TL runs
+    vertical_diffusion_2 only at bl_pbl_physics 0,
+    module_first_rk_step_part2_tl.F:683-693)."""
     from woof.core import dycore as D
     f32 = np.float32
     nz, ny, nx = int(cfg.nz), int(cfg.ny), int(cfg.nx)
@@ -748,14 +854,17 @@ def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by) -> MixSpec:
     cf = dict(cf1=float(f32(state.cf1)), cf2=float(f32(state.cf2)), cf3=float(f32(state.cf3)))
     common = dict(boundary_x=bx, boundary_y=by, seam_cold=seam)
     K = _MIX2_K[km_opt]
+    moist = int(bool(species))   # the rows' density reads qv
     rows = []
-    for kind, row, k in _MIX2_HORIZONTAL:
-        g = H2Geometry(nz, ny, nx, rdx, rdy, row=row, **cf, **common)
-        rows.append((kind, g, _mix2_bind(kind, g, K[k])))
+    horizontal = _MIX2_HORIZONTAL + tuple((n, "s", "kh") for n in species)
+    for kind, row, k in horizontal:
+        g = H2Geometry(nz, ny, nx, rdx, rdy, row=row, moist=moist, **cf, **common)
+        rows.append((kind, g, _mix2_bind(kind, g, K[k], kind + "0" if kind in species
+                                         else "thp0")))
     heat = dict(heat="const", heat_flux=float(f32(cfg.tke_heat_flux))) \
         if isfflx in (0, 2) else {}
     vrows = []
-    for kind, row, k in _MIX2_VERTICAL:
+    for kind, row, k in (_MIX2_VERTICAL if vertical else ()):
         extra = {}
         if row in ("vu", "vv") and isfflx == 0:
             extra = dict(surface="cd0", cd0=float(f32(cfg.tke_drag_coefficient)))
@@ -766,7 +875,7 @@ def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by) -> MixSpec:
                 extra = dict(interior=0, **heat)
             else:
                 continue
-        g = H2Geometry(nz, ny, nx, rdx, rdy, row=row, **cf, **common, **extra)
+        g = H2Geometry(nz, ny, nx, rdx, rdy, row=row, moist=moist, **cf, **common, **extra)
         vrows.append((kind, g, _mix2_bind(kind, g, K[k])))
     return MixSpec(
         prp=prp,   # _step_body's cold diagnosis before the mixing
@@ -776,6 +885,55 @@ def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by) -> MixSpec:
                       c_s=float(f32(cfg.c_s)), prandtl=float(f32(D._PRANDTL)),
                       dt=float(f32(cfg.dt)), mix_upper_bound=float(f32(cfg.mix_upper_bound)),
                       isotropic=int(bool(cfg.mix_isotropic)), **common))
+
+
+#: diff_6th_opt's dry rows (dyn_em/module_em.F:880-930, rk_tendency on
+#: rk_step 1; WRFPLUS module_em_tl.F:392-415): kind, stagger, the time-t
+#: field and the hybrid coefficients.  Each adds into its held row with the
+#: time-t mass mub + mu' (grid%mut) and the step's dt.
+_SIX_ROWS = (("u", "u", "u0", "c1h", "c2h"), ("v", "v", "v0", "c1h", "c2h"),
+             ("w", "w", "w0", "c1f", "c2f"), ("theta", "m", "thp0", "c1h", "c2h"))
+_SIX = {r[0]: r for r in _SIX_ROWS}
+
+
+def _sixth_form() -> str:
+    """The sixth-order rows' form (woof.grad.wrfplus.sixth): ``wrf`` (the
+    default, the tangent of the forward model) or ``wrfplus``
+    (WOOF_WRFPLUS_SIXTH_FORM=wrfplus: WRFPLUS's TL arithmetic)."""
+    import os
+    form = os.environ.get("WOOF_WRFPLUS_SIXTH_FORM", "wrf")
+    if form not in ("wrf", "wrfplus"):
+        raise ValueError(f"WOOF_WRFPLUS_SIXTH_FORM is wrf or wrfplus, got {form!r}")
+    return form
+
+
+def _sixth_geometry(cfg, nz, ny, nx, stagger, slot) -> SixthGeometry:
+    """One row's geometry with the primal's factor and dt (dycore
+    _diff6_factor / _diff6_dt: the step's dt for the dry rows, dt_rk =
+    dt/rk_ord for a scalar)."""
+    from woof.core import dycore as D
+    form = _sixth_form()
+    coef = D._diff6_factor(cfg, slot) * 0.015625 / (2.0 * D._diff6_dt(cfg, slot))
+    slope = int(form == "wrf" and int(getattr(cfg, "diff_6th_slopeopt", 0) or 0) >= 1)
+    return SixthGeometry(nz, ny, nx, stagger, int(cfg.diff_6th_opt), float(coef), form=form,
+                         slope=slope, thresh=float(cfg.diff_6th_thresh),
+                         dx=float(cfg.dx), dy=float(cfg.dy))
+
+
+def _sixth_rows(state, cfg, nz, ny, nx) -> tuple:
+    if not int(cfg.diff_6th_opt):
+        return ()
+    return tuple((kind, _sixth_geometry(cfg, nz, ny, nx, stag, _HELD[kind]))
+                 for kind, stag, _f, _c1, _c2 in _SIX_ROWS)
+
+
+def _sixth_species(cfg, species, nz, ny, nx) -> tuple:
+    """rk_scalar_tend's sixth-order rows (module_em.F:1421-1434; WRFPLUS
+    module_em_tl.F:811) on rk_step 1, one per species unless
+    moist_mix6_off: the time-t species with the acoustic loop's muts."""
+    if not int(cfg.diff_6th_opt) or bool(getattr(cfg, "moist_mix6_off", False)):
+        return ()
+    return tuple((n, _sixth_geometry(cfg, nz, ny, nx, "m", _q_slot(n))) for n in species)
 
 
 def _lbc_geometries(state, cfg, step: int, msf: int, qvt: bool = False) -> dict:
@@ -900,21 +1058,28 @@ def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> di
         out[n] = cp.ascontiguousarray(a.astype(dtype, copy=True))
     for n in ("fnm", "fnp"):  # the acoustic operators take nz + 1 levels
         out[n + "_w"] = cp.concatenate([out[n], cp.zeros(1, dtype=dtype)])
+    species = tl_species(state, physics)
     if state.qv is not None:
-        for n in SPECIES + tuple(n + "0" for n in SPECIES):
-            out[n] = cp.ascontiguousarray(cp.asarray(getattr(state, n)).astype(dtype, copy=True))
+        for n in species + tuple(n + "0" for n in species):
+            # (a time-t copy the state lacks is the species itself: the
+            # step's _save_time_t writes it first)
+            a = getattr(state, n, None)
+            a = getattr(state, n[:2]) if a is None else a
+            out[n] = cp.ascontiguousarray(cp.asarray(a).astype(dtype, copy=True))
+        if any(n in species for n in _LOAD):   # calc_cq's and the buoyancy's water load
+            out["q_load"] = cp.zeros((nz, ny, nx), dtype=dtype)
         for n, shape, slot in zip(SUMFLUX, (sh["ru"], sh["rv"], sh["ww_ref"]),
                                   ("rk_ru_m", "rk_rv_m", "rk_ww_m")):
             out[n] = cp.ascontiguousarray(
                 cp.asarray(state.scratch(shape, slot)).astype(dtype, copy=True))
         out["moist_tend"] = cp.zeros((nz, ny, nx), dtype=dtype)
-    if cfg.specified or _mixes(cfg):   # the held tendencies (_HELD)
+    held = cfg.specified or _mixes(cfg) or bool(cfg.diff_6th_opt) or physics is not None
+    if held:   # the held tendencies (_HELD) and the species' held sources
         for n, shape in zip(_HELD.values(), (sh["ru"], sh["rv"], sh["ww_ref"], sh["p_pert"])):
             out[n] = cp.zeros(shape, dtype=dtype)
+        out.update({_q_slot(n): cp.zeros((nz, ny, nx), dtype=dtype) for n in species})
     if _mixes(cfg):
         out.update(_mix_state(state, cfg, dtype))
-        if state.qv is not None:   # the moist rows' held sources
-            out.update({_q_slot(n): cp.zeros((nz, ny, nx), dtype=dtype) for n in SPECIES})
     if _diff2(cfg):
         # the base theta (calculate_N2, the theta row's full_theta), 3-D
         thb = cp.asarray(state.thb)
@@ -1045,12 +1210,15 @@ def _op_table(spec: StageSpec):
         ops.append(("prp", calc_p_rho_phi_tl, calc_p_rho_phi_ad, PRP_ALIAS, spec.diagnose,
                     PRP_STATE))
     ops.append(("rsp", rk_step_prep_tl, rk_step_prep_ad, _RSP_ALIAS, spec.rsp, RSP_STATE))
+    load = {"qr": "q_load"} if spec.load else {}
+    if spec.load:   # the ice's water load beside qr (calc_cq, the buoyancy)
+        ops.append(("load", _load_tl, _load_ad, {}, spec.load, ("q_load",)))
     if spec.cq is not None:   # prepare_moist_cq, after stage_fluxes
-        ops.append(("cq", cq_tl, cq_ad, {}, spec.cq, CQ_STATE))
+        ops.append(("cq", cq_tl, cq_ad, load, spec.cq, CQ_STATE))
     for g in spec.adv:
         ops.append(("adv_" + g.kind, adv_tl, adv_ad, _ADV_ALIAS[g.kind], g, ADV_STATE))
     ops.append(("pgf", pgf_tl, pgf_ad, _PGF_ALIAS, spec.pgf, PGF_STATE))
-    ops.append(("buoy", buoy_tl, buoy_ad, _BUOY_ALIAS, spec.buoy, BUOY_STATE))
+    ops.append(("buoy", buoy_tl, buoy_ad, {**_BUOY_ALIAS, **load}, spec.buoy, BUOY_STATE))
     ops.append(("geo", geo_tl, geo_ad, _GEO_ALIAS, spec.geo, GEO_STATE))
     if spec.wd is not None:
         ops.append(("wd", wd_tl, wd_ad, _WD_ALIAS, spec.wd, WD_STATE))
@@ -1058,6 +1226,28 @@ def _op_table(spec: StageSpec):
         ops.append(("mut", _mut_tl, _mut_ad, {}, None, ("mut",)))
         ops.append(("cc", cc_tl, cc_ad, {}, spec.cc, CC_STATE))
     return ops
+
+
+def _load_tl(state, pert_state, traj, pert, geom, *, nl=True):
+    """``q_load = qr + qi + qs + qg (+ qh)``: the species past qv and qc
+    in WRFPLUS's calc_cq and pg_buoy_w sums (``geom`` the ice names), which
+    the kernels take in qr's place."""
+    if nl:
+        q = traj["qr"]
+        for n in geom:
+            q = q + traj[n]
+        state["q_load"][...] = q
+    d = pert["qr"]
+    for n in geom:
+        d = d + pert[n]
+    pert_state["q_load"][...] = d
+
+
+def _load_ad(adj_state, traj, adj, geom):
+    a = adj_state["q_load"]
+    for n in ("qr",) + tuple(geom):
+        adj[n] += a
+    a[...] = 0
 
 
 def _mut_tl(state, pert_state, traj, pert, geom, *, nl=True):
@@ -1120,7 +1310,7 @@ def _step(x, dx, geom, tape, observe, *, tl):
             if tl:
                 dx[d][...] = dx[s]
 
-    saved = PROGNOSTICS + (SPECIES if geom.moist else ())
+    saved = PROGNOSTICS + (geom.species if geom.moist else ())
     copy_names(tuple(n + "0" for n in saved), saved)               # _save_time_t
     _held_start_tl(x, dx, geom, snap, tl)
     seen("mixing", x)
@@ -1184,6 +1374,11 @@ def _step(x, dx, geom, tape, observe, *, tl):
         for row, g in spec.mix_q:
             hd_tl({"tend": x[_q_slot(row[0])]}, {"tend": dx[_q_slot(row[0])]},
                   _hd_traj(x, row, g), _hd_act(dx, row), g, nl=True)
+        # rk_scalar_tend's sixth order on rk_step 1, after the mixing: the
+        # same held sources, no snapshot
+        for n, g in spec.six_q:
+            s6_tl({"tend": x[_q_slot(n)]}, {"tend": dx[_q_slot(n)]}, _six_q_traj(x, n),
+                  _six_q_act(dx, n), g, nl=True)
         if geom.moist:
             _scalars_tl(x, dx, spec, snap, tl)
             seen("scalars", x)
@@ -1192,7 +1387,7 @@ def _step(x, dx, geom, tape, observe, *, tl):
     calc_p_rho_phi_tl(s, p, s, p, geom.end_prp, nl=True)
     if _heated(geom):
         # solve_em's post-RK microphysics, then calc_p_rho_phi again
-        snap(PH.MP_WRITTEN)
+        snap(PH.mp_written(geom.phys))
         PH.mp_tl(x, dx, geom.phys, tl)
         seen("microphysics", x)
         snap(_written(PRP_ALIAS, PRP_STATE))
@@ -1221,6 +1416,21 @@ _SF_ALIAS = {"ww": "ww_ref"}
 #: The flow-dependent species (moist._apply_specified_scalar_flow_boundaries:
 #: every species but qv, which never takes flow_dep_bdy).
 _FLOW_SPECIES = ("qc", "qr")
+
+
+def _flow_species(spec) -> tuple:
+    return tuple(n for n, _g in spec.su if n != "qv")
+
+
+def _six_q_traj(x, n):
+    """A species' sixth-order row: the time-t species, the acoustic loop's
+    muts (grid%muts, solve_em.F:2278) and the hybrid half levels."""
+    return {"field": x[n + "0"], "mut": x["muts"], "c1": x["c1h"], "c2": x["c2h"],
+            "msfu": x["msfu"], "msfv": x["msfv"], "msft": x["msft"], "phb": x["phb"]}
+
+
+def _six_q_act(d, n):
+    return {"field": d[n + "0"], "mut": d["muts"]}
 
 
 def _su_view(d, name, spec):
@@ -1269,7 +1479,7 @@ def _scalars_tl(x, dx, spec, snap, tl=True):
             _su_view(x, name, spec), _su_view(dx, name, spec), _su_view(x, name, spec),
             _su_view(dx, name, spec), g, nl=True)
     if spec.flow is not None:
-        for name in _FLOW_SPECIES:
+        for name in _flow_species(spec):
             snap((name,))
             flow_tl({"q": x[name]}, {"q": dx[name]}, _flow_traj(x), {}, spec.flow, nl=True)
 
@@ -1277,7 +1487,7 @@ def _scalars_tl(x, dx, spec, snap, tl=True):
 def _scalars_ad(ax, back, spec):
     """Adjoint of :func:`_scalars_tl`."""
     if spec.flow is not None:
-        for name in reversed(_FLOW_SPECIES):
+        for name in reversed(_flow_species(spec)):
             base = back()
             flow_ad({"q": ax[name]}, _flow_traj(base), {}, spec.flow)
     for name, g in reversed(spec.su):
@@ -1333,12 +1543,16 @@ def _held_start_tl(x, dx, geom, snap, tl):
         # diffusion): each adds into its slot, no snapshot
         PH.start_tl(x, dx, geom.phys, tl)
     if m is None:
+        _sixth_tl(x, dx, geom)
         return
     snap(DF_STATE)
     df_tl({n: x[n] for n in DF_STATE}, {n: dx[n] for n in DF_STATE}, _df_traj(x),
           _df_act(dx), m.df, nl=True)
     if m.diff2:
+        # the sixth-order rows need a specified domain (_refuse), where
+        # the coupling waits for the fold: after _mix2_tl is the same
         _mix2_tl(x, dx, geom, snap, tl)
+        _sixth_tl(x, dx, geom)
         return
     snap(("smag_km", "smag_kh"))
     km_tl(_km_out(x), _km_out(dx), {**{n: x[n] for n in DF_STATE}, "msft": x["msft"]},
@@ -1352,6 +1566,7 @@ def _held_start_tl(x, dx, geom, snap, tl):
         kind = row[0]
         hd_tl({"tend": x[_HELD[kind]]}, {"tend": dx[_HELD[kind]]}, _hd_traj(x, row, g),
               _hd_act(dx, row), g, nl=True)
+    _sixth_tl(x, dx, geom)
     if not geom.specified and geom.couple:
         snap(tuple(_HELD[k] for k in geom.couple))
         _couple(x, geom)
@@ -1380,6 +1595,19 @@ _KC_OPS = {"k2": (k2_tl, k2_ad), "n2": (n2_tl, n2_ad), "k3": (k3_tl, k3_ad)}
 
 def _bound(d, pairs):
     return {a: d[b] for a, b in pairs}
+
+
+def _unshared(d, pairs, act=None):
+    """:func:`_bound` with a step name read twice (the qv row's field and
+    its moist density, both qv0) given a copy the second time; ``act``
+    keeps only those H2 names."""
+    out, seen = {}, set()
+    for a, b in pairs:
+        if act is not None and a not in act:
+            continue
+        out[a] = d[b].copy() if b in seen else d[b]
+        seen.add(b)
+    return out
 
 
 def _strip(d, names, geom):
@@ -1414,11 +1642,11 @@ def _mix2_tl(x, dx, geom, snap, tl):
     pairs += [(kind, g, b, False) for kind, g, b in m.vrows]
     for kind, g, b, clear in pairs:
         act = h2_active(g)
-        h2_tl({"tend": x[_HELD[kind]]}, {"tend": dx[_HELD[kind]]}, _bound(x, b),
-              {a: dx[v] for a, v in b if a in act}, g, nl=True)
+        h2_tl({"tend": x[_slot(kind)]}, {"tend": dx[_slot(kind)]}, _unshared(x, b),
+              _unshared(dx, b, act), g, nl=True)
         if clear:
             for d in ((x, dx) if tl else (x,)):
-                _strip(d, (_HELD[kind],), geom)
+                _strip(d, (_slot(kind),), geom)
     for d in ((x, dx) if tl else (x,)):
         _strip(d, tuple(_HELD.values()), geom)
     if not geom.specified and geom.couple:
@@ -1440,10 +1668,20 @@ def _mix2_ad(ax, back, peek, geom):
     pairs += [(kind, g, b, False) for kind, g, b in m.vrows]
     for kind, g, b, clear in reversed(pairs):
         if clear:
-            _strip(ax, (_HELD[kind],), geom)
+            _strip(ax, (_slot(kind),), geom)
         act = h2_active(g)
-        h2_ad({"tend": ax[_HELD[kind]]}, _bound(base, b),
-              {a: ax[v] for a, v in b if a in act}, g)
+        adj, twice = {}, []
+        for a, v in b:
+            if a in act:
+                if any(v == w for w in adj.values()):
+                    adj[a] = (v, ax[v] * 0)
+                    twice.append(a)
+                else:
+                    adj[a] = v
+        h2_ad({"tend": ax[_slot(kind)]}, _unshared(base, b),
+              {a: (v[1] if a in twice else ax[v]) for a, v in adj.items()}, g)
+        for a in twice:
+            ax[adj[a][0]] += adj[a][1]
     for op, outs, act, pas in reversed(_kc_names(m)):
         base = back()
         traj = {**{k: base[v] for k, v in act.items()}, **{n: base[n] for n in pas}}
@@ -1452,23 +1690,58 @@ def _mix2_ad(ax, back, peek, geom):
 
 
 def _held_zeroed(geom):
-    """The slots prepare_fixed_tendencies zeroes: the held rows and, with
-    the moist mixing, the species' held sources."""
-    return (tuple(_HELD[k] for k in geom.held)
-            + (geom.mix.moist if geom.mix is not None else ()))
+    """The slots prepare_fixed_tendencies zeroes: the held rows and the
+    species' held sources (geom.qheld)."""
+    return tuple(_HELD[k] for k in geom.held) + tuple(geom.qheld)
+
+
+def _six_traj(x, kind, mut):
+    _k, _stag, field, c1, c2 = _SIX[kind]
+    return {"field": x[field], "mut": mut, "c1": x[c1], "c2": x[c2], "msfu": x["msfu"],
+            "msfv": x["msfv"], "msft": x["msft"], "phb": x["phb"]}
+
+
+def _sixth_tl(x, dx, geom):
+    """rk_tendency's sixth-order rows of the time-t u, v, w and theta
+    with grid%mut (mub + mu'0) and the step's dt, each into its held row
+    after the mixing's (module_em.F:880-930): each adds, no snapshot."""
+    if not geom.sixth:
+        return
+    import cupy as cp
+    mut = cp.add(x["mub2d"], x["mup0"])
+    for kind, g in geom.sixth:
+        field = _SIX[kind][2]
+        s6_tl({"tend": x[_HELD[kind]]}, {"tend": dx[_HELD[kind]]}, _six_traj(x, kind, mut),
+              {"field": dx[field], "mut": dx["mup0"]}, g, nl=True)
+
+
+def _sixth_ad(ax, base, geom):
+    """Adjoint of :func:`_sixth_tl` (``base`` the state it read)."""
+    if not geom.sixth:
+        return
+    import cupy as cp
+    mut = cp.add(base["mub2d"], base["mup0"])
+    for kind, g in reversed(geom.sixth):
+        field = _SIX[kind][2]
+        s6_ad({"tend": ax[_HELD[kind]]}, _six_traj(base, kind, mut),
+              {"field": ax[field], "mut": ax["mup0"]}, g)
 
 
 def _held_start_ad(ax, back, peek, geom):
     """Adjoint of :func:`_held_start_tl`."""
     m = geom.mix
-    if m is not None and m.diff2:
+    if m is None:
+        _sixth_ad(ax, peek(), geom)
+    elif m.diff2:
+        _sixth_ad(ax, peek(), geom)
         _mix2_ad(ax, back, peek, geom)
         base = back()
         df_ad({n: ax[n] for n in DF_STATE}, _df_traj(base), _df_act(ax), m.df)
-    elif m is not None:
+    else:
         if not geom.specified and geom.couple:
             base = back()
             _couple(ax, geom, base)
+        _sixth_ad(ax, peek(), geom)
         base = peek()   # the rows read no slot they write: no snapshot
         for row, g in reversed(m.rows):
             kind = row[0]
@@ -1630,6 +1903,8 @@ def step_ad(ax: dict, x: dict, tape: list, geom: StepGeometry) -> dict:
     for spec in reversed(geom.stages):
         if geom.moist:
             _scalars_ad(ax, back, spec)
+        for n, g in reversed(spec.six_q):                         # sixth order
+            s6_ad({"tend": ax[_q_slot(n)]}, _six_q_traj(cur, n), _six_q_act(ax, n), g)
         for row, g in reversed(spec.mix_q):                       # moist mixing
             hd_ad({"tend": ax[_q_slot(row[0])]}, _hd_traj(cur, row, g), _hd_act(ax, row), g)
         base = back()                                             # sf
@@ -1674,7 +1949,7 @@ def step_ad(ax: dict, x: dict, tape: list, geom: StepGeometry) -> dict:
             ax[n][...] = 0
     _held_start_ad(ax, back, lambda: cur, geom)
     back()                                                        # _save_time_t
-    for n in PROGNOSTICS + (SPECIES if geom.moist else ()):
+    for n in PROGNOSTICS + (geom.species if geom.moist else ()):
         ax[n] += ax[n + "0"]
         ax[n + "0"][...] = 0
     assert not tape, len(tape)

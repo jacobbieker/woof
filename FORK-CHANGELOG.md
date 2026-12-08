@@ -158,6 +158,17 @@ releases and is kept as upstream wrote it.
   (`Var4D(jcdfi=JcDFI(...))`, `woof var --4dvar --jcdfi-use`). The
   `--jcdfi-use` refusal is gone; `dfi_nfilter 8` stays refused.
 
+- The 4D-Var window (`Window(physics="wrfplus")`) linearises about a
+  convective forecast, as WRFDA 4.8.1 and WRFPLUS 4.8.1 do. It covers an
+  ice scheme's moist species (Thompson's qi, qs and qg), a PBL scheme with
+  no cumulus, `diff_opt 2` / `km_opt 4` on a moist state, and
+  `zadvect_implicit`, which WRFPLUS's TL runs without IEVA.
+  `diff_6th_opt 1` and `2` (with `diff_6th_slopeopt`) are ported, with or
+  without physics. They match WRF 4.8.1's `sixth_order_diffusion` and
+  WRFPLUS 4.8.1's TL/AD to 1e-13. The host backend's `cp.broadcast_to` is
+  now writeable, as CuPy's is, so a real case's physics initialises on the
+  host. Gate: `tests/test_var_window_fullphys.py` (docs/var.md).
+
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

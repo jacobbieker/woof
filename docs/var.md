@@ -666,6 +666,33 @@ Tests:
   full-physics states cannot be read out of this build, so woof's forecast
   stands in for them. QVAPOR's increment follows the moist physics most
   closely, and it is the field that agrees least.
+- **About a convective forecast** (4D.6.A1). `Window(physics="wrfplus")`
+  also linearises about a forecast run with:
+  - an ice microphysics scheme. The window carries every moist species of
+    the scheme (WRFPLUS's `g_moist` package for that `mp_physics`: qv, qc,
+    qr, qi, qs and qg under Thompson). The ice enters `calc_cq`'s sum,
+    `phy_prep`'s `qtot` and the zero-outs; the modified Kessler reads and
+    writes qv, qc and qr only, as WRFPLUS's does.
+  - any PBL scheme (MYNN included) and no cumulus, swapped to WRFPLUS's
+    surface drag;
+  - `diff_opt 2` / `km_opt 4` on a moist state. Each species gets its
+    horizontal row. There are no vertical rows under a PBL scheme, because
+    WRFPLUS's TL runs `vertical_diffusion_2` only at `bl_pbl_physics 0`.
+  - `diff_6th_opt 1` and `2`, with `diff_6th_slopeopt`, on a specified
+    domain (also without physics). The rows are WRF 4.8.1's
+    `sixth_order_diffusion` and its tangent, with hybrid `c1`/`c2`, map
+    factors and the slope damping. WRFPLUS's own `G_`/`A_SIXTH_ORDER_DIFFUSION`
+    drops all three; it is selectable with `WOOF_WRFPLUS_SIXTH_FORM=wrfplus`.
+    Both forms match their Fortran routines (4.8.1, the same words as
+    4.7.1) to 1e-13 (`tests/test_grad_wrfplus_sixth.py`).
+  - `zadvect_implicit 1`. WRFPLUS's TL has no IEVA, so the window's
+    vertical advection is the explicit one, and its `w_damp` measures the
+    excess from `w_beta`, as `G_W_DAMP` does.
+
+  `tests/test_var_window_fullphys.py` (`tests/_var4d_fullphys.py`) is the
+  gate: the tutorial case's files with a convective namelist (Thompson,
+  MYNN, no cumulus, `diff_opt 2`, `diff_6th_opt 2`, `zadvect_implicit`),
+  woof's forecast as the trajectory, and a two-loop OSSE on theta. GATE_NUMBERS
 
 ## Lightning (opt-in, experimental)
 
