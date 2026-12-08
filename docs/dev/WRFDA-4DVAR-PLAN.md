@@ -107,7 +107,7 @@ Sources: `var/da/da_main/da_solve.inc`, `da_minimisation/da_transform_vtoy.inc`
   `J = Jb + Jo` are unchanged. `Jo` sums over all slots.
 - **Not in scope for the first port** (refused by name):
   - `var4d_lbc` (the boundary control at the window end, `x6a`);
-  - `jcdfi_use` (the digital-filter constraint);
+  - `jcdfi_use` (the digital-filter constraint; ported since, 4D.6.A6);
   - `use_rainobs`/`var4d_bin_rain`;
   - radiances under var4d;
   - `multi_inc` (since ported: 4D.6.A7);
@@ -262,7 +262,7 @@ It does not depend on how closely woof's forecast reproduces WRF.
 
 **Refused throughout:**
 
-- `jcdfi_use`, rain and radiance obs under var4d (`var4d_lbc`: 4D.6.A5);
+- rain and radiance obs under var4d (`var4d_lbc`: 4D.6.A5; `jcdfi_use`: 4D.6.A6);
 - `multi_inc` (ported since: 4D.6.A7);
 - a first-guess time other than the window start;
 - a `var4d_bin` that does not divide the window, or that is not divisible
@@ -976,3 +976,72 @@ increment is zero, adds dp to `pressure_p`, and refuses the inverse.
 humidity cut (level >= 20) never fires on the 6-level x1.2562 ctest mesh; the
 synthetic 24-level test covers it. Halo exchanges are not modelled (one domain,
 no MPI decomposition).
+
+## 4D.6.A6 `jcdfi_use`: the weak digital-filter constraint `Jc` (2026-12-08)
+
+WRFDA 4.8.1 and 4.7.1 are identical here (`wrftladj/jcdfi.F`, `share/dfi.F`,
+`frame/module_integrate.F`, `da_calculate_j.inc`, `da_calculate_gradj.inc`,
+`da_transform_vtoy(_adj).inc` and `registry.var:550-552` diff empty).
+WRFDA 3.x's `jcdfi_tauc`, `jcdfi_gama` and `jcdfi_error_*` are gone. The
+namelist is `jcdfi_use`, `jcdfi_diag` (default 1) and `jcdfi_penalty`, plus
+`&dfi_control`'s `dfi_nfilter` and `dfi_cutoff_seconds`.
+
+The port is `woof/da/var/jcdfi.py`:
+
+- **Coefficients.** `jcdfi_init_coef` uses `optfil_driver`'s `dfcoef`
+  (filters 0-7), mirrored about the middle step. Then `c = -h`, with 1
+  added at the middle. The Dolph weights match WRFDA's printed `W(0..30)` to
+  5e-7, the precision of the print.
+- **The TL and AD.** In `woof/grad/wrfplus/window.py`, `Window.tl(...,
+  accumulate=)` and `Window.ad(..., accumulated=)` are `jcdfi_tl` and
+  `jcdfi_add_forcing`. `WindowModel.tl_jcdfi` and `ad(jcdfi=)` carry them
+  into `FourDObsTerm`.
+- **`Jc` in the cost.** `Jc` is extra pseudo-observation entries, `sqrt(penalty
+  w) jcdfi_x`, in Jo group `"jcdfi"`. `VarCost` reports them as `JCost.jc`
+  and adds them to `J` only with `use`.
+- **`jcdf_flag`.** With the residual given, `calculate_gradj` drops their
+  gradient, as `jcdf_flag = .false.` does.
+- **The weights.** WRFDA's serial build sums over the memory dimensions,
+  with an edge-copied halo (`region="wrfda"`).
+- **Refused:** `dfi_nfilter 8` (`rhofil` overruns `H` in WRF), and
+  `jcdfi_use` with `jcdfi_diag` other than 1 (WRFDA then leaves the
+  coefficients unset).
+
+**Diagnostic check, L1** (pb, CUDA, `wrf_471`, penalty 1000, `jcdfi_diag =
+1` alone; `tests/_var4d_l1.py` with `WOOF_L1_JCDFI=diag`). This is not the
+`jcdfi_use` gate: it compares against the existing two-loop L1 run, where
+`Jc` is reported but not in `J`:
+
+| | loop 1 | loop 2 |
+|---|---|---|
+| `Jc` (woof / WRFDA) | 137.479 / 137.388 (6.7e-4) | 27.330 / 27.166 (6.0e-3) |
+| final `J` | 35712.31 / 35672.88 (1.1e-3) | 39012.68 / 39012.41 (6.8e-6) |
+| iterations | 36 / 36 | 36 / 36 |
+
+The DFI accumulation's dot product (`tl_jcdfi` / `ad(jcdfi=)` on the lane's
+window) agrees to 2.2e-15. `region="domain"` gives the same `Jc` to 1.3e-8
+(137.479466 against 137.479468), so on L1 the halo's edge copies do not
+decide between the two conventions. `"wrfda"` stays the default because it
+follows WRFDA's loop bounds. The loop-2 gap is the two models' trajectories,
+as for `J` (section 4D.4).
+
+**The `jcdfi_use` gate** (`test_l1_jcdfi_against_wrfda`, `Jc` in `J`, penalty
+1000, the default filter; pb, CUDA, 2026-12-08). WRFDA's run directories are
+`tools/wrfda_oracle/run_4dvar.sh l1` with `JCDFI_USE=1` and `VER=4.7.1` (two
+loops) or `VER=4.8.1` (one loop: pb was loaded), given to the test as
+`WOOF_WRFDA471_4DVAR_L1_JCDFI_DIR` / `WOOF_WRFDA481_4DVAR_L1_JCDFI_DIR`.
+
+| woof / WRFDA (relative) | 4.7.1 loop 1 | 4.7.1 loop 2 | 4.8.1 loop 1 |
+|---|---|---|---|
+| `Jc` | 101.649 / 101.781 (1.3e-3) | 21.208 / 21.163 (2.1e-3) | 101.259 / 101.780 (5.1e-3) |
+| `J0` | 60429.27 / 60415.39 (2.3e-4) | 43975.27 / 43984.65 (2.1e-4) | 60449.86 / 60436.54 (2.2e-4) |
+| final `J` | 35816.27 / 35788.77 (7.7e-4) | 39108.70 / 39122.37 (3.5e-4) | 35825.08 / 35789.93 (9.8e-4) |
+| iterations | 36 / 36 | 36 / 36 | 36 / 36 |
+| increment correlation | >= 0.99986 | >= 0.99959 | >= 0.99950 |
+| increment rms ratio | within 0.13% | within 0.21% | within 0.14% |
+
+With `Jc` in `J`, WRFDA's own `Jc` drops from 137.39 (diagnostic) to
+101.78 in loop 1. Both models reproduce that drop. The window's dot product
+agrees to 3.0e-15 (4.7.1) and 6.9e-16 (4.8.1), and the DFI accumulation's
+to 7.8e-15 and 2.2e-15. All of this is within L1's tolerances
+(section 4D.4), with `Jc` at `L1_JC_RTOL` = 1e-2.

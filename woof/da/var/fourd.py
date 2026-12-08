@@ -82,6 +82,12 @@ class TLModel(Protocol):
     state the boundary runs toward) and ``ad``'s result carries its
     adjoint under ``"end"``; a model without boundaries (the identity)
     ignores ``g_end`` and returns no ``"end"`` (a zero adjoint).
+
+    For ``Jc`` (``Var4D.jcdfi``, :mod:`woof.da.var.jcdfi`) a model also has
+    ``tl_jcdfi(g0, nslots, coef, g_end=None) -> (slots, acc)`` (WRFPLUS's ``jcdfi_tl``:
+    ``acc[x] = sum_k coef[k] g_x(k)`` over every time step, ``x`` in ``u_2,
+    v_2, t_2, p``) and ``ad(forcings, jcdfi=(coef, a))``, which adds
+    ``coef[k] a[x]`` at every step (``jcdfi_add_forcing``).
     """
 
     def tl(self, g0: dict, nslots: int, g_end: dict | None = None) -> list: ...
@@ -96,11 +102,23 @@ class IdentityModel:
         # g_end: the identity has no boundary, so the end's perturbation moves nothing
         return [{k: np.array(v, dtype=np.float64) for k, v in g0.items()} for _ in range(nslots)]
 
-    def ad(self, forcings: Sequence) -> dict:
+    def tl_jcdfi(self, g0: dict, nslots: int, coef, g_end: dict | None = None) -> tuple:
+        """:meth:`tl` and WRFPLUS's ``jcdfi_tl`` accumulation: under
+        ``enable_identity`` every state is ``g0``, so ``acc = sum(coef) g0``."""
+        total = float(np.sum(np.asarray(coef, dtype=np.float64)))
+        acc = {k: total * np.asarray(g0[k], dtype=np.float64) for k in ("u_2", "v_2", "t_2", "p")}
+        return self.tl(g0, nslots), acc
+
+    def ad(self, forcings: Sequence, jcdfi=None) -> dict:
         out: dict = {}
         for f in reversed(list(forcings)):  # the adjoint runs from the last slot to the first
             for k, v in f.items():
                 out[k] = np.array(v, dtype=np.float64) if k not in out else out[k] + v
+        if jcdfi is not None:
+            coef, a = jcdfi
+            total = float(np.sum(np.asarray(coef, dtype=np.float64)))
+            for k, v in a.items():
+                out[k] = total * v if k not in out else out[k] + total * v
         return out
 
     def relinearise(self, trajectory) -> None:
@@ -151,6 +169,10 @@ class Var4D:
       date, which is not ``start_date``, after copying ``fg02`` to
       ``ana02`` and before writing a field.  ``da_update_bc`` then runs the
       boundary's tendency to ``fg02``.
+
+    ``jcdfi``: a :class:`~woof.da.var.jcdfi.JcDFI` (WRFDA's ``jcdfi_use``,
+    ``jcdfi_diag``, ``jcdfi_penalty`` and the DFI filter), or ``None`` (no
+    ``Jc`` at all).  It needs ``time_step`` and a model with ``tl_jcdfi``.
     """
 
     model: TLModel = field(default_factory=IdentityModel)
@@ -163,6 +185,7 @@ class Var4D:
     lbc: bool = False
     lbc_first_guess: object = None
     lbc_end_increment: str = "total"
+    jcdfi: object = None
 
 
 #: ``Var4D.lbc_end_increment``: every loop's end increment, the last loop's, or none (what WRFDA writes).
@@ -351,7 +374,7 @@ class FourDObsTerm:
 
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
                  ph: str = "zero", libm: str = "correctly-rounded", lightning=None,
-                 lbc_end: tuple | None = None):
+                 lbc_end: tuple | None = None, jcdfi=None, jc_coef=None):
         from . import fgat as fm
         from .obsop_wrfda import FlatObsTerm
 
@@ -387,6 +410,8 @@ class FourDObsTerm:
         self.d = cat("d", np.float64)
         self.err = cat("err", np.float64)
         self.mask = cat("mask", bool)
+        #: the observations' share of ``y`` (the ``Jc`` entries follow)
+        self.obs_size = self.size
         self._groups = slot_jo_groups(self.terms, self.offsets)
         self.lbc_end = lbc_end
         if lbc_end is not None:
@@ -395,6 +420,9 @@ class FourDObsTerm:
             if xbe["t"].shape != xb0["t"].shape:
                 raise ValueError(f"the end-of-window first guess is on {xbe['t'].shape}, the start on "
                                  f"{xb0['t'].shape}")
+        self.jcdfi = None
+        if jcdfi is not None and jcdfi.active:
+            self._setup_jcdfi(jcdfi, jc_coef)
 
     @property
     def control_size(self) -> int:
@@ -420,6 +448,52 @@ class FourDObsTerm:
         xbe, gride, _ = self.lbc_end
         return xa_to_tl_lbc(self.end_increment(v), xbe, gride)
 
+    def _setup_jcdfi(self, jcdfi, coef) -> None:
+        """``Jc``'s entries after the observations: ``sqrt(penalty w)`` per
+        point with positive weight (:func:`woof.da.var.jcdfi.jc_weights`),
+        zero innovation, unit error; Jo group ``"jcdfi"``."""
+        from . import jcdfi as jm
+
+        if coef is None:
+            raise ValueError("jcdfi: the filter's coefficients (jc_coef) are needed")
+        if not callable(getattr(self.model, "tl_jcdfi", None)):
+            raise TypeError(f"jcdfi: {type(self.model).__name__} has no tl_jcdfi (the TL model's DFI accumulation)")
+        xb0, _ = self.start
+        nx, ny, nz = xb0["t"].shape
+        shapes = {"u_2": (nx + 1, ny, nz), "v_2": (nx, ny + 1, nz), "t_2": (nx, ny, nz), "p": (nx, ny, nz)}
+        weights = jm.jc_weights(xb0, shapes, region=jcdfi.region)
+        self.jcdfi = jcdfi
+        self.jc_coef = np.asarray(coef, dtype=np.float64)
+        self.jc_shapes = shapes
+        self._jc = {}
+        off = self.size
+        group = []
+        for name in jm.JC_FIELDS:
+            w = weights[name].ravel()
+            idx = np.flatnonzero(w > 0.0)
+            self._jc[name] = (off, idx, np.sqrt(jcdfi.penalty * w[idx]))
+            group.append(({"u_2": "u", "v_2": "v", "t_2": "t", "p": "p"}[name],
+                          np.arange(off, off + idx.size, dtype=np.int64)))
+            off += idx.size
+        n = off - self.size
+        self.size = off
+        self.d = np.concatenate([self.d, np.zeros(n)])
+        self.err = np.concatenate([self.err, np.ones(n)])
+        self.mask = np.concatenate([self.mask, np.ones(n, dtype=bool)])
+        self._groups = self._groups + [("jcdfi", group)]
+        #: ``Jc`` joins ``J`` and its gradient (``jcdfi_use``); otherwise it is only reported
+        self.jc_use = bool(jcdfi.use)
+
+    def _jc_adjoint(self, y) -> tuple:
+        """``(coef, a)`` for the model's ``ad(jcdfi=)``: da_transform_vtoy_adj.inc:60-86's
+        ``Jc`` part of ``y``, which ``jcdfi_add_forcing`` adds at every step."""
+        aj = {}
+        for name, (off, idx, s) in self._jc.items():
+            a = np.zeros(int(np.prod(self.jc_shapes[name])))
+            a[idx] = s * y[off:off + idx.size]
+            aj[name] = a.reshape(self.jc_shapes[name])
+        return self.jc_coef, aj
+
     def jo_split(self):
         return self._groups
 
@@ -427,13 +501,18 @@ class FourDObsTerm:
         xb0, grid0 = self.start
         x0 = {k: _host64(x[k]) for k in ("u", "v", "t", "q", "psfc")}
         g0 = t4.xa_to_tl(x0, xb0, grid0, press=self.press, ph=self.ph)
-        if self.lbc_end is None:
-            gs = self.model.tl(g0, self.nslots)
-        else:
+        kw = {}
+        if self.lbc_end is not None:
             v = x.get(self.control_key)
             v = np.zeros(self.control_size) if v is None else _host64(v)
-            gs = self.model.tl(g0, self.nslots, g_end=self.end_tl(v))
+            kw["g_end"] = self.end_tl(v)
         out = np.zeros(self.size, dtype=np.float64)
+        if self.jcdfi is not None:
+            gs, acc = self.model.tl_jcdfi(g0, self.nslots, self.jc_coef, **kw)
+            for name, (off, idx, s) in self._jc.items():
+                out[off:off + idx.size] = s * np.asarray(acc[name], dtype=np.float64).ravel()[idx]
+        else:
+            gs = self.model.tl(g0, self.nslots, **kw)
         for n in range(self.nslots - 1, -1, -1):  # WRFDA's slot loop, last to first
             xb, grid = self.slots[n]
             xa = t4.tl_to_xa(gs[n], xb, grid)
@@ -453,7 +532,10 @@ class FourDObsTerm:
             a = pt_to_rho_adj(a, xb)
             del a["rho"]
             forcings[n] = t4.tl_to_xa_adj(a, xb, grid)
-        a0 = dict(self.model.ad(forcings))
+        if self.jcdfi is not None and self.jc_use:   # da_transform_vtoy_adj.inc:60-86, then jcdfi_add_forcing
+            a0 = dict(self.model.ad(forcings, jcdfi=self._jc_adjoint(y)))
+        else:
+            a0 = dict(self.model.ad(forcings))
         a_end = a0.pop("end", None)
         xb0, grid0 = self.start
         ax = t4.xa_to_tl_adj(a0, xb0, grid0, press=self.press, ph=self.ph)

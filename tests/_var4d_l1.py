@@ -89,6 +89,25 @@ def cg_lines(lines) -> list:
     return out
 
 
+_FINAL = re.compile(r"^Final:\s+(\d+) iter, J=\s*(\S+), g=\s*(\S+)")
+_JC = re.compile(r"^\s*Final value of Jc\s*=\s*(\S+)")
+
+
+def final_lines(lines) -> list:
+    """Each loop's ``Final: N iter, J=..., g=...``: ``[iterations, J, g]``."""
+    out = []
+    for ln in lines:
+        m = _FINAL.match(ln)
+        if m:
+            out.append([int(m.group(1)), float(m.group(2).replace("D", "e")), float(m.group(3).replace("D", "e"))])
+    return out
+
+
+def jc_lines(lines) -> list:
+    """Each loop's ``Final value of Jc`` (da_get_var_diagnostics; jcdfi_use or jcdfi_diag = 1)."""
+    return [float(m.group(1)) for m in map(_JC.match, lines) if m]
+
+
 def increment_agreement(fg: FirstGuess, got: dict, path: Path) -> dict:
     """woof's analysis increment ``got - fg`` against WRFDA's ``path - fg``, per field:
     the max relative difference (over WRFDA's max), the rms ratio and the correlation."""
@@ -205,6 +224,15 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
         # (one more forward window per loop, the same deterministic run)
         return Trajectory(slots=slot_states(state, run), start=x0)
 
+    # WOOF_L1_JCDFI: "use" or "diag" (WRFDA's jcdfi_use / jcdfi_diag = 1 alone), the
+    # tutorial's jcdfi_penalty 1000 and the default filter (dfi_nfilter 7, 3600 s);
+    # WOOF_L1_JCDFI_REGION: woof.da.var.jcdfi.REGIONS (default "wrfda")
+    jmode = os.environ.get("WOOF_L1_JCDFI", "")
+    jcdfi = None
+    if jmode:
+        from woof.da.var.jcdfi import JcDFI
+        jcdfi = JcDFI(use=jmode == "use", diag=1, penalty=1000.0,
+                      region=os.environ.get("WOOF_L1_JCDFI_REGION", "wrfda"))
     lines = []
     # WRFDA's lightning (run_lightning.sh on the lane): ob01.lightning .. ob07.lightning beside the ob files
     lightning = [lane / f"ob{n:02d}.lightning" for n in range(1, NSLOTS + 1)]
@@ -216,11 +244,14 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
                 time_window=WINDOW, ntmax=[50] + [75] * (max_ext_its - 1), eps=0.01, max_ext_its=max_ext_its,
                 check_rh=0, var4d=f4.Var4D(model=model, nl_model=nl_model, var4d_bin=VAR4D_BIN,
                                            time_step=TIME_STEP, lbc=lbc, lbc_first_guess=fg02,
-                                           lbc_end_increment=os.environ.get("WOOF_L1_LBC_END", "wrfda")),
+                                           lbc_end_increment=os.environ.get("WOOF_L1_LBC_END", "wrfda"),
+                                           jcdfi=jcdfi),
                 write=lines.append)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
-           "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning}
+           "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning,
+           "woof_final": [[x.j_final, x.g_final] for x in r.cg], "wrfda_final": final_lines(log),
+           "woof_jc": [x.jc_final for x in r.cg], "wrfda_jc": jc_lines(log)}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():
@@ -237,7 +268,36 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
         except Exception as exc:  # noqa: BLE001
             out["boundary_error"] = f"{type(exc).__name__}: {exc}"
     out["dot"] = dot_check(model, np.random.default_rng(7))
+    if jcdfi is not None:
+        out["dot_jcdfi"] = dot_check_jcdfi(model, np.random.default_rng(8))
     return out
+
+
+def dot_check_jcdfi(model, rng) -> dict:
+    """The window's DFI accumulation and its adjoint (``tl_jcdfi`` / ``ad(jcdfi=)``) on the lane's
+    coefficients: ``sum_n <TL(g0)_n, f_n> + <acc, a>`` against ``<g0, AD(f, a)>``."""
+    from woof.da.var.jcdfi import jc_coefficients
+
+    win = model.window
+    names = {"u_2": "u", "v_2": "v", "w_2": "w", "t_2": "thp", "mu_2": "mup", "ph_2": "php", "p": "p_pert",
+             "qv": "qv"}
+    scale = {"u_2": 0.5, "v_2": 0.5, "w_2": 0.01, "t_2": 0.5, "mu_2": 50.0, "ph_2": 0.0, "p": 20.0, "qv": 1e-4}
+
+    def rnd(s):
+        return {k: s[k] * rng.standard_normal(tuple(win._start[w].shape)[::-1]) for k, w in names.items()}
+
+    coef = jc_coefficients(VAR4D_BIN * (NSLOTS - 1), TIME_STEP)
+    g0 = rnd(scale)
+    fs = [rnd({k: 1.0 for k in scale}) for _ in range(NSLOTS)]
+    gs, acc = model.tl_jcdfi(g0, NSLOTS, coef)
+    aj = {k: rng.standard_normal(v.shape) for k, v in acc.items()}
+
+    def dot(a, b, keys=t4.TL_KEYS):
+        return sum(float(np.sum(a[k] * b[k])) for k in keys)
+
+    lhs = sum(dot(g, f) for g, f in zip(gs, fs)) + dot(acc, aj, tuple(acc))
+    rhs = dot(g0, model.ad(fs, jcdfi=(coef, aj)))
+    return {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / abs(lhs)}
 
 
 if __name__ == "__main__":

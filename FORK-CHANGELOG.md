@@ -119,6 +119,14 @@ releases and is kept as upstream wrote it.
     `--var4d-lbc-end wrfda`, and the default adds the end increment. The
     forecast path is unchanged.
 
+- 4D-Var: WRFDA's weak digital-filter constraint `Jc` (`jcdfi_use`,
+  `jcdfi_diag`, `jcdfi_penalty`, with `dfi_nfilter` 0-7 and
+  `dfi_cutoff_seconds`): the window's TL accumulates the DFI-weighted state
+  over every step, `Jc` joins `J` and the CG's Hessian-vector products
+  through the AD, and the log gains `Final value of Jc`
+  (`Var4D(jcdfi=JcDFI(...))`, `woof var --4dvar --jcdfi-use`). The
+  `--jcdfi-use` refusal is gone; `dfi_nfilter 8` stays refused.
+
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

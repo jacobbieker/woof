@@ -193,7 +193,19 @@ def register_cli(subparsers):
                    help="var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or "
                         "none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes)")
     v.add_argument("--jcdfi-use", action="store_true",
-                   help="WRFDA jcdfi_use (the digital-filter constraint): not ported, refused")
+                   help="WRFDA jcdfi_use: the weak digital-filter constraint Jc (the TL state at the window's "
+                        "middle minus its DFI-filtered value) joins J and its gradient.  With --tl identity "
+                        "every step's state is the start's, so Jc is ~0, as with WRFDA's enable_identity")
+    v.add_argument("--jcdfi-diag", action="store_true",
+                   help="compute and report Jc (\"Final value of Jc\") without using it (WRFDA jcdfi_diag = 1 "
+                        "with jcdfi_use off; WRFDA's default, woof's opt-in)")
+    v.add_argument("--jcdfi-penalty", type=positive_float, default=None,
+                   help="WRFDA jcdfi_penalty (default 10; the 4D-Var tutorial's namelist sets 1000)")
+    v.add_argument("--dfi-nfilter", type=int, choices=tuple(range(8)), default=None,
+                   help="WRF dfi_nfilter, Jc's filter: 0 uniform, 1 Lanczos, 2 Hamming, 3 Blackman, 4 Kaiser, "
+                        "5 Potter, 6 Dolph window, 7 Dolph (default); 8 (rhofil) is refused")
+    v.add_argument("--dfi-cutoff-seconds", type=positive_float, default=None,
+                   help="WRF dfi_cutoff_seconds, Jc's filter cut-off period (default 3600)")
     lt = p.add_argument_group("lightning (opt-in, experimental; WRFDA use_lightningobs)")
     lt.add_argument("--lightning-obs", type=Path, default=None,
                     help="WRFDA's ob.lightning (flash rates as w, divergence and qv pseudo-observations; "
@@ -535,9 +547,15 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
                 ("--wrfvar-output", "wrfvar_output", None),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
-                ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"))
+                ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
+                ("--jcdfi-use", "jcdfi_use", False), ("--jcdfi-diag", "jcdfi_diag", False),
+                ("--jcdfi-penalty", "jcdfi_penalty", None), ("--dfi-nfilter", "dfi_nfilter", None),
+                ("--dfi-cutoff-seconds", "dfi_cutoff_seconds", None))
 #: The flags that mean nothing without --var4d-lbc.
 _VAR4D_LBC_KEYS = ("var4d_lbc_first_guess", "var4d_lbc_out", "var4d_lbc_end")
+#: Jc's settings, which mean nothing without --jcdfi-use or --jcdfi-diag.
+_JCDFI_FLAGS = (("--jcdfi-penalty", "jcdfi_penalty"), ("--dfi-nfilter", "dfi_nfilter"),
+                ("--dfi-cutoff-seconds", "dfi_cutoff_seconds"))
 
 
 def _ntmax(text: str):
@@ -611,7 +629,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
 
     ``({}, None)`` without --4dvar.  Every refusal is a ValueError the door
     prints as ``var: ...``: WRFDA's options that are not ported, by their
-    namelist names (``jcdfi_use``), WRFDA's
+    namelist names, WRFDA's
     window rules (``check_var4d_bins``), a first guess not at the window's
     start, a forecast without its boundary file or namelist, Metal, and the
     device tiers.  When the forecast runs (``--tl window``, the forecast's
@@ -619,8 +637,6 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     ``_forecast``; :func:`_var4d_forecast` runs it and fills ``var4d.model``,
     ``var4d.nl_model`` and ``fgat``.
     """
-    if args.jcdfi_use:
-        raise ValueError("--jcdfi-use: WRFDA's jcdfi_use is not ported (4D-Var's digital-filter constraint); refused")
     if not args.var4d:
         given = [flag for flag, key, default in _VAR4D_FLAGS if getattr(args, key) != default]
         if given:
@@ -719,9 +735,10 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                  if key in _VAR4D_LBC_KEYS and getattr(args, key) != default]
         if given:
             raise ValueError(f"{', '.join(given)} need --var4d-lbc")
+    jcdfi = _jcdfi(args)
     var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step,
                   lbc=bool(args.var4d_lbc), lbc_first_guess=args.var4d_lbc_first_guess if args.var4d_lbc else None,
-                  lbc_end_increment=args.var4d_lbc_end)
+                  lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi)
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
@@ -734,6 +751,10 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.var4d_lbc:
         recipe["var4d_lbc"] = {"first_guess": Path(args.var4d_lbc_first_guess).name, "end": args.var4d_lbc_end,
                                "wrfbdy": Path(args.boundary).name if args.boundary is not None else None}
+    if jcdfi is not None:
+        recipe["jcdfi"] = {"use": jcdfi.use, "diag": jcdfi.diag, "penalty": jcdfi.penalty,
+                           "dfi_nfilter": jcdfi.nfilter, "dfi_cutoff_seconds": jcdfi.cutoff_seconds,
+                           "region": jcdfi.region}
     kw = {"var4d": var4d, "time_window": (tmin[:19], tmax[:19])}
     if plan is not None:
         kw["_forecast"] = plan
@@ -761,6 +782,24 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
     var4d.model = model.window_model() if args.tl == "window" else IdentityModel()
     if args.max_ext_its > 1:
         var4d.nl_model = model.nl_model
+
+
+def _jcdfi(args):
+    """``Var4D.jcdfi`` from --jcdfi-use/--jcdfi-diag and the filter flags (``None`` without either)."""
+    use, diag = bool(getattr(args, "jcdfi_use", False)), bool(getattr(args, "jcdfi_diag", False))
+    if not (use or diag):
+        given = [flag for flag, key in _JCDFI_FLAGS if getattr(args, key, None) is not None]
+        if given:
+            raise ValueError(f"{', '.join(given)} need --jcdfi-use or --jcdfi-diag")
+        return None
+    from woof.da.var.jcdfi import JcDFI
+
+    kw = {"use": use, "diag": 1}
+    for key, name in (("jcdfi_penalty", "penalty"), ("dfi_nfilter", "nfilter"),
+                      ("dfi_cutoff_seconds", "cutoff_seconds")):
+        if getattr(args, key, None) is not None:
+            kw[name] = getattr(args, key)
+    return JcDFI(**kw)
 
 
 def _check_stamp(flag: str, stamp: str) -> None:
