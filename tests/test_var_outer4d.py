@@ -818,6 +818,65 @@ L0_INC_RMS = 0.05
 L0_QV_CORR = 0.9
 
 
+def test_multi_inc_against_wrfda(tmp_path):
+    """The 4D.6.A7 gate (docs/dev/WRFDA-4DVAR-PLAN.md): multi-incremental 4D-Var
+    (``multi_inc`` 1 then 2) against WRFDA + WRFPLUS on lane L1, the tutorial cropped to
+    88x58 and thinned by 3 to 30x20.
+
+    ``WOOF_WRFDA_MULTI_INC_RUN`` is ``tools/wrfda_oracle/run_multi_inc.sh NAME``'s
+    ``$W/run/NAME`` (``NAME-prep``, ``NAME-s1``, ``NAME-s2``).  CUDA only
+    (``WOOF_TEST_VAR4D_BACKEND=cuda``); the window follows ``WOOF_VAR4D_GENERATION``
+    (wrf_471 by default; wrf_481 for a 4.8.1 lane).  tests/_var4d_mi.py runs the three
+    stages: stage 1's ``gts_omb`` files (the same reports, the QC flags, the first slot's
+    O-B word for word, later slots through two models from one start), stage 2's
+    ``minimize_cg`` lines and low-resolution increment, and the high-resolution increment
+    after ``bilin``."""
+    d = os.environ.get("WOOF_WRFDA_MULTI_INC_RUN")
+    if not d:
+        pytest.skip("WOOF_WRFDA_MULTI_INC_RUN is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
+        pytest.skip("the multi_inc gate runs the lane's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), **STRICT)
+    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_mi.py"), d, str(tmp_path)],
+                          capture_output=True, text=True, env=env, timeout=7200)
+    assert done.returncode == 0, done.stderr[-4000:]
+    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    omb = out["stage1"]["omb"]
+    assert omb, "no gts_omb files compared"
+    for name, r in omb.items():
+        assert r["reports_same"], name
+        assert r["qc_agree"] > MI_QC_AGREE, (name, r)
+        tol = MI_SLOT1_ATOL if name.startswith("gts_omb.001.") else MI_OMB_REL
+        assert r["inv_rms_diff"] <= tol * max(1.0, r["inv_rms"]), (name, r)
+    w, f = out["stage2"]["woof_cg"], out["stage2"]["wrfda_cg"]
+    assert w and f, "no minimize_cg lines"
+    assert w[0][2] == pytest.approx(f[0][2], rel=MI_J0_RTOL)
+    assert w[0][3] == pytest.approx(f[0][3], rel=MI_G0_RTOL)
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=MI_JF_RTOL)
+    assert abs(len(w) - len(f)) <= MI_ITER_SLACK
+    for stage in ("stage2", "stage3"):
+        for k, r in out[stage]["increment"].items():
+            assert r["corr"] > MI_INC_CORR, (stage, k, r)
+            assert abs(r["rms_ratio"] - 1.0) < MI_INC_RMS, (stage, k, r)
+
+
+#: multi_inc tolerances, from the pb run against WRFDA 4.7.1 (2026-12-08, docs/var.md):
+#: stage 1 46 files, the same reports in each, QC agreeing to >= 0.99973 (two metar
+#: files), slot 1's O-B within 5e-12, later slots' O-B rms differences up to 6% of the O-B
+#: rms (a 3-report buoy file; 1% or less in files of more than 10 reports); stage 2 J0
+#: 5.2e-4, |grad J0| 1.7e-2, final J 6.6e-4, 27 minimize_cg lines against 28; increments
+#: correlate to >= 0.99929 (rms within 0.77%) at both resolutions.
+MI_QC_AGREE = 0.999
+MI_SLOT1_ATOL = 1e-9
+MI_OMB_REL = 0.1
+MI_J0_RTOL = 2e-3
+MI_G0_RTOL = 4e-2
+MI_JF_RTOL = 3e-3
+MI_ITER_SLACK = 2
+MI_INC_CORR = 0.999
+MI_INC_RMS = 0.02
+
+
 # ------------------------------------------------------------ the L2-style OSSE on the real window
 
 STRICT = dict(GPUWM_WRF_EXACT="1", WOOF_WRF_EXACT_DIAGNOSTICS="1", WOOF_WRF_EXACT_ADVECTION="1",
