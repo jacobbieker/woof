@@ -21,7 +21,7 @@ git -C "$ROOT/src" checkout -q 4.0.1
 sed -i 's|BRANCH release/4.0.1 UPDATE|TAG 7047ef584055af2eebe9eca1bb45f2bd4519ccac UPDATE|' "$ROOT/src/CMakeLists.txt"
 # oops 1.13 requires atlas >= 0.35 but the bundle pins 0.34.0 (a bundle bug): use 0.35.0.
 sed -i 's|atlas.git" TAG 0.34.0|atlas.git" TAG 0.35.0|' "$ROOT/src/CMakeLists.txt"
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work/home -e J="$J" -e FOPT="$FOPT" -e SKIP_OFF="$SKIP_OFF" -e EXTRA_CMAKE="$EXTRA_CMAKE" -e BUILD="$BUILD" \
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work/home -e J="$J" -e EXTRA_CMAKE="$EXTRA_CMAKE" -e BUILD="$BUILD" \
   -v "$ROOT":/work -v "$HERE":/oracle:ro -w /work/$BUILD "$IMAGE" bash -lc '
   set -ex
   git lfs install --skip-repo
@@ -30,14 +30,13 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work/home -e J="$J" -e FOPT="$FO
   # libesmf.a (spack view) needs libgfortran named explicitly at link time.
   # MPAS_DOUBLE_PRECISION=ON is the bundle default (binary64 oracle).
   ecbuild -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-    -DMPAS_DOUBLE_PRECISION=ON ${EXTRA_CMAKE} ${SKIP_OFF:+-DBUNDLE_SKIP_ECKIT=OFF -DBUNDLE_SKIP_FCKIT=OFF -DBUNDLE_SKIP_ATLAS=OFF -DFortran=Fortran -DENABLE_OMP=ON} \
+    -DMPAS_DOUBLE_PRECISION=ON ${EXTRA_CMAKE} \
     -DCMAKE_EXE_LINKER_FLAGS="-Wl,--no-as-needed -lgfortran" /work/src
-  # The container is spack-stack 1.9 (eckit 1.28, fckit 0.13, atlas 0.40; oops 1.13
-  # itself needs atlas >= 0.35; the older skylab-v8 stack cannot compile oops 1.13).
-  # With gfortran 13 the default Release Fortran flags (-O3 -funroll-all-loops
-  # -finline-functions) give crashes in BUMP/ESMF code.  FOPT (default -O1) replaces
-  # them in every generated Fortran flags.make.
-  find /work/$BUILD -name flags.make | xargs sed -i "/Fortran_FLAGS/ s/-O3 -DNDEBUG -funroll-all-loops -finline-functions/${FOPT:--O3 -DNDEBUG -funroll-all-loops -finline-functions}/"
+  # Container = spack-stack 1.9 (eckit 1.28, fckit 0.13, atlas 0.40): oops 1.13 needs
+  # eckit >= 1.28/atlas >= 0.35, so the pinned bundle 1.24.4/0.11/0.34 and the older
+  # skylab-v8 image cannot build it.  With gfortran 13 the saber library at -O3 crashes
+  # in BUMP (fckit finalizer; see README), so saber alone is built at -O0.
+  sed -i "/Fortran_FLAGS/ s/-O3/-O0 -g/" /work/$BUILD/saber/src/saber/CMakeFiles/saber.dir/flags.make
   make -j"$J" 2>&1 | tail -n 40 > /work/$BUILD-make.tail || true
   ls /work/$BUILD/bin/mpasjedi_*.x
 ' 
