@@ -321,9 +321,12 @@ def test_production_tier_slot_loop_is_within_binary32(je_factor, opt):
 
 
 _CHILD = r"""
-import json, sys
+import json, os, sys
 sys.path.insert(0, sys.argv[1])
 from test_var_4denvar import _device_words
+os.environ["GPUWM_NUMERICS"] = sys.argv[2]  # tests/conftest.py (imported above) names strict
+from woof import numerics
+assert numerics.mode() == sys.argv[2], (numerics.mode(), sys.argv[2])
 out = {}
 for je, opt in ((2.0, 2), (1.0, 0)):
     r, _ = _device_words(je, opt, "oracle")
@@ -339,7 +342,7 @@ print("RESULT " + json.dumps(out))
 def test_slot_loop_words_in_fast_and_strict_child_processes(mode):
     env = dict(os.environ, GPUWM_NUMERICS=mode)
     here = Path(__file__).resolve().parent
-    proc = subprocess.run([sys.executable, "-c", _CHILD, str(here)], env=env, capture_output=True, text=True,
+    proc = subprocess.run([sys.executable, "-c", _CHILD, str(here), mode], env=env, capture_output=True, text=True,
                           timeout=1800, cwd=here.parent)
     assert proc.returncode == 0, proc.stderr[-4000:]
     line = [s for s in proc.stdout.splitlines() if s.startswith("RESULT ")][-1]
