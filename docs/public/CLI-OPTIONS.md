@@ -4666,7 +4666,7 @@ Takes no options of its own.
 | `--alpha-corr-scale` | horizontal localisation, km (WRFDA alpha_corr_scale; default 200) |
 | `--alpha-std-dev` | WRFDA alpha_std_dev (default 1) |
 | `--alpha-vertloc-opt {0,1,2}` | vertical localisation: 0 none, 1 --be-vertloc file, 2 log-p (default) |
-| `--be` | WRFDA background-error file (be.dat, cv_options = 5) |
+| `--be` | WRFDA background-error file (be.dat, cv_options = 5); required except with --multi-inc 1 |
 | `--be-vertloc` | WRFDA be.vertloc.dat (--alpha-vertloc-opt 1) |
 | `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast, and rewritten into --var4d-lbc-out with --var4d-lbc |
 | `--check-rh {0,1}` | WRFDA check_rh in the analysis transfer (0 or 1; default 0) |
@@ -4694,14 +4694,15 @@ Takes no options of its own.
 | `--max-ext-its` | outer loops (WRFDA max_ext_its; default 1) |
 | `--max-vert-var-alpha` | percent of the localisation's variance kept (WRFDA max_vert_var_alpha; default 99) |
 | `--min-flashrate` | WRFDA min_flashrate: reports below it make no w/div (default 2) |
-| `--multi-inc {0,1,2}` | WRFDA multi_inc: only 0 (one resolution) is ported; 1 and 2 are refused |
+| `--multi-inc {0,1,2}` | WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations (gts_omb.NNN.<type>) to --omb-dir from the full-resolution first guess(es) and stop (no --be, no --out); 2 stage 2, minimise on the thinned first guess(es) with --omb-dir's innovations. 3D-Var, FGAT or --4dvar; one outer loop |
 | `--namelist` | WRFDA's namelist.input (its &time_control, &domains, &physics, &dynamics, &bdy_control drive the forecast; the &wrfvar groups are ignored); needed by the forecast |
 | `--nl-model {forecast,window}` | the nonlinear model: woof's forecast with the namelist's physics (forecast, default: WRFPLUS's wrf_run), or the TL window's own binary64 run with WRFPLUS's simplified physics (window; needs --tl window; runs WRFDA's adiabatic diff_opt 0 lane, which the forecast refuses) |
 | `--no-orthonorm-gradient` | turn off WRFDA's orthonorm_gradient (on by default, as in the tutorial) |
 | `--no-varbc` | radiances without bias correction |
 | `--ntmax` | inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's |
 | `--obs` | OBSPROC observations (ob.ascii); with FGAT give --fgat-obs per slot instead |
-| `--out` | analysis bundle directory to write (must not exist) |
+| `--omb-dir` | the gts_omb files' directory: written by --multi-inc 1, read by --multi-inc 2 |
+| `--out` | analysis bundle directory to write (must not exist); required except with --multi-inc 1 |
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several |
