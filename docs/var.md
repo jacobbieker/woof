@@ -547,12 +547,13 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   "4D.6.A4"). The L1 lane passes at one and two loops, and at one loop
   against WRFDA 4.8.1. On the L0 lane (one loop) the CLI reproduces the
   Python door (`analyse(var4d=...)`, tests/_var4d_l0.py) to every printed
-  digit. Both miss the L0 final-J tolerance on this base: 2.1e-3 against
-  1e-3, which was set from the 2026-11-28 measurement of 4.5e-4. That drift
-  is in the door's forecast and is not caused by the CLI; it is open in the
-  plan. The L0 two-loop gate is pending. A WRFDA 4.7.1 `max_ext_its 2` L0
-  reference now exists, but loop 2's tolerances are not set until the
-  one-loop drift is explained, so the gate is skipped.
+  digit. Each lane runs at its own generation (4.7.1 at `wrf_471`,
+  4.8.1 at `wrf_481`). The final J agrees to 5.0e-4 against 4.7.1 and to
+  2.8e-3 against 4.8.1; the earlier 2.1e-3 against 4.7.1 was `wrf_481`
+  measured against the 4.7.1 oracle. The two-loop L0 lanes (WRFDA
+  `max_ext_its 2`) gate loop 2 too (L0_LOOP2_* in the test;
+  docs/dev/WRFDA-4DVAR-PLAN.md, "4D.6.A1"). On the host backend the
+  full-physics forecast of the L0 case is finite again (#1117).
 - **Refused by name.**
   - `--multi-inc 1|2` is ported ("Multi-incremental" below).
   - `--var4d-lbc` without `--var4d-lbc-first-guess` (at the window's end)

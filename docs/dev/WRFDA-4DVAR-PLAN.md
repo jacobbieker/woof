@@ -685,7 +685,7 @@ tests/test_var_outer4d.py:
 | L1, 2: loop 2 | 43963.57 / 43973.14 | 1181.13 / 1186.21 | 39084.57 / 39078.59 | 36 / 36 | corr 0.9998-1.0000, rms 0.998-1.000 |
 | L1 (`--nl-model window`, wrf_481) vs WRFDA 4.8.1 (`l1dx2-481` loop 1), 1 | 60449.86 / 60436.54 | 2005.96 / 2003.54 | 35715.10 / 35679.43 | 36 / 36 | not compared (no one-loop 4.8.1 `wrfvar_output`) |
 | L0 (forecast, full physics), 1 | 57470.44 / 57252.46 | 1765.69 / 1693.06 | 35947.80 / 35871.25 (**2.1e-3, over the 1e-3 bound**) | 41 / 36 | corr 0.992-0.997 (U V T MU PH PSFC), 0.941 QVAPOR; rms 0.973-1.005 |
-| L0, 2 | skipped: the WRFDA 4.7.1 `max_ext_its 2` reference exists (loop 2 J0 41230.20, 72 CG lines over both loops); loop-2 tolerances wait on the L0 final-J drift below | | | | |
+| L0, 2 (wrf_471 vs 4.7.1, `a4-l0x2`): loop 2 | 41630.98 / 41230.20 | 817.99 / 762.13 | 38597.26 / 38480.77 | 40 / 36 | corr 0.993-0.997 (U V T MU PH PSFC), 0.926 QVAPOR; rms 0.980-1.002 (4D.6.A1) |
 
 The L1 loop-1 numbers are the Python door's (tests/_var4d_l1.py) to every
 printed digit. The host backend reproduces J0 and the gradient
@@ -702,17 +702,16 @@ with loop 1 of A0's two-loop lane `l1dx2-481`. J0 differs by 2.2e-4,
 increment could not be compared: that lane's `wrfvar_output` is the
 two-loop analysis.
 
-**L0 is open: the final J drifted on the base, not in the CLI.** On the
-same base (42af7d043, pb CUDA) the Python door (tests/_var4d_l0.py, i.e.
-`test_l0_tutorial_against_wrfda`) gives the CLI's numbers to every printed
-digit: J0, |g0| and the final J, all 41 CG lines, the increment
-correlations, and a dot product of 3.0e-15. Both are inside L0_* except the
-final J. It differs by 2.1e-3, against L0_JF_RTOL 1e-3, which was set from
-the 2026-11-28 measurement of 4.5e-4 (J0 then 3.6e-3, now 3.8e-3).
-woof's full-physics forecast of the lane has therefore moved since
-2026-11-28. The change is outside this PR, and `test_l0_tutorial_against_wrfda`
-fails on it exactly as `test_cli_l0_against_wrfda` does. The bound is kept,
-not widened, until that drift is explained.
+**Resolved (4D.6.A1, 2026-12-09): the L0 "drift" was a generation
+mismatch.** The 2.1e-3 final-J gap above was woof at `wrf_481` measured
+against the WRFDA 4.7.1 oracle. Since #1116 each oracle runs at its own
+generation. At `wrf_471` against 4.7.1 the CLI gives J0 57455.85 / 57252.46
+(3.6e-3), |g0| 1768.65 / 1693.06 (4.5e-2) and final J 35889.24 / 35871.25
+(5.0e-4, inside L0_JF_RTOL 1e-3), with 40 / 36 CG lines. That is the
+2026-11-28 measurement again. At `wrf_481` against 4.8.1 the gaps are J0
+4.5e-3, |g0| 7.2e-2 and final J 2.8e-3 (open item A0-J0gap). Both lanes now
+pass `test_l0_tutorial_against_wrfda` and `test_cli_l0_against_wrfda`, and
+the two-loop lanes have loop-2 bounds (4D.6.A1).
 
 ## 4D.6.A5: the boundary at the window's end (WRFDA `var4d_lbc`) (2026-12-09)
 
@@ -1131,7 +1130,24 @@ WRFDA 4.8.1's `da_tl_model.inc` / `da_ad_model.inc` and WRFPLUS 4.8.1's
   (`module_microphysics_zero_out_tl.F`). The modified Kessler reads qv, qc
   and qr only. Number concentrations and other scalars are not TL state
   (as in WRFPLUS); they stay on the trajectory. This changes L0's window
-  (WSM3's qc and qr now enter `calc_cq`, as in WRFPLUS): L0_RERUN
+  (WSM3's qc and qr now enter `calc_cq`, as in WRFPLUS). Rerun on pb CUDA
+  (2026-12-09, `woof var --4dvar`, woof / WRFDA), each lane at its own
+  generation:
+
+  | lane | J0 | \|g0\| | final J | CG lines |
+  |---|---|---|---|---|
+  | 4.8.1 (`l0-481`, wrf_481), loop 1 | 57470.44 / 57214.72 (4.5e-3) | 1765.63 / 1646.63 (7.2e-2) | 35947.84 / 35848.65 (2.8e-3) | 41 / 35 |
+  | 4.7.1 (`l0`, wrf_471), loop 1 | 57455.85 / 57252.46 (3.6e-3) | 1768.65 / 1693.06 (4.5e-2) | 35889.24 / 35871.25 (5.0e-4) | 40 / 36 |
+  | 4.8.1 (`l0x2-481`), loop 2 | 41558.54 / 41181.81 (9.1e-3) | 819.71 / 749.96 (9.3e-2) | 38596.45 / 38436.61 (4.2e-3) | 40 / 35 |
+  | 4.7.1 (`a4-l0x2`), loop 2 | 41630.98 / 41230.20 (9.7e-3) | 817.99 / 762.13 (7.3e-2) | 38597.26 / 38480.77 (3.0e-3) | 40 / 36 |
+
+  The one-loop increments correlate 0.992-0.997 (U, V, T, MU, PH, PSFC)
+  and 0.94 for QVAPOR, and the two-loop ones 0.993-0.997 and 0.93. The
+  final J moved by 1e-6 against the base (35947.80 before this change at
+  wrf_481). `l0x2-481` is a new WRFDA 4.8.1 run (`VER=4.8.1 MAX_EXT_ITS=2
+  run_4dvar.sh l0 l0x2-481`). Loop 2's bounds (L0_LOOP2_* in
+  tests/test_var_4dvar_cli.py) are about twice these numbers. Loop 2
+  inherits loop 1's gap, and 4.8.1's carries A0-J0gap.
 - **`diff_opt 2` / `km_opt 4` on a moist state.** Each species gets its
   horizontal row into its held source (`g_horizontal_diffusion_2`'s moist
   loop, `module_diffusion_em_tl.F:4114-4123`). There are no vertical rows

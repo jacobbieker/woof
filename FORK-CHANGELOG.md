@@ -168,6 +168,11 @@ releases and is kept as upstream wrote it.
   WRFPLUS 4.8.1's TL/AD to 1e-13. The host backend's `cp.broadcast_to` is
   now writeable, as CuPy's is, so a real case's physics initialises on the
   host. Gate: `tests/test_var_window_fullphys.py` (docs/var.md).
+  The CLI's L1 and L0 gates run per oracle lane (4.8.1 at `wrf_481`, 4.7.1
+  at `wrf_471`). They had indexed #1116's per-oracle tolerances by loop.
+  L0 at `max_ext_its 2` is gated through loop 2 against both oracles. The
+  L0 final-J "drift" was `wrf_481` measured against 4.7.1: at `wrf_471`
+  it is 5.0e-4.
 
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
