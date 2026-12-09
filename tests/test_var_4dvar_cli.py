@@ -98,12 +98,12 @@ def test_var4d_kwargs_jcdfi(tmp_path):
 
     obs, fgs = _files(tmp_path)
     kw, recipe = _var4d_kwargs(build_parser().parse_args(_argv(
-        tmp_path, obs, fgs, "--4dvar", "--jcdfi-use", "--jcdfi-penalty", "1000")))
+        tmp_path, obs, fgs, "--4dvar", "--tl", "identity", "--jcdfi-use", "--jcdfi-penalty", "1000")))
     assert kw["var4d"].jcdfi == JcDFI(use=True, diag=1, penalty=1000.0)
     assert recipe["jcdfi"] == {"use": True, "diag": 1, "penalty": 1000.0, "dfi_nfilter": 7,
                                "dfi_cutoff_seconds": 3600.0, "region": "wrfda"}
     kw, _ = _var4d_kwargs(build_parser().parse_args(_argv(
-        tmp_path, obs, fgs, "--4dvar", "--jcdfi-diag", "--dfi-nfilter", "2", "--dfi-cutoff-seconds", "1800")))
+        tmp_path, obs, fgs, "--4dvar", "--tl", "identity", "--jcdfi-diag", "--dfi-nfilter", "2", "--dfi-cutoff-seconds", "1800")))
     assert kw["var4d"].jcdfi == JcDFI(use=False, diag=1, nfilter=2, cutoff_seconds=1800.0)
 
 

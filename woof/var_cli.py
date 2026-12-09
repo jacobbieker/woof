@@ -685,6 +685,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                          "4D-Var analysis is at time_window_min: the TL model starts from it)")
     time_step = args.time_step if args.time_step is not None else _dt_attribute(args.first_guess)
     bins = check_var4d_bins(tmin, tmax, len(args.fgat_obs), var4d_bin=args.var4d_bin, time_step=time_step)
+    jcdfi = _jcdfi(args)
     if args.nl_model == "window" and args.tl != "window":
         raise ValueError("--nl-model window runs the TL window's own base: it needs --tl window")
     forecast = args.tl == "window" or trajectory == "forecast" or args.max_ext_its > 1
@@ -735,7 +736,6 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                  if key in _VAR4D_LBC_KEYS and getattr(args, key) != default]
         if given:
             raise ValueError(f"{', '.join(given)} need --var4d-lbc")
-    jcdfi = _jcdfi(args)
     var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step,
                   lbc=bool(args.var4d_lbc), lbc_first_guess=args.var4d_lbc_first_guess if args.var4d_lbc else None,
                   lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi)
