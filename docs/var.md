@@ -692,7 +692,13 @@ Tests:
   `tests/test_var_window_fullphys.py` (`tests/_var4d_fullphys.py`) is the
   gate: the tutorial case's files with a convective namelist (Thompson,
   MYNN, no cumulus, `diff_opt 2`, `diff_6th_opt 2`, `zadvect_implicit`),
-  woof's forecast as the trajectory, and a two-loop OSSE on theta. GATE_NUMBERS
+  woof's forecast as the trajectory, and a two-loop OSSE on theta. On pb
+  CUDA the window's dot product holds to 6.5e-15, the two loops take the
+  nonlinear J from 39.41 to 2.870 and 2.861, and the TL matches finite
+  differences of the window's own step to 3.4e-6. Against finite
+  differences of the full-physics forecast the TL's relative error is 0.28
+  after 3 steps and 0.90 after 6: that is WRFPLUS's simplified physics
+  (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.A1).
 
 ## Lightning (opt-in, experimental)
 

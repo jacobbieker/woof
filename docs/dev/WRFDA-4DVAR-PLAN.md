@@ -1186,7 +1186,25 @@ Tests:
 
   On these it checks the dot product (1e-12), TL against FD, and that the
   base-only build reproduces the joint build's words.
-- The gate, `tests/test_var_window_fullphys.py`: GATE_NUMBERS
+- The gate, `tests/test_var_window_fullphys.py` (pb CUDA, 2026-12-09; the
+  child prints the same words at `WOOF_VAR4D_GENERATION` wrf_481 and
+  wrf_471):
+
+  | measure | value | bound |
+  |---|---|---|
+  | window dot product (every input, the boundary tables) | 6.5e-15 | 1e-13 |
+  | `WindowModel` dot products | 9e-14, 1e-14 | 1e-12 |
+  | gradient Taylor test | 5-6 digits, ratio 0.999999 | 4 digits, 1e-3 |
+  | loop 1: J0 / final J / iterations | 39.41 / 2.81 / 3 | lower, J0 = J_nl(background) to 1e-12 |
+  | loop 2: J0 / final J / iterations | 2.870 / 2.858 / 10 | lower |
+  | nonlinear J: background, loop 1, loop 2 | 39.41, 2.870, 2.861 | loop 1 < 0.1 x background, loop 2 < loop 1 |
+  | window's own TL vs FD (eps 1e-2, 1e-4, 1e-6) | 5.7e-2, 1.3, 3.4e-6 | min < 1e-5, last < first |
+  | full-physics forecast's FD response vs TL (3 and 6 steps) | 0.28, 0.90 | 0.4, 1.0 |
+
+  The eps 1e-4 point is the flux limiter's jump (above). The last row is
+  the gap between WRFPLUS's simplified physics in the TL (no Thompson, no
+  MYNN) and woof's full physics; it grows with lead time, and the bound
+  only holds the TL to a better prediction than none.
 
 Phase 2 (not started):
 
@@ -1196,4 +1214,19 @@ Phase 2 (not started):
   there is no WRFDA oracle for this.
 - **Binomial checkpointing.** `WindowModel(checkpoint=)` holds every Nth
   state. A revolve schedule needs `Window.ad` to recompute segments, and
-  memory is measured below: TIMING
+  memory is measured below.
+
+  One window step at the convective case's size (256 levels, 98x98,
+  Thompson's six species, binary64; `timing.py` on pb, 2026-12-08):
+
+  | | CUDA (A6000) | host (CPU) |
+  |---|---|---|
+  | forward (with the checkpoints) | 1.32 s | 29.4 s |
+  | TL | 2.35 s | 114 s |
+  | AD | 5.15 s | 148 s |
+  | checkpoints per step | 0.32 GB | 0.32 GB |
+
+  The start dictionary is 1.66 GB. The CUDA pool reaches 10.9 GB after the
+  TL and 19.8 GB after the AD; the host run's peak RSS is 15.8 GB. With
+  `checkpoint="all"` a window of N steps holds about 0.32 N GB, so a window
+  over 100 steps at this size needs thinned checkpoints or revolve.
