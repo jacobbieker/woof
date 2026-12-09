@@ -569,7 +569,7 @@ def bdy(fg, fg02, ref_bdy, out) -> Path:
             dims[k] = len(nfg.dimensions[k]) if k in ("south_north", "west_east", "south_north_stag",
                                                        "west_east_stag", "bottom_top", "bottom_top_stag") else len(d)
         bw = dims["bdy_width"]
-        we, sn, wes, sns = dims["west_east"], dims["south_north"], dims["west_east_stag"], dims["south_north_stag"]
+        wes, sns = dims["west_east_stag"], dims["south_north_stag"]
 
         def f64(nc, name):
             return np.asarray(nc.variables[name][0], dtype=np.float64).T   # Fortran (x, y[, z])

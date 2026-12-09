@@ -686,14 +686,16 @@ The CLI:
 
 ```
 # stage 1: innovations only (no --be, no --out)
-woof var --multi-inc 1 --omb-dir omb --first-guess fg [--4dvar] \
-    --fgat-obs ob01.ascii --fgat-first-guess fg01 ...
+woof var --multi-inc 1 --omb-dir omb --first-guess fg --fgat-obs ob01.ascii ... \
+    [--4dvar --boundary wrfbdy_d01 --namelist namelist.input --var4d-bin 3600]
 # the low-resolution inputs (WRFDA's tools' flags)
 python -m woof.da.var.multi_inc thin -i fg -o fg_lores -thin 3
 python -m woof.da.var.multi_inc thin -i fg02 -o fg02_lores -thin 3
 python -m woof.da.var.multi_inc bdy -fg fg_lores -fg02 fg02_lores -bdy wrfbdy_d01 -o wrfbdy_lores
 # stage 2: minimise on the thinned grid with stage 1's innovations
-woof var --multi-inc 2 --omb-dir omb --be be_lores.dat --first-guess fg_lores --out bundle [--4dvar] ...
+woof var --multi-inc 2 --omb-dir omb --be be_lores.dat --first-guess fg_lores --out bundle \
+    --fgat-obs ob01.ascii ... [--4dvar --boundary wrfbdy_lores --namelist namelist_lores.input \
+    --var4d-bin 3600 --wrfvar-output an_lores]
 # stage 3: the increment back onto the full grid
 python -m woof.da.var.multi_inc bilin -fg_lores fg_lores -an_lores an_lores \
     -fg_hires fg -ns 3 -o an_hires
@@ -704,6 +706,12 @@ works with 3D-Var, FGAT and 4D-Var. Its `VarResult.omb` lists the files.
 The stage-2 4D-Var trajectory is the thinned run, as in WRFDA. For P3a's
 window, that is a `WindowModel` on the thinned first guess at the
 low-resolution time step.
+On the CLI, `--4dvar` runs woof's forecast of the window (see "On the
+CLI" above) at each stage's resolution. Stage 2's namelist is the thinned
+grid's (`e_we`, `e_sn`, `dx`, `dy` and `time_step`, as WRFDA's driver
+writes it). The gate below drives the Python door. The CLI with
+`--multi-inc` is covered by its refusal and unit tests, not yet by a run
+against WRFDA.
 
 - **The grid.** Thinning by an odd `f` needs `(e_we - 1) mod f = 0` and
   `(e_sn - 1) mod f = 0` (staggered points). Mass points are taken from the
