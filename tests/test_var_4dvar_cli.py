@@ -3,8 +3,7 @@
 Breakage this prevents:
 
 - 3D-Var's (and FGAT's) defaults changing because the 4D-Var flags exist;
-- a WRFDA option that is not ported (``jcdfi_use``),
-  ``--var4d-lbc`` without its end-of-window first guess or output directory, a ``multi_inc``
+- ``--var4d-lbc`` without its end-of-window first guess or output directory, a ``multi_inc``
   stage missing its ``--omb-dir`` or given an outer loop, a window WRFDA refuses (``var4d_bin`` not dividing it, the
   time step not dividing the bin), a first guess off the window's start,
   outer loops (the door has no nonlinear model to rerun) or a device tier
@@ -90,13 +89,32 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
         "--var4d-press", "dnw",
         "--var4d-ph", "hydrostatic", "--time-window-max", W[1])))
     assert (kw["var4d"].time_step, kw["var4d"].press, kw["var4d"].ph) == (300, "dnw", "hydrostatic")
+    assert kw["var4d"].jcdfi is None
+
+
+def test_var4d_kwargs_jcdfi(tmp_path):
+    from woof.da.var.jcdfi import JcDFI
+    from woof.var_cli import _var4d_kwargs
+
+    obs, fgs = _files(tmp_path)
+    kw, recipe = _var4d_kwargs(build_parser().parse_args(_argv(
+        tmp_path, obs, fgs, "--4dvar", "--tl", "identity", "--jcdfi-use", "--jcdfi-penalty", "1000")))
+    assert kw["var4d"].jcdfi == JcDFI(use=True, diag=1, penalty=1000.0)
+    assert recipe["jcdfi"] == {"use": True, "diag": 1, "penalty": 1000.0, "dfi_nfilter": 7,
+                               "dfi_cutoff_seconds": 3600.0, "region": "wrfda"}
+    kw, _ = _var4d_kwargs(build_parser().parse_args(_argv(
+        tmp_path, obs, fgs, "--4dvar", "--tl", "identity", "--jcdfi-diag", "--dfi-nfilter", "2", "--dfi-cutoff-seconds", "1800")))
+    assert kw["var4d"].jcdfi == JcDFI(use=False, diag=1, nfilter=2, cutoff_seconds=1800.0)
 
 
 @pytest.mark.parametrize("extra, match", [
     (("--4dvar", "--tl", "identity", "--var4d-lbc"), "--var4d-lbc needs --var4d-lbc-first-guess"),
     (("--var4d-lbc",), "--var4d-lbc need --4dvar"),
     (("--4dvar", "--tl", "identity", "--var4d-lbc-end", "wrfda"), "--var4d-lbc-end need --var4d-lbc"),
-    (("--jcdfi-use",), "WRFDA's jcdfi_use is not ported"),
+    (("--jcdfi-use",), "--jcdfi-use need --4dvar"),
+    (("--4dvar", "--jcdfi-penalty", "1000"), "--jcdfi-penalty need --jcdfi-use or --jcdfi-diag"),
+    (("--4dvar", "--dfi-nfilter", "2", "--dfi-cutoff-seconds", "1800"),
+     "--dfi-nfilter, --dfi-cutoff-seconds need --jcdfi-use or --jcdfi-diag"),
     (("--4dvar", "--multi-inc", "2"), "--multi-inc 2 needs --omb-dir"),
     (("--4dvar", "--omb-dir", "omb"), "--omb-dir needs --multi-inc 1 or 2"),
     (("--4dvar", "--multi-inc", "2", "--omb-dir", "/nonexistent-omb"), "is not a directory"),

@@ -294,14 +294,18 @@ class Window:
 
     # --------------------------------------------------------------------- TL
 
-    def tl(self, dx0: dict, save_at=(), *, partial: bool = False) -> dict:
+    def tl(self, dx0: dict, save_at=(), *, partial: bool = False, accumulate=None) -> dict:
         """Map ``dx0`` (STEP_INPUTS of state 0) through the window, from
         the base the last :meth:`forward` ran (the start state if none).
         ``dx0`` may also hold boundary tables (``params``; zero where
         absent).  With ``partial`` ``dx0`` may hold any subset of the state
         inputs and the names it omits start at zero (WRFDA's start,
         :data:`WRFDA_TL_START`).  Returns ``{k: dx_k}`` (state inputs) for
-        every ``k`` in ``save_at`` and for ``nsteps``."""
+        every ``k`` in ``save_at`` and for ``nsteps``.
+
+        ``accumulate=(coef, names)``: also ``out["acc"] = {n: sum_k coef[k]
+        dx_k[n]}`` over every state ``k = 0 .. nsteps`` (``coef`` has
+        ``nsteps + 1`` entries; WRFPLUS's ``jcdfi_tl``)."""
         import cupy as cp
         if partial and not dx0:
             raise ValueError("dx0 is empty: partial=True still needs at least "
@@ -318,24 +322,40 @@ class Window:
             if n in dx0:
                 dx[n][...] = dx0[n]
         out = {}
+        acc = None
+        if accumulate is not None:
+            coef, names = accumulate
+            coef = [float(c) for c in coef]
+            if len(coef) != self.nsteps + 1:
+                raise ValueError(f"accumulate: {len(coef)} weights for {self.nsteps + 1} states")
+            acc = {n: coef[0] * dx[n] for n in names}
         if 0 in save:
             out[0] = _copy(self._inputs(dx))
         for k, g in enumerate(self.geoms):
             if self._external and k:   # the supplied base, not this one's
                 x = self._load(self._checkpoints[k])
             M.step_tl(x, dx, g)
+            if acc is not None:
+                for n in acc:
+                    acc[n] += coef[k + 1] * dx[n]
             if k + 1 in save:
                 out[k + 1] = _copy(self._inputs(dx))
+        if acc is not None:
+            out["acc"] = acc
         return out
 
     # --------------------------------------------------------------------- AD
 
-    def ad(self, ax_final: dict | None = None, forcing: dict | None = None) -> dict:
+    def ad(self, ax_final: dict | None = None, forcing: dict | None = None, *, accumulated=None) -> dict:
         """The adjoint of the window: ``ax_final`` (STEP_INPUTS of state
         ``nsteps``; zero if None) plus ``forcing`` ``{k: STEP_INPUTS}``
         added at state ``k`` (``0 <= k <= nsteps``), mapped back to state
         0.  Needs :meth:`forward` first.  Returns state 0's inputs and the
-        boundary tables' adjoint (``params``)."""
+        boundary tables' adjoint (``params``).
+
+        ``accumulated=(coef, {name: a})``: the adjoint of :meth:`tl`'s
+        ``accumulate``, ``coef[k] * a`` added at every state ``k``
+        (WRFPLUS's ``jcdfi_add_forcing``)."""
         import cupy as cp
         if self._checkpoints is None:
             raise RuntimeError("Window.ad needs Window.forward first (its checkpoints)")
@@ -349,13 +369,28 @@ class Window:
             raise ValueError(f"forcing at states outside 0..{self.nsteps}: {sorted(bad)}")
         ax = {n: cp.zeros_like(v) for n, v in self._start.items()}
 
+        if accumulated is not None:
+            acoef, afields = accumulated
+            acoef = [float(c) for c in acoef]
+            if len(acoef) != self.nsteps + 1:
+                raise ValueError(f"accumulated: {len(acoef)} weights for {self.nsteps + 1} states")
+            bad = [n for n in afields if n not in self.inputs]
+            if bad:
+                raise ValueError(f"accumulated: {bad} are not state inputs")
+
         def add(k, a):
             if a is not None:
                 for n in self.inputs:
                     ax[n] += a[n]
 
+        def add_acc(k):
+            if accumulated is not None:
+                for n, v in afields.items():
+                    ax[n] += acoef[k] * v
+
         add(self.nsteps, ax_final)
         add(self.nsteps, forcing.get(self.nsteps))
+        add_acc(self.nsteps)
         every = 1 if self._external else self.every   # every state is given
         for c in sorted(self._checkpoints, reverse=True):
             seg = range(c, min(c + every, self.nsteps))
@@ -374,4 +409,5 @@ class Window:
                 M.step_ad(ax, x, tape, self.geoms[k])
                 del tape
                 add(k, forcing.get(k))
+                add_acc(k)
         return _copy(ax, self.inputs + self.params)

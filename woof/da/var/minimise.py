@@ -66,6 +66,8 @@ class CGResult:
     iterations: int = 0
     j_final: float = math.nan
     g_final: float = math.nan
+    #: ``j % jc`` at the end (4D-Var's digital-filter term), ``None`` without one
+    jc_final: float | None = None
     j_grad_norm_target: float = math.nan
     lines: list = field(default_factory=list)
 
@@ -131,6 +133,10 @@ def minimise_cg(cost, it: int = 1, xhat=None, cv=None, *, ntmax: int = 75, eps: 
     j0_total = j_cost.total
     if j0_total == 0.0:
         res.j_final = 0.0
+        if getattr(j_cost, "jc", None) is not None:
+            # da_solve still calls da_get_var_diagnostics, whose j % jc is 0 here
+            res.jc_final = 0.0
+            out(f"   Final value of Jc           = {0.0:15.5f}")
         return res
     ghat0 = ops.copy(ghat)
     precon = _precon(cost, ghat, j0_total, precondition_factor) if precondition_cg else None
@@ -207,6 +213,11 @@ def minimise_cg(cost, it: int = 1, xhat=None, cv=None, *, ntmax: int = 75, eps: 
     res.j_final, res.g_final = j_cost.total, rrmnew_norm
     out(f"Final: {iteration:3d} iter, J={fortran_d(j_cost.total)}, g={fortran_d(rrmnew_norm)}")
     out(_RULE)
+    jc = getattr(j_cost, "jc", None)
+    if jc is not None:
+        # da_get_var_diagnostics.inc:223's line (jcdfi_use or jcdfi_diag = 1)
+        res.jc_final = jc
+        out(f"   Final value of Jc           = {jc:15.5f}")
     res.xhat = xhat
     return res
 

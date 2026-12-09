@@ -746,6 +746,16 @@ class WindowModel:
     def tl(self, g0: dict, nslots: int, g_end: dict | None = None) -> list:
         """The TL over the slots from ``g0``; ``g_end`` (``var4d_lbc``) is
         the end-of-window TL state the tendency tables run toward."""
+        return self._tl(g0, nslots, g_end=g_end)[0]
+
+    def tl_jcdfi(self, g0: dict, nslots: int, coef, g_end: dict | None = None) -> tuple:
+        """:meth:`tl` plus WRFPLUS's ``jcdfi_tl`` accumulation:
+        ``(slots, acc)`` with ``acc[x] = sum_k coef[k] g_x(k)`` over every
+        state ``k = 0 .. nsteps`` for ``x`` in ``u_2, v_2, t_2, p``
+        (Fortran layout, host binary64; :mod:`woof.da.var.jcdfi`)."""
+        return self._tl(g0, nslots, coef, g_end=g_end)
+
+    def _tl(self, g0: dict, nslots: int, coef=None, g_end: dict | None = None) -> tuple:
         if g_end is not None and self._lbc_end is None:
             raise ValueError("g_end without var4d_lbc: set the end-of-window state first (set_lbc_end)")
         missing = [k for k in t4.TL_KEYS if k not in g0]
@@ -760,7 +770,12 @@ class WindowModel:
             dx0["qv"] = self._dev(to_window(g0["qv"]))
         for n, v in self.boundary_increment(g0, g_end).items():
             dx0[n] = self._dev(v)
-        out = self.window.tl(dx0, save_at=states, partial=True)
+        acc_names = {"u_2": "u", "v_2": "v", "t_2": "thp", "p": "p_pert"}
+        out = self.window.tl(dx0, save_at=states, partial=True,
+                             accumulate=None if coef is None else (coef, tuple(acc_names.values())))
+        acc = None
+        if coef is not None:
+            acc = {k: from_window(self._host(out["acc"][w])) for k, w in acc_names.items()}
         res = []
         for k in states:
             d = out[k]
@@ -769,9 +784,12 @@ class WindowModel:
             g["qv"] = (from_window(self._host(d["qv"])) if self.moisture == "advect"
                        else np.array(g0["qv"], dtype=np.float64))
             res.append(g)
-        return res
+        return res, acc
 
-    def ad(self, forcings: Sequence) -> dict:
+    def ad(self, forcings: Sequence, jcdfi=None) -> dict:
+        """The adjoint: each slot's forcing at its state; ``jcdfi=(coef,
+        a)`` also adds ``coef[k] * a[x]`` at every state ``k`` (WRFPLUS's
+        ``jcdfi_add_forcing``; ``a`` in WRFDA's names, Fortran layout)."""
         forcings = list(forcings)
         states = self._slots(len(forcings))
         start = self.window._start
@@ -791,7 +809,12 @@ class WindowModel:
             forcing[k] = dk
             if self.moisture == "persist" and "qv" in f:
                 qv = np.array(f["qv"], dtype=np.float64) if qv is None else qv + f["qv"]
-        a = self.window.ad(None, forcing)
+        accumulated = None
+        if jcdfi is not None:
+            coef, aj = jcdfi
+            names = {"u_2": "u", "v_2": "v", "t_2": "thp", "p": "p_pert"}
+            accumulated = (coef, {names[k]: self._dev(to_window(v)) for k, v in aj.items()})
+        a = self.window.ad(None, forcing, accumulated=accumulated)
         a0 = self._tl_start_ad(a)
         # php is not one of wrfda_tl_start's fields (WRFDA starts g_ph at
         # zero; ph="hydrostatic" sets it here, outside that map), so a0 has

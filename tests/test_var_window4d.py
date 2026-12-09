@@ -165,21 +165,38 @@ class FakeWindow:
             if n in tables:
                 dx["thp"][..., 0] += 0.01 * (j + 1) * float(np.sum(tables[n]))
 
-    def tl(self, dx0, save_at=(), *, partial=False):
+    def tl(self, dx0, save_at=(), *, partial=False, accumulate=None):
         assert partial and set(dx0) <= set(self._names) | set(self.params)
         for n in set(dx0) & set(self.params):
             assert dx0[n].shape == self._start[n].shape, n
         self.last_dx0 = dx0
         dx = {n: np.array(dx0[n]) if n in dx0 else np.zeros_like(self._start[n]) for n in self._names}
         out = {0: dx} if 0 in save_at else {}
+        acc = None
+        if accumulate is not None:   # Window.tl's accumulate: sum_k coef[k] dx_k
+            coef, names = accumulate
+            assert len(coef) == self.nsteps + 1
+            acc = {n: coef[0] * dx[n] for n in names}
         for k in range(self.nsteps):
             dx = self._step(dx)
             self._push(dx, dx0)
+            if acc is not None:
+                for n in acc:
+                    acc[n] = acc[n] + coef[k + 1] * dx[n]
             if k + 1 in save_at or k + 1 == self.nsteps:
                 out[k + 1] = dx
+        if acc is not None:
+            out["acc"] = acc
         return out
 
-    def ad(self, ax_final, forcing):
+    def ad(self, ax_final, forcing, accumulated=None):
+        if accumulated is not None:   # Window.ad's accumulated: coef[k] a at every state k
+            coef, fields = accumulated
+            forcing = {k: dict(v) for k, v in forcing.items()}
+            for k in range(self.nsteps + 1):
+                f = forcing.setdefault(k, {n: np.zeros_like(self._start[n]) for n in self._names})
+                for n, v in fields.items():
+                    f[n] = f[n] + coef[k] * v
         assert ax_final is None and self._checkpoints is not None
         for f in forcing.values():
             assert set(f) == set(self._names)

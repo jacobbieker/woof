@@ -4670,6 +4670,8 @@ Takes no options of its own.
 | `--be-vertloc` | WRFDA be.vertloc.dat (--alpha-vertloc-opt 1) |
 | `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast, and rewritten into --var4d-lbc-out with --var4d-lbc |
 | `--check-rh {0,1}` | WRFDA check_rh in the analysis transfer (0 or 1; default 0) |
+| `--dfi-cutoff-seconds` | WRF dfi_cutoff_seconds, Jc's filter cut-off period (default 3600) |
+| `--dfi-nfilter {0,1,2,3,4,5,6,7}` | WRF dfi_nfilter, Jc's filter: 0 uniform, 1 Lanczos, 2 Hamming, 3 Blackman, 4 Kaiser, 5 Potter, 6 Dolph window, 7 Dolph (default); 8 (rhofil) is refused |
 | `--ensdim-alpha` | members to read from --ep-dir (WRFDA ensdim_alpha) |
 | `--ensemble-member` | a member's history file (wrfout) valid at the analysis time; repeat for each member (perturbations as WRFDA's gen_be_ep2) |
 | `--ep-dir` | WRFDA ensemble perturbation files (u.e001 ... as gen_be_ep2 writes them) instead of members |
@@ -4684,7 +4686,9 @@ Takes no options of its own.
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
 | `--iau-window-s` | record an IAU window in the bundle (seconds); default: insert at once |
 | `--increment` | also write analysis minus first guess (the bundle's increment.nc form, float64) to this path, for a cycle that applies it to a checkpoint |
-| `--jcdfi-use` | WRFDA jcdfi_use (the digital-filter constraint): not ported, refused |
+| `--jcdfi-diag` | compute and report Jc ("Final value of Jc") without using it (WRFDA jcdfi_diag = 1 with jcdfi_use off; WRFDA's default, woof's opt-in) |
+| `--jcdfi-penalty` | WRFDA jcdfi_penalty (default 10; the 4D-Var tutorial's namelist sets 1000) |
+| `--jcdfi-use` | WRFDA jcdfi_use: the weak digital-filter constraint Jc (the TL state at the window's middle minus its DFI-filtered value) joins J and its gradient. With --tl identity every step's state is the start's, so Jc is ~0, as with WRFDA's enable_identity |
 | `--je-factor` | WRFDA je_factor (required with an ensemble): Jb is weighted je/(je-1); <= 1 is full-ensemble mode (no static B) |
 | `--landuse-table` | LANDUSE.TBL for the roughness (default: woof's packaged WRF table) |
 | `--lightning-min-rh` | WRFDA lightning_min_rh, percent (default 85) |

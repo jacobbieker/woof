@@ -419,6 +419,60 @@ and no `jb_factor`.
 
   Details are in docs/dev/WRFDA-4DVAR-PLAN.md, "4D.6.A5".
 
+**The digital-filter constraint `Jc`** (`Var4D(jcdfi=JcDFI(...))`,
+`woof.da.var.jcdfi`; WRFDA's `jcdfi_use`). WRFPLUS's TL model accumulates
+`jcdfi_x = sum_n c(n) g_x(n)` over every time step of the window, for `x` in
+`u_2`, `v_2`, `t_2` and `p` (`frame/module_integrate.F:323`, `:481`). Here
+`c = -h` with 1 added at the middle step, and `h` are WRF's digital-filter
+weights (`wrftladj/jcdfi.F`, `share/dfi.F:775`). So `jcdfi_x` is the TL
+state at the window's middle minus its filtered value. `Jc` is then
+`0.5 jcdfi_penalty sum w (u^2 + v^2 + (g/3)^2 t^2 + (1/300)^2 p^2)`, with
+`w` the grid box's share of the domain's area times `-dnw(k)`
+(`da_calculate_j.inc:123-152`). The AD model adds `c(n)` times the weighted
+accumulation at every step (`jcdfi_add_forcing`).
+
+- `JcDFI(use, diag, penalty, nfilter, cutoff_seconds, region)` holds WRFDA's
+  `jcdfi_use`, `jcdfi_diag` and `jcdfi_penalty` (default 10, as in WRFDA's
+  registry; the 4D-Var tutorial sets 1000), and `&dfi_control`'s
+  `dfi_nfilter` (0-7, default 7 Dolph) and `dfi_cutoff_seconds` (default
+  3600).
+- As in WRFDA, `Jc` is computed only after the first iteration. It joins
+  `J` only with `use`; `diag=1` without `use` only reports it.
+- `Jc` enters CG's Hessian-vector products, but not the gradient at the
+  loop's start or end: `da_calculate_gradj` zeroes its forcing whenever it
+  is given the residual (`jcdf_flag`).
+- The log gains WRFDA's `   Final value of Jc           = ` line, and
+  `CGResult.jc_final` and `JCost.jc` carry the value. `Jc` is not part of
+  `Jo`.
+- `region="wrfda"` (the default) sums over WRFDA's serial memory
+  dimensions, with the halo holding edge copies, as WRFDA does.
+  `region="domain"` counts each point once.
+- Refused by name: `jcdfi_use` with `jcdfi_diag` other than 1 (WRFDA's
+  `init_4dvar` then never sets the coefficients), `dfi_nfilter 8`
+  (`rhofil`, which overruns its array in WRF), and a window that is not a
+  whole number of time steps.
+- On the CLI: `--jcdfi-use`, `--jcdfi-diag`, `--jcdfi-penalty`,
+  `--dfi-nfilter` and `--dfi-cutoff-seconds`. `--tl window` accumulates
+  `Jc` through the window. With `--tl identity`, every step's state is the
+  start's, so `Jc` is about zero, as with WRFDA's `enable_identity`.
+
+Gate: `test_l1_jcdfi_against_wrfda` in `tests/test_var_outer4d.py`
+(`WOOF_WRFDA481_4DVAR_L1_JCDFI_DIR` or `WOOF_WRFDA471_4DVAR_L1_JCDFI_DIR` =
+`tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `JCDFI_USE=1` and
+`VER=4.8.1` or `4.7.1`; CUDA). On the two-loop L1 run with
+`jcdfi_diag` alone (pb, 2026-12-08), `Jc` is 137.479 / 137.388 (woof /
+WRFDA) in loop 1 and 27.330 / 27.166 in loop 2. The dot product of the
+window's DFI accumulation with its adjoint agrees to 2.2e-15. Those numbers
+are diagnostic only (`Jc` reported, not in `J`). With `jcdfi_use` (`Jc` in
+`J`), `Jc` agrees as follows:
+
+- WRFDA 4.7.1: 101.649 / 101.781 in loop 1 and 21.208 / 21.163 in loop 2.
+- WRFDA 4.8.1: 101.259 / 101.780 in loop 1.
+
+The final `J` agrees to 1e-3, the iterations match (36 / 36), and the
+increments correlate to >= 0.9995. The full table is in
+docs/dev/WRFDA-4DVAR-PLAN.md, section 4D.6.A6.
+
 **On the CLI** (`woof var --4dvar`) the inputs are WRFDA 4D-Var's: the
 first guess at the window's start, its lateral boundary file, WRFDA's
 `namelist.input` and one observation file per slot:
@@ -500,8 +554,7 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   reference now exists, but loop 2's tolerances are not set until the
   one-loop drift is explained, so the gate is skipped.
 - **Refused by name.**
-  - `--jcdfi-use` (`jcdfi_use`): not ported. `--multi-inc 1|2` is
-    ported ("Multi-incremental" below).
+  - `--multi-inc 1|2` is ported ("Multi-incremental" below).
   - `--var4d-lbc` without `--var4d-lbc-first-guess` (at the window's end)
     and a new `--var4d-lbc-out`.
   - WRFDA's bin and time-step rules above.
@@ -1046,7 +1099,7 @@ MPAS-JEDI has no dump of K alone, so K is checked through K K^T and the dot test
 - `cv_options` other than 5.
 - FGAT with outer loops, radiances or PREPBUFR observations.
 - WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
-- 4D-Var: `jcdfi_use`, the multi-resolution driver's outer loops
+- 4D-Var: the multi-resolution driver's outer loops
   (`multi_inc` with `max_ext_its > 1`), windows longer than one
   boundary interval, and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`

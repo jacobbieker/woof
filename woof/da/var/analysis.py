@@ -796,6 +796,15 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         lbc_end = (xbe, gride, ReferenceU(b, {k: xbe[k] for k in _XBU}))
         if callable(getattr(var4d.model, "set_lbc_end", None)):
             var4d.model.set_lbc_end(fge.fields)
+    jc_coef = None
+    if var4d.jcdfi is not None and var4d.jcdfi.active:
+        # jcdfi_init_coef over the run (the window), at the TL model's time step
+        from .fourd import check_var4d_bins
+        from .jcdfi import jc_coefficients
+        bins = check_var4d_bins(window["time_window_min"], window["time_window_max"], nslots,
+                                var4d_bin=var4d.var4d_bin, time_step=var4d.time_step)
+        jc_coef = jc_coefficients(bins["var4d_bin"] * (nslots - 1), var4d.time_step, var4d.jcdfi.nfilter,
+                                  var4d.jcdfi.cutoff_seconds)
     clock = {"setup1_s": 0.0, "setup_s": 0.0, "transfer_s": 0.0, "nl_model_s": 0.0}
     last: dict = {}
 
@@ -831,9 +840,10 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             iv = mi.read_iv(iv, omb_dir)
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
+        jc = {} if jc_coef is None else {"jcdfi": var4d.jcdfi, "jc_coef": jc_coef}
         term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
                             **({"lightning": liv} if liv is not None else {}),
-                            **({} if lbc_end is None else {"lbc_end": lbc_end}))
+                            **({} if lbc_end is None else {"lbc_end": lbc_end}), **jc)
         xbu = {k: xb0[k] for k in _XBU}
         cost = VarCost.reference(b, xbu, [term])
         last["cost"] = cost
@@ -902,7 +912,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                if var4d.lbc_end_increment == "wrfda" else xatowrf(gride, xbe, x6a, check_rh=check_rh, var4d=True))
         lbc = {"first_guess": fge, "cv": np.array(v), "xa": x6a, "increment": var4d.lbc_end_increment, "wrf": wrf}
     return VarResult(log=log, cg=results, cvt=cvt, xa=last["xa"], wrf=last["wrf"],
-                     xb=xb0, grid=grid0, nobs=int(term.mask.sum()), timings=timings, fit=fit,
+                     xb=xb0, grid=grid0, nobs=int(term.mask[:getattr(term, "obs_size", None)].sum()), timings=timings, fit=fit,
                      lightning=last.get("lightning"), lbc=lbc)
 
 
@@ -1060,14 +1070,29 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       at least 2 points each way);
     - not options of :func:`analyse` at all, so nothing can ask for them:
       ``cloud_cv_options`` (always 0 here; the hydrometeor transfers are
-      not ported), rain observations (``use_rainobs``), and ``jcdfi_use``;
+      not ported), and rain observations (``use_rainobs``);
     - here: ``var4d.lbc`` without ``var4d.lbc_first_guess`` (or the
       reverse), an unknown ``lbc_end_increment``, and a window model whose
       boundary is not WRFDA's tables (``lbc="wrfda"``); in
-      :func:`_fgat_refusals`, ``fg02`` not at the window's end.
+      :func:`_fgat_refusals`, ``fg02`` not at the window's end;
+      ``var4d.jcdfi`` (:class:`~woof.da.var.jcdfi.JcDFI`, which refuses
+      WRFDA's own bad values) without ``var4d.time_step`` or with a TL
+      model that has no ``tl_jcdfi``.
     - ``multi_inc`` is an option of :func:`analyse` (:func:`_multi_inc_refusals`).
     """
     from . import transfer4d as t4
+    from .jcdfi import JcDFI
+
+    if var4d.jcdfi is not None:
+        if not isinstance(var4d.jcdfi, JcDFI):
+            raise TypeError(f"var4d.jcdfi must be a woof.da.var.jcdfi.JcDFI, not {type(var4d.jcdfi).__name__}")
+        if var4d.jcdfi.active:
+            if var4d.time_step is None:
+                raise ValueError("var4d.jcdfi: the digital filter's weights need var4d.time_step (WRFDA's "
+                                 "time_step, the TL model's step)")
+            if not callable(getattr(var4d.model, "tl_jcdfi", None)):
+                raise TypeError(f"var4d.jcdfi: {type(var4d.model).__name__} has no tl_jcdfi (the TL model's "
+                                "digital-filter accumulation)")
 
     if tier != "reference":
         raise NotImplementedError(f"4D-Var with tier={tier!r}: the 4D-Var observation term runs on the host in "
@@ -1215,9 +1240,10 @@ def _fit(cost, d0, cvt, terms) -> dict:
     ys = cost.vtoy(cvt)
     out = {}
     for n, (t, d, y) in enumerate(zip(terms, d0, ys)):
-        m = np.asarray(t.mask, bool)
-        d = np.asarray(d, np.float64)
-        a = d - np.asarray(y, np.float64)
+        size = getattr(t, "obs_size", None)   # FourDObsTerm: its Jc entries follow the observations
+        m = np.asarray(t.mask, bool)[:size]
+        d = np.asarray(d, np.float64)[:size]
+        a = d - np.asarray(y, np.float64)[:size]
         name = "conventional" if not n else getattr(t, "kind", "radiance")
         rms = (lambda v, k: float(np.sqrt(np.mean(v[k] ** 2))) if k.any() else float("nan"))
         mc = m
@@ -1233,6 +1259,8 @@ def _fit(cost, d0, cvt, terms) -> dict:
         out[name] = {"n": int(mc.sum()), "omb_rms": rms(d, mc), "oma_rms": rms(a, mc)}
         if not n:  # per conventional type and variable (``sound:t`` ...), in the term's Jo groups
             for kind, variables in t.jo_split():
+                if kind == "jcdfi":
+                    continue
                 for var, idx in variables:
                     idx = np.asarray(idx, dtype=np.int64)
                     k = np.zeros(m.size, bool)

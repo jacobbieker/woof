@@ -2410,7 +2410,8 @@ Notes on the 1.1.7 sync:
   increments accumulate, as in `da_solve`. WRFDA's `var4d_bin` and
   `time_step` rules are enforced. `var4d_lbc` puts the boundary at the
   window's end into the control (`Jl`) and writes `ana02` and the updated
-  `wrfbdy_d01` (`da_update_bc`). `jcdfi_use` is refused by name.
+  `wrfbdy_d01` (`da_update_bc`). WRFDA's digital-filter constraint `Jc`
+  (`jcdfi_use`, `jcdfi_diag`) is supported.
   Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
   full resolution and the minimisation on a thinned grid (docs/var.md).
   On a dry OSSE, two outer loops lower

@@ -788,6 +788,53 @@ L1_INC_CORR = 0.999
 
 
 @pytest.mark.parametrize(("oracle", "generation"), L0_LANES)
+def test_l1_jcdfi_against_wrfda(tmp_path, oracle, generation):
+    """The 4D.6.A6 gate: WRFDA's weak digital-filter constraint ``Jc``
+    (``jcdfi_use``, woof/da/var/jcdfi.py) on lane L1 against compiled WRFDA + WRFPLUS.
+
+    ``WOOF_WRFDA481_4DVAR_L1_JCDFI_DIR`` (``WOOF_WRFDA471_4DVAR_L1_JCDFI_DIR``) is
+    ``tools/wrfda_oracle/run_4dvar.sh l1``'s run directory with ``VER=4.8.1`` (4.7.1) and
+    ``JCDFI_USE=1`` (``jcdfi_use = .true.``, ``jcdfi_penalty = 1000``, the default filter)
+    and ``MAX_EXT_ITS`` 1 or 2.  CUDA only, as the L1 gate.  Per
+    loop: ``J0``, the final ``J`` and its ``Jc`` (``Final value of Jc``), the
+    iteration count and the increments, to L1's tolerances (``Jc``: ``L1_JC_RTOL``);
+    the window's dot product with the boundary tables, and with the DFI accumulation
+    (``tl_jcdfi`` / ``ad(jcdfi=)``)."""
+    d = _lane_dir("L1_JCDFI", oracle)
+    nml = (d / "namelist.input").read_text()
+    assert re.search(r"jcdfi_use\s*=\s*\.true\.", nml, re.I), "the run directory is not a jcdfi_use run"
+    m = re.search(r"max_ext_its\s*=\s*(\d+)", nml, re.I)
+    loops = int(m.group(1)) if m else 1
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation,
+               WOOF_L1_JCDFI="use", **STRICT)
+    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path),
+                           str(loops)], capture_output=True, text=True, env=env, timeout=7200)
+    assert done.returncode == 0, done.stderr[-4000:]
+    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    assert out["dot"]["rel"] < 1e-10
+    assert out["dot_jcdfi"]["rel"] < 1e-10
+    woof, wrfda = out["woof_cg"], out["wrfda_cg"]
+    assert len(out["woof_jc"]) == len(out["wrfda_jc"]) == loops
+    for it in range(1, loops + 1):
+        w = [r for r in woof if r[0] == it]
+        f = [r for r in wrfda if r[0] == it]
+        assert w and f, f"loop {it}: no minimize_cg lines"
+        assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[oracle][it - 1])
+        assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[oracle][it - 1])
+        assert abs(len(w) - len(f)) <= L1_ITER_SLACK
+        assert out["woof_jc"][it - 1] == pytest.approx(out["wrfda_jc"][it - 1], rel=L1_JC_RTOL[it - 1])
+    for name, fields in out["increments"].items():
+        for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
+            assert fields[k]["corr"] > L1_INC_CORR, (name, k, fields[k])
+            assert abs(fields[k]["rms_ratio"] - 1.0) < 0.01, (name, k, fields[k])
+
+
+#: Jc's tolerance per loop (both oracles), from the pb runs docs/dev/WRFDA-4DVAR-PLAN.md 4D.6.A6 records
+#: (2026-12-08, jcdfi_use, penalty 1000): wrf_471 loop 1 1.3e-3, loop 2 2.1e-3; wrf_481 loop 1 5.1e-3.
+L1_JC_RTOL = (1e-2, 1e-2)
+
+
+@pytest.mark.parametrize(("oracle", "generation"), L0_LANES)
 def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     """The 4D.5 L0 gate (docs/dev/WRFDA-4DVAR-PLAN.md, "4D.5 (L0)"): ``analyse(var4d=...)``
     against WRFDA + WRFPLUS (``oracle``: 4.8.1, the gate of record, or 4.7.1) on lane L0,

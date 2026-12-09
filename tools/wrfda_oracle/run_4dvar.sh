@@ -62,6 +62,10 @@
 # appended), e.g. NL_SET="wrfvar1.var4d_lbc=.true. wrfvar4.use_lightningobs=.true."
 # The value is written as given (Fortran syntax: quote strings yourself).
 #
+# JCDFI_USE=1 sets jcdfi_use = .true. (the weak digital-filter constraint
+# Jc joins J and its gradient; the shipped namelist has jcdfi_diag = 1 and
+# jcdfi_penalty = 1000, so Jc is reported either way).
+#
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # usage: run_4dvar.sh lid|l1|l0 NAME
 set -eux
@@ -84,6 +88,8 @@ if [ "$VAR4D_LBC" = 1 ]; then
   [ -x "$UPDATE_BC" ] || { echo "UPDATE_BC=$UPDATE_BC is not an executable" >&2; exit 2; }
   UPDATE_BC=$(cd "$(dirname "$UPDATE_BC")" && pwd)/$(basename "$UPDATE_BC")   # absolute: the run cd-s to $R
 fi
+JCDFI_USE=${JCDFI_USE:-0}
+case "$JCDFI_USE" in 0|1) ;; *) echo "JCDFI_USE must be 0 or 1" >&2; exit 2;; esac
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
 case "$MAX_EXT_ITS" in [1-9]) ;; *) echo "MAX_EXT_ITS must be 1-9" >&2; exit 2;; esac
 MULTI_INC=${MULTI_INC:-0}
@@ -114,9 +120,9 @@ cp "${BDY:-$D/rc/2008020512/wrfbdy_d01}" wrfbdy_d01
 [ "$VAR4D_LBC" = 1 ] && cp "$D/rc/2008020518/wrfinput_d01" fg02
 [ "$MULTI_INC" = 2 ] && cp "$OMB_DIR"/gts_omb.* .
 for n in 1 2 3 4 5 6 7; do h=$((11 + n)); cp "$D/ob/20080205$h/ob0$n.ascii" "ob0$n.ascii"; done
-python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" "$VAR4D_LBC" > namelist.input <<'PY'
+python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" "$VAR4D_LBC" "$JCDFI_USE" > namelist.input <<'PY'
 import os, re, sys
-src, lane, ext_its, narrow, lbc = sys.argv[1:4] + [sys.argv[4] == "1", sys.argv[5] == "1"]
+src, lane, ext_its, narrow, lbc, jcdfi = sys.argv[1:4] + [sys.argv[4] == "1", sys.argv[5] == "1", sys.argv[6] == "1"]
 H = "2008-02-05_"
 want = {
     "wrfvar1": {"var4d": ".true.", "var4d_bin": "3600", "var4d_lbc": ".true." if lbc else ".false.", "write_increments": ".true.",
@@ -142,7 +148,8 @@ want = {
                      "input_from_file": ".true.", "io_form_auxhist7": "2", "io_form_auxhist8": "2",
                      "frames_per_auxhist7": "1", "frames_per_auxhist8": "1"},
     "perturbation": {"trajectory_io": ".true.", "var4d_detail_out": ".true.",
-                     "enable_identity": ".true." if lane == "lid" else ".false."},
+                     "enable_identity": ".true." if lane == "lid" else ".false.",
+                     "jcdfi_use": ".true." if jcdfi else ".false.", "jcdfi_diag": "1"},
     "dynamics": {"hybrid_opt": "0", "use_theta_m": "0"},
     # the shipped var/test/4dvar namelist says 1; the testdata files carry
     # HYPSOMETRIC_OPT = 2 (their own namelist.input.4dvar omits it, so the
