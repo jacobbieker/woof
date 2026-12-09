@@ -237,7 +237,12 @@ def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None,
     from . import hybrid as hy
 
     config.check()
-    term = obs if isinstance(obs, SlotObsTerm) else SlotObsTerm.from_fgat(obs, xb, lightning=lightning)
+    if isinstance(obs, SlotObsTerm):
+        if lightning is not None:
+            raise ValueError("lightning goes in with FGAT's innovations; a built SlotObsTerm already has its terms")
+        term = obs
+    else:
+        term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning)
     nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
     ne = check_ensembles(ensembles, term.nslots, (nx, ny, int(b.kz)))
     jb_factor = hy.jb_factor_for(ne, config.je_factor)
