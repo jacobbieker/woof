@@ -297,6 +297,51 @@ def test_refusals(geom, state, spaces):
         gvm.model_to_geovars(geom, state, ["mole_fraction_of_ozone_in_air"])
 
 
+def test_review_contracts(tmp_path, geom, state, spaces):
+    # a missing coordinate gets no stencil; a missing height or scale gives a missing H(x)
+    it = BarycentricInterpolator.build(geom, np.array([10.0, MISSING, np.nan]), np.array([MISSING, 20.0, 5.0]))
+    assert not it.valid.any()
+    cfg = spaces[1]
+    obs = ObsSpace(cfg.obs.name, {g: dict(v) for g, v in cfg.obs.groups.items()}, cfg.obs.n_locs_file, cfg.obs.keep)
+    obs.groups["MetaData"]["height"] = obs.groups["MetaData"]["height"].copy()
+    obs.groups["MetaData"]["height"][0] = MISSING
+    term = HexObsTerm(geom, state, [ObsSpaceConfig(obs, cfg.simulated, cfg.operator)])
+    assert term.spaces[0].hofx[0, 0] == MISSING and not term.mask[0] and term.mask[1:].any()
+    op = ufo.make_operator(spaces[2].operator, spaces[2].simulated)
+    z = np.array([[3000.0, 1000.0, 10.0]] * 3)
+    gv = {"height_above_mean_sea_level": z, "eastward_wind": np.ones((3, 3)), "northward_wind": np.ones((3, 3)),
+          "wind_reduction_factor_at_10m": np.array([[0.7], [MISSING], [0.7]])}
+    hobs = ObsSpace("uv", {"MetaData": {"height": np.array([100.0, 100.0, MISSING])}}, 3, np.ones(3, dtype=bool))
+    h = op.simulate(gv, hobs)
+    np.testing.assert_array_equal(h[:, 0], [0.7, MISSING, MISSING])
+    # the options block is not consumed
+    block = {"name": "GnssroRefNCEP", "obs options": {"use_compress": 1}}
+    assert ufo.make_operator(block, ["x"]).n_a == ufo.make_operator(block, ["x"]).n_a == 0.776890
+    # virtual temperature with only one of T and q in the increment
+    it = BarycentricInterpolator.build(geom, np.array([5.0]), np.array([7.0]))
+    lgv = gvm.LinearGetValues(geom, state, it, [gvm.TV])
+    rng = np.random.default_rng(4)
+    dt = rng.standard_normal((geom.n_cells, NLEV))
+    zero = np.zeros_like(dt)
+    np.testing.assert_array_equal(lgv.tl({vc.T: dt})[gvm.TV], lgv.tl({vc.T: dt, vc.SH: zero})[gvm.TV])
+    assert vc.T in lgv.ad({gvm.TV: np.ones((1, NLEV))}, [vc.T])
+    # a binary64 _FillValue reads as missing
+    from netCDF4 import Dataset
+
+    from woof.hex.var import ioda
+    path = tmp_path / "obs.nc4"
+    with Dataset(path, "w") as ds:
+        ds.createDimension("Location", 2)
+        meta, val = ds.createGroup("MetaData"), ds.createGroup("ObsValue")
+        t = meta.createVariable("dateTime", "i8", ("Location",))
+        t.units = "seconds since 1970-01-01T00:00:00Z"
+        t[:] = [10, 20]
+        v = val.createVariable("x", "f8", ("Location",), fill_value=-9999.0)
+        v[:] = [1.0, -9999.0]
+    o = ioda.read_obs_space(path, "1970-01-01T00:00:00Z", "1970-01-01T00:01:00Z")
+    np.testing.assert_array_equal(o.get_f64("ObsValue", "x"), [1.0, MISSING])
+
+
 # ---------------------------------------------------------------------------------------------
 # MPAS-JEDI 4.0.1 parity (x1.2562, tools/mpasjedi_oracle/dump_h2a.sh)
 # ---------------------------------------------------------------------------------------------

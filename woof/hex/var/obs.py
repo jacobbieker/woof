@@ -62,7 +62,11 @@ class _Space:
         yo = np.stack([cfg.obs.get_f64("ObsValue", v) for v in self.simulated], axis=1).reshape(n, nv)
         err = np.stack([cfg.obs.get_f64("ObsError", v) if cfg.obs.has("ObsError", v) else np.full(n, MISSING)
                         for v in self.simulated], axis=1).reshape(n, nv)
-        ok = (yo != MISSING) & (err != MISSING) & (err > 0) & (self.hofx != MISSING) & self.interp.valid[:, None]
+        # the linear operator about this trajectory may lack a row the nonlinear one has (e.g. a
+        # linear VertInterp under a nonlinear Identity): such a row is masked out of Jo
+        lin_ok = self.lin.tl(self.lgv.tl({})).reshape(n, nv) != MISSING
+        ok = ((yo != MISSING) & (err != MISSING) & (self.hofx != MISSING) & np.isfinite(yo) & np.isfinite(err)
+              & np.isfinite(self.hofx) & (err > 0) & lin_ok & self.interp.valid[:, None])
         self.yo, self.mask = yo.ravel(), ok.ravel()
         self.d = np.where(self.mask, yo.ravel() - self.hofx.ravel(), 0.0)
         self.err = np.where(self.mask, err.ravel(), 1.0)
@@ -81,7 +85,11 @@ class HexObsTerm:
     """:class:`woof.da.var.cost.ObsTerm` over hex obs spaces (binary64 NumPy).
 
     ``x`` is an analysis increment (JEDI names, (nCells, nlev) bottom-up or (nCells,), keys from
-    ``analysis_variables``); a variable the increment lacks is zero."""
+    ``analysis_variables``); a variable the increment lacks is zero.
+
+    The term is standalone until H3: :class:`woof.da.var.cost.VarCost` still keeps only WRFDA's
+    ``XA_KEYS`` on its adjoint path, so a hex U (JEDI-named cell fields) and the solver's field
+    contract arrive together with the hex 3D-Var driver."""
 
     def __init__(self, geom: HexVarGeometry, state: Mapping[str, np.ndarray], spaces: Sequence[ObsSpaceConfig], *,
                  mode: str = "correct", analysis_variables: Sequence[str] = vc.ANALYSIS_VARIABLES):

@@ -43,6 +43,11 @@ def _read(var) -> np.ndarray:
         if fill is not None:
             bad |= data == np.float32(fill)
         data = np.where(bad, MISSING_F32, data).astype(np.float32)
+    elif data.dtype == np.float64:
+        bad = data == MISSING
+        if fill is not None:
+            bad |= data == np.float64(fill)
+        data = np.where(bad, MISSING, data)
     return data
 
 

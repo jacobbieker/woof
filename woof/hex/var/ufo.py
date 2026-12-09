@@ -200,11 +200,15 @@ def vert_interp_apply_ad(fvec_ad: np.ndarray, f_ad: np.ndarray, wi: np.ndarray, 
 def geometric2geop(lat_deg: np.ndarray, z: np.ndarray, *, mode: str = "correct") -> np.ndarray:
     """``gnssro_mod_transform`` ``geometric2geop``: geometric height (m) to geopotential height (m)."""
 
-    sino = _math(mode).sin(DEG2RAD * np.asarray(lat_deg, dtype=np.float64)) ** 2
+    lat_deg = np.asarray(lat_deg, dtype=np.float64)
+    z = np.asarray(z, dtype=np.float64)
+    bad = (lat_deg == MISSING) | (z == MISSING)
+    lat_deg = np.where(bad, 0.0, lat_deg)
+    sino = _math(mode).sin(DEG2RAD * lat_deg) ** 2
     termg = GRAV_EQUATOR * ((1.0 + SOMIGLIANA * sino) / np.sqrt(1.0 - ECCENTRICITY * ECCENTRICITY * sino))
     termr = SEMI_MAJOR / (1.0 + FLATTENING + GRAV_RATIO - 2.0 * FLATTENING * sino)
-    z = np.asarray(z, dtype=np.float64)
-    return (termg / GRAV) * ((termr * z) / (termr + z))
+    z = np.where(bad, 0.0, z)
+    return np.where(bad, MISSING, (termg / GRAV) * ((termr * z) / (termr + z)))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -298,8 +302,9 @@ class VertInterp(Operator):
             hofx[:, j] = vert_interp_apply(gv[self.alias(v)], wi, wf)
         scale = self._scaling(gv, obs, linear=False)
         if scale is not None:
-            for j in self.op_index:
-                hofx[:, j] = hofx[:, j] * scale
+            for j in self.op_index:                            # missing in, missing out
+                ok = (hofx[:, j] != MISSING) & (scale != MISSING)
+                hofx[:, j] = np.where(ok, hofx[:, j] * scale, MISSING)
         return hofx
 
     def set_trajectory(self, gv: Mapping[str, np.ndarray], obs: ObsSpace) -> None:
@@ -312,7 +317,8 @@ class VertInterp(Operator):
         for v, j in zip(self.op_vars, self.op_index):
             dy[:, j] = vert_interp_apply(dgv[self.alias(v)], self._wi, self._wf)
             if self._scale is not None:
-                dy[:, j] = np.where(dy[:, j] != MISSING, dy[:, j] * self._scale, dy[:, j])
+                ok = (dy[:, j] != MISSING) & (self._scale != MISSING)
+                dy[:, j] = np.where(ok, dy[:, j] * self._scale, MISSING)
         return dy
 
     def ad(self, dy: np.ndarray) -> dict[str, np.ndarray]:
@@ -322,6 +328,7 @@ class VertInterp(Operator):
             h = np.array(dy[:, j], dtype=np.float64)
             ok = h != MISSING
             if self._scale is not None:
+                ok &= self._scale != MISSING
                 h = np.where(ok, h * self._scale, h)
             vert_interp_apply_ad(out[self.alias(v)], np.where(ok, h, 0.0), np.where(ok, self._wi, -1), self._wf)
         return out
@@ -411,7 +418,7 @@ class GnssroRefNCEP(Operator):
         refr2 = self.n_b * ges_p * ges_q / ((ges_t * ges_t) * d)
         refr3 = self.n_c * ges_p * ges_q / (ges_t * d)
         hofx = self._new_hofx(obs.n_locs)
-        hofx[:, self.op_index[0]] = refr1 + refr2 + refr3
+        hofx[:, self.op_index[0]] = np.where(wi >= 0, refr1 + refr2 + refr3, MISSING)  # a missing height
         return hofx
 
     def set_trajectory(self, gv: Mapping[str, np.ndarray], obs: ObsSpace) -> None:
@@ -441,7 +448,8 @@ class GnssroRefNCEP(Operator):
         gq = vert_interp_apply(dgv[self.Q], self._wi, self._wf)
         gp = vert_interp_apply(dgv[self.P], self._wi, self._wf)
         dy = self._new_hofx(self._wi.shape[0])
-        dy[:, self.op_index[0]] = self.jac_t * gt + self.jac_q * gq + self.jac_prs * gp
+        ok = (self._wi >= 0) & (gt != MISSING) & (gq != MISSING) & (gp != MISSING)
+        dy[:, self.op_index[0]] = np.where(ok, self.jac_t * gt + self.jac_q * gq + self.jac_prs * gp, MISSING)
         return dy
 
     def ad(self, dy: np.ndarray) -> dict[str, np.ndarray]:
@@ -550,7 +558,7 @@ def make_operator(config: Mapping, simulated: Sequence[str], *, mode: str = "cor
         "geovar_geomz": "geovar_geomz", "geovar_sfc_geomz": "geovar_sfc_geomz", "station_altitude": "station_altitude",
         "level index 0 is closest to surface": "level_index_0_is_closest_to_surface",
     }
-    options = cfg.pop("obs options", {}) or {}
+    options = dict(cfg.pop("obs options", {}) or {})          # the caller's block stays as it was
     if name == "GnssroRefNCEP":
         kw["use_compress"] = int(options.pop("use_compress", 0))
     if options:

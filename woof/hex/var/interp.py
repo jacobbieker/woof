@@ -22,7 +22,9 @@ A port of ``oops::UnstructuredInterpolator`` (OOPS 1.13.0, Apache-2.0,
 
 Correct mode (the default) also refuses, on a regional mesh, a location whose stencil touches a
 cell with ``bdyMaskCell != 0`` (the rule of ``docs/grad.md``: those cells are specified, not
-analysed); exact mode keeps MPAS-JEDI's stencils.
+analysed), and a triangle hit on the far side of the centre of the sphere (atlas does not test
+the ray parameter, so a regional mesh could give an observation its antipode's stencil); exact
+mode keeps MPAS-JEDI's stencils.  A missing or non-finite coordinate gets no stencil in either.
 """
 from __future__ import annotations
 
@@ -72,7 +74,8 @@ def _dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def _intersect(point: np.ndarray, v0: np.ndarray, v1: np.ndarray, v2: np.ndarray):
-    """``Triag3D::intersects(Ray(point), 1e-15 sqrt(area))``: (hit, u, v), vectorised."""
+    """``Triag3D::intersects(Ray(point), 1e-15 sqrt(area))``: (hit, u, v, t), vectorised (atlas
+    computes the ray parameter ``t`` but does not test it)."""
 
     edge1 = v1 - v0
     edge2 = v2 - v0
@@ -89,6 +92,7 @@ def _intersect(point: np.ndarray, v0: np.ndarray, v1: np.ndarray, v2: np.ndarray
         qvec = _cross(tvec, edge1)
         u = _dot(tvec, pvec) * inv
         v = _dot(direction, qvec) * inv
+        t = _dot(edge2, qvec) * inv
     w = 1 - (u + v)
     ok &= ~(w < -eps_edge)
     snap = w < 0
@@ -102,7 +106,7 @@ def _intersect(point: np.ndarray, v0: np.ndarray, v1: np.ndarray, v2: np.ndarray
     ok &= ~(neg_v & ((v < -eps_edge) | (u < -eps_edge) | (u > 1 + eps_edge)))
     v = np.where(neg_v, 0.0, v)
     u = np.where(neg_v, np.clip(u, 0.0, 1.0), u)
-    return ok, u, v
+    return ok, u, v, t
 
 
 @dataclass
@@ -134,6 +138,10 @@ class BarycentricInterpolator:
 
         lat = np.asarray(lat_deg, dtype=np.float64).ravel()
         lon = np.asarray(lon_deg, dtype=np.float64).ravel()
+        usable = (np.isfinite(lat) & np.isfinite(lon) & (lat != MISSING) & (lon != MISSING)
+                  & (np.abs(lat) <= 90.0))                     # a missing coordinate gets no stencil
+        lat = np.where(usable, lat, 0.0)
+        lon = np.where(usable, lon, 0.0)
         lon = np.where(lon < 0.0, lon + 360.0, np.where(lon >= 360.0, lon - 360.0, lon))  # PointLonLat::normalise
         points = lonlat_to_xyz(lon, lat)
         nloc = points.shape[0]
@@ -150,7 +158,10 @@ class BarycentricInterpolator:
         for j in range(k):
             c = cand[:, j]
             v0, v1, v2 = corners[c, 0], corners[c, 1], corners[c, 2]
-            hit, u, v = _intersect(points, v0, v1, v2)
+            hit, u, v, t = _intersect(points, v0, v1, v2)
+            hit &= usable
+            if mode == "correct":                              # the near side only: the antipode's triangle is t > 1
+                hit &= (t >= 0.0) & (t <= 1.0)
             new = hit & ~found
             if np.any(new):
                 b0 = 1.0 - u[new] - v[new]

@@ -95,8 +95,9 @@ def model_to_geovars(geom: HexVarGeometry, state: Mapping[str, np.ndarray], name
             u10, v10 = _need(state, "eastward_wind_at_10m", g), _need(state, "northward_wind_at_10m", g)
             uu, vv = _need(state, vc.UZ, g)[:, 0], _need(state, vc.UM, g)[:, 0]
             f10 = np.sqrt(u10 ** 2 + v10 ** 2)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                out[g] = np.where(f10 > 0.0, f10 / np.sqrt(uu ** 2 + vv ** 2), 1.0)
+            f1 = np.sqrt(uu ** 2 + vv ** 2)
+            with np.errstate(divide="ignore", invalid="ignore"):   # a calm lowest level: 1, not infinity
+                out[g] = np.where((f10 > 0.0) & (f1 > 0.0), f10 / f1, 1.0)
         else:
             raise GeoVaLsRefusal(f"GeoVaL {g!r} is not ported (H2a: identity fields and {', '.join(DERIVED)})")
     return out
@@ -148,10 +149,13 @@ class LinearGetValues:
         nloc = self.interp.n_locs
         for g in self.names:
             surface = self._surface(g)
-            if g == TV and vc.T in dx and vc.SH in dx:
-                dw = vc.q_to_w_tl(np.asarray(dx[vc.SH], dtype=np.float64), self.sh)
-                cell = (np.asarray(dx[vc.T], dtype=np.float64) * (1.0 + (vc.RV / vc.RGAS - 1.0) * self.w)
-                        + self.t * (vc.RV / vc.RGAS - 1.0) * dw)
+            if g == TV and (vc.T in dx or vc.SH in dx):        # an absent increment is zero
+                cell = np.zeros_like(self.t)
+                if vc.T in dx:
+                    cell = cell + np.asarray(dx[vc.T], dtype=np.float64) * (1.0 + (vc.RV / vc.RGAS - 1.0) * self.w)
+                if vc.SH in dx:
+                    dw = vc.q_to_w_tl(np.asarray(dx[vc.SH], dtype=np.float64), self.sh)
+                    cell = cell + self.t * (vc.RV / vc.RGAS - 1.0) * dw
                 out[g] = _to_geoval(self.interp, cell)
             elif g in IDENTITY and IDENTITY[g] in dx:
                 out[g] = _to_geoval(self.interp, dx[IDENTITY[g]])
@@ -170,14 +174,12 @@ class LinearGetValues:
                 continue
             surface = self._surface(g)
             if g == TV:
-                if vc.T not in keys or vc.SH not in keys:
-                    continue
                 cell = _from_geoval_ad(self.interp, dgv[g], surface)
-                dt = cell * (1.0 + (vc.RV / vc.RGAS - 1.0) * self.w)
-                dw = self.t * (vc.RV / vc.RGAS - 1.0) * cell
-                dsh = vc.q_to_w_ad(dw, self.sh)
-                out[vc.T] = out.get(vc.T, 0.0) + dt
-                out[vc.SH] = out.get(vc.SH, 0.0) + dsh
+                if vc.T in keys:
+                    out[vc.T] = out.get(vc.T, 0.0) + cell * (1.0 + (vc.RV / vc.RGAS - 1.0) * self.w)
+                if vc.SH in keys:
+                    dw = self.t * (vc.RV / vc.RGAS - 1.0) * cell
+                    out[vc.SH] = out.get(vc.SH, 0.0) + vc.q_to_w_ad(dw, self.sh)
             elif g in IDENTITY and IDENTITY[g] in keys:
                 name = IDENTITY[g]
                 out[name] = out.get(name, 0.0) + _from_geoval_ad(self.interp, dgv[g], surface)
