@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import requires_gpu
 
 import _var_lightning_case as case
 import _var_wrfda_synthetic as syn
@@ -738,3 +739,49 @@ def test_l1_4dvar_with_lightning_against_wrfda(tmp_path):
         s = out["increments"]["final"][k]
         assert s["corr"] > L1_INC_CORR, (k, s)
         assert abs(s["rms_ratio"] - 1.0) < 0.01, (k, s)
+
+
+# --------------------------------------------------------------------------- the device tiers (CUDA, Metal)
+def _device_cost(tier):
+    """3D-Var with a conventional stencil and the lightning term on the lightning grid (8 x 7 x 40)."""
+    from test_var_be_dat import _synthetic
+    from test_var_cost import synthetic_obs
+    from test_var_transforms_reference import _xb as uxb
+
+    from woof.da.var import be_dat as bd
+    from woof.da.var.cost import VarCost
+
+    nx, ny, nz = syn.NX, syn.NY, syn.NZ
+    be = _synthetic(ni=nx, nj=ny, nk=nz, nb2d=2, cv_options=5)
+    b = bd.setup_be_regional(be, ix=nx, jy=ny, kz=nz, ds=12000.0, config=bd.BeConfig(cv_options=5))
+    xbu = uxb(np.random.default_rng(5), nx, ny, nz)
+    obs, xb = _obs()
+    terms = [synthetic_obs(b, xbu, nobs=60, seed=41), lw.LightningTerm(lw.innovations(obs, xb), xb)]
+    return VarCost.reference(b, xbu, terms) if tier == "reference" else VarCost.device(b, xbu, terms, tier)
+
+
+@requires_gpu
+def test_lightning_oracle_tier_is_the_reference_word_for_word():
+    """The lightning term runs on the host in binary64 on every backend: the oracle tier's ``y``,
+    ``U^T H'^T g``, ``J`` and a minimisation are the reference's words (CUDA and Metal)."""
+    from woof.da.var.minimise import minimise_cg
+
+    rc, dc = _device_cost("reference"), _device_cost("oracle")
+    rng = np.random.default_rng(7)
+    v = rng.standard_normal(rc.cv_size)
+    gs = [rng.standard_normal(np.size(d)) for d in rc.d]
+    for a, b in zip(dc.vtoy(dc.asarray(v)), rc.vtoy(v)):
+        assert np.array_equal(a, b)
+    assert np.array_equal(np.asarray(dc.vtoy_adj(gs).get()), rc.vtoy_adj(gs))
+    a, f = minimise_cg(rc, ntmax=8, eps=1e-12), minimise_cg(dc, ntmax=8, eps=1e-12)
+    assert list(a.j) == list(f.j) and np.array_equal(np.asarray(f.xhat.get()), a.xhat)
+
+
+@requires_gpu
+def test_lightning_production_tier_is_within_binary32():
+    from woof.da.var.minimise import minimise_cg
+
+    rc, dc = _device_cost("reference"), _device_cost("production")
+    a, f = minimise_cg(rc, ntmax=8, eps=1e-12), minimise_cg(dc, ntmax=8, eps=1e-12)
+    assert f.iterations == a.iterations
+    assert abs(f.j_final - a.j_final) <= 1e-5 * a.j_final

@@ -596,6 +596,24 @@ the two 4DEnVar runs' minimiser logs are the same words.
   test, and slot `n`'s lightning rows equal to FGAT's `LightningTerm` of
   slot `n`'s increment word for word.
 
+## 4D.6.M3: the remaining DA refusals on Metal (2026-12-08)
+
+- No DA code outside the 4D-Var window refuses Metal by name; the audit's
+  "CUDA path only" rows run on Metal through the device facade. Running
+  them there found one break: `radar_tten.lhn_apply` used a 64-bit
+  `atomicAdd` for its increment counts, which Metal has no form of. The
+  kernel now counts each step in a `uint32` pair that is added into the
+  `uint64` totals on the device and cleared; the counts are the same on
+  both backends.
+- Lightning joins the device tiers as a host term: 3D-Var with
+  `LightningTerm` on the oracle tier gives the reference tier's words,
+  and the production tier stays within binary32 (tests/test_var_lightning.py).
+- Gates (strict numerics): on Metal (M3 Max) the lightning, Thompson,
+  NSSL, Milbrandt-Yau, P3 reflectivity, radar latent-heating, radar
+  assimilation and obsop tests give 205 passed, 18 skipped (oracle data
+  directories not set); on CUDA (A6000) the lightning and LHN cycle tests
+  give 34 passed.
+
 ## 4D.6.A3: lightning (WRFDA `use_lightningobs`) (2026-12-08)
 
 `woof.da.var.lightning_wrfda` ports WRFDA 4.8.1's `var/da/da_lightning` (identical to 4.7.1's) as an
