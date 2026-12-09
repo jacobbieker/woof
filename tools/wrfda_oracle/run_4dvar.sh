@@ -53,7 +53,8 @@
 #
 # VER (default 4.8.1, the gate of record; 4.7.1 the earlier oracle) picks
 # the WRFDA + WRFPLUS pair build_4dvar.sh built with the same VER:
-# $W/src/WRFDAV$VER-4dvar-dump (TREE overrides it) and $W/src/WRFPLUSV$VER.
+# $W/src/WRFDAV$VER-4dvar-dump (TREE overrides it) and $W/src/WRFPLUSV$VER
+# (PLUS_TREE overrides it).
 # The tutorial namelist is the pair's own var/test/4dvar/namelist.input.
 #
 # NL_SET adds or overrides namelist entries after the lane's own, as
