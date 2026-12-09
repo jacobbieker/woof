@@ -128,12 +128,15 @@ def dot_check(model, rng) -> dict:
         ge = {k: v for k, v in rnd(scale).items() if k in ("u_2", "v_2", "t_2", "mu_2", "qv")}
         ge["ph_2"] = np.zeros_like(g0["ph_2"])
     gs = model.tl(g0, NSLOTS, g_end=ge) if ge is not None else model.tl(g0, NSLOTS)
-    def dot(a, b):
-        return sum(float(np.sum(a[k] * b[k])) for k in t4.TL_KEYS if k in a and k in b)
+    def dot(a, b):   # the same keys on both sides: a dropped field must not pass silently
+        ka, kb = [k for k in t4.TL_KEYS if k in a], [k for k in t4.TL_KEYS if k in b]
+        assert ka == kb, (ka, kb)
+        return sum(float(np.sum(a[k] * b[k])) for k in ka)
 
     lhs = sum(dot(g, f) for g, f in zip(gs, fs))
     a0 = model.ad(fs)
-    rhs = dot(g0, a0) + (dot(ge, a0["end"]) if ge is not None else 0.0)
+    # the end's adjoint has no ph_2: WRFDA's g_ph is zero there (ge's is zero too)
+    rhs = dot(g0, a0) + (dot({k: v for k, v in ge.items() if k != "ph_2"}, a0["end"]) if ge is not None else 0.0)
     fixed = w4.WindowModel(win, SPS, lbc="fixed")
     gf = fixed.tl(g0, NSLOTS)
     moved = {k: float(np.max(np.abs(gs[-1][k] - gf[-1][k]))) / (float(np.max(np.abs(gs[-1][k]))) or 1.0)

@@ -415,6 +415,11 @@ def test_fake_window_var4d_lbc_dot_product(moist):
     fixed = w4.WindowModel(win, sps, to_device=np.asarray, to_host=np.asarray, lbc="fixed")
     with pytest.raises(ValueError, match="does not perturb them"):
         fixed.set_lbc_end(end)
+    win.lbc_span = (0.0, 300.0)   # a window that ends inside the 600 s interval
+    with pytest.raises(ValueError, match="the window to be that interval"):
+        model.set_lbc_end(end)
+    win.lbc_span = (0.0, 600.0)
+    model.set_lbc_end(end)
 
 
 def test_lbc_refusals():

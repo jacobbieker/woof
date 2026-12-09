@@ -654,7 +654,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         if args.boundary is not None and not Path(args.boundary).is_file():
             raise ValueError(f"--boundary {args.boundary} is not a file")
         te = fm.first_guess_time(args.var4d_lbc_first_guess)
-        if te[:16] != tmax[:16]:
+        if te[:19] != tmax[:19]:   # to the second: da_update_bc divides by the interval
             raise ValueError(f"--var4d-lbc-first-guess is at {te[:19]}, not at the window's end {tmax[:19]}")
     else:
         given = [flag for flag, key, default in _VAR4D_FLAGS

@@ -62,6 +62,7 @@ case "$VAR4D_LBC" in 0|1) ;; *) echo "VAR4D_LBC must be 0 or 1" >&2; exit 2;; es
 if [ "$VAR4D_LBC" = 1 ]; then
   UPDATE_BC=${UPDATE_BC:?VAR4D_LBC=1 needs UPDATE_BC, da_update_bc.exe (build_update_bc.sh)}
   [ -x "$UPDATE_BC" ] || { echo "UPDATE_BC=$UPDATE_BC is not an executable" >&2; exit 2; }
+  UPDATE_BC=$(cd "$(dirname "$UPDATE_BC")" && pwd)/$(basename "$UPDATE_BC")   # absolute: the run cd-s to $R
 fi
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
 case "$MAX_EXT_ITS" in [1-9]) ;; *) echo "MAX_EXT_ITS must be 1-9" >&2; exit 2;; esac

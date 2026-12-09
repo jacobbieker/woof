@@ -743,8 +743,8 @@ Ported from WRFDA 4.8.1. The `da_4dvar`, `da_transfer_model`, `da_update_bc` and
     (`da_update_bc.f90:554-1000`).
   - It refuses an `ana02` that is not at the end of the first interval.
   - `write_var4d_lbc` writes `wrfvar_output`, `ana02` and `wrfbdy_d01`.
-  - The CLI adds `--var4d-lbc-first-guess`, `--var4d-lbc-out`, `--wrfbdy` and
-    `--var4d-lbc-end`.
+  - The CLI adds `--var4d-lbc-first-guess`, `--var4d-lbc-out` and
+    `--var4d-lbc-end`; the updated boundary is `--boundary` rewritten.
 - **Oracle.**
   - `run_4dvar.sh VAR4D_LBC=1 UPDATE_BC=...` accepts WRFDA's stop when `ana02`
     is there.

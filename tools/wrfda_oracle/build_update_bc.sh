@@ -11,6 +11,7 @@ set -eux
 SRC=${1:?usage: build_update_bc.sh SRC_TREE OUT_DIR}
 OUT=${2:?usage: build_update_bc.sh SRC_TREE OUT_DIR}
 [ -s "$SRC/var/da/da_update_bc/da_update_bc.f90" ] || { echo "$SRC has no var/da/da_update_bc" >&2; exit 2; }
+SRC=$(cd "$SRC" && pwd)   # absolute: the build runs in OUT
 mkdir -p "$OUT"; cd "$OUT"
 cp "$SRC"/var/da/da_update_bc/*.f90 "$SRC"/var/da/da_update_bc/*.inc .
 F="gfortran -O2 -fdefault-real-8 -w -ffree-form -ffree-line-length-none -fconvert=big-endian -frecord-marker=4

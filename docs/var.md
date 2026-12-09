@@ -392,6 +392,10 @@ and no `jb_factor`.
   - `ana02` not valid at the end of the first boundary interval
     (`da_update_bc` divides by the interval).
   - `fg02` not at the window's end.
+  - A window that is not the boundary's first interval (it must start at
+    the interval's start and end at its end): the end's share is divided
+    by the interval, and `da_update_bc` writes it as the first record's
+    tendency.
   - A TL model without `set_lbc_end`. The identity model has no boundary,
     so there the end only adds `Jl`.
   - `lbc` other than `"wrfda"`.

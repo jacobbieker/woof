@@ -646,6 +646,13 @@ class WindowModel:
         if self.lbc != "wrfda":
             raise ValueError(f"var4d_lbc perturbs the boundary tables at the window's end; lbc={self.lbc!r} "
                              "does not perturb them (it needs lbc='wrfda' on a specified window)")
+        span, seconds = getattr(self.window, "lbc_span", None), getattr(self.window, "lbc_seconds", None)
+        if span is not None and (abs(span[0]) > 1e-6 or abs(span[1] - seconds) > 1e-6):
+            # da_transfer_xatowrftl_lbc divides the end's share by the interval and da_update_bc writes
+            # it as the first record's tendency: the window must be the boundary's first interval
+            raise ValueError(f"var4d_lbc: the window runs {span[0]:g}-{span[1]:g} s into a {seconds:g} s boundary "
+                             "interval; the end control needs the window to be that interval (start at its "
+                             "start, end at its end)")
         need = {"MU"} | {k for k, w in self._END_FIELDS.items()
                          if any(_LBC_STATE[f] == w for f in self._lbc_fields)}
         missing = sorted(need - set(fields))

@@ -162,9 +162,13 @@ class Window:
         self.params = M.step_parameters(self.geoms[0])
         #: the boundary interval's length (lbc_from_ends), specified only
         self.lbc_seconds = None
+        #: the window's start and end in seconds from that interval's start (var4d_lbc's end must be its end)
+        self.lbc_span = None
         if self.params:
             iv = state.lateral_boundaries.interval_at(state.elapsed_seconds)
             self.lbc_seconds = float(iv.end_seconds - iv.start_seconds)
+            t0 = float(state.elapsed_seconds - iv.start_seconds)
+            self.lbc_span = (t0, t0 + self.nsteps * float(cfg.dt))
         self._start = M.run_state(state, cfg, dtype, physics=physics)
         self._scratch = None
         self._mutable = self._written_names()
