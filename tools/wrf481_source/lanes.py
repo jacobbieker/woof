@@ -350,11 +350,12 @@ F5_LANES = {
 }
 
 #: The WRFDA / WRFPLUS lanes (P9).  wrfda_oracle's referee is compiled
-#: WRFDA 3D-Var (da_wrfvar.exe, gen_be, da_tune_obs_desroziers);
+#: WRFDA 3D-Var (da_wrfvar.exe, gen_be, da_tune_obs_desroziers) and 4D-Var
+#: (da_wrfvar.exe against WRFPLUS 4.8.1, rebuilt at 4.8.1);
 #: wrfplus_oracle's is the WRFPLUS routines its drivers call: TL/AD, plus
 #: the NL diffusion, drag and Kessler routines (not NL advance_mu_t).
 DA_LANES = {
-    "tools/wrfda_oracle": "4.7.1",
+    "tools/wrfda_oracle": "4.8.1",
     "tools/wrfplus_oracle": "4.7.1",
 }
 
@@ -655,18 +656,16 @@ FORCED_HOLD = {
                             "into a 4.8.0 tree (instrument.py, targets-480.json) "
                             "of a native 4.8.0 run: relabelling would claim a "
                             "4.8.1 capture; rebuild it with the dycore ports",
-    "tools/wrfda_oracle": "3D-Var carries: WRFDA 4.8.1's da_wrfvar.exe "
-                          "reproduces the 4.7.1 tutorial word for word "
-                          "(wrf481-3dvar-identity.json).  4D-Var does "
-                          "not: its NL model is WRFPLUS's solve_em, which "
-                          "picks up R1 at 4.8.1 while WRFPLUS's TL/AD stay "
-                          "4.7.1's; rebuild the 4D-Var lanes with WRFPLUS "
-                          "4.8.1 (DA worker)",
 }
 #: Lanes whose referee is WRF 4.8.1 itself (fixtures and native runs made
 #: from the pinned 4.8.1 builds), so nothing has to carry over: the verdict
 #: is "built 4.8.1" whatever the routine comparison would say.
 BUILT_481 = {
+    "tools/wrfda_oracle": "WRFDA 4.8.1 4D-Var against WRFPLUS 4.8.1, both built "
+                          "from a recursive clone of tag v4.8.1 (build_4dvar.sh, "
+                          "VER=4.8.1), and its L1, L0 and FGAT lanes rerun "
+                          "(run_4dvar.sh, run_fgat.sh); 3D-Var carries word for "
+                          "word (wrf481-3dvar-identity.json)",
     "tools/wrf481_dycore_confirm": "native WRF 4.8.1 and 4.7.1 scalar wrf.exe "
                                    "runs of one real.exe 4.8.1 case (P1b, R1; "
                                    "P1c diff_opt 1 and km_opt 5 arms, R2/R3)",

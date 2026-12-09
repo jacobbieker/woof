@@ -22,7 +22,7 @@ the first guess's other fields (PSFC, the base state, the grid); loop 2's rerun 
 from loop 1's analysis (its prognostics; the window's cold first step rediagnoses p, al
 and alt) on the boundary tables loop 1 updated (``FirstGuess.lbc_increment``, which
 ``analyse`` has already added to the window's tables: the rerun and the TL share them).
-Agreement is therefore tolerance-level: two models (woof's window, WRF 4.7.1 + WRFPLUS)
+Agreement is therefore tolerance-level: two models (woof's window, WRF + WRFPLUS)
 from the same start, not WRF's trajectory under woof's DA.
 
 ``WOOF_L1_VAR4D_LBC=1`` runs WRFDA's ``var4d_lbc = .true.`` (``run_4dvar.sh`` with

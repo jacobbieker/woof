@@ -32,7 +32,7 @@ import cupy as cp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tests._var4d_l0_case import build_window, prepare_case  # noqa: E402
+from tests._var4d_l0_case import GENERATION, build_window, prepare_case  # noqa: E402
 from tests._var4d_l1 import (NSLOTS, SPS, TIME_STEP, VAR4D_BIN, WINDOW, cg_lines,  # noqa: E402
                              dot_check, increment_agreement, slot_states)
 from woof.da.var import fourd as f4  # noqa: E402
@@ -69,4 +69,5 @@ def main(lane: Path, work: Path) -> dict:
 
 if __name__ == "__main__":
     res = main(Path(sys.argv[1]), Path(sys.argv[2]))
+    res["generation"] = GENERATION
     print("RESULT " + json.dumps(res))

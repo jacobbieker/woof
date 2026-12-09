@@ -48,8 +48,9 @@ from woof.grad.wrfplus import window as W  # noqa: E402
 NX, NY, NZ = 16, 12, 10
 SPS, NSLOTS = 4, 3
 SIGMA_B, SIGMA_O = 0.5, 0.2
-#: WOOF_VAR4D_GENERATION: the generation mu_relax and diffusion follow (default wrf_471, the recorded pins).
-GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
+#: WOOF_VAR4D_GENERATION: the generation mu_relax and diffusion follow (default wrf_481, WRF 4.8.1's;
+#: wrf_471 stays selectable).
+GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481")
 if GENERATION not in ("wrf_471", "wrf_481"):
     raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
 

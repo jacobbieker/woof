@@ -1,5 +1,5 @@
 #!/bin/bash
-# WRFDA 4.7.1 4D-Var lanes on the tutorial's 4D-Var case (2008-02-05
+# WRFDA 4D-Var lanes on the tutorial's 4D-Var case (2008-02-05
 # 12-18Z, hourly ob01..ob07.ascii, var4d_bin = 3600 so 7 slots), inside the
 # oracle container (docs/dev/WRFDA-4DVAR-PLAN.md, PR 4D.0).  The 4dvar
 # build (build_4dvar.sh, default the -dump copy) runs into $W/run/NAME:
@@ -51,6 +51,17 @@
 # Stage 1 (MULTI_INC=1) stops after the innovations: no analysis, no
 # detail files, its gts_omb.* checked instead.
 #
+# VER (default 4.8.1, the gate of record; 4.7.1 the earlier oracle) picks
+# the WRFDA + WRFPLUS pair build_4dvar.sh built with the same VER:
+# $W/src/WRFDAV$VER-4dvar-dump (TREE overrides it) and $W/src/WRFPLUSV$VER
+# (PLUS_TREE overrides it).
+# The tutorial namelist is the pair's own var/test/4dvar/namelist.input.
+#
+# NL_SET adds or overrides namelist entries after the lane's own, as
+# space-separated group.key=value words (a group the namelist lacks is
+# appended), e.g. NL_SET="wrfvar1.var4d_lbc=.true. wrfvar4.use_lightningobs=.true."
+# The value is written as given (Fortran syntax: quote strings yourself).
+#
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # usage: run_4dvar.sh lid|l1|l0 NAME
 set -eux
@@ -59,8 +70,10 @@ NAME=${2:?usage: run_4dvar.sh lid|l1|l0 NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
 case "$LANE" in lid|l1|l0) ;; *) echo "LANE must be lid, l1 or l0" >&2; exit 2;; esac
 W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME
-S=$W/src/${TREE:-WRFDAV4.7.1-4dvar-dump}
-PLUS=$W/src/${PLUS_TREE:-WRFPLUSV4.7.1}   # WRFPLUSV4.8.1 with a 4.8.1 TREE
+VER=${VER:-4.8.1}
+case "$VER" in 4.7.1|4.8.1) ;; *) echo "VER must be 4.7.1 or 4.8.1" >&2; exit 2;; esac
+S=$W/src/${TREE:-WRFDAV$VER-4dvar-dump}
+PLUS=$W/src/${PLUS_TREE:-WRFPLUSV$VER}
 export HOME=/tmp
 MAX_EXT_ITS=${MAX_EXT_ITS:-1}
 L1_NARROW=${L1_NARROW:-0}
@@ -157,6 +170,13 @@ if lane == "l1":
     want["dynamics"].update({"damp_opt": "0", "emdiv": "0", "moist_adv_opt": "0"} if narrow else
                             {"damp_opt": "3", "emdiv": "0.01", "moist_adv_opt": "1"})
     want["physics"]["mp_zero_out"] = "0"
+import os
+for word in os.environ.get("NL_SET", "").split():
+    m = re.fullmatch(r"(\w+)\.(\w+)=(.+)", word)
+    if not m:
+        sys.exit(f"NL_SET: {word!r} is not group.key=value")
+    g, k, v = m.group(1).lower(), m.group(2).lower(), m.group(3)
+    want.setdefault(g, {})[k] = v
 lines = open(src).read().splitlines()
 out, group, seen = [], None, set()
 for line in lines:
