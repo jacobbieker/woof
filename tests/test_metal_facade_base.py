@@ -83,3 +83,16 @@ def test_set_shape_and_strides_rewrites_a_views_metadata_inside_its_buffer(cp):
         v._set_shape_and_strides((3, 4), (8,), True, False)
     with pytest.raises(ValueError):
         v._set_shape_and_strides((4, 6), (48, 8), True, False)    # past the end of the 24-element buffer
+
+
+def test_pinned_memory_stages_a_device_array_through_the_host(cp):
+    # cupy.cuda.PinnedMemory(size, flags): the regional adjoint's host checkpoints (woof.ad.regional.cases'
+    # _PinnedSlab) stage the model state through one
+    import numpy as np
+    a = cp.arange(12, dtype=cp.float64).reshape(3, 4)
+    pm = cp.cuda.PinnedMemory(a.nbytes, 0)
+    host = np.frombuffer(pm, dtype=np.float64, count=a.size).reshape(a.shape)
+    a.get(out=host)
+    b = cp.empty_like(a)
+    b.set(host)
+    assert (b.get() == np.arange(12.0).reshape(3, 4)).all()

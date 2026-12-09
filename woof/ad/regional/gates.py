@@ -109,12 +109,31 @@ HELD_RADIATION_SCOPE = ("radiation called and its heating held across later step
                         "with held_radiation='allow', scoped out by name")
 
 
+#: On Metal the generated YSU adjoint is refused by name (session.YSU_AD_METAL_REFUSAL): the gates of a YSU
+#: case hold both YSU switches there, so the analytic held YSU adjoint (and its tangent-linear) is what they
+#: measure, and say so in the log and the receipt.  CUDA measures the exact YSU derivative as before.
+METAL_YSU_HELD = ("pbl_top", "cloud_top_mixing")
+METAL_YSU_NOTE = ("Metal: the YSU boundary layer's switches pbl_top and cloud_top_mixing are held in these gates "
+                  "(the generated YSU adjoint ysu_480_ad does not compile on Metal yet; the analytic held YSU "
+                  "adjoint and its tangent-linear are measured instead of the exact YSU derivative)")
+
+
+def metal_ysu_held(cfg) -> tuple[str, ...]:
+    """The YSU switches the gates hold on this backend for ``cfg`` (``METAL_YSU_HELD`` on Metal with YSU)."""
+    from woof import backend
+    from woof.ad.regional import session
+    return METAL_YSU_HELD if backend.requested() == "mlx" and session.uses_ysu(cfg) else ()
+
+
 def _adj(state, cfg, reg=None, allow_unproven_arch=False):
     """The gates measure every window, held radiation included (it is scoped out of G3 by name), and every
-    field the large-eddy configuration refuses by default (the TKE carrier; cloud water with Thompson)."""
+    field the large-eddy configuration refuses by default (the TKE carrier; cloud water with Thompson).
+    On Metal a YSU case holds both YSU switches (``metal_ysu_held``)."""
     from woof.ad.regional import session
+    held = {name: "held" for name in metal_ysu_held(cfg)}
     return session.Adjoint(state, cfg, held_radiation="allow", regularisation=reg, tke="allow",
-                           cloud_water="allow", rain_water="allow", allow_unproven_arch=allow_unproven_arch)
+                           cloud_water="allow", rain_water="allow", allow_unproven_arch=allow_unproven_arch,
+                           **held)
 
 
 def _scoped_out(n: int, pattern: str, cfg, held_radiation: bool = False, reg=None) -> str | None:
@@ -808,6 +827,9 @@ def _adjoint_test(case, steps, directions, sizes, slots, reference_python, kerne
     start, cfg = build_case(case)
     fields = session.state_fields(start)
     receipt["fields"] = list(fields)
+    receipt["held_by_backend"] = list(metal_ysu_held(cfg))
+    if receipt["held_by_backend"]:
+        log(METAL_YSU_NOTE)
     x0 = {f: session.get_field(start, f).get().copy() for f in fields}
     from woof.ad.regional import les
     spread = total_spread(start, fields) if les.is_les(cfg) else None
@@ -918,6 +940,8 @@ def _adjoint_test(case, steps, directions, sizes, slots, reference_python, kerne
     if kernel_g2:
         cp.get_default_memory_pool().free_all_blocks()
         _, jvp, _ = session.load_handlers()
+        if receipt["held_by_backend"]:    # the tangent-linear matching the held adjoint the gates ran
+            jvp = {**jvp, **session.held_jvp_handlers(tuple(receipt["held_by_backend"]))}
         rec.capture = True
         rec.captures = {}
         try:
@@ -951,6 +975,8 @@ def summary_lines(r: dict) -> list[str]:
         lines.append(f"card architecture {r['card_arch']}"
                      + (" (--allow-unproven-arch given: a case not proven on it runs anyway)"
                         if r.get("allow_unproven_arch") else ""))
+    if r.get("held_by_backend"):
+        lines.append(METAL_YSU_NOTE)
     if r.get("regularisation_active"):
         lines.append("derivative-only options (experimental): "
                      + ", ".join(f"{k}={v}" for k, v in r["regularisation"].items()))

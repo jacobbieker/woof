@@ -134,6 +134,9 @@ def _get_generated_kernel(stem: str, kernel_name: str, mode: str,
     cached = _MODULE_CACHE.get(key)
     if cached is not None:
         return cached
+    if stem == "ysu_480" and mode == "ad":
+        from woof.ad.regional.session import refuse_generated_ysu_adjoint_on_metal
+        refuse_generated_ysu_adjoint_on_metal()     # Metal: refused by name (session.YSU_AD_METAL_REFUSAL)
     cu_path = GEN_DIR / f"{stem}_{mode}.cu"
     meta_path = GEN_DIR / f"{stem}_ad_meta.json"
     if not cu_path.exists():

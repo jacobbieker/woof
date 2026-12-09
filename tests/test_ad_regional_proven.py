@@ -157,17 +157,35 @@ def test_kernel_g2_holds_within_the_measured_rounding_floor_and_no_further():
     assert not kernel_dot_test(0.0, 1e-30, 1.0)["holds"]   # both sides must be non-zero, as the relative rule asks
 
 
-def test_the_regional_adjoint_refuses_by_name_on_the_mlx_backend(monkeypatch):
-    """FU-13a: on Metal every entry point refuses before any work (no cupy.cuda.alloc death, no warn-and-run);
-    CUDA keeps warning on an unproven card."""
+def test_only_the_generated_ysu_adjoint_is_refused_by_name_on_the_mlx_backend(monkeypatch):
+    """FU-13: the regional adjoint runs on Metal; the one unit still refused there is the generated YSU adjoint
+    (ysu_480_ad.cu does not compile on Metal yet), by name and before any work: the unit itself, an Adjoint or
+    a woof sensitivity of a YSU case that needs it.  Both YSU switches held (the analytic held adjoint) and a case
+    without YSU are not refused; CUDA refuses nothing.  The gates of a YSU case hold both switches on Metal."""
     import pytest
-    from woof.ad.regional import door, session
+    from types import SimpleNamespace
+    from woof.ad.regional import door, gates, session
     from woof.ad.regional.recorder import RefusedKernel
+    ysu, no_pbl = SimpleNamespace(bl_pbl_physics=1), SimpleNamespace(bl_pbl_physics=0)
     monkeypatch.setenv("WOOF_BACKEND", "mlx")
     monkeypatch.setattr(session, "_loaders_untouched", lambda: pytest.fail("attach went past the refusal"))
-    for call in (session.attach, lambda: session.Adjoint(None, None),
-                 lambda: door.sensitivity("storm32", 1, "thp"), session.refuse_on_metal):
-        with pytest.raises(RefusedKernel, match=r"not yet gated on Metal.*FU-13"):
+    monkeypatch.setattr("woof.ad.regional.cases.build_case", lambda *a, **k: pytest.fail("built past the refusal"))
+    for call in (session.refuse_generated_ysu_adjoint_on_metal,
+                 lambda: session.refuse_generated_ysu_adjoint_on_metal(ysu, ("pbl_top",)),
+                 lambda: session.Adjoint(None, ysu),
+                 lambda: door.sensitivity("storm32", 1, "thp")):
+        with pytest.raises(RefusedKernel, match=r"generated YSU adjoint .*ysu_480_ad\.cu.*Metal.*pbl_top='held'"):
             call()
+    # a real domain (--wrfinput): its namelist is read on the CPU and the refusal comes before the build
+    run = SimpleNamespace(experiment=SimpleNamespace(domains=[SimpleNamespace(run=ysu)]))
+    monkeypatch.setattr("woof.wrfinput_door.resolve_wrfinput_run", lambda folder, **k: run)
+    with pytest.raises(RefusedKernel, match=r"generated YSU adjoint .*ysu_480_ad\.cu"):
+        door.sensitivity("wrfinput:0:/nonexistent", 1, "thp")
+    session.refuse_generated_ysu_adjoint_on_metal(ysu, ("pbl_top", "cloud_top_mixing"))
+    session.refuse_generated_ysu_adjoint_on_metal(no_pbl, ())
+    assert gates.metal_ysu_held(ysu) == ("pbl_top", "cloud_top_mixing") and gates.metal_ysu_held(no_pbl) == ()
+    assert not hasattr(session, "refuse_on_metal")
     monkeypatch.setenv("WOOF_BACKEND", "cuda")
-    session.refuse_on_metal()
+    session.refuse_generated_ysu_adjoint_on_metal()
+    session.refuse_generated_ysu_adjoint_on_metal(ysu, ())
+    assert gates.metal_ysu_held(ysu) == ()
