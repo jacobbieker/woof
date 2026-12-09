@@ -339,6 +339,84 @@ def test_fake_window_lbc_dot_product(moist, halo):
         model.add_boundary_increment({"lbc_w_west": inc["lbc_u_west"]})
 
 
+@pytest.mark.parametrize("qv", [False, True])
+def test_lbc_end_tl_ad_dot_product(qv):
+    """var4d_lbc's end: lbc_end_ad is lbc_end_tl's transpose
+    (da_transfer_xatowrftl_lbc and da_transfer_xatowrftl_adj_lbc), and with
+    lbc_tl the tendency is (end - start) / seconds."""
+    rng = np.random.default_rng(24)
+    base, consts, g, fields = _lbc_case(rng, qv=qv)
+    base_end = {k: v * 1.1 + 0.05 for k, v in base.items()}
+    g_end = {k: rng.standard_normal(v.shape) for k, v in base.items()}
+    t = w4.lbc_end_tl(g_end, base_end, consts, fields, 3, 21600.0)
+    assert set(t) == {f"lbc_{f}_{s}_t" for f in fields for s in w4._SIDES}
+    start = w4.lbc_tl(g, base, consts, fields, 3, 21600.0)
+    zero = w4.lbc_tl({k: 0.0 * v for k, v in g_end.items()}, base_end, consts, fields, 3, 21600.0)
+    assert not any(np.any(v) for v in zero.values())
+    for n, v in t.items():   # the end's coupling is the start's form about the end state
+        value = w4.lbc_tl(g_end, base_end, consts, fields, 3, 21600.0)[n[:-2]]
+        np.testing.assert_allclose(v * 21600.0, value, rtol=1e-14, atol=1e-300)
+        np.testing.assert_allclose((start[n] + v) * 21600.0, value - start[n[:-2]], rtol=1e-12, atol=1e-12)
+    a = {n: rng.standard_normal(v.shape) for n, v in start.items()}
+    ga = w4.lbc_end_ad(a, base_end, consts, fields, 3, 21600.0)
+    lhs = sum(float(np.sum(t[n] * a[n])) for n in t)
+    rhs = sum(float(np.sum(g_end[k] * ga[k])) for k in ga)
+    assert abs(lhs) > 1e-3
+    assert lhs == pytest.approx(rhs, rel=1e-12)
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_fake_window_var4d_lbc_dot_product(moist):
+    """var4d_lbc on a specified window: ``tl(g0, n, g_end)`` puts the end's
+    share in the tendency tables (``boundary_increment(g0, g_end)``), ``ad``
+    returns the end's adjoint under ``"end"`` (no ``ph_2``: WRFDA's end
+    ``g_ph`` is zero), and start and end together are a transpose."""
+    nx, ny, nz, sps = 5, 4, 3, 2
+    win = FakeWindow(nx, ny, nz, 2 * sps, halo=True, moist=moist, lbc=True)
+    model = w4.WindowModel(win, sps, to_device=np.asarray, to_host=np.asarray)
+    assert not model.var4d_lbc
+    rng = np.random.default_rng(25)
+    end = {"U": 1.0 + rng.random((nx + 1, ny, nz)), "V": rng.random((nx, ny + 1, nz)),
+           "T": rng.random((nx, ny, nz)), "PH": rng.random((nx, ny, nz + 1)), "MU": 30.0 * rng.random((nx, ny)),
+           "QVAPOR": 1e-2 * rng.random((nx, ny, nz))}
+    model.set_lbc_end(end)
+    assert model.var4d_lbc
+    g0 = _tl_state(rng, nx, ny, nz)
+    ge = _tl_state(rng, nx, ny, nz)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(3)]
+    gs = model.tl(g0, 3, g_end=ge)
+    inc = model.boundary_increment(g0, ge)
+    for n, v in inc.items():
+        np.testing.assert_array_equal(win.last_dx0[n], v)
+    plain = model.boundary_increment(g0)
+    for n in inc:   # the values are the start's; the end moves the tendencies only
+        if n.endswith("_t"):
+            assert not np.array_equal(inc[n], plain[n]), n
+        else:
+            np.testing.assert_array_equal(inc[n], plain[n])
+    # the end's g_ph is WRFDA's zero whatever g_end says
+    ge0 = dict(ge, ph_2=np.zeros_like(ge["ph_2"]))
+    for n, v in model.boundary_increment(g0, ge0).items():
+        np.testing.assert_array_equal(v, inc[n])
+    a = model.ad(fs)
+    assert set(a["end"]) == {"u_2", "v_2", "t_2", "mu_2"} | ({"qv"} if moist else set())
+    lhs = sum(_dot(g, f) for g, f in zip(gs, fs))
+    rhs = _dot(g0, a) + sum(float(np.sum(ge[k] * v)) for k, v in a["end"].items())
+    assert abs(lhs) > 1.0
+    assert lhs == pytest.approx(rhs, rel=1e-12)
+    model.set_lbc_end(None)
+    assert "end" not in model.ad(fs)
+    with pytest.raises(ValueError, match="g_end without var4d_lbc"):
+        model.tl(g0, 3, g_end=ge)
+    with pytest.raises(ValueError, match="lacks"):
+        model.set_lbc_end({"U": end["U"]})
+    with pytest.raises(ValueError, match="is .* the window's"):
+        model.set_lbc_end(dict(end, T=end["T"][:-1]))
+    fixed = w4.WindowModel(win, sps, to_device=np.asarray, to_host=np.asarray, lbc="fixed")
+    with pytest.raises(ValueError, match="does not perturb them"):
+        fixed.set_lbc_end(end)
+
+
 def test_lbc_refusals():
     model, dims = _fake()
     assert model.lbc is None and model.boundary_increment(_tl_state(np.random.default_rng(0), *dims)) == {}

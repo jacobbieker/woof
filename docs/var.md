@@ -345,6 +345,68 @@ does: into the `WindowModel`'s window, and onto the analysis state
 (`FirstGuess.lbc_increment`) for an `nl_model` with its own tables.
 `lbc="fixed"` keeps the tables unperturbed (not WRFDA's).
 
+**The boundary at the window's end** (`var4d_lbc = .true.`;
+`Var4D(lbc=True, lbc_first_guess=fg02)`, `--var4d-lbc`). The control vector
+grows a second part as long as `U`'s (`da_setup_cv.inc:84-92`), with its
+own background term `Jl = 0.5 |v + xhat_l|^2` (`da_calculate_j.inc:214-220`)
+and no `jb_factor`.
+
+- **The end state.** `U` about `fg02` (the first guess at
+  `time_window_max`, read once and held for every outer loop;
+  `da_wrfvar_init2.inc:230-257`) makes the end increment `x6a`.
+  `da_transfer_xatowrftl_lbc` (`fourd.xa_to_tl_lbc`) transfers it with
+  `g_ph = 0`. `window4d.lbc_end_tl` couples it about `fg02` into the
+  tendency tables: each tendency becomes `(end - start) /
+  interval_seconds` (`da_transform_vtoy.inc:54-75`).
+- **The adjoint.** `window4d.lbc_end_ad` and `fourd.xa_to_tl_lbc_adj`
+  are the adjoints (`da_transform_vtoy_adj.inc:180-200`), so
+  `WindowModel.ad` returns the end's gradient as `"end"`.
+- **Each loop's table increment** (`da_transfer_xatowrf.inc:665-727`)
+  includes the end's share.
+- **The end-of-window analysis** (`VarResult.lbc`, WRFDA's `ana02`;
+  `Var4D(lbc_end_increment=)`, `--var4d-lbc-end`) is `fg02` plus one of:
+  - `"total"` (default, a correction): `U_end` of every loop's end
+    control (`cvt`), the end the boundary tables carry after the loops;
+  - `"last"`: the last loop's `xhat` only, the `x6a` that
+    `da_solve.inc:1137-1150` computes (the same as `"total"` with one
+    loop);
+  - `"wrfda"`: nothing, which is what WRFDA 4.7.1 and 4.8.1 write. That
+    code is identical in both versions. Two things leave `ana02` a
+    byte-for-byte copy of `fg02` (measured on L1):
+    - `da_solve.inc:1146` puts the start's increment back over that `x6a`
+      before `da_transfer_xatoanalysis`;
+    - `da_update_firstguess.inc:136-142` then stops on `fg02`'s date,
+      which is not `start_date`, after copying `fg02` to `ana02` but before
+      writing a field.
+
+    `da_wrfvar.exe` exits 0 without "WRF-Var completed successfully".
+    `da_update_bc` then runs the tendency to `fg02`.
+- **Files for the forecast.** `write_var4d_lbc(result, first_guess, dir,
+  wrfbdy=...)` writes `wrfvar_output`, `ana02` and the updated
+  `wrfbdy_d01`. That is WRFDA's `da_update_bc` with `var4d_lbc`:
+  - the first record becomes the start analysis's coupling;
+  - its tendency runs to `ana02`'s coupling over the interval;
+  - every later record, and `W`, stay as they were
+    (`analysis_boundary.rebase_first_record(..., end=)`).
+- **Refused.**
+  - `ana02` not valid at the end of the first boundary interval
+    (`da_update_bc` divides by the interval).
+  - `fg02` not at the window's end.
+  - A TL model without `set_lbc_end`. The identity model has no boundary,
+    so there the end only adds `Jl`.
+  - `lbc` other than `"wrfda"`.
+- **Gate.** Against compiled WRFDA 4.7.1 and 4.8.1 with
+  `var4d_lbc = .true.` on the L1 lane (CUDA on pb, exact mode,
+  `ana02` `"wrfda"`), one and two loops:
+  - `J0` within 4.5e-4 and the final `J` within 2.5e-4;
+  - the same 37 iterations per loop;
+  - the increments correlate to >= 0.99954;
+  - the updated `wrfbdy_d01`'s first-record `B` and `BT` increments
+    correlate to >= 0.99939;
+  - the window's dot product with the end perturbation agrees to 4e-15.
+
+  Details are in docs/dev/WRFDA-4DVAR-PLAN.md, "4D.6.A5".
+
 **On the CLI** (`woof var --4dvar`) the inputs are WRFDA 4D-Var's: the
 first guess at the window's start, its lateral boundary file, WRFDA's
 `namelist.input` and one observation file per slot:
@@ -408,6 +470,12 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
   `--time-step` defaults to the first guess's `DT` and must equal the
   namelist's `time_step`; an adaptive time step is refused.
+- **`--var4d-lbc`** adds the boundary at the window's end (above):
+  `--var4d-lbc-first-guess fg02` (at the window's end), `--var4d-lbc-out DIR`
+  (must not exist) and `--var4d-lbc-end total|last|wrfda`. `DIR` receives
+  `wrfvar_output`, `ana02` and, given `--boundary`, the updated
+  `wrfbdy_d01`. Each outer loop's forecast rerun carries the end's share
+  of the boundary increment.
 - **Gate.** tests/test_var_4dvar_cli.py runs the CLI as a child process
   against compiled WRFDA 4.7.1 on pb (docs/dev/WRFDA-4DVAR-PLAN.md,
   "4D.6.A4"). The L1 lane passes at one and two loops, and at one loop
@@ -420,8 +488,10 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   reference now exists, but loop 2's tolerances are not set until the
   one-loop drift is explained, so the gate is skipped.
 - **Refused by name.**
-  - `--var4d-lbc` (`var4d_lbc`), `--jcdfi-use` (`jcdfi_use`) and
-    `--multi-inc 1|2` (`multi_inc`): not ported.
+  - `--jcdfi-use` (`jcdfi_use`) and `--multi-inc 1|2` (`multi_inc`): not
+    ported.
+  - `--var4d-lbc` without `--var4d-lbc-first-guess` (at the window's end)
+    and a new `--var4d-lbc-out`.
   - WRFDA's bin and time-step rules above.
   - A first guess that is not at the window's start (WRFDA's 4D-Var
     analysis is at `time_window_min`).
@@ -736,7 +806,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 - `cv_options` other than 5.
 - FGAT with outer loops, radiances or PREPBUFR observations.
 - WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
-- 4D-Var: `var4d_lbc`, `jcdfi_use`, `multi_inc`, windows longer than one
+- 4D-Var: `jcdfi_use`, `multi_inc`, windows longer than one
   boundary interval, and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).

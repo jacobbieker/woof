@@ -24,6 +24,14 @@ and alt) on the boundary tables loop 1 updated (``FirstGuess.lbc_increment``, wh
 ``analyse`` has already added to the window's tables: the rerun and the TL share them).
 Agreement is therefore tolerance-level: two models (woof's window, WRF 4.7.1 + WRFPLUS)
 from the same start, not WRF's trajectory under woof's DA.
+
+``WOOF_L1_VAR4D_LBC=1`` runs WRFDA's ``var4d_lbc = .true.`` (``run_4dvar.sh`` with
+``VAR4D_LBC=1``): the end-of-window boundary in the control about the lane's ``fg02``, and the
+RESULT adds the end-of-window analysis against WRFDA's ``ana02`` and the updated boundary
+(:func:`~woof.da.var.analysis.write_var4d_lbc`) against ``da_update_bc``'s
+``wrfbdy_d01_updated``, each as the table increments over ``wrfbdy_d01``.  ``ana02`` is
+WRFDA's as it runs (``WOOF_L1_LBC_END``, default ``wrfda``: ``fg02`` itself; ``Var4D``'s
+docstring), so the boundary check is of the start analysis and ``da_update_bc``'s rule.
 """
 
 from __future__ import annotations
@@ -115,17 +123,48 @@ def dot_check(model, rng) -> dict:
 
     g0 = rnd(scale)
     fs = [rnd({k: 1.0 for k in scale}) for _ in range(NSLOTS)]
-    gs = model.tl(g0, NSLOTS)
+    ge = None
+    if model.var4d_lbc:   # the end's TL state (WRFDA's g_ph = 0 there)
+        ge = {k: v for k, v in rnd(scale).items() if k in ("u_2", "v_2", "t_2", "mu_2", "qv")}
+        ge["ph_2"] = np.zeros_like(g0["ph_2"])
+    gs = model.tl(g0, NSLOTS, g_end=ge) if ge is not None else model.tl(g0, NSLOTS)
     def dot(a, b):
-        return sum(float(np.sum(a[k] * b[k])) for k in t4.TL_KEYS)
+        return sum(float(np.sum(a[k] * b[k])) for k in t4.TL_KEYS if k in a and k in b)
 
     lhs = sum(dot(g, f) for g, f in zip(gs, fs))
-    rhs = dot(g0, model.ad(fs))
+    a0 = model.ad(fs)
+    rhs = dot(g0, a0) + (dot(ge, a0["end"]) if ge is not None else 0.0)
     fixed = w4.WindowModel(win, SPS, lbc="fixed")
     gf = fixed.tl(g0, NSLOTS)
     moved = {k: float(np.max(np.abs(gs[-1][k] - gf[-1][k]))) / (float(np.max(np.abs(gs[-1][k]))) or 1.0)
              for k in ("u_2", "t_2", "mu_2")}
     return {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / abs(lhs), "lbc_moves_slot7": moved}
+
+
+def boundary_agreement(original: Path, ours: Path, theirs: Path) -> dict:
+    """The updated boundary's first-record increments (``B``, ``BT``) over ``original``, woof's
+    against WRFDA's, per core table (all four sides): max relative difference over WRFDA's max,
+    the rms ratio and the correlation."""
+    import netCDF4
+
+    out = {}
+    with netCDF4.Dataset(original) as o, netCDF4.Dataset(ours) as w, netCDF4.Dataset(theirs) as r:
+        for base in ("U", "V", "T", "PH", "MU", "QVAPOR"):
+            for kind in ("B", "BT"):
+                dr, dw = [], []
+                for side in ("XS", "XE", "YS", "YE"):
+                    name = f"{base}_{kind}{side}"
+                    x0 = np.asarray(o[name][0], np.float64)
+                    dr.append((np.asarray(r[name][0], np.float64) - x0).ravel())
+                    dw.append((np.asarray(w[name][0], np.float64) - x0).ravel())
+                dr, dw = np.concatenate(dr), np.concatenate(dw)
+                scale = float(np.max(np.abs(dr)))
+                corr = float(np.corrcoef(dr, dw)[0, 1]) if np.std(dw) > 0 and np.std(dr) > 0 else 0.0
+                out[f"{base}_{kind}"] = {"max_rel": float(np.max(np.abs(dw - dr))) / (scale or 1.0),
+                                         "rms_ratio": float(np.sqrt(np.mean(dw ** 2)) / (np.sqrt(np.mean(dr ** 2))
+                                                                                       or 1.0)),
+                                         "corr": corr, "wrfda_max": scale}
+    return out
 
 
 def _policy(v: str):
@@ -167,11 +206,15 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
     # WRFDA's lightning (run_lightning.sh on the lane): ob01.lightning .. ob07.lightning beside the ob files
     lightning = [lane / f"ob{n:02d}.lightning" for n in range(1, NSLOTS + 1)]
     lightning = lightning if all(p.is_file() for p in lightning) else None
+    lbc = os.environ.get("WOOF_L1_VAR4D_LBC", "0") == "1"
+    fg02 = read_first_guess(lane / "fg02") if lbc else None
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots1,
                 lightning=lightning,
                 time_window=WINDOW, ntmax=[50] + [75] * (max_ext_its - 1), eps=0.01, max_ext_its=max_ext_its,
                 check_rh=0, var4d=f4.Var4D(model=model, nl_model=nl_model, var4d_bin=VAR4D_BIN,
-                                           time_step=TIME_STEP), write=lines.append)
+                                           time_step=TIME_STEP, lbc=lbc, lbc_first_guess=fg02,
+                                           lbc_end_increment=os.environ.get("WOOF_L1_LBC_END", "wrfda")),
+                write=lines.append)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
            "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning}
@@ -179,6 +222,17 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():
         out["increments"]["loop1"] = increment_agreement(fg, analyses[1], lane / "wrfvar_output_01")
+    if lbc:
+        from woof.da.var.analysis import write_var4d_lbc
+
+        out["increments"]["ana02"] = increment_agreement(fg02, {k: r.lbc["wrf"][k] for k in WRF_FIELDS
+                                                                if k in r.lbc["wrf"]}, lane / "ana02")
+        try:   # the CG lines and increments are reported even when the files cannot be written
+            paths = write_var4d_lbc(r, fg, work / "lbc", wrfbdy=lane / "wrfbdy_d01")
+            out["boundary"] = boundary_agreement(lane / "wrfbdy_d01", paths["wrfbdy_d01"],
+                                                 lane / "wrfbdy_d01_updated")
+        except Exception as exc:  # noqa: BLE001
+            out["boundary_error"] = f"{type(exc).__name__}: {exc}"
     out["dot"] = dot_check(model, np.random.default_rng(7))
     return out
 

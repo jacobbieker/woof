@@ -62,6 +62,20 @@ releases and is kept as upstream wrote it.
   window's own run, for WRFDA's adiabatic lane), `--scheme`, `--work`,
   `--wrfvar-output`; `--ntmax` takes one count per loop; each loop's `J` is
   in `notes.var.var4d.outer_loops`. Host or CUDA; Metal is refused.
+- 4D-Var supports WRFDA's `var4d_lbc = .true.` (`Var4D(lbc=True,
+  lbc_first_guess=fg02)`, `woof var --4dvar --var4d-lbc`). It was refused
+  by name before.
+  - The boundary at the window's end joins the control vector with its own
+    `Jl` term.
+  - The end perturbation drives the tendency tables in the TL and the
+    adjoint, and enters each outer loop's table update.
+  - The end-of-window analysis (`ana02`) and the updated `wrfbdy_d01`
+    (WRFDA's `da_update_bc` with `var4d_lbc`) are written for the forecast
+    that follows.
+  - Checked against compiled WRFDA 4.7.1 and 4.8.1 on the L1 lane, one and two
+    loops (docs/var.md). WRFDA itself writes `ana02` as a copy of `fg02`; that is
+    `--var4d-lbc-end wrfda`, and the default adds the end increment. The
+    forecast path is unchanged.
 
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at

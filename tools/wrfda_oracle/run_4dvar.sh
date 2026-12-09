@@ -32,6 +32,18 @@
 # reads no base state and the run is wrong (J0 7.03e4 against 6.04e4, a
 # zero gradient).
 #
+# VAR4D_LBC=1 sets var4d_lbc = .true. (the boundary at the window's end in
+# the control variable): fg02 is the testdata's 18Z wrfinput (the end-of-window
+# first guess WRFDA reads, da_wrfvar_init2.inc:230). WRFDA then stops while
+# writing ana02 (da_update_firstguess.inc:136-142 refuses fg02's date, after
+# copying fg02 to ana02 and before writing a field: ana02 is fg02 byte for
+# byte, and "WRF-Var completed successfully" is never printed; 4.7.1 and
+# 4.8.1 alike), so this lane accepts that stop when ana02 is there. Then
+# da_update_bc.exe (UPDATE_BC, built by build_update_bc.sh) writes
+# wrfbdy_d01_updated with var4d_lbc = .true.: the first record the
+# analysis's coupling, its tendency toward ana02's; later records unchanged
+# (da_update_bc.f90:554-1000).
+#
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # usage: run_4dvar.sh lid|l1|l0 NAME
 set -eux
@@ -45,6 +57,12 @@ PLUS=$W/src/WRFPLUSV4.7.1
 export HOME=/tmp
 MAX_EXT_ITS=${MAX_EXT_ITS:-1}
 L1_NARROW=${L1_NARROW:-0}
+VAR4D_LBC=${VAR4D_LBC:-0}
+case "$VAR4D_LBC" in 0|1) ;; *) echo "VAR4D_LBC must be 0 or 1" >&2; exit 2;; esac
+if [ "$VAR4D_LBC" = 1 ]; then
+  UPDATE_BC=${UPDATE_BC:?VAR4D_LBC=1 needs UPDATE_BC, da_update_bc.exe (build_update_bc.sh)}
+  [ -x "$UPDATE_BC" ] || { echo "UPDATE_BC=$UPDATE_BC is not an executable" >&2; exit 2; }
+fi
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
 case "$MAX_EXT_ITS" in [1-9]) ;; *) echo "MAX_EXT_ITS must be 1-9" >&2; exit 2;; esac
 H="2008-02-05_"
@@ -68,13 +86,14 @@ cp "$D/rc/2008020512/wrfinput_d01" fg
 # wrfinput_d01 by name; the tutorial links it to fg
 ln -sf fg wrfinput_d01
 cp "$D/rc/2008020512/wrfbdy_d01" wrfbdy_d01
+[ "$VAR4D_LBC" = 1 ] && cp "$D/rc/2008020518/wrfinput_d01" fg02
 for n in 1 2 3 4 5 6 7; do h=$((11 + n)); cp "$D/ob/20080205$h/ob0$n.ascii" "ob0$n.ascii"; done
-python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" > namelist.input <<'PY'
+python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" "$VAR4D_LBC" > namelist.input <<'PY'
 import re, sys
-src, lane, ext_its, narrow = sys.argv[1:4] + [sys.argv[4] == "1"]
+src, lane, ext_its, narrow, lbc = sys.argv[1:4] + [sys.argv[4] == "1", sys.argv[5] == "1"]
 H = "2008-02-05_"
 want = {
-    "wrfvar1": {"var4d": ".true.", "var4d_bin": "3600", "var4d_lbc": ".false.", "write_increments": ".true.",
+    "wrfvar1": {"var4d": ".true.", "var4d_bin": "3600", "var4d_lbc": ".true." if lbc else ".false.", "write_increments": ".true.",
                 "print_detail_outerloop": ".true." if int(ext_its) > 1 else ".false."},
     "wrfvar6": {"max_ext_its": ext_its},
     "wrfvar18": {"analysis_date": f"'{H}12:00:00.0000'"},
@@ -160,9 +179,32 @@ status=0
 ulimit -s unlimited
 /usr/bin/time -v ./da_wrfvar.exe > wrfda.out 2> time.txt || status=$?
 grep -E "Elapsed|Maximum resident" time.txt
-[ "$status" = 0 ] && grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
-  || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
+if [ "$VAR4D_LBC" = 1 ] && [ "$status" = 0 ] && [ -s ana02 ] && grep -q "^date info mismatch" wrfda.out; then
+  echo "var4d_lbc: da_wrfvar.exe stopped writing ana02 (da_update_firstguess's date check), as WRFDA does"
+else
+  [ "$status" = 0 ] && grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
+    || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
+fi
 grep -E "Starting outer|Final cost|Original gradient|Final: " wrfda.out | tail -$((6 * MAX_EXT_ITS))
+if [ "$VAR4D_LBC" = 1 ]; then
+  [ -s ana02 ] || { echo "var4d_lbc: WRFDA wrote no ana02" >&2; exit 1; }
+  cp wrfbdy_d01 wrfbdy_d01_updated
+  cat > parame.in <<'NML'
+&control_param
+ da_file            = 'wrfvar_output'
+ da_file_02         = 'ana02'
+ wrf_bdy_file       = 'wrfbdy_d01_updated'
+ wrf_input          = 'fg'
+ domain_id          = 1
+ var4d_lbc          = .true.
+ update_lateral_bdy = .true.
+ update_low_bdy     = .false.
+ update_lsm         = .false.
+/
+NML
+  "$UPDATE_BC" > update_bc.out 2>&1 || { echo "da_update_bc.exe failed" >&2; tail update_bc.out >&2; exit 1; }
+  grep -q "Update_bc completed successfully" update_bc.out || { echo "da_update_bc.exe did not complete" >&2; exit 1; }
+fi
 ls -la
 shopt -s nullglob
 for ((n = 1; n < MAX_EXT_ITS; n++)); do
@@ -186,4 +228,5 @@ done
 files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii wrfvar_output wrfvar_output_?? cost_fn grad_fn
        woof_*.bin tl_d01_* af_d01_* gradient_d01_* gradient_wrfplus_d01_*
        auxhist*_d01_* nl_d01_*)
+[ "$VAR4D_LBC" = 1 ] && files+=(fg02 ana02 parame.in wrfbdy_d01_updated)
 sha256sum "${files[@]}" > files.sha256

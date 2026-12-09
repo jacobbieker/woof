@@ -147,7 +147,8 @@ def register_cli(subparsers):
                         "refuses)")
     v.add_argument("--boundary", type=Path, default=None,
                    help="the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: "
-                        "real.exe's or woof's own WRF export); needed by the forecast")
+                        "real.exe's or woof's own WRF export); needed by the forecast, and rewritten into "
+                        "--var4d-lbc-out with --var4d-lbc")
     v.add_argument("--namelist", type=Path, default=None,
                    help="WRFDA's namelist.input (its &time_control, &domains, &physics, &dynamics, &bdy_control "
                         "drive the forecast; the &wrfvar groups are ignored); needed by the forecast")
@@ -174,7 +175,17 @@ def register_cli(subparsers):
     v.add_argument("--var4d-ph", choices=("zero", "hydrostatic"), default="zero",
                    help="the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph")
     v.add_argument("--var4d-lbc", action="store_true",
-                   help="WRFDA var4d_lbc (the boundary control): not ported, refused")
+                   help="WRFDA var4d_lbc: the boundary at the window's end in the control (needs "
+                        "--var4d-lbc-first-guess and --var4d-lbc-out)")
+    v.add_argument("--var4d-lbc-first-guess", type=Path, default=None,
+                   help="var4d_lbc's first guess at the window's end (WRFDA's fg02)")
+    v.add_argument("--var4d-lbc-out", type=Path, default=None,
+                   help="var4d_lbc: directory (must not exist) for wrfvar_output, ana02 (the end-of-window "
+                        "analysis) and, with --boundary, the updated wrfbdy_d01 (WRFDA's da_update_bc: the first "
+                        "record's tendency runs to ana02)")
+    v.add_argument("--var4d-lbc-end", choices=("total", "last", "wrfda"), default="total",
+                   help="var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or "
+                        "none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes)")
     v.add_argument("--jcdfi-use", action="store_true",
                    help="WRFDA jcdfi_use (the digital-filter constraint): not ported, refused")
     v.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
@@ -290,9 +301,15 @@ def main(args) -> int:
         from woof.da.var.analysis import write_analysis_file
 
         write_analysis_file(args.first_guess, result.wrf, args.wrfvar_output)
+    summary = {"bundle": str(args.out), "valid_time": bundle.manifest.get("valid_time")}
+    if getattr(result, "lbc", None) is not None:
+        from woof.da.var.analysis import write_var4d_lbc
+
+        paths = write_var4d_lbc(result, args.first_guess, args.var4d_lbc_out, wrfbdy=args.boundary)
+        summary["var4d_lbc"] = {k: str(v) for k, v in paths.items() if k != "receipt"}
     print(f"var: {result.nobs} observations, {sum(r.iterations for r in result.cg)} iterations, "
           f"minimise {result.timings['minimise_s']:.1f} s; bundle {args.out}")
-    print(json.dumps({"bundle": str(args.out), "valid_time": bundle.manifest.get("valid_time")}))
+    print(json.dumps(summary))
     return 0
 
 
@@ -490,7 +507,11 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--tl", "tl", "window"), ("--trajectory", "trajectory", None), ("--nl-model", "nl_model", "forecast"),
                 ("--boundary", "boundary", None),
                 ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
-                ("--wrfvar-output", "wrfvar_output", None))
+                ("--wrfvar-output", "wrfvar_output", None),
+                ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
+                ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"))
+#: The flags that mean nothing without --var4d-lbc.
+_VAR4D_LBC_KEYS = ("var4d_lbc_first_guess", "var4d_lbc_out", "var4d_lbc_end")
 
 
 def _ntmax(text: str):
@@ -529,7 +550,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
 
     ``({}, None)`` without --4dvar.  Every refusal is a ValueError the door
     prints as ``var: ...``: WRFDA's options that are not ported, by their
-    namelist names (``var4d_lbc``, ``jcdfi_use``, ``multi_inc``), WRFDA's
+    namelist names (``jcdfi_use``, ``multi_inc``), WRFDA's
     window rules (``check_var4d_bins``), a first guess not at the window's
     start, a forecast without its boundary file or namelist, Metal, and the
     device tiers.  When the forecast runs (``--tl window``, the forecast's
@@ -537,11 +558,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     ``_forecast``; :func:`_var4d_forecast` runs it and fills ``var4d.model``,
     ``var4d.nl_model`` and ``fgat``.
     """
-    for flag, name in (("--var4d-lbc", "var4d_lbc"), ("--jcdfi-use", "jcdfi_use")):
-        if getattr(args, name):
-            raise ValueError(f"{flag}: WRFDA's {name} is not ported (4D-Var's "
-                             f"{'lateral boundary control' if name == 'var4d_lbc' else 'digital-filter constraint'}"
-                             "); refused")
+    if args.jcdfi_use:
+        raise ValueError("--jcdfi-use: WRFDA's jcdfi_use is not ported (4D-Var's digital-filter constraint); refused")
     if args.multi_inc:
         raise ValueError(f"--multi-inc {args.multi_inc}: WRFDA's multi_inc (multi-resolution incremental 4D-Var) "
                          "is not ported; only 0")
@@ -625,7 +643,27 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                                 for n in range(bins["num_fgat_time"])] if trajectory == "forecast" else None)}
     elif args.scheme:
         raise ValueError("--scheme selects the forecast's generations; this run has no forecast")
-    var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step)
+    if args.var4d_lbc:
+        if args.var4d_lbc_first_guess is None or args.var4d_lbc_out is None:
+            raise ValueError("--var4d-lbc needs --var4d-lbc-first-guess (WRFDA's fg02, at the window's end) and "
+                             "--var4d-lbc-out (where ana02 and the updated boundary go)")
+        if not Path(args.var4d_lbc_first_guess).is_file():
+            raise ValueError(f"--var4d-lbc-first-guess {args.var4d_lbc_first_guess} is not a file")
+        if Path(args.var4d_lbc_out).exists():
+            raise ValueError(f"--var4d-lbc-out {args.var4d_lbc_out} exists; name a new directory")
+        if args.boundary is not None and not Path(args.boundary).is_file():
+            raise ValueError(f"--boundary {args.boundary} is not a file")
+        te = fm.first_guess_time(args.var4d_lbc_first_guess)
+        if te[:16] != tmax[:16]:
+            raise ValueError(f"--var4d-lbc-first-guess is at {te[:19]}, not at the window's end {tmax[:19]}")
+    else:
+        given = [flag for flag, key, default in _VAR4D_FLAGS
+                 if key in _VAR4D_LBC_KEYS and getattr(args, key) != default]
+        if given:
+            raise ValueError(f"{', '.join(given)} need --var4d-lbc")
+    var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step,
+                  lbc=bool(args.var4d_lbc), lbc_first_guess=args.var4d_lbc_first_guess if args.var4d_lbc else None,
+                  lbc_end_increment=args.var4d_lbc_end)
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
@@ -635,6 +673,9 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                       namelist={"name": Path(args.namelist).name, "sha256": _sha256(args.namelist)})
         if plan["schemes"]:
             recipe["schemes"] = plan["schemes"]
+    if args.var4d_lbc:
+        recipe["var4d_lbc"] = {"first_guess": Path(args.var4d_lbc_first_guess).name, "end": args.var4d_lbc_end,
+                               "wrfbdy": Path(args.boundary).name if args.boundary is not None else None}
     kw = {"var4d": var4d, "time_window": (tmin[:19], tmax[:19])}
     if plan is not None:
         kw["_forecast"] = plan

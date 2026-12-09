@@ -262,7 +262,7 @@ It does not depend on how closely woof's forecast reproduces WRF.
 
 **Refused throughout:**
 
-- `var4d_lbc`, `jcdfi_use`, rain and radiance obs under var4d;
+- `jcdfi_use`, rain and radiance obs under var4d (`var4d_lbc`: 4D.6.A5);
 - `multi_inc`;
 - a first-guess time other than the window start;
 - a `var4d_bin` that does not divide the window, or that is not divisible
@@ -695,3 +695,79 @@ woof's full-physics forecast of the lane has therefore moved since
 2026-11-28. The change is outside this PR, and `test_l0_tutorial_against_wrfda`
 fails on it exactly as `test_cli_l0_against_wrfda` does. The bound is kept,
 not widened, until that drift is explained.
+
+## 4D.6.A5: the boundary at the window's end (WRFDA `var4d_lbc`) (2026-12-09)
+
+Ported from WRFDA 4.8.1. The `da_4dvar`, `da_transfer_model`, `da_update_bc` and
+`da_minimisation` code is identical in 4.7.1 and 4.8.1.
+
+- **Control.** `cv = [U | Jl]` with `size_jl = size_jb` (`da_setup_cv.inc:84-92`).
+  `Jl = 0.5 |cv + xhat|^2` over its block with no `jb_factor`, and its gradient
+  is `cv` (`da_calculate_j.inc:214-220`, `da_calculate_gradj.inc:217`). In woof
+  this is `FourDObsTerm(lbc_end=)`, a `control_key`/`control_term` block of
+  `VarCost`, and `JCost.jl`.
+- **TL/AD.**
+  - The end's `U` is about `fg02`, which is read once and held
+    (`da_wrfvar_init2.inc:230-257`).
+  - `fourd.xa_to_tl_lbc` / `_adj` is `da_transfer_xatowrftl_lbc`'s transfer
+    (`g_ph = 0`, no `w`).
+  - `window4d.lbc_end_tl` / `lbc_end_ad` couple it about `fg02` into the
+    tendencies, `(end - start) / interval_seconds`
+    (`da_transform_vtoy.inc:54-75`, `_adj.inc:180-200`).
+  - `WindowModel.set_lbc_end`, `tl(g_end=)` and `ad()["end"]` wire it in. Each
+    loop's table update includes the end's share
+    (`da_transfer_xatowrf.inc:665-727`).
+- **Dot products.**
+  - Unit tests: `lbc_end_tl`/`_ad`, the window with `g_end`, `xa_to_tl_lbc`,
+    and `FourDObsTerm` with its `Jl` block.
+  - L1's real window with the end perturbation: 1.3e-15 (4.7.1, one loop) to
+    4.0e-15.
+- **WRFDA's `ana02` is `fg02`.** Measured on all four L1 lanes, 4.7.1 and
+  4.8.1:
+  - `da_solve.inc:1146` puts the start's `xa` back over the `x6a` it has just
+    made.
+  - `da_update_firstguess.inc:136-142` then stops on `fg02`'s date ("date info
+    mismatch", exit 0, no "WRF-Var completed successfully"). It has already
+    copied `fg02` to `ana02` and has not written a field.
+  - So `da_update_bc` (`var4d_lbc = .true.`) runs the first record's tendency
+    to `fg02`'s coupling.
+
+  `Var4D.lbc_end_increment` selects `ana02`:
+  - `"total"` (default, a correction): `fg02 + U_end(cvt)`.
+  - `"last"`: the last loop's `x6a`, what `da_solve` meant.
+  - `"wrfda"`: `fg02`, the parity mode, which the L1 gate runs.
+- **The boundary file.**
+  - `rebase_first_record(..., end=ana02)` is `da_update_bc`'s var4d_lbc path:
+    record 1 is the start analysis's coupling, and its tendency is
+    `(B_end - B) / dt`. Later records are unchanged
+    (`da_update_bc.f90:554-1000`).
+  - It refuses an `ana02` that is not at the end of the first interval.
+  - `write_var4d_lbc` writes `wrfvar_output`, `ana02` and `wrfbdy_d01`.
+  - The CLI adds `--var4d-lbc-first-guess`, `--var4d-lbc-out`, `--wrfbdy` and
+    `--var4d-lbc-end`.
+- **Oracle.**
+  - `run_4dvar.sh VAR4D_LBC=1 UPDATE_BC=...` accepts WRFDA's stop when `ana02`
+    is there.
+  - `build_update_bc.sh` builds `da_update_bc.exe` from a WRFDA tree.
+  - Lanes on pb: `run/a5-l1lbc-x{1,2}` (4.7.1) and `run/a5-l1lbc481-x{1,2}`
+    (4.8.1), L1 default dynamics, exact mode.
+- **Gate** (`test_l1_two_outer_loops_against_wrfda` on a `var4d_lbc` lane,
+  CUDA on pb). Every lane is within the L1 tolerances. Iterations are 37 in
+  every loop on both sides.
+
+  | lane | J0 | final J | min increment corr | min wrfbdy B/BT increment corr | dot |
+  |---|---|---|---|---|---|
+  | 4.7.1, 1 loop | 60429.27 vs 60415.39 (2.3e-4) | 35140.45 vs 35138.93 (4.3e-5) | 0.99988 | 0.99971 | 1.3e-15 |
+  | 4.7.1, loop 2 | 43389.19 vs 43378.85 (2.4e-4) | 38523.94 vs 38520.96 (7.7e-5) | 0.99986 | 0.99980 | 1.5e-15 |
+  | 4.8.1, 1 loop | 60449.86 vs 60436.54 (2.2e-4) | 35148.69 vs 35139.77 (2.5e-4) | 0.99954 | 0.99939 | 4.0e-15 |
+  | 4.8.1, loop 2 | 43393.24 vs 43412.62 (4.5e-4) | 38529.44 vs 38533.25 (9.9e-5) | 0.99970 | 0.99967 | 9.9e-16 |
+
+  More on the gate numbers:
+  - `|grad J0|`: at most 2.0e-3 in loop 1 and 5.0e-3 in loop 2.
+  - rms ratios: within 1.8e-3 of 1 for the increments and 7.5e-3 for the
+    tables.
+  - Loop 1 of the two-loop lanes is the one-loop run.
+  - `J0` equals the run without `var4d_lbc` (`Jl` starts at zero). The final
+    `J` is lower: 35138.93 against 35678.27 at 4.7.1.
+- **Open.** `"total"` and `"last"` have no oracle, because WRFDA cannot write
+  them. Hybrid `var4d_lbc` (an ensemble with `Jl`) is untested.

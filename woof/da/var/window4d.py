@@ -68,6 +68,23 @@ window's tables (the nonlinear rerun's and the TL's);
 :func:`~woof.da.var.analysis.analyse` carries it on the analysis state
 (``FirstGuess.lbc_increment``) for ``var4d.nl_model``.
 
+**The boundary at the window's end** (``var4d_lbc = .true.``,
+:meth:`WindowModel.set_lbc_end`).  WRFDA 4.8.1 then puts the end-of-window
+lateral boundary in the control variable: ``da_transform_vtoy.inc:54-75``
+maps the control's second part to ``x6a`` about the end-of-window first
+guess ``fg02`` (``da_wrfvar_init2.inc:230-257``), and
+``da_transfer_xatowrftl_lbc.inc:63-266`` transfers it (``g_qv``, ``g_mu``,
+``g_p``, ``g_t``, ``g_ph = 0``, A- to C-grid winds: ``xatowrftl``'s map, no
+``w``) and couples it about ``fg02``'s state, so each tendency table is
+``(end - g_b) / interval_seconds``.  :func:`lbc_end_tl` is the end's share
+of the tendencies (``end / seconds``; :func:`lbc_tl`'s is ``-g_b /
+seconds``) and :func:`lbc_end_ad` its adjoint, the tendency adjoint over
+``seconds`` coupled back about the end state
+(``da_transfer_xatowrftl_adj_lbc.inc``; ``a_stuff_bdytend_new`` leaves the
+table adjoints for ``da_transfer_wrftl_lbc_t0_adj``'s own share, so the
+whole map is a transpose).  :meth:`WindowModel.tl` takes the end's TL state
+(``g_end``) and :meth:`WindowModel.ad` returns its adjoint under ``"end"``.
+
 **Checkpoint policy** (``checkpoint=``; docs/dev/WRFDA-4DVAR-PLAN.md
 section 6).  The base the TL and AD sweep is held as step-start states,
 WRFPLUS's way (``trajectory_io``: every step's state in memory, each step's
@@ -100,7 +117,7 @@ import numpy as np
 
 from . import transfer4d as t4
 
-__all__ = ["WindowModel", "to_window", "from_window", "lbc_tl", "lbc_ad"]
+__all__ = ["WindowModel", "to_window", "from_window", "lbc_tl", "lbc_ad", "lbc_end_tl", "lbc_end_ad"]
 
 #: WRFDA's TL names -> the window's names (the slot read-back; the start
 #: goes through ``wrfda_tl_start``).
@@ -208,6 +225,39 @@ def _table_fields(params) -> tuple:
     return tuple(fields)
 
 
+def _couple(f: str, g: dict, base: dict, consts: dict, mu: np.ndarray) -> np.ndarray:
+    """``g_couple``'s field ``f`` (non-hybrid, WRFDA's; :func:`lbc_tl`) of the
+    TL state ``g`` about ``base``, full domain, the window's layout."""
+    gmu = g["mup"]
+    if f == "u":
+        return (g["u"] * _faces(mu, 1) + base["u"] * _faces(gmu, 1)) / consts["msfu"]
+    if f == "v":
+        return (g["v"] * _faces(mu, 0) + base["v"] * _faces(gmu, 0)) / consts["msfv"]
+    if f == "mu":
+        return gmu[None]
+    s = _LBC_STATE[f]
+    return g[s] * mu + base[s] * gmu
+
+
+def _couple_ad(f: str, ac: np.ndarray, base: dict, consts: dict, mu: np.ndarray, out: dict) -> None:
+    """The adjoint of :func:`_couple` for field ``f``: ``ac`` (the coupled
+    field's adjoint) added into ``out`` (``mup`` and the field's state array)."""
+    s = _LBC_STATE[f]
+    if f == "u":
+        ac = ac / consts["msfu"]
+        out["u"] = out.get("u", 0.0) + ac * _faces(mu, 1)
+        out["mup"] += _faces_ad(np.sum(ac * base["u"], axis=0), 1)
+    elif f == "v":
+        ac = ac / consts["msfv"]
+        out["v"] = out.get("v", 0.0) + ac * _faces(mu, 0)
+        out["mup"] += _faces_ad(np.sum(ac * base["v"], axis=0), 0)
+    elif f == "mu":
+        out["mup"] += ac[0]
+    else:
+        out[s] = out.get(s, 0.0) + ac * mu
+        out["mup"] += np.sum(ac * base[s], axis=0)
+
+
 def lbc_tl(g: dict, base: dict, consts: dict, fields, width: int, seconds: float) -> dict:
     """WRFDA's TL boundary tables (module docstring) from the TL state
     ``g`` about ``base`` (both the window's names and layout, host
@@ -222,24 +272,52 @@ def lbc_tl(g: dict, base: dict, consts: dict, fields, width: int, seconds: float
 
     Value tables ``lbc_<field>_<side>``; tendencies ``lbc_<field>_<side>_t =
     -value / seconds`` (``da_transfer_xatowrftl_lbc``'s ``g_stuff_bdytend``
-    with a zero end perturbation)."""
+    with a zero end perturbation; :func:`lbc_end_tl` adds the end's share
+    under ``var4d_lbc``)."""
     mu = np.asarray(consts["mub2d"], dtype=np.float64) + base["mup"]
-    gmu = g["mup"]
     out = {}
     for f in fields:
-        if f == "u":
-            c = (g["u"] * _faces(mu, 1) + base["u"] * _faces(gmu, 1)) / consts["msfu"]
-        elif f == "v":
-            c = (g["v"] * _faces(mu, 0) + base["v"] * _faces(gmu, 0)) / consts["msfv"]
-        elif f == "mu":
-            c = gmu[None]
-        else:
-            s = _LBC_STATE[f]
-            c = g[s] * mu + base[s] * gmu
+        c = _couple(f, g, base, consts, mu)
         for side in _SIDES:
             v = np.ascontiguousarray(_side(c, side, width))
             out[f"lbc_{f}_{side}"] = v
             out[f"lbc_{f}_{side}_t"] = -v / seconds
+    return out
+
+
+def lbc_end_tl(g_end: dict, base_end: dict, consts: dict, fields, width: int, seconds: float) -> dict:
+    """The end of the window's share of WRFDA's TL tendency tables under
+    ``var4d_lbc`` (``da_transfer_xatowrftl_lbc.inc:63-266``): the end's TL
+    state ``g_end`` coupled about the end state ``base_end`` as
+    :func:`lbc_tl` couples the start (``g_couple``, the same forms), over
+    ``seconds`` (``g_stuff_bdytend``'s ``temp2 / interval_seconds``).  Only
+    the tendencies, ``lbc_<field>_<side>_t``; ``g_end["php"]`` is zero in
+    WRFDA (``g_ph = 0``), so phi's end is ``php_end * g_mu``.  Add it to
+    :func:`lbc_tl`'s tables."""
+    mu = np.asarray(consts["mub2d"], dtype=np.float64) + base_end["mup"]
+    out = {}
+    for f in fields:
+        c = _couple(f, g_end, base_end, consts, mu)
+        for side in _SIDES:
+            out[f"lbc_{f}_{side}_t"] = np.ascontiguousarray(_side(c, side, width)) / seconds
+    return out
+
+
+def lbc_end_ad(a: dict, base_end: dict, consts: dict, fields, width: int, seconds: float) -> dict:
+    """The adjoint of :func:`lbc_end_tl` (``da_transfer_xatowrftl_adj_lbc.inc``:
+    ``a_stuff_bdytend_new``, the tendency adjoints over ``seconds``, then
+    ``a_couple`` about the end state): ``{name: array}`` over ``mup`` and each
+    field's state array, the window's layout.  The table adjoints ``a`` are
+    read, not consumed: :func:`lbc_ad` takes the start's share of the same
+    tendency adjoints (``a_stuff_bdytend_new``'s are ``INTENT(IN)``)."""
+    mu = np.asarray(consts["mub2d"], dtype=np.float64) + base_end["mup"]
+    out = {"mup": np.zeros(mu.shape)}
+    for f in fields:
+        s = _LBC_STATE[f]
+        ac = np.zeros(mu[None].shape if f == "mu" else base_end[s].shape)
+        for side in _SIDES:
+            _side_ad(ac, np.asarray(a[f"lbc_{f}_{side}_t"], dtype=np.float64) / seconds, side, width)
+        _couple_ad(f, ac, base_end, consts, mu, out)
     return out
 
 
@@ -257,19 +335,7 @@ def lbc_ad(a: dict, base: dict, consts: dict, fields, width: int, seconds: float
             av = np.asarray(a[f"lbc_{f}_{side}"], dtype=np.float64)
             at = np.asarray(a[f"lbc_{f}_{side}_t"], dtype=np.float64)
             _side_ad(ac, av - at / seconds, side, width)
-        if f == "u":
-            ac = ac / consts["msfu"]
-            out["u"] = ac * _faces(mu, 1)
-            out["mup"] += _faces_ad(np.sum(ac * base["u"], axis=0), 1)
-        elif f == "v":
-            ac = ac / consts["msfv"]
-            out["v"] = ac * _faces(mu, 0)
-            out["mup"] += _faces_ad(np.sum(ac * base["v"], axis=0), 0)
-        elif f == "mu":
-            out["mup"] += ac[0]
-        else:
-            out[s] = ac * mu
-            out["mup"] += np.sum(ac * base[s], axis=0)
+        _couple_ad(f, ac, base, consts, mu, out)
     return out
 
 
@@ -350,6 +416,11 @@ class WindowModel:
     (:func:`lbc_tl`, the module docstring) and adds their adjoint;
     ``"fixed"`` leaves them unperturbed and drops their adjoint.
 
+    ``var4d_lbc`` (:meth:`set_lbc_end`, ``lbc="wrfda"`` only): the end of
+    the window's boundary in the control, coupled about the end-of-window
+    first guess (the module docstring); :meth:`tl` then takes ``g_end`` and
+    :meth:`ad` returns its adjoint under ``"end"``.
+
     ``checkpoint``: how the base is kept for the TL and AD (``"all"``,
     ``"slot"``, an int, or ``None`` for the window's own
     ``checkpoint_every``; the module docstring).
@@ -414,6 +485,7 @@ class WindowModel:
         if "qv" in self._lbc_fields and moisture != "advect":
             raise ValueError("the window has qv boundary tables but no g_qv (moisture is not 'advect')")
         self._lbc_base = None
+        self._lbc_end = None
         if getattr(window, "_checkpoints", None) is None:
             window.forward()
         self.base_diff = None
@@ -557,21 +629,73 @@ class WindowModel:
             self._lbc_base = (base, consts, width, seconds)
         return self._lbc_base
 
+    #: The end state's WRF names (``fg02``'s fields) -> the window's.
+    _END_FIELDS = {"U": "u", "V": "v", "T": "thp", "PH": "php", "MU": "mup", "QVAPOR": "qv"}
+
+    def set_lbc_end(self, fields: dict | None) -> None:
+        """``var4d_lbc``: the end-of-window state the end's boundary
+        perturbation is coupled about (WRFDA's ``fg02``, read once and held
+        for every outer loop: ``da_wrfvar_init2.inc:230-257``).  ``fields``
+        are WRF's names in Fortran ``(i, j[, k])`` (``U``, ``V``, ``T``,
+        ``PH``, ``MU`` and ``QVAPOR`` as the tables need; a
+        :class:`~woof.da.var.analysis.FirstGuess`'s ``fields``).  ``None``
+        turns ``var4d_lbc`` off."""
+        if fields is None:
+            self._lbc_end = None
+            return
+        if self.lbc != "wrfda":
+            raise ValueError(f"var4d_lbc perturbs the boundary tables at the window's end; lbc={self.lbc!r} "
+                             "does not perturb them (it needs lbc='wrfda' on a specified window)")
+        need = {"MU"} | {k for k, w in self._END_FIELDS.items()
+                         if any(_LBC_STATE[f] == w for f in self._lbc_fields)}
+        missing = sorted(need - set(fields))
+        if missing:
+            raise ValueError(f"the end-of-window state lacks {missing}")
+        base, _, _, _ = self._lbc_args()
+        end = {}
+        for k in sorted(need):
+            w = self._END_FIELDS[k]
+            a = to_window(np.asarray(fields[k], dtype=np.float64))
+            if a.shape != base[w].shape:
+                raise ValueError(f"the end-of-window {k} is {a.shape} (k, j, i), the window's {w} {base[w].shape}")
+            end[w] = a
+        self._lbc_end = end
+
+    @property
+    def var4d_lbc(self) -> bool:
+        """Whether the end of the window's boundary is in the control (:meth:`set_lbc_end`)."""
+        return self._lbc_end is not None
+
     def _lbc_state(self, g0: dict) -> dict:
         """The TL state :func:`lbc_tl` reads, from WRFDA's ``g_*`` (Fortran)."""
         names = {"u_2": "u", "v_2": "v", "t_2": "thp", "ph_2": "php", "mu_2": "mup", "qv": "qv"}
         return {w: to_window(np.asarray(g0[k], dtype=np.float64)) for k, w in names.items()
                 if k in g0 and (w == "mup" or any(_LBC_STATE[f] == w for f in self._lbc_fields))}
 
-    def boundary_increment(self, g0: dict) -> dict:
+    def boundary_increment(self, g0: dict, g_end: dict | None = None) -> dict:
         """WRFDA's boundary-table perturbation of the TL state ``g0``
         (:func:`lbc_tl`; host binary64, ``Window.params``' names): what
         ``da_transfer_xatowrf.inc:665-727`` adds to the tables after a
-        loop, for ``g0`` the loop's own increment.  Empty unless
+        loop, for ``g0`` the loop's own increment.  Under ``var4d_lbc``,
+        ``g_end`` (the end's TL state from the loop's own control) adds
+        :func:`lbc_end_tl` to the tendencies.  Empty unless
         ``lbc == "wrfda"``."""
         if self.lbc != "wrfda":
+            if g_end is not None:
+                raise ValueError("g_end: the window's tables are not perturbed (lbc is not 'wrfda')")
             return {}
-        return lbc_tl(self._lbc_state(g0), *self._lbc_args()[:2], self._lbc_fields, *self._lbc_args()[2:])
+        base, consts, width, seconds = self._lbc_args()
+        out = lbc_tl(self._lbc_state(g0), base, consts, self._lbc_fields, width, seconds)
+        if g_end is not None:
+            if self._lbc_end is None:
+                raise ValueError("g_end without var4d_lbc: set the end-of-window state first (set_lbc_end)")
+            ge = self._lbc_state(g_end)
+            if "phi" in self._lbc_fields:   # WRFDA's g_ph at the end is zero
+                ge["php"] = np.zeros(self._lbc_end["php"].shape)
+            end = lbc_end_tl(ge, self._lbc_end, consts, self._lbc_fields, width, seconds)
+            for n, v in end.items():
+                out[n] = out[n] + v
+        return out
 
     def add_boundary_increment(self, tables: dict) -> None:
         """Add ``tables`` (:meth:`boundary_increment`'s) to the window's
@@ -612,7 +736,11 @@ class WindowModel:
                              f"{self.sps * (nslots - 1)} steps; it has {self.window.nsteps}")
         return [n * self.sps for n in range(nslots)]
 
-    def tl(self, g0: dict, nslots: int) -> list:
+    def tl(self, g0: dict, nslots: int, g_end: dict | None = None) -> list:
+        """The TL over the slots from ``g0``; ``g_end`` (``var4d_lbc``) is
+        the end-of-window TL state the tendency tables run toward."""
+        if g_end is not None and self._lbc_end is None:
+            raise ValueError("g_end without var4d_lbc: set the end-of-window state first (set_lbc_end)")
         missing = [k for k in t4.TL_KEYS if k not in g0]
         if missing:
             raise ValueError(f"the TL state lacks {missing}")
@@ -623,7 +751,7 @@ class WindowModel:
         dx0["php"] = self._dev(to_window(g0["ph_2"]))
         if self.moisture == "advect":
             dx0["qv"] = self._dev(to_window(g0["qv"]))
-        for n, v in self.boundary_increment(g0).items():
+        for n, v in self.boundary_increment(g0, g_end).items():
             dx0[n] = self._dev(v)
         out = self.window.tl(dx0, save_at=states, partial=True)
         res = []
@@ -672,6 +800,10 @@ class WindowModel:
             names = {"u": "u_2", "v": "v_2", "thp": "t_2", "php": "ph_2", "mup": "mu_2", "qv": "qv"}
             for w, v in lbc_ad(at, base, consts, self._lbc_fields, width, seconds).items():
                 out[names[w]] = out[names[w]] + from_window(v)
+            if self._lbc_end is not None:   # var4d_lbc: the end's adjoint (g_end's keys; ph's is dropped:
+                # WRFDA's g_ph at the end is zero, da_transfer_xatowrftl_adj_lbc zeroes a_ph_2)
+                end = lbc_end_ad(at, self._lbc_end, consts, self._lbc_fields, width, seconds)
+                out["end"] = {names[w]: from_window(v) for w, v in end.items() if w != "php"}
         if qv is not None:
             out["qv"] = qv
         return out

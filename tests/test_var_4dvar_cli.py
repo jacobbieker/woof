@@ -3,8 +3,8 @@
 Breakage this prevents:
 
 - 3D-Var's (and FGAT's) defaults changing because the 4D-Var flags exist;
-- a WRFDA option that is not ported (``var4d_lbc``, ``jcdfi_use``,
-  ``multi_inc``), a window WRFDA refuses (``var4d_bin`` not dividing it, the
+- a WRFDA option that is not ported (``jcdfi_use``, ``multi_inc``),
+  ``--var4d-lbc`` without its end-of-window first guess or output directory, a window WRFDA refuses (``var4d_bin`` not dividing it, the
   time step not dividing the bin), a first guess off the window's start,
   outer loops (the door has no nonlinear model to rerun) or a device tier
   running instead of being refused by name, before any field is read;
@@ -92,7 +92,9 @@ def test_var4d_kwargs_from_the_flags(tmp_path):
 
 
 @pytest.mark.parametrize("extra, match", [
-    (("--4dvar", "--var4d-lbc"), "WRFDA's var4d_lbc is not ported"),
+    (("--4dvar", "--tl", "identity", "--var4d-lbc"), "--var4d-lbc needs --var4d-lbc-first-guess"),
+    (("--var4d-lbc",), "--var4d-lbc need --4dvar"),
+    (("--4dvar", "--tl", "identity", "--var4d-lbc-end", "wrfda"), "--var4d-lbc-end need --var4d-lbc"),
     (("--jcdfi-use",), "WRFDA's jcdfi_use is not ported"),
     (("--4dvar", "--multi-inc", "1"), "multi_inc"),
     (("--4dvar", "--multi-inc", "2"), "multi_inc"),
@@ -116,6 +118,29 @@ def test_door_refuses_by_name_before_reading_fields(tmp_path, capsys, extra, mat
     obs, fgs = _files(tmp_path)
     assert main(_argv(tmp_path, obs, fgs, *extra)) == 2
     assert match in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_var4d_lbc_kwargs_and_refusals(tmp_path, capsys):
+    from woof.var_cli import _var4d_kwargs
+
+    obs, fgs = _files(tmp_path)
+    lbc = ("--4dvar", "--tl", "identity", "--var4d-lbc", "--var4d-lbc-first-guess", str(fgs[-1]),
+           "--var4d-lbc-out", str(tmp_path / "lbc"))
+    kw, recipe = _var4d_kwargs(build_parser().parse_args(_argv(tmp_path, obs, fgs, *lbc)))
+    assert (kw["var4d"].lbc, kw["var4d"].lbc_first_guess) == (True, fgs[-1])
+    assert recipe["var4d_lbc"] == {"first_guess": fgs[-1].name, "end": "total", "wrfbdy": None}
+    kw, _ = _var4d_kwargs(build_parser().parse_args(_argv(tmp_path, obs, fgs, *lbc, "--var4d-lbc-end", "wrfda")))
+    assert kw["var4d"].lbc_end_increment == "wrfda"
+    # fg02 off the window's end, a missing --boundary, an existing output directory
+    off = (*lbc[:5], str(fgs[-2]), *lbc[6:])
+    assert main(_argv(tmp_path, obs, fgs, *off)) == 2
+    assert "not at the window's end" in capsys.readouterr().err
+    assert main(_argv(tmp_path, obs, fgs, *lbc, "--boundary", str(tmp_path / "nope"))) == 2
+    assert "--boundary" in capsys.readouterr().err
+    (tmp_path / "lbc").mkdir()
+    assert main(_argv(tmp_path, obs, fgs, *lbc)) == 2
+    assert "--var4d-lbc-out" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
 
 

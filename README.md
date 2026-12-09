@@ -2396,8 +2396,10 @@ Notes on the 1.1.7 sync:
   relinearises P3a's window TL/AD about the new run and recomputes every
   slot's innovations. `Jb` is measured from the first guess and the
   increments accumulate, as in `da_solve`. WRFDA's `var4d_bin` and
-  `time_step` rules are enforced, and `var4d_lbc`, `jcdfi_use` and
-  `multi_inc` are refused by name. On a dry OSSE, two outer loops lower
+  `time_step` rules are enforced. `var4d_lbc` puts the boundary at the
+  window's end into the control (`Jl`) and writes `ana02` and the updated
+  `wrfbdy_d01` (`da_update_bc`). `jcdfi_use` and `multi_inc` are refused by
+  name. On a dry OSSE, two outer loops lower
   the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
   checks. The window model perturbs the lateral boundary tables as WRFDA
   does with `var4d_lbc` off, and carries each loop's table increment to

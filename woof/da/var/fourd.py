@@ -26,6 +26,18 @@ WRFDA: the 4D.0 identity lane (L-id) is the gate for both.
 :class:`woof.da.var.window4d.WindowModel` is P3a's dry ``Window`` as the
 model (PR 4D.3).
 
+**The boundary at the window's end** (``var4d_lbc = .true.``, WRFDA
+4.8.1; ``lbc_end=``).  The control vector grows a second part, ``Jl``'s,
+the size of ``Jb``'s (``da_setup_cv.inc:84-92``): ``x6a = U_end v_l``, the
+same ``U`` about the end-of-window first guess ``fg02``
+(``da_transform_vtoy.inc:54-75``), is the end's analysis increment, which
+``da_transfer_xatowrftl_lbc`` transfers (:func:`xa_to_tl_lbc`) and the
+model couples into the boundary tables' tendencies; ``Jl = 0.5 v_l^T v_l``
+(``da_calculate_j.inc:214-220``, no ``jb_factor``), its gradient ``v_l``
+(``da_calculate_gradj.inc:217``).  :class:`FourDObsTerm` carries ``v_l`` as
+a block of its own after ``U``'s (``VarCost``'s ``control_size``), so the
+control vector is WRFDA's ``[jb | jl]``.
+
 The observations and innovations are FGAT's (:mod:`woof.da.var.fgat`):
 one file and one first guess per slot, ``plocal`` slot boundaries,
 each slot's innovations against its own first guess.  ``y`` is the slots'
@@ -52,7 +64,7 @@ from . import transfer4d as t4
 from .cost import XA_KEYS
 
 __all__ = ["FourDObsTerm", "IdentityModel", "TLModel", "Var4D", "check_var4d_bins", "pt_to_rho_lin",
-           "pt_to_rho_adj", "slot_jo_groups"]
+           "pt_to_rho_adj", "slot_jo_groups", "xa_to_tl_lbc", "xa_to_tl_lbc_adj", "LBC_END_INCREMENTS"]
 
 
 class TLModel(Protocol):
@@ -65,9 +77,14 @@ class TLModel(Protocol):
     ``ad(forcings) -> a_g0``
         the adjoint: ``forcings[n]`` is added at slot ``n``'s time while
         the adjoint runs from the last slot back to the start.
+
+    Under ``var4d_lbc`` ``tl`` also takes ``g_end`` (the end-of-window TL
+    state the boundary runs toward) and ``ad``'s result carries its
+    adjoint under ``"end"``; a model without boundaries (the identity)
+    ignores ``g_end`` and returns no ``"end"`` (a zero adjoint).
     """
 
-    def tl(self, g0: dict, nslots: int) -> list: ...
+    def tl(self, g0: dict, nslots: int, g_end: dict | None = None) -> list: ...
 
     def ad(self, forcings: Sequence) -> dict: ...
 
@@ -75,7 +92,8 @@ class TLModel(Protocol):
 class IdentityModel:
     """WRFPLUS's ``enable_identity``: ``M = I`` between every pair of slots."""
 
-    def tl(self, g0: dict, nslots: int) -> list:
+    def tl(self, g0: dict, nslots: int, g_end: dict | None = None) -> list:
+        # g_end: the identity has no boundary, so the end's perturbation moves nothing
         return [{k: np.array(v, dtype=np.float64) for k, v in g0.items()} for _ in range(nslots)]
 
     def ad(self, forcings: Sequence) -> dict:
@@ -111,6 +129,28 @@ class Var4D:
     ``base_rtol``: compare a :class:`~woof.da.var.window4d.WindowModel`'s
     base at each slot with that run's slot states in every outer loop after
     the first (``WindowModel.check_base``), refusing a mismatch.
+
+    ``lbc`` is WRFDA's ``var4d_lbc``: the boundary at the window's end in
+    the control (module docstring), about ``lbc_first_guess``, WRFDA's
+    ``fg02`` (a WRF file or :class:`~woof.da.var.analysis.FirstGuess` valid
+    at the window's end).  A :class:`~woof.da.var.window4d.WindowModel`
+    must perturb its tables (``lbc="wrfda"``); the identity has none, so
+    the end's control then only adds ``Jl``.  ``lbc_end_increment`` is what
+    the end-of-window analysis (``VarResult.lbc["wrf"]``, WRFDA's ``ana02``)
+    adds to ``fg02``:
+
+    - ``"total"`` (default, a correction): ``U_end`` of every loop's end
+      control (``cvt``), the end the boundary tables carry after the loops;
+    - ``"last"``: of the last loop's ``xhat`` only, the ``x6a`` that
+      ``da_solve.inc:1137-1150`` computes (with one loop the same as
+      ``"total"``);
+    - ``"wrfda"``: nothing, ``ana02`` is ``fg02``, as WRFDA 4.7.1 and 4.8.1
+      write it: ``da_solve.inc:1146`` restores ``grid%xa`` (the start's
+      increment) over that ``x6a`` before ``da_transfer_xatoanalysis``, and
+      ``da_update_firstguess`` (``.inc:136-142``) then stops on ``fg02``'s
+      date, which is not ``start_date``, after copying ``fg02`` to
+      ``ana02`` and before writing a field.  ``da_update_bc`` then runs the
+      boundary's tendency to ``fg02``.
     """
 
     model: TLModel = field(default_factory=IdentityModel)
@@ -120,6 +160,33 @@ class Var4D:
     var4d_bin: int | None = None
     time_step: int | None = None
     base_rtol: float | None = None
+    lbc: bool = False
+    lbc_first_guess: object = None
+    lbc_end_increment: str = "total"
+
+
+#: ``Var4D.lbc_end_increment``: every loop's end increment, the last loop's, or none (what WRFDA writes).
+LBC_END_INCREMENTS = ("total", "last", "wrfda")
+
+
+def xa_to_tl_lbc(xa: dict, xb: dict, grid: dict) -> dict:
+    """``da_transfer_xatowrftl_lbc.inc:63-266``: the end of the window's
+    increment ``x6a`` to its TL state about the end state (``fg02``'s
+    ``(xb, grid)``): :func:`~woof.da.var.transfer4d.xa_to_tl`'s ``g_qv``,
+    ``g_mu``, ``g_p`` (``dn``, WRFDA's), ``g_t`` and the A- to C-grid winds,
+    ``g_ph = 0`` (the hydrostatic ``g_ph`` is commented out there) and no
+    ``w``.  Keys ``u_2 v_2 t_2 mu_2 qv ph_2``."""
+    g = t4.xa_to_tl({k: xa[k] for k in ("u", "v", "t", "q", "psfc")}, xb, grid, press="wrfda", ph="zero")
+    return {k: g[k] for k in ("u_2", "v_2", "t_2", "mu_2", "qv", "ph_2")}
+
+
+def xa_to_tl_lbc_adj(a: dict, xb: dict, grid: dict) -> dict:
+    """The adjoint of :func:`xa_to_tl_lbc` (``da_transfer_xatowrftl_adj_lbc.inc``):
+    ``x6a``'s gradient (``u v t q psfc``) from the end's TL adjoint (missing keys
+    zero; ``ph_2``'s is dropped, as WRFDA zeroes ``a_ph_2``)."""
+    a = {k: a[k] for k in ("u_2", "v_2", "t_2", "mu_2", "qv") if k in a}
+    out = t4.xa_to_tl_adj(a, xb, grid, press="wrfda", ph="zero")
+    return {k: out[k] for k in ("u", "v", "t", "q", "psfc")}
 
 
 def _whole_seconds(name: str, value) -> int:
@@ -270,10 +337,21 @@ class FourDObsTerm:
     the read states; :func:`~woof.da.var.analysis.analyse` refuses what it
     can from the headers first (``analysis._var4d_refusals`` lists where
     each refusal lives).
+
+    ``lbc_end`` (``var4d_lbc``): ``(xb, grid, u)``, the end-of-window first
+    guess's pair and the ``U`` about it (``u.apply`` / ``u.adjoint``, a
+    :class:`~woof.da.var.cost.ReferenceU`); the term then has a control block
+    of ``u.cv_size`` (``Jl``'s, module docstring), read from ``x["var4d_lbc"]``
+    and returned under that key by :meth:`ad`.
     """
 
+    #: VarCost's control block: the key the block's part of the control travels under, and its term.
+    control_key = "var4d_lbc"
+    control_term = "jl"
+
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
-                 ph: str = "zero", libm: str = "correctly-rounded", lightning=None):
+                 ph: str = "zero", libm: str = "correctly-rounded", lightning=None,
+                 lbc_end: tuple | None = None):
         from . import fgat as fm
         from .obsop_wrfda import FlatObsTerm
 
@@ -310,6 +388,37 @@ class FourDObsTerm:
         self.err = cat("err", np.float64)
         self.mask = cat("mask", bool)
         self._groups = slot_jo_groups(self.terms, self.offsets)
+        self.lbc_end = lbc_end
+        if lbc_end is not None:
+            xbe, gride, ue = lbc_end
+            t4.check_supported(xbe, gride)
+            if xbe["t"].shape != xb0["t"].shape:
+                raise ValueError(f"the end-of-window first guess is on {xbe['t'].shape}, the start on "
+                                 f"{xb0['t'].shape}")
+
+    @property
+    def control_size(self) -> int:
+        """``Jl``'s block (``be%cv%size_jl``): ``U``'s size under ``var4d_lbc``, else none."""
+        return 0 if self.lbc_end is None else int(self.lbc_end[2].cv_size)
+
+    def jp(self, v) -> float:
+        """``j % jl = 0.5 * da_dot_cv(cv_xhat_jl, cv_xhat_jl)`` (da_calculate_j.inc:220)."""
+        v = np.asarray(v, dtype=np.float64)
+        return 0.5 * float(np.dot(v, v))
+
+    def jp_grad(self, v):
+        """``grad_jl = cv(jl_start:jl_end)`` (da_calculate_gradj.inc:217)."""
+        return np.array(v, dtype=np.float64)
+
+    def end_increment(self, v) -> dict:
+        """``x6a``: the end of the window's increment from ``Jl``'s control ``v``
+        (``da_transform_vtox`` about ``fg02``)."""
+        return self.lbc_end[2].apply(np.asarray(v, dtype=np.float64))["xa"]
+
+    def end_tl(self, v) -> dict:
+        """The end's TL state from ``Jl``'s control ``v``: :func:`xa_to_tl_lbc` of :meth:`end_increment`."""
+        xbe, gride, _ = self.lbc_end
+        return xa_to_tl_lbc(self.end_increment(v), xbe, gride)
 
     def jo_split(self):
         return self._groups
@@ -318,7 +427,12 @@ class FourDObsTerm:
         xb0, grid0 = self.start
         x0 = {k: _host64(x[k]) for k in ("u", "v", "t", "q", "psfc")}
         g0 = t4.xa_to_tl(x0, xb0, grid0, press=self.press, ph=self.ph)
-        gs = self.model.tl(g0, self.nslots)
+        if self.lbc_end is None:
+            gs = self.model.tl(g0, self.nslots)
+        else:
+            v = x.get(self.control_key)
+            v = np.zeros(self.control_size) if v is None else _host64(v)
+            gs = self.model.tl(g0, self.nslots, g_end=self.end_tl(v))
         out = np.zeros(self.size, dtype=np.float64)
         for n in range(self.nslots - 1, -1, -1):  # WRFDA's slot loop, last to first
             xb, grid = self.slots[n]
@@ -339,7 +453,8 @@ class FourDObsTerm:
             a = pt_to_rho_adj(a, xb)
             del a["rho"]
             forcings[n] = t4.tl_to_xa_adj(a, xb, grid)
-        a0 = self.model.ad(forcings)
+        a0 = dict(self.model.ad(forcings))
+        a_end = a0.pop("end", None)
         xb0, grid0 = self.start
         ax = t4.xa_to_tl_adj(a0, xb0, grid0, press=self.press, ph=self.ph)
         nx, ny, nz = xb0["t"].shape
@@ -347,4 +462,13 @@ class FourDObsTerm:
         out["p"] = np.zeros((nx, ny, nz))
         out["rho"] = np.zeros((nx, ny, nz))
         assert set(out) == set(XA_KEYS)
+        if self.lbc_end is not None:   # da_transform_vtoy_adj.inc:180-200
+            xbe, gride, ue = self.lbc_end
+            if a_end is None:   # a model without boundaries: the end moves nothing
+                out[self.control_key] = np.zeros(self.control_size)
+            else:
+                a6 = xa_to_tl_lbc_adj(a_end, xbe, gride)
+                a6["p"] = np.zeros((nx, ny, nz))
+                a6["rho"] = np.zeros((nx, ny, nz))
+                out[self.control_key] = np.asarray(ue.adjoint(a6)["cv"], dtype=np.float64)
         return out
