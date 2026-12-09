@@ -74,14 +74,19 @@ def read_background(path: str | Path, *, pressure_base: str | Path | None = None
 
 
 def read_analysis_increment(path: str | Path, variables: Iterable[str] = vc.ANALYSIS_VARIABLES) -> dict[str, np.ndarray]:
-    """An increment written by MPAS-JEDI (or :func:`write_analysis_increment`), by JEDI name."""
+    """An increment written by MPAS-JEDI (or :func:`write_analysis_increment`), by JEDI name.
+
+    A variable the file lacks is left out (the update treats it as zero); a file with none of
+    ``variables`` is refused."""
 
     variables = list(variables)
     unknown = [v for v in variables if v not in MPAS_IO_NAMES]
     if unknown:
         raise IncrementIORefusal(f"no MPAS io name is known for {unknown}")
-    raw = read_fields(path, [MPAS_IO_NAMES[v] for v in variables])
-    return {v: raw[MPAS_IO_NAMES[v]] for v in variables}
+    raw = read_fields(path, [], optional=[MPAS_IO_NAMES[v] for v in variables])
+    if not raw:
+        raise IncrementIORefusal(f"{Path(path).name} carries none of {[MPAS_IO_NAMES[v] for v in variables]}")
+    return {v: raw[MPAS_IO_NAMES[v]] for v in variables if MPAS_IO_NAMES[v] in raw}
 
 
 def write_analysis_increment(path: str | Path, dx: Mapping[str, np.ndarray], *, n_edges: int | None = None) -> None:
@@ -155,6 +160,8 @@ def update_files(geom: HexVarGeometry, background: str | Path, increment: str | 
                  pressure_base: str | Path | None = None) -> dict[str, Any]:
     """Background file + MPAS-JEDI-form increment file -> analysis file (+ bundle increment.nc)."""
 
+    if Path(analysis_out).resolve() == Path(background).resolve():
+        raise IncrementIORefusal("the analysis would overwrite its background; write it to another path")
     bg = read_background(background, pressure_base=pressure_base)
     dx = read_analysis_increment(increment)
     fields = vc.add_increment(geom, bg, dx, mode=mode)

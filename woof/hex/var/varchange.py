@@ -151,6 +151,10 @@ class Control2Analysis:
         _mode(self.mode)
         if (PSI in self.control_variables) != (CHI in self.control_variables):
             raise VarChangeRefusal("stream function and velocity potential are controlled together or not at all")
+        if RH in self.control_variables and SH in self.control_variables:
+            raise VarChangeRefusal("relative humidity and specific humidity both control the analysis humidity")
+        if PSI in self.control_variables and (UZ in self.control_variables or UM in self.control_variables):
+            raise VarChangeRefusal("psi/chi and the cell winds both control the analysis winds")
         if RH in self.control_variables:
             if self.first_guess is None or T not in self.first_guess or P not in self.first_guess:
                 raise VarChangeRefusal("relative humidity control needs the first guess air_temperature and "
@@ -445,12 +449,18 @@ def add_increment(geom: HexVarGeometry, background: Mapping[str, np.ndarray], dx
     dqv = q_to_w_tl(dsh, traj[SH])
     dp, drho, dth = a2m.balance.tl(dt, dqv, dps)
     out: dict[str, np.ndarray] = {}
+    if mode == "exact":
+        def add(b: np.ndarray, d: np.ndarray) -> np.ndarray:
+            return b + d
+    else:   # keep the background's bits (-0.0 included) where the increment is zero
+        def add(b: np.ndarray, d: np.ndarray) -> np.ndarray:
+            return np.where(d == 0.0, b, b + d)
     p = traj[P] + dp
-    out["rho"] = bg["rho"] + drho
-    out["theta"] = bg["theta"] + dth
-    out["surface_pressure"] = bg["surface_pressure"] + dps
-    out["uReconstructZonal"] = bg["uReconstructZonal"] + du
-    out["uReconstructMeridional"] = bg["uReconstructMeridional"] + dv
+    out["rho"] = add(bg["rho"], drho)
+    out["theta"] = add(bg["theta"], dth)
+    out["surface_pressure"] = add(bg["surface_pressure"], dps)
+    out["uReconstructZonal"] = add(bg["uReconstructZonal"], du)
+    out["uReconstructMeridional"] = add(bg["uReconstructMeridional"], dv)
     sh = np.maximum(0.0, traj[SH] + dsh)
     if mode == "exact":
         for name in HYDROMETEORS:
@@ -460,8 +470,8 @@ def add_increment(geom: HexVarGeometry, background: Mapping[str, np.ndarray], dx
         out["pressure_p"] = p - bg["pressure_base"]
     else:
         out["qv"] = np.where(dsh == 0.0, bg["qv"], q_to_w(sh))
-        out["pressure_p"] = bg["pressure_p"] + dp
-    out["u"] = bg["u"] + uv_cell_to_edges(geom, du, dv)
+        out["pressure_p"] = add(bg["pressure_p"], dp)
+    out["u"] = add(bg["u"], uv_cell_to_edges(geom, du, dv))
     return out
 
 

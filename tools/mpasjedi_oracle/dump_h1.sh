@@ -31,8 +31,11 @@ run mpasjedi_variational.x 3dvar_bumpcov_inc
 mkdir -p "$OUT/states"
 cp "$T"/Data/states/mpas.h1_* "$OUT/states/"
 docker run --rm -u "$(id -u):$(id -g)" -v "$OUT":/d -w /d "$IMAGE" bash -c '
+  set -eo pipefail
   for f in $(find states -type f | sort); do
-    h=$(ncdump $f | grep -v "^[[:space:]]*:file_id\|^[[:space:]]*:history\|^netcdf" | sha256sum | cut -d" " -f1)
+    ncdump $f > /tmp/dump.cdl || { echo "ncdump failed on $f" >&2; exit 1; }
+    h=$(grep -v "^[[:space:]]*:file_id\|^[[:space:]]*:history\|^netcdf" /tmp/dump.cdl | sha256sum | cut -d" " -f1)
     echo "$h  $f"
-  done > manifest.sha256'
+  done > manifest.sha256.partial
+  mv manifest.sha256.partial manifest.sha256'
 wc -l "$OUT/manifest.sha256"

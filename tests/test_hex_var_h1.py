@@ -296,3 +296,31 @@ def test_oracle_add_incr(x1):
     dm = a2m.tl(dx)
     ym = {k: rng.standard_normal(v.shape) for k, v in dm.items()}
     assert _dot_ok(_dot(dm, ym), _dot(dx, a2m.ad(ym))) < DOT_TOL
+
+
+def test_review_contracts(tmp_path, geom, background):
+    """Overlapping controls are refused; partial increments round-trip; the background is never
+    overwritten in place; a -0.0 background survives a zero increment; planar winds are x/y."""
+
+    fg = {vc.T: np.full((geom.n_cells, NLEV), 280.0), vc.P: np.full((geom.n_cells, NLEV), 8e4)}
+    with pytest.raises(vc.VarChangeRefusal):
+        vc.Control2Analysis(geom, (vc.SH, vc.RH), first_guess=fg)
+    with pytest.raises(vc.VarChangeRefusal):
+        vc.Control2Analysis(geom, (vc.PSI, vc.CHI, vc.UZ))
+
+    bg = dict(background)
+    bg["uReconstructZonal"] = bg["uReconstructZonal"].copy()
+    bg["uReconstructZonal"][0, 0] = -0.0
+    bg_path = tmp_path / "bg.nc"
+    _write_background(bg_path, geom, bg)
+    dt = {vc.T: np.random.default_rng(11).standard_normal((geom.n_cells, NLEV))}
+    io.write_analysis_increment(tmp_path / "dt.nc", dt)
+    assert set(io.read_analysis_increment(tmp_path / "dt.nc")) == {vc.T}
+    receipt = io.update_files(geom, bg_path, tmp_path / "dt.nc", tmp_path / "an.nc")
+    assert "uReconstructZonal" not in receipt["rewritten"] and "theta" in receipt["rewritten"]
+    with pytest.raises(io.IncrementIORefusal):
+        io.update_files(geom, bg_path, tmp_path / "dt.nc", bg_path)
+
+    planar = HexVarGeometry(arrays=geom.arrays, on_a_sphere=False)
+    east, north = pc._east_north(planar)
+    assert np.array_equal(east[:, 0], np.ones(geom.n_cells)) and np.array_equal(north[:, 1], np.ones(geom.n_cells))

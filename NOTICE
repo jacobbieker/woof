@@ -3130,8 +3130,8 @@ woof/hex/var (geometry.py, psichi.py, varchange.py) ports MPAS-JEDI 4.0.1
 (github.com/JCSDA/mpas-jedi, tag 4.0.1, commit 7047ef5): the Control2Analysis
 linear variable change (mpasjedi_linvarcha_c2a_mod.F90) and the increment
 update add_incr (mpas_state_mod.F90), (C) Copyright 2017-2023 UCAR, licensed
-under the Apache License, Version 2.0. The full text and attribution are at
-licenses/LICENSE-MPAS-JEDI-Apache-2.0.txt. The helpers it calls
+under the Apache License, Version 2.0, whose full text is this distribution's
+LICENSE file; the attribution is at licenses/LICENSE-MPAS-JEDI-Apache-2.0.txt. The helpers it calls
 (mpas2ufo_vars_mod.F90, mpas4da_mod.F90) and the MPAS-Model operators ported
 alongside them carry the MPAS BSD licence in
 licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is a modified derivative, not the

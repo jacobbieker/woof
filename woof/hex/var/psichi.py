@@ -209,6 +209,9 @@ def psichi_to_uv_ad(geom: HexVarGeometry, u: np.ndarray, v: np.ndarray) -> tuple
 # ---------------------------------------------------------------------------------------------
 def _east_north(geom: HexVarGeometry) -> tuple[np.ndarray, np.ndarray]:
     lat, lon = geom["latCell"], geom["lonCell"]
+    if not geom.on_a_sphere:      # a planar mesh's reconstructed winds are Cartesian x and y
+        ones, zeros = np.ones_like(lat), np.zeros_like(lat)
+        return np.stack([ones, zeros, zeros], axis=1), np.stack([zeros, ones, zeros], axis=1)
     east = np.stack([-np.sin(lon), np.cos(lon), np.zeros_like(lon)], axis=1)
     north = np.stack([-np.cos(lon) * np.sin(lat), -np.sin(lon) * np.sin(lat), np.cos(lat)], axis=1)
 

@@ -329,8 +329,10 @@ class HexVarGeometry:
         if zgrid is None and "zgrid" in arrays:
             zgrid = arrays["zgrid"]
         masks = {name: arrays[name] for name in ("bdyMaskCell", "bdyMaskEdge", "bdyMaskVertex") if name in arrays}
-        return cls.from_arrays(arrays, one_based=False, zgrid=zgrid, is_regional=regional, bdy_mask=masks,
-                               source="woof.hex.mesh.Mesh")
+        attrs = getattr(mesh, "attrs", None) or {}
+        on_sphere = str(attrs.get("on_a_sphere", "YES")).strip().upper() in ("YES", "TRUE", "T", "1")
+        return cls.from_arrays(arrays, one_based=False, zgrid=zgrid, on_a_sphere=on_sphere, is_regional=regional,
+                               bdy_mask=masks, source="woof.hex.mesh.Mesh")
 
     @classmethod
     def from_mpas_file(cls, path: str | Path, *, vertical: str | Path | None = None,
