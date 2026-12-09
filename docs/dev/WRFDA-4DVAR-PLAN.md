@@ -887,4 +887,38 @@ how to drive them are in `/mnt/NVME2/woof-work/scratch/wrfda/README-481-4dvar.md
   `da_transform_vptox.inc:38` (`da_add_flow_dependence_vp`). `use_4denvar` (time-binned
   ensemble) is read only in the non-var4d branch (`da_transform_vtoy.inc:185,207`).
 
-Gate numbers at 4.8.1: FGAT and L-id are in; L1 and L0 are pending (they run on pb).
+Gate numbers (pb, 2026-12-08). WRFDA 4.8.1 lanes (4.7.1 in brackets), J0 / |grad J0| / final J /
+iterations:
+
+| lane | WRFDA 4.8.1 | WRFDA 4.7.1 |
+|---|---|---|
+| L-id | 57214.72 / - / 37704.34 / 31 | 57252.46 / - / 37726.00 / 31 |
+| L1 loop 1 | 60436.54 / 2003.54 / 35679.34 / 35 | 60415.39 / 2001.77 / 35678.27 / 35 |
+| L1 loop 2 | 43995.66 / 1187.60 / 39095.27 / 35 | 43973.14 / 1186.21 / 39078.59 / 35 |
+| L0 | 57214.72 / 1646.63 / 35855.61 / 34 | 57252.46 / 1693.06 / 35871.25 / 35 |
+| FGAT | 57277.33 / 1605.45 / 37598.32 / 31 | 57243.18 / 1605.39 / 37587.53 / 31 |
+
+woof (`wrf_481`) against them, relative J0 / |grad J0| / final J:
+
+- L1 against 4.8.1: loop 1 2.2e-4 / 1.2e-3 / 1.0e-3, loop 2 8.9e-4 / 7.2e-3 / 2.8e-4, 35/35
+  iterations, increments >= 0.99949.
+- L1 against 4.7.1: loop 1 5.7e-4 / 2.1e-3 / 1.0e-3, loop 2 3.8e-4 / 6.0e-3 / 1.4e-4.
+- L0 against 4.8.1: 4.5e-3 / 7.2e-2 / 2.8e-3, 40 against 34 iterations, increments 0.992-0.997
+  (QVAPOR 0.943), as close as 4.7.1's. The final J is looser than 4.7.1's 4.5e-4 because it carries
+  the J0 gap of woof's full-physics slots against WRF 4.8.1's.
+- FGAT: every GV5 check passes against both, with the same tolerances.
+
+The tolerances in tests/test_var_outer4d.py are per oracle; 4.8.1 is the default lane.
+
+**Open item A0-J0gap.** The 4.8.1 L0 bounds (J0 1e-2, |grad J0| 1.5e-1, final J 6e-3) are wide
+because of a J0 gap that is not root-caused. The gap is between woof's full-physics nonlinear
+slots and WRF 4.8.1's on the V3 testdata: J0 differs by 4.5e-3. From 4.7.1 to 4.8.1, WRF's J0
+moves -38 while woof's moves +15.
+
+Checked so far:
+- On these inputs woof's YSU and solar already run their wrf_480 engine defaults, which match
+  WRFPLUS 4.8.1's YSU entrainment cap.
+- The other 4.8.1 physics diffs in the lane are driver plumbing and sfclayrev's `kim_tofd`
+  option, which is off.
+
+Tighten the bounds when this is resolved.

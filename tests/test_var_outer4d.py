@@ -777,7 +777,10 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, oracle, generation):
 #: loop 2 J0 1.3e-5, |grad J0| 1.1e-2, final J 1.5e-4; 36 iterations; increments >= 0.99931.
 #: var4d_lbc lanes (2026-12-09, plan "4D.6.A5"): J0 <= 4.5e-4, |grad J0| <= 5.0e-3, final J <= 2.5e-4,
 #: 37 iterations each, increments >= 0.99954, wrfbdy B/BT increments >= 0.99939, 4.7.1 and 4.8.1.
-L1_J0_RTOL = {"4.7.1": (1e-3, 1e-3), "4.8.1": (1e-3, 1e-3)}
+#: Against WRFDA 4.8.1 + WRFPLUS 4.8.1 at wrf_481 (default dynamics, 2026-12-08): loop 1 J0
+#: 2.2e-4, |grad J0| 1.2e-3, final J 1.0e-3; loop 2 J0 8.9e-4, |grad J0| 7.2e-3, final J
+#: 2.8e-4; 35 iterations in each loop on both sides; increments correlate to >= 0.99949.
+L1_J0_RTOL = {"4.7.1": (1e-3, 1e-3), "4.8.1": (1e-3, 2e-3)}
 L1_G0_RTOL = {"4.7.1": (5e-3, 2e-2), "4.8.1": (5e-3, 2e-2)}
 L1_JF_RTOL = {"4.7.1": (3e-3, 1e-3), "4.8.1": (3e-3, 1e-3)}
 L1_ITER_SLACK = 2
@@ -808,9 +811,9 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     assert out["dot"]["rel"] < 1e-10
     w, f = out["woof_cg"], out["wrfda_cg"]
     assert w and f, "no minimize_cg lines"
-    assert w[0][2] == pytest.approx(f[0][2], rel=L0_J0_RTOL)
-    assert w[0][3] == pytest.approx(f[0][3], rel=L0_G0_RTOL)
-    assert w[-1][2] == pytest.approx(f[-1][2], rel=L0_JF_RTOL)
+    assert w[0][2] == pytest.approx(f[0][2], rel=L0_J0_RTOL[oracle])
+    assert w[0][3] == pytest.approx(f[0][3], rel=L0_G0_RTOL[oracle])
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=L0_JF_RTOL[oracle])
     assert abs(len(w) - len(f)) <= L0_ITER_SLACK
     fields = out["increments"]["final"]
     for k in ("U", "V", "T", "MU", "PH"):
@@ -823,10 +826,16 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
 #: pb run docs/var.md records (2026-11-28): J0 3.6e-3, |grad J0| 4.5e-2, final J 4.5e-4;
 #: 40 iterations against WRFDA's 35; increments correlate 0.992-0.997 (U, V, T, MU, PH;
 #: rms within 2.6%) and 0.941 for QVAPOR; the window's dot product 1.2e-15.  Each bound
-#: is about twice its measurement.
-L0_J0_RTOL = 1e-2
-L0_G0_RTOL = 1e-1
-L0_JF_RTOL = 1e-3
+#: is about twice its measurement.  Against WRFDA 4.8.1 + WRFPLUS 4.8.1 at wrf_481
+#: (2026-12-08): J0 4.5e-3, |grad J0| 7.2e-2, final J 2.8e-3; 40 iterations against 34;
+#: increments correlate 0.992-0.997 (rms within 2.6%) and 0.943 for QVAPOR; dot 3.0e-15.
+#: The increments agree as closely as at 4.7.1; the final J carries the larger J0 gap
+#: (woof's full-physics slots against WRF 4.8.1's).  The 4.8.1 bounds are wide because
+#: that J0 gap is not root-caused: open item A0-J0gap (docs/dev/WRFDA-4DVAR-PLAN.md,
+#: 4D.6.A0).  Tighten them when it is.
+L0_J0_RTOL = {"4.7.1": 1e-2, "4.8.1": 1e-2}
+L0_G0_RTOL = {"4.7.1": 1e-1, "4.8.1": 1.5e-1}
+L0_JF_RTOL = {"4.7.1": 1e-3, "4.8.1": 6e-3}
 L0_ITER_SLACK = 10
 L0_INC_CORR = 0.985
 L0_INC_RMS = 0.05

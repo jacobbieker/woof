@@ -534,7 +534,21 @@ Tests:
   woof's nonlinear and TL/AD model, because WRFPLUS's trajectory cannot be
   read out of this WRFDA build (`trajectory_io = .false.` is broken). So
   the two sides run two models from one start, and agreement is a
-  tolerance, not word for word. Two loops on pb (2026-11-28):
+  tolerance, not word for word. Two loops on pb against WRFDA 4.8.1 +
+  WRFPLUS 4.8.1 at `wrf_481` (2026-12-08), the gate of record:
+
+  | | loop 1 | loop 2 |
+  |---|---|---|
+  | `J0` (woof / WRFDA) | 60449.86 / 60436.54 (2.2e-4) | 43956.49 / 43995.66 (8.9e-4) |
+  | `|grad J0|` | 2005.96 / 2003.54 (1.2e-3) | 1179.10 / 1187.60 (7.2e-3) |
+  | final `J` | 35715.10 / 35679.43 (1.0e-3) | 39084.20 / 39095.28 (2.8e-4) |
+  | iterations | 35 / 35 | 35 / 35 |
+  | increment correlation (U V T QVAPOR MU PH) | >= 0.99949 | >= 0.99964 |
+
+  woof's side depends only on the inputs and the generation, so it is the
+  same run against either oracle. Against WRFDA 4.7.1 at `wrf_481`, loop 1
+  is 5.7e-4 / 2.1e-3 / 1.0e-3 off and loop 2 is 3.8e-4 / 6.0e-3 / 1.4e-4 off
+  (J0 / |grad J0| / final J). At `wrf_471` against 4.7.1 (2026-11-28):
 
   | | loop 1 | loop 2 |
   |---|---|---|
@@ -569,7 +583,21 @@ Tests:
   The window linearises about woof's own full-physics forecast of the
   lane, taken every step (`Window.forward(trajectory=...)`). The slots are
   that forecast, so the innovations are woof's physics against WRF's, and
-  agreement is a tolerance. One run on pb (2026-11-28):
+  agreement is a tolerance. Against WRFDA 4.8.1 + WRFPLUS 4.8.1 at
+  `wrf_481` (2026-12-08), the gate of record:
+
+  | | woof / WRFDA (relative) |
+  |---|---|
+  | `J0` | 57470.44 / 57214.72 (4.5e-3) |
+  | `|grad J0|` | 1765.69 / 1646.63 (7.2e-2) |
+  | final `J` | 35947.80 / 35848.65 (2.8e-3) |
+  | iterations | 40 / 34 |
+  | increment correlation | U 0.9973, V 0.9975, T 0.9946, MU 0.9931, PH 0.9924, QVAPOR 0.943 |
+  | increment rms ratio | within 2.6% |
+
+  The increments agree as closely as at 4.7.1. The final `J` is looser
+  because it carries the larger `J0` gap between woof's full-physics slots
+  and WRF 4.8.1's. At `wrf_471` against 4.7.1 (2026-11-28):
 
   | | woof / WRFDA (relative) |
   |---|---|
