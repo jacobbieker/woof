@@ -22,7 +22,7 @@ releases and is kept as upstream wrote it.
   Each inner iteration is 5.5 times cheaper on a 99x99x256 synthetic grid
   thinned by 3. WRFDA's id-matching and `da_bilin` missing-variable quirks
   are corrected by default (exact mode keeps them). `max_ext_its > 1`,
-  radiances, lightning and the hybrid stay refused with it.
+  radiances, lightning, `var4d_lbc` and the hybrid stay refused with it.
 
 - `woof var --4denvar` takes WRFDA lightning (`--fgat-lightning-obs`, one
   file per slot): each slot's lightning sees that slot's increment, as in

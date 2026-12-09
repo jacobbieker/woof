@@ -601,6 +601,8 @@ def _multi_inc_kwargs(args) -> dict:
         raise ValueError(f"--multi-inc {stage} with the hybrid (--ensemble-member/--ep-dir) is not ported")
     if args.lightning_obs or args.fgat_lightning_obs:
         raise ValueError(f"--multi-inc {stage} with lightning (--lightning-obs/--fgat-lightning-obs) is not ported")
+    if args.var4d_lbc:
+        raise ValueError(f"--multi-inc {stage} with --var4d-lbc is not ported (fg02 on each stage's grid)")
     return {"multi_inc": stage, "omb_dir": args.omb_dir}
 
 

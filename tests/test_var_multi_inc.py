@@ -302,6 +302,10 @@ def test_analyse_refusals(tmp_path):
         analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, radiances=[object()])
     with pytest.raises(NotImplementedError, match="lightning"):
         analyse(None, "ob", "fg", multi_inc=1, omb_dir=tmp_path, lightning="ob.lightning")
+    from types import SimpleNamespace
+
+    with pytest.raises(NotImplementedError, match="var4d_lbc"):
+        analyse(None, "ob", "fg", multi_inc=2, omb_dir=tmp_path, fgat=["fg"], var4d=SimpleNamespace(lbc=True))
 
 
 # --------------------------------------------------------------------------- against WRFDA's tools

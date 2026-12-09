@@ -744,6 +744,7 @@ against WRFDA.
   - Radiances (WRFDA writes them to their own per-sensor files).
   - The hybrid, and `xb_override`.
   - Lightning (WRFDA writes its pseudo-observations to `gts_omb.NNN.lightning`; not ported).
+  - `var4d_lbc` (`--var4d-lbc`): the driver regrids `fg02` to each stage's grid; not ported.
   - Observation types the files do not cover (radar, rain, lightning, ...).
   - A missing file for a type that has reports in a slot.
   - A grid the thinning rule refuses.

@@ -589,7 +589,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if var4d is not None and fgat is None:
         raise ValueError("var4d needs the trajectory: fgat=[fg01, ..., fgNN] at the slot times")
     _multi_inc_refusals(multi_inc, omb_dir, max_ext_its=max_ext_its, radiances=radiances, ensemble=ensemble,
-                        hybrid=hybrid, xb_override=xb_override, lightning=lightning)
+                        hybrid=hybrid, xb_override=xb_override, lightning=lightning,
+                        var4d=var4d)
     if fgat is not None:   # every FGAT refusal, before anything is read
         _fgat_refusals(obs, fgat, first_guess, window_minutes=window_minutes, time_window=time_window,
                        max_ext_its=max_ext_its, radiances=radiances, xb_override=xb_override,
@@ -1113,7 +1114,7 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
 
 
 def _multi_inc_refusals(multi_inc, omb_dir, *, max_ext_its, radiances, ensemble, hybrid, xb_override,
-                        lightning=None) -> None:
+                        lightning=None, var4d=None) -> None:
     """What ``multi_inc`` refuses, before anything is read."""
     if multi_inc not in (0, 1, 2):
         raise ValueError(f"multi_inc must be 0, 1 or 2, not {multi_inc!r}")
@@ -1135,6 +1136,9 @@ def _multi_inc_refusals(multi_inc, omb_dir, *, max_ext_its, radiances, ensemble,
         raise NotImplementedError("multi_inc with xb_override is not supported")
     if lightning is not None:
         raise NotImplementedError("multi_inc with lightning is not ported (WRFDA's gts_omb.NNN.lightning records)")
+    if var4d is not None and getattr(var4d, "lbc", False):
+        raise NotImplementedError("multi_inc with var4d_lbc is not ported (the driver's regridding of fg02 to each "
+                                  "stage's grid)")
 
 
 def _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, *, window_minutes, time_window, landuse_table,
