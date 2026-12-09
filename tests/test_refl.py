@@ -368,6 +368,11 @@ def test_refl_stash_has_no_trajectory_or_restart_reader():
         # The field is discarded, never read back into the model.  (Kept:
         # this fork keeps the local data assimilation upstream removed.)
         "woof/da/spread_vts.py",
+        # The 4D-Var nonlinear model (woof var --4dvar --nl-model forecast)
+        # consumes only to CLEAR as well: it keeps WRF's history-step flag so
+        # the trajectory steps as the forecast does, but writes no wrfout,
+        # so it discards each due frame.
+        "woof/da/var/nlmodel4d.py",
         # The hex column-batch seam (6e333822e, phase two of the mpas
         # seam: WRF's history-step diagflag).  On a due step it consumes
         # the handoff inside the same transaction that builds the step

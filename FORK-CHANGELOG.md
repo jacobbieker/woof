@@ -45,6 +45,18 @@ releases and is kept as upstream wrote it.
   read lightning per slot): `J0` and the final `J` to 5e-16, every qc flag,
   and the increments to the 3D-Var gate's tolerances (docs/var.md, "Lightning").
 
+- `woof var --4dvar` runs WRFDA's 4D-Var from the command line: with
+  `--boundary wrfbdy_d01 --namelist namelist.input` and one observation file
+  per slot, woof's own forecast of the window (the namelist's full physics,
+  WRFDA's `da_nl_model`) gives the trajectory and every slot's first guess,
+  P3a's binary64 window with WRFPLUS physics is the TL/AD (`--tl window`,
+  the default; `--tl identity` stays), and `--max-ext-its N` reruns the
+  forecast from each loop's analysis with the boundary increments. New
+  flags `--trajectory forecast|fgat`, `--nl-model forecast|window` (the
+  window's own run, for WRFDA's adiabatic lane), `--scheme`, `--work`,
+  `--wrfvar-output`; `--ntmax` takes one count per loop; each loop's `J` is
+  in `notes.var.var4d.outer_loops`. Host or CUDA; Metal is refused.
+
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

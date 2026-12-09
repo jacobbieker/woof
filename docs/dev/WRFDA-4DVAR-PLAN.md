@@ -603,3 +603,79 @@ observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the m
   identical to 4.8.1's): `J0` 63236.07 vs 63209.74 (4.2e-4), final `J` 38486.68 vs 38446.60 (1.0e-3),
   35 iterations each, within the L1 lane's tolerances (CUDA on pb). Open: the same gate on a patched
   4.8.1 4D-Var build.
+
+## 4D.6.A4: 4D-Var on the CLI (2026-12-08)
+
+`woof var --4dvar` now runs the real TL/AD and WRFDA's outer loops
+(docs/var.md, "On the CLI").
+
+- **Nonlinear model** (`woof.da.var.nlmodel4d.ForecastModel`, WRFDA's
+  `da_nl_model`, `da_nl_model.inc`; called from `da_solve.inc` per loop).
+  It is woof's own forecast of the window, prepared as `woof run` prepares
+  a real.exe handoff: the first guess (or the previous loop's analysis) as
+  `wrfinput_d01`, the given `wrfbdy_d01` and WRFDA's `namelist.input` with
+  `&wrfvar*` and `&perturbation` dropped. Every step is handed to
+  `Window.forward(trajectory=)`; every `var4d_bin` step gives a slot's
+  first guess.
+- **Boundary increments.** Each loop's `FirstGuess.lbc_increment` (the
+  window's table names) is added to the forecast's first boundary
+  interval for every later loop, as `da_solve.inc:857-918` (4.7.1) copies
+  the analysis grid's boundary tables to the model grid and turns the
+  model's boundary reading off (`da_model_lbc_off`).
+- **TL/AD.** The window is built from the forecast's own prepared state,
+  physics (`physics="wrfplus"` when the namelist has physics) and first
+  boundary interval, `checkpoint_every=1`.
+- **The adiabatic lane.** woof's forecast refuses `diff_opt 0`
+  (`validate_km_opt`), so `--nl-model window` makes the window's own
+  binary64 run the nonlinear model, as the L1 harness
+  (tests/_var4d_l1_case.py) does.
+- **Not ported here.** A window longer than one boundary interval, and an
+  adaptive time step (both refused). Each is a forecast feature, not a DA
+  one.
+- **Slots for the other 4D items.** `_var4d_kwargs` in `woof/var_cli.py`
+  still refuses `--var4d-lbc`, `--jcdfi-use`, `--multi-inc`, the radiances
+  and the hybrid by name. Each one's flag goes in `_VAR4D_FLAGS` and its
+  setting in `Var4D(...)`/the recipe there. The forecast plan
+  (`kw["_forecast"]`) is independent of them.
+
+### Gate (pb, CLI subprocess vs WRFDA 4.7.1 and the Python door)
+
+`tests/test_var_4dvar_cli.py` `test_cli_l1_against_wrfda` and
+`test_cli_l0_against_wrfda`, to the tolerances in
+tests/test_var_outer4d.py:
+
+| lane, loops | woof / WRFDA J0 | woof / WRFDA \|g0\| | woof / WRFDA final J | CG lines | increment vs WRFDA |
+|---|---|---|---|---|---|
+| L1 (`--nl-model window`, wrf_471), 1 | 60429.27 / 60415.39 | 2003.17 / 2001.77 | 35705.87 / 35678.27 | 36 / 36 | corr 0.9999, rms 0.999-1.002 (U V T QVAPOR MU PH PSFC) |
+| L1, 2: loop 1 | 60429.27 / 60415.39 | 2003.17 / 2001.77 | 35705.87 / 35678.27 | 36 / 36 | |
+| L1, 2: loop 2 | 43963.57 / 43973.14 | 1181.13 / 1186.21 | 39084.57 / 39078.59 | 36 / 36 | corr 0.9998-1.0000, rms 0.998-1.000 |
+| L1 (`--nl-model window`, wrf_481) vs WRFDA 4.8.1 (`l1dx2-481` loop 1), 1 | 60449.86 / 60436.54 | 2005.96 / 2003.54 | 35715.10 / 35679.43 | 36 / 36 | not compared (no one-loop 4.8.1 `wrfvar_output`) |
+| L0 (forecast, full physics), 1 | 57470.44 / 57252.46 | 1765.69 / 1693.06 | 35947.80 / 35871.25 (**2.1e-3, over the 1e-3 bound**) | 41 / 36 | corr 0.992-0.997 (U V T MU PH PSFC), 0.941 QVAPOR; rms 0.973-1.005 |
+| L0, 2 | skipped: the WRFDA 4.7.1 `max_ext_its 2` reference exists (loop 2 J0 41230.20, 72 CG lines over both loops); loop-2 tolerances wait on the L0 final-J drift below | | | | |
+
+The L1 loop-1 numbers are the Python door's (tests/_var4d_l1.py) to every
+printed digit. The host backend reproduces J0 and the gradient
+(6.042926619272931D+04, 2.003173827760310D+03) but needs about 5 minutes
+per CG iteration on pb. L0 was gated on CUDA only: when this was measured,
+woof's full-physics forecast went non-finite at step 2 on the host backend.
+The host facade fix in #1117 (strided ElementwiseKernel outputs) addresses
+that, but no host L0 run was made here.
+
+Against WRFDA 4.8.1 the CLI ran one L1 loop with `--scheme
+mu_relax_generation=wrf_481 --scheme diffusion_generation=wrf_481`, compared
+with loop 1 of A0's two-loop lane `l1dx2-481`. J0 differs by 2.2e-4,
+|g0| by 1.2e-3 and the final J by 1.0e-3, all within L1_* loop 1. The
+increment could not be compared: that lane's `wrfvar_output` is the
+two-loop analysis.
+
+**L0 is open: the final J drifted on the base, not in the CLI.** On the
+same base (42af7d043, pb CUDA) the Python door (tests/_var4d_l0.py, i.e.
+`test_l0_tutorial_against_wrfda`) gives the CLI's numbers to every printed
+digit: J0, |g0| and the final J, all 41 CG lines, the increment
+correlations, and a dot product of 3.0e-15. Both are inside L0_* except the
+final J. It differs by 2.1e-3, against L0_JF_RTOL 1e-3, which was set from
+the 2026-11-28 measurement of 4.5e-4 (J0 then 3.6e-3, now 3.8e-3).
+woof's full-physics forecast of the lane has therefore moved since
+2026-11-28. The change is outside this PR, and `test_l0_tutorial_against_wrfda`
+fails on it exactly as `test_cli_l0_against_wrfda` does. The bound is kept,
+not widened, until that drift is explained.

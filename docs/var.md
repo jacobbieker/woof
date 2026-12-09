@@ -345,29 +345,89 @@ does: into the `WindowModel`'s window, and onto the analysis state
 (`FirstGuess.lbc_increment`) for an `nl_model` with its own tables.
 `lbc="fixed"` keeps the tables unperturbed (not WRFDA's).
 
-The CLI runs one loop with the identity TL. The trajectory is the FGAT
-slots, and `--first-guess` is at the window's start:
+**On the CLI** (`woof var --4dvar`) the inputs are WRFDA 4D-Var's: the
+first guess at the window's start, its lateral boundary file, WRFDA's
+`namelist.input` and one observation file per slot:
 
 ```
-woof var --4dvar --be be.dat --first-guess fg01 --out bundle \
-    --fgat-obs ob01.ascii --fgat-first-guess fg01 ... \
-    [--var4d-bin 3600] [--time-step 360] [--time-window-min ...] [--time-window-max ...]
+woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
+    --namelist namelist.input --out bundle \
+    --fgat-obs ob01.ascii ... --fgat-obs ob07.ascii --var4d-bin 3600 \
+    [--max-ext-its 2 --ntmax 50,75] [--wrfvar-output wrfvar_output] [--increment inc.nc]
 ```
 
-- **Defaults.** The window runs from `--first-guess`'s time to the last
-  slot's. `--time-step` defaults to the first guess's `DT` attribute.
+- **The nonlinear model** is woof's own forecast of the window
+  (`woof.da.var.nlmodel4d.ForecastModel`, WRFDA's `da_nl_model`). It runs
+  the engine `woof run` drives from a real.exe handoff: the first guess as
+  `wrfinput_d01`, the boundary file's tables and the namelist's full
+  physics, at the namelist's `time_step`. The namelist's `&wrfvar` and
+  `&perturbation` groups are ignored. The run is the trajectory and every
+  slot's first guess (WRFDA's `nl_d01` states). Its state at each slot time
+  replaces the first guess's `U V W PH T MU P QVAPOR`; the other fields stay
+  the first guess's. The forecast runs at woof's production precision.
+- **The TL and AD** (`--tl window`, the default) are P3a's binary64 window
+  with WRFPLUS's simplified physics in place of the namelist's (as
+  `da_tl_model.inc` swaps them), linearised about every step of that
+  forecast (`Window.forward(trajectory=...)`). The window covers the
+  boundary file's first interval; a window running past it is refused.
+  `--tl identity` is WRFPLUS's `enable_identity`.
+- **Outer loops** (`--max-ext-its N`; `--ntmax` takes one count per loop,
+  `50,75`) rerun the forecast in each loop after the first. The rerun starts
+  from the previous loop's analysis (written as the run's `wrfinput_d01`),
+  and its first interval's tables carry every earlier loop's boundary
+  increment. The window is relinearised about it, and every slot's
+  innovations are recomputed against it. Everything else is as on the
+  Python door above.
+- **`--trajectory fgat`** (the default when `--fgat-first-guess` is given
+  per slot) keeps the old file trajectory: loop 1's slot first guesses are
+  those files, for example WRF's own `nl_d01` states. With `--tl window`
+  the window is still linearised about woof's forecast. Later loops rerun
+  the forecast.
+- **`--nl-model window`** makes the window's own binary64 run the
+  nonlinear model (WRFPLUS's simplified physics, or none). WRFDA's
+  adiabatic lane needs it: woof's forecast refuses `diff_opt = 0`. The
+  door imports `diff_opt 0` and `mp_physics 0` (all physics off) as
+  `diff_opt 1, km_opt 4` and Kessler, then runs WRF's options (no mixing;
+  qc and qr zero), as the L1 harness did.
+- **`--scheme KEY=VALUE`** sets the forecast's and window's generation
+  selectors (`mu_relax_generation=wrf_471` for the WRF 4.7.1
+  lanes).
+- **Outputs.** The bundle (`kind = control`) holds the analysis at the
+  window's start. `--wrfvar-output PATH` also writes it as a WRF file
+  (WRFDA's `wrfvar_output`), and `--increment PATH` writes analysis minus
+  first guess for a cycle that inserts it at once. `notes.var.var4d.outer_loops`
+  records each loop's iterations, starting and final `J` and gradient.
+  The settings, with the boundary file's and namelist's sha256, go into
+  `recipe_sha256`.
+- **Backends.** The forecast and the window run on the host
+  (`WOOF_BACKEND=host`) or CUDA backend. Metal is refused by name: the window
+  is binary64. `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
+  window ports WRF's strict-order step and reads the forecast's
+  perturbation pressure, which woof keeps only there.
+- **Defaults.** The window runs from `--first-guess`'s time to
+  `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
+  `--time-step` defaults to the first guess's `DT` and must equal the
+  namelist's `time_step`; an adaptive time step is refused.
+- **Gate.** tests/test_var_4dvar_cli.py runs the CLI as a child process
+  against compiled WRFDA 4.7.1 on pb (docs/dev/WRFDA-4DVAR-PLAN.md,
+  "4D.6.A4"). The L1 lane passes at one and two loops, and at one loop
+  against WRFDA 4.8.1. On the L0 lane (one loop) the CLI reproduces the
+  Python door (`analyse(var4d=...)`, tests/_var4d_l0.py) to every printed
+  digit. Both miss the L0 final-J tolerance on this base: 2.1e-3 against
+  1e-3, which was set from the 2026-11-28 measurement of 4.5e-4. That drift
+  is in the door's forecast and is not caused by the CLI; it is open in the
+  plan. The L0 two-loop gate is pending. A WRFDA 4.7.1 `max_ext_its 2` L0
+  reference now exists, but loop 2's tolerances are not set until the
+  one-loop drift is explained, so the gate is skipped.
 - **Refused by name.**
   - `--var4d-lbc` (`var4d_lbc`), `--jcdfi-use` (`jcdfi_use`) and
     `--multi-inc 1|2` (`multi_inc`): not ported.
   - WRFDA's bin and time-step rules above.
   - A first guess that is not at the window's start (WRFDA's 4D-Var
     analysis is at `time_window_min`).
-  - `--max-ext-its` above 1: the door has no nonlinear model to rerun; use
-    the Python door.
+  - The forecast without `--boundary` and `--namelist`.
   - The device tiers, radiances and the hybrid.
   - The 4D-Var flags without `--4dvar`.
-- **The bundle.** The settings go into `recipe_sha256` and
-  `notes.var.var4d`.
 
 Without `--4dvar`, 3D-Var and FGAT are unchanged.
 
@@ -672,8 +732,8 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 - `cv_options` other than 5.
 - FGAT with outer loops, radiances or PREPBUFR observations.
 - WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
-- 4D-Var: the check against compiled WRFDA (L1), `var4d_lbc`, `jcdfi_use`,
-  `multi_inc`, outer loops on the CLI, and binomial checkpoint schedules
+- 4D-Var: `var4d_lbc`, `jcdfi_use`, `multi_inc`, windows longer than one
+  boundary interval, and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.

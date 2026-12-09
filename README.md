@@ -2387,9 +2387,12 @@ Notes on the 1.1.7 sync:
   which follows a compiled WRFDA 4.8.1 4DEnVar run's 50 iterations to
   1.9e-13 and its alpha fields to 1.1e-13; 4DEnVar runs on every tier,
   CUDA and Metal.
-  4D-Var (experimental; `woof var --4dvar` with the FGAT slots runs one loop
-  with the identity TL). On the Python door it supports WRFDA's outer loops
-  (`max_ext_its`): each loop reruns a nonlinear model you supply, then
+  4D-Var (experimental; `woof var --4dvar --boundary wrfbdy_d01 --namelist
+  namelist.input` with one obs file per slot runs WRFDA's 4D-Var: woof's own
+  forecast of the window is the nonlinear model and trajectory, P3a's window
+  with WRFPLUS physics is the TL/AD, and `--max-ext-its N` runs outer loops;
+  `--tl identity` keeps FGAT-like use). WRFDA's outer loops
+  (`max_ext_its`): each loop reruns the nonlinear model, then
   relinearises P3a's window TL/AD about the new run and recomputes every
   slot's innovations. `Jb` is measured from the first guess and the
   increments accumulate, as in `da_solve`. WRFDA's `var4d_bin` and
