@@ -177,6 +177,85 @@ def test_thin_grid_rules_and_staggering(tmp_path):
         mi.thin(tmp_path / "fg", tmp_path / "x", 2)
 
 
+def _bdy_case(tmp_path, nx, ny, nz, bw):
+    """fg, fg02 (6 h later) and a reference wrfbdy layout, random fields."""
+    rng = np.random.default_rng(7)
+    dims = (("Time", None), ("DateStrLen", 19), ("west_east", nx), ("south_north", ny), ("west_east_stag", nx + 1),
+            ("south_north_stag", ny + 1), ("bottom_top", nz), ("bottom_top_stag", nz + 1))
+    fields = {}
+    for name, when in (("fg", "2008-02-05_12:00:00"), ("fg02", "2008-02-05_18:00:00")):
+        f = fields[name] = {"T": rng.normal(300, 5, (nz, ny, nx)), "U": rng.normal(0, 10, (nz, ny, nx + 1)),
+                            "MU": rng.normal(0, 500, (ny, nx)), "MUB": rng.normal(9e4, 100, (ny, nx)),
+                            "MAPFAC_U": rng.uniform(0.9, 1.1, (ny, nx + 1)), "W": rng.normal(0, 1, (nz + 1, ny, nx))}
+        with netCDF4.Dataset(tmp_path / name, "w", format="NETCDF3_64BIT_OFFSET") as d:
+            for k, n in dims:
+                d.createDimension(k, n)
+            d.TITLE = "test"
+            d.createVariable("Times", "S1", ("Time", "DateStrLen"))[0] = netCDF4.stringtochar(
+                np.array([when], dtype="S19"))
+            for k, a in f.items():
+                dd = {(nz, ny, nx): ("bottom_top", "south_north", "west_east"),
+                      (nz, ny, nx + 1): ("bottom_top", "south_north", "west_east_stag"),
+                      (nz + 1, ny, nx): ("bottom_top_stag", "south_north", "west_east"),
+                      (ny, nx): ("south_north", "west_east"), (ny, nx + 1): ("south_north", "west_east_stag")}[a.shape]
+                d.createVariable(k, "f8", ("Time", *dd))[0] = a
+    with netCDF4.Dataset(tmp_path / "ref", "w", format="NETCDF3_64BIT_OFFSET") as d:
+        for k, n in (*dims, ("bdy_width", bw)):
+            d.createDimension(k, n)
+        d.createVariable("Times", "S1", ("Time", "DateStrLen"))
+        for t in ("this", "next"):
+            d.createVariable(f"md___{t}bdytimee_x_t_d_o_m_a_i_n_m_e_t_a_d_a_t_a_", "S1", ("Time", "DateStrLen"))
+        along = {"X": ("south_north", "south_north"), "Y": ("west_east", "west_east_stag")}
+        for side in ("XS", "XE", "YS", "YE"):
+            mass, ustag = along[side[0]]
+            for base, z, a in (("T", "bottom_top", mass), ("U", "bottom_top", ustag),
+                               ("W", "bottom_top_stag", mass), ("MU", None, mass)):
+                for kind in ("B", "BT"):
+                    d.createVariable(f"{base}_{kind}{side}", "f8",
+                                     ("Time", "bdy_width", *((z,) if z else ()), a))
+    return fields
+
+
+def test_bdy_coupling_and_tendencies_offline(tmp_path):
+    """da_bdy's arithmetic on a synthetic case, computed here independently: coupled T and
+    U (U with its mass averaged to the U points and divided by MAPFAC_U), MU's perturbation,
+    zero tables, fg02's mass formed with fg's MUB, tendencies over the 6 h, the east and
+    north strips counted inward from the edge."""
+    nx, ny, nz, bw, dt = 6, 4, 3, 2, 21600.0   # nx != ny + 1: da_bdy takes a strip as staggered by its length
+    f = _bdy_case(tmp_path, nx, ny, nz, bw)
+    a, b = f["fg"], f["fg02"]
+    tot1, tot2 = a["MU"] + a["MUB"], b["MU"] + a["MUB"]
+    mi.bdy(tmp_path / "fg", tmp_path / "fg02", tmp_path / "ref", tmp_path / "out")
+
+    def u_mass(tot):   # mass on U points along x: ends copied, interior averaged
+        m = np.empty((ny, nx + 1))
+        m[:, 1:nx] = 0.5 * (tot[:, :-1] + tot[:, 1:])
+        m[:, 0], m[:, nx] = tot[:, 0], tot[:, nx - 1]
+        return m
+
+    t1, t2 = a["T"] * tot1, b["T"] * tot2
+    u1, u2 = a["U"] * u_mass(tot1) / a["MAPFAC_U"], b["U"] * u_mass(tot2) / a["MAPFAC_U"]
+    with netCDF4.Dataset(tmp_path / "out") as o:
+        for w in range(bw):
+            # west and east: (z, y) columns, east counted from the last column
+            np.testing.assert_allclose(o["T_BXS"][0, w], t1[:, :, w], rtol=1e-13)
+            np.testing.assert_allclose(o["T_BXE"][0, w], t1[:, :, nx - 1 - w], rtol=1e-13)
+            np.testing.assert_allclose(o["T_BTXE"][0, w], (t2 - t1)[:, :, nx - 1 - w] / dt, rtol=1e-11)
+            # south and north: (z, x) rows
+            np.testing.assert_allclose(o["T_BYS"][0, w], t1[:, w, :], rtol=1e-13)
+            np.testing.assert_allclose(o["T_BYE"][0, w], t1[:, ny - 1 - w, :], rtol=1e-13)
+            np.testing.assert_allclose(o["U_BYS"][0, w], u1[:, w, :], rtol=1e-13)
+            np.testing.assert_allclose(o["U_BTYS"][0, w], (u2 - u1)[:, w, :] / dt, rtol=1e-11)
+            np.testing.assert_allclose(o["MU_BXS"][0, w], a["MU"][:, w], rtol=1e-13)
+            np.testing.assert_allclose(o["MU_BTYE"][0, w], (b["MU"] - a["MU"])[ny - 1 - w, :] / dt, rtol=1e-11)
+        # U on the west strip: the stencil averages across the width (U point w between mass w-1 and w)
+        m = np.concatenate([tot1[:, :1], 0.5 * (tot1[:, :bw - 1] + tot1[:, 1:bw])], axis=1)
+        np.testing.assert_allclose(o["U_BXS"][0], np.transpose(a["U"][:, :, :bw] * m / a["MAPFAC_U"][:, :bw],
+                                                                (2, 0, 1)), rtol=1e-13)
+        assert not np.any(o["W_BXS"][:]) and not np.any(o["W_BTYE"][:])
+        assert netCDF4.chartostring(o["md___nextbdytimee_x_t_d_o_m_a_i_n_m_e_t_a_d_a_t_a_"][0]) == "2008-02-05_18:00:00"
+
+
 def test_bilin_identity_and_linear_increment(tmp_path):
     _wrf(tmp_path / "hi", 6, 9, bump=1.0)
     mi.thin(tmp_path / "hi", tmp_path / "lo", 3)
