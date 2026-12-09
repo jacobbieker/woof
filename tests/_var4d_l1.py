@@ -12,7 +12,9 @@ increment against WRFDA's (``wrfvar_output_01`` after loop 1 when it ran two,
 ``LANE_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l1``'s run directory: ``namelist.input``,
 ``fg``, ``wrfbdy_d01``, ``be.dat``, ``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out`` (the
 log) and the ``wrfvar_output*`` files; with ``ob01.lightning`` .. ``ob07.lightning`` (the lane rerun
-through tools/wrfda_oracle/run_lightning.sh) lightning is assimilated too (tests/test_var_lightning.py).
+through tools/wrfda_oracle/run_lightning.sh) lightning is assimilated too (tests/test_var_lightning.py).  A lane run with ``SEVIRI`` (4D.6.A2) also has
+``scenes.npz`` and the radiance dump: woof then adds the scene's radiances with WRFDA's
+``H(x_b)`` and K-matrix replayed (tests/_var_seviri_replay.py; one outer loop).
 
 WRFPLUS's per-step states are not readable from this WRFDA build (``trajectory_io =
 .false.`` is broken: tools/wrfda_oracle/run_4dvar.sh), so every trajectory here is woof's:
@@ -48,6 +50,7 @@ import woof  # noqa: F401  (installs the backend's cupy)
 import cupy as cp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tests._var4d_l1_case import GENERATION, build_window, prepare_case  # noqa: E402
 from woof.da.var import fourd as f4  # noqa: E402
@@ -67,14 +70,21 @@ def _stamp(times: str, n: int) -> str:
     return f"{times[:11]}{12 + n:02d}{times[13:]}"
 
 
-def slot_states(base: FirstGuess, states: dict) -> list:
-    """``fg01`` .. ``fg07``: the window's states every SPS steps on ``base``'s other fields."""
+def slot_states(base: FirstGuess, states: dict, surface_pressure: bool = False) -> list:
+    """``fg01`` .. ``fg07``: the window's states every SPS steps on ``base``'s other fields
+    (``surface_pressure``: ``PSFC`` moved with the lowest level's ``P``, for the radiance lane)."""
     out = []
     for n in range(NSLOTS):
         st = states[n * SPS]
         fields = dict(base.fields)
         for k, w in SLOT.items():
             fields[k] = w4.from_window(cp.asnumpy(st[w]))
+        if surface_pressure:
+            # The window carries no PSFC; a slot on base's PSFC keeps 12Z's surface pressure under a
+            # moved column, and the radiances' columns (interfaces from p to PSFC) then fail woof's
+            # monotonic-pressure screen. Move PSFC with the lowest level's pressure (WRF's PSFC is
+            # extrapolated from the lowest levels, which move together to well under 1e-3).
+            fields["PSFC"] = base.fields["PSFC"] + (fields["P"][..., 0] - base.fields["P"][..., 0])
         out.append(FirstGuess(path=base.path, fields=fields, attrs=dict(base.attrs), times=_stamp(base.times, n)))
     return out
 
@@ -207,7 +217,8 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
     fg = read_first_guess(lane / "fg")
     states = {k: win._checkpoints[k] for k in range(0, win.nsteps, win.every)}
     states[win.nsteps] = win.forward(win._checkpoints[0])
-    slots1 = slot_states(fg, states)
+    rad_lane = (lane / "scenes.npz").is_file()
+    slots1 = slot_states(fg, states, rad_lane)
     analyses = {}
 
     def nl_model(it, state):
@@ -222,7 +233,7 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
         run = {**{k: win._checkpoints[k] for k in range(0, win.nsteps, win.every)}, win.nsteps: end}
         # the rerun is the window's own model: relinearise reruns it from x0 under the policy
         # (one more forward window per loop, the same deterministic run)
-        return Trajectory(slots=slot_states(state, run), start=x0)
+        return Trajectory(slots=slot_states(state, run, rad_lane), start=x0)
 
     # WOOF_L1_JCDFI: "use" or "diag" (WRFDA's jcdfi_use / jcdfi_diag = 1 alone), the
     # tutorial's jcdfi_penalty 1000 and the default filter (dfi_nfilter 7, 3600 s);
@@ -239,6 +250,13 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
     lightning = lightning if all(p.is_file() for p in lightning) else None
     lbc = os.environ.get("WOOF_L1_VAR4D_LBC", "0") == "1"
     fg02 = read_first_guess(lane / "fg02") if lbc else None
+    extra = {}
+    if rad_lane:   # the 4D.6.A2 lane (run_4dvar.sh with SEVIRI): radiances, WRFDA's H(x_b)
+        import _var_seviri_replay as sv
+        from woof.da.var.oracle import read_dump
+
+        extra = dict(radiances=sv.records(lane), crtm=sv.ReplayCRTM(read_dump(lane / "woof_iv.bin")),
+                     radiance_qc=sv.qc_settings(lane), varbc=sv.varbc_from_lane(lane), report_fit=False)
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots1,
                 lightning=lightning,
                 time_window=WINDOW, ntmax=[50] + [75] * (max_ext_its - 1), eps=0.01, max_ext_its=max_ext_its,
@@ -246,12 +264,13 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
                                            time_step=TIME_STEP, lbc=lbc, lbc_first_guess=fg02,
                                            lbc_end_increment=os.environ.get("WOOF_L1_LBC_END", "wrfda"),
                                            jcdfi=jcdfi),
-                write=lines.append)
+                write=lines.append, **extra)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
            "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning,
            "woof_final": [[x.j_final, x.g_final] for x in r.cg], "wrfda_final": final_lines(log),
-           "woof_jc": [x.jc_final for x in r.cg], "wrfda_jc": jc_lines(log)}
+           "woof_jc": [x.jc_final for x in r.cg], "wrfda_jc": jc_lines(log),
+           "radiance_used": (r.radiance or {}).get("used")}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():

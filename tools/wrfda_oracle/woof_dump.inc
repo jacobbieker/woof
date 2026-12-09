@@ -441,8 +441,69 @@
          end if
          deallocate(h, p, f1, f2, f3, f4)
       end do
+      if (iv%num_inst > 0) call woof_dump_rad(u, iv)
       close(u)
    end subroutine woof_dump_iv
+
+   ! 4D.6.A2: the radiances, instrument by instrument (radN, N = 1..num_inst),
+   ! pixels in WRFDA's order (slot by slot, da_sort_rad): the slot bounds
+   ! (plocal), H(x_b), O-B after VarBC and QC, the K-matrix, the profile
+   ! WRFDA gave CRTM, and VarBC's predictors and coefficients.  Written only
+   ! when there are radiance instruments, so the other lanes' dumps are as before.
+   subroutine woof_dump_rad(u, iv)
+      type (iv_type), intent(in) :: iv
+      integer, intent(in) :: u
+      integer :: i, n, k
+      character(len=8) :: tag
+      real, allocatable :: par(:,:)
+      call woof_wi0(u, 'rad%num_inst', iv%num_inst)
+      do i = 1, iv%num_inst
+         write(tag, '(a,i0)') 'rad', i
+         n = iv%instid(i)%num_rad
+         call woof_wi0(u, trim(tag)//'%num_rad', n)
+         if (n <= 0) cycle
+         call woof_wi1(u, trim(tag)//'%ids', (/ iv%instid(i)%platform_id, iv%instid(i)%satellite_id, &
+            iv%instid(i)%sensor_id, iv%instid(i)%nchan, iv%instid(i)%nlevels /))
+         call woof_wi1(u, trim(tag)//'%ichan', iv%instid(i)%ichan)
+         call woof_wi1(u, trim(tag)//'%plocal', iv%instid(i)%info%plocal(0:num_fgat_time))
+         call woof_wi1(u, trim(tag)//'%ifgat', iv%instid(i)%ifgat(1:n))
+         call woof_w1(u, trim(tag)//'%lat', iv%instid(i)%info%lat(1,1:n))
+         call woof_w1(u, trim(tag)//'%lon', iv%instid(i)%info%lon(1,1:n))
+         call woof_wi1(u, trim(tag)//'%i', iv%instid(i)%info%i(1,1:n))
+         call woof_wi1(u, trim(tag)//'%j', iv%instid(i)%info%j(1,1:n))
+         call woof_w1(u, trim(tag)//'%dx', iv%instid(i)%info%dx(1,1:n))
+         call woof_w1(u, trim(tag)//'%dy', iv%instid(i)%info%dy(1,1:n))
+         call woof_w1(u, trim(tag)//'%satzen', iv%instid(i)%satzen(1:n))
+         call woof_wi1(u, trim(tag)//'%isflg', iv%instid(i)%isflg(1:n))
+         call woof_w2(u, trim(tag)//'%tb_xb', iv%instid(i)%tb_xb(:,1:n))
+         call woof_w2(u, trim(tag)//'%tb_inv', iv%instid(i)%tb_inv(:,1:n))
+         call woof_w2(u, trim(tag)//'%tb_error', iv%instid(i)%tb_error(:,1:n))
+         call woof_wi2(u, trim(tag)//'%tb_qc', iv%instid(i)%tb_qc(:,1:n))
+         if (associated(iv%instid(i)%t_jacobian)) then
+            call woof_w3(u, trim(tag)//'%t_jacobian', iv%instid(i)%t_jacobian(:,:,1:n))
+            call woof_w3(u, trim(tag)//'%q_jacobian', iv%instid(i)%q_jacobian(:,:,1:n))
+            call woof_w2(u, trim(tag)//'%ps_jacobian', iv%instid(i)%ps_jacobian(:,1:n))
+         end if
+         if (associated(iv%instid(i)%pm)) then
+            call woof_w2(u, trim(tag)//'%pm', iv%instid(i)%pm(:,1:n))
+            call woof_w2(u, trim(tag)//'%pf', iv%instid(i)%pf(:,1:n))
+            call woof_w2(u, trim(tag)//'%tm', iv%instid(i)%tm(:,1:n))
+            call woof_w2(u, trim(tag)//'%qm', iv%instid(i)%qm(:,1:n))
+         end if
+         if (associated(iv%instid(i)%varbc_info%pred)) then
+            call woof_w2(u, trim(tag)//'%pred', iv%instid(i)%varbc_info%pred(:,1:n))
+            allocate(par(iv%instid(i)%varbc_info%npredmax, iv%instid(i)%nchan))
+            par = 0.0
+            do k = 1, iv%instid(i)%nchan
+               if (iv%instid(i)%varbc(k)%npred > 0) &
+                  par(iv%instid(i)%varbc(k)%ipred(1:iv%instid(i)%varbc(k)%npred), k) = &
+                     iv%instid(i)%varbc(k)%param(1:iv%instid(i)%varbc(k)%npred)
+            end do
+            call woof_w2(u, trim(tag)//'%param', par)
+            deallocate(par)
+         end if
+      end do
+   end subroutine woof_dump_rad
 
    ! O7: the converged control vector and the analysis increment.
    subroutine woof_dump_final(grid, cv_size, xhat)

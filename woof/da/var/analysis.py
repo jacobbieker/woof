@@ -535,7 +535,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     are computed against its own first guess
     (:mod:`woof.da.var.fgat`); ``H'``, the increment and the analysis stay
     at ``first_guess``'s time, which must be one of the slot times.  One
-    outer loop; no radiances, no hybrid.
+    outer loop; no hybrid.  Radiances are binned by time into the slots
+    (:func:`~woof.da.var.radiance.bin_slots`), each slot's against its own
+    first guess, with VarBC's one set of coefficients over the window
+    (:func:`~woof.da.var.radiance.radiance_term_slots`).
 
     4D-Var (opt-in, EXPERIMENTAL; plan docs/dev/WRFDA-4DVAR-PLAN.md, WRFDA
     ``var4d``): ``var4d`` is a :class:`~woof.da.var.fourd.Var4D` (the
@@ -559,6 +562,9 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     (:mod:`woof.da.var.outer4d`); ``Jb`` stays measured from the first
     guess, :attr:`VarResult.cg` holds each loop's log and ``J``, and
     :attr:`VarResult.xa` is the last loop's increment (WRFDA's ``xa``).
+    Radiances join the 4D-Var term per slot (``H'`` of slot ``n`` on the TL
+    model's perturbation there) with one outer loop; with more, they are
+    refused (WRFDA updates VarBC between outer loops, not ported).
 
     ``time_window`` is WRFDA's ``(time_window_min, time_window_max)``; by
     default the first guess's time plus and minus ``window_minutes``.
@@ -617,9 +623,12 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         return _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, max_ext_its=max_ext_its,
                               ntmax=ntmax, eps=eps, check_rh=check_rh, landuse_table=landuse_table, write=write,
                               timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
-                              precondition_cg=precondition_cg, report_fit=bool(report_fit),
+                              precondition_cg=precondition_cg,
+                              report_fit=bool(radiances) if report_fit is None else bool(report_fit),
                               lightning=lightning, lightning_options=lightning_options,
+                              radiances=radiances, crtm=crtm, radiance_qc=radiance_qc, varbc=varbc,
                               omb_dir=omb_dir if multi_inc == 2 else None)
+    states = None
     if fgat is None:
         if ensemble is not None and hybrid is not None:
             _ensemble_slots(ensemble, hybrid, None)
@@ -661,7 +670,11 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if radiances:
         from . import radiance as rad
 
-        rterm, rreport = _radiance_term(rad, radiances, xb, fg, proj, crtm, radiance_qc, varbc)
+        if states is None:
+            rterm, rreport = _radiance_term(rad, radiances, xb, fg, proj, crtm, radiance_qc, varbc)
+        else:   # FGAT: each slot's radiances against its own first guess, H' on the one increment
+            rterm, rreport = _radiance_term_slots(rad, radiances, fgat, states, proj, window, crtm, radiance_qc,
+                                                  varbc)
         terms.append(rterm)
     xbu = {k: xb[k] for k in _XBU}
     hu = None
@@ -758,7 +771,7 @@ def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
 
 def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_its, ntmax, eps, check_rh,
                    landuse_table, write, timings, t0, report_fit=False, lightning=None, lightning_options=None,
-                   omb_dir=None, **cg_kw) -> VarResult:
+                   omb_dir=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4D-Var: :func:`woof.da.var.outer4d.outer_loops` with
     WRFDA's pieces (after :func:`_fgat_refusals`).
 
@@ -775,6 +788,13 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     innovations, about the last rerun, and its own ``xhat``).  ``omb_dir``
     (``multi_inc = 2``): loop 1's innovations, QC and errors replaced from its
     ``gts_omb`` files, as WRFDA's ``da_get_innov_vector`` does after each slot.
+
+    Radiances (one outer loop, :func:`_fgat_refusals`) are binned into the
+    slots by time, each slot's against its own state
+    (:func:`~woof.da.var.radiance.radiance_term_slots`), and join the
+    :class:`~woof.da.var.fourd.FourDObsTerm`: ``H'`` of slot ``n`` reads the
+    TL model's perturbation at slot ``n``.  VarBC's block is one set of
+    coefficients for the window.
     """
     from . import fgat as fm
     from .cost import ReferenceU, VarCost
@@ -841,9 +861,16 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
         jc = {} if jc_coef is None else {"jcdfi": var4d.jcdfi, "jc_coef": jc_coef}
+        rterm = None
+        if radiances:
+            from . import radiance as rad
+
+            rterm, last["radiance"] = _radiance_term_slots(rad, radiances, slots, states, proj, window, crtm,
+                                                           radiance_qc, varbc)
         term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
                             **({"lightning": liv} if liv is not None else {}),
-                            **({} if lbc_end is None else {"lbc_end": lbc_end}), **jc)
+                            **({} if lbc_end is None else {"lbc_end": lbc_end}),
+                            **({} if rterm is None else {"radiance": rterm}), **jc)
         xbu = {k: xb0[k] for k in _XBU}
         cost = VarCost.reference(b, xbu, [term])
         last["cost"] = cost
@@ -911,9 +938,18 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         wrf = ({k: np.array(fge.fields[k], dtype=np.float64) for k in WRF_FIELDS if k in fge.fields}
                if var4d.lbc_end_increment == "wrfda" else xatowrf(gride, xbe, x6a, check_rh=check_rh, var4d=True))
         lbc = {"first_guess": fge, "cv": np.array(v), "xa": x6a, "increment": var4d.lbc_end_increment, "wrf": wrf}
+    rreport = last.get("radiance")
+    if rreport is not None:
+        cv_u = last["cost"].cv_u
+        rreport["j_final"] = results[-1].j_final
+        if varbc is not None and lbc_end is None and term.control_size:
+            varbc.update(term.radiance, cvt[cv_u:])
+            rreport["varbc_controls"] = int(term.control_size)
+        if lbc_end is None:
+            cvt = cvt[:cv_u]   # U's part (VarBC's block is in the coefficients now)
     return VarResult(log=log, cg=results, cvt=cvt, xa=last["xa"], wrf=last["wrf"],
-                     xb=xb0, grid=grid0, nobs=int(term.mask[:getattr(term, "obs_size", None)].sum()), timings=timings, fit=fit,
-                     lightning=last.get("lightning"), lbc=lbc)
+                     xb=xb0, grid=grid0, nobs=int(term.mask[:getattr(term, "nconv", term.mask.size)].sum()),
+                     timings=timings, fit=fit, radiance=rreport, lightning=last.get("lightning"), lbc=lbc)
 
 
 def _lightning_refusals(lightning, fgat) -> None:
@@ -993,9 +1029,18 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         end = [var4d.lbc_first_guess] if var4d.lbc and var4d.lbc_first_guess is not None else []
         _var4d_refusals(var4d, tier, [first_guess, *fgat, *end], max_ext_its=max_ext_its)
 
-    if radiances:
-        raise NotImplementedError("FGAT with radiances is not ported (WRFDA bins radiances by time slot)")
+    if radiances and var4d is not None and max_ext_its > 1:
+        raise NotImplementedError(f"4D-Var with radiances and max_ext_its = {max_ext_its} is not ported: WRFDA "
+                                  "updates the VarBC coefficients after every outer loop (da_solve.inc:1090, "
+                                  "da_varbc_update) and recomputes the radiances' innovations and bias with them; "
+                                  "run one outer loop")
+    if radiances and var4d is not None and var4d.jcdfi is not None and var4d.jcdfi.active:
+        raise NotImplementedError("4D-Var with radiances and jcdfi is not checked against WRFDA; run one or the "
+                                  "other")
     if ensemble is not None or hybrid is not None:
+        if radiances:
+            raise NotImplementedError("FGAT radiances with the hybrid or 4DEnVar are not checked against WRFDA; "
+                                      "run them without an ensemble")
         if var4d is not None:
             raise NotImplementedError("4D-Var with the hybrid (ensemble) B is not ported")
         if ensemble is None or hybrid is None:
@@ -1058,8 +1103,8 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       ``ph`` values, ``HYBRID_OPT > 0`` and a first guess without ``DN``;
     - here too: more than one outer loop without ``var4d.nl_model`` (or with
       a TL model that cannot be relinearised);
-    - :func:`_fgat_refusals` (also before reading): radiances, the hybrid
-      (ensemble) B, ``xb_override``, a first guess not at the window's
+    - :func:`_fgat_refusals` (also before reading): radiances with more
+      than one outer loop, the hybrid (ensemble) B, ``xb_override``, a first guess not at the window's
       start, and :func:`~woof.da.var.fourd.check_var4d_bins` (WRFDA's
       ``var4d_bin`` and ``time_step`` rules, the slot count);
     - :func:`_analyse_var4d`, in each outer loop after the first: a rerun
@@ -1236,19 +1281,33 @@ def _slot_states(fgat, xb, proj, *, landuse_table, what: str = "FGAT slot") -> l
 
 def _fit(cost, d0, cvt, terms) -> dict:
     """RMS of O-B and of the linearised O-A (``d - H' U cvt``) per term, per conventional type and
-    variable, and per radiance sensor and channel."""
+    variable, and per radiance sensor and channel (a 4D-Var term's radiances, after its
+    conventional slots, are reported as the radiance term)."""
     ys = cost.vtoy(cvt)
     out = {}
+    rms = (lambda v, k: float(np.sqrt(np.mean(v[k] ** 2))) if k.any() else float("nan"))
+    parts = []
     for n, (t, d, y) in enumerate(zip(terms, d0, ys)):
         size = getattr(t, "obs_size", None)   # FourDObsTerm: its Jc entries follow the observations
         m = np.asarray(t.mask, bool)[:size]
         d = np.asarray(d, np.float64)[:size]
         a = d - np.asarray(y, np.float64)[:size]
-        name = "conventional" if not n else getattr(t, "kind", "radiance")
-        rms = (lambda v, k: float(np.sqrt(np.mean(v[k] ** 2))) if k.any() else float("nan"))
+        rt = getattr(t, "radiance", None)
+        if rt is not None:   # FourDObsTerm: conventional slots, then the radiances
+            k = int(t.nconv)
+            parts.append(("conventional", t, d[:k], a[:k], m[:k]))
+            parts.append(("radiance", rt, d[k:], a[k:], m[k:]))
+        else:
+            parts.append(("conventional" if not n else getattr(t, "kind", "radiance"), t, d, a, m))
+    for name, t, d, a, m in parts:
         mc = m
-        if not n:  # 4D-Var's term holds every slot's lightning too: lightning is summarised on its own
-            lt = [np.asarray(idx, dtype=np.int64) for kind, variables in t.jo_split() if kind == "lightning"
+        if name == "conventional":
+            # a 4D-Var term's own radiance groups index past its conventional slots
+            # (and Jc's entries follow the observations)
+            groups = [(kind, variables) for kind, variables in t.jo_split() if kind not in ("radiance", "jcdfi")] \
+                if hasattr(t, "nconv") else list(t.jo_split())
+            # 4D-Var's term holds every slot's lightning too: lightning is summarised on its own
+            lt = [np.asarray(idx, dtype=np.int64) for kind, variables in groups if kind == "lightning"
                   for _, idx in variables]
             if lt:
                 kl = np.zeros(m.size, bool)
@@ -1257,31 +1316,83 @@ def _fit(cost, d0, cvt, terms) -> dict:
                 out["lightning"] = {"n": int((m & kl).sum()), "omb_rms": rms(d, m & kl),
                                     "oma_rms": rms(a, m & kl)}
         out[name] = {"n": int(mc.sum()), "omb_rms": rms(d, mc), "oma_rms": rms(a, mc)}
-        if not n:  # per conventional type and variable (``sound:t`` ...), in the term's Jo groups
-            for kind, variables in t.jo_split():
-                if kind == "jcdfi":
-                    continue
+        if name == "conventional":  # per conventional type and variable (``sound:t`` ...), in the term's Jo groups
+            for kind, variables in groups:
                 for var, idx in variables:
                     idx = np.asarray(idx, dtype=np.int64)
                     k = np.zeros(m.size, bool)
                     k[idx] = m[idx]
                     if k.any():
                         out[f"{kind}:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
-        if n and getattr(t, "kind", None) == "lightning":
+        elif getattr(t, "kind", None) == "lightning":
             for kind, variables in t.jo_split():
                 for var, idx in variables:
                     k = np.zeros(m.size, bool)
                     k[np.asarray(idx, dtype=np.int64)] = m[np.asarray(idx, dtype=np.int64)]
                     if k.any():
                         out[f"lightning:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
-        if n and hasattr(t, "batches"):
+        elif hasattr(t, "batches"):
+            per: dict = {}
             for k, b in enumerate(t.batches):
                 sl = slice(int(t.offsets[k]), int(t.offsets[k + 1]))
                 dd, aa, mm = (v[sl].reshape(b.n, -1) for v in (d, a, m))
                 for c, ch in enumerate(b.channels.tolist()):
-                    out[f"{b.sensor}:{ch}"] = {"n": int(mm[:, c].sum()), "omb_rms": rms(dd[:, c], mm[:, c]),
-                                               "oma_rms": rms(aa[:, c], mm[:, c])}
+                    acc = per.setdefault(f"{b.sensor}:{ch}", ([], [], []))
+                    acc[0].append(dd[:, c])
+                    acc[1].append(aa[:, c])
+                    acc[2].append(mm[:, c])
+            for key, (dd, aa, mm) in per.items():
+                dd, aa, mm = np.concatenate(dd), np.concatenate(aa), np.concatenate(mm)
+                out[key] = {"n": int(mm.sum()), "omb_rms": rms(dd, mm), "oma_rms": rms(aa, mm)}
     return out
+
+
+def _slot_surface(rad, f) -> dict:
+    """A slot's CRTM surface (:func:`~woof.da.var.radiance.read_surface`): from
+    the state's own fields when it holds them (an outer loop's rerun), else its file."""
+    fields = getattr(f, "fields", None)
+    path = f.path if hasattr(f, "path") else f
+    if fields is not None and "TSK" in fields and "LANDMASK" in fields:
+        # the state's own fields, the rest (SEAICE, U10, ...) from its file when it has one
+        try:
+            base = rad.read_surface(path)
+        except (OSError, ValueError, TypeError):
+            base = {}
+        out = {k: (np.asarray(fields[k], dtype=np.float64) if k in fields else base.get(k)) for k in rad.SURFACE_FIELDS}
+        shape = out["TSK"].shape
+        for k in ("U10", "V10", "XICE", "SNOWC"):
+            if out[k] is None:
+                out[k] = np.zeros(shape)
+        return out
+    return rad.read_surface(path)
+
+
+def _radiance_term_slots(rad, radiances, fgat, states, proj, window, crtm, qc, varbc):
+    """FGAT's/4D-Var's radiance term: the records binned by time into the slots
+    (:func:`~woof.da.var.radiance.bin_slots`), each slot's against its own
+    first guess, VarBC's cold start, bias and preconditioning over the window."""
+    nslots = len(states)
+    slots, dropped = rad.bin_slots(radiances, nslots, window["time_window_min"], window["time_window_max"],
+                                   window.get("analysis_date"))
+    if not any(slots):
+        raise ValueError(f"no radiance record is in the window {window['time_window_min'][:19]} to "
+                         f"{window['time_window_max'][:19]} (WRFDA bins radiances by time and drops the rest)")
+    surfaces = [_slot_surface(rad, f) for f in fgat]
+    xbs = [x for x, _ in states]
+    sensors = sorted({r.sensor for recs in slots for r in recs})   # only the sensors with in-window records
+    if crtm is None:
+        from woof.rtm.crtm import ClearSkyOperator
+
+        with ClearSkyOperator(sensors) as op:
+            term, report = rad.radiance_term_slots(slots, xbs, surfaces, proj, op, settings=qc, varbc=varbc)
+    else:
+        term, report = rad.radiance_term_slots(slots, xbs, surfaces, proj, crtm, settings=qc, varbc=varbc)
+    if varbc is not None:
+        varbc.attach(term)
+    report["used"] = int(term.mask.sum())
+    report["binned"] = [[str(r.time) for r in recs] for recs in slots]
+    report["dropped_outside_window"] = [str(r.time) for r in dropped]
+    return term, report
 
 
 def _radiance_term(rad, radiances, xb, fg, proj, crtm, qc, varbc):

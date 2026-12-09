@@ -23,13 +23,16 @@
 # dump build (TREE, default WRFV$VER-dump).  WRFDA's var/ is the same code
 # in both (wrf481-3dvar-identity.json); the first guesses are not: the
 # 4.8.1 forecast holds the lateral MU relaxation (R1).
+# SEVIRI=dir (da step) adds the 4D.6.A2 gate's synthetic SEVIRI radiances
+# (seviri_setup.sh; TREE then a build with the radiance dump).
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # usage: run_fgat.sh fc NAME   then   run_fgat.sh da NAME
 set -eux
 STEP=${1:?usage: run_fgat.sh fc|da NAME}
 NAME=${2:?usage: run_fgat.sh fc|da NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
-W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME
+HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: the helpers sit beside this script
+W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME; export W
 VER=${VER:-4.8.1}
 case "$VER" in 4.7.1|4.8.1) ;; *) echo "VER must be 4.7.1 or 4.8.1" >&2; exit 2;; esac
 WRF=${WRF:-/d/fortran/src/WRF-$VER}
@@ -133,13 +136,16 @@ da)
     | sed "s/^&dynamics\$/\&dynamics\nhybrid_opt=0,\nuse_theta_m=0,/" > namelist.input
   grep -q "^num_fgat_time=7," namelist.input && grep -q "^use_theta_m=0," namelist.input \
     || { echo "num_fgat_time or use_theta_m did not reach namelist.input" >&2; exit 2; }
+  # SEVIRI=dir: also the synthetic SEVIRI radiances of the 4D.6.A2 gate (seviri_setup.sh)
+  if [ -n "${SEVIRI:-}" ]; then bash "$HERE/seviri_setup.sh" "$S"; fi
   status=0
   /usr/bin/time -v ./da_wrfvar.exe > wrfda.out 2> time.txt || status=$?
   grep -E "Elapsed|Maximum resident" time.txt
   grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
     || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
   grep -E "Reading first guess|Restore to first guess|Final cost" wrfda.out | tail -12
-  sha256sum fg fg0? ob0?.ascii woof_*.bin > files.sha256
+  sha256sum fg fg0? ob0?.ascii woof_*.bin $([ -n "${SEVIRI:-}" ] && ls seviri0?.bufr scenes.npz VARBC.* 01_inv_* 2>/dev/null) \
+    > files.sha256
   ;;
 *) echo "STEP must be fc or da" >&2; exit 2;;
 esac

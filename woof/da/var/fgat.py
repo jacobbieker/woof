@@ -26,8 +26,9 @@ everything after is the 3D-Var of :mod:`woof.da.var.analysis`.
 Not ported: ``max_ext_its > 1`` with FGAT (WRFDA 4.7.1 re-reads ``fgNN``
 and ``fg`` from disk in every outer loop, which discards the earlier
 loops' increments from the linearisation and the output; refused, see
-:func:`check_fgat`), radiances, rain and PREPBUFR observations (their
-slots come from ``time_slots`` by observation time).
+:func:`check_fgat`), rain and PREPBUFR observations (their slots come
+from ``time_slots`` by observation time).  Radiances are binned by time
+into the slots by :func:`woof.da.var.radiance.bin_slots` (plan 4D.6.A2).
 
 Derived from WRFDA 4.7.1 (``var/da/da_tools/da_get_time_slots.inc``,
 ``da_setup_structures/da_setup_obs_structures_ascii.inc``,

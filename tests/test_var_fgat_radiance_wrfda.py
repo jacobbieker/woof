@@ -1,0 +1,305 @@
+"""4D.6.A2's WRFDA gate: per-slot SEVIRI-like radiances in FGAT and 4D-Var against compiled WRFDA.
+
+The lanes are ``bash tools/wrfda_oracle/run_fgat.sh da NAME`` (either runner finds
+``seviri_setup.sh`` beside itself, from any directory) with ``SEVIRI`` set
+(``seviri_setup.sh``) on a WRFDA build whose ``woof_dump.inc`` writes the
+radiances (``woof_dump_rad``):
+
+- ``WOOF_WRFDA471_FGAT_RAD_DIR``: VarBC off;
+- ``WOOF_WRFDA471_FGAT_RADBC_DIR``: VarBC on from a cold ``VARBC.in``;
+- ``WOOF_WRFDA471_4DVAR_RAD_DIR``: ``run_4dvar.sh l1`` with ``SEVIRI`` (and VarBC), the
+  4D-Var lane (:func:`test_4dvar_l1_with_radiances_against_wrfda`, CUDA).
+
+Each directory holds the FGAT lane's files (``be.dat``, ``fg``, ``fg01`` ..
+``fg07``, ``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out``,
+``wrfvar_output``, ``woof_iv.bin``) and the scene: ``seviri01.bufr`` ..
+``seviri07.bufr`` and ``scenes.npz``, the same pixels for woof
+(``tools/wrfda_oracle/seviri_scene.py``: synthetic, clear sky, on the
+tutorial's grid; two of its scenes fall outside the window, one sits in a
+file of another hour, and a few pixels fail the reader's zenith and
+cloud-mask screens).
+
+WRFDA 4.7.1's CRTM is 2.3.0 and woof's 2.4.1, so ``H(x_b)`` and the K-matrix
+are replayed from WRFDA's dump (``tests/_var_seviri_replay.py``'s ``ReplayCRTM``, matched pixel by pixel on
+latitude and longitude): everything else is woof's own: the time binning,
+the screens, the per-slot thinning, each slot's background columns, VarBC's
+predictors, cold start and bias over the window, the QC, the minimisation,
+the TL/AD with the surface-pressure Jacobian, and the increments.  Checked:
+
+- the binning: per slot the pixels WRFDA kept (``plocal``), in its order;
+- each slot's background columns against the profiles WRFDA gave CRTM;
+- the innovations (after VarBC) and the QC flags and errors, per slot;
+- VarBC's predictors and cold-start coefficients, and the final ones (``VARBC.out``);
+- ``J`` at the first iteration, the iteration count, the final ``J``;
+- the increments against ``wrfvar_output`` (GV5's criteria).
+
+Measured values and tolerances are in :data:`TOL` and docs/dev/WRFDA-4DVAR-PLAN.md (4D.6.A2).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import _var_seviri_replay as sv
+
+LANES = {"fgat": "WOOF_WRFDA471_FGAT_RAD_DIR", "fgat_varbc": "WOOF_WRFDA471_FGAT_RADBC_DIR"}
+NEED = ["be.dat", "fg", "woof_iv.bin", "wrfvar_output", "wrfda.out", "scenes.npz"] + \
+    [f"fg0{n}" for n in range(1, 8)] + [f"ob0{n}.ascii" for n in range(1, 8)]
+WINDOW = ("2008-02-05_12:00:00", "2008-02-05_18:00:00")
+ANALYSIS = "2008-02-05_15:00:00"
+_CG = re.compile(r"^\s*minimize_cg\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)")
+
+#: Tolerances.  Measured on pb (2026-12-08, WRFDA 4.7.1; every radiance, VarBC and minimisation
+#: routine these lanes run is the same file in 4.8.1): columns 8.8e-15 (t), 4.1e-13 (q), 3.0e-14 (p) relative; inv 5.7e-14 K;
+#: predictors 2.5e-13; J0 5e-16 and final J 1.5e-15 relative, 32 iterations on both sides;
+#: increments max|d|/rms <= 8.4e-5 (PSFC), corr >= 0.9999999987; VARBC.out to its 3 decimals.
+#: J and the increments are GV5's tolerances (tests/test_var_fgat.py).
+TOL = {"profile_rtol": 1e-12, "inv_atol": 1e-12, "pred_rtol": 1e-11, "param_rtol": 1e-8, "j0_rtol": 1e-13,
+       "jf_rtol": 1e-12, "inc_max_over_rms": 0.01, "inc_corr": 0.9999}
+
+
+def _lane(name: str) -> Path:
+    d = os.environ.get(LANES[name])
+    if not d:
+        pytest.skip(f"{LANES[name]} (run_fgat.sh da with SEVIRI, a radiance-dump build) is not set")
+    d = Path(d)
+    need = NEED + (["VARBC.in", "VARBC.out"] if name == "fgat_varbc" else [])
+    missing = [n for n in need if not (d / n).is_file()]
+    if missing:
+        pytest.fail(f"{LANES[name]}={d} is incomplete: no {missing}")
+    # each lane runs the VarBC mode its name says (varbc_from_lane switches on VARBC.in)
+    assert (d / "VARBC.in").is_file() == (name == "fgat_varbc"), (name, d)
+    return d
+
+
+@lru_cache(maxsize=None)
+def _dump(d: Path) -> dict:
+    from woof.da.var.oracle import read_dump
+
+    dump = read_dump(d / "woof_iv.bin")
+    if "rad%num_inst" not in dump:
+        pytest.fail(f"{d}/woof_iv.bin has no radiances: run the lane on a build with woof_dump_rad")
+    assert int(dump["rad%num_inst"][()]) == 1
+    return dump
+
+
+def _cg(lines) -> list:
+    out = []
+    for ln in lines:
+        m = _CG.match(ln)
+        if m:
+            out.append((int(m.group(1)), int(m.group(2)), float(m.group(3).replace("D", "e")),
+                        float(m.group(4).replace("D", "e"))))
+    return out
+
+
+@lru_cache(maxsize=None)
+def innovations(name: str):
+    """The radiance term at the background, woof's side, with the replay."""
+    from woof.da.var import analysis as an
+    from woof.da.var import radiance as rad
+    from woof.da.var.analysis import read_first_guess, wrftoxb
+    from woof.da.var.obs_wrfda import LambertWRFDA
+
+    d = _lane(name)
+    fgs = [d / f"fg0{n}" for n in range(1, 8)]
+    states = [wrftoxb(read_first_guess(p)) for p in fgs]
+    proj = LambertWRFDA.from_attributes(read_first_guess(d / "fg").attrs)
+    replay = sv.ReplayCRTM(_dump(d))
+    vb = sv.varbc_from_lane(d)
+    window = {"time_window_min": WINDOW[0], "time_window_max": WINDOW[1], "analysis_date": ANALYSIS}
+    term, report = an._radiance_term_slots(rad, sv.records(d), fgs, states, proj, window, replay, sv.qc_settings(d), vb)
+    return term, report, replay, vb
+
+
+def _cat(term, attr):
+    return np.concatenate([getattr(b, attr) for b in term.batches])
+
+
+@pytest.mark.parametrize("name", list(LANES))
+def test_binning_screens_and_thinning_per_slot(name):
+    term, report, replay, _ = innovations(name)
+    dump = _dump(_lane(name))
+    plocal = dump["rad1%plocal"]
+    per = np.bincount([b.slot for b in term.batches for _ in range(b.n)], minlength=7)
+    assert per.tolist() == np.diff(plocal).tolist()
+    np.testing.assert_array_equal(dump["rad1%ifgat"], np.repeat(np.arange(1, 8), np.diff(plocal)))
+    # every pixel WRFDA kept, in its order (slot by slot, then read order)
+    lat = np.concatenate([b.extra["record"].lat for b in term.batches])
+    lon = np.concatenate([b.extra["record"].lon for b in term.batches])
+    np.testing.assert_array_equal(replay.index(lat, lon), np.arange(plocal[-1]))
+    assert len(report["dropped_outside_window"]) == 2
+
+
+@pytest.mark.parametrize("name", list(LANES))
+def test_background_columns_are_wrfdas(name):
+    """Each slot's columns (its own first guess) are the profiles WRFDA gave CRTM."""
+    term, _, replay, _ = innovations(name)
+    dump = _dump(_lane(name))
+    nz = next(iter(replay.seen.values()))[0].size   # the dump's nlevels is kme, one more than CRTM's layers
+    tm, qm, pm = (dump[f"rad1%{v}"].T[:, :nz] for v in ("tm", "qm", "pm"))
+    worst = {"t": 0.0, "q": 0.0, "p": 0.0}
+    for k, (t, q, p) in replay.seen.items():
+        assert np.all(np.isfinite(t)) and np.all(np.isfinite(q)) and np.all(np.isfinite(p)), k
+        worst["t"] = max(worst["t"], float(np.max(np.abs(t - tm[k]) / tm[k])))
+        worst["p"] = max(worst["p"], float(np.max(np.abs(p - pm[k]) / pm[k])))
+        worst["q"] = max(worst["q"], float(np.max(np.abs(q - qm[k]) / np.maximum(np.abs(qm[k]), 1e-12))))
+    assert len(replay.seen) == dump["rad1%num_rad"][()]
+    # the surface type (da_detsurtyp on the slot's LANDMASK, SEAICE and SNOWC)
+    np.testing.assert_array_equal(np.concatenate([b.extra["columns"].isflg for b in term.batches]),
+                                  dump["rad1%isflg"])
+    print(f"{name}: columns' worst relative difference {worst}")
+    assert max(worst.values()) <= TOL["profile_rtol"], worst
+
+
+@pytest.mark.parametrize("name", list(LANES))
+def test_innovations_and_qc_per_slot(name):
+    term, _, _, _ = innovations(name)
+    dump = _dump(_lane(name))
+    inv, qc, err = dump["rad1%tb_inv"].T, dump["rad1%tb_qc"].T, dump["rad1%tb_error"].T
+    got_qc = _cat(term, "qc")
+    assert np.array_equal(got_qc >= 0, qc >= 0), np.argwhere((got_qc >= 0) != (qc >= 0))[:5]
+    np.testing.assert_array_equal(_cat(term, "error"), err)
+    used = qc >= 0
+    assert used.sum() > 1000
+    d = np.abs(_cat(term, "inv")[used] - inv[used])
+    print(f"{name}: {int(used.sum())} used of {used.size}; |inv - WRFDA's| max {d.max():.2e} K")
+    assert d.max() <= TOL["inv_atol"]
+    plocal = dump["rad1%plocal"]
+    for n in range(7):
+        sl = slice(plocal[n], plocal[n + 1])
+        b = [x for x in term.batches if x.slot == n]
+        if b:
+            assert np.array_equal(np.concatenate([x.qc for x in b]) >= 0, qc[sl] >= 0), n
+
+
+def test_varbc_cold_start_over_the_window():
+    term, _, _, vb = innovations("fgat_varbc")
+    from woof.da.var import varbc as vbc
+
+    dump = _dump(_lane("fgat_varbc"))
+    pred = dump["rad1%pred"].T          # normalised by the window's mean and spread (da_varbc_coldstart)
+    inst = vb.instruments[sv.SENSOR]
+    got = vb._normalise(inst, np.concatenate([vbc.predictors(b) for b in term.batches]))
+    print(f"predictors: max |woof - WRFDA| {np.abs(got[:, :5] - pred[:, :5]).max():.2e}")
+    np.testing.assert_allclose(got[:, :5], pred[:, :5], rtol=TOL["pred_rtol"], atol=TOL["pred_rtol"])
+    param = dump["rad1%param"]
+    for k, ch in enumerate(int(c) for c in dump["rad1%ichan"]):
+        c = inst.channel(ch)
+        np.testing.assert_allclose(c.param, param[c.ipred, k], rtol=TOL["param_rtol"], atol=1e-12)
+
+
+@lru_cache(maxsize=None)
+def analysis(name: str):
+    from woof.da.var.analysis import analyse
+
+    d = _lane(name)
+    replay = sv.ReplayCRTM(_dump(d))
+    vb = sv.varbc_from_lane(d)
+    lines = []
+    r = analyse(d / "be.dat", [d / f"ob0{n}.ascii" for n in range(1, 8)], d / "fg",
+                fgat=[d / f"fg0{n}" for n in range(1, 8)], time_window=WINDOW, write=lines.append,
+                radiances=sv.records(d), crtm=replay, radiance_qc=sv.qc_settings(d), varbc=vb, report_fit=False)
+    return r, lines, vb
+
+
+@pytest.mark.parametrize("name", list(LANES))
+def test_minimisation_follows_wrfda(name):
+    d = _lane(name)
+    r, lines, _ = analysis(name)
+    ours, theirs = _cg(lines), _cg((d / "wrfda.out").read_text(errors="replace").splitlines())
+    assert ours and theirs
+    print(f"{name}: J0 {ours[0][2]:.15e} vs {theirs[0][2]:.15e}; final {ours[-1][2]:.15e} vs {theirs[-1][2]:.15e}; "
+          f"{len(ours)} vs {len(theirs)} lines")
+    assert ours[0][2] == pytest.approx(theirs[0][2], rel=TOL["j0_rtol"])
+    assert len(ours) == len(theirs)
+    assert ours[-1][2] == pytest.approx(theirs[-1][2], rel=TOL["jf_rtol"])
+
+
+@pytest.mark.parametrize("name", list(LANES))
+def test_increments_against_wrfvar_output(name):
+    import netCDF4
+
+    from woof.da.var.analysis import increment_stats
+
+    d = _lane(name)
+    r, _, _ = analysis(name)
+
+    def field(path, v):
+        with netCDF4.Dataset(path) as nc:
+            nc.set_auto_mask(False)
+            return np.asarray(nc.variables[v][0]).T.astype(np.float64)
+
+    rows = []
+    for v in ("U", "V", "T", "QVAPOR", "MU", "P", "PH", "PSFC"):
+        first = field(d / "fg", v)
+        s = increment_stats(r.wrf[v] - first, field(d / "wrfvar_output", v) - first)
+        rows.append(f"{v:7s} max|d|/rms {s['max_over_rms']:.2e}  corr {s['corr']:.12f}")
+        assert s["max_over_rms"] < TOL["inc_max_over_rms"], (v, s)
+        assert s["corr"] >= TOL["inc_corr"], (v, s)
+    print("\n".join([f"{name} (analysis - fg vs wrfvar_output - fg):"] + rows))
+
+
+def test_varbc_final_coefficients_are_wrfdas():
+    from woof.da.var import varbc as vbc
+
+    d = _lane("fgat_varbc")
+    _, _, vb = analysis("fgat_varbc")
+    want = vbc.read_varbc(d / "VARBC.out")
+    inst = vb.instruments[sv.SENSOR]
+    ref = want[vbc.VARBC_IDS[sv.SENSOR]]
+    worst = 0.0
+    for c in inst.channels:
+        w = ref.channel(c.channel)
+        assert np.array_equal(c.pred_use, w.pred_use), (c.channel, c.pred_use, w.pred_use)
+        assert np.all(np.isfinite(c.param)), (c.channel, c.param)
+        worst = max(worst, float(np.max(np.abs(c.param - w.param))))
+    # the window's predictor statistics (one decimal in the file)
+    assert np.all(np.abs(inst.pred_mean[:5] - ref.pred_mean[:5]) <= 0.05 + 1e-9)
+    assert np.all(np.abs(inst.pred_std[:5] - ref.pred_std[:5]) <= 0.05 + 1e-9)
+    print(f"VARBC.out: worst coefficient difference {worst:.2e} (the file has 3 decimals)")
+    assert worst <= 5e-4 + 1e-9   # VARBC.out's f8.3 (da_varbc_update)
+
+
+def test_4dvar_l1_with_radiances_against_wrfda(tmp_path):
+    """4D-Var with the scene's radiances on lane L1 (``run_4dvar.sh l1`` with ``SEVIRI``,
+    ``WOOF_WRFDA471_4DVAR_RAD_DIR``), through tests/_var4d_l1.py on CUDA: P3a's window as
+    the TL/AD model, each slot's radiances through ``H'`` at its own slot (``M'`` then
+    ``H'``) and the adjoint back.  WRFDA's ``H(x_b)`` and K-matrix are about WRFPLUS's
+    trajectory and replayed, woof's trajectory is its own window's, so this is
+    tolerance-level as the L1 gate is (tests/test_var_outer4d.py's ``L1_*``)."""
+    import json
+    import subprocess
+    import sys
+
+    d = os.environ.get("WOOF_WRFDA471_4DVAR_RAD_DIR")
+    if not d:
+        pytest.skip("WOOF_WRFDA471_4DVAR_RAD_DIR is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
+        pytest.skip("the L1 lane's window runs on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    from test_var_outer4d import L1_INC_CORR, L1_J0_RTOL, L1_JF_RTOL, L1_ITER_SLACK, ROOT, STRICT
+
+    d = Path(d)
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION="wrf_471", **STRICT)
+    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "1"],
+                          capture_output=True, text=True, env=env, timeout=7200)
+    assert done.returncode == 0, done.stderr[-4000:]
+    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    w, f = out["woof_cg"], out["wrfda_cg"]
+    print(f"4D L1 + SEVIRI: J0 {w[0][2]:.10e} vs {f[0][2]:.10e}; final {w[-1][2]:.10e} vs {f[-1][2]:.10e}; "
+          f"{len(w)} vs {len(f)} lines; radiances used {out['radiance_used']}; "
+          f"increments {json.dumps({k: round(v['corr'], 6) for k, v in out['increments']['final'].items()})}")
+    assert out["radiance_used"] and out["dot"]["rel"] < 1e-10
+    assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[0])
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[0])
+    assert abs(len(w) - len(f)) <= L1_ITER_SLACK
+    for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
+        fields = out["increments"]["final"][k]
+        assert fields["corr"] > L1_INC_CORR, (k, fields)
+        assert abs(fields["rms_ratio"] - 1.0) < 0.01, (k, fields)
