@@ -329,7 +329,9 @@ def _cli_lane(lane: Path, tmp_path: Path, loops: int, *extra) -> dict:
 
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
-    from tests._var4d_l1 import cg_lines, increment_agreement
+    import re
+
+    from tests._var4d_l1 import boundary_agreement, cg_lines, increment_agreement
     from woof.da.var.analysis import read_first_guess
 
     out = tmp_path / "out"
@@ -342,6 +344,11 @@ def _cli_lane(lane: Path, tmp_path: Path, loops: int, *extra) -> dict:
             "--increment", str(out / "increment.nc"), "--work", str(tmp_path / "work"), *extra]
     for n in range(1, 8):
         argv += ["--fgat-obs", str(lane / f"ob{n:02d}.ascii")]
+    # a var4d_lbc lane (run_4dvar.sh VAR4D_LBC=1 UPDATE_BC=...): WRFDA's ana02 is fg02 ("wrfda")
+    lbc = re.search(r"var4d_lbc\s*=\s*\.true\.", (lane / "namelist.input").read_text(), re.I) is not None
+    if lbc:
+        argv += ["--var4d-lbc", "--var4d-lbc-first-guess", str(lane / "fg02"), "--var4d-lbc-out",
+                 str(out / "lbc"), "--var4d-lbc-end", "wrfda"]
     backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND", "cuda")
     env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(root), **STRICT)
     out.mkdir(parents=True)
@@ -354,6 +361,9 @@ def _cli_lane(lane: Path, tmp_path: Path, loops: int, *extra) -> dict:
            "final": increment_agreement(fg, read_first_guess(out / "wrfvar_output").fields,
                                         lane / "wrfvar_output"),
            "notes": manifest["notes"]["var"]["var4d"], "increment": (out / "increment.nc").is_file()}
+    if lbc:
+        res["boundary"] = boundary_agreement(lane / "wrfbdy_d01", out / "lbc" / "wrfbdy_d01",
+                                             lane / "wrfbdy_d01_updated")
     for it in range(1, loops + 1):   # the gate's numbers, for the record (pytest -s)
         w = [r for r in res["woof_cg"] if r[0] == it]
         f = [r for r in res["wrfda_cg"] if r[0] == it]
@@ -402,6 +412,9 @@ def test_cli_l1_against_wrfda(tmp_path):
     for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
         assert res["final"][k]["corr"] > L1_INC_CORR, (k, res["final"][k])
         assert abs(res["final"][k]["rms_ratio"] - 1.0) < 0.01, (k, res["final"][k])
+    for table, stats in res.get("boundary", {}).items():   # a var4d_lbc lane's updated wrfbdy_d01
+        assert stats["corr"] > L1_INC_CORR, (table, stats)
+        assert abs(stats["rms_ratio"] - 1.0) < 0.01, (table, stats)
 
 
 def test_cli_l0_against_wrfda(tmp_path):
