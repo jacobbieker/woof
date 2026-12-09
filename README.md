@@ -2435,6 +2435,11 @@ Notes on the 1.1.7 sync:
   forecasts it reproduces WRFDA 4.7.1's gen_be to 1e-7 relative (cv5; the
   residual is WRFDA's `pi = 3.1415926` sine-transform tables in psi and chi)
   and to 3e-12 for cv7, and WRFDA's 3D-Var runs the woof-made file as its own.
+  Hex meshes (experimental, Python API, first piece): `woof.hex.var` ports
+  MPAS-JEDI 4.0.1's `Control2Analysis` (psi/chi, pseudo-RH) and `add_incr`
+  analysis update with their adjoints, and writes the analysis bundle's
+  `increment.nc`. On x1.2562 it matches MPAS-JEDI's Dirac responses and
+  analysis to 2e-14 or better. There is no hex 3D-Var command yet.
   Section 11 plans geostationary imager
   radiances for initial conditions: Google's SatWeave mosaic and the native
   GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

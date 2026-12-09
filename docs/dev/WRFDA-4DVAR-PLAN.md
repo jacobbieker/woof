@@ -922,3 +922,57 @@ Checked so far:
   option, which is off.
 
 Tighten the bounds when this is resolved.
+
+## Hex H1: MPAS-JEDI variable changes on hex meshes (2026-12-09)
+
+The first item of the hex 3D-Var/4D-Var plan (MPAS-JEDI 4.0.1, commit 7047ef5; the
+plan's H0 oracle is `tools/mpasjedi_oracle/`). `woof/hex/var/` is binary64 NumPy:
+
+- `geometry.py`: mesh tables from an MPAS file or `woof.hex.mesh.Mesh`. MPAS
+  recomputes the edge normals, tangent planes and RBF reconstruction coefficients at
+  start-up (`atm_mpas_init_block`: `mpas_rbf_interp_initialize`,
+  `mpas_init_reconstruct` with `mpas_legs`/`elgs`), and the x1.2562 invariant stores
+  them as zeros, so they are ported and recomputed.
+- `psichi.py`: `psichi_to_uv_edge_step1..3` and `mpas_reconstruct_2d`, the
+  `..AD` routines in MPAS-JEDI's accumulation order, and `uv_cell_to_edges`
+  (`mpas4da_mod.F90:1713`) with its adjoint.
+- `varchange.py`: `Control2Analysis` (`mpasjedi_linvarcha_c2a_mod.F90`: identity,
+  `pseudorh_to_spechum` with `da_tp_to_qs` about the first guess, psi/chi), the
+  `add_incr` analysis-to-model change (`mpas_state_mod.F90:64`: the dsh cut at
+  levels >= 20 with p <= 150 hPa, `q_to_w_tl`, `linearized_hydrostatic_balance`
+  from `mpas2ufo_vars_mod.F90:448`, `uv_cell_to_edges`) as TL/AD, and
+  `add_increment`.
+- `increment_io.py`: MPAS-JEDI-form increments in and out, the analysis as a copy of
+  the background with changed fields rewritten, and the bundle's `increment.nc`.
+
+**Oracle lanes** (`tools/mpasjedi_oracle/dump_h1.sh`, pb, 1 task, OMP 1). The
+`linvarcha` ctest writes no fields, so the gate is Dirac through the
+covariance toolbox with `covariance model: MPASstatic` (identity) wrapped in a
+`linear variable change: Control2Analysis` block: the output is K K^T delta.
+`dirac_id` gives the 22 deltas (level 3); `dirac_c2a_psichi_{u,v}`,
+`dirac_c2a_psichi_rh` and `dirac_c2a_uv_rh` the responses. `3dvar_bumpcov_inc` is
+the `3dvar_bumpcov` ctest with one outer loop and `online diagnostics: write
+increment`, so its analysis is `add_incr(background, increment)`. A second run
+reproduces the manifest (ncdump text, 0 B difference).
+
+**Gates (x1.2562).**
+
+| Check | Tolerance | Result |
+|---|---|---|
+| K K^T Dirac, psi/chi (u, v responses) | 1e-13 of max | 2.5e-16, 2.6e-15 (u delta); 2.3e-15, 3.7e-16 (v delta) |
+| K K^T Dirac, pseudo-RH (psi/chi and u/v controls) | 1e-13 | 2.8e-16 |
+| `add_incr` analysis minus background, exact mode | 1e-13 of the increment's max | theta, qv, pressure_p, ps, cell winds 0; rho 3.5e-15; u 1.6e-14 |
+| same, correct mode | 1e-13 | as exact, qv 5.2e-15, pressure_p 6.1e-15 |
+| dot tests (synthetic 642-cell graded mesh, 24 levels; x1.2562) | 1e-14 | pass |
+| zero increment | byte-identical | analysis file == background file |
+
+**Corrections (default) vs exact.** Exact mode keeps MPAS-JEDI's qv round trip
+(`q_to_w(max(0, w_to_q(qv) + dsh))` in every cell), its posdef of every
+hydrometeor, `pressure_p = (base + p' + dp) - base`, and its dummy psi/chi
+inverse (u copied into psi). Correct mode keeps the background where the
+increment is zero, adds dp to `pressure_p`, and refuses the inverse.
+
+**Open.** No K-only dump (K is checked through K K^T and the dot tests). The
+humidity cut (level >= 20) never fires on the 6-level x1.2562 ctest mesh; the
+synthetic 24-level test covers it. Halo exchanges are not modelled (one domain,
+no MPI decomposition).

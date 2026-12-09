@@ -993,6 +993,52 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | `woof/da/obsop.py:877-915`, `woof/da/radar_assimilation.py:1455`, `woof/da/radar_tten.py:960` | reflectivity `H(x)` of Thompson, WDM6, Milbrandt-Yau, NSSL; radar latent heating | "the CUDA path only": the device path, which on a Mac is the Metal facade | checked (M3): `lhn_apply` counted its increments with a 64-bit `atomicAdd`, which Metal lacks; it now counts per step in 32 bits and sums into the 64-bit totals on the device. The Thompson, NSSL, Milbrandt-Yau, P3 and radar latent-heating device tests pass on Metal under strict numerics, as on CUDA |
 | `woof/da/obsop.py:1036`, `:1100` | schemes with no reflectivity route, or no step-separable `Z` | no operator exists | keep: not a backend refusal |
 
+## Hex meshes: MPAS-JEDI's variable changes (experimental, Python API)
+
+Variational assimilation on hex (MPAS) meshes is being ported from MPAS-JEDI 4.0.1
+(docs/dev/WRFDA-4DVAR-PLAN.md, "H1"). The first piece, `woof.hex.var`, holds the
+mesh-specific operators between a solver and a hex state. It is binary64 NumPy, has no
+command yet, and no forecast path imports it.
+
+- `geometry.HexVarGeometry`: the mesh tables MPAS-JEDI's geometry holds, from an MPAS
+  grid/static/invariant file or a `woof.hex.mesh.Mesh`. It recomputes the edge normals,
+  cell tangent planes and RBF reconstruction coefficients as MPAS does at start-up
+  (`mpas_initialize_vectors`, `mpas_init_reconstruct`), because files store them as
+  zeros or in binary32.
+- `psichi`: stream function and velocity potential to edge-normal wind to cell
+  zonal/meridional wind (`psichi_to_uv_edge_step1..3`), and the cell-to-edge wind
+  projection `uv_cell_to_edges`, each with its adjoint in MPAS-JEDI's order.
+- `varchange.Control2Analysis`: MPAS-JEDI's `Control2Analysis` (identity, pseudo
+  relative humidity, psi/chi), with its adjoint and inverse.
+- `varchange.AnalysisToModel` and `add_increment`: the analysis-to-model change of
+  MPAS-JEDI's `add_incr` (T, specific humidity, surface pressure and cell winds to
+  theta, dry density, mixing ratio, pressure and edge wind, through the linearised
+  hydrostatic balance), as tangent linear, adjoint and the full update.
+- `increment_io`: reads a background and an MPAS-JEDI-form increment, writes the
+  analysis as a copy of the background with only the changed fields rewritten, and
+  writes analysis minus background as the analysis bundle's `increment.nc`
+  (`woof.hex.analysis_bundle.write_increment`).
+
+Corrections are on by default; `mode="exact"` reproduces MPAS-JEDI. MPAS-JEDI converts
+every cell's mixing ratio to specific humidity and back, so a cell with no humidity
+increment changes in its last bits. It also sets every negative hydrometeor to zero,
+analysed or not, and rebuilds `pressure_p` as `(base + p' + dp) - base`. Its psi/chi
+"inverse" copies u into psi and v into chi. Correct mode keeps the background where the
+increment is zero, adds `dp` to `pressure_p`, and refuses the psi/chi inverse. A zero
+increment then gives an analysis file byte-identical to the background.
+
+Gates (x1.2562, `tools/mpasjedi_oracle/dump_h1.sh`, `tests/test_hex_var_h1.py`;
+`WOOF_MPASJEDI_H1_DATA` enables the parity tests):
+
+| Check | Result |
+|---|---|
+| K K^T Dirac (B = Control2Analysis . I . Control2Analysis^T), psi/chi to u, v; pseudo-RH | max error / max response <= 3.8e-16 (u, v, spechum) and 2.6e-15 (the cross-wind response, 1/17 the size) |
+| `add_incr` after one 3D-Var outer loop (`3dvar_bumpcov`, both modes) | theta, pressure_p, surface pressure, cell winds equal; rho 3.5e-15, u 1.6e-14 of the increment's max; qv equal (exact), 5.2e-15 (correct) |
+| dot tests (K, psi/chi steps, uv-to-edges, balance, analysis-to-model) | < 1e-14 |
+| zero increment | analysis file byte-identical to the background |
+
+MPAS-JEDI has no dump of K alone, so K is checked through K K^T and the dot tests.
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1006,3 +1052,5 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
+- Hex meshes: the observation operators, B, the minimiser and a command
+  (plan items H2a onwards); `woof.hex.var` holds only the variable changes.

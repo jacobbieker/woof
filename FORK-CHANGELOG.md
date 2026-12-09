@@ -18,8 +18,16 @@ releases and is kept as upstream wrote it.
   - Diff: WRFDA's `var/` has no code change from 4.7.1. WRFPLUS's TL/AD are
     unchanged, so there was nothing to port (docs/dev/WRFDA-4DVAR-PLAN.md
     4D.6.A0).
-
-
+- `woof.hex.var` (experimental, Python API; hex 3D-Var/4D-Var plan item H1):
+  MPAS-JEDI 4.0.1's mesh geometry (with MPAS's start-up edge normals and
+  reconstruction coefficients), psi/chi to winds, `Control2Analysis` and the
+  `add_incr` analysis-to-model change, as tangent linear and adjoint, plus
+  the analysis file and the bundle's `increment.nc`. Against MPAS-JEDI on
+  x1.2562 (`tools/mpasjedi_oracle/dump_h1.sh`): K K^T Dirac responses to
+  2.6e-15 and the analysis after one 3D-Var outer loop to 1.6e-14 of the
+  increment; dot tests to 1e-14. Corrections are on by default (a zero
+  increment gives a byte-identical analysis); `mode="exact"` keeps
+  MPAS-JEDI's humidity round trip, hydrometeor clipping and dummy inverse.
 - `woof var` runs WRFDA's multi-incremental 4D-Var (`--multi-inc 1|2`,
   `--omb-dir`; Python `analyse(multi_inc=..., omb_dir=...)` and
   `woof.da.var.multi_inc`): stage 1 writes each slot's full-resolution
