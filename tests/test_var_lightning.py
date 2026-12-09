@@ -744,7 +744,6 @@ def test_l1_4dvar_with_lightning_against_wrfda(tmp_path):
 # --------------------------------------------------------------------------- the device tiers (CUDA, Metal)
 def _device_cost(tier):
     """3D-Var with a conventional stencil and the lightning term on the lightning grid (8 x 7 x 40)."""
-    import _var_wrfda_synthetic as syn
     from test_var_be_dat import _synthetic
     from test_var_cost import synthetic_obs
     from test_var_transforms_reference import _xb as uxb
