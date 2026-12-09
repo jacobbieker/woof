@@ -5659,7 +5659,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "da2d705df6b302cc978d2a9df2f8432a74cf9c6ea837e1b97105fb3e33b40a7c"
+    "sha256": "5b79988943391f4db3bcea0661a9b3ef251fbccc376f61448718aac4ffe4ce7f"
    },
    {
     "file": "woof/backend/host/loader.py",
@@ -5667,11 +5667,11 @@
    },
    {
     "file": "woof/backend/hostfacade/__init__.py",
-    "sha256": "b8921475fbb0a97f009dba15d5cf3cf08879eb5e05a5c384a377c41655520531"
+    "sha256": "b723e065dcc50f451fcc0f07cefa6e46cc2c61f388faf05717b9dcb3eacf63de"
    },
    {
     "file": "woof/backend/hostfacade/_elementwise.py",
-    "sha256": "50d24ab37de43e93b40a04291ae46a88e1af0c6c43bc67dc7e7433baf009669d"
+    "sha256": "e0b09a103c3dcc306132da6d9deccf8a97753cc42c6e2dbde573cc8db1d51c91"
    },
    {
     "file": "woof/backend/translate/__init__.py",
@@ -6167,7 +6167,7 @@
    },
    {
     "file": "woof/da/radar_tten.py",
-    "sha256": "702dbff04e85384ba27c6ec2c66f636b79e98a0373471f47c2cb47802b276e83"
+    "sha256": "bbaf89582bf33cdbf1e4fac5a4fcf16700fde4d96ccd362ba391e0840e9ff019"
    },
    {
     "file": "woof/da/var/transforms.py",
@@ -7625,7 +7625,7 @@
    },
    {
     "file": "woof/da/radar_tten.py",
-    "sha256": "23692f2f0e1f733ea276c1810cad86df37c176db494e301dc58a49be199e4cec"
+    "sha256": "9e5dbe6f9975afa901f44162a09b9493a12aabaa8a4261b9ec591970df8b8e7b"
    },
    {
     "file": "woof/doctor.py",
