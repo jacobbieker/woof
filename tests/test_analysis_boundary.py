@@ -186,3 +186,33 @@ def test_a_table_with_no_coupling_rule_is_kept_as_the_boundarys_own(tmp_path, pa
         for suffix in SIDES:
             name = f"QKE_B{suffix}"
             assert np.array_equal(np.asarray(old[name][...]), np.asarray(new[name][...])), name
+
+
+def test_var4d_lbc_runs_the_first_tendency_to_the_end_of_window_analysis(tmp_path, pair):
+    """WRFDA's da_update_bc with var4d_lbc = .true.: the first record is the start analysis's coupling, its
+    tendency runs to the end-of-window analysis's coupling over the interval, every later record is the
+    original's word for word."""
+    _start, bdy = pair
+    analysis = write_wrf_state(tmp_path / "analysis.nc", theta_offset=0.75, qv_scale=1.02, mu_offset=40.0)
+    ana02 = write_wrf_state(tmp_path / "ana02.nc", valid="2022-06-14_00:00:00", theta_offset=-0.3,
+                            qv_scale=0.97, mu_offset=-15.0)
+    out = tmp_path / "wrfbdy.lbc"
+    receipt = wrfbdy_update.rebase_first_record(bdy, analysis, out, end=ana02)
+    assert receipt["end"] == str(ana02) and "var4d_lbc" in receipt["rule"]
+    _check_initial_boundary_pair(_restored(analysis), _tables(out), WIDTH)
+    # the second record, rebased onto ana02 alone, is ana02's coupling: what the tendency must reach
+    at_end = tmp_path / "at_end"
+    wrfbdy_update.rebase_first_record(write_wrfbdy(tmp_path / "bdy_end", ana02, width=WIDTH), ana02, at_end)
+    with netCDF4.Dataset(bdy) as old, netCDF4.Dataset(out) as new, netCDF4.Dataset(at_end) as ref:
+        for base in KEYS:
+            for suffix in SIDES:
+                b1 = np.asarray(new[f"{base}_B{suffix}"][0], np.float64)
+                bt1 = np.asarray(new[f"{base}_BT{suffix}"][0], np.float64)
+                np.testing.assert_allclose(b1 + 3600.0 * bt1, np.asarray(ref[f"{base}_B{suffix}"][0], np.float64),
+                                           rtol=2e-6, atol=1e-3, err_msg=f"{base}_B{suffix}")
+                for name in (f"{base}_B{suffix}", f"{base}_BT{suffix}"):
+                    assert np.array_equal(np.asarray(old[name][1]).view(np.uint32),
+                                          np.asarray(new[name][1]).view(np.uint32)), name
+    wrong = write_wrf_state(tmp_path / "wrong.nc", valid="2022-06-14_00:30:00")
+    with pytest.raises(wrfbdy_update.BoundaryUpdateRefused, match="must be the interval's end"):
+        wrfbdy_update.rebase_first_record(bdy, analysis, tmp_path / "x", end=wrong)

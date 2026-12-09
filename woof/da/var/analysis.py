@@ -67,6 +67,7 @@ __all__ = [
     "wrftoxb",
     "write_analysis_file",
     "write_bundle",
+    "write_var4d_lbc",
     "xa_from_cv",
     "xatowrf",
     "WRF_FIELDS",
@@ -474,6 +475,11 @@ class VarResult:
     fit: dict = field(default_factory=dict)
     #: With lightning: reports, and per variable the pseudo-observations used and failing the max-iv check.
     lightning: dict | None = None
+    #: 4D-Var with ``var4d_lbc``: the end of the window's analysis (WRFDA's ``ana02``):
+    #: ``first_guess`` (``fg02``), ``cv`` (the ``Jl`` control it is made from), ``xa``
+    #: (``x6a``), ``wrf`` (:func:`xatowrf`'s fields about ``fg02``) and ``increment``
+    #: (``Var4D.lbc_end_increment``).  :func:`write_var4d_lbc` writes it and the boundary.
+    lbc: dict | None = None
 
 
 def obs_window(fg: FirstGuess, minutes: float = 60.0) -> dict:
@@ -537,8 +543,12 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     and applied to the TL model's perturbation there
     (:class:`~woof.da.var.fourd.FourDObsTerm`); the analysis is
     ``first_guess`` plus the increment, with no pressure increment
-    (``da_transfer_xatowrf``'s ``var4d`` branch).  The lateral boundary
-    perturbation is not ported.  FGAT's refusals apply.  4D-Var's own
+    (``da_transfer_xatowrf``'s ``var4d`` branch).  With ``var4d.lbc``
+    (WRFDA's ``var4d_lbc``) the boundary at the window's end is in the
+    control too, about ``var4d.lbc_first_guess`` (``fg02``), and
+    :attr:`VarResult.lbc` holds the end of the window's analysis
+    (``ana02``); :func:`write_var4d_lbc` writes it and the updated
+    ``wrfbdy``.  FGAT's refusals apply.  4D-Var's own
     refusals and where each is enforced are listed in :func:`_var4d_refusals`;
     the ``reference`` tier only.  Outer loops (``max_ext_its > 1``) need
     ``var4d.nl_model``: each loop after the first reruns it from the
@@ -743,7 +753,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     innovations, about the last rerun, and its own ``xhat``).
     """
     from . import fgat as fm
-    from .cost import VarCost
+    from .cost import ReferenceU, VarCost
     from .fourd import FourDObsTerm
     from .outer4d import Trajectory, outer_loops
 
@@ -751,6 +761,17 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     wobs = fm.read_obs_ascii_fgat(paths, proj, **window)
     nslots = len(fgat)
     lobs = _read_lightning(lightning, fgat, proj, xb, lightning_options) if lightning is not None else None
+    lbc_end = None
+    if var4d.lbc:
+        # var4d_lbc: fg02 read once and held for every loop (da_wrfvar_init2.inc:230-257), the end's U
+        # about it (da_transform_vtoy.inc:54-75), the model's end coupled about it
+        fge = var4d.lbc_first_guess
+        fge = fge if isinstance(fge, FirstGuess) else read_first_guess(fge)
+        ((xbe, gride),) = _slot_states([fge], xb, proj, landuse_table=landuse_table,
+                                        what="var4d_lbc's end-of-window first guess")
+        lbc_end = (xbe, gride, ReferenceU(b, {k: xbe[k] for k in _XBU}))
+        if callable(getattr(var4d.model, "set_lbc_end", None)):
+            var4d.model.set_lbc_end(fge.fields)
     clock = {"setup1_s": 0.0, "setup_s": 0.0, "transfer_s": 0.0, "nl_model_s": 0.0}
     last: dict = {}
 
@@ -783,7 +804,8 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
         term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
-                            **({"lightning": liv} if liv is not None else {}))
+                            **({"lightning": liv} if liv is not None else {}),
+                            **({} if lbc_end is None else {"lbc_end": lbc_end}))
         xbu = {k: xb0[k] for k in _XBU}
         cost = VarCost.reference(b, xbu, [term])
         last["cost"] = cost
@@ -793,9 +815,11 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     def update(it, context, xhat):
         t = time.perf_counter()
         start, xb0, grid0, xbu, term = context
-        xa = xa_from_cv(b, xbu, np.asarray(xhat, dtype=np.float64))
+        cv_u = last["cost"].cv_u
+        xhat = np.asarray(xhat, dtype=np.float64)
+        xa = xa_from_cv(b, xbu, xhat[:cv_u])
         wrf = xatowrf(grid0, xb0, xa, check_rh=check_rh, var4d=True)
-        last.update(xa=xa, wrf=wrf)
+        last.update(xa=xa, wrf=wrf, xhat_jl=xhat[cv_u:cv_u + term.control_size] if lbc_end is not None else None)
         state = _analysis_state(start, wrf) if it < max_ext_its else None
         if state is not None and callable(getattr(var4d.model, "boundary_increment", None)):
             # da_transfer_xatowrf.inc:665-727: the last TL call's table
@@ -804,7 +828,11 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             # state.lbc_increment (a run sharing the model's window has it)
             from . import transfer4d as t4
             x0 = {k: np.asarray(xa[k], dtype=np.float64) for k in ("u", "v", "t", "q", "psfc")}
-            inc = var4d.model.boundary_increment(t4.xa_to_tl(x0, xb0, grid0, press=var4d.press, ph=var4d.ph))
+            g0 = t4.xa_to_tl(x0, xb0, grid0, press=var4d.press, ph=var4d.ph)
+            # var4d_lbc: the tendencies run toward this loop's own end (its xhat's Jl part)
+            ge = term.end_tl(last["xhat_jl"]) if lbc_end is not None else None
+            inc = (var4d.model.boundary_increment(g0, ge) if ge is not None
+                   else var4d.model.boundary_increment(g0))
             if inc:
                 var4d.model.add_boundary_increment(inc)
                 state.lbc_increment = inc
@@ -832,9 +860,22 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     _, xb0, grid0, _, term = context
     log = "".join(r.log for r in results)
     fit = _fit(last["cost"], [term.d], results[-1].xhat, [term]) if report_fit else {}
-    return VarResult(log=log, cg=results, cvt=np.asarray(cvt, dtype=np.float64), xa=last["xa"], wrf=last["wrf"],
+    cvt = np.asarray(cvt, dtype=np.float64)
+    lbc = None
+    if lbc_end is not None:
+        # ana02 (da_solve.inc:1137-1150): fg02 plus U_end of cvt's end part, of the last loop's xhat's,
+        # or (WRFDA as it runs: Var4D's docstring) of nothing
+        xbe, gride, _ = lbc_end
+        cv_u = last["cost"].cv_u
+        v = {"total": cvt[cv_u:cv_u + term.control_size], "last": last["xhat_jl"],
+             "wrfda": np.zeros(term.control_size)}[var4d.lbc_end_increment]
+        x6a = term.end_increment(v)
+        wrf = ({k: np.array(fge.fields[k], dtype=np.float64) for k in WRF_FIELDS if k in fge.fields}
+               if var4d.lbc_end_increment == "wrfda" else xatowrf(gride, xbe, x6a, check_rh=check_rh, var4d=True))
+        lbc = {"first_guess": fge, "cv": np.array(v), "xa": x6a, "increment": var4d.lbc_end_increment, "wrf": wrf}
+    return VarResult(log=log, cg=results, cvt=cvt, xa=last["xa"], wrf=last["wrf"],
                      xb=xb0, grid=grid0, nobs=int(term.mask.sum()), timings=timings, fit=fit,
-                     lightning=last.get("lightning"))
+                     lightning=last.get("lightning"), lbc=lbc)
 
 
 def _lightning_refusals(lightning, fgat) -> None:
@@ -911,7 +952,8 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
     from . import fgat as fm
 
     if var4d is not None:
-        _var4d_refusals(var4d, tier, [first_guess, *fgat], max_ext_its=max_ext_its)
+        end = [var4d.lbc_first_guess] if var4d.lbc and var4d.lbc_first_guess is not None else []
+        _var4d_refusals(var4d, tier, [first_guess, *fgat, *end], max_ext_its=max_ext_its)
 
     if radiances:
         raise NotImplementedError("FGAT with radiances is not ported (WRFDA bins radiances by time slot)")
@@ -937,6 +979,11 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         if abs(_date_minutes(window["analysis_date"]) - _date_minutes(window["time_window_min"])) >= 0.1:
             raise ValueError(f"4D-Var: the first guess is at {window['analysis_date'][:19]}, not at the window's "
                              f"start {window['time_window_min'][:19]} (the TL model starts from the analysis)")
+        if var4d.lbc:
+            te = fm.first_guess_time(var4d.lbc_first_guess)
+            if abs(_date_minutes(te) - _date_minutes(window["time_window_max"])) >= 0.1:
+                raise ValueError(f"4D-Var var4d_lbc: the end-of-window first guess (fg02) is at {te[:19]}, not at "
+                                 f"the window's end {window['time_window_max'][:19]}")
         bins = check_var4d_bins(window["time_window_min"], window["time_window_max"], len(fgat),
                                 var4d_bin=var4d.var4d_bin, time_step=var4d.time_step)
         sps = getattr(var4d.model, "sps", None)
@@ -985,8 +1032,12 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       at least 2 points each way);
     - not options of :func:`analyse` at all, so nothing can ask for them:
       ``cloud_cv_options`` (always 0 here; the hydrometeor transfers are
-      not ported), rain observations (``use_rainobs``), ``var4d_lbc``,
-      ``jcdfi_use`` and ``multi_inc``.
+      not ported), rain observations (``use_rainobs``), ``jcdfi_use`` and
+      ``multi_inc``;
+    - here: ``var4d.lbc`` without ``var4d.lbc_first_guess`` (or the
+      reverse), an unknown ``lbc_end_increment``, and a window model whose
+      boundary is not WRFDA's tables (``lbc="wrfda"``); in
+      :func:`_fgat_refusals`, ``fg02`` not at the window's end.
     """
     from . import transfer4d as t4
 
@@ -999,6 +1050,24 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
         raise ValueError(f"var4d.ph must be one of {t4._PH}, not {var4d.ph!r}")
     if max_ext_its < 1:
         raise ValueError(f"max_ext_its must be >= 1, not {max_ext_its}")
+    if var4d.lbc:
+        if var4d.lbc_first_guess is None:
+            raise ValueError("4D-Var var4d_lbc needs var4d.lbc_first_guess: the first guess at the window's end "
+                             "(WRFDA's fg02), about which the end-of-window boundary perturbation is made")
+        from .fourd import LBC_END_INCREMENTS
+
+        if var4d.lbc_end_increment not in LBC_END_INCREMENTS:
+            raise ValueError(f"var4d.lbc_end_increment must be one of {LBC_END_INCREMENTS}, "
+                             f"not {var4d.lbc_end_increment!r}")
+        if callable(getattr(var4d.model, "set_lbc_end", None)):
+            if getattr(var4d.model, "lbc", "wrfda") != "wrfda":
+                raise ValueError(f"4D-Var var4d_lbc perturbs WRFDA's boundary tables; the window model has "
+                                 f"lbc={var4d.model.lbc!r}, not 'wrfda'")
+        elif type(var4d.model).__name__ != "IdentityModel":
+            raise TypeError(f"4D-Var var4d_lbc: {type(var4d.model).__name__} has no set_lbc_end(fields), so the "
+                            "end-of-window boundary perturbation would not reach its boundary")
+    elif var4d.lbc_first_guess is not None:
+        raise ValueError("var4d.lbc_first_guess is set but var4d.lbc is False")
     if max_ext_its > 1:
         if var4d.nl_model is None:
             raise NotImplementedError(f"4D-Var with max_ext_its = {max_ext_its} needs var4d.nl_model: WRFDA reruns "
@@ -1154,6 +1223,29 @@ def write_analysis_file(first_guess, wrf: dict, out) -> Path:
     write_analysis(fg.path, increments, out)
     restamp_start(out, fg.times)
     return Path(out)
+
+
+def write_var4d_lbc(result: VarResult, first_guess, out, *, wrfbdy=None) -> dict:
+    """4D-Var ``var4d_lbc``'s files for the forecast that follows, in the directory ``out``:
+    ``wrfvar_output`` (the start analysis, :func:`write_analysis_file` of ``first_guess``),
+    ``ana02`` (the end-of-window analysis ``result.lbc``, about ``fg02``) and, given the
+    background's ``wrfbdy``, ``wrfbdy_d01``: WRFDA's ``da_update_bc`` with ``var4d_lbc =
+    .true.`` (:func:`woof.da.analysis_boundary.rebase_first_record` with ``end=``), the first
+    record the start analysis's coupling and its tendency running to ``ana02``'s.  Returns the
+    paths and the boundary's receipt."""
+    from woof.da.analysis_boundary import rebase_first_record
+
+    if result.lbc is None:
+        raise ValueError("write_var4d_lbc needs a 4D-Var result with var4d.lbc (result.lbc is None)")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {"wrfvar_output": write_analysis_file(first_guess, result.wrf, out / "wrfvar_output"),
+             "ana02": write_analysis_file(result.lbc["first_guess"], result.lbc["wrf"], out / "ana02")}
+    if wrfbdy is not None:
+        paths["wrfbdy_d01"] = out / "wrfbdy_d01"
+        paths["receipt"] = rebase_first_record(wrfbdy, paths["wrfvar_output"], paths["wrfbdy_d01"],
+                                               end=paths["ana02"])
+    return paths
 
 
 def restamp_start(path, valid_time: str) -> bool:

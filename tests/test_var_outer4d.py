@@ -466,6 +466,131 @@ def test_analyse_carries_the_boundary_increment_to_the_next_loop(monkeypatch):
     np.testing.assert_array_equal(seen[0].lbc_increment["lbc_theta_west"], asked[0]["t_2"][:1])
 
 
+class ToyLbcTerm(ToyTerm):
+    """:class:`ToyTerm` with ``var4d_lbc``'s end-of-window control: slot ``n`` of the TL sees
+    ``g0 + n/(N-1) (g_end - g0)`` (the boundary's tendency toward the end), ``g_end`` from ``Jl``'s
+    block through ``ToyU`` about the end."""
+
+    control_key, control_term = "var4d_lbc", "jl"
+    control_size = NX * NY * NZ
+
+    def jp(self, v):
+        return 0.5 * float(v @ v)
+
+    def jp_grad(self, v):
+        return np.asarray(v, dtype=np.float64)
+
+    def end_increment(self, v):
+        return ToyU().apply(v)["xa"]
+
+    def end_tl(self, v):
+        return {"t_2": 2.0 * self.end_increment(v)["t"]}
+
+    def _w(self, n):
+        return n / (len(self.slots) - 1)
+
+    def tl(self, x):
+        g0 = np.asarray(x["t"], dtype=np.float64)
+        ge = self.end_increment(x.get("var4d_lbc", np.zeros(self.control_size)))["t"]
+        out = []
+        for n, s in enumerate(self.slots):
+            g = g0 + self._w(n) * (ge - g0)
+            out.append((1.0 + 0.1 * s.ravel()[IDX]) * g.ravel()[IDX])
+        return np.concatenate(out)
+
+    def ad(self, y):
+        m = IDX.size
+        a0, ae = np.zeros(NX * NY * NZ), np.zeros(NX * NY * NZ)
+        for n, s in enumerate(self.slots):
+            a = np.zeros(NX * NY * NZ)
+            np.add.at(a, IDX, (1.0 + 0.1 * s.ravel()[IDX]) * y[n * m:(n + 1) * m])
+            a0 += (1.0 - self._w(n)) * a
+            ae += self._w(n) * a
+        return {"t": a0.reshape(NX, NY, NZ), "var4d_lbc": SIGMA_B * ae}
+
+
+@pytest.mark.parametrize("increment", ["total", "last", "wrfda"])
+def test_analyse_var4d_lbc_through_its_pieces(monkeypatch, increment):
+    """``Var4D(lbc=True)``: the control grows ``Jl``'s block about ``fg02`` (read once, every loop's),
+    loop 1's boundary increment runs toward its own end (``g_end`` from ``xhat``'s ``Jl`` part), and
+    the end-of-window analysis is ``fg02`` plus ``U_end`` of ``cvt``'s ``Jl`` part (the default), of
+    the last loop's (da_solve's ``x6a``) or of none (the ``ana02`` WRFDA writes)."""
+    import time
+
+    from woof.da.var import cost as C
+
+    A, bg, y, fg, stamps = _fake_pieces(monkeypatch)
+    ends = []
+
+    def term(iv, states, base, model, press, ph, lbc_end=None):
+        ends.append(lbc_end)
+        slots = [x["t"] for x, _ in states]
+        return ToyLbcTerm(model, slots, y - np.concatenate([h(sl) for sl in slots]))
+
+    monkeypatch.setattr(f4, "FourDObsTerm", term)
+    monkeypatch.setattr(C, "ReferenceU", lambda b, xbu: ToyU())
+    asked = []
+
+    class Tables(SpyIdentity):
+        def boundary_increment(self, g0, g_end=None):
+            asked.append((g0, g_end))
+            return {}
+
+        def add_boundary_increment(self, inc):
+            pass
+
+    first = [fg(bg, s) for s in stamps]
+    fg02 = fg(bg + 0.25, stamps[-1])
+    xb, grid = A.wrftoxb(first[0])
+    monkeypatch.setattr(A, "xa_from_cv", lambda b, xbu, cv: {k: SIGMA_B * cv.reshape(NX, NY, NZ)
+                                                             for k in ("t", "u", "v", "q", "psfc")})
+    from woof.da.var import transfer4d as t4
+
+    monkeypatch.setattr(t4, "xa_to_tl", lambda x0, xb0, grid0, press, ph: {"t_2": x0["t"]})
+    r = A._analyse_var4d(None, first[0], xb, grid, ["o"] * 3, first, "proj",
+                         {"time_window_min": stamps[0], "time_window_max": stamps[-1]},
+                         f4.Var4D(model=Tables(), lbc=True, lbc_first_guess=fg02, lbc_end_increment=increment,
+                                  nl_model=lambda it, st: o4.Trajectory(slots=[fg(st.fields["t"], t) for t in stamps])),
+                         max_ext_its=2, ntmax=40, eps=1e-10, check_rh=0, landuse_table=None, write=None,
+                         timings={}, t0=time.perf_counter())
+    n = NX * NY * NZ
+    x1, x2 = (np.asarray(c.xhat) for c in r.cg)
+    assert x1.size == 2 * n and r.cvt.size == 2 * n
+    # fg02 is held for every loop: both loops' terms are about it
+    assert len(ends) == 2 and all(e is ends[0] for e in ends)
+    np.testing.assert_array_equal(ends[0][0]["t"], fg02.fields["t"])
+    # loop 1's boundary increment runs toward loop 1's own end
+    assert len(asked) == 1
+    np.testing.assert_allclose(asked[0][1]["t_2"], 2.0 * SIGMA_B * x1[n:].reshape(NX, NY, NZ))
+    v = {"total": r.cvt[n:], "last": x2[n:], "wrfda": np.zeros(n)}[increment]
+    np.testing.assert_array_equal(r.lbc["cv"], v)
+    assert r.lbc["increment"] == increment and r.lbc["first_guess"] is fg02
+    if increment == "wrfda":   # fg02's own fields, untransferred (the toy's carry no WRF names)
+        assert r.lbc["wrf"] == {}
+    else:
+        np.testing.assert_allclose(r.lbc["wrf"]["T"], fg02.fields["t"] + SIGMA_B * v.reshape(NX, NY, NZ))
+    # Jl is in the cost: loop 1's minimisation moved the end (the observations at the last slot see it)
+    assert np.max(np.abs(x1[n:])) > 0.0
+
+
+def test_var4d_lbc_refusals(tmp_path):
+    from woof.da.var.analysis import _var4d_refusals
+
+    with pytest.raises(ValueError, match="needs var4d.lbc_first_guess"):
+        _var4d_refusals(f4.Var4D(lbc=True), "reference", [])
+    with pytest.raises(ValueError, match="lbc_end_increment must be one of"):
+        _var4d_refusals(f4.Var4D(lbc=True, lbc_first_guess="x", lbc_end_increment="sum"), "reference", [])
+    with pytest.raises(ValueError, match="lbc is False"):
+        _var4d_refusals(f4.Var4D(lbc_first_guess="x"), "reference", [])
+
+    class NoEnd:
+        def tl(self, g0, nslots, g_end=None):
+            return [g0] * nslots
+
+    with pytest.raises(TypeError, match="has no set_lbc_end"):
+        _var4d_refusals(f4.Var4D(model=NoEnd(), lbc=True, lbc_first_guess="x"), "reference", [])
+
+
 # ------------------------------------------------------------ the tutorial (identity TL, persistence NL)
 
 
@@ -522,6 +647,43 @@ def test_two_outer_loops_on_the_tutorial_with_a_persistence_model():
     assert fm.first_guess_time(state) == times[0]
 
 
+def test_var4d_lbc_on_the_tutorial_with_the_identity(tmp_path):
+    """``Var4D(lbc=True)`` end to end on the FGAT lane's files with the identity TL (no boundary):
+    the control doubles, ``Jl`` starts at zero so ``J0`` is the plain run's, the end's control gets
+    no observation gradient and stays zero, so ana02 is ``fg02`` transferred unchanged; the files
+    are written.  The boundary itself is the L1 lane's (the window model)."""
+    d = os.environ.get("WOOF_WRFDA471_FGAT_DIR")
+    if not d:
+        pytest.skip("WOOF_WRFDA471_FGAT_DIR is not set")
+    from conftest import cpu_preprocess_gap, netcdf_writer_gap
+
+    from woof.da.var.analysis import analyse, read_first_guess, write_var4d_lbc
+
+    d = Path(d)
+    window = ("2008-02-05_12:00:00", "2008-02-05_18:00:00")
+    fg = read_first_guess(d / "fg01")
+    obs = [d / f"ob0{n}.ascii" for n in range(1, 8)]
+    slots = [d / f"fg0{n}" for n in range(1, 8)]
+    kw = dict(fgat=slots, time_window=window, ntmax=2, max_ext_its=1)
+    plain = analyse(d / "be.dat", obs, fg, var4d=f4.Var4D(var4d_bin=3600, time_step=360), **kw)
+    r = analyse(d / "be.dat", obs, fg, var4d=f4.Var4D(var4d_bin=3600, time_step=360, lbc=True,
+                                                     lbc_first_guess=d / "fg07"), **kw)
+    assert r.cvt.size == 2 * plain.cvt.size
+    assert r.cg[0].j[0] == pytest.approx(plain.cg[0].j[0], rel=1e-12)
+    np.testing.assert_array_equal(r.lbc["cv"], 0.0)
+    fg07 = read_first_guess(d / "fg07")
+    for k in ("U", "V", "T", "MU"):
+        np.testing.assert_allclose(r.lbc["wrf"][k], fg07.fields[k], rtol=0, atol=1e-6 * float(
+            np.max(np.abs(fg07.fields[k])) or 1.0))
+    with pytest.raises(ValueError, match="not at the window's end"):
+        analyse(d / "be.dat", obs, fg, var4d=f4.Var4D(var4d_bin=3600, time_step=360, lbc=True,
+                                                      lbc_first_guess=d / "fg06"), **kw)
+    if netcdf_writer_gap() or cpu_preprocess_gap("gpuwm_analysis_binary_f64"):
+        return
+    paths = write_var4d_lbc(r, d / "fg01", tmp_path / "lbc")
+    assert paths["ana02"].is_file() and paths["wrfvar_output"].is_file() and "wrfbdy_d01" not in paths
+
+
 @pytest.mark.parametrize("generation", ["wrf_471", "wrf_481"])
 def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
     """The 4D.4 L1 gate (plan section 4): ``analyse(var4d=..., max_ext_its=N)``
@@ -541,7 +703,13 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
     iteration count, ``J0``, the final ``J`` and the gradient norms, the
     increments, and the window's dot product with the boundary tables.  The window
     follows ``generation`` (``mu_relax_generation`` / ``diffusion_generation``); the
-    oracle stays WRFDA 4.7.1, and both generations meet the same tolerances."""
+    oracle stays WRFDA 4.7.1, and both generations meet the same tolerances.
+
+    A lane run with ``var4d_lbc = .true.`` (``run_4dvar.sh`` ``VAR4D_LBC=1``: ``fg02``,
+    ``ana02``, ``wrfbdy_d01_updated``) runs woof's ``Var4D(lbc=True)`` and checks too the
+    end-of-window analysis against ``ana02`` and the updated boundary's first-record
+    increments (``B`` and ``BT``, every core table) against ``da_update_bc``'s, to the
+    same correlation and rms tolerances."""
     d = os.environ.get("WOOF_WRFDA471_4DVAR_L1_DIR")
     if not d:
         pytest.skip("WOOF_WRFDA471_4DVAR_L1_DIR is not set")
@@ -550,7 +718,9 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
     d = Path(d)
     m = re.search(r"max_ext_its\s*=\s*(\d+)", (d / "namelist.input").read_text(), re.I)
     loops = int(m.group(1)) if m else 1
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation, **STRICT)
+    lbc = re.search(r"var4d_lbc\s*=\s*\.true\.", (d / "namelist.input").read_text(), re.I) is not None
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation,
+               WOOF_L1_VAR4D_LBC="1" if lbc else "0", **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path),
                            str(loops)], capture_output=True, text=True, env=env, timeout=7200)
     assert done.returncode == 0, done.stderr[-4000:]
@@ -569,8 +739,17 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
         assert abs(len(w) - len(f)) <= L1_ITER_SLACK
     for name, fields in out["increments"].items():
         for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
+            if "corr" not in fields[k]:   # WRFDA's increment is zero (its ana02 is fg02): so is woof's
+                assert fields[k]["woof_max"] == 0.0, (name, k, fields[k])
+                continue
             assert fields[k]["corr"] > L1_INC_CORR, (name, k, fields[k])
             assert abs(fields[k]["rms_ratio"] - 1.0) < 0.01, (name, k, fields[k])
+    assert lbc == ("ana02" in out["increments"])
+    assert "boundary_error" not in out, out["boundary_error"]
+    assert lbc == ("boundary" in out)
+    for table, stats in (out.get("boundary") or {}).items():
+        assert stats["corr"] > L1_INC_CORR, (table, stats)
+        assert abs(stats["rms_ratio"] - 1.0) < 0.01, (table, stats)
 
 
 #: L1 tolerances (two models from one start, not word-exact: the test's docstring),
@@ -581,6 +760,8 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, generation):
 #: 6.8e-6.  35 iterations in each loop on both sides; increments correlate to >= 0.99947.
 #: wrf_481 (2026-12-03, docs/dev/WRFDA-4DVAR-PLAN.md): loop 1 J0 1.2e-4, |grad J0| 1.8e-4, final J 1.3e-3;
 #: loop 2 J0 1.3e-5, |grad J0| 1.1e-2, final J 1.5e-4; 36 iterations; increments >= 0.99931.
+#: var4d_lbc lanes (2026-12-09, plan "4D.6.A5"): J0 <= 4.5e-4, |grad J0| <= 5.0e-3, final J <= 2.5e-4,
+#: 37 iterations each, increments >= 0.99954, wrfbdy B/BT increments >= 0.99939, 4.7.1 and 4.8.1.
 L1_J0_RTOL = (1e-3, 1e-3)
 L1_G0_RTOL = (5e-3, 2e-2)
 L1_JF_RTOL = (3e-3, 1e-3)

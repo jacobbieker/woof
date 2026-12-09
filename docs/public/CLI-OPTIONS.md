@@ -4668,7 +4668,7 @@ Takes no options of its own.
 | `--alpha-vertloc-opt {0,1,2}` | vertical localisation: 0 none, 1 --be-vertloc file, 2 log-p (default) |
 | `--be` | WRFDA background-error file (be.dat, cv_options = 5) |
 | `--be-vertloc` | WRFDA be.vertloc.dat (--alpha-vertloc-opt 1) |
-| `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast |
+| `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast, and rewritten into --var4d-lbc-out with --var4d-lbc |
 | `--check-rh {0,1}` | WRFDA check_rh in the analysis transfer (0 or 1; default 0) |
 | `--ensdim-alpha` | members to read from --ep-dir (WRFDA ensdim_alpha) |
 | `--ensemble-member` | a member's history file (wrfout) valid at the analysis time; repeat for each member (perturbations as WRFDA's gen_be_ep2) |
@@ -4714,7 +4714,10 @@ Takes no options of its own.
 | `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). window runs on the host or CUDA backend, not Metal |
 | `--trajectory {forecast,fgat}` | loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the --fgat-first-guess files (default with them); later loops always rerun the forecast |
 | `--var4d-bin` | WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window and be divisible by the time step |
-| `--var4d-lbc` | WRFDA var4d_lbc (the boundary control): not ported, refused |
+| `--var4d-lbc` | WRFDA var4d_lbc: the boundary at the window's end in the control (needs --var4d-lbc-first-guess and --var4d-lbc-out) |
+| `--var4d-lbc-end {total,last,wrfda}` | var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes) |
+| `--var4d-lbc-first-guess` | var4d_lbc's first guess at the window's end (WRFDA's fg02) |
+| `--var4d-lbc-out` | var4d_lbc: directory (must not exist) for wrfvar_output, ana02 (the end-of-window analysis) and, with --boundary, the updated wrfbdy_d01 (WRFDA's da_update_bc: the first record's tendency runs to ana02) |
 | `--var4d-ph {zero,hydrostatic}` | the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph |
 | `--var4d-press {wrfda,dnw}` | da_transfer_xatowrftl's g_p integration: WRFDA's (default, word-exact) or the opt-in dnw correction |
 | `--varbc-in` | WRFDA VARBC.in; default: a cold start for every sensor |

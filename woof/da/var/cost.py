@@ -111,7 +111,10 @@ class ObsTerm(Protocol):
     term order).  Its ``tl`` then also reads ``x["varbc"]`` (host
     binary64), its ``ad`` also returns ``"varbc"``, and ``jp(v)`` and
     ``jp_grad(v)`` give its background term and gradient; ``Jb`` stays over
-    ``v_U``.  Without such a term nothing changes, word for word.
+    ``v_U``.  Without such a term nothing changes, word for word.  A term
+    may name its block's key (``control_key``, default ``"varbc"``) and say
+    its background term is ``Jl`` (``control_term = "jl"``: 4D-Var's
+    ``var4d_lbc``, :class:`~woof.da.var.fourd.FourDObsTerm`), not ``Jp``.
     """
 
     d: np.ndarray
@@ -226,6 +229,11 @@ class SparseObsTerm:
 
 
 # --------------------------------------------------------------- U adapters
+
+
+def _control_key(term) -> str:
+    """The key a term's control block travels under in ``x`` and its adjoint (VarBC's ``varbc`` by default)."""
+    return getattr(term, "control_key", "varbc")
 
 
 class ReferenceU:
@@ -376,6 +384,8 @@ class JCost:
     je: float = 0.0
     #: VarBC's background term (0 without a control block).
     jp: float = 0.0
+    #: 4D-Var's end-of-window boundary term (``var4d_lbc``; 0 without it).
+    jl: float = 0.0
 
 
 class VarCost:
@@ -492,7 +502,8 @@ class VarCost:
             return [np.asarray(_host(t.tl(xa)), dtype=self.dtype).ravel() for t in self.terms]
         xa = self.u.apply(cv[:self.cv_u])["xa"]
         block = {n: np.asarray(_host(cv[o:o + k]), dtype=np.float64) for n, o, k in self._blocks}
-        return [np.asarray(_host(t.tl(dict(xa, varbc=block[n]) if n in block else xa)), dtype=self.dtype).ravel()
+        return [np.asarray(_host(t.tl(dict(xa, **{_control_key(t): block[n]}) if n in block else xa)),
+                           dtype=self.dtype).ravel()
                 for n, t in enumerate(self.terms)]
 
     def vtoy_adj(self, gs: Sequence):
@@ -502,8 +513,8 @@ class VarCost:
         for n, (t, g) in enumerate(zip(self.terms, gs)):
             gd = g if self.tier == "reference" or not isinstance(g, np.ndarray) else self._to_device(g)
             ad = t.ad(gd)
-            if self._blocks and "varbc" in ad:
-                blocks[n] = np.asarray(_host(ad["varbc"]), dtype=np.float64)
+            if self._blocks and _control_key(t) in ad:
+                blocks[n] = np.asarray(_host(ad[_control_key(t)]), dtype=np.float64)
             part = self._fields(ad)
             if xa is None:
                 xa = part
@@ -517,12 +528,17 @@ class VarCost:
         return self.ops.asarray(np.concatenate([np.asarray(cv_u, dtype=self.dtype)]
                                                + [p.astype(self.dtype) for p in parts]))
 
-    def _jp(self, cvx) -> float:
-        """``j % jp``: the terms' background terms over their blocks of ``cv + xhat``, in term order."""
-        jp = 0.0
+    def _jp(self, cvx) -> tuple[float, float]:
+        """``(j % jp, j % jl)``: the terms' background terms over their blocks of ``cv + xhat``, in
+        term order; a term whose ``control_term`` is ``"jl"`` (4D-Var's ``var4d_lbc``) is ``Jl``."""
+        jp = jl = 0.0
         for n, o, k in self._blocks:
-            jp = jp + self.terms[n].jp(np.asarray(_host(cvx[o:o + k]), dtype=np.float64))
-        return jp
+            v = self.terms[n].jp(np.asarray(_host(cvx[o:o + k]), dtype=np.float64))
+            if getattr(self.terms[n], "control_term", "jp") == "jl":
+                jl = jl + v
+            else:
+                jp = jp + v
+        return jp, jl
 
     def _set_block_gradient(self, grad, adj, cv, sign: float):
         """Replace ``jb_factor * cv`` in each block of ``grad`` by ``grad Jp``: ``sign * adj + grad_jp(cv)``."""
@@ -607,8 +623,8 @@ class VarCost:
         je = 0.0
         if nb < self.cv_u:
             je = self.je_factor * 0.5 * self.ops.dot(cvx[nb:self.cv_u], cvx[nb:self.cv_u])
-        jp = self._jp(cvx) if self._blocks else 0.0
-        return JCost(total=jb + jo + je + jp, jb=jb, jo=jo, jo_types=per_type, je=je, jp=jp)
+        jp, jl = self._jp(cvx) if self._blocks else (0.0, 0.0)
+        return JCost(total=jb + jo + je + jp + jl, jb=jb, jo=jo, jo_types=per_type, je=je, jp=jp, jl=jl)
 
     def calculate_gradj(self, cv, re=None):
         """``da_calculate_gradj``: with ``re`` the gradient, without it ``(I + U^T H'^T R^-1 H' U) cv``."""

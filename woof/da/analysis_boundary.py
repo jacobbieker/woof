@@ -33,6 +33,12 @@ than the start's own coupling; the restamped record has both ends at real states
 later interval is cropped to the record that holds it first (records before it never force the
 run).  The cycling-restart route reads the boundary at its own instant and the door does not
 rewrite it there.
+
+4D-Var with ``var4d_lbc`` (``rebase_first_record(..., end=ana02)``) analyses the boundary at the
+window's end too, and WRFDA's ``da_update_bc`` (``var4d_lbc = .true.``) then takes the first
+record's tendency from that end instead: ``BT' = (B'_end - B') / dt``, ``B'_end`` the coupling of
+the end-of-window analysis (``ana02``), which must be valid at the end of the first interval.
+Every later record is the original's, as WRFDA leaves it.
 """
 from __future__ import annotations
 
@@ -129,13 +135,39 @@ def first_interval_seconds(dataset) -> float:
     return float((datetime.strptime(text, _TIME_FORMAT) - times[0]).total_seconds())
 
 
-def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path) -> dict[str, Any]:
+def _coupled_head(dataset, keys: dict[str, str], what: str) -> tuple[dict, bool]:
+    """``wrf_initial_boundary_head`` of a wrfinput-form ``dataset`` for the boundary's ``keys``."""
+
+    from woof.ingest.wrfinput import wrf_initial_boundary_head
+
+    needed = set(keys) | {"MU", "MUB", "C1H", "C2H", "C1F", "C2F", "MAPFAC_M", "MAPFAC_U", "MAPFAC_V",
+                          "QVAPOR"}
+    missing = sorted(name for name in needed if name not in dataset.variables)
+    if missing:
+        raise BoundaryUpdateRefused(f"{what} lacks {missing}, which the boundary coupling reads")
+    # unmasked BEFORE the batch: _first switches each variable to set_auto_mask(False), which drops a cache
+    # decoded masked, so a masked prefetch was thrown away and every variable was decoded again on its own
+    for name in sorted(needed):
+        dataset.variables[name].set_auto_mask(False)
+    dataset.prefetch(sorted(needed))
+    raw = {name: np.asarray(_first(dataset.variables[name]), dtype=np.float32) for name in needed}
+    layouts = {key: (base,) for base, key in keys.items()}
+    moist_theta = int(dataset.getncattr("USE_THETA_M")) == 1
+    return wrf_initial_boundary_head(raw, layouts, moist_theta=moist_theta), moist_theta
+
+
+def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, *,
+                        end: str | Path | None = None) -> dict[str, Any]:
     """``wrfbdy`` with its first record rebased onto ``start`` (a wrfinput-form file at the
-    boundary's first time), written to ``out``.  Returns the receipt."""
+    boundary's first time), written to ``out``.  Returns the receipt.
+
+    ``end``: 4D-Var ``var4d_lbc``'s end-of-window analysis (WRFDA's ``ana02``), valid at the end
+    of the first interval; the first record's tendency then runs to its coupling (module
+    docstring) rather than to the boundary's own end."""
 
     from woof import netcdf_bridge
     from woof.io.analysis_bundle import _patched_copy, require_classic
-    from woof.ingest.wrfinput import _boundary_strip, wrf_initial_boundary_head
+    from woof.ingest.wrfinput import _boundary_strip
     from woof.wrf_direct import _side_to_wrf
 
     wrfbdy, start, out = Path(wrfbdy), Path(start), Path(out)
@@ -165,20 +197,25 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path) 
     if not duration > 0:
         raise BoundaryUpdateRefused(f"the first boundary interval is {duration} s long")
     lead = duration - offset
-    needed = set(keys) | {"MU", "MUB", "C1H", "C2H", "C1F", "C2F", "MAPFAC_M", "MAPFAC_U", "MAPFAC_V",
-                          "QVAPOR"}
-    missing = sorted(name for name in needed if name not in first.variables)
-    if missing:
-        raise BoundaryUpdateRefused(f"{start.name} lacks {missing}, which the boundary coupling reads")
-    # unmasked BEFORE the batch: _first switches each variable to set_auto_mask(False), which drops a cache
-    # decoded masked, so a masked prefetch was thrown away and every variable was decoded again on its own
-    for name in sorted(needed):
-        first.variables[name].set_auto_mask(False)
-    first.prefetch(sorted(needed))
-    raw = {name: np.asarray(_first(first.variables[name]), dtype=np.float32) for name in needed}
-    layouts = {key: (base,) for base, key in keys.items()}
-    moist_theta = int(first.getncattr("USE_THETA_M")) == 1
-    head = wrf_initial_boundary_head(raw, layouts, moist_theta=moist_theta)
+    head, moist_theta = _coupled_head(first, keys, start.name)
+    head_end = None
+    if end is not None:
+        end = Path(end)
+        last = netcdf_bridge.open_dataset(end)
+        if offset:
+            raise BoundaryUpdateRefused("var4d_lbc's end-of-window analysis rebases a boundary whose first "
+                                        "record is at the start; this start is inside the first interval")
+        end_offset = float((_times(last)[0] - bdy_times[0]).total_seconds())
+        if end_offset != duration:
+            raise BoundaryUpdateRefused(
+                f"the end-of-window analysis is valid {_times(last)[0]:%Y-%m-%d_%H:%M:%S}, {end_offset:g} s after "
+                f"the boundary's first record, whose interval is {duration:g} s; WRFDA's da_update_bc runs the "
+                "first record's tendency to it over the interval, so it must be the interval's end")
+        for name in ("USE_THETA_M", "GRID_ID", "DX", "DY"):
+            if float(last.getncattr(name)) != float(first.getncattr(name)):
+                raise BoundaryUpdateRefused(f"the end-of-window analysis says {name} {last.getncattr(name)} and "
+                                            f"the start {first.getncattr(name)}; they are not one run's files")
+        head_end, _ = _coupled_head(last, keys, end.name)
     tables = [f"{base}_B{suffix}" for base in keys for suffix in SIDES]
     tables += [f"{base}_BT{suffix}" for base in keys for suffix in SIDES]
     # unmasked BEFORE the batch: _first switches each variable to set_auto_mask(False), which drops a cache
@@ -199,9 +236,13 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path) 
                 raise BoundaryUpdateRefused(
                     f"{base} {side}: the start's strip is {strip.shape}, the boundary table "
                     f"{value.shape}; the start is not on the boundary's grid")
-            end = value + duration * tendency
+            if head_end is None:
+                at_end = value + duration * tendency
+            else:
+                at_end = np.asarray(_side_to_wrf(_boundary_strip(head_end[key], side, width), key, side),
+                                    dtype=np.float32).astype(np.float64)
             updates[f"{base}_B{suffix}"] = strip
-            updates[f"{base}_BT{suffix}"] = ((end - strip.astype(np.float64)) / lead).astype(np.float32)
+            updates[f"{base}_BT{suffix}"] = ((at_end - strip.astype(np.float64)) / lead).astype(np.float32)
             at_start = value + offset * tendency if offset else value
             largest = max(largest, float(np.max(np.abs(strip.astype(np.float64) - at_start))))
         departure[base] = largest
@@ -210,6 +251,10 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path) 
                        "so the end of the first interval is the boundary's own (WRFDA da_update_bc)",
                "first_interval_seconds": duration, "fields": sorted(keys), "kept": kept,
                "max_abs_first_record_change": departure, "moist_theta": moist_theta}
+    if end is not None:
+        receipt.update(end=str(end), rule=("var4d_lbc: first record = coupling of the start, BT' = (B'_end - B')/dt "
+                                           "with B'_end the coupling of the end-of-window analysis (WRFDA "
+                                           "da_update_bc, var4d_lbc = .true.); every later record the original's"))
     if offset:
         stamp = np.frombuffer(f"{start_times[0]:%Y-%m-%d_%H:%M:%S}".encode("ascii"), dtype="S1")
         for name in ("Times", "md___thisbdytimee_x_t_d_o_m_a_i_n_m_e_t_a_data_"):
