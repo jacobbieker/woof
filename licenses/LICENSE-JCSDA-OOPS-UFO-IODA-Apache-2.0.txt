@@ -1,0 +1,37 @@
+OOPS 1.13.0, UFO (commit 28e9c14) and IODA 2.12.0 (JCSDA), with atlas 0.40 and eckit 1.28 (ECMWF)
+
+woof.hex.var (interp.py, geovals.py, ioda.py, ufo.py, obs.py) ports, from the versions
+MPAS-JEDI 4.0.1 builds with:
+
+- OOPS: oops/generic/UnstructuredInterpolator.cc ("(C) Copyright 2022-2022 UCAR") and
+  oops/base/GeometryData.cc ("(C) Copyright 2022- UCAR"), the barycentric interpolation;
+- atlas: interpolation/element/Triag3D.cc and the mesh actions BuildXYZField/BuildCellCentres,
+  and eckit: geometry/Sphere.cc convertSphericalToCartesian ("(C) Copyright 1996- ECMWF"),
+  which that interpolation calls;
+- UFO: operators/vertinterp (ufo_vertinterp_mod.F90, ufo_vertinterp_tlad_mod.F90,
+  "(C) Copyright 2017-2023 UCAR"), utils/vert_interp.F90 ("(C) Copyright 2018 UCAR"),
+  operators/gnssro/RefNCEP (ufo_gnssro_refncep_mod.F90, ufo_gnssro_refncep_tlad_mod.F90,
+  "(C) Copyright 2017-2018 UCAR") with gnssro/utils/gnssro_mod_transform.F90,
+  operators/sfccorrected (EvalSurfacePressure.cc, "(C) Copyright 2025, UCAR";
+  ObsSfcCorrected.cc and SurfaceOperatorBase.cc, "(C) Crown Copyright 2024, Met Office" and
+  "(C) Copyright 2024 UCAR"), operators/identity (ObsIdentity.cc, ObsIdentityTLAD.cc,
+  "(C) Copyright 2021 UK Met Office") and ufo_constants_mod.F90;
+- IODA: the ObsSpace window and ObsVector layout, and (in tests/test_hex_var_h2a.py) the
+  summation order of distribution/DistributionUtils.cc ("(C) Crown copyright 2021, Met Office").
+
+Their headers license them under the Apache Licence Version 2.0, which can be obtained at
+http://www.apache.org/licenses/LICENSE-2.0. This is a modified derivative, not the versions
+available from JCSDA or ECMWF. No source is vendored; the test oracle (tools/mpasjedi_oracle)
+downloads and builds it.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.

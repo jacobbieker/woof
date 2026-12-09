@@ -18,6 +18,16 @@ releases and is kept as upstream wrote it.
   - Diff: WRFDA's `var/` has no code change from 4.7.1. WRFPLUS's TL/AD are
     unchanged, so there was nothing to port (docs/dev/WRFDA-4DVAR-PLAN.md
     4D.6.A0).
+- `woof.hex.var` observations (experimental, Python API; hex plan item H2a):
+  OOPS's barycentric interpolation, MPAS-JEDI's GeoVaLs, an IODA reader and
+  UFO's `VertInterp`, `GnssroRefNCEP`, `SfcCorrected` (UKMO) and `Identity`
+  with tangent linears and adjoints, as the solver's `ObsTerm`
+  (`woof.hex.var.obs.HexObsTerm`). Against MPAS-JEDI's `hofx3d` on x1.2562
+  (`tools/mpasjedi_oracle/dump_h2a.sh`, six obs spaces): H(x), GeoVaLs and
+  stencils word for word on glibc x86-64 in exact mode, H(x) within 1.9e-15
+  of each obs space's RMS on macOS; dot tests to 1e-15. Exact mode keeps
+  UFO's binary32 `SfcCorrected` and refuses UFO's out-of-bounds linear
+  `VertInterp` scaling, which correct mode (the default) fixes.
 - `woof.hex.var` (experimental, Python API; hex 3D-Var/4D-Var plan item H1):
   MPAS-JEDI 4.0.1's mesh geometry (with MPAS's start-up edge normals and
   reconstruction coefficients), psi/chi to winds, `Control2Analysis` and the
