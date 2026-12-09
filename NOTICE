@@ -3122,6 +3122,22 @@ downloads and compiles v0.84-beta at build time, checks it against
 tools/mpas_ocean_oracle/CVMIX_SOURCES.sha256, and commits none of it.
 
 
+==========================================================================
+22. MPAS-JEDI 4.0.1 (UCAR / JCSDA) -- Apache-2.0
+==========================================================================
+
+woof/hex/var (geometry.py, psichi.py, varchange.py) ports MPAS-JEDI 4.0.1
+(github.com/JCSDA/mpas-jedi, tag 4.0.1, commit 7047ef5): the Control2Analysis
+linear variable change (mpasjedi_linvarcha_c2a_mod.F90) and the increment
+update add_incr (mpas_state_mod.F90), (C) Copyright 2017-2023 UCAR, licensed
+under the Apache License, Version 2.0, whose full text is this distribution's
+LICENSE file; the attribution is at licenses/LICENSE-MPAS-JEDI-Apache-2.0.txt. The helpers it calls
+(mpas2ufo_vars_mod.F90, mpas4da_mod.F90) and the MPAS-Model operators ported
+alongside them carry the MPAS BSD licence in
+licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is a modified derivative, not the
+version available from JCSDA. No MPAS-JEDI source is vendored; the test oracle
+(tools/mpasjedi_oracle) downloads and builds it.
+
 Licence texts the hex model's components ship, by their path in this tree:
   licenses/LICENSE-AER-RRTMG-BSD-3-Clause-hex.txt
   licenses/LICENSE-CORE-MATH-MIT-hex.txt

@@ -26,6 +26,10 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
 - `dump.sh [ROOT] [OUT]`: re-runs the passing tests that H1+ compare against and harvests the 17-digit
   `.run.ref` (J, Jb, Jo per obs space, per outer loop; OOPS prints full precision, so no source patch), the
   analysis/increment/Dirac states, H(x) (`obsout_*`) and GeoVaLs (`geoval_out_*`), plus `manifest.sha256`.
+- `dump_h1.sh [ROOT] [OUT]` (H1, `woof.hex.var`): runs the YAMLs in `h1/` from the ctest directory: K K^T
+  Diracs through `MPASstatic` + `Control2Analysis` (psi/chi, pseudo-RH, u/v; `dirac_id` holds the deltas) and
+  `3dvar_bumpcov` with one outer loop writing its increment before `add_incr`. Needs `run_ctest.sh`'s
+  `Data/bump` files. Default OUT is `ROOT/dumps/h1`; two runs give the same manifest.
 
 ## Reproducibility
 Two `dump.sh` runs (1 MPI task, `OMP_NUM_THREADS=1`) give identical manifests (61 files, 9 tests). Raw netCDF
