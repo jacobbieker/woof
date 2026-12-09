@@ -200,7 +200,7 @@ class _SlotTerm:
 
     def __init__(self, terms):
         self.parts = list(terms)
-        self.offsets = np.concatenate([[0], np.cumsum([p.size for p in self.parts])]).astype(np.int64)
+        self.offsets = np.concatenate([[0], np.cumsum([np.size(p.d) for p in self.parts])]).astype(np.int64)
         self.size = int(self.offsets[-1])
         self.d = np.concatenate([np.asarray(p.d, np.float64) for p in self.parts])
         self.err = np.concatenate([np.asarray(p.err, np.float64) for p in self.parts])
@@ -213,7 +213,7 @@ class _SlotTerm:
         return out
 
     def tl(self, x):
-        return np.concatenate([np.asarray(p.tl(x), np.float64) for p in self.parts])
+        return np.concatenate([_host64(p.tl(x)) for p in self.parts])
 
     def ad(self, y):
         out = {}

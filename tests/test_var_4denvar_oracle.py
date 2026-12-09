@@ -225,3 +225,107 @@ def test_4denvar_production_tier_against_wrfda_481():
     assert abs(cg.j_final - jf) <= 1e-6 * jf
     assert cg.iterations == _man("envar4d")["iterations"]
     _check_increments(*ENVAR, "production")
+
+
+# ------------------------------------------------------------ 4DEnVar with lightning (M2)
+#
+# ``WOOF_WRFDA_4DENVAR_LIGHTNING_DIR``: the 4DEnVar run above (``WOOF_WRFDA_4DENVAR_DIR``'s directory)
+# rerun by ``tools/wrfda_oracle/run_lightning.sh`` with ``tests/_var_lightning_case.py``'s ``slots``
+# files (reports in slots 1, 4 and 7) on WRFDA 4.8.1 patched by ``apply_lightning_patch.sh``.  WRFDA's
+# 4DEnVar ``vtoy`` takes every type's slot ``nobwin`` reports, lightning included
+# (``da_transform_vtoy.inc`` 205-209).  The run aborts as the 4DEnVar run does; loop 1 is gated.
+
+
+def _lightning_dir() -> Path:
+    d = os.environ.get("WOOF_WRFDA_4DENVAR_LIGHTNING_DIR")
+    if not d or not (Path(d) / "wrfda.out").is_file():
+        pytest.skip("WOOF_WRFDA_4DENVAR_LIGHTNING_DIR (run_lightning.sh on the 4DEnVar run) is not set")
+    return Path(d)
+
+
+@lru_cache(maxsize=None)
+def _lightning_analysis(tier: str = "reference"):
+    from woof.da.var.analysis import analyse
+
+    d = _lightning_dir()
+    _, ens, cfg, vertloc = _inputs(*ENVAR)
+    w = _man("fgat")["window"]
+    lines = []
+    r = analyse(d / "be.dat", [d / f"ob0{n}.ascii" for n in range(1, 8)], d / "fg",
+                fgat=[d / f"fg0{n}" for n in range(1, 8)], time_window=(w["time_window_min"], w["time_window_max"]),
+                ensemble=ens, hybrid=cfg, vertloc=vertloc, write=lines.append, tier=tier,
+                lightning=[d / f"ob0{n}.lightning" for n in range(1, 8)])
+    return d, r
+
+
+def test_4denvar_lightning_files_are_the_synthetic_case(tmp_path):
+    import _var_lightning_case as case
+
+    d = _lightning_dir()
+    case.write_fgat(d / "fg", tmp_path, "slots")
+    for n in range(1, 8):
+        assert (tmp_path / f"ob0{n}.lightning").read_bytes() == (d / f"ob0{n}.lightning").read_bytes(), n
+
+
+def _check_lightning_log(r, d, early_rtol=1e-8):
+    rows = _log(d)
+    cg = r.cg[0]
+    for k, tol in ((0, 1e-12),) + tuple((k, early_rtol) for k in range(1, 11)):
+        jw, gw = _d(rows[k][3]), _d(rows[k][4])
+        assert abs(cg.j[k] - jw) <= tol * jw, (k, cg.j[k], jw)
+        assert abs(cg.g[k] - gw) <= tol * gw, (k, cg.g[k], gw)
+    jf = _d(rows[-1][3])
+    assert abs(cg.j_final - jf) <= 1e-6 * jf, (cg.j_final, jf)
+    assert cg.iterations == int(rows[-1][2])
+    worst = max(max(abs(cg.j[k] - _d(w[3])) / _d(w[3]), abs(cg.g[k] - _d(w[4])) / _d(w[4]))
+                for k, w in enumerate(rows) if k < len(cg.j))
+    return worst
+
+
+def test_4denvar_lightning_minimisation_follows_wrfda_481():
+    d, r = _lightning_analysis()
+    worst = _check_lightning_log(r, d)
+    print(f"4DEnVar + lightning: {r.cg[0].iterations} iterations, J_0 {r.cg[0].j[0]:.15e}, final J "
+          f"{r.cg[0].j_final:.15e}; worst minimize_cg line {worst:.2e}; lightning {r.lightning}")
+    assert worst <= 1e-12
+
+
+def test_4denvar_lightning_increments_against_wrfda_481():
+    import netCDF4
+
+    from woof.da.var.analysis import increment_stats
+
+    d, r = _lightning_analysis()
+
+    def field(path, name):
+        with netCDF4.Dataset(path) as nc:
+            nc.set_auto_mask(False)
+            return np.asarray(nc.variables[name][0]).T.astype(np.float64)
+
+    rows = []
+    for name in FIELDS:
+        first = field(d / "fg", name)
+        s = increment_stats(r.wrf[name] - first, field(d / "wrfvar_output_01", name) - first)
+        rows.append(f"{name:7s} max|d|/rms {s['max_over_rms']:.2e}  corr {s['corr']:.12f}")
+        assert s["max_over_rms"] < 0.01, (name, s)
+        assert s["corr"] >= 0.9999, (name, s)
+    print("\n".join(["4DEnVar + lightning (analysis - fg vs WRFDA's - fg):"] + rows))
+
+
+@requires_gpu
+def test_4denvar_lightning_oracle_tier_is_the_reference_word_for_word():
+    _, ref = _lightning_analysis()
+    _, dev = _lightning_analysis("oracle")
+    a, b = ref.cg[0], dev.cg[0]
+    assert (list(a.j), list(a.g), a.iterations) == (list(b.j), list(b.g), b.iterations)
+    assert np.array_equal(ref.cvt, dev.cvt)
+
+
+@requires_gpu
+def test_4denvar_lightning_production_tier_against_wrfda_481():
+    d, r = _lightning_analysis("production")
+    rows = _log(d)
+    jf = _d(rows[-1][3])
+    print(f"4DEnVar + lightning, production: {r.cg[0].iterations} iterations, final J {r.cg[0].j_final:.9e} "
+          f"vs {jf:.9e} ({abs(r.cg[0].j_final - jf) / jf:.1e})")
+    assert abs(r.cg[0].j_final - jf) <= 1e-6 * jf and r.cg[0].iterations == int(rows[-1][2])

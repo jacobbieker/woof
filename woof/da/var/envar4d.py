@@ -86,25 +86,44 @@ class SlotObsTerm:
         self._groups = slot_jo_groups(self.terms, self.offsets)
 
     @classmethod
-    def from_fgat(cls, iv, xb: dict, *, libm: str = "correctly-rounded") -> "SlotObsTerm":
-        """FGAT's innovations (``plocal`` set) split by slot: WRFDA's ``iv%info%n1:n2`` per ``nobwin``."""
+    def from_fgat(cls, iv, xb: dict, *, libm: str = "correctly-rounded", lightning=None) -> "SlotObsTerm":
+        """FGAT's innovations (``plocal`` set) split by slot: WRFDA's ``iv%info%n1:n2`` per ``nobwin``.
+
+        ``lightning``: FGAT's lightning innovations
+        (:func:`~woof.da.var.lightning_wrfda.innovations_fgat`, ``plocal``
+        set); slot ``n``'s lightning joins slot ``n``'s term after the
+        conventional types (``da_transform_xtoy(_adj)``'s order), its
+        ``H'`` about ``xb`` with ``xa%w`` zero, as in FGAT."""
         from . import fgat as fm
+        from .fourd import _SlotTerm
         from .obsop_wrfda import FlatObsTerm
 
         if iv.plocal is None:
             raise ValueError("4DEnVar needs FGAT's slotted innovations (plocal is None)")
         nslots = len(next(iter(iv.plocal.values()))) - 1
         kte = int(np.shape(xb["t"])[2])
-        return cls([FlatObsTerm(fm.concat([fm.slot(iv, n)], kte=kte), xb, libm=libm) for n in range(nslots)])
+        terms = [FlatObsTerm(fm.concat([fm.slot(iv, n)], kte=kte), xb, libm=libm) for n in range(nslots)]
+        if lightning is not None:
+            from .lightning_wrfda import LightningTerm
+
+            if lightning.plocal is None or len(lightning.plocal["lightning"]) - 1 != nslots:
+                raise ValueError(f"4DEnVar lightning needs {nslots} slots (plocal)")
+            terms = [_SlotTerm([t, LightningTerm(fm.slot(lightning, n), xb)]) for n, t in enumerate(terms)]
+        return cls(terms)
 
     def jo_split(self):
         return self._groups
 
     def on_device(self, tier: str) -> "SlotObsTerm":
-        """The slots' terms in their device form (:func:`~woof.da.var.cost._on_device`; the same words)."""
+        """The slots' terms in their device form (:func:`~woof.da.var.cost._on_device`; the same words);
+        a slot's lightning stays on the host (binary64), as in 3D-Var's device tiers."""
         from .cost import _on_device
+        from .fourd import _SlotTerm
 
-        return SlotObsTerm([_on_device(t, tier) for t in self.terms])
+        def dev(t):
+            return _SlotTerm([_on_device(p, tier) for p in t.parts]) if isinstance(t, _SlotTerm) else _on_device(t, tier)
+
+        return SlotObsTerm([dev(t) for t in self.terms])
 
     def tl_slot(self, n: int, xa: dict, dtype=np.float64) -> np.ndarray:
         return np.asarray(_host(self.terms[n].tl(xa)), dtype=dtype).ravel()
@@ -208,16 +227,22 @@ def _host(a):
 
 
 def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None,
-               tier: str = "reference") -> FourDEnVarCost:
+               tier: str = "reference", lightning=None) -> FourDEnVarCost:
     """4DEnVar's cost.  ``obs`` is FGAT's innovations (then ``xb`` also needs
     the observation operators' keys, :func:`~woof.da.var.analysis.wrftoxb`'s
     ``xb``) or a :class:`SlotObsTerm`; ``xb`` as
     :func:`~woof.da.var.hybrid.hybrid_cost`'s; ``ensembles`` one per slot;
-    ``tier`` ``reference``, ``oracle`` or ``production``."""
+    ``tier`` ``reference``, ``oracle`` or ``production``; ``lightning`` FGAT's
+    lightning innovations (:meth:`SlotObsTerm.from_fgat`)."""
     from . import hybrid as hy
 
     config.check()
-    term = obs if isinstance(obs, SlotObsTerm) else SlotObsTerm.from_fgat(obs, xb)
+    if isinstance(obs, SlotObsTerm):
+        if lightning is not None:
+            raise ValueError("lightning goes in with FGAT's innovations; a built SlotObsTerm already has its terms")
+        term = obs
+    else:
+        term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning)
     nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
     ne = check_ensembles(ensembles, term.nslots, (nx, ny, int(b.kz)))
     jb_factor = hy.jb_factor_for(ne, config.je_factor)
