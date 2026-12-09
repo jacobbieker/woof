@@ -15,9 +15,15 @@ Breakage this prevents:
 - a TL that is not the derivative of the window's own step, or that loses
   the full-physics forecast's response to a theta perturbation.
 
-``WOOF_WRFDA471_4DVAR_L0_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l0``'s run
-directory (only its ``namelist.input``, ``fg`` and ``wrfbdy_d01`` are read).
-The backend is ``WOOF_TEST_VAR4D_BACKEND`` (host by default; cuda on pb).
+``WOOF_WRFDA481_4DVAR_L0_DIR`` (or ``WOOF_WRFDA471_4DVAR_L0_DIR``) is
+``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory (only its ``namelist.input``,
+``fg`` and ``wrfbdy_d01`` are read: the tutorial's files, the same in both lanes).
+The forecast and the window run at each WRF generation (``WOOF_VAR4D_GENERATION``
+wrf_481, the gate of record, and wrf_471).  The backend is
+``WOOF_TEST_VAR4D_BACKEND`` (host by default; cuda on pb).
+
+The bounds are from the pb CUDA runs docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.A1"
+records (both generations): GATE_MEASURED
 """
 
 import json
@@ -33,19 +39,21 @@ STRICT = dict(GPUWM_WRF_EXACT="1", WOOF_WRF_EXACT_DIAGNOSTICS="1", WOOF_WRF_EXAC
               GPUWM_WRF_EXACT_DIFFUSION="1", GPUWM_WRF_EXACT_BIGSTEP="1")
 
 
-def test_full_physics_window_osse(tmp_path):
-    d = os.environ.get("WOOF_WRFDA471_4DVAR_L0_DIR")
+@pytest.mark.parametrize("generation", ["wrf_481", "wrf_471"])
+def test_full_physics_window_osse(tmp_path, generation):
+    d = os.environ.get("WOOF_WRFDA481_4DVAR_L0_DIR") or os.environ.get("WOOF_WRFDA471_4DVAR_L0_DIR")
     if not d:
-        pytest.skip("WOOF_WRFDA471_4DVAR_L0_DIR is not set")
+        pytest.skip("WOOF_WRFDA481_4DVAR_L0_DIR (or WOOF_WRFDA471_4DVAR_L0_DIR) is not set")
     backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND", "host")
     if backend in ("mlx", "metal"):
         pytest.skip("the window is binary64: Metal stays refused")
     env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT), WOOF_HOST_CACHE=str(tmp_path / "hostcache"),
-               **STRICT)
+               WOOF_VAR4D_GENERATION=generation, **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_fullphys.py"), d, str(tmp_path)],
                           capture_output=True, text=True, env=env, timeout=14400)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    print(generation, json.dumps({k: out[k] for k in ("window_dot", "dots", "taylor", "j", "j_nl", "fd_own", "fd_full")}))
     assert set(out["species"]) == {"qv", "qc", "qr", "qi", "qs", "qg"}
     # the window's transpose on the full-physics trajectory, and WindowModel's
     assert out["window_dot"]["rel"] < 1e-13, out["window_dot"]
