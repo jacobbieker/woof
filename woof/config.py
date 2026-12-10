@@ -2074,8 +2074,8 @@ class RunConfig:
     # correct-mode keys and noahmp_snow_tinit do: WRF has no such model, and
     # with it on the slab's land-ice cells and cold open water (a lake below
     # freezing) took woof's ice model's skin temperature and fluxes from the
-    # first step (the 4D-Var L0 lane's J0 gap against WRF 4.8.1,
-    # docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
+    # first step (found on the 4D-Var L0 lane against WRF 4.8.1, where it
+    # moved J0 by 5e-4; docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
     seaice_prognostic: bool = _correct_mode.CORRECT_KEYS_DEFAULT
     seaice_initial_thickness: float = 1.0  # declared prior, not an analysis
     seaice_new_ice_thickness: float = 0.5
