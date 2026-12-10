@@ -36,6 +36,11 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work/home -e J="$J" -e EXTRA_CMA
   # eckit >= 1.28/atlas >= 0.35, so the pinned bundle 1.24.4/0.11/0.34 and the older
   # skylab-v8 image cannot build it.  With gfortran 13 the saber library at -O3 crashes
   # in BUMP (fckit finalizer; see README), so saber alone is built at -O0.
+  # Documented source patches (patches/<project>-*.patch, `git diff` of that project): see README (H0b).
+  for p in /oracle/patches/*.patch; do
+    case "$(basename "$p")" in saber-*) proj=saber;; mpas-jedi-*) proj=mpas-jedi;; *) echo "unknown patch $p" >&2; exit 1;; esac
+    git -C /work/src/$proj apply -R --check "$p" 2>/dev/null || git -C /work/src/$proj apply "$p"
+  done
   sed -i "/Fortran_FLAGS/ s/-O3/-O0 -g/" /work/$BUILD/saber/src/saber/CMakeFiles/saber.dir/flags.make
   make -j"$J" 2>&1 | tail -n 40 > /work/$BUILD-make.tail || true
   ls /work/$BUILD/bin/mpasjedi_*.x

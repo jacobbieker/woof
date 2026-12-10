@@ -13,6 +13,9 @@ releases and is kept as upstream wrote it.
   host facade first; on a host whose zarr imports CuPy at plugin load, add `-p no:zarr`). The 32-lane column layout is refused by name on host, which runs one lane per
   edge. `tests/test_mpas_ocean_reduction_audit.py` pins the fixed-order reduction audit: no atomics,
   shared memory or reduction trees in the ocean kernels, only serial level-order sums.
+- MPAS-JEDI 4.0.1 CPU oracle (`tools/mpasjedi_oracle`): all 61 `mpasjedi_*` ctests pass (was 39). Two documented
+  source patches (`patches/`, applied by `build.sh`): BUMP registry no longer runs the fckit finalizer at teardown,
+  and ESMF is initialised once per process.
 - 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
   - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
     recursive clone of tag v4.8.1. The release tarball lacks the physics

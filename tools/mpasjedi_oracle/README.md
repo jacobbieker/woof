@@ -1,4 +1,4 @@
-# MPAS-JEDI 4.0.1 oracle (H0, partial)
+# MPAS-JEDI 4.0.1 oracle (H0 + H0b)
 
 CPU-only MPAS-JEDI reference for the hex 3D-Var/4D-Var program, built on pb in
 `jcsda/docker-gnu-openmpi-dev:1.9` (spack-stack 1.9, gfortran 13.3, OpenMPI 5.0.5;
@@ -19,7 +19,7 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
 
 ## Scripts
 - `build.sh [ROOT]`: ecbuild + `make -j12`. Two deviations from a plain build, both needed with this container:
-  `-Wl,--no-as-needed -lgfortran` (libesmf.a link) and the saber library at `-O0` (see H0b).
+  `-Wl,--no-as-needed -lgfortran` (libesmf.a link) and the saber library at `-O0` (see Source patches).
 - `run_ctest.sh [ROOT]`: runs the 61 `mpasjedi_*` ctests one at a time, writes `ROOT/ctest-results.tsv`.
   A failing test that wrote a complete `.run.ref` matching `.ref` under OOPS's `compare.py` (1e-8 / 0) would be
   reported `PASS (exit crash in finalizer)`; none occurred (the crashes happen before the output is complete).
@@ -39,76 +39,29 @@ text minus `file_id`/`history` for netCDF and raw bytes for the `.run.ref` text.
 ## What H1-H3 need
 `3dvar_bumpcov`, `hofx3d` and `dirac_bumpcov` (plus `linvarcha`, `3dfgat`, `4dfgat`): all PASS.
 
-## Results (39 PASS, 22 FAIL, 0 PASS-exit-crash)
-Two stack problems with this container: the container's eckit 1.28 / fckit 0.13 / atlas 0.40 replace the bundle's
-pinned eckit 1.24.4 / fckit 0.11 / atlas 0.34 (oops 1.13 needs eckit >= 1.28 and atlas >= 0.35, so the pins
-cannot build; the older `skylab-v8` image fails the same way). With gfortran 13 the BUMP/saber code then
-segfaults in an fckit finalizer, or hangs at exit (saber at -O0 fixes `dirac_bumpcov` and `3dvar_bumpcov`;
-`-O1` for everything does not help). The geometry tests abort with ESMF "Object being used after deletion"
-(external ESMF from the container; MPAS's internal ESMF did not compile with gfortran 13).
+## Source patches (H0b, `patches/`)
+Applied by `build.sh` (idempotent, `git apply` in the named project) before `make`. Apache-2.0 upstream; the patches
+are the only deviations from the pinned sources.
+- `saber-bump-registry-no-final.patch`: `tools_linkedlist_implementation.fypp` no longer `deallocate`s the removed
+  node (leaks one node per BUMP instance at process exit). Cause: this container's fckit 0.13 (the pinned 0.11 cannot
+  build with oops 1.13) crashes in `fckit_shared_ptr_final_auto -> owners()` (garbage vtable pointer, address
+  `0x7fxx`) when gfortran 13 runs the auto-generated finalizer of the BUMP registry node (via `Geom_type` ATLAS
+  components) in `bump_dealloc_c`, at `SaberCentralBlock` teardown. The crash is at exit, before OOPS writes
+  `.run.ref`, so every test using BUMP NICAS (`parameters_bump*`, `dirac_bumploc`, all EnVar/hybrid/EDA/RTPP) failed.
+  Numerics are untouched. Found with gdb (`apt-get install gdb` as root in the container, then `setpriv` to the
+  build user; `GFORTRAN_CONVERT_UNIT=big_endian:101-200` must be set as ctest does).
+- `mpas-jedi-esmf-init-once.patch`: `mpas_geom_mod.F90` calls `ESMF_Initialize` only if `.not.ESMF_IsInitialized()`
+  and does not `ESMF_Finalize` in `geo_delete`. Cause: external ESMF 8.x cannot be re-initialised after
+  `ESMF_Finalize`, so the second `Geometry` constructed in one process aborted in `mpas_init` ("Object being used
+  after deletion", "need real calendar"): `geometry`, `geometry_iterator_{2d,3d}_2pe`.
 
-**Follow-up "H0b: BUMP finalizer crash"** (needed before H7, EnVar/hybrid): fix the FAIL rows below.
-
-| ctest (mpasjedi_) | result |
-|---|---|
-| coding_norms | PASS |
-| geometry | FAIL |
-| state | PASS |
-| model | PASS |
-| increment | PASS |
-| errorcovariance | PASS |
-| linvarcha | PASS |
-| geometry_iterator_2d_2pe | FAIL |
-| geometry_iterator_3d_2pe | FAIL |
-| getvalues | PASS |
-| obslocalization | PASS |
-| obslocalization_vertical | PASS |
-| obslocalizations | PASS |
-| forecast | PASS |
-| hofx3d | PASS |
-| hofx3d_nbam | PASS |
-| hofx4d | PASS |
-| hofx4d_pseudo | PASS |
-| convertstate | PASS |
-| converttostructuredgrid_latlon | PASS |
-| parameters_bumpcov | FAIL |
-| parameters_bumploc | FAIL |
-| parameters_bumploc_regional | FAIL |
-| parameters_diffusion | PASS |
-| gen_ens_pert_B | PASS |
-| dirac_bumpcov | PASS |
-| dirac_bumploc | FAIL |
-| dirac_diffusion_duplicated | PASS |
-| dirac_diffusion_univariate | PASS |
-| dirac_noloc | PASS |
-| process_perts_spectral | PASS |
-| dirac_spectral_loc | PASS |
-| 3dvar | PASS |
-| 3dvar_bumpcov | PASS |
-| 3dvar_bumpcov_nbam | PASS |
-| 3dfgat_cda | PASS |
-| 3denvar_bumploc | FAIL |
-| 3denvar_multi_resolution | FAIL |
-| 3denvar_multi_resolution_regional | FAIL |
-| 3denvar_amsua_allsky | FAIL |
-| 3denvar_amsua_bc | FAIL |
-| 3dhybrid_bumpcov_bumploc | FAIL |
-| 3dfgat | PASS |
-| 3dfgat_pseudo | PASS |
-| 4denvar_ID | PASS |
-| 4denvar_VarBC | FAIL |
-| 4denvar_VarBC_nonpar | FAIL |
-| 4denvar_bumploc | FAIL |
-| 4dhybrid_bumpcov_bumploc | FAIL |
-| 4dfgat | PASS |
-| 4dfgat_cda | PASS |
-| eda_3dhybrid | FAIL |
-| rtpp | FAIL |
-| ens_mean_variance | PASS |
-| letkf_3dloc_4pe | PASS |
-| lgetkf_4pe | PASS |
-| forecast_2pe | PASS |
-| parameters_bumpcov_2pe | FAIL |
-| parameters_bumploc_2pe | FAIL |
-| 3dvar_2pe | PASS |
-| 3dhybrid_bumpcov_bumploc_2pe | FAIL |
+## Results (61 PASS, 0 FAIL, 0 PASS-exit-crash after H0b; 39 PASS / 22 FAIL before)
+Before H0b, classification of the 22 failures: 19 were the BUMP-registry finalizer crash (an environment/stack
+mismatch, container fckit 0.13 versus the pinned 0.11: `parameters_bumpcov`, `parameters_bumploc`,
+`parameters_bumploc_regional`, `parameters_bumpcov_2pe`, `parameters_bumploc_2pe`, `dirac_bumploc` (flaky: 2 of 4
+runs), `3denvar_bumploc`, `3denvar_multi_resolution`, `3denvar_multi_resolution_regional`, `3denvar_amsua_allsky`,
+`3denvar_amsua_bc`, `3dhybrid_bumpcov_bumploc`, `3dhybrid_bumpcov_bumploc_2pe`, `4denvar_VarBC`,
+`4denvar_VarBC_nonpar`, `4denvar_bumploc`, `4dhybrid_bumpcov_bumploc`, `eda_3dhybrid`, `rtpp`); 3 were the external-ESMF
+re-initialisation abort (`geometry`, `geometry_iterator_2d_2pe`, `geometry_iterator_3d_2pe`). None were missing test
+data or a missing CMake option (the test data are the git-lfs repos in PINS.txt, already present). The earlier
+saber `-O0` workaround stays (it is what makes `dirac_bumpcov`/`3dvar_bumpcov` stable).
