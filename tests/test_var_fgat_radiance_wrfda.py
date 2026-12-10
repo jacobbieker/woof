@@ -11,6 +11,9 @@ radiances (``woof_dump_rad``):
   4D-Var lane (:func:`test_4dvar_l1_with_radiances_against_wrfda`, CUDA);
 - ``WOOF_WRFDA481_4DVAR_RAD_JCDFI_DIR``: the same with ``NL_SET=perturbation.jcdfi_use=.true.``
   (4D.6.R-b, :func:`test_4dvar_l1_radiances_with_jcdfi_against_wrfda`).
+- ``WOOF_WRFDA481_4DVAR_RAD_X2_DIR``: the same with ``MAX_EXT_ITS=2`` on a build that
+  also dumps loop 2 (``woof_iv_02.bin``; 4D.6.R-c,
+  :func:`test_4dvar_l1_radiances_two_outer_loops_against_wrfda`).
 
 ``WOOF_WRFDA471_*`` name the same lanes on WRFDA 4.7.1 (same ``var/`` code, 4.7.1 first guesses
 and WRFPLUS trajectory).
@@ -381,3 +384,78 @@ def test_4dvar_l1_radiances_with_jcdfi_against_wrfda(tmp_path, version):
         assert fields["corr"] > L1_INC_CORR, (k, fields)
         assert abs(fields["rms_ratio"] - 1.0) < 0.01, (k, fields)
     assert worst <= L1_VARBC_ATOL, worst
+
+
+#: VarBC after each outer loop on the two-loop L1 lane, against VARBC.out_01 and VARBC.out
+#: (4D.6.R-c).  woof runs its own trajectory (the L1 gate's), so the coefficients follow it,
+#: not WRFDA's words: the measured values are in the plan (4D.6.R-c).
+L1_X2_VARBC_ATOL = 0.05
+
+
+@pytest.mark.parametrize("version", ["4.8.1", "4.7.1"])
+def test_4dvar_l1_radiances_two_outer_loops_against_wrfda(tmp_path, version):
+    """4D-Var with the scene's radiances and VarBC over two outer loops (WRFDA's
+    ``da_varbc_update`` after each, loop 1's preconditioning, each loop's ``H(x_b)``
+    and K-matrix replayed from that loop's dump): per loop ``J0``, the final ``J`` and
+    the iteration count to L1's tolerances, the increments after each loop
+    (``wrfvar_output_01``, ``wrfvar_output``), and the coefficients after each loop
+    (``VARBC.out_01``, ``VARBC.out``): ``pred_use`` equal, ``param`` to
+    :data:`L1_X2_VARBC_ATOL`."""
+    import json
+    import subprocess
+    import sys
+
+    from woof.da.var import varbc as vbc
+
+    key = f"WOOF_WRFDA{version.replace('.', '')}_4DVAR_RAD_X2_DIR"
+    d = os.environ.get(key)
+    if not d:
+        pytest.skip(f"{key} is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
+        pytest.skip("the L1 lane's window runs on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    from test_var_outer4d import L1_INC_CORR, L1_J0_RTOL, L1_JF_RTOL, L1_ITER_SLACK, ROOT, STRICT
+
+    d = Path(d)
+    for n in ("woof_iv_02.bin", "VARBC.out_01", "VARBC.out", "wrfvar_output_01"):
+        assert (d / n).is_file(), f"{d}: no {n} (MAX_EXT_ITS=2 on a build that dumps every loop)"
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT),
+               WOOF_VAR4D_GENERATION="wrf_" + version.replace(".", ""), **STRICT)
+    done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "2"],
+                          capture_output=True, text=True, env=env, timeout=7200)
+    assert done.returncode == 0, done.stderr[-4000:]
+    out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    assert out["radiance_used"] and out["dot"]["rel"] < 1e-10
+    rows = []
+    for it in (1, 2):
+        w = [r for r in out["woof_cg"] if r[0] == it]
+        f = [r for r in out["wrfda_cg"] if r[0] == it]
+        assert w and f, f"loop {it}: no minimize_cg lines"
+        rows.append(f"loop {it}: J0 {w[0][2]:.10e} vs {f[0][2]:.10e} ({abs(w[0][2] / f[0][2] - 1):.1e}); final "
+                    f"{w[-1][2]:.10e} vs {f[-1][2]:.10e} ({abs(w[-1][2] / f[-1][2] - 1):.1e}); {len(w)} vs {len(f)}")
+    inc = {name: {k: round(v["corr"], 6) for k, v in fields.items() if "corr" in v}
+           for name, fields in out["increments"].items()}
+    ref = [vbc.read_varbc(d / n)[vbc.VARBC_IDS[sv.SENSOR]] for n in ("VARBC.out_01", "VARBC.out")]
+    worst = []
+    for it, (loop, r) in enumerate(zip(out["varbc_loops"], ref), start=1):
+        dw = 0.0
+        for ch, use, param in loop[sv.SENSOR]:
+            wc = r.channel(ch)
+            assert use == wc.pred_use.tolist(), (it, ch, use, wc.pred_use)
+            dw = max(dw, float(np.max(np.abs(np.asarray(param) - wc.param))))
+        worst.append(dw)
+    print("\n".join(f"4D L1 + SEVIRI, two loops ({version}); {row}" for row in
+                     [f"radiances used {out['radiance_used']}"] + rows +
+                     [f"increments {json.dumps(inc)}", f"VARBC.out_01, VARBC.out: worst {worst}"]))
+    assert len(out["varbc_loops"]) == 2
+    for it in (1, 2):
+        w = [r for r in out["woof_cg"] if r[0] == it]
+        f = [r for r in out["wrfda_cg"] if r[0] == it]
+        assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[version][it - 1])
+        assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[version][it - 1])
+        assert abs(len(w) - len(f)) <= L1_ITER_SLACK
+    assert set(out["increments"]) >= {"final", "loop1"}
+    for name, fields in out["increments"].items():
+        for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
+            assert fields[k]["corr"] > L1_INC_CORR, (name, k, fields[k])
+            assert abs(fields[k]["rms_ratio"] - 1.0) < 0.01, (name, k, fields[k])
+    assert max(worst) <= L1_X2_VARBC_ATOL, worst

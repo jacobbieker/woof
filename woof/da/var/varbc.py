@@ -453,13 +453,19 @@ class VarBC:
 
     # -------------------------------------------------------------- preconditioning
 
-    def attach(self, term: RadianceTerm) -> RadianceTerm:
+    def attach(self, term: RadianceTerm, precondition: bool = True) -> RadianceTerm:
         """``da_varbc_precond`` over the term's QC'd batches, then give the term its control block.
 
         One block per sensor and channel: a sensor's batches (several
         scenes, or the FGAT/4D-Var slots) share its coefficients, and the
         Hessian sums over all of their pixels in batch order (WRFDA's
-        ``n = 1 .. num_rad``, slot by slot)."""
+        ``n = 1 .. num_rad``, slot by slot).
+
+        ``precondition=False`` gives the term its block with the coefficients'
+        ``nobs``, ``vtox`` and ``bgerr`` as an earlier :meth:`attach` left them:
+        WRFDA preconditions in the first outer loop only
+        (``da_get_innov_vector.inc:224``, ``it == 1``), and later loops' TL,
+        Jp and ``da_varbc_update`` use loop 1's ``vtox``."""
         s = self.settings
         layout = []
         index = {}
@@ -479,7 +485,7 @@ class VarBC:
                     layout.append({"bc": bc, "members": [], "offset": off})
                     off += bc.npred
                 layout[index[key]]["members"].append((kb, c, pred[:, bc.ipred]))
-        for entry in layout:
+        for entry in layout if precondition else ():
             bc = entry["bc"]
             ip, npred = bc.ipred, bc.npred
             goods = [np.flatnonzero(term.batches[kb].qc[:, c] > QC_VARBC_BAD) for kb, c, _ in entry["members"]]
@@ -517,6 +523,11 @@ class VarBC:
                             for j in range(i, npred):
                                 bc.vtox[i, j] = _serial_sum(e[i, :] * r * e[j, :])
                                 bc.vtox[j, i] = bc.vtox[i, j]
+        if not precondition:
+            cold = [f"{b.sensor} channel {e['bc'].channel}" for e in layout
+                    for b in [term.batches[e["members"][0][0]]] if getattr(e["bc"], "vtox", None) is None]
+            if cold:
+                raise ValueError(f"attach(precondition=False) before any preconditioning: {cold[:3]}")
         term.varbc = _Control(layout, off, s.jp_form, [(b.qc > QC_VARBC_BAD) for b in term.batches],
                               term.offsets)
         return term
