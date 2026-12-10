@@ -189,6 +189,15 @@ releases and is kept as upstream wrote it.
   L0 final-J "drift" was `wrf_481` measured against 4.7.1: at `wrf_471`
   it is 5.0e-4.
 
+- FGAT and 4D-Var take radiances per time slot (`woof var
+  --fgat-radiance-scene`, `analyse(radiances=...)` with `fgat=`): WRFDA's
+  binning by `time_slots`, per-slot screens, thinning, first guess and
+  K-matrix, one VarBC over the window, and `H' M'` per slot in
+  `FourDObsTerm`. Found by the gate, and fixed for 3D-Var too: humidity
+  above 75 hPa set to 0.001 g/kg, the sea skin temperature from `SST` (else
+  `TMN`, WRFDA's `xb%tgrn`), and `SEAICE` read as `XICE`. `VarBCSettings(jp_form="wrfda_exact")`
+  keeps WRFDA's `grad_jp` and `da_varbc_update`. Gated against WRFDA 4.8.1
+  and 4.7.1 FGAT and 4D-Var (L1) on a synthetic SEVIRI-like scene (docs/var.md).
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

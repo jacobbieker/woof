@@ -163,12 +163,52 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
 - **Refused.**
   - `--max-ext-its` above 1: WRFDA 4.7.1 re-reads `fgNN` and `fg` from
     disk in every outer loop, which drops the earlier loops' increments.
-  - Radiances: WRFDA bins them by time slot, and that is not ported.
   - An analysis-time first guess (`--first-guess`) that is not at one of
     the slot times (WRFDA's `itime_ana`).
   - Mixing `--obs` with `--fgat-obs`.
 - **The bundle.** Each slot's file names and SHA-256 go into `recipe_sha256`
   and are listed under `notes.var.fgat`.
+- **Radiances** (`--fgat-radiance-scene`, repeatable; the Python door's
+  `radiances=`). As WRFDA 4.8.1 does it (`da_get_innov_vector.inc:85-227`,
+  unchanged from 4.7.1):
+  - each record is binned by its time into the slot whose `time_slots`
+    interval holds it (`da_read_obs_bufrseviri.inc:386-394`; seconds
+    dropped, half-width first and last slots). A record before the
+    window's start or at or after its end is dropped and reported;
+  - per slot and sensor: the zenith and domain screens, GSI thinning on
+    the slot's own grid (`thinning_grid(inst, ifgat)`), the slot's own
+    first guess for the CRTM columns, `H(x_b)` and the K-matrix, and the
+    VarBC predictors;
+  - over the whole window: one set of VarBC coefficients per sensor
+    (cold start, bias and preconditioning over every slot's pixels), and
+    the QC;
+  - `H'` is the K-matrix with WRFDA's surface-pressure term
+    (`ps_jacobian`) when the operator returns it; FGAT applies every
+    slot's to the one increment, 4D-Var each slot's to its own slot
+    (`H' M'`).
+  `--radiance-scene` (3D-Var's) is refused with FGAT and `--4dvar`.
+
+  Checked against WRFDA 4.8.1 FGAT (the gate of record) and 4.7.1 FGAT
+  with a synthetic SEVIRI-like clear-sky scene
+  (`tests/test_var_fgat_radiance_wrfda.py`;
+  `tools/wrfda_oracle/seviri_scene.py`, `run_fgat.sh` with `SEVIRI=dir`;
+  `WOOF_WRFDA481_FGAT_RAD_DIR`, `WOOF_WRFDA481_FGAT_RADBC_DIR`, or the
+  `WOOF_WRFDA471_*` pair). WRFDA links CRTM 2.3.0, so `H(x_b)` and the K-matrix are replayed from
+  WRFDA's dump; the binning, screens, thinning, columns, QC, VarBC and
+  minimisation are woof's. Per slot the pixel counts and order equal
+  WRFDA's, and so do the surface types, QC flags and errors; the columns
+  agree to 4e-13 relative and the innovations to 6e-14 K. `J0` and the
+  final `J` agree to 2e-15 relative with the same 33 log lines, with and
+  without VarBC, and the increments to max|d|/rms 8.4e-5. With
+  `VarBCSettings(jp_form="wrfda_exact")`, `VARBC.out` agrees to its 3
+  decimals, on both versions.
+  4D-Var with the scene and VarBC on lane L1 (`run_4dvar.sh l1` with
+  `SEVIRI`; `WOOF_WRFDA481_4DVAR_RAD_DIR` or `WOOF_WRFDA471_4DVAR_RAD_DIR`,
+  CUDA): against 4.8.1 `J0` agrees to 2.0e-4 and the final `J` to 8.8e-4,
+  with the same 36 log lines, and the increments correlate at >= 0.9995;
+  against 4.7.1, 2.1e-4 and 6.8e-4, >= 0.99987, with 12,048 values used
+  on both sides. These are L1's tolerances, because woof runs its own
+  trajectory. Radiances with `jcdfi` are refused (not checked).
 
 Checked against WRFDA 4.8.1 FGAT, the gate of record, and WRFDA 4.7.1 FGAT
 (`tests/test_var_fgat.py`; `tools/wrfda_oracle/run_fgat.sh` with `VER=4.8.1`
@@ -562,7 +602,7 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   - A first guess that is not at the window's start (WRFDA's 4D-Var
     analysis is at `time_window_min`).
   - The forecast without `--boundary` and `--namelist`.
-  - The device tiers, radiances and the hybrid.
+  - The device tiers and the hybrid; radiances with `--max-ext-its` above 1.
   - The 4D-Var flags without `--4dvar`.
 
 Without `--4dvar`, 3D-Var and FGAT are unchanged.
@@ -1176,7 +1216,8 @@ writer store binary32.
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
   (`alpha_hydrometeors`).
 - `cv_options` other than 5.
-- FGAT with outer loops, radiances or PREPBUFR observations.
+- FGAT with outer loops or PREPBUFR observations; 4D-Var with radiances and
+  outer loops (`max_ext_its > 1`).
 - WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
 - 4D-Var: the multi-resolution driver's outer loops
   (`multi_inc` with `max_ext_its > 1`), windows longer than one

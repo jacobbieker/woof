@@ -2352,7 +2352,7 @@ Notes on the 1.1.7 sync:
   3DEnVar with the LETKF members. Radar, GOES and radiances come later;
   radiances need an opt-in CRTM. It also scopes opt-in gradient and
   neural-network options inside the DA. 4D-Var (outer loops included) is
-  described below; its check against compiled WRFDA is still to come. So far `woof.da.var` reads WRFDA's `be.dat` and has a
+  described below, with its check against compiled WRFDA. So far `woof.da.var` reads WRFDA's `be.dat` and has a
   binary64 reference of the control-variable transform `U` and its
   adjoint; on WRFDA's tutorial case both equal a compiled WRFDA 4.7.1 word
   for word. `DeviceU` runs `U` and `U^T` as CUDA or Metal kernels: the
@@ -2417,6 +2417,13 @@ Notes on the 1.1.7 sync:
   which follows a compiled WRFDA 4.8.1 4DEnVar run's 50 iterations to
   1.9e-13 and its alpha fields to 1.1e-13; 4DEnVar runs on every tier,
   CUDA and Metal.
+  FGAT and 4D-Var take satellite radiances per time slot
+  (`--fgat-radiance-scene`), binned, thinned and quality-controlled per
+  slot with one VarBC over the window, as WRFDA does. On a synthetic
+  SEVIRI-like scene, FGAT matches WRFDA 4.8.1's (and 4.7.1's) per-slot innovations and
+  QC, and its initial and final cost to 2e-15 (the CRTM is replayed from
+  WRFDA's dump). 4D-Var with radiances runs one outer loop
+  (`max_ext_its = 1`); more loops are refused.
   4D-Var (experimental; `woof var --4dvar --boundary wrfbdy_d01 --namelist
   namelist.input` with one obs file per slot runs WRFDA's 4D-Var: woof's own
   forecast of the window is the nonlinear model and trajectory, P3a's window

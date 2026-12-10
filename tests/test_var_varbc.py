@@ -132,6 +132,32 @@ def test_no_blocks_leaves_varcost_unchanged():
     assert cost.calculate_j(np.ones(cost.cv_size)).jp == 0.0
 
 
+def test_wrfda_exact_keeps_wrfdas_grad_jp_and_update():
+    """``jp_form="wrfda_exact"``: WRFDA's ``Jp``, its ``grad_jp`` (``z_i``, not ``Jp``'s
+    gradient: da_calculate_gradj.inc) and its update (``param_i += v_i sum_j vtox_ij``:
+    da_varbc_update.inc), against the default's exact gradient and ``vtox v``."""
+    rng = np.random.default_rng(11)
+    shape = (8, 7, 6)
+    vb, term = _varbc_term(np.random.default_rng(5), shape, jp_form="wrfda_exact")
+    vd, td = _varbc_term(np.random.default_rng(5), shape, jp_form="wrfda")
+    v = rng.standard_normal(term.control_size)
+    assert term.jp(v) == td.jp(v)
+    g = term.jp_grad(v)
+    for entry in term.varbc.layout:
+        bc, o = entry["bc"], entry["offset"]
+        for i in range(bc.npred):
+            want = v[o + i] * bc.vtox[i, :].sum() / np.sqrt(bc.bgerr[i]) if bc.bgerr[i] > 0 else 0.0
+            assert g[o + i] == pytest.approx(want, rel=1e-14)
+    assert not np.allclose(g, td.jp_grad(v))
+    before = [e["bc"].param.copy() for e in term.varbc.layout]
+    vb.update(term, v)
+    for entry, p0 in zip(term.varbc.layout, before):
+        bc, o = entry["bc"], entry["offset"]
+        np.testing.assert_allclose(bc.param - p0, v[o:o + bc.npred] * bc.vtox.sum(axis=1), rtol=1e-13, atol=1e-15)
+    with pytest.raises(ValueError, match="jp_form"):
+        vbc.VarBC({}, vbc.VarBCSettings(jp_form="exact"))
+
+
 def test_varbc_file_round_trip(tmp_path):
     rng = np.random.default_rng(4)
     vb, term = _varbc_term(rng, (7, 6, 5))
