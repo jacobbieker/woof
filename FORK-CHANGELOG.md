@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean host-backend lane (P0b). `WOOF_BACKEND=host pytest tests/test_mpas_ocean_*parity.py
+  tests/test_mpas_seaice_timestep_parity.py` runs every ocean and sea-ice piece-parity gate on the
+  host C++ backend, word-identical to the v8.4.2 fixtures (`tests/conftest.py` `has_gpu` installs the
+  host facade first). The 32-lane column layout is refused by name on host, which runs one lane per
+  edge. `tests/test_mpas_ocean_reduction_audit.py` pins the fixed-order reduction audit: no atomics,
+  shared memory or reduction trees in the ocean kernels, only serial level-order sums.
 - 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
   - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
     recursive clone of tag v4.8.1. The release tarball lacks the physics

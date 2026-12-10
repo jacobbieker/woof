@@ -92,6 +92,10 @@ def has_gpu() -> bool:
     if NO_LOCAL_GPU:
         return False
     try:
+        if os.environ.get("WOOF_BACKEND", "").strip().lower() == "host":
+            # The host backend answers ``import cupy`` with a facade over host memory, but only
+            # once woof has installed it: the device kernels then run as host C++ (the P0b lane).
+            import woof  # noqa: F401
         import cupy as cp
         cp.cuda.runtime.getDeviceCount()
         return True

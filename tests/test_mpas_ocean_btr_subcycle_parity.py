@@ -283,6 +283,14 @@ def test_a_warp_per_column_writes_the_serial_words(monkeypatch, precision):
     name."""
     from woof.hex.mpas_ocean import tend_v842
     from woof.verify import mpas_ocean_forward_oracle as fo
+    from woof import backend
+    if backend.active() == "host":
+        # the host scan runs one lane per edge (the shuffles are compiled out): 32 is refused by name
+        # and the one-lane words are the oracle's, which every other gate in this lane checks
+        monkeypatch.setenv("WOOF_OCEAN_COLUMN_LANES", "32")
+        with pytest.raises(ConfigurationRefusal, match="WOOF_OCEAN_COLUMN_LANES"):
+            tend_v842.column_lanes()
+        return
     case = next(c for c in fo.cases(precision) if c["name"] == "split_nested_halos")
     monkeypatch.setenv("WOOF_OCEAN_COLUMN_LANES", "1")
     serial = fo.run_gpu(case)
