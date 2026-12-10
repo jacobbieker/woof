@@ -291,3 +291,79 @@ def test_minimise_zero_cost_still_reports_jc():
     r = minimise_cg(cost, 1, ntmax=5)
     assert r.j_final == 0.0 and r.jc_final == 0.0
     assert any(ln.startswith("   Final value of Jc           = ") for ln in r.lines)
+
+
+def _radiance(shape, rng, with_varbc=True):
+    """Two slots' radiance batches on ``shape`` (tests/test_var_fgat_radiance.py's ``_fourd``)."""
+    from woof.da.var import radiance as rad
+    from woof.da.var import varbc as vbc
+    from test_var_radiance import _batch
+    from test_var_varbc import _extras
+
+    nx, ny, nz = shape
+    b1 = _extras(_batch(rng, nx, ny, nz, n=25, nchan=3), rng, nz)
+    b2 = _extras(_batch(rng, nx, ny, nz, n=15, nchan=3), rng, nz)
+    b2.slot = 1
+    vb = vbc.VarBC({"abi_g16": vbc.template("abi_g16", range(7, 17))}) if with_varbc else None
+    if vb is not None:
+        for b, bc in zip((b1, b2), vb.bias_all([b1, b2])):
+            b.inv = b.inv - bc
+    term = rad.RadianceTerm([b1, b2], shape)
+    return vb.attach(term) if vb is not None else term
+
+
+@pytest.mark.parametrize("with_varbc", [False, True])
+def test_fourd_term_with_radiances_and_jc_is_its_transpose(with_varbc):
+    """Radiances with ``jcdfi_use`` (plan 4D.6.R-b): WRFDA's ``y`` holds the
+    conventional slots, the radiances, then ``Jc``'s entries
+    (``da_transform_vtoy.inc``; ``da_varbc_tl`` after the slot loop), and the
+    adjoint adds the radiances' slot forcings and ``Jc``'s DFI forcing in one
+    model adjoint.  Each part is the term without the other's, word for word,
+    and the whole is its own transpose (VarBC's block included)."""
+    iv, slots, start = _jc_case()
+    shape = start[0]["t"].shape
+    nsteps = 3
+    coef = np.random.default_rng(1).normal(size=nsteps + 1)
+
+    def term(jcdfi, radiance):
+        model = w4.WindowModel(FakeWindow(*shape, nsteps), nsteps, to_device=np.asarray, to_host=np.asarray)
+        return f4.FourDObsTerm(iv, slots, start, model=model, jcdfi=jcdfi, jc_coef=coef,
+                               **({} if radiance is None else {"radiance": radiance}))
+
+    jc = jm.JcDFI(use=True, penalty=1000.0)
+    rterm = _radiance(shape, np.random.default_rng(5), with_varbc)
+    both, rad_only, jc_only = term(jc, rterm), term(None, rterm), term(jc, None)
+    assert both.nconv == jc_only.nconv and both.obs_size == rad_only.size
+    assert both.size == rad_only.size + (jc_only.size - jc_only.obs_size)
+    assert [k for k, _ in both.jo_split()][-2:] == ["radiance", "jcdfi"]
+    assert both.control_size == (rterm.control_size if with_varbc else 0)
+    rng = np.random.default_rng(3)
+    x = _x(rng, shape)
+    if with_varbc:
+        x["varbc"] = rng.standard_normal(both.control_size)
+    yt = both.tl(x)
+    np.testing.assert_array_equal(yt[:both.obs_size], rad_only.tl(x))
+    np.testing.assert_array_equal(yt[both.obs_size:], jc_only.tl({k: v for k, v in x.items() if k != "varbc"})
+                                  [jc_only.obs_size:])
+    y = rng.normal(size=both.size)
+    ax = both.ad(y)
+    rhs = sum(float(np.sum(x[k] * ax[k])) for k in ("u", "v", "t", "q", "psfc"))
+    if with_varbc:
+        rhs += float(np.dot(x["varbc"], ax["varbc"]))
+    assert float(np.dot(yt, y)) == pytest.approx(rhs, rel=1e-12)
+
+
+def test_radiances_with_jcdfi_are_not_refused():
+    from woof.da.var.analysis import _fgat_refusals
+
+    class _R:
+        sensor = "seviri_m10"
+
+    var4d = f4.Var4D(jcdfi=jm.JcDFI(use=True, penalty=1000.0), time_step=360)
+    try:
+        _fgat_refusals([], [], None, window_minutes=None, time_window=None, max_ext_its=1, radiances=[_R()],
+                       xb_override=None, ensemble=None, hybrid=None, var4d=var4d)
+    except NotImplementedError as exc:
+        assert "jcdfi" not in str(exc), exc
+    except (ValueError, TypeError, AttributeError):   # the empty slots fail later checks
+        pass
