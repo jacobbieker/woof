@@ -101,7 +101,10 @@ def test_the_ocean_door_verify_grades_the_ported_piece():
                                                      "gm_bolus_velocity_r4", "gm_bolus_velocity_r8",
                                                      "redi_isoneutral_mixing_r4", "redi_isoneutral_mixing_r8",
                                                      "split_explicit_step_gm_r4", "split_explicit_step_gm_r8",
-                                                     "forward_mode_gm_r4", "forward_mode_gm_r8"]
+                                                     "forward_mode_gm_r4", "forward_mode_gm_r8",
+                                                     "forward_mode_rk4_r4", "forward_mode_rk4_r8",
+                                                     "forward_mode_rk4_gm_r4", "forward_mode_rk4_gm_r8",
+                                                     "forward_mode_rk4_cvmix_r8"]
 
 
 @requires_gpu
