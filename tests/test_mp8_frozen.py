@@ -516,8 +516,9 @@ FROZEN_MODULE_DIGESTS = {
         # tests/test_acoustic.py pass; a 1 h HRRR-suite 3 km forecast (HRRR 21 May 2024 18Z,
         # 200x160x49) writes 0 of 203,576,523 history words different from 3.0.4 in fast numerics.
         # Previously f77019d6/116d49b6.
-        '837b7929cb14fb876bfe1dae5ee75c99b6db31e3003d1c912b3b40e9e4783eb6',
-        '2e87c96ce5855308b0d99c5140e346e1834b5b44906114e041ee84bdade12aff'),
+        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+        '9db13776df86b5a9bacd9a58c5d9ca625dc02a18eb79cafece9037b04e45c366',
+        'ea7567fce0dd0d4558b95a9de3f2976ce5c894314f9a0fa189ad305d19b6b3aa'),
     'advection': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a
@@ -572,8 +573,9 @@ FROZEN_MODULE_DIGESTS = {
         # 40ee6058c WRFV3.9) holds the four explicit routines bitwise under
         # the exact-C build (tests/test_advect_wrf_legacy_parity.py).
         # Previously 85062bec/e3fa6135.
-        'f3424e8992aaa1a4f9a099d1ec21851e32201af5e3c0a84c0a154c9939d50284',
-        'eb8a2178b63eca066f1af63ae1438848b9bf8be5e79a40a4a3f794cf32624940'),
+        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+        '8ffb7b7f596e53f4b0ddc9f43bfcfb18a933173f56536c2b458e755d1bd436e3',
+        '8782f30139886ce3a85e0aa4fd8be2d9500b302decdc34ddcf25f554026225ae'),
     'coriolis_map': (
         # Re-pinned for the opt-in strict WRF arithmetic (development branch,
         # merged 1efb5a415): d1252eb2a (feat(verify): restore WRF big-step and
@@ -1738,8 +1740,9 @@ FROZEN_MODULE_DIGESTS = {
         # (tests/test_grad_wrfplus_pdadv.py, the strict primal against the
         # TL/AD base and WRFPLUS; with it set only the x face i == 1 moves).
         # Previously 952e0f08/6db2d481.
-        'c83b45cc0f34de9c7c015136912677d9d025a477ac443f90e945ef5d70437027',
-        '099938066f79eec28a34ad75c7997fae8c47ce032cdb7838a07f23123d8c718c'),
+        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+        'd1b0ba53940e9e66575fc06234c5f6c8988ab235bf05afcf6fa64900f6a31cd5',
+        'f9d20ebee5416bbc529f4aca494b85a5770795375e9124c24b0301c73a921c14'),
     'refl': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a

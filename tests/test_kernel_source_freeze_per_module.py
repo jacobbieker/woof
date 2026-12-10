@@ -431,7 +431,8 @@ BASELINE_PINNED: dict[str, str] = {
     # term; v_mass = 0 keeps the 4.7.1 words.  wrf481_dycore_confirm's
     # diff_opt 1 arms are word-exact against native 4.8.1 and 4.7.1.
     "diff_opt1":
-        "bcd766f2de6fe2a4da56054c481871ad3c1f57f4c36c4d710dcdfbce48df8ade",
+        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+        "78f328405e50d586860d23b548e41f58a736d99949b7f5854c0d12e198e54cc5",
     # 6c974973d: native cold-start soil liquid water reuses frozen Noah FRH2O.
     # test_wrfinput_cold_start.py drives real kernels against WRF-order
     # startup mirrors; test_kernel_loader_inert.py preserves forecast Noah.
@@ -516,7 +517,8 @@ BASELINE_PINNED: dict[str, str] = {
     # unchanged (tests/test_gf_deep_evaporation_booking_gpu.py: default
     # tendencies and rain bitwise on CUDA and Metal).  Previously 1dfaed78.
     "gf":
-        "83366ecddaef8522b33a2914ba6bba98fa405dc5ac27c1a6fc80039e97f417c8",
+        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+        "d00f5b8b8d27bc75a65552277c61062503cbc976dd67962f0c0b01ee055ff316",
     # 1ee7f0be0 tiles: name the streamed-run config table, and part it from cycle streaming
     "health_tile":
         "2943d5e226a61487aefbe7f191dc120420a4cfe3f96deef19c90c2bb8c15bead",
@@ -1574,7 +1576,8 @@ BASELINE_PINNED: dict[str, str] = {
     "rrtmgp_gas_default": '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19',
     "rrtmgp_rte_default": '09fcc4ebfd0c2eaf3e1d4ea31ed848cd8127ac7ebb275cf1cb5e725b22ed07c8',
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
-    "thompson_classic": '060b73dd839faf37a330bc180dcc2acc429bbd22bd0018a18179512cf7107426',
+    # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+    "thompson_classic": 'fb2b28c86cbda0092a0dfb63b0de363de3e1da5a22c53dbba7aab1a967790582',
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
     "thompson_fork": "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be",
     "ysu_default": 'd48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c',
