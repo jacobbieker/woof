@@ -1,0 +1,25 @@
+diff --git a/src/mpasjedi/Geometry/mpas_geom_mod.F90 b/src/mpasjedi/Geometry/mpas_geom_mod.F90
+index 3adc6ac..33a5013 100644
+--- a/src/mpasjedi/Geometry/mpas_geom_mod.F90
++++ b/src/mpasjedi/Geometry/mpas_geom_mod.F90
+@@ -196,7 +196,9 @@ subroutine geo_setup(self, f_conf, f_comm)
+ 
+ #ifdef MPAS_EXTERNAL_ESMF_LIB
+    !external ESMF - initialize on behalf of MPAS; ok to hardcode calendar?
+-   call ESMF_Initialize(defaultCalKind=ESMF_CALKIND_GREGORIAN)
++   ! Oracle patch (tools/mpasjedi_oracle/patches/mpas-jedi-esmf-init-once.patch): the external
++   ! ESMF 8.x cannot be re-initialised after ESMF_Finalize, so initialise once per process.
++   if (.not.ESMF_IsInitialized()) call ESMF_Initialize(defaultCalKind=ESMF_CALKIND_GREGORIAN)
+ #endif
+ 
+    ! Domain decomposition and templates for state/increment variables
+@@ -827,7 +829,8 @@ subroutine geo_delete(self)
+ 
+ #ifdef MPAS_EXTERNAL_ESMF_LIB
+    ! Finalize ESMF on behalf of MPAS, keep MPI alive for JEDI to clean up
+-   call ESMF_Finalize(endflag=ESMF_END_KEEPMPI)
++   ! Oracle patch: not finalised here (a later Geometry in the same process would abort in
++   ! mpas_init, "Object being used after deletion"); ESMF is left up until process exit.
+ #endif
+ 
+ end subroutine geo_delete
