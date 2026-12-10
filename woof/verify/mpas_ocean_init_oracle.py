@@ -143,6 +143,14 @@ def fields_of(case: dict) -> tuple:
     return SHARED_FIELDS if case["config"]["oracle_init_piece"] == "shared" else CASE_FIELDS
 
 
+def _uniform(rs: np.random.RandomState, low: float, high: float, size=None):
+    """``rs.uniform``'s draw with the scaling done here: numpy's own
+    ``low + (high - low) * u`` may be contracted to a fused multiply-add on one
+    platform and not another, and the inputs' bytes are pinned."""
+    u = rs.random_sample(size)
+    return np.float64(low) + np.float64(high - low) * u
+
+
 def _planar_mesh(nx: int, ny: int, rs: np.random.RandomState) -> dict:
     """A doubly indexed hexagonal layout's planar coordinates (x right, y up),
     slightly perturbed, with three edges a cell, two vertices a cell, and
@@ -151,8 +159,8 @@ def _planar_mesh(nx: int, ny: int, rs: np.random.RandomState) -> dict:
     i, j = np.meshgrid(np.arange(nx), np.arange(ny), indexing="xy")
     x = dc * (i + 0.5 * (j % 2)) + 13.0e3
     y = dc * math.sqrt(3.0) / 2.0 * j - 4.0e3
-    x = x.ravel() + rs.uniform(-0.02, 0.02, nx * ny) * dc
-    y = y.ravel() + rs.uniform(-0.02, 0.02, nx * ny) * dc
+    x = x.ravel() + _uniform(rs, -0.02, 0.02, nx * ny) * dc
+    y = y.ravel() + _uniform(rs, -0.02, 0.02, nx * ny) * dc
     return {"dc": dc, "x": x, "y": y}
 
 
@@ -173,7 +181,7 @@ def make_case(name, seed, piece, cells, n_levels, halo, debug, overrides, precis
     values: dict = {"nCells": nc, "nEdges": ne, "nVertices": nv, "nVertLevels": nl, "nVertLevelsP1": nl + 1,
                     "nCellsSolve": nc - halo, "nEdgesSolve": ne - 3 * halo, "xCell": x, "yCell": y}
     if piece == "shared":
-        ref = np.cumsum(rs.uniform(5.0, 60.0, nl))
+        ref = np.cumsum(_uniform(rs, 5.0, 60.0, nl))
         mlc = np.zeros(nc + 1, np.int32)
         mlc[:nc] = rs.randint(0, nl + 1, nc)
         mlc[:3] = (nl, 1, 0)
@@ -181,14 +189,14 @@ def make_case(name, seed, piece, cells, n_levels, halo, debug, overrides, precis
         for c in range(nc):
             k = mlc[c]
             top = ref[k - 2] if k >= 2 else 0.0
-            bottom[c] = top + (ref[k - 1] - top) * rs.uniform(0.02, 1.0) if k >= 1 else rs.uniform(0.0, ref[0])
+            bottom[c] = top + (ref[k - 1] - top) * _uniform(rs, 0.02, 1.0) if k >= 1 else _uniform(rs, 0.0, ref[0])
         bottom[nc] = 0.0
         # the shared extents: the markers cull cells within 0.8 of edgeMin of them
         edge_min = 0.5 * grid["dc"]
         config.update({"oracle_xMin": float(x[:nc].min()), "oracle_xMax": float(x[:nc].max()),
                        "oracle_yMin": float(y[:nc].min()), "oracle_yMax": float(y[:nc].max()),
                        "oracle_edgeMin": float(edge_min)})
-        density = np.append(rs.uniform(0.2, 3.0, nc), 0.0)
+        density = np.append(_uniform(rs, 0.2, 3.0, nc), 0.0)
         density[rs.randint(nc)] = 3.0
         cells_on_edge = np.zeros((ne + 1, 2), np.int32)
         cells_on_edge[:ne] = rs.randint(1, nc + 1, (ne, 2))
@@ -199,10 +207,10 @@ def make_case(name, seed, piece, cells, n_levels, halo, debug, overrides, precis
             "pbcBottomDepth": bottom.copy(), "pbcMaxLevelCell": mlc.copy(),
             "pbcErr": np.full(nc + 1, -7, np.int32), "zErr": np.full(nc + 1, -7, np.int32),
             "meshDensity": density, "cellsOnEdge": cells_on_edge,
-            "ssh": rs.uniform(-3.0, 3.0, nc + 1),
+            "ssh": _uniform(rs, -3.0, 3.0, nc + 1),
         })
     else:
-        dc_edge = np.append(grid["dc"] * rs.uniform(0.9, 1.1, ne), 0.0)
+        dc_edge = np.append(grid["dc"] * _uniform(rs, 0.9, 1.1, ne), 0.0)
         if halo:
             dc_edge[ne - 3 * halo:ne] *= 0.5  # shorter than any owned edge: a halo-inclusive minimum shows
         values.update({
@@ -219,7 +227,7 @@ def make_case(name, seed, piece, cells, n_levels, halo, debug, overrides, precis
         elif kind == INT:
             value = rs.randint(-5, 50, _stream.shape(case, fshape)).astype(np.int32)
         else:
-            value = rs.uniform(-1.0e3, 1.0e3, _stream.shape(case, fshape))
+            value = _uniform(rs, -1.0e3, 1.0e3, _stream.shape(case, fshape))
         if kind == REAL and value is not None:
             value = np.asarray(value).astype(real)
         pools.setdefault(pool, {})[field] = value

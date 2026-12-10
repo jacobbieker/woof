@@ -657,6 +657,9 @@ Notes on the 1.1.7 sync:
     barotropic-mode filter), the frequency-filtered thickness (z-tilde,
     `config_use_freq_filtered_thickness` with its restoring and del2
     mixing, on the split-explicit and RK4 integrators),
+    the init mode's shared machinery (vertical grids, partial bottom
+    cells, cell markers, mesh scaling) and its baroclinic_channel,
+    lock_exchange and overflow setups,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil

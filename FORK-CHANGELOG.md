@@ -7,6 +7,21 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
+  runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
+  'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:
+  `ocn_generate_vertical_grid` (uniform, 60layerPHC, 42layerWOCE, 100layerACMEv1,
+  1dCVTgenerator), `ocn_alter_bottomDepth_for_pbcs` (`config_alter_ICs_for_pbcs`, partial and full
+  cells), `ocn_compute_layerThickness_zMid_from_bottomDepth`, the cell markers, the forward mode's
+  maximum mesh density and `ocn_init_routines_compute_mesh_scaling`. Word-exact at RKIND 4 and 8 on
+  CUDA, Metal and host against the v8.4.2 init mode compiled verbatim
+  (`tools/mpas_ocean_oracle/run_init.F90`, `tests/test_mpas_ocean_init_parity.py`, `woof hex ocean
+  verify`). At RKIND 8 baroclinic_channel's binary64 `sin` is glibc's under the LGPL opt-in in exact
+  mode (refused by name without it) and correctly rounded in correct mode. The global extents are
+  host minima/maxima, no atomics. Other init configurations are refused by name (P1b: rx1/Haney,
+  internal_waves, sea_mount, soma, ziso); the forward step still refuses
+  `config_hmix_scaleWithMesh`. The oracle stubs gain integer fields and `mpas_dmpar_max_real`;
+  the existing fixtures are unchanged.
 - Radiances with the FGAT hybrid and 4DEnVar (plan 4D.6.R-a). `--fgat-radiance-scene` / `radiances=` now
   run with an ensemble. In 4DEnVar each slot's pixels go through that slot's increment (static plus that
   slot's ensemble part; `da_transform_vtoy.inc` 166-221); in the FGAT hybrid every slot's go through the
