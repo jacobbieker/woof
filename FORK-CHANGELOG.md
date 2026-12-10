@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --4dvar` with the forecast runs on a Metal Mac (plan item 4D.6.M4 step 1): the door reruns the
+  command in a host-backend child process (CPU binary64 forecast, window and minimisation) instead of refusing.
+  The host facade now reads free memory on macOS (`vm_stat`), so a domain state is admitted there. The CLI's L0
+  and L1 WRFDA gates accept `WOOF_TEST_VAR4D_BACKEND=mlx`.
 - Metal: the CuPy facade's float64 elementwise operations (`add`, `subtract`, `multiply`, `divide`, `square`,
   `negative`, `sqrt`, the six comparisons) and float32->float64 `astype` run on the GPU through the translated
   soft binary64 (the facade's `ElementwiseKernel`) instead of NumPy on the host. Words are NumPy's

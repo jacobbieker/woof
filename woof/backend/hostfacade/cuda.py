@@ -183,7 +183,31 @@ def _meminfo():
                     avail = int(rest.split()[0]) * 1024
     except OSError:
         pass
+    if not total:   # no /proc (macOS): the physical pages, and vm_stat's reclaimable ones
+        total, avail = _meminfo_darwin()
     return avail, total
+
+
+def _meminfo_darwin() -> tuple:
+    """``(total, available)`` bytes where there is no ``/proc/meminfo``: the
+    physical pages (``sysconf``) and ``vm_stat``'s free, inactive, speculative
+    and purgeable pages (the total when ``vm_stat`` cannot be read)."""
+    import os
+    import re
+    import subprocess
+
+    try:
+        total = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, ValueError, AttributeError):
+        return 0, 0
+    try:
+        text = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10).stdout
+        page = int(re.search(r"page size of (\d+) bytes", text).group(1))
+        pages = {m.group(1): int(m.group(2)) for m in re.finditer(r"^Pages (\w+):\s+(\d+)\.", text, re.M)}
+        avail = page * sum(pages.get(k, 0) for k in ("free", "inactive", "speculative", "purgeable"))
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        avail = total
+    return total, min(avail, total) if avail else total
 
 
 def _properties(device=0):
