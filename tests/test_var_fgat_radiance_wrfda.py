@@ -155,9 +155,11 @@ def test_background_columns_are_wrfdas(name):
     for k, (t, q, p) in replay.seen.items():
         assert np.all(np.isfinite(t)) and np.all(np.isfinite(q)) and np.all(np.isfinite(p)), k
         assert np.all(np.isfinite(tm[k])) and np.all(np.isfinite(qm[k])) and np.all(np.isfinite(pm[k])), k
-        worst["t"] = max(worst["t"], float(np.max(np.abs(t - tm[k]) / tm[k])))
-        worst["p"] = max(worst["p"], float(np.max(np.abs(p - pm[k]) / pm[k])))
-        worst["q"] = max(worst["q"], float(np.max(np.abs(q - qm[k]) / np.maximum(np.abs(qm[k]), 1e-12))))
+        err = {"t": np.abs(t - tm[k]) / tm[k], "p": np.abs(p - pm[k]) / pm[k],
+               "q": np.abs(q - qm[k]) / np.maximum(np.abs(qm[k]), 1e-12)}
+        for v, e in err.items():   # a 0/0 would be NaN, and max() would pass over it
+            assert np.all(np.isfinite(e)), (k, v)
+            worst[v] = max(worst[v], float(np.max(e)))
     assert len(replay.seen) == dump["rad1%num_rad"][()]
     # the surface type (da_detsurtyp on the slot's LANDMASK, SEAICE and SNOWC)
     np.testing.assert_array_equal(np.concatenate([b.extra["columns"].isflg for b in term.batches]),
