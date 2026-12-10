@@ -677,11 +677,13 @@ def legacy_cold_rephase(mp_physics: int) -> bool:
     has no ``F_QI`` and ``warm_rain`` is false, read cloud below 273.15 K
     as ice and precipitation as snow (module_ra_sw.F:181-202,
     module_ra_rrtm.F:1941-1960): WSM3 (mp=3), whose qc and qr hold ice and
-    snow below freezing, and Eta Ferrier (mp=95).
+    snow below freezing, and Eta Ferrier (mp=95).  Not the passive scheme
+    (mp=0, ``moist:qv``): WRF has no cloud water to re-phase there, and
+    woof's harnesses that run mp=0 with condensate keep their ice.
     """
 
     selector = int(mp_physics)
-    return (not legacy_cloud_fraction_flags(selector)[0]
+    return (selector != 0 and not legacy_cloud_fraction_flags(selector)[0]
             and selector not in _WARM_RAIN_MICROPHYSICS)
 
 

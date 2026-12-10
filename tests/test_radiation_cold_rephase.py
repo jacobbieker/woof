@@ -27,7 +27,7 @@ WSM3 = 3
 
 
 @pytest.mark.parametrize(("mp", "expected"), [
-    (3, True), (95, True), (1, False), (6, False), (8, False), (50, False)])
+    (3, True), (95, True), (0, False), (1, False), (6, False), (8, False), (50, False)])
 def test_which_schemes_rephase(mp, expected):
     assert legacy_cold_rephase(mp) is expected
 
