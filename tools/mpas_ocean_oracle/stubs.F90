@@ -99,7 +99,9 @@ module mpas_pool_routines
             mpas_pool_iterator_type, MPAS_POOL_FIELD, mpas_pool_begin_iteration, mpas_pool_get_next_member, &
             mpas_pool_get_package, mpas_pool_shift_time_levels, mpas_pool_initialize_time_levels, &
             mpas_pool_get_field_info, mpas_pool_field_info_type, &
-            field4DReal, field5DReal, field2DInteger, field3DInteger
+            field4DReal, field5DReal, field2DInteger, field3DInteger, &
+            mpas_pool_create_pool, mpas_pool_clone_pool, mpas_pool_add_subpool, mpas_pool_remove_subpool, &
+            mpas_pool_destroy_pool, mpas_pool_link_pools
 
   integer, parameter :: maxEntries = 320
 
@@ -647,6 +649,70 @@ contains
     mpas_pool_get_next_member = .true.
   end function mpas_pool_get_next_member
 
+  ! RK4's provisional state: mpas_pool_clone_pool of the state pool at one time
+  ! level (a field's NAME@2 is not cloned; every array is copied, a subpool
+  ! recursively, a field whose package is off stays absent), added to the
+  ! block's structs and removed again.  Linking pools across blocks and
+  ! destroying one change nothing on one block.
+  subroutine mpas_pool_create_pool(newPool, poolSize)
+    type(MPAS_pool_type), pointer :: newPool
+    integer, intent(in), optional :: poolSize
+    allocate(newPool)
+  end subroutine mpas_pool_create_pool
+
+  recursive subroutine mpas_pool_clone_pool(srcPool, destPool, overrideTimeLevels)
+    type(MPAS_pool_type), pointer :: srcPool, destPool
+    integer, intent(in), optional :: overrideTimeLevels
+    integer :: i, n
+    do i = 1, srcPool % n
+      if (index(srcPool % e(i) % name, '@') /= 0) cycle
+      n = slot(destPool, srcPool % e(i) % name)
+      destPool % e(n) = srcPool % e(i)
+      if (associated(srcPool % e(i) % r1)) then
+        nullify(destPool % e(n) % r1); allocate(destPool % e(n) % r1, source=srcPool % e(i) % r1)
+      end if
+      if (associated(srcPool % e(i) % r2)) then
+        nullify(destPool % e(n) % r2); allocate(destPool % e(n) % r2, source=srcPool % e(i) % r2)
+      end if
+      if (associated(srcPool % e(i) % r3)) then
+        nullify(destPool % e(n) % r3); allocate(destPool % e(n) % r3, source=srcPool % e(i) % r3)
+      end if
+      if (associated(srcPool % e(i) % sub)) then
+        nullify(destPool % e(n) % sub); allocate(destPool % e(n) % sub)
+        call mpas_pool_clone_pool(srcPool % e(i) % sub, destPool % e(n) % sub, overrideTimeLevels)
+      end if
+    end do
+    destPool % cursor = 0
+  end subroutine mpas_pool_clone_pool
+
+  subroutine mpas_pool_add_subpool(inPool, key, subPool)
+    type(MPAS_pool_type), pointer :: inPool
+    character(len=*), intent(in) :: key
+    type(MPAS_pool_type), pointer :: subPool
+    call stub_pool_put_subpool(inPool, key, subPool)
+  end subroutine mpas_pool_add_subpool
+
+  subroutine mpas_pool_remove_subpool(inPool, key)
+    type(MPAS_pool_type), pointer :: inPool
+    character(len=*), intent(in) :: key
+    integer :: i, j
+    i = find(inPool, key)
+    do j = i, inPool % n - 1
+      inPool % e(j) = inPool % e(j + 1)
+    end do
+    inPool % e(inPool % n) = pool_entry()
+    inPool % n = inPool % n - 1
+  end subroutine mpas_pool_remove_subpool
+
+  subroutine mpas_pool_destroy_pool(inPool)
+    type(MPAS_pool_type), pointer :: inPool
+  end subroutine mpas_pool_destroy_pool
+
+  subroutine mpas_pool_link_pools(inPool, prevPool, nextPool)
+    type(MPAS_pool_type), pointer :: inPool
+    type(MPAS_pool_type), pointer, optional :: prevPool, nextPool
+  end subroutine mpas_pool_link_pools
+
   ! the pool object itself, so the cursor can move under an intent(in) dummy
   function pool_target(pool) result(p)
     type(MPAS_pool_type), intent(in), target :: pool
@@ -908,6 +974,7 @@ module mpas_derived_types
     type(MPAS_pool_type), pointer :: packages => null()
     integer :: localBlockID = 0
     type(block_type), pointer :: next => null()
+    type(block_type), pointer :: prev => null()
   end type block_type
 
   type domain_type
@@ -917,6 +984,14 @@ module mpas_derived_types
     type(MPAS_Clock_type), pointer :: clock => null()
     type(dm_info), pointer :: dminfo => null()
   end type domain_type
+
+contains
+
+  ! RK4 hands the provisional pool the block's parallel info: one block, nothing to hand
+  subroutine mpas_pool_link_parinfo(block, pool)
+    type(block_type), intent(in) :: block
+    type(MPAS_pool_type), pointer :: pool
+  end subroutine mpas_pool_link_parinfo
 
 end module mpas_derived_types
 

@@ -117,9 +117,17 @@ def check_config(configs: dict) -> None:
 
 
 def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, forcing: dict,
-                     configs: dict) -> None:
+                     configs: dict, eos_tracers: dict | None = None) -> None:
     """``ocn_diagnostic_solve`` for one block, in place on ``diagnostics``
-    (and the sentinels in ``state``/``tracers``, the land-ice mask in ``forcing``)."""
+    (and the sentinels in ``state``/``tracers``, the land-ice mask in ``forcing``).
+
+    ``tracers`` is the ``tracersPool`` argument: the active tracers the
+    surface values, the KPP layer values and the sentinels read. The equation
+    of state and the land-ice fluxes read the tracers of ``statePool``'s own
+    ``tracers`` subpool: ``eos_tracers``, which is ``tracers`` unless the
+    state pool is not the one ``tracers`` belongs to (RK4's provisional state
+    is solved with the old state's tracers pool;
+    :mod:`~woof.hex.mpas_ocean.rk4_v842`)."""
     import cupy as cp
     check_config(configs)
     h = state["layerThickness"]
@@ -202,7 +210,8 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     # the equation of state over nCellsArray(3)
     pgrad = configs["config_pressure_gradient_type"]
     eos_mesh = {"maxLevelCell": m["maxLevelCell"], "refBottomDepth": m["refBottomDepth"]}
-    eos_args = dict(mesh=eos_mesh, active_tracers=act, tracers_surface_value=d["tracersSurfaceValue"],
+    eos_act = act if eos_tracers is None else eos_tracers["activeTracers"]
+    eos_args = dict(mesh=eos_mesh, active_tracers=eos_act, tracers_surface_value=d["tracersSurfaceValue"],
                     index_temperature=it, index_salinity=isal, configs=configs, n_cells=cells[2])
     if pgrad == "Jacobian_from_TS":
         eos_v842.equation_of_state_density(density=d["density"], k_displaced=0, displacement_type="relative",
@@ -254,7 +263,8 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     if with_land_ice:
         _launch(precision, "ocn_diag_land_ice_mask_v842", int(m["nCells"]), (
             f["landIceFraction"], f["landIceMask"], i32(m["nCells"])))
-        land_ice_v842.input_fields(mesh=m, state=state, tracers=tracers, diagnostics=d, forcing=f, configs=configs)
+        land_ice_v842.input_fields(mesh=m, state=state, tracers=tracers if eos_tracers is None else eos_tracers,
+                                   diagnostics=d, forcing=f, configs=configs)
     _launch(precision, "ocn_diag_pressure_adjusted_ssh_v842", cells[1], (
         d["pressureAdjustedSSH"], state["ssh"], f["seaIcePressure"], f["landIceDraft"] if with_land_ice
         else f["seaIcePressure"], i32(cells[1]), i32(with_land_ice), real(real(GRAVITY) * rho_sw)))

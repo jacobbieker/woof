@@ -296,6 +296,21 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
     if gm:
         gm_v842.compute_bolus_velocity(mesh=m, diagnostics=d, configs=configs)
 
+    surface_fields(mesh=m, state=st, diagnostics=d, forcing=f, configs=configs, t0_kelvin=t0_kelvin)
+
+
+def surface_fields(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, configs: dict,
+                   t0_kelvin: float = T0_KELVIN) -> None:
+    """What ``ocn_time_integrator_split`` and ``ocn_time_integrator_rk4`` both
+    end with, on the new time level: the cell-centred velocity and SSH
+    gradient (``mpas_reconstruct``, halos included), the coupler's surface
+    fields and their running means, and with GM its vectors on cells."""
+    m, st, d, f = mesh, state, diagnostics, forcing
+    i32 = np.int32
+    precision = _precision_of(st["layerThickness"])
+    nc, nl = int(m["nCells"]), int(m["nVertLevels"])
+    me = int(m["edgesOnCell"].shape[1])
+    gm = bool(configs.get("config_use_standardGM", False))
     sphere = i32(bool(configs.get("mesh:on_a_sphere", False)))
     for u, names, levels in ((st["normalVelocity@2"], ("velocityX", "velocityY", "velocityZ", "velocityZonal",
                                                         "velocityMeridional"), nl),

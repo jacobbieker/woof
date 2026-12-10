@@ -31,8 +31,11 @@ diagnostics`` runs ``run_diagnostics_{r4,r8}`` into
 ``--piece forward_gm`` ``run_forward_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_forward_gm``,
 ``--piece cvmix`` ``run_vmix_cvmix_r8`` into ``tests/data/oracles/mpas_ocean_cvmix``,
 ``--piece split_step_cvmix`` ``run_split_step_cvmix_r8`` into ``tests/data/oracles/mpas_ocean_split_step_cvmix``
-and ``--piece forward_cvmix`` ``run_forward_cvmix_r8`` into ``tests/data/oracles/mpas_ocean_forward_cvmix``
-(the CVMix pieces at RKIND 8 only)
+``--piece forward_cvmix`` ``run_forward_cvmix_r8`` into ``tests/data/oracles/mpas_ocean_forward_cvmix``
+(the CVMix pieces at RKIND 8 only), and ``--piece forward_rk4`` and ``--piece forward_rk4_gm``
+``run_forward_{r4,r8}`` (RK4's cases) into ``tests/data/oracles/mpas_ocean_forward_rk4`` and ``_forward_rk4_gm``,
+``--piece forward_rk4_cvmix`` ``run_forward_cvmix_r8`` into ``tests/data/oracles/mpas_ocean_forward_rk4_cvmix``,
+and ``--piece forward_rk4_frazil`` and ``--piece forward_rk4_land_ice`` ``run_forward_{r4,r8}`` into ``_forward_rk4_frazil`` and ``_forward_rk4_land_ice``
 (their cases are built per precision).  A piece's ``EXTRA_PRECISIONS`` (the
 tendency's ``r8-glibc239``: its RKIND 8 bulk wind stress) add fixtures run by
 the binary they name.  Writes ``oracle-r4.npz`` and
@@ -61,7 +64,9 @@ from woof.verify import (  # noqa: E402
     mpas_ocean_tend_tracer_oracle, mpas_ocean_tendency_oracle, mpas_ocean_tracer_advection_oracle,
     mpas_ocean_tracer_hmix_oracle, mpas_ocean_vert_transport_oracle, mpas_ocean_vmix_oracle,
     mpas_ocean_split_step_gm_oracle, mpas_ocean_forward_gm_oracle, mpas_ocean_cvmix_oracle,
-    mpas_ocean_split_step_cvmix_oracle, mpas_ocean_forward_cvmix_oracle)
+    mpas_ocean_split_step_cvmix_oracle, mpas_ocean_forward_cvmix_oracle,
+    mpas_ocean_forward_rk4_oracle, mpas_ocean_forward_rk4_gm_oracle, mpas_ocean_forward_rk4_cvmix_oracle,
+    mpas_ocean_forward_rk4_frazil_oracle, mpas_ocean_forward_rk4_land_ice_oracle)
 
 #: piece -> (case module, binary stem)
 PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
@@ -88,7 +93,12 @@ PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
           "forward_gm": (mpas_ocean_forward_gm_oracle, "run_forward"),
           "cvmix": (mpas_ocean_cvmix_oracle, "run_vmix_cvmix"),
           "split_step_cvmix": (mpas_ocean_split_step_cvmix_oracle, "run_split_step_cvmix"),
-          "forward_cvmix": (mpas_ocean_forward_cvmix_oracle, "run_forward_cvmix")}
+          "forward_cvmix": (mpas_ocean_forward_cvmix_oracle, "run_forward_cvmix"),
+          "forward_rk4": (mpas_ocean_forward_rk4_oracle, "run_forward"),
+          "forward_rk4_gm": (mpas_ocean_forward_rk4_gm_oracle, "run_forward"),
+          "forward_rk4_cvmix": (mpas_ocean_forward_rk4_cvmix_oracle, "run_forward_cvmix"),
+          "forward_rk4_frazil": (mpas_ocean_forward_rk4_frazil_oracle, "run_forward"),
+          "forward_rk4_land_ice": (mpas_ocean_forward_rk4_land_ice_oracle, "run_forward")}
 
 
 def run_case(oo, binary: Path, case: dict, precision: str) -> dict[str, np.ndarray]:
