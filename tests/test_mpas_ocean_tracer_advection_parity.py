@@ -104,6 +104,9 @@ def test_columns_v842_reads_outside_are_refused():
 def test_gpu_matches_the_v842_oracle_word_for_word(monkeypatch, precision, lanes):
     """Both vertical layouts, a thread per column (lanes 1, Metal's default)
     and a thread per cell and level (lanes 32, CUDA's), on either backend."""
+    from woof import backend
+    if lanes == "32" and backend.active() == "host":
+        pytest.skip("the host scan runs the one-lane layout; 32 is refused by name there")
     monkeypatch.setenv("WOOF_OCEAN_COLUMN_LANES", lanes)
     report = oo.measure(precision)
     bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
