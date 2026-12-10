@@ -1045,3 +1045,71 @@ With `Jc` in `J`, WRFDA's own `Jc` drops from 137.39 (diagnostic) to
 agrees to 3.0e-15 (4.7.1) and 6.9e-16 (4.8.1), and the DFI accumulation's
 to 7.8e-15 and 2.2e-15. All of this is within L1's tolerances
 (section 4D.4), with `Jc` at `L1_JC_RTOL` = 1e-2.
+
+## Hex H2a: GeoVaLs, barycentric interpolation and four UFO operators (2026-12-09)
+
+The observation side of the hex program, against the OOPS 1.13.0 / UFO 28e9c14 /
+IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with. New in `woof/hex/var/` (binary64 NumPy):
+
+- `interp.py`: `oops::UnstructuredInterpolator` as MPAS-JEDI's geometry feeds it
+  (`Geometry.cc`: cell centres in degrees, triangles `cellsOnVertex(1:3)`, regional
+  meshes without `bdyMaskVertex == 7`): atlas `BuildXYZField`/`BuildCellCentres`,
+  eckit `convertSphericalToCartesian`, the 8 nearest triangle centres (ties by
+  index), `Triag3D::intersects` with its edge snapping, weights sorted largest first
+  (`std::sort` on three is stable), and `doApply`/`doApplyAD`.
+- `geovals.py`: `Model2GeoVars` and `LinearModel2GeoVars` for the variables the four
+  operators ask for, and `GetValues` (levels reversed to top-down).
+- `ioda.py`: IODA ObsGroup files (`seconds since` any epoch; window `(begin, end]`).
+- `ufo.py`: `vert_interp_weights`/`apply`/`apply_ad`, `VertInterp`,
+  `GnssroRefNCEP` (`geometric2geop`, the hydrostatic pressure extrapolation, UFO's
+  Jacobians), `SfcCorrected` UKMO (`EvalSurfacePressure.cc`, its binary32 storage)
+  and `Identity`.
+- `obs.py`: `HexObsTerm`, the solver's `ObsTerm`, over obs spaces in order
+  (`ioda::ObsVector` location-major), with an optional linear operator per space.
+
+**Oracle lane** (`tools/mpasjedi_oracle/dump_h2a.sh`, pb, 1 task, OMP 1). The YAML
+`h2a/hofx3d_h2a.yaml` is the `hofx3d` ctest's head with six obs spaces (Radiosonde
+and Aircraft VertInterp, GnssroRefNCEP, SfcCorrected UKMO, a surface U,V VertInterp on
+height with the 10 m reduction factor, and Identity on surface T, q, ps), each with a
+`GOMsaver` and an obsout file. IODA (`put_db`) and the GeoVaLs writer store binary32,
+so `h2a/dump_f64.cc`, an `LD_PRELOAD` shim built in the container against the UFO
+headers, also writes `ioda::ObsVector::save`, `ufo::GeoVaLs::write` and each
+`containingTriangleAndBarycentricCoords` call in binary64; no oracle source changes.
+The run prints the same `H(x)` lines as the official `hofx3d` ctest for the obs
+spaces they share. Two runs give the same manifest (27 files).
+
+**Gates (x1.2562).**
+
+| Check | Tolerance | pb (glibc 2.39) | Mac |
+|---|---|---|---|
+| stencils, 3848 locations | indices equal | indices and weights word for word | weights within 9.3e-15 (Apple libm) |
+| GeoVaLs vs the binary64 dump | 1e-12 relative (floor 1e-3 of the field's max) | word for word | 3.3e-13 (winds) |
+| GeoVaLs vs the `GOMsaver` files, 3dvar `geoval_out_0000.nc` | binary32 equal | equal | equal |
+| H(x), exact mode, 13820 values | 1e-12 (floor: the obs space's RMS) | word for word; obsout equal; Min/Max/RMS lines equal to 17 digits | 1.9e-15 |
+| dot test, `HexObsTerm` | 1e-13 | 5.8e-16 (x1.2562) | 7.8e-16 |
+
+What made pb word for word: OOPS's interpolation weights only matched once the
+geometry followed eckit exactly (`cos_phi = sqrt(1 - sin^2)`, the [-180, 180)
+canonicalisation, `PointLonLat::normalise` on the target). UFO's Release build
+(`-O3 -funroll-all-loops`) vectorises the profile `log` loop in
+`ufo_vertinterp_simobs` into glibc libmvec's `_ZGVbN2v_log`, which differs from
+`log` by up to 4 ULP on about 5% of arguments; exact mode calls it through `ctypes`
+(one lane, a call into the system's libmvec, as host_libm calls libm), pairs of levels
+from the top and `log` for an odd last level. IODA's RMS sums each location's
+variables, then the locations.
+
+**Corrections (default) vs exact.** UFO's `ufo_vertinterp_tlad_mod` `settraj` reads
+the scaling field as `vals(0,:)`: location i is scaled by location i-1's factor and the
+first by memory before the array. Exact mode refuses a linear VertInterp with a GeoVaL
+scaling field (MPAS-JEDI's ctests use Identity there); correct mode uses `vals(1,:)`.
+`SfcCorrected` keeps binary64 in correct mode (9.4e-8 from UFO). `GnssroRefNCEP`'s
+linear operator is UFO's approximate Jacobian in both modes: it is the gradient of the
+refractivity at the extrapolated pressure, without the extrapolation's dependence on
+T and q (8% from a finite difference on the synthetic mesh), and it is what
+MPAS-JEDI minimises with.
+
+**Open.** `SfcCorrected` has no linear operator in UFO, so `HexObsTerm` needs a linear
+operator for it. The vector/scalar split of the profile log is verified at 6 levels
+only; for odd level counts it follows the object code (a scalar `log` after the vector
+loop). No QC filters, bias correction or obs errors beyond `ObsError` (H2b, H3). No
+ctest that fails on the oracle (H0b) was needed.

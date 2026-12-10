@@ -1092,6 +1092,51 @@ Gates (x1.2562, `tools/mpasjedi_oracle/dump_h1.sh`, `tests/test_hex_var_h1.py`;
 
 MPAS-JEDI has no dump of K alone, so K is checked through K K^T and the dot tests.
 
+### Hex observations: GeoVaLs and UFO operators (H2a)
+
+`woof.hex.var` also holds the observation side of a hex analysis, ported from the
+OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a):
+
+- `interp.BarycentricInterpolator`: OOPS's `UnstructuredInterpolator` from cell
+  centres to observation locations. It finds the containing Delaunay triangle among
+  the 8 nearest by centre (atlas `Triag3D`, eckit's sphere) and sorts the barycentric
+  weights largest first; `apply_ad` is the adjoint.
+- `geovals`: MPAS-JEDI's `Model2GeoVars` (identity fields, virtual temperature,
+  mid-level and surface heights, the 10 m wind reduction factor) and its linear
+  form, then the interpolation; GeoVaLs are top-down as in UFO.
+- `ioda.read_obs_space`: an IODA ObsGroup file and the window `(begin, end]`.
+- `ufo`: `VertInterp` (linear/log-linear, optional scaling field), `GnssroRefNCEP`,
+  `SfcCorrected` (UKMO, nonlinear only, as in UFO) and `Identity`, built from their
+  YAML blocks by `make_operator`.
+- `obs.HexObsTerm`: the `ObsTerm` the solver takes (`d`, `err`, `mask`, `tl`, `ad`,
+  `jo_split` per obs space), with an optional separate linear operator per obs
+  space (MPAS-JEDI pairs `SfcCorrected` with `Identity`).
+
+Exact mode reproduces UFO, with three differences from correct mode (the default).
+UFO's linear `VertInterp` reads its GeoVaL scaling field one element early
+(`vals(0,:)`), so exact mode refuses that combination; correct mode uses the
+location's own factor. `SfcCorrected` rounds to binary32 where UFO's C++ does in
+exact mode only. Exact mode also takes `log`, `exp`, `sin` and `pow` from the C
+library, and a profile's log from glibc's libmvec (UFO's `-O3` build vectorises
+that loop); without libmvec (macOS) a log-pressure `VertInterp` is a few ULP off.
+`GnssroRefNCEP`'s linear operator is UFO's in both modes: the refractivity's
+gradient at the extrapolated pressure, without the extrapolation's own derivative.
+
+Gates (x1.2562, the `hofx3d` ctest's head with six obs spaces,
+`tools/mpasjedi_oracle/dump_h2a.sh`, `tests/test_hex_var_h2a.py`;
+`WOOF_MPASJEDI_H2A_DATA` enables the parity tests). The dump records H(x), GeoVaLs
+and stencils in binary64 through an `LD_PRELOAD` shim, since IODA and the GeoVaLs
+writer store binary32.
+
+| Check | pb (glibc 2.39, x86-64) | Mac (Apple libm) |
+|---|---|---|
+| stencils (3848 locations) | indices and weights word for word | indices equal; weights within 9.3e-15 |
+| GeoVaLs, all six obs spaces | binary64 word for word; binary32 files equal | 3.3e-13 relative (winds), 4e-14 otherwise; binary32 files equal |
+| 3dvar ctest `geoval_out_0000.nc` (background) | binary32 equal | binary32 equal |
+| H(x), exact mode (13820 values) | word for word; obsout binary32 equal; `H(x)` Min/Max/RMS lines identical to 17 digits | within 1.9e-15 of the obs space's RMS |
+| H(x), correct mode | VertInterp within 1.1e-12 relative (NumPy's log); SfcCorrected 9.4e-8 (binary64, not binary32) | the same |
+| dot test, `HexObsTerm` (x1.2562; synthetic 642-cell mesh) | 5.8e-16; < 1e-13 | 7.8e-16; < 1e-13 |
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1105,5 +1150,6 @@ MPAS-JEDI has no dump of K alone, so K is checked through K K^T and the dot test
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: the observation operators, B, the minimiser and a command
-  (plan items H2a onwards); `woof.hex.var` holds only the variable changes.
+- Hex meshes: B, the minimiser, QC filters, bias correction, radiances and a
+  command (plan items H2b onwards); `woof.hex.var` holds the variable changes and
+  four UFO operators.

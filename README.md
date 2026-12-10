@@ -2444,7 +2444,10 @@ Notes on the 1.1.7 sync:
   MPAS-JEDI 4.0.1's `Control2Analysis` (psi/chi, pseudo-RH) and `add_incr`
   analysis update with their adjoints, and writes the analysis bundle's
   `increment.nc`. On x1.2562 it matches MPAS-JEDI's Dirac responses and
-  analysis to 2e-14 or better. There is no hex 3D-Var command yet.
+  analysis to 2e-14 or better. It also has the observation side: OOPS's
+  barycentric interpolation, GeoVaLs, an IODA reader and UFO's VertInterp,
+  GnssroRefNCEP, SfcCorrected and Identity operators, whose H(x) is
+  MPAS-JEDI's word for word on Linux. There is no hex 3D-Var command yet.
   Section 11 plans geostationary imager
   radiances for initial conditions: Google's SatWeave mosaic and the native
   GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

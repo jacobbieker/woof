@@ -20,6 +20,22 @@ from MPAS-JEDI 4.0.1 (Apache-2.0, ``licenses/LICENSE-MPAS-JEDI-Apache-2.0.txt``)
     the analysis and its ``increment.nc`` in the form an MPAS analysis bundle carries
     (``woof.hex.analysis_bundle``).
 
+Item H2a adds the observation side (OOPS 1.13.0, UFO 28e9c14, IODA 2.12.0, Apache-2.0,
+``licenses/LICENSE-JCSDA-OOPS-UFO-IODA-Apache-2.0.txt``):
+
+``interp``
+    ``oops::UnstructuredInterpolator``'s barycentric interpolation from cell centres to
+    observation locations on the Delaunay triangles, with its adjoint.
+``geovals``
+    MPAS-JEDI's ``Model2GeoVars`` (nonlinear and linear) and ``GetValues``: top-down GeoVaLs.
+``ioda``
+    an IODA (HDF5/netCDF4 ObsGroup) reader with the assimilation window.
+``ufo``
+    UFO's ``VertInterp``, ``GnssroRefNCEP``, ``SfcCorrected`` (UKMO) and ``Identity``, tangent
+    linear and adjoint where UFO has them.
+``obs``
+    :class:`~woof.hex.var.obs.HexObsTerm`, the :class:`woof.da.var.cost.ObsTerm` over obs spaces.
+
 All arithmetic is binary64 NumPy (the oracle tier).  Arrays are ``(entity, level)``, the layout
 of MPAS files.  ``docs/var.md`` ("hex") describes the gates.
 """

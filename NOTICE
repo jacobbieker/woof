@@ -3138,6 +3138,15 @@ licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is a modified derivative, not the
 version available from JCSDA. No MPAS-JEDI source is vendored; the test oracle
 (tools/mpasjedi_oracle) downloads and builds it.
 
+woof/hex/var (interp.py, geovals.py, ioda.py, ufo.py, obs.py) also ports, from
+the versions MPAS-JEDI 4.0.1 builds with, OOPS 1.13.0's barycentric
+UnstructuredInterpolator ((C) Copyright 2022 UCAR) and the atlas 0.40 / eckit
+1.28 geometry it calls ((C) Copyright 1996- ECMWF), MPAS-JEDI's Model2GeoVars,
+and UFO (commit 28e9c14) VertInterp, GnssroRefNCEP, SfcCorrected and Identity
+operators ((C) Copyright 2017-2025 UCAR; (C) Crown Copyright 2021-2024, Met
+Office), all under the Apache License, Version 2.0; the attribution is at
+licenses/LICENSE-JCSDA-OOPS-UFO-IODA-Apache-2.0.txt.
+
 Licence texts the hex model's components ship, by their path in this tree:
   licenses/LICENSE-AER-RRTMG-BSD-3-Clause-hex.txt
   licenses/LICENSE-CORE-MATH-MIT-hex.txt

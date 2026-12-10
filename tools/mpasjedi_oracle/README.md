@@ -30,6 +30,12 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
   Diracs through `MPASstatic` + `Control2Analysis` (psi/chi, pseudo-RH, u/v; `dirac_id` holds the deltas) and
   `3dvar_bumpcov` with one outer loop writing its increment before `add_incr`. Needs `run_ctest.sh`'s
   `Data/bump` files. Default OUT is `ROOT/dumps/h1`; two runs give the same manifest.
+- `dump_h2a.sh [ROOT] [OUT]` (H2a, `woof.hex.var` GeoVaLs and UFO operators): runs `h2a/hofx3d_h2a.yaml`
+  (the `hofx3d` ctest's head, six obs spaces, each with a `GOMsaver` and obsout) twice, the first run writing
+  its `.ref`. `h2a/dump_f64.cc`, built in the container and loaded with `LD_PRELOAD`, also writes H(x)
+  (`ioda::ObsVector::save`), the GeoVaLs (`ufo::GeoVaLs::write`) and every barycentric stencil in binary64,
+  which IODA and the GeoVaLs writer store as binary32. Default OUT is `ROOT/dumps/h2a`; two runs give the same
+  manifest (27 files).
 
 ## Reproducibility
 Two `dump.sh` runs (1 MPI task, `OMP_NUM_THREADS=1`) give identical manifests (61 files, 9 tests). Raw netCDF
