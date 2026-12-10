@@ -1351,3 +1351,62 @@ bias and innovations from the rerun; not ported), and a Metal window
 (binary64), and radiances with `jcdfi` (not checked against WRFDA). Not
 done: a compiled-WRFDA run with CRTM matched to woof's (the replay stands
 in).
+
+## 4D.6.R-a: radiances with the FGAT hybrid and 4DEnVar (2026-12-10)
+
+A2 refused FGAT radiances with an ensemble ("not checked against WRFDA").
+What WRFDA 4.8.1 does (unchanged from 4.7.1):
+
+- **4DEnVar** (`use_4denvar`): `da_transform_vtoy`'s non-`var4d` branch
+  (166-221) sets `iv%instid(:)%info%n1:n2 = plocal(nobwin-1)+1 :
+  plocal(nobwin)` per slot, so each radiance pixel's `H'` (its slot's
+  K-matrix) reads that slot's increment: the static part plus that slot's
+  ensemble part. `da_varbc_tl` runs once after the slot loop (231), and its
+  adjoint before it.
+- **The FGAT hybrid**: every slot's pixels read the one increment, as in
+  FGAT.
+- The control vector is `[jb, je (alpha), jp (VarBC)]`, so VarBC's block
+  follows the alpha control variables.
+
+woof: `SlotObsTerm(terms, radiance=)` appends the radiance rows after the
+conventional slots. `FourDEnVarCost.vtoy` applies `tl_slots` to the slots'
+increments, and `vtoy_adj` adds each slot's radiance adjoint into that
+slot's `xa` before `U`'s adjoint with that slot's ensemble. The VarBC block
+sits after `cv_u`. The FGAT hybrid needed only the refusal lifted, because
+`VarCost` already puts a term's control block after `U`'s (alpha
+included). `analyse` passes FGAT's slot radiance term to `envar_cost` and
+updates VarBC from the block after the minimisation.
+
+**The gate** (`tests/test_var_4denvar_radiance_wrfda.py`). The case is
+4D.6.A8's (ten gen_be sample forecasts per slot, `je_factor = 2`,
+`alpha_corr_scale = 200`, `alpha_vertloc_opt = 2`) plus A2's SEVIRI-like
+scene with a cold `VARBC.in`. `run_4denvar.sh` takes `SEVIRI=dir` and runs
+`seviri_setup.sh`, and `TREE` is the radiance-dump build. `H(x_b)` and the
+K-matrix are replayed from the dump. 4DEnVar reads loop 1 of a
+`max_ext_its = 2` run (`wrfvar_output_01`, `VARBC.out_01`), because WRFDA's
+4DEnVar aborts after its last loop without radiances (4D.6.A8). With
+radiances both WRFDA versions completed both loops, but woof's 4DEnVar
+runs one outer loop, so the gate stays on loop 1.
+
+| | FGAT hybrid 4.8.1 | 4DEnVar 4.8.1 | FGAT hybrid 4.7.1 | 4DEnVar 4.7.1 |
+|---|---|---|---|---|
+| radiance values used (= WRFDA's), VarBC controls | 12,655, 40 | 12,655, 40 | 12,623, 40 | 12,623, 40 |
+| `J0` | 5e-16 | 5e-16 | 5e-16 | 5e-16 |
+| log lines; worst line | 51 / 51; 2.8e-13 | 51 / 51; 9.7e-15 | 51 / 51; 1.6e-14 | 51 / 51; 6.3e-15 |
+| final `J` | 2.7e-14 (pb; 3.1e-14 on the Mac) | 6.1e-15 | 1.0e-14 | 3.7e-15 |
+| increments max\|d\|/rms (PSFC; others) | 4.7e-5; <= 7.0e-6 | 3.2e-5; <= 6.6e-6 | 4.7e-5; <= 7.0e-6 | 3.2e-5; <= 6.6e-6 |
+| increments corr (min) | 0.99999999962 | 0.99999999982 | 0.99999999962 | 0.99999999982 |
+| `VARBC.out` (3 decimals) | 4.8e-4 | 5.0e-4 | 5.0e-4 | 5.0e-4 |
+
+The tolerances are A2's: `J0` 1e-13 and the final `J` 1e-12 relative,
+increments max|d|/rms < 0.01 and correlation >= 0.9999, and `VARBC.out`
+within its last digit. Synthetic checks (`tests/test_var_4denvar_radiance.py`):
+the slot loop with radiances and VarBC is its own transpose to 1e-13,
+`da_check_gradient`'s ratio is 1 to 1e-6, each pixel reads its own slot's
+increment, and the conventional rows are the radiance-free cost's word for
+word. On CUDA the oracle tier with radiances is the reference tier's
+words.
+
+Still refused: 4D-Var with the hybrid B (WRFDA allows it; 4D.6.A8's item,
+not a radiance refusal). The radiance term runs on the host in binary64
+and joins the device tiers as a host term.

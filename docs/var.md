@@ -286,6 +286,14 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 --je-fac
   Max; the oracle tier is the slow one.
 - **The bundle.** `notes.var.hybrid` lists `use_4denvar`, each slot's
   members (or `ep` directory) and each slot's perturbation SHA-256.
+- **Radiances** (`--fgat-radiance-scene`; Python `radiances=`, with VarBC
+  or without). They are binned, thinned, simulated and quality-controlled
+  per slot as in FGAT ("Radiances" above). The FGAT hybrid applies every
+  slot's `H'` to the one increment. 4DEnVar applies each slot's `H'` to
+  that slot's increment, the static part plus that slot's ensemble part
+  (`da_transform_vtoy.inc` 166-221 sets `iv%instid(:)%info%n1:n2` per
+  slot under `use_4denvar`). VarBC's block follows the alpha control
+  variables, and `da_varbc_tl` runs once after the slot loop (231).
 
 Checked against WRFDA 4.8.1 on the FGAT case above
 (`tests/test_var_4denvar_oracle.py`; `tools/wrfda_oracle/run_4denvar.sh`;
@@ -311,6 +319,18 @@ and `alpha_vertloc_opt = 2`:
   `print_detail_outerloop`, which writes the first loop's analysis to
   `wrfvar_output_01`, and the gate reads that loop. The FGAT hybrid does not
   abort. woof has no such abort.
+- **With radiances and VarBC** (`tests/test_var_4denvar_radiance_wrfda.py`;
+  `run_4denvar.sh` with `SEVIRI=dir` and a radiance-dump build;
+  `WOOF_WRFDA481_FGATHYB_RADBC_DIR`, `WOOF_WRFDA481_4DENVAR_RADBC_DIR`, or
+  the `WOOF_WRFDA471_*` pair). The scene is FGAT's SEVIRI-like scene with a
+  cold `VARBC.in`. `H(x_b)` and the K-matrix are replayed from WRFDA's dump
+  (CRTM 2.3.0 against woof's 2.4.1). On both versions both schemes use the
+  same radiance values as WRFDA (12,655 at 4.8.1, 12,623 at 4.7.1, with 40
+  VarBC controls). `J0` agrees to 5e-16 and the final `J` to at most
+  3.1e-14 relative, with the same 51 log lines (worst line 2.8e-13). The
+  increments have max |difference| at most 4.7e-5 of the RMS (PSFC) and
+  correlation of at least 0.99999999962. `VARBC.out` agrees to its 3
+  decimals (`VARBC.out_01` for 4DEnVar).
 
 ## 4D-Var (opt-in, experimental)
 
@@ -1111,7 +1131,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 |---|---|---|---|
 | `woof/da/var/analysis.py` `_fgat_refusals` (was line 916) | 4DEnVar with `tier` `oracle` or `production` | the slot loop ran on the host in binary64 | lifted (M1): the slot loop runs on `HybridDeviceU` |
 | `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | lifted (M2): lightning per slot; WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
-| #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | M2 (or its own PR): WRFDA bins `iv%instid(:)%info` by slot the same way (`da_transform_vtoy.inc` 210-213) |
+| #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | lifted (4D.6.R-a): each slot's radiances through that slot's increment (`da_transform_vtoy.inc` 210-213), VarBC after alpha; gated against WRFDA 4.8.1 and 4.7.1 |
 | `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 runs the window on the host backend on Macs; step 2 on Metal's soft binary64 |
 | #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
