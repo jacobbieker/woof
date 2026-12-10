@@ -37,7 +37,11 @@ pub mod request;
 /// The RRFS v2 field-set writer (prslev, natlev, testbed; NAM's sets by profile) and its GPU extras.
 #[cfg(any(windows, target_os = "linux"))]
 pub mod rrfs_gpu;
-#[cfg(any(windows, target_os = "linux"))]
+// FORK DELTA (1.2.4 sync): nam_awphys_a is processor code (rayon, rw_post) and rrfs_upp, built everywhere since
+// 1.2.4, reads it; rrfs_gpu has a host stand-in off Linux/Windows (src/rrfs_gpu_host.rs) so macOS builds.
+#[cfg(not(any(windows, target_os = "linux")))]
+#[path = "rrfs_gpu_host.rs"]
+pub mod rrfs_gpu;
 pub mod nam_awphys_a;
 pub mod rrfs_upp;
 /// NAM's column records from one pass over each column.
