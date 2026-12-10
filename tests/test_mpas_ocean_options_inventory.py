@@ -147,5 +147,8 @@ def test_classifier_and_routine_splitter():
     assert source_diff.classify(text, text.replace("! one", "! uno").replace("x = 1", "X  =  1")) == "comments_only"
     assert source_diff.classify(text, text.replace("x = 1", "x = 2")) == "different"
     assert source_diff.classify(text, None) == "only_v842" and source_diff.classify(None, text) == "only_e3sm"
+    lit = 'subroutine a(x)\n call f("ABC")\nend subroutine a\n'
+    assert source_diff.classify(lit, lit.replace("ABC", "abc")) == "different"
+    assert source_diff.classify(lit, lit.replace("call f", "CALL  f")) == "comments_only"
     ra, rb = source_diff.routines(text), source_diff.routines(text.replace("f = y", "f = 2*y"))
     assert ra["a"] == rb["a"] and ra["f"] != rb["f"]

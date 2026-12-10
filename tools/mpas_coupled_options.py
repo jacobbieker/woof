@@ -96,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fields-out", type=Path, help="where to write the field inventory JSON (optional)")
     args = parser.parse_args(argv)
 
+    if args.ocean_status == "e3sm" and args.v842_registry is None:
+        parser.error("--ocean-status e3sm needs --v842-registry (the names the lanes share)")
     registry = args.registry or args.source / "src" / args.core / "Registry.xml"
     if not registry.is_file():
         print(f"mpas_coupled_options: no Registry.xml at {registry}", file=sys.stderr)
@@ -117,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         **({"lane": args.lane} if args.lane else {}),
         "pin": args.pin,
         "registry": {
-            "path": args.registry_label or f"src/{args.core}/Registry.xml",
+            "path": args.registry_label or (str(args.registry) if args.registry else f"src/{args.core}/Registry.xml"),
             "sha256": sha256_of(registry),
         },
         "option_count": len(options),

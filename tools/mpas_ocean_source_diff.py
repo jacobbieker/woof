@@ -34,16 +34,31 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _code(line: str) -> str:
+    """One line without its comment, outside quotes lowercased and unspaced; quoted text is kept as written."""
+    out, quote, i = [], None, 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif ch == "!" or line.startswith("//", i):
+            break
+        elif not ch.isspace():
+            out.append(ch.lower())
+        i += 1
+    return "".join(out)
+
+
 def words(text: str) -> str:
-    """The text with comments, blank lines, spacing and case removed (Fortran: ``!`` comments; C: // and /* */)."""
+    """The text with comments, blank lines, spacing and case removed outside string literals
+    (Fortran ``!`` comments; C ``//`` and ``/* */``). Quoted text is compared as written."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    lines = []
-    for line in text.splitlines():
-        line = re.sub(r"(?<!['\"])!.*$|//.*$", "", line)
-        line = re.sub(r"\s+", "", line).lower()
-        if line:
-            lines.append(line)
-    return "\n".join(lines)
+    return "\n".join(line for line in map(_code, text.splitlines()) if line)
 
 
 def routines(text: str) -> dict[str, str]:
