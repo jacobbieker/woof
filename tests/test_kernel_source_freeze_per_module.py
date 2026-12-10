@@ -1847,6 +1847,9 @@ PINNED_HEADERS = {
     # r290 exact-chain intake: source identity, numerical gates separate.
     'atan_scalar_flt32.cuh': '452366ab8ec8512b57430851ab231d494a057d49d27943cc2db12c62c7d05648',
     'glibc_flt32_extra.cuh': 'aaec88d638b359b6f0a06418bc907efb70863f11d6304342fce083a176880595',
+    # exact/3.0.13: glibc 2.39 powf as built with -mfma, for the strict
+    # classic Thompson unit only (tools/strict_seed_columns/powf_fma_probe.py).
+    'glibc_flt32_fma.cuh': 'd061f2229e7175de5959c0768d73ae64d884b21efed4be330ab72bd564e979b2',
     'morrison_constants.cuh': '23c88a2e00f6002187c62550162760c4deebb5a8eabbbda6c2f29c605a91ca37',
     'sfire_libm.cuh': '22f44144a81d60fbbd767cfcb33d260e4d1f08fdc759d962165bae70bb603ee3',
     'thompson_classic_constants.cuh': '3d0855fa3de4ca6c6a7c4afe4fcb18a7cd016e43c04de75f03c14d02095cfeea',

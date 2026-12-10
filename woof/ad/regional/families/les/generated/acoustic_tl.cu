@@ -1018,6 +1018,19 @@ size_t frame_ring_column(int n, int sz, int ny, int nx)
 
 
 
+// ---------------------------------------------------------------------------
+// GPUWM_DYCORE_FAST_ACOUSTIC=1 (experimental, opt-in; gpuwm/core/dycore_fast.py).
+// advance_mu_th_msf_fast: advance_mu_th_msf with the stage-invariant reference
+// divergence (u, v and the stage-start mass do not change across a stage's
+// substeps) formed on the first substep and read back from dmdt_rf_cache on
+// the later ones, one reciprocal of msft, and the th_pp_old / p_pp_old copies
+// in the same pass.  advance_w_phi_msf_fast: advance_w_phi_msf as two column
+// passes in registers.  Both reassociate; they are not the default kernels.
+// ---------------------------------------------------------------------------
+
+
+
+
 } // namespace ad_acoustic_tl_detail
 
 extern "C" __global__

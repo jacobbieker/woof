@@ -92,19 +92,17 @@ FAST_SBM_VERTICAL_LEVEL_BOUNDS = (2, None)
 
 ETANEW_VERTICAL_LEVEL_BOUNDS = (1, None)
 MYNN_VERTICAL_LEVEL_BOUNDS = (5, None)
-#: YSU.  The ceiling is ``YSU_KMAX`` in ``kernels/ysu_default.cu`` and
-#: ``kernels/ysu_480.cu``, which is now a REFUSAL
-#: ceiling and nothing else: the column arrays live in a global workspace
-#: whose per-slot extent is the runtime ``nz``, so no array is sized by it.
-#: It sits at the dynamical core's own 256-level ceiling.  The floor is the
-#: launcher's own ``nz >= 4`` -- the counter-gradient and entrainment layers
-#: the scheme indexes need four levels to exist.
-YSU_VERTICAL_LEVEL_BOUNDS = (4, 256)
+#: YSU.  No ceiling: the column arrays live in a runtime workspace and a
+#: column deeper than the shipped ``YSU_KMAX`` (256) compiles its own
+#: (woof.core.ysu.ysu_level_defines).  The floor is the launcher's own
+#: ``nz >= 4`` -- the counter-gradient and entrainment layers the scheme
+#: indexes need four levels to exist.
+YSU_VERTICAL_LEVEL_BOUNDS = (4, None)
 #: Shin-Hong, the same pair for the same two reasons (``SHINHONG_KMAX`` is
 #: likewise only a refusal ceiling over a runtime-sized workspace, and the
 #: scheme shares YSU's column indexing).  Held as its own name rather than
 #: aliased to YSU's: the two kernels are separate translation units a future
-#: change could size differently.
+#: change could size differently.  The fork's Shin-Hong unit is compiled at 256.
 SHINHONG_VERTICAL_LEVEL_BOUNDS = (4, 256)
 #: MYJ (and MYJURB, its urban companion).  The ceiling is the ``MYJ_KMAX``
 #: refusal guard in ``kernels/myjpbl.cu`` / ``kernels/myjurb.cu``: since
@@ -174,14 +172,15 @@ BOULAC_VERTICAL_LEVEL_BOUNDS = (3, _PBL_DEEP_KMAX)
 #: exist: AI(2) and DZFI(KTE-1) are read on every column and the
 #: free-convection test compares THETAV(1) with THETAV(2) under KLPBL > 3.
 ACM2_VERTICAL_LEVEL_BOUNDS = (4, None)
-#: Kain-Fritsch.  ``KF_KMAX`` in ``kernels/kf.cu`` is the refusal ceiling;
-#: it sizes only the two stack-resident arrays ``tv_env`` and
+#: Kain-Fritsch.  ``KF_KMAX`` in ``kernels/kf.cu`` is the shipped (256)
+#: guard; it sizes only the two stack-resident arrays ``tv_env`` and
 #: ``positive_energy`` (2 x 4 x 256 = 2,048 B declared at 256, kept on the
 #: stack for bit-identity -- docs/kernel_local_memory_bounds.md section 9).
 #: Every other column array is in a runtime-``nz`` workspace.  The floor is
-#: the kernel's own ``nz >= 8`` refusal.
-KF_VERTICAL_LEVEL_BOUNDS = (8, 256)
-MSKF_VERTICAL_LEVEL_BOUNDS = (8, 256)
+#: the kernel's own ``nz >= 8`` refusal.  No ceiling: a deeper column compiles
+#: its own KF_KMAX / MSKF_KMAX (woof.core.kf, woof.core.mskf).
+KF_VERTICAL_LEVEL_BOUNDS = (8, None)
+MSKF_VERTICAL_LEVEL_BOUNDS = (8, None)
 # Grell-Freitas: the inversion-layer search clamps kend to ktf-8 and its
 # second-derivative stencil then reaches ktf-1, so a column shorter than 12
 # levels leaves no search window at all; the certified fixture ran nz=40 and

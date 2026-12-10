@@ -1019,4 +1019,39 @@ mod tests {
         );
         assert_eq!(store_region(vars(&[("AWS_REGION", "us-east-1")])), None);
     }
+
+    /// A gpuwm-hex history frame as the engine writes it: NETCDF4_CLASSIC, deflated,
+    /// with MPAS's `xtime(Time, StrLen)` NC_CHAR valid time.
+    fn hex_history() -> NcFile {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hex_history_nc4_classic.nc");
+        NcFile::open(&path).expect("fixture opens")
+    }
+
+    #[test]
+    fn netcdf4_char_time_is_read_as_its_bytes() {
+        let file = hex_history();
+        let v = file.variable("xtime").expect("xtime");
+        assert_eq!(v.dtype, NcType::String, "netcdf-reader types NetCDF-4 NC_CHAR as String");
+        let array = read_array(&file, v, 0).expect("xtime is history, not refused");
+        assert_eq!(array.dtype, "uint8");
+        assert_eq!(array.dims, vec!["StrLen".to_string()]);
+        assert_eq!(array.bytes, b"2026-12-05_06:00:00".to_vec());
+        assert_eq!(times(&file).unwrap(), vec![1_796_450_400]);
+    }
+
+    #[test]
+    fn every_netcdf4_history_variable_is_read() {
+        let file = hex_history();
+        for v in file.variables().unwrap() {
+            let array = read_array(&file, v, 0)
+                .unwrap_or_else(|e| panic!("{} refused: {e:#}", v.name));
+            let n: usize = array.shape.iter().product();
+            assert_eq!(array.bytes.len(), n * array.width, "{}", v.name);
+        }
+        let t = file.variable("temperature").unwrap();
+        let temperature = read_array(&file, t, 0).unwrap();
+        assert_eq!(temperature.dims, vec!["nCells".to_string(), "nVertLevels".to_string()]);
+        let first = f32::from_le_bytes(temperature.bytes[..4].try_into().unwrap());
+        assert_eq!(first, 280.5);
+    }
 }

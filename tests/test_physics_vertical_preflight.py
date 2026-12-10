@@ -38,7 +38,6 @@ def _selection(nz: int, **overrides):
         # memory at a compiled KMAX, and their implicit vertical solves need
         # a minimum number of interior rows.  Both ends are first-call
         # rejections inside the launcher, so both belong in the preflight.
-        ("YSU PBL", {"bl_pbl_physics": 1}, 256, 257),
         ("YSU PBL", {"bl_pbl_physics": 1}, 4, 3),
         # MYJ's column lives in a runtime workspace (2026-10-12), so its
         # ceiling is the 256-level refusal guard, not a frame budget.
@@ -49,7 +48,6 @@ def _selection(nz: int, **overrides):
         ("SASE PBL", {"bl_pbl_physics": 900}, 256, 257),
         ("SASE PBL", {"bl_pbl_physics": 900}, 2, 1),
         ("Kain-Fritsch cumulus", {"cu_physics": 1}, 8, 7),
-        ("Kain-Fritsch cumulus", {"cu_physics": 1}, 256, 257),
         # GF's floor is the inversion-layer search window (kend clamps to
         # ktf-8, the stencil then reaches ktf-1); no upper bound -- the
         # kernel recompiles its level bound through the int-define tier.
@@ -255,6 +253,14 @@ def test_legacy_longwave_layer_tier_ladder():
             legacy_longwave_layer_tier(bad)
 
 
+@pytest.mark.parametrize("selector", (
+    {"bl_pbl_physics": 1}, {"cu_physics": 1}, {"mp_physics": 6}))
+def test_deep_columns_start_for_ysu_kf_and_wsm6(selector):
+    """Refusal audit, 3 Dec 2026: the 128/128/80 ceilings named no breakage."""
+    receipt = validate_resolved_physics_vertical_levels(_selection(200, **selector))
+    assert receipt["checks"]
+
+
 def test_preflight_aggregates_more_than_one_resolved_component_failure():
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         validate_resolved_physics_vertical_levels(_selection(
@@ -265,7 +271,7 @@ def test_preflight_aggregates_more_than_one_resolved_component_failure():
         ))
     message = str(caught.value)
     assert "MYNN PBL requires nz >= 5" in message
-    assert "Kain-Fritsch cumulus requires 8 <= nz <= 256" in message
+    assert "Kain-Fritsch cumulus requires nz >= 8" in message
     assert "NSSL-2 microphysics" not in message
 
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{MpasError, MpasResult};
 use crate::fieldmap::{
-    FIELD_MAP, FieldMapping, FieldSource, alternate_carriers, field_set_allows, field_set_is_known, is_optional,
+    FIELD_MAP, FieldMapping, FieldSource, alternate_carriers, carrier_factor, field_set_allows, field_set_is_known, is_optional,
     native_history_name,
 };
 use crate::weights::MeshCoordinates;
@@ -991,7 +991,8 @@ fn read_history_body_with_open_mesh(
         History(&'static str),
         Diag(&'static str),
     }
-    // The third word is the factor to the row's unit (1 but for an alternate carrier, fieldmap::alternate_carriers).
+    // The third word is the factor to the row's unit (fieldmap::carrier_factor for the row's own carrier,
+    // fieldmap::alternate_carriers for another).
     let mut planned: Vec<(&'static str, Option<Carrier>, f32)> = Vec::new();
     let mut optional: Vec<&'static str> = Vec::new();
     for mapping in FIELD_MAP.iter() {
@@ -1011,7 +1012,7 @@ fn read_history_body_with_open_mesh(
             .filter(|name| file.variable(name).is_some())
             .unwrap_or(mpas_name);
         if file.variable(name).is_some() {
-            planned.push((mapping.wrf_name, Some(Carrier::History(name)), 1.0));
+            planned.push((mapping.wrf_name, Some(Carrier::History(name)), carrier_factor(mapping.wrf_name, name)));
             continue;
         }
         // A split-stream run writes this field to its diag stream, under the
@@ -1022,7 +1023,7 @@ fn read_history_body_with_open_mesh(
                 .filter(|name| diag.variable(name).is_some())
                 .unwrap_or(mpas_name);
             if diag.variable(name).is_some() {
-                planned.push((mapping.wrf_name, Some(Carrier::Diag(name)), 1.0));
+                planned.push((mapping.wrf_name, Some(Carrier::Diag(name)), carrier_factor(mapping.wrf_name, name)));
                 continue;
             }
         }

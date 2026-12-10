@@ -32,10 +32,13 @@ _TPB = 256
 _WS_LANES = 32
 _VALIDATION_TPB = 256
 #: ``KF_KMAX`` in ``kernels/kf.cu`` and the ceiling on nz.  It is a REFUSAL
-#: ceiling only since the column workspace landed (no array in the kernel is
-#: sized by it); it sits at the dynamical core's 256-level ceiling.
+#: ceiling and nothing else since the column workspace landed: no array in
+#: that file is sized by it; it sits at the dynamical core's 256-level ceiling.
 _KMAX = 256
-VERTICAL_LEVEL_BOUNDS = (8, _KMAX)
+#: No ceiling (refusal audit, 3 Dec 2026): a column deeper than the shipped
+#: ``KF_KMAX`` compiles the unit with its own ``KF_KMAX`` (the source takes it
+#: by ``#ifndef``); nothing in kf.cu or kf_old.cu is sized by it.
+VERTICAL_LEVEL_BOUNDS = (8, None)
 DTYPE = np.float32
 
 
@@ -118,10 +121,10 @@ def kernel_capacity(nz: int) -> int:
     also the guard ``kf_column`` carries.
     """
     nz = int(nz)
-    minimum, maximum = VERTICAL_LEVEL_BOUNDS
-    if nz < minimum or nz > maximum:
+    minimum, _ = VERTICAL_LEVEL_BOUNDS
+    if nz < minimum:
         raise ValueError(
-            f"KF requires {minimum} <= nz <= {maximum}, got {nz}")
+            f"KF requires {minimum} <= nz, got {nz}")
     return nz
 
 
@@ -386,7 +389,7 @@ def capped_downdraft_rain_floor_due(cfg) -> bool:
 
 
 @lru_cache(maxsize=None)
-def _kf_module(device, trigger=1, rain_floor=False):
+def _kf_module(device, trigger=1, rain_floor=False, kmax=None):
     """kernels/kf.cu for one device, compiled unflushed and uncontracted.
     ``rain_floor``: RunConfig.kf_capped_downdraft_rain_floor (FQ11), the
     unit compiled with its define."""
@@ -405,6 +408,11 @@ def _kf_module(device, trigger=1, rain_floor=False):
                          in CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES) + source
         key += "[" + ",".join(f"{name}={value}" for name, value
                               in CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES) + "]"
+    if kmax is not None:
+        # A column deeper than the shipped guard: the same unit, its guard
+        # raised (kf.cu takes KF_KMAX by #ifndef; nothing is sized by it).
+        source = f"#define KF_KMAX {int(kmax)}\n" + source
+        key = f"{key}:kmax{int(kmax)}"
     with cp.cuda.Device(device), observe_module_compile(key):
         binary, _ = compiler.compile_using_nvrtc(
             source, KF_MODULE_OPTIONS, None, "kf.cu")
@@ -417,12 +425,13 @@ def _kf_module(device, trigger=1, rain_floor=False):
     return module
 
 
-def _kf_function(name: str, trigger=1, rain_floor=False):
+def _kf_function(name: str, trigger=1, rain_floor=False, nz=None):
     """One entry of kernels/kf.cu on the current device."""
     import cupy as cp
 
+    kmax = int(nz) if nz is not None and int(nz) > _KMAX else None
     return _kf_module(cp.cuda.runtime.getDevice(), trigger,
-                      bool(rain_floor)).get_function(name)
+                      bool(rain_floor), kmax).get_function(name)
 
 
 def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
@@ -506,7 +515,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     if trigger == 2 and tpart is None:
         tpart = trigger2_perturbations(temperature, rqvften, dz,
                                        rain_floor=rain_floor)
-    kernel = _kf_function("kf_column", trigger, rain_floor)
+    kernel = _kf_function("kf_column", trigger, rain_floor, nz)
     ncol = ny * nx
     # The column arrays live in a global workspace sized to the threads in
     # flight; columns go in tiles of `tile`, each launched with the same

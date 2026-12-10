@@ -1187,10 +1187,13 @@ pub fn generate_graded_regional(
             },
         )?;
         progress(&format!(
-            "SURGERY\t{l}\t{}\t{}\t{:.4e}",
+            "SURGERY\t{l}\t{}\t{}\t{:.4e}\tflagged {} batch {} of {} rounds",
             ledger.rounds,
             ledger.ops.len(),
-            ledger.min_q_after
+            ledger.min_q_after,
+            ledger.flagged_initial,
+            ledger.batch_cap_used,
+            ledger.max_rounds_used
         ));
         if ledger.retried_at_ship_floor.is_some() {
             progress(&format!(

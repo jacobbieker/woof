@@ -152,7 +152,7 @@ class GfsRadiationTwin(gr.GfsRadiation):
             raise ValueError(f"mode {self.mode!r}: 'tl' or 'ad'")
         self.precision = "double"
         self.cp = cp
-        d = self.data_dir or gr._data_dir()
+        d = gr._data_dir(self.data_dir)
         self.dir = d
         self.lw = gr.load_gas_table(gr._pinned(d, "rrtmgp-data-lw-g128-210809.nc"), "lw")
         self.sw = gr.load_gas_table(gr._pinned(d, "rrtmgp-data-sw-g112-210809.nc"), "sw")
