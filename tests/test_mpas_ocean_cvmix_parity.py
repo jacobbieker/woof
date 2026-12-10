@@ -109,7 +109,8 @@ def test_options_not_ported_are_refused_by_name():
     from woof.hex.mpas_ocean import cvmix_v842 as cv
     from woof.hex.mpas_ocean import vmix_v842 as vm
     for _, _, _, _, overrides in oo.CASES:
-        vm.check_config(dict(oo.BASE_CONFIG, **{k: v for k, v in overrides.items() if not k.startswith("_")}))
+        vm.check_config(dict(oo.BASE_CONFIG, config_physics_mode="exact",
+                             **{k: v for k, v in overrides.items() if not k.startswith("_")}))
     kpp = dict(oo.BASE_CONFIG, **oo.KPP)
     with pytest.raises(ConfigurationRefusal, match="config_use_cvmix.*RKIND 4"):
         cv.check_config(kpp, "r4")

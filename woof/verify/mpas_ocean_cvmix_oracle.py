@@ -112,9 +112,7 @@ CASES = (
           config_use_rich_diff=True, config_compute_active_tracer_budgets=True)),
     ("kpp_halos", 20261313, 48, 20, dict(KPP, config_cvmix_kpp_nonlocal_with_implicit_mix=True, _halos=True)),
     ("kpp_tidal_ddiff_flags", 20261314, 32, 12,
-     # exact mode keeps the upstream no-op (correct mode refuses the flags; decision D10)
-     dict(KPP, config_use_cvmix_tidal_mixing=True, config_use_cvmix_double_diffusion=True,
-          config_physics_mode="exact")),
+     dict(KPP, config_use_cvmix_tidal_mixing=True, config_use_cvmix_double_diffusion=True)),
     ("kpp_only_cubic", 20261315, 40, 30,
      {"config_use_cvmix_kpp": True, "config_cvmix_kpp_interpolationOMLType": "cubic",
       "config_cvmix_num_ri_smooth_loops": 5}),
@@ -235,7 +233,9 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
 
     dev = _stream.on_device(FIELDS, case)
     vm.vmix_implicit(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
-                     diagnostics=dev["diagnostics"], configs=case["config"], forcing=dev["forcing"],
+                     diagnostics=dev["diagnostics"], forcing=dev["forcing"],
+                     # exact mode keeps the upstream no-op of the tidal and double-diffusion flags (D10)
+                     configs=dict(case["config"], config_physics_mode="exact"),
                      tracers_surface_flux=dev["tracersSurfaceFlux"])
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in FIELDS
             if kind in (REAL, INT) and dev[pool][name] is not None}
