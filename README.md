@@ -651,7 +651,11 @@ Notes on the 1.1.7 sync:
     diagnostics, pressure gradient and horizontal mixing, momentum and
     thickness tendencies, tracer tendencies, monotone tracer advection,
     implicit vertical mixing, vertical transport velocity, the
-    split-explicit barotropic stage and whole split-explicit step,
+    split-explicit barotropic stage and whole split-explicit step, the
+    RK4 integrator (`config_time_integrator = 'RK4'`: four stages with
+    substep diagnostics, GM and Redi, CVMix/KPP at RKIND 8, the
+    barotropic-mode filter; the high-frequency thickness filter is refused
+    by name),
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil

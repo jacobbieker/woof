@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
+  `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
+  the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the
+  transport velocity), the accumulated update, the tracers' cleanup, implicit vertical mixing, and
+  `config_filter_btr_mode`'s removal of the tendency's vertical mean. Word-exact over N forward
+  steps at RKIND 4 and 8 on CUDA, Metal and host against `mpas_ocn_time_integration_rk4.F`
+  compiled verbatim (`tests/test_mpas_ocean_forward_rk4_parity.py`; plain, GM and Redi, and
+  CVMix/KPP at RKIND 8). v8.4.2's two quirks are kept: the substep diagnostics read the old state's
+  tracers except in the equation of state, and the provisional `ssh` is a stale copy.
+  `config_use_freq_filtered_thickness` (z-tilde) is still refused by name. The oracle build
+  (`tools/mpas_ocean_oracle`) gains `mpas_pool_clone_pool` and the pool calls RK4 makes, and
+  `ocn_filter_btr_mode_tend_vel` in the diagnostics cut; the existing fixtures are unchanged.
 - MPAS-Ocean host-backend lane (P0b). `WOOF_BACKEND=host pytest tests/test_mpas_ocean_*parity.py
   tests/test_mpas_seaice_timestep_parity.py` runs every ocean and sea-ice piece-parity gate on the
   host C++ backend, word-identical to the v8.4.2 fixtures (`tests/conftest.py` installs the

@@ -100,7 +100,8 @@ for precision in r4 r8; do
       done
       { cat "${script_dir}/diagnostics_cut_head.F90"
         for routine in ocn_diagnostic_solve ocn_diagnostics_init ocn_compute_land_ice_flux_input_fields \
-                       ocn_compute_KPP_input_fields ocn_vert_transport_velocity_top ocn_fuperp; do
+                       ocn_compute_KPP_input_fields ocn_vert_transport_velocity_top ocn_fuperp \
+                       ocn_filter_btr_mode_tend_vel; do
             awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_]" {on=0}' \
                 "${ocean}/mpas_ocn_diagnostics.F"
         done
@@ -188,6 +189,8 @@ for precision in r4 r8; do
         echo "end module ocn_split_step_cut"; } > ocn_split_step_cut.F
       "${fc[@]}" "${flags[@]}" -I.. ocn_split_step_cut.F
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_split_step.F90"
+      # RK4, verbatim (mpas_ocn_time_integration_rk4.F), against the same modules as the split step
+      "${fc[@]}" "${flags[@]}" -I.. "${source_root}/src/core_ocean/mode_forward/mpas_ocn_time_integration_rk4.F"
       # the forward mode: ocn_timestep and ocn_timestep_init cut verbatim
       { cat "${script_dir}/timestep_cut_head.F90"
         for routine in ocn_timestep ocn_timestep_init; do
@@ -288,7 +291,7 @@ for precision in r4 r8; do
         mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_forward_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o eos/oracle_stream.o \
-        eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
+        eos/mpas_ocn_time_integration_rk4.o eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
         eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
         eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
@@ -304,7 +307,7 @@ for precision in r4 r8; do
             mpas_constants.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
         # the step and the forward mode with CVMix: the same objects, the vertical
         # mixing (and CVMix) from cvmix/ in place of eos/'s and stubs_vmix's
-        step_objects=(eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
+        step_objects=(eos/mpas_ocn_time_integration_rk4.o eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
             eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
             eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
             eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
