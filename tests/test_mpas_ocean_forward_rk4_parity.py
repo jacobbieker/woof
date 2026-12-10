@@ -6,7 +6,7 @@ with ``config_time_integrator = 'RK4'``: ``ocn_timestep`` (cut verbatim) calls
 verbatim with every module it reaches, gfortran -O0 -ffp-contract=off at
 RKIND 4 and 8 (RKIND 8 with CVMix v0.84-beta for the KPP cases). The meshes
 are :mod:`woof.verify.mpas_ocean_hexmesh`'s culled hexagonal tori. The outputs
-are committed (tests/data/oracles/mpas_ocean_forward_rk4{,_gm,_cvmix},
+are committed (tests/data/oracles/mpas_ocean_forward_rk4{,_gm,_cvmix,_frazil,_land_ice},
 PROVENANCE.md).
 
 THE BREAKAGES THESE PREVENT
@@ -19,7 +19,9 @@ THE BREAKAGES THESE PREVENT
    values and KPP but the provisional state's own for the equation of state,
    and the provisional ``ssh`` is a copy the diagnostics overwrite.
 3. GM's bolus velocity and ``k33`` computed from the provisional state at the
-   substeps, and KPP's input fields on the provisional tracers.
+   substeps, and KPP's input fields on the provisional tracers; frazil ice and
+   the land-ice fluxes ('standalone' and 'coupled') read the provisional
+   state's tracers.
 4. A gate that cannot fail: mutated weights, equation-of-state tracers or
    accumulation must produce mismatches.
 5. A port exact only under strict numerics: the gate runs in fast and strict
@@ -40,12 +42,15 @@ from conftest import requires_gpu
 import _oracle_toolchains
 from woof.hex.errors import ConfigurationRefusal
 from woof.verify import mpas_ocean_forward_rk4_cvmix_oracle as cvo
+from woof.verify import mpas_ocean_forward_rk4_frazil_oracle as fzo
 from woof.verify import mpas_ocean_forward_rk4_gm_oracle as gmo
+from woof.verify import mpas_ocean_forward_rk4_land_ice_oracle as lio
 from woof.verify import mpas_ocean_forward_rk4_oracle as oo
 
 ROOT = Path(__file__).resolve().parents[1]
 BOTH = ("r4", "r8")
-MODULES = {"rk4": (oo, BOTH), "rk4_gm": (gmo, BOTH), "rk4_cvmix": (cvo, ("r8",))}
+MODULES = {"rk4": (oo, BOTH), "rk4_gm": (gmo, BOTH), "rk4_cvmix": (cvo, ("r8",)), "rk4_frazil": (fzo, BOTH),
+           "rk4_land_ice": (lio, BOTH)}
 
 
 @pytest.mark.parametrize("name", sorted(MODULES))
@@ -101,7 +106,7 @@ def test_rk4_refuses_the_high_frequency_thickness_filter_and_other_integrators()
 
 @requires_gpu
 @pytest.mark.parametrize("precision", BOTH)
-@pytest.mark.parametrize("module", [oo, gmo], ids=["rk4", "rk4_gm"])
+@pytest.mark.parametrize("module", [oo, gmo, fzo, lio], ids=["rk4", "rk4_gm", "rk4_frazil", "rk4_land_ice"])
 def test_gpu_matches_the_v842_oracle_word_for_word_over_the_steps(module, precision):
     report = module.measure(precision)
     bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
@@ -169,7 +174,8 @@ def test_the_oracle_rebuilt_here_writes_the_fixtures(tmp_path):
     gfortran, source = _oracle_toolchain()
     subprocess.run(["bash", str(ROOT / "tools" / "mpas_ocean_oracle" / "build.sh"), str(source),
                     str(tmp_path / "build")], check=True, env={**os.environ, "GFORTRAN": gfortran})
-    for piece, module in (("forward_rk4", oo), ("forward_rk4_gm", gmo)):
+    for piece, module in (("forward_rk4", oo), ("forward_rk4_gm", gmo), ("forward_rk4_frazil", fzo),
+                          ("forward_rk4_land_ice", lio)):
         subprocess.run([sys.executable, str(ROOT / "tools" / "mpas_ocean_oracle" / "make_fixture.py"),
                         str(tmp_path / "build"), "--piece", piece, "--out", str(tmp_path / piece)], check=True)
         for precision in BOTH:
