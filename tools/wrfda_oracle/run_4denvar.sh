@@ -22,18 +22,23 @@
 # before da_deallocate_y (1108): WRFDA 4.8.1's 4DEnVar aborts there ("free():
 # invalid pointer") after the minimisation, before writing wrfvar_output.
 # The gate reads outer loop 1 only (the 'minimize_cg    1' lines).
+# SEVIRI=dir adds the 4D.6.A2 gate's synthetic SEVIRI radiances
+# (seviri_setup.sh; TREE then a build with the radiance dump, e.g.
+# WRFDAV4.8.1-4dvar-raddump): radiances with the FGAT hybrid or 4DEnVar
+# (4D.6.R-a), VarBC when the directory holds VARBC.in.
 # Needs 'run_fgat.sh fc FGAT' first (FGAT, default fgat: the first guesses).
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
-# usage: [MODE=4denvar|fgat] [OUTER=0|1] [NE=10] [JE=2.0] [SCALE=200.0] [TREE=...] [FGAT=fgat] run_4denvar.sh NAME
+# usage: [MODE=4denvar|fgat] [OUTER=0|1] [NE=10] [JE=2.0] [SCALE=200.0] [TREE=...] [FGAT=fgat] [SEVIRI=dir] run_4denvar.sh NAME
 set -eux
 NAME=${1:?usage: run_4denvar.sh NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
+HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: seviri_setup.sh sits beside this script
 MODE=${MODE:-4denvar}; OUTER=${OUTER:-0}; NE=${NE:-10}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}; FGAT=${FGAT:-fgat}
 case "$MODE" in 4denvar) USE=.true.;; fgat) USE=.false.;; *) echo "MODE must be 4denvar or fgat" >&2; exit 2;; esac
 case "$OUTER" in 0) EXT=1;; 1) EXT=2;; *) echo "OUTER must be 0 or 1" >&2; exit 2;; esac
 case "$NE$JE$SCALE" in *[!0-9.]*) echo "NE, JE and SCALE must be numbers" >&2; exit 2;; esac
 case "$FGAT" in */*|.*) echo "FGAT must be a plain directory name" >&2; exit 2;; esac
-W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); S=$W/src/${TREE:-WRFV4.8.1}; D=$W/data; R=$W/run/$NAME
+W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); S=$W/src/${TREE:-WRFV4.8.1}; D=$W/data; R=$W/run/$NAME; export W
 FC=$W/run/$FGAT/fc
 [ -s "$FC/fg.sha256" ] || { echo "run 'run_fgat.sh fc $FGAT' first" >&2; exit 2; }
 H="2008-02-05_"
@@ -82,6 +87,8 @@ sed "s/^ob_format=2,/ob_format=2,\nnum_fgat_time=7,/" "$NL" \
 for l in "^max_ext_its=${EXT}," "^num_fgat_time=7," "^use_theta_m=0," "^ensdim_alpha=${NE}," "^je_factor=${JE}," "^use_4denvar=${USE},"; do
   grep -q "$l" namelist.input || { echo "$l did not reach namelist.input" >&2; exit 2; }
 done
+# SEVIRI=dir: also the synthetic SEVIRI radiances of the 4D.6.A2 gate (seviri_setup.sh)
+if [ -n "${SEVIRI:-}" ]; then bash "$HERE/seviri_setup.sh" "$S"; fi
 status=0
 GFORTRAN_UNBUFFERED_ALL=y /usr/bin/time -v ./da_wrfvar.exe > wrfda.out 2> time.txt || status=$?
 grep -E "Elapsed|Maximum resident" time.txt
@@ -89,4 +96,5 @@ grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
   || { [ "$OUTER" = 1 ] && [ -s wrfvar_output_01 ] && echo "exit $status after wrfvar_output_01 (outer loop 1 kept)"; } \
   || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
 grep -E "jb_factor, je_factor|Applying ensemble|minimize_cg|Final cost" wrfda.out | tail -6
-sha256sum fg fg0? ob0?.ascii ep*/* be.vertloc.dat wrfvar_output wrfvar_output_01 woof_*.bin 2>/dev/null > files.sha256 || true  # the optional files may be absent
+sha256sum fg fg0? ob0?.ascii ep*/* be.vertloc.dat wrfvar_output wrfvar_output_01 woof_*.bin \
+  seviri0?.bufr scenes.npz VARBC.* 01_inv_* 2>/dev/null > files.sha256 || true  # the optional files may be absent

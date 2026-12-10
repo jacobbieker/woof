@@ -644,10 +644,18 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
                 liv = lw.innovations_fgat(_read_lightning(lightning, fgat, proj, xb, lightning_options),
                                           [x for x, _ in states], options=lightning_options)
+            rterm = rreport = None
+            if radiances:   # each slot's radiances against its own first guess, H' on that slot's increment
+                from . import radiance as rad
+
+                rterm, rreport = _radiance_term_slots(rad, radiances, fgat, states, proj, window, crtm,
+                                                      radiance_qc, varbc)
             return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat), tier=tier,
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
                                     timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
-                                    precondition_cg=precondition_cg, report_fit=bool(report_fit), lightning=liv)
+                                    precondition_cg=precondition_cg,
+                                    report_fit=bool(radiances) if report_fit is None else bool(report_fit),
+                                    lightning=liv, radiance=rterm, radiance_report=rreport, varbc=varbc)
     if multi_inc == 2:   # da_get_innov_vector.inc:185-187
         from . import multi_inc as mi
 
@@ -721,12 +729,15 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
 def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
                      check_rh, write, timings, t0, report_fit=False, tier="reference", lightning=None,
-                     **cg_kw) -> VarResult:
+                     radiance=None, radiance_report=None, varbc=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4DEnVar (:mod:`woof.da.var.envar4d`), after FGAT's innovations.
 
     The analysis is the static increment plus the ensemble increment of the
     slot at the analysis time (WRFDA's ``ifgat_ana``, ``da_solve.inc``
-    1018-1024).
+    1018-1024).  ``radiance``: FGAT's per-slot radiance term, each batch's
+    ``H'`` on its own slot's increment, VarBC's block after the alpha
+    control variables (``cv_size_jb + cv_size_je``, WRFDA's ``size_jp``),
+    its coefficients updated from the solution (``da_varbc_update``).
     """
     from . import envar4d as e4
     from . import fgat as fm
@@ -736,7 +747,8 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
     e4.check_ensembles(ensembles, nslots, (nx, ny, nz))
     ifgat_ana = fm.time_slots(nslots, window["time_window_min"], window["analysis_date"],
                               window["time_window_max"])[1]
-    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc, tier=tier, lightning=lightning)
+    cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc, tier=tier, lightning=lightning,
+                         radiance=radiance)
     timings["setup_s"] = time.perf_counter() - t0
     t1 = time.perf_counter()
     d0 = [np.array(d, dtype=np.float64) for d in cost.d]
@@ -748,13 +760,20 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
     timings["minimise_s"] = time.perf_counter() - t1
     fit = _fit(cost, d0, cvt, cost.terms) if report_fit else {}
     cvt = np.asarray(cvt.get() if hasattr(cvt, "get") else cvt, dtype=np.float64)
+    if radiance is not None:
+        radiance_report["j_final"] = results[-1].j_final
+        if varbc is not None and radiance.control_size:
+            varbc.update(radiance, cvt[cost.cv_u:])
+            radiance_report["varbc_controls"] = int(radiance.control_size)
+        cvt = cvt[:cost.cv_u]
     t2 = time.perf_counter()
     xa = cost.slot_xa(cvt, ifgat_ana - 1)
     wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
     timings["transfer_s"] = time.perf_counter() - t2
     return VarResult(log="".join(r.log for r in results), cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid,
                      nobs=sum(int(np.sum(getattr(t, "parts", [t])[0].mask)) for t in cost.term.terms),
-                     timings=timings, fit=fit, lightning=_lightning_report(lightning) if lightning is not None else None)
+                     timings=timings, fit=fit, lightning=_lightning_report(lightning) if lightning is not None else None,
+                     radiance=radiance_report)
 
 
 def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
@@ -1038,9 +1057,6 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         raise NotImplementedError("4D-Var with radiances and jcdfi is not checked against WRFDA; run one or the "
                                   "other")
     if ensemble is not None or hybrid is not None:
-        if radiances:
-            raise NotImplementedError("FGAT radiances with the hybrid or 4DEnVar are not checked against WRFDA; "
-                                      "run them without an ensemble")
         if var4d is not None:
             raise NotImplementedError("4D-Var with the hybrid (ensemble) B is not ported")
         if ensemble is None or hybrid is None:
