@@ -1,0 +1,441 @@
+// MPAS-Ocean v8.4.2: the init mode (shared vertical grids, partial bottom
+// cells, layer thicknesses from the bottom depth, cell markers, mesh scaling)
+// and its idealised cases (baroclinic_channel, lock_exchange, overflow).
+//
+// A modified derivative of MPAS-Model v8.4.2 (MPAS-Dev/MPAS-Model,
+// f34984b2c89353cf31c235b08d3b4acd96b37bb3), transcribed from
+//   src/core_ocean/mode_init/mpas_ocn_init_vertical_grids.F (ocn_generate_*_vertical_grid,
+//     ocn_compute_layerThickness_zMid_from_bottomDepth, ocn_alter_bottomDepth_for_pbcs)
+//   src/core_ocean/mode_init/mpas_ocn_init_cell_markers.F
+//   src/core_ocean/mode_init/mpas_ocn_init_baroclinic_channel.F
+//   src/core_ocean/mode_init/mpas_ocn_init_lock_exchange.F
+//   src/core_ocean/mode_init/mpas_ocn_init_overflow.F
+//   src/core_ocean/shared/mpas_ocn_init_routines.F (ocn_init_routines_compute_mesh_scaling)
+// Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
+// University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
+// terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
+// available from LANS and UCAR.
+//
+// One source for both precisions (RKIND 4 unless MPAS_RKIND8 is defined).
+// Every operation is an explicit round-to-nearest intrinsic in the Fortran's
+// evaluation order (gfortran -O0 -ffp-contract=off). One thread per column or
+// edge; a vertical grid is one thread, its sums and its maximum in the
+// source's order. The global extents (minval/maxval, exact in any order) are
+// the caller's.
+//
+// libm: RKIND 4 calls glibc's sinf (glibc_trig_flt32.cuh), tanhf (CORE-MATH,
+// sfire_libm.cuh) and powf (glibc_flt32.cuh); RKIND 8 calls glibc's pow
+// (glibc_flt64.cuh) and tanh (CORE-MATH, cr_tanh_flt64.cuh), and sin/cos
+// either as glibc's (INIT_TRIG_GLIBC: the opt-in LGPL transcription,
+// exact mode) or correctly rounded (wcr_sin, uw_cos: correct mode, decision
+// D4 of the MPAS-Ocean plan).
+//
+// Layout: a(nVertLevels, nCells+1) is a[iCell*nl + k]; activeTracers
+// (nTracers, nVertLevels, nCells+1) is t[(iCell*nl + k)*nTracers + i];
+// tracer indices are 1-based, as is the connectivity.
+
+#ifdef MPAS_RKIND8
+typedef double rk;
+#define A(a,b) __dadd_rn((a),(b))
+#define S(a,b) __dsub_rn((a),(b))
+#define M(a,b) __dmul_rn((a),(b))
+#define D(a,b) __ddiv_rn((a),(b))
+#define C(x) x
+#define POW(a,b) glibc_pow((a),(b))
+#define TANH(a) g64_tanh::cr_tanh(a)
+#ifdef INIT_TRIG_GLIBC
+#define SIN(a) g239::g239_sin(a)
+#define COS(a) g239::g239_cos(a)
+#else
+#define SIN(a) wcr_sin(a)
+#define COS(a) uw_cos(a)
+#endif
+#else
+typedef float rk;
+#define A(a,b) __fadd_rn((a),(b))
+#define S(a,b) __fsub_rn((a),(b))
+#define M(a,b) __fmul_rn((a),(b))
+#define D(a,b) __fdiv_rn((a),(b))
+#define C(x) x##f
+#define POW(a,b) gfk_pow((a),(b))
+#define TANH(a) sfire_tanhf(a)
+#define SIN(a) glibc_sinf(a)
+#define COS(a) glibc_cosf(a)
+#endif
+#define PII C(3.141592653589793)
+__device__ __forceinline__ int oi_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
+
+// ocn_generate_60layerPHC_vertical_grid's interface depths, as the source spells them
+__device__ const rk PHC60[61] = {
+    C(0.0), C(500.0), C(1500.0), C(2500.0), C(3500.0), C(4500.0),
+    C(5500.0), C(6500.0), C(7500.0), C(8500.0), C(9500.0), C(10500.0),
+    C(11500.0), C(12500.0), C(13500.0), C(14500.0), C(15500.0), C(16509.83984375),
+    C(17547.904296875), C(18629.125), C(19766.025390625), C(20971.134765625), C(22257.826171875), C(23640.880859375),
+    C(25137.013671875), C(26765.416015625), C(28548.361328125), C(30511.91796875), C(32686.794921875), C(35109.34375),
+    C(37822.75390625), C(40878.4609375), C(44337.765625), C(48273.66796875), C(52772.796875), C(57937.28515625),
+    C(63886.2578125), C(70756.328125), C(78700.25), C(87882.5234375), C(98470.5859375), C(110620.421875),
+    C(124456.6953125), C(140049.71875), C(157394.640625), C(176400.328125), C(196894.421875), C(218645.65625),
+    C(241397.15625), C(264900.125), C(288938.46875), C(313340.46875), C(337979.375), C(362767.0625),
+    C(387645.21875), C(412576.84375), C(437539.28125), C(462519.0625), C(487508.375), C(512502.84375),
+    C(537500.0)
+};
+// ocn_generate_42layerWOCE_vertical_grid's interface depths, as the source spells them
+__device__ const rk WOCE42[43] = {
+    C(0.0), C(5.00622), C(15.06873), C(25.28343), C(35.75849), C(46.61269),
+    C(57.98099), C(70.02139), C(82.92409), C(96.92413), C(112.3189), C(129.4936),
+    C(148.9582), C(171.4044), C(197.7919), C(229.4842), C(268.4617), C(317.6501),
+    C(381.3864), C(465.9132), C(579.3073), C(729.3513), C(918.3723), C(1139.153),
+    C(1378.574), C(1625.7), C(1875.106), C(2125.011), C(2375.0), C(2624.999),
+    C(2874.999), C(3124.999), C(3374.999), C(3624.999), C(3874.999), C(4124.999),
+    C(4374.999), C(4624.999), C(4874.999), C(5124.999), C(5374.999), C(5624.999),
+    C(5874.999)
+};
+// ocn_generate_100layerACMEv1_vertical_grid's interface depths, as the source spells them
+__device__ const rk ACME100[101] = {
+    C(0.0000E+00), C(0.1510E+01), C(0.3135E+01), C(0.4882E+01), C(0.6761E+01), C(0.8779E+01),
+    C(0.1095E+02), C(0.1327E+02), C(0.1577E+02), C(0.1845E+02), C(0.2132E+02), C(0.2440E+02),
+    C(0.2769E+02), C(0.3122E+02), C(0.3500E+02), C(0.3904E+02), C(0.4335E+02), C(0.4797E+02),
+    C(0.5289E+02), C(0.5815E+02), C(0.6377E+02), C(0.6975E+02), C(0.7614E+02), C(0.8294E+02),
+    C(0.9018E+02), C(0.9790E+02), C(0.1061E+03), C(0.1148E+03), C(0.1241E+03), C(0.1340E+03),
+    C(0.1445E+03), C(0.1556E+03), C(0.1674E+03), C(0.1799E+03), C(0.1932E+03), C(0.2072E+03),
+    C(0.2221E+03), C(0.2379E+03), C(0.2546E+03), C(0.2722E+03), C(0.2909E+03), C(0.3106E+03),
+    C(0.3314E+03), C(0.3534E+03), C(0.3766E+03), C(0.4011E+03), C(0.4269E+03), C(0.4541E+03),
+    C(0.4827E+03), C(0.5128E+03), C(0.5445E+03), C(0.5779E+03), C(0.6130E+03), C(0.6498E+03),
+    C(0.6885E+03), C(0.7291E+03), C(0.7717E+03), C(0.8164E+03), C(0.8633E+03), C(0.9124E+03),
+    C(0.9638E+03), C(0.1018E+04), C(0.1074E+04), C(0.1133E+04), C(0.1194E+04), C(0.1259E+04),
+    C(0.1326E+04), C(0.1396E+04), C(0.1469E+04), C(0.1546E+04), C(0.1625E+04), C(0.1708E+04),
+    C(0.1794E+04), C(0.1884E+04), C(0.1978E+04), C(0.2075E+04), C(0.2176E+04), C(0.2281E+04),
+    C(0.2390E+04), C(0.2503E+04), C(0.2620E+04), C(0.2742E+04), C(0.2868E+04), C(0.2998E+04),
+    C(0.3134E+04), C(0.3274E+04), C(0.3418E+04), C(0.3568E+04), C(0.3723E+04), C(0.3882E+04),
+    C(0.4047E+04), C(0.4218E+04), C(0.4393E+04), C(0.4574E+04), C(0.4761E+04), C(0.4953E+04),
+    C(0.5151E+04), C(0.5354E+04), C(0.5564E+04), C(0.5779E+04), C(0.6000E+04)
+};
+
+// ocn_generate_vertical_grid, one thread: grid 0 uniform, 1 60layerPHC,
+// 2 42layerWOCE, 3 100layerACMEv1, 4 1dCVTgenerator (stretch1, stretch2,
+// dzSeed). The fixed grids are normalised by their maximum, as the source's
+// maxval then divide.
+extern "C" __global__ void ocn_init_vertical_grid_v842(
+    rk *interfaceLocations, int grid, int nInterfaces, rk stretch1, rk stretch2, rk dzSeed)
+{
+    if (oi_thread() != 0) return;
+    rk *il = interfaceLocations;
+    if (grid == 0) {
+        const rk layerSpacing = D(C(1.0), (rk)(nInterfaces - 1));
+        il[0] = C(0.0);
+        for (int i = 1; i < nInterfaces; ++i) il[i] = A(il[i - 1], layerSpacing);
+        return;
+    }
+    if (grid == 4) {
+        const int nVertLevels = nInterfaces - 1;
+        rk dz = dzSeed;
+        il[0] = C(0.0);
+        il[1] = dz;
+        for (int k = 2; k <= nVertLevels; ++k) {
+            const rk stretch = A(stretch1, D(M(S(stretch2, stretch1), (rk)k), (rk)nVertLevels));
+            dz = M(stretch, dz);
+            il[k] = A(il[k - 1], dz);
+        }
+    } else {
+        const rk *table = grid == 1 ? PHC60 : (grid == 2 ? WOCE42 : ACME100);
+        for (int i = 0; i < nInterfaces; ++i) il[i] = table[i];
+    }
+    rk maxInterfaceLocation = il[0];
+    for (int i = 1; i < nInterfaces; ++i)
+        if (il[i] > maxInterfaceLocation) maxInterfaceLocation = il[i];
+    for (int i = 0; i < nInterfaces; ++i) il[i] = D(il[i], maxInterfaceLocation);
+}
+
+// ocn_alter_bottomDepth_for_pbcs on cells 0..n-1 (the caller's loop), in
+// place: type 0 partial_cell, 1 full_cell. iErr is 0 (an unknown type is
+// refused by name before the launch).
+extern "C" __global__ void ocn_init_alter_pbcs_v842(
+    rk *bottomDepth, int *maxLevelCell, int *iErr, const rk *refBottomDepth, int n, int alter, int type,
+    rk minPbcFraction)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    iErr[iCell] = 0;
+    int mlc = maxLevelCell[iCell];
+    if (mlc <= 1 || !alter) return;
+    rk bd = bottomDepth[iCell];
+    if (type == 0) {
+        const int k = mlc;
+        const rk minBottomDepth = S(refBottomDepth[k - 1],
+                                   M(S(C(1.0), minPbcFraction), S(refBottomDepth[k - 1], refBottomDepth[k - 2])));
+        const rk minBottomDepthMid = M(C(0.5), A(minBottomDepth, refBottomDepth[k - 2]));
+        if (bd < minBottomDepthMid) {
+            mlc = mlc - 1;
+            bd = refBottomDepth[mlc - 1];
+        } else if (bd < minBottomDepth) {
+            bd = minBottomDepth;
+        }
+    } else {
+        bd = refBottomDepth[mlc - 1];
+    }
+    bottomDepth[iCell] = bd;
+    maxLevelCell[iCell] = mlc;
+}
+
+// ocn_compute_layerThickness_zMid_from_bottomDepth for cells 0..n-1: the
+// column's layerThickness and zMid; restingThickness when given (else NULL),
+// and the layers stretched to ssh when ssh is given too.
+extern "C" __global__ void ocn_init_thickness_from_bottom_depth_v842(
+    rk *layerThickness, rk *zMid, rk *restingThickness, const rk *ssh, const rk *refBottomDepth,
+    const rk *bottomDepth, const int *maxLevelCell, int n, int nl)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    rk *lt = layerThickness + (long)iCell * nl;
+    rk *zm = zMid + (long)iCell * nl;
+    for (int k = 0; k < nl; ++k) { lt[k] = C(0.0); zm[k] = C(0.0); }
+    const int mlc = maxLevelCell[iCell];
+    if (mlc <= 0) return;
+    const rk bd = bottomDepth[iCell];
+    if (mlc == 1) {
+        lt[0] = bd;
+    } else {
+        lt[0] = refBottomDepth[0];
+        for (int k = 2; k <= mlc - 1; ++k) lt[k - 1] = S(refBottomDepth[k - 1], refBottomDepth[k - 2]);
+        lt[mlc - 1] = S(bd, refBottomDepth[mlc - 2]);
+    }
+    rk zTop = C(0.0);
+    if (restingThickness) {
+        rk *rest = restingThickness + (long)iCell * nl;
+        for (int k = 0; k < nl; ++k) rest[k] = lt[k];
+        if (ssh) {
+            const rk layerStretch = D(A(ssh[iCell], bd), bd);
+            zTop = ssh[iCell];
+            for (int k = 0; k < mlc; ++k) lt[k] = M(layerStretch, rest[k]);
+        }
+    }
+    for (int k = 0; k < mlc; ++k) {
+        zm[k] = S(zTop, M(C(0.5), lt[k]));
+        zTop = S(zTop, lt[k]);
+    }
+}
+
+// ocn_mark_{north,south,east,west}_boundary (side 0..3) on coordinate
+// coord over cells 0..n-1 (nCells), and ocn_mark_maxlevelcell (side 4).
+extern "C" __global__ void ocn_init_mark_cells_v842(
+    int *cullCell, const rk *coord, const int *maxLevelCell, int n, int side, rk bound, rk edgeMin)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    bool cull;
+    if (side == 0) cull = coord[iCell] > S(bound, M(C(0.8), edgeMin));
+    else if (side == 1) cull = coord[iCell] < A(bound, M(C(0.8), edgeMin));
+    else if (side == 2) cull = coord[iCell] > S(bound, M(C(0.8), edgeMin));
+    else if (side == 3) cull = coord[iCell] < A(bound, M(C(0.8), edgeMin));
+    else cull = maxLevelCell[iCell] <= 0;
+    if (cull) cullCell[iCell] = 1;
+}
+
+// ocn_init_routines_compute_mesh_scaling's edge loop (scaleHmixWithMesh on);
+// off, the caller sets the three arrays to one.
+extern "C" __global__ void ocn_init_mesh_scaling_v842(
+    rk *meshScalingDel2, rk *meshScalingDel4, rk *meshScaling, const rk *meshDensity, const int *cellsOnEdge,
+    int nEdges, rk maxMeshDensity)
+{
+    const int iEdge = oi_thread();
+    if (iEdge >= nEdges) return;
+    const int cell1 = cellsOnEdge[iEdge * 2] - 1, cell2 = cellsOnEdge[iEdge * 2 + 1] - 1;
+    const rk ratio = D(D(A(meshDensity[cell1], meshDensity[cell2]), C(2.0)), maxMeshDensity);
+    meshScalingDel2[iEdge] = D(C(1.0), POW(ratio, D(C(1.0), C(4.0))));
+    meshScalingDel4[iEdge] = D(C(1.0), POW(ratio, D(C(3.0), C(4.0))));
+    meshScaling[iEdge] = D(C(1.0), POW(ratio, D(C(1.0), C(4.0))));
+}
+
+// a(0..n-1) = value
+extern "C" __global__ void ocn_init_fill_v842(rk *a, rk value, int n)
+{
+    const int i = oi_thread();
+    if (i < n) a[i] = value;
+}
+
+// The reference columns the idealised cases set from the vertical grid:
+// refBottomDepth(k) = depth * il(k+1); refZMid (baroclinic_channel) and
+// refBottomDepthTopOfCell (lock_exchange, with its last interface as the
+// source spells it) when given. One thread.
+extern "C" __global__ void ocn_init_reference_columns_v842(
+    rk *refBottomDepth, rk *refZMid, rk *refBottomDepthTopOfCell, const rk *il, rk depth, int nl)
+{
+    if (oi_thread() != 0) return;
+    for (int k = 0; k < nl; ++k) {
+        refBottomDepth[k] = M(depth, il[k + 1]);
+        if (refZMid) refZMid[k] = M(M(C(-0.5), A(il[k + 1], il[k])), depth);
+    }
+    if (refBottomDepthTopOfCell) {
+        for (int k = 0; k < nl; ++k) refBottomDepthTopOfCell[k] = M(depth, il[k]);
+        refBottomDepthTopOfCell[nl] = M(il[nl], depth);
+    }
+}
+
+// ocn_init_setup_baroclinic_channel's cell loop, cells 0..nCellsSolve-1.
+// e = xMin, xMax, yMin, yMax (global, over the owned cells); p = bottom
+// depth, surface and bottom temperature, temperature difference, salinity,
+// perturbation width.
+extern "C" __global__ void ocn_init_baroclinic_channel_v842(
+    rk *activeTracers, rk *debugTracers, rk *layerThickness, rk *restingThickness, rk *bottomDepth,
+    int *maxLevelCell, const rk *xCell, const rk *yCell, const rk *refZMid, const rk *refBottomDepth,
+    const rk *il, const rk *e, const rk *p, int n, int nl, int nTracers, int nDebug, int iT, int iS, int iDebug)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk xMin = e[0], xMax = e[1], yMin = e[2], yMax = e[3];
+    const rk depth = p[0], surfaceT = p[1], bottomT = p[2], deltaT = p[3], salinity = p[4], width = p[5];
+    const rk yMid = M(A(yMin, yMax), C(0.5));
+    const rk xPerturbationMin = A(xMin, D(M(C(4.0), S(xMax, xMin)), C(6.0)));
+    const rk xPerturbationMax = A(xMin, D(M(C(5.0), S(xMax, xMin)), C(6.0)));
+    const rk x = xCell[iCell], y = yCell[iCell];
+    rk yOffset = M(width, SIN(D(M(M(C(6.0), PII), S(x, xMin)), S(xMax, xMin))));
+    if (debugTracers)
+        for (int k = 0; k < nl; ++k) debugTracers[((long)iCell * nl + k) * nDebug + iDebug - 1] = C(1.0);
+    if (activeTracers) {
+        rk *t = activeTracers + (long)iCell * nl * nTracers;
+        for (int k = nl - 1; k >= 0; --k)
+            t[k * nTracers + iT - 1] = A(bottomT, M(S(surfaceT, bottomT),
+                                         D(A(refZMid[k], refBottomDepth[nl - 1]), refBottomDepth[nl - 1])));
+        if (y < S(yMid, yOffset)) {
+            for (int k = 0; k < nl; ++k) t[k * nTracers + iT - 1] = S(t[k * nTracers + iT - 1], deltaT);
+        } else if (y >= S(yMid, yOffset) && y < A(S(yMid, yOffset), width)) {
+            const rk w = M(deltaT, S(C(1.0), D(S(y, S(M(A(yMax, yMin), C(0.5)), yOffset)), width)));
+            for (int k = 0; k < nl; ++k) t[k * nTracers + iT - 1] = S(t[k * nTracers + iT - 1], w);
+        }
+        yOffset = M(M(C(0.5), width), SIN(D(M(PII, S(x, xPerturbationMin)), S(xPerturbationMax, xPerturbationMin))));
+        if (y >= S(S(yMid, yOffset), M(C(0.5), width)) && y <= A(S(yMid, yOffset), M(C(0.5), width)) &&
+            x >= xPerturbationMin && x <= xPerturbationMax) {
+            for (int k = 0; k < nl; ++k)
+                t[k * nTracers + iT - 1] = A(t[k * nTracers + iT - 1],
+                                             M(C(0.3), S(C(1.0), D(S(y, S(yMid, yOffset)), M(C(0.5), width)))));
+        }
+        for (int k = 0; k < nl; ++k) t[k * nTracers + iS - 1] = salinity;
+    }
+    for (int k = 0; k < nl; ++k) {
+        layerThickness[(long)iCell * nl + k] = M(depth, S(il[k + 1], il[k]));
+        restingThickness[(long)iCell * nl + k] = M(depth, S(il[k + 1], il[k]));
+    }
+    bottomDepth[iCell] = depth;
+    maxLevelCell[iCell] = nl;
+}
+
+// ocn_init_setup_lock_exchange's cell loop, cells 0..nCellsSolve-1: layer
+// type 0 z-level (direction 0 x, 1 y, 2 z), 1 isopycnal. e = xMin, xMax,
+// yMin, yMax; p = bottom depth, cold and warm temperature, salinity,
+// isopycnal minimum thickness.
+extern "C" __global__ void ocn_init_lock_exchange_v842(
+    rk *activeTracers, rk *debugTracers, rk *layerThickness, rk *restingThickness, rk *bottomDepth,
+    int *maxLevelCell, const rk *xCell, const rk *yCell, const rk *il, const rk *e, const rk *p, int n, int nl,
+    int nTracers, int nDebug, int iT, int iS, int iDebug, int layerType, int direction)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk xMin = e[0], xMax = e[1], yMin = e[2], yMax = e[3];
+    const rk depth = p[0], cold = p[1], warm = p[2], salinity = p[3], minThickness = p[4];
+    rk *t = activeTracers ? activeTracers + (long)iCell * nl * nTracers : 0;
+    rk *lt = layerThickness + (long)iCell * nl;
+    if (layerType == 0) {
+        for (int k = 0; k < nl; ++k) {
+            lt[k] = M(depth, S(il[k + 1], il[k]));
+            restingThickness[(long)iCell * nl + k] = lt[k];
+        }
+        if (t) {
+            if (direction == 0 || direction == 1) {
+                const rk c = direction == 0 ? xCell[iCell] : yCell[iCell];
+                const rk lo = direction == 0 ? xMin : yMin, hi = direction == 0 ? xMax : yMax;
+                const rk value = c < A(lo, M(S(hi, lo), C(0.5))) ? cold : warm;
+                for (int k = 0; k < nl; ++k) t[k * nTracers + iT - 1] = value;
+            } else {
+                for (int k = 0; k < nl; ++k) t[k * nTracers + iT - 1] = k < nl / 2 ? warm : cold;
+            }
+        }
+    } else {
+        if (t) {
+            t[iT - 1] = warm;
+            for (int k = 1; k < nl; ++k) t[k * nTracers + iT - 1] = cold;
+        }
+        if (yCell[iCell] < M(S(yMax, yMin), C(0.5))) {
+            lt[0] = minThickness;
+            for (int k = 1; k < nl; ++k) lt[k] = S(depth, minThickness);
+        } else {
+            lt[0] = S(depth, minThickness);
+            for (int k = 1; k < nl; ++k) lt[k] = minThickness;
+        }
+    }
+    if (t)
+        for (int k = 0; k < nl; ++k) t[k * nTracers + iS - 1] = salinity;
+    if (debugTracers)
+        for (int k = 0; k < nl; ++k) debugTracers[((long)iCell * nl + k) * nDebug + iDebug - 1] = C(1.0);
+    bottomDepth[iCell] = depth;
+    maxLevelCell[iCell] = nl;
+}
+
+// ocn_init_setup_overflow's two cell loops, cells 0..nCellsSolve-1, one
+// thread a column (each loop reads only its own column): layer type 0
+// z-level, 1 sigma, 2 isopycnal. yMin = the owned cells' minimum; p = bottom
+// depth, ridge depth, plug and domain temperature, salinity, isopycnal
+// minimum thickness, plug width, slope centre, slope width.
+extern "C" __global__ void ocn_init_overflow_v842(
+    rk *activeTracers, rk *debugTracers, rk *layerThickness, rk *restingThickness, rk *bottomDepth,
+    int *maxLevelCell, const rk *yCell, const rk *refBottomDepth, const rk *il, rk yMin, const rk *p, int n,
+    int nl, int nTracers, int nDebug, int iT, int iS, int iDebug, int layerType)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk depth = p[0], ridge = p[1], plugT = p[2], domainT = p[3], salinity = p[4], minThickness = p[5];
+    const rk plugWidth = p[6], slopeCenter = p[7], slopeWidth = p[8];
+    const rk y = yCell[iCell];
+    const rk bd = A(ridge, M(M(C(0.5), S(depth, ridge)), A(C(1.0), TANH(D(S(y, slopeCenter), slopeWidth)))));
+    bottomDepth[iCell] = bd;
+    int mlc;
+    if (layerType != 0) {
+        mlc = nl;
+    } else {
+        mlc = -1;
+        for (int k = 0; k < nl; ++k)
+            if (bd <= refBottomDepth[k] && mlc == -1) mlc = k + 1;
+    }
+    maxLevelCell[iCell] = mlc;
+    rk *t = activeTracers ? activeTracers + (long)iCell * nl * nTracers : 0;
+    rk *lt = layerThickness + (long)iCell * nl;
+    rk *rest = restingThickness + (long)iCell * nl;
+    if (t && layerType != 2)
+        for (int k = 0; k < mlc; ++k) t[k * nTracers + iT - 1] = y < A(yMin, plugWidth) ? plugT : domainT;
+    if (layerType == 0) {
+        for (int k = 0; k < mlc; ++k) {
+            lt[k] = M(depth, S(il[k + 1], il[k]));
+            rest[k] = lt[k];
+        }
+    } else if (layerType == 1) {
+        for (int k = 0; k < nl; ++k) {
+            lt[k] = D(bd, (rk)nl);
+            rest[k] = lt[k];
+        }
+    } else {
+        if (y < A(yMin, plugWidth)) {
+            lt[0] = minThickness;
+            for (int k = 1; k < nl; ++k) lt[k] = S(bd, minThickness);
+        } else {
+            lt[0] = S(bd, minThickness);
+            for (int k = 1; k < nl; ++k) lt[k] = minThickness;
+        }
+        for (int k = 0; k < nl; ++k) rest[k] = lt[k];
+    }
+    if (t)
+        for (int k = 0; k < nl; ++k) t[k * nTracers + iS - 1] = salinity;
+    if (debugTracers)
+        for (int k = 0; k < nl; ++k) debugTracers[((long)iCell * nl + k) * nDebug + iDebug - 1] = C(1.0);
+}
+
+// overflow's isopycnal temperature, which the source sets on every cell of
+// the block (activeTracers(index_temperature, 1, :) and (2:, :)): cells
+// 0..n-1 (nCells+1).
+extern "C" __global__ void ocn_init_overflow_isopycnal_temperature_v842(
+    rk *activeTracers, rk plugT, rk domainT, int n, int nl, int nTracers, int iT)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    rk *t = activeTracers + (long)iCell * nl * nTracers;
+    t[iT - 1] = domainT;
+    for (int k = 1; k < nl; ++k) t[k * nTracers + iT - 1] = plugT;
+}
