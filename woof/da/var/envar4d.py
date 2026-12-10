@@ -84,7 +84,7 @@ class SlotObsTerm:
         #: slot's first guess and tagged with its slot), after the conventional slots in ``y``.
         self.radiance = radiance
         if radiance is not None and any(not 0 <= b.slot < self.nslots for b in radiance.batches):
-            raise ValueError(f"a radiance batch is in a slot outside 1..{self.nslots}")
+            raise ValueError(f"a radiance batch is in a slot outside 0..{self.nslots - 1} (0-based)")
         parts = self.terms + ([] if radiance is None else [radiance])
         self.size = self.nconv + (0 if radiance is None else int(radiance.m))
         cat = (lambda name, dt: np.concatenate([np.asarray(getattr(t, name)) for t in parts]).astype(dt))
@@ -250,8 +250,8 @@ class FourDEnVarCost(VarCost):
         for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy.inc: nobwin = num_subtwindow, 1, -1
             xa = self._combine(static, vp, n)
             y[o[n]:o[n + 1]] = self.term.tl_slot(n, xa, self.dtype)
-            if rad:
-                xs[n] = xa
+            if rad:   # only what the radiances read
+                xs[n] = {k: xa[k] for k in ("t", "q", "psfc")}
         if rad:   # each slot's da_transform_xtoy_crtm on its xa; da_varbc_tl after the loop (231)
             v = cv[self.cv_u:] if self.cv_size > self.cv_u else None
             y[self.term.nconv:] = self.term.tl_radiance(xs, v).astype(self.dtype)
