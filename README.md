@@ -398,7 +398,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.2 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.4 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -413,8 +413,22 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
+Notes on the 1.2.0 to 1.2.4 syncs:
 
+- Upstream 1.2.3 and 1.2.4 (gpuwm 3.0.14, gpuwm-hex 0.7.6) come in as
+  upstream ships them, defaults included. WOOF-ArWen's fast numerics
+  defaults (fast RRTMG, Thompson fast `pow`, fast acoustic, advection and
+  deformation) are on at every door. `WOOF_FAST_DEFAULTS=0` restores the
+  1.2.2 default path. A plain hex `gfs_v17` run takes the binary32 GFS
+  state (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` restores binary64). Strict
+  numerics and exact mode (`GPUWM_WRF_EXACT=1`) keep the ordinary kernels,
+  so the fork's word-exact parity gates are unchanged. WOOF-RDA
+  (`recast-woof-rda`, `pip install "recast-woof[rda]"`, the `woof rda`
+  door) comes in unchanged, next to the fork's own data assimilation
+  (WRFDA 4D-Var, hex var). The two have not been reconciled, and RDA has
+  not been ported to Metal: it is CUDA/CuPy only. Both are follow-ups. The
+  upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
+  rebased onto the fork's 256-level `wsm6.cu`.
 - Upstream 1.2.1 (gpuwm 3.0.9, gpuwm-hex 0.7.3) comes in as upstream
   ships it: the opt-in `GPUWM_FWD_SPEED=1` regional speed folds
   (`woof.core.regional_speed`, off by default and refused in exact

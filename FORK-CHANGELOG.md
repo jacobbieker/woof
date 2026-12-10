@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
+  gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
+  shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
+  every door (`WOOF_FAST_DEFAULTS=0` restores the 1.2.2 path), and hex `gfs_v17`
+  runs the binary32 state (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` restores binary64).
+  Strict and exact numerics are unchanged and stay word-exact. WOOF-RDA
+  (`recast-woof-rda`, the `woof rda` door, CUDA only) comes in unchanged next to the
+  fork's data assimilation. The fork keeps its 256-level WSM6 workspace and
+  Shinhong bound, and takes upstream's per-depth compile tiers (no fixed ceiling) for
+  KF, MSKF and YSU. Upstream's fast-libm WSM6 diff is rebased onto the fork's
+  `wsm6.cu`. Where the fork and upstream fixed the same thing, upstream's code is
+  used.
 - MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
   `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
   the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the
