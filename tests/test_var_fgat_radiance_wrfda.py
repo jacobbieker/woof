@@ -154,6 +154,7 @@ def test_background_columns_are_wrfdas(name):
     worst = {"t": 0.0, "q": 0.0, "p": 0.0}
     for k, (t, q, p) in replay.seen.items():
         assert np.all(np.isfinite(t)) and np.all(np.isfinite(q)) and np.all(np.isfinite(p)), k
+        assert np.all(np.isfinite(tm[k])) and np.all(np.isfinite(qm[k])) and np.all(np.isfinite(pm[k])), k
         worst["t"] = max(worst["t"], float(np.max(np.abs(t - tm[k]) / tm[k])))
         worst["p"] = max(worst["p"], float(np.max(np.abs(p - pm[k]) / pm[k])))
         worst["q"] = max(worst["q"], float(np.max(np.abs(q - qm[k]) / np.maximum(np.abs(qm[k]), 1e-12))))

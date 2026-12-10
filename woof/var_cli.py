@@ -338,16 +338,15 @@ def main(args) -> int:
             "stage": args.multi_inc, "omb": [{"name": f.name, "sha256": _sha256(f)}
                                              for f in sorted(Path(args.omb_dir).glob("gts_omb.*"))]}
     if result.radiance is not None:
+        # each scene by name and content, so a changed scene under the same name changes the recipe
         if args.fgat_radiance_scene:
-            recipe["fgat_radiance_scenes"] = [Path(d).name for d in args.fgat_radiance_scene]
+            recipe["fgat_radiance_scenes"] = [_scene_entry(d) for d in args.fgat_radiance_scene]
         else:
-            recipe["radiance_scenes"] = [Path(d).name for d in args.radiance_scene]
+            recipe["radiance_scenes"] = [_scene_entry(d) for d in args.radiance_scene]
         recipe["varbc"] = bool(args.varbc)
         recipe["radiance_settings"] = {"bands": str(args.radiance_bands), "thinning_km": args.thinning_km}
         if args.varbc_in is not None:
-            import hashlib
-
-            recipe["radiance_settings"]["varbc_in_sha256"] = hashlib.sha256(Path(args.varbc_in).read_bytes()).hexdigest()
+            recipe["radiance_settings"]["varbc_in_sha256"] = _sha256(args.varbc_in)
         notes["var"]["radiance"] = result.radiance
     bundle, _ = write_bundle(args.out, args.first_guess, result.wrf, recipe=recipe,
                              grid_id=args.grid_id or Path(args.first_guess).name, ph=args.ph,
@@ -378,6 +377,20 @@ def _recipe(args, hybrid: dict | None) -> dict:
     if hybrid:
         recipe["hybrid"] = hybrid
     return recipe
+
+
+def _scene_entry(d) -> dict:
+    """A radiance scene for the recipe: its name and the SHA-256 of its file (of
+    every file under it, by relative path, for a directory)."""
+    import hashlib
+
+    d = Path(d)
+    if d.is_file():
+        return {"name": d.name, "sha256": _sha256(d)}
+    h = hashlib.sha256()
+    for f in sorted(p for p in d.rglob("*") if p.is_file()):
+        h.update(f.relative_to(d).as_posix().encode() + b"\0" + _sha256(f).encode() + b"\n")
+    return {"name": d.name, "sha256": h.hexdigest()}
 
 
 def _sha256(path) -> str:
