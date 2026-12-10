@@ -60,7 +60,8 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
-from . import diagnostics_v842, forcing_v842, frazil_v842, gm_v842, land_ice_v842, rk4_v842, split_step_v842
+from . import diagnostics_v842, forcing_v842, frazil_v842, freq_filtered_thickness_v842, gm_v842, land_ice_v842
+from . import rk4_v842, split_step_v842
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -257,9 +258,10 @@ def check_config(configs: dict) -> None:
 
 
 def _two_level(pools: dict) -> dict:
-    """The two-level fields present: :data:`TWO_LEVEL` and the frazil and land-ice packages'."""
+    """The two-level fields present: :data:`TWO_LEVEL` and the frazil, land-ice and thickness-filter packages'."""
     names = dict(TWO_LEVEL)
-    packages = frazil_v842.TWO_LEVEL + land_ice_v842.TWO_LEVEL_FLUXES + land_ice_v842.TWO_LEVEL_COUPLING
+    packages = (frazil_v842.TWO_LEVEL + land_ice_v842.TWO_LEVEL_FLUXES + land_ice_v842.TWO_LEVEL_COUPLING
+                + freq_filtered_thickness_v842.TWO_LEVEL)
     present = tuple(n for n in packages if pools["state"].get(n) is not None)
     if present:
         names["state"] = names["state"] + present

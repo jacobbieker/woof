@@ -6,16 +6,19 @@ divergence and the projected sea-surface height, the ALE thickness at the new
 time (``ocn_ALE_thickness``: z-star from ``vertCoordMovementWeights``, with
 the min/max thickness limits under ``config_use_min_max_thickness``), and the
 transport through each layer's top integrated up from the bottom;
-``config_vert_coord_movement = 'impermeable_interfaces'`` zeroes it.
+``config_vert_coord_movement = 'impermeable_interfaces'`` zeroes it. Under
+the thickness filter (``config_use_freq_filtered_thickness``, package
+``thicknessFilter``) the caller passes the new high-frequency thickness,
+which the ALE thickness adds (:mod:`~woof.hex.mpas_ocean.freq_filtered_thickness_v842`).
 
 The kernels (``vert_transport_v842.cu``) are held word for word to the v8.4.2
 routines, compiled verbatim with gfortran ``-O0 -ffp-contract=off`` at RKIND
 4 and 8 (``tools/mpas_ocean_oracle/run_vert_transport.F90``,
 ``tests/test_mpas_ocean_vert_transport_parity.py``).
 
-Refused by name: the high-frequency thickness filter
-(``thicknessFilterActive``, ``config_use_freq_filtered_thickness``), not
-ported.
+Refused by name: the thickness filter on (``thicknessFilterActive``,
+``config_use_freq_filtered_thickness``) with no high-frequency thickness
+passed.
 """
 from __future__ import annotations
 
@@ -64,21 +67,31 @@ def _launch(precision: str, name: str, n: int, args: tuple) -> None:
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
-def check_config(configs: dict) -> None:
+def check_config(configs: dict, new_high_freq_thickness=None) -> None:
     """Refuse, by name, what this port does not carry."""
-    if configs.get("package:thicknessFilterActive", False) or configs.get("config_use_freq_filtered_thickness",
-                                                                          False):
+    if new_high_freq_thickness is None and (configs.get("package:thicknessFilterActive", False)
+                                            or configs.get("config_use_freq_filtered_thickness", False)):
         raise ConfigurationRefusal(
             knob="config_use_freq_filtered_thickness", value=True,
-            reason="the high-frequency thickness filter is not ported",
-            declaration="config_use_freq_filtered_thickness = .false.")
+            reason="the thickness filter's ALE thickness needs the new high-frequency thickness, not passed",
+            declaration="config_use_freq_filtered_thickness = .false., or new_high_freq_thickness given")
+
+
+def filter_package(configs: dict) -> bool:
+    """``thicknessFilterActive``: on in the forward mode with ``config_use_freq_filtered_thickness``
+    (``ocn_setup_packages``), or a ``package:thicknessFilterActive`` entry on."""
+    return bool(configs.get("config_use_freq_filtered_thickness", False)
+                or configs.get("package:thicknessFilterActive", False))
 
 
 def vert_transport_velocity_top(*, mesh: dict, resting_thickness, old_layer_thickness, layer_thickness_edge,
-                                normal_velocity, old_ssh, dt: float, vert_ale_transport_top, configs: dict) -> None:
-    """``ocn_vert_transport_velocity_top`` for one block, in place on ``vert_ale_transport_top``."""
+                                normal_velocity, old_ssh, dt: float, vert_ale_transport_top, configs: dict,
+                                new_high_freq_thickness=None) -> None:
+    """``ocn_vert_transport_velocity_top`` for one block, in place on ``vert_ale_transport_top``;
+    ``new_high_freq_thickness`` is the optional ``newHighFreqThickness`` (added
+    to the ALE thickness when the ``thicknessFilter`` package is on)."""
     import cupy as cp
-    check_config(configs)
+    check_config(configs, new_high_freq_thickness)
     if configs.get("config_vert_coord_movement", "uniform_stretching") == "impermeable_interfaces":
         vert_ale_transport_top[...] = 0
         return
@@ -102,6 +115,8 @@ def vert_transport_velocity_top(*, mesh: dict, resting_thickness, old_layer_thic
     _launch(precision, "ocn_vt_ale_thickness_v842", n_cells, (
         ale, work, projected, resting_thickness, m["vertCoordMovementWeights"], m["maxLevelCell"], i32(n_cells),
         i32(nl), i32(bool(configs.get("config_use_min_max_thickness", False))),
-        real(configs.get("config_max_thickness_factor", 6.0)), real(configs.get("config_min_thickness", 1.0))))
+        real(configs.get("config_max_thickness_factor", 6.0)), real(configs.get("config_min_thickness", 1.0)),
+        ale if new_high_freq_thickness is None else new_high_freq_thickness,
+        i32(new_high_freq_thickness is not None and filter_package(configs))))
     _launch(precision, "ocn_vt_transport_top_v842", cells[1], (
         vert_ale_transport_top, div_hu, ale, old_layer_thickness, m["maxLevelCell"], i32(cells[1]), i32(nl), rdt))

@@ -81,7 +81,6 @@ def test_fixture_covers_the_branches(precision):
 
 @pytest.mark.parametrize("overrides, knob", [
     ({"config_time_integrator": "RK4"}, "config_time_integrator"),
-    ({"config_use_freq_filtered_thickness": True}, "config_use_freq_filtered_thickness"),
     # CVMix is real(8) throughout: refused at RKIND 4 (it runs at 8, test_mpas_ocean_split_step_cvmix_parity.py)
     ({"config_use_cvmix": True}, "config_use_cvmix"),
     ({"config_use_cvmix": True, "config_use_cvmix_kpp": True, "config_cvmix_kpp_EkmanOBL": True},
@@ -94,6 +93,7 @@ def test_what_the_step_does_not_carry_is_refused_by_name(overrides, knob):
     ss.check_config(case["config"], "r4", mesh)
     ss.check_config(dict(case["config"], config_land_ice_flux_mode="coupled"), "r4", mesh)  # ported (land_ice_v842)
     ss.check_config(dict(case["config"], config_use_standardGM=True), "r4", mesh)  # ported (gm_v842)
+    ss.check_config(dict(case["config"], config_use_freq_filtered_thickness=True), "r4", mesh)  # ported (z-tilde)
     with pytest.raises(ConfigurationRefusal, match=knob):
         ss.check_config(dict(case["config"], **overrides), "r4", mesh)
     # nested halo extents run (tests/test_mpas_ocean_forward_parity.py holds them)

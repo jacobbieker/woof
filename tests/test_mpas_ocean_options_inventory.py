@@ -81,7 +81,7 @@ def test_every_gated_option_is_read_by_the_port():
 def test_refused_missing_options_are_refused():
     """The M options the notes call refused by name are refused."""
     refused = [o["name"] for o in V842["options"] if o["status"] == "M" and "refused by name" in o["note"]]
-    assert "config_use_freq_filtered_thickness" in refused
+    assert "config_use_tanh_visc" in refused and "config_use_freq_filtered_thickness" not in refused
     for knob in refused:
         configs = {"config_time_integrator": "split_explicit", knob: True}
         if knob == "config_use_cvmix_tidal_mixing":
