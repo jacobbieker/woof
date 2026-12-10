@@ -685,7 +685,7 @@ tests/test_var_outer4d.py:
 | L1, 2: loop 2 | 43963.57 / 43973.14 | 1181.13 / 1186.21 | 39084.57 / 39078.59 | 36 / 36 | corr 0.9998-1.0000, rms 0.998-1.000 |
 | L1 (`--nl-model window`, wrf_481) vs WRFDA 4.8.1 (`l1dx2-481` loop 1), 1 | 60449.86 / 60436.54 | 2005.96 / 2003.54 | 35715.10 / 35679.43 | 36 / 36 | not compared (no one-loop 4.8.1 `wrfvar_output`) |
 | L0 (forecast, full physics), 1 | 57470.44 / 57252.46 | 1765.69 / 1693.06 | 35947.80 / 35871.25 (**2.1e-3, over the 1e-3 bound**) | 41 / 36 | corr 0.992-0.997 (U V T MU PH PSFC), 0.941 QVAPOR; rms 0.973-1.005 |
-| L0, 2 | skipped: the WRFDA 4.7.1 `max_ext_its 2` reference exists (loop 2 J0 41230.20, 72 CG lines over both loops); loop-2 tolerances wait on the L0 final-J drift below | | | | |
+| L0, 2 (wrf_471 vs 4.7.1, `a4-l0x2`): loop 2 | 41630.98 / 41230.20 | 817.99 / 762.13 | 38597.26 / 38480.77 | 40 / 36 | corr 0.993-0.997 (U V T MU PH PSFC), 0.926 QVAPOR; rms 0.980-1.002 (4D.6.A1) |
 
 The L1 loop-1 numbers are the Python door's (tests/_var4d_l1.py) to every
 printed digit. The host backend reproduces J0 and the gradient
@@ -702,17 +702,16 @@ with loop 1 of A0's two-loop lane `l1dx2-481`. J0 differs by 2.2e-4,
 increment could not be compared: that lane's `wrfvar_output` is the
 two-loop analysis.
 
-**L0 is open: the final J drifted on the base, not in the CLI.** On the
-same base (42af7d043, pb CUDA) the Python door (tests/_var4d_l0.py, i.e.
-`test_l0_tutorial_against_wrfda`) gives the CLI's numbers to every printed
-digit: J0, |g0| and the final J, all 41 CG lines, the increment
-correlations, and a dot product of 3.0e-15. Both are inside L0_* except the
-final J. It differs by 2.1e-3, against L0_JF_RTOL 1e-3, which was set from
-the 2026-11-28 measurement of 4.5e-4 (J0 then 3.6e-3, now 3.8e-3).
-woof's full-physics forecast of the lane has therefore moved since
-2026-11-28. The change is outside this PR, and `test_l0_tutorial_against_wrfda`
-fails on it exactly as `test_cli_l0_against_wrfda` does. The bound is kept,
-not widened, until that drift is explained.
+**Resolved (4D.6.A1, 2026-12-09): the L0 "drift" was a generation
+mismatch.** The 2.1e-3 final-J gap above was woof at `wrf_481` measured
+against the WRFDA 4.7.1 oracle. Since #1116 each oracle runs at its own
+generation. At `wrf_471` against 4.7.1 the CLI gives J0 57455.85 / 57252.46
+(3.6e-3), |g0| 1768.65 / 1693.06 (4.5e-2) and final J 35889.24 / 35871.25
+(5.0e-4, inside L0_JF_RTOL 1e-3), with 40 / 36 CG lines. That is the
+2026-11-28 measurement again. At `wrf_481` against 4.8.1 the gaps are J0
+4.5e-3, |g0| 7.2e-2 and final J 2.8e-3 (open item A0-J0gap). Both lanes now
+pass `test_l0_tutorial_against_wrfda` and `test_cli_l0_against_wrfda`, and
+the two-loop lanes have loop-2 bounds (4D.6.A1).
 
 ## 4D.6.A5: the boundary at the window's end (WRFDA `var4d_lbc`) (2026-12-09)
 
@@ -1113,3 +1112,147 @@ operator for it. The vector/scalar split of the profile log is verified at 6 lev
 only; for odd level counts it follows the object code (a scalar `log` after the vector
 loop). No QC filters, bias correction or obs errors beyond `ObsError` (H2b, H3). No
 ctest that fails on the oracle (H0b) was needed.
+
+## 4D.6.A1: the window about a full-physics convective forecast (2026-12-08)
+
+**Status: done.** `Window(physics="wrfplus")` now linearises about a
+forecast with the options a convective case runs. The TL/AD runs them as
+WRFDA 4.8.1's `da_tl_model.inc` / `da_ad_model.inc` and WRFPLUS 4.8.1's
+`wrftladj` do. WRFPLUS's TL/AD files are word-identical in 4.7.1 and
+4.8.1.
+
+- **Moist species.** The step carries WRFPLUS's `g_moist` package for the
+  forecast's `mp_physics` (`registry.var:610-630`; Thompson's
+  `thompson_4dvar` is qv, qc, qr, qi, qs and qg). `calc_cq` sums every
+  species past qv, so the window uses `n_mass 3` with the ice folded into
+  one load (`q_load`). `G_PHY_PREP`'s `qtot` sums them all, and
+  `zero_outb` / `zero_outa` loop over n_moist
+  (`module_microphysics_zero_out_tl.F`). The modified Kessler reads qv, qc
+  and qr only. Number concentrations and other scalars are not TL state
+  (as in WRFPLUS); they stay on the trajectory. This changes L0's window
+  (WSM3's qc and qr now enter `calc_cq`, as in WRFPLUS). Rerun on pb CUDA
+  (2026-12-09, `woof var --4dvar`, woof / WRFDA), each lane at its own
+  generation:
+
+  | lane | J0 | \|g0\| | final J | CG lines |
+  |---|---|---|---|---|
+  | 4.8.1 (`l0-481`, wrf_481), loop 1 | 57470.44 / 57214.72 (4.5e-3) | 1765.63 / 1646.63 (7.2e-2) | 35947.84 / 35848.65 (2.8e-3) | 41 / 35 |
+  | 4.7.1 (`l0`, wrf_471), loop 1 | 57455.85 / 57252.46 (3.6e-3) | 1768.65 / 1693.06 (4.5e-2) | 35889.24 / 35871.25 (5.0e-4) | 40 / 36 |
+  | 4.8.1 (`l0x2-481`), loop 2 | 41558.54 / 41181.81 (9.1e-3) | 819.71 / 749.96 (9.3e-2) | 38596.45 / 38436.61 (4.2e-3) | 40 / 35 |
+  | 4.7.1 (`a4-l0x2`), loop 2 | 41630.98 / 41230.20 (9.7e-3) | 817.99 / 762.13 (7.3e-2) | 38597.26 / 38480.77 (3.0e-3) | 40 / 36 |
+
+  The one-loop increments correlate 0.992-0.997 (U, V, T, MU, PH, PSFC)
+  and 0.94 for QVAPOR, and the two-loop ones 0.993-0.997 and 0.93. The
+  final J moved by 1e-6 against the base (35947.80 before this change at
+  wrf_481). `l0x2-481` is a new WRFDA 4.8.1 run (`VER=4.8.1 MAX_EXT_ITS=2
+  run_4dvar.sh l0 l0x2-481`). Loop 2's bounds (L0_LOOP2_* in
+  tests/test_var_4dvar_cli.py) are about twice these numbers. Loop 2
+  inherits loop 1's gap, and 4.8.1's carries A0-J0gap.
+- **`diff_opt 2` / `km_opt 4` on a moist state.** Each species gets its
+  horizontal row into its held source (`g_horizontal_diffusion_2`'s moist
+  loop, `module_diffusion_em_tl.F:4114-4123`). There are no vertical rows
+  under a PBL scheme (`module_first_rk_step_part2_tl.F:683-693`). The qv
+  row reads qv0 as its field and as the density's moisture; the binding
+  passes a copy and sums the two adjoints. Moist `diff_opt 2` without a PBL
+  scheme, or without physics, stays refused, as does `km_opt 3` on a moist
+  state.
+- **Sixth-order diffusion** (`woof/grad/wrfplus/sixth.py`, `diff_6th_opt`
+  1 and 2, `diff_6th_slopeopt`, specified domains, with or without
+  physics). The dry rows run at rk_step 1 into the held tendencies
+  (`module_em.F:880-930`, the step's `dt` and `grid%mut`). The scalar rows
+  run in `rk_scalar_tend` at rk_step 1 with `muts` and `dt/3`
+  (`module_em.F:1421-1434`). The default form is WRF 4.8.1's
+  `sixth_order_diffusion` (`module_big_step_utilities_em.F:6220-6636`):
+  hybrid `c1`/`c2`, map factors and the slope damping. Its TL is the
+  derivative of the forward model. WRFPLUS's `G_`/`A_SIXTH_ORDER_DIFFUSION`
+  (`_tl.F:6968-7208`, `_ad.F:14400-14804`) drop all three and read
+  the memory halo next to the boundary.
+  `WOOF_WRFPLUS_SIXTH_FORM=wrfplus` selects that arithmetic on the interior.
+  - Oracle: `tools/wrfplus_oracle/sixth.F90` with fixture `sixth`, built
+    against WRFPLUS 4.8.1's `libwrflib.a`. The 4.7.1 build writes the same
+    words.
+  - On 8 cases (u, v, w, mass; `diff_6th_opt` 1 and 2; slope on and off),
+    the "wrf" form's NL matches WRF to about 5e-16 and its TL matches
+    finite differences to about 2e-10.
+  - The "wrfplus" form's TL/AD matches WRFPLUS to about 3e-16. The dot
+    product holds to 1e-13 in both forms.
+  - Still refused: the NOAA fork's `diff_6th_form noaa_wrf39`, and
+    periodic domains.
+  - The flux limiter (`flux * (f(i) - f(i-1)) <= 0`) jumps where neighbours
+    are equal. This is true in WRF and in WRFPLUS, so finite differences
+    across a uniform field or a zero species region do not converge.
+- **`zadvect_implicit`.** `wrftladj` has no IEVA, so the swapped view sets
+  `zadvect_implicit 0`. `G_`/`A_W_DAMP` measure the excess from `w_beta`
+  (`_tl.F:3028-3048`), so the view also sets `w_crit_cfl 1`. WRF's NL
+  measures the excess from `w_crit_cfl` (`module_big_step_utilities_em.F:2601-2689`).
+- **Physics without mixing** (`diff_opt 0`) is accepted: the start
+  composite fills the held rows.
+- **Host backend.** `cp.broadcast_to` is now as writeable as CuPy's. A
+  real case's physics could not initialise on the host before.
+  (main had a second definition, writeable only at the source's own
+  shape, which overrode this one; it is removed.) With #1117 the
+  convective case's full-physics forecast stays finite on the host
+  (checked to 4 steps at about 58 s per step on pb). The L0 lane through
+  the CLI on the host backend (4.8.1, pb, `WOOF_HOST_THREADS=8`,
+  2026-12-09) did not finish within the test's 6 h child timeout. Its
+  output shows the forecast and CG iteration 2, at J 52952.05 where CUDA
+  has 51103.88 (3.6% apart). That host/CUDA gap is open and is not
+  investigated here.
+
+Tests:
+
+- `tests/test_grad_wrfplus_sixth.py`: the oracle, dot and FD tests.
+- `tests/test_grad_wrfplus_fullphys_step.py` covers five cases:
+  - Thompson + MYNN + `diff_opt 2` + `diff_6th_opt 2` with slope +
+    `zadvect_implicit`, over one step and two;
+  - WSM3 + YSU + KF with `diff_6th_opt 1`;
+  - sixth-order without physics;
+  - Thompson + YSU + KF with `diff_opt 0`.
+
+  On these it checks the dot product (1e-12), TL against FD, and that the
+  base-only build reproduces the joint build's words.
+- The gate, `tests/test_var_window_fullphys.py` (pb CUDA, 2026-12-10, at
+  `WOOF_VAR4D_GENERATION` wrf_481; wrf_471 passes the same bounds, with
+  a window dot of 1.1e-14, nonlinear J 39.41, 2.871, 2.860 and FD
+  responses 0.30, 0.59):
+
+  | measure | value | bound |
+  |---|---|---|
+  | window dot product (every input, the boundary tables) | 6.5e-15 | 1e-13 |
+  | `WindowModel` dot products | 9e-14, 1e-14 | 1e-12 |
+  | gradient Taylor test | 5-6 digits, ratio 0.999999 | 4 digits, 1e-3 |
+  | loop 1: J0 / final J / iterations | 39.41 / 2.81 / 3 | lower, J0 = J_nl(background) to 1e-12 |
+  | loop 2: J0 / final J / iterations | 2.870 / 2.858 / 10 | lower |
+  | nonlinear J: background, loop 1, loop 2 | 39.41, 2.870, 2.861 | loop 1 < 0.1 x background, loop 2 < loop 1 |
+  | window's own TL vs FD (eps 1e-2, 1e-4, 1e-6) | 5.7e-2, 1.3, 3.4e-6 | min < 1e-5, last < first |
+  | TL error relative to the full-physics forecast's FD response (3 and 6 steps) | 0.30, 0.72 | 0.4, 1.0 |
+
+  The eps 1e-4 point is the flux limiter's jump (above). The last row is
+  the gap between WRFPLUS's simplified physics in the TL (no Thompson, no
+  MYNN) and woof's full physics; it grows with lead time, and the bound
+  only holds the TL to a better prediction than none.
+
+Phase 2 (not started):
+
+- **Nests.** The window is one domain on specified boundaries. A nest
+  needs the parent's TL boundary tables, with `force_feedback`/`feedback`
+  TL/AD between the two windows. WRFDA's 4D-Var analyses one domain, so
+  there is no WRFDA oracle for this.
+- **Binomial checkpointing.** `WindowModel(checkpoint=)` holds every Nth
+  state. A revolve schedule needs `Window.ad` to recompute segments, and
+  memory is measured below.
+
+  One window step at the convective case's size (256 levels, 98x98,
+  Thompson's six species, binary64; `timing.py` on pb, 2026-12-08):
+
+  | | CUDA (A6000) | host (CPU) |
+  |---|---|---|
+  | forward (with the checkpoints) | 1.32 s | 29.4 s |
+  | TL | 2.35 s | 114 s |
+  | AD | 5.15 s | 148 s |
+  | checkpoints per step | 0.32 GB | 0.32 GB |
+
+  The start dictionary is 1.66 GB. The CUDA pool reaches 10.9 GB after the
+  TL and 19.8 GB after the AD; the host run's peak RSS is 15.8 GB. With
+  `checkpoint="all"` a window of N steps holds about 0.32 N GB, so a window
+  over 100 steps at this size needs thinned checkpoints or revolve.

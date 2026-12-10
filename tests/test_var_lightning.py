@@ -731,9 +731,10 @@ def test_l1_4dvar_with_lightning_against_wrfda(tmp_path):
     assert out["dot"]["rel"] < 1e-10
     w, f = out["woof_cg"], out["wrfda_cg"]
     print("woof", w[0], w[-1], "wrfda", f[0], f[-1])
-    assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[0])
-    assert w[0][3] == pytest.approx(f[0][3], rel=L1_G0_RTOL[0])
-    assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[0])
+    # the lightning-patched build is WRFDA 4.8.1's (tools/wrfda_oracle/apply_lightning_patch.sh)
+    assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL["4.8.1"][0])
+    assert w[0][3] == pytest.approx(f[0][3], rel=L1_G0_RTOL["4.8.1"][0])
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL["4.8.1"][0])
     assert abs(len(w) - len(f)) <= L1_ITER_SLACK
     for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
         s = out["increments"]["final"][k]

@@ -412,26 +412,36 @@ def _check_cg(res: dict, loops: int, j0, g0, jf, slack) -> None:
     assert res["increment"]
 
 
-def test_cli_l1_against_wrfda(tmp_path):
+def _cli_lane_dir(lane: str, oracle: str) -> Path:
+    """The lane's run directory for ``oracle`` (``WOOF_WRFDA481_4DVAR_<LANE>_DIR`` /
+    ``WOOF_WRFDA471_4DVAR_<LANE>_DIR``), as test_var_outer4d's lanes; CUDA or the host."""
+    env = f"WOOF_WRFDA{oracle.replace('.', '')}_4DVAR_{lane}_DIR"
+    d = os.environ.get(env)
+    if not d:
+        pytest.skip(f"{env} is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host"):
+        pytest.skip(f"the CLI's {lane} gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND)")
+    return Path(d)
+
+
+def _generation(gen: str) -> tuple:
+    return ("--scheme", f"mu_relax_generation={gen}", "--scheme", f"diffusion_generation={gen}")
+
+
+@pytest.mark.parametrize(("oracle", "generation"), [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471")])
+def test_cli_l1_against_wrfda(tmp_path, oracle, generation):
     """The L1 gate through the door: ``woof var --4dvar --nl-model window`` (the lane's
     adiabatic ``diff_opt 0``, which woof's forecast refuses, runs on the window's own
-    binary64 model, as tests/_var4d_l1.py) on ``WOOF_WRFDA471_4DVAR_L1_DIR`` with the
-    lane's ``max_ext_its`` (1 or 2), to test_l1_two_outer_loops_against_wrfda's tolerances
-    (test_var_outer4d.L1_*).  ``WOOF_VAR4D_GENERATION`` picks the window's generation
-    (default wrf_471, through ``--scheme``)."""
-    d = os.environ.get("WOOF_WRFDA471_4DVAR_L1_DIR")
-    if not d:
-        pytest.skip("WOOF_WRFDA471_4DVAR_L1_DIR is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host"):
-        pytest.skip("the CLI's L1 gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND)")
+    binary64 model, as tests/_var4d_l1.py) on ``WOOF_WRFDA481_4DVAR_L1_DIR``
+    (``WOOF_WRFDA471_4DVAR_L1_DIR``) with the lane's ``max_ext_its`` (1 or 2), to
+    test_l1_two_outer_loops_against_wrfda's tolerances for that oracle
+    (test_var_outer4d.L1_*), the window at ``generation`` (``--scheme``)."""
     from test_var_outer4d import L1_G0_RTOL, L1_INC_CORR, L1_ITER_SLACK, L1_J0_RTOL, L1_JF_RTOL
 
-    gen = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
-    lane = Path(d)
+    lane = _cli_lane_dir("L1", oracle)
     loops = _lane_loops(lane)
-    res = _cli_lane(lane, tmp_path, loops, "--nl-model", "window", "--scheme", f"mu_relax_generation={gen}",
-                    "--scheme", f"diffusion_generation={gen}")
-    _check_cg(res, loops, L1_J0_RTOL, L1_G0_RTOL, L1_JF_RTOL, L1_ITER_SLACK)
+    res = _cli_lane(lane, tmp_path, loops, "--nl-model", "window", *_generation(generation))
+    _check_cg(res, loops, L1_J0_RTOL[oracle], L1_G0_RTOL[oracle], L1_JF_RTOL[oracle], L1_ITER_SLACK)
     for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
         assert res["final"][k]["corr"] > L1_INC_CORR, (k, res["final"][k])
         assert abs(res["final"][k]["rms_ratio"] - 1.0) < 0.01, (k, res["final"][k])
@@ -440,29 +450,38 @@ def test_cli_l1_against_wrfda(tmp_path):
         assert abs(stats["rms_ratio"] - 1.0) < 0.01, (table, stats)
 
 
-def test_cli_l0_against_wrfda(tmp_path):
+@pytest.mark.parametrize(("oracle", "generation"), [("4.8.1", "wrf_481"), ("4.7.1", "wrf_471")])
+def test_cli_l0_against_wrfda(tmp_path, oracle, generation):
     """The L0 gate through the door: ``woof var --4dvar`` with woof's full-physics forecast as
     the nonlinear model and the window (WRFPLUS's simplified physics) as the TL/AD, on
-    ``WOOF_WRFDA471_4DVAR_L0_DIR`` (the tutorial's one loop), to
-    test_l0_tutorial_against_wrfda's tolerances.  Two loops are skipped: loop 2 has no
-    measured tolerances yet, and they wait on the open one-loop final-J drift
-    (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.A4)."""
-    d = os.environ.get("WOOF_WRFDA471_4DVAR_L0_DIR")
-    if not d:
-        pytest.skip("WOOF_WRFDA471_4DVAR_L0_DIR is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host"):
-        pytest.skip("the CLI's L0 gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND)")
+    ``WOOF_WRFDA481_4DVAR_L0_DIR`` (``WOOF_WRFDA471_4DVAR_L0_DIR``), forecast and window at
+    ``generation``.  Loop 1 to test_l0_tutorial_against_wrfda's tolerances for that oracle;
+    a ``max_ext_its 2`` lane (``MAX_EXT_ITS=2 run_4dvar.sh l0``) checks loop 2 to
+    L0_LOOP2_* below and the two-loop analysis's increment."""
     from test_var_outer4d import (L0_G0_RTOL, L0_INC_CORR, L0_INC_RMS, L0_ITER_SLACK, L0_J0_RTOL, L0_JF_RTOL,
                                   L0_QV_CORR)
 
-    lane = Path(d)
+    lane = _cli_lane_dir("L0", oracle)
     loops = _lane_loops(lane)
-    if loops != 1:
-        pytest.skip("the L0 two-loop gate has no loop-2 tolerances yet; they wait on the open L0 final-J "
-                    "drift (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.A4); docs/var.md records it as pending")
-    res = _cli_lane(lane, tmp_path, loops)
-    _check_cg(res, loops, (L0_J0_RTOL,), (L0_G0_RTOL,), (L0_JF_RTOL,), L0_ITER_SLACK)
+    if loops > 2:
+        pytest.skip("the L0 gate has tolerances for one and two outer loops")
+    res = _cli_lane(lane, tmp_path, loops, *_generation(generation))
+    j0, g0, jf = (L0_J0_RTOL[oracle],), (L0_G0_RTOL[oracle],), (L0_JF_RTOL[oracle],)
+    if loops == 2:
+        j0, g0, jf = j0 + (L0_LOOP2_J0_RTOL[oracle],), g0 + (L0_LOOP2_G0_RTOL[oracle],), jf + (L0_LOOP2_JF_RTOL[oracle],)
+    _check_cg(res, loops, j0, g0, jf, L0_ITER_SLACK)
     for k in ("U", "V", "T", "MU", "PH"):
         assert res["final"][k]["corr"] > L0_INC_CORR, (k, res["final"][k])
         assert abs(res["final"][k]["rms_ratio"] - 1.0) < L0_INC_RMS, (k, res["final"][k])
     assert res["final"]["QVAPOR"]["corr"] > L0_QV_CORR, res["final"]["QVAPOR"]
+
+
+#: L0 loop 2 (``max_ext_its 2``; loop 2 starts from woof's own loop-1 analysis, so it
+#: inherits loop 1's gap).  Measured on pb CUDA (2026-12-09, docs/dev/WRFDA-4DVAR-PLAN.md
+#: "4D.6.A1"): against WRFDA 4.7.1 (``a4-l0x2``, wrf_471) loop 2 J0 9.7e-3, |grad J0| 7.3e-2,
+#: final J 3.0e-3, 40 CG lines against 36; against WRFDA 4.8.1 (``l0x2-481``, wrf_481) 9.1e-3,
+#: 9.3e-2, 4.2e-3, 40 against 35.  The two-loop increments correlate 0.993-0.997 (U, V, T, MU,
+#: PH; rms within 2%) and 0.93 for QVAPOR on both.  Each bound is about twice its measurement.
+L0_LOOP2_J0_RTOL = {"4.7.1": 2e-2, "4.8.1": 2e-2}
+L0_LOOP2_G0_RTOL = {"4.7.1": 1.5e-1, "4.8.1": 2e-1}
+L0_LOOP2_JF_RTOL = {"4.7.1": 6e-3, "4.8.1": 8e-3}

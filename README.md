@@ -2320,7 +2320,13 @@ Notes on the 1.1.7 sync:
   (`mkessler`, `sfcdrag`, `ducu`) matches WRFPLUS 4.7.1's NL, TL and AD
   to about 1e-15 in binary64. The step's dot-product and
   finite-difference tests pass on CUDA, Metal and the host. This is what
-  4D-Var's full-physics tutorial lane L0 needs (docs/var.md).
+  4D-Var's full-physics tutorial lane L0 needs (docs/var.md). The window
+  also runs about a convective forecast's full-physics trajectory
+  (4D.6.A1): Thompson's ice species ride in the TL state as WRFPLUS's
+  `g_moist` does, with moist `diff_opt` 2 / `km_opt` 4, sixth-order
+  diffusion (`diff_6th_opt` 1 and 2, `woof.grad.wrfplus.sixth`, WRFPLUS
+  4.8.1's words, identical in 4.7.1) and `zadvect_implicit` (dropped, as
+  in WRFPLUS's TL/AD).
 - **LETKF host solve on every core by default (Linux).** An analysis on host
   arrays (no `solve_namespace`, the dense reference route) now runs its
   chunks on forked worker processes once the work is large (2x10^8

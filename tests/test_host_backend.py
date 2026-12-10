@@ -168,3 +168,27 @@ out["reduction"] = int(rk(cp.arange(100, dtype=cp.int32)))
 ''')
     assert out["elementwise"] == [float(i * i + 1) for i in range(8)], out
     assert out["reduction"] == 4950, out
+
+
+def test_broadcast_to_is_as_writeable_as_cupys(tmp_path):
+    """cp.broadcast_to's view is writeable, as CuPy's is (NumPy's never
+    is): a field made as ascontiguousarray(broadcast_to(x, shape)) takes
+    a later write (initialize_physics' surface fields, then
+    initialize_wrfinput_physics's XLAND)."""
+    out = _run(tmp_path, r'''
+x = cp.asarray(np.ones((3, 4)))
+f = cp.ascontiguousarray(cp.broadcast_to(x, (3, 4)))
+f[...] = 2.0
+out["same"] = float(x.sum())
+b = cp.broadcast_to(cp.arange(4.0), (3, 4))
+out["shape"] = list(b.shape)
+out["row"] = [float(v) for v in cp.ascontiguousarray(b)[2].get()]
+src = cp.arange(4.0)
+e = cp.broadcast_to(src, (3, 4))
+e[0, 1] = 7.0   # a write through the expanded view lands in the shared source
+out["src"] = [float(v) for v in src.get()]
+out["col"] = [float(v) for v in cp.ascontiguousarray(e)[:, 1].get()]
+''')
+    assert out["same"] == 24.0, out
+    assert out["shape"] == [3, 4] and out["row"] == [0.0, 1.0, 2.0, 3.0], out
+    assert out["src"] == [0.0, 7.0, 2.0, 3.0] and out["col"] == [7.0, 7.0, 7.0], out

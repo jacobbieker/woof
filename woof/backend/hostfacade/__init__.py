@@ -362,21 +362,20 @@ def asarray(a, dtype=None, order=None, blocking=False):
 asanyarray = asarray
 
 
+def broadcast_to(array, shape, subok=False):
+    """CuPy's broadcast_to: a view as writeable as its source (NumPy's is
+    always read-only, so a field built as ``ascontiguousarray(
+    broadcast_to(x, x.shape))`` could not be written on the host)."""
+    a = asarray(array)._a
+    v = np.broadcast_to(a, shape)
+    return ndarray._of(np.lib.stride_tricks.as_strided(
+        a, shape=v.shape, strides=v.strides, writeable=bool(a.flags.writeable)))
+
+
 def ascontiguousarray(a, dtype=None):
     a = asarray(a)
     h = np.ascontiguousarray(a._a, dtype=dtype)
     return a if h is a._a else ndarray._of(h)
-
-
-def broadcast_to(array, shape, subok=False):
-    # CuPy's view is writable and shares the input's memory; NumPy's is
-    # read-only even at the input's own shape, so a field built as
-    # ascontiguousarray(broadcast_to(x, x.shape)) could not be written.
-    a = asarray(array)
-    h = np.broadcast_to(a._a, shape)
-    if h.shape == a._a.shape and a._a.flags.writeable:
-        h = a._a.view()
-    return ndarray._of(h)
 
 
 def asfortranarray(a, dtype=None):
