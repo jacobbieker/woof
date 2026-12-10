@@ -132,6 +132,13 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
     if configs.get("config_use_freq_filtered_thickness", False):
         _refuse("config_use_freq_filtered_thickness", True, "the high-frequency thickness filter is not ported",
                 "config_use_freq_filtered_thickness = .false.")
+    for knob, what in (("config_use_highFreqThick_del2", "the high-frequency thickness del2 mixing"),
+                       ("config_use_highFreqThick_restore", "the high-frequency thickness restoring"),
+                       ("config_dzdk_positive", "the tracer advection's positive-dz/dk convention"),
+                       ("config_hmix_scaleWithMesh", "the mesh-density scaling of the mixing coefficients")):
+        if configs.get(knob, False):
+            _refuse(knob, True, f"{what} is not ported (v8.4.2 acts on it; it is not silently ignored here)",
+                    f"{knob} = .false.")
     vmix_v842.check_config(configs, precision)  # CVMix: RKIND 8 only, its unported options by name
     if configs.get("mesh:on_a_sphere", False) and precision == "r8" and not rkind.trig64():
         _refuse("on_a_sphere", True, rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
