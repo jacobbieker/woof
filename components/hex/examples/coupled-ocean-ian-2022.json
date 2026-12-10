@@ -1,0 +1,17 @@
+{
+  "case": "coupled-ocean-ian-2022",
+  "description": "Five-day September 2022 Atlantic hurricane period (Ian) on the x1.40962 120 km globe, 55 atmospheric levels; the experiment identity for tools/run_coupled_ocean_case.py (docs/coupled-ocean-work.md). Arms: prescribed SST and PWP columns.",
+  "mesh": "x1.40962",
+  "grid_file": "x1.40962.grid.nc",
+  "static_file": "x1.40962.static.nc",
+  "init_file": "x1.40962.init.nc",
+  "initialization": "GFS 2022-09-24 00Z analysis",
+  "start_time": "2022-09-24_00:00:00",
+  "hours": 120,
+  "dt_seconds": 720,
+  "history_every_minutes": 180,
+  "pwp_options": {"levels": 40, "layer_m": 5.0},
+  "ice_owner": "hex",
+  "checkpoint_at_end": false,
+  "run_cap_bytes": 20000000000
+}
