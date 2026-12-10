@@ -188,25 +188,27 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
     (`H' M'`).
   `--radiance-scene` (3D-Var's) is refused with FGAT and `--4dvar`.
 
-  Checked against WRFDA 4.7.1 FGAT with a synthetic SEVIRI-like
-  clear-sky scene (`tests/test_var_fgat_radiance_wrfda.py`;
+  Checked against WRFDA 4.8.1 FGAT (the gate of record) and 4.7.1 FGAT
+  with a synthetic SEVIRI-like clear-sky scene
+  (`tests/test_var_fgat_radiance_wrfda.py`;
   `tools/wrfda_oracle/seviri_scene.py`, `run_fgat.sh` with `SEVIRI=dir`;
-  `WOOF_WRFDA471_FGAT_RAD_DIR`, `WOOF_WRFDA471_FGAT_RADBC_DIR`). WRFDA
-  4.7.1 links CRTM 2.3.0, so `H(x_b)` and the K-matrix are replayed from
+  `WOOF_WRFDA481_FGAT_RAD_DIR`, `WOOF_WRFDA481_FGAT_RADBC_DIR`, or the
+  `WOOF_WRFDA471_*` pair). WRFDA links CRTM 2.3.0, so `H(x_b)` and the K-matrix are replayed from
   WRFDA's dump; the binning, screens, thinning, columns, QC, VarBC and
   minimisation are woof's. Per slot the pixel counts and order equal
   WRFDA's, and so do the surface types, QC flags and errors; the columns
   agree to 4e-13 relative and the innovations to 6e-14 K. `J0` and the
-  final `J` agree to 2e-15 relative after the same 32 iterations, with and
+  final `J` agree to 2e-15 relative with the same 33 log lines, with and
   without VarBC, and the increments to max|d|/rms 8.4e-5. With
   `VarBCSettings(jp_form="wrfda_exact")`, `VARBC.out` agrees to its 3
-  decimals. The radiance routines are the same file in 4.7.1 and 4.8.1.
+  decimals, on both versions.
   4D-Var with the scene and VarBC on lane L1 (`run_4dvar.sh l1` with
-  `SEVIRI`; `WOOF_WRFDA471_4DVAR_RAD_DIR`, CUDA): both sides use 12,048
-  values, and the QC counts per channel are equal. `J0` agrees to 2.1e-4
-  and the final `J` to 6.8e-4, with the same 36 log lines. The increments
-  correlate at >= 0.99987. These are L1's tolerances, because woof runs its
-  own trajectory.
+  `SEVIRI`; `WOOF_WRFDA481_4DVAR_RAD_DIR` or `WOOF_WRFDA471_4DVAR_RAD_DIR`,
+  CUDA): against 4.8.1 `J0` agrees to 2.0e-4 and the final `J` to 8.8e-4,
+  with the same 36 log lines, and the increments correlate at >= 0.9995;
+  against 4.7.1, 2.1e-4 and 6.8e-4, >= 0.99987, with 12,048 values used
+  on both sides. These are L1's tolerances, because woof runs its own
+  trajectory. Radiances with `jcdfi` are refused (not checked).
 
 Checked against WRFDA 4.8.1 FGAT, the gate of record, and WRFDA 4.7.1 FGAT
 (`tests/test_var_fgat.py`; `tools/wrfda_oracle/run_fgat.sh` with `VER=4.8.1`

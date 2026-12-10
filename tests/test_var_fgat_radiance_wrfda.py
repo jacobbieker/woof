@@ -62,9 +62,9 @@ WINDOW = ("2008-02-05_12:00:00", "2008-02-05_18:00:00")
 ANALYSIS = "2008-02-05_15:00:00"
 _CG = re.compile(r"^\s*minimize_cg\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)")
 
-#: Tolerances.  Measured on pb (2026-12-08, WRFDA 4.7.1; every radiance, VarBC and minimisation
-#: routine these lanes run is the same file in 4.8.1): columns 8.8e-15 (t), 4.1e-13 (q), 3.0e-14 (p) relative; inv 5.7e-14 K;
-#: predictors 2.5e-13; J0 5e-16 and final J 1.5e-15 relative, 32 iterations on both sides;
+#: Tolerances.  Measured on pb (2026-12-08/10, WRFDA 4.8.1 and 4.7.1, the same to the digits
+#: shown; every radiance, VarBC and minimisation routine is the same file in both): columns 8.8e-15 (t), 4.1e-13 (q), 3.0e-14 (p) relative; inv 5.7e-14 K;
+#: predictors 2.5e-13; J0 5e-16 and final J 1.5e-15 relative, 33 log lines on both sides;
 #: increments max|d|/rms <= 8.4e-5 (PSFC), corr >= 0.9999999987; VARBC.out to its 3 decimals.
 #: J and the increments are GV5's tolerances (tests/test_var_fgat.py).
 TOL = {"profile_rtol": 1e-12, "inv_atol": 1e-12, "pred_rtol": 1e-11, "param_rtol": 1e-8, "j0_rtol": 1e-13,
@@ -308,8 +308,8 @@ def test_4dvar_l1_with_radiances_against_wrfda(tmp_path, version):
           f"{len(w)} vs {len(f)} lines; radiances used {out['radiance_used']}; "
           f"increments {json.dumps({k: round(v['corr'], 6) for k, v in out['increments']['final'].items()})}")
     assert out["radiance_used"] and out["dot"]["rel"] < 1e-10
-    assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[0])
-    assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[0])
+    assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[version][0])
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[version][0])
     assert abs(len(w) - len(f)) <= L1_ITER_SLACK
     for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
         fields = out["increments"]["final"][k]

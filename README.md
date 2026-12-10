@@ -2420,7 +2420,7 @@ Notes on the 1.1.7 sync:
   FGAT and 4D-Var take satellite radiances per time slot
   (`--fgat-radiance-scene`), binned, thinned and quality-controlled per
   slot with one VarBC over the window, as WRFDA does. On a synthetic
-  SEVIRI-like scene, FGAT matches WRFDA 4.7.1's per-slot innovations and
+  SEVIRI-like scene, FGAT matches WRFDA 4.8.1's (and 4.7.1's) per-slot innovations and
   QC, and its initial and final cost to 2e-15 (the CRTM is replayed from
   WRFDA's dump). 4D-Var with radiances runs one outer loop
   (`max_ext_its = 1`); more loops are refused.
