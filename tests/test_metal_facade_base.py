@@ -96,3 +96,8 @@ def test_pinned_memory_stages_a_device_array_through_the_host(cp):
     b = cp.empty_like(a)
     b.set(host)
     assert (b.get() == np.arange(12.0).reshape(3, 4)).all()
+    # the bytes go through the C buffer protocol (an ndarray), not a Python-level __buffer__, which 3.11 ignores
+    assert isinstance(pm, np.ndarray) and len(pm) == pm.size == a.nbytes and int(pm) == pm.ptr == host.ctypes.data
+    staged = np.ndarray((3, 4), dtype=np.float64, buffer=cp.cuda.alloc_pinned_memory(a.nbytes))
+    a.get(out=staged)
+    assert (staged == host).all() and memoryview(pm).nbytes == a.nbytes

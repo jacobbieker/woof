@@ -582,28 +582,40 @@ def get_default_pinned_memory_pool():
     return _PINNED
 
 
-class PinnedMemoryPointer:
+class PinnedMemoryPointer(np.ndarray):
     """``cupy.cuda.alloc_pinned_memory``'s result: a hostAlloc block (so
     ``pointerGetAttributes`` reports page-locked host memory, as CuPy's
-    pinned pool's blocks are), exported through the buffer protocol."""
+    pinned pool's blocks are), exported through the buffer protocol.
 
-    def __init__(self, nbytes):
+    A one-dimensional uint8 host array over the block, so the buffer protocol
+    holds on every supported Python: a Python-level ``__buffer__`` is read
+    from 3.12 only, and ``np.frombuffer(p)`` / ``np.ndarray(buffer=p)`` on
+    3.11 would refuse it.  ``ptr``, ``size`` (bytes), ``len`` and ``int`` are
+    CuPy's."""
+
+    def __new__(cls, nbytes):
         import weakref
-        self.ptr = _host_alloc(max(int(nbytes), 1))
-        self.size = int(nbytes)
-        self._host = _HOST_BLOCKS[self.ptr][0][:self.size]
+        ptr = _host_alloc(max(int(nbytes), 1))
+        host, st = _HOST_BLOCKS[ptr]
+        self = host[:int(nbytes)].view(cls)
+        self.ptr = ptr
         # freed when the last holder of its bytes goes: an array made with
-        # np.frombuffer(this) holds the view, as CuPy's holds the memory
-        weakref.finalize(self._host, _free_host, self.ptr, _HOST_BLOCKS[self.ptr][1])
+        # np.frombuffer(this) holds this object, as CuPy's holds the memory
+        weakref.finalize(self, _free_host, ptr, st)
+        return self
 
-    def __buffer__(self, flags):
-        return memoryview(self._host)
-
-    def __len__(self):
-        return self.size
+    def __array_finalize__(self, obj):
+        if obj is not None and not hasattr(self, "ptr"):
+            self.ptr = int(self.ctypes.data)     # a view: its own first byte
 
     def __int__(self):
-        return self.ptr
+        return int(self.ptr)
+
+    def __bool__(self):
+        return True
+
+    def __reduce__(self):
+        raise TypeError("a page-locked host block cannot be pickled")
 
 
 class PinnedMemory(PinnedMemoryPointer):
@@ -613,8 +625,8 @@ class PinnedMemory(PinnedMemoryPointer):
     The regional adjoint's host checkpoints (``woof.ad.regional.cases``'
     ``_PinnedSlab``) stage the model state through one."""
 
-    def __init__(self, size, flags=0):
-        super().__init__(size)
+    def __new__(cls, size, flags=0):
+        return super().__new__(cls, size)
 
 
 def alloc(size):
