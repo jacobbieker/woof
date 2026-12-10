@@ -28,6 +28,19 @@ releases and is kept as upstream wrote it.
 - MPAS-JEDI 4.0.1 CPU oracle (`tools/mpasjedi_oracle`): all 61 `mpasjedi_*` ctests pass (was 39). Two documented
   source patches (`patches/`, applied by `build.sh`): BUMP registry no longer runs the fckit finalizer at teardown,
   and ESMF is initialised once per process.
+- MPAS-Ocean inventory and pin manifest (plan item P0). `woof hex ocean
+  options` reads a status column (G/U/P/M/E) from the v8.4.2 inventory (248
+  options: 169 G, 2 U, 12 P, 65 M) and, with `--lane e3sm`, the new E3SM
+  v3.2.0 inventory (389 options: 214 E3SM-only; the plan's 388 missed
+  `configure_cvmix_kpp_minimum_OBL_under_sea_ice`). `woof hex ocean status`
+  reports the counts. `data/source-diff-v842-e3sm.json` lists every source
+  file and routine of the two trees as identical, comments-only, different or
+  one-sided (`tools/mpas_ocean_source_diff.py`), so the lanes can share
+  kernels. Correct mode refuses `config_use_cvmix_tidal_mixing` and
+  `config_use_cvmix_double_diffusion` by name (v8.4.2 only initialises them);
+  exact mode keeps the no-op. Also refused by name: the high-frequency
+  thickness options, `config_dzdk_positive`, `config_hmix_scaleWithMesh`, and
+  non-default `config_cvmix_prandtl_number` / `config_cvmix_kpp_stop_OBL_search`.
 - 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
   - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
     recursive clone of tag v4.8.1. The release tarball lacks the physics

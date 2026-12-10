@@ -82,23 +82,42 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="the MPAS-Model reference checkout")
     parser.add_argument("--core", required=True, help="the core directory, e.g. core_seaice")
+    parser.add_argument("--registry", type=Path, default=None,
+                        help="the Registry.xml, when it is not <source>/src/<core>/Registry.xml (E3SM: "
+                             "<checkout>/components/mpas-ocean/src/Registry.xml)")
+    parser.add_argument("--registry-label", default=None, help="the Registry's path as the receipt records it")
+    parser.add_argument("--ocean-status", choices=("v842", "e3sm"), default=None,
+                        help="add the status column (G/U/P/M/E) of the MPAS-Ocean lane (tools/mpas_ocean_option_status.py)")
+    parser.add_argument("--v842-registry", type=Path, default=None,
+                        help="with --ocean-status e3sm: the v8.4.2 Registry.xml whose names the lanes share")
+    parser.add_argument("--lane", default=None, help="the lane's name recorded in the receipt, e.g. e3sm-v3.2.0")
     parser.add_argument("--pin", required=True, help="the oracle commit (the v8.4.2 SHA)")
     parser.add_argument("--out", type=Path, required=True, help="where to write the inventory JSON")
     parser.add_argument("--fields-out", type=Path, help="where to write the field inventory JSON (optional)")
     args = parser.parse_args(argv)
 
-    registry = args.source / "src" / args.core / "Registry.xml"
+    registry = args.registry or args.source / "src" / args.core / "Registry.xml"
     if not registry.is_file():
         print(f"mpas_coupled_options: no Registry.xml at {registry}", file=sys.stderr)
         return 2
 
     options = parse_options(registry)
+    if args.ocean_status:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import mpas_ocean_option_status as status
+
+        shared = {o["name"] for o in parse_options(args.v842_registry)} if args.v842_registry else set()
+        for option in options:
+            option["status"], option["note"] = (
+                status.v842_status(option["name"]) if args.ocean_status == "v842"
+                else status.e3sm_status(option["name"], shared))
     inventory = {
         "schema": "gpuwm-hex.mpas-core-options/v1",
         "core": args.core,
+        **({"lane": args.lane} if args.lane else {}),
         "pin": args.pin,
         "registry": {
-            "path": f"src/{args.core}/Registry.xml",
+            "path": args.registry_label or f"src/{args.core}/Registry.xml",
             "sha256": sha256_of(registry),
         },
         "option_count": len(options),

@@ -10,6 +10,8 @@ _ROW = {
     "name": "ocean",
     "module": "woof.hex.mpas_ocean",
     "attr": "registry-options.json",
+    # the E3SM v3.2.0 lane's inventory (Lane B); `woof hex ocean options --lane e3sm`
+    "lanes": {"e3sm": "registry-options-e3sm.json"},
     "verify": "woof.hex.mpas_ocean.verify:verify",
 }
 

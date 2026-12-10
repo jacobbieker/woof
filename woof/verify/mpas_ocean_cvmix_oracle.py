@@ -112,7 +112,9 @@ CASES = (
           config_use_rich_diff=True, config_compute_active_tracer_budgets=True)),
     ("kpp_halos", 20261313, 48, 20, dict(KPP, config_cvmix_kpp_nonlocal_with_implicit_mix=True, _halos=True)),
     ("kpp_tidal_ddiff_flags", 20261314, 32, 12,
-     dict(KPP, config_use_cvmix_tidal_mixing=True, config_use_cvmix_double_diffusion=True)),
+     # exact mode keeps the upstream no-op (correct mode refuses the flags; decision D10)
+     dict(KPP, config_use_cvmix_tidal_mixing=True, config_use_cvmix_double_diffusion=True,
+          config_physics_mode="exact")),
     ("kpp_only_cubic", 20261315, 40, 30,
      {"config_use_cvmix_kpp": True, "config_cvmix_kpp_interpolationOMLType": "cubic",
       "config_cvmix_num_ri_smooth_loops": 5}),

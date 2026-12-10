@@ -64,6 +64,7 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 
 from .tend_v842 import COMPILE_OPTIONS, _precision_of, launch_options
@@ -128,8 +129,29 @@ def _refuse(knob: str, value, reason: str, declaration: str) -> None:
     raise ConfigurationRefusal(knob=knob, value=value, reason=reason, declaration=declaration)
 
 
+#: CVMix options v8.4.2 only initialises (mpas_ocn_vmix_cvmix.F:958-970 hold "put tidal mixing /
+#: double diffusion here" placeholders): on, they change nothing. Exact mode keeps that word for
+#: word; correct mode (the default) refuses them by name (decision D10 of the MPAS-Ocean plan).
+NO_OP_OPTIONS = {
+    "config_use_cvmix_tidal_mixing": "CVMix tidal mixing",
+    "config_use_cvmix_double_diffusion": "CVMix double diffusion",
+}
+
+
+def check_no_op_options(configs: dict) -> None:
+    """Correct mode refuses an option v8.4.2 accepts and ignores; exact mode keeps the no-op."""
+    for knob, what in NO_OP_OPTIONS.items():
+        if configs.get(knob, False) and quirk_corrections.all_on(configs):
+            _refuse(knob, True,
+                    f"{what} is only initialised in MPAS-Ocean v8.4.2 (mpas_ocn_vmix_cvmix.F holds a placeholder), "
+                    "so turning it on changes nothing; the run would silently lack the mixing it asked for. "
+                    "Exact mode (config_physics_mode = 'exact') keeps the upstream no-op",
+                    f"{knob} = .false., or config_physics_mode = 'exact'")
+
+
 def check_config(configs: dict, precision: str | None = None) -> None:
     """Refuse, by name, the CVMix options this port does not carry (``config_use_cvmix`` on)."""
+    check_no_op_options(configs)
     if configs.get("config_use_cvmix_kpp", False) and not configs.get("config_use_cvmix", False):
         _refuse("config_use_cvmix_kpp", True,
                 "config_use_cvmix_kpp is on with config_use_cvmix off: MPAS-Ocean v8.4.2 silently ignores the KPP "
@@ -143,6 +165,11 @@ def check_config(configs: dict, precision: str | None = None) -> None:
                 "CVMix at RKIND 4: mpas_ocn_vmix_cvmix.F does not compile in MPAS's single-precision build "
                 "(CVMix is real(8) throughout), so there is no v8.4.2 behaviour to hold it to",
                 "config_use_cvmix = .false. at RKIND 4, or run RKIND 8 (float64 arrays)")
+    for knob, default in (("config_cvmix_prandtl_number", 1.0), ("config_cvmix_kpp_stop_OBL_search", 100.0)):
+        if float(configs.get(knob, default)) != default:
+            _refuse(knob, configs[knob],
+                    f"the port's CVMix takes the Registry default ({default}) and does not read this option",
+                    f"{knob} = {default}")
     if configs.get("config_use_cvmix_shear", False):
         scheme = configs.get("config_cvmix_shear_mixing_scheme", "PP")
         if scheme not in SHEAR_SCHEMES:

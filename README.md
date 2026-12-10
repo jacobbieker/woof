@@ -689,7 +689,15 @@ Notes on the 1.1.7 sync:
     implicit solve; transcribed
     under CVMix's Apache-2.0 grant, with the two v0.84-only options
     (`config_cvmix_kpp_EkmanOBL`, `config_cvmix_kpp_use_enhanced_diff =
-    .false.`) refused by name. Three v8.4.2 quirks keep
+    .false.`) refused by name. `woof hex ocean options` lists the v8.4.2
+    inventory (248 options) and, with `--lane e3sm`, E3SM v3.2.0's (389), each
+    with a status (G ported and gated, U ungated, P partial, M missing, E
+    E3SM only; `--status` filters), and `data/source-diff-v842-e3sm.json`
+    marks the routines the two trees share byte for byte. CVMix tidal mixing
+    and double diffusion, which v8.4.2 only initialises, are refused by name in
+    correct mode and stay the no-op in exact mode; the high-frequency thickness
+    options, `config_dzdk_positive` and `config_hmix_scaleWithMesh` are refused
+    by name. Three v8.4.2 quirks keep
     their words by default and have corrected opt-ins, each tested on its
     own: the ISOMIP freezing point taken at the boundary layer's salinity
     rather than its temperature
