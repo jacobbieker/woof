@@ -378,17 +378,6 @@ def ascontiguousarray(a, dtype=None):
     return a if h is a._a else ndarray._of(h)
 
 
-def broadcast_to(array, shape, subok=False):
-    # CuPy's view is writable and shares the input's memory; NumPy's is
-    # read-only even at the input's own shape, so a field built as
-    # ascontiguousarray(broadcast_to(x, x.shape)) could not be written.
-    a = asarray(array)
-    h = np.broadcast_to(a._a, shape)
-    if h.shape == a._a.shape and a._a.flags.writeable:
-        h = a._a.view()
-    return ndarray._of(h)
-
-
 def asfortranarray(a, dtype=None):
     a = asarray(a)
     h = np.asfortranarray(a._a, dtype=dtype)

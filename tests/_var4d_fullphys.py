@@ -44,7 +44,7 @@ import cupy as cp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tests._var4d_l0_case import _first_interval, forecast, prepare_case, xland_of  # noqa: E402
+from tests._var4d_l0_case import GENERATION, _first_interval, forecast, prepare_case, xland_of  # noqa: E402
 from woof.da.var import transfer4d as t4  # noqa: E402
 from woof.da.var import window4d as w4  # noqa: E402
 from woof.da.var.cost import VarCost, check_gradient  # noqa: E402
@@ -92,7 +92,8 @@ class Forecast:
         from woof.wrfinput_door import resolve_wrfinput_run
         from woof.wrfinput_forecast import prepare_wrf_run
 
-        run = resolve_wrfinput_run(Path(case_dir))
+        run = resolve_wrfinput_run(Path(case_dir), scheme_selectors={"mu_relax_generation": GENERATION,
+                                                                       "diffusion_generation": GENERATION})
         self.inputs = prepare_wrf_run(run, Path(work), run_seconds=21600)
         self.cfg = self.inputs.experiment.root.run
         self.wstate = restore_domain_state(self.inputs.domains[0].restored, self.cfg)
@@ -282,8 +283,11 @@ def main(lane: Path, work: Path) -> dict:
                                                      "t_2": w4.from_window(dt)}, NSLOTS)]
     eps = 1e-2
     pert = fc.run(eps * dt)
-    fd_full = [float(np.linalg.norm((theta(pert, n) - theta(background, n)) / eps - tl[n].ravel())
-                     / np.linalg.norm(tl[n])) for n in range(1, NSLOTS)]
+    # relative to the full-physics response itself: below 1 is a better
+    # prediction than none (zero)
+    fd = [(theta(pert, n) - theta(background, n)) / eps for n in range(1, NSLOTS)]
+    fd_full = [float(np.linalg.norm(fd[n - 1] - tl[n].ravel()) / np.linalg.norm(fd[n - 1]))
+               for n in range(1, NSLOTS)]
     x0 = {n: background[0][n] for n in win.inputs}
     dx = {n: cp.zeros_like(x0[n]) for n in win.inputs}
     dx["thp"] = cp.asarray(dt)

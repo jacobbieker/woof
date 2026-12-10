@@ -183,6 +183,12 @@ out["same"] = float(x.sum())
 b = cp.broadcast_to(cp.arange(4.0), (3, 4))
 out["shape"] = list(b.shape)
 out["row"] = [float(v) for v in cp.ascontiguousarray(b)[2].get()]
+src = cp.arange(4.0)
+e = cp.broadcast_to(src, (3, 4))
+e[0, 1] = 7.0   # a write through the expanded view lands in the shared source
+out["src"] = [float(v) for v in src.get()]
+out["col"] = [float(v) for v in cp.ascontiguousarray(e)[:, 1].get()]
 ''')
     assert out["same"] == 24.0, out
     assert out["shape"] == [3, 4] and out["row"] == [0.0, 1.0, 2.0, 3.0], out
+    assert out["src"] == [0.0, 7.0, 2.0, 3.0] and out["col"] == [7.0, 7.0, 7.0], out

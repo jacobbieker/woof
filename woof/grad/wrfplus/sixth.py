@@ -215,6 +215,15 @@ def _slope(xp, geom, tr, ks, sj, si, axis):
     return xp.where(sd0 > 0, sd0, 0 * sd0), xp.where(sd1 > 0, sd1, 0 * sd1)
 
 
+def _paired(f, ks, sj, si, axis, side):
+    """WRF's face difference in its own pairing and order (dflux_p0 / _p1,
+    ``module_big_step_utilities_em.F`` sixth_order_diffusion; kernels/diff6.cu):
+    the opt-2 limiter reads its sign, so an exactly zero face stays zero."""
+    def a(d):
+        return _at(f, ks, sj, si, axis, d + side)
+    return 10.0 * (a(0) - a(-1)) - 5.0 * (a(1) - a(-2)) + (a(2) - a(-3))
+
+
 def _base(xp, geom, tr):
     """The row's base pieces per axis: (fac, sd0, sd1, m0, m1, D0, D1,
     keep0, keep1) with D masked by the opt-2 limiter (keep None at opt 1)."""
@@ -234,8 +243,9 @@ def _base(xp, geom, tr):
         d1 = _stencil(f, ks, sj, si, axis, _D1)
         k0 = k1 = None
         if geom.opt == 2:
-            k0 = d0 * (_at(f, ks, sj, si, axis, 0) - _at(f, ks, sj, si, axis, -1)) > 0
-            k1 = d1 * (_at(f, ks, sj, si, axis, 1) - _at(f, ks, sj, si, axis, 0)) > 0
+            p0, p1 = _paired(f, ks, sj, si, axis, 0), _paired(f, ks, sj, si, axis, 1)
+            k0 = p0 * (_at(f, ks, sj, si, axis, 0) - _at(f, ks, sj, si, axis, -1)) > 0
+            k1 = p1 * (_at(f, ks, sj, si, axis, 1) - _at(f, ks, sj, si, axis, 0)) > 0
             d0 = xp.where(k0, d0, 0 * d0)
             d1 = xp.where(k1, d1, 0 * d1)
         t0, t1 = _mass_terms(geom, axis)
