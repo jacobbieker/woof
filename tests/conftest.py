@@ -25,6 +25,11 @@ marker, and reading the source cannot itself trigger an import.
 import ast
 import functools
 import os
+
+if os.environ.get("WOOF_BACKEND", "").strip().lower() == "host":
+    # The host lane (P0b) needs woof's ``import cupy`` facade installed before anything imports the
+    # real CuPy (zarr does, on a host that has it), so woof is the first import of the run.
+    import woof  # noqa: F401
 import pathlib
 import re
 import sys
