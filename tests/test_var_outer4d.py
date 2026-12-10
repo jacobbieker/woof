@@ -869,20 +869,19 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     assert fields["QVAPOR"]["corr"] > L0_QV_CORR, fields["QVAPOR"]
 
 
-#: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), from the
-#: pb run docs/var.md records (2026-11-28): J0 3.6e-3, |grad J0| 4.5e-2, final J 4.5e-4;
-#: 40 iterations against WRFDA's 35; increments correlate 0.992-0.997 (U, V, T, MU, PH;
-#: rms within 2.6%) and 0.941 for QVAPOR; the window's dot product 1.2e-15.  Each bound
-#: is about twice its measurement.  Against WRFDA 4.8.1 + WRFPLUS 4.8.1 at wrf_481
-#: (2026-12-08): J0 4.5e-3, |grad J0| 7.2e-2, final J 2.8e-3; 40 iterations against 34;
-#: increments correlate 0.992-0.997 (rms within 2.6%) and 0.943 for QVAPOR; dot 3.0e-15.
-#: The increments agree as closely as at 4.7.1; the final J carries the larger J0 gap
-#: (woof's full-physics slots against WRF 4.8.1's).  The 4.8.1 bounds are wide because
-#: that J0 gap is not root-caused: open item A0-J0gap (docs/dev/WRFDA-4DVAR-PLAN.md,
-#: 4D.6.A0).  Tighten them when it is.
-L0_J0_RTOL = {"4.7.1": 1e-2, "4.8.1": 1e-2}
+#: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), measured on
+#: pb CUDA after A0-J0gap (2026-12-10, docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap": WSM3's cold
+#: cloud re-phased in the radiation as WRF does).  Against WRFDA 4.8.1 at wrf_481: J0
+#: 3.9e-4, |grad J0| 8.6e-2, final J 3.2e-4, 41 iterations against 35.  Against WRFDA 4.7.1
+#: at wrf_471: J0 4.8e-4, |grad J0| 5.3e-2, final J 2.2e-3, 41 against 36.  Increments
+#: correlate 0.9986-0.9993 (U, V, T, MU, PH; rms within 1.1%) and 0.956 for QVAPOR; dot
+#: 3e-15.  The |grad J0| gap is the TL/AD's (WRFPLUS's simplified physics), not the slots'.
+#: The final J now carries the iteration-count difference, not the J0 gap: woof's extra CG
+#: iterations take 4.7.1's J below WRFDA's (at WRFDA's last iteration, 1.5e-3).  Each bound
+#: is about twice its measurement.
+L0_J0_RTOL = {"4.7.1": 1e-3, "4.8.1": 1e-3}
 L0_G0_RTOL = {"4.7.1": 1e-1, "4.8.1": 1.5e-1}
-L0_JF_RTOL = {"4.7.1": 1e-3, "4.8.1": 6e-3}
+L0_JF_RTOL = {"4.7.1": 5e-3, "4.8.1": 1e-3}
 L0_ITER_SLACK = 10
 L0_INC_CORR = 0.985
 L0_INC_RMS = 0.05
