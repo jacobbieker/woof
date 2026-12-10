@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --4dvar` with the forecast runs on a Metal Mac (plan item 4D.6.M4 step 1): the door reruns the
+  command in a host-backend child process (CPU binary64 forecast, window and minimisation) instead of refusing.
+  The host facade now reads free memory on macOS (`vm_stat`), so a domain state is admitted there. The CLI's L0
+  and L1 WRFDA gates accept `WOOF_TEST_VAR4D_BACKEND=mlx`.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at

@@ -232,7 +232,27 @@ def test_forecast_plan_and_its_refusals(tmp_path, capsys, monkeypatch):
     assert "run with GPUWM_WRF_EXACT=1" in capsys.readouterr().err
     monkeypatch.setattr(backend, "active", lambda: "mlx")
     assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", first=fgs[0])) == 2
-    assert "Metal has no binary64" in capsys.readouterr().err
+    assert "run with GPUWM_WRF_EXACT=1" in capsys.readouterr().err   # checked before the rerun
+    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", True)
+    # Metal (4D.6.M4 step 1): the whole command reruns in a host-backend child, its status this one's
+    import subprocess
+    import sys
+    import types
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, env: calls.append((argv, env)) or types.SimpleNamespace(
+        returncode=7))
+    argv = _forecast_argv(tmp_path, obs, "--var4d-bin", "3600", first=fgs[0])
+    assert main(argv) == 7
+    assert "rerunning this command in a host-backend child" in capsys.readouterr().out
+    assert len(calls) == 1 and calls[0][0] == [sys.executable, "-m", "woof", *argv]
+    assert calls[0][1]["WOOF_BACKEND"] == "host"
+    kw, _ = _var4d_kwargs(build_parser().parse_args(argv))
+    assert kw["_forecast"]["host_child"]
+    from woof.var_cli import main as var_main
+    assert var_main(build_parser().parse_args(argv)) == 2   # no command line to rerun
+    assert "called without one" in capsys.readouterr().err
+    assert len(calls) == 1
     assert not (tmp_path / "out").exists()
 
 
@@ -377,6 +397,8 @@ def _cli_lane(lane: Path, tmp_path: Path, loops: int, *extra) -> dict:
     out.mkdir(parents=True)
     done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=6 * 3600)
     assert done.returncode == 0, done.stderr[-4000:]
+    if backend == "mlx":   # the binary64 window in a host-backend child (plan 4D.6.M4 step 1)
+        assert "rerunning this command in a host-backend child" in done.stdout
     fg = read_first_guess(lane / "fg")
     manifest = json.loads((out / "bundle" / "manifest.json").read_text())
     res = {"woof_cg": cg_lines((out / "cg.log").read_text().splitlines()),
@@ -414,13 +436,14 @@ def _check_cg(res: dict, loops: int, j0, g0, jf, slack) -> None:
 
 def _cli_lane_dir(lane: str, oracle: str) -> Path:
     """The lane's run directory for ``oracle`` (``WOOF_WRFDA481_4DVAR_<LANE>_DIR`` /
-    ``WOOF_WRFDA471_4DVAR_<LANE>_DIR``), as test_var_outer4d's lanes; CUDA or the host."""
+    ``WOOF_WRFDA471_4DVAR_<LANE>_DIR``), as test_var_outer4d's lanes; CUDA, the host, or Metal
+    (``mlx``: the door reruns the command in a host-backend child, plan 4D.6.M4 step 1)."""
     env = f"WOOF_WRFDA{oracle.replace('.', '')}_4DVAR_{lane}_DIR"
     d = os.environ.get(env)
     if not d:
         pytest.skip(f"{env} is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host"):
-        pytest.skip(f"the CLI's {lane} gate runs on CUDA or the host backend (WOOF_TEST_VAR4D_BACKEND)")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host", "mlx"):
+        pytest.skip(f"the CLI's {lane} gate runs on CUDA, the host or Metal (WOOF_TEST_VAR4D_BACKEND)")
     return Path(d)
 
 

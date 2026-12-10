@@ -148,7 +148,8 @@ def register_cli(subparsers):
     v.add_argument("--tl", choices=("window", "identity"), default="window",
                    help="the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about "
                         "the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, "
-                        "FGAT-like).  window runs on the host or CUDA backend, not Metal")
+                        "FGAT-like).  On Metal the run with the forecast reruns in a host-backend child process (CPU "
+                        "binary64)")
     v.add_argument("--trajectory", choices=("forecast", "fgat"), default=None,
                    help="loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the "
                         "--fgat-first-guess files (default with them); later loops always rerun the forecast")
@@ -280,6 +281,12 @@ def main(args) -> int:
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
+    if (var4d_kw.get("_forecast") or {}).get("host_child"):
+        try:
+            return _rerun_on_host(args, write)
+        except ValueError as exc:
+            print(f"var: {exc}", file=sys.stderr)
+            return 2
     rad_kw.update(hyb_kw)
     rad_kw.update(fgat_kw)
     rad_kw.update(var4d_kw)
@@ -613,12 +620,29 @@ def _schemes(items) -> dict:
     return out
 
 
-def _refuse_metal(what: str) -> None:
+def _on_metal() -> bool:
     from woof import backend
 
-    if backend.active() == "mlx":
-        raise ValueError(f"--4dvar {what} on Metal: the 4D-Var window and its trajectory are binary64 and Metal "
-                         "has no binary64; run on the host (WOOF_BACKEND=host) or CUDA backend")
+    return backend.active() == "mlx"
+
+
+def _rerun_on_host(args, write) -> int:
+    """``woof var --4dvar`` with the forecast on Metal (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.M4 step 1).
+    The window and its trajectory are binary64, and the window's kernels do not run on Metal's soft
+    binary64 yet; a process has one backend, so the whole command reruns in a child process on the
+    host backend (CPU binary64: forecast, window and minimisation), its output and exit status this
+    command's."""
+    import os
+    import subprocess
+
+    argv = getattr(args, "_argv", None)
+    if not argv:
+        raise ValueError("--4dvar with the forecast on Metal reruns the command line on the host backend; "
+                         "called without one, run on the host (WOOF_BACKEND=host) or CUDA backend")
+    write("var: --4dvar with the forecast on Metal: the binary64 window runs on the host backend; rerunning "
+          "this command in a host-backend child process (WOOF_BACKEND=host)")
+    env = dict(os.environ, WOOF_BACKEND="host")
+    return subprocess.run([sys.executable, "-m", "woof", *argv], env=env).returncode
 
 
 def _multi_inc_kwargs(args) -> dict:
@@ -733,7 +757,6 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         for flag, path in (("--boundary", args.boundary), ("--namelist", args.namelist)):
             if not Path(path).is_file():
                 raise ValueError(f"{flag} {path} is not a file")
-        _refuse_metal("with the forecast (--tl window, the forecast's trajectory or outer loops)")
         if args.tl == "window":
             from woof import wrf_exact
 
@@ -745,7 +768,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         import datetime as dt
 
         t0 = dt.datetime.strptime(tmin[:19], "%Y-%m-%d_%H:%M:%S")
-        plan = {"trajectory": trajectory, "schemes": _schemes(args.scheme),
+        plan = {"trajectory": trajectory, "schemes": _schemes(args.scheme), "host_child": _on_metal(),
                 "steps_per_slot": bins["var4d_bin"] // time_step,
                 "slot_times": ([(t0 + dt.timedelta(seconds=n * bins["var4d_bin"])).strftime("%Y-%m-%d_%H:%M:%S")
                                 for n in range(bins["num_fgat_time"])] if trajectory == "forecast" else None)}
