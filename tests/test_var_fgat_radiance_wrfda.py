@@ -5,10 +5,13 @@ The lanes are ``bash tools/wrfda_oracle/run_fgat.sh da NAME`` (either runner fin
 (``seviri_setup.sh``) on a WRFDA build whose ``woof_dump.inc`` writes the
 radiances (``woof_dump_rad``):
 
-- ``WOOF_WRFDA471_FGAT_RAD_DIR``: VarBC off;
-- ``WOOF_WRFDA471_FGAT_RADBC_DIR``: VarBC on from a cold ``VARBC.in``;
-- ``WOOF_WRFDA471_4DVAR_RAD_DIR``: ``run_4dvar.sh l1`` with ``SEVIRI`` (and VarBC), the
+- ``WOOF_WRFDA481_FGAT_RAD_DIR``: VarBC off;
+- ``WOOF_WRFDA481_FGAT_RADBC_DIR``: VarBC on from a cold ``VARBC.in``;
+- ``WOOF_WRFDA481_4DVAR_RAD_DIR``: ``run_4dvar.sh l1`` with ``SEVIRI`` (and VarBC), the
   4D-Var lane (:func:`test_4dvar_l1_with_radiances_against_wrfda`, CUDA).
+
+``WOOF_WRFDA471_*`` name the same lanes on WRFDA 4.7.1 (same ``var/`` code, 4.7.1 first guesses
+and WRFPLUS trajectory).
 
 Each directory holds the FGAT lane's files (``be.dat``, ``fg``, ``fg01`` ..
 ``fg07``, ``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out``,
@@ -19,7 +22,7 @@ tutorial's grid; two of its scenes fall outside the window, one sits in a
 file of another hour, and a few pixels fail the reader's zenith and
 cloud-mask screens).
 
-WRFDA 4.7.1's CRTM is 2.3.0 and woof's 2.4.1, so ``H(x_b)`` and the K-matrix
+WRFDA's CRTM (4.7.1 and 4.8.1) is 2.3.0 and woof's 2.4.1, so ``H(x_b)`` and the K-matrix
 are replayed from WRFDA's dump (``tests/_var_seviri_replay.py``'s ``ReplayCRTM``, matched pixel by pixel on
 latitude and longitude): everything else is woof's own: the time binning,
 the screens, the per-slot thinning, each slot's background columns, VarBC's
@@ -48,7 +51,11 @@ import pytest
 
 import _var_seviri_replay as sv
 
-LANES = {"fgat": "WOOF_WRFDA471_FGAT_RAD_DIR", "fgat_varbc": "WOOF_WRFDA471_FGAT_RADBC_DIR"}
+#: The lanes, 4.8.1 (the gate of record) and 4.7.1: WRFDA's var/ is the same code in both; the
+#: first guesses are not (the 4.8.1 forecast and trajectory hold the lateral MU relaxation).
+LANES = {f"{lane}-{v}": f"WOOF_WRFDA{v.replace('.', '')}_FGAT_{key}_DIR"
+         for v in ("4.8.1", "4.7.1") for lane, key in (("fgat", "RAD"), ("fgat_varbc", "RADBC"))}
+VARBC_LANES = [n for n in LANES if n.startswith("fgat_varbc")]
 NEED = ["be.dat", "fg", "woof_iv.bin", "wrfvar_output", "wrfda.out", "scenes.npz"] + \
     [f"fg0{n}" for n in range(1, 8)] + [f"ob0{n}.ascii" for n in range(1, 8)]
 WINDOW = ("2008-02-05_12:00:00", "2008-02-05_18:00:00")
@@ -69,12 +76,12 @@ def _lane(name: str) -> Path:
     if not d:
         pytest.skip(f"{LANES[name]} (run_fgat.sh da with SEVIRI, a radiance-dump build) is not set")
     d = Path(d)
-    need = NEED + (["VARBC.in", "VARBC.out"] if name == "fgat_varbc" else [])
+    need = NEED + (["VARBC.in", "VARBC.out"] if name in VARBC_LANES else [])
     missing = [n for n in need if not (d / n).is_file()]
     if missing:
         pytest.fail(f"{LANES[name]}={d} is incomplete: no {missing}")
     # each lane runs the VarBC mode its name says (varbc_from_lane switches on VARBC.in)
-    assert (d / "VARBC.in").is_file() == (name == "fgat_varbc"), (name, d)
+    assert (d / "VARBC.in").is_file() == (name in VARBC_LANES), (name, d)
     return d
 
 
@@ -179,11 +186,12 @@ def test_innovations_and_qc_per_slot(name):
             assert np.array_equal(np.concatenate([x.qc for x in b]) >= 0, qc[sl] >= 0), n
 
 
-def test_varbc_cold_start_over_the_window():
-    term, _, _, vb = innovations("fgat_varbc")
+@pytest.mark.parametrize("name", VARBC_LANES)
+def test_varbc_cold_start_over_the_window(name):
+    term, _, _, vb = innovations(name)
     from woof.da.var import varbc as vbc
 
-    dump = _dump(_lane("fgat_varbc"))
+    dump = _dump(_lane(name))
     pred = dump["rad1%pred"].T          # normalised by the window's mean and spread (da_varbc_coldstart)
     inst = vb.instruments[sv.SENSOR]
     got = vb._normalise(inst, np.concatenate([vbc.predictors(b) for b in term.batches]))
@@ -246,11 +254,12 @@ def test_increments_against_wrfvar_output(name):
     print("\n".join([f"{name} (analysis - fg vs wrfvar_output - fg):"] + rows))
 
 
-def test_varbc_final_coefficients_are_wrfdas():
+@pytest.mark.parametrize("name", VARBC_LANES)
+def test_varbc_final_coefficients_are_wrfdas(name):
     from woof.da.var import varbc as vbc
 
-    d = _lane("fgat_varbc")
-    _, _, vb = analysis("fgat_varbc")
+    d = _lane(name)
+    _, _, vb = analysis(name)
     want = vbc.read_varbc(d / "VARBC.out")
     inst = vb.instruments[sv.SENSOR]
     ref = want[vbc.VARBC_IDS[sv.SENSOR]]
@@ -267,9 +276,10 @@ def test_varbc_final_coefficients_are_wrfdas():
     assert worst <= 5e-4 + 1e-9   # VARBC.out's f8.3 (da_varbc_update)
 
 
-def test_4dvar_l1_with_radiances_against_wrfda(tmp_path):
+@pytest.mark.parametrize("version", ["4.8.1", "4.7.1"])
+def test_4dvar_l1_with_radiances_against_wrfda(tmp_path, version):
     """4D-Var with the scene's radiances on lane L1 (``run_4dvar.sh l1`` with ``SEVIRI``,
-    ``WOOF_WRFDA471_4DVAR_RAD_DIR``), through tests/_var4d_l1.py on CUDA: P3a's window as
+    ``WOOF_WRFDA481_4DVAR_RAD_DIR``, woof's window at ``wrf_481``), through tests/_var4d_l1.py on CUDA: P3a's window as
     the TL/AD model, each slot's radiances through ``H'`` at its own slot (``M'`` then
     ``H'``) and the adjoint back.  WRFDA's ``H(x_b)`` and K-matrix are about WRFPLUS's
     trajectory and replayed, woof's trajectory is its own window's, so this is
@@ -278,15 +288,16 @@ def test_4dvar_l1_with_radiances_against_wrfda(tmp_path):
     import subprocess
     import sys
 
-    d = os.environ.get("WOOF_WRFDA471_4DVAR_RAD_DIR")
+    key = f"WOOF_WRFDA{version.replace('.', '')}_4DVAR_RAD_DIR"
+    d = os.environ.get(key)
     if not d:
-        pytest.skip("WOOF_WRFDA471_4DVAR_RAD_DIR is not set")
+        pytest.skip(f"{key} is not set")
     if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
         pytest.skip("the L1 lane's window runs on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
     from test_var_outer4d import L1_INC_CORR, L1_J0_RTOL, L1_JF_RTOL, L1_ITER_SLACK, ROOT, STRICT
 
     d = Path(d)
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION="wrf_471", **STRICT)
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION="wrf_" + version.replace(".", ""), **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "1"],
                           capture_output=True, text=True, env=env, timeout=7200)
     assert done.returncode == 0, done.stderr[-4000:]
