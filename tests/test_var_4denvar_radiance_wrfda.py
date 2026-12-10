@@ -11,8 +11,9 @@ sample forecasts as the ensemble, ``je_factor = 2``, ``alpha_corr_scale =
   pixels on the one increment);
 - ``WOOF_WRFDA481_4DENVAR_RADBC_DIR``: ``MODE=4denvar OUTER=1`` (``ep01/`` ..
   ``ep07/``; each slot's pixels on that slot's increment).  WRFDA's 4DEnVar
-  aborts after the last outer loop (4D.6.A8), so the lane runs two and the
-  gate reads loop 1: its ``minimize_cg`` lines and ``wrfvar_output_01``.
+  aborts after the last outer loop without radiances (4D.6.A8), so the lane
+  runs two and the gate reads loop 1: its ``minimize_cg`` lines,
+  ``wrfvar_output_01`` and ``VARBC.out_01`` (``da_varbc_update`` after loop 1).
 
 ``WOOF_WRFDA471_*`` name the same lanes on WRFDA 4.7.1.  ``H(x_b)`` and the
 K-matrix are replayed from WRFDA's dump (WRFDA links CRTM 2.3.0, woof 2.4.1;
@@ -20,8 +21,8 @@ K-matrix are replayed from WRFDA's dump (WRFDA links CRTM 2.3.0, woof 2.4.1;
 VarBC, QC, the ensemble's alpha control, the per-slot ``H'``, the minimisation
 and the increments are woof's.  Checked: the used radiances and their
 innovations, ``J`` at the first iteration, the iteration count, the final
-``J``, the increments against WRFDA's analysis and (FGAT hybrid, which writes
-it) ``VARBC.out``.  Measured values: docs/dev/WRFDA-4DVAR-PLAN.md (4D.6.R-a).
+``J``, the increments against WRFDA's analysis and the VarBC coefficients
+WRFDA wrote after the (first) outer loop.  Measured values: docs/dev/WRFDA-4DVAR-PLAN.md (4D.6.R-a).
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def _lane(name: str) -> Path:
     d = Path(d)
     need = ["be.dat", "be.vertloc.dat", "fg", "woof_iv.bin", "wrfda.out", "scenes.npz", "VARBC.in"] + \
         [f"fg0{n}" for n in range(1, 8)] + [f"ob0{n}.ascii" for n in range(1, 8)] + \
-        (["wrfvar_output_01"] if _four(name) else ["wrfvar_output", "VARBC.out"])
+        (["wrfvar_output_01", "VARBC.out_01"] if _four(name) else ["wrfvar_output", "VARBC.out"])
     missing = [n for n in need if not (d / n).is_file()]
     if missing:
         pytest.fail(f"{LANES[name]}={d} is incomplete: no {missing}")
@@ -150,13 +151,13 @@ def test_increments_against_wrfda(name):
     print("\n".join([f"{name} (analysis - fg vs {out.name} - fg):"] + rows))
 
 
-@pytest.mark.parametrize("name", [n for n in LANES if not _four(n)])
-def test_varbc_final_coefficients_are_wrfdas(name):
+@pytest.mark.parametrize("name", list(LANES))
+def test_varbc_coefficients_are_wrfdas(name):
     from woof.da.var import varbc as vbc
 
     d = _lane(name)
     _, _, vb, _ = analysis(name)
-    ref = vbc.read_varbc(d / "VARBC.out")[vbc.VARBC_IDS[sv.SENSOR]]
+    ref = vbc.read_varbc(d / ("VARBC.out_01" if _four(name) else "VARBC.out"))[vbc.VARBC_IDS[sv.SENSOR]]
     worst = 0.0
     for c in vb.instruments[sv.SENSOR].channels:
         w = ref.channel(c.channel)
