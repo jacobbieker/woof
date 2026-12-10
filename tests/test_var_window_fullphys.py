@@ -18,17 +18,18 @@ Breakage this prevents:
 ``WOOF_WRFDA481_4DVAR_L0_DIR`` (or ``WOOF_WRFDA471_4DVAR_L0_DIR``) is
 ``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory (only its ``namelist.input``,
 ``fg`` and ``wrfbdy_d01`` are read: the tutorial's files, the same in both lanes).
-The forecast and the window follow ``WOOF_VAR4D_GENERATION`` (default wrf_481); wrf_471
-gives the same words on this case.  The backend is ``WOOF_TEST_VAR4D_BACKEND`` (host by
+The forecast and the window follow ``WOOF_VAR4D_GENERATION`` (default wrf_481; wrf_471
+passes the same bounds).  The backend is ``WOOF_TEST_VAR4D_BACKEND`` (host by
 default; cuda on pb).
 
 The bounds are from the pb CUDA run docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.A1" records
-(2026-12-09): the window's dot product 6.5e-15 and WindowModel's 9e-14; Taylor 5-6
+(2026-12-10, wrf_481): the window's dot product 6.5e-15 and WindowModel's 9e-14; Taylor 5-6
 digits; loop 1 lowers J from 39.41 to 2.81 (3 iterations), loop 2 from 2.870 to 2.858
 (10), the nonlinear J 39.41, 2.870, 2.861; the window's own FD error 3.4e-6 at 1e-6; the
-full-physics forecast's FD response against the TL 0.28 at slot 2 and 0.90 at slot 3.
-That last gap is WRFPLUS's simplified physics in the TL (no Thompson, no MYNN) growing
-with lead time; its bounds hold the TL to a better prediction than none.
+TL's error against the full-physics forecast's FD response, relative to that response,
+0.30 at slot 2 and 0.72 at slot 3 (wrf_471: 0.30, 0.59).  That gap is WRFPLUS's
+simplified physics in the TL (no Thompson, no MYNN) growing with lead time; below 1 the
+TL predicts the response better than zero does.
 """
 
 import json

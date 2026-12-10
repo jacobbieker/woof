@@ -1189,6 +1189,15 @@ WRFDA 4.8.1's `da_tl_model.inc` / `da_ad_model.inc` and WRFPLUS 4.8.1's
   composite fills the held rows.
 - **Host backend.** `cp.broadcast_to` is now as writeable as CuPy's. A
   real case's physics could not initialise on the host before.
+  (main had a second definition, writeable only at the source's own
+  shape, which overrode this one; it is removed.) With #1117 the
+  convective case's full-physics forecast stays finite on the host
+  (checked to 4 steps at about 58 s per step on pb). The L0 lane through
+  the CLI on the host backend (4.8.1, pb, `WOOF_HOST_THREADS=8`,
+  2026-12-09) did not finish within the test's 6 h child timeout. Its
+  output shows the forecast and CG iteration 2, at J 52952.05 where CUDA
+  has 51103.88 (3.6% apart). That host/CUDA gap is open and is not
+  investigated here.
 
 Tests:
 
@@ -1202,9 +1211,10 @@ Tests:
 
   On these it checks the dot product (1e-12), TL against FD, and that the
   base-only build reproduces the joint build's words.
-- The gate, `tests/test_var_window_fullphys.py` (pb CUDA, 2026-12-09; the
-  child prints the same words at `WOOF_VAR4D_GENERATION` wrf_481 and
-  wrf_471):
+- The gate, `tests/test_var_window_fullphys.py` (pb CUDA, 2026-12-10, at
+  `WOOF_VAR4D_GENERATION` wrf_481; wrf_471 passes the same bounds, with
+  a window dot of 1.1e-14, nonlinear J 39.41, 2.871, 2.860 and FD
+  responses 0.30, 0.59):
 
   | measure | value | bound |
   |---|---|---|
@@ -1215,7 +1225,7 @@ Tests:
   | loop 2: J0 / final J / iterations | 2.870 / 2.858 / 10 | lower |
   | nonlinear J: background, loop 1, loop 2 | 39.41, 2.870, 2.861 | loop 1 < 0.1 x background, loop 2 < loop 1 |
   | window's own TL vs FD (eps 1e-2, 1e-4, 1e-6) | 5.7e-2, 1.3, 3.4e-6 | min < 1e-5, last < first |
-  | full-physics forecast's FD response vs TL (3 and 6 steps) | 0.28, 0.90 | 0.4, 1.0 |
+  | TL error relative to the full-physics forecast's FD response (3 and 6 steps) | 0.30, 0.72 | 0.4, 1.0 |
 
   The eps 1e-4 point is the flux limiter's jump (above). The last row is
   the gap between WRFPLUS's simplified physics in the TL (no Thompson, no

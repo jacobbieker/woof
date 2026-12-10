@@ -697,8 +697,8 @@ Tests:
   CUDA the window's dot product holds to 6.5e-15, the two loops take the
   nonlinear J from 39.41 to 2.870 and 2.861, and the TL matches finite
   differences of the window's own step to 3.4e-6. Against finite
-  differences of the full-physics forecast the TL's relative error is 0.28
-  after 3 steps and 0.90 after 6: that is WRFPLUS's simplified physics
+  differences of the full-physics forecast the TL's error, relative to
+  the forecast's response, is 0.30 after 3 steps and 0.72 after 6: that is WRFPLUS's simplified physics
   (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.A1).
 
 ## Lightning (opt-in, experimental)
