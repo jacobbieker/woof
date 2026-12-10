@@ -6667,7 +6667,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-[ZARR-090] sha256 242e3b0d328e0cb0d5bfbede9ecd31caebee3fdba96affca53f0d65b7cc656db
+[ZARR-090] sha256 1395c9bff3743ac0a2c2077e500f83b4f293466f2bd563704e7f585f98e58bbc
 As carried by:
   licenses/THIRD-PARTY-LICENSES-bridge-binaries.txt
 ------------------------------------------------------------------------------
