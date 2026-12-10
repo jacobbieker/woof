@@ -30,7 +30,7 @@ releases and is kept as upstream wrote it.
   and ESMF is initialised once per process.
 - MPAS-Ocean inventory and pin manifest (plan item P0). `woof hex ocean
   options` reads a status column (G/U/P/M/E) from the v8.4.2 inventory (248
-  options: 169 G, 2 U, 12 P, 65 M) and, with `--lane e3sm`, the new E3SM
+  options: 170 G, 2 U, 11 P, 65 M) and, with `--lane e3sm`, the new E3SM
   v3.2.0 inventory (389 options: 214 E3SM-only; the plan's 388 missed
   `configure_cvmix_kpp_minimum_OBL_under_sea_ice`). `woof hex ocean status`
   reports the counts. `data/source-diff-v842-e3sm.json` lists every source

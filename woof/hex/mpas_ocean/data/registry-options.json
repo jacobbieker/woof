@@ -248,8 +248,8 @@
       "default": "split_explicit",
       "units": "unitless",
       "description": "Time integration method.",
-      "status": "P",
-      "note": "split_explicit and unsplit_explicit; RK4 refused (C1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_vert_coord_movement",

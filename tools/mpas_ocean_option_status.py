@@ -57,7 +57,6 @@ _MISSING = {
 #: name -> note, ported with some valid value refused by name
 _PARTIAL = {
     "config_ocean_run_mode": "forward only (init and analysis modes are P1, P3)",
-    "config_time_integrator": "split_explicit and unsplit_explicit; RK4 refused (C1)",
     "config_do_restart": "the port restarts from its own restart; MPAS's restart stream refused (P2)",
     "config_monotonic": "config_monotonic = .false. refused",
     "config_sw_absorption_type": "ohlmann00 refused (C3)",

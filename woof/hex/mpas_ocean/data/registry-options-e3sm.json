@@ -168,8 +168,8 @@
       "default": "split_explicit_ab2",
       "units": "",
       "description": "Time integration method. These options are only supported in standalone, not E3SM: 'LTS', 'FB_LTS'.",
-      "status": "P",
-      "note": "shared name with v8.4.2; split_explicit and unsplit_explicit; RK4 refused (C1)"
+      "status": "G",
+      "note": "shared name with v8.4.2"
     },
     {
       "name": "config_number_of_time_levels",
