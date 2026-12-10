@@ -206,6 +206,10 @@ MOVED = {
         dict(afwa_diag_opt=1, afwa_ptype_opt=1, moist=True, output_interval_s=600),
         {"afwa_ptype_cloud_top_intent", "afwa_diag_opt", "afwa_ptype_opt", "afwa_ptype_ccn_tmp",
          "afwa_ptype_tot_melt", "afwa_therm_opt", "afwa_vil_opt", "afwa_radar_opt", "afwa_vis_opt"}),
+    # Correct-mode FQ19 (on by default): echoed where the RRTM longwave runs.
+    "rrtm_lw_cold_cloud_ice": (
+        dict(ra_lw_physics=1, ra_sw_physics=1),
+        {"rrtm_lw_cold_cloud_ice"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -610,6 +614,8 @@ DEFAULT_OFF = frozenset({
     # AFWA's precipitation-type cloud top (FQ18), absent unless
     # afwa_ptype_opt = 1.
     "afwa_ptype_cloud_top_intent",
+    # RRTM longwave's cold cloud (FQ19), absent unless ra_lw_physics = 1.
+    "rrtm_lw_cold_cloud_ice",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -640,6 +646,13 @@ def _checkpoint_state(cfg, monkeypatch):
         for name in ("start_time", "latitude_deg", "longitude_deg"):
             setattr(radiation, name, getattr(setup, name))
         driver.radiation_callable = radiation
+    elif cfg.ra_lw_physics == 1:
+        # The FQ19 row runs RRTM + Dudhia; bind its stock adapter as the
+        # identity fixture does (these CPU tests never execute radiation).
+        from woof.core.rrtm_lw import RRTMDudhiaRadiation
+        setup = _identity_bound_physics_state(cfg, monkeypatch)[1].radiation_callable
+        driver.radiation_callable = RRTMDudhiaRadiation(
+            setup.start_time, setup.latitude_deg, setup.longitude_deg)
     if cfg.sf_surface_physics == 2:
         driver.noah_params = _identity_bound_physics_state(
             cfg, monkeypatch)[1].noah_params

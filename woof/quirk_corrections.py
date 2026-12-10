@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ18
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ19
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -167,6 +167,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "already saturated), where WRF's .and./.eqv. precedence re-takes it at every level that is not a "
         "saturated continuation",
         active=lambda get: int(get("afwa_ptype_opt") or 0) == 1),
+    QuirkCorrection(
+        "rrtm_lw_cold_cloud_ice", "wrf", False, True, "ra_lw_physics = 1",
+        "RRTM longwave radiates a scheme's cold cloud (WSM3, Eta Ferrier: no F_QI) as the ice its re-phasing "
+        "branch meant, where WRF overwrites that ice with the zero dummy QI3D and radiates no cold cloud",
+        active=lambda get: int(get("ra_physics") if int(get("ra_lw_physics")) == -1
+                               else get("ra_lw_physics")) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

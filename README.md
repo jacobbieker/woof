@@ -1340,7 +1340,8 @@ Notes on the 1.1.7 sync:
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
     `pd_adv_west_courant`, `eps_deng_w_factor`,
-    `rhs_ph_specified_x_fourth` and `afwa_ptype_cloud_top_intent` (WRF route);
+    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent` and
+    `rrtm_lw_cold_cloud_ice` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1473,6 +1474,14 @@ Notes on the 1.1.7 sync:
     saturated (snow for that column); off (exact mode) it is WRF's
     reading word for word (finding FQ18). The hex AFWA diagnostics stay on
     WRF's reading.
+  - `rrtm_lw_cold_cloud_ice` (`ra_lw_physics = 1`, WRF route). Under a
+    scheme without cloud ice (WSM3, Eta Ferrier) WRF's RRTM longwave moves
+    cloud below 273.15 K out of the liquid column to radiate it as ice,
+    then overwrites the ice with the zero dummy `QI3D`: cold cloud never
+    reaches the longwave. The option radiates it as ice, as Dudhia's
+    shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
+    Before this, woof radiated that cold cloud as liquid in both
+    radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
