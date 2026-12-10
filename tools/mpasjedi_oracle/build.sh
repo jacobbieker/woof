@@ -39,7 +39,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/work/home -e J="$J" -e EXTRA_CMA
   # Documented source patches (patches/<project>-*.patch, `git diff` of that project): see README (H0b).
   for p in /oracle/patches/*.patch; do
     case "$(basename "$p")" in saber-*) proj=saber;; mpas-jedi-*) proj=mpas-jedi;; *) echo "unknown patch $p" >&2; exit 1;; esac
-    git -C /work/src/$proj apply -R --check "$p" 2>/dev/null || git -C /work/src/$proj apply "$p"
+    git -C /work/src/$proj apply -R --check "$p" 2>/dev/null || git -C /work/src/$proj apply "$p" || { echo "patch $p failed to apply" >&2; exit 1; }
   done
   sed -i "/Fortran_FLAGS/ s/-O3/-O0 -g/" /work/$BUILD/saber/src/saber/CMakeFiles/saber.dir/flags.make
   make -j"$J" 2>&1 | tail -n 40 > /work/$BUILD-make.tail || true
