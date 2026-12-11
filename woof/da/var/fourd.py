@@ -173,6 +173,22 @@ class Var4D:
     ``jcdfi``: a :class:`~woof.da.var.jcdfi.JcDFI` (WRFDA's ``jcdfi_use``,
     ``jcdfi_diag``, ``jcdfi_penalty`` and the DFI filter), or ``None`` (no
     ``Jc`` at all).  It needs ``time_step`` and a model with ``tl_jcdfi``.
+
+    ``hybrid_increment``: what the analysis of hybrid 4D-Var (``analyse``'s
+    ``ensemble``/``hybrid`` with ``var4d``, WRFDA's ``var4d`` with
+    ``ensdim_alpha > 0``) holds.  The minimisation is WRFDA's either way:
+    the TL model starts from the static plus the ensemble increment
+    (``da_transform_vtoy.inc:45-50``).
+
+    - ``"add"`` (default, a correction): the analysis is the background
+      plus both increments, the increment the observations were fitted
+      with; each outer loop's nonlinear rerun starts from it.
+    - ``"wrfda"``: the static increment only, as WRFDA 4.7.1 and 4.8.1 write
+      it: ``da_solve.inc:1030-1033``'s var4d branch calls
+      ``da_transform_vpatox`` (``xa_ens``) but not ``da_add_xa``, so the
+      ensemble increment never reaches ``wrfvar_output`` nor the next outer
+      loop's start, while ``Je`` keeps the alphas in ``cvt``.  Word-exact
+      mode, the parity gates' setting.
     """
 
     model: TLModel = field(default_factory=IdentityModel)
@@ -186,7 +202,12 @@ class Var4D:
     lbc_first_guess: object = None
     lbc_end_increment: str = "total"
     jcdfi: object = None
+    hybrid_increment: str = "add"
 
+
+#: ``Var4D.hybrid_increment``: the static plus the ensemble increment (a correction), or the static only
+#: (what WRFDA writes).
+HYBRID_INCREMENTS = ("add", "wrfda")
 
 #: ``Var4D.lbc_end_increment``: every loop's end increment, the last loop's, or none (what WRFDA writes).
 LBC_END_INCREMENTS = ("total", "last", "wrfda")

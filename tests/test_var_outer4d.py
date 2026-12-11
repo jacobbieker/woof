@@ -731,27 +731,57 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, oracle, generation):
     increments (``B`` and ``BT``, every core table) against ``da_update_bc``'s, to the
     same correlation and rms tolerances."""
     d = _lane_dir("L1", oracle)
+    loops, lbc = _lane_loops(d), _lane_lbc(d)
+    out = _l1_child(d, tmp_path, generation, loops, WOOF_L1_VAR4D_LBC="1" if lbc else "0")
+    _assert_l1(out, oracle, loops)
+    assert lbc == ("ana02" in out["increments"])
+    assert "boundary_error" not in out, out["boundary_error"]
+    assert lbc == ("boundary" in out)
+    for table, stats in (out.get("boundary") or {}).items():
+        assert stats["corr"] > L1_INC_CORR, (table, stats)
+        assert abs(stats["rms_ratio"] - 1.0) < 0.01, (table, stats)
+
+
+def _lane_loops(d: Path) -> int:
     m = re.search(r"max_ext_its\s*=\s*(\d+)", (d / "namelist.input").read_text(), re.I)
-    loops = int(m.group(1)) if m else 1
-    lbc = re.search(r"var4d_lbc\s*=\s*\.true\.", (d / "namelist.input").read_text(), re.I) is not None
+    return int(m.group(1)) if m else 1
+
+
+def _lane_lbc(d: Path) -> bool:
+    return re.search(r"var4d_lbc\s*=\s*\.true\.", (d / "namelist.input").read_text(), re.I) is not None
+
+
+def _l1_child(d: Path, tmp_path, generation: str, loops: int, **env_extra) -> dict:
+    """tests/_var4d_l1.py on lane ``d`` in a CUDA child process: its RESULT."""
     env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation,
-               WOOF_L1_VAR4D_LBC="1" if lbc else "0", **STRICT)
+               **STRICT, **env_extra)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path),
                            str(loops)], capture_output=True, text=True, env=env, timeout=7200)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
     assert out["generation"] == generation
     assert out["dot"]["rel"] < 1e-10
+    return out
+
+
+def _assert_l1(out: dict, oracle: str, loops: int, *, j0=None, g0=None, jf=None, slack=None,
+               increments: bool = True) -> None:
+    """Per loop ``J0``, ``|grad J0|``, the final ``J`` and the iteration count against WRFDA's log,
+    and (``increments``) every analysis's increment against WRFDA's (L1's tolerances by default)."""
+    j0, g0, jf = (j0 or L1_J0_RTOL)[oracle], (g0 or L1_G0_RTOL)[oracle], (jf or L1_JF_RTOL)[oracle]
+    slack = L1_ITER_SLACK if slack is None else slack
     woof, wrfda = out["woof_cg"], out["wrfda_cg"]
     for it in range(1, loops + 1):
         w = [r for r in woof if r[0] == it]
         f = [r for r in wrfda if r[0] == it]
         assert w and f, f"loop {it}: no minimize_cg lines"
         # J0 and |grad J0| (the innovations through woof's trajectory, L1_J0_RTOL), the final J
-        assert w[0][2] == pytest.approx(f[0][2], rel=L1_J0_RTOL[oracle][it - 1])
-        assert w[0][3] == pytest.approx(f[0][3], rel=L1_G0_RTOL[oracle][it - 1])
-        assert w[-1][2] == pytest.approx(f[-1][2], rel=L1_JF_RTOL[oracle][it - 1])
-        assert abs(len(w) - len(f)) <= L1_ITER_SLACK
+        assert w[0][2] == pytest.approx(f[0][2], rel=j0[it - 1])
+        assert w[0][3] == pytest.approx(f[0][3], rel=g0[it - 1])
+        assert w[-1][2] == pytest.approx(f[-1][2], rel=jf[it - 1])
+        assert abs(len(w) - len(f)) <= slack
+    if not increments:
+        return
     for name, fields in out["increments"].items():
         for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
             if "corr" not in fields[k]:   # WRFDA's increment is zero (its ana02 is fg02): so is woof's
@@ -759,12 +789,6 @@ def test_l1_two_outer_loops_against_wrfda(tmp_path, oracle, generation):
                 continue
             assert fields[k]["corr"] > L1_INC_CORR, (name, k, fields[k])
             assert abs(fields[k]["rms_ratio"] - 1.0) < 0.01, (name, k, fields[k])
-    assert lbc == ("ana02" in out["increments"])
-    assert "boundary_error" not in out, out["boundary_error"]
-    assert lbc == ("boundary" in out)
-    for table, stats in (out.get("boundary") or {}).items():
-        assert stats["corr"] > L1_INC_CORR, (table, stats)
-        assert abs(stats["rms_ratio"] - 1.0) < 0.01, (table, stats)
 
 
 #: L1 tolerances (two models from one start, not word-exact: the test's docstring),
@@ -785,6 +809,51 @@ L1_G0_RTOL = {"4.7.1": (5e-3, 2e-2), "4.8.1": (5e-3, 2e-2)}
 L1_JF_RTOL = {"4.7.1": (3e-3, 1e-3), "4.8.1": (3e-3, 1e-3)}
 L1_ITER_SLACK = 2
 L1_INC_CORR = 0.999
+
+#: Hybrid L1 tolerances (plan 4D.6.H4), from the pb runs the plan records.
+L1HYB_J0_RTOL = L1_J0_RTOL
+L1HYB_G0_RTOL = L1_G0_RTOL
+L1HYB_JF_RTOL = L1_JF_RTOL
+#: The corrected default against WRFDA's lane: loop 1's analysis correlates with WRFDA's static-only one
+#: below this, and loop 2's J0 is at least this fraction below WRFDA's.
+L1HYB_ADD_CORR_MAX = 0.999
+L1HYB_ADD_J0_GAIN = 0.0
+
+
+@pytest.mark.parametrize(("oracle", "generation"), L0_LANES)
+def test_l1_hybrid_against_wrfda(tmp_path, oracle, generation):
+    """Hybrid 4D-Var (plan 4D.6.H4) on lane L1 against WRFDA + WRFPLUS in exact mode
+    (``Var4D.hybrid_increment = "wrfda"``: the analysis without the ensemble increment,
+    as WRFDA writes it): L1's checks for every loop and analysis.
+
+    ``WOOF_WRFDA481_4DVAR_L1HYB_DIR`` (``..471..``) is ``run_4dvar.sh l1`` with ``ENS=10``
+    (the gen_be sample forecasts 1..10 as ``ep/``, ``je_factor`` 2, ``alpha_corr_scale``
+    200, ``alpha_vertloc_opt`` 2; ``be.vertloc.dat`` WRFDA's) and ``MAX_EXT_ITS`` 1 or 2."""
+    d = _lane_dir("L1HYB", oracle)
+    loops = _lane_loops(d)
+    out = _l1_child(d, tmp_path, generation, loops, WOOF_L1_HYBRID_INCREMENT="wrfda")
+    assert out["hybrid"] == {"ne": 10, "je_factor": 2.0, "increment": "wrfda"}
+    _assert_l1(out, oracle, loops, j0=L1HYB_J0_RTOL, g0=L1HYB_G0_RTOL, jf=L1HYB_JF_RTOL)
+
+
+def test_l1_hybrid_corrected_default_against_wrfda(tmp_path):
+    """woof's default (``hybrid_increment = "add"``) on the two-loop 4.8.1 hybrid lane:
+    loop 1's minimisation is WRFDA's (the same log to L1's tolerances); its analysis is
+    not WRFDA's (it holds the ensemble increment WRFDA drops), and loop 2 starts from it
+    with a lower ``J0`` than WRFDA's loop 2: the same ``Jb + Je`` (``cvt``), and the
+    nonlinear rerun from the corrected analysis fits the observations better."""
+    d = _lane_dir("L1HYB", "4.8.1")
+    if _lane_loops(d) < 2:
+        pytest.skip("the corrected-default check needs the two-loop hybrid lane (MAX_EXT_ITS=2)")
+    out = _l1_child(d, tmp_path, "wrf_481", 2, WOOF_L1_HYBRID_INCREMENT="add")
+    assert out["hybrid"]["increment"] == "add"
+    _assert_l1(out, "4.8.1", 1, j0=L1HYB_J0_RTOL, g0=L1HYB_G0_RTOL, jf=L1HYB_JF_RTOL, increments=False)
+    loop1 = out["increments"]["loop1"]
+    # the ensemble increment moves the analysis off WRFDA's static-only one
+    assert min(loop1[k]["corr"] for k in ("U", "V", "T")) < L1HYB_ADD_CORR_MAX, loop1
+    w2 = [r for r in out["woof_cg"] if r[0] == 2][0][2]
+    f2 = [r for r in out["wrfda_cg"] if r[0] == 2][0][2]
+    assert w2 < f2 * (1.0 - L1HYB_ADD_J0_GAIN), (w2, f2)
 
 
 @pytest.mark.parametrize(("oracle", "generation"), L0_LANES)

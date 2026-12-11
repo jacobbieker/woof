@@ -1229,6 +1229,14 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.
 
+Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
+options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,
+WRFDA's `ensdim_alpha > 0`) has `--var4d-hybrid-increment`
+(`Var4D.hybrid_increment`): `add` by default (corrected), the analysis
+holds the static and ensemble increments the cost was minimised with;
+`wrfda` (exact) writes WRFDA's analysis, which `da_solve.inc` 1030-1033
+rebuilds without the ensemble increment. The parity gates run `wrfda`.
+
 ### `[perturbation]` -- initial-state theta bubbles (WOOF-only)
 
 Adjusted initial conditions for real-data experiments: one or more

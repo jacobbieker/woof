@@ -34,6 +34,13 @@ RESULT adds the end-of-window analysis against WRFDA's ``ana02`` and the updated
 ``wrfbdy_d01_updated``, each as the table increments over ``wrfbdy_d01``.  ``ana02`` is
 WRFDA's as it runs (``WOOF_L1_LBC_END``, default ``wrfda``: ``fg02`` itself; ``Var4D``'s
 docstring), so the boundary check is of the start analysis and ``da_update_bc``'s rule.
+
+A lane run with ``ENS`` (hybrid 4D-Var: ``ensdim_alpha``, ``je_factor`` and
+``alpha_corr_scale`` in ``namelist.input``, the members' ``ep/`` and WRFDA's
+``be.vertloc.dat``) runs woof's hybrid with the same ensemble.
+``WOOF_L1_HYBRID_INCREMENT`` is ``Var4D.hybrid_increment``: ``wrfda`` (the default here,
+WRFDA's analysis without the ensemble increment, the parity setting) or ``add`` (woof's
+default, the correction); the RESULT then adds ``hybrid`` (the ensemble and the setting).
 """
 
 from __future__ import annotations
@@ -199,6 +206,27 @@ def boundary_agreement(original: Path, ours: Path, theirs: Path) -> dict:
     return out
 
 
+def hybrid_inputs(lane: Path, fg: FirstGuess):
+    """The lane's hybrid (``ensemble``, ``hybrid``, ``vertloc``) from its namelist, ``ep/`` and
+    ``be.vertloc.dat``, or ``{}`` when the lane has no ensemble."""
+    from woof.da.var import hybrid as hy
+
+    nl = (lane / "namelist.input").read_text()
+
+    def key(name, cast):
+        m = re.search(rf"^\s*{name}\s*=\s*([^,\s]+)", nl, re.I | re.M)
+        return cast(m.group(1).replace("d", "e").replace("D", "e")) if m else None
+
+    ne = key("ensdim_alpha", int) or 0
+    if ne <= 0:
+        return {}
+    shape = tuple(np.asarray(fg.fields["T"]).shape)
+    ens = hy.Ensemble.from_perturbations(hy.read_ep(lane / "ep", ne, shape=shape))
+    cfg = hy.HybridConfig(je_factor=key("je_factor", float), alpha_corr_scale=key("alpha_corr_scale", float),
+                          alpha_vertloc_opt=key("alpha_vertloc_opt", int))
+    return {"ensemble": ens, "hybrid": cfg, "vertloc": hy.read_vertloc(lane / "be.vertloc.dat")}
+
+
 def _policy(v: str):
     return int(v) if v.isdigit() else v
 
@@ -264,13 +292,16 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
         ops = [sv.ReplayCRTM(read_dump(p)) for p in dumps]
         extra = dict(radiances=sv.records(lane), crtm=ops if max_ext_its > 1 else ops[0],
                      radiance_qc=sv.qc_settings(lane), varbc=sv.varbc_from_lane(lane), report_fit=False)
+    hyb = hybrid_inputs(lane, fg)
+    how = os.environ.get("WOOF_L1_HYBRID_INCREMENT", "wrfda")
+    extra.update(hyb)
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots1,
                 lightning=lightning,
                 time_window=WINDOW, ntmax=[50] + [75] * (max_ext_its - 1), eps=0.01, max_ext_its=max_ext_its,
                 check_rh=0, var4d=f4.Var4D(model=model, nl_model=nl_model, var4d_bin=VAR4D_BIN,
                                            time_step=TIME_STEP, lbc=lbc, lbc_first_guess=fg02,
                                            lbc_end_increment=os.environ.get("WOOF_L1_LBC_END", "wrfda"),
-                                           jcdfi=jcdfi),
+                                           jcdfi=jcdfi, hybrid_increment=how),
                 write=lines.append, **extra)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
@@ -281,6 +312,8 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
            "varbc": ({k: [(c.channel, c.pred_use.tolist(), c.param.tolist()) for c in inst.channels if c.npred > 0]
                       for k, inst in extra["varbc"].instruments.items()} if extra.get("varbc") else None),
            "varbc_loops": (r.radiance or {}).get("varbc_loops")}
+    if hyb:
+        out["hybrid"] = {"ne": hyb["ensemble"].ne, "je_factor": hyb["hybrid"].je_factor, "increment": how}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():

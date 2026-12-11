@@ -558,6 +558,44 @@ The final `J` agrees to 1e-3, the iterations match (36 / 36), and the
 increments correlate to >= 0.9995. The full table is in
 docs/dev/WRFDA-4DVAR-PLAN.md, section 4D.6.A6.
 
+**Hybrid 4D-Var** (`ensdim_alpha > 0` with `var4d`; `analyse(...,
+var4d=Var4D(...), ensemble=, hybrid=, vertloc=)`, or `woof var --4dvar`
+with `--ensemble-member` or `--ep-dir`). There is one ensemble, at the
+window's start (the first guess's time), as WRFDA reads `ep/` once. The
+control vector is 3DEnVar's `[v, alpha]` followed by the 4D-Var terms'
+blocks (`Jl`, VarBC), WRFDA's `cv_size` order. The start increment is the
+hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
+`vtox`, `vpatox` and `da_add_xa`), and the TL model carries it as before.
+`Je` and `je_factor` are 3DEnVar's (above).
+
+- **The analysis** (`Var4D(hybrid_increment=)`,
+  `--var4d-hybrid-increment add|wrfda`). WRFDA's `da_solve.inc` 1030-1033
+  rebuilds the final `xa` with `vtox` and `vpatox` but does not call
+  `da_add_xa`, so the analysis it writes holds the static increment only:
+  the ensemble part the cost was minimised with is dropped. woof's default,
+  `"add"` (a correction), writes the hybrid increment the cost measured.
+  `"wrfda"` is WRFDA's analysis (exact mode; the parity gates run it). Each
+  outer loop starts from the previous loop's analysis, so with `"wrfda"`
+  loop 2 relinearises about the static-only analysis, as WRFDA does.
+- **Refused by name.**
+  - A list of ensembles (one per slot) and `use_4denvar`. 4D-Var reads one
+    ensemble at the window's start, and WRFDA reads `use_4denvar` only
+    outside `var4d`.
+  - The hybrid with `var4d_lbc`. WRFDA's end-of-window `vtox` reads the
+    alpha block past `Jl`'s part of the control vector, and no oracle
+    covers it.
+  - On the CLI: `--4denvar` and `--fgat-ep-dir` with `--4dvar`, and
+    `--var4d-hybrid-increment` without an ensemble.
+- **Gate.** `test_l1_hybrid_against_wrfda` in `tests/test_var_outer4d.py`
+  (`WOOF_WRFDA481_4DVAR_L1HYB_DIR` or `WOOF_WRFDA471_4DVAR_L1HYB_DIR` =
+  `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `ENS=10` and
+  two loops; CUDA) runs `"wrfda"` against WRFDA 4.8.1 and 4.7.1 to the L1
+  tolerances. `test_l1_hybrid_corrected_default_against_wrfda` runs `"add"`
+  against 4.8.1: loop 1's minimisation is WRFDA's, and the analysis then
+  differs by the ensemble increment. The ten members are WRFDA's gen_be
+  sample forecasts (`gen_be_ep2.exe`), with `je_factor = 2`,
+  `alpha_corr_scale = 200` km and `alpha_vertloc_opt = 2`.
+
 **On the CLI** (`woof var --4dvar`) the inputs are WRFDA 4D-Var's: the
 first guess at the window's start, its lateral boundary file, WRFDA's
 `namelist.input` and one observation file per slot:
@@ -647,7 +685,9 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   - A first guess that is not at the window's start (WRFDA's 4D-Var
     analysis is at `time_window_min`).
   - The forecast without `--boundary` and `--namelist`.
-  - The device tiers and the hybrid; radiances with `--max-ext-its` above 1.
+  - The device tiers; radiances with `--max-ext-its` above 1.
+  - The hybrid with `--var4d-lbc`, `--4denvar` or `--fgat-ep-dir`
+    ("Hybrid 4D-Var" above).
   - The 4D-Var flags without `--4dvar`.
 
 Without `--4dvar`, 3D-Var and FGAT are unchanged.
@@ -1160,7 +1200,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 runs the window on the host backend on Macs; step 2 on Metal's soft binary64 |
 | #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
-| `woof/da/var/analysis.py:911` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | keep: the 4D-Var program's item (plan 4D.6.A8), not a Metal refusal |
+| `woof/da/var/analysis.py` `_hybrid4d_refusals` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | lifted (4D.6.A8): one ensemble at the window's start; hybrid with `var4d_lbc` or `use_4denvar` still refused; not a Metal refusal |
 | `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | checked (M3): 3D-Var with lightning on the oracle tier is the reference's words on CUDA and Metal; production within binary32 |
 | `woof/da/obsop.py:877-915`, `woof/da/radar_assimilation.py:1455`, `woof/da/radar_tten.py:960` | reflectivity `H(x)` of Thompson, WDM6, Milbrandt-Yau, NSSL; radar latent heating | "the CUDA path only": the device path, which on a Mac is the Metal facade | checked (M3): `lhn_apply` counted its increments with a 64-bit `atomicAdd`, which Metal lacks; it now counts per step in 32 bits and sums into the 64-bit totals on the device. The Thompson, NSSL, Milbrandt-Yau, P3 and radar latent-heating device tests pass on Metal under strict numerics, as on CUDA |
 | `woof/da/obsop.py:1036`, `:1100` | schemes with no reflectivity route, or no step-separable `Z` | no operator exists | keep: not a backend refusal |

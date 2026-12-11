@@ -567,6 +567,12 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     Radiances join the 4D-Var term per slot (``H'`` of slot ``n`` on the TL
     model's perturbation there); with outer loops VarBC is updated after
     each loop from that loop's ``xhat`` (WRFDA's ``da_varbc_update``).
+    Hybrid 4D-Var (``ensemble`` and ``hybrid`` with ``var4d``; WRFDA's
+    ``var4d`` with ``ensdim_alpha > 0``): one ensemble at the window's
+    start, its alpha control variable after the static one; the TL model
+    starts from the static plus the ensemble increment.  The analysis adds
+    the ensemble increment by default (``Var4D.hybrid_increment``; WRFDA
+    leaves it out).
 
     ``time_window`` is WRFDA's ``(time_window_min, time_window_max)``; by
     default the first guess's time plus and minus ``window_minutes``.
@@ -622,7 +628,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if time_window is not None:
         window.update(time_window_min=time_window[0], time_window_max=time_window[1])
     if var4d is not None:
+        if ensemble is not None and ensemble.shape != (nx, ny, nz):
+            raise ValueError(f"the ensemble is on {ensemble.shape}, the first guess on {(nx, ny, nz)}")
         return _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, max_ext_its=max_ext_its,
+                              ensemble=ensemble, hybrid=hybrid, vertloc=vertloc,
                               ntmax=ntmax, eps=eps, check_rh=check_rh, landuse_table=landuse_table, write=write,
                               timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                               precondition_cg=precondition_cg,
@@ -778,6 +787,22 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
                      radiance=radiance_report)
 
 
+def _hybrid4d_increment(u, cv, how: str) -> dict:
+    """Hybrid 4D-Var's analysis increment from ``U``'s part of ``xhat``
+    (:class:`~woof.da.var.hybrid.HybridReferenceU`): with ``how = "add"``
+    the static plus the ensemble increment (``u.apply``, the increment the
+    TL model started from); with ``"wrfda"`` the static only, as
+    ``da_solve.inc:1030-1033``'s var4d branch leaves ``grid%xa``
+    (``da_transform_vtox`` on ``xhat(1:size_jb)``; ``da_transform_vpatox``
+    fills ``xa_ens``, which nothing adds), then ``da_transform_xtoxa``."""
+    from . import reference as ref
+
+    if how == "add":
+        return u.apply(cv)["xa"]
+    static, _, _ = u.split(cv)
+    return ref.xtoxa(static, u.xb, u.xb["c1h"], u.xb["c2h"])
+
+
 def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
     """``start`` with :data:`WRF_FIELDS` replaced by the analysis's (WRFDA's
     ``grid`` after ``da_transfer_xatowrf``): what an outer loop's nonlinear
@@ -792,7 +817,8 @@ def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
 
 def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_its, ntmax, eps, check_rh,
                    landuse_table, write, timings, t0, report_fit=False, lightning=None, lightning_options=None,
-                   omb_dir=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, **cg_kw) -> VarResult:
+                   omb_dir=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, ensemble=None,
+                   hybrid=None, vertloc=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4D-Var: :func:`woof.da.var.outer4d.outer_loops` with
     WRFDA's pieces (after :func:`_fgat_refusals`).
 
@@ -816,6 +842,14 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     :class:`~woof.da.var.fourd.FourDObsTerm`: ``H'`` of slot ``n`` reads the
     TL model's perturbation at slot ``n``.  VarBC's block is one set of
     coefficients for the window.
+
+    The hybrid (``ensemble``, ``hybrid``): ``U`` is
+    :class:`~woof.da.var.hybrid.HybridReferenceU` about each loop's start,
+    the control ``[v_s, alpha, VarBC]`` as WRFDA's ``[jb, je, jp]``; its
+    ``apply`` (static plus ensemble increment, ``xtoxa``) is what the TL
+    model starts from (``da_transform_vtoy.inc:45-50``).  Each loop's
+    analysis holds the ensemble increment with ``var4d.hybrid_increment =
+    "add"``, the static one only with ``"wrfda"`` (``da_solve.inc:1030-1033``).
     """
     from . import fgat as fm
     from .cost import ReferenceU, VarCost
@@ -901,7 +935,13 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                             **({} if lbc_end is None else {"lbc_end": lbc_end}),
                             **({} if rterm is None else {"radiance": rterm}), **jc)
         xbu = {k: xb0[k] for k in _XBU}
-        cost = VarCost.reference(b, xbu, [term])
+        if ensemble is None:
+            cost = VarCost.reference(b, xbu, [term])
+        else:   # hybrid 4D-Var: U about this loop's start, alpha after the static control
+            from . import hybrid as hy
+
+            cost = hy.hybrid_cost(b, dict(xbu, ds=xb0["ds"], znw=xb0["znw"], ptop=xb0["ptop"]), [term], ensemble,
+                                  hybrid, vertloc=vertloc)
         last["cost"] = cost
         clock["setup_s" if it > 1 else "setup1_s"] += time.perf_counter() - t
         return cost, (start, xb0, grid0, xbu, term)
@@ -911,7 +951,10 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         start, xb0, grid0, xbu, term = context
         cv_u = last["cost"].cv_u
         xhat = np.asarray(xhat, dtype=np.float64)
-        xa = xa_from_cv(b, xbu, xhat[:cv_u])
+        if ensemble is None:
+            xa = xa_from_cv(b, xbu, xhat[:cv_u])
+        else:
+            xa = _hybrid4d_increment(last["cost"].u, xhat[:cv_u], var4d.hybrid_increment)
         wrf = xatowrf(grid0, xb0, xa, check_rh=check_rh, var4d=True)
         last.update(xa=xa, wrf=wrf, xhat_jl=xhat[cv_u:cv_u + term.control_size] if lbc_end is not None else None)
         if varbc is not None and getattr(term, "radiance", None) is not None and lbc_end is None \
@@ -1071,11 +1114,12 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         raise ValueError(f"crtm is a list of {len(crtm)} operators: one per 4D-Var outer loop "
                          f"({max_ext_its if var4d is not None else 'not 4D-Var'})")
     if ensemble is not None or hybrid is not None:
-        if var4d is not None:
-            raise NotImplementedError("4D-Var with the hybrid (ensemble) B is not ported")
         if ensemble is None or hybrid is None:
             raise ValueError("the hybrid needs both an ensemble and a HybridConfig (hybrid=...)")
-        _ensemble_slots(ensemble, hybrid, len(fgat))
+        if var4d is not None:
+            _hybrid4d_refusals(ensemble, hybrid, var4d)
+        else:
+            _ensemble_slots(ensemble, hybrid, len(fgat))
     if xb_override is not None:
         raise ValueError("xb_override replaces the analysis-time background only; it is not FGAT's slots")
     window = obs_window(types.SimpleNamespace(times=fm.first_guess_time(first_guess)), window_minutes)
@@ -1103,6 +1147,24 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
         if sps is not None and bins["steps_per_bin"] is not None and sps != bins["steps_per_bin"]:
             raise ValueError(f"4D-Var: the window model reads a slot every {sps} steps, but var4d_bin / time_step "
                              f"= {bins['var4d_bin']} / {var4d.time_step} = {bins['steps_per_bin']}")
+
+
+def _hybrid4d_refusals(ensemble, hybrid, var4d) -> None:
+    """What hybrid 4D-Var (``var4d`` with an ensemble) refuses, before anything is read."""
+    from .fourd import HYBRID_INCREMENTS
+
+    if var4d.hybrid_increment not in HYBRID_INCREMENTS:
+        raise ValueError(f"var4d.hybrid_increment must be one of {HYBRID_INCREMENTS}, "
+                         f"not {var4d.hybrid_increment!r}")
+    if isinstance(ensemble, (list, tuple)) or hybrid.use_4denvar:
+        # WRFDA reads use_4denvar only outside var4d (da_transform_vtoy.inc:185,207): the TL model
+        # carries the one ensemble increment at the window's start through the window
+        raise ValueError("4D-Var takes one ensemble at the window's start (the TL model carries its increment); "
+                         "use_4denvar and a list of ensembles per slot are 4DEnVar's (no var4d)")
+    if var4d.lbc:
+        raise NotImplementedError("hybrid 4D-Var with var4d_lbc is not ported (WRFDA's end-of-window vtox reads "
+                                  "the alpha block past cv(jl_start:jl_end); no oracle lane)")
+    hybrid.check()
 
 
 def _ensemble_slots(ensemble, hybrid, nslots: int | None) -> list | None:
@@ -1134,7 +1196,7 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
     - here too: more than one outer loop without ``var4d.nl_model`` (or with
       a TL model that cannot be relinearised);
     - :func:`_fgat_refusals` (also before reading): radiances with more
-      than one outer loop, the hybrid (ensemble) B, ``xb_override``, a first guess not at the window's
+      than one outer loop, ``xb_override``, a first guess not at the window's
       start, and :func:`~woof.da.var.fourd.check_var4d_bins` (WRFDA's
       ``var4d_bin`` and ``time_step`` rules, the slot count);
     - :func:`_analyse_var4d`, in each outer loop after the first: a rerun
@@ -1154,6 +1216,9 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       WRFDA's own bad values) without ``var4d.time_step`` or with a TL
       model that has no ``tl_jcdfi``.
     - ``multi_inc`` is an option of :func:`analyse` (:func:`_multi_inc_refusals`).
+    - :func:`_hybrid4d_refusals` (from :func:`_fgat_refusals`): the hybrid with
+      ``use_4denvar`` or a list of ensembles, with ``var4d.lbc``, an unknown
+      ``var4d.hybrid_increment``, and :meth:`~woof.da.var.hybrid.HybridConfig.check`'s.
     """
     from . import transfer4d as t4
     from .jcdfi import JcDFI

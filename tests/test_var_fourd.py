@@ -211,7 +211,8 @@ def test_analyse_refuses_var4d_setups_before_reading_anything(tmp_path):
         analyse(be, obs, fgs[3], fgat=fgs, time_window=window, var4d=f4.Var4D())
     with pytest.raises(NotImplementedError, match="max_ext_its"):
         analyse(be, obs, fgs[0], fgat=fgs, time_window=window, max_ext_its=2, var4d=f4.Var4D())
-    with pytest.raises(NotImplementedError, match="hybrid"):
+    # hybrid 4D-Var is ported (tests/test_var_hybrid4d.py); an ensemble without a HybridConfig is refused
+    with pytest.raises(ValueError, match="needs both an ensemble and a HybridConfig"):
         analyse(be, obs, fgs[0], fgat=fgs, time_window=window, ensemble=object(), var4d=f4.Var4D())
     for tier in ("oracle", "production"):
         with pytest.raises(NotImplementedError, match=f"tier='{tier}'"):
