@@ -284,18 +284,20 @@ def refuse_obstacles_in_top_zone(child: DomainState, cfg: RunConfig,
     nz, ny, nx = child.p.shape
     nu, nv, _ = faces.counts
     idx = np.asarray(_xp().asnumpy(faces.face), dtype=np.int64)
+    # The highest mass level an obstacle face touches: u and v faces sit on
+    # mass levels; the highest w face is a roof's top face, w level k above
+    # its top solid cell k - 1.
     k_max = max(
         int(idx[:nu].max() // (ny * (nx + 1))) if nu else -1,
         int(idx[nu:nu + nv].max() // ((ny + 1) * nx)) if nv else -1,
-        int(idx[nu + nv:].max() // (ny * nx)) if idx.size > nu + nv else -1)
+        int(idx[nu + nv:].max() // (ny * nx)) - 1 if idx.size > nu + nv else -1)
     floor = nz - int(band.strip_width)
     if k_max >= floor:
         raise PartialNestRefused(
-            f"obstacles reach level {k_max} of the partial child, inside its "
-            f"top zone (levels {floor}..{nz}: the interface's "
-            f"{band.spec_levels} specified + {band.relax_levels} relaxation "
-            "levels and one more): raise the interface (k_top) or narrow "
-            "the zone")
+            f"obstacles reach mass level {k_max} of the partial child, inside "
+            f"its top zone (mass levels {floor}..{nz - 1}, the band's "
+            f"strip_width = {band.strip_width} levels below the interface): "
+            "raise the interface (k_top) or narrow the zone")
 
 
 def refuse_child(cfg: RunConfig, state: DomainState) -> None:
@@ -976,10 +978,11 @@ def chain_experiment(root_cfg: RunConfig, bands_and_cfgs, *, run_seconds: float,
 
 
 def two_domain_experiment(pcfg: RunConfig, ccfg: RunConfig, band: PartialNestBand,
-                          *, run_seconds: float, time_step: int):
+                          *, run_seconds: float, time_step: int,
+                          time_step_fract=(0, 1)):
     """:func:`chain_experiment` for one band (D3's entry)."""
     return chain_experiment(pcfg, ((band, ccfg),), run_seconds=run_seconds,
-                            time_step=time_step)
+                            time_step=time_step, time_step_fract=time_step_fract)
 
 
 def run(nests, *, run_seconds: float, time_step: int,
