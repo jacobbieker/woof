@@ -415,7 +415,7 @@
     },
     {
       "file": "README.md",
-      "line": 1951,
+      "line": 2009,
       "kind": "prose",
       "anchor": "pairs was checked under both subnormal modes",
       "anchor_sha256": "2d72bca9880fb9136b484ba3ebdab81af419d5df3061964499ecb9120e7d562e",
@@ -1471,7 +1471,7 @@
     },
     {
       "file": "docs/public/CONFIGURATION.md",
-      "line": 1029,
+      "line": 1095,
       "kind": "prose",
       "anchor": "| `ysu_version` | no stock namelist spelling | `\"wrf_480\"` | `\"wrf_480\"`, `\"wrf_461\"` | Corrected YSU default. WRF 4.8 MMM `550b5b4` removes the old efficiency offset and caps `0.2*8*tmp1` at 0.4. `[shared]` selects the generation; namelist import uses the corrected default and preserves an explicit physics-selector comment (`! gpuwm-physics-selectors-v1: {...}`). `wrf_461` under default arithmetic reproduces 2.8.9's YSU kernel, under its restart identity. Under `GPUWM_WRF_EXACT=1` it matches WRF 4.6.1 `bl_ysu_run` word for word on the 1,188-column test set, with the same declared exceptions as `wrf_480` (YSU surface drag removed on mixed BEP urban columns; the bounded PBL-height search on four-level columns), under its own restart identity, so a strict-mode `wrf_461` checkpoint from 2.9.0 or earlier is refused rather than continued with different arithmetic. Four-level shallow columns use the declared bounded PBL-height search and zero final TKE word. A generation change is refused on restart; old headers without a selector mean `wrf_461`. The corrected path uses the shared no-FTZ loader and WOOF's own math routines |",
       "anchor_sha256": "fce15ee2f0dbd461c7726780e0bbe513e810bf65e03e7facb97c388cdb96fb51",
@@ -1911,7 +1911,7 @@
     },
     {
       "file": "docs/public/PHYSICS.md",
-      "line": 3797,
+      "line": 3810,
       "kind": "prose",
       "anchor": "Default execution uses CUDA hardware math. `GPUWM_WRF_EXACT=1` preserves subnormals and disables contraction for bitwise native replay. Real native replays also set `GPUWM_WRF_GLIBC` to the referee build's glibc version; the regenerated captures (test host A, RTX 4090) use `2.43`. The column grid runs in one launch with a bounded scratch pool. Independent CO2 profiles and ozone/table initialization run in parallel on the GPU. Cloud bounds from KF, Grell, Grell-Freitas and New SAS retain their native levels and sentinels.",
       "anchor_sha256": "1b6bc24d487dee8625fcd34b10969dc4a7b8dd6317a84707058437e7354df051",
@@ -14319,7 +14319,7 @@
     },
     {
       "file": "tests/test_dependency_declaration_parity.py",
-      "line": 1391,
+      "line": 1400,
       "kind": "prose",
       "anchor": "assert not any(\"ftz_receipt\" in p.as_posix() for p in shipped), (",
       "anchor_sha256": "e5cb54db15e7df42b62964cc8de0de83e4e81fa2d04b8ee94c6ea660059f180a",
@@ -17300,7 +17300,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 291,
+      "line": 297,
       "kind": "prose",
       "anchor": "#: shared diffusion, shared no-FTZ, member physics initialization and",
       "anchor_sha256": "7e2495535c211d907a97cd8761ecd54a4f0d32f49f00a5e7c37e3320fba7a113",
@@ -17311,7 +17311,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 295,
+      "line": 301,
       "kind": "prose",
       "anchor": "# The shared diffusion and no-FTZ loaders each compile and record their",
       "anchor_sha256": "50014fbd8dded9f4bf1303af310e06d50dda13e152f88a302e36a8620183ea34",
@@ -17322,7 +17322,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 298,
+      "line": 304,
       "kind": "prose",
       "anchor": "# WRF 4.6.1 Kain-Fritsch port (golden/parity), the land no-FTZ Noah-MP",
       "anchor_sha256": "f5436ba9dcebf38863f10585ceefae3110552ffd902ac784d0d71a3d14a5cb7f",
@@ -17333,7 +17333,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 300,
+      "line": 306,
       "kind": "prose",
       "anchor": "# (golden/ports-rad), which compiles through its own direct no-FTZ, no-FMA",
       "anchor_sha256": "9375c03e5f57b18aa66cc1477dc6cb58c4ed42659434b3989186fe371a982883",
@@ -17344,7 +17344,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 518,
+      "line": 524,
       "kind": "prose",
       "anchor": "# since the land no-FTZ route; it constructs no RawModule any more.",
       "anchor_sha256": "fd3c1961a2d2f7b8c893fbcb33c06f425d2d2694c0a11878df92b53959fe876a",
@@ -17355,7 +17355,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 552,
+      "line": 558,
       "kind": "prose",
       "anchor": "def test_preparation_nvrtc_route_preserves_subnormals_and_records_its_options():",
       "anchor_sha256": "80a1040a9f06083acb4675ca91433ceda1c1578a87fd4096ba345f0658c8d559",
@@ -17366,7 +17366,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 553,
+      "line": 559,
       "kind": "prose",
       "anchor": "from tools.ftz_receipt import route_inventory",
       "anchor_sha256": "6088a01a0e53f748093356e2cee0c9141e0f15cf903c5608a3456543f938f6db",
@@ -17377,7 +17377,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 563,
+      "line": 569,
       "kind": "prose",
       "anchor": "assert recentered._CUDA_OPTIONS == (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "e19c519096dff44dc911bbc613cb830120174d760278ca38fc9e5b7c182b00d3",
@@ -17388,7 +17388,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 567,
+      "line": 573,
       "kind": "prose",
       "anchor": "from tools.ftz_receipt import route_inventory",
       "anchor_sha256": "6088a01a0e53f748093356e2cee0c9141e0f15cf903c5608a3456543f938f6db",
@@ -17399,7 +17399,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 574,
+      "line": 580,
       "kind": "prose",
       "anchor": "assert ruc_spp.MODULE_OPTIONS == (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "8f343bf7035c8f1fe66eb17c2acaa252d8231879385aca6c94e3d2f511bb2263",
@@ -17410,7 +17410,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 577,
+      "line": 583,
       "kind": "prose",
       "anchor": "def test_kf_nvrtc_route_keeps_subnormals_and_contracts_nothing():",
       "anchor_sha256": "0fdad93e32735cf015d68d2d191298ff56cdf7439a18ec7b53db492a2e4a8b20",
@@ -17421,7 +17421,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 579,
+      "line": 585,
       "kind": "prose",
       "anchor": "and no flush -- CuPy's RawModule appends -ftz=true, and the flushed",
       "anchor_sha256": "ae4ae71eacbe36a35b9a6b76d613f6eddedb8b5b5b9667d72c5a5220c9a99e11",
@@ -17432,7 +17432,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 581,
+      "line": 587,
       "kind": "prose",
       "anchor": "from tools.ftz_receipt import route_inventory",
       "anchor_sha256": "6088a01a0e53f748093356e2cee0c9141e0f15cf903c5608a3456543f938f6db",
@@ -17443,7 +17443,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 588,
+      "line": 594,
       "kind": "prose",
       "anchor": "assert kf.KF_MODULE_OPTIONS == (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "03e0554a96007cd464704a4d4ec93d3d12ab680f31fd5cc66f3d342b9524f3fb",
@@ -17454,7 +17454,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 612,
+      "line": 618,
       "kind": "prose",
       "anchor": "assert shortwave == [\"('-std=c++17', '--ftz=false')\"]",
       "anchor_sha256": "cf87a9ae8192178fb2bf95009498c4b859c19b9d1c497e094f6f50199b2c3e13",
@@ -17465,7 +17465,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 652,
+      "line": 658,
       "kind": "prose",
       "anchor": "``rrtmg_sw`` compiles with ``--ftz=false`` because CuPy's RawModule route",
       "anchor_sha256": "8619333d555df2a705d6f0a34eb360732d8e932be40695f3c7f16d6f93e8a667",
@@ -17476,7 +17476,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 653,
+      "line": 659,
       "kind": "prose",
       "anchor": "would inject ``-ftz=true`` and flush the subnormal transmittance products",
       "anchor_sha256": "24e63fdad9019002a23c6afc6955de6a38241327801293327ca31cc68dcd5bbb",
@@ -17487,7 +17487,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 663,
+      "line": 669,
       "kind": "prose",
       "anchor": "'                      options=(\"-std=c++17\", \"--ftz=false\"),',",
       "anchor_sha256": "0b18200d28df69cd9aff0845a1717d945564724634663be3ac7acaa097a19897",
@@ -17498,7 +17498,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 768,
+      "line": 774,
       "kind": "prose",
       "anchor": "expected_options = [\"-std=c++17\", \"--fmad=false\", \"--ftz=false\",",
       "anchor_sha256": "af094699b2ef5e660da2d0169d6c761c0e341b06a4d5aaa6d0f172e98a7a4c50",
@@ -17509,7 +17509,7 @@
     },
     {
       "file": "tests/test_kernel_manifest.py",
-      "line": 773,
+      "line": 779,
       "kind": "prose",
       "anchor": "expected_options = [\"-std=c++17\", \"--fmad=false\", \"--ftz=false\",",
       "anchor_sha256": "af094699b2ef5e660da2d0169d6c761c0e341b06a4d5aaa6d0f172e98a7a4c50",
@@ -19841,7 +19841,7 @@
     },
     {
       "file": "tests/test_metal_prune_unbuildable.py",
-      "line": 60,
+      "line": 66,
       "kind": "prose",
       "anchor": "# keeps subnormals calls them on f32s",
       "anchor_sha256": "e1e798c395ff27a795ae7fd99bb50d09b3ef8cc9a101edb14047bc98e1be49f2",
@@ -19852,7 +19852,7 @@
     },
     {
       "file": "tests/test_metal_prune_unbuildable.py",
-      "line": 67,
+      "line": 73,
       "kind": "prose",
       "anchor": "msl = translate(src, unit=\"prune_m\", retain_subnormals=True).msl",
       "anchor_sha256": "0f1375ed250e87f72bc8b4770c563dee69b83ccdab9d880285f76389508503c0",
@@ -65073,7 +65073,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 786,
+      "line": 789,
       "kind": "prose",
       "anchor": "from woof.cuda_subnormals import MARKER, install",
       "anchor_sha256": "5f7ab86fc6eead2d0d24da56318adc953f1d0d246cb4a71bd7cd1d9dcc78e631",
@@ -65084,7 +65084,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 790,
+      "line": 793,
       "kind": "prose",
       "anchor": "opts = (\"-std=c++17\", \"--ftz=false\", \"--prec-div=true\", \"--prec-sqrt=true\", \"--fmad=false\", \"-DGPUWM_AD_NO_CONTRACTION=1\")",
       "anchor_sha256": "a24178f995d562d8345b57c7da1f59212e6888e30181ca7c6483f78cbbce6d3d",
@@ -65436,7 +65436,7 @@
     },
     {
       "file": "woof/backend/facade/cuda.py",
-      "line": 725,
+      "line": 757,
       "kind": "prose",
       "anchor": "woof.cuda_subnormals) install; the facade never runs NVRTC.\"\"\"",
       "anchor_sha256": "63fbbb37d065cba3aa8157c966639b3b132e9ea6e5b4a9610ddac382c0d4c856",
@@ -75578,7 +75578,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 729,
+      "line": 773,
       "kind": "prose",
       "anchor": "(radii can be FP32 subnormals, which a CuPy ufunc would flush); the",
       "anchor_sha256": "12df524d00ba37fdb6a907425c389c28085068f8ddd0ef433d0341b55c50bf8a",
@@ -75589,7 +75589,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1206,
+      "line": 1250,
       "kind": "prose",
       "anchor": "# NVRTC directly with --ftz=false and writes its arithmetic as unflushed PTX",
       "anchor_sha256": "159f6c9124c7662b2a2e1a17470a51f6abace54b384fd1a8c4fa4fa153a02b43",
@@ -75600,7 +75600,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1229,
+      "line": 1273,
       "kind": "prose",
       "anchor": "(\"-std=c++17\", \"--ftz=false\"),",
       "anchor_sha256": "00e7cb2ac2362b16b95f3ab4c2a28f8c25130cd0cdbbb08ef6c834b93acb7622",
@@ -75611,7 +75611,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1247,
+      "line": 1291,
       "kind": "prose",
       "anchor": "\"\"\"Prove on the live device that the glue unit keeps FP32 subnormals:",
       "anchor_sha256": "7d2f7053244cfba7656b08876fd0a3a616d58ca3985d9290a8ce8d727c298416",
@@ -75622,7 +75622,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1248,
+      "line": 1292,
       "kind": "prose",
       "anchor": "a subnormal product and quotient survive and a subnormal compares",
       "anchor_sha256": "5a32eddc1cfab0ad5c519315f57f0b7fd9202700116049fbe75cde217448b624",
@@ -75633,7 +75633,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1264,
+      "line": 1308,
       "kind": "prose",
       "anchor": "\"(subnormal flush on this toolchain)\" % (got, want))",
       "anchor_sha256": "482442025b5599a522a41aca39febda6c1bffba678dc468f850889dc287bf749",
@@ -75644,7 +75644,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1393,
+      "line": 1437,
       "kind": "prose",
       "anchor": "\"\"\"``a > 0`` for float32 ``a`` decided on the bits, so a subnormal",
       "anchor_sha256": "80806f8c0151a4aa979b462ab5d8b49c30c9618c66713b5db9d9fe068b0667db",
@@ -75655,7 +75655,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 2052,
+      "line": 2096,
       "kind": "prose",
       "anchor": "so a subnormal counts) and the same verdict, with one host read.",
       "anchor_sha256": "1553c0631097d4add002ecd37b95fb96e8944b9f5a6a650764694fcae5ed6438",

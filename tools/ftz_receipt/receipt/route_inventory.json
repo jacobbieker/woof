@@ -9,11 +9,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 902,
+  "site_count": 903,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
     "cupy.RawKernel": 147,
-    "cupy.RawModule": 436,
+    "cupy.RawModule": 437,
     "cupy.ReductionKernel": 23,
     "cupy.cuda.compiler.compile_using_nvrtc": 240
   },
@@ -27,7 +27,7 @@
     "package": {
       "cupy.ElementwiseKernel": 44,
       "cupy.RawKernel": 45,
-      "cupy.RawModule": 205,
+      "cupy.RawModule": 206,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 163
     },
@@ -10062,6 +10062,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "binary, _ = compiler.compile_using_nvrtc("
+    },
+    {
+      "file": "woof/core/level_wind_diag.py",
+      "line": 174,
+      "column": 17,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_kernel",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "KERNEL_OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=KERNEL_SOURCE, options=KERNEL_OPTIONS)"
     },
     {
       "file": "woof/core/microphysics.py",
