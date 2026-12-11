@@ -514,8 +514,37 @@ kernel sum exceeds its wall time); read it only as "no large gain".
 
 ## Design: a partial-depth LES nest (lever 2)
 
-Status: design only (2026-12-03). Nothing here is built. The prototype is not
-contained, for the reasons in "What is missing" below.
+Status (2026-12-11): built for an urban LES leaf. Items 1, 2, 4 and 5 below
+are done; 3 stays as designed (damp_opt 3 is dropped on the child, emdiv is
+refused); 6 (restart) is not built.
+
+- **LES mixing on the band** (`woof/core/partial_nest_run.py`, "LES
+  mixing"). km_opt 2 (TKE) and 3 (3-D Smagorinsky) with diff_opt 2 and no
+  PBL scheme run on the child with the dycore's own mixing package, whose
+  model-top conditions (zero stress and heat flux, TKE's wall dissipation at
+  the top level) close the fluxes at the interface. TKE stays the child's
+  own: WRF gives `tke` no boundary or nest-interpolation flags
+  (Registry.EM_COMMON `state real tke ... r`), so a full-depth WRF nest is
+  not forced with it either. Every other km_opt mixing stays refused.
+- **etac.** The refusal for a terrain-following interface now names the etac
+  that would make it pure pressure (`set etac above <eta of k_top>`).
+- **Obstacles.** The child builds its faces from its own truncated levels.
+  A building that reaches the top zone (the interface down to `strip_width`
+  levels below it) is refused by name.
+- **Lateral rows.** The band is a nested domain, so FQ17
+  (`rhs_ph_specified_x_fourth`) runs on its frame as on any nest.
+- **Test case.** `woof.verify.partial_nest_envelope.build_urban_les` builds
+  a 40 m periodic root (24 x 24, 40 levels to 4 km, etac 0.8) over a block
+  city, with a 10 m band (ratio 4, 48 x 48) to the first pure-pressure level
+  above eta 0.66 (level 30, about 1.3 km). Both grids run km_opt 2 with
+  obstacles and a 0.1 K m/s surface heat flux. Over 30 s on the host backend
+  the band stays finite. TKE (up to 0.65 m2/s2) and w (up to 1.6 m/s) live
+  below the building tops. The top zone's w stays under 0.021 m/s and the
+  interface's under 0.001 m/s (`tests/test_partial_nest_les.py`).
+- **Not done.** Band restart (item 6); the accuracy questions below (band
+  against a full-depth 10 m run at the same dt); a d04-sized timing.
+
+The 2026-12-03 design follows unchanged.
 
 ### What it buys
 
