@@ -2423,8 +2423,10 @@ Notes on the 1.1.7 sync:
   slot with one VarBC over the window, as WRFDA does. On a synthetic
   SEVIRI-like scene, FGAT matches WRFDA 4.8.1's (and 4.7.1's) per-slot innovations and
   QC, and its initial and final cost to 2e-15 (the CRTM is replayed from
-  WRFDA's dump). 4D-Var with radiances runs one outer loop
-  (`max_ext_its = 1`); more loops are refused.
+  WRFDA's dump). With an ensemble, the FGAT hybrid and 4DEnVar (each slot's
+  pixels on that slot's increment) take the radiances too, and they match
+  WRFDA 4.8.1's and 4.7.1's 51 log lines to 3e-13. 4D-Var with radiances
+  runs one outer loop (`max_ext_its = 1`); more loops are refused.
   4D-Var (experimental; `woof var --4dvar --boundary wrfbdy_d01 --namelist
   namelist.input` with one obs file per slot runs WRFDA's 4D-Var: woof's own
   forecast of the window is the nonlinear model and trajectory, P3a's window

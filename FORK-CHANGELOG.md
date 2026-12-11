@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Radiances with the FGAT hybrid and 4DEnVar (plan 4D.6.R-a). `--fgat-radiance-scene` / `radiances=` now
+  run with an ensemble. In 4DEnVar each slot's pixels go through that slot's increment (static plus that
+  slot's ensemble part; `da_transform_vtoy.inc` 166-221); in the FGAT hybrid every slot's go through the
+  one increment. VarBC's block follows the alpha control variables. Against WRFDA 4.8.1 and 4.7.1
+  (`tests/test_var_4denvar_radiance_wrfda.py`, `run_4denvar.sh` with `SEVIRI=dir`), both schemes use
+  WRFDA's radiance values; `J0` agrees to 5e-16, all 51 log lines to at most 2.8e-13 and the final `J`
+  to at most 3.1e-14. The increments correlate at 0.9999999996 or better, and `VARBC.out` agrees to its
+  3 decimals.
 - MPAS-Ocean frequency-filtered thickness, z-tilde (plan item C2). `config_use_freq_filtered_thickness`
   runs on the split-explicit (and unsplit) and RK4 integrators (`woof/hex/mpas_ocean/freq_filtered_thickness_v842.py`,
   `.cu`): `ocn_tend_freq_filtered_thickness` (`config_thickness_filter_timescale`,
