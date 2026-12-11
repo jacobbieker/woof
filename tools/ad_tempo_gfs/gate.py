@@ -28,7 +28,7 @@ sys.path.insert(0, arg("--eng", "."))
 import cupy as cp
 from woof import numerics
 from woof.ad import gates as G
-from woof.ad.gfs_v17.check import credible_central
+from woof.ad.gfs_v17.check import credible_functional
 from woof.core import tempo_runtime as tr
 from woof.ad.tempo_gfs.runtime import (TempoGfsTwin, ctx_for, gfs_v17_config, IN_FIELDS, OUT_FIELDS,
                                         OUT_SURFACE)
@@ -62,6 +62,10 @@ for m, f in enumerate(OUT_SURFACE):
 F = {k: cp.asarray(np.ascontiguousarray(X0[k].T)) for k in IN_FIELDS}
 rng = np.random.default_rng(20261201)
 tiles = [(c0, min(ncol, c0 + TILE)) for c0 in range(0, ncol, TILE)]
+
+
+def _e(v, spec=".2e"):
+    return "none" if v is None else format(v, spec)
 
 
 def direction(f, c0, c1):
@@ -200,19 +204,17 @@ for f in INPUTS:
         res = G.taylor_test(j0, jp, jm, SIZES, 1.0, floor=floor,
                             switches=[onsw[f][f"{h:g}"] for h in SIZES])
         ratios = [r for r in res.ratios]
-        # the size closest to 1 as the slot gates read it (woof.ad.gfs_v17.check.credible_central, J's own rounding
-        # floor; a size whose ratio is not finite reads nothing): believed no closer to 1 than the finer sizes let it be
-        fin = [(h, r, p, m) for h, r, p, m in zip(SIZES, ratios, jp, jm) if math.isfinite(r)]
-        got = credible_central(np.ones((1, 1)), [h for h, *_ in fin], {h: np.array([[r]]) for h, r, _, _ in fin},
-                               {h: np.array([[max(abs(p), abs(m))]]) for h, _, p, m in fin},
-                               resolved={h: floor / h < 1e-6 for h, *_ in fin},
-                               rq={h: np.array([[2 * floor]]) for h, *_ in fin}) if fin else {"dev": None, "h": None}
-        best_err = got["dev"] if got["dev"] is not None else math.inf
+        # the size closest to 1 as the slot gates read it (woof.ad.gfs_v17.check.credible_functional, J's own
+        # rounding floor; a size whose steps cross a TEMPO switch reads nothing): believed no closer to 1 than the finer
+        # sizes let it be.  None: no size left to read (unknown, not a failure)
+        got = credible_functional(jp, jm, SIZES, floor, on_switch={h: onsw[f][f"{h:g}"] for h in SIZES})
+        best_err = got["dev"]
         pairs.append({"input": f, "output": o, "g3": res.outcome, "g3_reason": res.reason,
                       "g3_window": res.window, "taylor_v_best_err": best_err, "taylor_v_best_h": got["h"],
-                      "unit_bar_1e-3": best_err <= UNIT_BAR, "ratios": ratios, "slopes": res.slopes,
+                      "unit_bar_1e-3": None if best_err is None else best_err <= UNIT_BAR, "ratios": ratios,
+                      "slopes": res.slopes,
                       "remainders": res.remainders, "columns_left_out": dropped[f]["columns"]})
-        print(f"{f}->{o}: {res.outcome:13s} best |r-1| {best_err:.2e} at {got['h']}  window {res.window}",
+        print(f"{f}->{o}: {res.outcome:13s} best |r-1| {_e(best_err)} at {_e(got['h'], 'g')}  window {res.window}",
               flush=True)
     print(f"{f}: held forward not finite at some size in {dropped[f]['columns']} of {ncol} columns (left out of J)",
           flush=True)

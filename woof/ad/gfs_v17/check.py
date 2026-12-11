@@ -800,6 +800,27 @@ def credible_central(t, sizes, fd, ymag, good=None, resolved=None, rq=None, forw
     return out
 
 
+def credible_functional(jp, jm, sizes, floor, *, resolved_below=1e-6, on_switch=None) -> dict:
+    """:func:`credible_central` for a gate that checks one functional ``J`` normalised by the tangent's squared
+    norm, so that its centred ratio ``(J(+h) - J(-h)) / 2h`` reads 1 for a right tangent (the TEMPO, radii and hex
+    phase-two report tools beside ``woof.ad.gates.taylor_test``).  ``J`` is read as a 1x1 tangent of 1 with ``floor``
+    (``J``'s own rounding; the difference carries twice it) as its noise; a size is resolved where ``floor / h`` is
+    below ``resolved_below`` (1e-6 as the slot gates' rule; a binary32 forward passes its bar's), and reads nothing
+    where either side is not finite or ``on_switch[h]`` says the size's steps cross a forward switch.  Returns
+    :func:`credible_central`'s dict; ``dev`` None where no size is left to read."""
+    import math
+    keep = [(h, p, m) for h, p, m in zip(sizes, jp, jm)
+            if p is not None and m is not None and math.isfinite(p) and math.isfinite(m)
+            and not (on_switch is not None and on_switch.get(h))]
+    if not keep:
+        return {"dev": None, "h": None, "ratios": {}, "unchecked_on_switches": False}
+    hs = [h for h, _, _ in keep]
+    return credible_central(np.ones((1, 1)), hs, {h: np.array([[(p - m) / (2 * h)]]) for h, p, m in keep},
+                            {h: np.array([[max(abs(p), abs(m))]]) for h, p, m in keep},
+                            resolved={h: floor / h < resolved_below for h in hs},
+                            rq={h: np.array([[2 * floor]]) for h in hs})
+
+
 def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7), seed=0, classes=None,
                iteration=0) -> dict:
     import cupy as cp

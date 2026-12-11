@@ -190,13 +190,11 @@ def main():
                                                          for k in keys)) / tt
     res = G.taylor_test(j0, jp, jm, sizes, 1.0, floor=floor)
     ratios = [(p - m) / (2 * h) for p, m, h in zip(jp, jm, sizes)]
-    # the size closest to 1 as the slot gates read it (woof.ad.gfs_v17.check.credible_central, J's own rounding
-    # floor): a size is believed no closer to 1 than the finer sizes let it be
-    from woof.ad.gfs_v17.check import credible_central
-    one = np.ones((1, 1))
-    got = credible_central(one, sizes, {h: np.array([[r]]) for h, r in zip(sizes, ratios)},
-                           {h: np.array([[max(abs(p), abs(m))]]) for h, p, m in zip(sizes, jp, jm)},
-                           resolved={h: floor / h < 1e-6 for h in sizes}, rq={h: np.array([[2 * floor]]) for h in sizes})
+    # the size closest to 1 as the slot gates read it (woof.ad.gfs_v17.check.credible_functional, J's own rounding
+    # floor): a size is believed no closer to 1 than the finer sizes let it be.  The forward is binary32, so a size
+    # resolves where its rounding moves the ratio by less than the door's bar (1e-2), not the binary64 gates' 1e-6
+    from woof.ad.gfs_v17.check import credible_functional
+    got = credible_functional(jp, jm, sizes, floor, resolved_below=1e-2)
     R["fd"] = {"direction": "warm bubble, rho_theta x 1e-3, 600 km about the cloudiest column", "center_cell": c0,
                "sizes": sizes, "ratios": ratios, "best_err": got["dev"], "best_h": got["h"],
                "best_unchecked_on_switches": got["unchecked_on_switches"],
