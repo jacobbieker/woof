@@ -608,8 +608,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tensor-based Laplacian horizontal mixing is used on the momentum equation. The tensor-based mixing operations are provided to show the functionality of the tensor subroutines. Tensor-based del2 mixing is not fully vetted and not recommended for production simulations.",
-      "status": "M",
-      "note": "tensor hmix (C4); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_mom_del2_tensor",
@@ -617,8 +617,8 @@
       "default": "10.0",
       "units": "m^2 s^{-1}",
       "description": "Horizonal viscosity, $\\nu_h$.",
-      "status": "M",
-      "note": "tensor hmix (C4)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_mom_del4_tensor",
@@ -626,8 +626,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tensor-based biharmonic horizontal mixing is used on the momentum equation. The tensor-based mixing operations are provided to show the functionality of the tensor subroutines. Tensor-based del4 mixing is not fully vetted and not recommended for production simulations.",
-      "status": "M",
-      "note": "tensor hmix (C4); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_mom_del4_tensor",
@@ -635,8 +635,8 @@
       "default": "5.0e13",
       "units": "m^4 s^{-1}",
       "description": "Coefficient for horizontal biharmonic operator on momentum.",
-      "status": "M",
-      "note": "tensor hmix (C4)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_Rayleigh_friction",

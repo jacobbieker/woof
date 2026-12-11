@@ -71,8 +71,34 @@ for precision in r4 r8; do
     flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none)
     [[ ${precision} == r4 ]] && flags+=(-DSINGLE_PRECISION)
     "${fc[@]}" "${flags[@]}" "${source_root}/src/framework/mpas_kind_types.F"
-    "${fc[@]}" "${flags[@]}" "${script_dir}/stubs.F90"
+    "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM "${script_dir}/stubs.F90"
     "${fc[@]}" "${flags[@]}" "${source_root}/src/framework/mpas_constants.F"
+    # the operators the tensor hmix forms call, cut verbatim (awk ranges) out of
+    # src/operators/mpas_{matrix,vector,tensor}_operations.F into one file, a
+    # module each (operators_cut_head.F90's uses); stubs.F90's stand-ins are
+    # compiled out.  The object is named for the hmix modules it serves, so
+    # every link of mpas_ocn_vel_*.o (here and the E3SM coupler oracle's
+    # hybrid ocean) carries it.
+    cut_routines() {  # cut_routines FILE ROUTINE...
+        local file=$1; shift
+        for routine in "$@"; do
+            awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_0-9]" {on=0}' \
+                "${file}"
+        done
+    }
+    { awk '/^!! module mpas_matrix_operations/ {on=1; next} /^!! / {on=0} on' "${script_dir}/operators_cut_head.F90"
+      cut_routines "${source_root}/src/operators/mpas_matrix_operations.F" mpas_matrix_sym6index_to_3x3 \
+          mpas_matrix_3x3_to_sym6index mpas_matrix_cell_to_edge
+      echo "end module mpas_matrix_operations"
+      awk '/^!! module mpas_vector_operations/ {on=1; next} /^!! / {on=0} on' "${script_dir}/operators_cut_head.F90"
+      cut_routines "${source_root}/src/operators/mpas_vector_operations.F" mpas_vector_R3Cell_to_2DEdge \
+          mpas_vector_R3Cell_to_normalVectorEdge
+      echo "end module mpas_vector_operations"
+      awk '/^!! module mpas_tensor_operations/ {on=1; next} /^!! / {on=0} on' "${script_dir}/operators_cut_head.F90"
+      cut_routines "${source_root}/src/operators/mpas_tensor_operations.F" mpas_strain_rate_R3Cell \
+          mpas_divergence_of_tensor_R3Cell
+      echo "end module mpas_tensor_operations"; } > mpas_ocn_vel_hmix_operators_cut.F
+    "${fc[@]}" "${flags[@]}" mpas_ocn_vel_hmix_operators_cut.F
     "${fc[@]}" "${flags[@]}" "${ocean}/mpas_ocn_constants.F"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_tendency.F90"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"

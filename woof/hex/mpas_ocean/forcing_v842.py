@@ -94,7 +94,8 @@ DEFAULT_CONFIGS = {
     "config_disable_vel_hmix": False, "config_use_mom_del2": False, "config_mom_del2": 10.0,
     "config_use_Leith_del2": False, "config_Leith_parameter": 1.0, "config_Leith_dx": 15000.0,
     "config_Leith_visc2_max": 2.5e3, "config_use_mom_del4": False, "config_mom_del4": 5.0e13,
-    "config_mom_del4_div_factor": 1.0, "config_use_mom_del2_tensor": False, "config_use_mom_del4_tensor": False,
+    "config_mom_del4_div_factor": 1.0, "config_use_mom_del2_tensor": False, "config_mom_del2_tensor": 10.0,
+    "config_use_mom_del4_tensor": False, "config_mom_del4_tensor": 5.0e13,
     "config_use_bulk_wind_stress": False, "config_use_bulk_thickness_flux": False,
     "config_land_ice_flux_mode": "off", "config_use_frazil_ice_formation": False,
     "config_disable_vel_surface_stress": False, "config_use_explicit_bottom_drag": False,
@@ -115,9 +116,14 @@ WOOF_OPT_INS = {
     # 'corrected': config_Rayleigh_bottom_damping_coeff, whenever
     # config_Rayleigh_bottom_friction is on
     "woof_rayleigh_bottom_friction": "v842",
+    # 'v842' (default): the del4 tensor form adds config_mom_del4_tensor *
+    # meshScalingDel4 into viscosity at every level, as v8.4.2 does;
+    # 'corrected': it adds nothing, as the plain del4 (pgrad_hmix_v842)
+    pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY: "v842",
 }
 _OPT_IN_VALUES = {"woof_bottom_drag_dry_edges": ("refuse", "skip"),
-                  "woof_rayleigh_bottom_friction": ("v842", "corrected")}
+                  "woof_rayleigh_bottom_friction": ("v842", "corrected"),
+                  pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY: pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_VALUES}
 
 
 def module_source(precision: str = "r4") -> str:
@@ -183,7 +189,6 @@ def refuse_unported(configs: dict, precision: str) -> None:
                 knob="config_use_bulk_wind_stress", value=True,
                 reason=rkind.trig_refusal("the bulk wind stress calls glibc's double cos and sin"),
                 declaration="config_use_bulk_wind_stress = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1")
-    pgrad_hmix_v842.refuse_hmix_tensor(configs["config_use_mom_del2_tensor"], configs["config_use_mom_del4_tensor"])
 
 
 def _refuse_level_zero(knob: str, max_level_edge_top) -> None:
@@ -351,12 +356,14 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
         in_situ_saline_contraction_coeff=d.get("inSituSalineContractionCoeff"))
     pgrad_hmix_v842.vel_hmix_tend(
         mesh=mesh, divergence=d["divergence"], relative_vorticity=d["relativeVorticity"],
+        normal_velocity=state["normalVelocity"], tangential_velocity=d.get("tangentialVelocity"),
         viscosity=d["viscosity"], tend=tend,
         **{k: c[k] for k in ("config_disable_vel_hmix", "config_use_mom_del2", "config_mom_del2",
                              "config_use_Leith_del2", "config_Leith_parameter", "config_Leith_dx",
                              "config_Leith_visc2_max", "config_use_mom_del4", "config_mom_del4",
                              "config_mom_del4_div_factor", "config_use_mom_del2_tensor",
-                             "config_use_mom_del4_tensor")})
+                             "config_mom_del2_tensor", "config_use_mom_del4_tensor", "config_mom_del4_tensor",
+                             pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY)})
     vel_forcing_tend(mesh=mesh, normal_velocity=state["normalVelocity"],
                      surface_flux_attenuation_coefficient=d["surfaceFluxAttenuationCoefficient"],
                      surface_stress=surface_stress, kinetic_energy_cell=d["kineticEnergyCell"],

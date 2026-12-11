@@ -10,13 +10,18 @@ configs and the 1-D dimension arrays, and it carries no arithmetic.
 `mpas_ocn_constants.F` is compiled verbatim for its `ocnConfigs` pointer.
 
 `run_pgrad_hmix.F90` drives `ocn_vel_pressure_grad_tend` (every
-`config_pressure_gradient_type`) and `ocn_vel_hmix_tend` (del2, Leith and del4,
-through `ocn_vel_hmix_del2`, `_leith` and `_del4`), byte-unmodified, with
-`mpas_constants.F` (gravity, pii). The stubs add the del4 scratch fields
-(`field2DReal`, `mpas_allocate_scratch_field`), `mpas_threading` and
-`mpas_log`, which drops informational lines and stops on an error or critical
-one. The tensor hmix forms are not driven: the operator modules they call
-(`mpas_vector/matrix/tensor_operations`) are stand-ins that stop by name.
+`config_pressure_gradient_type`) and `ocn_vel_hmix_tend` (del2, Leith, del4
+and the del2 and del4 tensor forms, through `ocn_vel_hmix_del2`, `_leith` and
+`_del4`), byte-unmodified, with `mpas_constants.F` (gravity, pii). The tensor
+forms' operators are cut verbatim (awk ranges in build.sh) out of
+`src/operators/mpas_{matrix,vector,tensor}_operations.F` into
+`mpas_ocn_vel_hmix_operators_cut.F` (module heads in `operators_cut_head.F90`;
+the routines need no domain or block framework); stubs.F90 is compiled with
+`-DMPAS_OCEAN_OPERATORS_VERBATIM` so its stand-ins for those modules drop out
+(the seaice, coupler and MALI builds keep them). The stubs add the scratch
+fields (`field2DReal`, `field3DReal`, `mpas_allocate_scratch_field`),
+`mpas_threading` and `mpas_log`, which drops informational lines and stops on
+an error or critical one.
 
 `run_tendency.F90` drives `ocn_tend_vel` and `ocn_tend_thick` from
 `mpas_ocn_tendency.F` (byte-unmodified), with every term they call compiled

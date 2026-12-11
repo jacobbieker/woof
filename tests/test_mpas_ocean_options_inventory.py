@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from woof.hex.errors import ConfigurationRefusal
-from woof.hex.mpas_ocean import cvmix_v842, pgrad_hmix_v842, split_step_v842
+from woof.hex.mpas_ocean import cvmix_v842, split_step_v842
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "woof" / "hex" / "mpas_ocean" / "data"
@@ -81,17 +81,13 @@ def test_every_gated_option_is_read_by_the_port():
 def test_refused_missing_options_are_refused():
     """The M options the notes call refused by name are refused."""
     refused = [o["name"] for o in V842["options"] if o["status"] == "M" and "refused by name" in o["note"]]
-    assert "config_use_mom_del2_tensor" in refused and "config_use_tanh_visc" not in refused and "config_use_freq_filtered_thickness" not in refused
+    assert "config_dzdk_positive" in refused and "config_use_mom_del2_tensor" not in refused
     for knob in refused:
         configs = {"config_time_integrator": "split_explicit", knob: True}
         if knob == "config_use_cvmix_tidal_mixing":
             continue
         with pytest.raises(ConfigurationRefusal, match=knob):
-            if "tensor" in knob:
-                pgrad_hmix_v842.refuse_hmix_tensor(knob == "config_use_mom_del2_tensor",
-                                                   knob == "config_use_mom_del4_tensor")
-            else:
-                split_step_v842.check_config(configs, "r8", {})
+            split_step_v842.check_config(configs, "r8", {})
 
 
 @pytest.mark.parametrize("knob", sorted(cvmix_v842.NO_OP_OPTIONS))

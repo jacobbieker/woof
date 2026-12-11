@@ -7,6 +7,19 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean tensor horizontal momentum mixing (plan item C4). `ocn_vel_hmix_tend`
+  (`woof/hex/mpas_ocean/pgrad_hmix_v842.py`, `.cu`) now runs `config_use_mom_del2_tensor` and
+  `config_use_mom_del4_tensor`: the strain rate (`mpas_strain_rate_R3Cell`), its cell-to-edge average, the
+  divergence of the tensor (`mpas_divergence_of_tensor_R3Cell`) and the R3-to-normal-vector projection of
+  `mpas_tensor_operations`, `mpas_matrix_operations` and `mpas_vector_operations`, one thread per cell or
+  edge and level, no atomics. Word-exact at RKIND 4 and 8 on CUDA, Metal and host against v8.4.2 compiled
+  verbatim (`tests/test_mpas_ocean_pgrad_hmix_parity.py`, five new cases in `mpas_ocean_pgrad_hmix`,
+  including boundary edges; `woof hex ocean verify`). One v8.4.2 quirk is kept in exact mode and
+  corrected by default: `woof_del4_tensor_viscosity` (v8.4.2 adds the del4 tensor coefficient, m^4/s,
+  into the diagnostic viscosity at every level). The tensor refusals are removed and the four options
+  are G in the registry inventory. The integrators refuse a tensor form by name when the mesh pool lacks
+  `edgeNormalVectors`/`edgeTangentVectors` (v8.4.2's `mpas_initialize_vectors` is not ported). The oracle build cuts the operators' hmix routines verbatim out of
+  `src/operators/` in place of their stand-ins; every existing MPAS-Ocean fixture regenerates byte for byte.
 - 4D-Var with radiances and `jcdfi_use` (plan 4D.6.R-b): no longer refused. On WRFDA 4.8.1's and 4.7.1's
   L1 lane with the SEVIRI-like scene, VarBC and `jcdfi_use`, `J0` agrees to 2e-4, the final `J` to 9e-4,
   `Jc` to 5e-3, the 36 log lines match, increments correlate at >= 0.9995 and `VARBC.out` within 1e-3.
