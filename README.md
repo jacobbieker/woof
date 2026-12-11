@@ -1759,9 +1759,11 @@ Notes on the 1.1.7 sync:
   buildings (or an urban canopy under LES) takes bare-earth 3DEP terrain instead of the sub-km
   GLO-30 default, which has the buildings in it, and is refused outside
   3DEP unless a terrain source is named. At 10 m the LES leaf is bound by
-  GPU memory bandwidth, not by kernel launches. A periodic interior stays
-  stable at a larger dt than a nested campaign could run, so the nest
-  boundary is the likely dt limit (not yet reproduced). The measured cost
+  GPU memory bandwidth, not by kernel launches. In WRF's arithmetic a
+  larger dt inflated the near-ground w variance (+128% at 0.15 s against
+  0.075 s), because the sixth-order filter's damping per second goes as
+  1/dt. Correct mode's per-second filter (`diff_6th_rate_per_second`,
+  FQ20) removes that bias. The measured cost
   split and
   the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
 - **Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in).**
