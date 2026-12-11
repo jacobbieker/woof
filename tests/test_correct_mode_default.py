@@ -466,7 +466,9 @@ def test_every_carrier_scheme_is_a_shipped_scheme():
                # FQ17: rhs_ph's sixth-order branch
                "h_sca_adv_order": {5, 6},
                # FQ18: AFWA's precipitation type
-               "afwa_ptype_opt": {1}}
+               "afwa_ptype_opt": {1},
+               # FQ20: the sixth-order filter
+               "diff_6th_opt": {1, 2}}
     for c in correct_mode.CORRECTIONS:
         assert c.carriers, c.finding
         for selector, schemes in c.carriers:
