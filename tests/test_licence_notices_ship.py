@@ -464,6 +464,7 @@ _NOT_FDLIBM = {
     "mskf_aerosol.cuh": ("ma_log10",),  # CUDA binary64 log10
     "nssl1_support.cuh": ("lake_atan", "nssl1_log10f"),  # CUDA atan/log10 wrappers
     "trajectory.cu": ("tatan2",),  # CUDA binary64 atan2
+    "hailcast_libm.cuh": ("hailcast_glibc_log10",),  # one-line wrapper over the gfk_log10 libm entry
     "wind_mav.cu": ("mav_atan2", "mav_atan_series"),  # local 36-term series, CUDA fast arm
     "wind_fitch_480.cu": ("f480_atan_series",),  # the same local 36-term series, CUDA fast arm
     # These two full headers retain CORE-MATH's MIT notice, independently

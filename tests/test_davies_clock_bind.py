@@ -34,7 +34,6 @@ import numpy as np
 import pytest
 
 from conftest import requires_gpu
-from _woof_snapshot import left_out
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
