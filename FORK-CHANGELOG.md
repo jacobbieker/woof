@@ -53,8 +53,9 @@ releases and is kept as upstream wrote it.
   product, a CSV table is named with `--product` / `--flash-product` (or given `--reference-area-km2` and
   `--reference-seconds`, which override), and a table with no product, an unknown product, one of the two
   reference values alone, or flashes of different products is refused by name. `woof var-lightning-obs`
-  (the WRFDA lane) defaults to WRFDA's 81 km2 / 1800 s (`--unit-product from-flashes` takes the product's
-  own); its earlier default was 9 km2 / 600 s, so its rates change unless the values were given. The
+  (the WRFDA lane) defaults to the flashes' product unit (9 km2 / 600 s for LI and GLM, so no change for them;
+  `--unit-product wrfda` selects WRFDA's 81 km2 / 1800 s). A CSV table now needs `--flash-product` or an
+  explicit unit there, where it used to get 9 / 600 silently. The
   lightning grid file records the unit's basis. WRFDA parity gates pass the unit explicitly and are unchanged.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and

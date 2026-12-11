@@ -4823,7 +4823,7 @@ Takes no options of its own.
 | `--rh-indicator` | every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) % of saturation; -1: no qv) |
 | `--slots` | 1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot |
 | `--start` | window start, UTC (e.g. 2026-02-09T12:00Z) |
-| `--unit-product` | whose flash rate unit to use: 'wrfda' (default: WRFDA's 81 km2 per 1800 s), 'from-flashes' (the unit of the flashes' own product), or a product key (mtg-li-lfl, glm); a product without a unit is refused |
+| `--unit-product` | whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key (mtg-li-lfl, glm); a product without a unit is refused |
 | `--w-base` | w profile base, m (default 1000) |
 | `--w-top` | w profile top, m (default 15000) |
 

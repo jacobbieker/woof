@@ -402,7 +402,7 @@ def test_flashes_to_reports_by_slot():
     assert a.flashrate == pytest.approx(3.0) and c.flashrate == pytest.approx(2.0)
     assert (a.lat, a.lon) == (g.lat[5, 6], g.lon[5, 6])
     assert slots[0].nlevels == 30 and slots[0].coff.max() == pytest.approx(1.0, abs=0.01)
-    one = lw.lightning_slots(fl, g, xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 1)
+    one = lw.lightning_slots(fl, g, xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 1, unit_product="wrfda")
     assert len(one) == 1 and one[0].reports[0].date == "2008-02-05_13:00:00"
     with pytest.raises(ValueError, match="flash grid"):
         lw.lightning_slots(fl, _grid(11, 10), xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 3)
@@ -789,7 +789,7 @@ def test_lightning_production_tier_is_within_binary32():
     assert abs(f.j_final - a.j_final) <= 1e-5 * a.j_final
 
 
-def test_wrfda_lane_unit_is_wrfdas_unless_told_otherwise():
+def test_wrfda_lane_unit_follows_the_product_and_wrfda_is_selectable():
     from woof.obs.lightning import Flashes
 
     g = _grid()
@@ -797,12 +797,12 @@ def test_wrfda_lane_unit_is_wrfdas_unless_told_otherwise():
     fl = Flashes(np.array([t0 + np.timedelta64(10, "m")] * 3, dtype="datetime64[ms]"),
                  np.array([g.lat[5, 6]] * 3), np.array([g.lon[5, 6]] * 3))        # a table: no product
     a, b = "2008-02-05T12:00Z", "2008-02-05T12:30Z"
-    default = lw.flashes_to_reports(fl, g, a, b)                                   # WRFDA's 81 km2 / 1800 s
-    explicit = lw.flashes_to_reports(fl, g, a, b, reference_area_km2=81.0, reference_seconds=1800.0)
-    assert [r.flashrate for r in default] == [r.flashrate for r in explicit]
     with pytest.raises(ValueError, match="flash product is unknown"):
-        lw.flashes_to_reports(fl, g, a, b, unit_product=None)
+        lw.flashes_to_reports(fl, g, a, b)                                         # no product, no unit
+    wrfda = lw.flashes_to_reports(fl, g, a, b, unit_product="wrfda")
+    explicit = lw.flashes_to_reports(fl, g, a, b, reference_area_km2=81.0, reference_seconds=1800.0)
+    assert [r.flashrate for r in wrfda] == [r.flashrate for r in explicit]
     li = Flashes(fl.time, fl.lat, fl.lon, product="mtg-li-lfl")
-    r = lw.flashes_to_reports(li, g, a, b, unit_product=None)                      # the product's own unit
+    r = lw.flashes_to_reports(li, g, a, b)                                         # the product's own unit
     # same count and window: the rate scales with area / seconds of the unit (9 km2 per 600 s vs 81 per 1800)
-    assert r[0].flashrate == pytest.approx(default[0].flashrate * (9.0 / 81.0) * (600.0 / 1800.0))
+    assert r[0].flashrate == pytest.approx(wrfda[0].flashrate * (9.0 / 81.0) * (600.0 / 1800.0))

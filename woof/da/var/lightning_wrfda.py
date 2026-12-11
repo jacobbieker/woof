@@ -581,7 +581,7 @@ def default_w_profile(height: np.ndarray, *, base: float = 1000.0, top: float = 
 
 
 def flashes_to_reports(flashes, grid, start, end, *, reference_area_km2: float | None = None,
-                       reference_seconds: float | None = None, unit_product: str | None = "wrfda",
+                       reference_seconds: float | None = None, unit_product: str | None = None,
                        aggregate: int = 1, min_rate: float = 0.0,
                        rh_indicator: int = 0, edge: int = 3, date: str | None = None) -> list:
     """One :class:`LightningReport` per mass cell of ``grid`` with flashes in ``[start, end)``.
@@ -590,9 +590,10 @@ def flashes_to_reports(flashes, grid, start, end, *, reference_area_km2: float |
     :class:`woof.obs.lightning.WrfGrid` of the first guess.  The flash rate is
     :func:`woof.obs.lightning.grid_flashes`'s (flashes per ``reference_area_km2`` per ``reference_seconds``,
     block-aggregated over ``aggregate`` cells).  WRFDA does not fix the unit its ``min_flashrate`` bins are
-    compared with; this lane's default is WRFDA's convention (``unit_product="wrfda"``: 81 km2, 1800 s).
-    ``unit_product=None`` takes the flashes' own product unit (:data:`woof.obs.lightning.FLASH_RATE_UNITS`;
-    a generic table is refused), explicit ``reference_*`` values override both.  Cells with a rate above ``min_rate`` become reports at
+    compared with, so the default is the unit of the flashes' own product
+    (:data:`woof.obs.lightning.FLASH_RATE_UNITS`; a generic table with no product is refused).
+    ``unit_product="wrfda"`` selects WRFDA's convention (81 km2, 1800 s); explicit ``reference_*`` values
+    override both.  Cells with a rate above ``min_rate`` become reports at
     the cell's centre; cells within ``edge`` points of the grid's edges are dropped (WRFDA's divergence
     stencil needs two).  ``rh_indicator`` (or ``-1``: no ``qv``) applies to every report.  ``date``
     defaults to the bin's middle.

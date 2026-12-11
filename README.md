@@ -2509,7 +2509,7 @@ Notes on the 1.1.7 sync:
   flash rates as `w`, divergence and `qv` pseudo-observations, ported from
   WRFDA 4.8.1. `woof var-lightning-obs` writes WRFDA's file from MTG LI
   flashes or a flash CSV; the flash rate unit is per product (MTG LI and GLM:
-  Fierro's 9 km2 per 10 min; the WRFDA lane: WRFDA's 81 km2 per 30 min), and a
+  Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), and a
   table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
   4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
   oracle needs a patch, because WRFDA cannot read lightning per slot.

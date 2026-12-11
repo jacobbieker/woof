@@ -522,9 +522,9 @@ def _register_lightning_obs(subparsers) -> None:
                    help="flash rate per this area (default: the unit below; give both or neither)")
     p.add_argument("--reference-seconds", type=positive_float, default=None,
                    help="flash rate per this time (default: the unit below)")
-    p.add_argument("--unit-product", default="wrfda",
-                   help="whose flash rate unit to use: 'wrfda' (default: WRFDA's 81 km2 per 1800 s), "
-                        "'from-flashes' (the unit of the flashes' own product), or a product key "
+    p.add_argument("--unit-product", default="from-flashes",
+                   help="whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' "
+                        "own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key "
                         "(mtg-li-lfl, glm); a product without a unit is refused")
     p.add_argument("--flash-product", default=None,
                    help="the product a CSV flash table comes from (LI-2-LFL files name themselves)")
