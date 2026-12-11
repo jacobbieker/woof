@@ -1872,36 +1872,39 @@ PARENT_BIRTH_RECEIPTS_NAME = "nest_birth_receipts.jsonl"
 
 
 def refuse_streamed_parent_birth(exp, streamed_ids) -> None:
-    """Refuse a parent birth whose child or parent streams from a store.
+    """Refuse a parent birth whose CHILD streams from a store.
 
-    The birth reads the WHOLE parent state on the card (a full-parent SINT
-    through :func:`woof.ingest.nest_init.parent_only_init`) and builds the
-    child resident.  A streamed parent keeps its prognostics in a host
-    store, so the interpolation would read its startup arrays, and a
-    streamed child has a store and a tile plan the resident birth does not
-    rebuild.  Neither is implemented; both are refused before the first
-    restore rather than at the birth, hours in.
+    The birth builds the child resident, from the parent's live state on
+    the card (a full-parent SINT through
+    :func:`woof.ingest.nest_init.parent_only_init`).  A streamed child has a
+    store and a tile plan the resident birth does not rebuild, so that is
+    refused before the first restore rather than at the birth, hours in.
+
+    A streamed PARENT is allowed: its live state is in its host store, so
+    the birth first copies the store onto the parent's resident state
+    (:func:`woof.core.streaming.refresh_streamed_state`, the copy every
+    history frame and checkpoint already takes), and a resume's second
+    birth needs only the parent's setup arrays, which the restore point
+    does not change.  Until this, a nest born late from a streamed parent
+    could not run with ``[tiles]`` on, on a first leg or a restart leg.
     """
     from woof.experiment import parent_born_domain_ids
 
     streamed = {int(gid) for gid in streamed_ids}
     for gid in parent_born_domain_ids(exp):
-        parent_id = int(exp.domain(gid).parent_id)
-        hit = sorted({gid, parent_id} & streamed)
-        if not hit:
+        if gid not in streamed:
             continue
-        named = ", ".join(f"d{g:02d}" for g in hit)
+        parent_id = int(exp.domain(gid).parent_id)
         raise ValueError(layered(
             f"d{gid:02d} is born from its parent d{parent_id:02d} "
-            f"(start_from = \"parent\"), and {named} stream(s) through a "
+            f"(start_from = \"parent\"), and d{gid:02d} streams through a "
             "host store on this run ([tiles] or [devices]). A parent "
-            "birth needs the parent and the child resident on the card: "
-            "give both a resident road (a per-domain tiles = { mode = "
-            "\"off\" } where the card holds them), or set start_from = "
+            "birth builds the child resident on the card: give it a "
+            "resident road (a per-domain tiles = { mode = "
+            "\"off\" } where the card holds it), or set start_from = "
             "\"analysis\" for this nest.",
             "The birth interpolates the parent's full live state onto the "
             "child grid on the card and builds the child resident; a "
-            "streamed parent's live state is in its host store, and a "
             "streamed child's store and tile plan are not rebuilt by it."))
 
 
@@ -1970,6 +1973,14 @@ def birth_child_from_parent(exp, node, *, static_fields, parent_static_fields,
     gid = int(domain.grid_id)
     parent = node.parent
     birth_seconds = float(exp.domain_start_offset_exact(gid))
+    if not resumed:
+        # A streamed parent's live state is in its host store, and the sweep
+        # never writes its resident state. Copy the store over it before the
+        # interpolation reads it (a no-op for a resident parent). A resume's
+        # second birth reads only the parent's setup arrays, and the restore
+        # point then replaces every prognostic, so it skips this.
+        streaming.refresh_streamed_state(
+            getattr(parent.state, "_streamed_domain", None), parent.state)
 
     def on_child_built(initialized, child_dc, parent_node):
         land = spawn_land_state_from_parent(
