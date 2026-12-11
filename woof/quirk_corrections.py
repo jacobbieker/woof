@@ -206,6 +206,15 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_del4_tensor_viscosity", "mpas_ocean", "v842", "corrected", "config_use_mom_del4_tensor",
         "the del4 tensor form leaves viscosity (m^2/s) to the Laplacian forms, as the plain del4 does, instead "
         "of adding its biharmonic coefficient (m^4/s) at every level, land levels included"),
+    QuirkCorrection(
+        "woof_land_ice_hj_transfer_velocity", "mpas_ocean", "v842", "friction_velocity",
+        "config_land_ice_flux_formulation = 'HollandJenkins'",
+        "the Holland and Jenkins transfer velocities are u*/(Gamma_turb + Gamma_mole) (m/s), as Holland and "
+        "Jenkins (1999) (14), not v8.4.2's dimensionless 1/(Gamma_turb + Gamma_mole)"),
+    QuirkCorrection(
+        "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
+        "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
+        "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
