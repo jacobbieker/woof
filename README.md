@@ -661,7 +661,8 @@ Notes on the 1.1.7 sync:
     monthly salinity restoring, interior restoring, exponential decay,
     ideal age, TTD), ohlmann00 short-wave absorption, the tanh vertical
     mixing coefficients and the debug tracers' implicit mixing (the
-    integrators still refuse the debug tracers),
+    integrators still refuse the debug tracers), the del2 and del4
+    tensor horizontal momentum mixing (`mpas_tensor_operations`),
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
     lock_exchange and overflow setups,
@@ -1353,8 +1354,8 @@ Notes on the 1.1.7 sync:
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
-    `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay` and `woof_ideal_age_mask`
-    (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
+    `woof_del4_tensor_viscosity` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,

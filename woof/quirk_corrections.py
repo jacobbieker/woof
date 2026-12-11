@@ -202,6 +202,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "woof_ideal_age_mask", "mpas_ocean", "v842", "surface", "config_use_<group>_idealAge_forcing",
         "the ideal-age mask resets the top layer only (the Registry's surface mask), not every level"),
+    QuirkCorrection(
+        "woof_del4_tensor_viscosity", "mpas_ocean", "v842", "corrected", "config_use_mom_del4_tensor",
+        "the del4 tensor form leaves viscosity (m^2/s) to the Laplacian forms, as the plain del4 does, instead "
+        "of adding its biharmonic coefficient (m^4/s) at every level, land levels included"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",

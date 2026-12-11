@@ -842,7 +842,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   'boundary_layer_salinity'`, `woof_bottom_drag_dry_edges = 'skip'`,
   `woof_rayleigh_bottom_friction = 'corrected'`, `woof_redi_k33 =
   'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
-  `woof_exponential_decay = 'rate'` and `woof_ideal_age_mask = 'surface'`.
+  `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'` and
+  `woof_del4_tensor_viscosity = 'corrected'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -875,6 +876,14 @@ Under `config_use_surface_salinity_monthly_restoring` the salinity's
 `activeTracersSurfaceRestoringValue` is the clipped climatology-less-SSS
 difference `ocn_get_surfaceSalinityData` fills (MPAS's monthly forcing
 reader, not ported): the caller passes it.
+
+The del4 tensor horizontal mixing (`config_use_mom_del4_tensor`) carries
+`woof_del4_tensor_viscosity`, `'corrected'` in correct mode: the del4 tensor
+adds nothing to the diagnostic `viscosity`, as the plain del4 does not.
+v8.4.2's `ocn_vel_hmix_del4_tensor_tend` adds `config_mom_del4_tensor *
+meshScalingDel4` (m^4/s) into the viscosity (m^2/s) at every level of every
+edge, land levels included (`'v842'`, exact mode). No tendency reads
+`viscosity`; only the field written out differs.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that

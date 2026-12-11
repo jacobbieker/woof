@@ -22,9 +22,6 @@ _INIT = re.compile(
 
 #: name -> note, the options v8.4.2 has and the port does not carry
 _MISSING = {
-    "config_use_mom_del2_tensor": "tensor hmix (C4); refused by name",
-    "config_use_mom_del4_tensor": "tensor hmix (C4); refused by name",
-    "config_mom_del2_tensor": "tensor hmix (C4)", "config_mom_del4_tensor": "tensor hmix (C4)",
     "config_dzdk_positive": "tracer advection convention; refused by name",
     "config_use_cvmix_tidal_mixing": "a placeholder upstream (mpas_ocn_vmix_cvmix.F); refused in correct mode, "
                                      "the no-op kept in exact mode (D10)",

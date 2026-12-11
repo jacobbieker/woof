@@ -13,8 +13,10 @@
 !
 ! The operator modules (mpas_vector/matrix/tensor_operations) are USEd by the
 ! hmix modules only for the tensor forms (config_use_mom_del2_tensor,
-! config_use_mom_del4_tensor), which these oracles do not drive: their
-! stand-ins stop by name if called.
+! config_use_mom_del4_tensor). tools/mpas_ocean_oracle/build.sh defines
+! MPAS_OCEAN_OPERATORS_VERBATIM and compiles their routines verbatim instead
+! (mpas_ocn_vel_hmix_operators_cut.F); for every other build that compiles
+! this file their stand-ins stop by name if called.
 
 module mpas_log
   ! ocn_vel_pressure_grad_init logs the pressure-gradient type: an
@@ -1200,6 +1202,7 @@ contains
 end module mpas_threading
 
 
+#ifndef MPAS_OCEAN_OPERATORS_VERBATIM
 module mpas_vector_operations
   use mpas_kind_types
   use mpas_pool_routines
@@ -1284,6 +1287,7 @@ contains
   end subroutine mpas_divergence_of_tensor_R3Cell
 
 end module mpas_tensor_operations
+#endif
 
 module mpas_timekeeping
   ! The time manager the forward-mode oracle reaches, on whole seconds: a time
