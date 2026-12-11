@@ -1026,7 +1026,11 @@ Notes on the 1.1.7 sync:
     'standalone' and 'data', the 3-D thermal forcing, nonzero iceberg
     fluxes, precipitation scaling, the BGC tracers) or left out with the
     reason (`Faoo_h2otemp` is sent as 0). E3SM's own MPAS-Ocean is not
-    ported.
+    ported yet: its oracle (`tools/e3sm_ocean_oracle`, E3SM v3.2.0's
+    split-explicit step compiled verbatim) and the lane's skeleton
+    (`woof/hex/mpas_ocean_e3sm`: namelist defaults, the `ocn_meshCreate`
+    rederivation word-exact against the oracle, the constants) are in;
+    the step itself is refused by name.
   - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
     opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
     velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
