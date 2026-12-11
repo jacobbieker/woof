@@ -72,6 +72,18 @@ def test_df64_compose_keeps_only_the_non_native_vendor_names():
     assert compose("__device__ double g(double x) { return pow(x, cbrt(x)); }", None, "df64").startswith("__device__ double g")
 
 
+def test_cosh_and_sinh_take_the_vendored_transcriptions():
+    """binary64 cosh and sinh (woof.ad's Dual/RevVar sinh, cosh and tanh: the reach tc_spray and tc_waves units) had
+    no Metal definition, so those units did not compile there; both come from the vendored Rust libm text, in soft
+    and df64 modes (df64 has no native cosh or sinh)."""
+    from woof.backend.translate import compose
+    src = "__device__ double f(double x) { return cosh(x) * sinh(x); }"
+    for text in (compose(src), compose(src, None, "df64")):
+        assert "double cosh(double x) { return wlm_cosh(x); }" in text
+        assert "double sinh(double x) { return wlm_sinh(x); }" in text
+        assert "double wlm_expo2(double x)" in text
+
+
 def test_f64_mode_follows_the_numerics(monkeypatch):
     from woof import numerics
     from woof.backend.metal import loader
