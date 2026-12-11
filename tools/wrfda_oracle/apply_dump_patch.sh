@@ -44,10 +44,13 @@ if not any(h in s for h in hooks_all):
     a, b = hooks[0]
     assert s.count(a) == 1, a
     s = s.replace(a, a + b)
-    # 2: innovations, before the multi_inc return
+    # 2: innovations, before the multi_inc return. Loops 2 and 3 are dumped
+    # too, for the outer-loop radiance gate (each loop's CRTM is replayed).
     a = hooks[1][0]
     assert s.count(a) == 1, a
-    s = s.replace(a, a.replace("      if ( multi_inc", "      if (it == 1) call woof_dump_iv(iv, 'woof_iv.bin')\n      if ( multi_inc"))
+    s = s.replace(a, a.replace("      if ( multi_inc", "      if (it == 1) call woof_dump_iv(iv, 'woof_iv.bin')\n"
+                               "      if (it == 2) call woof_dump_iv(iv, 'woof_iv_02.bin')\n"
+                               "      if (it == 3) call woof_dump_iv(iv, 'woof_iv_03.bin')\n      if ( multi_inc"))
     a, b = hooks[2]
     assert s.count(a) == 1, a
     s = s.replace(a, a + b)
