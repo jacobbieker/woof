@@ -15,10 +15,10 @@ import re
 
 STATUSES = ("G", "U", "P", "M", "E", "W")
 
-#: init-mode options (mode_init is not ported: plan P1)
+#: init-mode options not yet ported (P1a carries the vertical grids, partial bottom cells, the cell
+#: markers, the mesh scaling and three idealised cases; the rest is plan P1b)
 _INIT = re.compile(
-    r"config_(rx1_|1dCVT|pbc_|alter_ICs|min_pbc|iterative_init|init_configuration|expand_sphere|"
-    r"realistic_coriolis|write_cull|vertical_grid|use_rx1|vert_levels)")
+    r"config_(rx1_|iterative_init|expand_sphere|realistic_coriolis|write_cull|use_rx1|vert_levels)")
 
 #: name -> note, the options v8.4.2 has and the port does not carry
 _MISSING = {
@@ -31,8 +31,6 @@ _MISSING = {
     "config_use_mom_del4_tensor": "tensor hmix (C4); refused by name",
     "config_mom_del2_tensor": "tensor hmix (C4)", "config_mom_del4_tensor": "tensor hmix (C4)",
     "config_dzdk_positive": "tracer advection convention; refused by name",
-    "config_hmix_scaleWithMesh": "mesh scaling (init routines); refused by name",
-    "config_maxMeshDensity": "mesh scaling (init routines)",
     "config_use_cvmix_tidal_mixing": "a placeholder upstream (mpas_ocn_vmix_cvmix.F); refused in correct mode, "
                                      "the no-op kept in exact mode (D10)",
     "config_use_cvmix_double_diffusion": "a placeholder upstream (mpas_ocn_vmix_cvmix.F); refused in correct "
@@ -50,7 +48,14 @@ _MISSING = {
 }
 #: name -> note, ported with some valid value refused by name
 _PARTIAL = {
-    "config_ocean_run_mode": "forward only (init and analysis modes are P1, P3)",
+    "config_ocean_run_mode": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1a); "
+                             "analysis refused (P3)",
+    "config_init_configuration": "baroclinic_channel, lock_exchange, overflow (P1a); every other case refused "
+                                 "by name (P1b)",
+    "config_hmix_scaleWithMesh": "ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the "
+                                 "forward step still refuses it by name (P1b)",
+    "config_maxMeshDensity": "the forward mode's maximum mesh density ported and gated (init_v842); the forward "
+                             "step refuses config_hmix_scaleWithMesh (P1b)",
     "config_do_restart": "the port restarts from its own restart; MPAS's restart stream refused (P2)",
     "config_monotonic": "config_monotonic = .false. refused",
     "config_sw_absorption_type": "ohlmann00 refused (C3)",
@@ -74,7 +79,7 @@ def v842_status(name: str) -> tuple[str, str]:
     if name in _MISSING:
         return "M", _MISSING[name]
     if _INIT.match(name):
-        return "M", "init mode (P1)"
+        return "M", "init mode (P1b)"
     if name in _PARTIAL:
         return "P", _PARTIAL[name]
     if name in _UNGATED:
