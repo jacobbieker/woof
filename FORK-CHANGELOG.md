@@ -88,7 +88,7 @@ releases and is kept as upstream wrote it.
   `radiance.common_channel_layout` (used by `radiance_term` and `radiance_term_slots`) now widens a sensor's
   records, over all slots, to the sorted union of their channels when they differ: the channel a record lacks
   is NaN there and QC rejects it as missing (reader `qc` -1, `error` NaN). Records that already agree are
-  returned unchanged, so the exact-mode path and the WRFDA gates do not move.
+  returned unchanged (the CLI builds a cold-start VarBC template from the union), so the exact-mode path and the WRFDA gates do not move.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
