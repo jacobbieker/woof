@@ -270,7 +270,9 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
            "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning,
            "woof_final": [[x.j_final, x.g_final] for x in r.cg], "wrfda_final": final_lines(log),
            "woof_jc": [x.jc_final for x in r.cg], "wrfda_jc": jc_lines(log),
-           "radiance_used": (r.radiance or {}).get("used")}
+           "radiance_used": (r.radiance or {}).get("used"),
+           "varbc": ({k: [(c.channel, c.pred_use.tolist(), c.param.tolist()) for c in inst.channels if c.npred > 0]
+                      for k, inst in extra["varbc"].instruments.items()} if extra.get("varbc") else None)}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():
