@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
+  updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
+  pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
+  the SEVIRI-like scene and VarBC, each loop's `J0` and final `J` agree with WRFDA 4.8.1 and 4.7.1 to
+  1.3e-3, the log lines match, increments correlate at >= 0.9994, and `VARBC.out_01` / `VARBC.out`
+  agree within 1e-3. `tools/wrfda_oracle/apply_dump_patch.sh` also dumps loops 2 and 3.
 - MPAS-Ocean Holland-Jenkins land-ice fluxes (plan item C5). `config_land_ice_flux_formulation =
   'HollandJenkins'` and `config_land_ice_flux_useHollandJenkinsAdvDiff` now run
   (`woof/hex/mpas_ocean/land_ice_v842.py`, `.cu`): the HollandJenkins transfer velocities of

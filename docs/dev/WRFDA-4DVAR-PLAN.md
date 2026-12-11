@@ -1528,3 +1528,69 @@ plus the file's 3-decimal rounding. The `Jc` gap at 4.8.1 is A6's
 
 Still refused: radiances on Metal (R-d), and 4D-Var with radiances and
 `max_ext_its > 1` until R-c.
+
+## 4D.6.R-c: 4D-Var radiances with outer loops (2026-12-11)
+
+A2 refused 4D-Var with radiances and `max_ext_its > 1`. What WRFDA 4.8.1
+does with radiances in each outer loop (the same in 4.7.1):
+
+- `da_get_innov_vector.inc` 200-224 recomputes the innovations against
+  the loop's trajectory, then the bias with the current coefficients, then
+  the QC. `da_varbc_precond` runs only when `it == 1`.
+- `da_varbc_update(it, cv_size, xhat, iv)` (`da_solve.inc:1090`) applies
+  `vtox` to that loop's `xhat` (not `cvt`). It turns `pred_use` on where a
+  channel has `varbc_nobsmin` pixels, and it writes `VARBC.out_NN` for
+  `it < max_ext_its` and `VARBC.out` at the end.
+- A pixel whose pressure is not monotonic gets `tb_inv = missing_r`
+  (`da_get_innov_vector_crtm.inc:474`). Later loops recompute only where
+  `tb_inv > missing_r` (726-727), so the pixel stays missing, and
+  `da_qc_seviri`'s gross check rejects it.
+
+What changed in woof:
+- The 4D-Var outer loop updates VarBC from each loop's block of `xhat`.
+- `VarBC.attach(precondition=False)` keeps loop 1's preconditioning and
+  `vtox`.
+- `radiance_term_slots(missing=)` carries the earlier loops' non-monotonic
+  pixels as missing, and `qc_wrfda` rejects them
+  (`missing_from_earlier_loop`).
+- `crtm=` may be a list with one operator per loop.
+- The final `cvt`-based VarBC update is gone, and the report carries
+  `varbc_loops`.
+
+**The gate.** `test_4dvar_l1_radiances_two_outer_loops_against_wrfda` in
+`tests/test_var_fgat_radiance_wrfda.py` reads an existing lane from
+`WOOF_WRFDA481_4DVAR_RAD_X2_DIR` or `WOOF_WRFDA471_4DVAR_RAD_X2_DIR`, and
+skips when the variable is unset. The lane must already have been run with
+`run_4dvar.sh l1`, `SEVIRI` and `MAX_EXT_ITS=2`. The lane's build comes from
+`apply_dump_patch.sh`, which now also dumps `woof_iv_02.bin` and
+`woof_iv_03.bin`. WRFDA links CRTM 2.3.0, so each loop's `H(x_b)` and
+K-matrix are replayed from that loop's dump. The run was on CUDA, on pb,
+on 2026-12-11.
+
+| | 4.8.1 | 4.7.1 |
+|---|---|---|
+| radiance values used (= WRFDA's) | 11,988 | 12,098 |
+| loop 1 `J0`; final `J` | 2.0e-4; 8.8e-4 | 2.1e-4; 6.8e-4 |
+| loop 2 `J0`; final `J` | 1.3e-3; 6.1e-4 | 4.8e-4; 1.7e-4 |
+| log lines (loop 1, loop 2) | 36 / 36, 36 / 36 | 36 / 36, 36 / 36 |
+| increments corr min (loop 1; final) | 0.99950 (PH); 0.99962 (PH) | 0.99987 (T); 0.99983 (T) |
+| `VARBC.out_01`; `VARBC.out` param worst | 8.4e-4; 6.4e-4 | 9.3e-4; 1.0e-3 |
+
+The tolerances are L1's per-loop bounds (`L1_J0_RTOL`, `L1_JF_RTOL`,
+increments corr >= 0.999). Loop 2's `J0` at 4.8.1 (1.3e-3) is inside
+L1's 2e-3 for that loop, the same bound the radiance-free L1 lane needs at
+4.8.1, because woof runs its own trajectory. For each loop's
+coefficients, `pred_use` must be equal and `param` within 2e-3, R-b's
+bound: the loop's `J` (about 1e-3) carried into the coefficients, plus
+the files' 3-decimal rounding.
+
+Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
+- `attach(precondition=False)` keeps loop 1's `vtox` and preconditioning.
+- A given missing-pixel mask is applied and the QC rejects those pixels
+  (the carry-forward between loops runs only in `analyse`, the WRFDA
+  gate's path).
+- VarBC is updated once per loop with that loop's block.
+- `crtm` lists of the wrong length are refused.
+
+Still refused: radiances on Metal (R-d), and 4D-Var with the hybrid B
+(4D.6.A8; not a radiance refusal).
