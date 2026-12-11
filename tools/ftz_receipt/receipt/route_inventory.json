@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 963,
+  "site_count": 964,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 61,
     "cupy.RawKernel": 161,
     "cupy.RawModule": 471,
     "cupy.ReductionKernel": 24,
-    "cupy.cuda.compiler.compile_using_nvrtc": 246
+    "cupy.cuda.compiler.compile_using_nvrtc": 247
   },
   "site_count_by_surface": {
     "other": {
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 57,
       "cupy.RawModule": 225,
       "cupy.ReductionKernel": 11,
-      "cupy.cuda.compiler.compile_using_nvrtc": 165
+      "cupy.cuda.compiler.compile_using_nvrtc": 166
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
@@ -4034,7 +4034,7 @@
     },
     {
       "file": "tests/test_mp8_frozen.py",
-      "line": 3433,
+      "line": 3436,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -6574,7 +6574,7 @@
     },
     {
       "file": "tools/ftz_receipt/probe.py",
-      "line": 437,
+      "line": 438,
       "column": 20,
       "surface": "tools",
       "constructor": "cc.compile_using_nvrtc",
@@ -6590,7 +6590,7 @@
     },
     {
       "file": "tools/ftz_receipt/probe.py",
-      "line": 510,
+      "line": 511,
       "column": 15,
       "surface": "tools",
       "constructor": "cp.ReductionKernel",
@@ -6606,7 +6606,7 @@
     },
     {
       "file": "tools/ftz_receipt/probe.py",
-      "line": 515,
+      "line": 516,
       "column": 15,
       "surface": "tools",
       "constructor": "cp.ReductionKernel",
@@ -6622,7 +6622,7 @@
     },
     {
       "file": "tools/ftz_receipt/probe.py",
-      "line": 660,
+      "line": 661,
       "column": 29,
       "surface": "tools",
       "constructor": "cc.compile_using_nvrtc",
@@ -6638,7 +6638,7 @@
     },
     {
       "file": "tools/ftz_receipt/probe.py",
-      "line": 760,
+      "line": 761,
       "column": 13,
       "surface": "tools",
       "constructor": "cp.RawModule",
@@ -14584,7 +14584,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/forward_v842.py",
-      "line": 93,
+      "line": 94,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14613,6 +14613,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_frazil_v842_{precision}.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean/freq_filtered_thickness_v842.py",
+      "line": 67,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_fft_v842_{precision}.cu\")"
     },
     {
       "file": "woof/hex/mpas_ocean/gm_v842.py",
@@ -14664,7 +14680,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/rk4_v842.py",
-      "line": 84,
+      "line": 93,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14680,7 +14696,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/split_step_v842.py",
-      "line": 105,
+      "line": 111,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14760,7 +14776,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/vert_transport_v842.py",
-      "line": 51,
+      "line": 54,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",

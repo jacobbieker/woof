@@ -517,7 +517,7 @@ FROZEN_MODULE_DIGESTS = {
         # 200x160x49) writes 0 of 203,576,523 history words different from 3.0.4 in fast numerics.
         # Previously f77019d6/116d49b6.
         # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
-        '9db13776df86b5a9bacd9a58c5d9ca625dc02a18eb79cafece9037b04e45c366',
+        '90ec32356b9fa07e19e6c2ff2ab76b0f9cc302d9254951b7f11e9587d4fb797a',
         'ea7567fce0dd0d4558b95a9de3f2976ce5c894314f9a0fa189ad305d19b6b3aa'),
     'advection': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
