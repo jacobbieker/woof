@@ -295,16 +295,20 @@ else
     while read -r object; do libm_objects+=("${object}"); done \
         < <(bash "${script_dir}/../oracle_libm/build_host_libm.sh" 2> libm.txt)
     component=("${mpas_obj}"/eos/ocn_timestep_cut.o "${mpas_obj}"/eos/oracle_stream.o "${mpas_obj}"/eos/ocn_split_step_cut.o
+               "${mpas_obj}"/eos/mpas_ocn_time_integration_rk4.o
+               "${mpas_obj}"/eos/mpas_ocn_gm.o "${mpas_obj}"/eos/ocn_gm_vectors_cut.o
                "${mpas_obj}"/eos/mpas_vector_reconstruction_cut.o "${mpas_obj}"/eos/stubs_split.o
                "${mpas_obj}"/eos/mpas_ocn_time_average_coupled.o "${mpas_obj}"/eos/mpas_ocn_effective_density_in_land_ice.o
                "${mpas_obj}"/eos/mpas_ocn_tendency.o "${mpas_obj}"/eos/mpas_ocn_surface_bulk_forcing.o
                "${mpas_obj}"/eos/mpas_ocn_frazil_forcing.o "${mpas_obj}"/eos/mpas_ocn_surface_land_ice_fluxes.o
-               "${mpas_obj}"/eos/mpas_ocn_tracer_*.o "${mpas_obj}"/eos/mpas_tracer_advection_helpers_cut.o
+               "${mpas_obj}"/eos/mpas_ocn_tracer_*.o "${mpas_obj}"/mpas_ocn_tracer_*.o
+               "${mpas_obj}"/eos/mpas_tracer_advection_helpers_cut.o
                "${mpas_obj}"/eos/ocn_diagnostics_cut.o "${mpas_obj}"/eos/mpas_ocn_diagnostics_routines.o
                "${mpas_obj}"/eos/mpas_ocn_thick_ale.o "${mpas_obj}"/eos/mpas_ocn_vmix*.o "${mpas_obj}"/eos/stubs_vmix.o
                "${mpas_obj}"/eos/mpas_ocn_equation_of_state*.o "${mpas_obj}"/mpas_ocn_vel_*.o
                "${mpas_obj}"/mpas_ocn_thick_hadv.o "${mpas_obj}"/mpas_ocn_thick_vadv.o
-               "${mpas_obj}"/mpas_ocn_thick_surface_flux.o "${mpas_obj}"/mpas_ocn_forcing.o "${mpas_obj}"/mpas_constants.o
+               "${mpas_obj}"/mpas_ocn_thick_surface_flux.o "${mpas_obj}"/mpas_ocn_forcing.o
+               "${mpas_obj}"/mpas_ocn_high_freq_thickness_hmix_del2.o "${mpas_obj}"/mpas_constants.o
                "${mpas_obj}"/stubs_unported.o "${mpas_obj}"/stubs.o "${mpas_obj}"/mpas_kind_types.o)
     coupler=(run_hybrid_ocean.o ocn_comp_mct_cut.o mpaso_cpl_indices.o glc_zocnclass_mod.o mct_mod.o ocean_standins.o
              e3sm_standins.o shr_const_mod.o shr_kind_mod.o)
