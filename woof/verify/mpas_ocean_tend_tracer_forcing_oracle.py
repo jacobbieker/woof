@@ -192,6 +192,12 @@ def load_fixture(precision: str) -> dict[str, dict[str, np.ndarray]]:
     return _tend.load_fixture(precision, FIXTURE_DIR)
 
 
+def exact_configs(case: dict) -> dict:
+    """The case's configs with exact mode as the fallback (the oracle is v8.4.2's words);
+    a mode or correction key the case sets itself wins. Not part of the input bytes."""
+    return {"config_physics_mode": "exact", **case["config"]}
+
+
 def run_gpu(case: dict) -> dict[str, np.ndarray]:
     """Run woof.hex.mpas_ocean.tend_tracer_v842 on ``case`` as run_tend_tracer.F90 drives the Fortran."""
     import cupy as cp
@@ -203,7 +209,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
         forcing.update(dev[pool])
     tt.tend_tracer(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
                    tracers_tend=dev["tracersTend"], tracers_surface_flux=dev["tracersSurfaceFlux"],
-                   diagnostics=dev["diagnostics"], forcing=forcing, configs=case["config"],
+                   diagnostics=dev["diagnostics"], forcing=forcing, configs=exact_configs(case),
                    tracers_level1=dev["tracers"], sw_forcing=dev["swForcing"],
                    active_only=bool(case["config"]["oracle_active_tracers_only"]))
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in FIELDS

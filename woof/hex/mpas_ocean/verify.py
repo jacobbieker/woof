@@ -9,7 +9,7 @@ from __future__ import annotations
 
 
 def verify() -> dict:
-    from woof import backend
+    from woof import backend, correct_mode
     from woof.hex.coupled import oracle, registry
     from woof.verify import (mpas_ocean_btr_subcycle_oracle, mpas_ocean_diagnostics_oracle, mpas_ocean_forward_oracle,
                              mpas_ocean_split_step_oracle, mpas_ocean_eos_oracle, mpas_ocean_pgrad_hmix_oracle,
@@ -77,7 +77,12 @@ def verify() -> dict:
                 raise FileNotFoundError(
                     f"the MPAS-Ocean oracle fixture is not here ({fixture_dir}); it ships with the "
                     "source tree (tests/data/oracles), not the wheel: run verify from a checkout")
-            report = oracle_module.measure(precision)
+            # the fixtures are v8.4.2's words: grade in exact mode whatever this process's default
+            saved, correct_mode.PHYSICS_MODE_DEFAULT = correct_mode.PHYSICS_MODE_DEFAULT, correct_mode.PHYSICS_MODE_EXACT
+            try:
+                report = oracle_module.measure(precision)
+            finally:
+                correct_mode.PHYSICS_MODE_DEFAULT = saved
             mismatched = sum(n for fields in report.values() for n in fields.values())
             pieces.append({
                 "name": f"{label}_{precision}",

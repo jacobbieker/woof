@@ -106,6 +106,12 @@ def load_fixture(precision: str) -> dict[str, dict[str, np.ndarray]]:
     return _tend.load_fixture(precision, FIXTURE_DIR)
 
 
+def exact_configs(case: dict) -> dict:
+    """The case's configs with exact mode as the fallback (the oracle is v8.4.2's words);
+    a mode or correction key the case sets itself wins. Not part of the input bytes."""
+    return {"config_physics_mode": "exact", **case["config"]}
+
+
 def run_gpu(case: dict) -> dict[str, np.ndarray]:
     """Run woof.hex.mpas_ocean.vmix_v842 on ``case`` as run_vmix.F90 drives the Fortran."""
     import cupy as cp
@@ -113,7 +119,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
 
     dev = _stream.on_device(FIELDS, case)
     vm.vmix_implicit(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
-                     diagnostics=dev["diagnostics"], configs=case["config"],
+                     diagnostics=dev["diagnostics"], configs=exact_configs(case),
                      tracers_surface_flux=dev["tracersSurfaceFlux"])
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in FIELDS
             if kind in (_stream.REAL, _stream.INT) and dev[pool][name] is not None}

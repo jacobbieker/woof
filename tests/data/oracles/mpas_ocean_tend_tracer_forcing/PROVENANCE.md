@@ -8,7 +8,7 @@ fixture word-identically.
 - MPAS source: github.com/MPAS-Dev/MPAS-Model tag v8.4.2, commit
   `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified. build.sh checks
   `tools/mpas_ocean_oracle/SOURCES.sha256`, which now also pins
-  `src/core_ocean/tracer_groups/mpas_ocn_tracer_{surface_restoring,interior_restoring,exponential_decay,ideal_age,TTD}.F`
+  `src/core_ocean/shared/mpas_ocn_tracer_{surface_restoring,interior_restoring,exponential_decay,ideal_age,TTD}.F`
   and `src/core_ocean/shared/mpas_ocn_tracer_short_wave_absorption_variable.F`.
 - The driver and the modules it reaches are as for `mpas_ocean_tend_tracer`
   (see that fixture's PROVENANCE.md), with these differences:
