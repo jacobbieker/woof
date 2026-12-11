@@ -565,8 +565,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     guess, :attr:`VarResult.cg` holds each loop's log and ``J``, and
     :attr:`VarResult.xa` is the last loop's increment (WRFDA's ``xa``).
     Radiances join the 4D-Var term per slot (``H'`` of slot ``n`` on the TL
-    model's perturbation there) with one outer loop; with more, they are
-    refused (WRFDA updates VarBC between outer loops, not ported).
+    model's perturbation there); with outer loops VarBC is updated after
+    each loop from that loop's ``xhat`` (WRFDA's ``da_varbc_update``).
 
     ``time_window`` is WRFDA's ``(time_window_min, time_window_max)``; by
     default the first guess's time plus and minus ``window_minutes``.
@@ -810,7 +810,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     (``multi_inc = 2``): loop 1's innovations, QC and errors replaced from its
     ``gts_omb`` files, as WRFDA's ``da_get_innov_vector`` does after each slot.
 
-    Radiances (one outer loop, :func:`_fgat_refusals`) are binned into the
+    Radiances are binned into the
     slots by time, each slot's against its own state
     (:func:`~woof.da.var.radiance.radiance_term_slots`), and join the
     :class:`~woof.da.var.fourd.FourDObsTerm`: ``H'`` of slot ``n`` reads the
