@@ -614,6 +614,75 @@ the two 4DEnVar runs' minimiser logs are the same words.
   directories not set); on CUDA (A6000) the lightning and LHN cycle tests
   give 34 passed.
 
+## 4D.6.M4: the 4D-Var window on Metal (2026-12-10)
+
+**Step 1: done.** The host binary64 window, on a Metal Mac.
+
+- A process has one backend, and the window's trajectory comes from the
+  forecast in the same process. `woof var --4dvar` with the forecast (`--tl
+  window`, the forecast's trajectory or outer loops) used to refuse Metal.
+  It now reruns the whole command line in a child process with
+  `WOOF_BACKEND=host` (`var_cli._rerun_on_host`). The child runs the
+  forecast, the window and the minimisation in CPU binary64. Its output and
+  exit status are the command's. It runs after every door check, so a
+  refusal still comes from the Metal parent. `woof.cli` keeps the parsed
+  command line on `args._argv` for this. Called in-process without one, the
+  door refuses as before. `WindowModel` in a Metal process is still refused;
+  step 2 lifts that.
+- Splitting the work, with the forecast on Metal and only the window in a
+  host child, was considered and not done. The window takes every step's
+  binary64 state (gigabytes per window, all of it over IPC), and its `relinearise`
+  and outer loops need the forecast again. The host forecast is not the
+  slow part (below).
+- The host facade read free memory only from `/proc/meminfo`. On macOS it
+  reported 0 bytes, so resident admission refused every domain state. It
+  now reads `sysconf` and `vm_stat`'s free, inactive, speculative and
+  purgeable pages.
+- Gate: the CLI's L0 and L1 WRFDA lanes (`tests/test_var_4dvar_cli.py`,
+  `test_cli_l0_against_wrfda`, `test_cli_l1_against_wrfda`; lanes (4.8.1,
+  wrf_481) and (4.7.1, wrf_471)) accept `WOOF_TEST_VAR4D_BACKEND=mlx` and
+  check that the door reran on the host. The tolerances are CUDA's. Mac run
+  (M3 Max, data copied from pb's `run/{l0,l0-481,l1dx2,l1dx2-481}`): see
+  the receipt below. Known failure on main, not chased here: the host
+  backend's L0 final J at 4.7.1 (35948 against 35871, bound 35.9) is open
+  item A0-J0gap.
+- Mac timings for L0 (90x60x41, 60 steps of 360 s, strict numerics, 12
+  host threads): the forecast with its trajectory takes 70 s on the host.
+  One TL or AD sweep of the window takes about 150 s, so a 40-iteration
+  minimisation takes about 3.5 h.
+
+**Step 2: design and estimate; not built.** A soft-binary64 window on Metal.
+
+- Spike (L0, 4.8.1, M3 Max, the refusal bypassed in a probe): the window
+  already runs in a Metal process. Its kernels are `RawModule` CUDA sources
+  with `double`, which the translator emits as soft-float `f64`. The facade
+  stores float64 arrays as `uint64` words and does their elementwise
+  arithmetic on the host. There are no 64-bit atomics in `woof.grad.wrfplus`.
+  The window's dot product is 3.5e-15, against 2.0e-15 on the host. It is
+  slow, though: the forecast with its trajectory takes 223 s (host 70 s),
+  and two TL sweeps plus one AD take 1250 s (host 450 s). That is about
+  2.8 times the host child.
+- So step 2 is a performance item, not a port. Lifting the refusal alone
+  would make Metal runs slower than step 1. To make it worth having:
+  1. Profile the sweep to split kernel time (soft `f64` ALU) from the
+     facade's host-side float64 traffic (`zeros_like`, slicing, `astype`,
+     the `_copy` of every saved state, and `trajectory_state`'s copies).
+     Keep the window's float64 state device-resident and do those
+     operations with kernels.
+  2. Fuse the per-operator TL/AD kernels within each stage, so that each
+     soft-`f64` value is loaded and stored once.
+  3. Gate it: the dot product (1e-12), word-for-word agreement with CUDA's
+     TL and AD on the L1 window (both are the same binary64 operations),
+     and the L0/L1 CLI lanes in-process on Metal to CUDA's tolerances.
+     Then lift `_refuse_metal` and make the host child a fallback
+     (`WOOF_VAR4D_METAL=host`).
+- Estimate: item 1 and the gate take about a week. Beating the host
+  child (item 2) is 2-4 weeks, and the gain is uncertain: soft binary64
+  costs roughly 20-50 ALU operations per binary64 operation. A df64
+  (double-float) window would be faster but would not give binary64
+  words, so it is not WRFDA-parity. Recommendation: keep step 1 as the
+  Metal path and queue step 2 as performance work.
+
 ## 4D.6.A3: lightning (WRFDA `use_lightningobs`) (2026-12-08)
 
 `woof.da.var.lightning_wrfda` ports WRFDA 4.8.1's `var/da/da_lightning` (identical to 4.7.1's) as an
