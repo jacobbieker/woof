@@ -323,8 +323,9 @@ def test_4dvar_l1_with_radiances_against_wrfda(tmp_path, version):
 
 #: VarBC after the L1 lane's loop against VARBC.out (4D.6.R-b): woof runs its own
 #: trajectory (the L1 gate's), so the coefficients follow it, not WRFDA's words; the
-#: measured values are in the plan (4D.6.R-b).
-L1_VARBC_ATOL = 0.05
+#: measured values are in the plan (4D.6.R-b): worst 9.1e-4 (4.8.1) and 8.8e-4 (4.7.1),
+#: the final ``J``'s 1e-3 carried into the coefficients plus VARBC.out's 3-decimal rounding.
+L1_VARBC_ATOL = 2e-3
 
 
 @pytest.mark.parametrize("version", ["4.8.1", "4.7.1"])

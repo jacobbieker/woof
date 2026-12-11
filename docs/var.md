@@ -208,7 +208,12 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
   with the same 36 log lines, and the increments correlate at >= 0.9995;
   against 4.7.1, 2.1e-4 and 6.8e-4, >= 0.99987, with 12,048 values used
   on both sides. These are L1's tolerances, because woof runs its own
-  trajectory. Radiances with `jcdfi` are refused (not checked).
+  trajectory. With `jcdfi_use` too (penalty 1000; `WOOF_WRFDA481_4DVAR_RAD_JCDFI_DIR`
+  or `WOOF_WRFDA471_4DVAR_RAD_JCDFI_DIR`): against 4.8.1 `J0` agrees to
+  2.0e-4, the final `J` to 8.6e-4 and `Jc` to 5.1e-3 (99.218 / 99.727),
+  with 36 / 36 log lines, increments correlating at >= 0.9995 and
+  `VARBC.out` within 9.1e-4; against 4.7.1, 2.1e-4, 6.7e-4, 1.2e-3
+  (99.564 / 99.687), >= 0.9998 and 8.8e-4 (4D.6.R-b).
 
 Checked against WRFDA 4.8.1 FGAT, the gate of record, and WRFDA 4.7.1 FGAT
 (`tests/test_var_fgat.py`; `tools/wrfda_oracle/run_fgat.sh` with `VER=4.8.1`
