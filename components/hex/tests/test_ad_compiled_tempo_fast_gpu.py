@@ -71,7 +71,10 @@ def _columns():
 
 @pytest.fixture(scope="module")
 def case():
-    os.environ["WOOF_GFS_V17_ANALYTICAL_AD"] = "1"   # the generated binary32 twin, the one the moist model runs
+    # the generated binary32 twin, the one the moist model runs.  Scoped to this module: a bare os.environ write leaked
+    # the switch into every later test in the xdist worker (the door tests then wanted nvcc; found in the 1.2.4 merge).
+    mp = pytest.MonkeyPatch()
+    mp.setenv("WOOF_GFS_V17_ANALYTICAL_AD", "1")
     from woof.ad.tempo_gfs.phase2 import TempoPhase2
     th, p, z, w, sp = _columns()
     nz, n = th.shape
@@ -81,7 +84,8 @@ def case():
     rng = np.random.default_rng(17)
     y_th = cp.asarray(rng.standard_normal((nz, n)))
     y_q = {k: cp.asarray(rng.standard_normal((nz, n))) / max(float(np.std(sp[k])), 1e-12) for k in SPECIES}
-    return gen, zt, x, (y_th, y_q), rng
+    yield gen, zt, x, (y_th, y_q), rng
+    mp.undo()
 
 
 def _f64(a):

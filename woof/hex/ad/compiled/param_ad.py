@@ -788,6 +788,18 @@ class MynnSurfaceParamAD:
         # Simpler & cleaner: replace helper calls with a thread-local param struct `const MynnPar& mp`
         # Let's build from clean raw helpers directly:
         helpers = raw[idx_start:idx_kern]
+        # The fork's mynn_surface.cu reads WRF's psi tables from a ``psi_tab`` argument (filled once per module by the
+        # extern "C" kernel mynn_psi_table) through #define'd lookups.  The evaluator has no table, and a null table
+        # evaluates the same full forms on demand (the words the table holds), which is what carries the parameters:
+        # drop the table kernel (a __global__ cannot sit in the runner struct) and make the four lookups methods that
+        # pass no table.  Found by the 1.2.4 merge's NVRTC compile test; it did not compile on fork main either.
+        i_tab = helpers.index('extern "C" __global__ void mynn_psi_table(')
+        helpers = helpers[:i_tab] + helpers[helpers.index("\n}\n", i_tab) + 3:]
+        helpers = re.sub(r"#define mynn_(?:psim|psih)_(?:stable|unstable)\(z\)[^\n]*\n", "", helpers)
+        helpers += "".join(
+            f"__device__ __noinline__ real mynn_{f}_{k}(real z) {{ return mynn_table(z, {w}, nullptr); }}\n"
+            for w, (f, k) in enumerate((("psim", "stable"), ("psih", "stable"), ("psim", "unstable"),
+                                        ("psih", "unstable"))))
         helpers = helpers.replace("return -6.1f * SL_LOG(", "return mp.psim_c * SL_LOG(", 1)
         helpers = helpers.replace("return -5.3f * SL_LOG(", "return mp.psih_c * SL_LOG(", 1)
         helpers = helpers.replace(
@@ -834,7 +846,7 @@ class MynnSurfaceParamAD:
             return code
 
         helpers_t = _clean(helpers).replace("static const ad_t ", "static const float ")
-        body_t = _clean(body)
+        body_t = "const ad_t* psi_tab = nullptr;\n" + _clean(body)   # no table (see the psi_tab note above)
         body_t = re.sub(
             r"int\s+idx\s*=\s*blockIdx\.x\s*\*\s*blockDim\.x\s*\+\s*threadIdx\.x;\s*if\s*\(idx\s*>=\s*n\)\s*return;",
             "int idx = col0 + blockIdx.x * blockDim.x + threadIdx.x;\n    if (idx >= n) return;",

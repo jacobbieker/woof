@@ -1,5 +1,5 @@
 {
-  "source": "gpuwm/core/kernels/gfs_mp_post.cu",
+  "source": "woof/core/kernels/gfs_mp_post.cu",
   "source_sha256": "7275c975ba0ccbcddb62e7da021755f2220ec010bf606b501d1f0ed1d5daa635",
   "scalar_type": "double",
   "kernels": [

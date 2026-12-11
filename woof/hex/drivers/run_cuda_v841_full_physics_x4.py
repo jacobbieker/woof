@@ -276,7 +276,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     "src/hexcore/history_writer.py": "3ae3be6e97ad956c9f705423b24bb816dcce95c7f4c52c6627feb808f5663fbd",
     "src/hexcore/cuda_arwen_helper_scope_v2.py": "0e04c7dcf67228e72a9ad95d3f5a29f69f973a4763f080e19941fd76670049b8",
     "src/hexcore/radiation_source_sets.json": "4fdb41a8102a0c4891771ed476d2eb7cf870e89a66c1a2dd4a92b8cd42dac802",
-    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "ff36af615622b2e8f9f093ceb3c33da8a8e52cf6728e0b4405d3323a3c3ab78c",
+    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "2cda0ff722e53b307e931e70a39d3543278cf757dd1284189ff8390eb5dfd0ce",
     # Native upper damping: Rust and CUDA match compiled source blocks.
     "src/hexcore/native/upper_damping.rs": "5483b2c1e7da45317ffe4213c5879b583070d9e28d591ec52a9c697a052e81f1",
     "src/hexcore/upper_damping_v841.py": "947f477d5f56b41d95fb5a0b92adb21d68be95b5fac19ba524181cb373710860",
@@ -601,7 +601,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # x4 proof passes mpas_defaults.X4_RECORDED_SCHEDULE explicitly, so the
     # recorded configuration is unchanged.
     "src/hexcore/config_v841.py": (
-        "91278832a5902ef26de1bcb6c5dfa833e8d67e8ad3367f4ad09f15dc08e8a04c"
+        "9acea81aad7b642d3cf0707bf9835996c2a6cd3da445d5d4c12aa46201c2577a"
     ),
     # Order-2 admission depends on both the keyed certificate selector and
     # its table. Moving either without this pin would change the admitted
@@ -745,7 +745,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # above (anchor_record / require_cadences); its divisor search is kept as
     # largest_courant_divisor_dt for the mesh planners.
     "src/hexcore/dt_admission.py": (
-        "09f2a8b3c8f4ec1f3811dca5ba4c117be058a26c6182051de2791684e9de6023"
+        "524c97b5e664c9a0bd9527347c43eb933e6aeef14e8c33e0d80e4df665baf91a"
     ),
     # New pin (surface/PBL cadence, 2026-08-26): this module decides
     # config_bldt_seconds, a knob the frozen timestep registry keys on, so
@@ -909,7 +909,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # steps and history are unmoved.
     # Re-derived for the merge of the fork onto WOOF 1.2.0: digest of the merged file.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "f86249f669ffb8c0664aba088a3befd89ef814da349f7f1e825af88474e70ba5"
+        "7b5773b3ee8f6b4c58c5581a1a1aa49f2546722054f74cbb805830a3e60339f0"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
@@ -1031,7 +1031,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # host wait; the hoisted FCT kernels settle on regional meshes) in one file.  Device requalification
     # of the regional routes is the release's proving runs.
     "src/hexcore/cuda_transport_v841.py": (
-        "39e471c9ec4335333fa1227bd1f9a7baf187095537b5271863abbdd1c55fe461"
+        "9af78ec02d8dca6d1733b506e96fc86d8e73d5cd49717e013f5b3943a61331b8"
     ),
     # THE BREAKAGE THESE TWO PREVENT, found by the NVRTC reciprocal-rewrite
     # lane (the NVRTC reciprocal-rewrite defect): a pinned translation unit does not compile its own file.

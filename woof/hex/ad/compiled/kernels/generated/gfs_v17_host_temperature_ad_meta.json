@@ -1,5 +1,5 @@
 {
-  "source": "hexcore/ad/window_rules.py",
+  "source": "woof/hex/ad/window_rules.py",
   "source_sha256": "16a1c37f211b3a8e3935982085d3872e3c91ada6b0de27a46c8b3aa6933dc96d",
   "scalar_type": "double",
   "kernels": [

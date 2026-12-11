@@ -69,7 +69,9 @@ class _CpuCupyShim:
 
     @staticmethod
     def empty(shape, dtype=np.float64) -> _CpuArray:
-        return _arr(np.empty(shape, dtype=dtype))
+        # zeros, not np.empty: the launches are only recorded (no kernel fills the scratch), so uninitialised memory made
+        # the word-identity comparison depend on allocator luck (it failed on the 1.2.4 merge tree, same code).
+        return _arr(np.zeros(shape, dtype=dtype))
 
     @staticmethod
     def ascontiguousarray(a, dtype=None) -> _CpuArray:

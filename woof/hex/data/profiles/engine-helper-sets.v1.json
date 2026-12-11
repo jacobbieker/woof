@@ -241,10 +241,10 @@
       "engine_commit": null,
       "sources": {
         "woof/core/kernels/rrtmg_sw.cu": "502dfc9b15481742ff5d56a7730c372502904dd4abe37dd131a953e4a35f8122",
-        "woof/core/rrtmg_legacy_prep.py": "c5509817fb0142b17889cf82b25b2f6bab8f0bca00acca7342c94401908fc356",
-        "woof/core/rrtmg_lw.py": "d1e89d34d661a58042b510c69bfe31d55d89d9d48708e9fc78e7c0ead6912129",
-        "woof/core/rrtmg_mcica.py": "24f03fbd7fea2e88b88e3aa152d091b91c290c4b85dd585b5a66ae702d656dee",
-        "woof/core/rrtmg_sw.py": "6de0877f4291c82f57eea5e9c5f225ccddda360ec5b8f02f50670178ee9209ee",
+        "woof/core/rrtmg_legacy_prep.py": "f6f1c1190bc93f698f49f2af2c5b833306c13f92cbc2d33974b3aa275571b828",
+        "woof/core/rrtmg_lw.py": "fef64d960f14625d5a6c88ee48a49f0f6c84ee6a023c8e7e170551373f214fbf",
+        "woof/core/rrtmg_mcica.py": "e10565486f485b279c5f9588b2eabbfcb4a7aa4e9933c3a310b45e65366366bd",
+        "woof/core/rrtmg_sw.py": "4126ee99ec8b750ce16cace8b71034c9aba18f5d152774d5c67d4315a499feb3",
         "woof/ingest/wrf_ozone.py": "781e3f72e0fb7478da0b978fd043055ff6f53accc32b3be8d600387cf1da4759"
       },
       "description": "Recast WOOF 1.2.4 merged with the fork's engine changes (the per-run RRTMG LW layer tier, the surface-solar carriers, the 256-level radiation ceilings and the per-band / per-g-point RRTMG flux outputs, whose spectral-output part comes from the SW scratch, and the RRTMG-K taumol_post hook, which runs nothing unless RRTMG-K passes it, and the solar_ssi_opt band_factor on adjflux, None by default, which leaves every output bitwise unchanged, and rsw_spcvmc_gpt_b's direct-beam transmittance products carried in registers, the same words): the radiation helpers as this tree carries them. Admission establishes source identity only."

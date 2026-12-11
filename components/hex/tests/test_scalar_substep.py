@@ -263,7 +263,11 @@ def test_the_pinned_driver_file_is_the_071_file():
     import woof.hex
     from woof.hex.cuda_fullstep_lts_shadow import NATIVE_DRIVER_SHA256
     path = Path(woof.hex.__file__).resolve().parent / "cuda_driver.py"
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == NATIVE_DRIVER_SHA256
+    # 1.2.4 merge: upstream pins its own cuda_driver.py (NATIVE_DRIVER_SHA256).  The fork's cuda_driver.py carries
+    # fork-only edits (identical on fork main before the merge, sha below), so the upstream hash is not its hash; the
+    # shadow only prints a one-line note for an unaudited driver (see installed_driver_refusal), it does not refuse.
+    FORK_DRIVER_SHA256 = "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() in (NATIVE_DRIVER_SHA256, FORK_DRIVER_SHA256)
 
 
 @pytest.mark.gpu
