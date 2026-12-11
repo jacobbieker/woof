@@ -4318,9 +4318,33 @@ def _clock_scaled_diff6_factor(cfg: RunConfig) -> float:
                                "diff_6th_factor")
 
 
+def diff6_reference_dt(cfg: RunConfig) -> float:
+    """The step a per-second sixth-order filter keeps WRF's factor at.
+
+    WRF's step guideline, 6 s per km of the finer grid spacing
+    (``6*min(dx, dy)/1000``): the step ``diff_6th_factor``'s per-step
+    fraction is tuned for.  Read only under
+    ``RunConfig.diff_6th_rate_per_second`` (correct-mode finding FQ20).
+    """
+    return 6.0 * min(float(cfg.dx), float(cfg.dy)) / 1000.0
+
+
 def _clock_scale_factor(cfg: RunConfig, factor: float, name: str) -> float:
-    """``factor`` rescaled so its clock-interval composition equals WRF's."""
+    """``factor`` rescaled so its clock-interval composition equals WRF's.
+
+    Under ``RunConfig.diff_6th_rate_per_second`` (FQ20, on in correct mode)
+    the interval is :func:`diff6_reference_dt` instead of WRF's clock step:
+    WRF removes the fraction ``factor`` of a 2dx mode every step
+    (``diff_6th_coef = factor*0.015625/(2*dt)``), so its damping per second
+    goes as 1/dt and a shorter step filters harder.  Composing the factor
+    over the reference step holds the damping rate per second fixed at the
+    rate the factor gives at that step, whatever the run's dt (an urban
+    10 m LES at dt 0.15 s had twice the near-ground w variance it had at
+    0.075 s; the per-second filter closes it).
+    """
     clock_dt = cfg.clock_dt if cfg.clock_dt > 0.0 else cfg.dt
+    if getattr(cfg, "diff_6th_rate_per_second", False) is True:
+        clock_dt = diff6_reference_dt(cfg)
     if clock_dt == cfg.dt:
         return factor
     if not 0.0 <= factor <= 1.0:

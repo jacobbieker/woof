@@ -4410,6 +4410,9 @@ def np_flow_dependent_boundary(field, u_flux, v_flux, spec_zone=1):
 def np_clock_scaled_diff6_factor(cfg):
     """Float64 mirror of dycore's model-clock sixth-order factor."""
     clock_dt = cfg.clock_dt if cfg.clock_dt > 0.0 else cfg.dt
+    if getattr(cfg, "diff_6th_rate_per_second", False) is True:
+        # FQ20: composed over WRF's step guideline, 6 s per km.
+        clock_dt = 6.0 * min(float(cfg.dx), float(cfg.dy)) / 1000.0
     factor = float(cfg.diff_6th_factor)
     if clock_dt == cfg.dt:
         return factor

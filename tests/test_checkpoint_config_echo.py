@@ -238,6 +238,11 @@ MOVED = {
     "rrtm_lw_cold_cloud_ice": (
         dict(ra_lw_physics=1, ra_sw_physics=1),
         {"rrtm_lw_cold_cloud_ice"}),
+    # Correct-mode FQ20 (on by default): echoed where the sixth-order
+    # filter runs.
+    "diff_6th_rate_per_second": (
+        dict(diff_6th_opt=2),
+        {"diff_6th_rate_per_second"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -644,6 +649,9 @@ DEFAULT_OFF = frozenset({
     "afwa_ptype_cloud_top_intent",
     # RRTM longwave's cold cloud (FQ19), absent unless ra_lw_physics = 1.
     "rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20), absent unless
+    # diff_6th_opt = 1 or 2.
+    "diff_6th_rate_per_second",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
