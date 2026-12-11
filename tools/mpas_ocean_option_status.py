@@ -54,8 +54,6 @@ _PARTIAL = {
     "config_cvmix_kpp_use_enhanced_diff": "false refused (CVMix v0.84-beta words are not carried)",
     "config_cvmix_prandtl_number": "non-default refused (the port does not read it)",
     "config_cvmix_kpp_stop_OBL_search": "non-default refused (the port does not read it)",
-    "config_land_ice_flux_formulation": "Holland-Jenkins refused (C5)",
-    "config_land_ice_flux_useHollandJenkinsAdvDiff": "true refused (C5)",
     "config_calendar_type": "gregorian and gregorian_noleap",
 }
 #: name -> note, registered upstream and read nowhere

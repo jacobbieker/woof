@@ -264,7 +264,7 @@ NCAR aerosols as a small PR whenever it fits.
    reaches them in v8.4.2. The forcing terms (bulk forcing, surface stress,
    explicit bottom drag, Rayleigh friction, thickness surface flux) and their
    composition into `ocn_tend_vel` and `ocn_tend_thick` are ported. Refused
-   by name: land-ice fluxes (since ported, bar HollandJenkins), frazil (since ported), the RKIND 8 bulk wind stress (glibc's
+   by name: land-ice fluxes (since ported), frazil (since ported), the RKIND 8 bulk wind stress (glibc's
    double `cos`/`sin` have no permissive equal), and the bottom drag or
    Rayleigh bottom friction on a mesh with a dry edge (v8.4.2 indexes level 0
    there; opt-in `woof_bottom_drag_dry_edges = 'skip'` runs them with no

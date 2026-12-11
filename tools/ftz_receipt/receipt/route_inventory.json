@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 899,
+  "site_count": 902,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
     "cupy.RawKernel": 147,
     "cupy.RawModule": 436,
     "cupy.ReductionKernel": 23,
-    "cupy.cuda.compiler.compile_using_nvrtc": 237
+    "cupy.cuda.compiler.compile_using_nvrtc": 240
   },
   "site_count_by_surface": {
     "other": {
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 45,
       "cupy.RawModule": 205,
       "cupy.ReductionKernel": 10,
-      "cupy.cuda.compiler.compile_using_nvrtc": 160
+      "cupy.cuda.compiler.compile_using_nvrtc": 163
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
@@ -8465,7 +8465,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 148,
+      "line": 151,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8481,7 +8481,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 628,
+      "line": 631,
       "column": 24,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8505,7 +8505,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 791,
+      "line": 794,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8733,7 +8733,7 @@
     },
     {
       "file": "woof/backend/hostfacade/__init__.py",
-      "line": 519,
+      "line": 529,
       "column": 25,
       "surface": "package",
       "constructor": "RawModule",
@@ -10841,7 +10841,7 @@
     },
     {
       "file": "woof/core/rrtmg_legacy.py",
-      "line": 1227,
+      "line": 1271,
       "column": 24,
       "surface": "package",
       "constructor": "_cc.compile_using_nvrtc",
@@ -11675,7 +11675,7 @@
     },
     {
       "file": "woof/da/radar_tten.py",
-      "line": 991,
+      "line": 997,
       "column": 11,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -13591,7 +13591,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/cvmix_v842.py",
-      "line": 113,
+      "line": 114,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13639,7 +13639,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/forcing_v842.py",
-      "line": 141,
+      "line": 147,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13655,7 +13655,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/forward_v842.py",
-      "line": 89,
+      "line": 94,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13686,6 +13686,22 @@
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_frazil_v842_{precision}.cu\")"
     },
     {
+      "file": "woof/hex/mpas_ocean/freq_filtered_thickness_v842.py",
+      "line": 67,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_fft_v842_{precision}.cu\")"
+    },
+    {
       "file": "woof/hex/mpas_ocean/gm_v842.py",
       "line": 71,
       "column": 15,
@@ -13702,8 +13718,24 @@
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_gm_v842_{precision}.cu\")"
     },
     {
+      "file": "woof/hex/mpas_ocean/init_v842.py",
+      "line": 139,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision, trig), options, None,"
+    },
+    {
       "file": "woof/hex/mpas_ocean/land_ice_v842.py",
-      "line": 99,
+      "line": 132,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13719,7 +13751,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/pgrad_hmix_v842.py",
-      "line": 108,
+      "line": 151,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13734,8 +13766,24 @@
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None,"
     },
     {
+      "file": "woof/hex/mpas_ocean/rk4_v842.py",
+      "line": 93,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_rk4_v842_{precision}.cu\")"
+    },
+    {
       "file": "woof/hex/mpas_ocean/split_step_v842.py",
-      "line": 105,
+      "line": 111,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13751,7 +13799,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/tend_tracer_v842.py",
-      "line": 97,
+      "line": 141,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13815,7 +13863,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/vert_transport_v842.py",
-      "line": 51,
+      "line": 54,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13831,7 +13879,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/vmix_v842.py",
-      "line": 82,
+      "line": 99,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",

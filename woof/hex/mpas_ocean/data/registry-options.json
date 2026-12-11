@@ -1364,8 +1364,8 @@
       "default": "Jenkins",
       "units": "unitless",
       "description": "Name of land-ice flux formulation.",
-      "status": "P",
-      "note": "Holland-Jenkins refused (C5)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_land_ice_flux_useHollandJenkinsAdvDiff",
@@ -1373,8 +1373,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If .true. then uses the advection/diffusion scheme of Holland and Jenkins (1999) for ice-shelf heat fluxes",
-      "status": "P",
-      "note": "true refused (C5)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_land_ice_flux_attenuation_coefficient",

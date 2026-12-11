@@ -676,10 +676,14 @@ Notes on the 1.1.7 sync:
     accumulated mass and the surface pressure; standalone and over forward
     steps, in fast and strict numerics), and the land-ice fluxes
     (`config_land_ice_flux_mode` 'standalone' and 'coupled', off by default:
-    ISOMIP and Jenkins melt, the top drag, the boundary layer, the thickness,
+    ISOMIP, Jenkins and HollandJenkins melt, the Holland and Jenkins (1999)
+    advection-diffusion fluxes, the top drag, the boundary layer, the thickness,
     velocity and tracer forcing, the effective density in land ice and the
     coupler's land-ice means; standalone, in the diagnostics and over forward
-    steps; 'HollandJenkins' is refused by name), and the Gent-McWilliams
+    steps; HollandJenkins's transfer velocity has its friction velocity by
+    default, `woof_land_ice_hj_transfer_velocity`, and the
+    advection-diffusion fluxes, which v8.4.2 cannot run, need
+    `woof_land_ice_hj99_advdiff = 'run'` in exact mode), and the Gent-McWilliams
     bolus velocity (`ocn_gm_compute_Bolus_velocity`: isoneutral slopes,
     their smoothing and tapering, `k33`, the stream function's solve) and
     Redi isoneutral mixing (`ocn_tracer_hmix_redi_tend`'s three horizontal
@@ -1357,7 +1361,8 @@ Notes on the 1.1.7 sync:
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
-    `woof_del4_tensor_viscosity` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
+    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,
