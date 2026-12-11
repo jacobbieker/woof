@@ -574,7 +574,7 @@ def build_urban_les(*, seed: int = 20261211, band_overrides=None,
 
     case = Case("urban_les", sounding, thp, 3.0, 0.0, physics=phys)
     rcfg = _root_cfg(dict(GEOMETRY, px=g["px"], py=g["py"], nz=g["nz"], dx=g["dx"],
-                          ztop=g["ztop"], dt=g["dt"], etac=g["etac"],
+                          ztop=g["ztop"], dt=float(np.float32(g["dt"])), etac=g["etac"],
                           diff_6th_opt=phys["diff_6th_opt"]), case)
     coord = make_vertical_coord(g["nz"], stretch=g["stretch"], hybrid_opt=2, etac=g["etac"])
     base = make_base_state(coord, sounding, p_surf=rcfg.p_surf, ztop=rcfg.ztop)
