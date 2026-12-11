@@ -1,0 +1,41 @@
+# E3SM v3.2.0 MPAS-Ocean oracle
+
+The reference the E3SM lane (`woof.hex.mpas_ocean_e3sm`, plan Lane B) is
+held against: E3SM v3.2.0's ocean forward step compiled verbatim.
+
+```
+bash tools/e3sm_ocean_oracle/build.sh E3SM_SOURCE_ROOT BUILD_DIR
+pixi run -e default python tools/e3sm_ocean_oracle/make_fixture.py BUILD_DIR
+```
+
+`E3SM_SOURCE_ROOT` is E3SM at tag v3.2.0 (648b167b7f); a sparse checkout of
+`components/mpas-ocean/src`, `components/mpas-framework/src` and
+`share/util` is enough. build.sh checks every file it uses against
+`SOURCES.sha256`, preprocesses `Registry.xml` and runs the framework's
+registry parser for `mpas_ocn_config.F`'s include files, and links
+`run_split_step_r8`. gfortran, cpp and the C compiler are the `mpas-oracle`
+pixi environment's unless `GFORTRAN`, `CPP`, `CC` name others.
+
+- `run_split_step.F90`: the driver (`INPUT OUTPUT [mesh]`); the stream is
+  the v8.4.2 oracle's (`tools/mpas_ocean_oracle/oracle_stream.F90`).
+- `stubs_e3sm.F90`, `stubs_unported.F90`: what the v8.4.2 oracle's
+  `stubs.F90` does not stand in for (that file is shared; E3SM's framework
+  calls add pool and timekeeping entry points to it).
+- `registry_defaults.py`: the processed registry's namelist defaults into
+  `woof/hex/mpas_ocean_e3sm/data/registry-defaults.json` (482 options, the
+  analysis members' left out); the cases send every one.
+- `make_fixture.py`: the cases of `woof.verify.e3sm_ocean_split_step_oracle`
+  into `tests/data/oracles/e3sm_ocean_split_step`.
+
+Reuse from v8.4.2: the stream format and its Python side, the framework
+stubs, and the v8.4.2 cases' meshes and states (each E3SM case starts from
+one). E3SM's own modules are compiled from E3SM's tree, including those
+byte-identical with v8.4.2's (the P0 source-diff manifest lists them), so the
+build has one pin.
+
+Not compiled (plan follow-ups): CVMix (E3SM pins 52aac958), GOTM, the BGC
+tracer groups, self-attraction and loading, vertical remapping (E3), the
+tapered vertical coordinate and `config_hmix_scaleWithMesh` (the mesh port
+refuses both), and `ocn_init_routines_block`'s cold-start preparation (the
+cases restart: the stream gives the state, and the advection coefficients
+replace E3SM's `computeDerivTwo` ones).

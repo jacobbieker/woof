@@ -215,6 +215,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
         "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
         "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
+    # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
+    QuirkCorrection(
+        "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",
+        "the framework constants (gravity, pi, omega, rv) are read at double precision as written, not as "
+        "E3SM's mpas_constants.F unsuffixed (binary32) literals widened to RKIND 8"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
