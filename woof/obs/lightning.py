@@ -44,6 +44,48 @@ LI_EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _EARTH_RADIUS_M = 6370000.0  # WRF's sphere
 
 
+@dataclass(frozen=True)
+class FlashRateUnit:
+    """The unit a gridded flash rate is expressed in: flashes per ``area_km2`` per ``seconds``."""
+
+    area_km2: float
+    seconds: float
+    basis: str
+
+
+#: Flash rate units by product key.  The unit is a property of the product (and of the method that
+#: consumes it), not a global default.  ``wrfda`` is the lane key of WRFDA's lightning assimilation:
+#: the convention its ``min_flashrate`` bins are compared with (9 km x 9 km, 30 min).
+FLASH_RATE_UNITS: dict[str, FlashRateUnit] = {
+    "mtg-li-lfl": FlashRateUnit(9.0, 600.0, "Fierro et al. (2012): flashes per 9 km2 per 10 min"),
+    "glm": FlashRateUnit(9.0, 600.0, "Fierro et al. (2012): flashes per 9 km2 per 10 min"),
+    "wrfda": FlashRateUnit(81.0, 1800.0, "WRFDA lightning assimilation: flashes per 81 km2 per 30 min"),
+}
+
+
+def resolve_flash_unit(product: str | None, area_km2: float | None = None,
+                       seconds: float | None = None) -> FlashRateUnit:
+    """The flash rate unit for ``product`` (a key of :data:`FLASH_RATE_UNITS`).
+
+    Both ``area_km2`` and ``seconds`` given: that explicit unit (basis ``explicit``), whatever the product.
+    One of them: refused.  Neither and an unregistered or missing product: refused by name.
+    """
+    if (area_km2 is None) != (seconds is None):
+        raise ValueError("give both the reference area (km2) and the reference interval (s), or neither")
+    if area_km2 is not None:
+        if not (area_km2 > 0 and seconds > 0):
+            raise ValueError("the reference area and interval must be positive")
+        return FlashRateUnit(float(area_km2), float(seconds), "explicit")
+    if product is None:
+        raise ValueError("the flash product is unknown (a flash table has no product metadata): name it "
+                         f"(one of {sorted(FLASH_RATE_UNITS)}) or give the reference area and interval")
+    try:
+        return FLASH_RATE_UNITS[product]
+    except KeyError:
+        raise ValueError(f"no flash rate unit for product {product!r} (known: {sorted(FLASH_RATE_UNITS)}); "
+                         "give the reference area and interval") from None
+
+
 @dataclass
 class Flashes:
     """Flash centroids: ``time`` as numpy datetime64[ms] (UTC), degrees, optional extras."""
@@ -54,6 +96,8 @@ class Flashes:
     footprint_km2: np.ndarray | None = None
     confidence: np.ndarray | None = None
     sources: list = field(default_factory=list)
+    #: key of :data:`FLASH_RATE_UNITS` the flashes came from; ``None`` for a generic table
+    product: str | None = None
 
     def __len__(self) -> int:
         return int(self.lat.size)
@@ -61,13 +105,18 @@ class Flashes:
     def select(self, mask) -> "Flashes":
         pick = lambda a: None if a is None else a[mask]  # noqa: E731
         return Flashes(self.time[mask], self.lat[mask], self.lon[mask],
-                       pick(self.footprint_km2), pick(self.confidence), list(self.sources))
+                       pick(self.footprint_km2), pick(self.confidence), list(self.sources), self.product)
 
     @staticmethod
     def concatenate(parts: Sequence["Flashes"]) -> "Flashes":
+        products = {p.product for p in parts}
+        if len(products) > 1:
+            raise ValueError("cannot combine flashes of different products: "
+                             f"{sorted(str(x) for x in products)} (each has its own flash rate unit)")
+        product = products.pop() if products else None
         parts = [p for p in parts if len(p)]
         if not parts:
-            return Flashes(np.array([], "datetime64[ms]"), np.array([]), np.array([]))
+            return Flashes(np.array([], "datetime64[ms]"), np.array([]), np.array([]), product=product)
 
         def cat(name):
             arrays = [getattr(p, name) for p in parts]
@@ -76,7 +125,7 @@ class Flashes:
             return np.concatenate(arrays)
 
         sources = [s for p in parts for s in p.sources]
-        return Flashes(cat("time"), cat("lat"), cat("lon"), cat("footprint_km2"), cat("confidence"), sources)
+        return Flashes(cat("time"), cat("lat"), cat("lon"), cat("footprint_km2"), cat("confidence"), sources, product)
 
 
 def _utc64(value) -> np.datetime64:
@@ -131,14 +180,18 @@ def read_li_lfl(path, *, min_confidence: float | None = None) -> Flashes:
     return Flashes(time, lat[ok], lon[ok],
                    None if footprint is None else footprint[ok],
                    None if confidence is None else confidence[ok],
-                   [str(path)])
+                   [str(path)], "mtg-li-lfl")
 
 
-def read_flash_csv(path) -> Flashes:
+def read_flash_csv(path, *, product: str | None = None) -> Flashes:
     """Read a flash table with ``time``, ``lat`` and ``lon`` columns (any order, extra columns ignored).
 
-    ``time`` is ISO-8601 (``2026-02-09T13:21:04.5Z``) or seconds since 1970-01-01 UTC.
+    ``time`` is ISO-8601 (``2026-02-09T13:21:04.5Z``) or seconds since 1970-01-01 UTC.  A table carries no
+    product metadata: ``product`` (a key of :data:`FLASH_RATE_UNITS`) names it, else its flash rate unit has
+    to be given explicitly.
     """
+    if product is not None and product not in FLASH_RATE_UNITS:
+        raise ValueError(f"no flash rate unit for product {product!r} (known: {sorted(FLASH_RATE_UNITS)})")
     times, lats, lons = [], [], []
     with open(path, newline="") as fh:
         reader = csv.DictReader(fh)
@@ -157,18 +210,20 @@ def read_flash_csv(path) -> Flashes:
             times.append(t)
             lats.append(float(row[ycol]))
             lons.append(float(row[xcol]))
-    return Flashes(np.array(times, "datetime64[ms]"), np.array(lats), np.array(lons), sources=[str(path)])
+    return Flashes(np.array(times, "datetime64[ms]"), np.array(lats), np.array(lons), sources=[str(path)],
+                   product=product)
 
 
-def read_flashes(paths: Iterable, *, min_confidence: float | None = None) -> Flashes:
-    """Read LI-2-LFL NetCDF (``.nc``) and flash CSV files into one set."""
+def read_flashes(paths: Iterable, *, min_confidence: float | None = None,
+                 csv_product: str | None = None) -> Flashes:
+    """Read LI-2-LFL NetCDF (``.nc``) and flash CSV files into one set (``csv_product`` names the tables)."""
     parts = []
     for p in paths:
         p = Path(p)
         if p.suffix.lower() in (".nc", ".nc4", ".netcdf"):
             parts.append(read_li_lfl(p, min_confidence=min_confidence))
         else:
-            parts.append(read_flash_csv(p))
+            parts.append(read_flash_csv(p, product=csv_product))
     return Flashes.concatenate(parts)
 
 
@@ -254,6 +309,7 @@ class LightningGrid:
     flashes_in_window: int
     flashes_on_grid: int
     sources: list
+    unit_basis: str = ""
 
     def write(self, path) -> Path:
         import netCDF4
@@ -277,6 +333,7 @@ class LightningGrid:
             ds.reference_area_km2 = float(self.reference_area_km2)
             ds.reference_seconds = float(self.reference_seconds)
             ds.grid_source = self.grid_source
+            ds.unit_basis = self.unit_basis
             ds.flashes_in_window = int(self.flashes_in_window)
             ds.flashes_on_grid = int(self.flashes_on_grid)
             ds.sources = json.dumps([str(s) for s in self.sources])
@@ -295,7 +352,7 @@ class LightningGrid:
                        np.datetime64(ds.window_end.rstrip("Z"), "ms"),
                        int(ds.aggregate), float(ds.reference_area_km2), float(ds.reference_seconds),
                        ds.grid_source, int(ds.flashes_in_window), int(ds.flashes_on_grid),
-                       json.loads(ds.sources))
+                       json.loads(ds.sources), getattr(ds, "unit_basis", ""))
 
 
 def block_aggregate(count: np.ndarray, aggregate: int) -> np.ndarray:
@@ -311,13 +368,17 @@ def block_aggregate(count: np.ndarray, aggregate: int) -> np.ndarray:
 
 
 def grid_flashes(flashes: Flashes, grid: WrfGrid, start, end, *, aggregate: int = 1,
-                 reference_area_km2: float = 9.0, reference_seconds: float = 600.0) -> LightningGrid:
+                 reference_area_km2: float | None = None, reference_seconds: float | None = None,
+                 unit_product: str | None = None) -> LightningGrid:
     """Count flashes per cell of ``grid`` in ``[start, end)``.
 
-    ``rate`` is the (block-aggregated) count scaled to flashes per
-    ``reference_area_km2`` per ``reference_seconds``. The defaults are
-    Fierro et al. (2012)'s units: flashes per 9 km2 (a 3 km cell) per 10 min.
+    ``rate`` is the (block-aggregated) count scaled to flashes per ``reference_area_km2`` per
+    ``reference_seconds``.  With neither given the unit is the product's (:data:`FLASH_RATE_UNITS`):
+    ``unit_product`` if set, else the product the flashes were read from.  A product with no registered
+    unit, or a generic table, is refused by name (see :func:`resolve_flash_unit`).
     """
+    unit = resolve_flash_unit(unit_product or flashes.product, reference_area_km2, reference_seconds)
+    reference_area_km2, reference_seconds = unit.area_km2, unit.seconds
     start, end = _utc64(start), _utc64(end)
     if not end > start:
         raise ValueError("the lightning window must have end > start")
@@ -334,7 +395,7 @@ def grid_flashes(flashes: Flashes, grid: WrfGrid, start, end, *, aggregate: int 
     seconds = (end - start) / np.timedelta64(1, "s")
     rate = summed * (reference_area_km2 / area) * (reference_seconds / seconds)
     return LightningGrid(count, rate, start, end, aggregate, reference_area_km2, reference_seconds,
-                         grid.source, int(in_window.sum()), int(on.sum()), list(flashes.sources))
+                         grid.source, int(in_window.sum()), int(on.sum()), list(flashes.sources), unit.basis)
 
 
 # --------------------------------------------------------------------------- CLI
@@ -346,11 +407,15 @@ def _main(args) -> int:
     if not paths:
         print("woof obs lightning: no flash files match", file=sys.stderr)
         return 2
-    flashes = read_flashes(paths, min_confidence=args.min_confidence)
-    grid = WrfGrid.from_wrf(args.grid)
-    out = grid_flashes(flashes, grid, args.start, args.end, aggregate=args.aggregate,
-                       reference_area_km2=args.reference_area_km2,
-                       reference_seconds=args.reference_seconds)
+    try:
+        flashes = read_flashes(paths, min_confidence=args.min_confidence, csv_product=args.product)
+        grid = WrfGrid.from_wrf(args.grid)
+        out = grid_flashes(flashes, grid, args.start, args.end, aggregate=args.aggregate,
+                           reference_area_km2=args.reference_area_km2,
+                           reference_seconds=args.reference_seconds)
+    except ValueError as exc:
+        print(f"woof obs lightning: {exc}", file=sys.stderr)
+        return 2
     out.write(args.out)
     print(json.dumps({"schema": SCHEMA, "out": str(args.out), "files": len(paths),
                       "flashes_read": len(flashes), "flashes_in_window": out.flashes_in_window,
@@ -372,8 +437,13 @@ def register_cli(sub) -> None:
     p.add_argument("--end", required=True, help="window end, UTC, exclusive")
     p.add_argument("--aggregate", type=int, default=1,
                    help="sum over NxN-cell blocks and spread back (Fierro: a 9 km lightning grid on a 3 km nest is 3)")
-    p.add_argument("--reference-area-km2", type=float, default=9.0)
-    p.add_argument("--reference-seconds", type=float, default=600.0)
+    p.add_argument("--product", default=None, choices=sorted(FLASH_RATE_UNITS),
+                   help="the product a CSV flash table comes from (LI-2-LFL files name themselves); "
+                        "its flash rate unit is used unless the reference area and interval are given")
+    p.add_argument("--reference-area-km2", type=float, default=None,
+                   help="flash rate per this area; default: the product's unit (give both or neither)")
+    p.add_argument("--reference-seconds", type=float, default=None,
+                   help="flash rate per this time; default: the product's unit")
     p.add_argument("--min-confidence", type=float, default=None,
                    help="drop LI flashes whose flash_filter_confidence is below this")
     p.add_argument("--out", required=True, type=Path)

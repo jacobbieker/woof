@@ -580,16 +580,19 @@ def default_w_profile(height: np.ndarray, *, base: float = 1000.0, top: float = 
     return np.where((h > base) & (h < top), out, 0.0)
 
 
-def flashes_to_reports(flashes, grid, start, end, *, reference_area_km2: float = 9.0,
-                       reference_seconds: float = 600.0, aggregate: int = 1, min_rate: float = 0.0,
+def flashes_to_reports(flashes, grid, start, end, *, reference_area_km2: float | None = None,
+                       reference_seconds: float | None = None, unit_product: str | None = "wrfda",
+                       aggregate: int = 1, min_rate: float = 0.0,
                        rh_indicator: int = 0, edge: int = 3, date: str | None = None) -> list:
     """One :class:`LightningReport` per mass cell of ``grid`` with flashes in ``[start, end)``.
 
     ``flashes`` is :class:`woof.obs.lightning.Flashes` (e.g. ``read_flashes``'s output), ``grid`` a
     :class:`woof.obs.lightning.WrfGrid` of the first guess.  The flash rate is
     :func:`woof.obs.lightning.grid_flashes`'s (flashes per ``reference_area_km2`` per ``reference_seconds``,
-    block-aggregated over ``aggregate`` cells): the unit WRFDA's ``min_flashrate`` bins are compared with is
-    not fixed by WRFDA, so choose it to match them.  Cells with a rate above ``min_rate`` become reports at
+    block-aggregated over ``aggregate`` cells).  WRFDA does not fix the unit its ``min_flashrate`` bins are
+    compared with; this lane's default is WRFDA's convention (``unit_product="wrfda"``: 81 km2, 1800 s).
+    ``unit_product=None`` takes the flashes' own product unit (:data:`woof.obs.lightning.FLASH_RATE_UNITS`;
+    a generic table is refused), explicit ``reference_*`` values override both.  Cells with a rate above ``min_rate`` become reports at
     the cell's centre; cells within ``edge`` points of the grid's edges are dropped (WRFDA's divergence
     stencil needs two).  ``rh_indicator`` (or ``-1``: no ``qv``) applies to every report.  ``date``
     defaults to the bin's middle.
@@ -597,7 +600,8 @@ def flashes_to_reports(flashes, grid, start, end, *, reference_area_km2: float =
     from woof.obs.lightning import grid_flashes
 
     g = grid_flashes(flashes, grid, start, end, aggregate=aggregate, reference_area_km2=reference_area_km2,
-                     reference_seconds=reference_seconds)
+                     reference_seconds=reference_seconds,
+                     unit_product=unit_product)
     if date is None:
         mid = g.start + (g.end - g.start) // 2
         date = str(mid.astype("datetime64[s]")).replace("T", "_")
