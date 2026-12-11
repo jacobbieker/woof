@@ -1558,8 +1558,10 @@ What changed in woof:
   `varbc_loops`.
 
 **The gate.** `test_4dvar_l1_radiances_two_outer_loops_against_wrfda` in
-`tests/test_var_fgat_radiance_wrfda.py` runs `run_4dvar.sh l1` with
-`SEVIRI` and `MAX_EXT_ITS=2`. The lane's build comes from
+`tests/test_var_fgat_radiance_wrfda.py` reads an existing lane from
+`WOOF_WRFDA481_4DVAR_RAD_X2_DIR` or `WOOF_WRFDA471_4DVAR_RAD_X2_DIR`, and
+skips when the variable is unset. The lane must already have been run with
+`run_4dvar.sh l1`, `SEVIRI` and `MAX_EXT_ITS=2`. The lane's build comes from
 `apply_dump_patch.sh`, which now also dumps `woof_iv_02.bin` and
 `woof_iv_03.bin`. WRFDA links CRTM 2.3.0, so each loop's `H(x_b)` and
 K-matrix are replayed from that loop's dump. The run was on CUDA, on pb,
@@ -1584,7 +1586,8 @@ the files' 3-decimal rounding.
 
 Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 - `attach(precondition=False)` keeps loop 1's `vtox` and preconditioning.
-- The missing pixels are carried and rejected.
+- A given missing-pixel mask is applied and the QC rejects those pixels
+  (the carry-forward between loops is covered by the WRFDA gate).
 - VarBC is updated once per loop with that loop's block.
 - `crtm` lists of the wrong length are refused.
 
