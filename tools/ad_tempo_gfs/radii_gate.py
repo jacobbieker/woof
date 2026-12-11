@@ -17,6 +17,7 @@ TILE = int(arg("--tile", "560"))
 sys.path.insert(0, arg("--eng", "."))
 import cupy as cp
 from woof.ad import gates as G
+from woof.ad.gfs_v17.check import credible_functional
 from woof.core import tempo_runtime as tr
 from woof.ad.tempo_gfs.runtime import TempoGfsTwin, IN_FIELDS
 
@@ -113,13 +114,13 @@ for f in INPUTS:
         if a["tt"] == 0.0:
             pairs.append({"input": f, "output": r, "g3": "zero tangent"}); continue
         tt = a["tt"]
-        res = G.taylor_test(a["j0"] / tt, list(a["jp"] / tt), list(a["jm"] / tt), SIZES, 1.0,
-                            floor=8 * np.finfo(np.float64).eps * math.sqrt(a["terms"]) / tt)
-        errs = [abs(x - 1.0) if math.isfinite(x) else math.inf for x in res.ratios]
-        ib = int(np.argmin(errs))
+        floor = 8 * np.finfo(np.float64).eps * math.sqrt(a["terms"]) / tt
+        res = G.taylor_test(a["j0"] / tt, list(a["jp"] / tt), list(a["jm"] / tt), SIZES, 1.0, floor=floor)
+        # the size closest to 1 as the slot gates read it: believed no closer to 1 than the finer sizes let it be
+        got = credible_functional(list(a["jp"] / tt), list(a["jm"] / tt), SIZES, floor)
         pairs.append({"input": f, "output": r, "g3": res.outcome, "reason": res.reason, "window": res.window,
-                      "best_err": errs[ib], "best_h": SIZES[ib], "ratios": res.ratios})
-        print(f"{f}->{r}: {res.outcome} best |r-1| {errs[ib]:.2e} at {SIZES[ib]:g} window {res.window}", flush=True)
+                      "best_err": got["dev"], "best_h": got["h"], "ratios": res.ratios})
+        print(f"{f}->{r}: {res.outcome} best |r-1| {got['dev']} at {got['h']} window {res.window}", flush=True)
 R["G3"] = pairs
 json.dump(R, open(out_path, "w"), indent=1, default=lambda v: v.item() if hasattr(v, "item") else str(v))
 print("wrote", out_path)
