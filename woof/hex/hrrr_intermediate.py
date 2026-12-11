@@ -1999,6 +1999,10 @@ def _target_from_arguments(arguments: argparse.Namespace,
                            row: SourceRow | None = None) -> tuple[LatLonTarget, dict[str, Any]]:
     """The box both roads write, from a mesh's cells, a plan's cull region or a point and reach.  A projected
     row (``row``) trims a mesh box to what its decoder can carry; the packaged road takes the mesh box as is."""
+    if arguments.spacing_deg is None:
+        # The mapped-composition road (--source gfs for an RRFS start) reaches here without the HRRR road's
+        # resolution of the default, and crashed comparing None with 0.0.
+        arguments.spacing_deg = DEFAULT_SPACING_DEG
     given = [flag for flag, value in (("--from-plan", arguments.from_plan), ("--point", arguments.point),
                                       ("--grid", getattr(arguments, "grid", None))) if value is not None]
     if len(given) > 1:
@@ -2037,6 +2041,22 @@ def _target_from_arguments(arguments: argparse.Namespace,
     return target, basis
 
 
+def _takes_the_mapped_road(key: str, arguments: argparse.Namespace) -> bool:
+    """Is this a boxed request for a global source whose limited-area table row composes through the mapped engine?"""
+    from .met_intermediate_door import GLOBAL_SOURCES
+
+    if GLOBAL_SOURCES[key].layout == "field-files":
+        return False
+    if not any(getattr(arguments, name, None) is not None for name in ("grid", "from_plan", "point")):
+        return False
+    from .init_sources import load_table, resolve_source
+    try:
+        row = resolve_source(load_table(), key, coverage="limited_area")
+    except Exception:
+        return False
+    return row.get("intermediate", {}).get("backend") == "mapped-composition"
+
+
 def run_intermediate(arguments: argparse.Namespace) -> int:
     from .met_intermediate_door import (
         GLOBAL_SOURCES,
@@ -2050,6 +2070,13 @@ def run_intermediate(arguments: argparse.Namespace) -> int:
     key = str(arguments.source).strip().lower()
     if key in ICON_SOURCES:
         return run_icon_intermediate(arguments)
+    if key in GLOBAL_SOURCES and _takes_the_mapped_road(key, arguments):
+        # A boxed start (--grid, --from-plan, --point) of a source whose limited-area row composes through the
+        # mapped engine (an RRFS start's GFS boundaries) is the mapped road's; run_global_intermediate would refuse
+        # the box because it writes the source on its own uniform grid.
+        from .init_sources import load_table, resolve_source
+        from .mapped_intermediate import run as run_mapped
+        return run_mapped(arguments, resolve_source(load_table(), key, coverage="limited_area"))
     if key in GLOBAL_SOURCES:
         return run_global_intermediate(arguments)
     if key in METOFFICE_SOURCES:
