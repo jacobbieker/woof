@@ -1760,6 +1760,14 @@
    {
     "call_sha256": "ae1f8ac5e2571b396a78b6d31e86a9785edd10db862572fa1d893f7e1f2be6f9",
     "constructor": "RawModule",
+    "factory": "_kernel",
+    "factory_sha256": "cca348080cb03a9edd7671a7597667cb16d197f7654bebcc5840141706cf950e",
+    "file": "woof/core/level_wind_diag.py",
+    "status": "resolved_literal"
+   },
+   {
+    "call_sha256": "ae1f8ac5e2571b396a78b6d31e86a9785edd10db862572fa1d893f7e1f2be6f9",
+    "constructor": "RawModule",
     "factory": "_module",
     "factory_sha256": "25cefd0ae0aa7730c6c2bc73920eea0ace9e363d1f3d296332be338acf5cc4a0",
     "file": "woof/core/hub_wind_diag.py",
@@ -5838,6 +5846,10 @@
     "sha256": "74bb063a02ec80eaf9054e8a0e91ccc2b8ed16c6b7efa155a729513684ac9499"
    },
    {
+    "file": "woof/core/level_wind_diag.py",
+    "sha256": "c2c0804f101a9e4d0caadbcf0bd4b424ac54ea948ac3bc552a99ffce42bb2a73"
+   },
+   {
     "file": "woof/core/microphysics.py",
     "sha256": "c183e09d4e9ae9f219344e7f61f7a6ae1cea519e47f413c7ab7970b326169273"
    },
@@ -7234,6 +7246,10 @@
    {
     "file": "woof/core/kernels/__init__.py",
     "sha256": "8c5126984c1be5464390ffa5891298fc3596069a04969bb5b671ba5357492842"
+   },
+   {
+    "file": "woof/core/level_wind_diag.py",
+    "sha256": "c992bdeed1e3ccb6454f0cc7055df417989f05eab1563ac460eb88827a3fd05d"
    },
    {
     "file": "woof/core/microphysics.py",
@@ -28433,6 +28449,49 @@
     ]
    },
    "source_sha256": "461aa8bdafa1080490a0dd40ec9d4e3d668e12175fe448d819e8dfb99828a17b"
+  },
+  "literal:woof/core/level_wind_diag.py:174": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "c992bdeed1e3ccb6454f0cc7055df417989f05eab1563ac460eb88827a3fd05d"
   },
   "literal:woof/core/microphysics.py:456": {
    "assessment": "static_diagnostic_only",

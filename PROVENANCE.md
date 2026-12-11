@@ -192,12 +192,12 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 585 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 21 distinct caller-supplied option tuples, and 309
-  sites whose options are computed at run time, across the 464 compile sites
+  The inventory records 21 distinct caller-supplied option tuples, and 313
+  sites whose options are computed at run time, across the 468 compile sites
   in the shipped package, each listed here with a site that supplies it:
   - options computed at run time, not a literal tuple --
     `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py:744` (self.cp.RawModule),
-    and 308 other site(s)
+    and 312 other site(s)
   - no caller options -- `woof/backend/facade/_ops.py:355`
     (ElementwiseKernel), and 66 other site(s)
   - `-std=c++17` -- `woof/core/acoustic_fusion.py:405` (cp.RawModule), and

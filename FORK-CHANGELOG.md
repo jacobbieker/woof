@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
+  completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
+  `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus
+  `LEVMEAN_WINDOW_S`. Time-weighted float32 running mean in the dycore epilogue, reset after each history
+  write, restarted on resume (the hub-height window's rules). One inline kernel (`--fmad=false`), word-exact
+  against its NumPy mirror on CUDA, on Metal through the facade. Kept by `full`, `severe` and `energy`;
+  refused with `minimal`, `windfarm`, `balloon`, a between-hours subset that drops it, streamed domains,
+  member capture and relocation. Named in the Icechunk names table (`woof/core/level_wind_diag.py`).
 - GFS v17 adjoint report tools read the finite-difference size "closest to 1" through
   `woof.ad.gfs_v17.check.credible_central`, as the gates beside `slot_gates` already do (FU-12): the
   carried-field summary of `tools/ad_gfs_v17/check_radiation_chain.py`, and the `best |r-1|` report fields
