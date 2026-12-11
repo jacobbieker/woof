@@ -372,6 +372,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # RRTM longwave's cold cloud (FQ19), on the same terms: a [shared]
     # value reaches the ra_lw_physics = 1 domains only.
     "rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20), on the same terms: a
+    # [shared] value reaches the diff_6th_opt = 1 / 2 domains only.
+    "diff_6th_rate_per_second",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4619,6 +4622,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         _runs_rrtm_lw(lambda name, default, dom=dom: physics_mode.settings.get(
             name, dom.get(name, shared.get(name, default))))
         for dom in domain_tables)
+    tree_runs_diff6 = any(
+        physics_mode.settings.get(
+            "diff_6th_opt",
+            dom.get("diff_6th_opt",
+                    shared.get("diff_6th_opt", RunConfig.diff_6th_opt))) in (1, 2)
+        for dom in domain_tables)
     tree_runs_deng = any(
         physics_mode.settings.get(
             "shcu_physics",
@@ -5309,6 +5318,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and not _runs_rrtm_lw(lambda name, default: kw.get(name, default))
                 and "rrtm_lw_cold_cloud_ice" not in dom):
             kw["rrtm_lw_cold_cloud_ice"] = False
+        if (tree_runs_diff6
+                and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
+                and "diff_6th_rate_per_second" not in dom):
+            kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -6754,6 +6767,7 @@ def _public_config_value(value):
                                   ("rhs_ph_specified_x_fourth", False),
                                   ("afwa_ptype_cloud_top_intent", False),
                                   ("rrtm_lw_cold_cloud_ice", False),
+                                  ("diff_6th_rate_per_second", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)
