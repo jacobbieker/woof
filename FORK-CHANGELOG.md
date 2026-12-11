@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- GFS v17 adjoint report tools read the finite-difference size "closest to 1" through
+  `woof.ad.gfs_v17.check.credible_central`, as the gates beside `slot_gates` already do (FU-12): the
+  carried-field summary of `tools/ad_gfs_v17/check_radiation_chain.py`, and the `best |r-1|` report fields
+  of `tools/ad_tempo_gfs/{gate,phase2_gate,radii_gate}.py` and
+  `components/hex/tools/ad/gfs_v17_phase2_{check,switch_check}.py` through the new
+  `credible_functional` (one functional J, read with J's own rounding floor; a binary32 forward resolves a
+  size at the door's 1e-2 bar; the TEMPO gate leaves out sizes whose steps cross a switch). A tangent
+  error that the h^2 truncation cancels at one size is no longer reported as clean there. A pair with no
+  size to read now reports `None` (unknown), not a number. Verdicts still come from `taylor_test`.
+  `tools/ad_tempo_gfs/fd_noise.py` is a rounding-floor study, not a gate, and is unchanged.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
