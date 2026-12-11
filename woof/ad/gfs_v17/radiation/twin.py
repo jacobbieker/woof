@@ -44,7 +44,7 @@ _HEADERS = _ROOT / "woof" / "ad" / "headers"
 # and the twin refuses to build: re-prove the twin, then move the pins.
 PINS = {
     "woof/core/kernels/gfs_rrtmgp.cu": "4261fb575f51eedf161a8b7b03db071f3982776523a251d81e1e24b8ac4f064c",
-    "woof/core/gfs_radiation.py": "451de87b2f1967e0c3feda73019ded49dee727b7a1d8ee4ed08495b050950677",
+    "woof/core/gfs_radiation.py": "f031379932f73c378861be09d82891f923051ed9ba7aa20103f50c8d7ee1e2b9",
 }
 
 # The only edits made to the forward's text, each required to match exactly once.
