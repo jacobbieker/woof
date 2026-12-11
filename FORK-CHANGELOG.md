@@ -213,6 +213,11 @@ releases and is kept as upstream wrote it.
   the 32-bit carry count that Metal already used for one card. The named Metal refusal of the AD twin
   (`atomicAdd(f64)` in `gad_sweep`) is removed. Its gradient tests stay held on Metal until a Metal gate
   passes. The binary32 twin's `gad_f32_sweep` still adds with float atomics.
+- Metal: binary64 `cosh` and `sinh` in the vendored libm (`woof/backend/translate/vendor_libm64.cuh`,
+  from `tools/vendor_libm64.cuh.in`): transcriptions of Rust libm 0.2.16's `cosh.rs`, `sinh.rs` and
+  `expo2.rs` over the vendored `exp` and `expm1`, in both numerics modes, graded against CUDA by
+  `tools/vendor_libm64_grade.py`. The AD reach units `tc_spray` and `tc_waves` (binary64 `cosh`) are no
+  longer refused on Metal.
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
