@@ -141,6 +141,12 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
             _refuse(knob, True, f"{what} is not ported (v8.4.2 acts on it; it is not silently ignored here)",
                     f"{knob} = .false.")
     vmix_v842.check_config(configs, precision)  # CVMix: RKIND 8 only, its unported options by name
+    if configs.get("config_use_debugTracers", False):
+        # tend_tracer and vmix_implicit carry the debug tracers; this step's pools the active tracers only
+        raise ConfigurationRefusal(knob="config_use_debugTracers", value=True,
+                                   reason="the time step carries the active tracers only (the debug tracers' "
+                                          "tendency and vertical mixing are ported, their time levels are not)",
+                                   declaration="config_use_debugTracers = .false.")
     if configs.get("mesh:on_a_sphere", False) and precision == "r8" and not rkind.trig64():
         _refuse("on_a_sphere", True, rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
                 "on_a_sphere = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1")

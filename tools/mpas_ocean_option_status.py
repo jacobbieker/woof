@@ -22,11 +22,6 @@ _INIT = re.compile(
 
 #: name -> note, the options v8.4.2 has and the port does not carry
 _MISSING = {
-    "config_use_tanh_visc": "tanh vmix (C3); refused by name",
-    "config_use_tanh_diff": "tanh vmix (C3); refused by name",
-    "config_max_visc_tanh": "tanh vmix (C3)", "config_min_visc_tanh": "tanh vmix (C3)",
-    "config_max_diff_tanh": "tanh vmix (C3)", "config_min_diff_tanh": "tanh vmix (C3)",
-    "config_zMid_tanh": "tanh vmix (C3)", "config_zWidth_tanh": "tanh vmix (C3)",
     "config_use_mom_del2_tensor": "tensor hmix (C4); refused by name",
     "config_use_mom_del4_tensor": "tensor hmix (C4); refused by name",
     "config_mom_del2_tensor": "tensor hmix (C4)", "config_mom_del4_tensor": "tensor hmix (C4)",
@@ -53,7 +48,6 @@ _PARTIAL = {
     "config_ocean_run_mode": "forward only (init and analysis modes are P1, P3)",
     "config_do_restart": "the port restarts from its own restart; MPAS's restart stream refused (P2)",
     "config_monotonic": "config_monotonic = .false. refused",
-    "config_sw_absorption_type": "ohlmann00 refused (C3)",
     "config_cvmix_kpp_EkmanOBL": "true refused (CVMix v0.84-beta words are not carried)",
     "config_cvmix_kpp_use_enhanced_diff": "false refused (CVMix v0.84-beta words are not carried)",
     "config_cvmix_prandtl_number": "non-default refused (the port does not read it)",

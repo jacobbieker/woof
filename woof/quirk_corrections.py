@@ -190,6 +190,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_kpp_surface_flux_time_level", "mpas_ocean", "level1", "current", "config_use_cvmix_kpp",
         "KPP's non-local surface fluxes read the active tracers at the current time level, not at time "
         "level 1 (finding FQ14)"),
+    QuirkCorrection(
+        "woof_exponential_decay", "mpas_ocean", "v842", "rate", "config_use_<group>_exponential_decay",
+        "the exponential decay tendency is -h * tracer * rate, not -h * tracer * exp(-rate)"),
+    QuirkCorrection(
+        "woof_ideal_age_mask", "mpas_ocean", "v842", "surface", "config_use_<group>_idealAge_forcing",
+        "the ideal-age mask resets the top layer only (the Registry's surface mask), not every level"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",

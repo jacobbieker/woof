@@ -1,124 +1,13 @@
 ! Stand-ins for the MPAS-Ocean modules mpas_ocn_tendency.F USEs that no
-! oracle here compiles for real: tracer restoring, decay, ideal age and TTD, the ecosystem tracer groups (with
-! stand-ins for their tracer indices), vertical mixing, and the variable
-! (ohlmann00) short-wave absorption.  The land-ice fluxes' stand-in is
+! oracle here compiles for real: the ecosystem tracer groups (with
+! stand-ins for their tracer indices) and vertical mixing (the tracer
+! restoring, decay, ideal age, TTD and variable short-wave modules are
+! compiled for real since C3).  The land-ice fluxes' stand-in is
 ! stubs_land_ice.F90's.
 !
 ! Every routine stops by name.  The dummy
 ! declarations are copied from the v8.4.2 sources so that mpas_ocn_tendency.F
-! and mpas_ocn_tracer_short_wave_absorption.F compile against them
-! unmodified.  Nothing here carries arithmetic.
-
-module ocn_tracer_surface_restoring
-  use mpas_kind_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_tracer_surface_restoring_compute
-
-contains
-
-  subroutine ocn_tracer_surface_restoring_compute(groupName, nTracers, nCells, tracers, pistonVelocity, tracersSurfaceRestoringValue, tracersSurfaceFlux, indexSalinity, use_surface_salinity_monthly_restoring, salinity_restoring_constant_piston_velocity, err)
-    character (len=*), intent(in) :: groupName
-    integer, intent(in) :: nTracers, indexSalinity, nCells
-    real (kind=RKIND), intent(in) :: salinity_restoring_constant_piston_velocity
-    logical, intent(in) :: use_surface_salinity_monthly_restoring
-    real (kind=RKIND), dimension(:,:,:), intent(in) :: tracers
-    real (kind=RKIND), dimension(:,:), intent(inout) :: pistonVelocity, tracersSurfaceRestoringValue
-    real (kind=RKIND), dimension(:,:), intent(inout) :: tracersSurfaceFlux
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_surface_restoring_compute is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_surface_restoring_compute
-
-end module ocn_tracer_surface_restoring
-
-module ocn_tracer_interior_restoring
-  use mpas_kind_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_tracer_interior_restoring_compute
-
-contains
-
-  subroutine ocn_tracer_interior_restoring_compute(nTracers, nCellsSolve, maxLevelCell, layerThickness, tracers, tracersInteriorRestoringRate, tracersInteriorRestoringValue, tracer_tend, err)
-    integer, dimension(:), intent(in) :: maxLevelCell
-    real (kind=RKIND), dimension(:,:), intent(in) :: layerThickness
-    real (kind=RKIND), dimension(:,:,:), intent(in) :: tracers, tracersInteriorRestoringRate, tracersInteriorRestoringValue
-    integer, intent(in) :: nTracers, nCellsSolve
-    real (kind=RKIND), dimension(:,:,:), intent(inout) :: tracer_tend
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_interior_restoring_compute is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_interior_restoring_compute
-
-end module ocn_tracer_interior_restoring
-
-module ocn_tracer_exponential_decay
-  use mpas_kind_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_tracer_exponential_decay_compute
-
-contains
-
-  subroutine ocn_tracer_exponential_decay_compute(nTracers, nCellsSolve, maxLevelCell, layerThickness, tracers, tracersExponentialDecayRate, tracer_tend, err)
-    integer, dimension(:), intent(in) :: maxLevelCell
-    real (kind=RKIND), dimension(:), intent(in) :: tracersExponentialDecayRate
-    real (kind=RKIND), dimension(:,:), intent(in) :: layerThickness
-    real (kind=RKIND), dimension(:,:,:), intent(in) :: tracers
-    integer, intent(in) :: nTracers, nCellsSolve
-    real (kind=RKIND), dimension(:,:,:), intent(inout) :: tracer_tend
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_exponential_decay_compute is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_exponential_decay_compute
-
-end module ocn_tracer_exponential_decay
-
-module ocn_tracer_ideal_age
-  use mpas_kind_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_tracer_ideal_age_compute
-
-contains
-
-  subroutine ocn_tracer_ideal_age_compute(nTracers, nCellsSolve, maxLevelCell, layerThickness, idealAgeMask, tracers, tracer_tend, err)
-    integer, dimension(:), intent(in) :: maxLevelCell
-    real (kind=RKIND), dimension(:,:), intent(in) :: layerThickness, idealAgeMask
-    integer, intent(in) :: nTracers, nCellsSolve
-    real (kind=RKIND), dimension(:,:,:), intent(inout) :: tracers, tracer_tend
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_ideal_age_compute is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_ideal_age_compute
-
-end module ocn_tracer_ideal_age
-
-module ocn_tracer_TTD
-  use mpas_kind_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_tracer_TTD_compute
-
-contains
-
-  subroutine ocn_tracer_TTD_compute(nTracers, nCellsSolve, maxLevelCell, layerThickness, TTDMask, tracers, err)
-    integer, dimension(:), intent(in) :: maxLevelCell
-    real (kind=RKIND), dimension(:,:), intent(in) :: layerThickness, TTDMask
-    integer, intent(in) :: nTracers, nCellsSolve
-    real (kind=RKIND), dimension(:,:,:), intent(inout) :: tracers
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_TTD_compute is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_TTD_compute
-
-end module ocn_tracer_TTD
+! compiles against them unmodified.  Nothing here carries arithmetic.
 
 module ocn_tracer_ecosys
   use mpas_kind_types
@@ -272,35 +161,3 @@ module ocn_vmix
 contains
 
 end module ocn_vmix
-
-module ocn_tracer_short_wave_absorption_variable
-  use mpas_kind_types
-  use mpas_derived_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_tracer_short_wave_absorption_variable_tend, ocn_tracer_short_wave_absorption_variable_init
-
-contains
-
-  subroutine ocn_tracer_short_wave_absorption_variable_tend(meshPool, swForcingPool, forcingPool, index_temperature, &
-                                 layerThickness, penetrativeTemperatureFlux, penetrativeTemperatureFluxOBL, tend, err)
-    type (mpas_pool_type), intent(in) :: meshPool, swForcingPool, forcingPool
-    integer, intent(in) :: index_temperature
-    real (kind=RKIND), dimension(:,:), intent(in) :: layerThickness
-    real (kind=RKIND), dimension(:), intent(in) :: penetrativeTemperatureFlux
-    real (kind=RKIND), dimension(:), intent(inout) :: penetrativeTemperatureFluxOBL
-    real (kind=RKIND), dimension(:,:,:), intent(inout) :: tend
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_short_wave_absorption_variable_tend is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_short_wave_absorption_variable_tend
-
-  subroutine ocn_tracer_short_wave_absorption_variable_init(domain, err)
-    type (domain_type) :: domain
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_tracer_short_wave_absorption_variable_init is not compiled here'
-    stop 8
-  end subroutine ocn_tracer_short_wave_absorption_variable_init
-
-end module ocn_tracer_short_wave_absorption_variable
