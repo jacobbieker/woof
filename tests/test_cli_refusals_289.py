@@ -181,7 +181,8 @@ def test_D13_prepared_resume_names_the_correct_door(tmp_path, has_fetch, monkeyp
                  "--outdir", str(tmp_path / "out")])
     err = capsys.readouterr().err
     assert code == 2
-    assert "go CONFIG --restart" in err
+    # The refusal names the real door (woof sim on the prepared bundle, into a fresh run folder), not `go`.
+    assert "woof sim" in err and "--experiment-config" in err and "--restart" in err
     assert "--source era5" not in err
 
 
