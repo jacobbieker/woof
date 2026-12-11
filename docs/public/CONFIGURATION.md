@@ -840,8 +840,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   are not hex flags.
 - MPAS-Ocean: `woof_land_ice_isomip_freezing_salinity =
   'boundary_layer_salinity'`, `woof_bottom_drag_dry_edges = 'skip'`,
-  `woof_rayleigh_bottom_friction = 'corrected'` and `woof_redi_k33 =
-  'kappa'` and `woof_kpp_surface_flux_time_level = 'current'`.
+  `woof_rayleigh_bottom_friction = 'corrected'`, `woof_redi_k33 =
+  'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
+  `woof_exponential_decay = 'rate'` and `woof_ideal_age_mask = 'surface'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -862,6 +863,18 @@ read the active tracers at the current time level. v8.4.2's
 `ocn_compute_KPP_input_fields` reads time level 1 whatever the current level
 is (`'level1'`, exact mode). `config_use_cvmix_kpp` with `config_use_cvmix`
 off is refused by name: v8.4.2 silently ignores KPP there.
+
+The MPAS-Ocean tracer packages (`config_use_<group>_*`, for the active and
+debug tracers) carry two: `woof_exponential_decay` is `'rate'` in correct
+mode, the decay tendency `-h * tracer * rate`; v8.4.2's
+`ocn_tracer_exponential_decay_compute` takes `exp(-rate)` of the rate in
+s^-1 (`'v842'`, exact mode). `woof_ideal_age_mask` is `'surface'`: the
+ideal-age mask resets the top layer only, as the Registry describes it;
+v8.4.2 multiplies the mask into every level of the column (`'v842'`).
+Under `config_use_surface_salinity_monthly_restoring` the salinity's
+`activeTracersSurfaceRestoringValue` is the clipped climatology-less-SSS
+difference `ocn_get_surfaceSalinityData` fills (MPAS's monthly forcing
+reader, not ported): the caller passes it.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that

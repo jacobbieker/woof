@@ -4,8 +4,11 @@
 block, in the Fortran's order and halo extents:
 
 1. ``ocn_vmix_coefs``: the viscosity and diffusivity zeroed, then the
-   constant coefficients (``config_use_const_visc``/``_diff``) and the
-   Richardson-number ones (``config_use_rich_visc``/``_diff``: density and
+   constant coefficients (``config_use_const_visc``/``_diff``), the tanh
+   profiles (``config_use_tanh_visc``/``_diff``: ``(max+min)/2 -
+   (max-min)/2 tanh((refBottomDepth(k-1) + zMid)/zWidth)`` added at levels
+   2..nVertLevels, the host libm's correctly rounded ``tanh``/``tanhf``) and
+   the Richardson-number ones (``config_use_rich_visc``/``_diff``: density and
    displaced density through :mod:`~woof.hex.mpas_ocean.eos_v842`, then
    ``ocn_vmix_get_rich_numbers``), then CVMix (``config_use_cvmix``,
    ``ocn_vmix_coefs_cvmix_build``: :mod:`~woof.hex.mpas_ocean.cvmix_v842`,
@@ -15,11 +18,14 @@ block, in the Fortran's order and halo extents:
 2. ``ocn_vel_vmix_tend_implicit``: the edge thicknesses and a tridiagonal
    solve of each edge's column, with the implicit bottom drag
    (``config_use_implicit_bottom_drag``);
-3. ``ocn_tracer_vmix_tend_implicit`` for the active tracers, with their
-   vertical-mixing budget (``config_compute_active_tracer_budgets``) and
-   KPP's non-local flux in the right-hand side
-   (``config_cvmix_kpp_nonlocal_with_implicit_mix``, ``ocn_compute_kpp_rhs``:
-   ``vertNonLocalFlux`` times ``nonLocalSurfaceTracerFlux``).
+3. ``ocn_tracer_vmix_tend_implicit`` for each tracer group, in the tracers
+   pool's order (the active tracers, then the debug tracers when the pool
+   holds them), with the active tracers' vertical-mixing
+   budget (``config_compute_active_tracer_budgets``) and KPP's non-local flux
+   in the right-hand side (``config_cvmix_kpp_nonlocal_with_implicit_mix``,
+   ``ocn_compute_kpp_rhs``: ``vertNonLocalFlux(1, :)`` times the group's
+   surface flux, ``nonLocalSurfaceTracerFlux`` for the active tracers and
+   ``<group>SurfaceFlux`` for the others).
 
 The kernels (``vmix_v842.cu``) are held word for word to the v8.4.2
 routines, compiled verbatim with gfortran ``-O0 -ffp-contract=off`` at RKIND
@@ -39,8 +45,8 @@ in m^2/s; E3SM later multiplies by the Redi kappa). That is the default here,
 word for word; ``woof_redi_k33 = 'kappa'`` adds ``config_Redi_kappa * k33``
 instead (:func:`redi_k33_kappa_scaled`).
 
-Refused by name, as not ported: the tanh coefficients
-(``config_use_tanh_visc``/``_diff``), and CVMix's own refusals
+Refused by name, as not ported: tracer groups other than the active and
+debug tracers, and CVMix's own refusals
 (:func:`woof.hex.mpas_ocean.cvmix_v842.check_config`: CVMix at RKIND 4 among
 them). One-level meshes raise (the bottom drag reads level 2).
 """
@@ -48,6 +54,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from importlib.resources import files
+from pathlib import Path
 
 import numpy as np
 
@@ -59,6 +66,7 @@ from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_option
 SOURCE_FILES = (
     "src/core_ocean/shared/mpas_ocn_vmix.F:88-631,646-858",
     "src/core_ocean/shared/mpas_ocn_vmix_coefs_const.F",
+    "src/core_ocean/shared/mpas_ocn_vmix_coefs_tanh.F",
     "src/core_ocean/shared/mpas_ocn_vmix_coefs_rich.F",
     "src/core_ocean/shared/mpas_ocn_vmix_coefs_redi.F",
 )
@@ -67,11 +75,20 @@ GRAVITY = 9.80616
 _BLOCK = 128
 
 
+#: the tanh: glibc 2.44's tanhf (CORE-MATH, correctly rounded) at RKIND 4, its tanh (CORE-MATH) at RKIND 8
+MATH_HEADERS = {"r4": ("glibc_flt32.cuh", "sfire_libm.cuh"), "r8": ("glibc_flt64.cuh", "cr_tanh_flt64.cuh")}
+#: the tracer groups this port's implicit solve carries, in v8.4.2's Registry order
+GROUPS = ("activeTracers", "debugTracers")
+
+
 def module_source(precision: str = "r4") -> str:
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
+    import woof.core.kernels as kernels
+    root = Path(kernels.__file__).parent
+    math = "\n".join((root / name).read_text(encoding="utf-8") for name in MATH_HEADERS[precision])
     body = files("woof.hex.mpas_ocean").joinpath("vmix_v842.cu").read_text(encoding="utf-8")
-    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + body
+    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + math + "\n" + body
 
 
 @lru_cache(maxsize=None)
@@ -97,10 +114,6 @@ def _launch(precision: str, name: str, n: int, args: tuple) -> None:
 def check_config(configs: dict, precision: str | None = None) -> None:
     """Refuse, by name, the coefficient schemes this port does not carry (CVMix
     at ``precision``'s RKIND among them)."""
-    for knob, reason in (("config_use_tanh_visc", "the tanh coefficients are not ported"),
-                         ("config_use_tanh_diff", "the tanh coefficients are not ported")):
-        if configs.get(knob, False):
-            raise ConfigurationRefusal(knob=knob, value=True, reason=reason, declaration=f"{knob} = .false.")
     cvmix_v842.check_config(configs, precision)
     eos_v842.eos_type(configs)
     redi_k33_kappa_scaled(configs)
@@ -171,6 +184,13 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     if configs.get("config_use_const_diff", False):
         _launch(precision, "ocn_vmix_add_const_v842", n_cells_solve * (nl + 1), (
             diff, i32(n_cells_solve), i32(nl + 1), real(configs["config_vert_diff"])))
+    for knob, coef, n, top, bottom in (
+            ("config_use_tanh_visc", visc, n_edges_solve, "config_max_visc_tanh", "config_min_visc_tanh"),
+            ("config_use_tanh_diff", diff, n_cells_solve, "config_max_diff_tanh", "config_min_diff_tanh")):
+        if configs.get(knob, False):
+            _launch(precision, "ocn_vmix_add_tanh_v842", n * (nl - 1), (
+                coef, m["refBottomDepth"], i32(n), i32(nl), real(configs[top]), real(configs[bottom]),
+                real(configs["config_zMid_tanh"]), real(configs["config_zWidth_tanh"])))
     rich_visc = configs.get("config_use_rich_visc", False)
     rich_diff = configs.get("config_use_rich_diff", False)
     if rich_visc or rich_diff:
@@ -231,19 +251,41 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
         _launch(precision, "ocn_vmix_vel_implicit_v842", edges[0], (
             u, d["layerThicknessEdge"], work, h, visc, d["kineticEnergyCell"], m["cellsOnEdge"],
             m["maxLevelEdgeTop"], i32(edges[0]), i32(nl), rdt, drag))
-    group = tracers["activeTracers"]
-    nt = group.shape[2]
-    budgets = bool(configs.get("config_compute_active_tracer_budgets", False))
-    if budgets:
-        d["activeTracerVertMixTendency"][: cells[0]] = group[: cells[0]]
-    if not configs.get("config_disable_tr_vmix", False):
-        work = cp.zeros((max(cells[0], 1), (4 + 2 * nt) * nl), dtype=real)
-        kpp = bool(configs.get("config_cvmix_kpp_nonlocal_with_implicit_mix", False))
-        nonlocal_flux = d["vertNonLocalFlux"] if kpp else group
-        surface_flux = tracers_surface_flux["nonLocalSurfaceTracerFlux"] if kpp else group
-        _launch(precision, "ocn_vmix_tracer_implicit_v842", cells[0], (
-            group, work, h, diff, m["maxLevelCell"], i32(cells[0]), i32(nl), i32(nt), rdt, nonlocal_flux,
-            i32(nonlocal_flux.shape[-1] if kpp else 0), surface_flux, i32(kpp)))
-    if budgets:
-        _launch(precision, "ocn_vmix_budget_v842", cells[0] * nl * nt, (
-            d["activeTracerVertMixTendency"], group, i32(cells[0] * nl * nt), rdt))
+    kpp = bool(configs.get("config_cvmix_kpp_nonlocal_with_implicit_mix", False))
+    for name in _groups(tracers):
+        group = tracers[name]
+        nt = group.shape[2]
+        budgets = name == "activeTracers" and bool(configs.get("config_compute_active_tracer_budgets", False))
+        if budgets:
+            d["activeTracerVertMixTendency"][: cells[0]] = group[: cells[0]]
+        if not configs.get("config_disable_tr_vmix", False):
+            work = cp.zeros((max(cells[0], 1), (4 + 2 * nt) * nl), dtype=real)
+            nonlocal_flux = d["vertNonLocalFlux"] if kpp else group
+            if kpp:
+                flux_name = "nonLocalSurfaceTracerFlux" if name == "activeTracers" else f"{name}SurfaceFlux"
+                if flux_name not in tracers_surface_flux:
+                    raise ConfigurationRefusal(
+                        knob="config_cvmix_kpp_nonlocal_with_implicit_mix", value=True,
+                        reason=f"this caller does not pass {flux_name}, the {name}' surface flux it reads",
+                        declaration="config_cvmix_kpp_nonlocal_with_implicit_mix = .false.")
+                surface_flux = tracers_surface_flux[flux_name]
+            else:
+                surface_flux = group
+            _launch(precision, "ocn_vmix_tracer_implicit_v842", cells[0], (
+                group, work, h, diff, m["maxLevelCell"], i32(cells[0]), i32(nl), i32(nt), rdt, nonlocal_flux,
+                i32(nonlocal_flux.shape[-1] if kpp else 0), surface_flux, i32(kpp)))
+        if budgets:
+            _launch(precision, "ocn_vmix_budget_v842", cells[0] * nl * nt, (
+                d["activeTracerVertMixTendency"], group, i32(cells[0] * nl * nt), rdt))
+
+
+def _groups(tracers: dict) -> list[str]:
+    """The tracer groups the implicit solve iterates: the tracers pool's
+    groups present (associated, as v8.4.2 tests them), in Registry order;
+    another group present is refused by name."""
+    for name, value in tracers.items():
+        if name.endswith("Tracers") and name not in GROUPS and value is not None:
+            raise ConfigurationRefusal(knob=f"config_use_{name}", value=True,
+                                       reason=f"the {name} group is not ported",
+                                       declaration=f"config_use_{name} = .false.")
+    return [g for g in GROUPS if tracers.get(g) is not None]

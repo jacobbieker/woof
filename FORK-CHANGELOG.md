@@ -7,6 +7,22 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean tracer packages, ohlmann00 short wave, tanh vertical mixing and debug tracers (plan item C3).
+  `ocn_tend_tracer` (`woof/hex/mpas_ocean/tend_tracer_v842.py`, `.cu`) now runs the surface restoring
+  (the active tracers' monthly salinity restoring at `config_salinity_restoring_constant_piston_velocity`,
+  on the clipped deltaS the caller supplies), the interior restoring, the exponential decay, the ideal-age
+  and TTD forcing for the active and debug tracer groups, and `config_sw_absorption_type = 'ohlmann00'`
+  (Ohlmann and Siegel coefficients, the cloud ratio from swForcing's clear-sky radiation). `ocn_vmix_implicit`
+  (`vmix_v842.py`, `.cu`) adds the tanh viscosity and diffusivity (`config_use_tanh_visc`/`_diff`; the
+  correctly rounded CORE-MATH `tanhf`/`tanh`) and mixes the debug tracers, each group with its own KPP
+  non-local surface flux. Word-exact at RKIND 4 and 8 on CUDA, Metal and host against v8.4.2 compiled
+  verbatim (`tests/test_mpas_ocean_tracer_forcing_parity.py`, `tests/test_mpas_ocean_vmix_tanh_parity.py`,
+  fixtures `mpas_ocean_tend_tracer_forcing`, `mpas_ocean_vmix_tanh`). Two v8.4.2 quirks are kept in exact
+  mode and corrected by default: `woof_exponential_decay` (v8.4.2 multiplies by `exp(-rate)`) and
+  `woof_ideal_age_mask` (v8.4.2 masks every level). The refusals for these options are removed. The
+  integrators still refuse `config_use_debugTracers`. The monthly forcing readers are the caller's.
+  The oracle build compiles the five tracer-group modules and the variable short-wave module (cut)
+  verbatim in place of their stand-ins; the existing fixtures are unchanged.
 - MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
   runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
   'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:

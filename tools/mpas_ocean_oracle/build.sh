@@ -78,6 +78,29 @@ for precision in r4 r8; do
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_frazil.F90"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_land_ice.F90"
+    # the tracer packages (restoring, decay, ideal age, TTD) verbatim; the
+    # surface restoring's and the variable (ohlmann00) short wave's routines
+    # cut verbatim (awk ranges) out of their modules, less the monthly-forcing
+    # readers (surface_restoring_cut_head.F90, sw_variable_cut_head.F90)
+    for unit in mpas_ocn_tracer_interior_restoring mpas_ocn_tracer_exponential_decay mpas_ocn_tracer_ideal_age \
+                mpas_ocn_tracer_TTD; do
+        "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
+    done
+    { cat "${script_dir}/surface_restoring_cut_head.F90"
+      for routine in ocn_tracer_surface_restoring_compute ocn_tracer_surface_restoring_init; do
+          awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_]" {on=0}' \
+              "${ocean}/mpas_ocn_tracer_surface_restoring.F"
+      done
+      echo "end module ocn_tracer_surface_restoring"; } > mpas_ocn_tracer_surface_restoring_cut.F
+    "${fc[@]}" "${flags[@]}" mpas_ocn_tracer_surface_restoring_cut.F
+    { cat "${script_dir}/sw_variable_cut_head.F90"
+      for routine in ocn_tracer_short_wave_absorption_variable_tend ocn_tracer_short_wave_absorption_variable_init \
+                     ocn_get_variable_sw_fraction ocn_get_os00_coeffs; do
+          awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_]" {on=0}' \
+              "${ocean}/mpas_ocn_tracer_short_wave_absorption_variable.F"
+      done
+      echo "end module ocn_tracer_short_wave_absorption_variable"; } > mpas_ocn_tracer_sw_variable_cut.F
+    "${fc[@]}" "${flags[@]}" mpas_ocn_tracer_sw_variable_cut.F
     for unit in mpas_ocn_vel_coriolis mpas_ocn_vel_vadv mpas_ocn_thick_hadv mpas_ocn_thick_vadv \
                 mpas_ocn_vel_pressure_grad mpas_ocn_vel_hmix_del2 mpas_ocn_vel_hmix_leith mpas_ocn_vel_hmix_del4 \
                 mpas_ocn_vel_hmix mpas_ocn_forcing mpas_ocn_surface_bulk_forcing mpas_ocn_thick_surface_flux \
@@ -278,7 +301,7 @@ for precision in r4 r8; do
     # the tendency module and every real module it reaches, from both directories
     "${fc[@]}" -o "${build_dir}/run_tend_tracer_${precision}" eos/run_tend_tracer.o eos/oracle_stream.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o eos/mpas_ocn_thick_ale.o \
         eos/mpas_ocn_equation_of_state*.o mpas_ocn_vel_*.o mpas_ocn_thick_*.o mpas_ocn_forcing.o \
         mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
@@ -304,7 +327,7 @@ for precision in r4 r8; do
         eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
         eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
         eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
@@ -315,7 +338,7 @@ for precision in r4 r8; do
         eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
         eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
         eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
@@ -331,7 +354,7 @@ for precision in r4 r8; do
             eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
             eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
             eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-            eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+            eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
             eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
             eos/mpas_ocn_thick_ale.o cvmix/mpas_ocn_vmix*.o cvmix/cvmix_*.o eos/mpas_ocn_equation_of_state*.o \
             mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o \

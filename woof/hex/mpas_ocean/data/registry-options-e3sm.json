@@ -1617,8 +1617,8 @@
       "default": "none",
       "units": "",
       "description": "Name of shortwave absorption type used in simulation.",
-      "status": "P",
-      "note": "shared name with v8.4.2; ohlmann00 refused (C3)"
+      "status": "G",
+      "note": "shared name with v8.4.2"
     },
     {
       "name": "config_jerlov_water_type",

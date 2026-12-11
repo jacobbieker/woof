@@ -656,7 +656,12 @@ Notes on the 1.1.7 sync:
     substep diagnostics, GM and Redi, CVMix/KPP at RKIND 8, the
     barotropic-mode filter), the frequency-filtered thickness (z-tilde,
     `config_use_freq_filtered_thickness` with its restoring and del2
-    mixing, on the split-explicit and RK4 integrators),
+    mixing, on the split-explicit and RK4 integrators), the tracer
+    packages for the active and debug tracers (surface restoring with the
+    monthly salinity restoring, interior restoring, exponential decay,
+    ideal age, TTD), ohlmann00 short-wave absorption, the tanh vertical
+    mixing coefficients and the debug tracers' implicit mixing (the
+    integrators still refuse the debug tracers),
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
     lock_exchange and overflow setups,
@@ -1348,7 +1353,8 @@ Notes on the 1.1.7 sync:
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
-    `woof_redi_k33` and `woof_kpp_surface_flux_time_level` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay` and `woof_ideal_age_mask`
+    (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,

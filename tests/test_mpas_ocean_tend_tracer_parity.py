@@ -127,12 +127,14 @@ def test_options_not_ported_are_refused_by_name():
     for mode in ("standalone", "coupled"):  # ported (land_ice_v842)
         tt.check_config(dict(base, config_land_ice_flux_mode=mode))
     tt.check_config(dict(base, config_use_cvmix_kpp=True))  # KPP's input fields and non-local flux, ported
-    for knob, value in (("config_use_activeTracers_surface_restoring", True),
-                        ("config_use_activeTracers_interior_restoring", True),
-                        ("config_use_activeTracers_exponential_decay", True),
-                        ("config_use_activeTracers_idealAge_forcing", True),
-                        ("config_use_activeTracers_ttd_forcing", True),
-                        ("config_sw_absorption_type", "ohlmann00"),
+    for knob in ("config_use_activeTracers_surface_restoring", "config_use_activeTracers_interior_restoring",
+                 "config_use_activeTracers_exponential_decay", "config_use_activeTracers_idealAge_forcing",
+                 "config_use_activeTracers_ttd_forcing", "config_use_debugTracers"):
+        tt.check_config(dict(base, **{knob: True}))  # ported (C3)
+    tt.check_config(dict(base, config_sw_absorption_type="ohlmann00", config_use_activeTracers_surface_bulk_forcing=True))
+    tt.check_config(base, groups=("activeTracers", "debugTracers"))
+    for knob, value in (("config_use_ecosysTracers", True), ("config_use_DMSTracers", True),
+                        ("config_use_MacroMoleculesTracers", True), ("config_sw_absorption_type", "ohlmann"),
                         ("config_monotonic", False)):
         with pytest.raises(ConfigurationRefusal) as exc:
             tt.check_config(dict(base, **{knob: value}))
@@ -143,7 +145,7 @@ def test_options_not_ported_are_refused_by_name():
         tt.check_config(dict(base, config_land_ice_flux_mode="standalone",
                              config_land_ice_flux_formulation="HollandJenkins"))
     with pytest.raises(ConfigurationRefusal, match="tracer group"):
-        tt.check_config(base, groups=("activeTracers", "debugTracers"))
+        tt.check_config(base, groups=("activeTracers", "ecosysTracers"))
     with pytest.raises(ValueError, match="bulk forcing off"):
         tt.check_config(dict(base, config_sw_absorption_type="jerlov"))
 

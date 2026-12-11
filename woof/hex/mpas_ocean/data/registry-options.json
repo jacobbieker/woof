@@ -1103,8 +1103,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tanh-based vertical viscosity is included in the momentum equation",
-      "status": "M",
-      "note": "tanh vmix (C3); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_tanh_diff",
@@ -1112,8 +1112,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tanh-based vertical diffusion is included in the tracer equation",
-      "status": "M",
-      "note": "tanh vmix (C3); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_max_visc_tanh",
@@ -1121,8 +1121,8 @@
       "default": "2.5e-1",
       "units": "m^2 s^{-1}",
       "description": "maximum viscosity value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_min_visc_tanh",
@@ -1130,8 +1130,8 @@
       "default": "1.0e-4",
       "units": "m^2 s^{-1}",
       "description": "minimum viscosity value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_max_diff_tanh",
@@ -1139,8 +1139,8 @@
       "default": "2.5e-2",
       "units": "m^2 s^{-1}",
       "description": "maximum diffusion value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_min_diff_tanh",
@@ -1148,8 +1148,8 @@
       "default": "1.0e-5",
       "units": "m^2 s^{-1}",
       "description": "minimum diffusion value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_zMid_tanh",
@@ -1157,8 +1157,8 @@
       "default": "-100",
       "units": "m",
       "description": "z-coodinate location of center of tanh function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_zWidth_tanh",
@@ -1166,8 +1166,8 @@
       "default": "100",
       "units": "m",
       "description": "vertical width parameter for tanh function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_bulk_wind_stress",
@@ -1220,8 +1220,8 @@
       "default": "none",
       "units": "unitless",
       "description": "Name of shortwave absorption type used in simulation.",
-      "status": "P",
-      "note": "ohlmann00 refused (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_jerlov_water_type",

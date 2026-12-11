@@ -13,7 +13,9 @@
 ! Pools: mesh, state, tracers (the state pool's 'tracers' subpool),
 ! diagnostics, forcing, scratch, tend and tracersTend (the tend pool's
 ! 'tracersTend' subpool), tracersSurfaceFlux (the forcing pool's), swForcing,
-! verticalMesh; and MPAS-Seaice's: boundary, velocity_solver,
+! verticalMesh, the tracer packages' forcing subpools (tracersSurfaceRestoringFields,
+! tracersInteriorRestoringFields, tracersExponentialDecayFields, spelled in their
+! first 24 characters, tracersIdealAgeFields, tracersTTDFields: the forcing pool's); and MPAS-Seaice's: boundary, velocity_solver,
 ! velocity_variational, velocity_weak, icestate, tracers_aggregate,
 ! atmos_coupling, ocean_coupling, ridging, tracer_tendencies,
 ! tracer_edge_fluxes, tracer_conservation, and incremental remap's
@@ -41,7 +43,7 @@ module oracle_stream
   public :: oracle_pools, oracle_field, poolNames, read_stream, write_stream, pool_named
 
   integer, parameter :: maxFields = 1024
-  character(len=24), parameter :: poolNames(43) = [character(len=24) :: 'mesh', 'state', 'tracers', &
+  character(len=24), parameter :: poolNames(48) = [character(len=24) :: 'mesh', 'state', 'tracers', &
        'diagnostics', 'forcing', 'scratch', 'tend', 'tracersTend', 'tracersSurfaceFlux', 'swForcing', 'verticalMesh', &
        'boundary', 'velocity_solver', 'velocity_variational', 'velocity_weak', 'icestate', 'tracers_aggregate', &
        'atmos_coupling', 'ocean_coupling', 'ridging', 'tracer_tendencies', 'tracer_edge_fluxes', &
@@ -49,7 +51,8 @@ module oracle_stream
        'tracer_triangles', 'tracer_barycenter', 'tracer_reconstruction', 'tracer_monotonicity', &
        'atmos_fluxes', 'ocean_fluxes', 'melt_growth_rates', 'shortwave', 'drag', 'ponds', 'aerosols', &
        'biogeochemistry', 'initial', 'ocean_atmosphere', 'atmos_forcing', &
-       'alternative_atmos_forcin']
+       'alternative_atmos_forcin', 'tracersSurfaceRestoringF', 'tracersInteriorRestoring', &
+       'tracersExponentialDecayF', 'tracersIdealAgeFields', 'tracersTTDFields']
 
   type oracle_field
     character(len=24) :: pool
@@ -71,7 +74,7 @@ module oracle_stream
   end type pool_ref
 
   type oracle_pools
-    type(pool_ref) :: pool(43)
+    type(pool_ref) :: pool(48)
     type(MPAS_pool_type), pointer :: configs => null(), packages => null()
   end type oracle_pools
 
@@ -118,6 +121,18 @@ contains
     call stub_pool_put_subpool(pool_named(pools, 'tend'), 'tracersTend', pool_named(pools, 'tracersTend'))
     call stub_pool_put_subpool(pool_named(pools, 'forcing'), 'tracersSurfaceFlux', &
          pool_named(pools, 'tracersSurfaceFlux'))
+    ! the tracer packages' forcing subpools, under their full names (the stream spells the first three
+    ! in 24 characters)
+    call stub_pool_put_subpool(pool_named(pools, 'forcing'), 'tracersSurfaceRestoringFields', &
+         pool_named(pools, 'tracersSurfaceRestoringF'))
+    call stub_pool_put_subpool(pool_named(pools, 'forcing'), 'tracersInteriorRestoringFields', &
+         pool_named(pools, 'tracersInteriorRestoring'))
+    call stub_pool_put_subpool(pool_named(pools, 'forcing'), 'tracersExponentialDecayFields', &
+         pool_named(pools, 'tracersExponentialDecayF'))
+    call stub_pool_put_subpool(pool_named(pools, 'forcing'), 'tracersIdealAgeFields', &
+         pool_named(pools, 'tracersIdealAgeFields'))
+    call stub_pool_put_subpool(pool_named(pools, 'forcing'), 'tracersTTDFields', &
+         pool_named(pools, 'tracersTTDFields'))
     nullify(null1, null2, null3, nullI1)
 
     open(newunit=u, file=trim(path), access='stream', form='unformatted', status='old')
