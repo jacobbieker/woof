@@ -120,7 +120,9 @@ def test_a_gradient_that_is_its_seeds_memory_passes_back_only_what_the_forward_k
         for i, v in {10: ncol, 11: nlay, 12: 16, 13: gpt0, 14: 16, 15: 1, 21: 0, 22: 0, 23: 0, 47: 0}.items():
             pre[i] = v
     else:
-        for i, v in {11: ncol, 12: nlay, 13: 16, 14: gpt0, 15: 16, 21: 0, 22: 0, 23: 0.0}.items():
+        # The fork's kernel takes (clr_dir, clr_dir_on) at 11 and 12, so every later scalar sits two on
+        # (rrtmgp_rad/handlers.py _pair_legacy); the outputs 6..10 do not move.
+        for i, v in {13: ncol, 14: nlay, 15: 16, 16: gpt0, 17: 16, 23: 0, 24: 0, 25: 0.0}.items():
             pre[i] = v
     rng = np.random.default_rng(2)
     seeds = {oi: cp.asarray(rng.standard_normal((ncol, nlay + 1))) for oi in outs}

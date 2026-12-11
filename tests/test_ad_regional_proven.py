@@ -79,7 +79,9 @@ def test_an_unmeasured_architecture_runs_with_one_line(monkeypatch, capsys):
 
 #: Modules outside the family folders that family handlers import and that are not derivative rules: the
 #: recorder's own machinery, the suite's refusal type and the options switchboard, shared by every family.
-SHARED_MACHINERY = {"recorder", "suite", "options"}
+# "session": the fork's pbl_sfclay_noah handlers import only its Metal refusal
+# (refuse_generated_ysu_adjoint_on_metal), no derivative rule.
+SHARED_MACHINERY = {"recorder", "suite", "options", "session"}
 
 
 def test_a_module_outside_its_family_that_its_rules_are_built_from_is_in_its_record():
