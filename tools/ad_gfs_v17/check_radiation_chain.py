@@ -134,7 +134,9 @@ def main(argv=None):
     d = tl(v0.copy())
     eps = np.finfo(np.float64).eps
     rows = []
-    for h in (1e-3, 1e-4, 1e-5, 1e-6):
+    sizes = (1e-3, 1e-4, 1e-5, 1e-6)
+    fds, ymags, goods = {}, {}, {}
+    for h in sizes:
         xp, xm = deep_copy(pool), deep_copy(pool)
         for n, dv in v0.items():
             xp[n][...] += h * dv
@@ -149,17 +151,25 @@ def main(argv=None):
             tol = 1e-6 * cp.maximum(cp.abs(fd), cp.abs(t)) + 64 * eps * ymag / h + 1e-300
             bad = cp.abs(fd - t) > tol
             tg, fg = t * ~bad, fd * ~bad
+            fds.setdefault(o, {})[h], ymags.setdefault(o, {})[h], goods.setdefault(o, {})[h] = fd, ymag, ~bad
             tgg = float(cp.sum(tg * tg))
             rows.append({"h": h, "output": o, "ratio_off_switch": float(cp.sum(fg * tg)) / tgg if tgg else None,
                          "switch_columns": int(cp.sum(bad.reshape(-1, bad.shape[-1]).any(axis=0)))})
     step.records = records
     rep["carried_fields"] = rows
+    # each carried field's size closest to 1 as the slot gates read it (check.credible_central): a size is believed
+    # no closer to 1 than the finer sizes let it be (a truncation that cancels a tangent error at one size)
+    from woof.ad.gfs_v17.check import credible_central
     best = {}
-    for r in rows:
-        if r["ratio_off_switch"] is not None:
-            dev = abs(r["ratio_off_switch"] - 1)
-            if r["output"] not in best or dev < best[r["output"]][0]:
-                best[r["output"]] = (dev, r["h"], r["switch_columns"])
+    for o in CARRIED:
+        if o not in fds:
+            continue
+        got = credible_central(d(o), list(sizes), fds[o], ymags[o], goods[o])
+        if got["dev"] is not None:
+            sw = next(r["switch_columns"] for r in rows if r["output"] == o and r["h"] == got["h"])
+            best[o] = (got["dev"], got["h"], sw)
+        elif got["unchecked_on_switches"]:
+            best[o] = ("resolved, but no finer size checked it off the forward's switches", None, None)
     rep["carried_best"] = best
     with open(argv[1], "w") as fh:
         json.dump(rep, fh, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))

@@ -158,10 +158,26 @@ def test_the_forward_masks_do_not_pass_a_wrong_tangent(error):
 @pytest.mark.parametrize("path", [
     "woof/ad/gfs_v17/handover.py", "tools/ad/gfsv17_drag_photochem/check_drag_pool.py",
     "tools/ad/gfs_v17_radiation/prove.py", "tools/ad/gfsv17/surface_gates.py",
-    "tools/ad_gfs_v17/check_radiation_step.py"])
+    "tools/ad_gfs_v17/check_radiation_step.py", "tools/ad_gfs_v17/check_radiation_chain.py",
+    "tools/ad_tempo_gfs/gate.py", "components/hex/tools/ad/gfs_v17_phase2_check.py"])
 def test_every_gate_reads_its_pairs_through_the_shared_rule(path):
     src = (ROOT / path).read_text()
     ast.parse(src)
     assert "credible_central" in src
     # no gate keeps its own "closest to 1" selection
     assert "abs(r_off - 1) <" not in src and "abs(ratio - 1.0) < abs(best" not in src
+    assert "dev < best[" not in src and "np.argmin(errs)" not in src
+
+
+def test_a_scalar_functional_reads_the_finer_sizes_too():
+    """The report tools that check one functional J (the TEMPO gate, hex phase two) pass it as a 1x1 tangent of 1
+    with J's rounding floor: a 1e-5 error that the truncation cancels at h = 1e-3 alone still reads ~1e-5."""
+    sizes = [1e-2, 1e-3, 1e-4, 1e-5, 1e-6]
+    floor = 1e-14
+
+    def read(ratios):
+        return credible_central(np.ones((1, 1)), sizes, {h: np.array([[r]]) for h, r in zip(sizes, ratios)},
+                                {h: np.array([[5.0]]) for h in sizes}, resolved={h: floor / h < 1e-6 for h in sizes},
+                                rq={h: np.array([[2 * floor]]) for h in sizes})["dev"]
+    assert read([1 + 1e-3, 1 + 5e-7, 1 - 1e-5 + 1e-7, 1 - 1e-5, 1 - 1e-5]) > 5e-6
+    assert read([1 + 1e-4, 1 + 1e-6, 1 + 1e-8, 1 + 1e-10, 1 + 2e-10]) < 1e-9
