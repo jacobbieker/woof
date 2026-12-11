@@ -474,7 +474,8 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     m["edgeNormalVectors"] = uniform(-1.0, 1.0, (ne + 1, 3))
     m["localVerticalUnitVectors"] = uniform(-1.0, 1.0, (nc + 1, 3))
     m["cellTangentPlane"] = uniform(-1.0, 1.0, (nc + 1, 2, 3))
-    config["mesh:sphere_radius"] = radius if config.get("mesh:on_a_sphere") else 0.0
+    # case["config"] is still the v8.4.2 case's here (make_case merges after)
+    config["mesh:sphere_radius"] = radius if case["config"].get("mesh:on_a_sphere") else 0.0
 
     # E3SM's own diagnostics: absent with their packages off; the ones the
     # step reads before it writes them get a state's values, the rest prior

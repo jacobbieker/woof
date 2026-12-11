@@ -49,8 +49,8 @@ read -r -a fc <<< "${GFORTRAN:-gfortran}"
 read -r -a cpp <<< "${CPP:-cpp}"
 read -r -a cc <<< "${CC:-gcc}"
 
-( cd "${e3sm}" && grep -v '^#' "${script_dir}/SOURCES.sha256" \
-    | { command -v sha256sum >/dev/null && sha256sum -c --quiet - || shasum -a 256 -c --quiet -; } ) || {
+if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
+( cd "${e3sm}" && grep -v '^#' "${script_dir}/SOURCES.sha256" | "${sha[@]}" -c --quiet - ) || {
     echo "an E3SM source differs from SOURCES.sha256; refusing to build" >&2
     exit 3
 }
@@ -135,14 +135,20 @@ done
 "${fc[@]}" "${flags[@]}" "${script_dir}/run_split_step.F90"
 objects=(./*.o)
 if command -v objdump >/dev/null; then
-    if objdump -d "${objects[@]}" | grep -Eq '\bv?fn?m(add|sub)([0-9]|[[:space:]]|$)'; then
+    # the disassembly goes to a file: grep -q on a pipe would SIGPIPE objdump,
+    # and pipefail would read that as "no match"
+    objdump -d "${objects[@]}" > disassembly.txt
+    if grep -Eq '\bv?fn?m(add|sub)([0-9]|[[:space:]]|$)' disassembly.txt; then
         echo "an oracle object contains an FMA instruction; refusing" >&2
         exit 5
     fi
 fi
+bash "${script_dir}/../oracle_libm/build_host_libm.sh" > libm_objects.txt 2> libm.txt || {
+    echo "the oracle libm did not build; see $(pwd)/libm.txt" >&2
+    exit 6
+}
 libm_objects=()
-while read -r object; do libm_objects+=("${object}"); done \
-    < <(bash "${script_dir}/../oracle_libm/build_host_libm.sh" 2> libm.txt)
+while read -r object; do libm_objects+=("${object}"); done < libm_objects.txt
 "${fc[@]}" -o "${build_dir}/run_split_step_r8" "${objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
