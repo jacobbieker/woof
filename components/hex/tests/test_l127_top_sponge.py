@@ -38,6 +38,12 @@ UNCHANGED = {
          "--rayleigh-u"]),
     "src/hexcore/data/countries/tc55-v1.json": (
         "4c29da6c94c2728b87502f98119112a492f7bb89f4960e839e031d3b42808e36", []),
+    "src/hexcore/data/countries/windfarm-l49-v1.json": (
+        "fb2ece964d659403270e57eeb7cda297673eec6a318d70021377a0e41c338bda", []),
+    "src/hexcore/data/countries/windfarm-l70-v1.json": (
+        "96045275b3be6d3778842cf512a9547a1ec33a8aa6bf94eec43153d2889d292d", []),
+    "src/hexcore/data/countries/windfarm-l80-v1.json": (
+        "becc06fa232db5ed3024cd2f2a7d7298371fc562472f4b427a91641bb11ee690", []),
     "src/hexcore/data/profiles/rrfs-l60-v1.json": (
         "08b1409642f43e465235d96fc6a89578ee38e4e8660bf7fedcf08dd0a3fc8593", []),
     "tests/data/l127-v1.json": (

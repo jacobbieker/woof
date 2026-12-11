@@ -465,7 +465,7 @@ def test_the_adaptive_chain_regenerates_then_keeps(tmp_path, monkeypatch, coarse
     ran: list[tuple[int, list[str]]] = []
     cycle_of = {"n": 0}
 
-    def fake_run(argv, *, log, env=None):
+    def fake_run(argv, *, log, env=None, strict_proof=False):
         argv = [str(item) for item in argv]
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("$ " + " ".join(argv) + "\n")

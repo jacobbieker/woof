@@ -167,7 +167,7 @@ def test_preload_is_the_slots_table(tmp_path, monkeypatch):
 
 def test_forecast_preloads_before_the_step_loop():
     text = (SRC / "drivers" / "run_cuda_v841_forecast.py").read_text()
-    assert text.index("_external_tendency.preload(cp)") < text.index("for step in range(start_step + 1, steps + 1):")
+    assert text.index("_external_tendency.preload(cp)") < text.index("for step in step_numbers:")
 
 
 def test_table_refuses_wrong_shape(tmp_path, monkeypatch):

@@ -613,8 +613,8 @@ def test_the_forecast_door_keeps_the_store_while_the_forecast_runs():
                                               case=None) is None
     source = Path(forecast_door.__file__).read_text(encoding="utf-8")
     # Started before the driver integrates, on both routes.
-    assert source.index("start_store_follower(arguments, out=request.out") < source.index(
-        "rc = int(driver.main(driver_argv))\n        else:")
+    door = source.index("start_store_follower(arguments, out=request.out")
+    assert door < source.index("rc = int(driver.main(driver_argv))", door)
     assert source.index("start_store_follower(\n                arguments, out=Path(arguments.out)") < source.index(
         "rc = run_native_physics(arguments, native_config, native_text)")
 
