@@ -112,7 +112,8 @@ class Flashes:
         products = {p.product for p in parts}
         if len(products) > 1:
             raise ValueError("cannot combine flashes of different products: "
-                             f"{sorted(str(x) for x in products)} (each has its own flash rate unit)")
+                             f"{sorted(str(x) for x in products)} (each has its own flash rate unit; name a CSV table's "
+                             "product with csv_product / --flash-product / --product)")
         product = products.pop() if products else None
         parts = [p for p in parts if len(p)]
         if not parts:
