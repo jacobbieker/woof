@@ -1587,7 +1587,8 @@ the files' 3-decimal rounding.
 Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 - `attach(precondition=False)` keeps loop 1's `vtox` and preconditioning.
 - A given missing-pixel mask is applied and the QC rejects those pixels
-  (the carry-forward between loops is covered by the WRFDA gate).
+  (the carry-forward between loops runs only in `analyse`, the WRFDA
+  gate's path).
 - VarBC is updated once per loop with that loop's block.
 - `crtm` lists of the wrong length are refused.
 
