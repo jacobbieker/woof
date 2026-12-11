@@ -7,6 +7,19 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- E3SM v3.2.0 MPAS-Ocean split-explicit step on the device (plan item E0b).
+  `woof.hex.mpas_ocean_e3sm.split_step` runs `ocn_time_integrator_split` ('split_explicit') with E3SM's
+  divergences from v8.4.2: min/max-level loop bounds and `ocn_mesh` halo counts, the three edge thicknesses,
+  stage 1's vertical transport before the momentum tendency, the mid-step partial diagnostics, E3SM's
+  tendencies (`mpas_constants` gravity, `rho_sw`, zeroing over the owned-plus-halo rows only, the wetting
+  factor, the runoff and removed fluxes always zeroed), E3SM's monotone tracer advection, the implicit
+  vertical mixing on the mean and drag edge thicknesses, and the coupler means with
+  `avgTotalFreshWaterTemperatureFlux`. Word-exact in exact mode against the oracle on all 257 fields.
+  New corrections: `woof_e3sm_ri_unset_levels` (`'fill'`: a `RiTopOfCell` level no edge reaches keeps 100;
+  E3SM writes 100/1e-12) and `woof_e3sm_vmix_bottom_interface` (`'zero'`: the coefficients' bottom
+  interface is zeroed; E3SM leaves the previous value). The oracle's stream now carries MPAS-sized halo
+  tables (the first fixture's edge table was one short, so E3SM read `nEdgesHalo(4)` out of bounds); the
+  fixture is regenerated. What the lane does not carry is refused by name.
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
