@@ -349,8 +349,13 @@ def _sibling_checkout_version(distribution, root=None) -> str | None:
 
 
 def _installed_version() -> str:
-    distribution = version_distribution()
-    if distribution is not None and owning_distribution() is None:
+    candidates = candidate_distributions()
+    owner = owning_distribution(candidates=candidates)
+    distribution = owner if owner is not None else (
+        candidates[0] if candidates else None)
+    if distribution is not None and owner is None:
+        # Nothing provides this code and another checkout's install lent
+        # its metadata.  provenance still flags the number as borrowed.
         sibling = _sibling_checkout_version(distribution)
         if sibling:
             return sibling
