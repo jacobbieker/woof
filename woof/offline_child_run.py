@@ -3574,6 +3574,14 @@ def _run(args: argparse.Namespace,
             dy=cfg.dy, grid_id=int(cfg.grid_id),
             latlon=lambda: (initial.fields["XLAT"], initial.fields["XLONG"]),
             streamed=streaming.is_streaming(stepper))
+    # The child config's [output] per-level wind-mean window
+    # (woof/core/level_wind_diag.py), on the hub-wind window's terms.
+    if getattr(history_selection, "level_wind_mean", False):
+        from woof.core.level_wind_diag import attach_level_wind_mean
+        attach_level_wind_mean(
+            child, history_selection, nx=cfg.nx, ny=cfg.ny,
+            grid_id=int(cfg.grid_id),
+            streamed=streaming.is_streaming(stepper))
     # The child config's [output] wind-farm power window
     # (woof/core/windfarm_power_diag.py), on the hub-wind window's terms.
     if getattr(history_selection, "windfarm_power", None) is not None:

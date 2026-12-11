@@ -6561,6 +6561,10 @@ def _public_config_value(value):
                 and value.solar_sites is None):
             # Solar sites likewise.
             document.pop("solar_sites", None)
+        if (isinstance(value, history_selection_module.HistorySelection)
+                and not value.level_wind_mean):
+            # Per-level wind means likewise: off stays absent.
+            document.pop("level_wind_mean", None)
         from woof.io.history_selection import HistorySelection
         if isinstance(value, HistorySelection):
             if value.formats == ("netcdf",):

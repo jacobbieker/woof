@@ -5253,6 +5253,13 @@ def integrate_prepared_case(
             state, history_selection, nx=cfg.nx, ny=cfg.ny, dx=cfg.dx,
             dy=cfg.dy, grid_id=domain_id,
             latlon=prepared.grid.latlon_mass, streamed=streamed)
+    # The [output] per-level wind-mean window (woof/core/level_wind_diag.py),
+    # on the same terms as the hub-wind window above.
+    if getattr(history_selection, "level_wind_mean", False):
+        from woof.core.level_wind_diag import attach_level_wind_mean
+        attach_level_wind_mean(
+            state, history_selection, nx=cfg.nx, ny=cfg.ny,
+            grid_id=domain_id, streamed=streamed)
     # The [output] wind-farm power window (woof/core/windfarm_power_diag.py),
     # on the same terms as the hub-wind window above.
     if getattr(history_selection, "windfarm_power", None) is not None:
