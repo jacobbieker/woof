@@ -706,6 +706,22 @@ cloud at all. With `true` the cold cloud is radiated as ice, as Dudhia's
 shortwave does; off, and in exact mode, it is WRF's arithmetic word for
 word. It is not a WRF namelist key; set it in the TOML.
 
+`diff_6th_rate_per_second` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ20) is a correction
+to WRF's sixth-order filter (`diff_6th_opt = 1` or `2`), per domain on the
+same terms. WRF sizes the filter as a fraction of the 2dx mode removed
+every step, `diff_6th_coef = diff_6th_factor*0.015625/(2*dt)`, inside a
+tendency integrated over `dt`, so its damping per second goes as `1/dt`
+and the solution does not converge as the step shrinks. On a 10 m urban
+LES, doubling `dt` from 0.075 s to 0.15 s doubled the near-ground
+vertical-velocity variance. With `true`, `diff_6th_factor` (and the fork
+form's `diff_6th_factor2`) is the fraction removed per step at WRF's step
+guideline, 6 s per km of the finer grid spacing (0.06 s at 10 m, 18 s at
+3 km), and is composed over the run's own `dt`, so the damping per second
+is the same at every step. At the guideline step it is WRF's factor; a
+run whose `dt` is longer than the guideline filters more per step, and a
+shorter one less. Off, and in exact mode, the factor is WRF's per-step
+fraction word for word. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -826,8 +842,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`) and
   `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
   specified or nested), `afwa_ptype_cloud_top_intent = true`
-  (`afwa_ptype_opt = 1`) and `rrtm_lw_cold_cloud_ice = true`
-  (`ra_lw_physics = 1`).
+  (`afwa_ptype_opt = 1`), `rrtm_lw_cold_cloud_ice = true`
+  (`ra_lw_physics = 1`) and `diff_6th_rate_per_second = true`
+  (`diff_6th_opt = 1` or `2`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1225,6 +1242,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
+| `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.
