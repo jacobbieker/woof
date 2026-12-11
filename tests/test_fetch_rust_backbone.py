@@ -312,6 +312,11 @@ def test_auto_falls_back_to_the_next_host_on_an_unrecognised_inventory(
 
 def test_a_pinned_transport_reports_the_mismatch_instead_of_wandering(
         tmp_path, monkeypatch):
+    # The runtime-surface records ride the same fetch: unstubbed they start in a pool thread beside the refused
+    # atmosphere product, reach for the real archive (the suite's guard refuses that), and which error surfaced
+    # first depended on thread timing.
+    from test_fetch import _install_runtime_surface_inputs
+    _install_runtime_surface_inputs(monkeypatch)
     seen: list[str] = []
     monkeypatch.setattr(hrrr_transport, "_download_product",
                         _fake_products("nomads", seen))
@@ -605,6 +610,8 @@ def test_a_late_tripwire_quarantines_the_payload_and_says_so(
         tmp_path, monkeypatch):
     """Ordering and accuracy, together: the two halves of one failure."""
 
+    from test_fetch import _install_runtime_surface_inputs
+    _install_runtime_surface_inputs(monkeypatch)
     _install_fake_backbone(monkeypatch, CERTIFIED_RECORD_BARS[
         "hrrr-atmosphere"] + 11)
     out = tmp_path / "hrrr"

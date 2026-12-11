@@ -1468,8 +1468,12 @@ def test_r5_p0_freelist_prebuild_pipeline_log_rollback_and_publish_ack_order(tmp
     mod = importlib.import_module("track7_r5_writer")
     log_calls = [0]
 
+    waiting = threading.Event()
+
     def flaky_log(msg):
         log_calls[0] += 1
+        if "history writer behind" in msg:
+            waiting.set()
         if "went on after" in msg:
             raise RuntimeError("post-wait log failed")
 
@@ -1478,7 +1482,10 @@ def test_r5_p0_freelist_prebuild_pipeline_log_rollback_and_publish_ack_order(tmp
         h0 = pipe.reserve(0, tmp_path / "p0.nc")
         # Release h0 shortly after reserve(1) enters the wait loop so said=True triggers post-wait log!
         def release_h0():
-            time.sleep(0.05)
+            # Cancel only once reserve(1) has said it is waiting.  A fixed 50 ms sleep raced the main thread: on a
+            # loaded runner h0 was cancelled before reserve(1) took its place, nothing waited, and the post-wait
+            # log this case injects a failure into never ran ("DID NOT RAISE").
+            assert waiting.wait(timeout=30.0)
             h0.cancel(RuntimeError("cancel h0"))
         t_rel = threading.Thread(target=release_h0)
         t_rel.start()
