@@ -35,6 +35,9 @@ def host_without_card(monkeypatch):
     called = []
     monkeypatch.setattr(door, "_load_drivers",
                         lambda repo: (object(), SimpleNamespace(main=lambda argv: called.append(list(argv)) or 0)))
+    # The argument vector's grid is a stand-in file, not NetCDF: the fork's regional admission block (absent upstream,
+    # 1.2.4 merge) would try to open it. This is a global-mesh stand-in, so the block is None as for a global grid.
+    monkeypatch.setattr(door, "_regional_admission_block", lambda request: None)
     monkeypatch.setattr(door, "_bind", lambda binding, driver, request: {
         "rebound": True, "timestep_admission": {"requested_dt_seconds": 300}})
     return called

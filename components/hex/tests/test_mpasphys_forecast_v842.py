@@ -279,6 +279,7 @@ def test_regional_staging_reuses_padded_assembly_outputs():
     coupling.regional = object()
     coupling.sources = None
     coupling.widen_sources = coupling.exchange_sources = None
+    coupling.nudging = coupling.obs_nudging = None  # fork-only forcings read by stage(); __new__ skips __init__ (1.2.4 merge)
     coupling.session = SimpleNamespace(put=lambda *args, **kwargs: None,
         driver=SimpleNamespace(physics_get_tend=lambda **kwargs: sources), field=lambda *args: heating)
 

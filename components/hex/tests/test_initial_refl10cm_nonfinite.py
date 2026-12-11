@@ -21,7 +21,8 @@ def _backend(monkeypatch, refl):
     monkeypatch.setitem(sys.modules, "woof.core.refl", refl_mod)
     monkeypatch.setitem(sys.modules, "woof.da.obsop", obsop)
     nz, ncol = refl.shape
-    prepared = SimpleNamespace(th_p=np.ones((nz, ncol)), pres_p=np.ones((nz, ncol)), rho_dry=np.ones((nz, ncol)))
+    prepared = SimpleNamespace(th_p=np.ones((nz, ncol)), pres_p=np.ones((nz, ncol)), rho_dry=np.ones((nz, ncol)),
+                               w_p=np.ones((nz + 1, ncol)))  # fork reads w_p[:-1] (1.2.4 merge: fake predates it)
     monkeypatch.setattr(m, "prepare_mpas_to_phys_cuda_v841", lambda *a, **k: prepared)
     monkeypatch.setattr(m, "InitialReflectivityViewV841", lambda **k: SimpleNamespace(**k))
     backend = object.__new__(m.PersistentTwoPhaseCudaPhysicsBackendV841)
@@ -40,7 +41,7 @@ def test_non_finite_hour0_reflectivity_falls_back_to_the_allocated_default(monke
     backend, atmosphere = _backend(monkeypatch, refl)
     value, reason = backend.initial_refl10cm(atmosphere=atmosphere, scalar_names=("qv", "qs"))
     assert value is None
-    assert "non-finite in 2 of 12 values" in reason
+    assert "non-finite at 2 points" in reason  # fork wording (1.2.4 merge kept fork diagnostic)
 
 
 def test_finite_hour0_reflectivity_is_kept(monkeypatch):

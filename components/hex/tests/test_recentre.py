@@ -297,7 +297,7 @@ def test_the_door_with_no_card_stops_in_one_line(tmp_path):
     run, _ = ensemble_run(tmp_path, count=2)
     a = state(tmp_path / "a.nc", offset=1.0)
     env = {**os.environ, "GPUWM_NO_LOCAL_GPU": "1"}
-    done = subprocess.run([sys.executable, "-m", "hexcore", "recentre", "--analysis", str(a), "--ensemble", str(run)],
+    done = subprocess.run([sys.executable, "-m", "woof.hex", "recentre", "--analysis", str(a), "--ensemble", str(run)],
                           capture_output=True, text=True, env=env)
     assert done.returncode == 2
     assert done.stdout.strip().splitlines()[-1].startswith("woof hex recentre: recentre runs on the GPU")
@@ -392,11 +392,12 @@ def test_the_ensemble_and_recentre_sources_name_no_numbered_host():
     # scan.
     import re
     tree = Path(__file__).resolve().parents[1]
+    sources = Path(__file__).resolve().parents[3] / "woof" / "hex"   # hexcore lives in woof/hex in the fork (1.2.4 merge)
     host = re.compile(r"\b" + "no" + r"de-[0-9]\b")
     names = ["recentre.py", "regional_ensemble.py", "member_spec.py", "device_admission.py", "ensemble_products.py",
              "packaged_intermediate.py", "regional_door.py", "global_ensemble.py", "ensemble.py"]
     found = [f"{name}:{number}" for name in names
-             for number, line in enumerate((tree / "src" / "hexcore" / name).read_text(encoding="utf-8").splitlines(), 1)
+             for number, line in enumerate((sources / name).read_text(encoding="utf-8").splitlines(), 1)
              if host.search(line)]
     found += [f"{doc.name}:{number}" for doc in sorted((tree / "docs").glob("re*.md"))
               for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1) if host.search(line)]

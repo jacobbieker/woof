@@ -33,6 +33,7 @@ def fake_cupy(monkeypatch):
     cp = SimpleNamespace(
         asarray=upload,
         empty_like=np.empty_like,
+        empty=np.empty,  # fork scratch_like (woof.backend.scratch) allocates with xp.empty; 1.2.4 merge
         concatenate=lambda slabs: device(np.concatenate(slabs)),
         cuda=SimpleNamespace(alloc_pinned_memory=bytearray),
     )

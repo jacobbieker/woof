@@ -2068,3 +2068,7 @@ tests/test_hex_init_pi_256_levels.py
 
 # a pinned oracle lane names its scheme versions; a version taken from a default is refused by name
 tests/test_pinned_lane_versions.py
+
+# 1.2.4 merge: upstream tests, host-only (several-rank gfs-sfcf detached job; streamed regional LBC series completeness)
+tests/test_gfs_history_ranks_async.py
+tests/test_regional_lbc_series_complete.py
