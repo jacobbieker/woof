@@ -1528,7 +1528,9 @@ Notes on the 1.1.7 sync:
     The option keeps WRF's factor at WRF's step guideline (6 s per km of
     grid spacing) and composes it over the run's `dt`, so the damping per
     second is the same at every step; off (exact mode) it is WRF's
-    per-step fraction (finding FQ20).
+    per-step fraction (finding FQ20). Every correct-mode run off the
+    guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
+    per step.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
