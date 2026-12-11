@@ -28,6 +28,7 @@ import numpy as np
 import pytest
 
 import test_samehost_identity_v841 as base
+from woof import linux_handles
 from woof.hex import frame_transport as ft
 from woof.hex.drivers import samehost_identity_v841 as identity
 from woof.hex.drivers import samehost_rank_group_v841 as group_module
@@ -1076,7 +1077,7 @@ def test_v3_dma_pending_blocks_close_concurrent_publish_and_receiver_settlement(
 
     monkeypatch.setattr(ft.os, "close", spy_close)
     monkeypatch.setattr(ft.np, "frombuffer", lambda *a, **k: (_ for _ in ()).throw(MemoryError("probe oom")))
-    fd = os.memfd_create("probe-fail")
+    fd = linux_handles.memfd_create("probe-fail", 0)
     os.ftruncate(fd, 4096)
     with pytest.raises(MemoryError, match="probe oom"):
         ft.Segment(99, 4096, fd=fd)
@@ -1236,7 +1237,7 @@ def test_v4_atomicity_retained_pin_base_view_bad_nbytes_and_close_deadline(monke
     closed_fds: list[int] = []
     real_close = ft.os.close
     monkeypatch.setattr(ft.os, "close", lambda fd: (closed_fds.append(fd), real_close(fd)))
-    fd = os.memfd_create("bad-nbytes")
+    fd = linux_handles.memfd_create("bad-nbytes", 0)
     os.ftruncate(fd, 4096)
     with pytest.raises(ValueError):
         ft.Segment(1, "not-an-int", fd=fd)

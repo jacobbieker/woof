@@ -27,6 +27,7 @@ def test_scalar_publication_is_preserved_before_in_place_forcing(monkeypatch, fo
                          field=lambda *a: cells)
     coupling.widen_sources = coupling.exchange_sources = None
     coupling.solve_extent = None
+    coupling.nudging = coupling.obs_nudging = None
     coupling.itimestep, coupling.stochastic_dt, coupling.names = 1, 30., ('qv', 'qc')
     coupling.dycore = NS(cache=None, atmosphere=NS(state=NS(time_seconds=0.)))
     def modify(value, **kw):

@@ -131,6 +131,7 @@ def test_registry_only_selectors_have_no_table_row_and_need_no_legacy_metadata(m
     """THE BREAKAGE (hex 0.6.1; fork jacobbieker/woof PR 379): a generic-seam selector named by its
     registry option id has no suite-table row, and the door stopped with a bare KeyError on it
     (``--physics-suite arwen_mpas_column --physics mp_physics=2``) before the forecast opened."""
+    pytest.importorskip("cupy")  # the plan imports the seam's GPU array module; a CPU-only runner has none
     from woof.hex import init_physics
     from woof.hex.physics_suites import PhysicsSelectionRefusal, load_table, resolve_physics
 

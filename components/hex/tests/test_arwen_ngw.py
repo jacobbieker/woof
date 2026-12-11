@@ -365,8 +365,8 @@ def test_admission_charges_the_drag_store():
     # The one-card door adds the same term to its sum, and nothing when the switch is off.
     from woof.hex.forecast_door import run_allowance_bytes
     model = SimpleNamespace(card=card, levels=127)
-    assert run_allowance_bytes(SimpleNamespace(tc_climate=None, model=model, physics_resolution=on)) == one
-    assert run_allowance_bytes(SimpleNamespace(tc_climate=None, model=model, physics_resolution=None)) == 0
+    assert run_allowance_bytes(SimpleNamespace(tc_climate=None, obs_nudging=None, model=model, physics_resolution=on)) == one
+    assert run_allowance_bytes(SimpleNamespace(tc_climate=None, obs_nudging=None, model=model, physics_resolution=None)) == 0
 
 
 def test_a_card_holding_several_drag_ranks_is_floored_by_the_measured_member():
