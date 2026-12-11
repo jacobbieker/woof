@@ -1053,9 +1053,6 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
                                   "updates the VarBC coefficients after every outer loop (da_solve.inc:1090, "
                                   "da_varbc_update) and recomputes the radiances' innovations and bias with them; "
                                   "run one outer loop")
-    if radiances and var4d is not None and var4d.jcdfi is not None and var4d.jcdfi.active:
-        raise NotImplementedError("4D-Var with radiances and jcdfi is not checked against WRFDA; run one or the "
-                                  "other")
     if ensemble is not None or hybrid is not None:
         if var4d is not None:
             raise NotImplementedError("4D-Var with the hybrid (ensemble) B is not ported")

@@ -1492,3 +1492,39 @@ words.
 Still refused: 4D-Var with the hybrid B (WRFDA allows it; 4D.6.A8's item,
 not a radiance refusal). The radiance term runs on the host in binary64
 and joins the device tiers as a host term.
+
+## 4D.6.R-b: 4D-Var radiances with `jcdfi` (2026-12-11)
+
+A2 refused 4D-Var with radiances and `jcdfi_use` ("not checked against
+WRFDA"). In WRFDA the two do not interact: `Jc` is built from the TL
+window's DFI accumulation (`jcdfi_u`, `_v`, `_t`, `_p`;
+`da_calculate_j.inc` 123-141), the radiance rows are each slot's `H'` with
+VarBC, and `da_calculate_j` adds `Jc` to the total (368). woof's 4D-Var term already stacks the conventional
+rows, the radiance rows and `Jc` in that order, so the change is the
+refusal lifted plus checks: the stacked term is its own transpose to 1e-12
+(with and without VarBC), and each part equals the term without the other.
+
+**The gate** (`test_4dvar_l1_radiances_with_jcdfi_against_wrfda` in
+`tests/test_var_fgat_radiance_wrfda.py`; `run_4dvar.sh l1` with `SEVIRI`,
+`JCDFI_USE=1` and the radiance-dump `TREE`; CUDA, pb, 2026-12-11):
+
+| | 4.8.1 | 4.7.1 |
+|---|---|---|
+| radiance values used (= WRFDA's) | 11,922 | 12,048 |
+| `J0` (woof / WRFDA) | 65,380.91 / 65,367.60 (2.0e-4) | 65,509.29 / 65,495.40 (2.1e-4) |
+| final `J` | 40,499.19 / 40,464.37 (8.6e-4) | 40,650.10 / 40,622.79 (6.7e-4) |
+| log lines | 36 / 36 | 36 / 36 |
+| final `Jc` | 99.218 / 99.727 (5.1e-3) | 99.564 / 99.687 (1.2e-3) |
+| increments corr (min) | 0.99951 (PH) | 0.99987 (T) |
+| `VARBC.out` param worst | 9.1e-4 | 8.8e-4 |
+
+The tolerances are L1's loop-1 bounds, as in A2's radiance L1 gate
+(`L1_J0_RTOL` 1e-3, `L1_JF_RTOL` 3e-3, `L1_JC_RTOL` 1e-2 as in 4D.6.A6,
+increments corr >= 0.999), because woof runs its own trajectory; the
+measured `J0` and final `J` are within 1e-3. `VARBC.out`'s `pred_use` is equal and
+`param` within 2e-3: the final `J`'s 1e-3 carried into the coefficients
+plus the file's 3-decimal rounding. The `Jc` gap at 4.8.1 is A6's
+(101.259 / 101.780 without radiances).
+
+Still refused: radiances on Metal (R-d), and 4D-Var with radiances and
+`max_ext_its > 1` until R-c.

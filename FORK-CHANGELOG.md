@@ -20,6 +20,9 @@ releases and is kept as upstream wrote it.
   are G in the registry inventory. The integrators refuse a tensor form by name when the mesh pool lacks
   `edgeNormalVectors`/`edgeTangentVectors` (v8.4.2's `mpas_initialize_vectors` is not ported). The oracle build cuts the operators' hmix routines verbatim out of
   `src/operators/` in place of their stand-ins; every existing MPAS-Ocean fixture regenerates byte for byte.
+- 4D-Var with radiances and `jcdfi_use` (plan 4D.6.R-b): no longer refused. On WRFDA 4.8.1's and 4.7.1's
+  L1 lane with the SEVIRI-like scene, VarBC and `jcdfi_use`, `J0` agrees to 2e-4, the final `J` to 9e-4,
+  `Jc` to 5e-3, the 36 log lines match, increments correlate at >= 0.9995 and `VARBC.out` within 1e-3.
 - MPAS-Ocean tracer packages, ohlmann00 short wave, tanh vertical mixing and debug tracers (plan item C3).
   `ocn_tend_tracer` (`woof/hex/mpas_ocean/tend_tracer_v842.py`, `.cu`) now runs the surface restoring
   (the active tracers' monthly salinity restoring at `config_salinity_restoring_constant_piston_velocity`,
