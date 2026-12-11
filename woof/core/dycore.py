@@ -2701,7 +2701,8 @@ def _coordinate_rows_set(state, cfg, km, kh, specs, mut, theta, initial) -> None
             (theta if is_theta else f, km if stag else kh, mut, c1, c2,
              initial if is_theta else f,
              state.msft, state.msfu, state.msfv, rdx, rdy, buf, *dims,
-             np.int32(stag), bx, by, np.int32(is_theta)))
+             np.int32(stag), bx, by, np.int32(is_theta),
+             np.int32(diff_opt1_v_mass(cfg))))
     rows = _DIFF1_SCALAR_ROWS
     for start in range(0, len(scalars), rows):
         chunk = scalars[start:start + rows]

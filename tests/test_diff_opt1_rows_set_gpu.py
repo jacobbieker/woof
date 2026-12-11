@@ -27,7 +27,7 @@ def _common(nz, ny, nx, seed):
         msfv=f(1.0 + 0.05 * rng.random((ny + 1, nx))), rng=rng, f=f)
 
 
-def _stock(field, c, stag, bx, by, perturb, nz, ny, nx):
+def _stock(field, c, stag, bx, by, perturb, nz, ny, nx, v_mass=0):
     import cupy as cp
     from woof.core.kernels import get_kernel
     nlev, nys, nxs = field.shape
@@ -36,7 +36,8 @@ def _stock(field, c, stag, bx, by, perturb, nz, ny, nx):
         ((nxs + 127) // 128, nys, nlev), (128, 1, 1),
         (field, c["km"], c["mu"], c["c1"], c["c2"], c["base"], c["msft"], c["msfu"], c["msfv"],
          np.float32(1 / 3000.0), np.float32(1 / 3000.0), out, np.int32(nz), np.int32(ny),
-         np.int32(nx), np.int32(stag), np.int32(bx), np.int32(by), np.int32(perturb)))
+         np.int32(nx), np.int32(stag), np.int32(bx), np.int32(by), np.int32(perturb),
+         np.int32(v_mass)))  # the fork's WRF 4.8.1 v row switch
     return cp.asnumpy(out).view(np.uint32)
 
 
@@ -45,7 +46,8 @@ def _stock(field, c, stag, bx, by, perturb, nz, ny, nx):
 @pytest.mark.parametrize("stag", [0, 1, 2, 3])
 @pytest.mark.parametrize("bx,by", [(1, 1), (0, 0), (0, 1)])
 @pytest.mark.parametrize("perturb", [0, 1])
-def test_row_set_is_zero_plus_the_adding_kernel(stag, bx, by, perturb):
+@pytest.mark.parametrize("v_mass", [0, 1])
+def test_row_set_is_zero_plus_the_adding_kernel(stag, bx, by, perturb, v_mass):
     import cupy as cp
     from woof.core.kernels import get_kernel
     nz, ny, nx = 9, 23, 41
@@ -57,9 +59,10 @@ def test_row_set_is_zero_plus_the_adding_kernel(stag, bx, by, perturb):
         ((shape[2] + 31) // 32, (shape[1] + 7) // 8, shape[0]), (32, 8, 1),
         (field, c["km"], c["mu"], c["c1"], c["c2"], c["base"], c["msft"], c["msfu"], c["msfv"],
          np.float32(1 / 3000.0), np.float32(1 / 3000.0), out, np.int32(nz), np.int32(ny),
-         np.int32(nx), np.int32(stag), np.int32(bx), np.int32(by), np.int32(perturb)))
+         np.int32(nx), np.int32(stag), np.int32(bx), np.int32(by), np.int32(perturb),
+         np.int32(v_mass)))
     np.testing.assert_array_equal(cp.asnumpy(out).view(np.uint32),
-                                  _stock(field, c, stag, bx, by, perturb, nz, ny, nx))
+                                  _stock(field, c, stag, bx, by, perturb, nz, ny, nx, v_mass))
 
 
 @requires_gpu

@@ -14,6 +14,7 @@ struct Diff1 {
     const float *field,*km,*mu,*c1,*c2,*base,*msft,*msfu,*msfv;
     int nz,ny,nx,stag,bx,by,perturb;
     float rdx,rdy;  // read only by wrf_diff_opt1_value
+    int v_mass;     // fork: WRF 4.8.1's mass-weighted v row (wrf_diff_opt1_value; 0 when not given)
     __device__ float mass(int k,int j,int i) const {
         return d1add(d1mul(c1[k],mu[d1index(j,ny,by)*nx+d1index(i,nx,bx)]),c2[k]);
     }
@@ -133,8 +134,14 @@ __device__ __forceinline__ float wrf_diff_opt1_value(const Diff1& q,int k,int j,
                       d1four(q.kval(k,j,i),q.kval(k,j-1,i),q.kval(k,j-1,i-1),q.kval(k,j,i-1))),rdx);
         xp=d1mul(d1mul(d1four(q.mass(k,j,i),q.mass(k,j-1,i),q.mass(k,j-1,i+1),q.mass(k,j,i+1)),
                       d1four(q.kval(k,j,i),q.kval(k,j-1,i),q.kval(k,j-1,i+1),q.kval(k,j,i+1))),rdx);
-        ym=d1mul(q.kval(k,j-1,i),rdy);
-        yp=d1mul(q.kval(k,j,i),rdy);
+        // as wrf_diff_opt1_horizontal's v_mass row (WRF 4.8.1; off is 4.7.1/4.8.0)
+        if(q.v_mass){
+            ym=d1mul(d1mul(q.mass(k,j-1,i),q.kval(k,j-1,i)),rdy);
+            yp=d1mul(d1mul(q.mass(k,j,i),q.kval(k,j,i)),rdy);
+        }else{
+            ym=d1mul(q.kval(k,j-1,i),rdy);
+            yp=d1mul(q.kval(k,j,i),rdy);
+        }
     }else if(stag==3){
         xm=d1mul(d1mul(d1four(q.mass(k,j,i),q.mass(k,j,i-1),q.mass(k,j,i),q.mass(k,j,i-1)),
                       d1four(q.kval(k,j,i),q.kval(k,j,i-1),q.kval(k-1,j,i),q.kval(k-1,j,i-1))),rdx);
@@ -175,12 +182,12 @@ extern "C" __global__ void wrf_diff_opt1_horizontal_set(
     const float* field,const float* km,const float* mu,const float* c1,const float* c2,
     const float* base,const float* msft,const float* msfu,const float* msfv,
     float rdx,float rdy,float* tendency,int nz,int ny,int nx,
-    int stag,int bx,int by,int perturb)
+    int stag,int bx,int by,int perturb,int v_mass)
 {
     int i=blockIdx.x*blockDim.x+threadIdx.x,j=blockIdx.y*blockDim.y+threadIdx.y,k=blockIdx.z;
     int nxs=nx+(stag==1),nys=ny+(stag==2),nzs=nz+(stag==3);
     if(i>=nxs||j>=nys||k>=nzs)return;
-    Diff1 q={field,km,mu,c1,c2,base,msft,msfu,msfv,nz,ny,nx,stag,bx,by,perturb,rdx,rdy};
+    Diff1 q={field,km,mu,c1,c2,base,msft,msfu,msfv,nz,ny,nx,stag,bx,by,perturb,rdx,rdy,v_mass};
     tendency[(k*nys+j)*nxs+i]=d1add(0.0f,wrf_diff_opt1_value(q,k,j,i));
 }
 
