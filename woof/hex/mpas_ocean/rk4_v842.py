@@ -42,9 +42,17 @@ step's, and the whole step is held word for word to v8.4.2's
 (``tools/mpas_ocean_oracle/run_forward.F90``,
 ``tests/test_mpas_ocean_forward_rk4_parity.py``).
 
-Refused by name, beyond what the pieces refuse: the high-frequency thickness
-filter (``config_use_freq_filtered_thickness``, z-tilde) and the sphere's
-reconstruction at RKIND 8 without the glibc 2.39 opt-in.
+The frequency-filtered thickness (``config_use_freq_filtered_thickness``,
+z-tilde; :mod:`~woof.hex.mpas_ocean.freq_filtered_thickness_v842`) runs where
+v8.4.2 runs it: its tendencies from the provisional state at the top of each
+stage and the provisional high-frequency thickness ``y_n + a_j k_j`` (which
+the stage's three ALE thicknesses add), the provisional low-frequency
+divergence with the substep state, and both accumulated with the rest; over
+whole columns of cells 1..nCells, as the Fortran's ``(:, iCell)`` loops.
+
+Refused by name, beyond what the pieces refuse: the thickness filter on pools
+without its fields, and the sphere's reconstruction at RKIND 8 without the
+glibc 2.39 opt-in.
 """
 from __future__ import annotations
 
@@ -59,6 +67,7 @@ from woof.hex.mpas_ice import rkind
 
 from . import diagnostics_v842, forcing_v842, gm_v842, land_ice_v842, split_step_v842, tend_tracer_v842, tend_v842
 from . import vert_transport_v842, vmix_v842
+from . import freq_filtered_thickness_v842 as fft
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -101,10 +110,6 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
         raise ConfigurationRefusal(knob="config_time_integrator", value=configs["config_time_integrator"],
                                    reason="rk4_step integrates config_time_integrator = 'RK4' only",
                                    declaration="config_time_integrator = 'RK4'")
-    if configs.get("config_use_freq_filtered_thickness", False):
-        raise ConfigurationRefusal(knob="config_use_freq_filtered_thickness", value=True,
-                                   reason="the high-frequency thickness filter is not ported",
-                                   declaration="config_use_freq_filtered_thickness = .false.")
     vmix_v842.check_config(configs, precision)
     if configs.get("mesh:on_a_sphere", False) and precision == "r8" and not rkind.trig64():
         raise ConfigurationRefusal(
@@ -139,9 +144,13 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, t0_kelvin: float = split_
                     if k in configs}
     tracers_on = int(bool(configs.get("config_use_activeTracers", True)))
     gm = bool(configs.get("config_use_standardGM", False))
+    zt = fft.active(configs)
+    if zt:
+        fft.check_pools(pools)
 
     # the provisional state: the old state at one time level
-    provis = {name: st[name].copy() for name in ("layerThickness", "normalVelocity", "ssh")}
+    provis = {name: st[name].copy() for name in ("layerThickness", "normalVelocity", "ssh")
+              + (fft.TWO_LEVEL if zt else ())}
     provis_tr = {"activeTracers": tr["activeTracers"].copy(), "index_temperature": tr["index_temperature"],
                  "index_salinity": tr["index_salinity"]}
     old_tr = {"activeTracers": tr["activeTracers"], "index_temperature": tr["index_temperature"],
@@ -157,6 +166,9 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, t0_kelvin: float = split_
     _launch(precision, "ocn_rk4_start_edges_v842", ne * nl, (u_new, u_cur, m["maxLevelEdgeTop"], i32(ne), i32(nl)))
     _launch(precision, "ocn_rk4_start_cells_v842", nc * nl, (
         h_new, tr_new, h_cur, tr_cur, m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
+    if zt:
+        for name in fft.TWO_LEVEL:
+            st[f"{name}@2"][:nc] = st[name][:nc]
 
     rdt = real(dt)
     rk_weights, substep_weights = stage_weights(rdt)
@@ -165,7 +177,8 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, t0_kelvin: float = split_
         vert_transport_v842.vert_transport_velocity_top(
             mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=h_cur,
             layer_thickness_edge=d["layerThicknessEdge"], normal_velocity=normal_velocity, old_ssh=st["ssh"],
-            dt=weight, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+            dt=weight, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs,
+            new_high_freq_thickness=provis["highFreqThickness"] if zt else None)
 
     def halos():
         return tend_v842.halo_extents(cells=m["nCellsArray"], edges=m["nEdgesArray"], vertices=m["nVerticesArray"])
@@ -176,6 +189,14 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, t0_kelvin: float = split_
             break
         weight = substep_weights[rk_step]
 
+        if zt:
+            # the filtered thickness's tendencies from the provisional state, then its y_n + a_j k_j
+            fft.tend(mesh=m, normal_velocity=provis["normalVelocity"], layer_thickness=provis["layerThickness"],
+                     low_freq_divergence=provis["lowFreqDivergence"], high_freq_thickness=provis["highFreqThickness"],
+                     layer_thickness_edge=d["layerThicknessEdge"], tend_low_freq_divergence=td["lowFreqDivergence"],
+                     tend_high_freq_thickness=td["highFreqThickness"], configs=configs)
+            fft.axpy(provis["highFreqThickness"], st["highFreqThickness"], weight, td["highFreqThickness"], mesh=m,
+                     to_max_level=False)
         # the momentum tendency
         vert_transport(provis["normalVelocity"], weight)
         with halos():
@@ -209,6 +230,9 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, t0_kelvin: float = split_
             _launch(precision, "ocn_rk4_substep_cells_v842", nc * nl, (
                 provis["layerThickness"], provis_tr["activeTracers"], h_cur, h_tend, tr_cur, tr_tend,
                 m["maxLevelCell"], i32(nc), i32(nl), i32(nt), weight, i32(tracers_on)))
+            if zt:
+                fft.axpy(provis["lowFreqDivergence"], st["lowFreqDivergence"], weight, td["lowFreqDivergence"],
+                         mesh=m, to_max_level=False)
             if configs.get("config_prescribe_velocity", False):
                 provis["normalVelocity"][:ne] = u_cur[:ne]
             if configs.get("config_prescribe_thickness", False):
@@ -226,6 +250,10 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, t0_kelvin: float = split_
             i32(tracers_on)))
         _launch(precision, "ocn_rk4_accumulate_edges_v842", ne * nl, (u_new, u_tend, i32(ne), i32(nl),
                                                                        rk_weights[rk_step]))
+        if zt:
+            for name in fft.TWO_LEVEL:
+                fft.axpy(st[f"{name}@2"], st[f"{name}@2"], rk_weights[rk_step], td[name], mesh=m,
+                         to_max_level=False)
 
     # the cleanup: the tracers back to concentrations, the new level's diagnostics, implicit vertical mixing
     _launch(precision, "ocn_rk4_cleanup_cells_v842", nc * nl, (

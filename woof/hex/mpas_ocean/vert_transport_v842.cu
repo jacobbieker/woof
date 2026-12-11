@@ -76,10 +76,12 @@ extern "C" __global__ void ocn_vt_divergence_v842(
     projectedSSH[iCell] = S(oldSSH[iCell], M(dt, btr));
 }
 
-// ocn_ALE_thickness, cells 1..nCells (z-star, then the min/max thickness)
+// ocn_ALE_thickness, cells 1..nCells (z-star, the high-frequency thickness
+// under the thickness filter, then the min/max thickness)
 extern "C" __global__ void ocn_vt_ale_thickness_v842(
     rk *aleThickness, rk *work, const rk *ssh, const rk *restingThickness, const rk *vertCoordMovementWeights,
-    const int *maxLevelCell, int nCells, int nl, int minMax, rk maxThicknessFactor, rk minThickness)
+    const int *maxLevelCell, int nCells, int nl, int minMax, rk maxThicknessFactor, rk minThickness,
+    const rk *newHighFreqThickness, int thicknessFilter)
 {
     const int iCell = vt_thread();
     if (iCell >= nCells) return;
@@ -96,6 +98,8 @@ extern "C" __global__ void ocn_vt_ale_thickness_v842(
         sshAle[k] = D(sshAle[k], thicknessSum);
         ale[k] = A(rest[k], sshAle[k]);
     }
+    if (thicknessFilter)
+        for (int k = 0; k < kMax; ++k) ale[k] = A(ale[k], newHighFreqThickness[iCell * nl + k]);
     if (!minMax) return;
     for (int k = 0; k < kMax; ++k) prelim[k] = ale[k];
     rk remainder = C(0.0);

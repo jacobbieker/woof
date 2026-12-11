@@ -654,8 +654,9 @@ Notes on the 1.1.7 sync:
     split-explicit barotropic stage and whole split-explicit step, the
     RK4 integrator (`config_time_integrator = 'RK4'`: four stages with
     substep diagnostics, GM and Redi, CVMix/KPP at RKIND 8, the
-    barotropic-mode filter; the high-frequency thickness filter is refused
-    by name),
+    barotropic-mode filter), the frequency-filtered thickness (z-tilde,
+    `config_use_freq_filtered_thickness` with its restoring and del2
+    mixing, on the split-explicit and RK4 integrators),
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil

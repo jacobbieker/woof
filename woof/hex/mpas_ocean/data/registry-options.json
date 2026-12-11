@@ -302,8 +302,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, $h^{hf}$ is included in the desired ALE thickness, and the prognostic equations for $D^{lf}$ and $h^{hf}$ are integrated in the code.",
-      "status": "M",
-      "note": "z-tilde (C2); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_thickness_filter_timescale",
@@ -311,8 +311,8 @@
       "default": "5.0",
       "units": "days",
       "description": "Filter time scale for the low-frequency baroclinic divergence, $\\tau_{Dlf}$.",
-      "status": "M",
-      "note": "z-tilde (C2)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_highFreqThick_restore",
@@ -320,8 +320,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, the high frequency thickness prognostic equation ($h^{hf}$) includes term 2 on the RHS, the restoring term.  The high frequency thickness is restored to zero with time scale $\\tau_{hhf}$.",
-      "status": "M",
-      "note": "z-tilde (C2); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_highFreqThick_restore_time",
@@ -329,8 +329,8 @@
       "default": "30.0",
       "units": "days",
       "description": "Restoring time scale for high-frequency thickness, $\\tau_{hhf}$.",
-      "status": "M",
-      "note": "z-tilde (C2)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_highFreqThick_del2",
@@ -338,8 +338,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, high frequency thickness prognostic equation ($h^{hf}$) includes term 3 on the RHS, the diffusion term.",
-      "status": "M",
-      "note": "z-tilde (C2); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_highFreqThick_del2",
@@ -347,8 +347,8 @@
       "default": "100.0",
       "units": "m^2 s^{-1}",
       "description": "Horizonal high frequency thickness diffusion, $\\kappa_{hhf}$.",
-      "status": "M",
-      "note": "z-tilde (C2)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_alter_ICs_for_pbcs",

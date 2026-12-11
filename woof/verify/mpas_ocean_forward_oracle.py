@@ -165,11 +165,20 @@ def make_case(name, seed, torus, n_levels, steps, dt, btr_dt, overrides, precisi
         "relativeSlopeTaperingCell": np.zeros((nc + 1, nl)), "barotropicForcing": np.zeros(ne + 1),
         "daysSinceStartOfSim": 0.0,
     }
+    ztilde = bool(config.get("config_use_freq_filtered_thickness", False))
+    if ztilde:
+        # the thicknessFilter package's state: a high-frequency thickness of
+        # decimetres and a low-frequency divergence of a thickness-flux
+        # divergence's size (drawn last: the other cases' draws are unchanged)
+        hhf, lfd = uniform(-0.3, 0.3, (nc + 1, nl)), uniform(-2.0e-6, 2.0e-6, (nc + 1, nl))
+        values.update({"highFreqThickness": hhf, "highFreqThickness@2": hhf, "lowFreqDivergence": lfd,
+                       "lowFreqDivergence@2": lfd})
     pools: dict[str, dict] = {}
     for pool, field, kind, fshape in FIELDS:
         if kind in (_stream.DIM, _stream.DIMS):
             value = values[field]
-        elif kind == _stream.SCRATCH or (pool, field) in _ss.ABSENT or not _diag.present(case, field):
+        elif (kind == _stream.SCRATCH or ((pool, field) in _ss.ABSENT and not ztilde)
+              or not _diag.present(case, field)):
             value = None
         elif field in values:
             value = values[field]

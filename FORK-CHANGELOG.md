@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean frequency-filtered thickness, z-tilde (plan item C2). `config_use_freq_filtered_thickness`
+  runs on the split-explicit (and unsplit) and RK4 integrators (`woof/hex/mpas_ocean/freq_filtered_thickness_v842.py`,
+  `.cu`): `ocn_tend_freq_filtered_thickness` (`config_thickness_filter_timescale`,
+  `config_use_highFreqThick_restore` / `_restore_time`), `ocn_high_freq_thickness_hmix_del2_tend`
+  (`config_use_highFreqThick_del2`), the ALE thickness adding the new high-frequency thickness, and
+  the `highFreqThickness` / `lowFreqDivergence` updates where v8.4.2 makes them (the split step's
+  stage 1, half steps and final step; RK4's provisional state, substeps and accumulation); the
+  forward mode shifts both fields' time levels. Word-exact over N forward steps at RKIND 4 and 8 on
+  CUDA, Metal and host against v8.4.2 compiled verbatim (`tests/test_mpas_ocean_ztilde_parity.py`,
+  fixtures `mpas_ocean_forward{,_rk4}_ztilde`). The refusal by name on both integrators is removed.
+  The oracle build compiles `mpas_ocn_high_freq_thickness_hmix_del2.F` verbatim in place of its
+  stand-in; the existing fixtures are unchanged.
 - MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
   `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
   the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the

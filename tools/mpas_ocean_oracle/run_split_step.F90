@@ -26,6 +26,7 @@ program run_split_step
   use mpas_pool_routines
   use ocn_constants
   use ocn_tendency
+  use ocn_high_freq_thickness_hmix_del2
   use ocn_forcing
   use ocn_surface_bulk_forcing
   use ocn_surface_land_ice_fluxes
@@ -80,6 +81,7 @@ program run_split_step
   call ocn_constants_init(pools % configs, pools % packages)
   err = 0
   call ocn_tendency_init(err)
+  call ocn_high_freq_thickness_hmix_del2_init(err)
   call ocn_forcing_init(err)
   call ocn_surface_bulk_forcing_init(err)
   call ocn_surface_land_ice_fluxes_init(err)
