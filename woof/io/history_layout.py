@@ -1364,6 +1364,9 @@ def history_frame_bytes(cfg, selection=None, *,
     shapes.update(hub_history_shapes(
         selection, run.ny, run.nx, moist="QVAPOR" in shapes,
         droplet_number="QNCLOUD" in shapes))
+    # The per-level wind means likewise ([output] level_wind_mean).
+    from woof.core.level_wind_diag import level_wind_history_shapes
+    shapes.update(level_wind_history_shapes(selection, run.nz, run.ny, run.nx))
     # The wind-farm power rows likewise ([output] windfarm_turbines).
     from woof.core.windfarm_power_diag import windfarm_history_shapes
     shapes.update(windfarm_history_shapes(selection))

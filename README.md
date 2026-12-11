@@ -1700,6 +1700,13 @@ Notes on the 1.1.7 sync:
   `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
   history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
   run WRF-Solar's physics on a variable-resolution mesh.
+- **Per-level interval-mean wind (opt-in, non-WRF).**
+  `[output] level_wind_mean = true` folds every model step into
+  `U_LEVMEAN`, `V_LEVMEAN` (grid-relative, destaggered), `W_LEVMEAN` and
+  `WSPD_LEVMEAN` (the mean of the speed) on every mass level, time-weighted
+  over each history interval, with `LEVMEAN_WINDOW_S`. It resets and restarts
+  exactly as the hub-height window does, runs on CUDA and Metal, and is kept
+  by the `full`, `severe` and `energy` presets.
 - **ERA5-style names in the Icechunk store.** `--output-format icechunk`
   names a new store's arrays as planetary-datasets names its stores
   (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`

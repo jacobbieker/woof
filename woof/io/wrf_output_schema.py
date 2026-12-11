@@ -1878,6 +1878,22 @@ REGISTRY_VAR_META: dict[str, tuple[str, str]] = {
                    "DENSITY-CORRECTED ROTOR-EQUIVALENT WIND", "1"),
     "POWER_FARM": ("SUM OF POWER_TURBINE OVER THE DOMAIN'S TURBINES", "W"),
     "POWER_FARM_MEAN": ("TIME-MEAN POWER_FARM OVER HISTORY INTERVAL", "W"),
+    # Per-level interval-mean wind (woof/core/level_wind_diag.py;
+    # ``[output] level_wind_mean = true``).  Not WRF Registry rows (WRF's
+    # relatives are AVGFLX_RUM/RVM/WWM, CLWRF's U10MEAN/V10MEAN/SPDUV10MEAN
+    # and nwp_diagnostics' W_MEAN, all different fields): time means over
+    # the history interval on every mass level, (Time, bottom_top,
+    # south_north, west_east).  U/V are grid-relative like U/V.
+    "LEVMEAN_WINDOW_S": ("MODEL SECONDS COVERED BY THE *_LEVMEAN WINDOW",
+                         "s"),
+    "U_LEVMEAN": ("TIME-MEAN GRID-RELATIVE X-WIND AT MASS POINTS OVER "
+                  "HISTORY INTERVAL", "m s-1"),
+    "V_LEVMEAN": ("TIME-MEAN GRID-RELATIVE Y-WIND AT MASS POINTS OVER "
+                  "HISTORY INTERVAL", "m s-1"),
+    "W_LEVMEAN": ("TIME-MEAN VERTICAL VELOCITY AT MASS LEVELS OVER HISTORY "
+                  "INTERVAL", "m s-1"),
+    "WSPD_LEVMEAN": ("TIME-MEAN HORIZONTAL WIND SPEED AT MASS POINTS OVER "
+                     "HISTORY INTERVAL", "m s-1"),
     "HGT": ("Terrain Height", "m"),
     "PSFC": ("SFC PRESSURE", "Pa"),
     # RAINC/RAINSH/RAINNC/SNOWNC/GRAUPELNC/HAILNC used to live here.  They
@@ -2141,6 +2157,13 @@ WINDFARM_TURBINE_DIMENSIONED_FIELDS: frozenset[str] = frozenset({
 #: The name of that axis in the file.
 WINDFARM_TURBINE_DIMENSION = "windfarm_turbine"
 
+#: Every history name the per-level wind-mean diagnostic emits, in the
+#: order it emits them (woof/core/level_wind_diag.py).  The four volumes
+#: are (nz, ny, nx) and land on bottom_top by shape, as T does.
+LEVEL_WIND_MEAN_OUTPUT_FIELDS: tuple[str, ...] = (
+    "LEVMEAN_WINDOW_S", "U_LEVMEAN", "V_LEVMEAN", "W_LEVMEAN",
+    "WSPD_LEVMEAN")
+
 
 #: rrtmg_spectral_output (RunConfig): WRF's top and bottom fluxes resolved
 #: by RRTMG band (``<NAME>_BAND``) or shortwave g-point (``SW*_GPT``),
@@ -2245,6 +2268,7 @@ __all__ = [
     "HUB_HEIGHT_DIMENSIONED_FIELDS",
     "HUB_SCALAR_OUTPUT_FIELDS",
     "HUB_WIND_OUTPUT_FIELDS",
+    "LEVEL_WIND_MEAN_OUTPUT_FIELDS",
     "MYNN_PBL_OUTPUT_FIELDS", "GBM_PBL_OUTPUT_FIELDS",
     "NETCDF_DTYPE_BY_REGISTRY_TYPE",
     "NOAHMP_OUTPUT_FIELDS",
