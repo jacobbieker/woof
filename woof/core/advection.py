@@ -155,9 +155,14 @@ def launch_flux_div_scalar(q, ru, rv, rw, tend, coord, dx, dy,
     nz, ny, nx = q.shape
     if (open_x and open_y and spec and horder == 5 and not theta_offset
             and msf is not None and vorder in VERTICAL_ADV_ORDERS
-            and nx >= FIFTH_ORDER_STENCIL_AXIS and ny >= FIFTH_ORDER_STENCIL_AXIS):
+            and nx >= FIFTH_ORDER_STENCIL_AXIS and ny >= FIFTH_ORDER_STENCIL_AXIS
+            and hasattr(coord, "c1h")):
         from woof.core import dycore_fast
         if dycore_fast.advection_enabled():
+            if zero_first:
+                # The shuffle kernel only adds (mode 0); zero_first is defined
+                # as the fill followed by the accumulating launch, so fill.
+                tend.fill(0)
             launch_flux_div_scalar_shfl(
                 q, ru, rv, rw, tend, coord, dx, dy, msf=msf,
                 has_msf=(msf is not None) if has_msf is None else has_msf,
