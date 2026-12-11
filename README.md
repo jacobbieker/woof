@@ -2773,6 +2773,14 @@ Notes on the 1.1.7 sync:
   `WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs `ra_sw_physics = 4` and an
   untiled domain; other shortwave schemes are refused, because WRF fills
   their `SWDDNI`/`SWDDIF` with a Ruiz-Arias split that is not ported.
+- **Station-file checks.** A `tslist` row whose coordinate sits one column
+  left of WRF's fixed field (for example a three-letter prefix followed by
+  two spaces and a southern latitude) loses its sign in WRF's own `F7.3`
+  read, so the station lands in the wrong hemisphere, outside every domain,
+  and no `.TS` or profile file is ever written. The reader now refuses such
+  a row, naming the column, and a station a domain does not contain is
+  reported (a warning per domain) instead of skipped silently. Stricter than
+  WRF on purpose; an aligned file reads exactly as before.
 
 ### Licensing and opt-ins
 

@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- tslist station files: a row whose coordinate is misaligned with WRF's fixed columns (a sign or digit in the
+  separator column 32 or 40) is refused with the column named, instead of being read with the sign dropped.
+  That misread put a southern-hemisphere station outside every domain, so a configured `tslist` wrote no `.TS`
+  or profile files and said nothing. A station a domain does not contain is now named in a warning (and a
+  domain with none says it writes no tslist files). New contracts in `tools/tslist_bridge/tests/contracts.rs`
+  and `tests/test_tslist_stations_written.py` (root and a 3:1 nest, all eight files).
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
