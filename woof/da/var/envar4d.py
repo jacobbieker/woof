@@ -70,7 +70,7 @@ class SlotObsTerm:
     different increments, so :class:`FourDEnVarCost` drives them.
     """
 
-    def __init__(self, terms: Sequence):
+    def __init__(self, terms: Sequence, radiance=None):
         from .fourd import slot_jo_groups
 
         self.terms = list(terms)
@@ -78,22 +78,52 @@ class SlotObsTerm:
             raise ValueError("4DEnVar needs at least one time slot")
         self.nslots = len(self.terms)
         self.offsets = np.concatenate([[0], np.cumsum([np.size(t.d) for t in self.terms])]).astype(np.int64)
-        self.size = int(self.offsets[-1])
-        cat = (lambda name, dt: np.concatenate([np.asarray(getattr(t, name)) for t in self.terms]).astype(dt))
+        #: the conventional slots' share of ``y``; the radiances follow
+        self.nconv = int(self.offsets[-1])
+        #: The radiances (:func:`~woof.da.var.radiance.radiance_term_slots`'s term, each batch about its
+        #: slot's first guess and tagged with its slot), after the conventional slots in ``y``.
+        self.radiance = radiance
+        if radiance is not None and any(not 0 <= b.slot < self.nslots for b in radiance.batches):
+            raise ValueError(f"a radiance batch is in a slot outside 0..{self.nslots - 1} (0-based)")
+        parts = self.terms + ([] if radiance is None else [radiance])
+        self.size = self.nconv + (0 if radiance is None else int(radiance.m))
+        cat = (lambda name, dt: np.concatenate([np.asarray(getattr(t, name)) for t in parts]).astype(dt))
         self.d = cat("d", np.float64)
         self.err = cat("err", np.float64)
         self.mask = cat("mask", bool)
         self._groups = slot_jo_groups(self.terms, self.offsets)
+        if radiance is not None:   # da_jo_and_grady_rad: per sensor, pixels n = 1 .. num_rad (slot order)
+            for kind, variables in radiance.jo_split():
+                self._groups.append((kind, [(var, self.nconv + np.asarray(idx, dtype=np.int64))
+                                            for var, idx in variables]))
+
+    # VarBC's block of the control vector (cv(size_jb+size_je+1 : ...+size_jp)), with radiances
+    @property
+    def control_size(self) -> int:
+        return 0 if self.radiance is None else int(self.radiance.control_size)
+
+    def jp(self, v) -> float:
+        return self.radiance.jp(v)
+
+    def jp_grad(self, v):
+        return self.radiance.jp_grad(v)
 
     @classmethod
-    def from_fgat(cls, iv, xb: dict, *, libm: str = "correctly-rounded", lightning=None) -> "SlotObsTerm":
+    def from_fgat(cls, iv, xb: dict, *, libm: str = "correctly-rounded", lightning=None,
+                  radiance=None) -> "SlotObsTerm":
         """FGAT's innovations (``plocal`` set) split by slot: WRFDA's ``iv%info%n1:n2`` per ``nobwin``.
 
         ``lightning``: FGAT's lightning innovations
         (:func:`~woof.da.var.lightning_wrfda.innovations_fgat`, ``plocal``
         set); slot ``n``'s lightning joins slot ``n``'s term after the
         conventional types (``da_transform_xtoy(_adj)``'s order), its
-        ``H'`` about ``xb`` with ``xa%w`` zero, as in FGAT."""
+        ``H'`` about ``xb`` with ``xa%w`` zero, as in FGAT.
+
+        ``radiance``: FGAT's radiance term (:func:`~woof.da.var.radiance.radiance_term_slots`,
+        VarBC attached or not): each batch's ``H'`` (its slot's K-matrix) reads
+        its own slot's increment, as ``da_transform_vtoy.inc`` 207-210 sets
+        ``iv%instid%info%n1:n2`` per ``nobwin``; VarBC's ``da_varbc_tl`` runs
+        once after the slot loop (231)."""
         from . import fgat as fm
         from .fourd import _SlotTerm
         from .obsop_wrfda import FlatObsTerm
@@ -109,7 +139,7 @@ class SlotObsTerm:
             if lightning.plocal is None or len(lightning.plocal["lightning"]) - 1 != nslots:
                 raise ValueError(f"4DEnVar lightning needs {nslots} slots (plocal)")
             terms = [_SlotTerm([t, LightningTerm(fm.slot(lightning, n), xb)]) for n, t in enumerate(terms)]
-        return cls(terms)
+        return cls(terms, radiance=radiance)
 
     def jo_split(self):
         return self._groups
@@ -123,10 +153,19 @@ class SlotObsTerm:
         def dev(t):
             return _SlotTerm([_on_device(p, tier) for p in t.parts]) if isinstance(t, _SlotTerm) else _on_device(t, tier)
 
-        return SlotObsTerm([dev(t) for t in self.terms])
+        return SlotObsTerm([dev(t) for t in self.terms], radiance=self.radiance)   # radiances: host binary64
 
     def tl_slot(self, n: int, xa: dict, dtype=np.float64) -> np.ndarray:
         return np.asarray(_host(self.terms[n].tl(xa)), dtype=dtype).ravel()
+
+    def tl_radiance(self, xs: Sequence[dict], varbc=None) -> np.ndarray:
+        """The radiances' ``y``: each batch's ``H'`` on its slot's increment ``xs[slot]``, then VarBC's block."""
+        xs = [{k: _host(x[k]) for k in ("t", "q", "psfc")} for x in xs]
+        return np.asarray(self.radiance.tl_slots(xs, None if varbc is None else _host(varbc)), dtype=np.float64)
+
+    def ad_radiance(self, y) -> tuple:
+        """The adjoint of :meth:`tl_radiance` from the whole ``y``: per slot ``{"t", "q"[, "psfc"]}``, VarBC's."""
+        return self.radiance.ad_slots(np.asarray(_host(y[self.nconv:self.size]), dtype=np.float64), self.nslots)
 
     def ad_slot(self, n: int, y) -> dict:
         """Slot ``n``'s ``H'^T`` of its part of ``y`` (host binary64, or an array the slot's term takes)."""
@@ -203,23 +242,40 @@ class FourDEnVarCost(VarCost):
         return self.u.combine(static, vp, self.ensembles[n])
 
     def vtoy(self, cv) -> list:
-        static, vp, _ = self.u.split(cv)
+        static, vp, _ = self.u.split(cv[:self.cv_u])
         y = np.zeros(self.term.size, dtype=self.dtype)
         o = self.term.offsets
+        rad = self.term.radiance is not None
+        xs = [None] * self.term.nslots
         for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy.inc: nobwin = num_subtwindow, 1, -1
-            y[o[n]:o[n + 1]] = self.term.tl_slot(n, self._combine(static, vp, n), self.dtype)
+            xa = self._combine(static, vp, n)
+            y[o[n]:o[n + 1]] = self.term.tl_slot(n, xa, self.dtype)
+            if rad:   # only what the radiances read
+                xs[n] = {k: xa[k] for k in ("t", "q", "psfc")}
+        if rad:   # each slot's da_transform_xtoy_crtm on its xa; da_varbc_tl after the loop (231)
+            v = cv[self.cv_u:] if self.cv_size > self.cv_u else None
+            y[self.term.nconv:] = self.term.tl_radiance(xs, v).astype(self.dtype)
         return [y]
 
     def vtoy_adj(self, gs: Sequence):
         (g,) = gs
         g = np.asarray(_host(g), dtype=self.dtype)
+        rad, vgrad = self.term.ad_radiance(g) if self.term.radiance is not None else (None, None)
         if self.tier != "reference":
             g = self._to_device(g)
-        cv = self.ops.zeros(self.cv_size)
+        cv = self.ops.zeros(self.cv_u)
         for n in range(self.term.nslots - 1, -1, -1):  # da_transform_vtoy_adj.inc: last slot to first
             xa = self._fields(self.term.ad_slot(n, g))
+            if rad is not None:   # da_transform_xtoy_crtm_adj in the slot's xtoy_adj
+                r = self._fields(rad[n])
+                for k in rad[n]:
+                    self.ops.add_into(xa[k].reshape(-1), r[k].reshape(-1))
             cv = cv + self.u.adjoint({k: xa[k] for k in XA_KEYS}, ep=self.ensembles[n])["cv"]
-        return cv
+        if self.cv_size == self.cv_u:
+            return cv
+        vgrad = np.zeros(self.cv_size - self.cv_u) if vgrad is None else vgrad
+        return self.ops.asarray(np.concatenate([np.asarray(_host(cv), dtype=self.dtype),
+                                                np.asarray(vgrad, dtype=self.dtype)]))
 
 
 def _host(a):
@@ -227,22 +283,23 @@ def _host(a):
 
 
 def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None,
-               tier: str = "reference", lightning=None) -> FourDEnVarCost:
+               tier: str = "reference", lightning=None, radiance=None) -> FourDEnVarCost:
     """4DEnVar's cost.  ``obs`` is FGAT's innovations (then ``xb`` also needs
     the observation operators' keys, :func:`~woof.da.var.analysis.wrftoxb`'s
     ``xb``) or a :class:`SlotObsTerm`; ``xb`` as
     :func:`~woof.da.var.hybrid.hybrid_cost`'s; ``ensembles`` one per slot;
     ``tier`` ``reference``, ``oracle`` or ``production``; ``lightning`` FGAT's
-    lightning innovations (:meth:`SlotObsTerm.from_fgat`)."""
+    lightning innovations, ``radiance`` FGAT's radiance term (:meth:`SlotObsTerm.from_fgat`)."""
     from . import hybrid as hy
 
     config.check()
     if isinstance(obs, SlotObsTerm):
-        if lightning is not None:
-            raise ValueError("lightning goes in with FGAT's innovations; a built SlotObsTerm already has its terms")
+        if lightning is not None or radiance is not None:
+            raise ValueError("lightning and radiances go in with FGAT's innovations; a built SlotObsTerm already "
+                             "has its terms")
         term = obs
     else:
-        term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning)
+        term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning, radiance=radiance)
     nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
     ne = check_ensembles(ensembles, term.nslots, (nx, ny, int(b.kz)))
     jb_factor = hy.jb_factor_for(ne, config.je_factor)

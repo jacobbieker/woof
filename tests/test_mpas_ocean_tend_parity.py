@@ -87,7 +87,9 @@ def test_the_ocean_door_verify_grades_the_ported_piece():
                                                      "tracer_advection_r4", "tracer_advection_r8",
                                                      "tracer_hmix_r4", "tracer_hmix_r8",
                                                      "tracer_tendency_r4", "tracer_tendency_r8",
+                                                     "tracer_packages_r4", "tracer_packages_r8",
                                                      "vertical_mixing_r4", "vertical_mixing_r8",
+                                                     "vertical_mixing_tanh_r4", "vertical_mixing_tanh_r8",
                                                      "cvmix_kpp_r8",
                                                      "vertical_transport_r4", "vertical_transport_r8",
                                                      "barotropic_stage_r4", "barotropic_stage_r8",
@@ -108,7 +110,8 @@ def test_the_ocean_door_verify_grades_the_ported_piece():
                                                      "forward_mode_rk4_frazil_r4", "forward_mode_rk4_frazil_r8",
                                                      "forward_mode_rk4_land_ice_r4", "forward_mode_rk4_land_ice_r8",
                                                      "forward_mode_ztilde_r4", "forward_mode_ztilde_r8",
-                                                     "forward_mode_rk4_ztilde_r4", "forward_mode_rk4_ztilde_r8"]
+                                                     "forward_mode_rk4_ztilde_r4", "forward_mode_rk4_ztilde_r8",
+                                                     "init_mode_r4", "init_mode_r8"]
 
 
 @requires_gpu

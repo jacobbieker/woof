@@ -6,6 +6,8 @@
 //     ocn_vel_vmix_tend_implicit, ocn_tracer_vmix_tend_implicit,
 //     tridiagonal_solve, tridiagonal_solve_mult, ocn_vmix_init)
 //   src/core_ocean/shared/mpas_ocn_vmix_coefs_const.F
+//   src/core_ocean/shared/mpas_ocn_vmix_coefs_tanh.F
+//     (ocn_vel_vmix_coefs_tanh, ocn_tracer_vmix_coefs_tanh)
 //   src/core_ocean/shared/mpas_ocn_vmix_coefs_rich.F
 //     (ocn_vmix_coefs_rich_build, ocn_vmix_get_rich_numbers, the coefficients)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
@@ -30,6 +32,7 @@ typedef double rk;
 #define M(a,b) __dmul_rn((a),(b))
 #define D(a,b) __ddiv_rn((a),(b))
 #define SQRT(a) __dsqrt_rn(a)
+#define TANH(a) g64_tanh::cr_tanh(a)
 #define C(x) x
 #else
 typedef float rk;
@@ -38,6 +41,7 @@ typedef float rk;
 #define M(a,b) __fmul_rn((a),(b))
 #define D(a,b) __fdiv_rn((a),(b))
 #define SQRT(a) __fsqrt_rn(a)
+#define TANH(a) sfire_tanhf(a)
 #define C(x) x##f
 #endif
 #define SENTINEL_DEFAULT ((rk)-1e34f)   // a default (single precision) literal in v8.4.2
@@ -49,6 +53,22 @@ extern "C" __global__ void ocn_vmix_add_const_v842(rk *field, int n, int levels,
     const int t = vm_thread();
     if (t >= n * levels) return;
     field[t] = A(field[t], value);
+}
+
+// ocn_vel_vmix_coefs_tanh / ocn_tracer_vmix_coefs_tanh: rows 1..n (nEdgesSolve
+// or nCellsSolve), levels 2..nVertLevels:
+//   coef = coef - (max - min)/2.0 * tanh((refBottomDepth(k-1) + zMid)/zWidth) + (max + min)/2
+// (tanh the oracle host's glibc tanh/tanhf, correctly rounded; the integer 2 a real)
+extern "C" __global__ void ocn_vmix_add_tanh_v842(rk *coef, const rk *refBottomDepth, int n, int nl, rk maxCoef,
+                                                  rk minCoef, rk zMid, rk zWidth)
+{
+    const int t = vm_thread();
+    if (t >= n * (nl - 1)) return;
+    const int row = t / (nl - 1), k = t % (nl - 1) + 1;   // 0-based level k is Fortran's k+1, k+1 = 2..nVertLevels
+    rk *c = coef + (size_t)row * (nl + 1) + k;
+    const rk half = D(S(maxCoef, minCoef), C(2.0));
+    const rk th = TANH(D(A(refBottomDepth[k - 1], zMid), zWidth));
+    *c = A(S(*c, M(half, th)), D(A(maxCoef, minCoef), C(2.0)));
 }
 
 // ocn_tracer_vmix_coefs_redi: vertDiffTopOfCell += k33 over cells

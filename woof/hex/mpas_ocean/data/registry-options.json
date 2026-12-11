@@ -15,7 +15,7 @@
       "units": "unitless",
       "description": "Determines which run mode will be used for the ocean model.",
       "status": "P",
-      "note": "forward only (init and analysis modes are P1, P3)"
+      "note": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1a); analysis refused (P3)"
     },
     {
       "name": "config_do_restart",
@@ -150,7 +150,7 @@
       "units": "unitless",
       "description": "Number of vertical levels to create within the configuration.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_init_configuration",
@@ -158,8 +158,8 @@
       "default": "none",
       "units": "unitless",
       "description": "Name of configuration to create.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "P",
+      "note": "baroclinic_channel, lock_exchange, overflow (P1a); every other case refused by name (P1b)"
     },
     {
       "name": "config_expand_sphere",
@@ -168,7 +168,7 @@
       "units": "unitless",
       "description": "Logical flag that controls if a spherical mesh is expanded to an earth sized sphere or not.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_realistic_coriolis_parameter",
@@ -177,7 +177,7 @@
       "units": "unitless",
       "description": "Logical flag that controls if a spherical mesh will get realistic coriolis parameters or not.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_write_cull_cell_mask",
@@ -186,7 +186,7 @@
       "units": "unitless",
       "description": "Logicial flag that controls if the cullCell field is written to output.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_vertical_grid",
@@ -194,8 +194,8 @@
       "default": "uniform",
       "units": "unitless",
       "description": "Name of vertical grid to use in configuration generation",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_1dCVTgenerator_stretch1",
@@ -203,8 +203,8 @@
       "default": "1.0770",
       "units": "unitless",
       "description": "Parameter for the 1D CVT vertical grid generator.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_1dCVTgenerator_stretch2",
@@ -212,8 +212,8 @@
       "default": "1.0275",
       "units": "unitless",
       "description": "Parameter for the 1D CVT vertical grid generator.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_1dCVTgenerator_dzSeed",
@@ -221,8 +221,8 @@
       "default": "1.2",
       "units": "unitless",
       "description": "Seed thickness of the first layer for the 1D CVT vertical grid generator.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_iterative_init_variable",
@@ -231,7 +231,7 @@
       "units": "unitless",
       "description": "Which variable, ssh or landIcePressure, is computed from the other.  If landIcePressure is to be computed, 'landIcePressure_from_top_density' indicates that the top density (rather than the mean density displaced by land ice) should be used to compute the landIcePressure.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_dt",
@@ -356,8 +356,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, initial conditions are altered according to the config_pbc_alteration_type flag. The alteration of layer thickness only occurs when config_do_restart is false, i.e. on an initial run.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_pbc_alteration_type",
@@ -365,8 +365,8 @@
       "default": "full_cell",
       "units": "unitless",
       "description": "Determines the method of initial condition alteration for partial bottom cells. 'partial_cell' alters layerThickness, interpolates all tracers in the bottom cell based on the bottomDepth variable, and alters bottomDepth to enforce the minimum pbc fraction. 'full_cell' alters bottomDepth to have full cells everywhere, based on the refBottomDepth variable.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_min_pbc_fraction",
@@ -374,8 +374,8 @@
       "default": "0.10",
       "units": "unitless",
       "description": "Determines the minimum fraction of a cell altering the initial conditions can create. The alteration of layer thickness only occurs when config_do_restart is false, i.e. on an initial run.",
-      "status": "M",
-      "note": "init mode (P1)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_hmix_scaleWithMesh",
@@ -383,8 +383,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If false, del2 and del4 coefficients are constant throughout the mesh (equivalent to setting $\\rho_m=1$ throughout the mesh).  If true, these coefficients scale as mesh density to the -3/4 power.",
-      "status": "M",
-      "note": "mesh scaling (init routines); refused by name"
+      "status": "P",
+      "note": "ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the forward step still refuses it by name (P1b)"
     },
     {
       "name": "config_maxMeshDensity",
@@ -392,8 +392,8 @@
       "default": "-1.0",
       "units": "unitless",
       "description": "Global maximum of the mesh density",
-      "status": "M",
-      "note": "mesh scaling (init routines)"
+      "status": "P",
+      "note": "the forward mode's maximum mesh density ported and gated (init_v842); the forward step refuses config_hmix_scaleWithMesh (P1b)"
     },
     {
       "name": "config_apvm_scale_factor",
@@ -608,8 +608,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tensor-based Laplacian horizontal mixing is used on the momentum equation. The tensor-based mixing operations are provided to show the functionality of the tensor subroutines. Tensor-based del2 mixing is not fully vetted and not recommended for production simulations.",
-      "status": "M",
-      "note": "tensor hmix (C4); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_mom_del2_tensor",
@@ -617,8 +617,8 @@
       "default": "10.0",
       "units": "m^2 s^{-1}",
       "description": "Horizonal viscosity, $\\nu_h$.",
-      "status": "M",
-      "note": "tensor hmix (C4)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_mom_del4_tensor",
@@ -626,8 +626,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tensor-based biharmonic horizontal mixing is used on the momentum equation. The tensor-based mixing operations are provided to show the functionality of the tensor subroutines. Tensor-based del4 mixing is not fully vetted and not recommended for production simulations.",
-      "status": "M",
-      "note": "tensor hmix (C4); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_mom_del4_tensor",
@@ -635,8 +635,8 @@
       "default": "5.0e13",
       "units": "m^4 s^{-1}",
       "description": "Coefficient for horizontal biharmonic operator on momentum.",
-      "status": "M",
-      "note": "tensor hmix (C4)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_Rayleigh_friction",
@@ -1103,8 +1103,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tanh-based vertical viscosity is included in the momentum equation",
-      "status": "M",
-      "note": "tanh vmix (C3); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_tanh_diff",
@@ -1112,8 +1112,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If true, tanh-based vertical diffusion is included in the tracer equation",
-      "status": "M",
-      "note": "tanh vmix (C3); refused by name"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_max_visc_tanh",
@@ -1121,8 +1121,8 @@
       "default": "2.5e-1",
       "units": "m^2 s^{-1}",
       "description": "maximum viscosity value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_min_visc_tanh",
@@ -1130,8 +1130,8 @@
       "default": "1.0e-4",
       "units": "m^2 s^{-1}",
       "description": "minimum viscosity value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_max_diff_tanh",
@@ -1139,8 +1139,8 @@
       "default": "2.5e-2",
       "units": "m^2 s^{-1}",
       "description": "maximum diffusion value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_min_diff_tanh",
@@ -1148,8 +1148,8 @@
       "default": "1.0e-5",
       "units": "m^2 s^{-1}",
       "description": "minimum diffusion value for tanh-fit function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_zMid_tanh",
@@ -1157,8 +1157,8 @@
       "default": "-100",
       "units": "m",
       "description": "z-coodinate location of center of tanh function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_zWidth_tanh",
@@ -1166,8 +1166,8 @@
       "default": "100",
       "units": "m",
       "description": "vertical width parameter for tanh function",
-      "status": "M",
-      "note": "tanh vmix (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_use_bulk_wind_stress",
@@ -1220,8 +1220,8 @@
       "default": "none",
       "units": "unitless",
       "description": "Name of shortwave absorption type used in simulation.",
-      "status": "P",
-      "note": "ohlmann00 refused (C3)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_jerlov_water_type",
@@ -1364,8 +1364,8 @@
       "default": "Jenkins",
       "units": "unitless",
       "description": "Name of land-ice flux formulation.",
-      "status": "P",
-      "note": "Holland-Jenkins refused (C5)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_land_ice_flux_useHollandJenkinsAdvDiff",
@@ -1373,8 +1373,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If .true. then uses the advection/diffusion scheme of Holland and Jenkins (1999) for ice-shelf heat fluxes",
-      "status": "P",
-      "note": "true refused (C5)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_land_ice_flux_attenuation_coefficient",
@@ -2139,7 +2139,7 @@
       "units": "unitless",
       "description": "Initialize using Haney number constraint under ice shelves",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_outer_iter_count",
@@ -2148,7 +2148,7 @@
       "units": "unitless",
       "description": "The number of outer iterations (first smoothing then rx1 constraint) during initialization of the vertical grid.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_inner_iter_count",
@@ -2157,7 +2157,7 @@
       "units": "unitless",
       "description": "The number of iterations used to constrain rx1 in each layer.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_init_inner_weight",
@@ -2166,7 +2166,7 @@
       "units": "unitless",
       "description": "The weight by which layer thicknesses are altered at the beginning of inner iteration. This weight linearly increases to 1.0 by the final iteration.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_max",
@@ -2175,7 +2175,7 @@
       "units": "unitless",
       "description": "The maximum value rx1Max of the Haney number (rx1) after modification of the vertical grid",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_horiz_smooth_weight",
@@ -2184,7 +2184,7 @@
       "units": "unitless",
       "description": "Relative weight of horizontal neighbors compared to this cell when smoothing vertical stretching",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_vert_smooth_weight",
@@ -2193,7 +2193,7 @@
       "units": "unitless",
       "description": "Relative weight of vertical neighbors compared to this cell when smoothing vertical stretching",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_slope_weight",
@@ -2202,7 +2202,7 @@
       "units": "unitless",
       "description": "Weight used to nudge level interfaces toward being flat (thus decreasing the Haney number)",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_zstar_weight",
@@ -2211,7 +2211,7 @@
       "units": "unitless",
       "description": "Weight used to nudge vertical stretching toward z-star during each outer iteration",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_horiz_smooth_open_ocean_cells",
@@ -2220,7 +2220,7 @@
       "units": "unitless",
       "description": "The size (in cells) of a buffer region around land ice for smoothing.  Smoothing is performed under land ice and in the buffer region of open ocean.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_min_levels",
@@ -2229,7 +2229,7 @@
       "units": "unitless",
       "description": "The minimum number of layers in the ocean column in the smoothed region.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     },
     {
       "name": "config_rx1_min_layer_thickness",
@@ -2238,7 +2238,7 @@
       "units": "m",
       "description": "The minimum layer thickness in the smoothed region.",
       "status": "M",
-      "note": "init mode (P1)"
+      "note": "init mode (P1b)"
     }
   ]
 }

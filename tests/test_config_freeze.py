@@ -31,6 +31,7 @@ import pytest
 from woof.config import RunConfig, load_config, _KNOWN_TABLES
 from woof.experiment import is_experiment_toml
 
+from woof import correct_mode as _correct_mode
 from woof import wrf_exact as _wrf_exact
 
 _EXACT_REASON = ("corrected-mode defaults are pinned here; exact mode (GPUWM_WRF_EXACT=1) turns every correction off by design, so the defaults differ")
@@ -383,6 +384,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # default; 'wrf_461' keeps 4.6.1 through 4.8.0's.
     # WRF 4.8.0's chem_prep dry density (C1), appended keyword-only at the
     # 4.8.0/4.8.1 default; 'wrf_471' keeps 4.6.1/4.7.1's moist rho.
+    # RRTM longwave's cold cloud (finding FQ19), appended.
+    assert names.pop() == "rrtm_lw_cold_cloud_ice"
+    assert RunConfig.__dataclass_fields__["rrtm_lw_cold_cloud_ice"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["rrtm_lw_cold_cloud_ice"].kw_only
     assert names.pop() == "chem_prep_version"
     assert RunConfig.__dataclass_fields__["chem_prep_version"].default == "wrf_480"
     assert RunConfig.__dataclass_fields__["chem_prep_version"].kw_only
@@ -738,7 +743,7 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     for name, default in (("seaice_ocean_heat_flux", 2.0),
                           ("seaice_new_ice_thickness", 0.5),
                           ("seaice_initial_thickness", 1.0),
-                          ("seaice_prognostic", True),
+                          ("seaice_prognostic", _correct_mode.CORRECT_KEYS_DEFAULT),
                           ("haildt", 60.0), ("hailcast_opt", -1),
                           ("ocean_config", "")):
         assert names.pop() == name
@@ -1170,7 +1175,7 @@ def _pop_capability_campaign_defaults(actual: dict) -> bool:
         "ocean_analysis_source": "rtofs", "ocean_mld_climatology": "woa18",
         "omdt": 1.0, "ocean_z": (), "ocean_t": (), "ocean_s": (),
         "ocean_config": "", "hailcast_opt": -1, "haildt": 60.0,
-        "seaice_prognostic": True, "seaice_initial_thickness": 1.0,
+        "seaice_prognostic": _correct_mode.CORRECT_KEYS_DEFAULT, "seaice_initial_thickness": 1.0,
         "seaice_new_ice_thickness": 0.5, "seaice_ocean_heat_flux": 2.0,
         "lake_state_source": "auto", "lake_state_path": "",
         "lake_state_accept_licence": "",
@@ -1321,6 +1326,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("wdm7_version") == "wrf_481"
     # WRF 4.8.0 chem_prep dry density (C1).
     assert actual.pop("chem_prep_version") == "wrf_480"
+    # RRTM longwave's cold cloud (FQ19).
+    assert actual.pop("rrtm_lw_cold_cloud_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # AFWA's precipitation-type cloud top (FQ18).
     assert actual.pop("afwa_ptype_cloud_top_intent") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # rhs_ph's forced x pickup (FQ17).

@@ -82,10 +82,8 @@ def test_schemes_not_ported_are_refused_by_name():
     from woof.hex.mpas_ocean import vmix_v842 as vm
     vm.check_config(dict(oo.BASE_CONFIG))
     vm.check_config(dict(oo.BASE_CONFIG, config_use_standardGM=True))
-    for knob in ("config_use_tanh_visc", "config_use_tanh_diff"):
-        with pytest.raises(ConfigurationRefusal) as exc:
-            vm.check_config(dict(oo.BASE_CONFIG, **{knob: True}))
-        assert knob in str(exc.value)
+    for knob in ("config_use_tanh_visc", "config_use_tanh_diff"):  # ported (C3, test_mpas_ocean_vmix_tanh_parity)
+        vm.check_config(dict(oo.BASE_CONFIG, **{knob: True}))
     # CVMix is ported (tests/test_mpas_ocean_cvmix_parity.py) at RKIND 8 only
     from woof.hex.mpas_ocean import cvmix_v842
     vm.check_config(dict(oo.BASE_CONFIG, config_use_cvmix=True))

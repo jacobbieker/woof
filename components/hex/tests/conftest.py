@@ -304,7 +304,11 @@ def receipts_carried() -> bool:
 
     if not RECEIPTS.is_dir():
         return False
-    return any(entry.name != RECEIPT_POINTER for entry in RECEIPTS.iterdir())
+    # A receipt is a directory (evidence/<campaign>/...).  Loose files beside
+    # the pointer, such as the fork's option-matrix JSON records, are not
+    # receipts: counting them made a tree with none run every receipt test
+    # and fail on the first missing path.
+    return any(entry.is_dir() for entry in RECEIPTS.iterdir())
 
 
 RECEIPTS_ABSENT_REASON = (

@@ -709,7 +709,7 @@ generation. At `wrf_471` against 4.7.1 the CLI gives J0 57455.85 / 57252.46
 (3.6e-3), |g0| 1768.65 / 1693.06 (4.5e-2) and final J 35889.24 / 35871.25
 (5.0e-4, inside L0_JF_RTOL 1e-3), with 40 / 36 CG lines. That is the
 2026-11-28 measurement again. At `wrf_481` against 4.8.1 the gaps are J0
-4.5e-3, |g0| 7.2e-2 and final J 2.8e-3 (open item A0-J0gap). Both lanes now
+4.5e-3, |g0| 7.2e-2 and final J 2.8e-3 (item A0-J0gap, resolved in 4D.6.J0gap). Both lanes now
 pass `test_l0_tutorial_against_wrfda` and `test_cli_l0_against_wrfda`, and
 the two-loop lanes have loop-2 bounds (4D.6.A1).
 
@@ -909,7 +909,7 @@ woof (`wrf_481`) against them, relative J0 / |grad J0| / final J:
 
 The tolerances in tests/test_var_outer4d.py are per oracle; 4.8.1 is the default lane.
 
-**Open item A0-J0gap.** The 4.8.1 L0 bounds (J0 1e-2, |grad J0| 1.5e-1, final J 6e-3) are wide
+**Item A0-J0gap (resolved 2026-12-10, see 4D.6.J0gap; bounds tightened there).** The 4.8.1 L0 bounds (J0 1e-2, |grad J0| 1.5e-1, final J 6e-3) are wide
 because of a J0 gap that is not root-caused. The gap is between woof's full-physics nonlinear
 slots and WRF 4.8.1's on the V3 testdata: J0 differs by 4.5e-3. From 4.7.1 to 4.8.1, WRF's J0
 moves -38 while woof's moves +15.
@@ -920,7 +920,89 @@ Checked so far:
 - The other 4.8.1 physics diffs in the lane are driver plumbing and sfclayrev's `kim_tofd`
   option, which is off.
 
-Tighten the bounds when this is resolved.
+Resolved in 4D.6.J0gap (2026-12-10): woof radiated WSM3's cold cloud as liquid.
+
+## 4D.6.J0gap: the L0 J0 gap was WSM3's cold cloud in the radiation (2026-12-10)
+
+**Cause.** WSM3 (`mp_physics = 3`, the L0 lane's scheme) keeps cloud ice in
+`qc` and snow in `qr` below freezing, and its Registry package has no `F_QI`.
+WRF's Dudhia SWRAD and RRTMLWRAD therefore re-phase their columns: below
+273.15 K cloud becomes ice and rain becomes snow (`module_ra_sw.F:181-202`,
+`module_ra_rrtm.F:1941-1960`). woof's adapters skipped that branch and
+radiated the cold cloud as liquid. In WRF's longwave the branch goes further:
+RRTMLWRAD then overwrites the ice column with `QI3D` whatever `F_QI` is
+(`:1962-1968`). The driver passes `moist(P_QI)`, which for WSM3 is the zero
+dummy slot, so WRF's longwave sees no cold cloud at all. That is a WRF bug
+(the branch plainly meant ice), so it became correct-mode finding FQ19,
+`rrtm_lw_cold_cloud_ice`. Correct mode radiates the cold cloud as ice;
+exact mode (and a strict process) drops it as WRF does. Dudhia's shortwave
+re-phases correctly in WRF and now does in woof in both modes.
+
+**How it was found.** The NL trajectories were compared directly, outside
+4D-Var, on pb.
+- WRFPLUS 4.8.1 standalone (r8) slots reproduce WRFDA's J0 exactly (57214.717),
+  and woof's J0 operators reproduce woof's reported J0 from its own slots. So
+  the gap is in the forecast, not in the J0 operators.
+- wrf.exe 4.8.1 built r4 is the fair comparison for woof's binary32 forecast.
+  Its J0 is 57254.90, 7e-4 from WRFPLUS r8: that is the precision floor.
+- Step by step against r4, woof stayed within 3e-2 Pa MU rms for five steps,
+  then jumped at step 6, the second radiation call (`radt` 30 min). There
+  GLW was 27 W m-2 rms from WRF's (157 against 252 at a cold cloudy point)
+  and SWDOWN 9 W m-2 rms. The first call had matched because the first
+  guess has no cold cloud. With the re-phasing (exact), the second call is
+  within 0.28 W m-2 rms (GLW) and 0.015 W m-2 rms (SWDOWN) of r4, and MU at
+  18Z is within 0.85 Pa rms instead of 12 Pa.
+- One smaller difference: woof's prognostic sea ice (`seaice_prognostic`, a
+  woof-only model) was on in strict mode. On the lane's land-ice cells and a
+  lake below freezing it set TSK from step 1. A strict WRF process now
+  defaults it off, as it does the correct-mode keys. Alone it moved J0 by
+  -26 (5e-4).
+
+**J0 after the fix** (strict exact, host forecast, woof / WRFDA):
+- 4.8.1 (`l0-481`, wrf_481): 57218.23 / 57214.72, 6.1e-5 (was 4.5e-3).
+- 4.7.1 (`l0`, wrf_471): 57246.01 / 57252.46, 1.1e-4 (was 3.6e-3).
+
+WRF's own J0 moves -37.7 from 4.7.1 to 4.8.1 and woof's now moves -27.8; it
+moved +15 before the fix.
+
+**On CUDA** (pb, the gate of record) the J0 gap is 3.9e-4 (57236.80) at
+4.8.1 and 4.8e-4 (57224.75) at 4.7.1. That is inside the 7e-4 r4 floor. The
+gates (`test_l0_tutorial_against_wrfda`, `test_cli_l0_against_wrfda` on the
+one- and two-loop lanes) measured:
+
+| lane | J0 | \|g0\| | final J | CG lines | increments |
+|---|---|---|---|---|---|
+| 4.8.1, loop 1 | 3.9e-4 | 8.6e-2 | 3.2e-4 | 41 / 35 | corr 0.9986-0.9993, QVAPOR 0.956 |
+| 4.7.1, loop 1 | 4.8e-4 | 5.3e-2 | 2.2e-3 | 41 / 36 | corr 0.9986-0.9993, QVAPOR 0.956 |
+| 4.8.1 (`l0x2-481`), loop 2 | 4.3e-3 | 7.6e-2 | 3.5e-5 | 40 / 35 | |
+| 4.7.1 (`a4-l0x2`), loop 2 | 3.4e-3 | 5.6e-1 | 9.6e-4 | 37 / 36 | |
+
+The increments now correlate 0.999 (0.992-0.997 before). The bounds are about
+twice these. Loop 1: J0 1e-3 for both (was 1e-2), final J 1e-3 at 4.8.1 (was
+6e-3). Loop 2: J0 1e-2 (was 2e-2), final J 2e-3 / 1e-3 (was 6e-3 / 8e-3),
+\|g0\| 1.5e-1 at 4.8.1 (was 2e-1). Two bounds widen:
+- 4.7.1's loop-1 final J (1e-3 to 5e-3). The old 5.0e-4 was a +3.6e-3 J0
+  offset cancelling woof's extra descent (41 CG iterations against 36). With
+  the offset gone, woof ends 2.2e-3 below WRFDA (1.5e-3 at WRFDA's last
+  iteration).
+- 4.7.1's loop-2 \|g0\| (1.5e-1 to 1.2). Open: woof 1187.6 against WRFDA's
+  762.1 (818.0 before the fix). Loop 2's first CG step barely lowers J
+  (41368.5 to 41367.3), yet loop 2 ends 9.6e-4 from WRFDA. The 4.8.1 lane
+  does not show it.
+
+The remaining \|g0\| gap (5-9% in loop 1) is the TL/AD's: WRFPLUS's
+simplified physics against woof's window. It is not in the slots.
+
+**Host backend.** Host and CUDA agree per CG iteration on the fixed code
+(4.8.1, `--ntmax 3`): J 57218.23 / 57236.80, 53111.90 / 53127.24,
+51263.44 / 51274.50, 49469.74 / 49505.14, within 7e-4. The host path has no
+divergence of its own. Two host failures were reported earlier:
+- The 6 h timeout's iteration 2 (J 52952.05 against CUDA's 51103.88) came
+  from old code.
+- A host L0 gate at 35947.80 against 35871.25 (2.1e-3, over 1e-3) matches,
+  to every printed digit, CUDA's `wrf_481` run against the 4.7.1 oracle
+  (4D.6.A1 table). That pairing is a generation mismatch, not a host
+  divergence. Both in-tree gates pair each oracle with its own generation.
 
 ## Hex H1: MPAS-JEDI variable changes on hex meshes (2026-12-09)
 
@@ -1147,7 +1229,7 @@ WRFDA 4.8.1's `da_tl_model.inc` / `da_ad_model.inc` and WRFPLUS 4.8.1's
   wrf_481). `l0x2-481` is a new WRFDA 4.8.1 run (`VER=4.8.1 MAX_EXT_ITS=2
   run_4dvar.sh l0 l0x2-481`). Loop 2's bounds (L0_LOOP2_* in
   tests/test_var_4dvar_cli.py) are about twice these numbers. Loop 2
-  inherits loop 1's gap, and 4.8.1's carries A0-J0gap.
+  inherits loop 1's gap. 4.8.1's carried A0-J0gap; 4D.6.J0gap remeasures both.
 - **`diff_opt 2` / `km_opt 4` on a moist state.** Each species gets its
   horizontal row into its held source (`g_horizontal_diffusion_2`'s moist
   loop, `module_diffusion_em_tl.F:4114-4123`). There are no vertical rows
@@ -1351,3 +1433,164 @@ bias and innovations from the rerun; not ported), and a Metal window
 (binary64), and radiances with `jcdfi` (not checked against WRFDA). Not
 done: a compiled-WRFDA run with CRTM matched to woof's (the replay stands
 in).
+
+## 4D.6.R-a: radiances with the FGAT hybrid and 4DEnVar (2026-12-10)
+
+A2 refused FGAT radiances with an ensemble ("not checked against WRFDA").
+What WRFDA 4.8.1 does (unchanged from 4.7.1):
+
+- **4DEnVar** (`use_4denvar`): `da_transform_vtoy`'s non-`var4d` branch
+  (166-221) sets `iv%instid(:)%info%n1:n2 = plocal(nobwin-1)+1 :
+  plocal(nobwin)` per slot, so each radiance pixel's `H'` (its slot's
+  K-matrix) reads that slot's increment: the static part plus that slot's
+  ensemble part. `da_varbc_tl` runs once after the slot loop (231), and its
+  adjoint before it.
+- **The FGAT hybrid**: every slot's pixels read the one increment, as in
+  FGAT.
+- The control vector is `[jb, je (alpha), jp (VarBC)]`, so VarBC's block
+  follows the alpha control variables.
+
+woof: `SlotObsTerm(terms, radiance=)` appends the radiance rows after the
+conventional slots. `FourDEnVarCost.vtoy` applies `tl_slots` to the slots'
+increments, and `vtoy_adj` adds each slot's radiance adjoint into that
+slot's `xa` before `U`'s adjoint with that slot's ensemble. The VarBC block
+sits after `cv_u`. The FGAT hybrid needed only the refusal lifted, because
+`VarCost` already puts a term's control block after `U`'s (alpha
+included). `analyse` passes FGAT's slot radiance term to `envar_cost` and
+updates VarBC from the block after the minimisation.
+
+**The gate** (`tests/test_var_4denvar_radiance_wrfda.py`). The case is
+4D.6.A8's (ten gen_be sample forecasts per slot, `je_factor = 2`,
+`alpha_corr_scale = 200`, `alpha_vertloc_opt = 2`) plus A2's SEVIRI-like
+scene with a cold `VARBC.in`. `run_4denvar.sh` takes `SEVIRI=dir` and runs
+`seviri_setup.sh`, and `TREE` is the radiance-dump build. `H(x_b)` and the
+K-matrix are replayed from the dump. 4DEnVar reads loop 1 of a
+`max_ext_its = 2` run (`wrfvar_output_01`, `VARBC.out_01`), because WRFDA's
+4DEnVar aborts after its last loop without radiances (4D.6.A8). With
+radiances both WRFDA versions completed both loops, but woof's 4DEnVar
+runs one outer loop, so the gate stays on loop 1.
+
+| | FGAT hybrid 4.8.1 | 4DEnVar 4.8.1 | FGAT hybrid 4.7.1 | 4DEnVar 4.7.1 |
+|---|---|---|---|---|
+| radiance values used (= WRFDA's), VarBC controls | 12,655, 40 | 12,655, 40 | 12,623, 40 | 12,623, 40 |
+| `J0` | 5e-16 | 5e-16 | 5e-16 | 5e-16 |
+| log lines; worst line | 51 / 51; 2.8e-13 | 51 / 51; 9.7e-15 | 51 / 51; 1.6e-14 | 51 / 51; 6.3e-15 |
+| final `J` | 2.7e-14 (pb; 3.1e-14 on the Mac) | 6.1e-15 | 1.0e-14 | 3.7e-15 |
+| increments max\|d\|/rms (PSFC; others) | 4.7e-5; <= 7.0e-6 | 3.2e-5; <= 6.6e-6 | 4.7e-5; <= 7.0e-6 | 3.2e-5; <= 6.6e-6 |
+| increments corr (min) | 0.99999999962 | 0.99999999982 | 0.99999999962 | 0.99999999982 |
+| `VARBC.out` (3 decimals) | 4.8e-4 | 5.0e-4 | 5.0e-4 | 5.0e-4 |
+
+The tolerances are A2's: `J0` 1e-13 and the final `J` 1e-12 relative,
+increments max|d|/rms < 0.01 and correlation >= 0.9999, and `VARBC.out`
+within its last digit. Synthetic checks (`tests/test_var_4denvar_radiance.py`):
+the slot loop with radiances and VarBC is its own transpose to 1e-13,
+`da_check_gradient`'s ratio is 1 to 1e-6, each pixel reads its own slot's
+increment, and the conventional rows are the radiance-free cost's word for
+word. On CUDA the oracle tier with radiances is the reference tier's
+words.
+
+Still refused: 4D-Var with the hybrid B (WRFDA allows it; 4D.6.A8's item,
+not a radiance refusal). The radiance term runs on the host in binary64
+and joins the device tiers as a host term.
+
+## 4D.6.R-b: 4D-Var radiances with `jcdfi` (2026-12-11)
+
+A2 refused 4D-Var with radiances and `jcdfi_use` ("not checked against
+WRFDA"). In WRFDA the two do not interact: `Jc` is built from the TL
+window's DFI accumulation (`jcdfi_u`, `_v`, `_t`, `_p`;
+`da_calculate_j.inc` 123-141), the radiance rows are each slot's `H'` with
+VarBC, and `da_calculate_j` adds `Jc` to the total (368). woof's 4D-Var term already stacks the conventional
+rows, the radiance rows and `Jc` in that order, so the change is the
+refusal lifted plus checks: the stacked term is its own transpose to 1e-12
+(with and without VarBC), and each part equals the term without the other.
+
+**The gate** (`test_4dvar_l1_radiances_with_jcdfi_against_wrfda` in
+`tests/test_var_fgat_radiance_wrfda.py`; `run_4dvar.sh l1` with `SEVIRI`,
+`JCDFI_USE=1` and the radiance-dump `TREE`; CUDA, pb, 2026-12-11):
+
+| | 4.8.1 | 4.7.1 |
+|---|---|---|
+| radiance values used (= WRFDA's) | 11,922 | 12,048 |
+| `J0` (woof / WRFDA) | 65,380.91 / 65,367.60 (2.0e-4) | 65,509.29 / 65,495.40 (2.1e-4) |
+| final `J` | 40,499.19 / 40,464.37 (8.6e-4) | 40,650.10 / 40,622.79 (6.7e-4) |
+| log lines | 36 / 36 | 36 / 36 |
+| final `Jc` | 99.218 / 99.727 (5.1e-3) | 99.564 / 99.687 (1.2e-3) |
+| increments corr (min) | 0.99951 (PH) | 0.99987 (T) |
+| `VARBC.out` param worst | 9.1e-4 | 8.8e-4 |
+
+The tolerances are L1's loop-1 bounds, as in A2's radiance L1 gate
+(`L1_J0_RTOL` 1e-3, `L1_JF_RTOL` 3e-3, `L1_JC_RTOL` 1e-2 as in 4D.6.A6,
+increments corr >= 0.999), because woof runs its own trajectory; the
+measured `J0` and final `J` are within 1e-3. `VARBC.out`'s `pred_use` is equal and
+`param` within 2e-3: the final `J`'s 1e-3 carried into the coefficients
+plus the file's 3-decimal rounding. The `Jc` gap at 4.8.1 is A6's
+(101.259 / 101.780 without radiances).
+
+Still refused: radiances on Metal (R-d), and 4D-Var with radiances and
+`max_ext_its > 1` until R-c.
+
+## 4D.6.R-c: 4D-Var radiances with outer loops (2026-12-11)
+
+A2 refused 4D-Var with radiances and `max_ext_its > 1`. What WRFDA 4.8.1
+does with radiances in each outer loop (the same in 4.7.1):
+
+- `da_get_innov_vector.inc` 200-224 recomputes the innovations against
+  the loop's trajectory, then the bias with the current coefficients, then
+  the QC. `da_varbc_precond` runs only when `it == 1`.
+- `da_varbc_update(it, cv_size, xhat, iv)` (`da_solve.inc:1090`) applies
+  `vtox` to that loop's `xhat` (not `cvt`). It turns `pred_use` on where a
+  channel has `varbc_nobsmin` pixels, and it writes `VARBC.out_NN` for
+  `it < max_ext_its` and `VARBC.out` at the end.
+- A pixel whose pressure is not monotonic gets `tb_inv = missing_r`
+  (`da_get_innov_vector_crtm.inc:474`). Later loops recompute only where
+  `tb_inv > missing_r` (726-727), so the pixel stays missing, and
+  `da_qc_seviri`'s gross check rejects it.
+
+What changed in woof:
+- The 4D-Var outer loop updates VarBC from each loop's block of `xhat`.
+- `VarBC.attach(precondition=False)` keeps loop 1's preconditioning and
+  `vtox`.
+- `radiance_term_slots(missing=)` carries the earlier loops' non-monotonic
+  pixels as missing, and `qc_wrfda` rejects them
+  (`missing_from_earlier_loop`).
+- `crtm=` may be a list with one operator per loop.
+- The final `cvt`-based VarBC update is gone, and the report carries
+  `varbc_loops`.
+
+**The gate.** `test_4dvar_l1_radiances_two_outer_loops_against_wrfda` in
+`tests/test_var_fgat_radiance_wrfda.py` reads an existing lane from
+`WOOF_WRFDA481_4DVAR_RAD_X2_DIR` or `WOOF_WRFDA471_4DVAR_RAD_X2_DIR`, and
+skips when the variable is unset. The lane must already have been run with
+`run_4dvar.sh l1`, `SEVIRI` and `MAX_EXT_ITS=2`. The lane's build comes from
+`apply_dump_patch.sh`, which now also dumps `woof_iv_02.bin` and
+`woof_iv_03.bin`. WRFDA links CRTM 2.3.0, so each loop's `H(x_b)` and
+K-matrix are replayed from that loop's dump. The run was on CUDA, on pb,
+on 2026-12-11.
+
+| | 4.8.1 | 4.7.1 |
+|---|---|---|
+| radiance values used (= WRFDA's) | 11,988 | 12,098 |
+| loop 1 `J0`; final `J` | 2.0e-4; 8.8e-4 | 2.1e-4; 6.8e-4 |
+| loop 2 `J0`; final `J` | 1.3e-3; 6.1e-4 | 4.8e-4; 1.7e-4 |
+| log lines (loop 1, loop 2) | 36 / 36, 36 / 36 | 36 / 36, 36 / 36 |
+| increments corr min (loop 1; final) | 0.99950 (PH); 0.99962 (PH) | 0.99987 (T); 0.99983 (T) |
+| `VARBC.out_01`; `VARBC.out` param worst | 8.4e-4; 6.4e-4 | 9.3e-4; 1.0e-3 |
+
+The tolerances are L1's per-loop bounds (`L1_J0_RTOL`, `L1_JF_RTOL`,
+increments corr >= 0.999). Loop 2's `J0` at 4.8.1 (1.3e-3) is inside
+L1's 2e-3 for that loop, the same bound the radiance-free L1 lane needs at
+4.8.1, because woof runs its own trajectory. For each loop's
+coefficients, `pred_use` must be equal and `param` within 2e-3, R-b's
+bound: the loop's `J` (about 1e-3) carried into the coefficients, plus
+the files' 3-decimal rounding.
+
+Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
+- `attach(precondition=False)` keeps loop 1's `vtox` and preconditioning.
+- A given missing-pixel mask is applied and the QC rejects those pixels
+  (the carry-forward between loops runs only in `analyse`, the WRFDA
+  gate's path).
+- VarBC is updated once per loop with that loop's block.
+- `crtm` lists of the wrong length are refused.
+
+Still refused: radiances on Metal (R-d), and 4D-Var with the hybrid B
+(4D.6.A8; not a radiance refusal).

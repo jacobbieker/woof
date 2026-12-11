@@ -2070,7 +2070,13 @@ class RunConfig:
     haildt: float = 60.0
 
     # Prognostic zero-layer ice defaults on in domains containing ocean ice.
-    seaice_prognostic: bool = True
+    # A strict WRF process (GPUWM_WRF_EXACT=1) defaults it off, as the
+    # correct-mode keys and noahmp_snow_tinit do: WRF has no such model, and
+    # with it on the slab's land-ice cells and cold open water (a lake below
+    # freezing) took woof's ice model's skin temperature and fluxes from the
+    # first step (found on the 4D-Var L0 lane against WRF 4.8.1, where it
+    # moved J0 by 5e-4; docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
+    seaice_prognostic: bool = _correct_mode.CORRECT_KEYS_DEFAULT
     seaice_initial_thickness: float = 1.0  # declared prior, not an analysis
     seaice_new_ice_thickness: float = 0.5
     seaice_ocean_heat_flux: float = 2.0  # W m-2, positive ocean to ice
@@ -3046,6 +3052,18 @@ class RunConfig:
     #: releases' moist-theta t_phy.  Appended last, keyword-only; absent
     #: from the restart identity at ``wrf_471`` and where nothing reads it.
     chem_prep_version: str = _config_field(default="wrf_480", kw_only=True)
+
+    # Correction of a WRF quirk (4D-Var J0 gap, 2026-12-10), appended.
+    # RRTMLWRAD (ra_lw_physics = 1) moves a scheme's cold cloud out of QC
+    # when the scheme has no F_QI (WSM3, Eta Ferrier) meaning to radiate it
+    # as ice, then overwrites the ice column with QI3D unconditionally
+    # (module_ra_rrtm.F:1941-1968); the driver's QI3D is the zero dummy
+    # moist slot, so the longwave sees no cold cloud at all.  True keeps it
+    # as the ice the branch meant (as Dudhia's SWRAD does); False is WRF's
+    # arithmetic.  Read only where ra_lw_physics = 1.  Correct-mode finding
+    # FQ19: on by default, off in physics.mode = 'exact'.
+    rrtm_lw_cold_cloud_ice: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -10763,9 +10781,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("rhs_ph_specified_x_fourth must be true or false")
     if type(cfg.afwa_ptype_cloud_top_intent) is not bool:
         raise ConfigurationRefused("afwa_ptype_cloud_top_intent must be true or false")
+    if type(cfg.rrtm_lw_cold_cloud_ice) is not bool:
+        raise ConfigurationRefused("rrtm_lw_cold_cloud_ice must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ18)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ19)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

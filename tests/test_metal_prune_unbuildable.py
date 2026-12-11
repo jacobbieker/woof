@@ -12,6 +12,12 @@ from pathlib import Path
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def _libclang():
+    """The translator's typed front end is the gpu-mlx extra's libclang; a CPU-only environment lacks it."""
+    pytest.importorskip("clang.cindex")
+
+
 _SOURCE = r'''
 __device__ double unused_sinh(double x) { return ::sinh(x); }
 __device__ double calls_unused(double x) { return unused_sinh(x) + 1.0; }

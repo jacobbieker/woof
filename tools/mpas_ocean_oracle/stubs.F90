@@ -13,8 +13,10 @@
 !
 ! The operator modules (mpas_vector/matrix/tensor_operations) are USEd by the
 ! hmix modules only for the tensor forms (config_use_mom_del2_tensor,
-! config_use_mom_del4_tensor), which these oracles do not drive: their
-! stand-ins stop by name if called.
+! config_use_mom_del4_tensor). tools/mpas_ocean_oracle/build.sh defines
+! MPAS_OCEAN_OPERATORS_VERBATIM and compiles their routines verbatim instead
+! (mpas_ocn_vel_hmix_operators_cut.F); for every other build that compiles
+! this file their stand-ins stop by name if called.
 
 module mpas_log
   ! ocn_vel_pressure_grad_init logs the pressure-gradient type: an
@@ -99,7 +101,7 @@ module mpas_pool_routines
             mpas_pool_iterator_type, MPAS_POOL_FIELD, mpas_pool_begin_iteration, mpas_pool_get_next_member, &
             mpas_pool_get_package, mpas_pool_shift_time_levels, mpas_pool_initialize_time_levels, &
             mpas_pool_get_field_info, mpas_pool_field_info_type, &
-            field4DReal, field5DReal, field2DInteger, field3DInteger, &
+            field4DReal, field5DReal, field1DInteger, field2DInteger, field3DInteger, &
             mpas_pool_create_pool, mpas_pool_clone_pool, mpas_pool_add_subpool, mpas_pool_remove_subpool, &
             mpas_pool_destroy_pool, mpas_pool_link_pools
 
@@ -135,6 +137,13 @@ module mpas_pool_routines
   type field5DReal
     real(kind=RKIND), dimension(:,:,:,:,:), pointer :: array => null()
   end type field5DReal
+
+  ! a 1-D integer field: a mask the init mode's rx1 smoothing exchanges, or
+  ! a scratch field the driver sizes (dimSizes)
+  type field1DInteger
+    integer, dimension(:), pointer :: array => null()
+    integer, dimension(1) :: dimSizes = 0
+  end type field1DInteger
 
   type field2DInteger
     integer, dimension(:,:), pointer :: array => null()
@@ -174,6 +183,7 @@ module mpas_pool_routines
     integer, dimension(:,:,:), pointer :: i3 => null()
     type(field4DReal), pointer :: f4 => null()
     type(field5DReal), pointer :: f5 => null()
+    type(field1DInteger), pointer :: fi1 => null()
     type(field2DInteger), pointer :: fi2 => null()
     type(field3DInteger), pointer :: fi3 => null()
     ! a field whose package is off: mpas_pool_get_field_info's isActive
@@ -213,7 +223,7 @@ module mpas_pool_routines
 
   interface mpas_pool_get_field
     module procedure get_field_1d, get_field_2d, get_field_3d, get_field_4d, get_field_5d, &
-                     get_field_2di, get_field_3di
+                     get_field_1di, get_field_2di, get_field_3di
   end interface mpas_pool_get_field
 
   interface stub_pool_put_field
@@ -221,11 +231,11 @@ module mpas_pool_routines
   end interface stub_pool_put_field
 
   interface mpas_allocate_scratch_field
-    module procedure allocate_scratch_1d, allocate_scratch_2d, allocate_scratch_3d
+    module procedure allocate_scratch_1d, allocate_scratch_2d, allocate_scratch_3d, allocate_scratch_1di
   end interface mpas_allocate_scratch_field
 
   interface mpas_deallocate_scratch_field
-    module procedure deallocate_scratch_1d, deallocate_scratch_2d, deallocate_scratch_3d
+    module procedure deallocate_scratch_1d, deallocate_scratch_2d, deallocate_scratch_3d, deallocate_scratch_1di
   end interface mpas_deallocate_scratch_field
 
   interface stub_pool_put_array
@@ -421,11 +431,12 @@ contains
     a => pool % e(find(pool, name)) % i0
   end subroutine get_i0
 
-  subroutine get_r0(pool, name, a)
+  subroutine get_r0(pool, name, a, timeLevel)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
     real(kind=RKIND), pointer :: a
-    a => pool % e(find(pool, name)) % r0
+    integer, intent(in), optional :: timeLevel
+    a => pool % e(find(pool, level_name(name, timeLevel))) % r0
   end subroutine get_r0
 
   subroutine get_r1(pool, name, a, timeLevel)
@@ -467,11 +478,16 @@ contains
     if (.not. associated(a) .and. associated(pool % e(i) % f3)) a => pool % e(i) % f3 % array
   end subroutine get_r3
 
-  subroutine get_i1(pool, name, a)
+  subroutine get_i1(pool, name, a, timeLevel)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
     integer, dimension(:), pointer :: a
-    a => pool % e(find(pool, name)) % i1
+    integer, intent(in), optional :: timeLevel
+    integer :: i
+    i = find(pool, level_name(name, timeLevel))
+    a => pool % e(i) % i1
+    ! an integer scratch field: the field's array
+    if (.not. associated(a) .and. associated(pool % e(i) % fi1)) a => pool % e(i) % fi1 % array
   end subroutine get_i1
 
   subroutine get_i2(pool, name, a)
@@ -826,6 +842,23 @@ contains
     f => p % e(i) % f5
   end subroutine get_field_5d
 
+  subroutine get_field_1di(pool, name, f, timeLevel)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    type(field1DInteger), pointer :: f
+    integer, intent(in), optional :: timeLevel
+    type(MPAS_pool_type), pointer :: p
+    integer :: i
+    p => pool_target(pool)
+    i = find(pool, level_name(name, timeLevel))
+    if (.not. associated(p % e(i) % fi1)) then
+      allocate(p % e(i) % fi1)
+      p % e(i) % fi1 % array => p % e(i) % i1
+      if (associated(p % e(i) % i1)) p % e(i) % fi1 % dimSizes = shape(p % e(i) % i1)
+    end if
+    f => p % e(i) % fi1
+  end subroutine get_field_1di
+
   subroutine get_field_2di(pool, name, f, timeLevel)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
@@ -917,6 +950,20 @@ contains
     f % array = huge(1.0_RKIND)
   end subroutine allocate_scratch_3d
 
+  ! an integer scratch field: filled with huge(0), as the real ones are
+  subroutine allocate_scratch_1di(f, single_block_in, init_array_in)
+    type(field1DInteger), pointer :: f
+    logical, intent(in), optional :: single_block_in, init_array_in
+    allocate(f % array(f % dimSizes(1)))
+    f % array = huge(0)
+  end subroutine allocate_scratch_1di
+
+  subroutine deallocate_scratch_1di(f, single_block_in)
+    type(field1DInteger), pointer :: f
+    logical, intent(in), optional :: single_block_in
+    if (associated(f % array)) deallocate(f % array)
+  end subroutine deallocate_scratch_1di
+
   ! A field freed twice (ocn_diagnostic_solve frees its two vertex vorticity
   ! fields again at its end) is freed once, as MPAS's own routine does.
   subroutine deallocate_scratch_1d(f, single_block_in)
@@ -977,6 +1024,11 @@ module mpas_derived_types
     type(block_type), pointer :: prev => null()
   end type block_type
 
+  ! the init mode's validation routines declare one; nothing reads it
+  type mpas_io_context_type
+    integer :: unused = 0
+  end type mpas_io_context_type
+
   type domain_type
     type(block_type), pointer :: blocklist => null()
     type(MPAS_pool_type), pointer :: configs => null()
@@ -1000,7 +1052,7 @@ module mpas_dmpar
   use mpas_derived_types
   implicit none
   private
-  public :: mpas_dmpar_min_real, mpas_dmpar_sum_real, mpas_dmpar_exch_group_create, mpas_dmpar_exch_group_add_field, &
+  public :: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_sum_real, mpas_dmpar_exch_group_create, mpas_dmpar_exch_group_add_field, &
             mpas_dmpar_exch_group_reuse_halo_exch, mpas_dmpar_exch_group_full_halo_exch, &
             mpas_dmpar_exch_group_destroy, mpas_dmpar_field_halo_exch, mpas_dmpar_exch_halo_field, &
             mpas_dmpar_exch_group_build_reusable_buffers, MPAS_DMPAR_NOERR
@@ -1008,7 +1060,7 @@ module mpas_dmpar
   integer, parameter :: MPAS_DMPAR_NOERR = 0
 
   interface mpas_dmpar_exch_halo_field
-    module procedure exch_halo_field1d, exch_halo_field2d, exch_halo_field3d
+    module procedure exch_halo_field1d, exch_halo_field2d, exch_halo_field3d, exch_halo_field1di
   end interface mpas_dmpar_exch_halo_field
 
 contains
@@ -1024,6 +1076,11 @@ contains
     type(field1DReal), pointer :: field
     integer, dimension(:), intent(in), optional :: haloLayersIn
   end subroutine exch_halo_field1d
+
+  subroutine exch_halo_field1di(field, haloLayersIn)
+    type(field1DInteger), pointer :: field
+    integer, dimension(:), intent(in), optional :: haloLayersIn
+  end subroutine exch_halo_field1di
 
   subroutine exch_halo_field2d(field, haloLayersIn)
     type(field2DReal), pointer :: field
@@ -1091,6 +1148,13 @@ contains
     outValue = inValue
   end subroutine mpas_dmpar_min_real
 
+  subroutine mpas_dmpar_max_real(dminfo, inValue, outValue)
+    type(dm_info), intent(in) :: dminfo
+    real(kind=RKIND), intent(in) :: inValue
+    real(kind=RKIND), intent(out) :: outValue
+    outValue = inValue
+  end subroutine mpas_dmpar_max_real
+
   subroutine mpas_dmpar_sum_real(dminfo, inValue, outValue)
     type(dm_info), intent(in) :: dminfo
     real(kind=RKIND), intent(in) :: inValue
@@ -1101,9 +1165,14 @@ contains
 end module mpas_dmpar
 
 module mpas_timer
+  ! MPAS's mpas_timer USEs mpas_dmpar without a private statement, so a
+  ! module that USEs mpas_timer sees the reductions and the halo exchange
+  ! (the init mode's vertical grids call them that way)
+  use mpas_dmpar, only: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_exch_halo_field
   implicit none
   private
   public :: mpas_timer_start, mpas_timer_stop
+  public :: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_exch_halo_field
 
 contains
 
@@ -1133,6 +1202,7 @@ contains
 end module mpas_threading
 
 
+#ifndef MPAS_OCEAN_OPERATORS_VERBATIM
 module mpas_vector_operations
   use mpas_kind_types
   use mpas_pool_routines
@@ -1217,6 +1287,7 @@ contains
   end subroutine mpas_divergence_of_tensor_R3Cell
 
 end module mpas_tensor_operations
+#endif
 
 module mpas_timekeeping
   ! The time manager the forward-mode oracle reaches, on whole seconds: a time

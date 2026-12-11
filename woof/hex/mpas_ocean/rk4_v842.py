@@ -66,7 +66,7 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ice import rkind
 
 from . import diagnostics_v842, forcing_v842, gm_v842, land_ice_v842, split_step_v842, tend_tracer_v842, tend_v842
-from . import vert_transport_v842, vmix_v842
+from . import pgrad_hmix_v842, vert_transport_v842, vmix_v842
 from . import freq_filtered_thickness_v842 as fft
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
@@ -111,6 +111,13 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
                                    reason="rk4_step integrates config_time_integrator = 'RK4' only",
                                    declaration="config_time_integrator = 'RK4'")
     vmix_v842.check_config(configs, precision)
+    if configs.get("config_use_debugTracers", False):
+        # tend_tracer and vmix_implicit carry the debug tracers; this step's pools the active tracers only
+        raise ConfigurationRefusal(knob="config_use_debugTracers", value=True,
+                                   reason="the time step carries the active tracers only (the debug tracers' "
+                                          "tendency and vertical mixing are ported, their time levels are not)",
+                                   declaration="config_use_debugTracers = .false.")
+    pgrad_hmix_v842.refuse_tensor_without_vectors(configs, mesh)
     if configs.get("mesh:on_a_sphere", False) and precision == "r8" and not rkind.trig64():
         raise ConfigurationRefusal(
             knob="on_a_sphere", value=True, reason=rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),

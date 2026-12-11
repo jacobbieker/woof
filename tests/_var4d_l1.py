@@ -255,7 +255,14 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
         import _var_seviri_replay as sv
         from woof.da.var.oracle import read_dump
 
-        extra = dict(radiances=sv.records(lane), crtm=sv.ReplayCRTM(read_dump(lane / "woof_iv.bin")),
+        # each outer loop's H(x_b) and K-matrix: woof_iv.bin (loop 1), woof_iv_02.bin .. (a build
+        # that dumps every loop; 4D.6.R-c)
+        dumps = [lane / "woof_iv.bin"] + [lane / f"woof_iv_{it:02d}.bin" for it in range(2, max_ext_its + 1)]
+        missing = [p.name for p in dumps if not p.is_file()]
+        if missing:
+            raise SystemExit(f"{lane}: no {missing} (run the lane on a build that dumps every outer loop)")
+        ops = [sv.ReplayCRTM(read_dump(p)) for p in dumps]
+        extra = dict(radiances=sv.records(lane), crtm=ops if max_ext_its > 1 else ops[0],
                      radiance_qc=sv.qc_settings(lane), varbc=sv.varbc_from_lane(lane), report_fit=False)
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots1,
                 lightning=lightning,
@@ -270,7 +277,10 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
            "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs, "lightning": r.lightning,
            "woof_final": [[x.j_final, x.g_final] for x in r.cg], "wrfda_final": final_lines(log),
            "woof_jc": [x.jc_final for x in r.cg], "wrfda_jc": jc_lines(log),
-           "radiance_used": (r.radiance or {}).get("used")}
+           "radiance_used": (r.radiance or {}).get("used"),
+           "varbc": ({k: [(c.channel, c.pred_use.tolist(), c.param.tolist()) for c in inst.channels if c.npred > 0]
+                      for k, inst in extra["varbc"].instruments.items()} if extra.get("varbc") else None),
+           "varbc_loops": (r.radiance or {}).get("varbc_loops")}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():

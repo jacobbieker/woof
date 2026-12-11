@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ18
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ19
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -167,6 +167,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "already saturated), where WRF's .and./.eqv. precedence re-takes it at every level that is not a "
         "saturated continuation",
         active=lambda get: int(get("afwa_ptype_opt") or 0) == 1),
+    QuirkCorrection(
+        "rrtm_lw_cold_cloud_ice", "wrf", False, True, "ra_lw_physics = 1",
+        "RRTM longwave radiates a scheme's cold cloud (WSM3, Eta Ferrier: no F_QI) as the ice its re-phasing "
+        "branch meant, where WRF overwrites that ice with the zero dummy QI3D and radiates no cold cloud",
+        active=lambda get: int(get("ra_physics") if int(get("ra_lw_physics")) == -1
+                               else get("ra_lw_physics")) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -190,6 +196,25 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_kpp_surface_flux_time_level", "mpas_ocean", "level1", "current", "config_use_cvmix_kpp",
         "KPP's non-local surface fluxes read the active tracers at the current time level, not at time "
         "level 1 (finding FQ14)"),
+    QuirkCorrection(
+        "woof_exponential_decay", "mpas_ocean", "v842", "rate", "config_use_<group>_exponential_decay",
+        "the exponential decay tendency is -h * tracer * rate, not -h * tracer * exp(-rate)"),
+    QuirkCorrection(
+        "woof_ideal_age_mask", "mpas_ocean", "v842", "surface", "config_use_<group>_idealAge_forcing",
+        "the ideal-age mask resets the top layer only (the Registry's surface mask), not every level"),
+    QuirkCorrection(
+        "woof_del4_tensor_viscosity", "mpas_ocean", "v842", "corrected", "config_use_mom_del4_tensor",
+        "the del4 tensor form leaves viscosity (m^2/s) to the Laplacian forms, as the plain del4 does, instead "
+        "of adding its biharmonic coefficient (m^4/s) at every level, land levels included"),
+    QuirkCorrection(
+        "woof_land_ice_hj_transfer_velocity", "mpas_ocean", "v842", "friction_velocity",
+        "config_land_ice_flux_formulation = 'HollandJenkins'",
+        "the Holland and Jenkins transfer velocities are u*/(Gamma_turb + Gamma_mole) (m/s), as Holland and "
+        "Jenkins (1999) (14), not v8.4.2's dimensionless 1/(Gamma_turb + Gamma_mole)"),
+    QuirkCorrection(
+        "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
+        "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
+        "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",

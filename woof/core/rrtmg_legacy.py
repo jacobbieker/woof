@@ -674,6 +674,50 @@ _LEGACY_NO_ICE_MICROPHYSICS = frozenset((0, 1, 3))
 
 _LEGACY_SNOW_ONLY_MICROPHYSICS = frozenset((95,))
 
+#: ``warm_rain`` (module_physics_init.F mp_init): set for Kessler only.
+_WARM_RAIN_MICROPHYSICS = frozenset((1,))
+
+
+def legacy_cold_rephase(mp_physics: int) -> bool:
+    """Do WRF's Dudhia SWRAD and RRTMLWRAD re-phase cold condensate?
+
+    Both copy the Registry moisture into 1-D columns and, where the scheme
+    has no ``F_QI`` and ``warm_rain`` is false, read cloud below 273.15 K
+    as ice and precipitation as snow (module_ra_sw.F:181-202,
+    module_ra_rrtm.F:1941-1960): WSM3 (mp=3), whose qc and qr hold ice and
+    snow below freezing, and Eta Ferrier (mp=95).  Not the passive scheme
+    (mp=0, ``moist:qv``): WRF has no cloud water to re-phase there, and
+    woof's harnesses that run mp=0 with condensate keep their ice.
+    """
+
+    selector = int(mp_physics)
+    return (selector != 0 and not legacy_cloud_fraction_flags(selector)[0]
+            and selector not in _WARM_RAIN_MICROPHYSICS)
+
+
+def rephase_cold_condensate(temperature, qc, qr, qi, qs, *, f_qs: bool,
+                            ice_from_cloud: bool = True):
+    """The radiation columns' cold re-phasing, on new arrays.
+
+    Below 273.15 K (``T1D(K) .lt. 273.15``, REAL) cloud water and rain are
+    zeroed, rain becomes snow unless the scheme carries its own (``F_QS``),
+    and cloud becomes ice when ``ice_from_cloud``.  Dudhia's SWRAD keeps
+    that ice.  RRTMLWRAD then overwrites the ice column with ``QI3D``
+    whenever the argument is present (module_ra_rrtm.F:1962-1968, not gated
+    on ``F_QI``), and the driver always passes ``moist(P_QI)``: for a
+    scheme without ice that is the zero dummy slot, so WRF's longwave sees
+    cold cloud as no condensate at all.  ``ice_from_cloud=False`` is that
+    arithmetic (``qi`` kept: woof's ice field, zero for these schemes).
+    """
+
+    import cupy as cp
+
+    cold = temperature < cp.float32(273.15)
+    zero = cp.float32(0.0)
+    ice = cp.where(cold, qc, qi) if ice_from_cloud else qi
+    snow = qs if f_qs else cp.where(cold, qr, qs)
+    return cp.where(cold, zero, qc), cp.where(cold, zero, qr), ice, snow
+
 
 def legacy_ice_active(mp_physics: int) -> bool:
     """WRF Registry ``F_QI`` **and** ``F_QS`` membership for ``cal_cldfra1``.

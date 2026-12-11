@@ -28,6 +28,8 @@ def library():
         cargo = shutil.which("cargo")
         if cargo is None:
             pytest.skip("cargo is not on PATH to build rust/history-deflate")
+        if not (CRATE / "Cargo.toml").is_file():
+            pytest.skip("rust/history-deflate is not in this tree (the fork does not carry the crate)")
         subprocess.run([cargo, "build", "--release", "--manifest-path", str(CRATE / "Cargo.toml")], check=True)
     ready = history_deflate.prepare()
     assert ready["engaged"], ready

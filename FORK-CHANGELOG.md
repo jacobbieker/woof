@@ -19,6 +19,100 @@ releases and is kept as upstream wrote it.
   KF, MSKF and YSU. Upstream's fast-libm WSM6 diff is rebased onto the fork's
   `wsm6.cu`. Where the fork and upstream fixed the same thing, upstream's code is
   used.
+- Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
+  completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
+  `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus
+  `LEVMEAN_WINDOW_S`. Time-weighted float32 running mean in the dycore epilogue, reset after each history
+  write, restarted on resume (the hub-height window's rules). One inline kernel (`--fmad=false`), word-exact
+  against its NumPy mirror on CUDA, on Metal through the facade. Kept by `full`, `severe` and `energy`;
+  refused with `minimal`, `windfarm`, `balloon`, a between-hours subset that drops it, streamed domains,
+  member capture and relocation. Named in the Icechunk names table (`woof/core/level_wind_diag.py`).
+- GFS v17 adjoint report tools read the finite-difference size "closest to 1" through
+  `woof.ad.gfs_v17.check.credible_central`, as the gates beside `slot_gates` already do (FU-12): the
+  carried-field summary of `tools/ad_gfs_v17/check_radiation_chain.py`, and the `best |r-1|` report fields
+  of `tools/ad_tempo_gfs/{gate,phase2_gate,radii_gate}.py` and
+  `components/hex/tools/ad/gfs_v17_phase2_{check,switch_check}.py` through the new
+  `credible_functional` (one functional J, read with J's own rounding floor; a binary32 forward resolves a
+  size at the door's 1e-2 bar; the TEMPO gate leaves out sizes whose steps cross a switch). A tangent
+  error that the h^2 truncation cancels at one size is no longer reported as clean there. A pair with no
+  size to read now reports `None` (unknown), not a number. Verdicts still come from `taylor_test`.
+  `tools/ad_tempo_gfs/fd_noise.py` is a rounding-floor study, not a gate, and is unchanged.
+- 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
+  updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
+  pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
+  the SEVIRI-like scene and VarBC, each loop's `J0` and final `J` agree with WRFDA 4.8.1 and 4.7.1 to
+  1.3e-3, the log lines match, increments correlate at >= 0.9994, and `VARBC.out_01` / `VARBC.out`
+  agree within 1e-3. `tools/wrfda_oracle/apply_dump_patch.sh` also dumps loops 2 and 3.
+- MPAS-Ocean Holland-Jenkins land-ice fluxes (plan item C5). `config_land_ice_flux_formulation =
+  'HollandJenkins'` and `config_land_ice_flux_useHollandJenkinsAdvDiff` now run
+  (`woof/hex/mpas_ocean/land_ice_v842.py`, `.cu`): the HollandJenkins transfer velocities of
+  `ocn_compute_land_ice_flux_input_fields` (the turbulent term's `log` from the MIT-licensed transcriptions
+  of glibc's `logf`/`log`; the molecular terms gfortran folds at compile time, as words) and
+  `compute_HJ99_melt_fluxes` with its freeze solution. Word-exact at RKIND 4 and 8 on CUDA, Metal and host
+  against v8.4.2 compiled verbatim (`tests/test_mpas_ocean_land_ice_parity.py`, three new cases in
+  `mpas_ocean_land_ice` and two in `mpas_ocean_land_ice_diagnostics`, which gains the mesh's `fCell`; the
+  earlier cases regenerate byte for byte). Two v8.4.2 quirks are kept in exact mode and corrected by default:
+  `woof_land_ice_hj_transfer_velocity` (v8.4.2 leaves the friction velocity out of the transfer velocity,
+  `1/(Gamma_turb + Gamma_mole)`) and `woof_land_ice_hj99_advdiff` (v8.4.2 cannot run the advection-diffusion
+  fluxes: it looks up three freeze scratch fields under names its Registry does not declare; exact mode
+  refuses the option by name, the oracle's stream supplies the fields under the names the code reads). A
+  non-positive interface salinity stops the run as v8.4.2's `MPAS_LOG_CRIT` does. The two options are G in
+  the registry inventories.
+- MPAS-Ocean tensor horizontal momentum mixing (plan item C4). `ocn_vel_hmix_tend`
+  (`woof/hex/mpas_ocean/pgrad_hmix_v842.py`, `.cu`) now runs `config_use_mom_del2_tensor` and
+  `config_use_mom_del4_tensor`: the strain rate (`mpas_strain_rate_R3Cell`), its cell-to-edge average, the
+  divergence of the tensor (`mpas_divergence_of_tensor_R3Cell`) and the R3-to-normal-vector projection of
+  `mpas_tensor_operations`, `mpas_matrix_operations` and `mpas_vector_operations`, one thread per cell or
+  edge and level, no atomics. Word-exact at RKIND 4 and 8 on CUDA, Metal and host against v8.4.2 compiled
+  verbatim (`tests/test_mpas_ocean_pgrad_hmix_parity.py`, five new cases in `mpas_ocean_pgrad_hmix`,
+  including boundary edges; `woof hex ocean verify`). One v8.4.2 quirk is kept in exact mode and
+  corrected by default: `woof_del4_tensor_viscosity` (v8.4.2 adds the del4 tensor coefficient, m^4/s,
+  into the diagnostic viscosity at every level). The tensor refusals are removed and the four options
+  are G in the registry inventory. The integrators refuse a tensor form by name when the mesh pool lacks
+  `edgeNormalVectors`/`edgeTangentVectors` (v8.4.2's `mpas_initialize_vectors` is not ported). The oracle build cuts the operators' hmix routines verbatim out of
+  `src/operators/` in place of their stand-ins; every existing MPAS-Ocean fixture regenerates byte for byte.
+- 4D-Var with radiances and `jcdfi_use` (plan 4D.6.R-b): no longer refused. On WRFDA 4.8.1's and 4.7.1's
+  L1 lane with the SEVIRI-like scene, VarBC and `jcdfi_use`, `J0` agrees to 2e-4, the final `J` to 9e-4,
+  `Jc` to 5e-3, the 36 log lines match, increments correlate at >= 0.9995 and `VARBC.out` within 1e-3.
+- MPAS-Ocean tracer packages, ohlmann00 short wave, tanh vertical mixing and debug tracers (plan item C3).
+  `ocn_tend_tracer` (`woof/hex/mpas_ocean/tend_tracer_v842.py`, `.cu`) now runs the surface restoring
+  (the active tracers' monthly salinity restoring at `config_salinity_restoring_constant_piston_velocity`,
+  on the clipped deltaS the caller supplies), the interior restoring, the exponential decay, the ideal-age
+  and TTD forcing for the active and debug tracer groups, and `config_sw_absorption_type = 'ohlmann00'`
+  (Ohlmann and Siegel coefficients, the cloud ratio from swForcing's clear-sky radiation). `ocn_vmix_implicit`
+  (`vmix_v842.py`, `.cu`) adds the tanh viscosity and diffusivity (`config_use_tanh_visc`/`_diff`; the
+  correctly rounded CORE-MATH `tanhf`/`tanh`) and mixes the debug tracers, each group with its own KPP
+  non-local surface flux. Word-exact at RKIND 4 and 8 on CUDA, Metal and host against v8.4.2 compiled
+  verbatim (`tests/test_mpas_ocean_tracer_forcing_parity.py`, `tests/test_mpas_ocean_vmix_tanh_parity.py`,
+  fixtures `mpas_ocean_tend_tracer_forcing`, `mpas_ocean_vmix_tanh`). Two v8.4.2 quirks are kept in exact
+  mode and corrected by default: `woof_exponential_decay` (v8.4.2 multiplies by `exp(-rate)`) and
+  `woof_ideal_age_mask` (v8.4.2 masks every level). The refusals for these options are removed. The
+  integrators still refuse `config_use_debugTracers`. The monthly forcing readers are the caller's.
+  The oracle build compiles the five tracer-group modules and the variable short-wave module (cut)
+  verbatim in place of their stand-ins; the existing fixtures are unchanged.
+- MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
+  runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
+  'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:
+  `ocn_generate_vertical_grid` (uniform, 60layerPHC, 42layerWOCE, 100layerACMEv1,
+  1dCVTgenerator), `ocn_alter_bottomDepth_for_pbcs` (`config_alter_ICs_for_pbcs`, partial and full
+  cells), `ocn_compute_layerThickness_zMid_from_bottomDepth`, the cell markers, the forward mode's
+  maximum mesh density and `ocn_init_routines_compute_mesh_scaling`. Word-exact at RKIND 4 and 8 on
+  CUDA, Metal and host against the v8.4.2 init mode compiled verbatim
+  (`tools/mpas_ocean_oracle/run_init.F90`, `tests/test_mpas_ocean_init_parity.py`, `woof hex ocean
+  verify`). At RKIND 8 baroclinic_channel's binary64 `sin` is glibc's under the LGPL opt-in in exact
+  mode (refused by name without it) and correctly rounded in correct mode. The global extents are
+  host minima/maxima, no atomics. Other init configurations are refused by name (P1b: rx1/Haney,
+  internal_waves, sea_mount, soma, ziso); the forward step still refuses
+  `config_hmix_scaleWithMesh`. The oracle stubs gain integer fields and `mpas_dmpar_max_real`;
+  the existing fixtures are unchanged.
+- Radiances with the FGAT hybrid and 4DEnVar (plan 4D.6.R-a). `--fgat-radiance-scene` / `radiances=` now
+  run with an ensemble. In 4DEnVar each slot's pixels go through that slot's increment (static plus that
+  slot's ensemble part; `da_transform_vtoy.inc` 166-221); in the FGAT hybrid every slot's go through the
+  one increment. VarBC's block follows the alpha control variables. Against WRFDA 4.8.1 and 4.7.1
+  (`tests/test_var_4denvar_radiance_wrfda.py`, `run_4denvar.sh` with `SEVIRI=dir`), both schemes use
+  WRFDA's radiance values; `J0` agrees to 5e-16, all 51 log lines to at most 2.8e-13 and the final `J`
+  to at most 3.1e-14. The increments correlate at 0.9999999996 or better, and `VARBC.out` agrees to its
+  3 decimals.
 - MPAS-Ocean frequency-filtered thickness, z-tilde (plan item C2). `config_use_freq_filtered_thickness`
   runs on the split-explicit (and unsplit) and RK4 integrators (`woof/hex/mpas_ocean/freq_filtered_thickness_v842.py`,
   `.cu`): `ocn_tend_freq_filtered_thickness` (`config_thickness_filter_timescale`,
@@ -31,6 +125,15 @@ releases and is kept as upstream wrote it.
   fixtures `mpas_ocean_forward{,_rk4}_ztilde`). The refusal by name on both integrators is removed.
   The oracle build compiles `mpas_ocn_high_freq_thickness_hmix_del2.F` verbatim in place of its
   stand-in; the existing fixtures are unchanged.
+- WSM3 / Eta Ferrier cold cloud in the legacy radiation (the 4D-Var L0 J0 gap,
+  docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap"). Dudhia's shortwave (`ra_sw_physics = 1`) and
+  RRTM's longwave (`ra_lw_physics = 1`) now re-phase cloud and rain below 273.15 K as ice and
+  snow for a scheme without cloud ice, as WRF's SWRAD and RRTMLWRAD do; woof had radiated
+  them as liquid. New correction `rrtm_lw_cold_cloud_ice` (correct-mode FQ19, default on):
+  WRF's RRTMLWRAD then overwrites that ice with the zero dummy `QI3D` and drops the cold
+  cloud; exact mode does the same. A strict WRF process (`GPUWM_WRF_EXACT=1`) now also
+  defaults `seaice_prognostic` off, as WRF has no such model. The L0 lane's woof J0 moves from
+  4.5e-3 to 3.9e-4 of WRFDA 4.8.1's on CUDA (6e-5 on the host).
 - MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
   `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
   the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the

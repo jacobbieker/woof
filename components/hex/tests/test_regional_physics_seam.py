@@ -474,7 +474,7 @@ def test_the_step_loop_is_the_same_loop():
     # behind ``driver.regional_v841`` in cuda_driver, which both lanes run.
     # (The receipt block AFTER the loop does read the runtime, to record what
     # drove the boundary; that is provenance, not a second execution path.)
-    loop = _between(body, "for step in range(start_step + 1, steps + 1):", "    loop_seconds =")
+    loop = _between(body, "for step in step_numbers:", "    loop_seconds =")
     assert "regional" not in loop
     assert "lbc" not in loop
 

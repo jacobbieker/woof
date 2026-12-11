@@ -14,7 +14,11 @@ diagnostics`` runs ``run_diagnostics_{r4,r8}`` into
 ``run_tracer_advection_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_tracer_advection``,
 ``--piece tracer_hmix`` ``run_tracer_hmix_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_tracer_hmix``,
 ``--piece tend_tracer`` ``run_tend_tracer_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_tend_tracer``,
+``--piece tend_tracer_forcing`` ``run_tend_tracer_{r4,r8}`` (the tracer packages and ohlmann00) into
+``tests/data/oracles/mpas_ocean_tend_tracer_forcing``,
 ``--piece vmix`` ``run_vmix_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_vmix``,
+``--piece vmix_tanh`` ``run_vmix_{r4,r8}`` (the tanh coefficients and debug tracers) into
+``tests/data/oracles/mpas_ocean_vmix_tanh``,
 ``--piece vert_transport`` ``run_vert_transport_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_vert_transport``,
 ``--piece btr_subcycle`` ``run_btr_subcycle_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_btr_subcycle``,
 ``--piece split_step`` ``run_split_step_{r4,r8}`` into ``tests/data/oracles/mpas_ocean_split_step``,
@@ -38,7 +42,8 @@ diagnostics`` runs ``run_diagnostics_{r4,r8}`` into
 and ``--piece forward_rk4_frazil`` and ``--piece forward_rk4_land_ice`` ``run_forward_{r4,r8}`` into ``_forward_rk4_frazil`` and ``_forward_rk4_land_ice``
 (their cases are built per precision), and ``--piece forward_ztilde`` and ``--piece forward_rk4_ztilde``
 ``run_forward_{r4,r8}`` (the frequency-filtered thickness on each integrator) into ``_forward_ztilde``
-and ``_forward_rk4_ztilde``.  A piece's ``EXTRA_PRECISIONS`` (the
+and ``_forward_rk4_ztilde``, and ``--piece init`` ``run_init_{r4,r8}`` (the init
+mode) into ``tests/data/oracles/mpas_ocean_init``.  A piece's ``EXTRA_PRECISIONS`` (the
 tendency's ``r8-glibc239``: its RKIND 8 bulk wind stress) add fixtures run by
 the binary they name.  Writes ``oracle-r4.npz`` and
 ``oracle-r8.npz`` (``<case>/<field>``) and ``inputs.sha256`` (every case's
@@ -63,13 +68,14 @@ from woof.verify import (  # noqa: E402
     mpas_ocean_forward_land_ice_oracle, mpas_ocean_forward_oracle, mpas_ocean_frazil_oracle, mpas_ocean_gm_oracle,
     mpas_ocean_land_ice_diagnostics_oracle, mpas_ocean_land_ice_oracle, mpas_ocean_redi_oracle,
     mpas_ocean_split_step_oracle, mpas_ocean_eos_oracle, mpas_ocean_pgrad_hmix_oracle, mpas_ocean_tend_oracle,
-    mpas_ocean_tend_tracer_oracle, mpas_ocean_tendency_oracle, mpas_ocean_tracer_advection_oracle,
-    mpas_ocean_tracer_hmix_oracle, mpas_ocean_vert_transport_oracle, mpas_ocean_vmix_oracle,
+    mpas_ocean_tend_tracer_oracle, mpas_ocean_tend_tracer_forcing_oracle, mpas_ocean_tendency_oracle,
+    mpas_ocean_tracer_advection_oracle, mpas_ocean_tracer_hmix_oracle, mpas_ocean_vert_transport_oracle,
+    mpas_ocean_vmix_oracle, mpas_ocean_vmix_tanh_oracle,
     mpas_ocean_split_step_gm_oracle, mpas_ocean_forward_gm_oracle, mpas_ocean_cvmix_oracle,
     mpas_ocean_split_step_cvmix_oracle, mpas_ocean_forward_cvmix_oracle,
     mpas_ocean_forward_rk4_oracle, mpas_ocean_forward_rk4_gm_oracle, mpas_ocean_forward_rk4_cvmix_oracle,
     mpas_ocean_forward_rk4_frazil_oracle, mpas_ocean_forward_rk4_land_ice_oracle, mpas_ocean_forward_ztilde_oracle,
-    mpas_ocean_forward_rk4_ztilde_oracle)
+    mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle)
 
 #: piece -> (case module, binary stem)
 PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
@@ -80,7 +86,9 @@ PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
           "tracer_advection": (mpas_ocean_tracer_advection_oracle, "run_tracer_advection"),
           "tracer_hmix": (mpas_ocean_tracer_hmix_oracle, "run_tracer_hmix"),
           "tend_tracer": (mpas_ocean_tend_tracer_oracle, "run_tend_tracer"),
+          "tend_tracer_forcing": (mpas_ocean_tend_tracer_forcing_oracle, "run_tend_tracer"),
           "vmix": (mpas_ocean_vmix_oracle, "run_vmix"),
+          "vmix_tanh": (mpas_ocean_vmix_tanh_oracle, "run_vmix"),
           "vert_transport": (mpas_ocean_vert_transport_oracle, "run_vert_transport"),
           "btr_subcycle": (mpas_ocean_btr_subcycle_oracle, "run_btr_subcycle"),
           "split_step": (mpas_ocean_split_step_oracle, "run_split_step"),
@@ -103,7 +111,8 @@ PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
           "forward_rk4_frazil": (mpas_ocean_forward_rk4_frazil_oracle, "run_forward"),
           "forward_rk4_land_ice": (mpas_ocean_forward_rk4_land_ice_oracle, "run_forward"),
           "forward_ztilde": (mpas_ocean_forward_ztilde_oracle, "run_forward"),
-          "forward_rk4_ztilde": (mpas_ocean_forward_rk4_ztilde_oracle, "run_forward")}
+          "forward_rk4_ztilde": (mpas_ocean_forward_rk4_ztilde_oracle, "run_forward"),
+          "init": (mpas_ocean_init_oracle, "run_init")}
 
 
 def run_case(oo, binary: Path, case: dict, precision: str) -> dict[str, np.ndarray]:

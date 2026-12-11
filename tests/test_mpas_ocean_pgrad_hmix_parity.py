@@ -2,7 +2,8 @@
 
 The reference is MPAS-Model v8.4.2's own ``ocn_vel_pressure_grad_tend`` (every
 ``config_pressure_gradient_type``) and ``ocn_vel_hmix_tend`` (del2, Leith,
-del4), compiled verbatim with gfortran -O0 -ffp-contract=off at MPAS's default
+del4 and the two tensor forms, with ``mpas_tensor_operations`` and the matrix
+and vector operators behind them), compiled verbatim with gfortran -O0 -ffp-contract=off at MPAS's default
 single precision and at its double precision, and driven by
 ``tools/mpas_ocean_oracle/run_pgrad_hmix.F90``. The outputs are committed
 (tests/data/oracles/mpas_ocean_pgrad_hmix, PROVENANCE.md). When ``GFORTRAN``
@@ -13,10 +14,14 @@ THE BREAKAGES THESE PREVENT
 ---------------------------
 1. A port that agrees with MPAS only to a tolerance, in either precision.
 2. A case generator whose bytes drift. The input digests are pinned.
-3. A gate that cannot fail. A mutated evaluation order, or the Jacobian
-   branches' layer-1 term skipped on a land edge, must produce mismatches.
-4. An unported option (another pressure-gradient type, the tensor hmix forms)
-   silently running as something else. Each is refused by name.
+3. A gate that cannot fail. A mutated evaluation order, the Jacobian
+   branches' layer-1 term skipped on a land edge, a boundary cell's strain
+   rate formed or del4 tensor's viscosity cut to the active levels must
+   produce mismatches.
+4. An unported option (another pressure-gradient type) silently running as
+   something else. It is refused by name.
+5. The del4 tensor viscosity quirk corrected in exact mode, or left
+   uncorrected in correct mode.
 """
 from __future__ import annotations
 
@@ -68,6 +73,25 @@ def test_fixture_covers_the_branches():
         fixture = oo.load_fixture(precision)
         assert set(fixture) == {row[0] for row in oo.CASES}
         assert all(np.isfinite(v).all() for c in fixture.values() for v in c.values())
+    # the tensor forms: each alone and together, beside the other forms, on boundary edges, disabled
+    tensor = [c for c in all_cases if "tensor" in c]
+    for knob in ("config_use_mom_del2_tensor", "config_use_mom_del4_tensor"):
+        assert {c["tensor"][knob] for c in tensor} == {True, False}, knob
+    assert any(c["tensor"]["config_use_mom_del2_tensor"] and c["tensor"]["config_use_mom_del4_tensor"]
+               and c["flags"]["config_use_mom_del4"] for c in tensor)
+    assert any(c["flags"]["config_disable_vel_hmix"] for c in tensor)
+    for case in tensor:
+        n = case["edgeNormalVectors"]
+        assert np.allclose((n * n).sum(axis=1), 1.0)
+        assert np.allclose((n * case["edgeTangentVectors"]).sum(axis=1), 0.0)
+    boundary = [c for c in tensor if c["tensor"]["boundary"]]
+    assert boundary
+    for case in boundary:
+        nc, ne = case["nCells"], case["nEdges"]
+        on_boundary = (case["cellsOnEdge"][: ne - 1] == nc).any(axis=1)
+        assert on_boundary.any() and (case["maxLevelEdgeTop"][: ne - 1][on_boundary] > 0).any()
+        inside = np.arange(case["edgesOnCell"].shape[1])[None, :] < case["nEdgesOnCell"][:, None]
+        assert not (inside & (case["edgesOnCell"] == ne)).any()
 
 
 def test_unported_options_are_refused_by_name():
@@ -76,11 +100,25 @@ def test_unported_options_are_refused_by_name():
     with pytest.raises(ConfigurationRefusal) as exc:
         ph.pgrad_type_code("Jacobian_POM_SCRUM")
     assert "config_pressure_gradient_type" in str(exc.value)
-    for knob in ("config_use_mom_del2_tensor", "config_use_mom_del4_tensor"):
-        with pytest.raises(ConfigurationRefusal) as exc:
-            ph.refuse_hmix_tensor(**{"config_use_mom_del2_tensor": False, "config_use_mom_del4_tensor": False,
-                                     knob: True})
-        assert knob in str(exc.value)
+    with pytest.raises(ConfigurationRefusal, match=ph.DEL4_TENSOR_VISCOSITY_KEY):
+        ph.del4_tensor_viscosity_all_levels("every_level")
+
+
+def test_the_tensor_forms_are_no_longer_refused():
+    from woof.hex.mpas_ocean import forcing_v842
+    configs = forcing_v842._configs({"config_use_mom_del2_tensor": True, "config_use_mom_del4_tensor": True,
+                                    "config_physics_mode": "correct"})
+    forcing_v842.refuse_unported(configs, "r4")
+    assert configs["woof_del4_tensor_viscosity"] == "corrected"
+
+
+def test_the_viscosity_correction_follows_the_physics_mode():
+    from woof import quirk_corrections
+    from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    key = ph.DEL4_TENSOR_VISCOSITY_KEY
+    assert quirk_corrections.option({"config_physics_mode": "exact"}, key) == "v842"
+    assert quirk_corrections.option({"config_physics_mode": "correct"}, key) == "corrected"
+    assert ph.del4_tensor_viscosity_all_levels("v842") and not ph.del4_tensor_viscosity_all_levels("corrected")
 
 
 def test_pgrad_constants_are_the_rkind_words():
@@ -119,6 +157,27 @@ def test_gpu_matches_the_v842_oracle_word_for_word(precision):
     ("M(M(M(sign, dcEdge[iEdge]), delsqU[iEdge * nl + k]), invAreaTri1)",
      "M(M(sign, dcEdge[iEdge]), M(delsqU[iEdge * nl + k], invAreaTri1))",
      "montd_del4", "tendHmix"),
+    # the strain rate's cell sum term regrouped
+    ("M(M(M(sign, o[c]), invAreaCell), dvEdge[iEdge])", "M(M(sign, o[c]), M(invAreaCell, dvEdge[iEdge]))",
+     "zmid_del2_tensor", "tendHmix"),
+    # the divergence of the tensor's term regrouped
+    ("M(M(signDv, dot), invAreaCell)", "M(signDv, M(dot, invAreaCell))", "mont_del4_tensor", "tendHmix"),
+    # sqrt(coef*meshScalingDel4) split into two roots
+    ("mode == 0 ? coefScaled : SQRT(coefScaled)", "mode == 0 ? coefScaled : M(SQRT(coef), SQRT(meshScaling[iEdge]))",
+     "jdens_all_tensor", "tendHmix"),
+    # the boundary cell's strain rate formed from its own edges instead of left zero
+    ("    if (iCell < nCompute) {\n        const rk invAreaCell = D((rk)1.0, areaCell[iCell]);\n"
+     "        const int n = nEdgesOnCell[iCell];\n        for (int i = 0; i < n; ++i) {\n"
+     "            const int iEdge = edgesOnCell[iCell * maxEdges + i] - 1;\n"
+     "            const rk sign = (rk)edgeSignOnCell[iCell * maxEdges + i];\n            const rk *o",
+     "    if (iCell < nCellRows) {\n        const rk invAreaCell = D((rk)1.0, areaCell[iCell]);\n"
+     "        const int n = nEdgesOnCell[iCell];\n        for (int i = 0; i < n; ++i) {\n"
+     "            const int iEdge = edgesOnCell[iCell * maxEdges + i] - 1;\n"
+     "            const rk sign = (rk)edgeSignOnCell[iCell * maxEdges + i];\n            const rk *o",
+     "boundary_tensor", "tendHmix"),
+    # del4 tensor's viscosity cut to the active levels
+    ("if (mode == 2 && viscAllLevels) viscosity", "if (mode == 2 && viscAllLevels && k < maxLevelEdgeTop[iEdge]) viscosity",
+     "mont_del4_tensor", "viscosity"),
 ])
 def test_a_mutated_port_is_caught(monkeypatch, precision, original, mutated, case_name, field):
     from woof.hex.mpas_ocean import pgrad_hmix_v842
@@ -132,6 +191,78 @@ def test_a_mutated_port_is_caught(monkeypatch, precision, original, mutated, cas
         assert oo.bit_mismatches(got[field], oo.load_fixture(precision)[case_name][field]) > 0
     finally:
         pgrad_hmix_v842._module_on.cache_clear()
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", sorted(oo.PRECISIONS))
+def test_the_corrected_del4_tensor_viscosity(precision):
+    """v8.4.2 adds config_mom_del4_tensor * meshScalingDel4 into viscosity at
+    every level; corrected, del4 tensor adds nothing, and the tendency is the same."""
+    dtype = oo.PRECISIONS[precision]
+    case = next(c for c in oo.cases() if c["name"] == "mont_del4_tensor")
+    exact = oo.run_gpu(case, precision)
+    assert oo.bit_mismatches(exact["viscosity"], oo.load_fixture(precision)[case["name"]]["viscosity"]) == 0
+    expected = dtype(case["tensor"]["config_mom_del4_tensor"]) * np.asarray(case["meshScalingDel4"], dtype)
+    assert np.array_equal(exact["viscosity"], np.broadcast_to(expected[:, None], exact["viscosity"].shape))
+    for corrections in ({"config_physics_mode": "correct"}, {"woof_del4_tensor_viscosity": "corrected"}):
+        corrected = oo.run_gpu(case, precision, **corrections)
+        assert not corrected["viscosity"].any()
+        for field in ("tendPgrad", "tendHmix"):
+            assert oo.bit_mismatches(corrected[field], exact[field]) == 0, field
+
+
+def _tensor_only(case, precision, cut):
+    """The boundary case's tensor forms alone, on its arrays or on arrays cut to
+    the loops' extents (as split_step and rk4 cut the pools: the boundary edges
+    then name a cell past the cell arrays, as nCells+1 does in MPAS)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    from woof.hex.mpas_ocean import tend_v842
+    dtype = oo.PRECISIONS[precision]
+    nc, ne, nv = case["nCells"] - 1, case["nEdges"] - 1, case["nVertices"] - 1
+    rows = {case["nCells"]: nc, case["nEdges"]: ne, case["nVertices"]: nv} if cut else {}
+    dev = {}
+    for name in oo.INT_FIELDS + oo.MESH_REAL_FIELDS + oo.STATE_FIELDS + oo.OUT_FIELDS + oo.TENSOR_FIELDS:
+        a = np.ascontiguousarray(case[name], np.int32 if name in oo.INT_FIELDS else None)
+        a = a if name in oo.INT_FIELDS else a.astype(dtype)
+        dev[name] = cp.asarray(np.ascontiguousarray(a[: rows.get(a.shape[0], a.shape[0])]))
+    t = case["tensor"]
+    with tend_v842.halo_extents(cells=[nc] * 4, edges=[ne] * 4, vertices=[nv] * 4):
+        ph.vel_hmix_tend(
+            mesh=dev, divergence=dev["divergence"], relative_vorticity=dev["relativeVorticity"],
+            normal_velocity=dev["normalVelocity"], tangential_velocity=dev["tangentialVelocity"],
+            viscosity=dev["viscosity"], tend=dev["tendHmix"], config_disable_vel_hmix=False,
+            config_use_mom_del2=False, config_mom_del2=1.0, config_use_Leith_del2=False,
+            config_Leith_parameter=1.0, config_Leith_dx=1.0, config_Leith_visc2_max=1.0,
+            config_use_mom_del4=False, config_mom_del4=1.0, config_mom_del4_div_factor=1.0,
+            config_use_mom_del2_tensor=True, config_mom_del2_tensor=t["config_mom_del2_tensor"],
+            config_use_mom_del4_tensor=True, config_mom_del4_tensor=t["config_mom_del4_tensor"],
+            woof_del4_tensor_viscosity="v842")
+    return {name: cp.asnumpy(dev[name])[:ne] for name in ("tendHmix", "viscosity")}
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", sorted(oo.PRECISIONS))
+def test_the_tensor_forms_on_pools_cut_to_the_block(precision):
+    """split_step and rk4 cut every array to the block's count; the tensor
+    scratch keeps MPAS's zero nCells+1 cell (and garbage edge) past them, so
+    the words are those of the uncut arrays."""
+    case = next(c for c in oo.cases() if c["name"] == "boundary_tensor")
+    whole, cut = _tensor_only(case, precision, False), _tensor_only(case, precision, True)
+    for field in whole:
+        assert oo.bit_mismatches(cut[field], whole[field]) == 0, field
+
+
+def test_the_integrators_refuse_a_tensor_form_without_the_edge_vectors():
+    from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    vectors = {"edgeNormalVectors": np.zeros((2, 3)), "edgeTangentVectors": np.zeros((2, 3))}
+    for knob in ph.TENSOR_KNOBS:
+        with pytest.raises(ConfigurationRefusal, match="edgeTangentVectors") as exc:
+            ph.refuse_tensor_without_vectors({knob: True}, {"edgeNormalVectors": vectors["edgeNormalVectors"]})
+        assert knob in str(exc.value)
+        ph.refuse_tensor_without_vectors({knob: True}, vectors)
+        ph.refuse_tensor_without_vectors({knob: True, "config_disable_vel_hmix": True}, {})
+    ph.refuse_tensor_without_vectors({}, {})
 
 
 def _oracle_toolchain() -> tuple[str, Path] | None:

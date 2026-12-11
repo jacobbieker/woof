@@ -625,6 +625,10 @@ def qc_wrfda(sensor: str, channels, obs_bt, hx, inv, cols: Columns, settings: Ra
     reject(~np.isfinite(err), "no_error")
     reject(~np.isfinite(obs_bt) | (obs_bt < 0.0) | ~np.isfinite(hx) | (hx < 0.0), "missing")
     reject(~cols.ok[:, None], "pressure_not_monotonic")
+    # an outer loop's pixel left missing by an earlier loop (radiance_term_slots' missing):
+    # WRFDA's tb_inv = missing_r fails the gross check (da_qc_seviri.inc:77, |tb_inv| > 15)
+    with np.errstate(invalid="ignore"):
+        reject(~np.isfinite(inv), "missing_from_earlier_loop")
     if fam in _SURFACE_QC:
         reject((cols.isflg >= 4)[:, None], "mixed_surface")
         if settings.only_sea_rad:
@@ -964,7 +968,8 @@ def _simulate(rec: RadianceObs, loc: dict, xb: dict, surface: Mapping, operator,
     return RadianceBatch(sensor=rec.sensor, channels=rec.channels, h=h, kt=kt, kr=kr, q=cols.q,
                          pressure_hpa=cols.pressure_hpa, obs=rec.bt, hx=hx, inv=rec.bt - hx,
                          qc=np.zeros((rec.n, nchan), np.int64), error=np.zeros((rec.n, nchan)),
-                         extra={"columns": cols, "record": rec}, slot=int(slot), kps=kps)
+                         extra={"columns": cols, "record": rec, "not_monotonic": ~np.asarray(cols.ok, dtype=bool)},
+                         slot=int(slot), kps=kps)
 
 
 def _qc(batch: RadianceBatch, settings: RadianceQC) -> dict:
@@ -1063,7 +1068,7 @@ def bin_slots(obs: Sequence[RadianceObs], nslots: int, time_window_min: str, tim
 
 def radiance_term_slots(slot_obs: Sequence[Sequence[RadianceObs]], xbs: Sequence[dict], surfaces: Sequence[Mapping],
                         proj, operator, *, settings: RadianceQC | None = None, varbc=None,
-                        bias=None) -> tuple[RadianceTerm, dict]:
+                        bias=None, missing: Sequence | None = None) -> tuple[RadianceTerm, dict]:
     """FGAT's and 4D-Var's radiances: :func:`radiance_term` per time slot, the bias and QC over all slots.
 
     ``slot_obs[n]`` are slot ``n``'s records (:func:`bin_slots`), ``xbs[n]``
@@ -1086,6 +1091,15 @@ def radiance_term_slots(slot_obs: Sequence[Sequence[RadianceObs]], xbs: Sequence
 
     The term's batches are in slot order, each tagged with its ``slot``; its
     ``tl`` is FGAT's (one increment for every slot) and ``tl_slots`` 4D-Var's.
+    Each batch's ``extra["not_monotonic"]`` marks the pixels whose column
+    failed the monotonic-pressure screen.
+
+    ``missing`` (one boolean ``(n,)`` per batch, in the term's batch order)
+    marks pixels whose innovation stays missing: a 4D-Var outer loop after
+    the first.  WRFDA sets ``tb_inv = missing_r`` on a pixel whose pressure is
+    not monotonic (``da_get_innov_vector_crtm.inc:474``) and later loops only
+    recompute ``tb_inv`` where it is not missing (726-727), so such a pixel
+    stays out of every later loop even when its new column is monotonic.
     """
     settings = settings or RadianceQC()
     if len(slot_obs) != len(xbs) or len(xbs) != len(surfaces):
@@ -1134,6 +1148,15 @@ def radiance_term_slots(slot_obs: Sequence[Sequence[RadianceObs]], xbs: Sequence
     # WRFDA's order: instrument by instrument, each one's pixels slot by slot (da_sort_rad)
     rank = {s: i for i, s in enumerate(dict.fromkeys(b.sensor for b in batches))}
     batches = sorted(batches, key=lambda b: (rank[b.sensor], b.slot))
+    if missing is not None:
+        if len(missing) != len(batches) or any(np.shape(m) != (b.n,) for m, b in zip(missing, batches)):
+            raise ValueError(f"missing has {[np.shape(m) for m in missing]} for batches of "
+                             f"{[b.n for b in batches]} pixels: the pixels must be an earlier loop's")
+        for b, m in zip(batches, missing):
+            m = np.asarray(m, dtype=bool)
+            b.inv = np.where(m[:, None], np.nan, b.inv)
+            c = report["slots"][b.slot]["sensors"][b.sensor]
+            c["missing_from_earlier_loop"] = c.get("missing_from_earlier_loop", 0) + int((m & ~b.extra["not_monotonic"]).sum())
     if varbc is not None and batches:
         for b, bc in zip(batches, varbc.bias_all(batches)):
             b.inv = b.inv - bc

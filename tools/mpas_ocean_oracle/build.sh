@@ -9,7 +9,8 @@
 # barotropic stage; run_split_step: the whole split-explicit step;
 # run_forward: the forward mode over N steps; run_frazil: frazil formation;
 # run_land_ice: the land-ice fluxes and effective density; run_gm: the GM
-# bolus velocity) at the strict
+# bolus velocity; run_init: the init mode's shared machinery and idealised
+# cases) at the strict
 # recipe, in both precisions.
 #
 #   bash tools/mpas_ocean_oracle/build.sh MPAS_SOURCE_ROOT BUILD_DIR
@@ -70,13 +71,62 @@ for precision in r4 r8; do
     flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none)
     [[ ${precision} == r4 ]] && flags+=(-DSINGLE_PRECISION)
     "${fc[@]}" "${flags[@]}" "${source_root}/src/framework/mpas_kind_types.F"
-    "${fc[@]}" "${flags[@]}" "${script_dir}/stubs.F90"
+    "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM "${script_dir}/stubs.F90"
     "${fc[@]}" "${flags[@]}" "${source_root}/src/framework/mpas_constants.F"
+    # the operators the tensor hmix forms call, cut verbatim (awk ranges) out of
+    # src/operators/mpas_{matrix,vector,tensor}_operations.F into one file, a
+    # module each (operators_cut_head.F90's uses); stubs.F90's stand-ins are
+    # compiled out.  The object is named for the hmix modules it serves, so
+    # every link of mpas_ocn_vel_*.o (here and the E3SM coupler oracle's
+    # hybrid ocean) carries it.
+    cut_routines() {  # cut_routines FILE ROUTINE...
+        local file=$1; shift
+        for routine in "$@"; do
+            awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_0-9]" {on=0}' \
+                "${file}"
+        done
+    }
+    { awk '/^!! module mpas_matrix_operations/ {on=1; next} /^!! / {on=0} on' "${script_dir}/operators_cut_head.F90"
+      cut_routines "${source_root}/src/operators/mpas_matrix_operations.F" mpas_matrix_sym6index_to_3x3 \
+          mpas_matrix_3x3_to_sym6index mpas_matrix_cell_to_edge
+      echo "end module mpas_matrix_operations"
+      awk '/^!! module mpas_vector_operations/ {on=1; next} /^!! / {on=0} on' "${script_dir}/operators_cut_head.F90"
+      cut_routines "${source_root}/src/operators/mpas_vector_operations.F" mpas_vector_R3Cell_to_2DEdge \
+          mpas_vector_R3Cell_to_normalVectorEdge
+      echo "end module mpas_vector_operations"
+      awk '/^!! module mpas_tensor_operations/ {on=1; next} /^!! / {on=0} on' "${script_dir}/operators_cut_head.F90"
+      cut_routines "${source_root}/src/operators/mpas_tensor_operations.F" mpas_strain_rate_R3Cell \
+          mpas_divergence_of_tensor_R3Cell
+      echo "end module mpas_tensor_operations"; } > mpas_ocn_vel_hmix_operators_cut.F
+    "${fc[@]}" "${flags[@]}" mpas_ocn_vel_hmix_operators_cut.F
     "${fc[@]}" "${flags[@]}" "${ocean}/mpas_ocn_constants.F"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_tendency.F90"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_frazil.F90"
     "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_land_ice.F90"
+    # the tracer packages (restoring, decay, ideal age, TTD) verbatim; the
+    # surface restoring's and the variable (ohlmann00) short wave's routines
+    # cut verbatim (awk ranges) out of their modules, less the monthly-forcing
+    # readers (surface_restoring_cut_head.F90, sw_variable_cut_head.F90)
+    for unit in mpas_ocn_tracer_interior_restoring mpas_ocn_tracer_exponential_decay mpas_ocn_tracer_ideal_age \
+                mpas_ocn_tracer_TTD; do
+        "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
+    done
+    { cat "${script_dir}/surface_restoring_cut_head.F90"
+      for routine in ocn_tracer_surface_restoring_compute ocn_tracer_surface_restoring_init; do
+          awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_]" {on=0}' \
+              "${ocean}/mpas_ocn_tracer_surface_restoring.F"
+      done
+      echo "end module ocn_tracer_surface_restoring"; } > mpas_ocn_tracer_surface_restoring_cut.F
+    "${fc[@]}" "${flags[@]}" mpas_ocn_tracer_surface_restoring_cut.F
+    { cat "${script_dir}/sw_variable_cut_head.F90"
+      for routine in ocn_tracer_short_wave_absorption_variable_tend ocn_tracer_short_wave_absorption_variable_init \
+                     ocn_get_variable_sw_fraction ocn_get_os00_coeffs; do
+          awk -v r="${routine}" '$0 ~ "^ *subroutine " r "\\(" {on=1} on {print} on && $0 ~ "^ *end subroutine " r "[^a-zA-Z_]" {on=0}' \
+              "${ocean}/mpas_ocn_tracer_short_wave_absorption_variable.F"
+      done
+      echo "end module ocn_tracer_short_wave_absorption_variable"; } > mpas_ocn_tracer_sw_variable_cut.F
+    "${fc[@]}" "${flags[@]}" mpas_ocn_tracer_sw_variable_cut.F
     for unit in mpas_ocn_vel_coriolis mpas_ocn_vel_vadv mpas_ocn_thick_hadv mpas_ocn_thick_vadv \
                 mpas_ocn_vel_pressure_grad mpas_ocn_vel_hmix_del2 mpas_ocn_vel_hmix_leith mpas_ocn_vel_hmix_del4 \
                 mpas_ocn_vel_hmix mpas_ocn_forcing mpas_ocn_surface_bulk_forcing mpas_ocn_thick_surface_flux \
@@ -228,8 +278,26 @@ for precision in r4 r8; do
       "${fc[@]}" "${gm_flags[@]}" -I.. "${ocean}/mpas_ocn_gm.F"
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_gm.F90" )
+    # the init mode (run_init), verbatim, in a directory of its own: the
+    # vertical grids, the cell markers, the idealised cases, and
+    # ocn_init_routines_compute_mesh_scaling cut from mpas_ocn_init_routines.F
+    mkdir -p init
+    ( cd init
+      init_dir="${source_root}/src/core_ocean/mode_init"
+      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
+      for unit in mpas_ocn_init_vertical_grids mpas_ocn_init_cell_markers mpas_ocn_init_baroclinic_channel \
+                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow; do
+          "${fc[@]}" "${flags[@]}" -I.. "${init_dir}/${unit}.F"
+      done
+      { cat "${script_dir}/init_routines_cut_head.F90"
+        awk '/^ *subroutine ocn_init_routines_compute_mesh_scaling\(/ {on=1} on {print}
+             on && /^ *end subroutine ocn_init_routines_compute_mesh_scaling[^a-zA-Z_0-9]/ {on=0}' \
+            "${ocean}/mpas_ocn_init_routines.F"
+        echo "end module ocn_init_routines_cut"; } > ocn_init_routines_cut.F
+      "${fc[@]}" "${flags[@]}" -I.. ocn_init_routines_cut.F
+      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_init.F90" )
     if command -v objdump >/dev/null; then
-        if objdump -d mpas_ocn_*.o eos/mpas_ocn_*.o eos/ocn_*.o gm/mpas_ocn_*.o mpas_constants.o \
+        if objdump -d mpas_ocn_*.o eos/mpas_ocn_*.o eos/ocn_*.o gm/mpas_ocn_*.o init/ocn_*.o init/mpas_ocn_*.o mpas_constants.o \
                 $(compgen -G 'cvmix/*.o' || true) | grep -Eq '\bv?fn?m(add|sub)([0-9]|[[:space:]]|$)'; then
             echo "an oracle object contains an FMA instruction; refusing" >&2
             exit 4
@@ -259,7 +327,7 @@ for precision in r4 r8; do
     # the tendency module and every real module it reaches, from both directories
     "${fc[@]}" -o "${build_dir}/run_tend_tracer_${precision}" eos/run_tend_tracer.o eos/oracle_stream.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o eos/mpas_ocn_thick_ale.o \
         eos/mpas_ocn_equation_of_state*.o mpas_ocn_vel_*.o mpas_ocn_thick_*.o mpas_ocn_forcing.o \
         mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
@@ -285,7 +353,7 @@ for precision in r4 r8; do
         eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
         eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
         eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
@@ -296,7 +364,7 @@ for precision in r4 r8; do
         eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
         eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
         eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
@@ -312,7 +380,7 @@ for precision in r4 r8; do
             eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
             eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
             eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
-            eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
+            eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
             eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
             eos/mpas_ocn_thick_ale.o cvmix/mpas_ocn_vmix*.o cvmix/cvmix_*.o eos/mpas_ocn_equation_of_state*.o \
             mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o \
@@ -323,6 +391,9 @@ for precision in r4 r8; do
         "${fc[@]}" -o "${build_dir}/run_forward_cvmix_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o \
             eos/oracle_stream.o "${step_objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     fi
+    "${fc[@]}" -o "${build_dir}/run_init_${precision}" init/run_init.o init/oracle_stream.o init/mpas_ocn_init_*.o \
+        init/ocn_init_routines_cut.o mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o \
+        ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_gm_${precision}" gm/run_gm.o gm/oracle_stream.o gm/mpas_ocn_gm.o \
         mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
 done
@@ -333,4 +404,4 @@ done
     cat "${build_dir}/r4/libm.txt"
     if [[ -n ${cvmix_root} ]]; then echo "CVMix: ${cvmix_root} (CVMIX_SOURCES.sha256), RKIND 8 only"; fi
 } > "${build_dir}/TOOLCHAIN.txt"
-echo "built ${build_dir}/run_{oracle,pgrad_hmix,tendency,eos,diagnostics,tracer_advection,tracer_hmix,tend_tracer,vmix,vert_transport,btr_subcycle,split_step,forward,frazil,land_ice,gm}_{r4,r8}${cvmix_root:+ and run_vmix_cvmix_r8, run_split_step_cvmix_r8, run_forward_cvmix_r8}"
+echo "built ${build_dir}/run_{oracle,pgrad_hmix,tendency,eos,diagnostics,tracer_advection,tracer_hmix,tend_tracer,vmix,vert_transport,btr_subcycle,split_step,forward,frazil,land_ice,gm,init}_{r4,r8}${cvmix_root:+ and run_vmix_cvmix_r8, run_split_step_cvmix_r8, run_forward_cvmix_r8}"

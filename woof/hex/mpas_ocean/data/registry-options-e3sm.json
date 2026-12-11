@@ -16,7 +16,7 @@
       "units": "",
       "description": "Determines which run mode will be used for the ocean model.",
       "status": "P",
-      "note": "shared name with v8.4.2; forward only (init and analysis modes are P1, P3)"
+      "note": "shared name with v8.4.2; forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1a); analysis refused (P3)"
     },
     {
       "name": "config_do_restart",
@@ -195,8 +195,8 @@
       "default": ".false.",
       "units": "",
       "description": "If false, del2 and del4 coefficients are constant throughout the mesh (equivalent to setting $\\rho_m=1$ throughout the mesh).  If true, these coefficients scale as mesh density to the -3/4 power.",
-      "status": "M",
-      "note": "shared name with v8.4.2; mesh scaling (init routines); refused by name"
+      "status": "P",
+      "note": "shared name with v8.4.2; ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the forward step still refuses it by name (P1b)"
     },
     {
       "name": "config_maxMeshDensity",
@@ -204,8 +204,8 @@
       "default": "-1.0",
       "units": "",
       "description": "Global maximum of the mesh density",
-      "status": "M",
-      "note": "shared name with v8.4.2; mesh scaling (init routines)"
+      "status": "P",
+      "note": "shared name with v8.4.2; the forward mode's maximum mesh density ported and gated (init_v842); the forward step refuses config_hmix_scaleWithMesh (P1b)"
     },
     {
       "name": "config_hmix_use_ref_cell_width",
@@ -1617,8 +1617,8 @@
       "default": "none",
       "units": "",
       "description": "Name of shortwave absorption type used in simulation.",
-      "status": "P",
-      "note": "shared name with v8.4.2; ohlmann00 refused (C3)"
+      "status": "G",
+      "note": "shared name with v8.4.2"
     },
     {
       "name": "config_jerlov_water_type",
@@ -2103,8 +2103,8 @@
       "default": "Jenkins",
       "units": "",
       "description": "Name of land-ice flux formulation.",
-      "status": "P",
-      "note": "shared name with v8.4.2; Holland-Jenkins refused (C5)"
+      "status": "G",
+      "note": "shared name with v8.4.2"
     },
     {
       "name": "config_land_ice_flux_useHollandJenkinsAdvDiff",
@@ -2112,8 +2112,8 @@
       "default": ".false.",
       "units": "",
       "description": "If .true. then uses the advection/diffusion scheme of Holland and Jenkins (1999) for ice-shelf heat fluxes",
-      "status": "P",
-      "note": "shared name with v8.4.2; true refused (C5)"
+      "status": "G",
+      "note": "shared name with v8.4.2"
     },
     {
       "name": "config_land_ice_flux_attenuation_coefficient",
@@ -3463,7 +3463,7 @@
       "units": "",
       "description": "Number of vertical levels to create within the configuration.",
       "status": "M",
-      "note": "shared name with v8.4.2; init mode (P1)"
+      "note": "shared name with v8.4.2; init mode (P1b)"
     },
     {
       "name": "config_use_manufactured_solution",

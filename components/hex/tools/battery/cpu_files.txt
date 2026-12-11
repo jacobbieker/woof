@@ -2061,3 +2061,10 @@ tests/test_coupled_ocean_products.py
 # 0.7.6: --coupled-ocean-start-currents geostrophic (experimental): the coupled ocean start balanced from its sea level.
 tests/test_ocean_coupled_start_currents.py
 tests/test_initial_refl10cm_nonfinite.py
+
+# the per-thread column size follows the level count (a 256-level start fits), checked
+# by preprocessing the kernel source; its device members carry the gpu marker
+tests/test_hex_init_pi_256_levels.py
+
+# a pinned oracle lane names its scheme versions; a version taken from a default is refused by name
+tests/test_pinned_lane_versions.py

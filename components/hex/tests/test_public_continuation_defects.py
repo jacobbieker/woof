@@ -148,7 +148,7 @@ def test_existing_path_alias_keeps_source_precedence(monkeypatch, tmp_path, modu
     root = tmp_path/'engine'
     core = root/'woof'/'core'
     core.mkdir(parents=True)
-    (root/'woof'/'__init__.py').write_text('')
+    (root/'woof'/'__init__.py').write_text('DISTRIBUTION_NAME = "recast-woof"\n')
     (core/'__init__.py').write_text('')
     (root/'woof'/'physics_registry_v2.json').write_text('{}')
     (core/'mpas_column_suite.py').write_text('def column_physics_plan(physics):\n    return dict(physics=physics)\n')

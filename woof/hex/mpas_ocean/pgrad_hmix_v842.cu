@@ -5,10 +5,16 @@
 // f34984b2c89353cf31c235b08d3b4acd96b37bb3), transcribed from
 //   src/core_ocean/shared/mpas_ocn_vel_pressure_grad.F:80-411,625-664
 //     (ocn_vel_pressure_grad_tend, pGrad_Jacobian_common_level, _init)
-//   src/core_ocean/shared/mpas_ocn_vel_hmix_del2.F:81-194,385-415 (ocn_vel_hmix_del2_tend, _init)
+//   src/core_ocean/shared/mpas_ocn_vel_hmix_del2.F:81-415 (ocn_vel_hmix_del2_tend, _tensor_tend, _init)
 //   src/core_ocean/shared/mpas_ocn_vel_hmix_leith.F:84-204,219-243 (ocn_vel_hmix_leith_tend, _init)
-//   src/core_ocean/shared/mpas_ocn_vel_hmix_del4.F:82-279,506-534 (ocn_vel_hmix_del4_tend, _init)
+//   src/core_ocean/shared/mpas_ocn_vel_hmix_del4.F:82-534 (ocn_vel_hmix_del4_tend, _tensor_tend, _init)
 //   src/core_ocean/shared/mpas_ocn_vel_hmix.F:82-217 (ocn_vel_hmix_tend, _init)
+//   src/operators/mpas_tensor_operations.F:78-271 (mpas_strain_rate_R3Cell,
+//     mpas_divergence_of_tensor_R3Cell)
+//   src/operators/mpas_matrix_operations.F:228-394 (mpas_matrix_sym6index_to_3x3,
+//     mpas_matrix_3x3_to_sym6index, mpas_matrix_cell_to_edge)
+//   src/operators/mpas_vector_operations.F:136-303 (mpas_vector_R3Cell_to_2DEdge,
+//     mpas_vector_R3Cell_to_normalVectorEdge)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
@@ -35,6 +41,7 @@ typedef double rk;
 #define M(a,b) __dmul_rn((a),(b))
 #define D(a,b) __ddiv_rn((a),(b))
 #define ABS(a) fabs(a)
+#define SQRT(a) __dsqrt_rn(a)
 // mpas_constants pii and gfortran's folded sqrt(3.0_RKIND), as RKIND words
 #define PII 3.141592653589793
 #define SQRT3 1.7320508075688772
@@ -45,6 +52,7 @@ typedef float rk;
 #define M(a,b) __fmul_rn((a),(b))
 #define D(a,b) __fdiv_rn((a),(b))
 #define ABS(a) fabsf(a)
+#define SQRT(a) __fsqrt_rn(a)
 #define PII 3.14159274f
 #define SQRT3 1.73205078f
 #endif
@@ -278,4 +286,184 @@ extern "C" __global__ void ocn_vel_hmix_del4_tend_v842(
                                 M(S(delsqRelativeVorticity[v2 + k], delsqRelativeVorticity[v1 + k]), invDvEdge));
         tend[base + k] = S(tend[base + k], M(M((rk)edgeMask[base + k], uDiffusion), rTmp));
     }
+}
+
+// ---------------------------------------------------------------------------
+// The tensor forms, ocn_vel_hmix_del2_tensor_tend and
+// ocn_vel_hmix_del4_tensor_tend, through mpas_tensor_operations.
+//
+// Layout: a symmetric 3x3 tensor in MPAS's 6-index form (11, 22, 33, 12, 23,
+// 13), tensor(6, nVertLevels, nX), is t[(iX*nVertLevels + k)*6 + c]; an R3
+// vector field v(3, nVertLevels, nCells) is v[(iCell*nVertLevels + k)*3 + i];
+// edgeNormalVectors/edgeTangentVectors(3, nEdges) are n[iEdge*3 + i]. One
+// thread per (element, level), the level fastest; each thread's sums run in
+// the Fortran's order (cells' edges in edgesOnCell order, p = 1..3), so no
+// word depends on the launch. gfortran's SUM of a three-vector starts from 0
+// and adds the products in order; so does an accumulator the Fortran zeroes.
+
+// mpas_strain_rate_R3Cell's first loop (every edge, 'nEdges'): the outer
+// product u_e n_e n_e* + v_e n_e t_e* (A(i,j) = n(i)*(u*n(j) + v*t(j))),
+// stored by mpas_matrix_3x3_to_sym6index (the off-diagonals 0.5*(A(i,j)+A(j,i))).
+extern "C" __global__ void ocn_tensor_outer_product_v842(
+    rk *outerProductEdge, const rk *normalVelocity, const rk *tangentialVelocity,
+    const rk *edgeNormalVectors, const rk *edgeTangentVectors, int nEdges, int nVertLevels)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int iEdge = t / nVertLevels;
+    if (iEdge >= nEdges) return;
+    const int k = t - iEdge * nVertLevels;
+    const rk u = normalVelocity[iEdge * nVertLevels + k], v = tangentialVelocity[iEdge * nVertLevels + k];
+    const rk *n = edgeNormalVectors + iEdge * 3, *tv = edgeTangentVectors + iEdge * 3;
+    rk a[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            a[i][j] = M(n[i], A(M(u, n[j]), M(v, tv[j])));
+    rk *o = outerProductEdge + (iEdge * nVertLevels + k) * 6;
+    o[0] = a[0][0];
+    o[1] = a[1][1];
+    o[2] = a[2][2];
+    o[3] = M((rk)0.5, A(a[0][1], a[1][0]));
+    o[4] = M((rk)0.5, A(a[1][2], a[2][1]));
+    o[5] = M((rk)0.5, A(a[0][2], a[2][0]));
+}
+
+// mpas_strain_rate_R3Cell's second loop: strainRateR3Cell is zeroed whole
+// (MPAS's boundary cell nCells+1 too), then each of the first nCompute cells
+// ('nCells') sums -edgeSignOnCell*outer*invAreaCell*dvEdge over its edges.
+// Launch nCellRows * nVertLevels (the array's rows).
+extern "C" __global__ void ocn_tensor_strain_rate_cells_v842(
+    rk *strainRateR3Cell, const rk *outerProductEdge, const int *nEdgesOnCell, const int *edgesOnCell,
+    const int *edgeSignOnCell, const rk *dvEdge, const rk *areaCell, int nCompute, int nCellRows,
+    int nVertLevels, int maxEdges)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int iCell = t / nVertLevels;
+    if (iCell >= nCellRows) return;
+    const int k = t - iCell * nVertLevels;
+    rk s[6];
+    for (int c = 0; c < 6; ++c) s[c] = (rk)0.0;
+    if (iCell < nCompute) {
+        const rk invAreaCell = D((rk)1.0, areaCell[iCell]);
+        const int n = nEdgesOnCell[iCell];
+        for (int i = 0; i < n; ++i) {
+            const int iEdge = edgesOnCell[iCell * maxEdges + i] - 1;
+            const rk sign = (rk)edgeSignOnCell[iCell * maxEdges + i];
+            const rk *o = outerProductEdge + (iEdge * nVertLevels + k) * 6;
+            for (int c = 0; c < 6; ++c)
+                s[c] = S(s[c], M(M(M(sign, o[c]), invAreaCell), dvEdge[iEdge]));
+        }
+    }
+    rk *out = strainRateR3Cell + (iCell * nVertLevels + k) * 6;
+    for (int c = 0; c < 6; ++c) out[c] = s[c];
+}
+
+// mpas_matrix_cell_to_edge (every edge, 'nEdges') and the tensor tendency's
+// scaling loop after it (nEdgesArray(size), the same edges): the edge's
+// tensor 0.5*(cell1 + cell2), times the edge's factor above maxLevelEdgeTop
+// and zero below. mode 0, del2: visc2 = coef*meshScaling, also added to
+// viscosity above maxLevelEdgeTop. mode 1, del4's first pass: sqrt(coef*
+// meshScaling). mode 2, del4's second pass: the same, and viscosity gets
+// coef*meshScaling at every level (viscAllLevels = 1, v8.4.2) or nothing
+// (viscAllLevels = 0, woof_del4_tensor_viscosity = 'corrected').
+extern "C" __global__ void ocn_tensor_cell_to_edge_scaled_v842(
+    rk *strainRateR3Edge, rk *viscosity, const rk *strainRateR3Cell, const int *cellsOnEdge,
+    const int *maxLevelEdgeTop, const rk *meshScaling, rk coef, int mode, int viscAllLevels,
+    int nEdges, int nVertLevels)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int iEdge = t / nVertLevels;
+    if (iEdge >= nEdges) return;
+    const int k = t - iEdge * nVertLevels;
+    const rk *c1 = strainRateR3Cell + ((cellsOnEdge[iEdge * 2] - 1) * nVertLevels + k) * 6;
+    const rk *c2 = strainRateR3Cell + ((cellsOnEdge[iEdge * 2 + 1] - 1) * nVertLevels + k) * 6;
+    rk *e = strainRateR3Edge + (iEdge * nVertLevels + k) * 6;
+    const rk coefScaled = M(coef, meshScaling[iEdge]);
+    const rk factor = mode == 0 ? coefScaled : SQRT(coefScaled);
+    const int base = iEdge * nVertLevels + k;
+    if (k < maxLevelEdgeTop[iEdge]) {
+        for (int c = 0; c < 6; ++c) e[c] = M(factor, M((rk)0.5, A(c1[c], c2[c])));
+        if (mode == 0) viscosity[base] = A(viscosity[base], factor);
+    } else {
+        for (int c = 0; c < 6; ++c) e[c] = (rk)0.0;
+    }
+    if (mode == 2 && viscAllLevels) viscosity[base] = A(viscosity[base], coefScaled);
+}
+
+// mpas_divergence_of_tensor_R3Cell: divTensorR3Cell zeroed whole, then each
+// of the first nCompute cells ('nCells') sums -edgeSignOnCell*dvEdge*
+// (n_e . T_e)*invAreaCell over its edges, n_e . T_e(q) = sum over p of
+// n(p)*T(p,q) from 0. Launch nCellRows * nVertLevels.
+extern "C" __global__ void ocn_tensor_divergence_cells_v842(
+    rk *divTensorR3Cell, const rk *strainRateR3Edge, const int *nEdgesOnCell, const int *edgesOnCell,
+    const int *edgeSignOnCell, const rk *dvEdge, const rk *areaCell, const rk *edgeNormalVectors,
+    int nCompute, int nCellRows, int nVertLevels, int maxEdges)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int iCell = t / nVertLevels;
+    if (iCell >= nCellRows) return;
+    const int k = t - iCell * nVertLevels;
+    rk d[3] = {(rk)0.0, (rk)0.0, (rk)0.0};
+    if (iCell < nCompute) {
+        const rk invAreaCell = D((rk)1.0, areaCell[iCell]);
+        const int n = nEdgesOnCell[iCell];
+        for (int i = 0; i < n; ++i) {
+            const int iEdge = edgesOnCell[iCell * maxEdges + i] - 1;
+            const rk sign = (rk)edgeSignOnCell[iCell * maxEdges + i];
+            const rk *s6 = strainRateR3Edge + (iEdge * nVertLevels + k) * 6;
+            // mpas_matrix_sym6index_to_3x3
+            const rk tm[3][3] = {{s6[0], s6[3], s6[5]}, {s6[3], s6[1], s6[4]}, {s6[5], s6[4], s6[2]}};
+            const rk *nv = edgeNormalVectors + iEdge * 3;
+            const rk signDv = M(sign, dvEdge[iEdge]);
+            for (int q = 0; q < 3; ++q) {
+                rk dot = (rk)0.0;
+                for (int p = 0; p < 3; ++p) dot = A(dot, M(nv[p], tm[p][q]));
+                d[q] = S(d[q], M(M(signDv, dot), invAreaCell));
+            }
+        }
+    }
+    rk *out = divTensorR3Cell + (iCell * nVertLevels + k) * 3;
+    for (int q = 0; q < 3; ++q) out[q] = d[q];
+}
+
+// mpas_vector_R3Cell_to_normalVectorEdge (withTangent = 0; tangentialVectorEdge
+// is not touched) and mpas_vector_R3Cell_to_2DEdge (withTangent = 1) (every edge, 'nEdges'): the edge's vector
+// 0.5*(cell1 + cell2) dotted with the edge's normal (and tangent), each SUM
+// from 0 over i = 1..3.
+extern "C" __global__ void ocn_tensor_vector_to_edge_v842(
+    rk *normalVectorEdge, rk *tangentialVectorEdge, const rk *vectorR3Cell, const int *cellsOnEdge,
+    const rk *edgeNormalVectors, const rk *edgeTangentVectors, int withTangent, int nEdges, int nVertLevels)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int iEdge = t / nVertLevels;
+    if (iEdge >= nEdges) return;
+    const int k = t - iEdge * nVertLevels;
+    const rk *c1 = vectorR3Cell + ((cellsOnEdge[iEdge * 2] - 1) * nVertLevels + k) * 3;
+    const rk *c2 = vectorR3Cell + ((cellsOnEdge[iEdge * 2 + 1] - 1) * nVertLevels + k) * 3;
+    rk v[3];
+    for (int i = 0; i < 3; ++i) v[i] = M((rk)0.5, A(c1[i], c2[i]));
+    rk normal = (rk)0.0;
+    for (int i = 0; i < 3; ++i) normal = A(normal, M(v[i], edgeNormalVectors[iEdge * 3 + i]));
+    normalVectorEdge[iEdge * nVertLevels + k] = normal;
+    if (withTangent) {
+        rk tangential = (rk)0.0;
+        for (int i = 0; i < 3; ++i) tangential = A(tangential, M(v[i], edgeTangentVectors[iEdge * 3 + i]));
+        tangentialVectorEdge[iEdge * nVertLevels + k] = tangential;
+    }
+}
+
+// The tensor forms' tendency (owned edges, nEdgesArray(1)), above
+// maxLevelEdgeTop: del2 (subtract = 0) adds edgeMask*normalVectorEdge, del4
+// (subtract = 1) subtracts it.
+extern "C" __global__ void ocn_tensor_tend_v842(
+    rk *tend, const rk *normalVectorEdge, const int *maxLevelEdgeTop, const int *edgeMask, int subtract,
+    int nEdges, int nVertLevels)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int iEdge = t / nVertLevels;
+    if (iEdge >= nEdges) return;
+    const int k = t - iEdge * nVertLevels;
+    if (k >= maxLevelEdgeTop[iEdge]) return;
+    const int base = iEdge * nVertLevels + k;
+    const rk term = M((rk)edgeMask[base], normalVectorEdge[base]);
+    tend[base] = subtract ? S(tend[base], term) : A(tend[base], term);
 }

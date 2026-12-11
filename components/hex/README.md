@@ -116,7 +116,7 @@ on a small mesh LTS paid the eager launch path on top of its own launches. The
 rate-class launches are now captured and replayed with the subcycle, and their
 `launch_counts` advance on every replay. `WOOF_HEX_CUDA_GRAPHS_LTS=0` restores
 the eager path. On the Edinburgh variable-resolution mesh (4,565 cells, 3 km
-graded to 23 km, 2 h, RTX A6000 on a shared host), LTS with graphs is
+graded to 23 km, 2 h, an Ampere-class workstation card, shared), LTS with graphs is
 byte-identical to eager LTS. Its rest-of-run time was 47 / 105 / 108 / 56 s
 against eager's 201 / 93 / 90 / 80 s. In the same four rounds, the fixed step
 with graphs took 105 / 64 / 66 / 61 s. LTS still buys nothing on a mesh this

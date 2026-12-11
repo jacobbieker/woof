@@ -246,6 +246,7 @@ def _fake_engine(monkeypatch):
     engine_mode = types.ModuleType("woof.correct_mode")
     engine_mode.resolve = lambda mode, skip=(), *, source="physics.mode": _Resolution(mode, skip)
     suite_module = types.ModuleType("woof.core.mpas_column_suite")
+    suite_module.CELL_WINDFARM_SCHEMES = ("fitch_wrf", "mav", "fitch_legacy")  # what woof.hex.wind_farm imports
     suite_module.column_physics_plan = lambda physics, **_: types.SimpleNamespace(
         n_soil_levels=4, static_fields=(), species=("qv", "qc", "qr"), identity={"fake": True})
     woof = sys.modules.get("woof") or types.ModuleType("woof")

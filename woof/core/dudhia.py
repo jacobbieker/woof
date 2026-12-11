@@ -530,11 +530,22 @@ class DudhiaShortwaveRadiation:
             valid_time, self.latitude_deg, self.longitude_deg,
             hour_offset_seconds=0.5 * interval, generation=getattr(cfg, "solar_generation", "wrf_480"),
             start_time=self.start_time, elapsed_seconds=state.elapsed_seconds)
+        qr_cols = self._top_down(qr)
+        from woof.core.rrtmg_legacy import (legacy_cloud_fraction_flags,
+                                            legacy_cold_rephase,
+                                            rephase_cold_condensate)
+        mp_physics = int(getattr(cfg, "mp_physics", 0))
+        if legacy_cold_rephase(mp_physics):
+            # SWRAD's F_QI-absent branch (module_ra_sw.F:181-202): below
+            # 273.15 K cloud is ice (XLWP weight 0.1) and rain is snow.
+            qc_cols, qr_cols, qi_cols, qs_cols = rephase_cold_condensate(
+                self._top_down(temperature), qc_cols, qr_cols, qi_cols,
+                qs_cols, f_qs=legacy_cloud_fraction_flags(mp_physics)[1])
         heating_top, swdown, gsw = dudhia_shortwave_columns(
             self._top_down(temperature),
             self._top_down(atmosphere["pressure"]),
             self._top_down(atmosphere["qv"]), qc_cols,
-            self._top_down(qr), qi_cols, qs_cols,
+            qr_cols, qi_cols, qs_cols,
             self._top_down(qg), self._top_down(atmosphere["dz"]),
             mu.reshape(-1), cp.asarray(fields["albedo"]).reshape(-1),
             solcon=solcon, exner=self._top_down(atmosphere["exner"]),

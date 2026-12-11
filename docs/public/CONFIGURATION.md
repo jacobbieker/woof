@@ -390,7 +390,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 496,
+**Which keys a `[[domain]]` table may override.** Exactly these 497,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -425,41 +425,41 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
-    woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
-    obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
-    obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
-    obstacle_wall_temperature  obstacle_roof_temperature  kf_edrates  maxiens
-    maxens  maxens2  maxens3  ensdim  cu_diag  convtrans_avglen_m  sas_pgcon
-    nsas_dx_factor  shalconv  radt  radt_minutes  bldt  grav_settling  ra_physics
-    ra_lw_physics  ra_sw_physics  ra_rrtmg_variant  wrf_rrtmg_compatibility  o3input
-    use_mp_re  swrad_scat  diff_6th_factor  epssm  spec_exp  mp_physics  moist
-    moist_cq  nest_microphysics_transition  spp_conv  spp_pbl  km_opt
-    bl_pbl_physics  sf_sfclay_physics  c_s  c_k  tke_adv_opt  sfs_opt  m_opt
-    tke_mix2_off  tke_mix6_off  moist_mix6_off  diff_6th_factor2  diff_6th_opt
-    mix_isotropic  mix_upper_bound  isfflx  tke_heat_flux  tke_drag_coefficient
-    tke_upper_bound  diff_6th_slopeopt  diff_6th_thresh  dampcoef  zdamp  emdiv
-    smdiv  khdif  kvdif  diff_opt  mix_full_fields  h_sca_adv_order  moist_adv_opt
-    tracer_opt  tracer_adv_opt  tracer_mix2_off  tracer_mix6_off  tracer_pblmix
-    dm_has_traj  trajectory_input  v_sca_adv_order  v_mom_adv_order  h_mom_adv_order
-    rk_ord  momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag
-    surface_energy_diag  rrtmg_spectral_output  radtran_wavelengths
-    radtran_interval_s  radtran_umu  radtran_phi  radtran_mol_abs_param
-    radtran_solver  radtran_streams  radtran_pseudospherical  cu_rad_feedback
-    radtran_aerosol  multi_perturb  pert_farms  pert_farms_albedo  pert_farms_aod
-    pert_farms_angexp  pert_farms_aerasy  pert_farms_qv  pert_farms_qc
-    pert_farms_qs  pert_deng  pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w
-    pert_thom  pert_thom_qv  pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni
-    pert_cld3  pert_cld3_qv  pert_cld3_t  spdt  pert_mynn  pert_mynn_qv
-    pert_mynn_qc  pert_mynn_t  pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t
-    pert_noah_smois  pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
-    inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
-    target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
-    max_time_step  max_time_step_den  min_time_step  min_time_step_den
-    min_time_step_sound  slope_rad  topo_shading  mosaic_urban_canopy
-    sf_lake_physics  use_lakedepth  lakedepth_default  lake_min_elev
-    lake_state_source  lake_state_path  lake_state_accept_licence  topo_wind
-    gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor  gwd_if_nonhyd
-    wind_farm_scheme  wind_farm_table  wind_farm_max_dx_m  wind_farms
+    rrtm_lw_cold_cloud_ice  woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
+    obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
+    obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
+    convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
+    bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
+    wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat  diff_6th_factor  epssm
+    spec_exp  mp_physics  moist  moist_cq  nest_microphysics_transition  spp_conv
+    spp_pbl  km_opt  bl_pbl_physics  sf_sfclay_physics  c_s  c_k  tke_adv_opt
+    sfs_opt  m_opt  tke_mix2_off  tke_mix6_off  moist_mix6_off  diff_6th_factor2
+    diff_6th_opt  mix_isotropic  mix_upper_bound  isfflx  tke_heat_flux
+    tke_drag_coefficient  tke_upper_bound  diff_6th_slopeopt  diff_6th_thresh
+    dampcoef  zdamp  emdiv  smdiv  khdif  kvdif  diff_opt  mix_full_fields
+    h_sca_adv_order  moist_adv_opt  tracer_opt  tracer_adv_opt  tracer_mix2_off
+    tracer_mix6_off  tracer_pblmix  dm_has_traj  trajectory_input  v_sca_adv_order
+    v_mom_adv_order  h_mom_adv_order  rk_ord  momentum_adv_opt  tke_budget
+    sase_flux_diag  hmix_k_diag  surface_energy_diag  rrtmg_spectral_output
+    radtran_wavelengths  radtran_interval_s  radtran_umu  radtran_phi
+    radtran_mol_abs_param  radtran_solver  radtran_streams  radtran_pseudospherical
+    cu_rad_feedback  radtran_aerosol  multi_perturb  pert_farms  pert_farms_albedo
+    pert_farms_aod  pert_farms_angexp  pert_farms_aerasy  pert_farms_qv
+    pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv  pert_deng_qc  pert_deng_t
+    pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc  pert_thom_qi  pert_thom_qs
+    pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t  spdt  pert_mynn
+    pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke  pert_noah  pert_noah_qv
+    pert_noah_t  pert_noah_smois  pert_noah_tslb  inflow_perturbation
+    inflow_perturbation_seed  inflow_perturbation_amplitude_scale
+    inflow_perturbation_faces  target_cfl  target_hcfl  max_step_increase_pct
+    starting_time_step  starting_time_step_den  max_time_step  max_time_step_den
+    min_time_step  min_time_step_den  min_time_step_sound  slope_rad  topo_shading
+    mosaic_urban_canopy  sf_lake_physics  use_lakedepth  lakedepth_default
+    lake_min_elev  lake_state_source  lake_state_path  lake_state_accept_licence
+    topo_wind  gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor
+    gwd_if_nonhyd  wind_farm_scheme  wind_farm_table  wind_farm_max_dx_m  wind_farms
     windfarm_tke_factor  windfarm_ij  windfarm_wake_model  windfarm_overlap_method
     windfarm_deg  windfarm_induction  windfarm_fitch_version  windturbines_spec
     td_turbgridid  td_hubheight  td_diameter  td_stdthrcoef  td_cutinspeed
@@ -696,6 +696,16 @@ moist layer; off, and in exact mode, it is WRF's reading word for word.
 It is not a WRF namelist key; set it in the TOML. The hex AFWA
 diagnostics keep WRF's reading.
 
+`rrtm_lw_cold_cloud_ice` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ19) is a correction
+to WRF's RRTM longwave (`ra_lw_physics = 1`) under a microphysics scheme
+without a cloud-ice species (WSM3, `mp_physics = 3`; Eta Ferrier, `95`).
+RRTMLWRAD moves cloud below 273.15 K out of the liquid column to radiate
+it as ice, then overwrites the ice column with the driver's `QI3D`, the
+zero dummy moisture slot for such a scheme, so the longwave sees no cold
+cloud at all. With `true` the cold cloud is radiated as ice, as Dudhia's
+shortwave does; off, and in exact mode, it is WRF's arithmetic word for
+word. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -815,8 +825,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested)
   `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`) and
   `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
-  specified or nested) and `afwa_ptype_cloud_top_intent = true`
-  (`afwa_ptype_opt = 1`).
+  specified or nested), `afwa_ptype_cloud_top_intent = true`
+  (`afwa_ptype_opt = 1`) and `rrtm_lw_cold_cloud_ice = true`
+  (`ra_lw_physics = 1`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -828,8 +839,12 @@ likewise. In correct mode, or under `"all"`, these are on:
   are not hex flags.
 - MPAS-Ocean: `woof_land_ice_isomip_freezing_salinity =
   'boundary_layer_salinity'`, `woof_bottom_drag_dry_edges = 'skip'`,
-  `woof_rayleigh_bottom_friction = 'corrected'` and `woof_redi_k33 =
-  'kappa'` and `woof_kpp_surface_flux_time_level = 'current'`.
+  `woof_rayleigh_bottom_friction = 'corrected'`, `woof_redi_k33 =
+  'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
+  `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'`,
+  `woof_del4_tensor_viscosity = 'corrected'`,
+  `woof_land_ice_hj_transfer_velocity = 'friction_velocity'` and
+  `woof_land_ice_hj99_advdiff = 'run'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -850,6 +865,44 @@ read the active tracers at the current time level. v8.4.2's
 `ocn_compute_KPP_input_fields` reads time level 1 whatever the current level
 is (`'level1'`, exact mode). `config_use_cvmix_kpp` with `config_use_cvmix`
 off is refused by name: v8.4.2 silently ignores KPP there.
+
+The MPAS-Ocean tracer packages (`config_use_<group>_*`, for the active and
+debug tracers) carry two: `woof_exponential_decay` is `'rate'` in correct
+mode, the decay tendency `-h * tracer * rate`; v8.4.2's
+`ocn_tracer_exponential_decay_compute` takes `exp(-rate)` of the rate in
+s^-1 (`'v842'`, exact mode). `woof_ideal_age_mask` is `'surface'`: the
+ideal-age mask resets the top layer only, as the Registry describes it;
+v8.4.2 multiplies the mask into every level of the column (`'v842'`).
+Under `config_use_surface_salinity_monthly_restoring` the salinity's
+`activeTracersSurfaceRestoringValue` is the clipped climatology-less-SSS
+difference `ocn_get_surfaceSalinityData` fills (MPAS's monthly forcing
+reader, not ported): the caller passes it.
+
+The del4 tensor horizontal mixing (`config_use_mom_del4_tensor`) carries
+`woof_del4_tensor_viscosity`, `'corrected'` in correct mode: the del4 tensor
+adds nothing to the diagnostic `viscosity`, as the plain del4 does not.
+v8.4.2's `ocn_vel_hmix_del4_tensor_tend` adds `config_mom_del4_tensor *
+meshScalingDel4` (m^4/s) into the viscosity (m^2/s) at every level of every
+edge, land levels included (`'v842'`, exact mode). No tendency reads
+`viscosity`; only the field written out differs.
+
+The land-ice fluxes (`config_land_ice_flux_formulation = 'HollandJenkins'`,
+`config_land_ice_flux_useHollandJenkinsAdvDiff`) carry two.
+`woof_land_ice_hj_transfer_velocity` is `'friction_velocity'` in correct
+mode: the heat and salt transfer velocities are `u* / (Gamma_turb +
+Gamma_mole)`, Holland and Jenkins (1999) eq. 14. v8.4.2's
+`ocn_compute_land_ice_flux_input_fields` leaves out `u*` and writes
+`1 / (Gamma_turb + Gamma_mole)` (`'v842'`, exact mode); E3SM v3.2.0 has the
+same line. `woof_land_ice_hj99_advdiff` is `'run'` in correct mode: the
+Holland and Jenkins (1999) advection-diffusion fluxes (standalone, with the
+Jenkins or HollandJenkins formulation) solve the interface for the melt and
+the freeze. v8.4.2 cannot run the option: its `ocn_surface_land_ice_fluxes_build_arrays`
+looks up three scratch fields (`freezeFreshwaterFluxScratch`,
+`freezeHeatFluxScratch`, `freezeIceHeatFluxScratch`) under names the
+Registry does not declare and dereferences the null pointer. In exact mode
+(`'refuse'`) the option is refused by name; the run needs the ice's
+`landIceSurfaceTemperature`. A non-positive interface salinity stops the
+run, as v8.4.2's `MPAS_LOG_CRIT` does.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that
@@ -1171,6 +1224,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `eps_deng_w_factor` | WRF-Solar EPS `pert_deng` with Deng's shallow cumulus (`shcu_physics = 5`) | FQ16 | the Add scales the w Deng reads by `pert_deng_w`, the factor its Remove divides by, not `pert_deng_t` |
 | `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
+| `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.
@@ -1564,7 +1618,7 @@ namelist uses the Registry default for its WRF line when the key is omitted.
 | `noahmp_snow_age` | `"wrf_470"` (default), `"wrf_461"` | `[shared]` selects snow-aging call placement for Noah-MP (`sf_surface_physics = 4`). The default calls SNOW_AGE and SNOW_AGE_GLACIER before testing COSZ, as WRF v4.7.0 and v4.7.1 do. Solar calculations remain inside the daylight branch. `wrf_461` explicitly reproduces daylight-only aging. This does not select the complete Noah-MP 5.1.2 model. Ordinary namelist imports retain the corrected default; an explicit physics-selector comment preserves reproduction. Restart refuses a flip, including an old header without the key resumed under the corrected default. BATS albedo remains refused because SNOWALB_BATS and SNOWALB_BATS_GLACIER are not implemented. |
 | `mynn_sfclay_variant` | `"wrf_461"` (global default), `"gsl_wrf39"` | woof key, `[shared]`: which generation of the MYNN surface layer (`sf_sfclay_physics = 5`) runs. `wrf_461` is WRF v4.6.1 `module_sf_mynn.F`. `gsl_wrf39` uses the GSL WRF 3.9 fork's 5-pass secant z/L search, 5 Ri / 8 Ri fallback, cap and Richardson clamp at 50, thermal log numerators and psih lower limit. Imports named `hrrr_wrf.nl` or `hrrr_wrf.nl.*`, newly authored HRRR recipes, and shipped HRRR templates select `gsl_wrf39` explicitly. Other requests retain the global default. Explicit TOML selections are preserved, and a flip is refused on restart. This does not claim exact HRRR forecast parity |
 | `ruc_soilprop` | `"wrf_45"` (default), `"wrf_461"` | woof key, `[shared]`: which WRF lineage's LSMRUC SOILPROP sets soil-water diffusivity and hydraulic conductivity. `wrf_45` (WRF v4.0-4.5, also the operational RAP/HRRR branch) normalises both by the moisture above the residual, (theta - qmin)/(theta_sat - qmin), with mineral conductivity 2.0 at every quartz fraction. `wrf_461` (WRF v4.6.1) uses total moisture over porosity and 3.0 below 20 percent quartz; in dry soil its water diffusivity is 2.5 to 8 times larger, measured to raise a 3 km afternoon top soil level from 0.161 to 0.187 m3/m3 in one hour from the levels below. Select it by name for WRF v4.6.1 parity. Every RUC configuration changes answers with this key; a flip is refused on restart |
-| `thompson_version` | `"wrf_461"` (default), `"wrf_39_noaa"` | woof key, `[shared]`: which generation of the aerosol-aware Thompson microphysics (`mp_physics = 28`) runs. `wrf_461` is WRF v4.6.1's. `wrf_39_noaa` is the operational WRF 3.9 fork's (NOAA-EMC/HRRR v4.1.21): graupel intercept from graupel content and supercooled rain, non-increasing downward; ice-to-snow size 200 microns; graupel density 500 kg/m3; the fork's rain-number, ice-number, ice fall speed, nucleation, sublimation and melting rules, surface CCN emission recomputed from the analyzed lowest-level number at each domain start, and its own lookup tables, acquired before first use into `WOOF_THOMPSON_FORK_TABLE_ROOT` or `~/.woof/tables/thompson-wrf39-noaa`. A fresh cache downloads the four `thompson-wrf39-noaa-*` release assets (330 MiB, from this version's release, then from v2.8.7, the first to carry them); when no release answers it builds the unmodified, hash-pinned public Fortran source using GNU Fortran and a pinned portable libc on Linux x86-64, or an installed WSL Ubuntu distribution on Windows, for which `gfortran` and `dpkg-deb` are required. `woof fetch-tables --thompson-fork --thompson-fork-only` acquires the same set explicitly. A run that does not select `wrf_39_noaa` never reads or acquires it, and a run that does reads this set and `CCN_ACTIVATE.BIN` only, never the four v4.6.1 tables; its checkpoints bind this set's digests. Offline, add `--from DIR` or set `WOOF_THOMPSON_FORK_TABLE_SOURCE_ROOT`; a pinned mirror can use `WOOF_THOMPSON_FORK_TABLE_ASSET_URL_BASE`. Every file must match the existing size and SHA-256 pins. Configuration preview declares those pins and defers acquisition and validation to execution. Refused with `mp_physics = 8`; a flip is refused on restart |
+| `thompson_version` | `"wrf_461"` (default), `"wrf_39_noaa"` | woof key, `[shared]`: which generation of the aerosol-aware Thompson microphysics (`mp_physics = 28`) runs. `wrf_461` is WRF v4.6.1's. `wrf_39_noaa` is the operational WRF 3.9 fork's (NOAA-EMC/HRRR v4.1.21): graupel intercept from graupel content and supercooled rain, non-increasing downward; ice-to-snow size 200 microns; graupel density 500 kg/m3; the fork's rain-number, ice-number, ice fall speed, nucleation, sublimation and melting rules, surface CCN emission recomputed from the analyzed lowest-level number at each domain start, and its own lookup tables, acquired before first use into `WOOF_THOMPSON_FORK_TABLE_ROOT` or `~/.woof/tables/thompson-wrf39-noaa`. A fresh cache downloads the four `thompson-wrf39-noaa-*` release assets (330 MiB, from this version's release, then from v2.8.7, the first to carry them); when no release answers it builds the unmodified, hash-pinned public Fortran source using GNU Fortran and a pinned portable libc on Linux x86-64, or an installed WSL Ubuntu distribution on Windows, for which `gfortran` and `dpkg-deb` are required. `woof fetch-tables --thompson-fork --thompson-fork-only` acquires the same set explicitly. A run that does not select `wrf_39_noaa` never reads or acquires it. Offline, add `--from DIR` or set `WOOF_THOMPSON_FORK_TABLE_SOURCE_ROOT`; a pinned mirror can use `WOOF_THOMPSON_FORK_TABLE_ASSET_URL_BASE`. Every file must match the existing size and SHA-256 pins. Configuration preview declares those pins and defers acquisition and validation to execution. Refused with `mp_physics = 8`; a flip is refused on restart |
 | `thompson_fork_snow_fall` | `"blend"` (default), `"wrf_39_noaa"` | woof key, `[shared]`, read only with `thompson_version = "wrf_39_noaa"`: how melting snow falls. `blend` uses the rain-share blend (WRF v4.6.1, and the fix the fork carries commented out). `wrf_39_noaa` is the fork's live form, a 1.5 boost above 0 C and a speed divided by (T - 273.15) just above +0.1 C, singular there. It is what the operational model integrates: the HRRR namelist importer, the shipped mp28 HRRR recipes and a configuration whose `[fetch] source` names an operational-fork model (hrrr*, rap*) under the fork generation on every domain select it at load when the key is omitted; a written value is kept, and the generic default stays `blend` |
 | `bl_mynn_version` | `"wrf_461"` (default), `"gsd_41"` | woof key, `[shared]`: which generation of the MYNN boundary layer runs. `wrf_461` is WRF v4.6.1 `module_bl_mynn.F`. `gsd_41` ports the GSD MYNN v4.1 surface vapour flux, mixing length option 2, cloud block and radiation merge, mass-flux block, TKE predictor and water tendency conversion. Mixing length option 1, cycled initialization and closure 2.5 remain unported (`docs/dev/mynn-gsd41.md`). The named `hrrr_wrf.nl` importer, explicit HRRR recipes and the fork budget spelling `bl_mynn_tkebudget` select `gsd_41`. Requires the legacy RRTMG pair for radiation and `bl_mynn_mixscalars = 0`; refused with `spp_pbl = 1`. A flip is refused on restart |
 | `bl_mynn_gsd41_unsquared_qtke` | false (default), true | woof key, `[shared]`: true takes the `gsd_41` option-2 mixing length's TKE conversion as written, 0.5*q without the square (v4.1.21 `module_bl_mynn.F:995`); false takes 0.5*q**2, as that file's option 1 and every later generation do. Read only under `bl_mynn_version = "gsd_41"`, `bl_mynn_mixlength = 2` |
@@ -2036,13 +2090,6 @@ as the inland-water reach does for other routes, add
 complete `[case_data]` table also accepts it). Other
 inland water (enclosed water that is not a land-use lake) keeps the inland-water
 reach either way, and the preparation log counts the cells it fills.
-
-The 2 m temperature, dew point, relative humidity and mixing ratio over
-inland water use the same reach. A reservoir with no source water within it
-keeps the source's own 2 m air over that place, as WPS metgrid interpolates
-it, instead of the air over the nearest source water, which can be another
-basin hundreds of kilometres away; the preparation log counts these cells.
-The native HRRR route does the same for its 2 m temperature and mixing ratio.
 
 GFS carries no ice for a lake it does not resolve, so the GFS route starts its
 lakes from an observed snow and ice analysis: the NOAA/NESDIS IMS daily

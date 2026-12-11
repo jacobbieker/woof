@@ -673,7 +673,18 @@ Notes on the 1.1.7 sync:
     substep diagnostics, GM and Redi, CVMix/KPP at RKIND 8, the
     barotropic-mode filter), the frequency-filtered thickness (z-tilde,
     `config_use_freq_filtered_thickness` with its restoring and del2
-    mixing, on the split-explicit and RK4 integrators),
+    mixing, on the split-explicit and RK4 integrators), the tracer
+    packages for the active and debug tracers (surface restoring with the
+    monthly salinity restoring, interior restoring, exponential decay,
+    ideal age, TTD), ohlmann00 short-wave absorption, the tanh vertical
+    mixing coefficients and the debug tracers' implicit mixing (the
+    integrators still refuse the debug tracers), the del2 and del4
+    tensor horizontal momentum mixing (`mpas_tensor_operations`; the
+    integrators need the mesh's edge normal and tangent vectors in the
+    pool),
+    the init mode's shared machinery (vertical grids, partial bottom
+    cells, cell markers, mesh scaling) and its baroclinic_channel,
+    lock_exchange and overflow setups,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil
@@ -682,10 +693,14 @@ Notes on the 1.1.7 sync:
     accumulated mass and the surface pressure; standalone and over forward
     steps, in fast and strict numerics), and the land-ice fluxes
     (`config_land_ice_flux_mode` 'standalone' and 'coupled', off by default:
-    ISOMIP and Jenkins melt, the top drag, the boundary layer, the thickness,
+    ISOMIP, Jenkins and HollandJenkins melt, the Holland and Jenkins (1999)
+    advection-diffusion fluxes, the top drag, the boundary layer, the thickness,
     velocity and tracer forcing, the effective density in land ice and the
     coupler's land-ice means; standalone, in the diagnostics and over forward
-    steps; 'HollandJenkins' is refused by name), and the Gent-McWilliams
+    steps; HollandJenkins's transfer velocity has its friction velocity by
+    default, `woof_land_ice_hj_transfer_velocity`, and the
+    advection-diffusion fluxes, which v8.4.2 cannot run, need
+    `woof_land_ice_hj99_advdiff = 'run'` in exact mode), and the Gent-McWilliams
     bolus velocity (`ocn_gm_compute_Bolus_velocity`: isoneutral slopes,
     their smoothing and tapering, `k33`, the stream function's solve) and
     Redi isoneutral mixing (`ocn_tracer_hmix_redi_tend`'s three horizontal
@@ -1357,11 +1372,14 @@ Notes on the 1.1.7 sync:
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
     `pd_adv_west_courant`, `eps_deng_w_factor`,
-    `rhs_ph_specified_x_fourth` and `afwa_ptype_cloud_top_intent` (WRF route);
+    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent` and
+    `rrtm_lw_cold_cloud_ice` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
-    `woof_redi_k33` and `woof_kpp_surface_flux_time_level` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
+    `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
+    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -1490,6 +1508,14 @@ Notes on the 1.1.7 sync:
     saturated (snow for that column); off (exact mode) it is WRF's
     reading word for word (finding FQ18). The hex AFWA diagnostics stay on
     WRF's reading.
+  - `rrtm_lw_cold_cloud_ice` (`ra_lw_physics = 1`, WRF route). Under a
+    scheme without cloud ice (WSM3, Eta Ferrier) WRF's RRTM longwave moves
+    cloud below 273.15 K out of the liquid column to radiate it as ice,
+    then overwrites the ice with the zero dummy `QI3D`: cold cloud never
+    reaches the longwave. The option radiates it as ice, as Dudhia's
+    shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
+    Before this, woof radiated that cold cloud as liquid in both
+    radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -1782,6 +1808,13 @@ Notes on the 1.1.7 sync:
   `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
   history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
   run WRF-Solar's physics on a variable-resolution mesh.
+- **Per-level interval-mean wind (opt-in, non-WRF).**
+  `[output] level_wind_mean = true` folds every model step into
+  `U_LEVMEAN`, `V_LEVMEAN` (grid-relative, destaggered), `W_LEVMEAN` and
+  `WSPD_LEVMEAN` (the mean of the speed) on every mass level, time-weighted
+  over each history interval, with `LEVMEAN_WINDOW_S`. It resets and restarts
+  exactly as the hub-height window does, runs on CUDA and Metal, and is kept
+  by the `full`, `severe` and `energy` presets.
 - **ERA5-style names in the Icechunk store.** `--output-format icechunk`
   names a new store's arrays as planetary-datasets names its stores
   (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`
@@ -2440,8 +2473,10 @@ Notes on the 1.1.7 sync:
   slot with one VarBC over the window, as WRFDA does. On a synthetic
   SEVIRI-like scene, FGAT matches WRFDA 4.8.1's (and 4.7.1's) per-slot innovations and
   QC, and its initial and final cost to 2e-15 (the CRTM is replayed from
-  WRFDA's dump). 4D-Var with radiances runs one outer loop
-  (`max_ext_its = 1`); more loops are refused.
+  WRFDA's dump). With an ensemble, the FGAT hybrid and 4DEnVar (each slot's
+  pixels on that slot's increment) take the radiances too, and they match
+  WRFDA 4.8.1's and 4.7.1's 51 log lines to 3e-13. 4D-Var with radiances
+  takes `jcdfi` and outer loops (VarBC updated after each loop, as WRFDA's `da_varbc_update` does).
   4D-Var (experimental; `woof var --4dvar --boundary wrfbdy_d01 --namelist
   namelist.input` with one obs file per slot runs WRFDA's 4D-Var: woof's own
   forecast of the window is the nonlinear model and trajectory, P3a's window

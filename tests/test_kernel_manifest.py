@@ -174,6 +174,12 @@ RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
         "([output] hub_wind); it reads finished state, writes 2-D output "
         "planes only and is held word for word to its NumPy mirror by "
         "tests/test_hub_wind_diag.py; not a forecast translation unit"),
+    "woof/core/level_wind_diag.py": (
+        "the per-level interval-mean wind diagnostic's one-kernel unit "
+        "([output] level_wind_mean); it reads finished state, writes its own "
+        "output volumes only and is held word for word to its NumPy mirror "
+        "by tests/test_level_wind_diag_gpu.py; not a forecast translation "
+        "unit"),
     "woof/core/health_ledger.py": (
         "two one-thread health-bookkeeping kernels (fold a validator's flag "
         "words into one ledger word; OR a status word into an ordered ledger "
