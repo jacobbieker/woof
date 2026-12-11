@@ -353,17 +353,24 @@ def test_fourd_term_with_radiances_and_jc_is_its_transpose(with_varbc):
     assert float(np.dot(yt, y)) == pytest.approx(rhs, rel=1e-12)
 
 
-def test_radiances_with_jcdfi_are_not_refused():
-    from woof.da.var.analysis import _fgat_refusals
+def test_radiances_with_jcdfi_are_not_refused(monkeypatch):
+    """The radiance and ``jcdfi`` checks pass: ``_fgat_refusals`` reaches the window
+    (the first guess's time, after every argument-only refusal) with both set."""
+    from woof.da.var import analysis, fgat
 
     class _R:
         sensor = "seviri_m10"
 
-    var4d = f4.Var4D(jcdfi=jm.JcDFI(use=True, penalty=1000.0), time_step=360)
-    try:
-        _fgat_refusals([], [], None, window_minutes=None, time_window=None, max_ext_its=1, radiances=[_R()],
-                       xb_override=None, ensemble=None, hybrid=None, var4d=var4d)
-    except NotImplementedError as exc:
-        assert "jcdfi" not in str(exc), exc
-    except (ValueError, TypeError, AttributeError):   # the empty slots fail later checks
+    class _Reached(Exception):
         pass
+
+    def _reached(*args, **kwargs):
+        raise _Reached
+
+    monkeypatch.setattr(analysis, "_var4d_refusals", lambda *args, **kwargs: None)   # reads the headers
+    monkeypatch.setattr(fgat, "first_guess_time", _reached)
+    var4d = f4.Var4D(jcdfi=jm.JcDFI(use=True, penalty=1000.0), time_step=360)
+    assert var4d.jcdfi.active
+    with pytest.raises(_Reached):
+        analysis._fgat_refusals([], [], None, window_minutes=None, time_window=None, max_ext_its=1,
+                                radiances=[_R()], xb_override=None, ensemble=None, hybrid=None, var4d=var4d)

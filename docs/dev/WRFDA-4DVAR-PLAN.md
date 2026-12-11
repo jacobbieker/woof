@@ -1518,9 +1518,10 @@ refusal lifted plus checks: the stacked term is its own transpose to 1e-12
 | increments corr (min) | 0.99951 (PH) | 0.99987 (T) |
 | `VARBC.out` param worst | 9.1e-4 | 8.8e-4 |
 
-The tolerances are L1's (`J0` and final `J` 1e-3 for 4.7.1, 2e-3 / 1e-3
-for 4.8.1; `Jc` 1e-2 as in 4D.6.A6; increments corr >= 0.999), because
-woof runs its own trajectory. `VARBC.out`'s `pred_use` is equal and
+The tolerances are L1's loop-1 bounds, as in A2's radiance L1 gate
+(`L1_J0_RTOL` 1e-3, `L1_JF_RTOL` 3e-3, `L1_JC_RTOL` 1e-2 as in 4D.6.A6,
+increments corr >= 0.999), because woof runs its own trajectory; the
+measured `J0` and final `J` are within 1e-3. `VARBC.out`'s `pred_use` is equal and
 `param` within 2e-3: the final `J`'s 1e-3 carried into the coefficients
 plus the file's 3-decimal rounding. The `Jc` gap at 4.8.1 is A6's
 (101.259 / 101.780 without radiances).
