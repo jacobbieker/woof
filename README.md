@@ -2512,6 +2512,8 @@ Notes on the 1.1.7 sync:
   the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
   own trajectory (docs/var.md). The window model is binary64 and refused
   on Metal.
+  Radiance scenes of one sensor with different bands share one VarBC channel
+  layout (the missing band is rejected by QC); agreeing scenes are untouched.
   WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
   ob.lightning`, or `--fgat-lightning-obs` per slot for FGAT and 4D-Var):
   flash rates as `w`, divergence and `qv` pseudo-observations, ported from

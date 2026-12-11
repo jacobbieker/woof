@@ -182,6 +182,9 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
   - over the whole window: one set of VarBC coefficients per sensor
     (cold start, bias and preconditioning over every slot's pixels), and
     the QC;
+    scenes of one sensor with different bands are first widened to one
+    channel layout (the sorted union; a channel a scene lacks is missing
+    there and QC rejects it), as one set of coefficients needs;
   - `H'` is the K-matrix with WRFDA's surface-pressure term
     (`ps_jacobian`) when the operator returns it; FGAT applies every
     slot's to the one increment, 4D-Var each slot's to its own slot

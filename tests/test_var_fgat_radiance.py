@@ -185,6 +185,41 @@ def test_sensors_are_sorted_then_slots():
     assert seviri.size == 4 * 4
 
 
+def test_scenes_with_different_band_subsets_share_one_layout():
+    """Two scenes of one sensor with different channels (A2 review): widened to the sorted union, the
+    missing channel is NaN and rejected by QC, VarBC sees one layout; agreeing records are untouched."""
+    xb, sfc, proj = _grid()
+    p = _inside(proj, 4, np.random.default_rng(7))
+    full = _rec(T0, p[:2, 0], p[:2, 1], sensor="abi_g16", channels=(8, 9, 10, 14),
+                bt=np.full((2, 4), 240.0))
+    sub = _rec(T0 + timedelta(hours=1), p[2:, 0], p[2:, 1], sensor="abi_g16", channels=(8, 10, 14),
+               bt=np.array([[241.0, 242.0, 243.0], [251.0, 252.0, 253.0]]))
+    other = _rec(T0, p[:1, 0], p[:1, 1], sensor="seviri_m10")
+    out = rad.common_channel_layout([full, sub, other])
+    assert out[0] is full
+    assert out[1].channels.tolist() == [8, 9, 10, 14] and out[2] is other
+    assert np.isnan(out[1].bt[:, 1]).all()
+    np.testing.assert_array_equal(out[1].bt[:, [0, 2, 3]], sub.bt)
+    # records that agree come back as they are (the exact path)
+    same = rad.common_channel_layout([full, full])
+    assert same[0] is full and same[1] is full
+    # a reader's qc and error are widened too
+    q = _rec(T0, p[2:, 0], p[2:, 1], sensor="abi_g16", channels=(8, 10))
+    q.qc, q.error = np.zeros((2, 2), np.int64), np.full((2, 2), 2.0)
+    w = q.with_channels([8, 9, 10])
+    assert w.qc[:, 1].tolist() == [-1, -1] and np.isnan(w.error[:, 1]).all() and (w.error[:, [0, 2]] == 2.0).all()
+    with pytest.raises(ValueError, match="lacks"):
+        full.with_channels([8, 9, 10])
+    # through the term: VarBC no longer aborts, the absent channel is rejected as missing
+    varbc = vbc.VarBC({"abi_g16": vbc.template("abi_g16", range(7, 17))})
+    term, report = rad.radiance_term_slots([[full], [sub]], [xb] * 2, [sfc] * 2, proj, _LinearCRTM(),
+                                           settings=rad.RadianceQC(thinning=False), varbc=varbc)
+    b0, b1 = term.batches
+    assert b0.channels.tolist() == b1.channels.tolist() == [8, 9, 10, 14]
+    assert (b1.qc[:, 1] != rad.QC_GOOD).all() and (b1.error[:, 1] == rad.REJECTED_ERROR_K).all()
+    assert report["slots"][1]["sensors"]["abi_g16"]["qc"]["missing"] >= 2
+
+
 def _two_slot_varbc(rng, nz=6):
     nx, ny = 9, 8
     b1 = _extras(_batch(rng, nx, ny, nz, n=50, nchan=3), rng, nz)
