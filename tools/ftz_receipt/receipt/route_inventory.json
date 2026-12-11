@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 902,
+  "site_count": 905,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 56,
     "cupy.RawKernel": 147,
     "cupy.RawModule": 436,
     "cupy.ReductionKernel": 23,
-    "cupy.cuda.compiler.compile_using_nvrtc": 240
+    "cupy.cuda.compiler.compile_using_nvrtc": 243
   },
   "site_count_by_surface": {
     "other": {
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 45,
       "cupy.RawModule": 205,
       "cupy.ReductionKernel": 10,
-      "cupy.cuda.compiler.compile_using_nvrtc": 163
+      "cupy.cuda.compiler.compile_using_nvrtc": 166
     },
     "tests": {
       "cupy.ElementwiseKernel": 7,
@@ -13751,7 +13751,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/pgrad_hmix_v842.py",
-      "line": 151,
+      "line": 152,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -13892,6 +13892,54 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_vmix_v842_{precision}.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean_e3sm/diagnostics.py",
+      "line": 110,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_diagnostics_e3sm.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean_e3sm/split_step.py",
+      "line": 121,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_split_step_e3sm.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean_e3sm/tracer_advection.py",
+      "line": 40,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_tracer_advection_e3sm_r8.cu\")"
     },
     {
       "file": "woof/hex/mpas_seaice/column_bgc_v842.py",

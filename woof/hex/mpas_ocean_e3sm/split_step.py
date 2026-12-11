@@ -43,6 +43,7 @@ from importlib.resources import files
 import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
+from woof.hex.mpas_ice import rkind
 from woof.hex.mpas_ocean import vert_transport_v842
 from woof.hex.mpas_ocean import split_step_v842 as v842
 from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
@@ -87,6 +88,15 @@ def check_config(configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
                                    reason="vertical remapping (PPR) is plan item E3",
                                    declaration="config_vert_advection_method = 'flux-form'")
+    for knob in ("config_btr_solve_SSH2", "config_use_freq_filtered_thickness"):
+        if configs.get(knob, False):
+            raise ConfigurationRefusal(knob=knob, value=configs[knob],
+                                       reason="the E3SM lane's barotropic stage does not carry this option yet",
+                                       declaration=f"{knob} = .false.")
+    if configs.get("mesh:on_a_sphere", False) and not rkind.trig64():
+        raise ConfigurationRefusal(knob="on_a_sphere", value=True,
+                                   reason=rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
+                                   declaration="on_a_sphere = .false., or WOOF_GLIBC239_LIBM64=1")
     e3diag.check_config(configs)
     tendency.check_config(configs)
     tendency.check_tracer_config(configs)
@@ -140,6 +150,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     split_fact = real(1.0)
     edges_owned = int(m["nEdgesArray"][0])
     n_halos = int(configs["config_num_halos"])
+    if len(m["nEdgesArray"]) < n_halos + 2 or len(m["nCellsArray"]) < n_halos + 1:
+        raise ConfigurationRefusal(knob="config_num_halos", value=n_halos,
+                                   reason="the mesh's halo tables (nCellsArray, nEdgesArray) are sized for fewer halos",
+                                   declaration=f"config_num_halos = {len(m['nEdgesArray']) - 2}")
     edges_bcl_thick = int(m["nEdgesArray"][n_halos + 1])
 
     def lv(pool: dict, name: str, level: int):
