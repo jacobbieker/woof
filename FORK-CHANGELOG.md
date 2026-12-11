@@ -214,8 +214,8 @@ releases and is kept as upstream wrote it.
   exact mode keeps the no-op. Also refused by name: the high-frequency
   thickness options, `config_dzdk_positive`, `config_hmix_scaleWithMesh`, and
   non-default `config_cvmix_prandtl_number` / `config_cvmix_kpp_stop_OBL_search`.
-  `components/hex/examples/coupled-ocean-ian-2022.json`, the case file
-  docs/coupled-ocean-work.md names, is restored (it was never in the tree).
+  `components/hex/examples/coupled-ocean-ian-2022.json`, the coupled-ocean
+  case file the work notes refer to, is restored (it was never in the tree).
 - 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
   - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
     recursive clone of tag v4.8.1. The release tarball lacks the physics

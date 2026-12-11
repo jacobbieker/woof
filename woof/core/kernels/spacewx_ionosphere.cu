@@ -154,7 +154,7 @@ extern "C" __global__ void spacewx_ionosphere(
     float cchi = sinf(slat) * sinf(lat)
                + cosf(slat) * cosf(lat) * cosf(sun_lon_deg * IONO_DEG2RAD - lon);
     cchi = fminf(1.0f, fmaxf(-1.0f, cchi));
-    const float chi = acosf(cchi) / IONO_DEG2RAD;
+    const float chi = __fdiv_rn(acosf(cchi), IONO_DEG2RAD);
 
     // E peak.
     const float ee = iono_fexp(12.0f * (chi - IONO_CHI0));
@@ -167,11 +167,11 @@ extern "C" __global__ void spacewx_ionosphere(
     const float foe = sqrtf(0.49f + sfac * sfac * sqrtf(f107) * powf(ce, 0.6f));
 
     // hmF2 (Bilitza et al. 1979).
-    const float mdp = modip_deg[c] / 40.0f;
+    const float mdp = __fdiv_rn(modip_deg[c], 40.0f);
     const float g1 = 0.00232f * r12 + 0.222f;
-    const float g2 = 1.0f - r12 / 150.0f * expf(-mdp * mdp);
-    const float g3 = 1.2f - 0.0116f * expf(r12 / 41.84f);
-    const float g4 = 0.096f * (r12 - 25.0f) / 150.0f;
+    const float g2 = 1.0f - __fdiv_rn(r12, 150.0f) * expf(-mdp * mdp);
+    const float g3 = 1.2f - 0.0116f * expf(__fdiv_rn(r12, 41.84f));
+    const float g4 = __fdiv_rn(0.096f * (r12 - 25.0f), 150.0f);
     float ratio = foe > 0.0f ? fo / foe : 1.7f;
     ratio = ratio < 1.7f ? 1.7f : ratio;
     const float dm = g1 * g2 / (ratio - g3) + g4;
@@ -185,7 +185,7 @@ extern "C" __global__ void spacewx_ionosphere(
                                          + 2.02f * logf(fmaxf(m3, 1.0e-3f)));
     const float bbot = 3.85e-12f * nmf2 / dndh;
     const float k = 3.22f - 0.0538f * fo - 0.00664f * hmf2 + 0.113f * hmf2 / bbot + 0.00257f * r12;
-    const float x = (k * bbot - 150.0f) / 100.0f;
+    const float x = __fdiv_rn(k * bbot - 150.0f, 100.0f);
     float btop = (100.0f * x + 150.0f) / (0.041163f * x * x - 0.183981f * x + 1.424472f);
     btop = btop > 0.0f ? btop : 30.0f;
 
@@ -194,9 +194,9 @@ extern "C" __global__ void spacewx_ionosphere(
     const float n_exp = 0.093f + 0.0046f * mdl - 0.000054f * mdl * mdl + 0.0003f * r12;
     const float f100 = 5.348f + 0.011f * mdl - 0.00023f * mdl * mdl;
     const float f0 = 4.35f + 0.0058f * mdl - 0.00012f * mdl * mdl;
-    const float fs = f0 + (f100 - f0) * r12 / 100.0f;
+    const float fs = f0 + __fdiv_rn((f100 - f0) * r12, 100.0f);
     const float raw_f1 = cchi > 0.0f ? fs * powf(cchi, n_exp) : 0.0f;
-    float mult = fminf(-10.0f + 30.0f * cchi, 10.0f) / 10.0f;
+    float mult = __fdiv_rn(fminf(-10.0f + 30.0f * cchi, 10.0f), 10.0f);
     int has_f1 = mult >= 0.0f ? 1 : 0;
     float fof1 = 0.0f, hmf1 = 0.0f, nmf1 = 1.0f, bf1 = 10.0f;
     if (has_f1) {

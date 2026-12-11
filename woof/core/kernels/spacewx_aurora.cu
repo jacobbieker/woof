@@ -54,7 +54,7 @@ extern "C" __global__ void spacewx_aurora(
     const float x = px * frame[3] + py * frame[4] + pz * frame[5];
     const float y = px * frame[6] + py * frame[7] + pz * frame[8];
     const float mlon = AUR_RAD2DEG * atan2f(y, x);
-    float mlt = 12.0f + (mlon - mlon_sun_deg) / 15.0f;
+    float mlt = 12.0f + __fdiv_rn(mlon - mlon_sun_deg, 15.0f);
     mlt = fmodf(mlt, 24.0f);
     if (mlt < 0.0f) mlt += 24.0f;
     const float colat = 90.0f - fabsf(mlat);
