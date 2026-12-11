@@ -7,6 +7,21 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean Holland-Jenkins land-ice fluxes (plan item C5). `config_land_ice_flux_formulation =
+  'HollandJenkins'` and `config_land_ice_flux_useHollandJenkinsAdvDiff` now run
+  (`woof/hex/mpas_ocean/land_ice_v842.py`, `.cu`): the HollandJenkins transfer velocities of
+  `ocn_compute_land_ice_flux_input_fields` (the turbulent term's `log` from the MIT-licensed transcriptions
+  of glibc's `logf`/`log`; the molecular terms gfortran folds at compile time, as words) and
+  `compute_HJ99_melt_fluxes` with its freeze solution. Word-exact at RKIND 4 and 8 on CUDA, Metal and host
+  against v8.4.2 compiled verbatim (`tests/test_mpas_ocean_land_ice_parity.py`, three new cases in
+  `mpas_ocean_land_ice` and two in `mpas_ocean_land_ice_diagnostics`, which gains the mesh's `fCell`; the
+  earlier cases regenerate byte for byte). Two v8.4.2 quirks are kept in exact mode and corrected by default:
+  `woof_land_ice_hj_transfer_velocity` (v8.4.2 leaves the friction velocity out of the transfer velocity,
+  `1/(Gamma_turb + Gamma_mole)`) and `woof_land_ice_hj99_advdiff` (v8.4.2 cannot run the advection-diffusion
+  fluxes: it looks up three freeze scratch fields under names its Registry does not declare; exact mode
+  refuses the option by name, the oracle's stream supplies the fields under the names the code reads). A
+  non-positive interface salinity stops the run as v8.4.2's `MPAS_LOG_CRIT` does. The two options are G in
+  the registry inventories.
 - MPAS-Ocean tensor horizontal momentum mixing (plan item C4). `ocn_vel_hmix_tend`
   (`woof/hex/mpas_ocean/pgrad_hmix_v842.py`, `.cu`) now runs `config_use_mom_del2_tensor` and
   `config_use_mom_del4_tensor`: the strain rate (`mpas_strain_rate_R3Cell`), its cell-to-edge average, the

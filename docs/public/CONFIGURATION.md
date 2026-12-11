@@ -842,8 +842,10 @@ likewise. In correct mode, or under `"all"`, these are on:
   'boundary_layer_salinity'`, `woof_bottom_drag_dry_edges = 'skip'`,
   `woof_rayleigh_bottom_friction = 'corrected'`, `woof_redi_k33 =
   'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
-  `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'` and
-  `woof_del4_tensor_viscosity = 'corrected'`.
+  `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'`,
+  `woof_del4_tensor_viscosity = 'corrected'`,
+  `woof_land_ice_hj_transfer_velocity = 'friction_velocity'` and
+  `woof_land_ice_hj99_advdiff = 'run'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -884,6 +886,24 @@ v8.4.2's `ocn_vel_hmix_del4_tensor_tend` adds `config_mom_del4_tensor *
 meshScalingDel4` (m^4/s) into the viscosity (m^2/s) at every level of every
 edge, land levels included (`'v842'`, exact mode). No tendency reads
 `viscosity`; only the field written out differs.
+
+The land-ice fluxes (`config_land_ice_flux_formulation = 'HollandJenkins'`,
+`config_land_ice_flux_useHollandJenkinsAdvDiff`) carry two.
+`woof_land_ice_hj_transfer_velocity` is `'friction_velocity'` in correct
+mode: the heat and salt transfer velocities are `u* / (Gamma_turb +
+Gamma_mole)`, Holland and Jenkins (1999) eq. 14. v8.4.2's
+`ocn_compute_land_ice_flux_input_fields` leaves out `u*` and writes
+`1 / (Gamma_turb + Gamma_mole)` (`'v842'`, exact mode); E3SM v3.2.0 has the
+same line. `woof_land_ice_hj99_advdiff` is `'run'` in correct mode: the
+Holland and Jenkins (1999) advection-diffusion fluxes (standalone, with the
+Jenkins or HollandJenkins formulation) solve the interface for the melt and
+the freeze. v8.4.2 cannot run the option: its `ocn_surface_land_ice_fluxes_build_arrays`
+looks up three scratch fields (`freezeFreshwaterFluxScratch`,
+`freezeHeatFluxScratch`, `freezeIceHeatFluxScratch`) under names the
+Registry does not declare and dereferences the null pointer. In exact mode
+(`'refuse'`) the option is refused by name; the run needs the ice's
+`landIceSurfaceTemperature`. A non-positive interface salinity stops the
+run, as v8.4.2's `MPAS_LOG_CRIT` does.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that
