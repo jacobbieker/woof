@@ -4753,6 +4753,7 @@ Takes no options of its own.
 | `--fgat-first-guess` | one time slot's first guess (fg01, fg02, ...), in slot order, one per --fgat-obs: the window's start, then evenly spaced, the last at its end. --first-guess stays the analysis-time background |
 | `--fgat-lightning-obs` | one time slot's lightning file (ob01.lightning, ob02.lightning, ...), in slot order, one per --fgat-obs (FGAT and --4dvar) |
 | `--fgat-obs` | one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for each slot (instead of --obs) |
+| `--fgat-radiance-scene` | FGAT/--4dvar: an imager scene in the window; repeat for each (several per slot are fine). Each goes to the time slot its time falls in, as WRFDA bins radiances, and is compared with that slot's --fgat-first-guess; one outside the window is dropped |
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
 | `--iau-window-s` | record an IAU window in the bundle (seconds); default: insert at once |
@@ -4780,7 +4781,7 @@ Takes no options of its own.
 | `--out` | analysis bundle directory to write (must not exist); required except with --multi-inc 1 |
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
-| `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several |
+| `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--scheme KEY=VALUE` | a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, ...); repeat for several |
 | `--thinning-km` | GSI thinning mesh (WRFDA thinning_mesh; default 60 km) |
 | `--tier {reference,oracle,production}` | reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot product; production: GPU binary32 |

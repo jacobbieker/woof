@@ -31,6 +31,8 @@ Multi-incremental (``--multi-inc 1|2``, WRFDA's ``multi_inc``): stage 1 writes t
 innovations to ``--omb-dir`` and stops; stage 2 minimises on a thinned first guess
 with them (the thinning, boundary and increment tools are
 ``python -m woof.da.var.multi_inc``).
+Radiances in FGAT and 4D-Var are ``--fgat-radiance-scene`` (binned into the slots
+by time; 4D-Var with radiances runs one outer loop).
 """
 
 from __future__ import annotations
@@ -90,7 +92,11 @@ def register_cli(subparsers):
     r = p.add_argument_group("radiances (opt-in; plan section 13)")
     r.add_argument("--radiance-scene", type=Path, action="append", default=[],
                    help="a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); "
-                        "repeat for several")
+                        "repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene)")
+    r.add_argument("--fgat-radiance-scene", type=Path, action="append", default=[],
+                   help="FGAT/--4dvar: an imager scene in the window; repeat for each (several per slot are "
+                        "fine). Each goes to the time slot its time falls in, as WRFDA bins radiances, and is "
+                        "compared with that slot's --fgat-first-guess; one outside the window is dropped")
     r.add_argument("--radiance-bands", default="6200,6900,7330,11200",
                    help="imager bands in nm (default: the three WV bands and the 11.2 um window)")
     r.add_argument("--thinning-km", type=positive_float, default=60.0,
@@ -261,7 +267,11 @@ def main(args) -> int:
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
-    rad_kw = _radiance_kwargs(args) if args.radiance_scene else {}
+    try:
+        rad_kw = _radiance_kwargs(args) if (args.radiance_scene or args.fgat_radiance_scene) else {}
+    except ValueError as exc:
+        print(f"var: {exc}", file=sys.stderr)
+        return 2
     try:
         fgat_kw, fgat_recipe = _fgat_kwargs(args, time_window=var4d_kw.get("time_window"),
                                             slot_times=(var4d_kw.get("_forecast") or {}).get("slot_times"))
@@ -328,8 +338,15 @@ def main(args) -> int:
             "stage": args.multi_inc, "omb": [{"name": f.name, "sha256": _sha256(f)}
                                              for f in sorted(Path(args.omb_dir).glob("gts_omb.*"))]}
     if result.radiance is not None:
-        recipe["radiance_scenes"] = [Path(d).name for d in args.radiance_scene]
+        # each scene by name and content, so a changed scene under the same name changes the recipe
+        if args.fgat_radiance_scene:
+            recipe["fgat_radiance_scenes"] = [_scene_entry(d) for d in args.fgat_radiance_scene]
+        else:
+            recipe["radiance_scenes"] = [_scene_entry(d) for d in args.radiance_scene]
         recipe["varbc"] = bool(args.varbc)
+        recipe["radiance_settings"] = {"bands": str(args.radiance_bands), "thinning_km": args.thinning_km}
+        if args.varbc_in is not None:
+            recipe["radiance_settings"]["varbc_in_sha256"] = _sha256(args.varbc_in)
         notes["var"]["radiance"] = result.radiance
     bundle, _ = write_bundle(args.out, args.first_guess, result.wrf, recipe=recipe,
                              grid_id=args.grid_id or Path(args.first_guess).name, ph=args.ph,
@@ -360,6 +377,20 @@ def _recipe(args, hybrid: dict | None) -> dict:
     if hybrid:
         recipe["hybrid"] = hybrid
     return recipe
+
+
+def _scene_entry(d) -> dict:
+    """A radiance scene for the recipe: its name and the SHA-256 of its file (of
+    every file under it, by relative path, for a directory)."""
+    import hashlib
+
+    d = Path(d)
+    if d.is_file():
+        return {"name": d.name, "sha256": _sha256(d)}
+    h = hashlib.sha256()
+    for f in sorted(p for p in d.rglob("*") if p.is_file()):
+        h.update(f.relative_to(d).as_posix().encode() + b"\0" + _sha256(f).encode() + b"\n")
+    return {"name": d.name, "sha256": h.hexdigest()}
 
 
 def _sha256(path) -> str:
@@ -398,7 +429,8 @@ def _fgat_kwargs(args, time_window: tuple[str, str] | None = None,
             if not Path(path).is_file():
                 raise ValueError(f"{flag} {path} is not a file")
     if args.radiance_scene:
-        raise ValueError("FGAT with --radiance-scene is not ported (WRFDA bins radiances by time slot)")
+        raise ValueError("FGAT with --radiance-scene: give the scenes as --fgat-radiance-scene (each is binned "
+                         "into its time slot, as WRFDA bins radiances)")
     from woof.da.var import fgat as fm
     from woof.da.var.analysis import obs_window
 
@@ -655,7 +687,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         raise ValueError(f"--4dvar with --tier {args.tier}: the 4D-Var observation term runs on the host in binary64 "
                          "and has no device tier; use --tier reference")
     if args.radiance_scene:
-        raise ValueError("--4dvar with --radiance-scene is not ported (WRFDA bins radiances by time slot)")
+        raise ValueError("--4dvar with --radiance-scene: give the scenes as --fgat-radiance-scene (each is binned "
+                         "into its time slot, as WRFDA bins radiances)")
     if args.ensemble_member or args.ep_dir or args.fgat_ep_dir:
         raise ValueError("--4dvar with the hybrid (--ensemble-member/--ep-dir) is not ported")
     from woof.da.var import fgat as fm
@@ -971,9 +1004,14 @@ def _radiance_kwargs(args) -> dict:
     from woof.da.var import varbc as vbc
     from woof.obs.imager_scene import read_scene_netcdf
 
+    if args.fgat_radiance_scene and not (args.fgat_obs or args.fgat_first_guess):
+        raise ValueError("--fgat-radiance-scene needs FGAT or --4dvar (--fgat-obs/--fgat-first-guess per slot); "
+                         "3D-Var takes --radiance-scene")
     bands = tuple(int(b) for b in str(args.radiance_bands).split(","))
     records = []
-    for d in args.radiance_scene:
+    for d in args.radiance_scene or args.fgat_radiance_scene:
+        if not Path(d).exists():
+            raise ValueError(f"radiance scene {d} does not exist")
         records += rad.from_imager_scene(read_scene_netcdf(d), bands)
     kw = {"radiances": records, "radiance_qc": rad.RadianceQC(thinning_mesh_km=args.thinning_km)}
     if args.varbc:

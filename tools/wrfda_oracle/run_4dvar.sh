@@ -43,6 +43,8 @@
 # wrfbdy_d01_updated with var4d_lbc = .true.: the first record the
 # analysis's coupling, its tendency toward ana02's; later records unchanged
 # (da_update_bc.f90:554-1000).
+# SEVIRI=dir adds the 4D.6.A2 gate's synthetic SEVIRI radiances
+# (seviri_setup.sh; TREE then a build with the radiance dump).
 #
 # Multi-incremental stages (run_multi_inc.sh drives them): FG and BDY
 # replace the tutorial's 12Z wrfinput and wrfbdy, GRID="e_we e_sn dx
@@ -73,7 +75,8 @@ LANE=${1:?usage: run_4dvar.sh lid|l1|l0 NAME}
 NAME=${2:?usage: run_4dvar.sh lid|l1|l0 NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
 case "$LANE" in lid|l1|l0) ;; *) echo "LANE must be lid, l1 or l0" >&2; exit 2;; esac
-W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME
+HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: the helpers sit beside this script
+W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME; export W
 VER=${VER:-4.8.1}
 case "$VER" in 4.7.1|4.8.1) ;; *) echo "VER must be 4.7.1 or 4.8.1" >&2; exit 2;; esac
 S=$W/src/${TREE:-WRFDAV$VER-4dvar-dump}
@@ -219,6 +222,8 @@ PY
 grep -qi "^var4d=.true.," namelist.input && grep -qi "^use_theta_m=0," namelist.input \
   && grep -qi "^var4d_detail_out=.true.," namelist.input \
   || { echo "the 4D-Var settings did not reach namelist.input" >&2; exit 2; }
+# SEVIRI=dir: also the synthetic SEVIRI radiances of the 4D.6.A2 gate (seviri_setup.sh)
+if [ -n "${SEVIRI:-}" ]; then bash "$HERE/seviri_setup.sh" "$S"; fi
 status=0
 # WRF's automatic arrays (dolph's DFI weights onward) overrun the default 8 MB stack
 ulimit -s unlimited
@@ -280,4 +285,5 @@ files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii gts_omb.* wrfvar_output wr
        woof_*.bin tl_d01_* af_d01_* gradient_d01_* gradient_wrfplus_d01_*
        auxhist*_d01_* nl_d01_*)
 [ "$VAR4D_LBC" = 1 ] && files+=(fg02 ana02 parame.in wrfbdy_d01_updated)
+[ -n "${SEVIRI:-}" ] && files+=(seviri0?.bufr scenes.npz $(ls VARBC.* 01_inv_* 2>/dev/null))
 sha256sum "${files[@]}" > files.sha256

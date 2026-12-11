@@ -10,7 +10,8 @@
 ! driver follows ocn_forward_mode_init and ocn_forward_mode_run
 ! (mpas_ocn_forward_mode.F) for what changes the state:
 !
-!   the _init routine of every module the step reaches, ocn_timestep_init,
+!   the _init routine of every module the step reaches (the thickness filter's
+!   del2 mixing too), ocn_timestep_init,
 !   ocn_time_integration_split_init (verbatim: the barotropic subcycle count
 !   from config_dt and config_btr_dt, the cold start's barotropic velocity);
 !   the state part of ocn_init_routines_block (mpas_ocn_init_routines.F,
@@ -40,6 +41,7 @@ program run_forward
   use mpas_timekeeping
   use ocn_constants
   use ocn_tendency
+  use ocn_high_freq_thickness_hmix_del2
   use ocn_forcing
   use ocn_surface_bulk_forcing
   use ocn_thick_hadv
@@ -124,6 +126,7 @@ program run_forward
   err = 0
   call ocn_timestep_init(err)
   call ocn_tendency_init(err)
+  call ocn_high_freq_thickness_hmix_del2_init(err)
   call ocn_forcing_init(err)
   call ocn_surface_bulk_forcing_init(err)
   call ocn_thick_hadv_init(err)

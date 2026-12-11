@@ -19,6 +19,18 @@ releases and is kept as upstream wrote it.
   KF, MSKF and YSU. Upstream's fast-libm WSM6 diff is rebased onto the fork's
   `wsm6.cu`. Where the fork and upstream fixed the same thing, upstream's code is
   used.
+- MPAS-Ocean frequency-filtered thickness, z-tilde (plan item C2). `config_use_freq_filtered_thickness`
+  runs on the split-explicit (and unsplit) and RK4 integrators (`woof/hex/mpas_ocean/freq_filtered_thickness_v842.py`,
+  `.cu`): `ocn_tend_freq_filtered_thickness` (`config_thickness_filter_timescale`,
+  `config_use_highFreqThick_restore` / `_restore_time`), `ocn_high_freq_thickness_hmix_del2_tend`
+  (`config_use_highFreqThick_del2`), the ALE thickness adding the new high-frequency thickness, and
+  the `highFreqThickness` / `lowFreqDivergence` updates where v8.4.2 makes them (the split step's
+  stage 1, half steps and final step; RK4's provisional state, substeps and accumulation); the
+  forward mode shifts both fields' time levels. Word-exact over N forward steps at RKIND 4 and 8 on
+  CUDA, Metal and host against v8.4.2 compiled verbatim (`tests/test_mpas_ocean_ztilde_parity.py`,
+  fixtures `mpas_ocean_forward{,_rk4}_ztilde`). The refusal by name on both integrators is removed.
+  The oracle build compiles `mpas_ocn_high_freq_thickness_hmix_del2.F` verbatim in place of its
+  stand-in; the existing fixtures are unchanged.
 - MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
   `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
   the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the
@@ -201,6 +213,15 @@ releases and is kept as upstream wrote it.
   L0 final-J "drift" was `wrf_481` measured against 4.7.1: at `wrf_471`
   it is 5.0e-4.
 
+- FGAT and 4D-Var take radiances per time slot (`woof var
+  --fgat-radiance-scene`, `analyse(radiances=...)` with `fgat=`): WRFDA's
+  binning by `time_slots`, per-slot screens, thinning, first guess and
+  K-matrix, one VarBC over the window, and `H' M'` per slot in
+  `FourDObsTerm`. Found by the gate, and fixed for 3D-Var too: humidity
+  above 75 hPa set to 0.001 g/kg, the sea skin temperature from `SST` (else
+  `TMN`, WRFDA's `xb%tgrn`), and `SEAICE` read as `XICE`. `VarBCSettings(jp_form="wrfda_exact")`
+  keeps WRFDA's `grad_jp` and `da_varbc_update`. Gated against WRFDA 4.8.1
+  and 4.7.1 FGAT and 4D-Var (L1) on a synthetic SEVIRI-like scene (docs/var.md).
 - `woof var --increment PATH` also writes the analysis minus the first guess
   (the bundle's `increment.nc` form, float64) beside a bundle inserted at
   once, for a nested cycle that applies it to a checkpoint (a bundle carries

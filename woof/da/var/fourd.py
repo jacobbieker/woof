@@ -356,6 +356,13 @@ class FourDObsTerm:
     start (``p`` and ``rho`` are not read: WRFDA's transfer recomputes
     ``p`` and the TL model carries it); :meth:`ad` returns zero for them.
 
+    ``radiance`` (optional) is :func:`~woof.da.var.radiance.radiance_term_slots`'s
+    term, each batch about its slot's first guess: its ``y`` follows the
+    conventional slots', each batch's ``H'`` reads the TL state at its own
+    slot (``RadianceTerm.tl_slots``, WRFDA's per-slot ``da_transform_xtoy_crtm``)
+    and VarBC's block (``x["varbc"]``, one set of coefficients for the
+    window) is applied once after the slot loop (``da_transform_vtoy.inc:231``).
+
     The constructor runs :func:`~woof.da.var.transfer4d.check_supported` on
     the read states; :func:`~woof.da.var.analysis.analyse` refuses what it
     can from the headers first (``analysis._var4d_refusals`` lists where
@@ -368,13 +375,10 @@ class FourDObsTerm:
     and returned under that key by :meth:`ad`.
     """
 
-    #: VarCost's control block: the key the block's part of the control travels under, and its term.
-    control_key = "var4d_lbc"
-    control_term = "jl"
 
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
                  ph: str = "zero", libm: str = "correctly-rounded", lightning=None,
-                 lbc_end: tuple | None = None, jcdfi=None, jc_coef=None):
+                 lbc_end: tuple | None = None, jcdfi=None, jc_coef=None, radiance=None):
         from . import fgat as fm
         from .obsop_wrfda import FlatObsTerm
 
@@ -404,16 +408,30 @@ class FourDObsTerm:
             self.terms = [_SlotTerm([t, LightningTerm(fm.slot(lightning, n), self.slots[n][0], with_w=True)])
                           for n, t in enumerate(self.terms)]
         self.offsets = np.concatenate([[0], np.cumsum([t.size for t in self.terms])]).astype(np.int64)
-        self.size = int(self.offsets[-1])
-        cat = (lambda name, dt: np.concatenate([getattr(t, name) for t in self.terms]).astype(dt)
-               if self.terms else np.zeros(0, dt))
+        #: The radiances (:func:`~woof.da.var.radiance.radiance_term_slots`'s term,
+        #: each batch about its slot's first guess), after the conventional slots in ``y``.
+        self.radiance = radiance
+        if radiance is not None and any(not 0 <= b.slot < self.nslots for b in radiance.batches):
+            raise ValueError(f"a radiance batch is in a slot outside 1..{self.nslots}")
+        self.nconv = int(self.offsets[-1])
+        self.size = self.nconv + (0 if radiance is None else int(radiance.m))
+        parts = list(self.terms) + ([] if radiance is None else [radiance])
+        cat = (lambda name, dt: np.concatenate([np.asarray(getattr(t, name)) for t in parts]).astype(dt)
+               if parts else np.zeros(0, dt))
         self.d = cat("d", np.float64)
         self.err = cat("err", np.float64)
         self.mask = cat("mask", bool)
         #: the observations' share of ``y`` (the ``Jc`` entries follow)
         self.obs_size = self.size
         self._groups = slot_jo_groups(self.terms, self.offsets)
+        if self.radiance is not None:   # da_jo_and_grady_rad: per sensor, pixels n = 1 .. num_rad (slot order)
+            for kind, variables in self.radiance.jo_split():
+                self._groups.append((kind, [(var, self.nconv + np.asarray(idx, dtype=np.int64))
+                                            for var, idx in variables]))
         self.lbc_end = lbc_end
+        if lbc_end is not None and radiance is not None and radiance.control_size:
+            raise NotImplementedError("4D-Var with var4d_lbc and VarBC on the radiances is not ported: both are "
+                                      "a control block of the 4D term (Jl and Jp); run one or the other")
         if lbc_end is not None:
             xbe, gride, ue = lbc_end
             t4.check_supported(xbe, gride)
@@ -424,18 +442,34 @@ class FourDObsTerm:
         if jcdfi is not None and jcdfi.active:
             self._setup_jcdfi(jcdfi, jc_coef)
 
+    # ------------------------------------------------ the control block: Jl's (var4d_lbc) or VarBC's (Jp)
+
+    @property
+    def control_key(self) -> str:
+        return "var4d_lbc" if self.lbc_end is not None else "varbc"
+
+    @property
+    def control_term(self) -> str:
+        return "jl" if self.lbc_end is not None else "jp"
+
     @property
     def control_size(self) -> int:
-        """``Jl``'s block (``be%cv%size_jl``): ``U``'s size under ``var4d_lbc``, else none."""
-        return 0 if self.lbc_end is None else int(self.lbc_end[2].cv_size)
+        """``Jl``'s block (``be%cv%size_jl``): ``U``'s size under ``var4d_lbc``; else VarBC's, with radiances."""
+        if self.lbc_end is not None:
+            return int(self.lbc_end[2].cv_size)
+        return 0 if self.radiance is None else int(self.radiance.control_size)
 
     def jp(self, v) -> float:
-        """``j % jl = 0.5 * da_dot_cv(cv_xhat_jl, cv_xhat_jl)`` (da_calculate_j.inc:220)."""
+        """``j % jl = 0.5 * da_dot_cv(cv_xhat_jl, cv_xhat_jl)`` (da_calculate_j.inc:220), or VarBC's ``Jp``."""
+        if self.lbc_end is None:
+            return self.radiance.jp(v)
         v = np.asarray(v, dtype=np.float64)
         return 0.5 * float(np.dot(v, v))
 
     def jp_grad(self, v):
-        """``grad_jl = cv(jl_start:jl_end)`` (da_calculate_gradj.inc:217)."""
+        """``grad_jl = cv(jl_start:jl_end)`` (da_calculate_gradj.inc:217), or VarBC's."""
+        if self.lbc_end is None:
+            return self.radiance.jp_grad(v)
         return np.array(v, dtype=np.float64)
 
     def end_increment(self, v) -> dict:
@@ -513,22 +547,36 @@ class FourDObsTerm:
                 out[off:off + idx.size] = s * np.asarray(acc[name], dtype=np.float64).ravel()[idx]
         else:
             gs = self.model.tl(g0, self.nslots, **kw)
+        xas = [None] * self.nslots
         for n in range(self.nslots - 1, -1, -1):  # WRFDA's slot loop, last to first
             xb, grid = self.slots[n]
             xa = t4.tl_to_xa(gs[n], xb, grid)
             xa["rho"] = pt_to_rho_lin(xa, xb)
             out[self.offsets[n]:self.offsets[n + 1]] = self.terms[n].tl(xa)
+            if self.radiance is not None:   # only the radiance term reads the slots' states
+                xas[n] = xa
+        if self.radiance is not None:
+            # da_transform_xtoy_crtm in each slot's pass, about that slot's xa;
+            # da_varbc_tl once after the loop (da_transform_vtoy.inc:231)
+            v = x.get("varbc")
+            out[self.nconv:self.obs_size] = self.radiance.tl_slots(xas, None if v is None else _host64(v))
         return out
 
     def ad(self, y) -> dict:
         y = _host64(y)
         forcings = [None] * self.nslots
+        rad, vgrad = (None, None)
+        if self.radiance is not None:   # the radiances sit between the conventional slots and Jc's entries
+            rad, vgrad = self.radiance.ad_slots(y[self.nconv:self.obs_size], self.nslots)
         for n in range(self.nslots):  # da_transform_vtoy_adj: first to last
             xb, grid = self.slots[n]
             a = self.terms[n].ad(y[self.offsets[n]:self.offsets[n + 1]])
             nx, ny, nz = xb["t"].shape
             a = {k: _host64(a[k]) if k in a else np.zeros((nx, ny) if k == "psfc" else (nx, ny, nz))
                  for k in ("u", "v", "t", "q", "psfc", "p", "rho") + (("w",) if "w" in a else ())}
+            if rad is not None:   # da_transform_xtoy_crtm_adj in the slot's xtoy_adj
+                for k in rad[n]:   # t, q (and psfc with the surface-pressure Jacobian)
+                    a[k] = a[k] + rad[n][k]
             a = pt_to_rho_adj(a, xb)
             del a["rho"]
             forcings[n] = t4.tl_to_xa_adj(a, xb, grid)
@@ -553,4 +601,6 @@ class FourDObsTerm:
                 a6["p"] = np.zeros((nx, ny, nz))
                 a6["rho"] = np.zeros((nx, ny, nz))
                 out[self.control_key] = np.asarray(ue.adjoint(a6)["cv"], dtype=np.float64)
+        if vgrad is not None:
+            out["varbc"] = vgrad
         return out

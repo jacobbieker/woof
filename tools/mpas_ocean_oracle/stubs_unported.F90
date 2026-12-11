@@ -1,6 +1,5 @@
 ! Stand-ins for the MPAS-Ocean modules mpas_ocn_tendency.F USEs that no
-! oracle here compiles for real: the high-frequency thickness filter, tracer
-! restoring, decay, ideal age and TTD, the ecosystem tracer groups (with
+! oracle here compiles for real: tracer restoring, decay, ideal age and TTD, the ecosystem tracer groups (with
 ! stand-ins for their tracer indices), vertical mixing, and the variable
 ! (ohlmann00) short-wave absorption.  The land-ice fluxes' stand-in is
 ! stubs_land_ice.F90's.
@@ -9,26 +8,6 @@
 ! declarations are copied from the v8.4.2 sources so that mpas_ocn_tendency.F
 ! and mpas_ocn_tracer_short_wave_absorption.F compile against them
 ! unmodified.  Nothing here carries arithmetic.
-
-module ocn_high_freq_thickness_hmix_del2
-  use mpas_kind_types
-  use mpas_pool_routines
-  implicit none
-  private
-  public :: ocn_high_freq_thickness_hmix_del2_tend
-
-contains
-
-  subroutine ocn_high_freq_thickness_hmix_del2_tend(meshPool, highFreqThickness, tend_highFreqThickness, err)
-    type (mpas_pool_type), intent(in) :: meshPool
-    real (kind=RKIND), dimension(:,:), intent(in) :: highFreqThickness
-    real (kind=RKIND), dimension(:,:), intent(inout) :: tend_highFreqThickness
-    integer, intent(out) :: err
-    print *, 'oracle stub: ocn_high_freq_thickness_hmix_del2_tend is not compiled here'
-    stop 8
-  end subroutine ocn_high_freq_thickness_hmix_del2_tend
-
-end module ocn_high_freq_thickness_hmix_del2
 
 module ocn_tracer_surface_restoring
   use mpas_kind_types

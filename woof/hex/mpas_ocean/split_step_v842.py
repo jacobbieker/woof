@@ -7,7 +7,9 @@
    the old;
 2. ``config_n_ts_iter`` iterations, each: the momentum tendency
    (:func:`~woof.hex.mpas_ocean.forcing_v842.tend_vel`, at the old level
-   first, then the new); stage 1's baroclinic iterations on the linear
+   first, then the new), after the frequency-filtered thickness's tendencies
+   and ``h^{hf}_{n+1}`` (``config_use_freq_filtered_thickness``;
+   :mod:`~woof.hex.mpas_ocean.freq_filtered_thickness_v842`); stage 1's baroclinic iterations on the linear
    Coriolis term (``ocn_fuperp`` and the thickness-weighted barotropic
    forcing); stage 2, the barotropic subcycle
    (:mod:`~woof.hex.mpas_ocean.btr_subcycle_v842`); stage 3: the vertical
@@ -15,7 +17,10 @@
    and tracer tendencies (:func:`~woof.hex.mpas_ocean.forcing_v842.tend_thick`,
    :mod:`~woof.hex.mpas_ocean.tend_tracer_v842`) and the update: half-way
    with ``ocn_diagnostic_solve`` before the last iteration, the full step (with
-   the budgets per unit thickness and the salinity floor) at it;
+   the budgets per unit thickness and the salinity floor) at it; under the
+   thickness filter the ALE thickness adds ``h^{hf}_{n+1}``, and the
+   high-frequency thickness and low-frequency divergence go to n+1/2 before
+   the last iteration, the divergence to n+1 at it;
 3. the diagnostics, GM's bolus velocity (``config_use_standardGM``;
    :mod:`~woof.hex.mpas_ocean.gm_v842`) and implicit vertical mixing (with
    GM's ``k33``; :mod:`~woof.hex.mpas_ocean.diagnostics_v842`,
@@ -43,9 +48,9 @@ verbatim with gfortran ``-O0 -ffp-contract=off`` at RKIND 4 and 8
 (``tools/mpas_ocean_oracle/run_split_step.F90``,
 ``tests/test_mpas_ocean_split_step_parity.py``).
 
-Refused by name, beyond what the pieces refuse: the high-frequency thickness
-filter, a time integrator other than 'split_explicit' or
-'unsplit_explicit', and the sphere's reconstruction at RKIND 8
+Refused by name, beyond what the pieces refuse: a time integrator other
+than 'split_explicit' or 'unsplit_explicit', the thickness filter on pools
+without its fields, and the sphere's reconstruction at RKIND 8
 without the glibc 2.39 opt-in (``WOOF_GLIBC239_LIBM64=1``).
 
 CVMix (``config_use_cvmix``, :mod:`~woof.hex.mpas_ocean.cvmix_v842`) runs in
@@ -72,6 +77,7 @@ from woof.hex.mpas_ice import rkind
 
 from . import (btr_subcycle_v842, diagnostics_v842, forcing_v842, gm_v842, land_ice_v842, tend_tracer_v842,
                tend_v842, vert_transport_v842, vmix_v842)
+from . import freq_filtered_thickness_v842 as fft
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, column_lanes, launch_options
 
 SOURCE_FILES = (
@@ -129,12 +135,7 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
         _refuse("config_time_integrator", integrator,
                 "ocn_time_integrator_split leaves its split flag unset for any other integrator",
                 "config_time_integrator = 'split_explicit' | 'unsplit_explicit'")
-    if configs.get("config_use_freq_filtered_thickness", False):
-        _refuse("config_use_freq_filtered_thickness", True, "the high-frequency thickness filter is not ported",
-                "config_use_freq_filtered_thickness = .false.")
-    for knob, what in (("config_use_highFreqThick_del2", "the high-frequency thickness del2 mixing"),
-                       ("config_use_highFreqThick_restore", "the high-frequency thickness restoring"),
-                       ("config_dzdk_positive", "the tracer advection's positive-dz/dk convention"),
+    for knob, what in (("config_dzdk_positive", "the tracer advection's positive-dz/dk convention"),
                        ("config_hmix_scaleWithMesh", "the mesh-density scaling of the mixing coefficients")):
         if configs.get(knob, False):
             _refuse(knob, True, f"{what} is not ported (v8.4.2 acts on it; it is not silently ignored here)",
@@ -178,6 +179,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
     gravity = real(GRAVITY)
     integrator = configs["config_time_integrator"]
     split = 1 if integrator == "split_explicit" else 0
+    zt = fft.active(configs)
+    if zt:
+        fft.check_pools(pools)
 
     def lv(pool: dict, name: str, level: int):
         return pool[name] if level == 1 else pool[f"{name}@2"]
@@ -202,6 +206,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
     _launch(precision, "ocn_ss_prep_cells_v842", nc, (
         st["ssh@2"], st["layerThickness@2"], d["vertAleTransportTop"], tr["activeTracers@2"], st["ssh"],
         st["layerThickness"], tr["activeTracers"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
+    if zt:
+        for name in fft.TWO_LEVEL:
+            st[f"{name}@2"][:nc] = st[name][:nc]
 
     n_ts = int(configs["config_n_ts_iter"])
     n_bcl = [int(configs["config_n_bcl_iter_mid"])] * n_ts
@@ -213,6 +220,16 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
                 and configs.get("config_disable_tr_all_tend", False)):
             break
         level = min(step, 2)
+        if zt:
+            # the filtered thickness's tendencies at stage 1's time level, then h^{hf}_{n+1}
+            fft.tend(mesh=m, normal_velocity=lv(st, "normalVelocity", level),
+                     layer_thickness=lv(st, "layerThickness", level),
+                     low_freq_divergence=lv(st, "lowFreqDivergence", level),
+                     high_freq_thickness=lv(st, "highFreqThickness", level),
+                     layer_thickness_edge=d["layerThicknessEdge"], tend_low_freq_divergence=td["lowFreqDivergence"],
+                     tend_high_freq_thickness=td["highFreqThickness"], configs=configs)
+            fft.axpy(st["highFreqThickness@2"], st["highFreqThickness"], rdt, td["highFreqThickness"], mesh=m,
+                     to_max_level=True)
         # stage 1: the momentum tendency and the baroclinic iterations
         with tend_v842.halo_extents(cells=m["nCellsArray"], edges=m["nEdgesArray"],
                                     vertices=m["nVerticesArray"]):
@@ -247,7 +264,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
         vert_transport_v842.vert_transport_velocity_top(
             mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
             layer_thickness_edge=d["layerThicknessEdge"], normal_velocity=d["normalTransportVelocity"],
-            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs,
+            new_high_freq_thickness=st["highFreqThickness@2"] if zt else None)
         with tend_v842.halo_extents(cells=m["nCellsArray"], edges=m["nEdgesArray"],
                                     vertices=m["nVerticesArray"]):
             forcing_v842.tend_thick(mesh=mesh_cut, diagnostics=_cut(d, sizes), forcing=_cut(f, sizes),
@@ -262,6 +280,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
             _launch(precision, "ocn_ss_mid_cells_v842", nc, (
                 h_new, tr_new, h_cur, td["layerThickness"], tr_cur, tt["activeTracersTend"], m["maxLevelCell"],
                 i32(nc), i32(nl), i32(nt), i32(tr["activeGRP_start"]), i32(tr["activeGRP_end"]), rdt))
+            if zt:
+                fft.split_mid(mesh=m, hhf_new=st["highFreqThickness@2"], lfd_new=st["lowFreqDivergence@2"],
+                              hhf_cur=st["highFreqThickness"], lfd_cur=st["lowFreqDivergence"],
+                              lfd_tend=td["lowFreqDivergence"], dt=rdt)
             _launch(precision, "ocn_ss_mid_edges_v842", ne * nl, (
                 st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
                 m["edgeMask"], i32(ne), i32(nl)))
@@ -281,6 +303,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, t
                 _launch(precision, "ocn_ss_final_tracers_v842", nc, (
                     tr_new, tr_cur, tt["activeTracersTend"], h_cur, h_new, m["maxLevelCell"], i32(nc), i32(nl),
                     i32(nt), i32(tr["index_salinity"]), rdt))
+            if zt:
+                # D^{lf}_{n+1}; h^{hf}_{n+1} is stage 1's
+                fft.axpy(st["lowFreqDivergence@2"], st["lowFreqDivergence"], rdt, td["lowFreqDivergence"], mesh=m,
+                         to_max_level=True)
             _launch(precision, "ocn_ss_final_velocity_v842", ne * nl, (
                 st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
                 st["normalBaroclinicVelocity"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))

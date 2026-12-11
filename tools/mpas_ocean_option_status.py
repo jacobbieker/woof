@@ -22,12 +22,6 @@ _INIT = re.compile(
 
 #: name -> note, the options v8.4.2 has and the port does not carry
 _MISSING = {
-    "config_use_freq_filtered_thickness": "z-tilde (C2); refused by name",
-    "config_thickness_filter_timescale": "z-tilde (C2)",
-    "config_use_highFreqThick_restore": "z-tilde (C2); refused by name",
-    "config_highFreqThick_restore_time": "z-tilde (C2)",
-    "config_use_highFreqThick_del2": "z-tilde (C2); refused by name",
-    "config_highFreqThick_del2": "z-tilde (C2)",
     "config_use_tanh_visc": "tanh vmix (C3); refused by name",
     "config_use_tanh_diff": "tanh vmix (C3); refused by name",
     "config_max_visc_tanh": "tanh vmix (C3)", "config_min_visc_tanh": "tanh vmix (C3)",

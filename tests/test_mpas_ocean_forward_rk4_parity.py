@@ -88,14 +88,13 @@ def test_fixture_covers_the_branches(name):
         assert nested["nCellsArray"][0] < nested["nCellsArray"][1] < nested["nCellsArray"][3]
 
 
-def test_rk4_refuses_the_high_frequency_thickness_filter_and_other_integrators():
+def test_rk4_refuses_other_integrators():
     from woof.hex.mpas_ocean import forward_v842 as fw
     from woof.hex.mpas_ocean import rk4_v842
     config = oo.cases("r8")[0]["config"]
     fw.check_config(config)
     mesh = {}
-    with pytest.raises(ConfigurationRefusal, match="config_use_freq_filtered_thickness"):
-        rk4_v842.check_config(dict(config, config_use_freq_filtered_thickness=True), "r8", mesh)
+    rk4_v842.check_config(dict(config, config_use_freq_filtered_thickness=True), "r8", mesh)  # z-tilde (ztilde_parity)
     with pytest.raises(ConfigurationRefusal, match="config_time_integrator"):
         rk4_v842.check_config(dict(config, config_time_integrator="split_explicit"), "r8", mesh)
     with pytest.raises(ConfigurationRefusal, match="config_time_integrator"):

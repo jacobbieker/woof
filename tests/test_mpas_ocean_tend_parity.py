@@ -106,7 +106,9 @@ def test_the_ocean_door_verify_grades_the_ported_piece():
                                                      "forward_mode_rk4_gm_r4", "forward_mode_rk4_gm_r8",
                                                      "forward_mode_rk4_cvmix_r8",
                                                      "forward_mode_rk4_frazil_r4", "forward_mode_rk4_frazil_r8",
-                                                     "forward_mode_rk4_land_ice_r4", "forward_mode_rk4_land_ice_r8"]
+                                                     "forward_mode_rk4_land_ice_r4", "forward_mode_rk4_land_ice_r8",
+                                                     "forward_mode_ztilde_r4", "forward_mode_ztilde_r8",
+                                                     "forward_mode_rk4_ztilde_r4", "forward_mode_rk4_ztilde_r8"]
 
 
 @requires_gpu

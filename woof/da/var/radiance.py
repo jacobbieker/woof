@@ -53,6 +53,7 @@ __all__ = [
     "RadianceQC",
     "RadianceTerm",
     "background_columns",
+    "bin_slots",
     "family",
     "from_footprints",
     "from_imager_scene",
@@ -60,6 +61,7 @@ __all__ = [
     "locate",
     "qc_wrfda",
     "radiance_term",
+    "radiance_term_slots",
     "read_surface",
 ]
 
@@ -483,14 +485,34 @@ class Columns:
                         surface_altitude_m=self.surface_altitude_m[sel])
 
 
+def _tgrn(xb: dict, surface: Mapping) -> np.ndarray:
+    """``xb%tgrn``, the skin temperature WRFDA gives CRTM over sea (``da_transfer_wrftoxb.inc:305-307``
+    and ``:564-566``): ``SST``, else ``TMN`` where that is below 100 K, else the lowest
+    level's ``t`` brought down to the surface at 6.5 K/km.  A surface with neither
+    ``SST`` nor ``TMN`` (not read from a WRF file) keeps ``TSK``."""
+    shape = np.shape(surface["TSK"])
+    sst, tmn = surface.get("SST"), surface.get("TMN")
+    if sst is None and tmn is None:   # not a WRF first guess's surface: its own skin temperature
+        return np.asarray(surface["TSK"], float)
+    tg = np.zeros(shape) if sst is None else np.asarray(sst, float)
+    tg = np.where(tg < 100.0, np.zeros(shape) if tmn is None else np.asarray(tmn, float), tg)
+    if np.any(tg < 100.0):
+        low = (np.asarray(xb["t"], float)[..., 0]
+               + 0.0065 * (np.asarray(xb["h"], float)[..., 0] - np.asarray(xb["hf"], float)[..., 0]))
+        tg = np.where(tg < 100.0, low, tg)
+    return tg
+
+
 def background_columns(xb: dict, surface: Mapping, h: tuple) -> Columns:
     """The background at the locations ``h`` as ``da_get_innov_vector_crtm`` builds it.
 
     ``xb`` is :func:`woof.da.var.analysis.wrftoxb`'s (``p``, ``t``, ``q``,
     ``psfc``, ``ptop``, ``sigmah``, ``sigmaf``, ``terr``, ``(nx, ny, nz)``).
     ``surface`` holds the first guess's ``TSK``, ``U10``, ``V10``,
-    ``LANDMASK``, ``XICE`` and ``SNOWC`` ``(nx, ny)``, and optionally
-    ``QCLOUD`` ``(nx, ny, nz)`` for the cloud-water-path test.
+    ``LANDMASK``, ``XICE`` and ``SNOWC`` ``(nx, ny)``, optionally ``SST``
+    and ``TMN`` (the skin temperature over sea, :func:`_tgrn`; ``TSK``
+    elsewhere), and optionally ``QCLOUD`` ``(nx, ny, nz)`` for the
+    cloud-water-path test.
     """
     nz = xb["t"].shape[2]
     p = _hcol(np.asarray(xb["p"], float), h)[:, ::-1] * 0.01          # hPa, top first
@@ -512,6 +534,9 @@ def background_columns(xb: dict, surface: Mapping, h: tuple) -> Columns:
     ok = (np.all(lev[:, 1:] > lev[:, :-1], axis=1) & np.all(p > lev[:, :-1], axis=1)
           & np.all(p < lev[:, 1:], axis=1))
     mr = 1000.0 * q / (1.0 - q)
+    # WRFDA replaces the humidity above 75 hPa by 0.001 g/kg (da_get_innov_vector_crtm.inc:387-388;
+    # the same in 4.8.1): CRTM's profile and VarBC's predictors see it, the TL's factor is zero there
+    mr = np.where(p < Q_TL_TOP_HPA, 0.001, mr)
     u10 = _hcol(np.asarray(surface["U10"], float), h)
     v10 = _hcol(np.asarray(surface["V10"], float), h)
     isflg, fractions = _detsurtyp(h, surface["LANDMASK"], surface["XICE"], surface["SNOWC"])
@@ -524,7 +549,8 @@ def background_columns(xb: dict, surface: Mapping, h: tuple) -> Columns:
         for k in range(nz):
             clwp = clwp + clw[:, k]
     return Columns(h=h, pressure_hpa=p, level_pressure_hpa=lev, temperature_k=t, q=q, mixing_ratio_gkg=mr,
-                   skin_temperature_k=_hcol(np.asarray(surface["TSK"], float), h),
+                   skin_temperature_k=np.where(isflg == 0, _hcol(_tgrn(xb, surface), h),
+                                               _hcol(np.asarray(surface["TSK"], float), h)),
                    wind_speed_ms=np.hypot(u10, v10),
                    wind_direction_deg=np.mod(np.degrees(np.arctan2(-u10, -v10)), 360.0),
                    surface_altitude_m=_hcol(np.asarray(xb["terr"], float), h), isflg=isflg, fractions=fractions,
@@ -643,6 +669,12 @@ class RadianceBatch:
     qc: np.ndarray         # (n, nchan)
     error: np.ndarray      # (n, nchan)
     extra: dict = field(default_factory=dict)
+    #: The FGAT/4D-Var time slot (0-based) whose first guess ``hx``, ``kt``
+    #: and ``kr`` are about; 0 in 3D-Var.
+    slot: int = 0
+    #: CRTM's ``dBT/dp_s`` (K/hPa, ``(n, nchan)``; WRFDA's ``ps_jacobian``) when
+    #: the operator returns it (``k_surface_pressure``); None leaves the term out.
+    kps: np.ndarray | None = None
 
     @property
     def n(self) -> int:
@@ -670,8 +702,10 @@ class RadianceTerm:
 
     accumulated over layers top first (WRFDA zeroes the top layer).  ``dT``
     and ``dq`` are ``xa%t`` and ``xa%q`` interpolated as
-    ``da_interp_2d_partial`` does.  WRFDA's surface-pressure term
-    (``ps_jacobian``) is absent: woof's CRTM shim returns no such Jacobian.
+    ``da_interp_2d_partial`` does.  WRFDA's surface-pressure term,
+    ``+ Kps(c) 0.01 dp_s`` after the layers, is there when the batch has
+    ``kps`` (woof's CRTM shim returns no such Jacobian, so with it the term
+    is absent; an operator returning ``k_surface_pressure`` supplies it).
 
     The AD is the exact transpose: per location the column adjoint, then the
     four-corner scatter, location by location in order (no atomics).
@@ -713,8 +747,11 @@ class RadianceTerm:
         return int(self.offsets[-1])
 
     def jo_split(self):
-        return [(self.kind, [(b.sensor, np.arange(self.offsets[k], self.offsets[k + 1]))
-                             for k, b in enumerate(self.batches)])]
+        """One Jo group per sensor (``da_jo_and_grady_rad``'s ``inst``), its batches' values in batch order."""
+        per: dict = {}
+        for k, b in enumerate(self.batches):
+            per.setdefault(b.sensor, []).append(np.arange(self.offsets[k], self.offsets[k + 1]))
+        return [(self.kind, [(s, idx[0] if len(idx) == 1 else np.concatenate(idx)) for s, idx in per.items()])]
 
     def set_innovations(self, inv_per_batch: Sequence[np.ndarray]) -> None:
         """Replace each batch's ``inv`` (VarBC's bias update) and :attr:`d`."""
@@ -724,25 +761,92 @@ class RadianceTerm:
 
     # -------------------------------------------------------------- TL
 
+    def _tl_batch(self, k: int, t, q, ps=None):
+        b, f = self.batches[k], self._f[k]
+        dt = t.dtype
+        h = tuple(a.astype(dt) if a.dtype.kind == "f" else a for a in b.h)
+        ta = _hcol(t, h)[:, ::-1]                          # (n, nz) top first
+        qa = (f.astype(dt) * _hcol(q, h)[:, ::-1])         # dr, g/kg
+        kt, kr = b.kt.astype(dt), b.kr.astype(dt)
+        y = np.zeros((b.n, b.channels.size), dtype=dt)
+        for layer in range(1, ta.shape[1]):               # kts+1 .. kte
+            y = y + kt[:, :, layer] * ta[:, None, layer] + kr[:, :, layer] * qa[:, None, layer]
+        if b.kps is not None and ps is not None:          # Level_Pressure(n_layers) = 0.01 psfc
+            y = y + b.kps.astype(dt) * (0.01 * _hcol(ps.astype(dt, copy=False), h))[:, None]
+        return y
+
+    @property
+    def has_kps(self) -> bool:
+        """Whether a batch carries the surface-pressure Jacobian (then ``tl`` reads and ``ad`` writes ``psfc``)."""
+        return any(b.kps is not None for b in self.batches)
+
+    def _ps(self, x, dt):
+        return _host(x["psfc"]).astype(dt, copy=False) if self.has_kps else None
+
     def tl(self, x: dict):
         t = _host(x["t"])
-        dt = t.dtype
-        q = _host(x["q"]).astype(dt, copy=False)
-        out = []
-        for b, f in zip(self.batches, self._f):
-            h = tuple(a.astype(dt) if a.dtype.kind == "f" else a for a in b.h)
-            ta = _hcol(t, h)[:, ::-1]                          # (n, nz) top first
-            qa = (f.astype(dt) * _hcol(q, h)[:, ::-1])         # dr, g/kg
-            kt, kr = b.kt.astype(dt), b.kr.astype(dt)
-            y = np.zeros((b.n, b.channels.size), dtype=dt)
-            for layer in range(1, ta.shape[1]):               # kts+1 .. kte
-                y = y + kt[:, :, layer] * ta[:, None, layer] + kr[:, :, layer] * qa[:, None, layer]
-            out.append(y)
+        q = _host(x["q"]).astype(t.dtype, copy=False)
+        ps = self._ps(x, t.dtype)
+        out = [self._tl_batch(k, t, q, ps) for k in range(len(self.batches))]
         if self.varbc is not None and x.get("varbc") is not None:
             self.varbc.tl_add(out, _host(x["varbc"]))
-        return np.concatenate([y.ravel() for y in out]) if out else np.zeros(0, dtype=dt)
+        return np.concatenate([y.ravel() for y in out]) if out else np.zeros(0, dtype=t.dtype)
+
+    def tl_slots(self, xs: Sequence[dict], varbc=None):
+        """4D-Var's ``H'``: each batch's TL applied to the increment at its own slot,
+        ``xs[batch.slot]`` (``da_transform_vtoy``'s ``var4d`` slot loop), then
+        VarBC's ``da_varbc_tl`` over every batch with the block ``varbc``."""
+        fields = {}
+        out = []
+        for k, b in enumerate(self.batches):
+            if b.slot not in fields:
+                t = _host(xs[b.slot]["t"])
+                fields[b.slot] = (t, _host(xs[b.slot]["q"]).astype(t.dtype, copy=False), self._ps(xs[b.slot], t.dtype))
+            out.append(self._tl_batch(k, *fields[b.slot]))
+        if self.varbc is not None and varbc is not None:
+            self.varbc.tl_add(out, _host(varbc))
+        return np.concatenate([y.ravel() for y in out]) if out else np.zeros(0)
 
     # -------------------------------------------------------------- AD
+
+    def _ad_batch(self, k: int, yb, ft, fq, fps=None) -> None:
+        """Batch ``k``'s adjoint added into the flat ``ft``/``fq`` (and ``fps``, the
+        surface pressure's, with ``kps``), location by location, in order."""
+        b, f = self.batches[k], self._f[k]
+        dt = yb.dtype
+        nx, ny, nz = self.shape
+        kt, kr = b.kt.astype(dt), b.kr.astype(dt)
+        ta = np.zeros((b.n, nz), dtype=dt)
+        ra = np.zeros((b.n, nz), dtype=dt)
+        for c in range(b.channels.size):                  # channel by channel, in order
+            ta[:, 1:] = ta[:, 1:] + kt[:, c, 1:] * yb[:, c, None]
+            ra[:, 1:] = ra[:, 1:] + kr[:, c, 1:] * yb[:, c, None]
+        qa = f.astype(dt) * ra
+        # back to model levels (bottom first) and the four corners
+        ta, qa = ta[:, ::-1], qa[:, ::-1]
+        i0, j0, dx, dy, dxm, dym = b.h
+        w = [a.astype(dt)[:, None] for a in (dym * dxm, dym * dx, dy * dxm, dy * dx)]
+        lev = np.arange(nz)
+        idx, vt, vq = [], [], []
+        for (di, dj), ww in zip(((0, 0), (1, 0), (0, 1), (1, 1)), w):
+            idx.append(((i0 + di) * ny + (j0 + dj))[:, None] * nz + lev[None, :])
+            vt.append(ww * ta)
+            vq.append(ww * qa)
+        order = np.stack(idx, axis=1).ravel()              # (location, corner, level)
+        np.add.at(ft, order, np.stack(vt, axis=1).ravel())
+        np.add.at(fq, order, np.stack(vq, axis=1).ravel())
+        if b.kps is not None and fps is not None:          # da_transform_xtoy_crtm_adj, then interp_2d_partial_adj
+            kps = b.kps.astype(dt)
+            pa = np.zeros(b.n, dtype=dt)
+            for c in range(b.channels.size):
+                pa = pa + kps[:, c] * yb[:, c]
+            pa = 0.01 * pa
+            cells = np.stack([(i0 + di) * ny + (j0 + dj) for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1))], axis=1)
+            np.add.at(fps, cells.ravel(), np.stack([ww[:, 0] * pa for ww in w], axis=1).ravel())
+
+    def _y_batches(self, y):
+        return [y[self.offsets[k]:self.offsets[k + 1]].reshape(b.n, b.channels.size)
+                for k, b in enumerate(self.batches)]
 
     def ad(self, y) -> dict:
         y = _host(y)
@@ -750,46 +854,50 @@ class RadianceTerm:
         nx, ny, nz = self.shape
         ft = np.zeros(nx * ny * nz, dtype=dt)
         fq = np.zeros(nx * ny * nz, dtype=dt)
-        for k, (b, f) in enumerate(zip(self.batches, self._f)):
-            yb = y[self.offsets[k]:self.offsets[k + 1]].reshape(b.n, b.channels.size)
-            kt, kr = b.kt.astype(dt), b.kr.astype(dt)
-            ta = np.zeros((b.n, nz), dtype=dt)
-            ra = np.zeros((b.n, nz), dtype=dt)
-            for c in range(b.channels.size):                  # channel by channel, in order
-                ta[:, 1:] = ta[:, 1:] + kt[:, c, 1:] * yb[:, c, None]
-                ra[:, 1:] = ra[:, 1:] + kr[:, c, 1:] * yb[:, c, None]
-            qa = f.astype(dt) * ra
-            # back to model levels (bottom first) and the four corners
-            ta, qa = ta[:, ::-1], qa[:, ::-1]
-            i0, j0, dx, dy, dxm, dym = b.h
-            w = [a.astype(dt)[:, None] for a in (dym * dxm, dym * dx, dy * dxm, dy * dx)]
-            lev = np.arange(nz)
-            idx, vt, vq = [], [], []
-            for (di, dj), ww in zip(((0, 0), (1, 0), (0, 1), (1, 1)), w):
-                idx.append(((i0 + di) * ny + (j0 + dj))[:, None] * nz + lev[None, :])
-                vt.append(ww * ta)
-                vq.append(ww * qa)
-            order = np.stack(idx, axis=1).ravel()              # (location, corner, level)
-            np.add.at(ft, order, np.stack(vt, axis=1).ravel())
-            np.add.at(fq, order, np.stack(vq, axis=1).ravel())
+        fps = np.zeros(nx * ny, dtype=dt) if self.has_kps else None
+        ys = self._y_batches(y)
+        for k in range(len(self.batches)):
+            self._ad_batch(k, ys[k], ft, fq, fps)
         out = {"t": ft.reshape(nx, ny, nz), "q": fq.reshape(nx, ny, nz)}
+        if fps is not None:
+            out["psfc"] = fps.reshape(nx, ny)
         if self.varbc is not None:
-            out["varbc"] = self.varbc.ad([y[self.offsets[k]:self.offsets[k + 1]].reshape(b.n, b.channels.size)
-                                          for k, b in enumerate(self.batches)])
+            out["varbc"] = self.varbc.ad(ys)
         return out
+
+    def ad_slots(self, y, nslots: int) -> tuple[list, np.ndarray | None]:
+        """The adjoint of :meth:`tl_slots`: per slot ``{"t", "q"}`` (and ``"psfc"``
+        with ``kps``; batches in order, each into its own slot's fields) and
+        VarBC's block gradient (None without VarBC)."""
+        y = np.asarray(_host(y), dtype=np.float64)
+        nx, ny, nz = self.shape
+        ps = self.has_kps
+        acc = [(np.zeros(nx * ny * nz), np.zeros(nx * ny * nz), np.zeros(nx * ny) if ps else None)
+               for _ in range(nslots)]
+        ys = self._y_batches(y)
+        for k, b in enumerate(self.batches):
+            self._ad_batch(k, ys[k], *acc[b.slot])
+        out = []
+        for ft, fq, fps in acc:
+            out.append({"t": ft.reshape(nx, ny, nz), "q": fq.reshape(nx, ny, nz)})
+            if fps is not None:
+                out[-1]["psfc"] = fps.reshape(nx, ny)
+        return out, (self.varbc.ad(ys) if self.varbc is not None else None)
 
 
 # --------------------------------------------------------------------------- the door
 
 #: The first-guess fields the CRTM surface needs beyond ``wrftoxb``'s.
-SURFACE_FIELDS = ("TSK", "U10", "V10", "LANDMASK", "XICE", "SNOWC", "QCLOUD")
+SURFACE_FIELDS = ("TSK", "U10", "V10", "LANDMASK", "XICE", "SNOWC", "QCLOUD", "SST", "TMN")
 
 
 def read_surface(path) -> dict:
-    """``SURFACE_FIELDS`` from a WRF first guess, first record, ``(i, j[, k])`` binary64.
+    """``SURFACE_FIELDS`` from a WRF first guess, first record, ``(i, j[, k])`` binary64
+    (``XICE`` is the file's ``SEAICE``, WRF's name for ``xice``, or an ``XICE`` variable).
 
     A missing ``U10``/``V10``/``XICE``/``SNOWC`` is zero; a missing
-    ``QCLOUD`` skips the cloud-water test (WRFDA reads all of them).
+    ``QCLOUD`` skips the cloud-water test, and a missing ``SST``/``TMN`` is
+    WRFDA's zero (:func:`_tgrn` falls back; WRFDA reads all of them).
     """
     import netCDF4
 
@@ -798,16 +906,77 @@ def read_surface(path) -> dict:
         nc.set_auto_mask(False)
         shape = None
         for name in SURFACE_FIELDS:
-            if name in nc.variables:
-                out[name] = np.asarray(nc.variables[name][0], dtype=np.float64).transpose()
+            # WRF writes xice as SEAICE (Registry.EM_COMMON); XICE is woof's name for it
+            var = next((v for v in ((name, "SEAICE") if name == "XICE" else (name,)) if v in nc.variables), None)
+            if var is not None:
+                out[name] = np.asarray(nc.variables[var][0], dtype=np.float64).transpose()
                 if out[name].ndim == 2:
                     shape = out[name].shape
     if "TSK" not in out or "LANDMASK" not in out:
         raise ValueError(f"{path}: the radiance door needs TSK and LANDMASK")
     for name in ("U10", "V10", "XICE", "SNOWC"):
         out.setdefault(name, np.zeros(shape))
-    out.setdefault("QCLOUD", None)
+    for name in ("QCLOUD", "SST", "TMN"):
+        out.setdefault(name, None)
     return out
+
+
+def _screen(rec: RadianceObs, settings: RadianceQC, proj, counts: dict):
+    """Missing geometry, the zenith limit and the domain: the record's survivors and their grid positions."""
+    geometry_ok = np.ones(rec.n, bool)
+    for a in (rec.lat, rec.lon, rec.sensor_scan, rec.sensor_azimuth, rec.solar_zenith, rec.solar_azimuth):
+        geometry_ok &= np.isfinite(a)
+    counts["geometry_missing"] = counts.get("geometry_missing", 0) + int((~geometry_ok).sum())
+    keep = geometry_ok & np.isfinite(rec.sensor_zenith) & (rec.sensor_zenith <= settings.max_zenith_deg)
+    counts["zenith"] = counts.get("zenith", 0) + int((geometry_ok & ~keep).sum())
+    rec = rec.subset(np.flatnonzero(keep))
+    loc = locate(proj, rec.lat, rec.lon)
+    counts["outside_domain"] = counts.get("outside_domain", 0) + int((~loc["inside"]).sum())
+    return rec.subset(np.flatnonzero(loc["inside"])), {k: v[loc["inside"]] for k, v in loc.items()}
+
+
+def _simulate(rec: RadianceObs, loc: dict, xb: dict, surface: Mapping, operator, shape: tuple, counts: dict,
+              slot: int = 0) -> RadianceBatch:
+    """Background columns, CRTM's H(x_b) and K-matrix, and the batch (QC not yet applied)."""
+    h = (loc["i0"], loc["j0"], loc["dx"], loc["dy"], loc["dxm"], loc["dym"])
+    cols = background_columns(xb, surface, h)
+    good = np.flatnonzero(cols.ok)
+    counts["pressure_not_monotonic"] = counts.get("pressure_not_monotonic", 0) + int(rec.n - good.size)
+    nz = shape[2]
+    nchan = rec.channels.size
+    hx = np.full((rec.n, nchan), np.nan)
+    kt = np.zeros((rec.n, nchan, nz))
+    kr = np.zeros((rec.n, nchan, nz))
+    kps = None
+    if good.size:
+        geometry = dict(sensor_zenith=rec.sensor_zenith[good], sensor_scan=rec.sensor_scan[good],
+                        sensor_azimuth=rec.sensor_azimuth[good], solar_zenith=rec.solar_zenith[good],
+                        solar_azimuth=rec.solar_azimuth[good], latitude=rec.lat[good],
+                        longitude=rec.lon[good])
+        sim = operator.simulate(rec.sensor, cols.profiles(good), geometry, rec.time,
+                                channels=rec.channels.tolist(), jacobian=True)
+        hx[good] = sim.brightness_temperature
+        kt[good] = sim.k_temperature
+        kr[good] = sim.k_water_vapour
+        if getattr(sim, "k_surface_pressure", None) is not None:
+            kps = np.zeros((rec.n, nchan))
+            kps[good] = sim.k_surface_pressure
+    return RadianceBatch(sensor=rec.sensor, channels=rec.channels, h=h, kt=kt, kr=kr, q=cols.q,
+                         pressure_hpa=cols.pressure_hpa, obs=rec.bt, hx=hx, inv=rec.bt - hx,
+                         qc=np.zeros((rec.n, nchan), np.int64), error=np.zeros((rec.n, nchan)),
+                         extra={"columns": cols, "record": rec}, slot=int(slot), kps=kps)
+
+
+def _qc(batch: RadianceBatch, settings: RadianceQC) -> dict:
+    rec, cols = batch.extra["record"], batch.extra["columns"]
+    qc, err, qcounts = qc_wrfda(rec.sensor, rec.channels, rec.bt, batch.hx, batch.inv, cols, settings,
+                                rec.qc, rec.error)
+    batch.qc, batch.error = qc, err
+    return qcounts
+
+
+def _settings_report(settings: RadianceQC) -> dict:
+    return {k: (dict(v) if isinstance(v, Mapping) else v) for k, v in settings.__dict__.items()}
 
 
 def radiance_term(obs: Sequence[RadianceObs], xb: dict, surface: Mapping, proj, operator, *,
@@ -819,25 +988,15 @@ def radiance_term(obs: Sequence[RadianceObs], xb: dict, surface: Mapping, proj, 
     is an optional callable ``bias(batch, columns) -> (n, nchan)`` bias in K
     subtracted from O - B before QC (VarBC's ``da_varbc_direct``; a static
     offset works too).  Returns the term and a provenance dict with the
-    counts per sensor.
+    counts per sensor.  FGAT and 4D-Var use :func:`radiance_term_slots`.
     """
     settings = settings or RadianceQC()
     shape = tuple(int(s) for s in np.shape(xb["t"]))
-    batches, report = [], {"settings": {k: (dict(v) if isinstance(v, Mapping) else v)
-                                         for k, v in settings.__dict__.items()}, "sensors": {},
+    batches, report = [], {"settings": _settings_report(settings), "sensors": {},
                            "omitted": ["surface-pressure Jacobian (not in woof's CRTM shim)"]}
     for rec in obs:
         counts = {"read": rec.n}
-        geometry_ok = np.ones(rec.n, bool)
-        for a in (rec.lat, rec.lon, rec.sensor_scan, rec.sensor_azimuth, rec.solar_zenith, rec.solar_azimuth):
-            geometry_ok &= np.isfinite(a)
-        counts["geometry_missing"] = int((~geometry_ok).sum())
-        keep = geometry_ok & np.isfinite(rec.sensor_zenith) & (rec.sensor_zenith <= settings.max_zenith_deg)
-        counts["zenith"] = int((geometry_ok & ~keep).sum())
-        rec = rec.subset(np.flatnonzero(keep))
-        loc = locate(proj, rec.lat, rec.lon)
-        counts["outside_domain"] = int((~loc["inside"]).sum())
-        rec, loc = rec.subset(np.flatnonzero(loc["inside"])), {k: v[loc["inside"]] for k, v in loc.items()}
+        rec, loc = _screen(rec, settings, proj, counts)
         if settings.thinning and rec.n:
             if xb.get("lat") is None or xb.get("lon") is None:
                 raise ValueError("thinning needs the first guess's XLAT and XLONG (xb lat/lon)")
@@ -847,35 +1006,146 @@ def radiance_term(obs: Sequence[RadianceObs], xb: dict, surface: Mapping, proj, 
         if rec.n == 0:
             report["sensors"][rec.sensor] = counts
             continue
-        h = (loc["i0"], loc["j0"], loc["dx"], loc["dy"], loc["dxm"], loc["dym"])
-        cols = background_columns(xb, surface, h)
-        good = np.flatnonzero(cols.ok)
-        counts["pressure_not_monotonic"] = int(rec.n - good.size)
-        nz = shape[2]
-        nchan = rec.channels.size
-        hx = np.full((rec.n, nchan), np.nan)
-        kt = np.zeros((rec.n, nchan, nz))
-        kr = np.zeros((rec.n, nchan, nz))
-        if good.size:
-            geometry = dict(sensor_zenith=rec.sensor_zenith[good], sensor_scan=rec.sensor_scan[good],
-                            sensor_azimuth=rec.sensor_azimuth[good], solar_zenith=rec.solar_zenith[good],
-                            solar_azimuth=rec.solar_azimuth[good], latitude=rec.lat[good],
-                            longitude=rec.lon[good])
-            sim = operator.simulate(rec.sensor, cols.profiles(good), geometry, rec.time,
-                                    channels=rec.channels.tolist(), jacobian=True)
-            hx[good] = sim.brightness_temperature
-            kt[good] = sim.k_temperature
-            kr[good] = sim.k_water_vapour
-        batch = RadianceBatch(sensor=rec.sensor, channels=rec.channels, h=h, kt=kt, kr=kr, q=cols.q,
-                              pressure_hpa=cols.pressure_hpa, obs=rec.bt, hx=hx, inv=rec.bt - hx,
-                              qc=np.zeros((rec.n, nchan), np.int64), error=np.zeros((rec.n, nchan)),
-                              extra={"columns": cols, "record": rec})
+        batch = _simulate(rec, loc, xb, surface, operator, shape, counts)
         if bias is not None:
-            batch.inv = batch.inv - np.asarray(bias(batch, cols), dtype=np.float64)
-        qc, err, qcounts = qc_wrfda(rec.sensor, rec.channels, rec.bt, hx, batch.inv, cols, settings,
-                                    rec.qc, rec.error)
-        batch.qc, batch.error = qc, err
-        counts.update(qc=qcounts, locations=rec.n)
+            batch.inv = batch.inv - np.asarray(bias(batch, batch.extra["columns"]), dtype=np.float64)
+        counts.update(qc=_qc(batch, settings), locations=rec.n)
         report["sensors"][rec.sensor] = counts
         batches.append(batch)
-    return RadianceTerm(batches, shape), report
+    term = RadianceTerm(batches, shape)
+    if term.has_kps:
+        report["omitted"] = []
+    return term, report
+
+
+# --------------------------------------------------------------------------- FGAT and 4D-Var
+
+def _record_minutes(rec: RadianceObs) -> float:
+    """``da_get_julian_time`` of the record's time: whole minutes (seconds dropped), UTC."""
+    from datetime import timezone
+
+    from .obs_wrfda import _date_minutes
+
+    t = rec.time
+    if getattr(t, "tzinfo", None) is not None:
+        t = t.astimezone(timezone.utc)
+    return _date_minutes(t.strftime("%Y-%m-%d_%H:%M:%S"))
+
+
+def bin_slots(obs: Sequence[RadianceObs], nslots: int, time_window_min: str, time_window_max: str,
+              analysis_date: str | None = None) -> tuple[list, list]:
+    """WRFDA's radiance time binning (``da_read_obs_bufrseviri.inc:386-394`` and the other readers):
+    each record goes to the slot ``ifgat`` with ``time_slots(ifgat-1) <= t < time_slots(ifgat)``.
+
+    ``time_slots`` is :func:`woof.da.var.fgat.time_slots` (half-width first and
+    last slots).  A record outside ``[time_window_min, time_window_max)`` is
+    dropped, as WRFDA drops it (so one exactly at the window's end is).  The
+    record's ``time`` is the whole scene's: woof's records carry one time.
+    Returns ``(slots, dropped)``: per slot the records in input order, and the
+    dropped records.
+    """
+    from .fgat import time_slots
+
+    ts, _ = time_slots(nslots, time_window_min, analysis_date or time_window_min, time_window_max)
+    slots: list = [[] for _ in range(nslots)]
+    dropped = []
+    for rec in obs:
+        t = _record_minutes(rec)
+        if t < ts[0] or t >= ts[nslots]:
+            dropped.append(rec)
+            continue
+        for n in range(1, nslots + 1):
+            if ts[n - 1] <= t < ts[n]:
+                slots[n - 1].append(rec)
+                break
+    return slots, dropped
+
+
+def radiance_term_slots(slot_obs: Sequence[Sequence[RadianceObs]], xbs: Sequence[dict], surfaces: Sequence[Mapping],
+                        proj, operator, *, settings: RadianceQC | None = None, varbc=None,
+                        bias=None) -> tuple[RadianceTerm, dict]:
+    """FGAT's and 4D-Var's radiances: :func:`radiance_term` per time slot, the bias and QC over all slots.
+
+    ``slot_obs[n]`` are slot ``n``'s records (:func:`bin_slots`), ``xbs[n]``
+    and ``surfaces[n]`` its first guess's background and surface.  As
+    WRFDA 4.8.1 does it (``da_get_innov_vector.inc:85-227``, unchanged from 4.7.1):
+
+    - per slot (``da_get_innov_vector_radiance`` with that slot's ``n1..n2``):
+      the domain and zenith screens, GSI thinning on the slot's own grid
+      (``thinning_grid(inst, ifgat)``, one grid per sensor and slot: a
+      sensor's records in one slot compete for the same boxes, in input
+      order), the slot's background columns, CRTM's ``H(x_b)`` and
+      K-matrix, and the VarBC predictors;
+    - then over every slot together: VarBC's cold start and bias
+      (``da_varbc_coldstart``/``da_varbc_direct``: the mode and the
+      predictors' mean and spread are each sensor's over the whole window)
+      and the QC (``da_qc_rad``).  ``varbc`` (a :class:`~woof.da.var.varbc.VarBC`)
+      gives that bias; ``bias(batch, columns)`` is a per-batch alternative
+      (a static offset).  Attach ``varbc`` to the returned term afterwards
+      (:meth:`~woof.da.var.varbc.VarBC.attach`: ``da_varbc_precond`` over all slots).
+
+    The term's batches are in slot order, each tagged with its ``slot``; its
+    ``tl`` is FGAT's (one increment for every slot) and ``tl_slots`` 4D-Var's.
+    """
+    settings = settings or RadianceQC()
+    if len(slot_obs) != len(xbs) or len(xbs) != len(surfaces):
+        raise ValueError(f"{len(slot_obs)} slots of radiances, {len(xbs)} backgrounds, {len(surfaces)} surfaces")
+    if varbc is not None and bias is not None:
+        raise ValueError("give varbc or bias, not both")
+    shape = tuple(int(s) for s in np.shape(xbs[0]["t"]))
+    batches = []
+    report = {"settings": _settings_report(settings), "slots": [],
+              "omitted": ["surface-pressure Jacobian (not in woof's CRTM shim)"]}
+    for n, (recs, xb, surface) in enumerate(zip(slot_obs, xbs, surfaces)):
+        if tuple(np.shape(xb["t"])) != shape:
+            raise ValueError(f"slot {n + 1}: the background is {np.shape(xb['t'])}, slot 1's {shape}")
+        per = {}
+        sensors = list(dict.fromkeys(r.sensor for r in recs))
+        for sensor in sensors:
+            counts = per.setdefault(sensor, {"records": 0, "read": 0})
+            parts = []
+            for rec in (r for r in recs if r.sensor == sensor):
+                counts["records"] += 1
+                counts["read"] += rec.n
+                parts.append(_screen(rec, settings, proj, counts))
+            if settings.thinning:
+                nall = sum(r.n for r, _ in parts)
+                if nall:
+                    if xb.get("lat") is None or xb.get("lon") is None:
+                        raise ValueError("thinning needs the first guess's XLAT and XLONG (xb lat/lon)")
+                    lat = np.concatenate([r.lat for r, _ in parts])
+                    lon = np.concatenate([r.lon for r, _ in parts])
+                    kept = gsi_thin(lat, lon, settings.thinning_mesh_km, xb["lat"], xb["lon"])
+                    counts["thinned"] = int(nall - kept.size)
+                    lo = 0
+                    thinned = []
+                    for r, loc in parts:
+                        k = kept[(kept >= lo) & (kept < lo + r.n)] - lo
+                        lo += r.n
+                        thinned.append((r.subset(k), {key: v[k] for key, v in loc.items()}))
+                    parts = thinned
+            counts["locations"] = 0
+            for r, loc in parts:
+                if r.n == 0:
+                    continue
+                batches.append(_simulate(r, loc, xb, surface, operator, shape, counts, slot=n))
+                counts["locations"] += r.n
+        report["slots"].append({"sensors": per})
+    # WRFDA's order: instrument by instrument, each one's pixels slot by slot (da_sort_rad)
+    rank = {s: i for i, s in enumerate(dict.fromkeys(b.sensor for b in batches))}
+    batches = sorted(batches, key=lambda b: (rank[b.sensor], b.slot))
+    if varbc is not None and batches:
+        for b, bc in zip(batches, varbc.bias_all(batches)):
+            b.inv = b.inv - bc
+    elif bias is not None:
+        for b in batches:
+            b.inv = b.inv - np.asarray(bias(b, b.extra["columns"]), dtype=np.float64)
+    for b in batches:   # da_qc_rad over n = 1 .. plocal(num_fgat_time)
+        qcounts = _qc(b, settings)
+        c = report["slots"][b.slot]["sensors"][b.sensor].setdefault("qc", {})
+        for k, v in qcounts.items():
+            c[k] = c.get(k, 0) + v
+    term = RadianceTerm(batches, shape)
+    if term.has_kps:
+        report["omitted"] = []
+    return term, report

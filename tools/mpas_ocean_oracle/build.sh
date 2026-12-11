@@ -81,7 +81,8 @@ for precision in r4 r8; do
                 mpas_ocn_vel_pressure_grad mpas_ocn_vel_hmix_del2 mpas_ocn_vel_hmix_leith mpas_ocn_vel_hmix_del4 \
                 mpas_ocn_vel_hmix mpas_ocn_forcing mpas_ocn_surface_bulk_forcing mpas_ocn_thick_surface_flux \
                 mpas_ocn_vel_forcing_surface_stress mpas_ocn_vel_forcing_explicit_bottom_drag \
-                mpas_ocn_vel_forcing_rayleigh mpas_ocn_vel_forcing mpas_ocn_tendency; do
+                mpas_ocn_vel_forcing_rayleigh mpas_ocn_vel_forcing mpas_ocn_high_freq_thickness_hmix_del2 \
+                mpas_ocn_tendency; do
         "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
     done
     for driver in run_oracle run_pgrad_hmix run_tendency; do
@@ -260,8 +261,8 @@ for precision in r4 r8; do
         eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
         eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o \
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o eos/mpas_ocn_thick_ale.o \
-        eos/mpas_ocn_equation_of_state*.o mpas_ocn_vel_*.o mpas_ocn_thick_*.o mpas_ocn_forcing.o mpas_ocn_constants.o \
-        mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
+        eos/mpas_ocn_equation_of_state*.o mpas_ocn_vel_*.o mpas_ocn_thick_*.o mpas_ocn_forcing.o \
+        mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_frazil_${precision}" eos/run_frazil.o eos/oracle_stream.o \
         eos/mpas_ocn_frazil_forcing.o eos/mpas_ocn_equation_of_state*.o mpas_ocn_constants.o mpas_constants.o \
         stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}
@@ -288,7 +289,7 @@ for precision in r4 r8; do
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
         eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
-        mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
+        mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_forward_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o eos/oracle_stream.o \
         eos/mpas_ocn_time_integration_rk4.o eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
@@ -299,7 +300,7 @@ for precision in r4 r8; do
         eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
         eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
-        mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
+        mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     if [[ -d cvmix ]]; then
         "${fc[@]}" -o "${build_dir}/run_vmix_cvmix_${precision}" cvmix/run_vmix.o eos/oracle_stream.o \
@@ -315,7 +316,8 @@ for precision in r4 r8; do
             eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
             eos/mpas_ocn_thick_ale.o cvmix/mpas_ocn_vmix*.o cvmix/cvmix_*.o eos/mpas_ocn_equation_of_state*.o \
             mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o \
-            mpas_ocn_forcing.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o)
+            mpas_ocn_forcing.o mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o \
+            stubs_unported.o stubs.o mpas_kind_types.o)
         "${fc[@]}" -o "${build_dir}/run_split_step_cvmix_${precision}" eos/run_split_step.o eos/oracle_stream.o \
             "${step_objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
         "${fc[@]}" -o "${build_dir}/run_forward_cvmix_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o \

@@ -163,7 +163,7 @@ def test_check_fgat_refusals():
 
 
 def _cli_args(**kw):
-    a = dict(obs=None, fgat_obs=[], fgat_first_guess=[], radiance_scene=[], first_guess=None,
+    a = dict(obs=None, fgat_obs=[], fgat_first_guess=[], radiance_scene=[], fgat_radiance_scene=[], first_guess=None,
              window_minutes=180.0, max_ext_its=1)
     a.update(kw)
     return types.SimpleNamespace(**a)
@@ -211,8 +211,6 @@ def test_analyse_refuses_fgat_setups_before_reading_anything(tmp_path):
         analyse(be, obs, fg, max_ext_its=2, **kw)
     with pytest.raises(ValueError, match="slot 2"):
         analyse(be, obs, fg, fgat=[fgs[0]] + fgs[:-1], window_minutes=180.0)
-    with pytest.raises(NotImplementedError, match="radiances"):
-        analyse(be, obs, fg, radiances=[object()], **kw)
     with pytest.raises(ValueError, match="xb_override"):
         analyse(be, obs, fg, xb_override={"t": 0.0}, **kw)
     with pytest.raises(ValueError, match="both an ensemble and a HybridConfig"):

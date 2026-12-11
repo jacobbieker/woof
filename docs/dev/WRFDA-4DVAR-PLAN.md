@@ -1256,3 +1256,98 @@ Phase 2 (not started):
   TL and 19.8 GB after the AD; the host run's peak RSS is 15.8 GB. With
   `checkpoint="all"` a window of N steps holds about 0.32 N GB, so a window
   over 100 steps at this size needs thinned checkpoints or revolve.
+
+## 4D.6.A2: radiances in FGAT and 4D-Var (2026-12-08)
+
+WRFDA's per-slot radiance handling, ported into `analyse(fgat=...)`, its
+`var4d` door and `woof var --fgat-radiance-scene`. The radiance code is
+the same file in WRFDA 4.7.1 and 4.8.1, for every routine below (`cmp` on
+pb). The lanes run on both: WRFDA 4.8.1 (the gate of record, its own
+first guesses and WRFPLUS trajectory) and 4.7.1.
+
+What WRFDA does, and woof now does:
+
+- **Binning** (`da_read_obs_bufrseviri.inc:386-394` and the other readers):
+  each pixel goes to the slot `ifgat` with `time_slots(ifgat-1) <= t <
+  time_slots(ifgat)`, `t` in whole minutes (seconds dropped); pixels before
+  the window or at or after its end are dropped.
+  `woof.da.var.radiance.bin_slots`.
+- **Per slot** (`da_get_innov_vector.inc:85-227`, `n1..n2 =
+  plocal(time-1)+1 .. plocal(time)` after `da_sort_rad`): the screens, GSI
+  thinning on the slot's own grid (`thinning_grid(inst, ifgat)`), the
+  slot's first guess for the columns, `H(x_b)`, the K-matrix and VarBC's
+  predictors. `radiance_term_slots`.
+- **Over the window**: VarBC's cold start, bias and preconditioning, one
+  set of coefficients per sensor (`da_varbc_coldstart`, `_direct`,
+  `_precond` after the slot loop), then `da_qc_rad`.
+- **`H'`**: `da_transform_xtoy_crtm`'s K-matrix branch, now with the
+  surface-pressure term (`ps_jacobian * 0.01 * psfc'` after the layers)
+  when the operator returns `k_surface_pressure`. FGAT applies every
+  slot's `H'` to the one increment; 4D-Var each slot's to its own slot
+  (`FourDObsTerm(radiance=...)`: `tl_slots`/`ad_slots`, the VarBC block
+  after the slots, as `da_transform_vtoy`'s `da_varbc_tl`).
+
+Found by the gate and fixed in woof's columns (they change 3D-Var's
+radiances too):
+
+- WRFDA sets the humidity above 75 hPa to 0.001 g/kg for CRTM and VarBC
+  (`da_get_innov_vector_crtm.inc:387-388`); woof passed the first guess's.
+- Over sea (`isflg 0`) the skin temperature is `xb%tgrn` (`SST`, else
+  `TMN`, `da_transfer_wrftoxb.inc:305-307, 564-566`), not `TSK`.
+- WRF writes `xice` as `SEAICE`; woof read a missing `XICE` as zero, so
+  `da_detsurtyp`'s ice branch (lake ice) never fired: 24 of 1,754 pixels
+  had another surface type.
+- Two WRFDA VarBC quirks, unchanged in 4.8.1, are now selectable as
+  `VarBCSettings(jp_form="wrfda_exact")`: `grad_jp` is `z_i`, not `Jp`'s
+  gradient (`da_calculate_gradj.inc:169-185`), and `da_varbc_update` adds
+  `v_i sum_j vtox_ij`, not the `vtox v` that `da_varbc_tl` applies. The
+  default stays the exact gradient and `vtox v`; with it the VarBC lane's
+  final `J` is 4.0e-4 off WRFDA's.
+
+**The gate** (`tests/test_var_fgat_radiance_wrfda.py`): a synthetic
+SEVIRI-like clear-sky scene (`tools/wrfda_oracle/seviri_scene.py`, BUFR
+by `seviri_bufr.f90`, the run by `seviri_setup.sh` from `run_fgat.sh` /
+`run_4dvar.sh` with `SEVIRI=dir`), 4,002 pixels in 7 hourly files over the
+tutorial's grid. Two scenes are outside the window, one sits in a file of
+another hour, and some pixels fail the reader's zenith and cloud screens.
+WRFDA (4.7.1 and 4.8.1) links CRTM 2.3.0 and woof CRTM 2.4.1, so `H(x_b)` and the
+K-matrix are replayed from WRFDA's dump (`woof_dump_rad`, matched on
+latitude and longitude); everything else is woof's. FGAT (`num_fgat_time
+7`, analysis 15Z) on pb, without and with VarBC; the numbers are 4.8.1's,
+and 4.7.1's are the same to the digits shown except where noted:
+
+| | no VarBC | VarBC (cold) |
+|---|---|---|
+| pixels per slot (`plocal`) | 244 253 246 269 248 236 258, in WRFDA's order | same |
+| surface type, QC flags, errors | equal | equal |
+| columns (t, q, p) | 8.8e-15, 4.1e-13, 3.0e-14 relative | same |
+| `inv` | 5.7e-14 K | 5.7e-14 K |
+| VarBC predictors, cold-start coefficients | | 2.5e-13; equal to 1e-8 |
+| used values (4.8.1; 4.7.1) | 12,087; 12,088 of 14,032 | 12,655; 12,623 of 14,032 |
+| `J0` | 5e-16 relative | 5e-16 |
+| iterations (log lines), final `J` | 33 / 33, 1.5e-15 | 33 / 33, 1.5e-15 |
+| increments max\|d\|/rms, corr | <= 8.4e-5 (PSFC), >= 0.9999999987 | <= 8.4e-5, >= 0.9999999987 |
+| `VARBC.out` | | to its 3 decimals |
+
+Tolerances are GV5's for `J` and the increments, and about 100 times the
+measurement for the rest. 4D-Var on lane L1
+(`run_4dvar.sh l1` with `SEVIRI` and VarBC, `MAX_EXT_ITS=1`;
+`test_4dvar_l1_with_radiances_against_wrfda`, CUDA, woof's window at
+`wrf_481` / `wrf_471`): against 4.8.1, `J0` 6.53809e4 vs 6.53676e4 (2.0e-4)
+and the final `J` 4.03918e4 vs 4.03564e4 (8.8e-4), 36 / 36 log lines,
+increments correlated at >= 0.99950 (PH; U, V, QVAPOR >= 0.99992).
+Against 4.7.1, both sides use 12,048 radiance values with equal per-channel
+QC counts, `J0` agrees to 2.1e-4 and the final `J` to 6.8e-4, 36 / 36 log
+lines, increments >= 0.99987. These are the L1 lane's own
+tolerances, because woof runs its own trajectory (WRFPLUS's is not
+readable): the slot columns differ by up to 0.15 K. The lane moves each
+slot's `PSFC` with its lowest-level `P`, because the window carries no
+`PSFC`. On 12Z's `PSFC` the moved columns failed woof's monotonic-pressure
+screen for 53 pixels.
+
+Still refused: 4D-Var with radiances and `max_ext_its > 1` (WRFDA updates
+VarBC between loops, `da_varbc_update`, and recomputes the radiances'
+bias and innovations from the rerun; not ported), and a Metal window
+(binary64), and radiances with `jcdfi` (not checked against WRFDA). Not
+done: a compiled-WRFDA run with CRTM matched to woof's (the replay stands
+in).
