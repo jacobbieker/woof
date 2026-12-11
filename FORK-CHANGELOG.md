@@ -27,6 +27,15 @@ releases and is kept as upstream wrote it.
   fixtures `mpas_ocean_forward{,_rk4}_ztilde`). The refusal by name on both integrators is removed.
   The oracle build compiles `mpas_ocn_high_freq_thickness_hmix_del2.F` verbatim in place of its
   stand-in; the existing fixtures are unchanged.
+- WSM3 / Eta Ferrier cold cloud in the legacy radiation (the 4D-Var L0 J0 gap,
+  docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap"). Dudhia's shortwave (`ra_sw_physics = 1`) and
+  RRTM's longwave (`ra_lw_physics = 1`) now re-phase cloud and rain below 273.15 K as ice and
+  snow for a scheme without cloud ice, as WRF's SWRAD and RRTMLWRAD do; woof had radiated
+  them as liquid. New correction `rrtm_lw_cold_cloud_ice` (correct-mode FQ19, default on):
+  WRF's RRTMLWRAD then overwrites that ice with the zero dummy `QI3D` and drops the cold
+  cloud; exact mode does the same. A strict WRF process (`GPUWM_WRF_EXACT=1`) now also
+  defaults `seaice_prognostic` off, as WRF has no such model. The L0 lane's woof J0 moves from
+  4.5e-3 to 3.9e-4 of WRFDA 4.8.1's on CUDA (6e-5 on the host).
 - MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
   `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
   the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the

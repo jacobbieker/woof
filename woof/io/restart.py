@@ -3705,6 +3705,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # every earlier header ran.
     if values.get("afwa_ptype_cloud_top_intent", False) is False:
         values.pop("afwa_ptype_cloud_top_intent", None)
+    # RRTM longwave's cold cloud (FQ19): absent while off, which every
+    # earlier header ran.
+    if values.get("rrtm_lw_cold_cloud_ice", False) is False:
+        values.pop("rrtm_lw_cold_cloud_ice", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6020,6 +6024,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'eps_deng_w_factor': False,
     'rhs_ph_specified_x_fourth': False,
     'afwa_ptype_cloud_top_intent': False,
+    'rrtm_lw_cold_cloud_ice': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -6796,6 +6801,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "eps_deng_w_factor": False,
                           "rhs_ph_specified_x_fourth": False,
                           "afwa_ptype_cloud_top_intent": False,
+                          "rrtm_lw_cold_cloud_ice": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

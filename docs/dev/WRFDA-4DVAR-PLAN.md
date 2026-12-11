@@ -709,7 +709,7 @@ generation. At `wrf_471` against 4.7.1 the CLI gives J0 57455.85 / 57252.46
 (3.6e-3), |g0| 1768.65 / 1693.06 (4.5e-2) and final J 35889.24 / 35871.25
 (5.0e-4, inside L0_JF_RTOL 1e-3), with 40 / 36 CG lines. That is the
 2026-11-28 measurement again. At `wrf_481` against 4.8.1 the gaps are J0
-4.5e-3, |g0| 7.2e-2 and final J 2.8e-3 (open item A0-J0gap). Both lanes now
+4.5e-3, |g0| 7.2e-2 and final J 2.8e-3 (item A0-J0gap, resolved in 4D.6.J0gap). Both lanes now
 pass `test_l0_tutorial_against_wrfda` and `test_cli_l0_against_wrfda`, and
 the two-loop lanes have loop-2 bounds (4D.6.A1).
 
@@ -909,7 +909,7 @@ woof (`wrf_481`) against them, relative J0 / |grad J0| / final J:
 
 The tolerances in tests/test_var_outer4d.py are per oracle; 4.8.1 is the default lane.
 
-**Open item A0-J0gap.** The 4.8.1 L0 bounds (J0 1e-2, |grad J0| 1.5e-1, final J 6e-3) are wide
+**Item A0-J0gap (resolved 2026-12-10, see 4D.6.J0gap; bounds tightened there).** The 4.8.1 L0 bounds (J0 1e-2, |grad J0| 1.5e-1, final J 6e-3) are wide
 because of a J0 gap that is not root-caused. The gap is between woof's full-physics nonlinear
 slots and WRF 4.8.1's on the V3 testdata: J0 differs by 4.5e-3. From 4.7.1 to 4.8.1, WRF's J0
 moves -38 while woof's moves +15.
@@ -920,7 +920,89 @@ Checked so far:
 - The other 4.8.1 physics diffs in the lane are driver plumbing and sfclayrev's `kim_tofd`
   option, which is off.
 
-Tighten the bounds when this is resolved.
+Resolved in 4D.6.J0gap (2026-12-10): woof radiated WSM3's cold cloud as liquid.
+
+## 4D.6.J0gap: the L0 J0 gap was WSM3's cold cloud in the radiation (2026-12-10)
+
+**Cause.** WSM3 (`mp_physics = 3`, the L0 lane's scheme) keeps cloud ice in
+`qc` and snow in `qr` below freezing, and its Registry package has no `F_QI`.
+WRF's Dudhia SWRAD and RRTMLWRAD therefore re-phase their columns: below
+273.15 K cloud becomes ice and rain becomes snow (`module_ra_sw.F:181-202`,
+`module_ra_rrtm.F:1941-1960`). woof's adapters skipped that branch and
+radiated the cold cloud as liquid. In WRF's longwave the branch goes further:
+RRTMLWRAD then overwrites the ice column with `QI3D` whatever `F_QI` is
+(`:1962-1968`). The driver passes `moist(P_QI)`, which for WSM3 is the zero
+dummy slot, so WRF's longwave sees no cold cloud at all. That is a WRF bug
+(the branch plainly meant ice), so it became correct-mode finding FQ19,
+`rrtm_lw_cold_cloud_ice`. Correct mode radiates the cold cloud as ice;
+exact mode (and a strict process) drops it as WRF does. Dudhia's shortwave
+re-phases correctly in WRF and now does in woof in both modes.
+
+**How it was found.** The NL trajectories were compared directly, outside
+4D-Var, on pb.
+- WRFPLUS 4.8.1 standalone (r8) slots reproduce WRFDA's J0 exactly (57214.717),
+  and woof's J0 operators reproduce woof's reported J0 from its own slots. So
+  the gap is in the forecast, not in the J0 operators.
+- wrf.exe 4.8.1 built r4 is the fair comparison for woof's binary32 forecast.
+  Its J0 is 57254.90, 7e-4 from WRFPLUS r8: that is the precision floor.
+- Step by step against r4, woof stayed within 3e-2 Pa MU rms for five steps,
+  then jumped at step 6, the second radiation call (`radt` 30 min). There
+  GLW was 27 W m-2 rms from WRF's (157 against 252 at a cold cloudy point)
+  and SWDOWN 9 W m-2 rms. The first call had matched because the first
+  guess has no cold cloud. With the re-phasing (exact), the second call is
+  within 0.28 W m-2 rms (GLW) and 0.015 W m-2 rms (SWDOWN) of r4, and MU at
+  18Z is within 0.85 Pa rms instead of 12 Pa.
+- One smaller difference: woof's prognostic sea ice (`seaice_prognostic`, a
+  woof-only model) was on in strict mode. On the lane's land-ice cells and a
+  lake below freezing it set TSK from step 1. A strict WRF process now
+  defaults it off, as it does the correct-mode keys. Alone it moved J0 by
+  -26 (5e-4).
+
+**J0 after the fix** (strict exact, host forecast, woof / WRFDA):
+- 4.8.1 (`l0-481`, wrf_481): 57218.23 / 57214.72, 6.1e-5 (was 4.5e-3).
+- 4.7.1 (`l0`, wrf_471): 57246.01 / 57252.46, 1.1e-4 (was 3.6e-3).
+
+WRF's own J0 moves -37.7 from 4.7.1 to 4.8.1 and woof's now moves -27.8; it
+moved +15 before the fix.
+
+**On CUDA** (pb, the gate of record) the J0 gap is 3.9e-4 (57236.80) at
+4.8.1 and 4.8e-4 (57224.75) at 4.7.1. That is inside the 7e-4 r4 floor. The
+gates (`test_l0_tutorial_against_wrfda`, `test_cli_l0_against_wrfda` on the
+one- and two-loop lanes) measured:
+
+| lane | J0 | \|g0\| | final J | CG lines | increments |
+|---|---|---|---|---|---|
+| 4.8.1, loop 1 | 3.9e-4 | 8.6e-2 | 3.2e-4 | 41 / 35 | corr 0.9986-0.9993, QVAPOR 0.956 |
+| 4.7.1, loop 1 | 4.8e-4 | 5.3e-2 | 2.2e-3 | 41 / 36 | corr 0.9986-0.9993, QVAPOR 0.956 |
+| 4.8.1 (`l0x2-481`), loop 2 | 4.3e-3 | 7.6e-2 | 3.5e-5 | 40 / 35 | |
+| 4.7.1 (`a4-l0x2`), loop 2 | 3.4e-3 | 5.6e-1 | 9.6e-4 | 37 / 36 | |
+
+The increments now correlate 0.999 (0.992-0.997 before). The bounds are about
+twice these. Loop 1: J0 1e-3 for both (was 1e-2), final J 1e-3 at 4.8.1 (was
+6e-3). Loop 2: J0 1e-2 (was 2e-2), final J 2e-3 / 1e-3 (was 6e-3 / 8e-3),
+\|g0\| 1.5e-1 at 4.8.1 (was 2e-1). Two bounds widen:
+- 4.7.1's loop-1 final J (1e-3 to 5e-3). The old 5.0e-4 was a +3.6e-3 J0
+  offset cancelling woof's extra descent (41 CG iterations against 36). With
+  the offset gone, woof ends 2.2e-3 below WRFDA (1.5e-3 at WRFDA's last
+  iteration).
+- 4.7.1's loop-2 \|g0\| (1.5e-1 to 1.2). Open: woof 1187.6 against WRFDA's
+  762.1 (818.0 before the fix). Loop 2's first CG step barely lowers J
+  (41368.5 to 41367.3), yet loop 2 ends 9.6e-4 from WRFDA. The 4.8.1 lane
+  does not show it.
+
+The remaining \|g0\| gap (5-9% in loop 1) is the TL/AD's: WRFPLUS's
+simplified physics against woof's window. It is not in the slots.
+
+**Host backend.** Host and CUDA agree per CG iteration on the fixed code
+(4.8.1, `--ntmax 3`): J 57218.23 / 57236.80, 53111.90 / 53127.24,
+51263.44 / 51274.50, 49469.74 / 49505.14, within 7e-4. The host path has no
+divergence of its own. Two host failures were reported earlier:
+- The 6 h timeout's iteration 2 (J 52952.05 against CUDA's 51103.88) came
+  from old code.
+- A host L0 gate at 35947.80 against 35871.25 (2.1e-3, over 1e-3) matches,
+  to every printed digit, CUDA's `wrf_481` run against the 4.7.1 oracle
+  (4D.6.A1 table). That pairing is a generation mismatch, not a host
+  divergence. Both in-tree gates pair each oracle with its own generation.
 
 ## Hex H1: MPAS-JEDI variable changes on hex meshes (2026-12-09)
 
@@ -1147,7 +1229,7 @@ WRFDA 4.8.1's `da_tl_model.inc` / `da_ad_model.inc` and WRFPLUS 4.8.1's
   wrf_481). `l0x2-481` is a new WRFDA 4.8.1 run (`VER=4.8.1 MAX_EXT_ITS=2
   run_4dvar.sh l0 l0x2-481`). Loop 2's bounds (L0_LOOP2_* in
   tests/test_var_4dvar_cli.py) are about twice these numbers. Loop 2
-  inherits loop 1's gap, and 4.8.1's carries A0-J0gap.
+  inherits loop 1's gap. 4.8.1's carried A0-J0gap; 4D.6.J0gap remeasures both.
 - **`diff_opt 2` / `km_opt 4` on a moist state.** Each species gets its
   horizontal row into its held source (`g_horizontal_diffusion_2`'s moist
   loop, `module_diffusion_em_tl.F:4114-4123`). There are no vertical rows
