@@ -211,6 +211,60 @@ def test_the_corrected_del4_tensor_viscosity(precision):
             assert oo.bit_mismatches(corrected[field], exact[field]) == 0, field
 
 
+def _tensor_only(case, precision, cut):
+    """The boundary case's tensor forms alone, on its arrays or on arrays cut to
+    the loops' extents (as split_step and rk4 cut the pools: the boundary edges
+    then name a cell past the cell arrays, as nCells+1 does in MPAS)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    from woof.hex.mpas_ocean import tend_v842
+    dtype = oo.PRECISIONS[precision]
+    nc, ne, nv = case["nCells"] - 1, case["nEdges"] - 1, case["nVertices"] - 1
+    rows = {case["nCells"]: nc, case["nEdges"]: ne, case["nVertices"]: nv} if cut else {}
+    dev = {}
+    for name in oo.INT_FIELDS + oo.MESH_REAL_FIELDS + oo.STATE_FIELDS + oo.OUT_FIELDS + oo.TENSOR_FIELDS:
+        a = np.ascontiguousarray(case[name], np.int32 if name in oo.INT_FIELDS else None)
+        a = a if name in oo.INT_FIELDS else a.astype(dtype)
+        dev[name] = cp.asarray(np.ascontiguousarray(a[: rows.get(a.shape[0], a.shape[0])]))
+    t = case["tensor"]
+    with tend_v842.halo_extents(cells=[nc] * 4, edges=[ne] * 4, vertices=[nv] * 4):
+        ph.vel_hmix_tend(
+            mesh=dev, divergence=dev["divergence"], relative_vorticity=dev["relativeVorticity"],
+            normal_velocity=dev["normalVelocity"], tangential_velocity=dev["tangentialVelocity"],
+            viscosity=dev["viscosity"], tend=dev["tendHmix"], config_disable_vel_hmix=False,
+            config_use_mom_del2=False, config_mom_del2=1.0, config_use_Leith_del2=False,
+            config_Leith_parameter=1.0, config_Leith_dx=1.0, config_Leith_visc2_max=1.0,
+            config_use_mom_del4=False, config_mom_del4=1.0, config_mom_del4_div_factor=1.0,
+            config_use_mom_del2_tensor=True, config_mom_del2_tensor=t["config_mom_del2_tensor"],
+            config_use_mom_del4_tensor=True, config_mom_del4_tensor=t["config_mom_del4_tensor"],
+            woof_del4_tensor_viscosity="v842")
+    return {name: cp.asnumpy(dev[name])[:ne] for name in ("tendHmix", "viscosity")}
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", sorted(oo.PRECISIONS))
+def test_the_tensor_forms_on_pools_cut_to_the_block(precision):
+    """split_step and rk4 cut every array to the block's count; the tensor
+    scratch keeps MPAS's zero nCells+1 cell (and garbage edge) past them, so
+    the words are those of the uncut arrays."""
+    case = next(c for c in oo.cases() if c["name"] == "boundary_tensor")
+    whole, cut = _tensor_only(case, precision, False), _tensor_only(case, precision, True)
+    for field in whole:
+        assert oo.bit_mismatches(cut[field], whole[field]) == 0, field
+
+
+def test_the_integrators_refuse_a_tensor_form_without_the_edge_vectors():
+    from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    vectors = {"edgeNormalVectors": np.zeros((2, 3)), "edgeTangentVectors": np.zeros((2, 3))}
+    for knob in ph.TENSOR_KNOBS:
+        with pytest.raises(ConfigurationRefusal, match="edgeTangentVectors") as exc:
+            ph.refuse_tensor_without_vectors({knob: True}, {"edgeNormalVectors": vectors["edgeNormalVectors"]})
+        assert knob in str(exc.value)
+        ph.refuse_tensor_without_vectors({knob: True}, vectors)
+        ph.refuse_tensor_without_vectors({knob: True, "config_disable_vel_hmix": True}, {})
+    ph.refuse_tensor_without_vectors({}, {})
+
+
 def _oracle_toolchain() -> tuple[str, Path] | None:
     return _oracle_toolchains.mpas_v842("core_ocean")
 

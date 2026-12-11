@@ -122,6 +122,27 @@ def del4_tensor_viscosity_all_levels(value: str | None) -> bool:
     return value == "v842"
 
 
+TENSOR_KNOBS = ("config_use_mom_del2_tensor", "config_use_mom_del4_tensor")
+TENSOR_MESH_FIELDS = ("edgeNormalVectors", "edgeTangentVectors")
+
+
+def refuse_tensor_without_vectors(configs: dict, mesh: dict) -> None:
+    """A tensor hmix form needs the mesh's unit edge normal and tangent
+    vectors (R3), which v8.4.2 forms at start-up (mpas_initialize_vectors,
+    not ported): refused by name when the mesh pool does not carry them."""
+    if configs.get("config_disable_vel_hmix", False):
+        return
+    for knob in TENSOR_KNOBS:
+        if configs.get(knob, False):
+            missing = [name for name in TENSOR_MESH_FIELDS if mesh.get(name) is None]
+            if missing:
+                raise ConfigurationRefusal(
+                    knob=knob, value=True,
+                    reason=f"the tensor hmix forms read {' and '.join(missing)}, which v8.4.2 forms at start-up "
+                           "(mpas_initialize_vectors, not ported); the mesh pool must carry them",
+                    declaration=f"{knob} = .false., or a mesh pool with {' and '.join(TENSOR_MESH_FIELDS)}")
+
+
 @lru_cache(maxsize=None)
 def _module_on(device: int, precision: str, options: tuple[str, ...]):
     import cupy as cp
@@ -323,10 +344,15 @@ def vel_hmix_tend(*, mesh: dict, divergence, relative_vorticity, viscosity, tend
 class _TensorOperators:
     """MPAS's tensor operators on one block, for the tensor hmix forms: the
     scratch fields (strainRateR3Cell, strainRateR3Edge, divTensorR3Cell,
-    outerProductEdge, normalVectorEdge, tangentialVectorEdge) at the arrays'
-    sizes, zeroed (MPAS's scratch words are whatever memory held; every word
-    v8.4.2 reads on a mesh whose cells name only its own edges is written
-    first)."""
+    outerProductEdge, normalVectorEdge, tangentialVectorEdge), zeroed.
+
+    The cell and edge scratch carry one row past the arrays: the integrators
+    cut the pools to nCells and nEdges rows, but a boundary edge still names
+    cell nCells+1 and an outermost halo cell edge nEdges+1. MPAS zeroes
+    those garbage elements of strainRateR3Cell and divTensorR3Cell; the
+    extra rows here stay zero. The edge-indexed mesh fields the cell kernels
+    read (dvEdge, edgeNormalVectors) get a zero row there too (MPAS's
+    garbage edge; it reaches only the outermost halo cells)."""
 
     def __init__(self, mesh, normal_velocity, tangential_velocity, precision, n_cells, n_edges, n_levels):
         import cupy as cp
@@ -344,7 +370,13 @@ class _TensorOperators:
         _check("edgesOnCell", mesh["edgesOnCell"], cp.int32, (n_cells, self.max_edges))
         _check("edgeSignOnCell", mesh["edgeSignOnCell"], cp.int32, (n_cells, self.max_edges))
         _check("areaCell", mesh["areaCell"], dtype, (n_cells,))
-        for name in ("edgeNormalVectors", "edgeTangentVectors"):
+        for name in TENSOR_MESH_FIELDS:
+            if mesh.get(name) is None:
+                raise ConfigurationRefusal(
+                    knob="config_use_mom_del2_tensor | config_use_mom_del4_tensor", value=True,
+                    reason=f"the tensor hmix forms read {name}, which v8.4.2 forms at start-up "
+                           "(mpas_initialize_vectors, not ported); the mesh pool must carry it",
+                    declaration=f"no tensor hmix form, or a mesh pool with {name}")
             _check(name, mesh[name], dtype, (n_edges, 3))
         self.mesh, self.precision, self.dtype = mesh, precision, dtype
         self.n_cells, self.n_edges, self.n_levels = n_cells, n_edges, n_levels
@@ -353,10 +385,25 @@ class _TensorOperators:
         self.n_cells_compute = n_cells if extents is None else extents["cells"][-1]
         self.n_edges_compute = n_edges if extents is None else extents["edges"][-1]
         self.n_edges_owned = loop_extent("edges", 1, n_edges)
-        self.outer = cp.zeros((n_edges, n_levels, 6), dtype)
-        self.strain_cell = cp.zeros((n_cells, n_levels, 6), dtype)
-        self.strain_edge = cp.zeros((n_edges, n_levels, 6), dtype)
-        self.div_cell = cp.zeros((n_cells, n_levels, 3), dtype)
+        n_cell_rows = max(n_cells, int(mesh["cellsOnEdge"].max()) if n_edges else 0)
+        # MPAS's arrays end at nCells+1 / nEdges+1; past that is an index no MPAS mesh holds
+        inside = cp.arange(self.max_edges)[None, :] < mesh["nEdgesOnCell"][:, None]
+        n_edge_rows = max(n_edges, int(cp.where(inside, mesh["edgesOnCell"], 0).max()) if n_cells else 0)
+        if n_cell_rows > n_cells + 1 or n_edge_rows > n_edges + 1:
+            raise ValueError("cellsOnEdge or edgesOnCell names an element past nCells+1 or nEdges+1")
+        self.outer = cp.zeros((n_edge_rows, n_levels, 6), dtype)
+        self.strain_cell = cp.zeros((n_cell_rows, n_levels, 6), dtype)
+        self.strain_edge = cp.zeros((n_edge_rows, n_levels, 6), dtype)
+        self.div_cell = cp.zeros((n_cell_rows, n_levels, 3), dtype)
+
+        def padded(a):
+            if a.shape[0] == n_edge_rows:
+                return a
+            out = cp.zeros((n_edge_rows,) + a.shape[1:], a.dtype)
+            out[:n_edges] = a
+            return out
+        self.dv_edge = padded(mesh["dvEdge"])
+        self.edge_normals = padded(mesh["edgeNormalVectors"])
         self.normal = cp.zeros((n_edges, n_levels), dtype)
         self.tangential = cp.zeros((n_edges, n_levels), dtype)
 
@@ -371,7 +418,7 @@ class _TensorOperators:
         self._launch("ocn_tensor_outer_product_v842", ne * self.n_levels, (
             self.outer, normal, tangential, m["edgeNormalVectors"], m["edgeTangentVectors"], np.int32(ne), nl))
         self._launch("ocn_tensor_strain_rate_cells_v842", self.n_cells * self.n_levels, (
-            self.strain_cell, self.outer, m["nEdgesOnCell"], m["edgesOnCell"], m["edgeSignOnCell"], m["dvEdge"],
+            self.strain_cell, self.outer, m["nEdgesOnCell"], m["edgesOnCell"], m["edgeSignOnCell"], self.dv_edge,
             m["areaCell"], np.int32(nc), np.int32(self.n_cells), nl, np.int32(self.max_edges)))
         self._launch("ocn_tensor_cell_to_edge_scaled_v842", ne * self.n_levels, (
             self.strain_edge, viscosity, self.strain_cell, m["cellsOnEdge"], m["maxLevelEdgeTop"], mesh_scaling,
@@ -380,8 +427,8 @@ class _TensorOperators:
     def _divergence(self):
         m = self.mesh
         self._launch("ocn_tensor_divergence_cells_v842", self.n_cells * self.n_levels, (
-            self.div_cell, self.strain_edge, m["nEdgesOnCell"], m["edgesOnCell"], m["edgeSignOnCell"], m["dvEdge"],
-            m["areaCell"], m["edgeNormalVectors"], np.int32(self.n_cells_compute), np.int32(self.n_cells),
+            self.div_cell, self.strain_edge, m["nEdgesOnCell"], m["edgesOnCell"], m["edgeSignOnCell"], self.dv_edge,
+            m["areaCell"], self.edge_normals, np.int32(self.n_cells_compute), np.int32(self.n_cells),
             np.int32(self.n_levels), np.int32(self.max_edges)))
 
     def divergence_to_edges(self):
