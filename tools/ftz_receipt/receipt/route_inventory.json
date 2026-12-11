@@ -9,11 +9,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 966,
+  "site_count": 967,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 61,
     "cupy.RawKernel": 161,
-    "cupy.RawModule": 472,
+    "cupy.RawModule": 473,
     "cupy.ReductionKernel": 24,
     "cupy.cuda.compiler.compile_using_nvrtc": 248
   },
@@ -34,7 +34,7 @@
     "tests": {
       "cupy.ElementwiseKernel": 8,
       "cupy.RawKernel": 72,
-      "cupy.RawModule": 134,
+      "cupy.RawModule": 135,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
     },
@@ -1781,8 +1781,30 @@
       "text": "cp.RawModule(code=code, options=options).compile()"
     },
     {
+      "file": "tests/test_ad_gfsv17_radiation.py",
+      "line": 332,
+      "column": 10,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_the_sweep_adds_leaf_adjoints_in_one_fixed_order",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"-std=c++17\", \"--fmad=false\")",
+      "options": [
+        "-std=c++17",
+        "--fmad=false"
+      ],
+      "options_element_expressions": [
+        "\"-std=c++17\"",
+        "\"--fmad=false\""
+      ],
+      "options_are_literal": true,
+      "text": "raw = cp.RawModule(code=stub + (ROOT / \"woof/ad/gfs_v17/radiation/gfs_rad_rev.cuh\").read_text(),"
+    },
+    {
       "file": "tests/test_ad_gfsv17_radiation_step.py",
-      "line": 469,
+      "line": 470,
       "column": 11,
       "surface": "tests",
       "constructor": "cp.RawModule",

@@ -12,12 +12,13 @@ from conftest import requires_gpu
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _ad_twin_refused_on_metal():
-    """The ad twin's generic sweep (gad_sweep) adds leaf adjoints with float64 atomicAdd, which Metal
-    has not: refused there by name (tests/test_ad_gfsv17_radiation.py::test_the_ad_twin_is_refused_on_metal_by_name)."""
+def _ad_twin_held_on_metal():
+    """The ad twin's sweep no longer needs a float64 atomic add (tests/test_ad_gfsv17_radiation.py), but the twin
+    is not yet checked on Metal (README: the translator refuses AV::operator=), so its
+    gradient tests run on CUDA until a Metal gate passes."""
     from woof import backend
     if backend.active() == "mlx":
-        pytest.skip("float64 atomicAdd in gad_sweep: the ad twin is refused on Metal by name")
+        pytest.skip("the ad twin is not yet checked on Metal")
 
 
 def test_the_step_registers_the_host_radiation_step():
@@ -415,7 +416,7 @@ def test_factored_sw_beam_fd_resolves_near_k_mu0_one_and_catches_bad_tangent():
     the tangent. Evaluating the FD probe with the algebraically identical factored form (gfs_rad_sw_beam.cuh)
     resolves the tangent on the same direction without modifying the forward file, while the real slot_gates
     checker still rejects a localized tangent defect."""
-    _ad_twin_refused_on_metal()
+    _ad_twin_held_on_metal()
     import math
     import cupy as cp
     import numpy as np

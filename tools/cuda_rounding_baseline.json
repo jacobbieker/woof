@@ -2621,7 +2621,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/radiation/gfs_rad_rev.cuh",
-    "sha256": "06b449bc9f9955fdd56b08f9bb1cbb18ac16970a236520c0b6f43dc55b12a16b"
+    "sha256": "68f80415db00a98b51e95594607afbcda72b42aed8aa14adbc6afb6f79c121cb"
    },
    {
     "file": "woof/ad/gfs_v17/radiation/gfs_rad_rev_f32.cuh",
@@ -5755,7 +5755,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/radiation/twin.py",
-    "sha256": "4818bcec58379d15753d776f13cbc3f176f0773705fe82c864d99b7bd5e13f03"
+    "sha256": "d82892c642d3a7e50155d1a7c73e4ea10d45e561d4ad12514acc7a3ea4301402"
    },
    {
     "file": "woof/ad/gfsv17/noahmp_fast.py",

@@ -476,7 +476,10 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   `cosf` rounds differently. The cold start's indexed remap and the fused
   MERRA-2 fast-radiation kernel compile on Metal but are not yet checked
   against CUDA there. The GFS v17 radiation AD twins do not run on Metal
-  yet: their tape struct's pointer field gets two address spaces.
+  yet: the translator refuses the tape scalar's `AV::operator=` (it
+  needs threadgroup resources and has no function spelling). Their
+  sweep no longer needs a float64 atomic add: leaf adjoints, like the LTS
+  interface receipt sums, add in one fixed order on CUDA and Metal.
 - The `gfs_v17` column check's tangent test is stricter than upstream's.
   Upstream scores each pair by the step size whose ratio is closest to 1,
   so at one size the centred difference's truncation could cancel a
