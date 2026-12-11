@@ -184,13 +184,13 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     if configs.get("config_use_const_diff", False):
         _launch(precision, "ocn_vmix_add_const_v842", n_cells_solve * (nl + 1), (
             diff, i32(n_cells_solve), i32(nl + 1), real(configs["config_vert_diff"])))
-    for knob, coef, n, kind in (("config_use_tanh_visc", visc, n_edges_solve, "visc"),
-                                ("config_use_tanh_diff", diff, n_cells_solve, "diff")):
+    for knob, coef, n, top, bottom in (
+            ("config_use_tanh_visc", visc, n_edges_solve, "config_max_visc_tanh", "config_min_visc_tanh"),
+            ("config_use_tanh_diff", diff, n_cells_solve, "config_max_diff_tanh", "config_min_diff_tanh")):
         if configs.get(knob, False):
             _launch(precision, "ocn_vmix_add_tanh_v842", n * (nl - 1), (
-                coef, m["refBottomDepth"], i32(n), i32(nl), real(configs[f"config_max_{kind}_tanh"]),
-                real(configs[f"config_min_{kind}_tanh"]), real(configs["config_zMid_tanh"]),
-                real(configs["config_zWidth_tanh"])))
+                coef, m["refBottomDepth"], i32(n), i32(nl), real(configs[top]), real(configs[bottom]),
+                real(configs["config_zMid_tanh"]), real(configs["config_zWidth_tanh"])))
     rich_visc = configs.get("config_use_rich_visc", False)
     rich_diff = configs.get("config_use_rich_diff", False)
     if rich_visc or rich_diff:

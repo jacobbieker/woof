@@ -656,7 +656,12 @@ Notes on the 1.1.7 sync:
     substep diagnostics, GM and Redi, CVMix/KPP at RKIND 8, the
     barotropic-mode filter), the frequency-filtered thickness (z-tilde,
     `config_use_freq_filtered_thickness` with its restoring and del2
-    mixing, on the split-explicit and RK4 integrators),
+    mixing, on the split-explicit and RK4 integrators), the tracer
+    packages for the active and debug tracers (surface restoring with the
+    monthly salinity restoring, interior restoring, exponential decay,
+    ideal age, TTD), ohlmann00 short-wave absorption, the tanh vertical
+    mixing coefficients and the debug tracers' implicit mixing (the
+    integrators still refuse the debug tracers),
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil

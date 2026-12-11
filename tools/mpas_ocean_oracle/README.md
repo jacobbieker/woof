@@ -53,7 +53,11 @@ vertical stencils cut out of `src/operators/mpas_tracer_advection_helpers.F`).
 and `ocn_tracer_hmix_tend` (the four mixing modules verbatim).
 `run_tend_tracer.F90` drives `ocn_tend_tracer` with `mpas_ocn_tendency.F`
 compiled in `eos/` against the real tracer modules, bulk forcing,
-diagnostics and equation of state. `stubs_unported.F90` stands in for the
+diagnostics and equation of state, and the tracer packages: interior
+restoring, exponential decay, ideal age and TTD verbatim, the surface
+restoring and ohlmann00's variable short wave cut verbatim (awk ranges in
+build.sh) without their monthly-forcing readers (`surface_restoring_cut_head.F90`,
+`sw_variable_cut_head.F90`). `stubs_unported.F90` stands in for the
 modules no oracle compiles; `stubs_tendency.F90` keeps the stand-ins the
 tendency oracle uses for modules others compile for real.
 `run_vmix.F90` drives `ocn_vmix_init` and `ocn_vmix_implicit` (`mpas_ocn_vmix.F`
@@ -102,7 +106,9 @@ pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" 
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tracer_advection
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tracer_hmix
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tend_tracer
+pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tend_tracer_forcing
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece vmix
+pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece vmix_tanh
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece vert_transport
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece btr_subcycle
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece split_step

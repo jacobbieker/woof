@@ -131,7 +131,7 @@ def test_options_not_ported_are_refused_by_name():
                  "config_use_activeTracers_exponential_decay", "config_use_activeTracers_idealAge_forcing",
                  "config_use_activeTracers_ttd_forcing", "config_use_debugTracers"):
         tt.check_config(dict(base, **{knob: True}))  # ported (C3)
-    tt.check_config(dict(base, config_sw_absorption_type="ohlmann00"))
+    tt.check_config(dict(base, config_sw_absorption_type="ohlmann00", config_use_activeTracers_surface_bulk_forcing=True))
     tt.check_config(base, groups=("activeTracers", "debugTracers"))
     for knob, value in (("config_use_ecosysTracers", True), ("config_use_DMSTracers", True),
                         ("config_use_MacroMoleculesTracers", True), ("config_sw_absorption_type", "ohlmann"),

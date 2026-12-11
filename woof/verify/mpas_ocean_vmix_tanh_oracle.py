@@ -48,7 +48,7 @@ CASES = (
     ("tanh_const_rich_budgets", 20261322, 44, 24,
      {**_TANH, "config_use_const_visc": True, "config_use_const_diff": True, "config_use_rich_visc": True,
       "config_use_rich_diff": True, "config_compute_active_tracer_budgets": True}),
-    # a narrow, shallow profile: tanh saturates at both ends of the column
+    # a narrow, shallow profile: tanh saturated down the whole column (the minimum)
     ("tanh_visc_only_narrow", 20261323, 36, 16,
      {"config_use_tanh_visc": True, "config_zMid_tanh": -40.0, "config_zWidth_tanh": 15.0,
       "config_max_visc_tanh": 1.0e-1, "config_min_visc_tanh": 1.0e-5}),
