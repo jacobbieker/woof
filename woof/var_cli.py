@@ -1032,7 +1032,7 @@ def _radiance_kwargs(args) -> dict:
             vb = vbc.VarBC.from_file(args.varbc_in, sensors)
         else:
             vb = vbc.VarBC({})
-        for r in records:  # a sensor VARBC.in lacks starts cold, with the channels it has
+        for r in rad.common_channel_layout(records):  # a sensor VARBC.in lacks starts cold, with the union of its channels
             if r.sensor not in vb.instruments and r.sensor in vbc.VARBC_IDS:
                 vb.instruments[r.sensor] = vbc.template(r.sensor, list(r.channels))
         kw["varbc"] = vb

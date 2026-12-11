@@ -221,7 +221,9 @@ def common_channel_layout(records: Sequence[RadianceObs]) -> list[RadianceObs]:
     for sensor, layouts in union.items():
         if any(not np.array_equal(layouts[0], c) for c in layouts[1:]):
             layout[sensor] = np.array(sorted({int(c) for ch in layouts for c in ch}), dtype=np.int64)
-    return [rec.with_channels(layout[rec.sensor]) if rec.sensor in layout else rec for rec in records]
+    return [rec.with_channels(layout[rec.sensor])
+            if rec.sensor in layout and not np.array_equal(rec.channels, layout[rec.sensor]) else rec
+            for rec in records]
 
 
 def from_imager_scene(scene, bands: Sequence[int] = (6200, 6900, 7330, 11200), *, bbox=None) -> list[RadianceObs]:
