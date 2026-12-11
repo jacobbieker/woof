@@ -3529,7 +3529,7 @@
    },
    {
     "file": "woof/core/kernels/diff_opt1.cu",
-    "sha256": "78f328405e50d586860d23b548e41f58a736d99949b7f5854c0d12e198e54cc5"
+    "sha256": "f4021596817a83a9ae87775b86f8e2832624a91f7c9ff74352b4cc7ab8b59518"
    },
    {
     "file": "woof/core/kernels/diffusion.cu",
@@ -5967,7 +5967,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "061afb6f88bbcbbfb60ad540cadf51490e59ca25c4449b277a503623c093eac7"
+    "sha256": "072b1f3c3489e560183cb72919b78a3a3528eb5c554b4897600c5316e2e38520"
    },
    {
     "file": "woof/core/etanew.py",
@@ -14366,15 +14366,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "393517edb4cc93f6732758fd696afb944e4c036906514ed6bebdaa74154bfbde",
+    "sha256": "2fc66f280d3e7bee209795e00a0153664511b9a23a12712f26383d058a59a3eb",
     "sites": {
      "100": 17
     }
    },
    "native_differences": {
-    "sha256": "adb4dcba4e5b25dcbaf6a89c16f3561d5077757cee8cab0052d0d47f208f6605",
+    "sha256": "d6087e2167f51c410e0fae67b5d002c832ac031807aa3f618a5b2cac544d92f0",
     "sites": {
-     "100": 109
+     "100": 105
     }
    },
    "native_errors": {},
@@ -14402,7 +14402,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "19961cfddcf0802eb9d382739a2c3a9c8673d7b02f5f308b40c73b8e4013b576"
+   "source_sha256": "4222b0b8087ca974b9b65b316a09336eb0fb26c049cb63e3c6eb77225bd09fb8"
   },
   "kernels:diffusion": {
    "assessment": "static_diagnostic_only",
