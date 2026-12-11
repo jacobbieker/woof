@@ -576,7 +576,11 @@ hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
   `"add"` (a correction), writes the hybrid increment the cost measured.
   `"wrfda"` is WRFDA's analysis (exact mode; the parity gates run it). Each
   outer loop starts from the previous loop's analysis, so with `"wrfda"`
-  loop 2 relinearises about the static-only analysis, as WRFDA does.
+  loop 2 relinearises about the static-only analysis, as WRFDA does. The
+  boundary tables' perturbation after each loop is the last TL run's, which
+  started from the hybrid increment in either mode (WRFDA's
+  `da_transfer_xatowrf.inc` 665-727), and the reported O-A fit is the
+  minimisation's (the hybrid increment's).
 - **Refused by name.**
   - A list of ensembles (one per slot) and `use_4denvar`. 4D-Var reads one
     ensemble at the window's start, and WRFDA reads `use_4denvar` only

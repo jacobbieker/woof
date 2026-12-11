@@ -952,9 +952,13 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         cv_u = last["cost"].cv_u
         xhat = np.asarray(xhat, dtype=np.float64)
         if ensemble is None:
-            xa = xa_from_cv(b, xbu, xhat[:cv_u])
+            xa = xa_tl = xa_from_cv(b, xbu, xhat[:cv_u])
         else:
             xa = _hybrid4d_increment(last["cost"].u, xhat[:cv_u], var4d.hybrid_increment)
+            # the last TL call started from the hybrid increment (static + ensemble) whatever the
+            # analysis keeps (da_transform_vtoy.inc:45-50); its table perturbation follows that
+            xa_tl = xa if var4d.hybrid_increment == "add" else _hybrid4d_increment(
+                last["cost"].u, xhat[:cv_u], "add")
         wrf = xatowrf(grid0, xb0, xa, check_rh=check_rh, var4d=True)
         last.update(xa=xa, wrf=wrf, xhat_jl=xhat[cv_u:cv_u + term.control_size] if lbc_end is not None else None)
         if varbc is not None and getattr(term, "radiance", None) is not None and lbc_end is None \
@@ -972,7 +976,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             # the tables; the TL model's now, the nonlinear run's from
             # state.lbc_increment (a run sharing the model's window has it)
             from . import transfer4d as t4
-            x0 = {k: np.asarray(xa[k], dtype=np.float64) for k in ("u", "v", "t", "q", "psfc")}
+            x0 = {k: np.asarray(xa_tl[k], dtype=np.float64) for k in ("u", "v", "t", "q", "psfc")}
             g0 = t4.xa_to_tl(x0, xb0, grid0, press=var4d.press, ph=var4d.ph)
             # var4d_lbc: the tendencies run toward this loop's own end (its xhat's Jl part)
             ge = term.end_tl(last["xhat_jl"]) if lbc_end is not None else None
@@ -1151,11 +1155,7 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
 
 def _hybrid4d_refusals(ensemble, hybrid, var4d) -> None:
     """What hybrid 4D-Var (``var4d`` with an ensemble) refuses, before anything is read."""
-    from .fourd import HYBRID_INCREMENTS
-
-    if var4d.hybrid_increment not in HYBRID_INCREMENTS:
-        raise ValueError(f"var4d.hybrid_increment must be one of {HYBRID_INCREMENTS}, "
-                         f"not {var4d.hybrid_increment!r}")
+    # var4d.hybrid_increment is checked for every 4D-Var in _var4d_refusals
     if isinstance(ensemble, (list, tuple)) or hybrid.use_4denvar:
         # WRFDA reads use_4denvar only outside var4d (da_transform_vtoy.inc:185,207): the TL model
         # carries the one ensemble increment at the window's start through the window
@@ -1217,8 +1217,9 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       model that has no ``tl_jcdfi``.
     - ``multi_inc`` is an option of :func:`analyse` (:func:`_multi_inc_refusals`).
     - :func:`_hybrid4d_refusals` (from :func:`_fgat_refusals`): the hybrid with
-      ``use_4denvar`` or a list of ensembles, with ``var4d.lbc``, an unknown
-      ``var4d.hybrid_increment``, and :meth:`~woof.da.var.hybrid.HybridConfig.check`'s.
+      ``use_4denvar`` or a list of ensembles, with ``var4d.lbc``, and
+      :meth:`~woof.da.var.hybrid.HybridConfig.check`'s. An unknown
+      ``var4d.hybrid_increment`` is refused here, with or without an ensemble.
     """
     from . import transfer4d as t4
     from .jcdfi import JcDFI
@@ -1243,6 +1244,11 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
         raise ValueError(f"var4d.ph must be one of {t4._PH}, not {var4d.ph!r}")
     if max_ext_its < 1:
         raise ValueError(f"max_ext_its must be >= 1, not {max_ext_its}")
+    from .fourd import HYBRID_INCREMENTS
+
+    if var4d.hybrid_increment not in HYBRID_INCREMENTS:
+        raise ValueError(f"var4d.hybrid_increment must be one of {HYBRID_INCREMENTS}, "
+                         f"not {var4d.hybrid_increment!r}")
     if var4d.lbc:
         if var4d.lbc_first_guess is None:
             raise ValueError("4D-Var var4d_lbc needs var4d.lbc_first_guess: the first guess at the window's end "

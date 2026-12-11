@@ -105,6 +105,7 @@ JCDFI_USE=${JCDFI_USE:-0}
 case "$JCDFI_USE" in 0|1) ;; *) echo "JCDFI_USE must be 0 or 1" >&2; exit 2;; esac
 ENS=${ENS:-0}; ENS_FIRST=${ENS_FIRST:-1}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}
 case "$ENS$ENS_FIRST" in *[!0-9]*) echo "ENS and ENS_FIRST must be whole numbers" >&2; exit 2;; esac
+[ "$ENS_FIRST" -ge 1 ] || { echo "ENS_FIRST must be >= 1 (forecasts are numbered from 1)" >&2; exit 2; }
 case "$JE$SCALE" in *[!0-9.]*) echo "JE and SCALE must be numbers" >&2; exit 2;; esac
 export ENS JE SCALE
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
@@ -292,7 +293,7 @@ if [ "$MULTI_INC" = 1 ]; then
   sha256sum namelist.input fg wrfbdy_d01 ob0?.ascii gts_omb.* > files.sha256
   exit 0
 fi
-grep -E "Starting outer|Final cost|Original gradient|Final: |jb_factor, je_factor" wrfda.out | tail -$((6 * MAX_EXT_ITS))
+grep -E "Starting outer|Final cost|Original gradient|Final: |jb_factor, je_factor" wrfda.out | tail -$((12 * MAX_EXT_ITS))
 for ((n = 1; n < MAX_EXT_ITS; n++)); do
   [ -s "$(printf wrfvar_output_%02d "$n")" ] || { echo "no analysis for outer loop $n" >&2; exit 1; }
 done

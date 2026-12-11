@@ -222,8 +222,9 @@ def hybrid_inputs(lane: Path, fg: FirstGuess):
         return {}
     shape = tuple(np.asarray(fg.fields["T"]).shape)
     ens = hy.Ensemble.from_perturbations(hy.read_ep(lane / "ep", ne, shape=shape))
-    cfg = hy.HybridConfig(je_factor=key("je_factor", float), alpha_corr_scale=key("alpha_corr_scale", float),
-                          alpha_vertloc_opt=key("alpha_vertloc_opt", int))
+    found = {"je_factor": key("je_factor", float), "alpha_corr_scale": key("alpha_corr_scale", float),
+             "alpha_vertloc_opt": key("alpha_vertloc_opt", int)}
+    cfg = hy.HybridConfig(**{k: v for k, v in found.items() if v is not None})   # absent: WRFDA's defaults
     return {"ensemble": ens, "hybrid": cfg, "vertloc": hy.read_vertloc(lane / "be.vertloc.dat")}
 
 

@@ -810,7 +810,7 @@ L1_JF_RTOL = {"4.7.1": (3e-3, 1e-3), "4.8.1": (3e-3, 1e-3)}
 L1_ITER_SLACK = 2
 L1_INC_CORR = 0.999
 
-#: Hybrid L1 tolerances (plan 4D.6.H4), from the pb runs the plan records.
+#: Hybrid L1 tolerances (plan 4D.6.H4): L1's until the CUDA hybrid gate's measurement replaces them.
 L1HYB_J0_RTOL = L1_J0_RTOL
 L1HYB_G0_RTOL = L1_G0_RTOL
 L1HYB_JF_RTOL = L1_JF_RTOL
@@ -848,6 +848,7 @@ def test_l1_hybrid_corrected_default_against_wrfda(tmp_path):
     out = _l1_child(d, tmp_path, "wrf_481", 2, WOOF_L1_HYBRID_INCREMENT="add")
     assert out["hybrid"]["increment"] == "add"
     _assert_l1(out, "4.8.1", 1, j0=L1HYB_J0_RTOL, g0=L1HYB_G0_RTOL, jf=L1HYB_JF_RTOL, increments=False)
+    assert "loop1" in out["increments"], f"no loop-1 increments: is {d}/wrfvar_output_01 there? {out['increments']}"
     loop1 = out["increments"]["loop1"]
     # the ensemble increment moves the analysis off WRFDA's static-only one
     assert min(loop1[k]["corr"] for k in ("U", "V", "T")) < L1HYB_ADD_CORR_MAX, loop1
