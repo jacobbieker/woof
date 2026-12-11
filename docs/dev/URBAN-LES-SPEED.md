@@ -474,6 +474,18 @@ per second no longer depends on dt. At 10 m the factor is then 0.0745 per
 step at dt 0.075 s and 0.143 at dt 0.15 s. Exact mode keeps WRF's
 per-step 0.06.
 
+The same probe with FQ20 on (the default):
+
+| run | ww, 10 | ww, 40 | tt, 10 | tt, 40 | uu, 10 | w't', 10 |
+|---|---|---|---|---|---|---|
+| dt 0.15 vs dt 0.075, both FQ20 | +9% | +3% | 0% | 0% | 0% | +12% |
+| dt 0.075 FQ20 vs dt 0.075 WRF | -24% | -7% | -11% | -11% | -5% | -27% |
+
+The dt bias is gone (at the noise floor). At 0.075 s the corrected filter
+is stronger than WRF's (0.0745 against 0.06 per step), because 0.075 s is
+above the 0.06 s guideline at 10 m. Near-ground variance falls by up to a
+quarter against the WRF-arithmetic campaign baseline, at every dt.
+
 ### Long runs
 
 The 180 s probes can miss a late blow-up, so the three recommended settings
