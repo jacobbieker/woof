@@ -118,11 +118,17 @@ def eos_type(configs: dict | None) -> str:
 def equation_of_state_density(*, mesh: dict, active_tracers, tracers_surface_value, index_temperature: int,
                               index_salinity: int, density, k_displaced: int, displacement_type: str,
                               configs: dict | None = None, thermal_expansion_coeff=None,
-                              saline_contraction_coeff=None, n_cells: int | None = None) -> None:
+                              saline_contraction_coeff=None, n_cells: int | None = None,
+                              density_quotient: bool = False) -> None:
     """``ocn_equation_of_state_density`` on cells ``1..n_cells`` (all of them by
     default), in place on ``density`` and, when given, the two coefficients.
 
     ``mesh`` holds ``maxLevelCell`` and ``refBottomDepth``.
+
+    ``density_quotient`` is E3SM v3.2.0's ``ocn_equation_of_state_jm_density_only``
+    (the call without the coefficients): ``(unt0 + rhosfc)*bulkMod/(bulkMod - p)``,
+    where v8.4.2 and E3SM's routine with the coefficients multiply by
+    ``1/(bulkMod - p)`` (:mod:`woof.hex.mpas_ocean_e3sm.diagnostics`).
     """
     import cupy as cp
     kind = eos_type(configs)
@@ -171,7 +177,8 @@ def equation_of_state_density(*, mesh: dict, active_tracers, tracers_surface_val
     _function(precision, "ocn_eos_jm_density_v842")(_grid(n), (_BLOCK,), (
         density, alpha, beta, active_tracers, tracers_surface_value, p_ref, mesh["maxLevelCell"], np.int32(nc),
         np.int32(nl), np.int32(nt), np.int32(index_temperature), np.int32(index_salinity),
-        np.int32(k_displaced), np.int32(type_code), np.int32(with_alpha), np.int32(with_beta)))
+        np.int32(k_displaced), np.int32(type_code), np.int32(with_alpha), np.int32(with_beta),
+        np.int32(bool(density_quotient) and not (with_alpha or with_beta))))
 
 
 def _freezing(salinity, pressure, in_land_ice_cavity: bool, configs: dict | None, out, deriv: int) -> None:

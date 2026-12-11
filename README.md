@@ -1025,12 +1025,19 @@ Notes on the 1.1.7 sync:
     removed Antarctic runoff, the waves, the 10 m wind, the land ice's
     'standalone' and 'data', the 3-D thermal forcing, nonzero iceberg
     fluxes, precipitation scaling, the BGC tracers) or left out with the
-    reason (`Faoo_h2otemp` is sent as 0). E3SM's own MPAS-Ocean is not
-    ported yet: its oracle (`tools/e3sm_ocean_oracle`, E3SM v3.2.0's
-    split-explicit step compiled verbatim) and the lane's skeleton
-    (`woof/hex/mpas_ocean_e3sm`: namelist defaults, the `ocn_meshCreate`
-    rederivation word-exact against the oracle, the constants) are in;
-    the step itself is refused by name.
+    reason (`Faoo_h2otemp` is sent as 0). E3SM's own MPAS-Ocean
+    (`woof/hex/mpas_ocean_e3sm`): the split-explicit step
+    (`ocn_time_integrator_split`, `'split_explicit'`) is word-exact in
+    exact mode on every field against its oracle (`tools/e3sm_ocean_oracle`,
+    E3SM v3.2.0's step compiled verbatim), with E3SM's own diagnostics
+    (three edge thicknesses, the mid-step partial solve), tendencies,
+    monotone tracer advection, implicit vertical mixing and coupler means,
+    beside the `ocn_meshCreate` rederivation, the namelist defaults and the
+    constants. CVMix, GOTM, GM/Redi, the bulk and land-ice forcing,
+    short-wave absorption, tracer and del4/Leith momentum mixing, tidal
+    forcing and columns below the top are refused by name; corrections
+    `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
+    `woof_e3sm_vmix_bottom_interface` are on in correct mode.
   - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
     opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
     velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -1387,7 +1394,8 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
+    `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,

@@ -37,5 +37,15 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 
 The mesh cases keep only the fields `ocn_meshCreate` writes
-(`MESH_OUTPUTS`). The split-step outputs are the reference for plan E0b's
-device step; nothing is held against them yet.
+(`MESH_OUTPUTS`). The split-step outputs are the reference
+`woof.hex.mpas_ocean_e3sm.split_step` is held to word for word in exact
+mode (plan E0b, `tests/test_e3sm_ocean_oracle.py`).
+
+Regenerated 2026-12-11 (plan E0b) with the same build: the stream's halo
+tables now have MPAS's sizes at `config_num_halos = 3` (`nCellsArray` 4
+entries, `nEdgesArray` and `nVerticesArray` 5). The first fixture's
+4-entry edge table was one short: E3SM's split step reads
+`nEdgesHalo(config_num_halos+1)` = `nEdgesArray(5)` for the baroclinic
+thickness, and the oracle read past the end (0), so stage 2's
+`baroclinicThickness` was 0 on every edge. Only the split case's inputs
+and outputs changed.

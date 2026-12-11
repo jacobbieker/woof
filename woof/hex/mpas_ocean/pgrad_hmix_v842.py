@@ -99,12 +99,13 @@ def pgrad_type_code(config_pressure_gradient_type: str) -> int:
         ) from None
 
 
-def pgrad_constants(config_density0: float, precision: str) -> tuple:
+def pgrad_constants(config_density0: float, precision: str, gravity: float = GRAVITY) -> tuple:
     """``density0Inv`` and ``gdensity0Inv`` as ``ocn_vel_pressure_grad_init``
-    forms them in RKIND (rho_sw is config_density0, ocn_constants_init)."""
+    forms them in RKIND (rho_sw is config_density0, ocn_constants_init;
+    ``gravity`` is mpas_constants', v8.4.2's unless a lane passes its own)."""
     dtype = PRECISIONS[precision]
     rho_sw = dtype(config_density0)
-    return dtype(1.0) / rho_sw, dtype(GRAVITY) / rho_sw
+    return dtype(1.0) / rho_sw, dtype(gravity) / rho_sw
 
 
 def del4_tensor_viscosity_all_levels(value: str | None) -> bool:
@@ -166,9 +167,11 @@ def vel_pressure_grad_tend(*, mesh: dict, pressure, montgomery_potential, z_mid,
                            tracers, index_temperature: int, index_salinity: int, tend,
                            config_pressure_gradient_type: str, config_common_level_weight: float,
                            config_density0: float, config_disable_vel_pgrad: bool = False,
-                           in_situ_thermal_expansion_coeff=None, in_situ_saline_contraction_coeff=None) -> None:
+                           in_situ_thermal_expansion_coeff=None, in_situ_saline_contraction_coeff=None,
+                           gravity: float = GRAVITY) -> None:
     """``ocn_vel_pressure_grad_tend``: add the horizontal pressure gradient to
-    ``tend(nVertLevels, nEdges)``.
+    ``tend(nVertLevels, nEdges)``. ``gravity`` is mpas_constants' (v8.4.2's
+    by default; the E3SM lane passes its framework word).
 
     Cell fields are ``(nVertLevels, nCells)``; ``tracers`` is
     ``(nTracers, nVertLevels, nCells)`` and ``index_*`` are 1-based.
@@ -201,7 +204,7 @@ def vel_pressure_grad_tend(*, mesh: dict, pressure, montgomery_potential, z_mid,
     _check("cellsOnEdge", mesh["cellsOnEdge"], cp.int32, (n_edges, 2))
     _check("dcEdge", mesh["dcEdge"], dtype, (n_edges,))
     _check("edgeMask", mesh["edgeMask"], cp.int32, (n_edges, n_levels))
-    density0_inv, gdensity0_inv = pgrad_constants(config_density0, precision)
+    density0_inv, gdensity0_inv = pgrad_constants(config_density0, precision, gravity)
     n_edges_loop = loop_extent("edges", 1, n_edges)
     jacobian = code in (PGRAD_TYPES["Jacobian_from_density"], PGRAD_TYPES["Jacobian_from_TS"])
     n_threads = n_edges_loop if jacobian else n_edges_loop * n_levels   # the Jacobian sum walks the column

@@ -1,0 +1,242 @@
+"""E3SM v3.2.0 MPAS-Ocean: the momentum and thickness tendencies (``ocn_tend_vel``, ``ocn_tend_thick``).
+
+E3SM's ``ocn_tend_vel`` and ``ocn_tend_thick`` (``mpas_ocn_tendency.F``)
+call the same terms as v8.4.2's in the same order, with the arithmetic the
+v8.4.2 kernels hold (:mod:`woof.hex.mpas_ocean.tend_v842`,
+:mod:`~woof.hex.mpas_ocean.pgrad_hmix_v842`,
+:mod:`~woof.hex.mpas_ocean.forcing_v842`), so the E3SM lane runs those
+kernels with E3SM's inputs:
+
+* the edge thicknesses by use: ``layerThickEdgeFlux`` for the Coriolis term,
+  the vertical advection and the thickness flux divergence,
+  ``layerThickEdgeMean`` for the surface stress, ``layerThickEdgeDrag`` for
+  the explicit bottom drag;
+* ``gravity`` as ``mpas_constants`` holds it (:mod:`.constants`) and
+  ``rho_sw`` = SHR_CONST_RHOSW (``config_density0`` is not read);
+* the zeroing over ``nEdgesAll``/``nCellsAll`` only (the missing element's
+  row is left), and no ``viscosity`` diagnostic: E3SM's momentum mixing
+  never writes it;
+* the tendency scaled by ``1 - wettingVelocityFactor`` at the end.
+
+The v8.4.2 kernels start every column at the top level, so the lane refuses
+a mesh whose minimum levels are not 1 (:func:`check_mesh`).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from woof.hex.errors import ConfigurationRefusal
+from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
+
+from . import constants
+
+#: tendency options the E3SM lane does not carry yet, with the value it carries
+NOT_CARRIED = {
+    "config_use_bulk_wind_stress": False,
+    "config_use_bulk_thickness_flux": False,
+    "config_bottom_drag_mode": "implicit",
+    "config_use_topographic_wave_drag": False,
+    "config_use_manufactured_solution": False,
+    "config_use_tidal_forcing": False,
+    "config_use_tidal_potential_forcing": False,
+    "config_disable_vel_hadv": False,
+    # momentum mixing the case does not exercise (del2 is gated)
+    "config_use_mom_del4": False,
+    "config_use_Leith_del2": False,
+}
+#: v8.4.2 options E3SM v3.2.0 does not have (its terms are not in E3SM's
+#: ocn_tend_vel): held off for the shared kernels
+_V842_ONLY_OFF = ("config_use_mom_del2_tensor", "config_use_mom_del4_tensor", "config_Rayleigh_friction",
+                  "config_Rayleigh_bottom_friction", "config_use_explicit_bottom_drag")
+
+
+def check_config(configs: dict) -> None:
+    for knob, carried in NOT_CARRIED.items():
+        value = configs.get(knob, carried)
+        if isinstance(carried, str):
+            value = str(value).strip()
+        if value != carried:
+            raise ConfigurationRefusal(knob=knob, value=value,
+                                       reason="the E3SM lane's tendencies do not carry this option yet",
+                                       declaration=f"{knob} = {carried!r}")
+
+
+def check_mesh(mesh: dict) -> None:
+    """Refuse a mesh with a column that does not start at the top level."""
+    import cupy as cp
+    for name, n in (("minLevelCell", int(mesh["nCells"])), ("minLevelEdgeBot", int(mesh["nEdges"])),
+                    ("minLevelEdgeTop", int(mesh["nEdges"])), ("minLevelVertexBot", int(mesh["nVertices"])),
+                    ("minLevelVertexTop", int(mesh["nVertices"]))):
+        if int(cp.count_nonzero(mesh[name][:n] != 1)):
+            raise ConfigurationRefusal(knob=name, value="> 1", reason="the E3SM lane's tendencies start every "
+                                       "column at the top level (land-ice cavities are not carried yet)",
+                                       declaration=f"{name} = 1 everywhere")
+
+
+def _cut(pool: dict, sizes: dict) -> dict:
+    """The pool with every cell, edge and vertex array cut to the block's count."""
+    out = {}
+    for name, value in pool.items():
+        on_device = value is not None and hasattr(value, "shape") and not isinstance(value, np.ndarray)
+        n = sizes.get(int(value.shape[0])) if on_device and value.ndim else None
+        out[name] = value[:n] if n is not None else value
+    return out
+
+
+def _tend_configs(configs: dict) -> dict:
+    out = {k: configs[k] for k in forcing_v842.DEFAULT_CONFIGS if k in configs}
+    out["config_density0"] = constants.OCEAN["rho_sw"]
+    for knob in _V842_ONLY_OFF:
+        out[knob] = False
+    return out
+
+
+def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend, configs: dict,
+             index_temperature: int, index_salinity: int, launch) -> None:
+    """``ocn_tend_vel`` into ``tend(nVertLevels, nEdges+1)`` (rows 1..nEdgesAll).
+    ``state`` holds the time level's ``normalVelocity`` and ``activeTracers``;
+    ``launch`` is the split step's kernel launcher (the wetting factor)."""
+    import cupy as cp
+    m = mesh
+    nc, ne, nv, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"]), int(m["nVertLevels"])
+    sizes = {nc + 1: nc, ne + 1: ne, nv + 1: nv}
+    mc, dc = _cut(m, sizes), _cut(diagnostics, sizes)
+    c = forcing_v842._configs(_tend_configs(configs))
+    gravity = constants.framework_constants(configs)["gravity"]
+    t = tend[:ne]
+    t.fill(0)
+    forcing["surfaceStress"][:ne] = 0
+    forcing["surfaceStressMagnitude"][:nc] = 0
+    if c["config_disable_vel_all_tend"]:
+        return
+    u = state["normalVelocity"][:ne]
+    tracers = state["activeTracers"][:nc]
+    tend_v842.vel_coriolis_tend(
+        mesh=mc, normalized_relative_vorticity_edge=dc["normalizedRelativeVorticityEdge"],
+        normalized_planetary_vorticity_edge=dc["normalizedPlanetaryVorticityEdge"],
+        layer_thickness_edge=dc["layerThicknessEdgeFlux"], normal_velocity=u,
+        kinetic_energy_cell=dc["kineticEnergyCell"], tend=t, config_time_integrator=c["config_time_integrator"],
+        config_disable_vel_coriolis=c["config_disable_vel_coriolis"])
+    tend_v842.vel_vadv_tend(
+        mesh=mc, normal_velocity=u, layer_thickness_edge=dc["layerThicknessEdgeFlux"],
+        vert_ale_transport_top=dc["vertAleTransportTop"], tend=t,
+        config_vert_coord_movement=c["config_vert_coord_movement"],
+        config_disable_vel_vadv=c["config_disable_vel_vadv"])
+    pgrad_hmix_v842.vel_pressure_grad_tend(
+        mesh=mc, pressure=dc["pressure"], montgomery_potential=dc["montgomeryPotential"], z_mid=dc["zMid"],
+        density=dc["density"], potential_density=dc["potentialDensity"], tracers=tracers,
+        index_temperature=index_temperature, index_salinity=index_salinity, tend=t,
+        config_pressure_gradient_type=c["config_pressure_gradient_type"],
+        config_common_level_weight=c["config_common_level_weight"], config_density0=c["config_density0"],
+        config_disable_vel_pgrad=c["config_disable_vel_pgrad"],
+        in_situ_thermal_expansion_coeff=dc.get("inSituThermalExpansionCoeff"),
+        in_situ_saline_contraction_coeff=dc.get("inSituSalineContractionCoeff"), gravity=gravity)
+    # E3SM's momentum mixing writes no viscosity diagnostic
+    scratch_viscosity = cp.zeros((ne, nl), dtype=t.dtype)
+    pgrad_hmix_v842.vel_hmix_tend(
+        mesh=mc, divergence=dc["divergence"], relative_vorticity=dc["relativeVorticity"], normal_velocity=u,
+        tangential_velocity=dc.get("tangentialVelocity"), viscosity=scratch_viscosity, tend=t,
+        **{k: c[k] for k in ("config_disable_vel_hmix", "config_use_mom_del2", "config_mom_del2",
+                             "config_use_Leith_del2", "config_Leith_parameter", "config_Leith_dx",
+                             "config_Leith_visc2_max", "config_use_mom_del4", "config_mom_del4",
+                             "config_mom_del4_div_factor", "config_use_mom_del2_tensor", "config_mom_del2_tensor",
+                             "config_use_mom_del4_tensor", "config_mom_del4_tensor",
+                             pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY)})
+    # the surface stress on the mean edge thickness (the explicit bottom drag, on
+    # layerThickEdgeDrag, is refused above)
+    forcing_v842.vel_forcing_tend(
+        mesh=mc, normal_velocity=u, surface_flux_attenuation_coefficient=dc["surfaceFluxAttenuationCoefficient"],
+        surface_stress=forcing["surfaceStress"][:ne], kinetic_energy_cell=dc["kineticEnergyCell"],
+        layer_thickness_edge=dc["layerThicknessEdgeMean"], tend=t, configs=_tend_configs(configs))
+    launch("ocn_ss_wetting_factor_e3sm", ne * nl, (tend, diagnostics["wettingVelocityFactor"], np.int32(ne),
+                                                     np.int32(nl)))
+
+
+def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: dict) -> None:
+    """``ocn_tend_thick`` into ``tend(nVertLevels, nCells+1)`` (rows 1..nCellsAll)."""
+    m = mesh
+    nc, ne, nv = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"])
+    sizes = {nc + 1: nc, ne + 1: ne, nv + 1: nv}
+    dc = _cut(diagnostics, sizes)
+    dc["layerThicknessEdge"] = dc["layerThicknessEdgeFlux"]
+    forcing_v842.tend_thick(mesh=_cut(m, sizes), diagnostics=dc, forcing=_cut(forcing, sizes), tend=tend[:nc],
+                            configs=_tend_configs(configs))
+
+
+#: tracer options the E3SM lane's ``ocn_tend_tracer`` does not carry yet,
+#: with the value it carries
+TRACER_NOT_CARRIED = {
+    "config_use_debugTracers": False,
+    "config_use_activeTracers_surface_bulk_forcing": False,
+    "config_use_activeTracers_surface_restoring": False,
+    "config_use_activeTracers_interior_restoring": False,
+    "config_use_activeTracers_exponential_decay": False,
+    "config_use_activeTracers_idealAge_forcing": False,
+    "config_use_activeTracers_ttd_forcing": False,
+    "config_sw_absorption_type": "none",
+    "config_use_cvmix_kpp": False,
+    "config_land_ice_flux_mode": "off",
+    "config_use_frazil_ice_formation": False,
+    "config_compute_active_tracer_budgets": False,
+    "config_subglacial_runoff_mode": "off",
+    # tracer mixing the case does not exercise
+    "config_use_tracer_del2": False,
+    "config_use_tracer_del4": False,
+}
+
+
+def check_tracer_config(configs: dict) -> None:
+    for knob, carried in TRACER_NOT_CARRIED.items():
+        value = configs.get(knob, carried)
+        if isinstance(carried, str):
+            value = str(value).strip()
+        if value != carried:
+            raise ConfigurationRefusal(knob=knob, value=value,
+                                       reason="the E3SM lane's tracer tendency does not carry this option yet",
+                                       declaration=f"{knob} = {carried!r}")
+
+
+def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracers_tend: dict,
+                tracers_surface_flux: dict, diagnostics: dict, forcing: dict, configs: dict) -> None:
+    """``ocn_tend_tracer`` for ``activeTracers``: the tendency and the three
+    surface fluxes zeroed over ``nCellsAll`` (E3SM zeroes the runoff and the
+    removed flux whatever the forcing; v8.4.2 under the bulk forcing only),
+    the thickness flux on ``layerThickEdgeFlux``, the advection, the
+    horizontal mixing on ``layerThickEdgeMean``, then the surface and runoff
+    fluxes into the column."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import tend_tracer_v842 as tt842
+    from woof.hex.mpas_ocean import tracer_hmix_v842
+
+    from . import tracer_advection
+    check_tracer_config(configs)
+    if configs.get("config_disable_tr_all_tend", False):
+        return
+    m, d, f = mesh, diagnostics, forcing
+    nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
+    i32 = np.int32
+    tend = tracers_tend["activeTracersTend"]
+    flux = tracers_surface_flux["activeTracersSurfaceFlux"]
+    runoff = tracers_surface_flux["activeTracersSurfaceFluxRunoff"]
+    removed = tracers_surface_flux["activeTracersSurfaceFluxRemoved"]
+    group = tracers["activeTracers"]
+    nt = int(group.shape[2])
+    # rows 1..nEdgesAll (the scratch's missing-edge row is never read)
+    thickness_flux = cp.zeros_like(d["normalTransportVelocity"])
+    precision = tt842._precision_of(layer_thickness)
+    tt842._launch(precision, "ocn_tt_thickness_flux_v842", ne * nl, (
+        thickness_flux, d["normalTransportVelocity"], d["layerThicknessEdgeFlux"], i32(ne * nl)))
+    tend[:nc] = 0
+    flux[:nc] = 0
+    runoff[:nc] = 0
+    removed[:nc] = 0
+    tracer_advection.tracer_advection_tend(
+        tracers=group, normal_thickness_flux=thickness_flux, w=d["vertAleTransportTop"],
+        layer_thickness=layer_thickness, dt=dt, mesh=m, tend=tend, configs=configs)
+    tracer_hmix_v842.tracer_hmix_tend(tracers=group, layer_thickness_edge=d["layerThicknessEdgeMean"], mesh=m,
+                                      tend=tend, configs=configs, diagnostics=d)
+    if not configs.get("config_disable_tr_sflux", False):
+        n_owned = int(m["nCellsArray"][0])
+        for surface, fraction in ((flux, f["fractionAbsorbed"]), (runoff, f["fractionAbsorbedRunoff"])):
+            tt842._launch(precision, "ocn_tt_surface_flux_v842", n_owned, (
+                tend, surface, fraction, m["maxLevelCell"], i32(n_owned), i32(nl), i32(nt)))

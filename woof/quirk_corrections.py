@@ -220,6 +220,14 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",
         "the framework constants (gravity, pi, omega, rv) are read at double precision as written, not as "
         "E3SM's mpas_constants.F unsuffixed (binary32) literals widened to RKIND 8"),
+    QuirkCorrection(
+        "woof_e3sm_ri_unset_levels", "mpas_ocean", "e3sm", "fill", "E3SM v3.2.0 ocean (every diagnostic solve)",
+        "a level of RiTopOfCell that no edge reaches (the top interface) keeps its fill value 100, instead of "
+        "E3SM's 100 divided by the empty norm 1e-12 (1e14)"),
+    QuirkCorrection(
+        "woof_e3sm_vmix_bottom_interface", "mpas_ocean", "keep", "zero", "E3SM v3.2.0 ocean (every step)",
+        "ocn_vmix_coefs zeroes the coefficients' bottom interface (level nVertLevels+1) with the rest, instead "
+        "of leaving the previous value there (E3SM's loops stop at nVertLevels)"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
