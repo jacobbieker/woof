@@ -1,8 +1,8 @@
 """The Metal translation drops what no kernel reaches and Metal cannot build.
 
 A function no kernel reaches that calls a math builtin the prelude lacks
-(binary64 ``sinh``, ``asinhf``: woof.ad's primal-math wrappers ``p_sinh(double)``
-beside ``p_sinh(float)``) is dropped, with the unreached functions that call
+(binary64 ``asinh``: woof.ad's primal-math wrappers ``p_asinh(double)``
+beside ``p_asinh(float)``) is dropped, with the unreached functions that call
 it; a reached one is refused by name.  Pruning never removes a function a
 kernel reaches: checked against the space analysis's own record of the calls
 from each kernel, on woof.ad's generated units.
@@ -19,8 +19,8 @@ def _libclang():
 
 
 _SOURCE = r'''
-__device__ double unused_sinh(double x) { return ::sinh(x); }
-__device__ double calls_unused(double x) { return unused_sinh(x) + 1.0; }
+__device__ double unused_asinh(double x) { return ::asinh(x); }
+__device__ double calls_unused(double x) { return unused_asinh(x) + 1.0; }
 __device__ float used_sinhf(float x) { return ::sinhf(x); }
 extern "C" __global__ void prune_k(const float* x, float* y) {
     y[threadIdx.x] = used_sinhf(x[threadIdx.x]);
@@ -47,17 +47,17 @@ def test_unreached_function_calling_a_missing_builtin_is_dropped(monkeypatch):
     from woof.backend.translate import translate
     seen = _capture(monkeypatch)
     msl = translate(_SOURCE, unit="prune_k").msl
-    assert sorted(seen["pruned"].values()) == ["calls_unused", "unused_sinh"]
+    assert sorted(seen["pruned"].values()) == ["calls_unused", "unused_asinh"]
     body = msl.split("// ---- translated unit: prune_k", 1)[1]
-    assert "unused_sinh" not in body and "calls_unused" not in body
+    assert "unused_asinh" not in body and "calls_unused" not in body
     assert "used_sinhf" in body
 
 
 def test_reached_function_calling_a_missing_builtin_is_refused_by_name():
     from woof.backend.translate import TranslationError, translate
     src = _SOURCE.replace("used_sinhf(x[threadIdx.x])", "(float)calls_unused(x[threadIdx.x])")
-    with pytest.raises(TranslationError, match=r"prune_r: line \d+: sinh\(f64\) has no Metal implementation, "
-                                               r"and 'unused_sinh', which calls it, is reached from a kernel"):
+    with pytest.raises(TranslationError, match=r"prune_r: line \d+: asinh\(f64\) has no Metal implementation, "
+                                               r"and 'unused_asinh', which calls it, is reached from a kernel"):
         translate(src, unit="prune_r")
 
 
@@ -81,13 +81,13 @@ def test_a_call_a_template_leaves_unresolved_counts_as_reached():
     from woof.backend.translate import TranslationError, translate
     src = r'''
 template <int N> struct Col {
-    __device__ double diag(double v) { return ::sinh(v) * N; }
+    __device__ double diag(double v) { return ::asinh(v) * N; }
     __device__ void run(float* out) { out[0] = (float)diag(out[0]); }
 };
 template <int N> __device__ void column(float* out) { Col<N> c; c.run(out + threadIdx.x); }
 extern "C" __global__ void prune_t(float* out) { column<1>(out); }
 '''
-    with pytest.raises(TranslationError, match=r"sinh\(f64\) has no Metal implementation"):
+    with pytest.raises(TranslationError, match=r"asinh\(f64\) has no Metal implementation"):
         translate(src, unit="prune_t")
 
 
@@ -134,13 +134,13 @@ def test_pruning_never_removes_a_function_a_kernel_reaches(monkeypatch, name, pa
     assert not reached_usrs & set(seen["pruned"]), \
         sorted(seen["pruned"][u] for u in reached_usrs & set(seen["pruned"]))
     if stem is None:
-        # the twin's binary64 wrappers Metal lacks (p_sinh(double), ...) are what goes
-        assert "p_sinh" in seen["pruned"].values()
+        # the twin's binary64 wrappers Metal lacks (p_asinh(double), ...) are what goes
+        assert "p_asinh" in seen["pruned"].values()
 
 
 def test_an_unreached_double_atomic_and_global_dependent_call_are_dropped(monkeypatch):
     # woof.ad's ad_atomic_add(double*, double) beside the float one, and RevWide<T>'s
-    # `::sinh(x.v)`: Metal has no binary64 atomicAdd, and no global sinh in a unit that
+    # `::asinh(x.v)`: Metal has no binary64 atomicAdd, and no global asinh in a unit that
     # flushes, so neither builds; no kernel reaches them
     from woof.backend.translate import translate
     seen = _capture(monkeypatch)
@@ -148,13 +148,13 @@ def test_an_unreached_double_atomic_and_global_dependent_call_are_dropped(monkey
 __device__ void add_f(float* a, float v) { atomicAdd(a, v); }
 __device__ void add_d(double* a, double v) { atomicAdd(a, v); }
 namespace w { template <class T> struct Wide { T v; };
-template <class T> __device__ Wide<T> sinh(const Wide<T>& x) { return Wide<T>{::sinh(x.v)}; } }
+template <class T> __device__ Wide<T> asinh(const Wide<T>& x) { return Wide<T>{::asinh(x.v)}; } }
 extern "C" __global__ void prune_a(float* y) { add_f(y, 1.0f); }
 '''
     msl = translate(src, unit="prune_a").msl
-    assert sorted(seen["pruned"].values()) == ["add_d", "sinh"]
+    assert sorted(seen["pruned"].values()) == ["add_d", "asinh"]
     body = msl.split("// ---- translated unit: prune_a", 1)[1]
-    assert "add_d" not in body and "::sinh" not in body and "add_f" in body
+    assert "add_d" not in body and "::asinh" not in body and "add_f" in body
 
 
 def test_a_reached_double_atomic_is_refused_by_name():
@@ -169,26 +169,26 @@ extern "C" __global__ void prune_ad(double* y) { add_d(y, 1.0); }
 
 
 def test_a_reached_builtin_call_does_not_reach_definitions_of_its_name(monkeypatch):
-    # the kernel calls the float builtin sinh (metal::sinh); RevWide<T>'s sinh beside it,
+    # the kernel calls the float builtin asinh (metal::asinh); RevWide<T>'s asinh beside it,
     # which no kernel calls, is still dropped
     from woof.backend.translate import translate
     seen = _capture(monkeypatch)
     src = r'''
 namespace w { template <class T> struct Wide { T v; };
-template <class T> __device__ Wide<T> sinh(const Wide<T>& x) { return Wide<T>{::sinh(x.v)}; } }
-extern "C" __global__ void prune_b(float* y) { y[threadIdx.x] = sinh(y[threadIdx.x]); }
+template <class T> __device__ Wide<T> asinh(const Wide<T>& x) { return Wide<T>{::asinh(x.v)}; } }
+extern "C" __global__ void prune_b(float* y) { y[threadIdx.x] = asinh(y[threadIdx.x]); }
 '''
     msl = translate(src, unit="prune_b").msl
-    assert sorted(seen["pruned"].values()) == ["sinh"]
-    assert "::sinh" not in msl.split("// ---- translated unit: prune_b", 1)[1]
+    assert sorted(seen["pruned"].values()) == ["asinh"]
+    assert "::asinh" not in msl.split("// ---- translated unit: prune_b", 1)[1]
 
 
 def test_a_reached_function_template_specialization_is_refused():
     from woof.backend.translate import TranslationError, translate
     src = r'''
-template <class T> __device__ T sh(T x) { return ::sinh(x); }
+template <class T> __device__ T sh(T x) { return ::asinh(x); }
 extern "C" __global__ void prune_s(double* y) { y[threadIdx.x] = sh<double>(y[threadIdx.x]); }
 '''
-    with pytest.raises(TranslationError, match=r"sinh\(dependent\) has no Metal implementation, "
+    with pytest.raises(TranslationError, match=r"asinh\(dependent\) has no Metal implementation, "
                                                r"and 'sh', which calls it, is reached from a kernel"):
         translate(src, unit="prune_s")

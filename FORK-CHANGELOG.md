@@ -9,8 +9,8 @@ releases and is kept as upstream wrote it.
 
 - Metal: binary64 `cosh` and `sinh` in the vendored libm (`woof/backend/translate/vendor_libm64.cuh`,
   from `tools/vendor_libm64.cuh.in`): transcriptions of Rust libm 0.2.16's `cosh.rs`, `sinh.rs` and
-  `expo2.rs` over the vendored `exp` and `expm1`, in both numerics modes, graded against CUDA by
-  `tools/vendor_libm64_grade.py`. The AD reach units `tc_spray` and `tc_waves` (binary64 `cosh`) are no
+  `expo2.rs` over the vendored `exp` and `expm1`, in both numerics modes, graded against the Rust crate
+  by `tools/vendor_libm64_grade.py` (CUDA keeps libdevice's words). The AD reach units `tc_spray` and `tc_waves` (binary64 `cosh`) are no
   longer refused on Metal.
 - GFS v17 adjoint report tools read the finite-difference size "closest to 1" through
   `woof.ad.gfs_v17.check.credible_central`, as the gates beside `slot_gates` already do (FU-12): the

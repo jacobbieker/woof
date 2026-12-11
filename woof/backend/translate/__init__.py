@@ -5557,8 +5557,9 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
     (``expanded``, the preprocessed unit) in a header it includes.
 
     ``f64="df64"``: the df64 prelude defines :data:`DF64_NATIVE` and cbrt
-    itself, so only a unit calling one of the rest (tgamma, lgamma, erf,
-    erfc and the binary32 log1pf, cbrtf, tgammaf) gets the vendored text,
+    itself, so only a unit calling one of the rest (cosh, sinh, acos, asin,
+    tgamma, lgamma, erf, erfc and the binary32 log1pf, cbrtf, tgammaf) gets
+    the vendored text,
     without its wrappers for the native names."""
     if f64 == "df64":
         return _compose_df64(source, expanded)
