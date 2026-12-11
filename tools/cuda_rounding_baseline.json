@@ -225,7 +225,7 @@
     "call_sha256": "1d0d937da06a6808c7ad9d4a73092f139cac04cc62f0dbea598ed7d7a0a44802",
     "constructor": "RawModule",
     "factory": "__post_init__",
-    "factory_sha256": "a1939da36cff5b04f11455c11c96f2f40e9e37b2eb48b9af9b29642b49959814",
+    "factory_sha256": "9877a6d8103ae642b64ead6b1b2b8641b0c856f8460a382c14bc79e9f103a8da",
     "file": "woof/ad/gfs_v17/radiation/twin.py",
     "status": "unresolved"
    },
@@ -1537,7 +1537,7 @@
     "call_sha256": "9a787799dae7a5aba47de5073481b2631736976689fed46f387fa9bd3bbefdde",
     "constructor": "RawModule",
     "factory": "__init__",
-    "factory_sha256": "6d3a941a2e43eff69bede2bc75f9342593ee7a85868a8293de71e81d6a4a7c93",
+    "factory_sha256": "877cb23385848c4fd47b1135e10a39f400d7b132dd340f12ae414603b5eec8fa",
     "file": "woof/ad/gfs_v17/radiation/twin.py",
     "status": "unresolved"
    },
@@ -2437,7 +2437,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/radiation/gfs_rad_rev.cuh",
-    "sha256": "06b449bc9f9955fdd56b08f9bb1cbb18ac16970a236520c0b6f43dc55b12a16b"
+    "sha256": "68f80415db00a98b51e95594607afbcda72b42aed8aa14adbc6afb6f79c121cb"
    },
    {
     "file": "woof/ad/gfs_v17/radiation/gfs_rad_rev_f32.cuh",
@@ -5531,7 +5531,7 @@
    },
    {
     "file": "woof/ad/gfs_v17/radiation/twin.py",
-    "sha256": "b5775295846cd2a7d0ec79ae9ead052b4afef6023cc97a98856f4b2899f8dc4d"
+    "sha256": "0eebc18c6d80bba5280223298e5c311cd1807ca9ba0fa7eed6cb34665972cdae"
    },
    {
     "file": "woof/ad/gfsv17/noahmp_fast.py",

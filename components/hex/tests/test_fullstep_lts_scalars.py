@@ -240,14 +240,14 @@ def _launch(kernel, total, args):
     kernel(((int(total) + 255) // 256,), (256,), args)
 
 
-def _launch_summed(kernel, total, args, sums, ntr, first, stride):
-    """A launch whose last argument takes the kernel's FP64 sums (a per-element buffer on Metal)."""
+def _launch_summed(kernels, name, total, args, sums, ntr, first, stride):
+    """A launch whose last argument takes the kernel's FP64 sums: a per-element buffer, folded in fixed order."""
     import cupy as cp
     from woof.hex.cuda_fullstep_lts_scalars import fold_sums, sums_buffer
 
-    buffer = sums_buffer(cp, sums, total)
-    _launch(kernel, total, (*args, buffer))
-    fold_sums(sums, buffer, ntr, first, stride)
+    buffer = sums_buffer(cp, total)
+    _launch(kernels[name], total, (*args, buffer))
+    fold_sums(lambda fold, n, a: _launch(kernels[fold], n, a) if n else None, cp, sums, buffer, ntr, first, stride)
 
 
 # a count's low word one or two short of wrapping: Metal's count is two 32-bit
@@ -302,7 +302,7 @@ def test_reserve_cap_capture_and_apply_match_numpy(counted):
     # no dry mass has left any column: the allowance is the reserve alone
     quiet = (cp.asarray(np.maximum(reserve, 0.0)), cp.ones((nlev, rows), dtype=cp.float64),
              cp.zeros((nlev, nslots), dtype=cp.float64))
-    _launch_summed(kernels["lts_reserve_cap"], ntr * nlev * rows, (
+    _launch_summed(kernels, "lts_reserve_cap", ntr * nlev * rows, (
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(nslots), *table,
         i32(1), np.float64(margin), d_reserve, *quiet, d_up, d_res, d_hold, stats), amounts, ntr, 1, 3)
     np.testing.assert_array_equal(cp.asnumpy(d_up), up.astype(np.float32))
@@ -329,7 +329,7 @@ def test_reserve_cap_capture_and_apply_match_numpy(counted):
     free_up, free_res = cp.asarray(upwind), cp.asarray(residual)
     free_stats = cp.zeros(4, dtype=cp.uint64)
     request = np.abs(upwind).max() + np.abs(residual).max()
-    _launch_summed(kernels["lts_reserve_cap"], ntr * nlev * rows, (
+    _launch_summed(kernels, "lts_reserve_cap", ntr * nlev * rows, (
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(nslots), *table,
         i32(1), np.float64(margin), cp.asarray(roomy), cp.asarray(roomy * request),
         cp.ones((nlev, rows), dtype=cp.float64), cp.asarray(air_out),
@@ -340,7 +340,7 @@ def test_reserve_cap_capture_and_apply_match_numpy(counted):
     assert not cp.asnumpy(free_stats).any()
     # capture: the packet joins the register and leaves the reserve
     d_register = cp.zeros((ntr, nlev, nslots), dtype=cp.float64)
-    _launch_summed(kernels["lts_packet_capture"], ntr * nlev * rows, (
+    _launch_summed(kernels, "lts_packet_capture", ntr * nlev * rows, (
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(nslots), *table,
         d_hold, d_res, d_register, d_reserve), amounts, ntr, 0, 3)
     register = np.zeros((ntr, nlev, nslots))
@@ -411,7 +411,7 @@ def test_donor_guard_removes_what_the_packets_took_beyond_the_upwind_export_and_
         upwind=upwind, residual=residual, mass=mass, vres=vres).items()}
     stats = cp.zeros(4, dtype=cp.uint64)
     i32 = np.int32
-    _launch_summed(kernels["lts_donor_guard"], ntr * 1, (
+    _launch_summed(kernels, "lts_donor_guard", ntr * 1, (
         i32(ntr), i32(nlev), i32(1), i32(1), i32(ncells), i32(nedges), i32(nslots), i32(max_edges), dt,
         cp.asarray(np.array([2], np.int32)), cp.asarray(np.array([1], np.int32)), cp.asarray(coef.reshape(-1)),
         cp.asarray(register), cp.asarray(air), cp.asarray(np.full(5, 2, np.int32)),
@@ -456,14 +456,32 @@ def test_donor_guard_removes_what_the_packets_took_beyond_the_upwind_export_and_
     assert scaled == int(cp.asnumpy(stats)[0])
 
 
-def test_fold_sums_adds_each_tracers_run_and_skips_an_empty_launch():
-    """The Metal gather's host fold: tracer-major runs summed into ``sums[first::stride]``; a launch of no
-    elements (``sums_buffer``'s one-element stand-in, e.g. a block that owns no capture rows) adds nothing."""
+@gpu
+def test_fold_sums_adds_each_tracers_run_in_one_fixed_order_and_skips_an_empty_launch():
+    """THE BREAKAGE: CUDA added the interface sums with float64 atomics (Metal, which has none, into a per-element
+    buffer the host summed), so a receipt's last bits were the schedule's and differed between backends.  Every
+    backend now folds the per-element buffer on the card: each tracer's run in chunks of 1,024 summed in index
+    order, then the chunks in order, into ``sums[first::stride]``; a launch of no elements (``sums_buffer``'s
+    one-element stand-in, e.g. a block that owns no capture rows) adds nothing."""
+    import cupy as cp
     from woof.hex.cuda_fullstep_lts_scalars import fold_sums
-    sums = np.zeros(9)
-    fold_sums(sums, np.arange(12, dtype=np.float64), 3, 1, 3)
-    assert sums.tolist() == [0, 6, 0, 0, 22, 0, 0, 38, 0]
-    fold_sums(sums, np.zeros(1), 3, 0, 3)
-    assert sums.tolist() == [0, 6, 0, 0, 22, 0, 0, 38, 0]
-    fold_sums(sums, sums, 3, 0, 3)          # CUDA: the atomics added in place
-    assert sums.tolist() == [0, 6, 0, 0, 22, 0, 0, 38, 0]
+
+    kernels = _kernels()
+    run = lambda name, n, args: _launch(kernels[name], n, args) if n else None  # noqa: E731
+    rng = np.random.default_rng(5)
+    ntr, m = 3, 2500
+    values = rng.standard_normal(ntr * m) * 10.0 ** rng.integers(-9, 9, ntr * m)
+    want = np.zeros(3 * ntr)
+    for t in range(ntr):
+        total = 0.0
+        for lo in range(0, m, 1024):
+            chunk = 0.0
+            for v in values[t * m + lo:t * m + min(lo + 1024, m)]:
+                chunk += v
+            total += chunk
+        want[1 + 3 * t] += total
+    sums = cp.zeros(3 * ntr)
+    fold_sums(run, cp, sums, cp.asarray(values), ntr, 1, 3)
+    assert cp.asnumpy(sums).view(np.int64).tolist() == want.view(np.int64).tolist()
+    fold_sums(run, cp, sums, cp.zeros(1), ntr, 0, 3)
+    assert cp.asnumpy(sums).view(np.int64).tolist() == want.view(np.int64).tolist()

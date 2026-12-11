@@ -234,7 +234,14 @@ extern "C" __global__ void gad_seed(long long nthr, const GadRange* rg, int nrg,
   }
 }
 
-extern "C" __global__ void gad_sweep(long long nthr, double* A) {
+// The sweep's leaf adjoints, in one fixed order on every backend: no float64 atomicAdd (Metal has none, and
+// CUDA's left the sum to the schedule).  gad_sweep walks each thread's tape in reverse as before, but a term
+// for a tracked input (a leaf, parent <= -2) is kept in its own node, da[s] or db[s] := a * d, and counted per
+// input with an int atomic; gad_scan_* turns the counts into offsets, gad_scatter files every term's key under
+// its input and resets the thread's tape, and gad_leaf_add adds each input's terms into A[g] in key order:
+// thread ascending, then node descending, a's parent before b's.  That is the order one thread sweeping the
+// threads in turn would add them, whatever the launch, so A's bytes repeat run to run and match across backends.
+extern "C" __global__ void gad_sweep(long long nthr, int* leaf_count) {
   const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
   if (t >= nthr) return;
   const int cnt = gad_ctx.cnt[t];
@@ -243,16 +250,105 @@ extern "C" __global__ void gad_sweep(long long nthr, double* A) {
   for (int n = cnt - 1; n >= 0; --n) {
     const long long s = (long long)n * stride + t;
     const double a = gad_ctx.adj[s];
-    if (a == 0.0) continue;
-    gad_ctx.adj[s] = 0.0;
     const int pa = gad_ctx.pa[s], pb = gad_ctx.pb[s];
+    if (a == 0.0) {   // no term: gad_scatter must not file this node's leaves
+      if (pa <= -2) gad_ctx.pa[s] = -1;
+      if (pb <= -2) gad_ctx.pb[s] = -1;
+      continue;
+    }
+    gad_ctx.adj[s] = 0.0;
     if (pa >= 0) gad_ctx.adj[(long long)pa * stride + t] += a * gad_ctx.da[s];
-    else if (pa <= -2) atomicAdd(&A[-(long long)(pa + 2)], a * gad_ctx.da[s]);
+    else if (pa <= -2) { gad_ctx.da[s] = a * gad_ctx.da[s]; atomicAdd(&leaf_count[-(long long)(pa + 2)], 1); }
     if (pb >= 0) gad_ctx.adj[(long long)pb * stride + t] += a * gad_ctx.db[s];
-    else if (pb <= -2) atomicAdd(&A[-(long long)(pb + 2)], a * gad_ctx.db[s]);
+    else if (pb <= -2) { gad_ctx.db[s] = a * gad_ctx.db[s]; atomicAdd(&leaf_count[-(long long)(pb + 2)], 1); }
+  }
+}
+
+#define GAD_SCAN_CHUNK 1024
+
+// offset[g] = sum of leaf_count[0..g), offset[n] = the total: chunk sums, one thread's scan of them, chunk fills.
+extern "C" __global__ void gad_scan_chunks(long long n, const int* leaf_count, long long* chunk) {
+  const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  const long long lo = c * GAD_SCAN_CHUNK;
+  if (lo >= n) return;
+  const long long hi = lo + GAD_SCAN_CHUNK < n ? lo + GAD_SCAN_CHUNK : n;
+  long long sum = 0;
+  for (long long i = lo; i < hi; ++i) sum += leaf_count[i];
+  chunk[c] = sum;
+}
+
+extern "C" __global__ void gad_scan_top(long long n, long long nchunk, long long* chunk, long long* offset) {
+  if (blockIdx.x != 0 || threadIdx.x != 0) return;
+  long long run = 0;
+  for (long long c = 0; c < nchunk; ++c) {
+    const long long v = chunk[c];
+    chunk[c] = run;
+    run += v;
+  }
+  offset[n] = run;
+}
+
+extern "C" __global__ void gad_scan_fill(long long n, const int* leaf_count, const long long* chunk, long long* offset) {
+  const long long c = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  const long long lo = c * GAD_SCAN_CHUNK;
+  if (lo >= n) return;
+  const long long hi = lo + GAD_SCAN_CHUNK < n ? lo + GAD_SCAN_CHUNK : n;
+  long long run = chunk[c];
+  for (long long i = lo; i < hi; ++i) { offset[i] = run; run += leaf_count[i]; }
+}
+
+// Every term's key, (t * cap + cap - 1 - n) * 2 + (0 for a's parent, 1 for b's), under its input; the counts
+// return to zero (the slot is the count's atomic decrement) and the thread's tape is reset.
+extern "C" __global__ void gad_scatter(long long nthr, int* leaf_count, const long long* offset, long long* key) {
+  const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= nthr) return;
+  const int cnt = gad_ctx.cnt[t];
+  const long long stride = gad_ctx.stride, cap = gad_ctx.cap;
+  for (int n = 0; n < cnt; ++n) {
+    const long long s = (long long)n * stride + t;
+    const long long base = (t * cap + (cap - 1 - n)) * 2;
+    const int pa = gad_ctx.pa[s], pb = gad_ctx.pb[s];
+    if (pa <= -2) {
+      const long long g = -(long long)(pa + 2);
+      key[offset[g] + (atomicSub(&leaf_count[g], 1) - 1)] = base;
+    }
+    if (pb <= -2) {
+      const long long g = -(long long)(pb + 2);
+      key[offset[g] + (atomicSub(&leaf_count[g], 1) - 1)] = base + 1;
+    }
   }
   gad_ctx.cnt[t] = 0;
   if (gad_ctx.nout) gad_ctx.nout[t] = 0;
+}
+
+// One input per thread: its keys sorted (heapsort, in place), its terms added into A[g] in that order.
+extern "C" __global__ void gad_leaf_add(long long n, const long long* offset, long long* key, double* A) {
+  const long long g = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (g >= n) return;
+  const long long lo = offset[g], m = offset[g + 1] - lo;
+  if (m <= 0) return;
+  long long* k = key + lo;
+  for (long long end = m, start = m / 2; end > 1;) {
+    long long root;
+    if (start > 0) root = --start;
+    else { const long long top = k[0]; k[0] = k[--end]; k[end] = top; root = 0; }
+    const long long v = k[root];
+    for (long long child = 2 * root + 1; child < end; child = 2 * root + 1) {
+      if (child + 1 < end && k[child + 1] > k[child]) ++child;
+      if (k[child] <= v) break;
+      k[root] = k[child];
+      root = child;
+    }
+    k[root] = v;
+  }
+  const long long stride = gad_ctx.stride, cap = gad_ctx.cap;
+  double acc = A[g];
+  for (long long i = 0; i < m; ++i) {
+    const long long q = k[i] >> 1;
+    const long long s = (cap - 1 - q % cap) * stride + q / cap;
+    acc += (k[i] & 1) ? gad_ctx.db[s] : gad_ctx.da[s];
+  }
+  A[g] = acc;
 }
 
 extern "C" __global__ void gad_tag(long long n, long long gid0, long long* idx_words) {
