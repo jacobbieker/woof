@@ -28,9 +28,9 @@ from woof import correct_mode
 from woof.config import RunConfig, validate_run_config
 
 ROOT = Path(__file__).resolve().parents[1]
-#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ18
+#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ19
 _FQ = ("FQ1", "FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ7", "FQ8", "FQ9", "FQ10", "FQ11", "FQ12",
-       "FQ13", "FQ16", "FQ17", "FQ18")
+       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19")
 _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "mynn_sfclay_psih_zolzt", "noah_smc_floor_booking",
             "thompson_rain_snow_closure", "rrtmg_lw_model_top",
@@ -42,7 +42,8 @@ _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "pd_adv_west_courant",
             "eps_deng_w_factor",
             "rhs_ph_specified_x_fourth",
-            "afwa_ptype_cloud_top_intent")
+            "afwa_ptype_cloud_top_intent",
+            "rrtm_lw_cold_cloud_ice")
 
 # -------------------------------------------------------------- the switch --
 def test_exact_mode_authors_every_key_off():

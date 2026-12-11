@@ -226,13 +226,17 @@ def test_the_ranges_ride_one_persistent_connection_per_stream(tmp_path, monkeypa
                for name in ("TMP", "RH")]
     data, idx = _object(records)
     seen = {"connections": 0, "ranges": 0}
+    # The server answers each connection on its own thread, and the interpreter is free-threaded: an unlocked
+    # `seen[k] += 1` lost updates (a CI run counted 35 ranges for 36 requests).
+    counting = threading.Lock()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def setup(self):
             super().setup()
-            seen["connections"] += 1
+            with counting:
+                seen["connections"] += 1
 
         def log_message(self, *args):
             pass
@@ -245,7 +249,8 @@ def test_the_ranges_ride_one_persistent_connection_per_stream(tmp_path, monkeypa
                     r"bytes=(\d+)-(\d+)", self.headers["Range"]).groups())
                 body, status = data[first:last + 1], 206
                 extra = {"Content-Range": f"bytes {first}-{last}/{len(data)}", "ETag": '"v1"'}
-                seen["ranges"] += 1
+                with counting:
+                    seen["ranges"] += 1
             self.send_response(status)
             for key, value in extra.items():
                 self.send_header(key, value)

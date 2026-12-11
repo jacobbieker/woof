@@ -24,11 +24,11 @@ def verify() -> dict:
                              mpas_ocean_forward_rk4_oracle, mpas_ocean_forward_rk4_gm_oracle,
                              mpas_ocean_forward_rk4_cvmix_oracle, mpas_ocean_forward_rk4_frazil_oracle,
                              mpas_ocean_forward_rk4_land_ice_oracle, mpas_ocean_forward_ztilde_oracle,
-                             mpas_ocean_forward_rk4_ztilde_oracle)
+                             mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle)
 
     from . import (btr_subcycle_v842, diagnostics_v842, forward_v842, split_step_v842, eos_v842, forcing_v842, pgrad_hmix_v842, tend_tracer_v842, tend_v842,
                    tracer_advection_v842, tracer_hmix_v842, vert_transport_v842, vmix_v842, frazil_v842,
-                   land_ice_v842, gm_v842, cvmix_v842, rk4_v842, freq_filtered_thickness_v842)
+                   land_ice_v842, gm_v842, cvmix_v842, rk4_v842, freq_filtered_thickness_v842, init_v842)
 
     pieces = []
     for label, oracle_module, port in (("tendency_terms", mpas_ocean_tend_oracle, tend_v842),
@@ -70,7 +70,8 @@ def verify() -> dict:
                                        ("forward_mode_ztilde", mpas_ocean_forward_ztilde_oracle,
                                         freq_filtered_thickness_v842),
                                        ("forward_mode_rk4_ztilde", mpas_ocean_forward_rk4_ztilde_oracle,
-                                        freq_filtered_thickness_v842)):
+                                        freq_filtered_thickness_v842),
+                                       ("init_mode", mpas_ocean_init_oracle, init_v842)):
         fixture_dir = oracle_module.FIXTURE_DIR
         for precision in oracle_module.PRECISIONS:
             if not (fixture_dir / f"oracle-{precision}.npz").is_file():

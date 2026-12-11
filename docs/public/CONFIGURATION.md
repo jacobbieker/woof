@@ -390,7 +390,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 495,
+**Which keys a `[[domain]]` table may override.** Exactly these 496,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -425,7 +425,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
-    woof_quirk_corrections
+    rrtm_lw_cold_cloud_ice  woof_quirk_corrections
     mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
     obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
     obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
@@ -697,6 +697,16 @@ moist layer; off, and in exact mode, it is WRF's reading word for word.
 It is not a WRF namelist key; set it in the TOML. The hex AFWA
 diagnostics keep WRF's reading.
 
+`rrtm_lw_cold_cloud_ice` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ19) is a correction
+to WRF's RRTM longwave (`ra_lw_physics = 1`) under a microphysics scheme
+without a cloud-ice species (WSM3, `mp_physics = 3`; Eta Ferrier, `95`).
+RRTMLWRAD moves cloud below 273.15 K out of the liquid column to radiate
+it as ice, then overwrites the ice column with the driver's `QI3D`, the
+zero dummy moisture slot for such a scheme, so the longwave sees no cold
+cloud at all. With `true` the cold cloud is radiated as ice, as Dudhia's
+shortwave does; off, and in exact mode, it is WRF's arithmetic word for
+word. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -816,8 +826,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `pd_adv_west_courant = true` (`moist_adv_opt = 1`, specified or nested)
   `eps_deng_w_factor = true` (`pert_deng` under `shcu_physics = 5`) and
   `rhs_ph_specified_x_fourth = true` (`h_sca_adv_order = 5` or `6`,
-  specified or nested) and `afwa_ptype_cloud_top_intent = true`
-  (`afwa_ptype_opt = 1`).
+  specified or nested), `afwa_ptype_cloud_top_intent = true`
+  (`afwa_ptype_opt = 1`) and `rrtm_lw_cold_cloud_ice = true`
+  (`ra_lw_physics = 1`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1185,6 +1196,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `eps_deng_w_factor` | WRF-Solar EPS `pert_deng` with Deng's shallow cumulus (`shcu_physics = 5`) | FQ16 | the Add scales the w Deng reads by `pert_deng_w`, the factor its Remove divides by, not `pert_deng_t` |
 | `rhs_ph_specified_x_fourth` | `rhs_ph` sixth-order branch (`h_sca_adv_order = 5, 6`) on a specified or nested domain | FQ17 | x mass columns 2 and `nx-3` take the fourth-order geopotential advection y's rows 2 and `ny-3` take, where WRF gives them none |
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
+| `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set.

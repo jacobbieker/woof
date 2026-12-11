@@ -369,6 +369,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # AFWA's precipitation-type cloud top (FQ18), on the same terms: a
     # [shared] value reaches the afwa_ptype_opt = 1 domains only.
     "afwa_ptype_cloud_top_intent",
+    # RRTM longwave's cold cloud (FQ19), on the same terms: a [shared]
+    # value reaches the ra_lw_physics = 1 domains only.
+    "rrtm_lw_cold_cloud_ice",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4605,6 +4608,17 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("afwa_ptype_opt",
                     shared.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt))) == 1
         for dom in domain_tables)
+    # RRTM longwave's cold cloud is read only where ra_lw_physics = 1 (or
+    # the aggregate), on the same terms.
+    def _runs_rrtm_lw(get) -> bool:
+        lw = get("ra_lw_physics", RunConfig.ra_lw_physics)
+        if lw == -1:
+            lw = get("ra_physics", RunConfig.ra_physics)
+        return lw == 1
+    tree_runs_rrtm_lw = any(
+        _runs_rrtm_lw(lambda name, default, dom=dom: physics_mode.settings.get(
+            name, dom.get(name, shared.get(name, default))))
+        for dom in domain_tables)
     tree_runs_deng = any(
         physics_mode.settings.get(
             "shcu_physics",
@@ -5291,6 +5305,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt) != 1
                 and "afwa_ptype_cloud_top_intent" not in dom):
             kw["afwa_ptype_cloud_top_intent"] = False
+        if (tree_runs_rrtm_lw
+                and not _runs_rrtm_lw(lambda name, default: kw.get(name, default))
+                and "rrtm_lw_cold_cloud_ice" not in dom):
+            kw["rrtm_lw_cold_cloud_ice"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -6726,6 +6744,7 @@ def _public_config_value(value):
                                   ("eps_deng_w_factor", False),
                                   ("rhs_ph_specified_x_fourth", False),
                                   ("afwa_ptype_cloud_top_intent", False),
+                                  ("rrtm_lw_cold_cloud_ice", False),
                                   *OBSTACLE_RUN_DEFAULTS.items(),
                                   *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
                 value = run_document.get(name, default)

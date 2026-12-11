@@ -196,6 +196,22 @@ _EXPLAINED: dict[str, tuple[frozenset[str], str]] = {
         "NC/ND rows (Pangu and GraphCast x2 CC BY-NC-SA, FuXi-S2S CC BY-NC-ND) "
         "are default_enabled false and refused unless the exact licence is "
         "named, and no weights are carried"),
+    "README.md": (
+        frozenset({"gpl-id"}),
+        "the fork section names the LGPL-3.0 opt-ins (the glibc libm port, the GSI lightning proxy) "
+        "that the default build and the wheels do not carry"),
+    "woof/optin.py": (
+        frozenset({"gpl-id"}),
+        "the opt-in registry: names the LGPL-3.0 licence of the GSI lightning proxy it gates behind "
+        "WOOF_ENABLE_GSI_LIGHTNING; nothing under that licence ships by default"),
+    "woof/da/radar_tten.py": (
+        frozenset({"gpl-id"}),
+        "the docstring says the exact GSI gsdcloud port is LGPL-3.0 and so lives behind the "
+        "gsi_lightning opt-in, which is why the default build does not carry it"),
+    "licenses/LICENSE-CVMix-Apache-2.0-LLVM.txt": (
+        frozenset({"gpl-id"}),
+        "the Apache-2.0 text with the LLVM exception, whose combined-software clause names the GPLv2 "
+        "it is compatible with; the licence is Apache-2.0"),
     "gpuwm-kernels/licenses/LICENSE-CCCL.txt": (
         frozenset({"gpl-id"}), _WHY_CCCL),
     "gpuwm-kernels-startup/licenses/LICENSE-CCCL.txt": (

@@ -117,6 +117,7 @@ def test_a_door_that_completes_the_init_does_not_refuse_it_for_aerosols(monkeypa
     country, a plain forecast --init) was refused for nwfa and nifa the same door writes into its own copy of the init
     (prepare_forecast_init).  A run the suite table resolved is not refused for them; a backend row, a namelist run
     and an MPAS-A suite keep the refusal, because their init is used as supplied."""
+    __import__("pytest").importorskip("cupy")  # the plan imports the seam's GPU array module; a CPU-only runner has none
     from woof.hex.physics_suites import resolve_physics
 
     row = _tempo_row(monkeypatch, lambda *a, **k: None)

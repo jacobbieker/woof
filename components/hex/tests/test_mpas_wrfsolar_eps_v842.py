@@ -54,7 +54,11 @@ def test_off_by_default_and_on_with_a_switch():
 @pytest.mark.parametrize("eps, backends, physics, match", [
     (dict(config_pert_thom=True), None, None, "without config_multi_perturb"),
     (dict(config_multi_perturb=True), None, None, "perturbs nothing"),
-    (dict(config_multi_perturb=True, config_pert_mynn=True), None, None, "MYNN and Noah"),
+    # the suite's own PBL and land surface are MYNN and Noah, so a refusal needs the slot moved off them
+    (dict(config_multi_perturb=True, config_pert_mynn=True), None, dict(config_pbl_scheme="bl_ysu", config_sfclayer_scheme="sf_monin_obukhov"),
+     "needs config_pbl_scheme"),
+    (dict(config_multi_perturb=True, config_pert_noah=True), None, dict(config_lsm_scheme="sf_noahmp"),
+     "needs config_lsm_scheme"),
     (dict(config_multi_perturb=True, config_pert_thom=True, config_spdtt=1.0), None, None, "has no option"),
     (dict(config_multi_perturb=True, config_pert_farms=True), None, None, "FARMS service"),
     (dict(config_multi_perturb=True, config_pert_deng=True), None, None, "Deng service"),

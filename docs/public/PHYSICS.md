@@ -2505,6 +2505,19 @@ RRTM owns the GLW buffer: it computes the surface downward longwave from
 its own transfer and writes it, so nothing about the pair depends on
 what GLW held on entry.
 
+Under a microphysics scheme without cloud ice (WSM3, `mp_physics = 3`;
+Eta Ferrier, `95`) both halves re-phase their columns as WRF's do: below
+273.15 K cloud water becomes ice and rain becomes snow
+(`module_ra_sw.F:181-202`, `module_ra_rrtm.F:1941-1960`). RRTMLWRAD then
+overwrites the ice column with the driver's `QI3D`, the zero dummy
+moisture slot, so WRF's longwave sees no cold cloud. Exact mode keeps
+that; correct mode (finding FQ19, `rrtm_lw_cold_cloud_ice`) radiates the
+cold cloud as ice, as the shortwave does. On the WRFDA 4D-Var L0 lane
+(WSM3, cold cloud) woof radiated it as liquid until 2026-12-10: the
+second radiation call's GLW was 27 W m-2 rms from WRF's, and the 6-hour
+trajectory's J0 4.5e-3 from WRFDA's; with the re-phasing GLW is 0.3 W m-2
+rms from WRF r4 and J0 6e-5.
+
 What is implemented: `O3DATA`, `MM5ATM` with the Cavallo buffer layers
 above the model top, `SETCOEF`, the `CMBGB1`--`CMBGB16` reduction of the
 packaged `RRTM_DATA` records from 256 g-points to 140, `TAUGB1`--

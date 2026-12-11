@@ -102,7 +102,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ18 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ19 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -195,6 +195,14 @@ FQ18 WRF's AFWA precipitation type (afwa_ptype_opt = 1) writes its cloud-top
      under a saturated top can type as freezing rain where the evident
      reading gives snow.  The key keeps the evident intent, rh > 80 and not
      already saturated (``afwa_ptype_cloud_top_intent``).
+FQ19 WRF's RRTM longwave (ra_lw_physics = 1) under a scheme without F_QI
+     (WSM3, Eta Ferrier) moves cloud below 273.15 K out of QC to radiate it
+     as ice, then overwrites the ice column with QI3D whatever F_QI is
+     (module_ra_rrtm.F:1941-1968); the driver passes moist(P_QI), the zero
+     dummy slot, so cold cloud reaches the longwave as nothing.  Dudhia's
+     SWRAD keeps the same ice.  The key radiates it as ice
+     (``rrtm_lw_cold_cloud_ice``).  Found as the 4D-Var L0 lane's J0 gap
+     against WRFDA 4.8.1 (docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
 
 WHICH SCHEMES CARRY EACH FINDING is data too (:attr:`Correction.carriers`),
 separate from which schemes a key corrects (:data:`KEY_SCOPE`).  A domain
@@ -489,6 +497,16 @@ CORRECTIONS: tuple[Correction, ...] = (
             "not a saturated continuation"),
         carriers=(("afwa_ptype_opt", (1,)),),
     ),
+    Correction(
+        finding="FQ19",
+        keys=("rrtm_lw_cold_cloud_ice",),
+        summary=(
+            "RRTM longwave radiates a scheme's cold cloud (WSM3, Eta "
+            "Ferrier: no F_QI) as the ice its re-phasing branch meant, where "
+            "WRF overwrites that ice with the zero dummy QI3D and radiates "
+            "no cold cloud at all"),
+        carriers=(("ra_lw_physics", (1,)),),
+    ),
 )
 
 #: Finding -> ``(selector, absent value, values)``: a carrier that is a
@@ -578,6 +596,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "rhs_ph_specified_x_fourth": ("h_sca_adv_order", (5, 6)),
     # FQ18: AFWA's precipitation type (afwa_ptype_opt = 1).
     "afwa_ptype_cloud_top_intent": ("afwa_ptype_opt", (1,)),
+    # FQ19: RRTM longwave (ra_lw_physics = 1); inert for a scheme with ice.
+    "rrtm_lw_cold_cloud_ice": ("ra_lw_physics", (1,)),
 }
 
 #: A launch setting, not a RunConfig field, that :data:`KEY_UNREAD` reads

@@ -193,6 +193,7 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     "cupti_counter": (),
     "test_smallstep_vertical_wrf471_parity": (),
     "test_smallstep_horizontal_wrf471_parity": (),
+    "test_seaice_class_crossing": (),
     # The storage formats and queue backends 1.1.5 added beside netCDF:
     # each import is lazy and refuses by name -- see _OPTIONAL_BY_DESIGN.
     "icechunk": ("icechunk",),
@@ -368,6 +369,10 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
     ),
     "test_smallstep_horizontal_wrf471_parity": (
         "tools/record_metal_pins.py, as for the vertical small-step module."
+    ),
+    "test_seaice_class_crossing": (
+        "tools/record_metal_pins.py (seaice_crossing), as for the small-step modules: it re-measures the ice "
+        "step's words on tests/test_seaice_class_crossing.py's recorded columns before writing the pin."
     ),
     "nvidia": (
         "(WOOF 1.1.6) woof/hex/nccl_runtime.py tries nvidia.nccl inside a try/except to find libnccl.so.2 "
@@ -674,6 +679,10 @@ _NEUTRALISED_EXTRAS: dict[str, str] = {
 #: invitation to a shadowed import, and the row is what makes adding another
 #: one a decision.
 _SYS_PATH_SIBLING_SITES: dict[str, str] = {
+    "tools/mpas_coupled_options.py": (
+        "the coupled-option checker: inserts its own directory and imports mpas_ocean_option_status, which "
+        "ships beside it in tools/ (--ocean-status). A checkout instrument."
+    ),
     "tools/coupled_wsm6_receipt.py": (
         "the exact chain's WSM6 localization receipt (2.9.1): inserts its own "
         "directory and imports coupled_dycore_receipt, which ships beside it. "

@@ -86,6 +86,14 @@ bolus velocity, its transport and its vectors under `config_use_standardGM`), th
 fractions and the time-level shift. stubs.F90 carries the time manager on
 whole seconds, the two-level shift and initialisation (`NAME`/`NAME@2`), and
 character and real scalar fields.
+`run_init.F90` drives the init mode in its own build directory (`init/`): the
+vertical grids, the cell markers and the baroclinic_channel, lock_exchange and
+overflow setups compiled verbatim, `ocn_init_routines_compute_mesh_scaling` cut
+out of `mpas_ocn_init_routines.F` (`init_routines_cut_head.F90`); its
+`oracle_init_piece` config picks the cases (`case`) or the shared machinery
+(`shared`: every grid, the partial bottom cells, the thickness from the bottom
+depth, the markers, the maximum mesh density and the mesh scaling). It calls
+`powf`/`sinf`/`tanhf` (RKIND 4) and `pow`/`sin`/`tanh` (RKIND 8).
 `run_diagnostics.F90`, `run_tracer_advection.F90`, `run_tracer_hmix.F90`, `run_tend_tracer.F90`, `run_vmix.F90`, `run_vert_transport.F90`, `run_btr_subcycle.F90`, `run_split_step.F90` and `run_forward.F90` read and write
 `oracle_stream.F90`'s self-describing streams.
 
@@ -115,6 +123,7 @@ pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" 
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece forward
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece split_step_gm
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece forward_gm
+pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece init
 ```
 
 build.sh checks `SOURCES.sha256` and builds `run_oracle_r4` and
@@ -132,6 +141,6 @@ pixi run -e default python -m pytest tests/test_mpas_ocean_tend_parity.py tests/
     tests/test_mpas_ocean_vmix_parity.py tests/test_mpas_ocean_vert_transport_parity.py \
     tests/test_mpas_ocean_btr_subcycle_parity.py tests/test_mpas_ocean_split_step_parity.py \
     tests/test_mpas_ocean_forward_parity.py tests/test_mpas_ocean_split_step_gm_parity.py \
-    tests/test_mpas_ocean_forward_gm_parity.py
+    tests/test_mpas_ocean_forward_gm_parity.py tests/test_mpas_ocean_init_parity.py
 pixi run -e default woof hex ocean verify
 ```

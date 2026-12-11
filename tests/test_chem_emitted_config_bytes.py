@@ -64,6 +64,10 @@ def test_public_emitted_config_bytes_match_independent_staging(
     # bytes are read with the switch off, which the document omits.
     seaice = ("seaice_prognostic", "seaice_initial_thickness",
               "seaice_new_ice_thickness", "seaice_ocean_heat_flux")
+    # (A strict WRF process defaults it off: woof.config.RunConfig.)
+    exp = replace(exp, domains=tuple(replace(
+        domain, run=replace(domain.run, seaice_prognostic=True))
+        for domain in exp.domains))
     for domain, document in zip(
             exp.domains, experiment_config_document(exp)["domains"]):
         assert domain.run.seaice_prognostic is True

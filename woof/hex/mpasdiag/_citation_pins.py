@@ -24,7 +24,7 @@ PINS = (
     ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 85, 309, '68f56e2af9d5bfd3d5f90749a21f9e650325199210a71dda2838c3aead31a4bc', 2),
     ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 313, 1001, '709ce000c09f8b74e919319c3eb2aba7f6103c3844a3ac964c648dde7256a3a2', 2),
     ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 583, 594, 'f675bb3510177741158024f48f01ba00cfe512ef0bc20076a3bbd0439b44b2c3', 1),
-    ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 596, 628, 'fe55f7e8d8728306c549da7fb91dc9fdc6f14f978bedc6f4340c0c4b18addbb8', 1),
+    ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 596, 628, 'fe55f7e8d8728306c549da7fb91dc9fdc6f14f978bedc6f4340c0c4b18addbb8', 3),
     ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 630, 641, 'd66830e9a158e78e81d269c6f3a47758bbe52261df2dbfee9d04b18d93c68325', 1),
     ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 643, 658, '10f8ed077214ddf84e7d591cf56aff33590e260a91d23ea22a22d57891510a56', 1),
     ('mpas_isobaric_diagnostics.F', 'src/core_atmosphere/diagnostics/mpas_isobaric_diagnostics.F', 922, 925, '64caf8c20f0ec90196f72900872064241db379436934785e4bc49cb7f3231f24', 1),

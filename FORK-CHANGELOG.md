@@ -23,6 +23,29 @@ releases and is kept as upstream wrote it.
   integrators still refuse `config_use_debugTracers`. The monthly forcing readers are the caller's.
   The oracle build compiles the five tracer-group modules and the variable short-wave module (cut)
   verbatim in place of their stand-ins; the existing fixtures are unchanged.
+- MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
+  runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
+  'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:
+  `ocn_generate_vertical_grid` (uniform, 60layerPHC, 42layerWOCE, 100layerACMEv1,
+  1dCVTgenerator), `ocn_alter_bottomDepth_for_pbcs` (`config_alter_ICs_for_pbcs`, partial and full
+  cells), `ocn_compute_layerThickness_zMid_from_bottomDepth`, the cell markers, the forward mode's
+  maximum mesh density and `ocn_init_routines_compute_mesh_scaling`. Word-exact at RKIND 4 and 8 on
+  CUDA, Metal and host against the v8.4.2 init mode compiled verbatim
+  (`tools/mpas_ocean_oracle/run_init.F90`, `tests/test_mpas_ocean_init_parity.py`, `woof hex ocean
+  verify`). At RKIND 8 baroclinic_channel's binary64 `sin` is glibc's under the LGPL opt-in in exact
+  mode (refused by name without it) and correctly rounded in correct mode. The global extents are
+  host minima/maxima, no atomics. Other init configurations are refused by name (P1b: rx1/Haney,
+  internal_waves, sea_mount, soma, ziso); the forward step still refuses
+  `config_hmix_scaleWithMesh`. The oracle stubs gain integer fields and `mpas_dmpar_max_real`;
+  the existing fixtures are unchanged.
+- Radiances with the FGAT hybrid and 4DEnVar (plan 4D.6.R-a). `--fgat-radiance-scene` / `radiances=` now
+  run with an ensemble. In 4DEnVar each slot's pixels go through that slot's increment (static plus that
+  slot's ensemble part; `da_transform_vtoy.inc` 166-221); in the FGAT hybrid every slot's go through the
+  one increment. VarBC's block follows the alpha control variables. Against WRFDA 4.8.1 and 4.7.1
+  (`tests/test_var_4denvar_radiance_wrfda.py`, `run_4denvar.sh` with `SEVIRI=dir`), both schemes use
+  WRFDA's radiance values; `J0` agrees to 5e-16, all 51 log lines to at most 2.8e-13 and the final `J`
+  to at most 3.1e-14. The increments correlate at 0.9999999996 or better, and `VARBC.out` agrees to its
+  3 decimals.
 - MPAS-Ocean frequency-filtered thickness, z-tilde (plan item C2). `config_use_freq_filtered_thickness`
   runs on the split-explicit (and unsplit) and RK4 integrators (`woof/hex/mpas_ocean/freq_filtered_thickness_v842.py`,
   `.cu`): `ocn_tend_freq_filtered_thickness` (`config_thickness_filter_timescale`,
@@ -35,6 +58,15 @@ releases and is kept as upstream wrote it.
   fixtures `mpas_ocean_forward{,_rk4}_ztilde`). The refusal by name on both integrators is removed.
   The oracle build compiles `mpas_ocn_high_freq_thickness_hmix_del2.F` verbatim in place of its
   stand-in; the existing fixtures are unchanged.
+- WSM3 / Eta Ferrier cold cloud in the legacy radiation (the 4D-Var L0 J0 gap,
+  docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap"). Dudhia's shortwave (`ra_sw_physics = 1`) and
+  RRTM's longwave (`ra_lw_physics = 1`) now re-phase cloud and rain below 273.15 K as ice and
+  snow for a scheme without cloud ice, as WRF's SWRAD and RRTMLWRAD do; woof had radiated
+  them as liquid. New correction `rrtm_lw_cold_cloud_ice` (correct-mode FQ19, default on):
+  WRF's RRTMLWRAD then overwrites that ice with the zero dummy `QI3D` and drops the cold
+  cloud; exact mode does the same. A strict WRF process (`GPUWM_WRF_EXACT=1`) now also
+  defaults `seaice_prognostic` off, as WRF has no such model. The L0 lane's woof J0 moves from
+  4.5e-3 to 3.9e-4 of WRFDA 4.8.1's on CUDA (6e-5 on the host).
 - MPAS-Ocean RK4 integrator (plan item C1). `config_time_integrator = 'RK4'` runs
   `ocn_time_integrator_rk4` (`woof/hex/mpas_ocean/rk4_v842.py`, `rk4_v842.cu`) in the forward mode:
   the provisional state, four stages with the substep diagnostics (GM's bolus velocity in the

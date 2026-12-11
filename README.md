@@ -662,6 +662,9 @@ Notes on the 1.1.7 sync:
     ideal age, TTD), ohlmann00 short-wave absorption, the tanh vertical
     mixing coefficients and the debug tracers' implicit mixing (the
     integrators still refuse the debug tracers),
+    the init mode's shared machinery (vertical grids, partial bottom
+    cells, cell markers, mesh scaling) and its baroclinic_channel,
+    lock_exchange and overflow setups,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil
@@ -1345,7 +1348,8 @@ Notes on the 1.1.7 sync:
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
     `pd_adv_west_courant`, `eps_deng_w_factor`,
-    `rhs_ph_specified_x_fourth` and `afwa_ptype_cloud_top_intent` (WRF route);
+    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent` and
+    `rrtm_lw_cold_cloud_ice` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1479,6 +1483,14 @@ Notes on the 1.1.7 sync:
     saturated (snow for that column); off (exact mode) it is WRF's
     reading word for word (finding FQ18). The hex AFWA diagnostics stay on
     WRF's reading.
+  - `rrtm_lw_cold_cloud_ice` (`ra_lw_physics = 1`, WRF route). Under a
+    scheme without cloud ice (WSM3, Eta Ferrier) WRF's RRTM longwave moves
+    cloud below 273.15 K out of the liquid column to radiate it as ice,
+    then overwrites the ice with the zero dummy `QI3D`: cold cloud never
+    reaches the longwave. The option radiates it as ice, as Dudhia's
+    shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
+    Before this, woof radiated that cold cloud as liquid in both
+    radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -2429,8 +2441,10 @@ Notes on the 1.1.7 sync:
   slot with one VarBC over the window, as WRFDA does. On a synthetic
   SEVIRI-like scene, FGAT matches WRFDA 4.8.1's (and 4.7.1's) per-slot innovations and
   QC, and its initial and final cost to 2e-15 (the CRTM is replayed from
-  WRFDA's dump). 4D-Var with radiances runs one outer loop
-  (`max_ext_its = 1`); more loops are refused.
+  WRFDA's dump). With an ensemble, the FGAT hybrid and 4DEnVar (each slot's
+  pixels on that slot's increment) take the radiances too, and they match
+  WRFDA 4.8.1's and 4.7.1's 51 log lines to 3e-13. 4D-Var with radiances
+  runs one outer loop (`max_ext_its = 1`); more loops are refused.
   4D-Var (experimental; `woof var --4dvar --boundary wrfbdy_d01 --namelist
   namelist.input` with one obs file per slot runs WRFDA's 4D-Var: woof's own
   forecast of the window is the nonlinear model and trajectory, P3a's window
