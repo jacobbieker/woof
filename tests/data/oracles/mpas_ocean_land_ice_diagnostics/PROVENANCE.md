@@ -29,7 +29,7 @@ added 2026-12-11 (every earlier case regenerates byte for byte).
 | `coupled_hollandjenkins_swapped` | 40 | 12 | 'coupled', HollandJenkins, swapped indices |
 
 HollandJenkins's turbulent term calls `log` (`logf` at RKIND 4); gfortran
-folds `12.5*Pr**(2/3) - 6` at compile time (MPFR), so no `pow` is called (the
+folds `12.5*Pr**(2/3)` at compile time (MPFR), so no `pow` is called (the
 objects' symbols list `logf`/`log` only). The port uses the MIT-licensed
 transcriptions of glibc's `logf`/`log` and the folded words, which
 `tests/test_mpas_ocean_land_ice_parity.py` checks. v8.4.2 writes the transfer
