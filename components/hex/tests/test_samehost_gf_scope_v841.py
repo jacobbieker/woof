@@ -47,7 +47,10 @@ def test_two_resident_members_on_one_card_get_their_own_column_counter(monkeypat
     pytest.importorskip("cupy")  # the scope imports every engine physics group, and some import CuPy at load
     modules = _group_modules()          # the engine modules import the real CuPy; only the call below sees the stand-in
     assert "gf_lanes" in modules
-    fake = SimpleNamespace(zeros=lambda *a, **k: _Counter(), uint64="uint64", cuda=SimpleNamespace(Device=_Device))
+    # 1.2.4 merge: the counter is keyed by (card, current stream) (gfl._stream_key), so the stand-in needs a stream
+    # (the upstream test only ran where CuPy is absent, i.e. skipped).
+    fake = SimpleNamespace(zeros=lambda *a, **k: _Counter(), uint64="uint64", cuda=SimpleNamespace(
+        Device=_Device, get_current_stream=lambda: SimpleNamespace(ptr=0)))
     monkeypatch.setitem(sys.modules, "cupy", fake)
     monkeypatch.setattr(gfl, "_NEXT", {})
     with scoped_physics_resources(modules=modules) as scope:
@@ -60,4 +63,4 @@ def test_two_resident_members_on_one_card_get_their_own_column_counter(monkeypat
     assert first is not second         # another member on the same card gets another
     assert gfl._NEXT == {}             # the process-wide cache is untouched inside the scope
     # Outside any rank scope the engine's own cache is used, as before.
-    assert gfl._next_column(0) is gfl._NEXT[0]
+    assert gfl._next_column(0) is gfl._NEXT[(0, 0)]

@@ -42,7 +42,9 @@ def _bind(backend: str) -> list[int]:
     request = types.SimpleNamespace(
         physics_backend=backend, mesh="m", grid="g", static="s", convection="auto", pbl_cadence="auto",
         time_integration_order=2, acoustic_substeps=6, radiation_seconds=1800.0, dt_seconds=6.0,
-        max_wind_m_s=None, dynamics_overrides=())
+        max_wind_m_s=None, dynamics_overrides=(),
+        # 1.2.4 merge: the merged _bind reads these request fields directly.
+        experimental_dt=False, init="no-such-init.nc", pbl=None, les_model=None, allow_pbl_off_gray_zone=False)
     forecast_door._bind(Binding, driver, request)
     return seen
 

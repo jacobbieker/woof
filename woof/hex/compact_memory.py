@@ -87,6 +87,11 @@ class SuppliedRunFootprintModel(CompactFootprintModel):
 
     run_margin_fraction: float = ROUTE_RUN_MARGIN
 
+    def level_scale(self):
+        # 1.2.4 merge: the fork's per-level slope scaling (ShapedFootprintModel.level_scale) rescales a slope measured
+        # at 55 levels.  This row is the user's whole-run peak for THIS run's own column, so it is priced as given.
+        return 1.0
+
     def predict_bytes(self, cells):
         if cells <= 0:
             raise ValueError('cells must be positive')

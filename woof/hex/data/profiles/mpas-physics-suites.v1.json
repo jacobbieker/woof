@@ -2839,6 +2839,7 @@
         "value": 864000.0
       }
     },
+    "backend_namelist_group": "hex_mpasphys",
     "registry_groups": {
       "nhyd_model": [
         "config_les_model",
@@ -2847,10 +2848,7 @@
         "config_surface_drag_coefficient",
         "config_surface_heat_flux",
         "config_surface_moisture_flux"
-      ]
-    },
-    "backend_namelist_group": "hex_mpasphys",
-    "registry_groups": {
+      ],
       "radiation": [
         "config_rrtmg_spectral_output"
       ],

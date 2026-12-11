@@ -124,18 +124,19 @@ def test_the_lane_admits_exactly_what_largest_admissible_dt_returns(minimum):
     assert anchor.experimental
 
 
+# 1.2.4 merge: upstream 0.7.3 made the advective Courant half a printed warning (assumed wind), so these refusals
+# are driven by the acoustic bound, which still refuses (dt=2 s on a 50 m mesh).
 def test_a_timestep_failing_courant_is_refused_even_in_the_lane():
     with pytest.raises(DtAdmissionError) as caught:
         dt_admission.experimental_dt_anchor(
-            0.5, cumulus_scheme=None, minimum_dc_edge_m=MIN_DC_50M
+            2.0, cumulus_scheme=None, minimum_dc_edge_m=MIN_DC_50M
         )
     assert "Courant" in str(caught.value)
 
 
 @pytest.mark.parametrize(
     "dt,needle",
-    [(0.35, "radiation_seconds=600"), (0.1, "clock closure fails"),
-     (0.7, "radiation_seconds=600")],
+    [(0.35, "radiation_seconds=600"), (0.7, "radiation_seconds=600")],
 )
 def test_a_timestep_failing_divisibility_or_clock_is_refused_even_in_the_lane(dt, needle):
     with pytest.raises(DtAdmissionError) as caught:
@@ -143,6 +144,14 @@ def test_a_timestep_failing_divisibility_or_clock_is_refused_even_in_the_lane(dt
             dt, cumulus_scheme=None, minimum_dc_edge_m=10_000.0
         )
     assert needle in str(caught.value)
+
+
+def test_a_clock_that_does_not_close_is_admitted_in_the_lane():
+    # 1.2.4 merge: upstream 0.7.3 retired the clock-closure refusal (drivers compare with clock_at_step's tolerance).
+    anchor = dt_admission.experimental_dt_anchor(
+        0.1, cumulus_scheme=None, minimum_dc_edge_m=10_000.0
+    )
+    assert anchor.experimental
 
 
 def test_a_held_cadence_that_is_not_whole_steps_is_refused_in_the_lane():
@@ -214,7 +223,7 @@ def test_the_config_admits_a_sub_anchor_timestep_on_its_cadences():
 
 def test_a_scope_cannot_hold_a_timestep_the_lane_refuses_and_does_not_nest():
     with pytest.raises(DtAdmissionError):
-        dt_admission.experimental_lane(0.5, minimum_dc_edge_m=MIN_DC_50M)
+        dt_admission.experimental_lane(2.0, minimum_dc_edge_m=MIN_DC_50M)  # 1.2.4 merge: acoustic, not advective
     with pytest.raises(DtAdmissionError):
         dt_admission.experimental_lane(10.0, minimum_dc_edge_m=1.0e6)
     # The scope is checked for the run's OWN cadence, not a default one.
@@ -273,9 +282,10 @@ def test_the_search_reaches_meshes_finer_than_the_old_divisor_cutoff():
     """Below ~35 m the Courant floor's count passes 2400; the search follows it."""
 
     result = dt_admission.largest_courant_divisor_dt(TAIL * 25.0)
-    assert result["largest_admissible_dt_seconds"] == 0.125
+    # 1.2.4 merge: the advective half no longer limits; the acoustic bound gives 0.192 s (was 0.125 s).
+    assert result["largest_admissible_dt_seconds"] == 0.192
     dt_admission.experimental_dt_anchor(
-        0.125, cumulus_scheme=None, minimum_dc_edge_m=TAIL * 25.0
+        0.192, cumulus_scheme=None, minimum_dc_edge_m=TAIL * 25.0
     )
     # On the registered graded rows' edges the search answers an exact
     # divisor under the bind's stability limit (the retired 0.9 x 125 m/s
@@ -290,12 +300,12 @@ def test_the_search_reaches_meshes_finer_than_the_old_divisor_cutoff():
 def test_the_courant_refusal_prints_a_sub_second_recommendation():
     authority = edge_length_authority(np.array([MIN_DC_50M, 60.0]))
     with pytest.raises(TimestepAdmissionError) as caught:
-        admit_timestep(0.5, authority)
+        admit_timestep(2.0, authority)  # 1.2.4 merge: 0.5 s only warns now (advective); 2 s fails acoustic
     # 0.3937 s maximum: rounded down at its second significant figure.
     assert "dt <= 0.39 s" in str(caught.value)
     coarse = edge_length_authority(np.array([869.25, 900.0]))
     with pytest.raises(TimestepAdmissionError) as caught:
-        admit_timestep(20.0, coarse)
+        admit_timestep(30.0, coarse)  # 1.2.4 merge: 20 s only warns now (advective)
     assert "dt <= 8.0 s" in str(caught.value)
 
 
@@ -623,9 +633,9 @@ def test_bind_publishes_its_decision_only_through_the_success_helper(monkeypatch
 
 
 def test_bind_refuses_a_courant_failure_even_with_the_flag(tmp_path, monkeypatch):
-    binding = _binding_module(monkeypatch, dt=0.5, minimum=MIN_DC_50M, nominal=50.0)
-    with pytest.raises(binding.MeshBindingMismatch) as caught:
-        _bind(binding, tmp_path, experimental_dt=True, dt_seconds=0.5, radiation_seconds=600.0)
+    binding = _binding_module(monkeypatch, dt=2.0, minimum=MIN_DC_50M, nominal=50.0)
+    with pytest.raises(binding.MeshBindingMismatch) as caught:  # 1.2.4 merge: 2 s (acoustic); 0.5 s only warns
+        _bind(binding, tmp_path, experimental_dt=True, dt_seconds=2.0, radiation_seconds=600.0)
     assert "unstable mesh/timestep combination" in str(caught.value)
 
 

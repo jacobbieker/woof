@@ -364,6 +364,9 @@ def test_the_fused_restoration_writes_the_bytes_the_fills_wrote(
 
     monkeypatch.setenv("GPUWM_FWD_SPEED", str(int(forward_speed)))
     monkeypatch.setenv("WOOF_HEX_INLINE_SCRUB", str(int(inline)))
+    # 1.2.4 merge: the fork's by-value scrub (WOOF_HEX_SCRUB_WORDS, default on) uploads no device table; the upstream
+    # table_uploads counts below are for the device-table launch, so pin that path.
+    monkeypatch.setenv("WOOF_HEX_SCRUB_WORDS", "0")
     monkeypatch.setattr(numerics, "is_strict", lambda: strict)
     kernels = SolveRegionKernels.for_cache(_kernel_cache())
     rng = np.random.default_rng(11)
