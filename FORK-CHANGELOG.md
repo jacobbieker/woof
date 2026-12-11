@@ -17,7 +17,8 @@ releases and is kept as upstream wrote it.
   including boundary edges; `woof hex ocean verify`). One v8.4.2 quirk is kept in exact mode and
   corrected by default: `woof_del4_tensor_viscosity` (v8.4.2 adds the del4 tensor coefficient, m^4/s,
   into the diagnostic viscosity at every level). The tensor refusals are removed and the four options
-  are G in the registry inventory. The oracle build cuts the operators' hmix routines verbatim out of
+  are G in the registry inventory. The integrators refuse a tensor form by name when the mesh pool lacks
+  `edgeNormalVectors`/`edgeTangentVectors` (v8.4.2's `mpas_initialize_vectors` is not ported). The oracle build cuts the operators' hmix routines verbatim out of
   `src/operators/` in place of their stand-ins; every existing MPAS-Ocean fixture regenerates byte for byte.
 - MPAS-Ocean tracer packages, ohlmann00 short wave, tanh vertical mixing and debug tracers (plan item C3).
   `ocn_tend_tracer` (`woof/hex/mpas_ocean/tend_tracer_v842.py`, `.cu`) now runs the surface restoring

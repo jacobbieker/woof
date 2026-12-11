@@ -662,7 +662,9 @@ Notes on the 1.1.7 sync:
     ideal age, TTD), ohlmann00 short-wave absorption, the tanh vertical
     mixing coefficients and the debug tracers' implicit mixing (the
     integrators still refuse the debug tracers), the del2 and del4
-    tensor horizontal momentum mixing (`mpas_tensor_operations`),
+    tensor horizontal momentum mixing (`mpas_tensor_operations`; the
+    integrators need the mesh's edge normal and tangent vectors in the
+    pool),
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
     lock_exchange and overflow setups,
