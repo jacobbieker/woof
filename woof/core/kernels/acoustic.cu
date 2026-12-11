@@ -2792,6 +2792,7 @@ void advance_mu_th_msf_fast(
     real* __restrict__ mu_pp,
     real* __restrict__ mu_pp_old,
     const real* __restrict__ rmu_t,
+    const real* __restrict__ rmu_relax, int mu_relax,   // fork: WRF 4.8.1 MU_RELAX_TEND, as advance_mu_th_msf
     real* __restrict__ mudf, int write_mudf,
     const real* __restrict__ thp,
     const real* __restrict__ thb,
@@ -2900,6 +2901,7 @@ void advance_mu_th_msf_fast(
 
     real rmu = rmu_t[c];
     real mass_tendency = arn_add(arn_add(dmdt_pp, dmdt_rf), rmu);
+    if (mu_relax) mass_tendency = arn_add(mass_tendency, mu_relax == 1 ? rmu_relax[c] : (real)0);
     if (write_mudf) mudf[c] = mass_tendency;
     mu_pp[c] = arn_add(mupp_cur, arn_mul(dtau, mass_tendency));
 

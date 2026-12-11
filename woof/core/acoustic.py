@@ -753,7 +753,9 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
             and joined_column is None and exact_frame_kernel is None
             and not (radiative_x or radiative_y)):
         rf_cache = state.scratch((ny, nx), "acoustic_dmdt_rf_cache")
-        head, tail = mu_args[:28], mu_args[28:]
+        # The ten trailing scalars (rdx .. spec_zone) follow the cache pair; the
+        # fork's (rmu_relax, mu_relax) pair sits in the head, as the _fast kernel takes it.
+        head, tail = mu_args[:-10], mu_args[-10:]
         fast_grid = ((ny * nx + _FAST_COLUMN_THREADS - 1) // _FAST_COLUMN_THREADS,)
         fast_block = (_FAST_COLUMN_THREADS,)
         fast_mu = (get_kernel("acoustic", "advance_mu_th_msf_fast"),

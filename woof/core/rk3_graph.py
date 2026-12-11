@@ -911,6 +911,7 @@ def _do_install_hooks() -> None:
             uv_kern = _get_dtptr_kernel("acoustic", "advance_uv")
             uv_first_call, uv_later_call = uv_first, uv_later
 
+        from woof.ingest.lateral_bc import mu_relax_kernel_args as _lbc_mu_relax_args
         # Fast acoustic opt-in vs stock column kernels (both using exact package kernels!)
         use_fast_ac = bool(dycore_fast.acoustic_enabled() and state.has_msf)
         wphi_defs = ac_mod.wphi_module_defines(nz)
@@ -923,6 +924,7 @@ def _do_install_hooks() -> None:
             mu_head = (
                 state.u_pp, state.v_pp, state.u, state.v,
                 state.mup, state.mu_pp, mu_old, state.rmu_t,
+                *_lbc_mu_relax_args(state, cfg),  # fork: (rmu_relax, mu_relax), as acoustic.py passes them
                 mudf_arg, write_mudf,
                 state.thp, state.thb, state.th_pp, th_old, state.rth_t,
                 state.ww_pp, state.p_pp, state.p_pp_old,
@@ -946,6 +948,7 @@ def _do_install_hooks() -> None:
             mu_args = (
                 state.u_pp, state.v_pp, state.u, state.v,
                 state.mup, state.mu_pp, mu_old, state.rmu_t,
+                *_lbc_mu_relax_args(state, cfg),  # fork: (rmu_relax, mu_relax), as acoustic.py passes them
                 mudf_arg, write_mudf,
                 state.thp, state.thb, state.th_pp, th_old, state.rth_t,
                 state.ww_pp, state.p_pp, state.p_pp_old,
