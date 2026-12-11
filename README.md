@@ -1362,7 +1362,7 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,

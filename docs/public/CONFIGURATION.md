@@ -845,7 +845,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'`,
   `woof_del4_tensor_viscosity = 'corrected'`,
   `woof_land_ice_hj_transfer_velocity = 'friction_velocity'` and
-  `woof_land_ice_hj99_advdiff = 'run'`.
+  `woof_land_ice_hj99_advdiff = 'run'`; the E3SM v3.2.0 ocean lane's
+  `woof_e3sm_framework_constants = 'r8'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -904,6 +905,13 @@ Registry does not declare and dereferences the null pointer. In exact mode
 (`'refuse'`) the option is refused by name; the run needs the ice's
 `landIceSurfaceTemperature`. A non-positive interface salinity stops the
 run, as v8.4.2's `MPAS_LOG_CRIT` does.
+
+The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, its step not yet
+ported) carries `woof_e3sm_framework_constants`, `'r8'` in correct mode:
+the framework constants `gravity`, `pii`, `omega` and `rv` take their
+literals at double precision. E3SM's `mpas_constants.F` writes them without
+a kind suffix, so gfortran reads binary32 words and widens them (`gravity`
+is 9.806159973144531; `'e3sm'`, exact mode). v8.4.2 spells them `_RKIND`.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that
