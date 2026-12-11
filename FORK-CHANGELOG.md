@@ -17,6 +17,14 @@ releases and is kept as upstream wrote it.
   error that the h^2 truncation cancels at one size is no longer reported as clean there. A pair with no
   size to read now reports `None` (unknown), not a number. Verdicts still come from `taylor_test`.
   `tools/ad_tempo_gfs/fd_noise.py` is a rounding-floor study, not a gate, and is unchanged.
+- Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
+  completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
+  `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus
+  `LEVMEAN_WINDOW_S`. Time-weighted float32 running mean in the dycore epilogue, reset after each history
+  write, restarted on resume (the hub-height window's rules). One inline kernel (`--fmad=false`), word-exact
+  against its NumPy mirror on CUDA, on Metal through the facade. Kept by `full`, `severe` and `energy`;
+  refused with `minimal`, `windfarm`, `balloon`, a between-hours subset that drops it, streamed domains,
+  member capture and relocation. Named in the Icechunk names table (`woof/core/level_wind_diag.py`).
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with

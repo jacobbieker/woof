@@ -47,6 +47,7 @@ from woof.explain import warn
 from woof.io.wrf_output_schema import (HISTORY_FIELDS_BY_NETCDF_NAME,
                                         HUB_SCALAR_OUTPUT_FIELDS,
                                         HUB_WIND_OUTPUT_FIELDS,
+                                        LEVEL_WIND_MEAN_OUTPUT_FIELDS,
                                         REGISTRY_VAR_META,
                                         WINDFARM_POWER_OUTPUT_FIELDS)
 
@@ -200,6 +201,9 @@ _SEVERE_EXTRA_FIELDS: frozenset[str] = frozenset({
     # The radiation cloud fraction the GRIB2 post's cloud cover, base,
     # top and ceiling are drawn from.
     "CLDFRA",
+    # Per-level interval-mean wind (woof/core/level_wind_diag.py): volumes
+    # like U/V/W, present only when [output] level_wind_mean asks.
+    *LEVEL_WIND_MEAN_OUTPUT_FIELDS,
 })
 
 #: The ``energy`` preset's science: what a forecast along power lines,
@@ -252,6 +256,10 @@ _ENERGY_FIELDS: frozenset[str] = frozenset({
     # History-interval wind extremes (nwp_diagnostics = 1): the peak 10 m
     # wind and its direction, and the column updraft/downdraft extremes.
     "WSPD10MAX", "U10MAX", "V10MAX", "W_UP_MAX", "W_DN_MAX",
+    # Per-level interval-mean wind (woof/core/level_wind_diag.py), when
+    # [output] level_wind_mean asks: the column the interval's mean
+    # resource and shear are read from.
+    *LEVEL_WIND_MEAN_OUTPUT_FIELDS,
 })
 
 #: The ``windfarm`` preset: ONLY 2-D planes -- what every wind-farm
@@ -492,7 +500,8 @@ PRODUCT_COUNT_BASIS = (
 #: The keys ``[output]`` accepts.  The four ``hub_*`` keys configure the
 #: in-model hub-height wind diagnostic (:class:`HubWindRequest`);
 #: ``windfarm_turbines`` the wind-farm power diagnostic
-#: (:class:`WindfarmPowerRequest`).
+#: (:class:`WindfarmPowerRequest`); ``level_wind_mean`` the per-level
+#: interval-mean wind (:mod:`woof.core.level_wind_diag`).
 #: ``async_checkpoints`` is the run's checkpoint-writer switch
 #: (:mod:`woof.io.async_checkpoint`); it is tree-wide only.
 #: ``history_queue_depth`` is how many history frames each domain's writer
@@ -506,7 +515,7 @@ PRODUCT_COUNT_BASIS = (
 OUTPUT_KEYS: frozenset[str] = frozenset(
     {"formats", "icechunk_store", "preset", "history_vars", "history_drop",
      "hub_wind", "hub_heights_m", "hub_sample_interval_s", "hub_sites",
-     "windfarm_turbines", "solar_sites",
+     "windfarm_turbines", "solar_sites", "level_wind_mean",
      "async_checkpoints", "history_queue_depth",
      "icechunk_delete_after_commit", "icechunk_domains",
      "full_history_interval_s", "between_preset", "between_history_add"})
@@ -726,6 +735,9 @@ def output_key_rows(*, tree_wide: bool = True):
                "CSV of PV systems (name, lat, lon, dc_kw, ...; "
                "woof.solarfarm.system.read_sites) whose irradiance is sampled "
                "every step and converted to PV power (non-WRF)."),
+        KeyRow("level_wind_mean", "boolean", False,
+               "true writes U/V/W/WSPD_LEVMEAN: time means over each "
+               "history interval on every mass level, folded every step."),
         KeyRow("async_checkpoints", "boolean", True,
                "Write checkpoints in the background from a pinned snapshot "
                "(default); false writes them synchronously.  Tree-wide; "
@@ -826,6 +838,23 @@ def parse_hub_wind(table, *, source: str = "<config>", base_dir=None
     return HubWindRequest(heights_m=tuple(float(h) for h in heights),
                           sample_interval_s=interval, sites=sites,
                           sites_source=origin)
+
+class LevelWindConfigError(ValueError):
+    """An ``[output] level_wind_mean`` value the diagnostic cannot honour."""
+
+
+def parse_level_wind_mean(table, *, source: str = "<config>") -> bool:
+    """``[output] level_wind_mean`` of one table: ``True`` on, else off.
+
+    Off unless asked; anything but a TOML boolean is refused by name.
+    """
+    value = table.get("level_wind_mean", False)
+    if not isinstance(value, bool):
+        raise LevelWindConfigError(
+            f"[output] level_wind_mean of {source} must be true or false, "
+            f"got {value!r}.")
+    return value
+
 
 class WindfarmConfigError(ValueError):
     """An ``[output] windfarm_turbines`` value the diagnostic cannot honour."""
@@ -1091,6 +1120,11 @@ class HistorySelection:
     #: (the default); ``hub_wind``'s law (output only, popped from every
     #: identity and public-document walk when ``None``).
     solar_sites: SolarSitesRequest | None = None
+    #: ``[output] level_wind_mean``: per-level interval means of U, V, W and
+    #: the horizontal speed (:mod:`woof.core.level_wind_diag`).  ``hub_wind``'s
+    #: law (output only); every identity and public-document walk pops it
+    #: when ``False``, so a block that does not ask keeps its bytes.
+    level_wind_mean: bool = False
 
     #: ``[output] async_checkpoints`` as written, or ``None`` (unset: the
     #: asynchronous default).  DELIBERATELY NOT A FIELD: it chooses how a
@@ -1233,6 +1267,31 @@ class HistorySelection:
                 "would run every step and its frame fields would all be "
                 "dropped.  Keep at least one of them, or delete "
                 "windfarm_turbines.")
+        level_volumes = LEVEL_WIND_MEAN_OUTPUT_FIELDS[1:]
+        if self.level_wind_mean and not any(
+                self.keeps(name) for name in level_volumes):
+            raise LevelWindConfigError(
+                f"[output] of {self.source} sets level_wind_mean = true but "
+                f"its selection keeps none of {list(level_volumes)}: the "
+                "diagnostic would run every step and publish nothing.  The "
+                "full, severe and energy presets keep them; minimal, "
+                "windfarm and balloon carry no such volume.  Name them in "
+                "history_vars, use one of those presets, or delete the key.")
+        if self.level_wind_mean and self.full_history_interval_s:
+            between = _between_selection(self.between_preset,
+                                         self.between_history_add,
+                                         self.source)
+            if not any(between.keeps(name) for name in level_volumes):
+                raise LevelWindConfigError(
+                    f"[output] of {self.source} sets level_wind_mean = true "
+                    "with full_history_interval_s, and the between-hours "
+                    f"subset ({self.between_preset!r} plus "
+                    "between_history_add) keeps none of "
+                    f"{list(level_volumes)}.  The window restarts at EVERY "
+                    "frame, so the full frames' means would cover only the "
+                    "last sub-interval and every other interval would be "
+                    "dropped.  Add them (and LEVMEAN_WINDOW_S) to "
+                    "between_history_add, or unset full_history_interval_s.")
         if (self.preset == "windfarm" and not self.history_vars
                 and self.hub_wind is None):
             raise HubWindConfigError(
@@ -1347,6 +1406,7 @@ class HistorySelection:
                                                 base_dir=base_dir),
             solar_sites=parse_solar_sites(table, source=source,
                                           base_dir=base_dir),
+            level_wind_mean=parse_level_wind_mean(table, source=source),
         )
         if async_checkpoints is not None:
             object.__setattr__(selection, "async_checkpoints",
@@ -1469,6 +1529,8 @@ class HistorySelection:
             parts.append(self.windfarm_power.spelling())
         if self.solar_sites is not None:
             parts.append(self.solar_sites.spelling())
+        if self.level_wind_mean:
+            parts.append("level_wind_mean")
         return " ".join(parts)
 
     def product_cost(self) -> tuple[int, int, bool]:
@@ -1726,6 +1788,7 @@ __all__ = [
     "DEFAULT_HUB_SAMPLE_INTERVAL_S",
     "HistorySelection",
     "HubWindConfigError",
+    "LevelWindConfigError",
     "HubWindRequest",
     "OUTPUT_KEYS", "DOMAIN_OUTPUT_KEYS",
     "PRODUCT_HISTORY_INPUTS",
@@ -1741,6 +1804,7 @@ __all__ = [
     "STATIC_FRAME_ATTR",
     "lost_products",
     "parse_hub_wind",
+    "parse_level_wind_mean",
     "parse_windfarm_power",
     "parse_solar_sites",
     "resolve",
