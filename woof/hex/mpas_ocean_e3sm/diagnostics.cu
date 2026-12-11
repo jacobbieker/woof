@@ -192,7 +192,7 @@ extern "C" __global__ void ocn_diag_divergence_vertical_e3sm(
         }
         divergence[iCell * nl + k - 1] = div;
         kineticEnergyCell[iCell * nl + k - 1] = ke;
-        if (k <= kmax) {
+        if (k >= kmin && k <= kmax) {
             w[k - 1] = S(w[k], divHu);
             wt[k - 1] = S(wt[k], divHuT);
         }

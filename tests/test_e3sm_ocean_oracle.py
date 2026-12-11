@@ -209,12 +209,21 @@ def test_unported_options_are_refused_by_name():
                   split_step.AVERAGE_NOT_CARRIED):
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
     flips += [("config_time_integrator", "split_explicit_ab2"), ("config_vert_advection_method", "remap"),
-              ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2)]
+              ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
+              ("config_btr_solve_SSH2", True), ("config_use_freq_filtered_thickness", True)]
     for knob, value in flips:
         with pytest.raises(ConfigurationRefusal, match=knob):
             split_step.check_config({**case["config"], knob: value})
     assert tracer_advection.orders({"config_horiz_tracer_adv_order": 4, "config_vert_tracer_adv_flux_order": 4}) \
         == (0.0, 4)
+
+
+def test_a_sphere_without_glibc_trig_is_refused(monkeypatch):
+    from woof.hex.mpas_ice import rkind
+    case = oo.cases("r8")[0]
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="on_a_sphere"):
+        split_step.check_config({**case["config"], "mesh:on_a_sphere": True})
 
 
 def test_columns_below_the_top_are_refused():

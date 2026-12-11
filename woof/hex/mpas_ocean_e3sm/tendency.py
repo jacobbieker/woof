@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
 
@@ -84,7 +85,8 @@ def _cut(pool: dict, sizes: dict) -> dict:
 
 
 def _tend_configs(configs: dict) -> dict:
-    out = {k: configs[k] for k in forcing_v842.DEFAULT_CONFIGS if k in configs}
+    out = {k: configs[k] for k in (*forcing_v842.DEFAULT_CONFIGS, *forcing_v842.WOOF_OPT_INS,
+                                   quirk_corrections.UMBRELLA, quirk_corrections.MODE_KEY) if k in configs}
     out["config_density0"] = constants.OCEAN["rho_sw"]
     for knob in _V842_ONLY_OFF:
         out[knob] = False
