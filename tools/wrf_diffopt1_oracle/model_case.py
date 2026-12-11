@@ -8,7 +8,8 @@ def configuration(km=4,diff=1,mix=False,boundary=False,moist=False):
     knobs=dict(nx=12,ny=9,nz=6,dx=800.,dy=1400.,ztop=3000.,dt=.5,
                run_seconds=30.,km_opt=km,bl_pbl_physics=0,isfflx=0,
                moist=moist,open_x=boundary,open_y=boundary,
-               diff_6th_opt=2,diff_6th_factor=.12)
+               diff_6th_opt=2,diff_6th_factor=.12,
+               diff_6th_rate_per_second=False)
     declared={f.name for f in fields(RunConfig)}
     if "diff_opt" in declared:knobs.update(diff_opt=diff,mix_full_fields=mix)
     return RunConfig(**knobs)
