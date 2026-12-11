@@ -145,16 +145,37 @@ into :func:`woof.core.model.execute_experiment` through its ``steppers``
 mapping and the node coupler protocol (:class:`PartialNestCoupler`,
 :func:`woof.core.model.partial_nest_steppers`).
 
+LES mixing (an urban LES leaf)
+-----------------------------
+km_opt 2 (1.5-order TKE) and 3 (3-D Smagorinsky) with diff_opt 2 and no PBL
+scheme (:func:`les_mixing`) run on the child with the dycore's own mixing
+package.  Their vertical fluxes close on a lid at the interface: the child's
+top is its model top, and the package applies WRF's model-top conditions
+there (zero stress and heat flux, TKE's wall dissipation constant at the top
+level).  The lid is wrong only by the parent's own mixing across the
+interface, which is negligible when the interface sits well above the
+boundary layer (the intended use: a 10 m leaf with its interface at 2-3 km
+and the buildings and boundary layer far below); the top zone relaxes u, v,
+theta, w and phi to the parent besides.  TKE stays the child's own: WRF
+gives ``tke`` no boundary or nest-interpolation flags (Registry.EM_COMMON
+``state real tke ... r``), so a full-depth WRF nest is not forced with it
+either, and its advection sees the interface as a lid, as the scalar
+kernels see any model top.  Obstacles (``obstacle_opt``) build their faces
+from the child's truncated levels; a building that reaches the top zone is
+refused by name (:func:`refuse_obstacles_in_top_zone`).
+
 Scope (refused by name in :func:`woof.core.partial_nest.validate_partial_nest`
-and :func:`refuse_child`): the default arithmetic build; no km_opt mixing on
-the child (the sixth-order horizontal filter is carried, and so is km_opt = 4
-with diff_opt = 1, WRF's real-data horizontal Smagorinsky: its fluxes run
+and :func:`refuse_child`): the default arithmetic build; km_opt mixing on
+the child only as the LES closures above, or as km_opt = 4 with
+diff_opt = 1, WRF's real-data horizontal Smagorinsky (its fluxes run
 along coordinate surfaces, none through the top; only its deformation's
 terrain-slope term at the top half level, inside the top zone, takes the
-lid's one-sided w-corner wind); no damp_opt=3 on
+lid's one-sided w-corner wind), the sixth-order horizontal filter always;
+no damp_opt=3 on
 the child (the parent keeps it when its layer lies above the interface,
-:func:`woof.core.partial_nest.child_damp_opt`); no emdiv; no IEVA; no TKE or
-chemistry scalars on the child; a periodic or specified parent.
+:func:`woof.core.partial_nest.child_damp_opt`); no emdiv; no IEVA; no
+chemistry or PBL scalars on the child (TKE only under km_opt 2); a periodic
+or specified parent.
 
 Map factors
 -----------
@@ -233,6 +254,50 @@ def moist_species(cfg: RunConfig) -> tuple[str, ...]:
     return tuple(k for k in nest_field_kinds(cfg) if k not in _FRAME_KINDS)
 
 
+def les_mixing(cfg: RunConfig) -> bool:
+    """Whether ``cfg`` is an LES closure the band carries: km_opt 2 (1.5-order
+    TKE) or 3 (3-D Smagorinsky), diff_opt 2 (full 3-D stress), no PBL scheme
+    (module docstring, "LES mixing")."""
+    return (int(getattr(cfg, "km_opt", 0)) in (2, 3)
+            and int(getattr(cfg, "diff_opt", 2)) == 2
+            and int(getattr(cfg, "bl_pbl_physics", 0)) == 0)
+
+
+def refuse_obstacles_in_top_zone(child: DomainState, cfg: RunConfig,
+                                 band: PartialNestBand) -> None:
+    """Refuse buildings that reach the band's top zone.
+
+    ``obstacle_opt`` builds its faces from the child's own (truncated)
+    levels, so a band carries them unchanged below its top zone.  A face in
+    the zone would fight the relaxation toward the parent, so any obstacle
+    face on the zone's levels (the interface down to ``strip_width`` levels
+    below it) is refused by name.
+    """
+    if not int(getattr(cfg, "obstacle_opt", 0) or 0):
+        return
+    from woof.core import obstacles
+    faces = getattr(child, "_obstacles", False)
+    if faces is False:
+        faces = obstacles.attach(child, cfg)
+    if faces is None:
+        return
+    nz, ny, nx = child.p.shape
+    nu, nv, _ = faces.counts
+    idx = np.asarray(_xp().asnumpy(faces.face), dtype=np.int64)
+    k_max = max(
+        int(idx[:nu].max() // (ny * (nx + 1))) if nu else -1,
+        int(idx[nu:nu + nv].max() // ((ny + 1) * nx)) if nv else -1,
+        int(idx[nu + nv:].max() // (ny * nx)) if idx.size > nu + nv else -1)
+    floor = nz - int(band.strip_width)
+    if k_max >= floor:
+        raise PartialNestRefused(
+            f"obstacles reach level {k_max} of the partial child, inside its "
+            f"top zone (levels {floor}..{nz}: the interface's "
+            f"{band.spec_levels} specified + {band.relax_levels} relaxation "
+            "levels and one more): raise the interface (k_top) or narrow "
+            "the zone")
+
+
 def refuse_child(cfg: RunConfig, state: DomainState) -> None:
     """What the running child does not carry (beyond the band's D0 rules)."""
     from woof.config import constant_k_mixing_active, wrf_mixing_package_active
@@ -243,17 +308,23 @@ def refuse_child(cfg: RunConfig, state: DomainState) -> None:
     if cfg.damp_opt == 3:
         raise PartialNestRefused("damp_opt=3 on the partial child")
     horizontal_only = int(cfg.km_opt) == 4 and int(getattr(cfg, "diff_opt", 2)) == 1
+    les = les_mixing(cfg)
     if ((wrf_mixing_package_active(cfg) or constant_k_mixing_active(cfg))
-            and not horizontal_only):
+            and not (horizontal_only or les)):
         raise PartialNestRefused(
             "km_opt mixing on the partial child is not carried through its top "
             "(its vertical fluxes close on a lid); the horizontal sixth-order "
-            "filter (diff_6th_opt) is, and so is km_opt = 4 with diff_opt = 1 "
+            "filter (diff_6th_opt) is, and so are km_opt = 4 with diff_opt = 1 "
             "(2-D Smagorinsky diffusing along coordinate surfaces, no flux "
-            "through the top)")
+            "through the top) and the LES closures km_opt = 2 (TKE) or 3 "
+            "(3-D Smagorinsky) with diff_opt = 2 and no PBL scheme, whose "
+            "lid at the interface is WRF's model-top lid (module docstring, "
+            "'LES mixing')")
     if int(getattr(cfg, "zadvect_implicit", 0) or 0):
         raise PartialNestRefused("IEVA (zadvect_implicit) on the partial child")
     for name in ("tke", "qke_adv", "chem"):
+        if name == "tke" and les and int(cfg.km_opt) == 2:
+            continue
         if getattr(state, name, None) is not None:
             raise PartialNestRefused(
                 f"{name} on the partial child: only the moist scalars cross its "
@@ -311,6 +382,7 @@ class PartialNest:
                                      f"interface is level {k}")
         if (ccfg.ny, ccfg.nx) != (band.ny, band.nx):
             raise PartialNestRefused("child extent differs from the band's")
+        refuse_obstacles_in_top_zone(child, ccfg, band)
         r = int(band.parent_grid_ratio)
         if abs(ccfg.dx * r - pcfg.dx) > 1e-6 * pcfg.dx:
             raise PartialNestRefused("child dx times the ratio is not the parent's dx")
@@ -868,11 +940,12 @@ def child_config(pcfg: RunConfig, band: PartialNestBand, **overrides) -> RunConf
 
 
 def chain_experiment(root_cfg: RunConfig, bands_and_cfgs, *, run_seconds: float,
-                     time_step: int):
+                     time_step: int, time_step_fract=(0, 1)):
     """The minimal :class:`woof.experiment.ExperimentConfig` whose schedule
     the clock walks: the root and one domain per ``(band, ccfg)``, each the
     previous one's child (the children's levels do not enter the
-    schedule)."""
+    schedule).  ``time_step_fract`` is WRF's ``(time_step_fract_num,
+    time_step_fract_den)`` of the root step (a sub-second LES root)."""
     from datetime import datetime
     from woof.experiment import DomainConfig, ExperimentConfig, VerticalConfig
     root_run = dataclasses.replace(root_cfg, run_seconds=run_seconds, grid_id=1,
@@ -881,7 +954,9 @@ def chain_experiment(root_cfg: RunConfig, bands_and_cfgs, *, run_seconds: float,
     domains = [DomainConfig(grid_id=1, parent_id=0, i_parent_start=1, j_parent_start=1,
                             parent_grid_ratio=1, parent_time_step_ratio=1,
                             history_interval_s=run_seconds, run=root_run,
-                            time_step=int(time_step))]
+                            time_step=int(time_step),
+                            time_step_fract_num=int(time_step_fract[0]),
+                            time_step_fract_den=int(time_step_fract[1]))]
     for n, (band, ccfg) in enumerate(bands_and_cfgs):
         child_run = dataclasses.replace(ccfg, run_seconds=run_seconds, grid_id=n + 2,
                                         output_interval_s=run_seconds,
@@ -908,7 +983,8 @@ def two_domain_experiment(pcfg: RunConfig, ccfg: RunConfig, band: PartialNestBan
 
 
 def run(nests, *, run_seconds: float, time_step: int,
-        on_parent_step=None, on_child_step=None, root_step=None):
+        on_parent_step=None, on_child_step=None, root_step=None,
+        time_step_fract=(0, 1)):
     """Drive a root and its partial chain (one :class:`PartialNest` or a
     coarse-to-fine sequence, each band the next one's parent) through
     :func:`woof.core.clock.execute_schedule`: a parent first, its child
@@ -925,7 +1001,8 @@ def run(nests, *, run_seconds: float, time_step: int,
             raise PartialNestRefused("a chain's band n must be band n-1's child")
     root = nests[0]
     exp = chain_experiment(root.pcfg, [(n.band, n.ccfg) for n in nests],
-                           run_seconds=run_seconds, time_step=time_step)
+                           run_seconds=run_seconds, time_step=time_step,
+                           time_step_fract=time_step_fract)
     schedule = build_schedule(exp)
     step_root = dycore.step if root_step is None else root_step
 
