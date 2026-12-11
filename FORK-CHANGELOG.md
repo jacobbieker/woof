@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- No float64 atomic add on either backend in the GFS v17 radiation adjoint's binary64 sweep or in the LTS interface
+  receipt sums; both now add in one fixed order, the same on CUDA and Metal. `gad_sweep`
+  (`gfs_rad_rev.cuh`) keeps each leaf term in its tape node and counts it per input with an int atomic.
+  An integer scan, a scatter and one thread per input then add the terms into the adjoint in key order:
+  thread ascending, node descending, a's parent before b's. That is one thread sweeping the threads in
+  turn, so on CUDA a gradient's bytes now repeat run to run. The multi-card LTS guard and cap kernels
+  (`lts_guard_keep`, `lts_cap_keep`) and the one-card interface kernels write per-element sums. These are
+  folded on the card in chunks of 1,024 in index order, then chunk by chunk (`lts_fold_chunks`,
+  `lts_fold_tracers`); Metal's host fold and CUDA's float64 atomics are gone. The multi-card counts use
+  the 32-bit carry count that Metal already used for one card. The named Metal refusal of the AD twin
+  (`atomicAdd(f64)` in `gad_sweep`) is removed. Its gradient tests stay held on Metal until a Metal gate
+  passes. The binary32 twin's `gad_f32_sweep` still adds with float atomics.
 - Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
   completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
   `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus
