@@ -386,12 +386,6 @@ def test_4dvar_l1_radiances_with_jcdfi_against_wrfda(tmp_path, version):
     assert worst <= L1_VARBC_ATOL, worst
 
 
-#: VarBC after each outer loop on the two-loop L1 lane, against VARBC.out_01 and VARBC.out
-#: (4D.6.R-c).  woof runs its own trajectory (the L1 gate's), so the coefficients follow it,
-#: not WRFDA's words: the measured values are in the plan (4D.6.R-c).
-L1_X2_VARBC_ATOL = 0.05
-
-
 @pytest.mark.parametrize("version", ["4.8.1", "4.7.1"])
 def test_4dvar_l1_radiances_two_outer_loops_against_wrfda(tmp_path, version):
     """4D-Var with the scene's radiances and VarBC over two outer loops (WRFDA's
@@ -400,7 +394,8 @@ def test_4dvar_l1_radiances_two_outer_loops_against_wrfda(tmp_path, version):
     the iteration count to L1's tolerances, the increments after each loop
     (``wrfvar_output_01``, ``wrfvar_output``), and the coefficients after each loop
     (``VARBC.out_01``, ``VARBC.out``): ``pred_use`` equal, ``param`` to
-    :data:`L1_X2_VARBC_ATOL`."""
+    :data:`L1_VARBC_ATOL` (measured: 8.4e-4 and 6.4e-4 at 4.8.1, 9.3e-4 and 1.0e-3 at
+    4.7.1)."""
     import json
     import subprocess
     import sys
@@ -458,4 +453,4 @@ def test_4dvar_l1_radiances_two_outer_loops_against_wrfda(tmp_path, version):
         for k in ("U", "V", "T", "QVAPOR", "MU", "PH"):
             assert fields[k]["corr"] > L1_INC_CORR, (name, k, fields[k])
             assert abs(fields[k]["rms_ratio"] - 1.0) < 0.01, (name, k, fields[k])
-    assert max(worst) <= L1_X2_VARBC_ATOL, worst
+    assert max(worst) <= L1_VARBC_ATOL, worst
