@@ -19,7 +19,15 @@ macros), so the comparison is word for word:
 * ``woof_rayleigh_bottom_friction = 'corrected'``: the bottom friction takes
   ``config_Rayleigh_bottom_damping_coeff`` and runs whenever
   ``config_Rayleigh_bottom_friction`` is on (v8.4.2 takes the interior
-  coefficient, and only with the interior friction on).
+  coefficient, and only with the interior friction on);
+* ``woof_land_ice_hj_transfer_velocity = 'friction_velocity'``: the Holland
+  and Jenkins transfer velocities are u*/(Gamma_turb + Gamma_mole) (v8.4.2
+  drops u*, so a dimensionless coefficient stands for a velocity);
+* ``woof_land_ice_hj99_advdiff = 'run'``: the Holland and Jenkins
+  advection-diffusion fluxes run (v8.4.2 dereferences null scratch fields;
+  exact mode refuses them). Their arithmetic is graded word for word against
+  the verbatim routines in test_mpas_ocean_land_ice_parity.py; here they are
+  checked against the physics they solve.
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -39,7 +47,8 @@ from conftest import requires_gpu
 from woof.hex.errors import ConfigurationRefusal
 
 GPU_TESTS = ["test_isomip_freezing_point_at_the_boundary_layer_salinity", "test_dry_edges_skipped_on_request",
-             "test_rayleigh_bottom_friction_corrected"]
+             "test_rayleigh_bottom_friction_corrected", "test_holland_jenkins_transfer_velocity_has_its_friction_velocity",
+             "test_hj99_advection_diffusion_fluxes_solve_the_interface"]
 
 
 # ------------------------------------------------------------ ISOMIP freezing point
@@ -120,6 +129,113 @@ def test_isomip_opt_in_values_are_named():
         li.check_config(dict(configs, woof_land_ice_isomip_freezing_salinity="boundary_layer_salinity"))
         with pytest.raises(ConfigurationRefusal, match="woof_land_ice_isomip_freezing_salinity"):
             li.check_config(dict(configs, woof_land_ice_isomip_freezing_salinity="boundary_layer_salnity"))
+
+
+# ------------------------------------------------------------ Holland and Jenkins (1999)
+
+def _hj_transfer_run(value):
+    from woof.verify import mpas_ocean_land_ice_diagnostics_oracle as do
+    case = next(c for c in do.cases("r8") if c["name"] == "standalone_hollandjenkins_neighbours")
+    config = dict(case["config"], config_physics_mode="exact")
+    if value is not None:
+        config["woof_land_ice_hj_transfer_velocity"] = value
+    case = dict(case, config=config)
+    return case, do.run_gpu(case)
+
+
+@requires_gpu
+def test_holland_jenkins_transfer_velocity_has_its_friction_velocity():
+    case, v842 = _hj_transfer_run(None)
+    _, named = _hj_transfer_run("v842")
+    _, fixed = _hj_transfer_run("friction_velocity")
+    for key in v842:  # naming the default changes nothing
+        assert v842[key].tobytes() == named[key].tobytes(), key
+    d = case["pools"]["diagnostics"]
+    ih, isl = d["index_landIceHeatTransferVelocity"] - 1, d["index_landIceSaltTransferVelocity"] - 1
+    n = case["dims"]["nCells"]
+    u = fixed["diagnostics/landIceFrictionVelocity"][:n]
+    f = np.abs(case["pools"]["mesh"]["fCell"][:n])
+    # Holland and Jenkins (1999) (14)-(16), eta_* = 1, in float64 (numpy's log)
+    h_nu = 5.0 * 1.95e-6 / u
+    gamma = 1.0 / (2.0 * 0.052) - 1.0 / 0.4 + np.where(
+        f > 0, np.log(u * 0.052 / np.where(f > 0, f, 1.0) / h_nu) / 0.4, 0.0)
+    for i, number in ((ih, 13.8), (isl, 2432.0)):
+        mole = 12.5 * number ** (2.0 / 3.0) - 6.0
+        got = fixed["diagnostics/landIceTracerTransferVelocities"][:n, i]
+        np.testing.assert_allclose(got, u / (gamma + mole), rtol=1e-13)
+        # v8.4.2's is the same coefficient without the friction velocity
+        np.testing.assert_allclose(got, u * v842["diagnostics/landIceTracerTransferVelocities"][:n, i], rtol=1e-13)
+    heat = fixed["diagnostics/landIceTracerTransferVelocities"][:n, ih]
+    salt = fixed["diagnostics/landIceTracerTransferVelocities"][:n, isl]
+    # physical: a few 1e-5 to 1e-3 m/s for heat, salt some 30 times slower (Sc >> Pr)
+    assert ((heat > 1e-6) & (heat < 2e-3)).all() and ((salt > 0) & (salt < heat / 10)).all()
+    assert (f == 0).any() and (f > 0).any()
+    # only the transfer velocities change
+    changed = {k for k in v842 if v842[k].tobytes() != fixed[k].tobytes()}
+    assert changed == {"diagnostics/landIceTracerTransferVelocities"}
+
+
+def test_holland_jenkins_opt_in_values_are_named():
+    from woof.hex.mpas_ocean import land_ice_v842 as li
+    assert li.hj_transfer_velocity_corrected({}) and li.hj99_advdiff_runs({})
+    exact = {"config_physics_mode": "exact"}
+    assert not li.hj_transfer_velocity_corrected(exact) and not li.hj99_advdiff_runs(exact)
+    assert li.hj99_advdiff_runs(dict(exact, woof_land_ice_hj99_advdiff="run"))
+    advdiff = {"config_land_ice_flux_mode": "standalone", "config_land_ice_flux_formulation": "HollandJenkins",
+               "config_land_ice_flux_useHollandJenkinsAdvDiff": True}
+    li.check_config(advdiff)
+    with pytest.raises(ConfigurationRefusal, match="useHollandJenkinsAdvDiff"):
+        li.check_config(dict(advdiff, **exact))
+    for key in ("woof_land_ice_hj_transfer_velocity", "woof_land_ice_hj99_advdiff"):
+        for configs in (advdiff, {"config_land_ice_flux_mode": "off"}):
+            with pytest.raises(ConfigurationRefusal, match=key):
+                li.check_config(dict(configs, **{key: "corrected"}))
+
+
+@requires_gpu
+def test_hj99_advection_diffusion_fluxes_solve_the_interface():
+    from woof.hex.mpas_ocean import eos_v842
+    from woof.hex.mpas_ocean import land_ice_v842 as li
+    from woof.verify import mpas_ocean_land_ice_oracle as oo
+    case = next(c for c in oo.cases("r8") if c["name"] == "standalone_jenkins_advdiff")
+    out = oo.run_gpu(case)  # run_gpu names woof_land_ice_hj99_advdiff = 'run'
+    with pytest.raises(ConfigurationRefusal, match="useHollandJenkinsAdvDiff"):
+        li.check_config(dict(case["config"], config_physics_mode="exact"))
+    v, c = case["pools"], case["config"]
+    d, f = v["diagnostics"], v["forcing"]
+    n = int(v["mesh"]["nCellsSolve"])
+    on = f["landIceMask"][:n] == 1
+    frac = f["landIceFraction"][:n][on]
+    bl, tv = d["landIceBoundaryLayerTracers"][:n][on], d["landIceTracerTransferVelocities"][:n][on]
+    t, s = bl[:, d["index_landIceBoundaryLayerTemperature"] - 1], bl[:, d["index_landIceBoundaryLayerSalinity"] - 1]
+    gt, gs = tv[:, d["index_landIceHeatTransferVelocity"] - 1], tv[:, d["index_landIceSaltTransferVelocity"] - 1]
+    it = out["forcing/landIceInterfaceTracers"][:n][on]
+    ti, si = it[:, f["index_landIceInterfaceTemperature"] - 1], it[:, f["index_landIceInterfaceSalinity"] - 1]
+    fw = out["forcing/landIceFreshwaterFlux"][:n][on] / frac
+    rho = c["config_density0"]
+    # the interface sits at the freezing point of its salinity (the cavity's linear form)
+    tf = _freezing(si, f["landIcePressure"][:n][on], eos_v842._configs(c))
+    np.testing.assert_allclose(ti, tf, rtol=0, atol=1e-12)
+    # salt balance at the interface: rho_sw gamma_S (S - S_i) = fw S_i
+    np.testing.assert_allclose(rho * gs * (s - si), fw * si, rtol=1e-9, atol=1e-15)
+    # warm water melts (the HJ99 solution, fw >= 0); supercooled water freezes (the insulating solution)
+    melt = fw >= 0
+    assert melt.any() and (~melt).any()
+    assert (t[melt] >= ti[melt]).all() and (t[~melt] < ti[~melt]).all()
+    # where it melts, the ice loses heat at its far-field (surface) temperature
+    ice = out["forcing/heatFluxToLandIce"][:n][on] / frac
+    t_surf = f["landIceSurfaceTemperature"][:n][on]
+    np.testing.assert_allclose(ice[melt], -c["config_land_ice_flux_cp_ice"] * fw[melt] * t_surf[melt], rtol=1e-12)
+    # a non-positive salinity under land ice stops, as v8.4.2 does
+    bad = dict(case, pools={**v, "diagnostics": dict(d)})
+    tracers = d["landIceBoundaryLayerTracers"].copy()
+    first = int(np.flatnonzero(f["landIceMask"][:n] == 1)[0])
+    tracers[first, d["index_landIceBoundaryLayerSalinity"] - 1] = -1.0
+    bad["pools"]["diagnostics"]["landIceBoundaryLayerTracers"] = tracers
+    from woof.hex.errors import MpasPortError
+    with pytest.raises(MpasPortError, match="compute_HJ99_melt_fluxes"):
+        oo.run_gpu(bad)
+    assert li.advdiff_on(c)
 
 
 # ------------------------------------------------------------ bottom drag and Rayleigh friction

@@ -139,11 +139,14 @@ def test_options_not_ported_are_refused_by_name():
         with pytest.raises(ConfigurationRefusal) as exc:
             tt.check_config(dict(base, **{knob: value}))
         assert knob in str(exc.value)
-    # the formulation is read only with the land-ice fluxes on
-    tt.check_config(dict(base, config_land_ice_flux_formulation="HollandJenkins"))
-    with pytest.raises(ConfigurationRefusal, match="HollandJenkins"):
+    # HollandJenkins is ported (C5); its advection-diffusion fluxes, which
+    # v8.4.2 cannot run, are refused in exact mode (this module's)
+    tt.check_config(dict(base, config_land_ice_flux_mode="standalone",
+                         config_land_ice_flux_formulation="HollandJenkins"))
+    with pytest.raises(ConfigurationRefusal, match="useHollandJenkinsAdvDiff"):
         tt.check_config(dict(base, config_land_ice_flux_mode="standalone",
-                             config_land_ice_flux_formulation="HollandJenkins"))
+                             config_land_ice_flux_formulation="HollandJenkins",
+                             config_land_ice_flux_useHollandJenkinsAdvDiff=True))
     with pytest.raises(ConfigurationRefusal, match="tracer group"):
         tt.check_config(base, groups=("activeTracers", "ecosysTracers"))
     with pytest.raises(ValueError, match="bulk forcing off"):
