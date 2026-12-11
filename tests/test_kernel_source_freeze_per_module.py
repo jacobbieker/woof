@@ -432,7 +432,7 @@ BASELINE_PINNED: dict[str, str] = {
     # diff_opt 1 arms are word-exact against native 4.8.1 and 4.7.1.
     "diff_opt1":
         # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
-        "78f328405e50d586860d23b548e41f58a736d99949b7f5854c0d12e198e54cc5",
+        "f4021596817a83a9ae87775b86f8e2832624a91f7c9ff74352b4cc7ab8b59518",
     # 6c974973d: native cold-start soil liquid water reuses frozen Noah FRH2O.
     # test_wrfinput_cold_start.py drives real kernels against WRF-order
     # startup mirrors; test_kernel_loader_inert.py preserves forecast Noah.

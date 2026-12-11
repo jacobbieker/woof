@@ -516,9 +516,9 @@ FROZEN_MODULE_DIGESTS = {
         # tests/test_acoustic.py pass; a 1 h HRRR-suite 3 km forecast (HRRR 21 May 2024 18Z,
         # 200x160x49) writes 0 of 203,576,523 history words different from 3.0.4 in fast numerics.
         # Previously f77019d6/116d49b6.
-        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+        # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged). Assembled pin moved with the fast-acoustic mu_relax fix (390f6eea5).
         '90ec32356b9fa07e19e6c2ff2ab76b0f9cc302d9254951b7f11e9587d4fb797a',
-        'ea7567fce0dd0d4558b95a9de3f2976ce5c894314f9a0fa189ad305d19b6b3aa'),
+        '71fea2de3f475701c19f5c8a84d8f8989cda309d309e8eaf8ac668d6cd529f0b'),
     'advection': (
         # Re-pinned for A146 (a98f2482e): every float division by a compile-time
         # constant is spelled __fdiv_rn, because NVRTC compiles x / C as a
