@@ -202,8 +202,8 @@ def _prep(sw, kw):
                                  "takes pre-gathered day columns only; route night "
                                  "columns through swrad_night_outputs")
         # Read now, or once per radiation call (deferred_device_checks).
-        from woof.core.deferred_device_checks import check
-        check(night.any(), _night_verdict)
+        from woof.core.deferred_device_checks import any_set, check
+        check(any_set(night), _night_verdict)
     inflg, iceflg = 2, 3
     if k["icloud"] != 0:
         if hc: inflg = 3
@@ -264,7 +264,7 @@ def _prep(sw, kw):
     seed_play = mcica_seed.seed_play(
         out["play"], mcica_seed.SW_STREAM if sw else mcica_seed.LW_STREAM)
     span_states = (rrtmg_mcica.gpu_subcolumn_states(
-        ncol, nl, ngpt, seed, seed_play)
+        ncol, nl, ngpt, seed, seed_play, cloud["cldfrac"])
         if defer and icld == rrtmg_mcica.MCICA_DEVICE_ICLD
         and base in rrtmg_mcica.DEVICE_GENERATORS else None)
 

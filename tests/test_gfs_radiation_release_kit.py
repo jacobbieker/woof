@@ -14,7 +14,9 @@ from woof.core import gfs_radiation_fix as grf
 # file; the radiation twin is re-pinned to the same bytes (woof/ad/gfs_v17/radiation/twin.py).
 # Re-pinned for fpvs_table = gfs_funcphys.gpvs() (glibc words on every host; the twin reads the same table through
 # gr.fpvs_table, so its words are the forward's); was 024764ce.
-PINNED_GFS_RADIATION_PY_SHA256 = "451de87b2f1967e0c3feda73019ded49dee727b7a1d8ee4ed08495b050950677"
+# Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge: upstream routes an explicit data_dir through
+# ensure_radiation_data_dir (data-folder checks only, no numerics); the twin pins move to the same bytes.
+PINNED_GFS_RADIATION_PY_SHA256 = "f031379932f73c378861be09d82891f923051ed9ba7aa20103f50c8d7ee1e2b9"
 
 
 def _sha256(path: Path) -> str:

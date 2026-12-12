@@ -63,7 +63,7 @@ def test_woof_go_runs_a_hex_regional_forecast(tmp_path):
     receipt = json.loads((out / "regional-receipt.json").read_text())
     assert receipt["outcome"] == "done"
     assert [stage for stage, row in receipt["stages"].items() if row["outcome"] == "done"] == [
-        "mesh", "intermediate", "init", "lbc", "contract", "forecast"]
+        "mesh", "intermediate", "init", "lbc", "forecast"]
     plan = json.loads((out / "go-hex-plan.json").read_text())
     assert plan["engine"] == "hex" and plan["hours"] == 1
     frames = sorted((out / "forecast").glob("*history*.nc"))

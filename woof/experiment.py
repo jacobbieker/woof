@@ -6407,7 +6407,12 @@ def active_experiment(exp: ExperimentConfig,
             continue
         else:
             domains.append(dc)
-    return _dc_replace(exp, domains=tuple(domains))
+    devices = exp.devices
+    if devices.enabled and devices.domains is not None:
+        active_ids = {int(dc.grid_id) for dc in domains}
+        selected = tuple(gid for gid in devices.domains if gid in active_ids)
+        devices = _dc_replace(devices, domains=selected) if selected else DEVICES_OFF
+    return _dc_replace(exp, domains=tuple(domains), devices=devices)
 
 
 def pre_spawn_experiment(exp: ExperimentConfig) -> ExperimentConfig:
@@ -6561,6 +6566,10 @@ def _public_config_value(value):
                 and value.solar_sites is None):
             # Solar sites likewise.
             document.pop("solar_sites", None)
+        if (isinstance(value, history_selection_module.HistorySelection)
+                and not value.level_wind_mean):
+            # Per-level wind means likewise: off stays absent.
+            document.pop("level_wind_mean", None)
         from woof.io.history_selection import HistorySelection
         if isinstance(value, HistorySelection):
             if value.formats == ("netcdf",):

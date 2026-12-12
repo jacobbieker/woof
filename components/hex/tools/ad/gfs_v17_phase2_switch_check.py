@@ -115,6 +115,7 @@ def main():
     a = ap.parse_args()
     import cupy as cp
     from woof.ad import gates as G
+    from woof.ad.gfs_v17.check import credible_functional
     from woof.hex.ad import gfs_v17_coupled as C
     from woof.hex.ad.compiled import engine as E
 
@@ -301,10 +302,11 @@ def main():
             dc = [d[f] for d in dcen]
             try:
                 res = G.taylor_test(j0[f], jp, jm, sizes, 1.0, floor=floor[f], central_derivatives=dc)
-                errs = [abs(r - 1.0) if (r is not None and math.isfinite(r)) else math.inf for r in res.ratios]
-                ib = int(np.argmin(errs))
+                # the size closest to 1 as the slot gates read it (believed no closer to 1 than the finer sizes
+                # let it be); a binary32 forward resolves a size at the door's bar (1e-2), not binary64's 1e-6
+                got = credible_functional(jp, jm, sizes, floor[f], resolved_below=1e-2 if eps > 1e-10 else 1e-6)
                 verdicts[mode][f] = {"outcome": res.outcome, "reason": res.reason, "window": res.window,
-                                     "best_err": errs[ib], "best_h": sizes[ib], "ratios": res.ratios,
+                                     "best_err": got["dev"], "best_h": got["h"], "ratios": res.ratios,
                                      "slopes": res.slopes, "floor": floor[f]}
             except Exception as error:                          # a gate's own refusal is a result
                 verdicts[mode][f] = {"outcome": "not judged", "reason": str(error)}

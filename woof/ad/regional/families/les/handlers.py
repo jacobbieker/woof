@@ -34,6 +34,8 @@ try:  # the handlers run on a card; the tables are read without one
 except ImportError:  # pragma: no cover - CPU-only installs
     cp = None
 
+from woof.ad.kernels import check_float64_atomic_code
+
 _HERE = pathlib.Path(__file__).resolve().parent
 GEN_DIR = _HERE / "generated"
 HEADER_DIR = _HERE.parents[2] / "headers"   # woof/ad/headers: the header this tree's generator writes for
@@ -48,10 +50,10 @@ COLOR_SPECS: dict[str, tuple[tuple[int, int, int], int]] = {
     "wrf_smag_surface_v_cd0": ((1, 3, 3), 64),
     "wrf_smag_vd_w": ((3, 1, 1), 96),
     "wrf_smag_vd_s": ((5, 1, 1), 128),        # column-local in (j, i), php stencil spans 4 levels (k-1..k+2)
-    "wrf_calc_n2": ((4, 1, 1), 128),
+    "wrf_calc_n2": ((5, 1, 1), 128),        # the top copy (output nz-1 evaluates nz-2) reads php nz-3..nz; stride 4 shared nz-3 with output nz-5
     "wrf_tke_km": ((5, 1, 1), 256),
-    "wrf_smag_vd_u": ((5, 1, 3), 384),        # j-local, i stencil spans 2 cols, php spans 4 levels
-    "wrf_smag_vd_v": ((5, 3, 1), 384),        # i-local, j stencil spans 2 rows, php spans 4 levels
+    "wrf_smag_vd_u": ((5, 2, 3), 384),        # j-local but for a y boundary (row 0 reads row 1), i stencil spans 2 cols, php spans 4 levels
+    "wrf_smag_vd_v": ((5, 3, 2), 384),        # i-local but for an x boundary (column 0 reads column 1), j stencil spans 2 rows, php spans 4 levels
     "wrf_smag3d_km": ((5, 4, 4), 1024),       # (k-1..k+2, j-1..j+1, i-1..i+1); 4 divides 128 cleanly
     "wrf_tke_rhs": ((5, 4, 4), 1024),         # 2-D mut handled via exact 1-launch JVP + deterministic k-sum
 }
@@ -569,7 +571,9 @@ def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nod
                 fn(((n + bx - 1) // bx,), (bx,), tuple(base) + (
                     nodes, adj, np.uint64(n), np.uint32(max_nodes), ov, np.int32(0), np.uint64(0), pk,
                     tids, np.int32(n)))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         elif colored and strides == "kessler_cols":
             ny_k, nx_k = int(pre_args[-2]), int(pre_args[-1])
@@ -586,14 +590,18 @@ def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nod
                 fn(cgrid, (bx,), tuple(base) + (
                     nodes, adj, np.uint64(threads), np.uint32(max_nodes), ov, np.int32(0), np.uint64(0), pk,
                     np.int32(off), np.int32(cnt)))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         elif not colored:
             threads = int(np.prod(grid)) * int(np.prod(block))
             nodes, adj, ov, pk = _tape(threads, max_nodes, F)
             fn(grid, block, tuple(base) + (nodes, adj, np.uint64(threads), np.uint32(max_nodes), ov,
                                            np.int32(1 if atomic else 0), np.uint64(0), pk))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         else:
             sk, sj, si = strides
@@ -642,7 +650,9 @@ def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nod
                             np.int32(ci), np.int32(sip), np.int32(imax),
                             np.int32(cj), np.int32(sjp), np.int32(jmax),
                             np.int32(ck), np.int32(skp), np.int32(kmax)))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         if drop_mut:
             # Exact g_mut via 1 launch of wrf_tke_rhs_tl with d_mut = 1 and deterministic k-sum

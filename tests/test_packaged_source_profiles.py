@@ -191,6 +191,13 @@ def test_every_packaged_source_row_points_at_a_shipped_profile():
             # adapter row must say what has to be composed.
             assert adapter.runnable is False
             assert adapter.composition_requirement
+        elif source == "narr":
+            # Refused by name since upstream 3.0.10 (terrain/surface-pressure
+            # inconsistency): the fetch, profile and decode are kept, a start
+            # is not built.
+            from woof.source_adapters import NARR_TERRAIN_REFUSAL
+            assert adapter.runnable is False
+            assert adapter.composition_requirement == NARR_TERRAIN_REFUSAL
         else:
             assert adapter.runnable is True
         # The file family the registry advertises and the format the

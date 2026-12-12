@@ -165,7 +165,7 @@ def test_a_top_the_source_cannot_reach_is_refused():
 
 
 def test_physics_level_caps_are_enforced():
-    with pytest.raises(v.VerticalRefused, match="YSU PBL requires"):
+    with pytest.raises(v.VerticalRefused, match="Thompson microphysics requires"):
         v.check_physics_levels({"nz": 300, "bl_pbl_physics": 1,
                                 "mp_physics": 8}, p_top_pa=5500.0,
                                what="d01")

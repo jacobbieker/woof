@@ -813,6 +813,9 @@ template <typename T> struct __woof_addr_table {
   // `table[i] = p` (translator table_field_stores): the entry's word
   template <typename Q> void __woof_set(long i, Q q) const { const_cast<device ulong*>(w)[i] = reinterpret_cast<ulong>(q); }
   template <typename Q> void __woof_set(long i, Q q) const device { const_cast<device ulong*>(w)[i] = reinterpret_cast<ulong>(q); }
+  // `if (table)` / `table && table[s]`: a null T** (the launch's address 0)
+  explicit operator bool() const { return w != nullptr; }
+  explicit operator bool() const device { return w != nullptr; }
 };
 
 // A mutable pointer global (`__device__ T* p;`): Metal binds no buffer of

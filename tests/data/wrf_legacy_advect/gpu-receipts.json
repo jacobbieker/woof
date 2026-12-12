@@ -20,24 +20,24 @@
  "certified_unrepinned": {
   "gpu-receipt-sm120-nvrtc13.2.json": {
    "pins": {
-    "advection": "f7f458502a7c9c4f687ebc147351f913afd47d02369656e1c280ea4c2e216ae3",
-    "pd_advection": "59139c1b2c592a4f3b098976ef11d5a749d93f7ec29f2cd7b2c7332db5767766",
-    "pd_vertical_sl": "dad6c8c0d6c5bf32a602d324c88685dd788faedfe2a44368df32623782cd9733"
+    "advection": "abd7a37273c7a2148737165f1d514ef30b1af9b847a1a360095d604f33b96d0b",
+    "pd_advection": "77e8dc18afe3c9d7cf9fc07f2c960e24d447e75238a36565327a758cf031c67b",
+    "pd_vertical_sl": "f7c1a44337ad05564da212505d32e701273a70c74e1caf8c7aaee50cc84b20a2"
    },
-   "reason": "zero_first (advection.cu, pd_advection.cu) moved the source; no Blackwell card was available to recapture (decision 2026-11-14). tests/test_advection_zero_first.py holds zero_first word-identical to fill-then-accumulate on CUDA and Metal",
+   "reason": "upstream WOOF 1.2.4 merge (bda980ad3) moved the advection sources (advection.cu, pd_advection.cu, pd_vertical_sl); no Blackwell card was available to recapture",
    "rerecord_on": "an sm_120 card under NVRTC 13.2 (the RTX 5090; measured on an RTX PRO 6000 Blackwell Server Edition)",
-   "staled_by": "9c318097754f31ff351f0bd888b130545d9b9e0e",
+   "staled_by": "bda980ad367c2a34390b5256f933fc038a1fd418",
    "stand_in": "gpu-receipt-sm86.json"
   },
   "gpu-receipt-sm120.json": {
    "pins": {
-    "advection": "f7f458502a7c9c4f687ebc147351f913afd47d02369656e1c280ea4c2e216ae3",
-    "pd_advection": "59139c1b2c592a4f3b098976ef11d5a749d93f7ec29f2cd7b2c7332db5767766",
-    "pd_vertical_sl": "dad6c8c0d6c5bf32a602d324c88685dd788faedfe2a44368df32623782cd9733"
+    "advection": "abd7a37273c7a2148737165f1d514ef30b1af9b847a1a360095d604f33b96d0b",
+    "pd_advection": "77e8dc18afe3c9d7cf9fc07f2c960e24d447e75238a36565327a758cf031c67b",
+    "pd_vertical_sl": "f7c1a44337ad05564da212505d32e701273a70c74e1caf8c7aaee50cc84b20a2"
    },
-   "reason": "zero_first (advection.cu, pd_advection.cu) moved the source; no Blackwell card was available to recapture (decision 2026-11-14). tests/test_advection_zero_first.py holds zero_first word-identical to fill-then-accumulate on CUDA and Metal",
+   "reason": "upstream WOOF 1.2.4 merge (bda980ad3) moved the advection sources (advection.cu, pd_advection.cu, pd_vertical_sl); no Blackwell card was available to recapture",
    "rerecord_on": "NVIDIA GeForce RTX 5090",
-   "staled_by": "9c318097754f31ff351f0bd888b130545d9b9e0e",
+   "staled_by": "bda980ad367c2a34390b5256f933fc038a1fd418",
    "stand_in": "gpu-receipt-sm86.json"
   }
  },

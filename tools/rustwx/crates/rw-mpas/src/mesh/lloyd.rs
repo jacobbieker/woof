@@ -537,6 +537,16 @@ pub fn centroid_residual<F: DensityField>(points: &[V3], rings: &Rings, field: &
     cell_step_with_scratch(points, rings, field, i, &mut Vec::new(), &mut Vec::new()).1
 }
 
+/// One cell's density-weighted centroid and its normalised displacement, for
+/// callers outside the sweep (the geometry-2 multigrid levels and polish). The
+/// same arithmetic as the sweep's scratch form, with fresh buffers.
+pub(crate) fn cell_step<F: DensityField>(points: &[V3], rings: &Rings, spec: &F, i: usize) -> (V3, f64) {
+    let deg = rings.ring(i).len();
+    let mut verts: Vec<V3> = Vec::with_capacity(deg);
+    let mut radial: Vec<Option<(V3, f64)>> = Vec::with_capacity(deg);
+    cell_step_with_scratch(points, rings, spec, i, &mut verts, &mut radial)
+}
+
 /// One cell's density-weighted centroid and its normalised displacement,
 /// reusing worker-local `verts` and `radial` buffers across cells.
 fn cell_step_with_scratch<F: DensityField>(

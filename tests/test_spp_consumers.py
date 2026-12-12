@@ -234,7 +234,10 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # RE-PINNED 2026-11-14, default compiled program unchanged: the
             # opt-in GF_DEEP_EVAP_BOOKING define (0 by default) adds an
             # #if arm in cup_output_ens_3d. Previously 70411140.
-            "gf": "02fb1d6bf5047e1082e7df89964878261498fd74c66dd4c778db8293da31ec59",
+            # RE-PINNED at the 1.2.4 sync: upstream's gf.cu source plus the fork's
+            # opt-in GF_DEEP_EVAP_BOOKING arm (0 by default), default compiled
+            # program unchanged.  Previously 02fb1d6b.
+            "gf": "74ca178f6604bb1070f9aaecdb7cf989910026d92881b745dc72cba42e097660",
             # Accepted staging adds source-selected GSD41 entry points.
             # This pins the actual default compiler string and checks that
             # constructing an SPP specialization leaves that string intact.

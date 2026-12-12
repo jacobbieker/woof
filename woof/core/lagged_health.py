@@ -166,7 +166,8 @@ class _DeferredLedger(HealthLedger):
         self._label = "lagged-health"
         self.records = 0
         self.drains = 0
-        self._pending = 0
+        self._unread = 0
+        self._pending = None
         self._sequence = 0
         # The carrier check reads the land/ice footprint only on a path
         # that is about to refuse (never inside a capture: this ledger is

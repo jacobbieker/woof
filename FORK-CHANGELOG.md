@@ -11,6 +11,46 @@ releases and is kept as upstream wrote it.
   `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host
   store onto its resident state before the interpolation (a resume's second birth skips the copy; it needs only
   setup arrays). Wiring tests in `tests/test_go_delayed_activation.py`. Not yet run on a card.
+- Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
+  gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
+  shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
+  every door (`WOOF_FAST_DEFAULTS=0` restores the 1.2.2 path), and hex `gfs_v17`
+  runs the binary32 state (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` restores binary64).
+  Strict and exact numerics are unchanged and stay word-exact. WOOF-RDA
+  (`recast-woof-rda`, the `woof rda` door, CUDA only) comes in unchanged next to the
+  fork's data assimilation. The fork keeps its 256-level WSM6 workspace and
+  Shinhong bound, and takes upstream's per-depth compile tiers (no fixed ceiling) for
+  KF, MSKF and YSU. Upstream's fast-libm WSM6 diff is rebased onto the fork's
+  `wsm6.cu`. Where the fork and upstream fixed the same thing, upstream's code is
+  used. Upstream's fused fast slow-forcing kernel stands down on specified
+  boundaries in correct mode (FQ17): it has no x fourth-order arm at the third
+  column from a forced edge, so the ordinary kernels run there. Merge fixes where
+  upstream's new code met fork signatures: the fast acoustic mass kernel and the
+  rk3 graph carry the fork's `mu_relax` pair; fast scalar advection and fast PD
+  renormalisation honour `zero_first`; `wrf_diff_opt1_horizontal_set` carries
+  `v_mass`; the rk3 CUDA graph (`WOOF_RK3_GRAPH=1`) routes the fork's batched
+  launches (diff6, LBC relaxation and finalize tables, moist species batch) through
+  its dt-pointer launches so a replay at a new step is not frozen at the captured
+  one; the mp28 Thompson-aerosol graph is keyed by dt when the fork's closure or
+  lamc tier runs; strict health stops on the failing step again.
+- Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
+  completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
+  `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus
+  `LEVMEAN_WINDOW_S`. Time-weighted float32 running mean in the dycore epilogue, reset after each history
+  write, restarted on resume (the hub-height window's rules). One inline kernel (`--fmad=false`), word-exact
+  against its NumPy mirror on CUDA, on Metal through the facade. Kept by `full`, `severe` and `energy`;
+  refused with `minimal`, `windfarm`, `balloon`, a between-hours subset that drops it, streamed domains,
+  member capture and relocation. Named in the Icechunk names table (`woof/core/level_wind_diag.py`).
+- GFS v17 adjoint report tools read the finite-difference size "closest to 1" through
+  `woof.ad.gfs_v17.check.credible_central`, as the gates beside `slot_gates` already do (FU-12): the
+  carried-field summary of `tools/ad_gfs_v17/check_radiation_chain.py`, and the `best |r-1|` report fields
+  of `tools/ad_tempo_gfs/{gate,phase2_gate,radii_gate}.py` and
+  `components/hex/tools/ad/gfs_v17_phase2_{check,switch_check}.py` through the new
+  `credible_functional` (one functional J, read with J's own rounding floor; a binary32 forward resolves a
+  size at the door's 1e-2 bar; the TEMPO gate leaves out sizes whose steps cross a switch). A tangent
+  error that the h^2 truncation cancels at one size is no longer reported as clean there. A pair with no
+  size to read now reports `None` (unknown), not a number. Verdicts still come from `taylor_test`.
+  `tools/ad_tempo_gfs/fd_noise.py` is a rounding-floor study, not a gate, and is unchanged.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
