@@ -12,7 +12,7 @@ releases and is kept as upstream wrote it.
   choice and why (`var: --tier auto: reference (4D-Var's observation term has no device tier)`; Metal, the host
   backend and no CUDA device likewise). On Metal the oracle tier's soft binary64 is slower than NumPy (GR-V3
   radiance + VarBC case, 20 iterations: minimisation 6.5 s reference, 45.4 s oracle), so `auto` keeps the
-  reference tier there. On pb's 9 Feb 2026 d01 case (98x98x256, SEVIRI + VarBC) the oracle tier's minimisation
+  reference tier there; on CUDA the same case's minimisation is 17.4 s reference, 10.5 s oracle. On pb's 9 Feb 2026 d01 case (98x98x256, SEVIRI + VarBC) the oracle tier's minimisation
   is 28.5 s against the reference's 263 s with byte-identical log, increment and VARBC.out. The bundle's
   recipe records the tier that ran. `--tier reference|oracle|production` are unchanged.
   `tests/test_var_tier_auto.py` gates the words (log, `cvt`, `xa`, WRF fields, VarBC coefficients) on
