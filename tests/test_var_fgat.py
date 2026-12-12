@@ -422,7 +422,7 @@ def test_var_door_runs_fgat(tmp_path, capsys):
         if gap:
             pytest.skip(gap)
     from woof.cli import build_parser, main
-    from woof.var_cli import _fgat_kwargs, _recipe
+    from woof.var_cli import _fgat_kwargs, _recipe, resolve_tier
 
     obs_paths, fg_paths = _slots(d)
     fg = shutil.copyfile(d / "fg", tmp_path / "fg")
@@ -444,6 +444,7 @@ def test_var_door_runs_fgat(tmp_path, capsys):
     assert [o["sha256"] for o in fgat["obs"]] == [man["files_sha256"][p.name] for p in obs_paths]
     assert [o["sha256"] for o in fgat["first_guesses"]] == [man["files_sha256"][p.name] for p in fg_paths]
     args = build_parser().parse_args(argv)
+    args.tier, _ = resolve_tier(args.tier, var4d=args.var4d)   # the tier main ran
     recipe = _recipe(args, None)
     recipe["fgat"] = _fgat_kwargs(args)[1]
     assert manifest["analysis"]["recipe_sha256"] == hashlib.sha256(
