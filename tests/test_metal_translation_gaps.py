@@ -903,7 +903,7 @@ template <typename T> template <typename U> __device__ V<T>& V<T>::operator-=(U 
 }
 extern "C" __global__ void slotted_tape(const double* x, V<double>* work, double* out) {
     Tape<double> tape;
-    const unsigned t = threadIdx.x;
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
     work[t] = tape.push(x[t], 0u);
     V<double> m = -work[t];
     work[t] += 2.0 * m;
@@ -939,9 +939,9 @@ def test_slotted_tape_in_the_translation():
 def test_slotted_tape_refusals_and_returned_this():
     from woof.backend.translate import TranslationError, translate
     # a slotted local in a for-init clause is not a plain declaration statement
-    src = _SLOTTED_TAPE.replace("    Tape<double> tape;\n    const unsigned t = threadIdx.x;\n",
-                                "    const unsigned t = threadIdx.x;\n    for (Tape<double> tape; t < 0u;) {}\n"
-                                "    Tape<double> tape;\n")
+    index = "    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;\n"
+    src = _SLOTTED_TAPE.replace("    Tape<double> tape;\n" + index,
+                                index + "    for (Tape<double> tape; t < 0u;) {}\n    Tape<double> tape;\n")
     with pytest.raises(TranslationError, match="not a plain declaration statement"):
         translate(src, unit="slot_for")
     # a constructor that keeps its own address cannot be built in thread memory and copied
