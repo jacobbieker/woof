@@ -19,6 +19,13 @@ import pytest
 cp = pytest.importorskip("cupy")
 
 
+def _require_cuda_graphs():
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("counts CUDA graph captures of the RK3 core; on WOOF_BACKEND="
+                    f"{backend.active()} the RK3 graph path runs eager (fallbacks)")
+
+
 @pytest.fixture(autouse=True)
 def _rk3_graph_fast_numerics(monkeypatch):
     """Run both eager and graph arms under default (fast) numerics inside the strict battery process.
@@ -220,6 +227,7 @@ def test_rk3_graph_restart_scratch_classified():
 
 
 def test_rk3_graph_adaptive_dt_specified_matches_eager(monkeypatch):
+    _require_cuda_graphs()
     from woof.core import dycore, rk3_graph
 
     s_ref, cfg_ref = _make_domain(specified=True, use_theta_m=0)
@@ -253,6 +261,7 @@ def test_rk3_graph_adaptive_dt_specified_matches_eager(monkeypatch):
 
 
 def test_rk3_graph_pointer_invalidation_after_reallocation(monkeypatch):
+    _require_cuda_graphs()
     from woof.core import dycore, rk3_graph
 
     s_ref, cfg_ref = _make_domain(specified=True, use_theta_m=0)
@@ -291,6 +300,7 @@ def test_rk3_graph_pointer_invalidation_after_reallocation(monkeypatch):
 
 
 def test_rk3_graph_use_theta_m_captures_and_matches_eager(monkeypatch):
+    _require_cuda_graphs()
     from woof.core import dycore, rk3_graph
 
     s_ref, cfg_ref = _make_domain(specified=True, use_theta_m=1)
@@ -324,6 +334,7 @@ def test_rk3_graph_use_theta_m_captures_and_matches_eager(monkeypatch):
 
 
 def test_rk3_graph_nested_boundary_matches_eager(monkeypatch):
+    _require_cuda_graphs()
     from woof.core import dycore, rk3_graph
 
     s_ref, cfg_ref = _make_domain(specified=False, nested=True, use_theta_m=0)
@@ -359,6 +370,7 @@ def test_rk3_graph_nested_boundary_matches_eager(monkeypatch):
 
 
 def test_rk3_graph_joined_uv_and_dycore_fast_composition(monkeypatch):
+    _require_cuda_graphs()
     from woof.core import dycore, rk3_graph
 
     s_ref, cfg_ref = _make_domain(specified=True, use_theta_m=1, seed=29)

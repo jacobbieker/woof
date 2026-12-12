@@ -58,6 +58,10 @@ def test_factory_forwards_selected_cap_to_classic_leaf(monkeypatch, sw):
     # The selected other leaf is irrelevant to this constructor seam.
     import woof.core.rrtmg_legacy as legacy
     monkeypatch.setattr(legacy, 'RRTMGLegacyRadiation', Leaf)
+    # ... RRTMGP's too (sw=4): its constructor uploads a device table, which
+    # the numpy stand-in for cupy cannot hold
+    import woof.core.rrtmgp as rrtmgp
+    monkeypatch.setattr(rrtmgp, 'RRTMGPRadiation', Leaf)
     cfg = replace(_radiation_config(1, sw), ra_rrtmg_variant='legacy')
     scheme = factory.make_radiation(cfg, datetime(2021, 1, 1), np.zeros((20, 20)),
                                     np.zeros((20, 20)), p_top=1000, column_chunk=19)

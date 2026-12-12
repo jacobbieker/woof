@@ -265,6 +265,10 @@ def test_single_precision_reverse_is_the_double_reverse_to_rounding():
 def test_kernels_compile_without_double_arithmetic_in_single_precision():
     """THE BREAKAGE THIS CATCHES: a double literal or call in a kernel promotes it to double arithmetic, which runs at
     1/64 of the single rate on sm_120 and on most consumer cards."""
+    from woof import backend
+    if backend.active() != "cuda":
+        # the Metal facade's "PTX" is a Metal library image, not NVIDIA's: the words read here do not exist there
+        pytest.skip(f"reads NVRTC's PTX; this process runs WOOF_BACKEND={backend.active()}")
     from cupy.cuda import nvrtc
     for name, src in (("radiation", S.RADIATION_SOURCE), ("surface-bl", S.SURFACE_BL_SOURCE),
                       ("land", S.LAND_SOURCE)):

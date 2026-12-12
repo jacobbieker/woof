@@ -917,6 +917,10 @@ def test_supervise_masks_worker_to_the_selected_physical_uuid(
 
 def test_supervise_leases_only_the_ranked_cards_in_the_worker_mask(
         monkeypatch, tmp_path):
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("[devices] count = 2 needs the CUDA backend (woof.core.devices); "
+                    f"this process runs WOOF_BACKEND={backend.active()}")
     config, _, processes = _install_scripted_supervisor(
         monkeypatch, tmp_path, [[{"status": "complete", "step": 1, "exit": 0}]])
     config.write_text("[experiment]\nname='fake'\n[devices]\ncount=2\nids=[2,0]\n")

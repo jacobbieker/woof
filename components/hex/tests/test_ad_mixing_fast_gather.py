@@ -318,6 +318,10 @@ def test_the_gather_reverse_is_the_transpose_and_the_taped_reverse(mesh_name, kn
 
 
 def test_the_binary32_module_has_no_binary64_instruction():
+    from woof import backend
+    if backend.active() != "cuda":
+        # the Metal facade's "PTX" is a Metal library image, not NVIDIA's: the words read here do not exist there
+        pytest.skip(f"reads NVRTC's PTX; this process runs WOOF_BACKEND={backend.active()}")
     if not _have_card():
         pytest.skip("no CUDA card")
     from cupy.cuda import nvrtc

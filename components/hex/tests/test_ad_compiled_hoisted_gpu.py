@@ -29,6 +29,10 @@ BAR = 1e-4
 
 def test_the_hoisted_kernels_compile_to_binary32_only():
     """NVRTC's PTX of the hoisted kernels for the card in hand holds no binary64 instruction."""
+    from woof import backend
+    if backend.active() != "cuda":
+        # the Metal facade's "PTX" is a Metal library image, not NVIDIA's: the words read here do not exist there
+        pytest.skip(f"reads NVRTC's PTX; this process runs WOOF_BACKEND={backend.active()}")
     from cupy_backends.cuda.libs import nvrtc
     arch = f"--gpu-architecture=compute_{cp.cuda.Device().compute_capability}"
     prog = nvrtc.createProgram(H.SOURCE.read_text(encoding="utf-8"), "mpas_v841_hoisted_ad.cu", [], [])

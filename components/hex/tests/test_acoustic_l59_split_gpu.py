@@ -26,6 +26,10 @@ FAST_RELATIVE_BOUND = 1e-4
 
 def _device_ok() -> bool:
     try:
+        # KernelCache admits CUDA cards only (cuda_backend.runtime.require_cuda refuses the Metal facade by name)
+        from woof import backend
+        if backend.active() != "cuda":
+            return False
         return cp.cuda.runtime.getDeviceCount() > 0
     except Exception:
         return False

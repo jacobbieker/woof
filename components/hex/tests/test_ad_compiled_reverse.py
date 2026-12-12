@@ -418,6 +418,7 @@ def test_param_tl_context_and_halo_ad_exports():
     """Verify halo_ad & param_ad public exports, ParamTLContext f64/f32 semantics, and zero global patching."""
     pytest.importorskip("cupy")  # imports the compiled kernels, which load CuPy
     import cupy as cp
+    raw_module = cp.RawModule
     from woof.hex.ad.compiled import (
         PARAM_SPECS,
         HaloAdjointPlan,
@@ -438,7 +439,10 @@ def test_param_tl_context_and_halo_ad_exports():
         assert abs(ctx.dot_grad({"tofd_beljaars_a1": 0.1}) - 0.25) < 1e-12
     assert HaloAdjointPlan is not None and SameHostHaloAdjointLink is not None
     assert ProcessHaloAdjointLink is not None and NcclHaloAdjointLink is not None
-    assert cp.RawModule.__module__.startswith("cupy")
+    assert cp.RawModule is raw_module
+    from woof import backend
+    # CUDA's RawModule is CuPy's own; another backend's (the Metal facade's) is woof.backend's
+    assert cp.RawModule.__module__.startswith("cupy" if backend.active() == "cuda" else "woof.backend")
 
 
 def test_every_parameter_evaluator_builds_its_source_from_the_shipped_schemes():

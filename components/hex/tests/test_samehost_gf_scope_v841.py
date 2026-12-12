@@ -49,7 +49,7 @@ def test_two_resident_members_on_one_card_get_their_own_column_counter(monkeypat
     assert "gf_lanes" in modules
     # 1.2.4 merge: the counter is keyed by (card, current stream) (gfl._stream_key), so the stand-in needs a stream
     # (the upstream test only ran where CuPy is absent, i.e. skipped).
-    fake = SimpleNamespace(zeros=lambda *a, **k: _Counter(), uint64="uint64", cuda=SimpleNamespace(
+    fake = SimpleNamespace(zeros=lambda *a, **k: _Counter(), uint64="uint64", uint32="uint32", cuda=SimpleNamespace(
         Device=_Device, get_current_stream=lambda: SimpleNamespace(ptr=0)))
     monkeypatch.setitem(sys.modules, "cupy", fake)
     monkeypatch.setattr(gfl, "_NEXT", {})

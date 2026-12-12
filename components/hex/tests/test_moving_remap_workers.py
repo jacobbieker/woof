@@ -14,7 +14,8 @@ from woof.hex import moving_remap as M
 
 
 def _many_cores(monkeypatch, n=512):
-    monkeypatch.setattr(M.os, "sched_getaffinity", lambda pid: set(range(n)))
+    # raising=False: macOS has no sched_getaffinity; cpu_budget.affinity_cpus reads it where present
+    monkeypatch.setattr(M.os, "sched_getaffinity", lambda pid: set(range(n)), raising=False)
     monkeypatch.delenv("WOOF_HEX_OVERLAP_THREADS", raising=False)
 
 

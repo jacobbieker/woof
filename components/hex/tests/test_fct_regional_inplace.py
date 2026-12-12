@@ -7,6 +7,10 @@ import pytest
 @pytest.mark.gpu
 def test_regional_edge_residual_matches_separate_mask_and_preserves_upwind():
     cp = pytest.importorskip("cupy")
+    from woof import backend
+    if backend.active() != "cuda":
+        # _launch with no cache builds cuda_transport's own KernelCache, which admits CUDA cards only (require_cuda)
+        pytest.skip(f"cuda_transport's default KernelCache needs a CUDA card; this process runs WOOF_BACKEND={backend.active()}")
     from woof.hex.cuda_transport_v841 import _launch
 
     rng = np.random.default_rng(841)

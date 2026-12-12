@@ -116,6 +116,10 @@ def _random_like(cp, rng, a):
 @pytest.mark.parametrize("seed", [1, 2])
 def test_the_coloured_reverse_equals_the_atomic_reverse_and_is_the_transpose(kname, bx, by, nz, seed):
     cp = pytest.importorskip("cupy")
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("the reference is the float64 atomic-scatter adjoint; WOOF_BACKEND="
+                    f"{backend.active()} has no float64 atomic add (woof.ad.kernels.FLOAT64_ATOMIC_CODE)")
     H = _h()
     ny, nx = 9, 10
     meta, pre, specs = _launch(kname, nz, ny, nx, bx, by, seed)

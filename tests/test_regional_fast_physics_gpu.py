@@ -183,7 +183,15 @@ def _axpy():
     return _AXPY
 
 
+def _require_array_op_capture():
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("captures facade array operations in a CUDA graph; WOOF_BACKEND="
+                    f"{backend.active()} replays kernel launches only (GraphCaptureRefused)")
+
+
 def test_step_graph_replays_the_eager_call(monkeypatch):
+    _require_array_op_capture()
     from woof.core.physics_graph import StepGraph
     _fast(monkeypatch)
     x = cp.arange(1, 4097, dtype=cp.float32)
@@ -207,6 +215,7 @@ def test_step_graph_replays_the_eager_call(monkeypatch):
 
 
 def test_step_graph_refuses_a_call_that_reads_the_card(monkeypatch, capsys):
+    _require_array_op_capture()
     from woof.core.physics_graph import StepGraph
     _fast(monkeypatch)
     x = cp.arange(1, 65, dtype=cp.float32)
@@ -227,6 +236,7 @@ def test_step_graph_refuses_a_call_that_reads_the_card(monkeypatch, capsys):
 
 
 def test_a_replayed_health_site_is_refused_at_the_drain(monkeypatch):
+    _require_array_op_capture()
     from woof.core import health_ledger
     from woof.core.physics_graph import StepGraph
     _fast(monkeypatch)
@@ -420,6 +430,7 @@ def _mp28_state_and_cfg():
 
 @pytest.mark.parametrize("fork_tiers", [True, False], ids=["closure_lamc", "upstream_arithmetic"])
 def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypatch, fork_tiers):
+    _require_array_op_capture()
     import dataclasses
     from woof.core import microphysics_aerosol as ma, thompson_f32
     _fast(monkeypatch, WOOF_THOMPSON_F32="1")

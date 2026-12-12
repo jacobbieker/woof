@@ -19,6 +19,10 @@ import pytest
 
 def _has_cuda() -> bool:
     try:
+        # KernelCache admits CUDA cards only (cuda_backend.runtime.require_cuda refuses the Metal facade by name)
+        from woof import backend
+        if backend.active() != "cuda":
+            return False
         import cupy as cp
         return cp.cuda.runtime.getDeviceCount() > 0
     except Exception:
