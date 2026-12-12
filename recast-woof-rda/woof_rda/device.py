@@ -34,10 +34,7 @@ def backend() -> str:
         from woof.backend import requested
     except ImportError:
         return "cuda"
-    try:
-        return requested()
-    except Exception:
-        return "cuda"
+    return requested()  # a bad WOOF_BACKEND raises woof's BackendUnavailable, as everywhere else in woof
 
 
 def is_metal() -> bool:

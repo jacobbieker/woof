@@ -130,7 +130,7 @@ def run_doctor(
     if not deps["woof.hex"]["available"]:
         warnings.append("woof.hex (WOOF-HEX-A, in recast-woof) does not import in this Python environment")
     if not gpus:
-        warnings.append("no NVIDIA GPU detected via nvidia-smi")
+        warnings.append("no Metal GPU answered (woof's mlx backend)" if is_metal() else "no NVIDIA GPU detected via nvidia-smi")
 
     report = {
         "package": "woof-rda",
