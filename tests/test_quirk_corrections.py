@@ -31,7 +31,7 @@ from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 from woof.hex.errors import ConfigurationRefusal
 
 ROOT = Path(__file__).resolve().parents[1]
-MPAS_PORTS = ("mpas_ocean", "mpas_ice", "mpas_seaice")
+MPAS_PORTS = ("mpas_ocean", "mpas_ocean_e3sm", "mpas_ice", "mpas_seaice")
 #: woof_* keys in the MPAS ports that are not corrections themselves
 NOT_CORRECTIONS = {"woof_v842_corrections", qc.UMBRELLA}
 

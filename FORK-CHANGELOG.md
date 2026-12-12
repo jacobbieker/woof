@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
+  compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
+  (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
+  step or `ocn_meshCreate` alone; fixture `tests/data/oracles/e3sm_ocean_split_step`. `woof/hex/mpas_ocean_e3sm`
+  holds E3SM's 482 namelist defaults, the `ocn_meshCreate` rederivation (word-exact against the oracle), the
+  constants and a `split_step` that refuses until E0b ports it. New correction `woof_e3sm_framework_constants`:
+  E3SM's unsuffixed framework literals (gravity, pi, omega, rv) are binary32 words widened to r8 (`'e3sm'`, exact
+  mode); correct mode reads them at double precision (`'r8'`). The shared `tools/mpas_ocean_oracle/stubs.F90`
+  gains E3SM's pool and timekeeping entry points; every non-CVMix v8.4.2 ocean fixture regenerates byte for byte.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
