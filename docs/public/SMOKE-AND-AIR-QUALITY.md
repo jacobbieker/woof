@@ -97,6 +97,64 @@ The previous default, the same hour of the previous day
 (`"persistence_hourly"`), is refused: a fire younger than a day emitted
 nothing under it.
 
+#### Fire diurnal cycle from geostationary fire power (opt-in)
+
+```toml
+# fire_diurnal_profile = "solar"    # the default: the fixed local-solar curve
+# fire_diurnal_profile = "geo_frp"  # each fire's own hourly shape, seen from geostationary orbit
+```
+
+Under `"geo_frp"` the trailing-24 h timing keeps each fire's daily total
+(GBBEPx's daily mean, or an hourly source's trailing mean) but spreads it
+over the day by the fire radiative power geostationary imagers saw over the
+same 24 hours, instead of the fixed curve peaking at 14:50 local solar time.
+The same hourly shape scales the fire power the plume rise sees, so a fire
+seen peaking at 21 UTC lofts its smoke at 21 UTC. The 24 hourly emissions
+sum to the daily total (to float32 rounding). `woof/chem_geo_frp.py`; the
+sources and thresholds are in `woof/data/chem/fire/geo_frp_sources.json`.
+
+- Fires are grouped on a 0.25 deg grid (one shape per cell; a cell short of
+  detections borrows its 3 x 3 neighbourhood, across the date line too).
+- Hourly fire power of a satellite: each scan's summed pixel power in the
+  cell, averaged over the scans present in the hour, so a missing 10-minute
+  scan does not read as a quieter fire.
+- Where two disks overlap, the satellite with the smaller view zenith that
+  meets the thresholds is used; satellites are never added together, so no
+  fire power is counted twice.
+- The geostationary shape replaces the solar curve only with at least 6
+  fire-pixel detections in at least 3 distinct hours, a view zenith of at
+  most 65 deg (`woof.obs.imager_scene.LIMB_ZENITH_DEG`), and at most 3 hours
+  without any scan (filled by interpolation). Otherwise the fire keeps the
+  solar curve.
+- Every fire cell records which it used in `FIRE_DCYCLE`: 1 the solar curve
+  (`"solar"`), 3 no geostationary coverage, 4 seen only beyond 65 deg, 5 too
+  many hours without a scan, 6 too few detections, 7 the covering source is
+  refused, 10 GOES-East, 11 GOES-West, 12 MTG, 13 Himawari, 14 GK-2A. The
+  run also prints the count of fire cells per profile.
+
+| source | product | access |
+|---|---|---|
+| GOES-East (GOES-16, GOES-19 from 2025-04-07) | ABI L2 FDC full disk, 10 min | NOAA's public AWS bucket, no account (the Source Cooperative `bkr/geo` mirror holds no FDC store) |
+| GOES-West (GOES-17, GOES-18 from 2023-01-04) | as above | as above |
+| MTG FCI (0 deg) | LSA SAF FRP-PIXEL list product | EUMETSAT/LSA SAF account: put the files in `<cache>/geo-frp/mtg-fci/` |
+| Himawari AHI (140.7 E) | JAXA L2 Wild Fire (WLF) CSV | JAXA P-Tree registration: `<cache>/geo-frp/himawari/` |
+| GK-2A AMI (128.2 E) | NMSC L2 fire detection | KMA/NMSC registration: `<cache>/geo-frp/gk2a/` |
+
+`<cache>` is the fire-source cache, `$WOOF_CHEM_SOURCE_CACHE` or
+`~/.woof/chem-sources`. GOES hours are reduced to their fire pixels once and
+kept there as small `.npz` files; an hour is read only once a real-time run
+would have had it. An account source with no files for the window is
+refused by name on screen, and the fires only it covers keep the solar curve
+(code 7). The MTG, Himawari and GK-2A readers follow the products'
+documented names (`LATITUDE`/`LONGITUDE`/`FRP`; the CSV's `Lat`/`Lon`/`FRP`
+columns) but have not been checked against real files, which need the
+accounts; a file without those names is refused, naming what it lacks.
+
+Caveats: a fire hidden by cloud for part of the day loses those hours
+(the shape is what the satellite saw, and an hour with scans but no
+detection emits nothing), which is why a few detections are not enough;
+the shape is the window's, persisted into the forecast like the daily total.
+
 Smoke already in the air: a run that starts from HRRR (`[fetch] source =
 "hrrr"` or `"hrrr-prs"`) takes HRRR-Smoke's own 3-D smoke as its start
 state and as its edge values every hour (the `hrrr-native-smoke` source,
@@ -290,6 +348,7 @@ Every species goes to wrfout under its WRF-Chem name (`smoke`, `DUST_1` to
 | `EXTCOF55`, `AOD5502D` | 550 nm extinction and aerosol optical depth | km-1, 1 |
 | `EDUST1` to `EDUST5`, `ESEAS1` to `ESEAS4` | emitted dust and sea salt | kg m-2 |
 | `FRP_MEAN`, `PLUME_TOP`, `FIRE_EMITTED` | fire power, plume top, emitted smoke | MW, m, kg |
+| `FIRE_DCYCLE` | the diurnal profile each fire used (solar curve or a geostationary source, see above) | code |
 
 In an Icechunk store (ERA5-style names) these five are
 `dry_particulate_matter_2.5um_concentration`,
