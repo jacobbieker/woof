@@ -44,6 +44,46 @@ from pathlib import Path
 from woof.cli_numbers import positive_float, positive_int
 
 TIERS = ("reference", "oracle", "production")
+TIER_CHOICES = ("auto", *TIERS)
+
+
+def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None) -> tuple[str, str | None]:
+    """``--tier``'s tier and, for ``auto``, the one-line reason it was chosen.
+
+    ``auto`` is the ``oracle`` tier (binary64 with WRFDA's serial dot product,
+    the reference tier's words on CUDA and Metal; ``tests/test_var_tier_auto.py``)
+    where a CUDA device is present, and the ``reference`` tier otherwise:
+
+    - 4D-Var (its observation term has no device tier yet);
+    - Metal, where the oracle tier's soft binary64 is slower than NumPy;
+    - no CUDA device, or the host backend.
+
+    An explicit tier is returned as given, with no reason.
+    """
+    if tier != "auto":
+        return tier, None
+    if var4d:
+        return "reference", "4D-Var's observation term has no device tier"
+    if backend is None:
+        from woof.backend import BackendUnavailable, requested
+
+        try:
+            backend = requested()
+        except BackendUnavailable as exc:
+            return "reference", f"no device backend ({exc})"
+    if backend == "mlx":
+        return "reference", "Metal's oracle tier (soft binary64) is slower than the host reference"
+    if backend != "cuda":
+        return "reference", f"backend {backend} has no device tier"
+    try:
+        import cupy as cp
+
+        count = cp.cuda.runtime.getDeviceCount()
+    except Exception as exc:   # no driver, no CuPy, no device: the host tier
+        return "reference", f"no CUDA device ({type(exc).__name__})"
+    if count < 1:
+        return "reference", "no CUDA device"
+    return "oracle", "CUDA device present (the oracle tier gives the reference tier's words)"
 
 
 def register_cli(subparsers):
@@ -62,9 +102,10 @@ def register_cli(subparsers):
                    help="WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg")
     p.add_argument("--out", type=Path, default=None,
                    help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
-    p.add_argument("--tier", choices=TIERS, default="reference",
-                   help="reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot "
-                        "product; production: GPU binary32")
+    p.add_argument("--tier", choices=TIER_CHOICES, default="auto",
+                   help="auto (default): oracle on a CUDA device, otherwise reference (4D-Var, Metal, no "
+                        "device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
+                        "WRFDA's serial dot product (the reference's words); production: GPU binary32")
     p.add_argument("--ntmax", type=_ntmax, default=50,
                    help="inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's")
     p.add_argument("--eps", type=positive_float, default=0.01,
@@ -262,6 +303,9 @@ def main(args) -> int:
     def write(line: str) -> None:
         print(line, flush=True)
 
+    args.tier, why = resolve_tier(args.tier, var4d=args.var4d)
+    if why is not None:
+        print(f"var: --tier auto: {args.tier} ({why})", file=sys.stderr)
     try:
         var4d_kw, var4d_recipe = _var4d_kwargs(args)
     except ValueError as exc:
@@ -695,7 +739,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if trajectory == "forecast" and args.fgat_first_guess:
         raise ValueError("--trajectory forecast: the slots' first guesses are the forecast's; drop "
                          "--fgat-first-guess (or use --trajectory fgat)")
-    if args.tier != "reference":
+    if args.tier not in ("reference", "auto"):   # auto is the reference tier here (resolve_tier)
         raise ValueError(f"--4dvar with --tier {args.tier}: the 4D-Var observation term runs on the host in binary64 "
                          "and has no device tier; use --tier reference")
     if args.radiance_scene:
