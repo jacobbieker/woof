@@ -251,6 +251,9 @@ def astype(a: ndarray, dtype) -> ndarray:
     mx = _mx()
     dtype = np.dtype(dtype)
     if on_host(a.dtype) or on_host(dtype):
+        device = _f64_astype(a, dtype)
+        if device is not None:
+            return device
         return from_host(a.get().astype(dtype))
     return _wrap(a._values().astype(storage_mx_dtype(dtype)), dtype)
 
@@ -481,15 +484,39 @@ _F64_KERNELS: dict = {}
 _F64_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 
 
+def _f64_on_device() -> bool:
+    """Binary64 element-wise work runs on the GPU: the Metal backend, unless
+    ``WOOF_METAL_F64_HOST=1`` (the host backend keeps NumPy)."""
+    import os
+    from woof.backend import active
+    return active() == "mlx" and os.environ.get("WOOF_METAL_F64_HOST") != "1"
+
+
+def _f64_astype(a, dtype):
+    """binary32 <-> binary64 ``astype`` as one translated kernel on the GPU
+    (widening is exact; narrowing rounds to nearest even, keeping binary32
+    subnormals, as NumPy's cast does), or None for any other cast."""
+    pair = (a.dtype, np.dtype(dtype))
+    if pair not in ((_F64_FLOATS[0], _F64_FLOATS[1]), (_F64_FLOATS[1], _F64_FLOATS[0])) \
+            or not _f64_on_device():
+        return None
+    key = ("astype",) + tuple(d.name for d in pair)
+    k = _F64_KERNELS.get(key)
+    if k is None:
+        from woof.backend.facade._elementwise import ElementwiseKernel
+        cast = "(double)a" if pair[1] == np.float64 else "(float)a"
+        k = _F64_KERNELS[key] = ElementwiseKernel(f"{pair[0].name} a", f"{pair[1].name} out", f"out = {cast}",
+                                                  f"woof_f64_astype_{pair[0].name}_{pair[1].name}")
+    return k(a)
+
+
 def _f64_device(np_name, args, result_dtype):
     """``np_name`` of ``args`` as one translated binary64 kernel on the GPU,
     or None when it is not one of :data:`_F64_DEVICE`'s operations on
     facade float arrays and float (or exactly representable int) scalars."""
-    import os
     expr = _F64_DEVICE.get(np_name)
     rdt = np.dtype(result_dtype)
-    if expr is None or rdt not in (np.dtype(np.float64), np.dtype(np.bool_)) \
-            or os.environ.get("WOOF_METAL_F64_HOST") == "1":
+    if expr is None or rdt not in (np.dtype(np.float64), np.dtype(np.bool_)) or not _f64_on_device():
         return None
     operands = []
     for x in args:
