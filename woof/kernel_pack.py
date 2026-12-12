@@ -7,6 +7,7 @@ import lzma
 import os
 from pathlib import Path
 import tempfile
+import time
 
 SCHEMA = "gpuwm.kernel-pack/v1"
 MAX_ENTRIES = 16000
@@ -47,6 +48,10 @@ def _plain_store(directory: Path, name: str, data: bytes) -> None:
         copies = sorted(directory.glob("*.json"), key=lambda f: f.stat().st_mtime_ns, reverse=True)
         for old in copies[PLAIN_KEEP:]:
             old.unlink(missing_ok=True)
+        stale = time.time() - 3600.0   # a writer killed mid-copy leaves its temporary
+        for old in directory.glob(".plain.*"):
+            if old.stat().st_mtime < stale:
+                old.unlink(missing_ok=True)
     except OSError:
         pass   # a read-only or full cache only costs the decompression next time
 
@@ -61,8 +66,13 @@ def _load(path: Path):
         try:
             st = path.stat()
             name = hashlib.sha256(f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest() + ".json"
-            return json.loads((directory / name).read_bytes().decode("utf-8"))
-        except (OSError, ValueError):
+            document = json.loads((directory / name).read_bytes().decode("utf-8"))
+            try:
+                os.utime(directory / name)   # most recently used: eviction keeps it
+            except OSError:
+                pass
+            return document
+        except (OSError, ValueError, RuntimeError):
             pass
     data = lzma.decompress(path.read_bytes())
     document = json.loads(data.decode("utf-8"))

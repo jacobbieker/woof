@@ -61,4 +61,27 @@ def test_opt_out_and_unwritable_cache(tmp_path, cache, monkeypatch):
     cache.parent.mkdir(parents=True)
     cache.write_text("a file, not a directory")
     assert kp.read(path, {"nvrtc": [12, 8]}) == [{"a": 1}, {"b": "x"}]
-    assert lzma  # the codec is still the one that ran
+
+
+def test_a_rewritten_copy_eviction_and_a_corrupt_pack(tmp_path, cache, monkeypatch):
+    path = _pack(tmp_path)
+    kp.read(path, {"nvrtc": [12, 8]})
+    (copy,) = cache.glob("*.json")
+    copy.write_bytes(b"{not json")
+    kp.read(path, {"nvrtc": [12, 8]})
+    assert copy.read_bytes().startswith(b"{") and b"entries" in copy.read_bytes()
+    monkeypatch.setattr(kp, "PLAIN_KEEP", 2)
+    for k in range(4):
+        other = _pack(tmp_path, name=f"o{k}.json.xz", rows=({"k": k},))
+        kp.read(other, {"nvrtc": [12, 8]})
+    assert len(list(cache.glob("*.json"))) == 2
+    stale = cache / ".plain.dead"
+    stale.write_bytes(b"x")
+    os.utime(stale, (1, 1))
+    kp.read(_pack(tmp_path, name="last.json.xz"), {"nvrtc": [12, 8]})
+    assert not stale.exists()
+    bad = tmp_path / "bad.json.xz"
+    bad.write_bytes(b"not xz")
+    with pytest.raises(lzma.LZMAError):
+        kp.read(bad, {"nvrtc": [12, 8]})
+    assert kp.compiler_of(bad) is None
