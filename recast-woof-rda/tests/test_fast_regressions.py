@@ -188,7 +188,10 @@ with mock.patch.dict(sys.modules, {{"cupy": fake_cp, "woof_rda.engines.fast.mpas
         "--center=33.17,-86.77", "--bounds=-92.2,-81.3,29.5,36.9",
         "--mesh-receipt", str(receipt), "--obs-dir", str(obs_dir),
         "--gpus", "0", "--skip-ctrl", "--out-dir", str(out_dir),
-    ], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    ], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        # `python -m woof.hex.cli` (the forecast child) puts its cwd first on sys.path: run from the
+        # repository root that is the real `woof`, not the stand-in on PYTHONPATH.
+        cwd=str(tmp_path))
     child = None
     try:
         t_end = time.time() + 30
