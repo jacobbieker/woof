@@ -425,7 +425,10 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
             copyto(out, result)
             return out
         return result
-    if involves_f64 or mx_name is None or not hasattr(mx, mx_name):
+    device = _f64_device(np_name, args, result_dtype) if involves_f64 and dtype is None else None
+    if device is not None:
+        result = device
+    elif involves_f64 or mx_name is None or not hasattr(mx, mx_name):
         host = getattr(np, np_name)(*[_host(x) for x in args])
         if dtype is not None:
             host = np.asarray(host).astype(dtype)
@@ -453,6 +456,63 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
         copyto(out, result)
         return out
     return result
+
+
+#: binary64 element-wise operations that run on the GPU as translated
+#: kernels (woof/backend/metal/f64_soft.h: IEEE binary64, round to nearest
+#: even, subnormals kept), where they used to run NumPy on the host words.
+#: Only the correctly rounded operations are here, whose binary64 result is
+#: fixed by IEEE 754 (tools/f64_soft_grade.py grades them word for word
+#: against the host's hardware), so the words are NumPy's; a binary32
+#: operand converts to binary64 exactly first, as NumPy's promotion does.
+#: Transcendentals, max/min (NaN and signed-zero rules), integer operands
+#: and reductions stay on the host.  ``WOOF_METAL_F64_HOST=1`` keeps every
+#: binary64 operation on the host (the old route).
+_F64_DEVICE = {
+    "add": "(double)a + (double)b", "subtract": "(double)a - (double)b",
+    "multiply": "(double)a * (double)b", "divide": "(double)a / (double)b",
+    "true_divide": "(double)a / (double)b", "square": "(double)a * (double)a",
+    "negative": "-(double)a", "sqrt": "sqrt((double)a)",
+    "less": "(double)a < (double)b", "less_equal": "(double)a <= (double)b",
+    "greater": "(double)a > (double)b", "greater_equal": "(double)a >= (double)b",
+    "equal": "(double)a == (double)b", "not_equal": "(double)a != (double)b",
+}
+_F64_KERNELS: dict = {}
+_F64_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
+
+
+def _f64_device(np_name, args, result_dtype):
+    """``np_name`` of ``args`` as one translated binary64 kernel on the GPU,
+    or None when it is not one of :data:`_F64_DEVICE`'s operations on
+    facade float arrays and float (or exactly representable int) scalars."""
+    import os
+    expr = _F64_DEVICE.get(np_name)
+    rdt = np.dtype(result_dtype)
+    if expr is None or rdt not in (np.dtype(np.float64), np.dtype(np.bool_)) \
+            or os.environ.get("WOOF_METAL_F64_HOST") == "1":
+        return None
+    operands = []
+    for x in args:
+        if isinstance(x, ndarray):
+            if x.dtype not in _F64_FLOATS:
+                return None
+            operands.append(x)
+        elif isinstance(x, (float, np.floating)) and not isinstance(x, np.longdouble):
+            operands.append(np.float64(x))
+        elif isinstance(x, (int, np.integer)) and not isinstance(x, (bool, np.bool_)) and abs(int(x)) <= 2 ** 53:
+            operands.append(np.float64(int(x)))
+        else:
+            return None
+    if not any(isinstance(x, ndarray) for x in operands):
+        return None
+    key = (np_name, rdt.name, len(operands))
+    k = _F64_KERNELS.get(key)
+    if k is None:
+        from woof.backend.facade._elementwise import ElementwiseKernel
+        ins = "T a" if len(operands) == 1 else "T a, U b"
+        out = "float64 out" if rdt == np.float64 else "bool out"
+        k = _F64_KERNELS[key] = ElementwiseKernel(ins, out, f"out = {expr}", f"woof_f64_{np_name}")
+    return k(*operands)
 
 
 _BINARY = {
