@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
+  ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
+  window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
+  through the TL model (`da_transform_vtoy.inc` 45-50). WRFDA's final analysis (`da_solve.inc` 1030-1033) leaves
+  the ensemble increment out; woof adds it by default (a correction), and `Var4D(hybrid_increment="wrfda")` /
+  `--var4d-hybrid-increment wrfda` is WRFDA's analysis (exact mode, gated against WRFDA 4.8.1 and 4.7.1 on a
+  two-loop L1 lane with ten members). Still refused: the hybrid with `var4d_lbc`, `use_4denvar` or a list of
+  ensembles. `tools/wrfda_oracle/run_4dvar.sh` gains `ENS=N`.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at

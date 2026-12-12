@@ -559,7 +559,7 @@ the two 4DEnVar runs' minimiser logs are the same words.
   (`da_transform_vtoy.inc` 45-50: `vtox` on `cv(1:size_jb)`, `vpatox` and
   `da_add_xa` before the TL model). Its final analysis (`da_solve.inc`
   1030-1033) calls `vpatox` but not `da_add_xa`, so WRFDA writes the
-  analysis without the ensemble increment. Not ported here; a separate PR.
+  analysis without the ensemble increment. Ported in 4D.6.H4.
 - **`alpha_hydrometeors`**: not ported (needs hydrometeor `ep` fields and
   the cloud control variables; stays under "Not yet").
 
@@ -1489,8 +1489,7 @@ increment, and the conventional rows are the radiance-free cost's word for
 word. On CUDA the oracle tier with radiances is the reference tier's
 words.
 
-Still refused: 4D-Var with the hybrid B (WRFDA allows it; 4D.6.A8's item,
-not a radiance refusal). The radiance term runs on the host in binary64
+4D-Var with the hybrid B was refused here; 4D.6.H4 lifts it. The radiance term runs on the host in binary64
 and joins the device tiers as a host term.
 
 ## 4D.6.R-b: 4D-Var radiances with `jcdfi` (2026-12-11)
@@ -1592,5 +1591,55 @@ Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 - VarBC is updated once per loop with that loop's block.
 - `crtm` lists of the wrong length are refused.
 
-Still refused: radiances on Metal (R-d), and 4D-Var with the hybrid B
-(4D.6.A8; not a radiance refusal).
+Still refused: radiances on Metal (R-d). 4D-Var with the hybrid B is
+4D.6.H4.
+
+## 4D.6.H4: hybrid 4D-Var (`var4d` with `ensdim_alpha > 0`) (2026-12-11)
+
+WRFDA 4.8.1 and 4.7.1 run 4D-Var with the hybrid B; woof refused it by name
+(4D.6.A8's item). Now `analyse(var4d=..., ensemble=, hybrid=)` and
+`woof var --4dvar --ensemble-member ...` / `--ep-dir` run it.
+
+- **Inner loop.** `da_transform_vtoy.inc` 45-50 (var4d): `vtox` on
+  `cv(1:size_jb)`, `vpatox` (alpha from past `cv_size`, contiguous) and
+  `da_add_xa`, then the TL model. woof builds the cost with
+  `hybrid.hybrid_cost` in place of `VarCost.reference`: `U` is
+  `HybridReferenceU`, the 4D-Var term's block (and VarBC's, `Jl`'s) sit
+  after `cv_u`, which includes alpha, as WRFDA's `[jb, je, jp, jl]`. The
+  term reads `U`'s start increment as before. One ensemble at the window's
+  start: the members are read at the first guess's time.
+- **The final analysis.** `da_solve.inc` 1030-1033 (var4d) rebuilds `xa`
+  with `vtox(xhat(1:size_jb))` and `vpatox` but no `da_add_xa`, then
+  `xtoxa`: WRFDA's analysis is the static increment only.
+  `Var4D.hybrid_increment` / `--var4d-hybrid-increment`: `"add"` (default,
+  the correction) writes `U v` (static plus ensemble); `"wrfda"` writes
+  `xtoxa` of the static part (`_hybrid4d_increment`). With outer loops,
+  loop 2's nonlinear run starts from that analysis, so `"wrfda"` follows
+  WRFDA's relinearisation about the static-only analysis. Quirk logged in
+  QUIRKS.md and docs/public/CONFIGURATION.md.
+- **Refused by name.** A list of ensembles or `use_4denvar` (WRFDA reads
+  `use_4denvar` only outside var4d, `da_transform_vtoy.inc` 185, 207);
+  hybrid with `var4d_lbc` (WRFDA's end `vtox` reads the alpha block past
+  `cv(jl_start:jl_end)`; no oracle lane); on the CLI `--4denvar` and
+  `--fgat-ep-dir` with `--4dvar`, and `--var4d-hybrid-increment` without
+  an ensemble.
+- **Oracle.** `tools/wrfda_oracle/run_4dvar.sh l1` with `ENS=10` builds
+  `ep/` from the sorted gen_be sample forecasts with `gen_be_ep2.exe`
+  (`ENS_FIRST`, `JE` = 2, `SCALE` = 200 km, `alpha_vertloc_opt = 2`). On the
+  L-id lane (identity TL, 4.8.1, one loop) WRFDA's J0 is 57214.72 (the
+  non-hybrid J0, as at `xhat = 0`), it takes 50 iterations (ntmax) to
+  J = 33100.47 (Jb 1035.71, Je 1630.43, Jo 30434.33; non-hybrid: 31
+  iterations to 37704.34). L-id cannot be compared on woof's side: WRFDA
+  keeps no `nl_d01` slot files (the trajectory is in memory).
+- **Gates** (`tests/test_var_outer4d.py`, CUDA, two loops):
+  `test_l1_hybrid_against_wrfda` (`"wrfda"`, 4.8.1 and 4.7.1, L1
+  tolerances) and `test_l1_hybrid_corrected_default_against_wrfda`
+  (`"add"` against 4.8.1: loop 1's CG is WRFDA's, then the increment and
+  loop 2's J0 move). Host unit tests: `tests/test_var_hybrid4d.py`. Host
+  smoke run (tutorial, identity model, persistence slots, ntmax 5): loop 1's
+  CG lines are the same words under `"add"` and `"wrfda"`; the `"add"`
+  increment has T max 4.83 K and U rms 1.20 m/s, `"wrfda"`'s 0.109 K and
+  0.079 m/s.
+- **Not ported.** Hybrid with `var4d_lbc`, with `multi_inc`,
+  `alphacv_method = 1`, `alpha_hydrometeors`. Radiances and `jcdfi` with
+  the hybrid run (their blocks follow alpha) but no oracle lane covers them.

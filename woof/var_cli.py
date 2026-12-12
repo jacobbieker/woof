@@ -27,6 +27,9 @@ physics the TL and AD (``--tl window``; ``--tl identity`` is WRFPLUS's
 ``enable_identity``), and every outer loop after the first reruns the
 forecast from the analysis (``--max-ext-its``, WRFDA's ``da_nl_model``).
 ``--fgat-first-guess`` per slot keeps the file trajectory for the slots.
+With ``--ensemble-member`` or ``--ep-dir`` it is hybrid 4D-Var (one ensemble at
+the window's start); the analysis adds the ensemble increment unless
+``--var4d-hybrid-increment wrfda`` (WRFDA's analysis, the static increment only).
 Multi-incremental (``--multi-inc 1|2``, WRFDA's ``multi_inc``): stage 1 writes the
 innovations to ``--omb-dir`` and stops; stage 2 minimises on a thinned first guess
 with them (the thinning, boundary and increment tools are
@@ -198,6 +201,11 @@ def register_cli(subparsers):
     v.add_argument("--var4d-lbc-end", choices=("total", "last", "wrfda"), default="total",
                    help="var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or "
                         "none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes)")
+    v.add_argument("--var4d-hybrid-increment", choices=("add", "wrfda"), default="add",
+                   help="hybrid 4D-Var (--4dvar with --ensemble-member/--ep-dir): the analysis is the background "
+                        "plus the static and the ensemble increment (add, default: a correction), or plus the "
+                        "static increment only (wrfda: what WRFDA 4.7.1/4.8.1 write, da_solve.inc:1030-1033; the "
+                        "word-exact parity setting)")
     v.add_argument("--jcdfi-use", action="store_true",
                    help="WRFDA jcdfi_use: the weak digital-filter constraint Jc (the TL state at the window's "
                         "middle minus its DFI-filtered value) joins J and its gradient.  With --tl identity "
@@ -580,6 +588,7 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--wrfvar-output", "wrfvar_output", None),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
                 ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
+                ("--var4d-hybrid-increment", "var4d_hybrid_increment", "add"),
                 ("--jcdfi-use", "jcdfi_use", False), ("--jcdfi-diag", "jcdfi_diag", False),
                 ("--jcdfi-penalty", "jcdfi_penalty", None), ("--dfi-nfilter", "dfi_nfilter", None),
                 ("--dfi-cutoff-seconds", "dfi_cutoff_seconds", None))
@@ -689,8 +698,14 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.radiance_scene:
         raise ValueError("--4dvar with --radiance-scene: give the scenes as --fgat-radiance-scene (each is binned "
                          "into its time slot, as WRFDA bins radiances)")
-    if args.ensemble_member or args.ep_dir or args.fgat_ep_dir:
-        raise ValueError("--4dvar with the hybrid (--ensemble-member/--ep-dir) is not ported")
+    hybrid = bool(args.ensemble_member or args.ep_dir)
+    if args.fgat_ep_dir or getattr(args, "use_4denvar", False):
+        raise ValueError("--4dvar takes one ensemble at the window's start (--ensemble-member or --ep-dir): "
+                         "--4denvar and --fgat-ep-dir are 4DEnVar's (WRFDA reads use_4denvar only without var4d)")
+    if hybrid and args.var4d_lbc:
+        raise ValueError("--4dvar with the hybrid and --var4d-lbc is not ported")
+    if not hybrid and args.var4d_hybrid_increment != "add":
+        raise ValueError("--var4d-hybrid-increment needs an ensemble (--ensemble-member or --ep-dir)")
     from woof.da.var import fgat as fm
     from woof.da.var.fourd import Var4D, check_var4d_bins
 
@@ -771,7 +786,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
             raise ValueError(f"{', '.join(given)} need --var4d-lbc")
     var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step,
                   lbc=bool(args.var4d_lbc), lbc_first_guess=args.var4d_lbc_first_guess if args.var4d_lbc else None,
-                  lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi)
+                  lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi,
+                  hybrid_increment=args.var4d_hybrid_increment)
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
@@ -784,6 +800,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.var4d_lbc:
         recipe["var4d_lbc"] = {"first_guess": Path(args.var4d_lbc_first_guess).name, "end": args.var4d_lbc_end,
                                "wrfbdy": Path(args.boundary).name if args.boundary is not None else None}
+    if hybrid:
+        recipe["hybrid_increment"] = args.var4d_hybrid_increment
     if jcdfi is not None:
         recipe["jcdfi"] = {"use": jcdfi.use, "diag": jcdfi.diag, "penalty": jcdfi.penalty,
                            "dfi_nfilter": jcdfi.nfilter, "dfi_cutoff_seconds": jcdfi.cutoff_seconds,

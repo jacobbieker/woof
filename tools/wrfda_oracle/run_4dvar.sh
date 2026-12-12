@@ -64,6 +64,16 @@
 # appended), e.g. NL_SET="wrfvar1.var4d_lbc=.true. wrfvar4.use_lightningobs=.true."
 # The value is written as given (Fortran syntax: quote strings yourself).
 #
+# ENS=NE (default 0: none) runs hybrid 4D-Var (var4d with ensdim_alpha = NE,
+# 4D.6.H4): the ensemble is NE of the WRFDA gen_be sample forecasts
+# ($W/genbe/gen_be_fc, the tutorial's domain), the sorted forecasts ENS_FIRST
+# (default 1) .. ENS_FIRST+NE-1, as run_4denvar.sh builds a slot's; gen_be_ep2.exe
+# writes them to ep/ (ep_format 1).  &wrfvar7 je_factor=JE (default 2.0),
+# &wrfvar16 alpha_corr_scale=SCALE (default 200.0), alpha_vertloc_opt=2.
+# WRFDA adds the ensemble increment at the window's start before the TL model
+# (da_transform_vtoy.inc:45-50) but writes the analysis without it
+# (da_solve.inc:1030-1033).
+#
 # JCDFI_USE=1 sets jcdfi_use = .true. (the weak digital-filter constraint
 # Jc joins J and its gradient; the shipped namelist has jcdfi_diag = 1 and
 # jcdfi_penalty = 1000, so Jc is reported either way).
@@ -93,6 +103,11 @@ if [ "$VAR4D_LBC" = 1 ]; then
 fi
 JCDFI_USE=${JCDFI_USE:-0}
 case "$JCDFI_USE" in 0|1) ;; *) echo "JCDFI_USE must be 0 or 1" >&2; exit 2;; esac
+ENS=${ENS:-0}; ENS_FIRST=${ENS_FIRST:-1}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}
+case "$ENS$ENS_FIRST" in *[!0-9]*) echo "ENS and ENS_FIRST must be whole numbers" >&2; exit 2;; esac
+[ "$ENS_FIRST" -ge 1 ] || { echo "ENS_FIRST must be >= 1 (forecasts are numbered from 1)" >&2; exit 2; }
+case "$JE$SCALE" in *[!0-9.]*) echo "JE and SCALE must be numbers" >&2; exit 2;; esac
+export ENS JE SCALE
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
 case "$MAX_EXT_ITS" in [1-9]) ;; *) echo "MAX_EXT_ITS must be 1-9" >&2; exit 2;; esac
 MULTI_INC=${MULTI_INC:-0}
@@ -123,6 +138,18 @@ cp "${BDY:-$D/rc/2008020512/wrfbdy_d01}" wrfbdy_d01
 [ "$VAR4D_LBC" = 1 ] && cp "$D/rc/2008020518/wrfinput_d01" fg02
 [ "$MULTI_INC" = 2 ] && cp "$OMB_DIR"/gts_omb.* .
 for n in 1 2 3 4 5 6 7; do h=$((11 + n)); cp "$D/ob/20080205$h/ob0$n.ascii" "ob0$n.ascii"; done
+if [ "$ENS" -gt 0 ]; then   # the hybrid's ep/: forecasts ENS_FIRST .. ENS_FIRST+ENS-1 (run_4denvar.sh's ensemble)
+  mapfile -t FCS < <(ls "$W"/genbe/gen_be_fc/*/wrfout_d01_* | sort)
+  mkdir -p members ep
+  n=0
+  for k in $(seq "$ENS_FIRST" $((ENS_FIRST + ENS - 1))); do
+    [ "$k" -le "${#FCS[@]}" ] || { echo "only ${#FCS[@]} forecasts for members $ENS_FIRST..$((ENS_FIRST + ENS - 1))" >&2; exit 2; }
+    n=$((n + 1)); ln -sf "${FCS[$((k - 1))]}" "members/wrfout.e$(printf %03d $n)"
+  done
+  ls -l members > members.txt
+  (cd ep && "$W/genbe/bin/gen_be_ep2.exe" 2008020512 "$ENS" "$R/members" wrfout > ../gen_be_ep2.log 2>&1)
+  rm -f ep/tmp.e*
+fi
 python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" "$VAR4D_LBC" "$JCDFI_USE" > namelist.input <<'PY'
 import os, re, sys
 src, lane, ext_its, narrow, lbc, jcdfi = sys.argv[1:4] + [sys.argv[4] == "1", sys.argv[5] == "1", sys.argv[6] == "1"]
@@ -159,6 +186,10 @@ want = {
     # Registry default 2) and da_wrfvar refuses the mismatch
     "domains": {"hypsometric_opt": "2"},
 }
+if os.environ["ENS"] != "0":
+    want["wrfvar7"] = {"je_factor": os.environ["JE"]}
+    want["wrfvar16"] = {"ensdim_alpha": os.environ["ENS"], "alpha_corr_scale": os.environ["SCALE"],
+                        "alpha_vertloc_opt": "2"}
 if os.environ["MULTI_INC"] != "0":
     want["wrfvar1"]["multi_inc"] = os.environ["MULTI_INC"]
 if os.environ["GRID"]:
@@ -262,7 +293,7 @@ if [ "$MULTI_INC" = 1 ]; then
   sha256sum namelist.input fg wrfbdy_d01 ob0?.ascii gts_omb.* > files.sha256
   exit 0
 fi
-grep -E "Starting outer|Final cost|Original gradient|Final: " wrfda.out | tail -$((6 * MAX_EXT_ITS))
+grep -E "Starting outer|Final cost|Original gradient|Final: |jb_factor, je_factor" wrfda.out | tail -$((12 * MAX_EXT_ITS))
 for ((n = 1; n < MAX_EXT_ITS; n++)); do
   [ -s "$(printf wrfvar_output_%02d "$n")" ] || { echo "no analysis for outer loop $n" >&2; exit 1; }
 done
@@ -285,5 +316,6 @@ files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii gts_omb.* wrfvar_output wr
        woof_*.bin tl_d01_* af_d01_* gradient_d01_* gradient_wrfplus_d01_*
        auxhist*_d01_* nl_d01_*)
 [ "$VAR4D_LBC" = 1 ] && files+=(fg02 ana02 parame.in wrfbdy_d01_updated)
+[ "$ENS" -gt 0 ] && files+=(ep/* $(ls be.vertloc.dat 2>/dev/null))
 [ -n "${SEVIRI:-}" ] && files+=(seviri0?.bufr scenes.npz $(ls VARBC.* 01_inv_* 2>/dev/null))
 sha256sum "${files[@]}" > files.sha256
