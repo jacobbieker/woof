@@ -147,6 +147,13 @@ WRONG_WORD_BAND = 0.02
 WRONG_WORD_SHARE = 1e-6
 
 
+def _allow(ymag, rnd, h):
+    """The rounding allowance of a centred difference at size h: 64 eps |y| / h or the forward's measured rounding
+    (twice, for the two values) where that is larger."""
+    import cupy as cp
+    return cp.maximum(64 * EPS * ymag, 2 * rnd) / h
+
+
 def _wrong_words(t, fd, tol, fd2, tol2, smooth, sides=None):
     """Words where the tangent is WRONG, not on a switch: the centred difference and the tangent differ beyond the
     bar and the difference's rounding at two consecutive sizes (``fd``, ``fd2`` at h and h / 10 with their
@@ -1054,7 +1061,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 ratio = float(cp.sum(fd * t)) / tt if tt > 0 else float("inf")
                 # points on a switch: FD and TL differ beyond 1e-6 of their size plus the FD's own rounding, which is
                 # 64 eps |y| / h a word, or the forward's MEASURED rounding where it is larger (see _measured_rounding)
-                tol = 1e-6 * cp.maximum(cp.abs(fd), cp.abs(t)) + cp.maximum(64 * EPS * ymag, 2 * rnd) / h + 1e-300
+                tol = 1e-6 * cp.maximum(cp.abs(fd), cp.abs(t)) + _allow(ymag, rnd, h) + 1e-300
                 badp = _cols(cp.abs(fd - t) > tol)
                 badc = cp.any(badp, axis=0)
                 badc_at[h] = badc
@@ -1070,7 +1077,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     unexpl = badp & ~_cols(expl)
                     # the tangent wrong on a smooth forward: never a switch point (columns on a zero or a tie of the
                     # perturbed input are left to the switch rules above and counted, res["columns_on_a_zero_or_tie"])
-                    tol2 = (1e-6 * cp.maximum(cp.abs(fd2), cp.abs(t)) + cp.maximum(64 * EPS * ymag2, 2 * rnd) / h2
+                    tol2 = (1e-6 * cp.maximum(cp.abs(fd2), cp.abs(t)) + _allow(ymag2, rnd, h2)
                             + 1e-300)
                     wr = _cols(_wrong_words(t, fd, tol, fd2, tol2, ~_on_switch(h, dp, dm, h2, dp2, dm2, rd_k),
                                             sides=(dp, dm, h, dp2, dm2, h2))
@@ -1112,7 +1119,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                        "noise_over_tl_off_switch": noise_off / max(tgg ** 0.5, 1e-300)}
                 # every word within the rounding allowance that the sizes crossing no jump measure (rnd_t)
                 ent["within_tight"] = bool(cp.all(cp.abs(fd - t) <= 1e-6 * cp.maximum(cp.abs(fd), cp.abs(t))
-                                                  + cp.maximum(64 * EPS * ymag, 2 * rnd_t) / h + 1e-300))
+                                                  + _allow(ymag, rnd_t, h) + 1e-300))
                 if examples:
                     ent["unexplained_examples"] = examples
                 rq = rqs[k]
@@ -1132,8 +1139,8 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     q2 = (hq / h) ** 2
                     fr = (q2 * fd - fdq) / (q2 - 1.0)
                     tol_r = (1e-6 * cp.maximum(cp.abs(fr), cp.abs(t))
-                             + (q2 * cp.maximum(64 * EPS * ymag, 2 * rnd) / h
-                                + cp.maximum(64 * EPS * ymagq, 2 * rnd) / hq) / (q2 - 1.0) + 1e-300)
+                             + (q2 * _allow(ymag, rnd, h)
+                                + _allow(ymagq, rnd, hq)) / (q2 - 1.0) + 1e-300)
                     # its own switch points: where the extrapolated difference and the tangent differ (a switch
                     # crossed at either size, or the larger size's truncation not removed); counted, as above
                     badr = _cols(cp.abs(fr - t) > tol_r)
@@ -1177,7 +1184,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                 # (within half of it) clears the word: one smaller size, or two consecutive larger ones (_wrong_words)
                 def _agrees(hj):
                     fdj, ymagj = fds[hj][o][0], fds[hj][o][1]
-                    rj = _cols(cp.maximum(64 * EPS * ymagj, 2 * rnd) / hj)
+                    rj = _cols(_allow(ymagj, rnd, hj))
                     return (cp.abs(_cols(fdj - t)) <= 0.5 * cp.abs(gap)) & (rj <= 0.25 * cp.abs(gap))
                 for hj in done[k2 + 1:]:
                     wr = wr & ~_agrees(hj)
