@@ -1142,7 +1142,13 @@ class PartialNestCoupler:
         interval = int(parent.clock.step_ticks)
         start = (parent_ticks if self.first_parent_ticks is None
                  else int(self.first_parent_ticks) - interval)
+        transition = self.nest.transition
+        # A mixed edge records its species actions (ice and numbers dropped)
+        # as the full-depth NestCoupler receipt does; one scheme keeps the
+        # band's own words.
+        edge = {} if transition is None else dict(transition.receipt())
         return MappingProxyType({
+            **edge,
             "source_domain": int(parent.cfg.grid_id),
             "target_domain": int(node.cfg.grid_id),
             "requested_policy": str(getattr(node.cfg.run,
@@ -1152,8 +1158,6 @@ class PartialNestCoupler:
                 if self.nest.transition is None
                 else "partial-nest-band:one-way:" + str(self.nest.transition.policy_id)),
             "species": list(self.nest.species),
-            "source_mp_physics": int(self.nest.pcfg.mp_physics),
-            "target_mp_physics": int(self.nest.ccfg.mp_physics),
             "observation_scope": "current_process_since_build_or_restore",
             "process_start_parent_ticks": start,
             "process_force_count": int(self.force_count),
