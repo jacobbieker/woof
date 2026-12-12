@@ -518,10 +518,16 @@ def _register_lightning_obs(subparsers) -> None:
                    help="1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot")
     p.add_argument("--out", required=True, type=Path, help="directory to write the file(s) into (created)")
     p.add_argument("--aggregate", type=positive_int, default=1, help="sum over NxN-cell blocks (grid_flashes)")
-    p.add_argument("--reference-area-km2", type=positive_float, default=9.0,
-                   help="flash rate per this area (default 9)")
-    p.add_argument("--reference-seconds", type=positive_float, default=600.0,
-                   help="flash rate per this time (default 600)")
+    p.add_argument("--reference-area-km2", type=positive_float, default=None,
+                   help="flash rate per this area (default: the unit below; give both or neither)")
+    p.add_argument("--reference-seconds", type=positive_float, default=None,
+                   help="flash rate per this time (default: the unit below)")
+    p.add_argument("--unit-product", default="from-flashes",
+                   help="whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' "
+                        "own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key "
+                        "(mtg-li-lfl, glm); a product without a unit is refused")
+    p.add_argument("--flash-product", default=None,
+                   help="the product a CSV flash table comes from (LI-2-LFL files name themselves)")
     p.add_argument("--min-rate", type=float, default=0.0, help="drop cells whose rate is not above this")
     p.add_argument("--rh-indicator", type=int, default=0,
                    help="every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) %% of saturation; "
@@ -548,14 +554,20 @@ def lightning_obs_main(args) -> int:
     if not Path(args.first_guess).is_file():
         print(f"var-lightning-obs: --first-guess {args.first_guess} is not a file", file=sys.stderr)
         return 2
-    flashes = read_flashes(paths, min_confidence=args.min_confidence)
+    try:
+        flashes = read_flashes(paths, min_confidence=args.min_confidence, csv_product=args.flash_product)
+    except ValueError as exc:
+        print(f"var-lightning-obs: {exc}", file=sys.stderr)
+        return 2
     grid = WrfGrid.from_wrf(args.first_guess)
     xb, _ = wrftoxb(read_first_guess(args.first_guess))
     try:
         slots = lightning_slots(flashes, grid, xb, args.start, args.end, args.slots, w_base=args.w_base,
                                 w_top=args.w_top, aggregate=args.aggregate,
                                 reference_area_km2=args.reference_area_km2,
-                                reference_seconds=args.reference_seconds, min_rate=args.min_rate,
+                                reference_seconds=args.reference_seconds,
+                                unit_product=None if args.unit_product == "from-flashes" else args.unit_product,
+                                min_rate=args.min_rate,
                                 rh_indicator=args.rh_indicator, edge=args.edge)
     except ValueError as exc:
         print(f"var-lightning-obs: {exc}", file=sys.stderr)

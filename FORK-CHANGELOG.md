@@ -13,6 +13,15 @@ releases and is kept as upstream wrote it.
   or profile files and said nothing. A station a domain does not contain is now named in a warning (and a
   domain with none says it writes no tslist files). New contracts in `tools/tslist_bridge/tests/contracts.rs`
   and `tests/test_tslist_stations_written.py` (root and a 3:1 nest, all eight files).
+- E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
+  compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
+  (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
+  step or `ocn_meshCreate` alone; fixture `tests/data/oracles/e3sm_ocean_split_step`. `woof/hex/mpas_ocean_e3sm`
+  holds E3SM's 482 namelist defaults, the `ocn_meshCreate` rederivation (word-exact against the oracle), the
+  constants and a `split_step` that refuses until E0b ports it. New correction `woof_e3sm_framework_constants`:
+  E3SM's unsuffixed framework literals (gravity, pi, omega, rv) are binary32 words widened to r8 (`'e3sm'`, exact
+  mode); correct mode reads them at double precision (`'r8'`). The shared `tools/mpas_ocean_oracle/stubs.F90`
+  gains E3SM's pool and timekeeping entry points; every non-CVMix v8.4.2 ocean fixture regenerates byte for byte.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
@@ -53,6 +62,16 @@ releases and is kept as upstream wrote it.
   error that the h^2 truncation cancels at one size is no longer reported as clean there. A pair with no
   size to read now reports `None` (unknown), not a number. Verdicts still come from `taylor_test`.
   `tools/ad_tempo_gfs/fd_noise.py` is a rounding-floor study, not a gate, and is unchanged.
+- Lightning flash rate unit per product. The gridded flash rate's unit (flashes per area per interval) is no
+  longer one global default: `woof.obs.lightning.FLASH_RATE_UNITS` gives it per product (`mtg-li-lfl` and
+  `glm`: Fierro et al. 2012, 9 km2 per 600 s; `wrfda`: WRFDA's 81 km2 per 1800 s), `read_li_lfl` names its
+  product, a CSV table is named with `--product` / `--flash-product` (or given `--reference-area-km2` and
+  `--reference-seconds`, which override), and a table with no product, an unknown product, one of the two
+  reference values alone, or flashes of different products is refused by name. `woof var-lightning-obs`
+  (the WRFDA lane) defaults to the flashes' product unit (9 km2 / 600 s for LI and GLM, so no change for them;
+  `--unit-product wrfda` selects WRFDA's 81 km2 / 1800 s). A CSV table now needs `--flash-product` or an
+  explicit unit there, where it used to get 9 / 600 silently. The
+  lightning grid file records the unit's basis. WRFDA parity gates pass the unit explicitly and are unchanged.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with

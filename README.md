@@ -1026,7 +1026,11 @@ Notes on the 1.1.7 sync:
     'standalone' and 'data', the 3-D thermal forcing, nonzero iceberg
     fluxes, precipitation scaling, the BGC tracers) or left out with the
     reason (`Faoo_h2otemp` is sent as 0). E3SM's own MPAS-Ocean is not
-    ported.
+    ported yet: its oracle (`tools/e3sm_ocean_oracle`, E3SM v3.2.0's
+    split-explicit step compiled verbatim) and the lane's skeleton
+    (`woof/hex/mpas_ocean_e3sm`: namelist defaults, the `ocn_meshCreate`
+    rederivation word-exact against the oracle, the constants) are in;
+    the step itself is refused by name.
   - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
     opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
     velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -1383,7 +1387,7 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2508,7 +2512,9 @@ Notes on the 1.1.7 sync:
   ob.lightning`, or `--fgat-lightning-obs` per slot for FGAT and 4D-Var):
   flash rates as `w`, divergence and `qv` pseudo-observations, ported from
   WRFDA 4.8.1. `woof var-lightning-obs` writes WRFDA's file from MTG LI
-  flashes or a flash CSV. On a synthetic case it matches compiled WRFDA
+  flashes or a flash CSV; the flash rate unit is per product (MTG LI and GLM:
+  Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), and a
+  table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
   4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
   oracle needs a patch, because WRFDA cannot read lightning per slot.
   `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a

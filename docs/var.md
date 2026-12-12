@@ -823,8 +823,10 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-lightning-obs 
   being `TOTAL = 0`). `woof var-lightning-obs --flashes 'LI-2-LFL/*.nc' --first-guess fg --start ...
   --end ... [--slots N] --out DIR` writes it from a flash list (MTG LI or a `time,lat,lon` CSV, as
   [`woof obs lightning`](lightning-da.md) reads): one report per lit mass cell at the cell's centre, the
-  flash rate per `--reference-area-km2` per `--reference-seconds` (WRFDA does not fix the unit its
-  `min_flashrate` bins compare with), slot `n` taking the flashes within half a slot interval of its time,
+  flash rate in the unit of the flashes' product by default (`--unit-product from-flashes`: 9 km2 per 600 s
+  for MTG LI and GLM; WRFDA does not fix the unit its `min_flashrate` bins compare with).
+  `--unit-product wrfda` uses WRFDA's convention, 81 km2 per 1800 s, and `--reference-area-km2` with `--reference-seconds` override; a CSV
+  table is named with `--flash-product`, and a product with no unit is refused, slot `n` taking the flashes within half a slot interval of its time,
   and a level table of the first guess's mean level heights with a half-sine `w` profile from
   `--w-base` to `--w-top`. Python: `lightning_wrfda.lightning_slots`, `flashes_to_reports`,
   `write_ob_lightning`.
