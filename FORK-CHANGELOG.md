@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA packaging on the fork (plan item I1, no engine code). New pixi feature `rda` installs
+  `recast-woof-rda/` editable from the checkout (source only, user decision D10: the fork builds and publishes no
+  RDA wheel; `recast-woof-rda/woof_rda/VERSION` and its `recast-woof==` pin stay equal to the root version, held by
+  `tests/test_rda_packaging.py`). Environments `rda` (default's GPU stack + RDA) and `rda-cpu` (cpu + RDA); conda-forge
+  `eccodes` supplies the library the PyPI binding cannot carry on free-threaded builds. Tasks: `pixi run -e rda-cpu
+  test-rda-host` (`CUDA_VISIBLE_DEVICES= WOOF_BACKEND=host`, no card) and `pixi run -e rda test-rda`, over
+  `recast-woof-rda/tests` and `tests/test_rda_door.py`. `test_sigterm_mid_cycle_cleanup` now runs its child from the
+  temp dir (`python -m woof.hex.cli` puts the cwd first on `sys.path`, so from the repo root the child was the real
+  `woof`, not the test's stand-in). The upstream `publish-rda.yml` is kept unchanged and inert on the fork: its PyPI
+  trusted-publisher binding is `recastsystems/woof/publish-rda.yml`, it fires only for a release tagged `vX.Y.Z`
+  (the fork's tags are `metal-v*`), and the fork publishes nothing to PyPI from Actions. CI lanes for these tasks
+  are a separate CI PR.
 - A nest born late from its parent (`start_from = "parent"`) no longer forces its parent off `[tiles]`:
   `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host
   store onto its resident state before the interpolation (a resume's second birth skips the copy; it needs only

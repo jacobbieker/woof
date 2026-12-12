@@ -1,0 +1,55 @@
+"""WOOF-RDA on the fork is installed from source, at recast-woof's own version (user decision D10).
+
+THE BREAKAGE IT PREVENTS: `recast-woof-rda` pins `recast-woof==<version>` and reads `woof_rda/VERSION`, and
+the fork installs it editable beside the root package.  If the root version moves (an upstream merge) and the
+RDA pin, its VERSION file or its pixi feature do not move with it, `pixi install -e rda` fails to resolve or
+installs an RDA that the doctor refuses, on a card, late.  This holds the three together and holds the
+`rda` and `rda-cpu` environments to an editable install of the checkout's own `recast-woof-rda/` (never a
+PyPI copy: the fork publishes no RDA wheel).
+"""
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+RDA = ROOT / "recast-woof-rda"
+
+pytestmark = pytest.mark.skipif(not RDA.is_dir(), reason="recast-woof-rda/ is not in this checkout")
+
+
+def _toml(path):
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def test_rda_version_pin_and_version_file_equal_the_root_version():
+    root = _toml(ROOT / "pyproject.toml")["project"]["version"]
+    rda = _toml(RDA / "pyproject.toml")["project"]
+    assert (RDA / "woof_rda" / "VERSION").read_text(encoding="utf-8").strip() == root
+    assert f"recast-woof=={root}" in rda["dependencies"]
+
+
+def test_pixi_rda_feature_is_an_editable_source_install_of_this_checkout():
+    pixi = _toml(ROOT / "pyproject.toml")["tool"]["pixi"]
+    dep = pixi["feature"]["rda"]["pypi-dependencies"]["recast-woof-rda"]
+    assert dep == {"path": "recast-woof-rda", "editable": True, "extras": ["dev"]}
+    # the gpu extra would add a second CuPy line beside the environment's own
+    assert "gpu" not in dep["extras"]
+    envs = pixi["environments"]
+    assert "rda" in envs["rda"]["features"] and "rda" in envs["rda-cpu"]["features"]
+    assert "gpu" in envs["rda"]["features"] and "cpu" in envs["rda-cpu"]["features"]
+    for task in ("test-rda", "test-rda-host"):
+        assert task in pixi["feature"]["rda"]["tasks"]
+
+
+def test_the_host_gate_runs_without_a_card():
+    task = _toml(ROOT / "pyproject.toml")["tool"]["pixi"]["feature"]["rda"]["tasks"]["test-rda-host"]
+    assert task["env"] == {"CUDA_VISIBLE_DEVICES": "", "WOOF_BACKEND": "host"}
+
+
+def test_the_root_wheel_excludes_the_rda_tree():
+    """One repository, three distributions: recast-woof's wheel must not carry WOOF-RDA."""
+    excl = _toml(ROOT / "pyproject.toml")["tool"]["setuptools"]["packages"]["find"]["exclude"]
+    assert any(e.startswith("recast-woof-rda") for e in excl)
