@@ -1779,9 +1779,13 @@ Notes on the 1.1.7 sync:
   interface plus WRF's surface feedback.  The interface must be a
   pure-pressure level (at or above `etac`), above 12 km under a parent with
   deep cumulus, and below a `damp_opt = 3` layer.  The real-data band needs
-  a fixed clock (`woof domain ... --clock fixed`); its child takes
-  `diff_opt = 1` with `km_opt = 4` and `emdiv = 0`; it writes no
-  checkpoints and cannot resume.
+  a fixed clock (`woof domain ... --clock fixed`). Its child takes
+  `emdiv = 0` and either `diff_opt = 1` with `km_opt = 4`, or an LES
+  closure (`diff_opt = 2`, `km_opt` 2 or 3, no PBL scheme) for an urban
+  LES leaf: TKE stays the band's own (WRF does not force it on nests
+  either), the interface is a lid for the closure's vertical fluxes, and
+  resolved buildings (`obstacle_opt`) must stay below the band's top zone.
+  Bands write no checkpoints and cannot resume.
 - **Terrain drag on nests.** As WRF's geogrid does for every domain, a nest
   present from the start builds the sub-grid orographic statistics its own
   `topo_wind`, `gwd_opt` (ELVMAX under `gwdo_version = "wrf_480"`) and
@@ -2807,6 +2811,14 @@ Notes on the 1.1.7 sync:
   `WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs `ra_sw_physics = 4` and an
   untiled domain; other shortwave schemes are refused, because WRF fills
   their `SWDDNI`/`SWDDIF` with a Ruiz-Arias split that is not ported.
+- **Station-file checks.** A `tslist` row whose coordinate sits one column
+  left of WRF's fixed field (for example a three-letter prefix followed by
+  two spaces and a southern latitude) loses its sign in WRF's own `F7.3`
+  read, so the station lands in the wrong hemisphere, outside every domain,
+  and no `.TS` or profile file is ever written. The reader now refuses such
+  a row, naming the column, and a station a domain does not contain is
+  reported (a warning per domain) instead of skipped silently. Stricter than
+  WRF on purpose; an aligned file reads exactly as before.
 
 - **Late nests from a streamed parent.** A nest that starts mid-run from its
   parent (`start_from = "parent"`) runs with `[tiles]` on for its parent, on

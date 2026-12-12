@@ -11,6 +11,12 @@ releases and is kept as upstream wrote it.
   `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host
   store onto its resident state before the interpolation (a resume's second birth skips the copy; it needs only
   setup arrays). Wiring tests in `tests/test_go_delayed_activation.py`. Not yet run on a card.
+- tslist station files: a row whose coordinate is misaligned with WRF's fixed columns (a sign or digit in the
+  separator column 32 or 40) is refused with the column named, instead of being read with the sign dropped.
+  That misread put a southern-hemisphere station outside every domain, so a configured `tslist` wrote no `.TS`
+  or profile files and said nothing. A station a domain does not contain is now named in a warning (and a
+  domain with none says it writes no tslist files). New contracts in `tools/tslist_bridge/tests/contracts.rs`
+  and `tests/test_tslist_stations_written.py` (root and a 3:1 nest, all eight files).
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
@@ -70,6 +76,13 @@ releases and is kept as upstream wrote it.
   `--unit-product wrfda` selects WRFDA's 81 km2 / 1800 s). A CSV table now needs `--flash-product` or an
   explicit unit there, where it used to get 9 / 600 silently. The
   lightning grid file records the unit's basis. WRFDA parity gates pass the unit explicitly and are unchanged.
+- Partial-depth nest as an urban LES leaf (URBAN-LES-SPEED lever 2). A `partial_nest` band now carries the LES
+  closures km_opt 2 (TKE) and 3 (3-D Smagorinsky) with `diff_opt = 2` and no PBL scheme. Their vertical fluxes
+  close on the interface as on a model top, and TKE stays the band's own, as WRF nests leave it. Resolved
+  buildings (`obstacle_opt`) run on the band from its truncated levels; one that reaches the top zone is
+  refused by name. The terrain-following-interface refusal names the etac needed.
+  `woof.verify.partial_nest_envelope.build_urban_les` is a synthetic 40 m to 10 m urban band (no site data),
+  and `tests/test_partial_nest_les.py` runs it. Bands still write no checkpoints.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
