@@ -425,8 +425,12 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   so the fork's word-exact parity gates are unchanged. WOOF-RDA
   (`recast-woof-rda`, `pip install "recast-woof[rda]"`, the `rda`
   subcommand of `woof`) comes in unchanged, next to the fork's own data assimilation
-  (WRFDA 4D-Var, hex var). The two have not been reconciled, and RDA has
-  not been ported to Metal: it is CUDA/CuPy only. Both are follow-ups. The
+  (WRFDA 4D-Var, hex var). RDA is installed from source on the fork
+  (`pixi install -e rda`, or `-e rda-cpu` for the card-free tests; no RDA
+  wheel is built or published from the fork, and `publish-rda.yml` stays
+  upstream's file, inert here). It has not been ported to Metal: it is
+  CUDA/CuPy only. That port and the reconciliation with the fork's data
+  assimilation are follow-ups. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
   slow-forcing kernel stands down on specified boundaries in correct mode
