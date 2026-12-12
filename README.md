@@ -1759,6 +1759,13 @@ Notes on the 1.1.7 sync:
   boundary is the likely dt limit (not yet reproduced). The measured cost
   split and
   the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
+  The innermost (LES) domain may run Kessler (`mp_physics = 1` in its
+  `[[domain]]` table) while its parents keep Thompson or another scheme.
+  That makes the 10 m leaf 1.3x faster on CUDA and 1.6x on Metal, inside
+  the noise floor for a dry or nearly dry case; the parent's ice and
+  numbers are dropped at the edge. Thompson in the leaf stays the default.
+  A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
+  partial-depth band takes the same mapping, one-way only.
 - **Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in).**
   This is `obstacle_opt = 1` plus chem moved out of solid cells at every
   chem step. Each solid cell's chem goes to the open cells beside it, or to
@@ -1785,7 +1792,9 @@ Notes on the 1.1.7 sync:
   LES leaf: TKE stays the band's own (WRF does not force it on nests
   either), the interface is a lid for the closure's vertical fluxes, and
   resolved buildings (`obstacle_opt`) must stay below the band's top zone.
-  Bands write no checkpoints and cannot resume.
+  A band may run another microphysics scheme than its parent (Kessler in
+  an LES leaf) one-way, when the edge maps the band's species name for
+  name. Bands write no checkpoints and cannot resume.
 - **Terrain drag on nests.** As WRF's geogrid does for every domain, a nest
   present from the start builds the sub-grid orographic statistics its own
   `topo_wind`, `gwd_opt` (ELVMAX under `gwdo_version = "wrf_480"`) and

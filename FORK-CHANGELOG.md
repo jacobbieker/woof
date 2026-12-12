@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Kessler as an option in the urban LES leaf. The innermost domain may set `mp_physics = 1` while its parents
+  keep Thompson (1.3x on CUDA, 1.6x on Metal for the 10 m leaf, inside the noise floor for a nearly dry case;
+  docs/dev/URBAN-LES-SPEED.md). A full-depth leaf takes the MP8 -> MP1 edge of the mixed-edge matrix (qv, qc
+  and qr mapped, ice and numbers dropped), two-way or one-way. A partial-depth band of another scheme runs
+  one-way when its edge maps every species name for name, and its receipt names the edge
+  (`partial-nest-band:one-way:<policy>`). A two-way mixed band, or a pair whose edge diagnoses a species, is
+  refused by name. Thompson in the leaf stays the default (`tests/test_urban_les_kessler_leaf.py`).
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one

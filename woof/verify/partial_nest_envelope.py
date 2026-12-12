@@ -552,8 +552,10 @@ def build_urban_les(*, seed: int = 20261211, band_overrides=None,
                     physics=None, child_physics=None):
     """``(nest, allfine)``: the urban LES band (``URBAN_GEOMETRY``) built and
     coupled, and a factory for the full-depth 10 m reference over the whole
-    root.  ``physics`` overrides ``URBAN_PHYSICS`` on every grid;
-    ``child_physics`` overrides the band (and the reference) only."""
+    root.  ``physics`` overrides ``URBAN_PHYSICS`` on every grid (moist =
+    True gives every grid a moist sounding); ``child_physics`` overrides the
+    band (and the reference) only, e.g. a Kessler leaf (mp_physics = 1)
+    under a Thompson root."""
     from woof.core import obstacles
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.partial_nest import validate_band_chain
@@ -572,7 +574,11 @@ def build_urban_les(*, seed: int = 20261211, band_overrides=None,
         j = np.clip((np.asarray(y) / (g["dx"] / g["ratio"])).astype(int), 0, noise.shape[0] - 1)
         return 0.2 * noise[j, i] * (np.asarray(z) < 100.0)
 
-    case = Case("urban_les", sounding, thp, 3.0, 0.0, physics=phys)
+    # A moist tree (``physics`` moist = True) takes a dry-ish boundary layer:
+    # 8 g/kg at the ground, e-folding over 2 km.
+    qv = ((lambda z: 0.008 * np.exp(-np.asarray(z, np.float64) / 2000.0))
+          if phys.get("moist") else None)
+    case = Case("urban_les", sounding, thp, 3.0, 0.0, qv=qv, physics=phys)
     rcfg = _root_cfg(dict(GEOMETRY, px=g["px"], py=g["py"], nz=g["nz"], dx=g["dx"],
                           ztop=g["ztop"], dt=float(np.float32(g["dt"])), etac=g["etac"],
                           diff_6th_opt=phys["diff_6th_opt"]), case)
