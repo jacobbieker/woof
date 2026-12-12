@@ -341,8 +341,8 @@ def locate(proj, lat, lon) -> dict:
     rough = _llxy_numpy(proj, lat, lon)
     cand = np.flatnonzero((rough[0] > -1.0) & (rough[0] < proj.ide + 2.0)
                           & (rough[1] > -1.0) & (rough[1] < proj.jde + 2.0))
-    for k in cand.tolist():
-        xs[k], ys[k] = proj.llxy(float(lat[k]), float(lon[k]))
+    if cand.size:
+        xs[cand], ys[cand] = proj.llxy_array(lat[cand], lon[cand])
     inside = np.isfinite(xs) & (xs >= 1.0) & (xs < proj.ide) & (ys >= 1.0) & (ys < proj.jde)
     i = np.where(inside, np.floor(np.where(inside, xs, 1.0)), 1.0).astype(np.int64)
     j = np.where(inside, np.floor(np.where(inside, ys, 1.0)), 1.0).astype(np.int64)
