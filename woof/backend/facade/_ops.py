@@ -184,8 +184,11 @@ def linspace(*args, **kwargs):
 def asarray(a, dtype=None, order=None, *, blocking=False):
     if isinstance(a, ndarray):
         a = a if dtype is None or np.dtype(dtype) == a.dtype else astype(a, dtype)
-        return asfortranarray(a) if order == "F" else a
-    host = np.asarray(a, dtype=dtype)
+        if order == "F":
+            return asfortranarray(a)
+        # CuPy's order="C": a strided view (``x.T``) becomes a C-contiguous copy
+        return a.copy() if order == "C" and not a.is_c_contiguous() else a
+    host = np.asarray(a, dtype=dtype, order="C" if order == "C" else None)
     if order == "F" or (order in (None, "K", "A") and host.ndim > 1 and host.flags.f_contiguous
                         and not host.flags.c_contiguous):
         return _fortran_from_host(host)

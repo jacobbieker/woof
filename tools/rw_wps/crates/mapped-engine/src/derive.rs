@@ -1105,9 +1105,8 @@ pub fn evaluate_derivation(
                     let below = ladder[(level + 1) * plane + cell];
                     let above = ladder[level * plane + cell];
                     let positive_above = above > 0.0;
-                    let log_ratio = libm::log(
-                        below / if positive_above { above } else { HYDROSTATIC_TOP_PA },
-                    );
+                    let log_ratio = libm::log(below
+                        / if positive_above { above } else { HYDROSTATIC_TOP_PA });
                     let alpha = if positive_above {
                         1.0 - (above / (below - above)) * log_ratio
                     } else {

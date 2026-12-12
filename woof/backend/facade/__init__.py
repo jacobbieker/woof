@@ -190,12 +190,23 @@ def cumsum(a, axis=None, dtype=None, out=None):
     return r
 
 
-def diff(a, n=1, axis=-1):
-    return asarray(np.diff(asnumpy(a), n=n, axis=axis))
+def diff(a, n=1, axis=-1, prepend=np._NoValue, append=np._NoValue):
+    ends = {k: asnumpy(v) for k, v in (("prepend", prepend), ("append", append)) if v is not np._NoValue}
+    return asarray(np.diff(asnumpy(a), n=n, axis=axis, **ends))
 
 
 def dot(a, b):
     return asarray(np.dot(asnumpy(a), asnumpy(b)))
+
+
+def vdot(a, b):
+    """CuPy's vdot: both flattened, the first conjugated; a 0-d array."""
+    a, b = asarray(a), asarray(b)
+    if np.iscomplexobj(np.zeros(0, a.dtype)):
+        return asarray(np.array(np.vdot(asnumpy(a), asnumpy(b))))
+    if a.size != b.size:
+        raise ValueError("cupy.vdot: the arrays must have the same number of elements")
+    return REDUCTIONS["sum"](UFUNCS["multiply"](a.ravel(), b.ravel()))
 
 
 def array_equal(a, b, equal_nan=False):

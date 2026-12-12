@@ -27,7 +27,15 @@ _KERNEL = re.compile(r"__global__\s+(?:(?:static|inline|__launch_bounds__\([^)]*
 NOT_ON_THE_RECORDED_PATH = {
     "woof/core/kernels/acoustic.cu": [
         "advance_exact_frame_mu_t", "advance_w_phi_msf_kpar", "advance_specified_phi_w", "advance_nested_phi_w",
-        "apply_emdiv", "update_mudf"
+        "apply_emdiv", "update_mudf",
+        # upstream 1.2.4's fast kernels: woof.core.dycore_fast refuses them while a launch observer is attached
+        "advance_mu_th_msf_fast", "advance_w_phi_msf_fast"
+    ],
+    "woof/core/kernels/advection.cu": [
+        "flux_div_scalar_shfl"   # GPUWM_DYCORE_FAST_ADVECTION only; refused under the adjoint tape (dycore_fast)
+    ],
+    "woof/core/kernels/pd_advection.cu": [
+        "pd_scale_field", "pd_renorm_apply_scaled"   # the same switch; moist.py keeps pd_renorm_apply when recorded
     ],
     "woof/core/kernels/bandwidth_glue.cu": [
         "glue_add", "glue_capture_theta_forcing", "glue_accumulate_scaled_arrays", "glue_zero_frames",

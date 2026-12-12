@@ -28,6 +28,7 @@ sys.path.insert(0, arg("--eng", "."))
 import cupy as cp
 from woof import numerics
 from woof.ad import gates as G
+from woof.ad.gfs_v17.check import credible_functional
 from woof.core import tempo_runtime as tr
 from woof.ad.tempo_gfs.runtime import (TempoGfsTwin, ctx_for, gfs_v17_config, IN_FIELDS, OUT_FIELDS,
                                         OUT_SURFACE)
@@ -61,6 +62,10 @@ for m, f in enumerate(OUT_SURFACE):
 F = {k: cp.asarray(np.ascontiguousarray(X0[k].T)) for k in IN_FIELDS}
 rng = np.random.default_rng(20261201)
 tiles = [(c0, min(ncol, c0 + TILE)) for c0 in range(0, ncol, TILE)]
+
+
+def _e(v, spec=".2e"):
+    return "none" if v is None else format(v, spec)
 
 
 def direction(f, c0, c1):
@@ -199,13 +204,17 @@ for f in INPUTS:
         res = G.taylor_test(j0, jp, jm, SIZES, 1.0, floor=floor,
                             switches=[onsw[f][f"{h:g}"] for h in SIZES])
         ratios = [r for r in res.ratios]
-        errs = [abs(r - 1.0) if math.isfinite(r) else math.inf for r in ratios]
-        ib = int(np.argmin(errs))
+        # the size closest to 1 as the slot gates read it (woof.ad.gfs_v17.check.credible_functional, J's own
+        # rounding floor; a size whose steps cross a TEMPO switch reads nothing): believed no closer to 1 than the finer
+        # sizes let it be.  None: no size left to read (unknown, not a failure)
+        got = credible_functional(jp, jm, SIZES, floor, on_switch={h: onsw[f][f"{h:g}"] for h in SIZES})
+        best_err = got["dev"]
         pairs.append({"input": f, "output": o, "g3": res.outcome, "g3_reason": res.reason,
-                      "g3_window": res.window, "taylor_v_best_err": errs[ib], "taylor_v_best_h": SIZES[ib],
-                      "unit_bar_1e-3": errs[ib] <= UNIT_BAR, "ratios": ratios, "slopes": res.slopes,
+                      "g3_window": res.window, "taylor_v_best_err": best_err, "taylor_v_best_h": got["h"],
+                      "unit_bar_1e-3": None if best_err is None else best_err <= UNIT_BAR, "ratios": ratios,
+                      "slopes": res.slopes,
                       "remainders": res.remainders, "columns_left_out": dropped[f]["columns"]})
-        print(f"{f}->{o}: {res.outcome:13s} best |r-1| {errs[ib]:.2e} at {SIZES[ib]:g}  window {res.window}",
+        print(f"{f}->{o}: {res.outcome:13s} best |r-1| {_e(best_err)} at {_e(got['h'], 'g')}  window {res.window}",
               flush=True)
     print(f"{f}: held forward not finite at some size in {dropped[f]['columns']} of {ncol} columns (left out of J)",
           flush=True)

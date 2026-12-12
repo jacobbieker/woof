@@ -390,7 +390,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 496,
+**Which keys a `[[domain]]` table may override.** Exactly these 497,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -425,42 +425,41 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     noah_snow_series_conductivity  kf_capped_downdraft_rain_floor
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
-    rrtm_lw_cold_cloud_ice  woof_quirk_corrections
-    mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
-    obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
-    obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
-    obstacle_roof_temperature  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim
-    cu_diag  convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt
-    radt_minutes  bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics
-    ra_rrtmg_variant  wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat
-    diff_6th_factor  epssm  spec_exp  mp_physics  moist  moist_cq
-    nest_microphysics_transition  spp_conv  spp_pbl  km_opt  bl_pbl_physics
-    sf_sfclay_physics  c_s  c_k  tke_adv_opt  sfs_opt  m_opt  tke_mix2_off
-    tke_mix6_off  moist_mix6_off  diff_6th_factor2  diff_6th_opt  mix_isotropic
-    mix_upper_bound  isfflx  tke_heat_flux  tke_drag_coefficient  tke_upper_bound
-    diff_6th_slopeopt  diff_6th_thresh  dampcoef  zdamp  emdiv  smdiv  khdif  kvdif
-    diff_opt  mix_full_fields  h_sca_adv_order  moist_adv_opt  tracer_opt
-    tracer_adv_opt  tracer_mix2_off  tracer_mix6_off  tracer_pblmix  dm_has_traj
-    trajectory_input  v_sca_adv_order  v_mom_adv_order  h_mom_adv_order  rk_ord
-    momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
-    rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
-    radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
-    radtran_pseudospherical  cu_rad_feedback  radtran_aerosol  multi_perturb
-    pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
-    pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
-    pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv
-    pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv
-    pert_cld3_t  spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t
-    pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois
-    pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
-    inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
-    target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
-    max_time_step  max_time_step_den  min_time_step  min_time_step_den
-    min_time_step_sound  slope_rad  topo_shading  mosaic_urban_canopy
-    sf_lake_physics  use_lakedepth  lakedepth_default  lake_min_elev
-    lake_state_source  lake_state_path  lake_state_accept_licence  topo_wind
-    gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor  gwd_if_nonhyd
-    wind_farm_scheme  wind_farm_table  wind_farm_max_dx_m  wind_farms
+    rrtm_lw_cold_cloud_ice  woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
+    obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
+    obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
+    convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
+    bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
+    wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat  diff_6th_factor  epssm
+    spec_exp  mp_physics  moist  moist_cq  nest_microphysics_transition  spp_conv
+    spp_pbl  km_opt  bl_pbl_physics  sf_sfclay_physics  c_s  c_k  tke_adv_opt
+    sfs_opt  m_opt  tke_mix2_off  tke_mix6_off  moist_mix6_off  diff_6th_factor2
+    diff_6th_opt  mix_isotropic  mix_upper_bound  isfflx  tke_heat_flux
+    tke_drag_coefficient  tke_upper_bound  diff_6th_slopeopt  diff_6th_thresh
+    dampcoef  zdamp  emdiv  smdiv  khdif  kvdif  diff_opt  mix_full_fields
+    h_sca_adv_order  moist_adv_opt  tracer_opt  tracer_adv_opt  tracer_mix2_off
+    tracer_mix6_off  tracer_pblmix  dm_has_traj  trajectory_input  v_sca_adv_order
+    v_mom_adv_order  h_mom_adv_order  rk_ord  momentum_adv_opt  tke_budget
+    sase_flux_diag  hmix_k_diag  surface_energy_diag  rrtmg_spectral_output
+    radtran_wavelengths  radtran_interval_s  radtran_umu  radtran_phi
+    radtran_mol_abs_param  radtran_solver  radtran_streams  radtran_pseudospherical
+    cu_rad_feedback  radtran_aerosol  multi_perturb  pert_farms  pert_farms_albedo
+    pert_farms_aod  pert_farms_angexp  pert_farms_aerasy  pert_farms_qv
+    pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv  pert_deng_qc  pert_deng_t
+    pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc  pert_thom_qi  pert_thom_qs
+    pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t  spdt  pert_mynn
+    pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke  pert_noah  pert_noah_qv
+    pert_noah_t  pert_noah_smois  pert_noah_tslb  inflow_perturbation
+    inflow_perturbation_seed  inflow_perturbation_amplitude_scale
+    inflow_perturbation_faces  target_cfl  target_hcfl  max_step_increase_pct
+    starting_time_step  starting_time_step_den  max_time_step  max_time_step_den
+    min_time_step  min_time_step_den  min_time_step_sound  slope_rad  topo_shading
+    mosaic_urban_canopy  sf_lake_physics  use_lakedepth  lakedepth_default
+    lake_min_elev  lake_state_source  lake_state_path  lake_state_accept_licence
+    topo_wind  gwd_opt  kim_tofd  tofd_factor  gwdo_version  gwd_dx_factor
+    gwd_if_nonhyd  wind_farm_scheme  wind_farm_table  wind_farm_max_dx_m  wind_farms
     windfarm_tke_factor  windfarm_ij  windfarm_wake_model  windfarm_overlap_method
     windfarm_deg  windfarm_induction  windfarm_fitch_version  windturbines_spec
     td_turbgridid  td_hubheight  td_diameter  td_stdthrcoef  td_cutinspeed

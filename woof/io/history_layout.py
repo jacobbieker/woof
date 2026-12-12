@@ -101,8 +101,10 @@ def live_state_history_fields(state) -> dict[str, object]:
         value = getattr(state, name, None)
         if value is not None:
             fields[name] = value
-    if getattr(state, "gamu", None) is not None:
-        # SMS-3DTKE diagnostic, also requested in the native proof history.
+    if getattr(state, "tke", None) is not None:
+        # The prognostic TKE carrier (WRF's tke_2, history name TKE): km_opt=2
+        # and SMS-3DTKE (km_opt=5) allocate it.  Gating it on km_opt=5's gamu
+        # left a km_opt=2 history without TKE.
         fields["TKE"] = state.tke
     from woof.physics_registry import component_options
     for option in component_options('microphysics').values():
@@ -1401,6 +1403,9 @@ def history_frame_bytes(cfg, selection=None, *,
     shapes.update(hub_history_shapes(
         selection, run.ny, run.nx, moist="QVAPOR" in shapes,
         droplet_number="QNCLOUD" in shapes))
+    # The per-level wind means likewise ([output] level_wind_mean).
+    from woof.core.level_wind_diag import level_wind_history_shapes
+    shapes.update(level_wind_history_shapes(selection, run.nz, run.ny, run.nx))
     # The wind-farm power rows likewise ([output] windfarm_turbines).
     from woof.core.windfarm_power_diag import windfarm_history_shapes
     shapes.update(windfarm_history_shapes(selection))

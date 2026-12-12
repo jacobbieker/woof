@@ -78,7 +78,14 @@ def test_full_device_reconstruction_stages_only_exact_host_donors(
 def test_original_reconstruction_backend_keeps_original_registration(monkeypatch, backend):
     source = np.zeros((2, 12, 12), np.float32)
     if backend == 'resident-device':
+        # fork: a resident array on the current card.  The bare payload
+        # forwarded ``.device`` to NumPy 2's 'cpu' string, and the real
+        # cupy runtime is not part of this CPU contract.
+        import sys
         source = _DeviceSintPayload(source)
+        source.__dict__['device'] = SimpleNamespace(id=0)
+        monkeypatch.setitem(sys.modules, 'cupy', SimpleNamespace(
+            cuda=SimpleNamespace(runtime=SimpleNamespace(getDevice=lambda: 0))))
     registration, result = object(), object()
     seen = []
     monkeypatch.setattr(ni, 'sint', lambda value, reg, **kwargs:

@@ -108,6 +108,19 @@ def _served(source, when):
     # at its latest cycle at or before the hour.
     hours = [hour for hour in route.cycle_hours if hour <= when.hour]
     when = when.replace(hour=max(hours) if hours else min(route.cycle_hours))
+    windows = [getattr(host, "cycle_window", None) for host in route.hosts]
+    if windows and all(windows):
+        # A retrospective route (rrfs-public) serves only its seasons' cycle
+        # windows: an epoch outside all of them is read two days before the
+        # last window closes.
+        from datetime import datetime
+        naive = when.replace(tzinfo=None)
+        spans = [(datetime.fromisoformat(start), datetime.fromisoformat(stop))
+                 for start, stop in windows]
+        if any(start <= naive < stop for start, stop in spans):
+            return when
+        moved = (max(stop for _start, stop in spans) - timedelta(days=2)).replace(hour=when.hour)
+        return moved.replace(tzinfo=when.tzinfo)
     if not route.publication_eras:
         return when
     naive = when.replace(tzinfo=None)

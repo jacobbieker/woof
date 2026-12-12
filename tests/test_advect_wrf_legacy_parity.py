@@ -358,6 +358,10 @@ def device_receipt():
 
 @pytest.fixture(scope="module")
 def cuda_cases():
+    from woof.wrf_exact import ADVECTION_ENABLED
+    if ADVECTION_ENABLED:
+        pytest.skip("the default build's device receipt; an exact advection process is graded by "
+                    "test_exact_build_holds_the_fork_reference_bitwise_on_the_explicit_routines")
     gpu, capability = advect_gpu_identity()
     if _gates_on_this_card(gpu, capability):
         # A certified card with no receipt is a coverage gap: fail before the launches.

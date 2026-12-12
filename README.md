@@ -26,8 +26,8 @@ WRF and MPAS are developed at NCAR; WOOF is not affiliated with or endorsed
 by NCAR or UCAR.
 
 Each engine keeps its own version number. WOOF-ArWen is also released on its
-own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.2
-carries gpuwm 3.0.10 and gpuwm-hex 0.7.3. In one environment install either
+own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.4
+carries gpuwm 3.0.14 and gpuwm-hex 0.7.6. In one environment install either
 `recast-woof`, or the pair `gpuwm` and `gpuwm-hex`, never `recast-woof`
 beside either of them: they install the same top-level packages and the same
 `rw-wps` command.
@@ -38,6 +38,10 @@ The WOOF site's API keeps its own values for the two models:
 | --- | --- |
 | `regional`, `cyclone` (and `kind: arwen` in run lists) | WOOF-ArWen |
 | `hex` | WOOF-HEX-A |
+
+A plain WOOF-ArWen run takes the engine's fast defaults (gpuwm 3.0.13 and
+later). `WOOF_FAST_DEFAULTS=0` restores the 3.0.12 default path: every history
+variable word-identical, the files differing in the `GPUWM_VERSION` attribute.
 
 WOOF-ArWen is the production model: its commands and their config and
 checkpoint formats are covered by the major-version promise. That is not a
@@ -58,9 +62,9 @@ the same `rw-wps` command as `recast-woof`'s.
 
 | Project | Package | Needs |
 | --- | --- | --- |
-| ArWen Global | [`gpuwm-global`](https://pypi.org/project/gpuwm-global/) 0.5.0 | Python 3.11 or newer; its `ocean` extra brings `recast-woof-ocean` |
-| woof-nam | [`recast-woof-nam`](https://pypi.org/project/recast-woof-nam/) 0.3.0 | Python 3.12 or newer and a CUDA 13 driver |
-| recast-woof-ocean | [`recast-woof-ocean`](https://pypi.org/project/recast-woof-ocean/) 0.1.0 | Python 3.11 or newer |
+| ArWen Global | [`gpuwm-global`](https://pypi.org/project/gpuwm-global/) 0.5.2 | Python 3.11 or newer; its `ocean` extra brings `recast-woof-ocean` |
+| woof-nam | [`recast-woof-nam`](https://pypi.org/project/recast-woof-nam/) 0.3.2 | Python 3.12 or newer and a CUDA 13 driver |
+| recast-woof-ocean | [`recast-woof-ocean`](https://pypi.org/project/recast-woof-ocean/) 0.1.2 | Python 3.11 or newer |
 
 One line each, each in a new environment (for woof-nam, `python3` must be
 3.12 or newer). Install recast-woof-ocean on its own only for the ocean and
@@ -138,7 +142,9 @@ the manual step.
 For a developer installation from a clone of this repository, use
 `bash install.sh`: it installs the checkout's `recast-woof-data` companion and
 the package with its extras, builds the native tools (this needs Rust, a C
-toolchain and CMake) and ends with `woof doctor`. The explicit `bash install.sh` form
+toolchain and CMake) and ends with `woof doctor`, whose exit status it returns: on a
+computer whose geography is not fetched yet that is 1, with `woof fetch-geog` as
+the remedy, after every install step has completed. The explicit `bash install.sh` form
 also works when an extracted source archive has lost its executable bits; use
 it if `./install.sh` reports `Permission denied`.
 
@@ -204,20 +210,17 @@ fix files the suite reads and two months of the MERRA-2 aerosol climatology
 SHA-256; none of them is inside a wheel. Beside its history the run writes a
 GFS-format stream (`gfs-sfcf.<valid>.nc`) with GFS's names and units.
 
-Card memory, measured on one card per run: 60 km on 55 levels held
-40,923 MiB at its peak, so the default needs a card with more than 32 GB.
-With `WOOF_GFS_V17_FP32_POOL=1` (experimental, fast numerics only) the GFS
-physics state is held in single precision, which changes values. 60 km on
-55 levels ran on a 32 GB card that had 31,642.6 MiB free (four runs, peaks
-26,668 to 30,548 MiB). The run is admitted only with at least 31,642.6 MiB
-free. That is about all a 32 GB card has free, so a 32 GB card with even a
-little less is refused by name: a release check on a 32 GB card that showed
-31,642.6 MiB free was refused, short by less than 0.1 MiB. The command:
-
-```bash
-WOOF_GFS_V17_FP32_POOL=1 woof hex global --row global-60km --cycle 2026-10-11T12 \
-     --work-dir RUN-GFSV17-F32 --forecast-arg=--physics-suite=gfs_v17
-```
+Since gpuwm-hex 0.7.6 a plain `gfs_v17` run holds the GFS physics state in
+binary32 (fast numerics; its first line says "binary32, the gfs_v17
+default"); `GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` runs the binary64 state, which
+held 40,923 MiB at 60 km on 55 levels. Card memory of the binary32 default at
+60 km on 55 levels, measured on one card per run: the runs held 28,847 MiB,
+and one ran out of memory holding 31,940 MiB, so the run is admitted only
+with 35,134 MiB free. A 32 GB card is refused by name before the mesh and
+before any download: on this release's check the card had 31,643 MiB free of
+32,607 MiB and the 60 km command above stopped 0.8 s after it started,
+naming the remedies (more cards with `--devices`, a larger card, or MPAS-A's
+own physics with `--physics-row mpas`).
 
 The runs behind these numbers are global, at 60 km on 55 levels, up to 5
 days long. GFS v17's own 127 levels are opt-in
@@ -395,7 +398,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.2 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.4 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -410,8 +413,26 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0, 1.2.1 and 1.2.2 syncs:
+Notes on the 1.2.0 to 1.2.4 syncs:
 
+- Upstream 1.2.3 and 1.2.4 (gpuwm 3.0.14, gpuwm-hex 0.7.6) come in as
+  upstream ships them, defaults included. WOOF-ArWen's fast numerics
+  defaults (fast RRTMG, Thompson fast `pow`, fast acoustic, advection and
+  deformation) are on at every door. `WOOF_FAST_DEFAULTS=0` restores the
+  1.2.2 default path. A plain hex `gfs_v17` run takes the binary32 GFS
+  state (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` restores binary64). Strict
+  numerics and exact mode (`GPUWM_WRF_EXACT=1`) keep the ordinary kernels,
+  so the fork's word-exact parity gates are unchanged. WOOF-RDA
+  (`recast-woof-rda`, `pip install "recast-woof[rda]"`, the `rda`
+  subcommand of `woof`) comes in unchanged, next to the fork's own data assimilation
+  (WRFDA 4D-Var, hex var). The two have not been reconciled, and RDA has
+  not been ported to Metal: it is CUDA/CuPy only. Both are follow-ups. The
+  upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
+  rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
+  slow-forcing kernel stands down on specified boundaries in correct mode
+  (FQ17), where it lacks the fork's x fourth-order edge arm. The rk3 CUDA
+  graph (`WOOF_RK3_GRAPH=1`) now carries the fork's batched launches by
+  dt pointer, so adaptive-dt replays match eager words.
 - Upstream 1.2.1 (gpuwm 3.0.9, gpuwm-hex 0.7.3) comes in as upstream
   ships it: the opt-in `GPUWM_FWD_SPEED=1` regional speed folds
   (`woof.core.regional_speed`, off by default and refused in exact
@@ -1803,6 +1824,13 @@ Notes on the 1.1.7 sync:
   `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
   history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
   run WRF-Solar's physics on a variable-resolution mesh.
+- **Per-level interval-mean wind (opt-in, non-WRF).**
+  `[output] level_wind_mean = true` folds every model step into
+  `U_LEVMEAN`, `V_LEVMEAN` (grid-relative, destaggered), `W_LEVMEAN` and
+  `WSPD_LEVMEAN` (the mean of the speed) on every mass level, time-weighted
+  over each history interval, with `LEVMEAN_WINDOW_S`. It resets and restarts
+  exactly as the hub-height window does, runs on CUDA and Metal, and is kept
+  by the `full`, `severe` and `energy` presets.
 - **ERA5-style names in the Icechunk store.** `--output-format icechunk`
   names a new store's arrays as planetary-datasets names its stores
   (ARCO-ERA5's names): `T2` is `2m_temperature`, `U10`

@@ -1190,6 +1190,12 @@ class WrfoutWriter:
         parameter_set = wrfout_global_attrs()
         if parameter_set:
             ds.setncatts(parameter_set)
+        # The experimental switches this run has on (regional_speed.RECORDED_ENVS), by name and
+        # value.  Two histories that differ say why; a default run writes nothing here.
+        from woof.core.regional_speed import wrfout_global_attrs as experimental_switches
+        switches = experimental_switches()
+        if switches:
+            ds.setncatts(switches)
         ds.createVariable("Times", "S1", ("Time", "DateStrLen"))
         self._n = 0
         self._times = []
@@ -3335,6 +3341,20 @@ def _attach_hub_wind(node, case, selection, grid):
         streamed=getattr(case, "streamed_store", None) is not None)
 
 
+def _attach_level_wind_mean(node, case, selection):
+    """Attach the per-level wind-mean window a domain's [output] asks for
+    (``level_wind_mean``; :mod:`woof.core.level_wind_diag`), or ``None``."""
+    if not getattr(selection, "level_wind_mean", False):
+        return None
+    from woof.core.level_wind_diag import attach_level_wind_mean
+
+    run = node.cfg.run
+    return attach_level_wind_mean(
+        node.state, selection, nx=run.nx, ny=run.ny,
+        grid_id=node.cfg.grid_id,
+        streamed=getattr(case, "streamed_store", None) is not None)
+
+
 def _attach_windfarm_power(node, case, selection, grid):
     """Attach the wind-farm power window a domain's [output] asks for.
 
@@ -3522,6 +3542,9 @@ class PerDomainWrfoutWriters:
             self._hub_wind_by_grid_id[int(node.cfg.grid_id)] = \
                 _attach_hub_wind(node, case, self._selection_for(node.cfg),
                                  node.grid)
+            self.__dict__.setdefault("_level_wind_by_grid_id", {})[
+                int(node.cfg.grid_id)] = _attach_level_wind_mean(
+                    node, case, self._selection_for(node.cfg))
             self._windfarm_power_by_grid_id[int(node.cfg.grid_id)] = \
                 _attach_windfarm_power(node, case,
                                        self._selection_for(node.cfg),
@@ -3795,6 +3818,8 @@ class PerDomainWrfoutWriters:
         # diagnostic tables yet.
         self.__dict__.setdefault("_hub_wind_by_grid_id", {})[grid_id] = \
             _attach_hub_wind(node, case, self._selection_for(node.cfg), grid)
+        self.__dict__.setdefault("_level_wind_by_grid_id", {})[grid_id] = \
+            _attach_level_wind_mean(node, case, self._selection_for(node.cfg))
         self.__dict__.setdefault("_windfarm_power_by_grid_id", {})[grid_id] = \
             _attach_windfarm_power(node, case, self._selection_for(node.cfg), grid)
         self.__dict__.setdefault(
@@ -3836,6 +3861,30 @@ class PerDomainWrfoutWriters:
         case = self.model._prepared_by_grid_id[grid_id]
         self._hub_wind_by_grid_id[grid_id] = _attach_hub_wind(
             node, case, selection, node.grid)
+
+    def _ensure_level_wind_mean(self, node) -> None:
+        """The domain's per-level wind-mean window is on the state it
+        publishes NOW -- :meth:`_ensure_hub_wind`'s rule for a replaced
+        state."""
+        selection = self._selection_for(node.cfg)
+        if not getattr(selection, "level_wind_mean", False):
+            return
+        from woof.core import interval_diagnostics
+        from woof.core.level_wind_diag import DIAGNOSTIC_NAME, LevelWindError
+
+        if interval_diagnostics.get(node.state, DIAGNOSTIC_NAME) is not None:
+            return
+        grid_id = int(node.cfg.grid_id)
+        attached = self.__dict__.setdefault("_level_wind_by_grid_id", {})
+        previous = attached.get(grid_id)
+        if previous is not None and previous.window_steps > 0:
+            raise LevelWindError(
+                f"d{grid_id:02d}'s model state was replaced after its "
+                f"level_wind_mean window had folded {previous.window_steps} "
+                "step(s); the window would restart mid-interval and publish "
+                "means for less time than the frame claims")
+        case = self.model._prepared_by_grid_id[grid_id]
+        attached[grid_id] = _attach_level_wind_mean(node, case, selection)
 
     def _ensure_windfarm_power(self, node) -> None:
         """The domain's wind-farm power window is on the state it publishes
@@ -3938,6 +3987,13 @@ class PerDomainWrfoutWriters:
         # Asked of the SELECTION, not of node.state: by the time a mover
         # calls this the state has already been replaced, and the new one
         # carries no window to refuse with.
+        if getattr(self._selection_for(node.cfg), "level_wind_mean", False):
+            from woof.core.level_wind_diag import LevelWindUnsupportedRoad
+            raise LevelWindUnsupportedRoad(
+                f"[output] level_wind_mean is configured on d{grid_id:02d}, "
+                "which was relocated: its window holds means over the "
+                "footprint it no longer covers.  Remove level_wind_mean from "
+                "this domain's [output], or do not move it.")
         if getattr(self._selection_for(node.cfg), "hub_wind", None) is not None:
             from woof.core.hub_wind_diag import HubWindUnsupportedRoad
             raise HubWindUnsupportedRoad(
@@ -4120,6 +4176,7 @@ class PerDomainWrfoutWriters:
         from woof.ensemble.runtime_context import current_capture
         capture = current_capture()
         self._ensure_hub_wind(node)
+        self._ensure_level_wind_mean(node)
         self._ensure_windfarm_power(node)
         self._ensure_solar_sites(node)
         if capture is not None:
