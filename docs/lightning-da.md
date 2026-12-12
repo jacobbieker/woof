@@ -161,8 +161,9 @@ cone-of-silence fill. Columns without lightning stay no coverage
 (-99999): no lightning is not evidence of no echo.
 
 The adapter (`woof_gsi_lightning.adapter`) uses flashes per model mass
-cell as strokes (times `--scale`, default 1; MTG LI counts total flashes,
-NLDN counted CG strokes, and nothing calibrates the two). It takes `h_bk`
+cell as strokes, times `--scale` (default 1). MTG LI and GLM count total
+flashes, while NLDN counted CG strokes. `--scale-from glm` takes the scale
+fitted from public data (see the next section). MTG LI has no fit yet. It takes `h_bk`
 as the mid-layer height above ground from the prepared start state. With
 no radar the field is the cone-filled reflectivity, so each window's
 receipt sets `cone_filled: true` and the door skips its own cone fill.
@@ -188,6 +189,69 @@ pass the same table apart from `windows`, because the table (without
 `--windows 6` and `active_minutes = 60`, or a single window of 60 min.
 `--after-minutes 0` is the real-time choice. GSI's own window is
 `--before-minutes 10 --after-minutes 10`.
+
+### Calibrating the flash-to-stroke scale
+
+`woof.obs.lightning_calibration` measures the scale from public data:
+
+```bash
+python -m woof.obs.lightning_calibration fit-glm --nldn-dir CACHE \
+    --day 2026-06-19 --day 2026-06-23 --day 2026-07-05 --day 2026-07-18
+```
+
+- **Ground truth.** NCEI's daily NLDN tile counts
+  (`pub/data/swdi/database-csv/v2/nldn-tiles-YYYYMM.csv.gz`): Vaisala NLDN
+  "lightning strikes" per 0.1° tile per UTC day. They are public; NLDN's
+  point data are not.
+- **Satellite.** GOES-19 GLM L2 LCFA from the public `noaa-goes19` bucket.
+  Every 20-second file of the day is streamed (4320 files, about 2 GB),
+  good-quality flashes only, each placed in NCEI's tile by its centroid and
+  counted on the UTC day of its first event. A day with fewer than 4000
+  files is refused, because a gap would read as missing lightning.
+- **The fit.** Tiles are summed into 1° blocks, so GLM's parallax and
+  navigation offsets of a few km do not decide which tile a flash lands in.
+  Blocks in 105-75° W, 25-45° N (near GOES-East nadir, where NLDN's
+  detection is best) with at least 50 GLM flashes in the day are kept,
+  including those where NLDN saw nothing. The scale is the pooled ratio
+  ΣNLDN / ΣGLM over the kept block-days.
+
+The four cases are the most active days of June and July 2026 in that box.
+The fitted scale for `glm`, in `STROKE_SCALES`, is:
+
+| day (UTC) | 1° block-days | GLM flashes | NLDN strikes | scale |
+|---|---|---|---|---|
+| 2026-06-19 | 258 | 854,598 | 236,132 | 0.276 |
+| 2026-06-23 | 192 | 528,707 | 163,805 | 0.310 |
+| 2026-07-05 | 373 | 886,997 | 209,342 | 0.236 |
+| 2026-07-18 | 296 | 546,554 | 166,933 | 0.305 |
+| **pooled** | 1119 | 2,816,856 | 776,212 | **0.276** |
+
+Per-block ratios have quartiles 0.15, 0.24 and 0.38. Every kept block had
+some NLDN lightning. So about one NLDN CG strike per 3.6 GLM flashes, with
+the four days between 0.24 and 0.31.
+
+What the number does and does not say:
+
+- **Units.** It converts GLM flashes into the units of NCEI's tiles. NCEI
+  calls them "strikes" and does not say whether they are flashes or
+  strokes. A CG flash has 2-3 strokes on average, so if the tiles count
+  flashes, GSI's stroke table would want about twice this scale.
+- **Variability.** It is an average over storms, day and night. GLM's
+  detection efficiency varies with time of day, view angle and storm
+  (thick cloud hides the optical pulse), and so does the intra-cloud to
+  CG ratio. The spread across cases is the uncertainty to quote.
+- **Rate dependence.** GSI's table reads a 20-minute count on 13 km cells.
+  A daily ratio carries over only if the ratio does not depend on the flash
+  rate. That is assumed, not measured.
+- **MTG LI.** LI has no public ground counts in its field of view, so
+  `--scale-from mtg-li-lfl` is refused by name. The next step would be to
+  cross-calibrate GLM and LI over their overlap (the Atlantic and eastern
+  South America) and chain that to this fit.
+
+Nothing reads the scale by default. `--scale` stays 1 unless
+`--scale-from` is given, and the window receipts record `scale_basis`.
+WRFDA's lightning lane assimilates flash rates in its own units and never
+uses it.
 
 ## Lightning in `woof var`: WRFDA's pseudo-observations
 

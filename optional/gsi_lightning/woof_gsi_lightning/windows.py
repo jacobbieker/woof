@@ -53,7 +53,8 @@ ASSUMPTIONS = (
     "[end - before, end + after); GSI's preprocessor counts NLDN CG strokes "
     "per analysis cell in (-10, +10) min of the analysis time",
     "flashes are used as strokes, times scale (default 1); MTG LI/GLM total "
-    "flashes and NLDN CG strokes are different units and nothing calibrates them",
+    "flashes and NLDN CG strokes are different units; --scale-from PRODUCT takes "
+    "woof.obs.lightning_calibration's fitted scale (receipt: scale_basis)",
     "h_bk is the mid-layer height above ground from the prepared start state's "
     "interface heights (GSI: hypsometric, from the background p, T, q)",
     "no radar: every column without lightning is no coverage (-99999); the "
@@ -119,7 +120,8 @@ def write_window(directory: Path, ref: np.ndarray, *, identity: str, end: dateti
 
 
 def windows_for_domain(domain_dir, flashes, ends, out_dir, *, before_minutes=10.0,
-                       after_minutes=10.0, season=1, scale=1.0, sources=()) -> list[dict]:
+                       after_minutes=10.0, season=1, scale=1.0, sources=(),
+                       scale_basis: str = "caller") -> list[dict]:
     """Write one window per end in ``ends`` for one prepared domain; return
     a row per window."""
     from woof.da.forecast_heating import grid_for_prepared
@@ -140,8 +142,10 @@ def windows_for_domain(domain_dir, flashes, ends, out_dir, *, before_minutes=10.
         end = _utc(end)
         start = end - timedelta(minutes=float(before_minutes))
         stop = end + timedelta(minutes=float(after_minutes))
+        # GSI's conversion reads the per-cell count, never the rate, so the rate unit is moot here; an
+        # explicit unit keeps a generic CSV table (no product) usable.
         counted = grid_flashes(flashes, wrf_grid, np.datetime64(start, "ms"),
-                               np.datetime64(stop, "ms"))
+                               np.datetime64(stop, "ms"), reference_area_km2=9.0, reference_seconds=600.0)
         ref, proxy = proxy_reflectivity(counted.count, height, scale=scale, season=season)
         extra = {
             "source": {"id": SOURCE_ID, "lead_class": "observed", "kind": "lightning_proxy",
@@ -157,6 +161,7 @@ def windows_for_domain(domain_dir, flashes, ends, out_dir, *, before_minutes=10.
             "counts": {"echo_cells": int(np.count_nonzero(ref >= 0.001)),
                        "no_coverage_cells": int(np.count_nonzero(ref <= -99999.0)),
                        **proxy},
+            "scale_basis": scale_basis,
             "assumptions": list(ASSUMPTIONS),
         }
         path = write_window(Path(out_dir) / f"{end:%Y%m%dT%H%MZ}", ref, identity=identity,
@@ -196,8 +201,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="to this long after it, exclusive (GSI: 10; 0 in real time)")
     p.add_argument("--domains", default=None,
                    help="comma-separated dNN to write (default: every domain of the root)")
-    p.add_argument("--scale", type=float, default=1.0,
-                   help="multiply flash counts before the stroke table (default 1: none)")
+    scale = p.add_mutually_exclusive_group()
+    scale.add_argument("--scale", type=float, default=None,
+                       help="multiply flash counts before the stroke table (default 1: none)")
+    scale.add_argument("--scale-from", default=None, metavar="PRODUCT",
+                       help="use the flash-to-stroke scale fitted for PRODUCT (glm) in "
+                            "woof.obs.lightning_calibration; refused for a product with none (mtg-li-lfl)")
     p.add_argument("--season", type=int, choices=(1, 2), default=1,
                    help="1 summer (GSI's hard-wired value), 2 winter (not GSI's product)")
     p.add_argument("--min-confidence", type=float, default=None,
@@ -208,6 +217,20 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     from woof.obs.lightning import read_flashes
+
+    scale, scale_basis = (1.0 if args.scale is None else args.scale), "explicit" if args.scale is not None \
+        else "default (no calibration)"
+    if args.scale_from is not None:
+        from woof.obs.lightning_calibration import resolve_stroke_scale
+
+        try:
+            fitted = resolve_stroke_scale(args.scale_from)
+        except ValueError as error:
+            print(f"lightning_ref_windows: {error}", file=sys.stderr)
+            return 2
+        scale = fitted.value
+        scale_basis = (f"woof.obs.lightning_calibration {fitted.product}: {fitted.method}; "
+                       f"cases {', '.join(fitted.cases)}")
 
     paths = sorted({p for pattern in args.flashes for p in glob.glob(pattern)})
     if not paths:
@@ -225,13 +248,14 @@ def main(argv=None) -> int:
         domains = {k: v for k, v in domains.items() if k in wanted}
     ends = window_ends(args.start, args.window_minutes, args.windows)
     report = {"windows_root": str(args.out), "layout": "tree" if tree else "single",
-              "flash_files": len(paths), "flashes_read": len(flashes), "domains": {}}
+              "flash_files": len(paths), "flashes_read": len(flashes), "scale": scale,
+              "scale_basis": scale_basis, "domains": {}}
     for label, directory in domains.items():
         out = Path(args.out) / label if tree else Path(args.out)
         report["domains"][label] = windows_for_domain(
             directory, flashes, ends, out, before_minutes=args.before_minutes,
-            after_minutes=args.after_minutes, season=args.season, scale=args.scale,
-            sources=paths)
+            after_minutes=args.after_minutes, season=args.season, scale=scale,
+            sources=paths, scale_basis=scale_basis)
     print(json.dumps(report, indent=2))
     return 0
 

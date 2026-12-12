@@ -203,3 +203,18 @@ def test_default_code_never_imports_the_opt_in():
                               r"import_module\(\s*['\"]woof_gsi_lightning",
                               p.read_text(encoding="utf-8", errors="ignore"), re.M)]
     assert offenders == []
+
+
+def test_scale_from_takes_the_fitted_scale_or_refuses_by_product(capsys):
+    from woof.obs.lightning_calibration import resolve_stroke_scale
+    from woof_gsi_lightning import windows
+
+    base = ["--prepared", "x", "--flashes", "none-*.nc", "--out", "x", "--start", "2026-06-19T18:00Z"]
+    assert windows.main(base + ["--scale-from", "mtg-li-lfl"]) == 2
+    assert "no flash-to-stroke scale for 'mtg-li-lfl'" in capsys.readouterr().err
+    # glm resolves (the run then stops at the missing flash files, after the scale)
+    assert resolve_stroke_scale("glm").value > 0
+    assert windows.main(base + ["--scale-from", "glm"]) == 2
+    assert "no flash files match" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        windows.build_parser().parse_args(base + ["--scale", "0.5", "--scale-from", "glm"])
