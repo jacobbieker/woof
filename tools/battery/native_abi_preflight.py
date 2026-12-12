@@ -843,6 +843,11 @@ def check_artifact(
     )
 
 
+#: Variables that can name a staged native: the legacy GPUWM_ words and the WOOF_ ones
+#: (WOOF_RW_FETCH, ...) woof reads today.
+_ENV_PREFIXES = ("GPUWM_", "WOOF_")
+
+
 def parse_env_sh(path: Path) -> dict[str, str]:
     """Extract ``VAR=VALUE`` assignments from a shell env file (e.g. ``native-<tip>/env.sh``)."""
     exports: dict[str, str] = {}
@@ -938,7 +943,7 @@ def discover_targets(
         for var, val in parse_env_sh(env_path).items():
             # Only path values name artifacts: a tipbuild env.sh also exports WOOF_TIPBUILD_KEY and
             # GPUWM_TIPBUILD_COMMIT (hex words), which read as missing relative paths and refused every set.
-            if var.startswith("GPUWM_") and os.path.isabs(val):
+            if var.startswith(_ENV_PREFIXES) and os.path.isabs(val):
                 _add_path(Path(val), source=f"{var}={val} (from {env_path})", must_exist=True)
 
     for receipt_path in receipts:
@@ -959,7 +964,7 @@ def discover_targets(
     if check_env:
         env_map = os.environ if environ is None else environ
         for var, val in sorted(env_map.items()):
-            if not var.startswith("GPUWM_") or not val:
+            if not var.startswith(_ENV_PREFIXES) or not val:
                 continue
             if os.pathsep in val and not Path(val).exists():
                 continue

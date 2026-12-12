@@ -35,14 +35,20 @@ def test_launcher_contains_its_contract_and_stamp(binaries, name):
 
 
 @pytest.fixture(scope="module")
-def probe(tmp_path_factory):
+def probe(tmp_path_factory, binaries):
     root = tmp_path_factory.mktemp("launcher-probe")
     source = root / "probe.rs"
+    # The launcher asks its sibling `--abi-version` before it execs (1.2.4); the
+    # probe answers with the real renderer's line so the launcher proceeds.
+    bin_root, bin_suffix = binaries
+    abi = subprocess.run([str(bin_root / ("rw_wrfbatch" + bin_suffix)), "--abi-version"],
+                         capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
     source.write_text(r'''
 use std::{io::{self, Read}, time::Duration};
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("--abi-version") => { println!("@@ABI@@"); }
         Some("block") => {
             std::fs::write(&args[2], std::process::id().to_string()).unwrap();
             loop { std::thread::sleep(Duration::from_secs(1)); }
@@ -54,7 +60,7 @@ fn main() {
         }
     }
 }
-''')
+'''.replace("@@ABI@@", abi))
     suffix = ".exe" if os.name == "nt" else ""
     executable = root / ("rw_wrfbatch" + suffix)
     subprocess.run(["rustc", str(source), "-o", str(executable)], check=True, capture_output=True)

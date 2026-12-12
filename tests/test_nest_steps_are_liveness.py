@@ -46,15 +46,20 @@ def test_the_step_log_name_is_the_progress_log_name():
 
 
 def test_nest_steps_keep_a_long_root_step_alive(monkeypatch, tmp_path):
-    """Root step 3 takes 305 s of nest steps; each 61 s poll sees new lines."""
+    """Root step 5 takes 1220 s of nest steps; each 61 s poll sees new lines.
+
+    The hang bound only exists once HANG_MIN_TIMED_STEPS root steps are timed and
+    is then max(10 x p99, 900 s): four timed steps, then a silence past 900 s that
+    only the step log's growth keeps alive."""
     config, checkpoint, processes = _scripted(
         monkeypatch, tmp_path, [[
             {"status": "integrating", "step": 1},
             {"status": "integrating", "step": 2},
-            {"nest_lines": 40}, {"nest_lines": 40}, {"nest_lines": 40},
-            {"nest_lines": 40}, {"nest_lines": 40},
             {"status": "integrating", "step": 3},
-            {"status": "complete", "step": 3, "exit": 0},
+            {"status": "integrating", "step": 4},
+            *[{"nest_lines": 40}] * 20,
+            {"status": "integrating", "step": 5},
+            {"status": "complete", "step": 5, "exit": 0},
         ]], clock_step=61.0)
 
     result = supervise_experiment(
@@ -73,8 +78,10 @@ def test_a_worker_that_writes_no_step_lines_is_still_stopped(
         monkeypatch, tmp_path, [[
             {"status": "integrating", "step": 1},
             {"status": "integrating", "step": 2},
-            {}, {}, {}, {}, {},
             {"status": "integrating", "step": 3},
+            {"status": "integrating", "step": 4},
+            *[{}] * 20,
+            {"status": "integrating", "step": 5},
         ]], clock_step=61.0)
 
     with pytest.raises(SupervisorError, match="integrating heartbeat became stale"):

@@ -292,7 +292,9 @@ def test_go_dry_run_starts_devices_two_on_a_gil_build(real_lock_gate, monkeypatc
     assert ft.MULTI_CARD_GIL_REFUSAL in captured.err, captured.err
     # Past the interpreter line the door goes on to its card probe; a CPU-only
     # host stops there by name, which is not this gate.
-    assert rc == 0 or "card probe failed" in captured.err, captured.out + captured.err
+    # (A one-card host stops at the [devices] visible-card-count refusal.)
+    assert (rc == 0 or "card probe failed" in captured.err
+            or "visible card count" in captured.err), captured.out + captured.err
 
 
 # The gfs branch's one-card pass is test_go_door_passes_devices_one_on_a_gil_build

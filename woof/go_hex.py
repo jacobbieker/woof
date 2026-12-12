@@ -14,10 +14,10 @@ THE STAGES.  Each go stage maps onto the hex regional door's stages
 * ``fetch``    -> ``intermediate``: the source's files through hex's source
                   table (``woof hex sources``; the table sources fetch through
                   woof's own acquisition), decoded to WPS intermediates;
-* ``prepare``  -> ``mesh``, ``init``, ``lbc``, ``contract``: the WPS/real.exe
+* ``prepare``  -> ``mesh``, ``init``, ``lbc``: the WPS/real.exe
                   replacement (variable-resolution mesh and static over the
-                  region, initial state, boundary series, and the regional
-                  class admission, minted on first use);
+                  region, initial state, boundary series; the door's
+                  ``contract`` deck is on request only, ``--stage contract``);
 * ``forecast`` -> ``forecast``;
 * ``render``   -> ``products``.
 
@@ -55,7 +55,7 @@ from typing import Any, Mapping
 #: go stage -> the hex regional door's stages that do its work.
 STAGE_MAP: Mapping[str, tuple[str, ...]] = {
     "fetch": ("intermediate",),
-    "prepare": ("mesh", "init", "lbc", "contract"),
+    "prepare": ("mesh", "init", "lbc"),
     "forecast": ("forecast",),
     "render": ("products",),
 }

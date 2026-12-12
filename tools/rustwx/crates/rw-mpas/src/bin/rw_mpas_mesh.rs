@@ -189,13 +189,13 @@ struct Args {
 /// never asked the ladder to build). A new option is added here with its
 /// reader; `the_option_list_is_every_word_the_binary_reads` holds the two
 /// together.
-pub const KNOWN_OPTIONS: [&str; 39] = [
+pub const KNOWN_OPTIONS: [&str; 41] = [
     "background-km", "base-cells", "card", "cells", "clobber", "cull-mark-parent", "cull-parent",
     "cull-parent-sha256", "cull-provenance-grid", "dry-run", "edge-floor", "field", "finish-flag-deg",
     "finish-goal-deg", "finish-rounds", "finish-sweeps", "fit-spacing", "from-centres", "geometry",
     "graph", "level-work", "list-cards", "local-radius", "local-rounds", "obtuse", "omega", "out",
-    "ramp-onset", "ramp-shape", "ramp-widths", "receipt", "region", "rings", "seed", "spec", "sweeps",
-    "tolerance", "triangulation", "vram-gib",
+    "ramp-onset", "ramp-shape", "ramp-widths", "receipt", "region", "regional-halo-rings",
+    "regional-window", "rings", "seed", "spec", "sweeps", "tolerance", "triangulation", "vram-gib",
 ];
 
 impl Args {

@@ -281,7 +281,12 @@ def install(args) -> None:
     before anything runs (every map of the run would fail on it).
     """
 
-    terms = canonical(getattr(args, "scale", None))
+    given = getattr(args, "scale", None)
+    if not (given is None or isinstance(given, (str, list, tuple))):
+        # Another door's own ``--scale`` (``woof local-da --scale`` is a
+        # derived-ladder rung, an integer): not the colour option.
+        return
+    terms = canonical(given)
     if terms:
         os.environ[SCALES_ENV] = ";".join(terms)
         return
