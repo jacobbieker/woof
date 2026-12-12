@@ -1326,17 +1326,18 @@ def _do_install_hooks() -> None:
         return 3 if _CTX.stage == 0 else _CTX.stage
 
     def dtptr_pd_fold_sources(state, cfg, name, q0, chm0, dt_eff, physics_tendencies,
-                              fixed_tendency=None, lbc_held=None):
+                              fixed_tendency=None, lbc_held=None, out=None):
+        # ``out``: the fork's deferred batched update hands the species' own plane (moist._pd_fold_sources).
         if not _CTX.active:
             return orig_pd_fold(
                 state, cfg, name, q0, chm0, dt_eff, physics_tendencies,
-                fixed_tendency=fixed_tendency, lbc_held=lbc_held,
+                fixed_tendency=fixed_tendency, lbc_held=lbc_held, out=out,
             )
         physics = physics_tendencies.scalar_for(name) if physics_tendencies is not None else None
         if physics is None and fixed_tendency is None and lbc_held is None:
             return q0
         nz, ny, nx = q0.shape
-        q0_eff = state.scratch((nz, ny, nx), "moist_pd_q0")
+        q0_eff = state.scratch((nz, ny, nx), "moist_pd_q0") if out is None else out
         sources = tuple(s for s in (fixed_tendency, physics, lbc_held) if s is not None)
         _pd_fold_dtptr_kernel(len(sources))(
             q0, *sources, chm0, _CTX.dt_buf, np.int32(_stage_rk_dt_slot()), q0_eff,
@@ -1346,13 +1347,15 @@ def _do_install_hooks() -> None:
     def dtptr_launch_pd_fluxes(q, q0, ru, rv, rw, mut, coord, dx, dy, dt,
                                fxl, fxc, fyl, fyc, fzl, fzc,
                                msft=None, has_msf=None,
-                               open_x=False, open_y=False, vorder=3, horder=5):
+                               open_x=False, open_y=False, vorder=3, horder=5,
+                               west_symmetric=False):
+        # ``west_symmetric``: the fork's FQ13 key (moist.pd_west_symmetric), open_x bit 2 as moist.launch_pd_fluxes.
         if not _CTX.active:
             return orig_pd_fluxes(
                 q, q0, ru, rv, rw, mut, coord, dx, dy, dt,
                 fxl, fxc, fyl, fyc, fzl, fzc,
                 msft=msft, has_msf=has_msf, open_x=open_x, open_y=open_y,
-                vorder=vorder, horder=horder,
+                vorder=vorder, horder=horder, west_symmetric=west_symmetric,
             )
         nz, ny, nx = q.shape
         if has_msf is None:
@@ -1368,7 +1371,8 @@ def _do_install_hooks() -> None:
             np.float32(dx), np.float32(dy), _CTX.dt_buf, np.int32(_stage_rk_dt_slot()),
             fxl, fxc, fyl, fyc, fzl, fzc,
             np.int32(nz), np.int32(ny), np.int32(nx), np.int32(has_msf),
-            np.int32(open_x), np.int32(open_y), np.int32(vorder),
+            np.int32(int(bool(open_x)) | (2 if open_x and west_symmetric else 0)),
+            np.int32(open_y), np.int32(vorder),
         )
         kern(grid, (moist_mod._TPB, 1, 1), args)
         if vorder == 5:
@@ -1378,13 +1382,19 @@ def _do_install_hooks() -> None:
 
     def dtptr_launch_pd_renorm_apply(q0, mu_old, fxl, fxc, fyl, fyc, fzl, fzc,
                                      tend, coord, dx, dy, dt,
-                                     msft=None, has_msf=None, open_x=False, open_y=False):
+                                     msft=None, has_msf=None, open_x=False, open_y=False,
+                                     zero_first=False):
         if not _CTX.active:
             return orig_pd_renorm(
                 q0, mu_old, fxl, fxc, fyl, fyc, fzl, fzc,
                 tend, coord, dx, dy, dt,
                 msft=msft, has_msf=has_msf, open_x=open_x, open_y=open_y,
+                zero_first=zero_first,
             )
+        if zero_first:
+            # The fork's zero_first is the fill followed by the accumulating launch (same words); the
+            # dt-pointer kernels below only accumulate.
+            tend.fill(0)
         nz, ny, nx = q0.shape
         if has_msf is None:
             has_msf = msft is not None

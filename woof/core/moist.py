@@ -576,6 +576,9 @@ def launch_pd_renorm_apply(q0, mu_old, fxl, fxc, fyl, fyc, fzl, fzc,
     # pair, so a recorded window keeps the one-pass kernel.
     if (not ADVECTION_ENABLED and launch_observer.OBSERVER is None
             and hasattr(coord, "scratch") and dycore_fast.advection_enabled()):
+        if zero_first:
+            # pd_renorm_apply_scaled only accumulates; zero_first is the fill then the accumulate.
+            tend.fill(0)
         sc = coord.scratch((nz, ny, nx), "pd_scale")
         block = (32, 8, 1)
         grid2 = ((nx + 31) // 32, (ny + 7) // 8, nz)
