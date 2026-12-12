@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` reference tier speed-up, same words: `vptox`/`vptox_adj`'s `reg_psi_t` balance and
+  `vvtovp_adj` run one array operation per level (each output word still sums its terms in WRFDA's
+  order, in place over contiguous coefficient slices), and `LambertWRFDA.llxy` computes its two
+  true-latitude factors once per projection and sin/cos of one argument from one correctly rounded
+  series (`crmath.sin_cos`). 9 Feb 2026 d01 (98x98x256, 355 obs with SEVIRI and VarBC) on a loaded pb:
+  minimisation 446 s to 263 s; the CG log, increment file and VARBC.out are byte-identical. Witness
+  tests keep the old loops (`tests/test_var_reference_loops.py`).
 - WOOF-RDA packaging on the fork (plan item I1, no engine code). New pixi feature `rda` installs
   `recast-woof-rda/` editable from the checkout (source only, user decision D10: the fork builds and publishes no
   RDA wheel; `recast-woof-rda/woof_rda/VERSION` and its `recast-woof==` pin stay equal to the root version, held by

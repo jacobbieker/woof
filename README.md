@@ -2461,6 +2461,11 @@ Notes on the 1.1.7 sync:
   one tree across restart legs: a nest that starts after a leg's stop is
   carried dormant (`NOT_STARTED`) and starts in the leg that holds its start
   (a start equal to a leg's stop opens in the next leg, from the analysed parent).
+  The default `reference` tier (NumPy binary64 on the host) does its
+  vertical balance and EOF transforms as one array operation per level
+  in WRFDA's summation order, the same words as the per-point loops: on a
+  98x98x256 domain with SEVIRI radiances its minimisation is about 1.7x
+  faster on pb (446 s to 263 s, 20 iterations).
   `--tier oracle` runs on CUDA or Metal with the same words;
   `--tier production` (binary32) gives one digest on both. The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with
