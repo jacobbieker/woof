@@ -2820,6 +2820,15 @@ Notes on the 1.1.7 sync:
   reported (a warning per domain) instead of skipped silently. Stricter than
   WRF on purpose; an aligned file reads exactly as before.
 
+- **Late nests from a streamed parent.** A nest that starts mid-run from its
+  parent (`start_from = "parent"`) runs with `[tiles]` on for its parent, on
+  the first leg and on restart legs. The birth copies the streamed parent's
+  host store onto its resident state before it interpolates; a resume's
+  second birth reads only setup arrays, which the restore point leaves alone.
+  The nest itself is still built resident: if the plan streams it, the run
+  is refused by name (give it `tiles = { mode = "off" }` or `start_from =
+  "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)

@@ -251,11 +251,14 @@ def test_a_parent_born_nest_posts_no_start_need(tmp_path):
     assert nest_start_needs(exp, source="hrrr") == []
 
 
-def test_a_streamed_parent_or_child_refuses_a_parent_birth(tmp_path):
+def test_a_streamed_child_refuses_a_parent_birth_a_streamed_parent_does_not(tmp_path):
     exp = _parent_born(tmp_path)
     runner.refuse_streamed_parent_birth(exp, set())
-    for streamed in ({1}, {2}):
-        with pytest.raises(ValueError, match="resident on the card"):
+    # A streamed parent (its state is copied off the store at the birth) is
+    # allowed, with or without a streamed grandparent.
+    runner.refuse_streamed_parent_birth(exp, {1})
+    for streamed in ({2}, {1, 2}):
+        with pytest.raises(ValueError, match="d02 streams.*resident"):
             runner.refuse_streamed_parent_birth(exp, streamed)
     analysis = replace(exp, domains=tuple(
         replace(dc, start_from=None) for dc in exp.domains))
@@ -364,6 +367,60 @@ def test_the_birth_runs_the_spawn_operator_on_the_prepared_ground(
     assert len(ledger.read_text().splitlines()) == 1
     assert seen["spawn"][2]["resumed"] is True
     assert seen["digest"]("any state") is None
+
+
+def test_a_birth_copies_a_streamed_parents_store_onto_its_state_a_resume_does_not(
+        tmp_path, monkeypatch):
+    """A streamed parent's resident state is a t=0 corpse; the birth reads it,
+    so the store is copied over it first.  A resume's second birth reads only
+    setup arrays and the restore point replaces the rest, so it does not."""
+    import woof.ingest.nest_spawn_init as spawn_init
+    import woof.runtime as runtime
+    import woof.core.physics_continuation as continuation
+    import woof.core.radiation_composition as composition
+    from woof.core.streaming import StreamedDomain
+
+    refreshed = []
+
+    class Streamed(StreamedDomain):
+        def __init__(self):
+            pass
+
+        def refresh_state(self, state=None):
+            refreshed.append(state)
+            return 1
+
+    exp = _parent_born(tmp_path)
+    parent_state = SimpleNamespace(_streamed_domain=Streamed())
+    parent = SimpleNamespace(cfg=exp.domain(1), clock=SimpleNamespace(
+        elapsed_seconds=600.0), state=parent_state)
+    node = SimpleNamespace(cfg=exp.domain(2), parent=parent, grid=object())
+
+    def spawn(child_dc, parent_node, *, on_child_built, **_):
+        child = SimpleNamespace(state=SimpleNamespace(), static_fields={})
+        on_child_built(child, child_dc, parent_node)
+        return {"terrain": {}, "land_surface": on_child_built.last_receipt,
+                "child_result": child}
+
+    monkeypatch.setattr(spawn_init, "spawn_child_from_parent", spawn)
+    monkeypatch.setattr(spawn_init, "spawn_land_state_from_parent",
+                        lambda *a, **k: {"fields": {}, "receipt": {}})
+    monkeypatch.setattr(runtime, "rebuild_child_driver_from_land_state",
+                        lambda **k: 0.0)
+    monkeypatch.setattr(continuation, "seed_birth_accumulations",
+                        lambda *a, **k: {})
+    monkeypatch.setattr(composition, "attach_modern_workspace",
+                        lambda *a, **k: None)
+    kwargs = dict(static_fields={}, parent_static_fields={},
+                  radiation_factory=lambda *_: None, radiation_workspace=None)
+    runner.birth_child_from_parent(exp, node, **kwargs)
+    assert refreshed == [parent_state]
+    runner.birth_child_from_parent(exp, node, resumed=True, **kwargs)
+    assert refreshed == [parent_state]
+    # A resident parent has no marker and nothing to copy.
+    parent.state = SimpleNamespace()
+    runner.birth_child_from_parent(exp, node, **kwargs)
+    assert refreshed == [parent_state]
 
 
 def test_a_resume_births_again_only_the_children_alive_in_the_checkpoint(

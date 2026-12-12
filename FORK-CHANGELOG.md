@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A nest born late from its parent (`start_from = "parent"`) no longer forces its parent off `[tiles]`:
+  `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host
+  store onto its resident state before the interpolation (a resume's second birth skips the copy; it needs only
+  setup arrays). Wiring tests in `tests/test_go_delayed_activation.py`. Not yet run on a card.
 - tslist station files: a row whose coordinate is misaligned with WRF's fixed columns (a sign or digit in the
   separator column 32 or 40) is refused with the column named, instead of being read with the sign dropped.
   That misread put a southern-hemisphere station outside every domain, so a configured `tslist` wrote no `.TS`
