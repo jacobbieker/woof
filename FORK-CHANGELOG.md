@@ -15,9 +15,10 @@ releases and is kept as upstream wrote it.
   test-rda-host` (`CUDA_VISIBLE_DEVICES= WOOF_BACKEND=host`, no card) and `pixi run -e rda test-rda`, over
   `recast-woof-rda/tests` and `tests/test_rda_door.py`. `test_sigterm_mid_cycle_cleanup` now runs its child from the
   temp dir (`python -m woof.hex.cli` puts the cwd first on `sys.path`, so from the repo root the child was the real
-  `woof`, not the test's stand-in). The upstream `publish-rda.yml` is kept unchanged and inert on the fork: its PyPI
-  trusted-publisher binding is `recastsystems/woof/publish-rda.yml`, it fires only for a release tagged `vX.Y.Z`
-  (the fork's tags are `metal-v*`), and the fork publishes nothing to PyPI from Actions. CI lanes for these tasks
+  `woof`, not the test's stand-in). The upstream `publish-rda.yml` is kept unchanged and inert on the fork: a published release
+  starts it, but it proceeds only for a `vX.Y.Z` tag (fork releases are `metal-v*`, which stop at its tag check)
+  and its PyPI trusted-publisher binding is `recastsystems/woof/publish-rda.yml`, so no upload from this repository
+  is accepted; the fork publishes nothing to PyPI from Actions. CI lanes for these tasks
   are a separate CI PR.
 - A nest born late from its parent (`start_from = "parent"`) no longer forces its parent off `[tiles]`:
   `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host

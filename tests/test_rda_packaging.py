@@ -17,8 +17,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 RDA = ROOT / "recast-woof-rda"
 
-pytestmark = pytest.mark.skipif(not RDA.is_dir(), reason="recast-woof-rda/ is not in this checkout")
-
 
 def _toml(path):
     return tomllib.loads(path.read_text(encoding="utf-8"))
@@ -29,6 +27,8 @@ def test_rda_version_pin_and_version_file_equal_the_root_version():
     rda = _toml(RDA / "pyproject.toml")["project"]
     assert (RDA / "woof_rda" / "VERSION").read_text(encoding="utf-8").strip() == root
     assert f"recast-woof=={root}" in rda["dependencies"]
+    # recast-woof's own `rda` extra pins the same version (the pin the pixi override below leaves unenforced)
+    assert f"recast-woof-rda=={root}" in _toml(ROOT / "pyproject.toml")["project"]["optional-dependencies"]["rda"]
 
 
 def test_pixi_rda_feature_is_an_editable_source_install_of_this_checkout():
@@ -55,3 +55,11 @@ def test_the_root_wheel_excludes_the_rda_tree():
     """One repository, three distributions: recast-woof's wheel must not carry WOOF-RDA."""
     excl = _toml(ROOT / "pyproject.toml")["tool"]["setuptools"]["packages"]["find"]["exclude"]
     assert any(e.startswith("recast-woof-rda") for e in excl)
+
+
+def test_the_rda_tasks_name_files_that_exist_and_run_the_same_set():
+    tasks = _toml(ROOT / "pyproject.toml")["tool"]["pixi"]["feature"]["rda"]["tasks"]
+    host, gpu = tasks["test-rda-host"]["cmd"].split(), tasks["test-rda"].split()
+    assert host == gpu
+    paths = [w for w in gpu if w.startswith(("tests/", "recast-woof-rda/"))]
+    assert paths and all((ROOT / w).exists() for w in paths), paths
