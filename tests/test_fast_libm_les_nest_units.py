@@ -31,7 +31,7 @@ _UNITS = ("acoustic", "upper_wind_limiter", "nest_microphysics", "smag2d")
 def test_off_every_unit_is_the_ordinary_source(monkeypatch):
     _clear_env(monkeypatch)
     plain = {unit: kernel_loader.module_source(unit) for unit in _UNITS}
-    assert plain["acoustic"].count("sinf(__fdiv_rn(1.5707963267948966f * (hk - hbot), zdamp))") == 1
+    assert plain["acoustic"].count("sinf(__fdiv_rn(1.5707963267948966f * (hk - hbot), zdamp))") == 3
     assert "gfk_pow(2.0f, " in plain["upper_wind_limiter"]
     assert "#define gfk_pow powf" not in plain["upper_wind_limiter"]
     assert ", 0.25)" in plain["nest_microphysics"] and "double" in plain["nest_microphysics"]
@@ -46,7 +46,7 @@ def test_fast_libm_takes_every_rayleigh_sinf(monkeypatch):
     monkeypatch.setenv(rs.FAST_LIBM_ENV, "1")
     src = kernel_loader.module_source("acoustic")
     assert src.count("real sn = __sinf(1.5707963267948966f * (hk - hbot) / zdamp);") == 2
-    assert src.count("real sn = __sinf(__fdiv_rn(1.5707963267948966f * (hk - hbot), zdamp));") == 1
+    assert src.count("real sn = __sinf(__fdiv_rn(1.5707963267948966f * (hk - hbot), zdamp));") == 3
     assert src.count("real sn = __sinf((phk - ph_bot) * damp_scale);") == 1
     assert "real sn = sinf(" not in src
 

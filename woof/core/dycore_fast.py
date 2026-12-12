@@ -207,6 +207,12 @@ def slow_applies(state, cfg) -> bool:
     # Radiative open boundaries take slow_geopotential_open in the ordinary path.
     if (cfg.open_x or cfg.open_y) and not dycore._boundary_forced(cfg):
         return False
+    # The fused geopotential kernel has no x fourth-order pickup at the third column
+    # from a forced edge (RunConfig.rhs_ph_specified_x_fourth, correct-mode FQ17, bit 2
+    # of dycore.geopotential_specified_flag); with it set the ordinary launches differ
+    # from the fused words by 1e-3 there, so they stay the ordinary ones.
+    if dycore.geopotential_specified_flag(cfg) & 2:
+        return False
     return True
 
 

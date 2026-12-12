@@ -64,7 +64,9 @@ def test_tile_ring_is_once_per_grid_never_per_buffer(monkeypatch):
     cfg = _config()
     off = autoplan.footprint_for(cfg)
     on = autoplan.footprint_for(replace(cfg, use_adaptive_time_step=True))
-    assert off is autoplan.FOOTPRINTS[autoplan.rung_of(cfg)]
+    # footprint_for marks a radiation-free config rrtmgp=False (upstream 1.2.4),
+    # so it is the rung's row, not the identical object.
+    assert replace(off, rrtmgp=True) == autoplan.FOOTPRINTS[autoplan.rung_of(cfg)]
     for buffers in (1, 2, 4):
         assert on.vram_bytes(500000, buffers) - off.vram_bytes(500000, buffers) == pytest.approx(WRF_CFL_BYTES * autoplan.VRAM_SAFETY)
         assert on.marginal_bytes(500000, buffers) - off.marginal_bytes(500000, buffers) == pytest.approx(WRF_CFL_BYTES * autoplan.VRAM_SAFETY)

@@ -1281,6 +1281,9 @@ def _apply_thompson_aerosol_call(
         cp.divide(temperature, pii, out=th)
 
     if _use_mp28_graph:
+        from woof.core import thompson_aerosol_launch as _tal
+        _scalar_dt = bool(wrf39 or hail or _tal._RAIN_SNOW_CLOSURE.get()
+                          or _tal._LAMC_UPDATED_RC.get())
         _mp28_units = (
             _tf32_mp28.classic_unit(),
             "thompson_aerosol_warm_f32",
@@ -1300,8 +1303,12 @@ def _apply_thompson_aerosol_call(
              bool(getattr(cfg, "thompson_cloud_surface_booking", False) is True),
              bool(effective_radii_due), bool(hail), bool(wrf39),
              # The hail and WRF 3.9 kernels are not binary32 units and take the step as
-             # a scalar: their graphs are keyed by it.
-             (float(dt) if (wrf39 or hail) else None),
+             # a scalar: their graphs are keyed by it.  So are the fork's rain-snow closure
+             # and lamc-from-updated-mass tiers (FQ5, FQ7): the warm and cold units then
+             # run as their ordinary (non-binary32) variants, which carry no
+             # thompson_graph_dt override, so a replay at another step would keep the
+             # captured one.
+             (float(dt) if _scalar_dt else None),
              tuple(int(a.data.ptr) for a in (
                  state.p, state.thb, state.thp, state.phb, state.php, state.qv,
                  state.qc, state.qi, state.ni, state.qr, state.nr, state.qs,

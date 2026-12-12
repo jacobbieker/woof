@@ -1650,7 +1650,11 @@ def test_pbl_off_nest_does_not_take_part_in_the_mynn_option_identity():
     # Value validity is still held off MYNN.
     with pytest.raises(ConfigurationRefused):
         validate_mynn_option_identity(RunConfig(**base, bl_pbl_physics=0, bl_mynn_edmf=7))
-    # An unported branch on a MYNN domain under wrf_480 is still refused.
+    # Upstream 1.2.4: the wrf_480 column runs the transcribed 4.8.0 driver's own
+    # branch for a valid option value (a note, not a refusal); a value outside the
+    # option's set is still refused on a MYNN domain.
+    validate_mynn_option_identity(RunConfig(
+        **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=0))
     with pytest.raises(ConfigurationRefused):
         validate_mynn_option_identity(RunConfig(
-            **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=0))
+            **base, bl_pbl_physics=5, bl_mynn_version="wrf_480", bl_mynn_edmf=7))

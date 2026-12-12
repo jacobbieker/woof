@@ -56,6 +56,7 @@ def _clear_env(monkeypatch, mode: str | None = "fast"):
             "WOOF_STORM_SCALE_FAST",
             "WOOF_IEVA_LONG_STEP",
             "GPUWM_MULTIRATE",
+            "WOOF_MULTIRATE",
             "WOOF_SPARSE_RADIATION",
             "GPUWM_WRF_EXACT",
             "GPUWM_NUMERICS",

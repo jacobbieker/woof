@@ -47,21 +47,17 @@ def test_the_contract_bounds_are_the_launchers_own_bounds():
 
 
 def test_the_guard_only_ceilings_are_the_launchers_own_bounds():
-    """YSU (regional, ensemble batch), KF and terrain drag.
-
-    Each of these was a 128-level guard over a column the kernel no longer
-    sizes at 128 (or, for terrain drag, a per-thread profile it now sizes at
-    256); they sit at the dycore's own 256-level ceiling.
-    """
+    """YSU, KF and MSKF have no fixed level ceiling (upstream 1.2.4: a deeper
+    column compiles its own guard); Shin-Hong and terrain drag keep the
+    dycore's 256-level ceiling."""
     from woof.core import kf, terrain_drag
     from woof.core import ysu
 
-    assert KF_VERTICAL_LEVEL_BOUNDS == kf.VERTICAL_LEVEL_BOUNDS
+    assert KF_VERTICAL_LEVEL_BOUNDS == kf.VERTICAL_LEVEL_BOUNDS == (8, None)
     assert TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS == terrain_drag.VERTICAL_LEVEL_BOUNDS
-    assert YSU_VERTICAL_LEVEL_BOUNDS == ysu.VERTICAL_LEVEL_BOUNDS
+    assert YSU_VERTICAL_LEVEL_BOUNDS == ysu.VERTICAL_LEVEL_BOUNDS == (4, None)
     dycore_ceiling = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
-    for bounds in (YSU_VERTICAL_LEVEL_BOUNDS, SHINHONG_VERTICAL_LEVEL_BOUNDS,
-                   KF_VERTICAL_LEVEL_BOUNDS,
+    for bounds in (SHINHONG_VERTICAL_LEVEL_BOUNDS,
                    TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS):
         assert bounds[1] == dycore_ceiling == 256
 
@@ -71,10 +67,10 @@ def test_the_ensemble_batch_ysu_plan_follows_the_contract():
     from woof.ensemble.batch_physics import ysu_output_plan
 
     low, high = YSU_VERTICAL_LEVEL_BOUNDS
-    ysu_output_plan(nz=high, ny=2, nx=2, members=2)
-    for nz in (low - 1, high + 1):
-        with pytest.raises(ValueError, match=f"{low}..{high} levels"):
-            ysu_output_plan(nz=nz, ny=2, nx=2, members=2)
+    assert high is None
+    ysu_output_plan(nz=300, ny=2, nx=2, members=2)
+    with pytest.raises(ValueError, match=f"{low}"):
+        ysu_output_plan(nz=low - 1, ny=2, nx=2, members=2)
 
 
 @pytest.mark.parametrize("define, module_name, bounds", (
@@ -144,16 +140,19 @@ def _column(nz: int) -> np.ndarray:
 
 def test_ysu_has_no_level_ceiling_and_a_deep_column_compiles_its_own_guard():
     # Refusal audit, 3 Dec 2026: YSU_KMAX sizes nothing (runtime workspace), so
-    # a 130-level column compiles YSU_KMAX=130 instead of being refused.
+    # a column deeper than the shipped guard compiles its own instead of being refused.
     from woof.core import ysu
     from woof.core.kernels import lift_in_file_limits
     assert ysu.VERTICAL_LEVEL_BOUNDS == (4, None)
-    assert ysu.ysu_level_defines(128) == ()
-    assert ysu.ysu_level_defines(130) == (("YSU_KMAX", 130),)
-    text = "#define YSU_KMAX 128\nif (nz > YSU_KMAX) return;\n"
+    # The fork ships the guard at the dycore's 256 (upstream ships 128); a
+    # deeper column compiles its own either way.
+    kmax = ysu._KMAX
+    assert ysu.ysu_level_defines(kmax) == ()
+    assert ysu.ysu_level_defines(kmax + 2) == (("YSU_KMAX", kmax + 2),)
+    text = f"#define YSU_KMAX {kmax}\nif (nz > YSU_KMAX) return;\n"
     assert lift_in_file_limits(text, ()) == text
-    lifted = lift_in_file_limits(text, (("YSU_KMAX", 130),))
-    assert "#define YSU_KMAX 128" not in lifted and "nz > YSU_KMAX" in lifted
+    lifted = lift_in_file_limits(text, (("YSU_KMAX", kmax + 2),))
+    assert f"#define YSU_KMAX {kmax}" not in lifted and "nz > YSU_KMAX" in lifted
 
 
 def test_ysu_refuses_too_few_levels_by_name():
@@ -180,15 +179,14 @@ def test_shinhong_refuses_out_of_range_levels_by_name():
             in str(caught.value))
 
 
-def test_kf_refuses_out_of_range_levels():
+def test_kf_refuses_too_few_levels_and_has_no_ceiling():
     from woof.core.kf import kernel_capacity, launch_kf
 
     assert kernel_capacity(256) == 256
-    for nz in (7, 257):
-        with pytest.raises(ValueError,
-                           match=f"KF requires 8 <= nz <= 256, got {nz}"):
-            launch_kf(*(_column(nz) for _ in range(9)),
-                      dx=12000.0, dt=60.0, cudt_minutes=5.0)
+    assert kernel_capacity(300) == 300      # no fixed ceiling (1.2.4)
+    with pytest.raises(ValueError, match="KF requires 8 <= nz, got 7"):
+        launch_kf(*(_column(7) for _ in range(9)),
+                  dx=12000.0, dt=60.0, cudt_minutes=5.0)
 
 
 @pytest.mark.parametrize("gwd_opt", (1, 3))

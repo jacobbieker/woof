@@ -89,6 +89,9 @@ def test_fast_slow_forcing_is_the_ordinary_one_to_rounding(specified, moist, mp_
     for on in (False, True):
         _switch(monkeypatch, False)
         state, cfg = _state(moist=moist, specified=specified, mp_physics=mp_physics)
+        # The fused kernel has no FQ17 x fourth-order arm (the fork's correct-mode default):
+        # it is graded against the ordinary launches without it.
+        cfg = dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False)
         _switch(monkeypatch, on)
         assert dycore_fast.slow_applies(state, cfg)
         for name in fields:
@@ -105,6 +108,20 @@ def test_fast_slow_forcing_is_the_ordinary_one_to_rounding(specified, moist, mp_
         moved = max(moved, rel)
     assert moved > 0.0, "the fused forcing gave the ordinary words: it did not run"
     np.testing.assert_array_equal(out[1]["rth_t"].get(), out[0]["rth_t"].get())
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_fast_slow_forcing_leaves_a_forced_domain_with_the_fq17_arm_to_the_ordinary_kernels(monkeypatch):
+    """The fused geopotential kernel omits FQ17's x fourth-order pickup, so a forced domain that has it
+    keeps the ordinary launches (1e-3 apart at ids+2 / ide-3 otherwise); a periodic one is covered."""
+    from woof.core import dycore_fast
+    _switch(monkeypatch, True)
+    state, cfg = _state(moist=False, specified=True, mp_physics=0)
+    assert not dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
+    assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
+    state, cfg = _state(moist=False, specified=False, mp_physics=0)
+    assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
 
 
 @requires_gpu

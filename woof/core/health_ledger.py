@@ -196,7 +196,7 @@ class HealthLedger:
         self._label = label
         self.records = 0
         self.drains = 0
-        self._pending = 0
+        self._unread = 0
         self._sequence = 0
         #: True when a site may still take a blocking read on a path that is
         #: about to REFUSE (never on a healthy path) to reproduce the eager
@@ -214,7 +214,7 @@ class HealthLedger:
             self._device = int(cp.cuda.runtime.getDevice())
         except Exception:                          # noqa: BLE001 - facades
             self._device = 0
-        self._poll_pending = None
+        self._pending = None
         # ``stream`` pins the stream drain() reads on.  A rank ledger records
         # on its rank's NON-BLOCKING compute stream and is drained from the
         # executor's thread, whose current stream on that card is the legacy
@@ -258,12 +258,12 @@ class HealthLedger:
         generations; the ledger itself can outlive its owner inside a kept
         exception's traceback, so they are released here, not left to it.
         """
-        if self._poll_pending is not None:
+        if self._pending is not None:
             try:
-                self._poll_pending[0].synchronize()
+                self._pending[0].synchronize()
             except Exception:
                 pass
-        self._poll_pending = None
+        self._pending = None
         self._describe.clear()
         self._pinned_host = None
         self._pinned_mem = None
@@ -304,7 +304,7 @@ class HealthLedger:
             with stream:
                 self.polls += 1
                 self._finish_pending(wait=False)
-                if self._poll_pending is not None or not self._describe:
+                if self._pending is not None or not self._describe:
                     return
                 words = self._slots[:self._capacity]
                 if (self._pinned_host is None
@@ -324,20 +324,20 @@ class HealthLedger:
                 words.fill(cp.uint32(0))
                 if self._ordered:
                     self._slots[self._capacity:].fill(cp.uint32(_NO_ORDER))
-                self._poll_pending = (event, host, self._describe.copy())
+                self._pending = (event, host, self._describe.copy())
                 self._describe.clear()
-                self._pending = 0
+                self._unread = 0
                 self._sequence = 0
 
     def _finish_pending(self, *, wait: bool) -> None:
-        if self._poll_pending is None:
+        if self._pending is None:
             return
-        event, host, descriptions = self._poll_pending
+        event, host, descriptions = self._pending
         if wait:
             event.synchronize()
         elif not event.done:
             return
-        self._poll_pending = None
+        self._pending = None
         self._raise_flags(host, descriptions)
 
     def _raise_flags(self, host, descriptions) -> None:
@@ -350,7 +350,9 @@ class HealthLedger:
 
     @property
     def slots(self):
-        return self._slots[:self._capacity]
+        # The array itself when nothing is sliced off (every unordered
+        # ledger): its identity is what a reader of the drain matches on.
+        return self._slots if not self._ordered else self._slots[:self._capacity]
 
     def admits(self, site: str) -> bool:
         if self.admit is None:
@@ -436,7 +438,7 @@ class HealthLedger:
                           out=self._slots[i:i + 1])
         self._describe[site] = describe
         self.records += 1
-        self._pending += 1
+        self._unread += 1
 
     def drain(self, *, if_recorded: bool = False) -> None:
         """One D2H over every slot; raise for the first site that flagged.
@@ -480,9 +482,9 @@ class HealthLedger:
             self._finish_pending(wait=True)
             if not self._index:
                 return
-            if if_recorded and not self._pending:
+            if if_recorded and not self._unread:
                 return
-            self._pending = 0
+            self._unread = 0
             self._sequence = 0
             self.drains += 1
             host = cp.asnumpy(self._slots)

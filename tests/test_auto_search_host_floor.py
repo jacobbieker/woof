@@ -114,8 +114,11 @@ def test_host_impossible_streaming_can_keep_that_domain_resident(tmp_path):
     # 0.05 GiB steps at the fold): the auto walk is inside the margin on
     # 21.55 and 21.60 GiB cards and fits the budget outright from 21.65.
     # The same sweep found no card that streams or refuses what 3.0.8 kept
-    # resident (test_auto_admission holds that rule).
-    result, rows = _walk(exp, free_gib=21.55)
+    # resident (test_auto_admission holds that rule).  At the 1.2.4 sync the
+    # fork's extra priced buffers (solar planes, lbc_relax_mu, moist_rq_species,
+    # smag_fx/fy) move the tree up by ~0.05 GiB: inside the margin on 21.60 and
+    # 21.65 GiB cards, refused at 21.55, outright from 21.70.
+    result, rows = _walk(exp, free_gib=21.6)
     assert not rows[1].stream and not rows[2].stream
     assert "inside the" in rows[2].reason and "redundancy limit" in rows[2].reason
     # The road this test is about -- the host-blocked root resident beside

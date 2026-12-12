@@ -87,11 +87,24 @@ def _run(rt, base):
 
 @gpu
 def test_dry_skip_equals_published_compact_route_word_for_word(monkeypatch):
+    from woof import numerics
+    if pytest is not None and numerics.mode() == "strict":
+        # The published binary32 column is fast numerics' (strict never selects
+        # it, woof.core.tempo_runtime.fast_float_selected); the battery runs
+        # strict, so the fast child below does the grading.
+        pytest.skip("graded in the fast-numerics child (the battery runs strict)")
     monkeypatch.setenv("GPUWM_FWD_SPEED", "1")
     monkeypatch.setenv("WOOF_TEMPO_REGIONAL_DRY", "1")
     report = compare()
     assert report["route"] == "dry-skip" and report["dry"] > 0 and report["active"] > 0
     assert report["differ"] == {}, report["differ"]
+
+
+@gpu
+def test_dry_skip_words_hold_in_a_fast_numerics_child():
+    import _numerics_child
+    _numerics_child.run(__file__, ["test_dry_skip_equals_published_compact_route_word_for_word"],
+                        "fast", "0")
 
 
 def compare() -> dict:

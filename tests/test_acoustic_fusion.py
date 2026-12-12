@@ -101,8 +101,14 @@ def _state(seed, *, msf, hill, specified, moist):
 @pytest.mark.parametrize("moist", [False, True])
 @pytest.mark.parametrize("join", ["default", "column", "column_frame_separate",
                                   "column_sumflux_separate"])
-def test_joined_substeps_write_the_separate_words(msf, specified, emdiv, moist, join):
+def test_joined_substeps_write_the_separate_words(msf, specified, emdiv, moist, join,
+                                                  monkeypatch):
     import cupy as cp
+
+    # Fast numerics now run the value-changing _fast column kernels by default
+    # (upstream 1.2.4) when no joined column is built; the separate reference
+    # here is the ordinary kernels the joined bodies are copied from.
+    monkeypatch.setenv("GPUWM_DYCORE_FAST_ACOUSTIC", "0")
 
     from woof.core import acoustic, acoustic_fusion, dycore
     from woof.core.kernels import get_kernel

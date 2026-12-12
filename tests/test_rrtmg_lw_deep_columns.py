@@ -171,9 +171,12 @@ def test_compiled_tier_frames_are_priced_per_layer(maxlay):
     assert priced == 16 * maxlay
     # The inline march (upstream 1.1.0) carries the same four per-thread
     # columns as the coalesced march it fuses taut/odcld/efclfrac into.
-    marches = ("rlw_rtrn_march", "rlw_rtrn_march_inline")
+    # The fork's ordered-accumulation march (rlw_rtrn_march_accum_ordered) is the
+    # same march with the ordered flux accumulation: the same four columns.
+    marches = ("rlw_rtrn_march", "rlw_rtrn_march_inline", "rlw_rtrn_march_accum_ordered")
     assert max(frames.values()) == frames["rlw_rtrn_march"] <= priced
     assert frames.get("rlw_rtrn_march_inline", 0) <= priced
+    assert frames.get("rlw_rtrn_march_accum_ordered", 0) <= priced
     assert all(v <= 512 for k, v in frames.items() if k not in marches)
 
 

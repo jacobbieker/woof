@@ -2550,7 +2550,10 @@ def execute_experiment(
     step_ledgers = {}
 
     def ledger_for(grid_id):
-        if health_debug:
+        # Debug and strict keep immediate attribution: strict is the per-step
+        # readback that stops on the failing step, so a scheme's status word
+        # must be read inside the step, not deferred to the executor ledger.
+        if health_debug or health_policy.get("mode") == "strict":
             return None
         if grid_id not in step_ledgers:
             try:

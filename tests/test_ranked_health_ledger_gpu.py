@@ -224,8 +224,10 @@ def test_no_caller_ledger_keeps_the_immediate_rank_refusal(monkeypatch):
         assert run._health == {}
     finally:
         run.close()
-    assert all(active is None for name, _site, active in seen
-               if name.startswith("rank-"))
+    # No caller ledger: a rank reads at once, or into the thread's own
+    # resident-step ledger (drained inside the step), never a caller's.
+    assert all(active is None or active._label.startswith("resident-step")
+               for name, _site, active in seen if name.startswith("rank-"))
     assert health_ledger.active() is None
 
 
@@ -322,9 +324,9 @@ def test_one_card_ledger_drains_as_before(monkeypatch):
     own = health_ledger.HealthLedger._drain_own
     drains = []
 
-    def drain_own(self):
+    def drain_own(self, if_recorded=False):
         drains.append((self._children == [], self._poll_stream))
-        return own(self)
+        return own(self, if_recorded)
 
     monkeypatch.setattr(health_ledger.HealthLedger, "_drain_own", drain_own)
     exp, model = _model(False)

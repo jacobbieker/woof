@@ -74,7 +74,10 @@ from woof.ingest.real import (
 #: merge alone); 278x222 / 560x448 after
 #: A163 measured the forecast margin at 1.13 of the subtotal, and
 #: 276x220 / 552x440 on the plan's 1.15 before that.
-SIZED_16GIB_LAYOUTS = [(266, 212), (528, 424)]
+#: 266x214 / 528x432 at the 1.2.4 sync: a 3 km nest now takes the storm-scale
+#: suite for the whole ERA5 tree (woof.physics_menu route_fallback), so the
+#: tree is priced on MYNN + Thompson mp28 and no KF/YSU workspace.
+SIZED_16GIB_LAYOUTS = [(266, 214), (528, 432)]
 #: The plan whose run measured MEASURED_PEAK_BYTES: the 16 GiB sizing's
 #: layouts at the plan's 1.15 margin.
 MEASURED_16GIB_LAYOUTS = [(276, 220), (552, 440)]

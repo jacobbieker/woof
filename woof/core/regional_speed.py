@@ -933,9 +933,9 @@ _ACOUSTIC_SINF_FUSED_FAST = "real sn = __sinf((phk - ph_bot) * damp_scale);"
 def rewrite_acoustic_fast_libm(source: str) -> str:
     """Replace Rayleigh-damping ``sinf`` on ``[0, pi/2]`` with SFU ``__sinf`` (0 FP64 ops).
 
-    Four sites: ``advance_w_phi`` and ``advance_w_phi_msf`` (the division
-    form), ``advance_w_phi_msf_fast`` (the IEEE quotient form) and
-    GPUWM_DYCORE_FAST_ACOUSTIC's fused column kernel.
+    Six sites: two division-form sites, three IEEE-quotient-form sites in the
+    map-factor column kernels (``advance_w_phi_msf``, ``advance_w_phi_msf_kpar``)
+    and GPUWM_DYCORE_FAST_ACOUSTIC's fused column kernel.
     """
     count = source.count(_ACOUSTIC_SINF_ANCHOR)
     if count != 2:
@@ -943,9 +943,11 @@ def rewrite_acoustic_fast_libm(source: str) -> str:
             f"WOOF_REGIONAL_FAST_LIBM: expected 2 acoustic Rayleigh sinf anchors, found {count}"
         )
     count_msf = source.count(_ACOUSTIC_SINF_MSF_FAST_ANCHOR)
-    if count_msf != 1:
+    # Upstream ships one IEEE-quotient site; the fork's acoustic.cu carries
+    # three (advance_w_phi_msf twice, advance_w_phi_msf_kpar once).
+    if count_msf != 3:
         raise RuntimeError(
-            "WOOF_REGIONAL_FAST_LIBM: expected 1 acoustic Rayleigh sinf anchor in "
+            "WOOF_REGIONAL_FAST_LIBM: expected 3 acoustic Rayleigh sinf anchors in "
             f"advance_w_phi_msf_fast, found {count_msf}"
         )
     count_fused = source.count(_ACOUSTIC_SINF_FUSED_ANCHOR)

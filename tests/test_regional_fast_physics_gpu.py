@@ -418,7 +418,9 @@ def _mp28_state_and_cfg():
     return state, cfg
 
 
-def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypatch):
+@pytest.mark.parametrize("fork_tiers", [True, False], ids=["closure_lamc", "upstream_arithmetic"])
+def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypatch, fork_tiers):
+    import dataclasses
     from woof.core import microphysics_aerosol as ma, thompson_f32
     _fast(monkeypatch, WOOF_THOMPSON_F32="1")
     ma._MP28_GRAPH.clear()
@@ -427,17 +429,31 @@ def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypat
     ma._MP28_GRAPH.last_refusal = None
     thompson_f32.release_tables()
 
+    def _cfg(cfg):
+        # The fork's rain-snow closure and lamc tiers (on by default) run the warm and
+        # cold units as ordinary binary64 variants that carry no graph step override, so
+        # their graph is keyed by the step; with them off every unit is binary32 and a
+        # replay reads the new step from device memory.
+        if fork_tiers:
+            return cfg
+        return dataclasses.replace(cfg, thompson_rain_snow_closure="upstream",
+                                   thompson_lamc_updated_rc=False)
+
     s_graph, cfg = _mp28_state_and_cfg()
+    cfg = _cfg(cfg)
     ma._apply_thompson_aerosol(s_graph, cfg, 18.0, refl_10cm_due=False)   # warm
     ma._apply_thompson_aerosol(s_graph, cfg, 18.0, refl_10cm_due=False)   # capture
     d_graph = ma._apply_thompson_aerosol(s_graph, cfg, 12.0, refl_10cm_due=False)  # replay at changed dt
     cp.cuda.get_current_stream().synchronize()
+    # A step-keyed graph meets a new key at the changed step: that call runs
+    # eagerly (first sight of its key) instead of replaying the old capture.
     assert ma._MP28_GRAPH.captures == 1, ma._MP28_GRAPH.last_refusal
-    assert ma._MP28_GRAPH.replays == 1
+    assert ma._MP28_GRAPH.replays == (1 if not fork_tiers else 0)
     assert ma._MP28_GRAPH.last_refusal is None
 
     _fast(monkeypatch, WOOF_THOMPSON_F32="1", WOOF_PHYSICS_CUDA_GRAPH="0")
     s_eager, cfg_e = _mp28_state_and_cfg()
+    cfg_e = _cfg(cfg_e)
     ma._apply_thompson_aerosol(s_eager, cfg_e, 18.0, refl_10cm_due=False)
     ma._apply_thompson_aerosol(s_eager, cfg_e, 18.0, refl_10cm_due=False)
     d_eager = ma._apply_thompson_aerosol(s_eager, cfg_e, 12.0, refl_10cm_due=False)

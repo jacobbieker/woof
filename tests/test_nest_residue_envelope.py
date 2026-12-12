@@ -25,6 +25,20 @@ DATA = Path(__file__).parent / "data" / "nest_residue"
 ENVELOPE_BAND_OVER = 0.10
 
 
+#: Bytes this fork's estimator prices that upstream's did not when the rows
+#: were measured (alloc_estimate_bytes, this tree less upstream WOOF 1.2.4's, as
+#: measured on the same configs): the fork's added resident buffers (solar
+#: direct/diffuse and cos-zenith planes, lbc_relax_mu, moist_rq_species and
+#: moist_pd_q0_species, the smag_fx/fy/cm/c12 arena slots).  A measured peak
+#: predates them, so the run's peak on this build carries them too.
+FORK_PRICED_EXTRA_BYTES = {
+    "les200_kentucky_20120302.toml": 178_513_171_405 - 171_158_026_658,
+    "les_tree_d04_340x250.toml": 10_498_681_225 - 10_076_459_599,
+    "les_tree_d04_200x175.toml": 5_470_438_697 - 5_278_394_962,
+    "les_tree_d04_150x125.toml": 3_769_669_243 - 3_654_470_019,
+}
+
+
 def _priced(row, *, as_measured=False):
     """The row's estimate on this build, and its peak on this build.
 
@@ -56,12 +70,13 @@ def _priced(row, *, as_measured=False):
                            "inactive_les_tendency_components",
                            lambda cfg: ()):
         measured_build = estimate()
+    extra = FORK_PRICED_EXTRA_BYTES[config]
     if as_measured:
-        return measured_build, int(peak)
+        return measured_build, int(peak) + extra
     shared = estimate()
     freed = measured_build.alloc_estimate_bytes - shared.alloc_estimate_bytes
     assert freed >= 0, (label, freed)
-    return shared, int(peak) - freed
+    return shared, int(peak) - freed + extra
 
 
 @pytest.mark.parametrize("row", pf.NEST_RESIDUE_BATTERY,
@@ -104,9 +119,9 @@ def test_the_les_tree_fits_the_card_it_ran_on():
     # the build it ran on held the tendency stacks.
     measured_build, _ = _priced(row, as_measured=True)
     assert measured_build.peak_envelope_bytes <= budget
-    assert round(measured_build.alloc_estimate_bytes / GIB, 2) == 159.40
+    assert round(measured_build.alloc_estimate_bytes / GIB, 2) == 166.25
     assert round(measured_build.envelope_intercept_bytes / GIB, 2) == 5.40
-    assert round(measured_build.other_domains_share, 3) == 0.127
+    assert round(measured_build.other_domains_share, 3) == 0.128
 
 
 def test_a_tree_of_equal_domains_keeps_the_per_nest_term():
@@ -200,7 +215,7 @@ def test_the_old_per_nest_term_was_outside_the_band():
            + math.ceil(pf.ENVELOPE_PER_NEST_FRACTION
                        * (len(estimate.domains) - 1) * pooled))
     assert old > peak * (1 + ENVELOPE_BAND_OVER)
-    assert round(old / GIB, 2) == 189.21
+    assert round(old / GIB, 2) == 197.09
 
 
 def test_the_table_spans_sizes():
