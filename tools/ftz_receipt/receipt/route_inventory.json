@@ -9,10 +9,10 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 966,
+  "site_count": 969,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 61,
-    "cupy.RawKernel": 161,
+    "cupy.RawKernel": 164,
     "cupy.RawModule": 472,
     "cupy.ReductionKernel": 24,
     "cupy.cuda.compiler.compile_using_nvrtc": 248
@@ -33,7 +33,7 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
-      "cupy.RawKernel": 72,
+      "cupy.RawKernel": 75,
       "cupy.RawModule": 134,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -3951,6 +3951,54 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "cp.RawKernel(_REGIONAL_AD, \"regional_ad\")((1,), (1,), (v, d, ws, x))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 764,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_dependent_overloaded_call_from_a_device_copy",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_DEPENDENT_OVERLOADS, \"dependent_overloads\")((1,), (1,), (p, q))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 782,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_pointer_table_cast_from_a_buffer_of_address_words",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_WORD_TABLE, \"word_table\")((1,), (4,), (pg, x))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 830,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_kernel_local_tape_held_by_device_values_lives_in_a_slot",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SLOTTED_TAPE, \"slotted_tape\")((2,), (32,), (cp.asarray(x), work, out))"
     },
     {
       "file": "tests/test_metal_view_ctor_pointer.py",

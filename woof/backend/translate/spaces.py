@@ -78,6 +78,26 @@ def _is_this(e) -> bool:
     return e is not None and e.kind.name == "CXX_THIS_EXPR"
 
 
+def _is_deref_this(e) -> bool:
+    """The argument is ``*this``, through casts and parentheses (a reference
+    slot handed the object itself: woof.ad's ``rev_unary(*this, ...)``)."""
+    while e is not None and e.kind.name in _PASS_THROUGH:
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if len(kids) != 1:
+            return False
+        e = kids[0]
+    if e is None:
+        return False
+    toks = [t.spelling for t in e.get_tokens()]
+    if e.kind.name == "UNARY_OPERATOR":
+        kids = list(e.get_children())
+        return toks[:1] == ["*"] and len(kids) == 1 and _is_this(kids[0])
+    # in a template where the unit declares operator* overloads, the dependent `*this`
+    # is a call to the unresolved operator (CALL_EXPR over `this` and an OVERLOADED_DECL_REF)
+    return e.kind.name == "CALL_EXPR" and toks == ["*", "this"] \
+        and any(c.kind.name == "CXX_THIS_EXPR" for c in e.get_children())
+
+
 def _null_local(e):
     """The local variable an argument names, through implicit casts, or None."""
     while e is not None:
@@ -286,6 +306,12 @@ def _dependent(t) -> bool:
 _ARRAY_KINDS = ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY")
 
 
+def _word_pointer(t) -> bool:
+    """A pointer to 64-bit integers: a buffer of addresses as words."""
+    c = t.get_canonical()
+    return c.kind.name == "POINTER" and c.get_pointee().kind.name in ("LONG", "ULONG", "LONGLONG", "ULONGLONG")
+
+
 def _pointer_valued(e) -> bool:
     """``e`` is a pointer: by its type (an array decays to one), or, in a
     template where ``&val`` has a dependent type, by an address-of."""
@@ -377,6 +403,7 @@ class SpaceAnalysis:
         self._passed_functions = None
         #: struct names whose objects only live in a function's storage (local_only)
         self._local_only = None
+        self._slotted = frozenset()
 
     def local_only(self) -> frozenset:
         """Structs whose objects only ever live in a function's own storage
@@ -448,11 +475,16 @@ class SpaceAnalysis:
             barred |= set(re.findall(r"[A-Za-z_]\w*", expr.partition("<")[2]))
         # pointed to from a struct that lives in device memory (barred, or
         # itself pointed to from one): device memory too
+        propagated = set()
         while True:
             more = {name for name, holders in pointed.items() if name not in barred and holders & barred}
             if not more:
                 break
             barred |= more
+            propagated |= more
+        # declared as a local, but pointed to from a struct in device memory, and the
+        # object hands its own address out: the local lives in a device slot (slotted)
+        self._slotted = frozenset(n for n in propagated & locals_ if self._address_escapes(n))
         local = (locals_ | set(held)) - barred
         # a holder no translation unit declares (a header struct this unit never
         # instantiates: the compat header's ColCellRev4L in sfclay_ad) or makes
@@ -475,6 +507,38 @@ class SpaceAnalysis:
         unqualified methods they call."""
         self.local_only()
         return name is not None and name not in self._known_records
+
+    def slotted(self) -> frozenset:
+        """Structs whose function locals live in a per-thread device slot
+        (Metal only; the CUDA source is unchanged): a struct declared as a
+        local whose objects are pointed to from a struct in device memory --
+        woof.ad's ``RevTape<T> tape(...)`` in a kernel whose ``RevVar``
+        values live in a device workspace (each holds ``&tape``).  A thread
+        pointer cannot be stored in device memory, so the tape is placed in
+        device memory instead (the translator's slot_locals)."""
+        self.local_only()
+        return self._slotted
+
+    def _address_escapes(self, name) -> bool:
+        """An object of struct ``name`` gives its address away: a method uses
+        ``this`` as a pointer value (``RevVar<T>(v, i, this)``), or a local is
+        addressed (``&tape``).  ``*this`` (``return *this;``) hands out a
+        reference, not the address, and does not count."""
+        stack = [(c, None) for c in self.rw.tu.cursor.get_children() if self.rw.main_file(c)]
+        while stack:
+            c, parent = stack.pop()
+            k = c.kind.name
+            # `this` as a pointer value (stored, passed): not a member access, and not
+            # `*this` (a reference to the object, returned or passed by reference)
+            if k == "CXX_THIS_EXPR" and parent is not None and parent.kind.name != "MEMBER_REF_EXPR" \
+                    and not _is_deref_this(parent) and _pointer_record(c.type) == name:
+                return True
+            if k == "UNARY_OPERATOR" and _pointer_record(c.type) == name:
+                toks = [t.spelling for t in c.get_tokens()]
+                if toks[:1] == ["&"]:
+                    return True
+            stack.extend((x, c) for x in c.get_children())
+        return False
 
     def _kernel_usrs(self) -> set:
         return {k.get_usr() for k in (self.kernel_cursors or getattr(self.rw, "_kernel_cursors", ()) or ())}
@@ -653,6 +717,9 @@ class SpaceAnalysis:
             required = sum(1 for c in params if not any(t.spelling == "=" for t in c.get_tokens()))
             if required <= nargs <= len(params):
                 fitting.append(info)
+        # the overloads a dependent free call may name (an unresolved lookup:
+        # OVERLOADED_DECL_REF, or a DECL_REF_EXPR with no declaration)
+        self._last_fitting = fitting if callee.kind.name in ("OVERLOADED_DECL_REF", "DECL_REF_EXPR") else []
         return fitting[0] if len(fitting) == 1 else None
 
     # ---------------------------------------------------------- analysis
@@ -666,6 +733,7 @@ class SpaceAnalysis:
                     env[p.get_usr()] = DEVICE
             self.walk(fn, env)
         self.drain()
+        self._slotted_this_spaces()
         self._implicit_this_spaces()
         self._this_arguments()
         # Functions no kernel reaches still have to compile: give them the
@@ -809,6 +877,23 @@ class SpaceAnalysis:
         if not self.casting_instances <= everything:
             return None
         return {name for name, seen in reached_by.items() if seen & self.casting_instances}
+
+    def _slotted_this_spaces(self):
+        """Every object of a slotted struct lives in device memory (a
+        kernel's slotted local, or the pointee of a ``device RevTape<T>*``
+        field), so each of its methods needs the device-qualified variant.
+        The calls that reach them are mostly dependent (``x.tape->push_unary``
+        in a template over T), which name no method to record."""
+        slotted = self.slotted()
+        if not slotted:
+            return
+        for usr, info in self.functions.items():
+            parent = info.cursor.semantic_parent
+            if info.cursor.kind.name not in ("CXX_METHOD", "FUNCTION_TEMPLATE", "CONVERSION_FUNCTION") \
+                    or parent is None or parent.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE"):
+                continue
+            if parent.spelling.split("<", 1)[0] in slotted and not self._generic_method(info.cursor):
+                self.this_spaces.setdefault(usr, set()).add(DEVICE)
 
     def _implicit_this_spaces(self):
         """A method qualified for an object in device memory calls its
@@ -981,6 +1066,12 @@ class SpaceAnalysis:
                         if space == DEVICE:
                             self.address_casts = True
                             self.casting_instances.add(self._instance)
+                    elif _is_table(node.type) and _word_pointer(o.type):
+                        # (T* const*)words: the addresses a host-built table holds
+                        # are read where the kernel goes through them
+                        space = DEVICE
+                        self.address_casts = True
+                        self.casting_instances.add(self._instance)
                     else:
                         space = self.space(o, env)
                     key = (node.extent.start.offset, node.extent.end.offset)
@@ -1683,7 +1774,18 @@ class SpaceAnalysis:
 
     def call(self, node, env):
         self._record_this_space(node, env)
+        self._last_fitting = []
         info = self.resolve_call(node)
+        overloads = self._last_fitting
+        if info is None and len(overloads) > 1 \
+                and all(ind == "ref" for o in overloads for _, _, ind in o.slots):
+            # a dependent call that overload resolution settles only at the
+            # instantiation (woof.ad's samf twin: ``samf_val(a)`` in a
+            # ``template <typename A> s_sqrt(const A& a)``, over the double, Dual
+            # and RevVar overloads): every overload that fits, with the call's spaces
+            for overload in overloads:
+                self._call_info(node, env, overload)
+            return
         if info is None:
             # through a callable parameter: each function passed for it, with the call's spaces.
             # A nullptr argument keeps a cast only where every such function names the same one:
@@ -1807,7 +1909,8 @@ class SpaceAnalysis:
                 self.null_casts[(start, end)] = f"static_cast<{fill} {pointee}*>("
                 spaces[k] = fill
         this_slots = {k for k, (index, _, ind) in enumerate(info.slots)
-                      if ind == "ptr" and index < len(args) and _is_this(args[index])}
+                      if index < len(args) and ((ind == "ptr" and _is_this(args[index]))
+                                                or (ind == "ref" and _is_deref_this(args[index])))}
         if this_slots and self._instance is not None:
             method = self.functions.get(self._instance[0])
             if method is not None:
@@ -1837,6 +1940,8 @@ class SpaceAnalysis:
             if d is None:
                 return None
             usr = d.get_usr()
+            if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.rw.slot_local(d):
+                return DEVICE       # a slotted local lives in its thread's device slot
             if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.generic_name(d.type) \
                     and d.semantic_parent is not None and d.semantic_parent.kind.name in (
                         "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR") \

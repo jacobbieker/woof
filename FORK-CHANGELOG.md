@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: woof.ad units whose `RevVar` values live in device memory now translate and build. The samf
+  chain and cnvc90 twins, the GFS v17 sea-ice twin (`sice_tl`/`sice_ad`) and the generated YSU adjoint
+  `ysu_480_ad` hold `&tape` in a device workspace, which Metal cannot do with a thread-local tape. The
+  translator gives such a kernel-local tape a per-thread device slot (`slot_locals`: a module global
+  `__woof_slots_<kernel>` the loader grows per launch; CUDA source unchanged). It also gives a slotted
+  struct's methods their device-`this` copies, passes a dependent `*this` on as a device reference,
+  and returns `*this` in the object's own space from out-of-line operators and member templates.
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one

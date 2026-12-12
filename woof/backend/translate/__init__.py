@@ -618,7 +618,7 @@ def _indirection_kind(t):
     return "ptr" if k == "POINTER" else "ref" if k in ("LVALUEREFERENCE", "RVALUEREFERENCE") else None
 
 
-from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent  # noqa: E402  (spaces is a leaf module)
+from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent, _word_pointer  # noqa: E402  (spaces is a leaf module)
 
 
 def _pointer_array_field(t) -> bool:
@@ -729,6 +729,7 @@ class _Rewriter:
         self.dynamic_shared = self._dynamic_shared(top)
         self._register_globals(top)
         self.compute_implicit(top)
+        self.slot_locals()
         for cursor in top:
             self.visit_top(cursor)
         self.emit_spaces()
@@ -772,7 +773,8 @@ class _Rewriter:
         return TranslatedUnit(msl=msl, kernels=self.kernels, aliases=dict(self.aliases), globals={
             **{g["name"]: {key: g[key] for key in ("nbytes", "ctype", "space", "init", "mirror")}
                for g in self.host_mirrors.values()},
-            **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init")}
+            **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init"),
+                           **({"per_thread": g["per_thread"]} if g.get("per_thread") else {})}
                for g in self.module_globals.values()}})
 
     def merged_specializations(self, top):
@@ -2218,6 +2220,134 @@ class _Rewriter:
             return found
         return found
 
+    def slot_local(self, decl) -> bool:
+        """``decl`` is a function's local of a slotted struct
+        (SpaceAnalysis.slotted): it lives in its thread's device slot."""
+        if getattr(self, "spaces", None) is None or decl.kind.name != "VAR_DECL" or not self.spaces.slotted():
+            return False
+        memo = self.__dict__.setdefault("_slot_local_memo", {})
+        key = decl.hash
+        if key not in memo:
+            from woof.backend.translate.spaces import _indirection, _record_name
+            parent = decl.semantic_parent
+            memo[key] = _indirection(decl.type) is None and _record_name(decl.type) in self.spaces.slotted() \
+                and parent is not None and parent.kind.name in (
+                    "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR", "DESTRUCTOR")
+        return memo[key]
+
+    #: a slot's alignment in the per-thread block
+    SLOT_ALIGN = 16
+
+    def slot_locals(self):
+        """Each local of a slotted struct (woof.ad's ``RevTape<T> tape(...)``
+        whose RevVar values live in a device workspace and hold ``&tape``)
+        lives in its thread's slot of a per-thread device buffer: the
+        declaration builds the object as before (renamed), and ``tape``
+        becomes a ``device`` reference to the slot, assigned that object.
+        The buffer is a module global the loader sizes per launch
+        (``per_thread``: bytes per thread, times the launch's threads).
+        CUDA's text is unchanged; a slotted local outside a kernel is
+        refused by name."""
+        if not self.spaces.slotted():
+            return
+        from woof.backend.translate.spaces import _record_name
+        kernels = {k.get_usr(): k for k in self._kernel_cursors}
+        # only what a kernel reaches: an unreached helper's local is never built
+        reached, work = set(), [(usr, ()) for usr in kernels]
+        while work:
+            key = work.pop()
+            if key not in reached:
+                reached.add(key)
+                work.extend(self.spaces.instance_calls.get(key, ()))
+        reached = {usr for usr, _ in reached} - set(kernels)
+        for usr, info in list(self.spaces.functions.items()):
+            if usr not in reached:
+                continue
+            for node in info.cursor.walk_preorder():
+                if node.kind.name == "VAR_DECL" and self.slot_local(node):
+                    self.refuse(node, f"{_record_name(node.type)} local {node.spelling!r} outside a kernel: "
+                                      "its objects are pointed to from device memory, and only a kernel's "
+                                      "locals have a device slot")
+        for name in sorted(self.spaces.slotted()):
+            self._slot_constructible(name)
+        for kusr, kernel in kernels.items():
+            decls, plain = [], set()
+            stack = [(kernel, None)]
+            while stack:
+                n, parent = stack.pop()
+                if n.kind.name == "DECL_STMT" and parent is not None and parent.kind.name == "COMPOUND_STMT":
+                    plain.update(c.hash for c in n.get_children())
+                if n.kind.name == "VAR_DECL" and self.slot_local(n):
+                    decls.append(n)
+                stack.extend((c, n) for c in n.get_children())
+            decls.sort(key=lambda d: d.location.offset)
+            if not decls:
+                continue
+            offset, placed = 0, []
+            for d in decls:
+                size = int(d.type.get_size())
+                if size <= 0:
+                    self.refuse(d, f"slotted local {d.spelling!r} has no size")
+                offset = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+                placed.append((d, offset, size))
+                offset += size
+            per_thread = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+            synth = f"woof-slots:{kusr}"
+            index = len(self.module_globals)
+            param = f"__woof_g_{index}"
+            self.module_globals[synth] = {
+                "name": f"__woof_slots_{kernel.spelling}", "elem": "uchar", "dims": [], "space": "device",
+                "nbytes": per_thread, "param": param, "ctype": "unsigned char", "init": None, "cell": None,
+                "per_thread": per_thread}
+            key = f"g:{index}"
+            self._global_keys[synth] = key
+            self._implicit_needs.setdefault(kusr, set()).add(key)
+            thread = ("((((ulong)__woof_bid.z * __woof_gdim.y + __woof_bid.y) * __woof_gdim.x + __woof_bid.x)"
+                      " * ((ulong)__woof_bdim.x * __woof_bdim.y * __woof_bdim.z)"
+                      " + ((ulong)__woof_tid.z * __woof_bdim.y + __woof_tid.y) * __woof_bdim.x + __woof_tid.x)")
+            for d, at, size in placed:
+                stmt_end = self._statement_end(d)
+                if d.hash not in plain or self.data[stmt_end - 1:stmt_end] != b";" or d.location.file is None \
+                        or d.location.file.name != "unit.cpp":
+                    self.refuse(d, f"slotted local {d.spelling!r}: not a plain declaration statement")
+                name_at = d.location.offset
+                if self.data[name_at:name_at + len(d.spelling)] != d.spelling.encode():
+                    self.refuse(d, f"slotted local {d.spelling!r}: its name is not in the source text")
+                ty = self._spell_type(d.type, drop_const=True)
+                init = f"__woof_slot_init_{d.spelling}"
+                self.edits.replace(name_at, name_at + len(d.spelling), init)
+                self.edits.insert(stmt_end,
+                                  f" static_assert(sizeof({ty}) <= {size}, \"slot size\");"
+                                  f" device {ty}& {d.spelling} = *reinterpret_cast<device {ty}*>("
+                                  f"{param} + {thread} * {per_thread}UL + {at}UL);"
+                                  f" {d.spelling} = {init};")
+
+    def _slot_constructible(self, name):
+        """A slotted object is built in thread memory and copied into its slot,
+        so its struct must not keep its own address from the constructor (the
+        slot would hold the dead thread object's) and must be copy-assignable
+        (no const or reference fields)."""
+        from woof.backend.translate.spaces import _is_deref_this
+        for c in self.tu.cursor.walk_preorder():
+            if c.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE") or c.spelling != name \
+                    or not c.is_definition():
+                continue
+            for member in c.get_children():
+                if member.kind.name == "FIELD_DECL" and (member.type.kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE")
+                                                         or member.type.is_const_qualified()):
+                    self.refuse(member, f"slotted struct {name!r}: field {member.spelling!r} is a const or "
+                                        "reference member, so its object cannot be copied into a device slot")
+                if member.kind.name != "CONSTRUCTOR":
+                    continue
+                stack = [(member, None)]
+                while stack:
+                    n, parent = stack.pop()
+                    if n.kind.name == "CXX_THIS_EXPR" and parent is not None \
+                            and parent.kind.name != "MEMBER_REF_EXPR" and not _is_deref_this(parent):
+                        self.refuse(n, f"slotted struct {name!r}: its constructor keeps its own address, "
+                                       "which a slotted object (built in thread memory, then copied) cannot")
+                    stack.extend((x, n) for x in n.get_children())
+
     def _register_globals(self, cursors):
         K = self.ci.CursorKind
         for c in cursors:
@@ -2719,7 +2849,9 @@ class _Rewriter:
 
     def _address_table_casts(self):
         """``(const T* const*)address``: a table of device addresses reached by
-        an integer address.  Metal has no pointer-to-pointer it can spell
+        an integer address, or by a pointer to 64-bit words (the samf twin's
+        ``(double* const*)pg``, ``pg`` a ``const long long*`` buffer of
+        addresses the host built).  Metal has no pointer-to-pointer it can spell
         here, so the cast builds the table wrapper over the address's words:
         ``__woof_addr_table<const device T*>(reinterpret_cast<const device ulong*>(address))``."""
         from woof.backend.translate.spaces import _CASTS, _is_table
@@ -2729,7 +2861,7 @@ class _Rewriter:
             if node.kind.name not in _CASTS or not self.main_file(node) or not _is_table(node.type):
                 continue
             operand = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF)]
-            if not operand or not self.spaces.integral(operand[-1]):
+            if not operand or not (self.spaces.integral(operand[-1]) or _word_pointer(operand[-1].type)):
                 continue
             key = (node.extent.start.offset, node.extent.end.offset)
             if key in done:
@@ -2894,15 +3026,27 @@ class _Rewriter:
                     # the variant for an object in device memory returns a
                     # device reference where the thread one returns a thread
                     ret_at = self._return_type_start(cursor) if info.returns in ("ref", "ptr") else None
+                    # a method whose every return is the object itself (woof.ad's out-of-line
+                    # `RevVar<T>& RevVar<T>::operator+=` returning *this): its return is in the
+                    # object's space in every copy, whatever the instance walk recorded for it
+                    own = ret_at is not None and self._returns_this(info)
+                    if own:
+                        plans = [[(a, t) for a, t in plan if a != ret_at] + [(ret_at, "thread ")] for plan in plans]
 
                     def variant(plan, space):
-                        moved = [(a, f"{space} " if a == ret_at and t == "thread " else t) for a, t in plan]
+                        moved = [(a, f"{space} " if a == ret_at and (t == "thread " or own) else t) for a, t in plan]
                         return moved + [(at, f" {space}")]
                     plan_spaces = ["thread"] * len(plans) + [space for _ in plans for space in this_spaces]
                     plans = plans + [variant(plan, space) for plan in plans for space in this_spaces]
                     self._this_relative_return(usr, cursor)
                 else:
                     plan_spaces = ["thread"] * len(plans)
+                    # a method with only the thread copy that returns *this returns a thread
+                    # reference (woof.ad's member template `RevVar& operator+=(U s)`), not the
+                    # recorded fallback space
+                    ret_at = self._return_type_start(cursor) if info.returns in ("ref", "ptr") else None
+                    if ret_at is not None and self._is_method(info) and self._returns_this(info):
+                        plans = [[(a, t) for a, t in plan if a != ret_at] + [(ret_at, "thread ")] for plan in plans]
                 if len(plans) == 1:
                     for at, text in plans[0]:
                         self.edits.insert(at, text, rank=-20_000)
@@ -2921,6 +3065,31 @@ class _Rewriter:
                                               for at, kind in self._this_rel.get(usr, ())])
                                       for plan, space in zip(plans, plan_spaces))
                 self.edits.region(start, end, render_all)
+
+    @staticmethod
+    def _is_method(info) -> bool:
+        parent = info.cursor.semantic_parent
+        return parent is not None and parent.kind.name in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE") \
+            and info.cursor.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE", "CONVERSION_FUNCTION")
+
+    def _returns_this(self, info) -> bool:
+        """Every ``return`` of the method's definition hands back the object's own
+        storage (``return *this;``), and it has one."""
+        from woof.backend.translate.spaces import _is_deref_this, _this_rooted
+        # the in-class declaration is info.cursor when the body is out of line
+        defs = [c for c in [info.cursor] + list(info.decls) if c.is_definition()]
+        if not defs:
+            defs = [d for d in [info.cursor.get_definition()] if d is not None]
+        if not defs:
+            return False
+        rets = [n for n in defs[0].walk_preorder() if n.kind.name == "RETURN_STMT"]
+        if not rets:
+            return False
+        for r in rets:
+            kids = list(r.get_children())
+            if len(kids) != 1 or not (_this_rooted(kids[0]) or _is_deref_this(kids[0])):
+                return False
+        return True
 
     def rvalue_reference_params(self):
         """``T&& x`` parameters (woof.ad's generated regional units take
