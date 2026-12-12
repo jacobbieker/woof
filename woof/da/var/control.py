@@ -86,7 +86,9 @@ def _serial_host(x, y) -> float:
     buf = _host_buffer(n)
     p.get(out=buf)
     np.add.accumulate(buf, out=buf)
-    return float(buf[-1])
+    # the kernel starts from +0.0: 0.0 + p[0] differs from p[0] only for -0.0, and the
+    # chains end apart only when every product is -0.0, which adding +0.0 settles
+    return float(buf[-1] + 0.0)
 
 
 def _check(x, y, reduction: str) -> None:

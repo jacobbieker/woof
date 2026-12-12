@@ -255,6 +255,11 @@ def test_serial_dot_on_the_host_is_the_device_threads_words(cp, monkeypatch, dty
     host = dot(x, y, "wrfda-serial")
     assert np.float64(host).tobytes() == np.float64(kernel).tobytes()
     assert dot_device(x, y, "wrfda-serial").get()[0].tobytes() == np.float64(kernel).tobytes()
+    nz = cp.asarray(np.full(5, -0.0, dtype))   # every product -0.0: the kernel's +0.0 start shows
+    monkeypatch.setenv("WOOF_VAR_SERIAL_DOT", "device")
+    zk = dot_device(nz, cp.asarray(np.ones(5, dtype)), "wrfda-serial").get()[0].tobytes()
+    monkeypatch.setenv("WOOF_VAR_SERIAL_DOT", "host")
+    assert np.float64(dot(nz, cp.asarray(np.ones(5, dtype)), "wrfda-serial")).tobytes() == zk
     monkeypatch.setenv("WOOF_VAR_SERIAL_DOT", "neither")
     with pytest.raises(ValueError, match="WOOF_VAR_SERIAL_DOT"):
         dot(x, y, "wrfda-serial")
