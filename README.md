@@ -1987,7 +1987,10 @@ Notes on the 1.1.7 sync:
   `--scratch`, so a regional run in a fresh work dir no longer recompiles
   in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
   byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
-  cache).
+  cache). A CUDA process reads a decompressed copy of each `.xz` kernel
+  pack kept under `<kernel cache root>/pack-plain` instead of decompressing
+  it again (pack load 5.7 s to 1.8 s per process on pb;
+  `WOOF_PACK_PLAIN_CACHE=0` turns it off).
   Hex regional scalar transport reads each edge's advection stencil once
   per (edge, level chunk) and walks the tracers
   (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
@@ -2467,6 +2470,9 @@ Notes on the 1.1.7 sync:
   in WRFDA's summation order, the same words as the per-point loops: on a
   98x98x256 domain with SEVIRI radiances its minimisation is about 1.7x
   faster on pb (446 s to 263 s, 20 iterations).
+  Radiance scenes are placed on the grid with a vectorised, correctly
+  rounded `llxy` (double-double with Ziv's rounding test, the same words):
+  2.6 M pixels in 26 s instead of 9 minutes.
   `--tier oracle` runs on CUDA or Metal with the same words;
   `--tier production` (binary32) gives one digest on both. The default
   `--tier auto` is the oracle tier on a CUDA device and the reference tier

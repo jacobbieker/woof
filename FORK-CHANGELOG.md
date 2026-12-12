@@ -13,6 +13,26 @@ releases and is kept as upstream wrote it.
   `tests/test_var_transforms_gpu.py::test_oracle_analysis_increment_is_xa_from_cv` checks the words (cv5, cv7)
   on CUDA and Metal. The production tier and the hybrid keep the host transform.
 
+- Internal: `woof.ad.gfs_v17.check` computes the finite-difference rounding allowance
+  (`max(64 eps |y|, 2 x measured rounding) / h`) in one helper, `_allow`, at four of its five sites (the fifth,
+  Richardson's `(q2 x allowance) / h`, keeps its own order). No gate result changes.
+
+- CUDA process start: `woof.kernel_pack` keeps a decompressed copy of each `.xz` kernel pack under
+  `WOOF_KERNEL_CACHE/pack-plain/` (keyed by path, size and mtime; newest 8 kept, ~250 MB for the CUDA 13 packs)
+  and reads it instead of decompressing again. Loading the prebuilt kernel packs went from 5.7 s to 1.8 s per
+  process on pb (every `woof` CUDA process, e.g. each `woof var` of a cycle). Entry digests are still checked on
+  every read; `WOOF_PACK_PLAIN_CACHE=0` turns the copies off. `docs/kernel_packs.md`.
+
+- `woof var` radiances: `radiance.locate` places a scene's pixels with `LambertWRFDA.llxy_array`, WRFDA's
+  `llxy` over arrays with the same binary64 operations, its `tan`, `**` and `sin`/`cos` from the new
+  `woof.core.crmath_vec`: double-double evaluation with an error bound and Ziv's rounding test, and
+  `woof.core.crmath` itself for any element the test cannot settle (or out of range), so every word is
+  crmath's correctly rounded one. GR-V3 (2.6 M ABI pixels near the domain, Mac CPU): analysis setup 552 s
+  to 26.5 s. 9 Feb 2026 d01 with SEVIRI on pb: locate 53.4 s to 0.5 s, the whole oracle-tier `woof var`
+  124 s to 50 s; increment file, VARBC.out and log byte-identical. `tests/test_crmath_vec.py` compares
+  words with crmath and the per-point `llxy` (both hemispheres, `locate`); a soak of 300,000 arguments
+  per function and 100,000 scene pixels found no difference.
+
 - `woof var --tier auto`, the new default: the oracle tier (device binary64 with WRFDA's serial dot product,
   the reference tier's words) on a CUDA device, the reference tier otherwise, with one stderr line naming the
   choice and why (`var: --tier auto: reference (4D-Var's observation term has no device tier)`; Metal, the host
