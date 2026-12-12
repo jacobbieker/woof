@@ -16,7 +16,7 @@
       "units": "",
       "description": "Determines which run mode will be used for the ocean model.",
       "status": "P",
-      "note": "shared name with v8.4.2; forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1a); analysis refused (P3)"
+      "note": "shared name with v8.4.2; forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1); analysis refused (P3)"
     },
     {
       "name": "config_do_restart",
@@ -3463,7 +3463,7 @@
       "units": "",
       "description": "Number of vertical levels to create within the configuration.",
       "status": "M",
-      "note": "shared name with v8.4.2; init mode (P1b)"
+      "note": "shared name with v8.4.2; init mode: the validation routines set nVertLevels from it (P2 stream I/O); soma and ziso refuse their own count unless it is nVertLevels"
     },
     {
       "name": "config_use_manufactured_solution",
