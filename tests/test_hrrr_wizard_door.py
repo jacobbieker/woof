@@ -38,6 +38,18 @@ from woof.cli import main as cli_main
 _DIGEST = "0" * 64
 
 
+@pytest.fixture(autouse=True)
+def _the_wizards_mp28_aerosol_dataset_is_staged(monkeypatch):
+    """`woof prep` stages the monthly WIF aerosol climatology the wizard's mp=28
+    default reads, through the seam tests/conftest.py answers "offline" (2) for.
+    These cells are about the printed command lines, not that staging, so the
+    seam answers "already staged" (0)."""
+
+    from woof.ingest import wif_climatology
+
+    monkeypatch.setattr(wif_climatology, "_download_wif_dataset", lambda root: 0)
+
+
 @pytest.fixture(scope="module")
 def wizard_templates(tmp_path_factory):
     root = tmp_path_factory.mktemp("hrrr-wizard-templates")

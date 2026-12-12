@@ -113,7 +113,8 @@ def test_the_column_ceiling_is_the_selected_physics_bound():
     assert device_admission.GWDO_MAX_FRAME_LEVELS == HEX_MAX_COLUMN_LEVELS
     # The run's ceiling is the min over the selected schemes' contract rows.
     wsm6 = contract.WSM6_VERTICAL_LEVEL_BOUNDS[1]
-    ysu = contract.YSU_VERTICAL_LEVEL_BOUNDS[1]
+    # 1.2.4 merge: upstream lifted the YSU ceiling (None: deeper columns compile their own); the hex column bounds it.
+    ysu = contract.YSU_VERTICAL_LEVEL_BOUNDS[1] or 256
     assert wsm6 == wsm6_constants.WSM6_VERTICAL_LEVEL_BOUNDS[1]
     assert hex_column_level_ceiling() == min(256, wsm6, ysu)
     assert hex_column_level_ceiling(microphysics="mp_wsm6", pbl="off") == min(256, wsm6)

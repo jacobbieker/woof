@@ -270,9 +270,9 @@ def test_no_candidate_refuses_with_every_reason():
 
 def test_unrunnable_and_unfetchable_rows_are_rejected():
     choice = ss.select_source(TEXAS, "2026-01-15T00", 24, now=NOW,
-                              priority=["nam", "era5-l137", "gfs"])
+                              priority=["hiresw", "era5-l137", "gfs"])
     assert choice.source == "gfs"
-    assert "registry" in _checks(choice, "nam")
+    assert "registry" in _checks(choice, "hiresw")
     assert "acquisition" in _checks(choice, "era5-l137")
 
 

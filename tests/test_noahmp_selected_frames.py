@@ -89,4 +89,11 @@ def test_snicar_admission_prices_like_class():
     class_ = pf.estimate_experiment(experiment(nx=90, ny=90, opt_alb=2))
     snicar = pf.estimate_experiment(experiment(nx=90, ny=90, opt_alb=3))
     extra = snicar.peak_envelope_bytes - class_.peak_envelope_bytes
+    # Upstream 1.2.4 prices the Noah-MP CUDA graph pool for the class route and
+    # not for the snow-papers one (which does not capture it): that pool is a
+    # class-only term, not a withdrawn reading.
+    def pool(estimate):
+        return sum(item.nbytes for domain in estimate.domains for item in domain.items
+                   if item.name == "noahmp_lsm/cuda_graph_pool")
+    extra += pool(class_) - pool(snicar)
     assert 0 < extra < 64 * 2**20, extra

@@ -118,10 +118,12 @@ def test_a_measured_card_still_prices_its_own_workspace(tmp_path):
     Emitted for ERA5: since 4193eb0da the HRRR default is the gsd41
     template (MYNN, no cumulus), which selects no per-column scheme
     workspace, so an HRRR emission prices none on either card.  ERA5's
-    default carries YSU and Kain-Fritsch, both priced per SM.
+    12 km default carries YSU and Kain-Fritsch, both priced per SM.
     """
 
-    _, out = _emit(tmp_path, source="era5")
+    # A single 12 km domain: with a 3 km nest the ERA5 tree takes the storm-scale
+    # (MYNN, no cumulus) suite since upstream 1.2.4, which prices no per-SM workspace.
+    _, out = _emit(tmp_path, source="era5", ladder="12")
     exp = load_experiment(out)
     measured = DeviceLocalMemoryProfile(
         name="present card", multiprocessor_count=128,

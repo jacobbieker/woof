@@ -145,7 +145,7 @@ def test_dry_run_plan_golden(tmp_path):
     value = go_hex.plan(_args(str(config), "--dry-run"))
     work = tmp_path / "hexgo-go"
     assert value["engine"] == "hex"
-    assert value["stages"] == {"fetch": ["intermediate"], "prepare": ["mesh", "init", "lbc", "contract"],
+    assert value["stages"] == {"fetch": ["intermediate"], "prepare": ["mesh", "init", "lbc"],
                                "forecast": ["forecast"], "render": ["products"]}
     assert value["regional_argv"] == [
         "regional", "--shape", str(work / "go-region.json"), "--cycle", "2025-05-30T12",

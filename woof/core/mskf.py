@@ -40,8 +40,15 @@ MSKF_FSLOTS = 101
 MSKF_DSLOTS = 62
 MSKF_ASLOTS = 512
 #: MSKF_KMAX in kernels/mskf.cu: a refusal ceiling, nothing is sized by it
-#: (raised 160 -> 256: the workspace slots are runtime-nz, size_t-indexed).
-VERTICAL_LEVEL_BOUNDS = (8, 256)
+#: (the workspace slots are runtime-nz, size_t-indexed).
+#: No ceiling (refusal audit, 3 Dec 2026): a deeper column compiles its own
+#: MSKF_KMAX (mskf_level_defines; the unit's #define is lifted for it).
+_KMAX = 160
+VERTICAL_LEVEL_BOUNDS = (8, None)
+
+
+def mskf_level_defines(nz: int) -> tuple:
+    return (("MSKF_KMAX", int(nz)),) if int(nz) > _KMAX else ()
 #: Columns in flight per streaming multiprocessor without the aerosol path:
 #: the two 128-thread blocks an SM holds resident at mskf_column's 255
 #: registers (sm_86..sm_120), so every SM runs two blocks and one launch covers
@@ -70,7 +77,7 @@ MSKF_STATUS_MESSAGES = {
         "(WRF module_cu_mskf.F:5093 stops the model)",
     32: "MSKF: incorrect ice nucleation number on the aerosol path "
         "(WRF module_cu_mskf.F:3228 stops the model)",
-    64: f"MSKF requires {VERTICAL_LEVEL_BOUNDS[0]} <= nz <= {VERTICAL_LEVEL_BOUNDS[1]} (the kernel's refusal ceiling)",
+    64: "MSKF requires 8 <= nz (the kernel's level guard)",
 }
 
 OUTPUT_3D = ("rthcuten", "rqvcuten", "rqccuten", "rqrcuten", "rqicuten",
@@ -209,8 +216,8 @@ def validate_layout(inputs: dict, outputs: dict) -> tuple[int, int]:
     if len(shape) != 3 or any(int(n) <= 0 for n in shape):
         raise ValueError("MSKF t must have nonempty shape (nz, ny, nx)")
     nz = int(shape[0])
-    lo, hi = VERTICAL_LEVEL_BOUNDS
-    if not lo <= nz <= hi:
+    lo, _ = VERTICAL_LEVEL_BOUNDS
+    if nz < lo:
         raise ValueError(MSKF_STATUS_MESSAGES[64] + f", got nz={nz}")
     for fields, names, expected, dtype in (
         (inputs, INPUT_3D, shape, DTYPE),
@@ -271,6 +278,7 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         # aerosol tier (woof.kernel_prewarm warms the same tuple).
         from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
         defines += CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+    defines = defines + mskf_level_defines(inputs["t"].shape[0])
     kernel = get_kernel("mskf", "mskf_column", defines)
     from woof.numerics import is_strict
     constants = ((_aerosol_constants(),)

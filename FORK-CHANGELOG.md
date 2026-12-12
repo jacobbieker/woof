@@ -7,6 +7,28 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
+  gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
+  shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
+  every door (`WOOF_FAST_DEFAULTS=0` restores the 1.2.2 path), and hex `gfs_v17`
+  runs the binary32 state (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` restores binary64).
+  Strict and exact numerics are unchanged and stay word-exact. WOOF-RDA
+  (`recast-woof-rda`, the `woof rda` door, CUDA only) comes in unchanged next to the
+  fork's data assimilation. The fork keeps its 256-level WSM6 workspace and
+  Shinhong bound, and takes upstream's per-depth compile tiers (no fixed ceiling) for
+  KF, MSKF and YSU. Upstream's fast-libm WSM6 diff is rebased onto the fork's
+  `wsm6.cu`. Where the fork and upstream fixed the same thing, upstream's code is
+  used. Upstream's fused fast slow-forcing kernel stands down on specified
+  boundaries in correct mode (FQ17): it has no x fourth-order arm at the third
+  column from a forced edge, so the ordinary kernels run there. Merge fixes where
+  upstream's new code met fork signatures: the fast acoustic mass kernel and the
+  rk3 graph carry the fork's `mu_relax` pair; fast scalar advection and fast PD
+  renormalisation honour `zero_first`; `wrf_diff_opt1_horizontal_set` carries
+  `v_mass`; the rk3 CUDA graph (`WOOF_RK3_GRAPH=1`) routes the fork's batched
+  launches (diff6, LBC relaxation and finalize tables, moist species batch) through
+  its dt-pointer launches so a replay at a new step is not frozen at the captured
+  one; the mp28 Thompson-aerosol graph is keyed by dt when the fork's closure or
+  lamc tier runs; strict health stops on the failing step again.
 - Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
   completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
   `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus

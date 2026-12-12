@@ -285,6 +285,8 @@ def prepare_ysu_column_batch(inputs, *, members, ny, nx, dt, available_bytes,
     from woof.wrf_exact import ENABLED
     module, defines = ysu_kernel_selection(ysu_version, strict=ENABLED)
     members, ny, nx = _positive(members, "members"), _positive(ny, "ny"), _positive(nx, "nx")
+    from woof.core.ysu import ysu_level_defines
+    defines = tuple(defines) + ysu_level_defines(inputs["theta"].shape[0])
     if set(inputs) != set(YSU_COLUMNS + YSU_SURFACES):
         raise ValueError("YSU needs the complete named packed column/surface input inventory")
     theta = inputs["theta"]
