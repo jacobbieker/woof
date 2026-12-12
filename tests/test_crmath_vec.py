@@ -96,3 +96,30 @@ def test_locate_is_the_per_point_llxy():
         np.testing.assert_array_equal(got["inside"], inside)
         _same(got["x"][inside], xs[inside])
         _same(got["y"][inside], ys[inside])
+
+
+def test_exact_and_tie_cases_and_the_chunked_path(monkeypatch):
+    x = np.array([2.0 ** 27 - 1.0, 3.0, 4.0, 0.25, 2.0 ** 500, 2.0 ** -500, 2.0 ** 501, 9.0, 1.0 + 2.0 ** -52])
+    for y in (2.0, 0.5, 3.0, -1.5, 1.0 / 3.0):
+        _same(cv.pow_(x, y), [crmath.pow_(float(v), y) for v in x])
+    monkeypatch.setattr(cv, "_CHUNK", 257)
+    rng = np.random.default_rng(5)
+    a = rng.uniform(-3.0, 3.0, 2000)
+    s, c = cv.sin_cos(a)
+    _same(s, [crmath.sin(v) for v in a])
+    _same(c, [crmath.cos(v) for v in a])
+    _same(cv.tan(np.abs(a) / 2), [crmath.tan(v) for v in np.abs(a) / 2])
+    _same(cv.pow_(np.abs(a) + 0.1, 0.7), [crmath.pow_(float(v) + 0.0, 0.7) for v in np.abs(a) + 0.1])
+
+
+def test_the_fast_path_settles_almost_every_element(monkeypatch):
+    calls = []
+    for name in ("sin", "cos", "tan", "pow_"):
+        real = getattr(crmath, name)
+        monkeypatch.setattr(cv.crmath, name, lambda *a, _r=real: calls.append(1) or _r(*a))
+    rng = np.random.default_rng(6)
+    n = 20000
+    cv.sin_cos(rng.uniform(-2.5, 2.5, n))
+    cv.tan(rng.uniform(0.1, 1.4, n))
+    cv.pow_(rng.uniform(0.3, 3.0, n), 0.7155668463619037)
+    assert len(calls) <= 4 * n // 1000, len(calls)

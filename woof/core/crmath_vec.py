@@ -108,7 +108,8 @@ def _ok(h, l, err):
     with np.errstate(all="ignore"):
         up = np.nextafter(h, np.inf) - h
         dn = h - np.nextafter(h, -np.inf)
-        good = (l + err < 0.49 * up) & (err - l < 0.49 * dn)
+        # 2 err: covers the roundings of these two sums (err is at least 2**-98 of |h|, they 2**-106)
+        good = (l + 2.0 * err < 0.5 * up) & (2.0 * err - l < 0.5 * dn)
     return good & np.isfinite(h) & (np.abs(h) >= np.finfo(np.float64).tiny) & np.isfinite(err)
 
 
