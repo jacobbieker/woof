@@ -171,26 +171,22 @@ def transform_through_rf_adj(field, rf_alpha, grid_box_area, rf_passes):
 def vvtovp(evec, val, vv, levels):
     """``da_transform_vvtovp`` (``vertical_ip = 0``); evec (ny, nk, mz), val (ny, mz)."""
     nx, ny, mz = vv.shape
+    # every level at once: each vp(i, j, k) still sums m = 1..mz in order
     vp = np.zeros((nx, ny, levels))
-    for k in range(levels):
-        acc = np.zeros((nx, ny))
-        for m in range(mz):
-            temp = evec[:, k, m] * val[:, m]
-            acc = acc + temp[None, :] * vv[:, :, m]
-        vp[:, :, k] = acc
+    for m in range(mz):
+        temp = evec[:, :levels, m] * val[:, m, None]
+        vp = vp + temp[None, :, :] * vv[:, :, m, None]
     return vp
 
 
 def vvtovp_adj(evec, val, vp, mz):
     """``da_transform_vvtovp_adj``."""
     nx, ny, levels = vp.shape
+    # every mode at once: each vv(i, j, m) still sums k = 1..levels in order
     vv = np.zeros((nx, ny, mz))
-    for m in range(mz):
-        acc = np.zeros((nx, ny))
-        for k in range(levels):
-            temp = evec[:, k, m] * val[:, m]
-            acc = acc + temp[None, :] * vp[:, :, k]
-        vv[:, :, m] = acc
+    for k in range(levels):
+        temp = evec[:, k, :mz] * val[:, :mz]
+        vv = vv + temp[None, :, :] * vp[:, :, k, None]
     return vv
 
 
@@ -297,9 +293,9 @@ def vptox(vp, reg, cv_options, coefx, coefy, qs):
         raise NotImplementedError("woof var: cv_options = 6 transforms are not implemented")
     if cv_options != 7:
         rt = reg["psi_t"]  # (ny, nz, nz): reg_psi_t(j, k, k1)
+        # every k at once: each v3(i, j, k) still sums k1 = 1..nz in order
         for k1 in range(nz):
-            for k in range(nz):
-                vp["v3"][:, :, k] = vp["v3"][:, :, k] + rt[None, :, k, k1] * vp["v1"][:, :, k1]
+            vp["v3"] = vp["v3"] + rt[None, :, :, k1] * vp["v1"][:, :, k1, None]
     xa = {"t": vp["v3"].copy()}
     if cv_options != 7:
         rp = reg["psi_ps"]  # (ny, nz)
@@ -336,9 +332,9 @@ def vptox_adj(xa, reg, cv_options, coefx, coefy, qs):
     vp["v5"][:, :, 0] = vp["v5"][:, :, 0] + psfc
     if cv_options != 7:
         rt = reg["psi_t"]
-        for k1 in range(nz):
-            for k in range(nz):
-                vp["v1"][:, :, k1] = vp["v1"][:, :, k1] + rt[None, :, k, k1] * xa["t"][:, :, k]
+        # every k1 at once: each v1(i, j, k1) still sums k = 1..nz in order
+        for k in range(nz):
+            vp["v1"] = vp["v1"] + rt[None, :, k, :] * xa["t"][:, :, k, None]
     vp["v3"] = vp["v3"] + xa["t"]
     if cv_options != 7:
         vp["v1"] = vp["v1"] + reg["psi_chi"][None, :, :] * vp["v2"]
