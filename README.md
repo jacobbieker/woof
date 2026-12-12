@@ -2481,7 +2481,7 @@ Notes on the 1.1.7 sync:
   case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
   (minimisation 263 s to 28.5 s on pb). `woof var` builds only its own
   command-line parser, not every door's, so each analysis starts about a
-  second sooner (3.6 s of parser on pb before). The production
+  second sooner (1.58 s to 0.33 s on pb). The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with
   ~10^5 observations takes 3.1 s on an M3 Max (Metal) and 3.2-4.5 s on a shared
   A6000 (targets 20 s and 5 s; the tutorial case: 1.4 s and 2.3 s), with

@@ -9,7 +9,8 @@ releases and is kept as upstream wrote it.
 
 - `woof var` parses with its own parser (`cli.build_parser(var_only=True)`, as `render`, `preset`, `run`, `go` and
   `race` already do) instead of registering every door. The full surface's `domain` help alone loads and
-  validates every source mapping. Building the parser went from 3.6 s to PB_AFTER on pb, and `woof var --help`
+  validates every source mapping. Importing the CLI and building its parser went from 1.58 s to 0.33 s on pb,
+  and `woof var --help`
   from 1.45 s to 0.55 s on the Mac. The `var` subcommand's help and arguments are the full surface's
   (`tests/test_cli_var_parser.py`).
 
