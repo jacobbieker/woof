@@ -398,6 +398,32 @@ recast-woof = { path = ".", editable = true, extras = ["render", "obs", "geog", 
 [tool.pixi.feature.cu12.pypi-dependencies]
 recast-woof = { path = ".", editable = true, extras = ["all-cu12", "dev"] }
 
+# WOOF-RDA (recast-woof-rda/), installed editable from the checkout: from source only, no wheel
+# of it is built or published from this fork.  It rides on top of the model environments
+# (`rda` = default + RDA, `rda-cpu` = cpu + RDA) and adds nothing else: its `gpu` extra (CuPy 12)
+# is deliberately not requested, the environment's own CuPy (cu13 on Linux) is the one.
+# recast-woof-rda pins recast-woof==1.2.4; the editable root install satisfies it.
+# The ecCodes library the PyPI `eccodes` binding finds through findlibs: its wheel carries none on
+# the free-threaded builds, so conda-forge's provides it.
+[tool.pixi.feature.rda.dependencies]
+eccodes = ">=2.37"
+
+# recast-woof's own `rda` extra pins recast-woof-rda==<version>; the RDA distribution's version is dynamic
+# (read from woof_rda/VERSION), which pixi's lock records as 0a0.dev0, so without this override the lock never
+# satisfies that pin and `--locked` fails.  The version equality itself is held by tests/test_rda_packaging.py.
+[tool.pixi.feature.rda.pypi-options]
+dependency-overrides = { recast-woof-rda = ">=0" }
+
+[tool.pixi.feature.rda.pypi-dependencies]
+recast-woof-rda = { path = "recast-woof-rda", editable = true, extras = ["dev"] }
+
+# `pixi run -e rda-cpu test-rda-host` is the CPU gate (no card, the host backend); `pixi run -e rda test-rda`
+# runs the same files on whatever card the environment sees (pb's A6000 included).  The GPU-only tests inside
+# them skip without cupy and a device; test_adjoint_checks_gpu.py also needs WOOF_RDA_TEST_INIT_NC.
+[tool.pixi.feature.rda.tasks]
+test-rda-host = { cmd = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py", env = { CUDA_VISIBLE_DEVICES = "", WOOF_BACKEND = "host" } }
+test-rda = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py"
+
 # libRadtran's uvspec as an ORACLE only (woof/radtran is a clean-room
 # implementation; libRadtran is GPL-2 and never linked or imported by woof).
 # conda-forge builds it for Python <= 3.11, so it lives in its own
@@ -469,6 +495,8 @@ default-gil = { features = ["base", "gpu", "gil"], no-default-feature = true }
 cuda12-gil = { features = ["base", "cu12", "gil"], no-default-feature = true }
 mlx-gil = { features = ["base", "gpu", "mlx", "gil"], no-default-feature = true }
 cpu-gil = { features = ["base", "cpu", "gil"], no-default-feature = true }
+rda = { features = ["base", "gpu", "rda", "freethreaded"], no-default-feature = true }
+rda-cpu = { features = ["base", "cpu", "rda", "freethreaded"], no-default-feature = true }
 libradtran = { features = ["libradtran"], no-default-feature = true }
 mpas-oracle = { features = ["mpas-oracle"], no-default-feature = true }
 
