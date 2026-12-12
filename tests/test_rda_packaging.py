@@ -37,6 +37,8 @@ def test_pixi_rda_feature_is_an_editable_source_install_of_this_checkout():
     assert dep == {"path": "recast-woof-rda", "editable": True, "extras": ["dev"]}
     # the gpu extra would add a second CuPy line beside the environment's own
     assert "gpu" not in dep["extras"]
+    # pixi locks the dynamic-version RDA as 0a0.dev0: the override keeps recast-woof's `rda` pin satisfiable
+    assert pixi["feature"]["rda"]["pypi-options"]["dependency-overrides"] == {"recast-woof-rda": ">=0"}
     envs = pixi["environments"]
     assert "rda" in envs["rda"]["features"] and "rda" in envs["rda-cpu"]["features"]
     assert "gpu" in envs["rda"]["features"] and "cpu" in envs["rda-cpu"]["features"]

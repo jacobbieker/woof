@@ -408,6 +408,12 @@ recast-woof = { path = ".", editable = true, extras = ["all-cu12", "dev"] }
 [tool.pixi.feature.rda.dependencies]
 eccodes = ">=2.37"
 
+# recast-woof's own `rda` extra pins recast-woof-rda==<version>; the RDA distribution's version is dynamic
+# (read from woof_rda/VERSION), which pixi's lock records as 0a0.dev0, so without this override the lock never
+# satisfies that pin and `--locked` fails.  The version equality itself is held by tests/test_rda_packaging.py.
+[tool.pixi.feature.rda.pypi-options]
+dependency-overrides = { recast-woof-rda = ">=0" }
+
 [tool.pixi.feature.rda.pypi-dependencies]
 recast-woof-rda = { path = "recast-woof-rda", editable = true, extras = ["dev"] }
 
