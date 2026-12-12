@@ -18,7 +18,17 @@ releases and is kept as upstream wrote it.
   Shinhong bound, and takes upstream's per-depth compile tiers (no fixed ceiling) for
   KF, MSKF and YSU. Upstream's fast-libm WSM6 diff is rebased onto the fork's
   `wsm6.cu`. Where the fork and upstream fixed the same thing, upstream's code is
-  used.
+  used. Upstream's fused fast slow-forcing kernel stands down on specified
+  boundaries in correct mode (FQ17): it has no x fourth-order arm at the third
+  column from a forced edge, so the ordinary kernels run there. Merge fixes where
+  upstream's new code met fork signatures: the fast acoustic mass kernel and the
+  rk3 graph carry the fork's `mu_relax` pair; fast scalar advection and fast PD
+  renormalisation honour `zero_first`; `wrf_diff_opt1_horizontal_set` carries
+  `v_mass`; the rk3 CUDA graph (`WOOF_RK3_GRAPH=1`) routes the fork's batched
+  launches (diff6, LBC relaxation and finalize tables, moist species batch) through
+  its dt-pointer launches so a replay at a new step is not frozen at the captured
+  one; the mp28 Thompson-aerosol graph is keyed by dt when the fork's closure or
+  lamc tier runs; strict health stops on the failing step again.
 - Per-level interval-mean wind: `[output] level_wind_mean = true` (tree-wide or per domain) folds every
   completed step into `U_LEVMEAN`, `V_LEVMEAN` (destaggered, grid-relative), `W_LEVMEAN` (mass levels) and
   `WSPD_LEVMEAN` (mean of the speed) on `Time, bottom_top, south_north, west_east`, plus

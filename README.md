@@ -428,7 +428,11 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (WRFDA 4D-Var, hex var). The two have not been reconciled, and RDA has
   not been ported to Metal: it is CUDA/CuPy only. Both are follow-ups. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
-  rebased onto the fork's 256-level `wsm6.cu`.
+  rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
+  slow-forcing kernel stands down on specified boundaries in correct mode
+  (FQ17), where it lacks the fork's x fourth-order edge arm. The rk3 CUDA
+  graph (`WOOF_RK3_GRAPH=1`) now carries the fork's batched launches by
+  dt pointer, so adaptive-dt replays match eager words.
 - Upstream 1.2.1 (gpuwm 3.0.9, gpuwm-hex 0.7.3) comes in as upstream
   ships it: the opt-in `GPUWM_FWD_SPEED=1` regional speed folds
   (`woof.core.regional_speed`, off by default and refused in exact
