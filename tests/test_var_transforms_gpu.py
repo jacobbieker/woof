@@ -239,6 +239,29 @@ def test_dots_are_their_host_orders_exactly(cp, dtype, n):
 
 @requires_gpu
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("n", [0, 1, 4097, 3 * 4096 * 256 + 17])
+def test_serial_dot_on_the_host_is_the_device_threads_words(cp, monkeypatch, dtype, n):
+    """``wrfda-serial`` summed on the host (the default) and by the one device
+    thread (``WOOF_VAR_SERIAL_DOT=device``): the same words, through ``dot`` and
+    ``dot_device``, at a size the host-loop reference is too slow for."""
+    from woof.da.var.control import dot, dot_device
+
+    rng = np.random.default_rng(n + 11)
+    x = cp.asarray(rng.standard_normal(n).astype(dtype))
+    y = cp.asarray((rng.standard_normal(n) * 1e3).astype(dtype))
+    monkeypatch.setenv("WOOF_VAR_SERIAL_DOT", "device")
+    kernel = float(dot_device(x, y, "wrfda-serial").get()[0])
+    monkeypatch.setenv("WOOF_VAR_SERIAL_DOT", "host")
+    host = dot(x, y, "wrfda-serial")
+    assert np.float64(host).tobytes() == np.float64(kernel).tobytes()
+    assert dot_device(x, y, "wrfda-serial").get()[0].tobytes() == np.float64(kernel).tobytes()
+    monkeypatch.setenv("WOOF_VAR_SERIAL_DOT", "neither")
+    with pytest.raises(ValueError, match="WOOF_VAR_SERIAL_DOT"):
+        dot(x, y, "wrfda-serial")
+
+
+@requires_gpu
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_axpy_rounds_each_operation(cp, dtype):
     from woof.da.var.control import axpy
 
