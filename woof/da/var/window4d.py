@@ -366,13 +366,16 @@ def _step_inputs() -> tuple:
 
 
 def _refuse_metal() -> None:
-    """The window on Metal: refused, as Metal has no binary64 (the 4D-Var
-    window is binary64 only; PERF-QUEUE holds the Metal port)."""
+    """The window in a Metal process: refused, as the window is binary64 only
+    and its kernels do not run on Metal's soft binary64 yet
+    (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.M4 step 2).  ``woof var --4dvar``
+    on Metal reruns itself in a host-backend child (step 1)."""
     from woof import backend
 
     if backend.active() == "mlx":
-        raise NotImplementedError("4D-Var's window model on Metal: the window must be binary64 and Metal has no "
-                                  "binary64; run it on CUDA or the host backend (WOOF_BACKEND=host)")
+        raise NotImplementedError("4D-Var's window model on Metal: the window must be binary64 and its kernels do "
+                                  "not run on Metal's soft binary64 yet; run it on CUDA or the host backend "
+                                  "(WOOF_BACKEND=host; `woof var --4dvar` on Metal reruns in a host-backend child)")
 
 
 def _default_to_device(a: np.ndarray, dtype):

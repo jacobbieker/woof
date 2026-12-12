@@ -2485,7 +2485,8 @@ Notes on the 1.1.7 sync:
   namelist.input` with one obs file per slot runs WRFDA's 4D-Var: woof's own
   forecast of the window is the nonlinear model and trajectory, P3a's window
   with WRFPLUS physics is the TL/AD, and `--max-ext-its N` runs outer loops;
-  `--tl identity` keeps FGAT-like use). WRFDA's outer loops
+  `--tl identity` keeps FGAT-like use; on Metal the command reruns itself in
+  a host-backend child, as the window is binary64). WRFDA's outer loops
   (`max_ext_its`): each loop reruns the nonlinear model, then
   relinearises P3a's window TL/AD about the new run and recomputes every
   slot's innovations. `Jb` is measured from the first guess and the

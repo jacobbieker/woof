@@ -360,7 +360,8 @@ time_window=(tmin, tmax))` with `woof.da.var.fourd.Var4D`:
 - `model`: the TL/AD model. The default is `IdentityModel` (each slot's
   increment is the start's). `woof.da.var.window4d.WindowModel` runs P3a's
   WRFPLUS-style window (`woof.grad.wrfplus`) and is binary64 only: it is
-  refused on Metal. Run it on the host or CUDA backend.
+  refused in a Metal process. Run it on the host or CUDA backend (`woof var
+  --4dvar` on Metal does this for you in a host-backend child).
 - `var4d_bin`, `time_step`: WRFDA's namelist entries, in whole seconds.
   Refused, as WRFDA refuses them: a zero `time_step`, a bin that does not
   divide the window, and a time step that does not divide the bin. A bin
@@ -613,8 +614,11 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   The settings, with the boundary file's and namelist's sha256, go into
   `recipe_sha256`.
 - **Backends.** The forecast and the window run on the host
-  (`WOOF_BACKEND=host`) or CUDA backend. Metal is refused by name: the window
-  is binary64. `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
+  (`WOOF_BACKEND=host`) or CUDA backend. On Metal the door reruns the whole
+  command in a host-backend child process (CPU binary64; it prints that it
+  does): a process has one backend, and the window's binary64 kernels do not
+  run on Metal yet. The child is slow (about 150 s per TL or AD sweep of the
+  L0 tutorial on an M3 Max). `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
   window ports WRF's strict-order step and reads the forecast's
   perturbation pressure, which woof keeps only there.
 - **Defaults.** The window runs from `--first-guess`'s time to
@@ -1157,8 +1161,8 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | `woof/da/var/analysis.py` `_fgat_refusals` (was line 916) | 4DEnVar with `tier` `oracle` or `production` | the slot loop ran on the host in binary64 | lifted (M1): the slot loop runs on `HybridDeviceU` |
 | `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | lifted (M2): lightning per slot; WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
 | #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | lifted (4D.6.R-a): each slot's radiances through that slot's increment (`da_transform_vtoy.inc` 210-213), VarBC after alpha; gated against WRFDA 4.8.1 and 4.7.1 |
-| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 runs the window on the host backend on Macs; step 2 on Metal's soft binary64 |
-| #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |
+| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 (done) runs `woof var --4dvar` in a host-backend child on Macs; step 2 on Metal's soft binary64 (plan 4D.6.M4) |
+| #1111 `woof/var_cli.py` (was `_refuse_metal`) | `woof var --4dvar` with the forecast on Metal | as above | lifted (M4 step 1): the command reruns in a host-backend child |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
 | `woof/da/var/analysis.py:911` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | keep: the 4D-Var program's item (plan 4D.6.A8), not a Metal refusal |
 | `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | checked (M3): 3D-Var with lightning on the oracle tier is the reference's words on CUDA and Metal; production within binary32 |
