@@ -173,9 +173,11 @@ def vvtovp(evec, val, vv, levels):
     nx, ny, mz = vv.shape
     # every level at once: each vp(i, j, k) still sums m = 1..mz in order
     vp = np.zeros((nx, ny, levels))
+    term = np.empty_like(vp)
     for m in range(mz):
         temp = evec[:, :levels, m] * val[:, m, None]
-        vp = vp + temp[None, :, :] * vv[:, :, m, None]
+        np.multiply(temp[None, :, :], vv[:, :, m, None], out=term)
+        np.add(vp, term, out=vp)
     return vp
 
 
@@ -184,9 +186,11 @@ def vvtovp_adj(evec, val, vp, mz):
     nx, ny, levels = vp.shape
     # every mode at once: each vv(i, j, m) still sums k = 1..levels in order
     vv = np.zeros((nx, ny, mz))
+    term = np.empty_like(vv)
     for k in range(levels):
         temp = evec[:, k, :mz] * val[:, :mz]
-        vv = vv + temp[None, :, :] * vp[:, :, k, None]
+        np.multiply(temp[None, :, :], vp[:, :, k, None], out=term)
+        np.add(vv, term, out=vv)
     return vv
 
 
@@ -294,8 +298,11 @@ def vptox(vp, reg, cv_options, coefx, coefy, qs):
     if cv_options != 7:
         rt = reg["psi_t"]  # (ny, nz, nz): reg_psi_t(j, k, k1)
         # every k at once: each v3(i, j, k) still sums k1 = 1..nz in order
+        rt_k1 = np.ascontiguousarray(np.transpose(rt, (2, 0, 1)))   # (k1, j, k)
+        term = np.empty_like(vp["v3"])
         for k1 in range(nz):
-            vp["v3"] = vp["v3"] + rt[None, :, :, k1] * vp["v1"][:, :, k1, None]
+            np.multiply(rt_k1[k1][None, :, :], vp["v1"][:, :, k1, None], out=term)
+            np.add(vp["v3"], term, out=vp["v3"])
     xa = {"t": vp["v3"].copy()}
     if cv_options != 7:
         rp = reg["psi_ps"]  # (ny, nz)
@@ -333,8 +340,13 @@ def vptox_adj(xa, reg, cv_options, coefx, coefy, qs):
     if cv_options != 7:
         rt = reg["psi_t"]
         # every k1 at once: each v1(i, j, k1) still sums k = 1..nz in order
+        rt_k = np.ascontiguousarray(np.transpose(rt, (1, 0, 2)))    # (k, j, k1)
+        v1 = np.array(vp["v1"], dtype=np.float64)
+        term = np.empty_like(v1)
         for k in range(nz):
-            vp["v1"] = vp["v1"] + rt[None, :, k, :] * xa["t"][:, :, k, None]
+            np.multiply(rt_k[k][None, :, :], xa["t"][:, :, k, None], out=term)
+            np.add(v1, term, out=v1)
+        vp["v1"] = v1
     vp["v3"] = vp["v3"] + xa["t"]
     if cv_options != 7:
         vp["v1"] = vp["v1"] + reg["psi_chi"][None, :, :] * vp["v2"]
