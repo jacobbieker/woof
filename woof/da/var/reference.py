@@ -171,13 +171,13 @@ def transform_through_rf_adj(field, rf_alpha, grid_box_area, rf_passes):
 def vvtovp(evec, val, vv, levels):
     """``da_transform_vvtovp`` (``vertical_ip = 0``); evec (ny, nk, mz), val (ny, mz)."""
     nx, ny, mz = vv.shape
-    # every level at once: each vp(i, j, k) still sums m = 1..mz in order
     vp = np.zeros((nx, ny, levels))
-    term = np.empty_like(vp)
-    for m in range(mz):
-        temp = evec[:, :levels, m] * val[:, m, None]
-        np.multiply(temp[None, :, :], vv[:, :, m, None], out=term)
-        np.add(vp, term, out=vp)
+    for k in range(levels):
+        acc = np.zeros((nx, ny))
+        for m in range(mz):
+            temp = evec[:, k, m] * val[:, m]
+            acc = acc + temp[None, :] * vv[:, :, m]
+        vp[:, :, k] = acc
     return vp
 
 

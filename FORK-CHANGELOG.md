@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` reference tier speed-up, same words: `vptox`/`vptox_adj`'s `reg_psi_t` balance and
+  `vvtovp_adj` run one array operation per level (each output word still sums its terms in WRFDA's
+  order, in place over contiguous coefficient slices), and `LambertWRFDA.llxy` computes its two
+  true-latitude factors once per projection and sin/cos of one argument from one correctly rounded
+  series (`crmath.sin_cos`). 9 Feb 2026 d01 (98x98x256, 355 obs with SEVIRI and VarBC) on a loaded pb:
+  minimisation 446 s to 263 s; the CG log, increment file and VARBC.out are byte-identical. Witness
+  tests keep the old loops (`tests/test_var_reference_loops.py`).
 - A nest born late from its parent (`start_from = "parent"`) no longer forces its parent off `[tiles]`:
   `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host
   store onto its resident state before the interpolation (a resume's second birth skips the copy; it needs only
