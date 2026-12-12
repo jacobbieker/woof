@@ -95,6 +95,8 @@ CHEM_CHANGED_VALUES = {
     "so2so4_qc_threshold": 1e-6,
     # The inventory temporal profiles off (default "edgar").
     "inventory_temporal_profiles": "none",
+    # The fire diurnal profile from geostationary FRP (default "solar").
+    "fire_diurnal_profile": "geo_frp",
 }
 
 

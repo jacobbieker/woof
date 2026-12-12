@@ -1,0 +1,97 @@
+{
+  "schema": "woof.chem.geo-frp-sources.v1",
+  "description": "Geostationary active-fire products whose hourly fire radiative power shapes the diurnal cycle of a daily fire source under fire_diurnal_profile = 'geo_frp' (woof.chem_geo_frp). Order is the satellite index of the FIRE_DCYCLE code (10 + index).",
+  "shape_cell_deg": 0.25,
+  "shape_cell_provenance": "Fires are grouped on a regular 0.25 degree latitude/longitude grid (about 28 km at the equator): one GBBEPx 0.1 degree cell and the 2 km geostationary pixels that see the same fire fall in one shape cell even with a few km of parallax or navigation offset. A shape cell short of detections borrows its 3 x 3 neighbourhood (wrapping across the date line) before falling back to the solar curve.",
+  "view_zenith_max_deg": 65.0,
+  "view_zenith_provenance": "woof.obs.imager_scene.LIMB_ZENITH_DEG, the limb cut the imager readers already use. Geostationary FRP retrievals lose sensitivity and grow pixels towards the limb (ABI's 2 km pixel is about 6 km across at 65 degrees); the GOES FDC algorithm itself runs to 80 degrees (local_zenith_angle_bounds), and studies of geostationary FRP diurnal cycles commonly stop at 60-65 degrees. A shape cell no loaded satellite sees within 65 degrees keeps the solar curve (code 4).",
+  "min_detections": 6,
+  "min_detection_hours": 3,
+  "max_missing_hours": 3,
+  "thresholds_provenance": "A shape cell replaces the solar curve only when the chosen satellite saw at least min_detections fire pixels (summed over its scans) in at least min_detection_hours distinct UTC hours of the 24 h window: one or two detections are as often a cloud-edge or sun-glint false alarm, or a fire seen once through a cloud gap, as a diurnal cycle. Hours with no scan of that satellite (outages) are filled by linear interpolation from the neighbouring hours on the 24 h circle; more than max_missing_hours of them and the solar curve is kept (code 5).",
+  "sources": [
+    {
+      "name": "goes-east",
+      "instrument": "ABI",
+      "product": "ABI-L2-FDCF (Fire/Hot Spot Characterization, full disk, 10 min)",
+      "format": "goes_fdc",
+      "access": "public",
+      "bucket_url": "https://{bucket}.s3.amazonaws.com/",
+      "prefix_format": "ABI-L2-FDCF/%Y/%j/%H/",
+      "platforms": [
+        {"bucket": "noaa-goes16", "satellite": "GOES-16", "until": "2025-04-07T00:00:00+00:00"},
+        {"bucket": "noaa-goes19", "satellite": "GOES-19", "from": "2025-04-07T00:00:00+00:00"}
+      ],
+      "nominal_sub_longitude": -75.2,
+      "latency_s": 1800,
+      "fire_mask_codes": [10, 11, 12, 13, 14, 30, 31, 32, 33, 34],
+      "fire_mask_provenance": "FDC Mask flag_values (checked on OR_ABI-L2-FDCF-M6_G18_s20250082000208, 2025-01-08): 10 good, 11 saturated, 12 cloud contaminated, 13 high, 14 medium probability fire, 30-34 their temporally filtered forms. The low-probability classes (15, 35) are left out as the classes most prone to false alarms. Power (MW, float32, _FillValue -9) is the pixel FRP.",
+      "licence": "Public domain (NOAA Open Data Dissemination, s3://noaa-goes16, noaa-goes19); no account.",
+      "mirror": "Not in the Source Cooperative bkr/geo mirror (checked 2026-12-11: virtualized/goes{16,17,18,19}_l2 hold ACHA/ACM/ACTP/ADP/AOD/... but no FDC store), so NOAA's public bucket is read directly."
+    },
+    {
+      "name": "goes-west",
+      "instrument": "ABI",
+      "product": "ABI-L2-FDCF (Fire/Hot Spot Characterization, full disk, 10 min)",
+      "format": "goes_fdc",
+      "access": "public",
+      "bucket_url": "https://{bucket}.s3.amazonaws.com/",
+      "prefix_format": "ABI-L2-FDCF/%Y/%j/%H/",
+      "platforms": [
+        {"bucket": "noaa-goes17", "satellite": "GOES-17", "until": "2023-01-04T00:00:00+00:00"},
+        {"bucket": "noaa-goes18", "satellite": "GOES-18", "from": "2023-01-04T00:00:00+00:00"}
+      ],
+      "nominal_sub_longitude": -137.2,
+      "latency_s": 1800,
+      "fire_mask_codes": [10, 11, 12, 13, 14, 30, 31, 32, 33, 34],
+      "fire_mask_provenance": "As goes-east.",
+      "licence": "Public domain (NOAA Open Data Dissemination, s3://noaa-goes17, noaa-goes18); no account.",
+      "mirror": "As goes-east."
+    },
+    {
+      "name": "mtg-fci",
+      "instrument": "FCI",
+      "product": "LSA SAF MTG FRP-PIXEL list product (per 10 min repeat cycle, NetCDF4)",
+      "format": "detection_netcdf",
+      "access": "account",
+      "account": "an EUMETSAT EO Portal / LSA SAF user account (EUMETSAT Data Store or https://datalsasaf.lsasvcs.ipma.pt)",
+      "directory": "geo-frp/mtg-fci",
+      "file_glob": "*.nc",
+      "file_time": {"regex": "(?P<stamp>\\d{12})", "format": "%Y%m%d%H%M"},
+      "variables": {"latitude": "LATITUDE", "longitude": "LONGITUDE", "frp": "FRP"},
+      "nominal_sub_longitude": 0.0,
+      "latency_s": 1800,
+      "format_provenance": "Variable names follow the LSA SAF FRP-PIXEL list products (MSG ListProduct LATITUDE/LONGITUDE/FRP in MW); UNVERIFIED against an MTG file, which needs the account. The reader refuses a file lacking any named variable, naming it, rather than guessing."
+    },
+    {
+      "name": "himawari",
+      "instrument": "AHI",
+      "product": "JAXA Himawari L2 Wild Fire (WLF) CSV, full disk, 10 min",
+      "format": "detection_csv",
+      "access": "account",
+      "account": "a JAXA P-Tree (Himawari Monitor) FTP registration",
+      "directory": "geo-frp/himawari",
+      "file_glob": "*WLF*.csv",
+      "file_time": {"regex": "(?P<stamp>\\d{8}_\\d{4})", "format": "%Y%m%d_%H%M"},
+      "columns": {"latitude": "lat", "longitude": "lon", "frp": "frp"},
+      "nominal_sub_longitude": 140.7,
+      "latency_s": 3600,
+      "format_provenance": "Columns are matched case-insensitively by prefix (lat, lon, frp) in the CSV header, as JAXA's WLF CSV names them (Year, Month, Day, Time, Lat, Lon, ..., FRP, ...); UNVERIFIED against a real file, which needs the registration. A header lacking a column is refused by name."
+    },
+    {
+      "name": "gk2a",
+      "instrument": "AMI",
+      "product": "KMA/NMSC GK-2A AMI L2 fire detection, full disk, 10 min (NetCDF)",
+      "format": "detection_netcdf",
+      "access": "account",
+      "account": "a KMA National Meteorological Satellite Center (NMSC) data-service registration",
+      "directory": "geo-frp/gk2a",
+      "file_glob": "*.nc",
+      "file_time": {"regex": "(?P<stamp>\\d{12})", "format": "%Y%m%d%H%M"},
+      "variables": {"latitude": "Latitude", "longitude": "Longitude", "frp": "FRP"},
+      "nominal_sub_longitude": 128.2,
+      "latency_s": 3600,
+      "format_provenance": "UNVERIFIED: NMSC's fire product is not on NOAA's public noaa-gk2a-pds bucket (AMI/L1B and LE1B only, checked 2026-12-11) and needs the registration; names are the product guide's and a file lacking one is refused by name."
+    }
+  ]
+}

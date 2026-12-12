@@ -605,6 +605,13 @@ Notes on the 1.1.7 sync:
   2003) injects between its own plume bottom and top altitudes; its key
   comes from `$ADS_API_KEY` or `~/.adsapirc`, never the repo. `rave-3km`
   (North America, hourly) is the North American alternative.
+  Opt-in `fire_diurnal_profile = "geo_frp"` replaces the fixed solar diurnal
+  curve by each fire's hourly shape from geostationary fire radiative power
+  over the same 24 h (GOES-East/West ABI FDC from NOAA's public bucket; MTG,
+  Himawari and GK-2A only from user-downloaded files, as they need accounts,
+  and those readers are unverified against real files). The daily total is
+  kept; fires without a qualifying geostationary profile keep the solar
+  curve, and `FIRE_DCYCLE` records which each fire used.
   The station scorer can also score `pm25_mass_concentration` and
   `pm10_mass_concentration` (AirNow or any neutral AQ table) against
   `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface

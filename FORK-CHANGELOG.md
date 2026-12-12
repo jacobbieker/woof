@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fire diurnal cycle from geostationary hourly FRP (opt-in, `fire_diurnal_profile = "geo_frp"`;
+  default `"solar"` unchanged). Under the default `trailing_24h_dcycle` timing, each fire's daily
+  total (GBBEPx's daily mean) is spread over the hours by the fire radiative power GOES-East/West
+  ABI FDC saw over the same 24 h (NOAA's public bucket; the `bkr/geo` mirror holds no FDC), and the
+  same shape scales the plume's hourly FRP (`woof/chem_geo_frp.py`,
+  `woof/data/chem/fire/geo_frp_sources.json`). Fires are grouped on a 0.25 deg grid; where disks
+  overlap the smaller view zenith wins, never a sum; a fire keeps the solar curve beyond 65 deg view
+  zenith, with under 6 detections in 3 hours, or with more than 3 hours unscanned, and
+  `FIRE_DCYCLE` records the profile each fire used. MTG FCI (LSA SAF FRP-PIXEL), Himawari (JAXA
+  WLF) and GK-2A (NMSC) need accounts: read only from user-downloaded files under the fire-source
+  cache, refused by name when absent, readers unverified against real files.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at

@@ -1711,6 +1711,10 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     # applied to the emission frames at forecast time.
     "inventory_temporal_profiles": (
         "woof/core/chem_inventory.py, the inventory temporal profiles"),
+    # Not a WRF key: the fire diurnal profile (solar curve or geostationary
+    # FRP), applied by the fire process at forecast time.
+    "fire_diurnal_profile": (
+        "woof/core/chem_fire.py, the fire diurnal profile"),
     # The per-run smoke-off sentence (woof/smoke_execution.py): launch
     # metadata with no WRF spelling, read by the run's receipts.  A run
     # whose card could not hold the smoke envelope was refused at emission

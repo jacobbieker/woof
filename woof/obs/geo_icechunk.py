@@ -317,9 +317,18 @@ def fixed_grid_latlon(x_rad, y_rad, origin_lon_deg: float, height_m: float | Non
     ABI's 35786023 m (Himawari's sectorized grid names its own).
     """
 
+    x, y = np.meshgrid(np.asarray(x_rad, float), np.asarray(y_rad, float))
+    return fixed_grid_points(x, y, origin_lon_deg, height_m, semi_major_m, semi_minor_m)
+
+
+def fixed_grid_points(x_rad, y_rad, origin_lon_deg: float, height_m: float | None = None,
+                      semi_major_m: float = _A, semi_minor_m: float = _B):
+    """:func:`fixed_grid_latlon` at paired points: ``x_rad`` and ``y_rad`` of
+    one shape (a list of pixels, not the axes of a grid)."""
+
     ea, eb = float(semi_major_m), float(semi_minor_m)
     eh = ea + (35786023.0 if height_m is None else float(height_m))
-    x, y = np.meshgrid(np.asarray(x_rad, float), np.asarray(y_rad, float))
+    x, y = np.asarray(x_rad, float), np.asarray(y_rad, float)
     a = np.sin(x) ** 2 + np.cos(x) ** 2 * (np.cos(y) ** 2 + (ea / eb) ** 2 * np.sin(y) ** 2)
     b = -2.0 * eh * np.cos(x) * np.cos(y)
     c = eh ** 2 - ea ** 2
