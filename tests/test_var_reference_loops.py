@@ -100,3 +100,28 @@ def test_vptox_and_adjoint_match_the_loops():
     v1 = _vptox_balance_adj_loops(v1, xa["t"], reg["psi_t"])
     v1 = v1 + reg["psi_chi"][None, :, :] * v2
     _same(got["v1"], v1)
+
+
+def test_llxy_hoisted_factors_give_the_same_words():
+    """llxy with the true-latitude factors computed once and sin/cos from one
+    series: the words of the per-call formula."""
+    from woof.core import crmath as cm
+    from woof.da.var.obs_wrfda import RAD_PER_DEG, LambertWRFDA
+
+    proj = LambertWRFDA(cen_lat=-30.5, cen_lon=21.0, stand_lon=21.0, truelat1=-25.0, truelat2=-35.0,
+                        moad_cen_lat=-30.5, dx=9000.0, ide=97, jde=97)
+    rng = np.random.default_rng(3)
+    for lat, lon in zip(rng.uniform(-36, -25, 40), rng.uniform(14, 28, 40)):
+        lat, lon = float(lat), float(lon)
+        deltalon = lon - proj.stand_lon
+        ctl1r = cm.cos(proj.truelat1 * RAD_PER_DEG)
+        ratio = (cm.tan((90.0 * proj.hemi - lat) * RAD_PER_DEG / 2.0)
+                 / cm.tan((90.0 * proj.hemi - proj.truelat1) * RAD_PER_DEG / 2.0))
+        rm = proj.rebydx * ctl1r / proj.cone * cm.pow_(ratio, proj.cone)
+        arg = proj.cone * (deltalon * RAD_PER_DEG)
+        x = proj.polei + proj.hemi * rm * cm.sin(arg)
+        y = proj.polej - rm * cm.cos(arg)
+        if proj.hemi == -1.0:
+            x, y = 2.0 - x, 2.0 - y
+        assert proj.llxy(lat, lon) == (x + proj.knowni - 1.0, y + proj.knownj - 1.0)
+    assert cm.sin_cos(0.0) == (cm.sin(0.0), cm.cos(0.0)) and str(cm.sin_cos(-0.0)[0]) == "-0.0"
