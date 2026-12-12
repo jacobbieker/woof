@@ -741,3 +741,132 @@ def test_regional_ad_spaces_in_the_translation():
     assert "thread T&& x" in msl                                # a forwarding reference
     assert "thread A* cell;" in msl                             # SP<T>{&val}: a braced aggregate in a call
     assert "thread Tape* t;" in msl                             # not barred by (Tape*)nullptr nor by Unused
+
+
+_DEPENDENT_OVERLOADS = r"""
+template <typename T> struct Du { T v, d; };
+__device__ double val(double x) { return x; }
+template <typename T> __device__ T val(const Du<T>& x) { return x.v; }
+__device__ double mk(double, double v) { return v; }
+template <typename T> __device__ Du<T> mk(const Du<T>& x, T v) { return Du<T>{v, x.d * 2.0}; }
+template <typename A> __device__ A twice(const A& a) { const double x = val(a); return mk(a, x + x); }
+extern "C" __global__ void dependent_overloads(Du<double>* p, double* q) {
+    Du<double> loc{q[0], 1.0};
+    Du<double> r = twice(p[0]);
+    Du<double> s = twice(loc);
+    q[1] = r.v + r.d + s.v + s.d + twice(q[0]);
+}
+"""
+
+
+def test_dependent_overloaded_call_from_a_device_copy(cp):
+    p, q = cp.asarray(np.array([3.0, 5.0])), cp.asarray(np.array([7.0, 0.0]))
+    cp.RawKernel(_DEPENDENT_OVERLOADS, "dependent_overloads")((1,), (1,), (p, q))
+    assert cp.asnumpy(q).tolist() == [7.0, 46.0]
+
+
+_WORD_TABLE = r"""
+template <typename T> struct Sweep {
+    __device__ void put(T* const* outs, int i, T v) const { if (outs && outs[1]) outs[1][i] = v; outs[0][i] = v + 1; }
+};
+extern "C" __global__ void word_table(const long long* __restrict__ pg, double* x) {
+    Sweep<double> s;
+    s.put((double* const*)pg, threadIdx.x, x[threadIdx.x]);
+}
+"""
+
+
+def test_pointer_table_cast_from_a_buffer_of_address_words(cp):
+    a, b, x = cp.zeros(4), cp.zeros(4), cp.asarray(np.arange(4.0))
+    pg = cp.asarray(np.array([a.data.ptr, b.data.ptr], dtype=np.int64))
+    cp.RawKernel(_WORD_TABLE, "word_table")((1,), (4,), (pg, x))
+    assert cp.asnumpy(a).tolist() == [1.0, 2.0, 3.0, 4.0] and cp.asnumpy(b).tolist() == [0.0, 1.0, 2.0, 3.0]
+
+
+_SLOTTED_TAPE = r"""
+template <typename T> struct Tape;
+template <typename T> struct V {
+    T v;
+    unsigned id;
+    Tape<T>* tape;
+    __device__ V() : v(0), id(0), tape(nullptr) {}
+    __device__ V(T x, unsigned i, Tape<T>* t) : v(x), id(i), tape(t) {}
+    __device__ V operator-() const;
+    __device__ V& operator+=(const V& o);
+    template <typename U> __device__ V& operator-=(U s);
+};
+template <typename T> struct Tape {
+    T vals[8];
+    unsigned from[8];
+    unsigned n;
+    __device__ Tape() : n(0) {}
+    __device__ V<T> push(T x, unsigned i) { vals[n] = x; from[n] = i; return V<T>(x, n++, this); }
+};
+template <typename T> __device__ V<T> unary(const V<T>& x, T v) { return x.tape->push(v, x.id); }
+template <typename T> __device__ V<T> operator*(T s, const V<T>& x) { return unary(x, s * x.v); }
+template <typename T> __device__ V<T> V<T>::operator-() const { return unary(*this, -v); }
+template <typename T> __device__ V<T>& V<T>::operator+=(const V<T>& o) { *this = unary(o, v + o.v); return *this; }
+template <typename T> template <typename U> __device__ V<T>& V<T>::operator-=(U s) {
+    *this = unary(*this, v - T(s));
+    return *this;
+}
+extern "C" __global__ void slotted_tape(const double* x, V<double>* work, double* out) {
+    Tape<double> tape;
+    const unsigned t = threadIdx.x;
+    work[t] = tape.push(x[t], 0u);
+    V<double> m = -work[t];
+    work[t] += 2.0 * m;
+    V<double> k = m;
+    k += m;
+    k -= 1.0;
+    out[t] = work[t].v + 10.0 * tape.n + 100.0 * tape.vals[1] + 1000.0 * tape.from[3] + 10000.0 * k.id;
+}
+"""
+
+
+def test_kernel_local_tape_held_by_device_values_lives_in_a_slot(cp):
+    x = np.arange(1.0, 65.0)
+    work, out = cp.zeros(64 * 3, dtype=cp.float64), cp.zeros(64, dtype=cp.float64)
+    cp.RawKernel(_SLOTTED_TAPE, "slotted_tape")((2,), (32,), (cp.asarray(x), work, out))
+    # push x; -x (from 0); -2x (from 1); x - 2x (from 2); k += m: -2x (from 1, id 4); k -= 1 (id 5)
+    assert cp.asnumpy(out).tolist() == (-x + 60.0 - 100.0 * x + 2000.0 + 50000.0).tolist()
+
+
+def test_slotted_tape_in_the_translation():
+    from woof.backend.translate import translate
+    unit = translate(_SLOTTED_TAPE, unit="slotted_tape")
+    assert unit.globals["__woof_slots_slotted_tape"]["per_thread"] > 0   # the tape's per-thread device slot
+    msl = unit.msl.split("// ---- translated unit:", 1)[1]
+    assert "__woof_slot_init_tape" in msl
+    assert "push(T x, unsigned i) device" in msl                 # a dependent call on a slotted object
+    assert "unary(device const V<T>& x" in msl                   # `*this` handed on from a device copy
+    assert "thread V<T>& V<T>::operator+=(thread const V<T>& o) {" in msl   # returns *this: the object's space
+    assert "device V<T>& V<T>::operator+=(thread const V<T>& o) device {" in msl
+    assert "thread V<T>& V<T>::operator-=(U s) {" in msl          # a thread-only member template
+
+
+def test_slotted_tape_refusals_and_returned_this():
+    from woof.backend.translate import TranslationError, translate
+    # a slotted local in a for-init clause is not a plain declaration statement
+    src = _SLOTTED_TAPE.replace("    Tape<double> tape;\n    const unsigned t = threadIdx.x;\n",
+                                "    const unsigned t = threadIdx.x;\n    for (Tape<double> tape; t < 0u;) {}\n"
+                                "    Tape<double> tape;\n")
+    with pytest.raises(TranslationError, match="not a plain declaration statement"):
+        translate(src, unit="slot_for")
+    # a constructor that keeps its own address cannot be built in thread memory and copied
+    src = _SLOTTED_TAPE.replace("__device__ Tape() : n(0) {}", "__device__ Tape() : n(0) { V<T> s(T(0), 0u, this); vals[0] = s.v; }")
+    with pytest.raises(TranslationError, match="constructor keeps its own address"):
+        translate(src, unit="slot_ctor")
+    # `return *this` alone hands out a reference, not the address: nothing is slotted
+    plain = r"""
+struct Acc { double s; __device__ Acc& operator+=(double x) { s += x; return *this; } };
+struct Box { Acc* acc; };
+extern "C" __global__ void plain_acc(Box* b, double* out) {
+    Acc a{0.0};
+    a += out[threadIdx.x];
+    out[threadIdx.x] = a.s + b[0].acc->s;
+}
+"""
+    unit = translate(plain, unit="plain_acc")
+    assert not any(g.get("per_thread") for g in unit.globals.values())
+    assert "__woof_slot_init" not in unit.msl
