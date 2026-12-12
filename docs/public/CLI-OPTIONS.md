@@ -2670,8 +2670,9 @@ Takes no options of its own.
 | `--grid` | a wrfinput/wrfout/geo_em file giving the mass grid (XLAT, XLONG, DX, DY) |
 | `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
 | `--out` | _(the parser declares no help text for this option)_ |
-| `--reference-area-km2` | _(the parser declares no help text for this option)_ |
-| `--reference-seconds` | _(the parser declares no help text for this option)_ |
+| `--product {glm,mtg-li-lfl,wrfda}` | the product a CSV flash table comes from (LI-2-LFL files name themselves); its flash rate unit is used unless the reference area and interval are given |
+| `--reference-area-km2` | flash rate per this area; default: the product's unit (give both or neither) |
+| `--reference-seconds` | flash rate per this time; default: the product's unit |
 | `--start` | window start, UTC (e.g. 2026-02-09T12:50Z) |
 
 ## `woof obs mrms`
@@ -4812,15 +4813,17 @@ Takes no options of its own.
 | `--end` | window end, UTC, exclusive |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--first-guess` | the WRF first guess of the analysis (grid and level heights) |
+| `--flash-product` | the product a CSV flash table comes from (LI-2-LFL files name themselves) |
 | `--flashes` | flash file or glob (LI-2-LFL .nc, or CSV time,lat,lon); repeatable |
 | `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
 | `--min-rate` | drop cells whose rate is not above this |
 | `--out` | directory to write the file(s) into (created) |
-| `--reference-area-km2` | flash rate per this area (default 9) |
-| `--reference-seconds` | flash rate per this time (default 600) |
+| `--reference-area-km2` | flash rate per this area (default: the unit below; give both or neither) |
+| `--reference-seconds` | flash rate per this time (default: the unit below) |
 | `--rh-indicator` | every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) % of saturation; -1: no qv) |
 | `--slots` | 1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot |
 | `--start` | window start, UTC (e.g. 2026-02-09T12:00Z) |
+| `--unit-product` | whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key (mtg-li-lfl, glm); a product without a unit is refused |
 | `--w-base` | w profile base, m (default 1000) |
 | `--w-top` | w profile top, m (default 15000) |
 

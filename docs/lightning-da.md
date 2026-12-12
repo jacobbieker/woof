@@ -32,7 +32,12 @@ woof obs lightning --flashes 'LI-2-LFL/*.nc' --grid wrfout_d01_... \
   3 km, or 9 at 1 km.
 * The output (`gpuwm-obs.lightning-grid.v1`) holds the raw counts and the
   rate scaled to the reference area and window:
-  rate = count × (9 km² / block area) × (600 s / window).
+  rate = count × (reference area / block area) × (reference seconds / window).
+  The reference unit belongs to the product (`FLASH_RATE_UNITS`): MTG LI
+  LFL and GLM use Fierro's 9 km² per 600 s. LI files name their product; a
+  CSV table does not, so give `--product` or both `--reference-area-km2`
+  and `--reference-seconds`. Otherwise the command refuses, naming what is
+  missing. The file records where the unit came from (`unit_basis`).
 
 Sources: MTG LI LFL comes from the EUMETSAT Data Store (free
 registration). It is not in the public `bkr/geo`

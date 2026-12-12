@@ -1,0 +1,2412 @@
+{
+"config_ocean_run_mode": {
+"type": "character",
+"default": "forward",
+"record": "run_modes"
+},
+"config_do_restart": {
+"type": "logical",
+"default": false,
+"record": "time_management"
+},
+"config_restart_timestamp_name": {
+"type": "character",
+"default": "Restart_timestamp",
+"record": "time_management"
+},
+"config_start_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_management"
+},
+"config_stop_time": {
+"type": "character",
+"default": "none",
+"record": "time_management"
+},
+"config_run_duration": {
+"type": "character",
+"default": "0010_00:00:00",
+"record": "time_management"
+},
+"config_calendar_type": {
+"type": "character",
+"default": "noleap",
+"record": "time_management"
+},
+"config_output_reference_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_management"
+},
+"config_write_output_on_startup": {
+"type": "logical",
+"default": true,
+"record": "io"
+},
+"config_pio_num_iotasks": {
+"type": "integer",
+"default": 0,
+"record": "io"
+},
+"config_pio_stride": {
+"type": "integer",
+"default": 1,
+"record": "io"
+},
+"config_num_halos": {
+"type": "integer",
+"default": 3,
+"record": "decomposition"
+},
+"config_block_decomp_file_prefix": {
+"type": "character",
+"default": "graph.info.part.",
+"record": "decomposition"
+},
+"config_number_of_blocks": {
+"type": "integer",
+"default": 0,
+"record": "decomposition"
+},
+"config_explicit_proc_decomp": {
+"type": "logical",
+"default": false,
+"record": "decomposition"
+},
+"config_proc_decomp_file_prefix": {
+"type": "character",
+"default": "graph.info.part.",
+"record": "decomposition"
+},
+"config_dt": {
+"type": "character",
+"default": "00:05:00",
+"record": "time_integration"
+},
+"config_time_integrator": {
+"type": "character",
+"default": "split_explicit_ab2",
+"record": "time_integration"
+},
+"config_number_of_time_levels": {
+"type": "integer",
+"default": 2,
+"record": "time_integration"
+},
+"config_wall_slip_factor": {
+"type": "real",
+"default": 1.0,
+"record": "lateral_walls"
+},
+"config_hmix_scaleWithMesh": {
+"type": "logical",
+"default": false,
+"record": "hmix"
+},
+"config_maxMeshDensity": {
+"type": "real",
+"default": -1.0,
+"record": "hmix"
+},
+"config_hmix_use_ref_cell_width": {
+"type": "logical",
+"default": false,
+"record": "hmix"
+},
+"config_hmix_ref_cell_width": {
+"type": "real",
+"default": 30000.0,
+"record": "hmix"
+},
+"config_apvm_scale_factor": {
+"type": "real",
+"default": 0.0,
+"record": "hmix"
+},
+"config_use_mom_del2": {
+"type": "logical",
+"default": false,
+"record": "hmix_del2"
+},
+"config_mom_del2": {
+"type": "real",
+"default": 1000.0,
+"record": "hmix_del2"
+},
+"config_use_tracer_del2": {
+"type": "logical",
+"default": false,
+"record": "hmix_del2"
+},
+"config_tracer_del2": {
+"type": "real",
+"default": 10.0,
+"record": "hmix_del2"
+},
+"config_use_mom_del4": {
+"type": "logical",
+"default": false,
+"record": "hmix_del4"
+},
+"config_mom_del4": {
+"type": "real",
+"default": 120000000000.0,
+"record": "hmix_del4"
+},
+"config_mom_del4_div_factor": {
+"type": "real",
+"default": 1.0,
+"record": "hmix_del4"
+},
+"config_use_tracer_del4": {
+"type": "logical",
+"default": false,
+"record": "hmix_del4"
+},
+"config_tracer_del4": {
+"type": "real",
+"default": 0.0,
+"record": "hmix_del4"
+},
+"config_use_Leith_del2": {
+"type": "logical",
+"default": false,
+"record": "hmix_Leith"
+},
+"config_Leith_parameter": {
+"type": "real",
+"default": 1.0,
+"record": "hmix_Leith"
+},
+"config_Leith_dx": {
+"type": "real",
+"default": 15000.0,
+"record": "hmix_Leith"
+},
+"config_Leith_visc2_max": {
+"type": "real",
+"default": 2500.0,
+"record": "hmix_Leith"
+},
+"config_use_Redi": {
+"type": "logical",
+"default": false,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_closure": {
+"type": "character",
+"default": "constant",
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_constant_kappa": {
+"type": "real",
+"default": 600.0,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_maximum_slope": {
+"type": "real",
+"default": 0.3,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_use_slope_taper": {
+"type": "logical",
+"default": true,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_use_surface_taper": {
+"type": "logical",
+"default": true,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_limit_term1": {
+"type": "logical",
+"default": true,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_use_quasi_monotone_limiter": {
+"type": "logical",
+"default": true,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_quasi_monotone_safety_factor": {
+"type": "real",
+"default": 0.9,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_min_layers_diag_terms": {
+"type": "integer",
+"default": 6,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_horizontal_taper": {
+"type": "character",
+"default": "ramp",
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_horizontal_ramp_min": {
+"type": "real",
+"default": 20000.0,
+"record": "Redi_isopycnal_mixing"
+},
+"config_Redi_horizontal_ramp_max": {
+"type": "real",
+"default": 30000.0,
+"record": "Redi_isopycnal_mixing"
+},
+"config_submesoscale_enable": {
+"type": "logical",
+"default": false,
+"record": "submesoscale_eddy_parameterization"
+},
+"config_submesoscale_tau": {
+"type": "real",
+"default": 172800.0,
+"record": "submesoscale_eddy_parameterization"
+},
+"config_submesoscale_Ce": {
+"type": "real",
+"default": 0.06,
+"record": "submesoscale_eddy_parameterization"
+},
+"config_submesoscale_Lfmin": {
+"type": "real",
+"default": 1000.0,
+"record": "submesoscale_eddy_parameterization"
+},
+"config_submesoscale_ds_max": {
+"type": "real",
+"default": 100000.0,
+"record": "submesoscale_eddy_parameterization"
+},
+"config_use_GM": {
+"type": "logical",
+"default": false,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_closure": {
+"type": "character",
+"default": "EdenGreatbatch",
+"record": "GM_eddy_parameterization"
+},
+"config_GM_constant_kappa": {
+"type": "real",
+"default": 600.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_constant_bclModeSpeed": {
+"type": "real",
+"default": 0.3,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_minBclModeSpeed_method": {
+"type": "character",
+"default": "constant",
+"record": "GM_eddy_parameterization"
+},
+"config_GM_spatially_variable_min_kappa": {
+"type": "real",
+"default": 300.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_spatially_variable_max_kappa": {
+"type": "real",
+"default": 1800.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_spatially_variable_baroclinic_mode": {
+"type": "real",
+"default": 1.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_Visbeck_alpha": {
+"type": "real",
+"default": 0.005,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_Visbeck_max_depth": {
+"type": "real",
+"default": 1000.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_EG_riMin": {
+"type": "real",
+"default": 200.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_EG_kappa_factor": {
+"type": "real",
+"default": 3.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_EG_Rossby_factor": {
+"type": "real",
+"default": 2.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_EG_Rhines_factor": {
+"type": "real",
+"default": 0.3,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_horizontal_taper": {
+"type": "character",
+"default": "ramp",
+"record": "GM_eddy_parameterization"
+},
+"config_GM_horizontal_ramp_min": {
+"type": "real",
+"default": 20000.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GM_horizontal_ramp_max": {
+"type": "real",
+"default": 30000.0,
+"record": "GM_eddy_parameterization"
+},
+"config_GMRedi_Rossby_ramp_min": {
+"type": "real",
+"default": 0.5,
+"record": "GM_eddy_parameterization"
+},
+"config_GMRedi_Rossby_ramp_max": {
+"type": "real",
+"default": 3.0,
+"record": "GM_eddy_parameterization"
+},
+"config_eke_correction_enable": {
+"type": "logical",
+"default": false,
+"record": "eddy_kinetic_energy_correction"
+},
+"config_eke_alpha": {
+"type": "real",
+"default": -0.0029,
+"record": "eddy_kinetic_energy_correction"
+},
+"config_eke_beta": {
+"type": "real",
+"default": 0.008,
+"record": "eddy_kinetic_energy_correction"
+},
+"config_eddyMLD_dens_threshold": {
+"type": "real",
+"default": 0.03,
+"record": "eddy_parameterization"
+},
+"config_eddyMLD_reference_depth": {
+"type": "real",
+"default": 10.0,
+"record": "eddy_parameterization"
+},
+"config_eddyMLD_reference_pressure": {
+"type": "real",
+"default": 100000.0,
+"record": "eddy_parameterization"
+},
+"config_eddyMLD_use_old": {
+"type": "logical",
+"default": true,
+"record": "eddy_parameterization"
+},
+"config_use_cvmix": {
+"type": "logical",
+"default": true,
+"record": "cvmix"
+},
+"config_cvmix_prandtl_number": {
+"type": "real",
+"default": 1.0,
+"record": "cvmix"
+},
+"config_cvmix_background_scheme": {
+"type": "character",
+"default": "constant",
+"record": "cvmix"
+},
+"config_cvmix_background_diffusion": {
+"type": "real",
+"default": 1e-05,
+"record": "cvmix"
+},
+"config_cvmix_background_diffusion_max_latitude": {
+"type": "real",
+"default": -50.0,
+"record": "cvmix"
+},
+"config_cvmix_background_diffusion_passive": {
+"type": "real",
+"default": 1e-05,
+"record": "cvmix"
+},
+"config_cvmix_background_diffusion_passive_enable": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_background_viscosity": {
+"type": "real",
+"default": 0.0001,
+"record": "cvmix"
+},
+"config_cvmix_BryanLewis_bl1": {
+"type": "real",
+"default": 8e-05,
+"record": "cvmix"
+},
+"config_cvmix_BryanLewis_bl2": {
+"type": "real",
+"default": 0.000105,
+"record": "cvmix"
+},
+"config_cvmix_BryanLewis_transitionDepth": {
+"type": "real",
+"default": 2500.0,
+"record": "cvmix"
+},
+"config_cvmix_BryanLewis_transitionWidth": {
+"type": "real",
+"default": 222.0,
+"record": "cvmix"
+},
+"config_use_cvmix_convection": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_convective_diffusion": {
+"type": "real",
+"default": 1.0,
+"record": "cvmix"
+},
+"config_cvmix_convective_viscosity": {
+"type": "real",
+"default": 1.0,
+"record": "cvmix"
+},
+"config_cvmix_convective_basedOnBVF": {
+"type": "logical",
+"default": true,
+"record": "cvmix"
+},
+"config_cvmix_convective_triggerBVF": {
+"type": "real",
+"default": 0.0,
+"record": "cvmix"
+},
+"config_use_cvmix_shear": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_num_ri_smooth_loops": {
+"type": "integer",
+"default": 2,
+"record": "cvmix"
+},
+"config_cvmix_use_BLD_smoothing": {
+"type": "logical",
+"default": true,
+"record": "cvmix"
+},
+"config_cvmix_shear_mixing_scheme": {
+"type": "character",
+"default": "PP",
+"record": "cvmix"
+},
+"config_cvmix_shear_PP_nu_zero": {
+"type": "real",
+"default": 0.005,
+"record": "cvmix"
+},
+"config_cvmix_shear_PP_alpha": {
+"type": "real",
+"default": 5.0,
+"record": "cvmix"
+},
+"config_cvmix_shear_PP_exp": {
+"type": "real",
+"default": 2.0,
+"record": "cvmix"
+},
+"config_cvmix_shear_KPP_nu_zero": {
+"type": "real",
+"default": 0.005,
+"record": "cvmix"
+},
+"config_cvmix_shear_KPP_Ri_zero": {
+"type": "real",
+"default": 0.7,
+"record": "cvmix"
+},
+"config_cvmix_shear_KPP_exp": {
+"type": "real",
+"default": 3.0,
+"record": "cvmix"
+},
+"config_use_cvmix_tidal_mixing": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_use_cvmix_double_diffusion": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_use_cvmix_kpp": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_use_cvmix_fixed_boundary_layer": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_kpp_boundary_layer_depth": {
+"type": "real",
+"default": 30.0,
+"record": "cvmix"
+},
+"config_cvmix_kpp_criticalBulkRichardsonNumber": {
+"type": "real",
+"default": 0.25,
+"record": "cvmix"
+},
+"config_cvmix_kpp_matching": {
+"type": "character",
+"default": "SimpleShapes",
+"record": "cvmix"
+},
+"config_cvmix_kpp_EkmanOBL": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_kpp_MonObOBL": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_kpp_interpolationOMLType": {
+"type": "character",
+"default": "quadratic",
+"record": "cvmix"
+},
+"config_cvmix_kpp_surface_layer_extent": {
+"type": "real",
+"default": 0.1,
+"record": "cvmix"
+},
+"config_cvmix_kpp_surface_layer_averaging": {
+"type": "real",
+"default": 5.0,
+"record": "cvmix"
+},
+"configure_cvmix_kpp_minimum_OBL_under_sea_ice": {
+"type": "real",
+"default": 10.0,
+"record": "cvmix"
+},
+"config_cvmix_kpp_stop_OBL_search": {
+"type": "real",
+"default": 100.0,
+"record": "cvmix"
+},
+"config_cvmix_kpp_use_enhanced_diff": {
+"type": "logical",
+"default": true,
+"record": "cvmix"
+},
+"config_cvmix_kpp_nonlocal_with_implicit_mix": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_kpp_use_theory_wave": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_cvmix_kpp_langmuir_mixing_opt": {
+"type": "character",
+"default": "NONE",
+"record": "cvmix"
+},
+"config_cvmix_kpp_langmuir_entrainment_opt": {
+"type": "character",
+"default": "NONE",
+"record": "cvmix"
+},
+"config_cvmix_kpp_use_active_wave": {
+"type": "logical",
+"default": false,
+"record": "cvmix"
+},
+"config_use_active_wave": {
+"type": "logical",
+"default": false,
+"record": "wave_coupling"
+},
+"config_momentum_use_active_wave": {
+"type": "logical",
+"default": false,
+"record": "wave_coupling"
+},
+"config_n_stokes_drift_wavenumber_partitions": {
+"type": "integer",
+"default": 6,
+"record": "wave_coupling"
+},
+"config_use_gotm": {
+"type": "logical",
+"default": false,
+"record": "gotm"
+},
+"config_gotm_namelist_file": {
+"type": "character",
+"default": "gotmturb.nml",
+"record": "gotm"
+},
+"config_gotm_constant_surface_roughness_length": {
+"type": "real",
+"default": 0.02,
+"record": "gotm"
+},
+"config_gotm_constant_bottom_roughness_length": {
+"type": "real",
+"default": 0.0015,
+"record": "gotm"
+},
+"config_gotm_constant_bottom_drag_coeff": {
+"type": "real",
+"default": 0.001,
+"record": "gotm"
+},
+"config_use_variable_drag": {
+"type": "logical",
+"default": false,
+"record": "forcing"
+},
+"config_use_bulk_wind_stress": {
+"type": "logical",
+"default": false,
+"record": "forcing"
+},
+"config_bulk_wind_stress_interp_isotropic": {
+"type": "logical",
+"default": false,
+"record": "forcing"
+},
+"config_use_bulk_thickness_flux": {
+"type": "logical",
+"default": false,
+"record": "forcing"
+},
+"config_flux_attenuation_coefficient": {
+"type": "real",
+"default": 0.001,
+"record": "forcing"
+},
+"config_flux_attenuation_coefficient_runoff": {
+"type": "real",
+"default": 0.001,
+"record": "forcing"
+},
+"config_subglacial_runoff_mode": {
+"type": "character",
+"default": "off",
+"record": "forcing"
+},
+"config_flux_attenuation_coefficient_subglacial_runoff": {
+"type": "real",
+"default": 0.001,
+"record": "forcing"
+},
+"config_sgr_flux_vertical_location": {
+"type": "character",
+"default": "bottom",
+"record": "forcing"
+},
+"config_use_sgr_opt_kpp": {
+"type": "logical",
+"default": true,
+"record": "forcing"
+},
+"config_use_sgr_opt_temp_prescribed": {
+"type": "logical",
+"default": false,
+"record": "forcing"
+},
+"config_use_sgr_opt_salt_prescribed": {
+"type": "logical",
+"default": false,
+"record": "forcing"
+},
+"config_sgr_temperature_prescribed": {
+"type": "real",
+"default": 0.0,
+"record": "forcing"
+},
+"config_sgr_salinity_prescribed": {
+"type": "real",
+"default": 0.0,
+"record": "forcing"
+},
+"config_use_precip_scaling": {
+"type": "logical",
+"default": false,
+"record": "precip_scaling"
+},
+"config_precip_scaling_mode": {
+"type": "character",
+"default": "constant",
+"record": "precip_scaling"
+},
+"config_precip_scaling_initial_factor": {
+"type": "real",
+"default": 1.0,
+"record": "precip_scaling"
+},
+"config_precip_scaling_constant_factor": {
+"type": "real",
+"default": 1.0,
+"record": "precip_scaling"
+},
+"config_precip_scaling_history_years": {
+"type": "integer",
+"default": 1,
+"record": "precip_scaling"
+},
+"config_precip_scaling_write_to_logfile": {
+"type": "logical",
+"default": false,
+"record": "precip_scaling"
+},
+"config_use_time_varying_atmospheric_forcing": {
+"type": "logical",
+"default": false,
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_type": {
+"type": "character",
+"default": "WINDPRES",
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_start_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_reference_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_cycle_start": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_cycle_duration": {
+"type": "character",
+"default": "2-00-00_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_interval": {
+"type": "character",
+"default": "01:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_ramp": {
+"type": "real",
+"default": 10.0,
+"record": "time_varying_forcing"
+},
+"config_time_varying_atmospheric_forcing_ramp_delay": {
+"type": "real",
+"default": 0.0,
+"record": "time_varying_forcing"
+},
+"config_use_time_varying_land_ice_forcing": {
+"type": "logical",
+"default": false,
+"record": "time_varying_forcing"
+},
+"config_time_varying_land_ice_forcing_start_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_land_ice_forcing_reference_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_land_ice_forcing_cycle_start": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_land_ice_forcing_cycle_duration": {
+"type": "character",
+"default": "2-00-00_00:00:00",
+"record": "time_varying_forcing"
+},
+"config_time_varying_land_ice_forcing_interval": {
+"type": "character",
+"default": "01:00:00",
+"record": "time_varying_forcing"
+},
+"config_remove_ais_river_runoff": {
+"type": "logical",
+"default": false,
+"record": "coupling"
+},
+"config_remove_ais_ice_runoff": {
+"type": "logical",
+"default": false,
+"record": "coupling"
+},
+"config_scale_dismf_by_removed_ice_runoff": {
+"type": "logical",
+"default": false,
+"record": "coupling"
+},
+"config_ais_ice_runoff_history_days": {
+"type": "integer",
+"default": 731,
+"record": "coupling"
+},
+"config_n_glc_z_levels": {
+"type": "integer",
+"default": 0,
+"record": "coupling"
+},
+"config_glc_thermal_forcing_coupling_mode": {
+"type": "character",
+"default": "off",
+"record": "coupling"
+},
+"config_sw_absorption_type": {
+"type": "character",
+"default": "none",
+"record": "shortwaveRadiation"
+},
+"config_jerlov_water_type": {
+"type": "integer",
+"default": 3,
+"record": "shortwaveRadiation"
+},
+"config_surface_buoyancy_depth": {
+"type": "real",
+"default": 1.0,
+"record": "shortwaveRadiation"
+},
+"config_enable_shortwave_energy_fixer": {
+"type": "logical",
+"default": false,
+"record": "shortwaveRadiation"
+},
+"config_use_tidal_forcing": {
+"type": "logical",
+"default": false,
+"record": "tidal_forcing"
+},
+"config_use_tidal_forcing_tau": {
+"type": "real",
+"default": 10000.0,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_type": {
+"type": "character",
+"default": "off",
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_model": {
+"type": "character",
+"default": "off",
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_monochromatic_amp": {
+"type": "real",
+"default": 2.0,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_monochromatic_period": {
+"type": "real",
+"default": 0.5,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_monochromatic_phaseLag": {
+"type": "real",
+"default": 0.0,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_monochromatic_baseline": {
+"type": "real",
+"default": 0.0,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_linear_baseline": {
+"type": "real",
+"default": 0.0,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_linear_min": {
+"type": "real",
+"default": -1.0,
+"record": "tidal_forcing"
+},
+"config_tidal_forcing_linear_rate": {
+"type": "real",
+"default": -8.0,
+"record": "tidal_forcing"
+},
+"config_use_self_attraction_loading": {
+"type": "logical",
+"default": false,
+"record": "self_attraction_loading"
+},
+"config_self_attraction_loading_depth_cutoff": {
+"type": "real",
+"default": 10.0,
+"record": "self_attraction_loading"
+},
+"config_mpas_to_grid_weights_file": {
+"type": "character",
+"default": "mpas_to_grid.nc",
+"record": "self_attraction_loading"
+},
+"config_grid_to_mpas_weights_file": {
+"type": "character",
+"default": "grid_to_mpas.nc",
+"record": "self_attraction_loading"
+},
+"config_self_attraction_loading_compute_interval": {
+"type": "character",
+"default": "0000-00-00_00:30:00",
+"record": "self_attraction_loading"
+},
+"config_nLatitude": {
+"type": "integer",
+"default": 128,
+"record": "self_attraction_loading"
+},
+"config_nLongitude": {
+"type": "integer",
+"default": 256,
+"record": "self_attraction_loading"
+},
+"config_use_parallel_self_attraction_loading": {
+"type": "logical",
+"default": false,
+"record": "self_attraction_loading"
+},
+"config_parallel_self_attraction_loading_order": {
+"type": "integer",
+"default": 10,
+"record": "self_attraction_loading"
+},
+"config_parallel_self_attraction_loading_n_cells_per_block": {
+"type": "integer",
+"default": 600,
+"record": "self_attraction_loading"
+},
+"config_parallel_self_attraction_loading_bfb": {
+"type": "logical",
+"default": false,
+"record": "self_attraction_loading"
+},
+"config_use_tidal_potential_forcing": {
+"type": "logical",
+"default": false,
+"record": "tidal_potential_forcing"
+},
+"config_tidal_potential_reference_time": {
+"type": "character",
+"default": "0001-01-01_00:00:00",
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_M2": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_S2": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_N2": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_K2": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_K1": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_O1": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_Q1": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_use_tidal_potential_forcing_P1": {
+"type": "logical",
+"default": true,
+"record": "tidal_potential_forcing"
+},
+"config_tidal_potential_ramp": {
+"type": "real",
+"default": 10.0,
+"record": "tidal_potential_forcing"
+},
+"config_self_attraction_and_loading_beta": {
+"type": "real",
+"default": 0.09,
+"record": "tidal_potential_forcing"
+},
+"config_use_frazil_ice_formation": {
+"type": "logical",
+"default": false,
+"record": "frazil_ice"
+},
+"config_frazil_in_open_ocean": {
+"type": "logical",
+"default": true,
+"record": "frazil_ice"
+},
+"config_frazil_under_land_ice": {
+"type": "logical",
+"default": false,
+"record": "frazil_ice"
+},
+"config_frazil_heat_of_fusion": {
+"type": "real",
+"default": 334000.0,
+"record": "frazil_ice"
+},
+"config_use_frazil_ice_porosity": {
+"type": "logical",
+"default": false,
+"record": "frazil_ice"
+},
+"config_frazil_ice_density": {
+"type": "real",
+"default": 1000.0,
+"record": "frazil_ice"
+},
+"config_frazil_ice_porosity": {
+"type": "real",
+"default": 1.0,
+"record": "frazil_ice"
+},
+"config_frazil_fractional_thickness_limit": {
+"type": "real",
+"default": 0.1,
+"record": "frazil_ice"
+},
+"config_specific_heat_sea_water": {
+"type": "real",
+"default": 3985.0,
+"record": "frazil_ice"
+},
+"config_frazil_maximum_depth": {
+"type": "real",
+"default": 100.0,
+"record": "frazil_ice"
+},
+"config_frazil_sea_ice_reference_salinity": {
+"type": "real",
+"default": 4.0,
+"record": "frazil_ice"
+},
+"config_frazil_maximum_freezing_temperature": {
+"type": "real",
+"default": 0.0,
+"record": "frazil_ice"
+},
+"config_frazil_use_surface_pressure": {
+"type": "logical",
+"default": true,
+"record": "frazil_ice"
+},
+"config_land_ice_draft_mode": {
+"type": "character",
+"default": "pressure-dependent",
+"record": "land_ice"
+},
+"config_land_ice_rho_ocean": {
+"type": "real",
+"default": 1028.0,
+"record": "land_ice"
+},
+"config_land_ice_flux_mode": {
+"type": "character",
+"default": "off",
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_formulation": {
+"type": "character",
+"default": "Jenkins",
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_useHollandJenkinsAdvDiff": {
+"type": "logical",
+"default": false,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_attenuation_coefficient": {
+"type": "real",
+"default": 10.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_boundaryLayerThickness": {
+"type": "real",
+"default": 10.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_boundaryLayerNeighborWeight": {
+"type": "real",
+"default": 0.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_cp_ice": {
+"type": "real",
+"default": 2009.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_rho_ice": {
+"type": "real",
+"default": 918.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_explicit_topDragCoeff": {
+"type": "real",
+"default": 0.0025,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_ISOMIP_gammaT": {
+"type": "real",
+"default": 0.0001,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_jenkins_heat_transfer_coefficient": {
+"type": "real",
+"default": 0.011,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_jenkins_salt_transfer_coefficient": {
+"type": "real",
+"default": 0.00031,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_tidal_Jourdain_alpha": {
+"type": "real",
+"default": 1.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_tidal_Jourdain_A0": {
+"type": "real",
+"default": 0.0,
+"record": "land_ice_fluxes"
+},
+"config_land_ice_flux_tidal_Jourdain_U0": {
+"type": "real",
+"default": 0.05,
+"record": "land_ice_fluxes"
+},
+"config_vert_advection_method": {
+"type": "character",
+"default": "flux-form",
+"record": "advection"
+},
+"config_vert_remap_order": {
+"type": "integer",
+"default": 3,
+"record": "advection"
+},
+"config_vert_remap_interval": {
+"type": "integer",
+"default": 0,
+"record": "advection"
+},
+"config_vert_tracer_adv_flux_order": {
+"type": "integer",
+"default": 3,
+"record": "advection"
+},
+"config_horiz_tracer_adv_order": {
+"type": "integer",
+"default": 3,
+"record": "advection"
+},
+"config_coef_3rd_order": {
+"type": "real",
+"default": 0.25,
+"record": "advection"
+},
+"config_flux_limiter": {
+"type": "character",
+"default": "monotonic",
+"record": "advection"
+},
+"config_remap_limiter": {
+"type": "character",
+"default": "monotonic",
+"record": "advection"
+},
+"config_thickness_flux_type": {
+"type": "character",
+"default": "centered",
+"record": "advection"
+},
+"config_use_spatially_variable_upwind": {
+"type": "logical",
+"default": false,
+"record": "advection"
+},
+"config_spatially_variable_upwind_hmin": {
+"type": "real",
+"default": 5.0,
+"record": "advection"
+},
+"config_spatially_variable_upwind_hmax": {
+"type": "real",
+"default": 10.0,
+"record": "advection"
+},
+"config_bottom_drag_mode": {
+"type": "character",
+"default": "implicit",
+"record": "bottom_drag"
+},
+"config_implicit_bottom_drag_type": {
+"type": "character",
+"default": "constant",
+"record": "bottom_drag"
+},
+"config_implicit_constant_bottom_drag_coeff": {
+"type": "real",
+"default": 0.001,
+"record": "bottom_drag"
+},
+"config_use_implicit_top_drag": {
+"type": "logical",
+"default": false,
+"record": "bottom_drag"
+},
+"config_implicit_top_drag_coeff": {
+"type": "real",
+"default": 0.001,
+"record": "bottom_drag"
+},
+"config_loglaw_bottom_roughness": {
+"type": "real",
+"default": 0.001,
+"record": "bottom_drag"
+},
+"config_loglaw_layer_depth_max": {
+"type": "real",
+"default": 10.0,
+"record": "bottom_drag"
+},
+"config_loglaw_bottom_drag_min": {
+"type": "real",
+"default": 0.0025,
+"record": "bottom_drag"
+},
+"config_loglaw_bottom_drag_max": {
+"type": "real",
+"default": 0.1,
+"record": "bottom_drag"
+},
+"config_explicit_bottom_drag_coeff": {
+"type": "real",
+"default": 0.001,
+"record": "bottom_drag"
+},
+"config_use_topographic_wave_drag": {
+"type": "logical",
+"default": false,
+"record": "bottom_drag"
+},
+"config_topographic_wave_drag_scheme": {
+"type": "character",
+"default": "ZAE",
+"record": "bottom_drag"
+},
+"config_topographic_wave_drag_coeff": {
+"type": "real",
+"default": 0.3,
+"record": "bottom_drag"
+},
+"config_thickness_drag_type": {
+"type": "character",
+"default": "centered",
+"record": "bottom_drag"
+},
+"config_topographic_wave_drag_cutoff_depth": {
+"type": "real",
+"default": 500.0,
+"record": "bottom_drag"
+},
+"config_topographic_wave_drag_cutoff_width": {
+"type": "real",
+"default": 10.0,
+"record": "bottom_drag"
+},
+"config_Rayleigh_damping_coeff": {
+"type": "real",
+"default": 0.0001,
+"record": "Rayleigh_damping"
+},
+"config_Rayleigh_damping_depth_variable": {
+"type": "logical",
+"default": false,
+"record": "Rayleigh_damping"
+},
+"config_Rayleigh_bottom_friction": {
+"type": "logical",
+"default": false,
+"record": "Rayleigh_damping"
+},
+"config_Rayleigh_bottom_damping_coeff": {
+"type": "real",
+"default": 0.0001,
+"record": "Rayleigh_damping"
+},
+"config_use_vegetation_drag": {
+"type": "logical",
+"default": false,
+"record": "vegetation_drag"
+},
+"config_vegetation_drag_coefficient": {
+"type": "real",
+"default": 1.09,
+"record": "vegetation_drag"
+},
+"config_use_wetting_drying": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_prevent_drying": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_drying_min_cell_height": {
+"type": "real",
+"default": 0.001,
+"record": "wetting_drying"
+},
+"config_zero_drying_velocity": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_zero_drying_velocity_ramp": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_zero_drying_velocity_ramp_hmin": {
+"type": "real",
+"default": 0.001,
+"record": "wetting_drying"
+},
+"config_zero_drying_velocity_ramp_hmax": {
+"type": "real",
+"default": 0.002,
+"record": "wetting_drying"
+},
+"config_verify_not_dry": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_drying_safety_height": {
+"type": "real",
+"default": 1e-10,
+"record": "wetting_drying"
+},
+"config_use_subgrid_wetting_drying": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_use_ssh_gradient_wetting_drying": {
+"type": "logical",
+"default": false,
+"record": "wetting_drying"
+},
+"config_density0": {
+"type": "real",
+"default": 1026.0,
+"record": "ocean_constants"
+},
+"config_dt_scaling_LTS": {
+"type": "integer",
+"default": 1,
+"record": "lts"
+},
+"config_fb_weight_1": {
+"type": "real",
+"default": 0.531,
+"record": "forward_backward"
+},
+"config_fb_weight_2": {
+"type": "real",
+"default": 0.531,
+"record": "forward_backward"
+},
+"config_fb_weight_3": {
+"type": "real",
+"default": 0.313,
+"record": "forward_backward"
+},
+"config_pressure_gradient_type": {
+"type": "character",
+"default": "pressure_and_zmid",
+"record": "pressure_gradient"
+},
+"config_common_level_weight": {
+"type": "real",
+"default": 0.5,
+"record": "pressure_gradient"
+},
+"config_zonal_ssh_grad": {
+"type": "real",
+"default": 0.0,
+"record": "pressure_gradient"
+},
+"config_meridional_ssh_grad": {
+"type": "real",
+"default": 0.0,
+"record": "pressure_gradient"
+},
+"config_eos_type": {
+"type": "character",
+"default": "linear",
+"record": "eos"
+},
+"config_open_ocean_freezing_temperature_coeff_0": {
+"type": "real",
+"default": 0.0,
+"record": "eos"
+},
+"config_open_ocean_freezing_temperature_coeff_S": {
+"type": "real",
+"default": 0.0,
+"record": "eos"
+},
+"config_open_ocean_freezing_temperature_coeff_p": {
+"type": "real",
+"default": 0.0,
+"record": "eos"
+},
+"config_open_ocean_freezing_temperature_coeff_pS": {
+"type": "real",
+"default": 0.0,
+"record": "eos"
+},
+"config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": {
+"type": "real",
+"default": -18.48,
+"record": "eos"
+},
+"config_land_ice_cavity_freezing_temperature_coeff_0": {
+"type": "real",
+"default": 0.0622,
+"record": "eos"
+},
+"config_land_ice_cavity_freezing_temperature_coeff_S": {
+"type": "real",
+"default": -0.0563,
+"record": "eos"
+},
+"config_land_ice_cavity_freezing_temperature_coeff_p": {
+"type": "real",
+"default": -7.43e-08,
+"record": "eos"
+},
+"config_land_ice_cavity_freezing_temperature_coeff_pS": {
+"type": "real",
+"default": -1.74e-10,
+"record": "eos"
+},
+"config_eos_linear_alpha": {
+"type": "real",
+"default": 0.2,
+"record": "eos_linear"
+},
+"config_eos_linear_beta": {
+"type": "real",
+"default": 0.8,
+"record": "eos_linear"
+},
+"config_eos_linear_Tref": {
+"type": "real",
+"default": 5.0,
+"record": "eos_linear"
+},
+"config_eos_linear_Sref": {
+"type": "real",
+"default": 35.0,
+"record": "eos_linear"
+},
+"config_eos_linear_densityref": {
+"type": "real",
+"default": 1000.0,
+"record": "eos_linear"
+},
+"config_eos_wright_ref_pressure": {
+"type": "real",
+"default": 0.0,
+"record": "eos_wright"
+},
+"config_n_ts_iter": {
+"type": "integer",
+"default": 2,
+"record": "split_timestep_share"
+},
+"config_n_bcl_iter_beg": {
+"type": "integer",
+"default": 1,
+"record": "split_timestep_share"
+},
+"config_n_bcl_iter_mid": {
+"type": "integer",
+"default": 2,
+"record": "split_timestep_share"
+},
+"config_n_bcl_iter_end": {
+"type": "integer",
+"default": 2,
+"record": "split_timestep_share"
+},
+"config_btr_dt": {
+"type": "character",
+"default": "0000_00:00:15",
+"record": "split_explicit_ts"
+},
+"config_n_btr_cor_iter": {
+"type": "integer",
+"default": 2,
+"record": "split_explicit_ts"
+},
+"config_vel_correction": {
+"type": "logical",
+"default": true,
+"record": "split_explicit_ts"
+},
+"config_btr_subcycle_loop_factor": {
+"type": "integer",
+"default": 2,
+"record": "split_explicit_ts"
+},
+"config_btr_gam1_velWt1": {
+"type": "real",
+"default": 0.5333,
+"record": "split_explicit_ts"
+},
+"config_btr_gam2_SSHWt1": {
+"type": "real",
+"default": 0.5333,
+"record": "split_explicit_ts"
+},
+"config_btr_gam3_velWt2": {
+"type": "real",
+"default": 1.0,
+"record": "split_explicit_ts"
+},
+"config_btr_solve_SSH2": {
+"type": "logical",
+"default": false,
+"record": "split_explicit_ts"
+},
+"config_btr_si_preconditioner": {
+"type": "character",
+"default": "ras",
+"record": "split_implicit_ts"
+},
+"config_btr_si_tolerance": {
+"type": "real",
+"default": 1e-09,
+"record": "split_implicit_ts"
+},
+"config_n_btr_si_large_iter": {
+"type": "integer",
+"default": 1,
+"record": "split_implicit_ts"
+},
+"config_btr_si_partition_match_mode": {
+"type": "logical",
+"default": false,
+"record": "split_implicit_ts"
+},
+"config_vert_coord_movement": {
+"type": "character",
+"default": "uniform_stretching",
+"record": "ALE_vertical_grid"
+},
+"config_ALE_thickness_proportionality": {
+"type": "character",
+"default": "restingThickness_times_weights",
+"record": "ALE_vertical_grid"
+},
+"config_vert_taper_weight_depth_1": {
+"type": "real",
+"default": 250.0,
+"record": "ALE_vertical_grid"
+},
+"config_vert_taper_weight_depth_2": {
+"type": "real",
+"default": 500.0,
+"record": "ALE_vertical_grid"
+},
+"config_use_min_max_thickness": {
+"type": "logical",
+"default": false,
+"record": "ALE_vertical_grid"
+},
+"config_min_thickness": {
+"type": "real",
+"default": 1.0,
+"record": "ALE_vertical_grid"
+},
+"config_max_thickness_factor": {
+"type": "real",
+"default": 6.0,
+"record": "ALE_vertical_grid"
+},
+"config_dzdk_positive": {
+"type": "logical",
+"default": false,
+"record": "ALE_vertical_grid"
+},
+"config_use_freq_filtered_thickness": {
+"type": "logical",
+"default": false,
+"record": "ALE_frequency_filtered_thickness"
+},
+"config_thickness_filter_timescale": {
+"type": "real",
+"default": 5.0,
+"record": "ALE_frequency_filtered_thickness"
+},
+"config_use_highFreqThick_restore": {
+"type": "logical",
+"default": false,
+"record": "ALE_frequency_filtered_thickness"
+},
+"config_highFreqThick_restore_time": {
+"type": "real",
+"default": 30.0,
+"record": "ALE_frequency_filtered_thickness"
+},
+"config_use_highFreqThick_del2": {
+"type": "logical",
+"default": false,
+"record": "ALE_frequency_filtered_thickness"
+},
+"config_highFreqThick_del2": {
+"type": "real",
+"default": 100.0,
+"record": "ALE_frequency_filtered_thickness"
+},
+"config_check_zlevel_consistency": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_check_ssh_consistency": {
+"type": "logical",
+"default": true,
+"record": "debug"
+},
+"config_filter_btr_mode": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_prescribe_velocity": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_prescribe_thickness": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_include_KE_vertex": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_check_tracer_monotonicity": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_compute_active_tracer_budgets": {
+"type": "logical",
+"default": true,
+"record": "debug"
+},
+"config_disable_thick_all_tend": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_thick_hadv": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_thick_vadv": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_thick_sflux": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_all_tend": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_hadv": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_coriolis": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_pgrad": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_hmix": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_surface_stress": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_topographic_wave_drag": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_explicit_bottom_drag": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_vmix": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_vel_vadv": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_tr_all_tend": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_tr_adv": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_tr_hmix": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_tr_vmix": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_tr_sflux": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_tr_nonlocalflux": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_disable_redi_k33": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_read_nearest_restart": {
+"type": "logical",
+"default": false,
+"record": "debug"
+},
+"config_conduct_tests": {
+"type": "logical",
+"default": false,
+"record": "testing"
+},
+"config_test_tensors": {
+"type": "logical",
+"default": false,
+"record": "testing"
+},
+"config_tensor_test_function": {
+"type": "character",
+"default": "sph_uCosCos",
+"record": "testing"
+},
+"config_transport_tests_vert_levels": {
+"type": "integer",
+"default": 3,
+"record": "transport_tests"
+},
+"config_transport_tests_temperature": {
+"type": "real",
+"default": 15.0,
+"record": "transport_tests"
+},
+"config_transport_tests_salinity": {
+"type": "real",
+"default": 35.0,
+"record": "transport_tests"
+},
+"config_transport_tests_flow_id": {
+"type": "integer",
+"default": 0,
+"record": "transport_tests"
+},
+"config_vert_levels": {
+"type": "integer",
+"default": -1,
+"record": "init_mode_vert_levels"
+},
+"config_use_manufactured_solution": {
+"type": "logical",
+"default": false,
+"record": "manufactured_solution"
+},
+"config_manufactured_solution_wavelength_x": {
+"type": "real",
+"default": 2000000.0,
+"record": "manufactured_solution"
+},
+"config_manufactured_solution_wavelength_y": {
+"type": "real",
+"default": 2000000.0,
+"record": "manufactured_solution"
+},
+"config_manufactured_solution_amplitude": {
+"type": "real",
+"default": 1.0,
+"record": "manufactured_solution"
+},
+"config_subgrid_table_levels": {
+"type": "integer",
+"default": -1,
+"record": "init_mode_subgrid"
+},
+"config_use_activeTracers": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_activeTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_activeTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_activeTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_activeTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_activeTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_activeTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_surface_salinity_monthly_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_activeTracers"
+},
+"config_surface_salinity_monthly_restoring_compute_interval": {
+"type": "character",
+"default": "dt",
+"record": "tracer_forcing_activeTracers"
+},
+"config_salinity_restoring_constant_piston_velocity": {
+"type": "real",
+"default": 1.585e-05,
+"record": "tracer_forcing_activeTracers"
+},
+"config_salinity_restoring_max_difference": {
+"type": "real",
+"default": 100.0,
+"record": "tracer_forcing_activeTracers"
+},
+"config_salinity_restoring_under_sea_ice": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_activeTracers"
+},
+"config_use_debugTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_reset_debugTracers_near_surface": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_reset_debugTracers_top_nLayers": {
+"type": "integer",
+"default": 20,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_debugTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_debugTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_debugTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_debugTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_debugTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_debugTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_debugTracers"
+},
+"config_use_ecosysTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosys_atm_co2_option": {
+"type": "character",
+"default": "none",
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosys_atm_alt_co2_option": {
+"type": "character",
+"default": "none",
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosys_atm_alt_co2_use_eco": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosys_atm_co2_constant_value": {
+"type": "real",
+"default": 379.0,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_surface_value": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_river_inputs_from_coupler": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosys_frazil_tendencies": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_sea_ice_coupling": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_atm_dust_from_coupler": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosysTracers_diagnostic_fields_level1": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosysTracers_diagnostic_fields_level2": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosysTracers_diagnostic_fields_level3": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosysTracers_diagnostic_fields_level4": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_ecosysTracers_diagnostic_fields_level5": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_ecosysTracers_iron_solubility_file": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_ecosysTracers"
+},
+"config_use_freshwaterTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_surface_value": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_rainFlux": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_snowFlux": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_iceRunoffFlux": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_riverRunoffFlux": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_subglacialRunoffFlux": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_seaIceFreshWaterFlux": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_icebergFreshWaterFlux": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_freshwaterTracers_landIceFreshwaterFlux": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_freshwaterTracers"
+},
+"config_use_DMSTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_surface_value": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_DMSTracers_sea_ice_coupling": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_DMSTracers"
+},
+"config_use_MacroMoleculesTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_surface_value": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_MacroMoleculesTracers_sea_ice_coupling": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_MacroMoleculesTracers"
+},
+"config_use_idealAgeTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_idealAgeTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_idealAgeTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_idealAgeTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_idealAgeTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_idealAgeTracers_idealAge_forcing": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_idealAgeTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_idealAgeTracers"
+},
+"config_use_CFCTracers": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFCTracers_surface_bulk_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFCTracers_surface_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFCTracers_interior_restoring": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFCTracers_exponential_decay": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFCTracers_idealAge_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFCTracers_ttd_forcing": {
+"type": "logical",
+"default": false,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFC11": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_CFCTracers"
+},
+"config_use_CFC12": {
+"type": "logical",
+"default": true,
+"record": "tracer_forcing_CFCTracers"
+}
+}

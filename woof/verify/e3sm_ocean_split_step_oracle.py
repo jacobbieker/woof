@@ -1,0 +1,595 @@
+"""Cases and the stream layout for the E3SM v3.2.0 MPAS-Ocean split-explicit step oracle.
+
+``tools/e3sm_ocean_oracle/run_split_step.F90`` drives one step of E3SM
+v3.2.0's ``ocn_time_integrator_split`` (``mpas_ocn_time_integration_split.F``
+and every module it reaches compiled verbatim, with E3SM's cpp switches:
+``MPAS_ESM_SHR_CONST``, ``CORE_OCEAN``, ``EXCLUDE_INIT_MODE``) with gfortran
+-O0 -ffp-contract=off at RKIND 8. The stream is
+:mod:`woof.verify.mpas_ocean_stream`'s; a field's time level 2 is the entry
+``NAME@2``.
+
+A case is the v8.4.2 split-step oracle's case on the same random mesh
+(:func:`woof.verify.mpas_ocean_split_step_oracle.make_case`), with the
+fields E3SM reads that v8.4.2 does not (the mesh masks and minimum levels
+``ocn_meshCreate`` reads, the diagnostics E3SM keeps in
+``ocn_diagnostics_variables``) and E3SM's configs: every non-analysis-member
+option of E3SM's Registry.xml (``woof/hex/mpas_ocean_e3sm/data/
+registry-defaults.json``) at its default, the options both versions share at
+the v8.4.2 case's values, and the E3SM-only options the v8.4.2 case's
+physics needs (:data:`E3SM_BASE`). The configs also carry the v8.4.2 case's
+own options, which no E3SM routine reads (``case["v842_case"]`` names it).
+
+The mesh cases (:data:`MESH_CASES`) run ``ocn_meshCreate`` alone (the
+driver's ``mesh`` mode) on a split case's mesh with every field it derives
+scrambled; :func:`mesh_create_host` is the port's rederivation, held
+word-exact against them.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from woof.verify import mpas_ocean_split_step_oracle as _v842
+from woof.verify import mpas_ocean_stream as _stream
+from woof.verify import mpas_ocean_tend_oracle as _tend
+from woof.verify.measure_common import measure_report
+
+FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_ocean_split_step"
+REGISTRY_DEFAULTS_PATH = (Path(__file__).resolve().parents[1] / "hex" / "mpas_ocean_e3sm" / "data"
+                          / "registry-defaults.json")
+CASES_PER_PRECISION = True
+PRECISIONS = ("r8",)
+REAL, INT, DIM, DIMS, SCRATCH = _stream.REAL, _stream.INT, _stream.DIM, _stream.DIMS, _stream.SCRATCH
+_PY = {"real": float, "integer": int, "logical": bool, "character": str}
+
+
+def registry_defaults() -> dict:
+    """E3SM v3.2.0's namelist defaults, name -> value (registry order)."""
+    with open(REGISTRY_DEFAULTS_PATH) as fh:
+        table = json.load(fh)
+    return {name: row["default"] for name, row in table.items()}
+
+
+def registry_types() -> dict:
+    with open(REGISTRY_DEFAULTS_PATH) as fh:
+        return {name: row["type"] for name, row in json.load(fh).items()}
+
+
+#: E3SM-only options set for the v8.4.2 cases' physics: the step itself
+#: (E3SM's default integrator is split_explicit_ab2), no CVMix (Lane B's
+#: CVMix pin is not compiled; v8.4.2's cases mix with its own schemes or none),
+#: and a restart start, so ocn_time_integration_split_init keeps the
+#: stream's barotropic and baroclinic velocities.
+E3SM_BASE = {
+    "config_time_integrator": "split_explicit", "config_use_cvmix": False, "config_do_restart": True,
+    "config_flux_limiter": "monotonic", "config_bottom_drag_mode": "implicit",
+    "config_implicit_bottom_drag_type": "constant", "config_calendar_type": "gregorian_noleap",
+}
+
+#: (name, v8.4.2 case it steps, E3SM config overrides)
+CASES = (
+    ("e3sm_split_defaults", "split_defaults", {}),
+)
+
+
+def _btr_dt(dt: float, n_btr: int) -> str:
+    seconds = dt / n_btr
+    if seconds != int(seconds):
+        raise ValueError(f"dt {dt} over {n_btr} subcycles is not whole seconds")
+    s = int(seconds)
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8") -> dict:
+    if precision != "r8":
+        raise ValueError("the E3SM ocean oracle is built at RKIND 8 only (E3SM's ocean is double precision)")
+    row = next(r for r in _v842.CASES if r[0] == v842_name)
+    case = _v842.make_case(*row, precision=precision)
+    case["name"], case["seed"] = name, row[1]
+    v842cfg = case["config"]
+    types = registry_types()
+    config = registry_defaults()
+    for key, value in v842cfg.items():
+        if key in types:
+            config[key] = _PY[types[key]](value)
+    config.update(E3SM_BASE)
+    if v842cfg.get("config_use_implicit_bottom_drag"):
+        config["config_implicit_constant_bottom_drag_coeff"] = float(v842cfg["config_implicit_bottom_drag_coeff"])
+    dt = case["dt"]
+    config["config_dt"] = _btr_dt(dt, 1)
+    config["config_btr_dt"] = _btr_dt(dt, int(v842cfg["nBtrSubcycles"]))
+    config.update(overrides)
+    _e3sm_mesh(case, config)
+    # the v8.4.2 case's own options ride along; no E3SM routine reads them
+    case["config"] = {**{k: v for k, v in v842cfg.items() if k not in types}, **config}
+    case["v842_case"] = v842_name
+    return case
+
+
+#: what E3SM reads that the v8.4.2 table lacks: ocn_meshCreate's mesh
+#: (ocn_mesh holds every array it reads), the reference profile
+#: ocn_meshVertCoordInit writes
+E3SM_FIELDS = (
+    ("mesh", "maxEdges2", DIM, ()), ("mesh", "nVertLevelsP1", DIM, ()),
+    *(("mesh", n, INT, ("C1",)) for n in ("minLevelCell", "indexToCellID")),
+    *(("mesh", n, INT, ("E1",)) for n in ("minLevelEdgeTop", "minLevelEdgeBot", "indexToEdgeID")),
+    *(("mesh", n, INT, ("V1",)) for n in ("minLevelVertexTop", "minLevelVertexBot", "indexToVertexID")),
+    ("mesh", "cellMask", INT, ("L", "C1")), ("mesh", "vertexMask", INT, ("L", "V1")),
+    ("mesh", "boundaryEdge", INT, ("L", "E1")), ("mesh", "boundaryVertex", INT, ("L", "V1")),
+    *(("mesh", n, REAL, ("C1",)) for n in ("xCell", "yCell", "zCell", "fCell", "meshDensity", "distanceToCoast")),
+    *(("mesh", n, REAL, ("E1",)) for n in ("latEdge", "lonEdge", "xEdge", "yEdge", "zEdge")),
+    *(("mesh", n, REAL, ("V1",)) for n in ("latVertex", "lonVertex", "xVertex", "yVertex", "zVertex")),
+    ("mesh", "edgeTangentVectors", REAL, (3, "E1")), ("mesh", "edgeNormalVectors", REAL, (3, "E1")),
+    ("mesh", "localVerticalUnitVectors", REAL, (3, "C1")), ("mesh", "cellTangentPlane", REAL, (3, 2, "C1")),
+    ("verticalMesh", "refLayerThickness", REAL, ("L",)), ("verticalMesh", "refZMid", REAL, ("L",)),
+    ("diagnostics", "index_vertNonLocalFluxTemp", DIM, ()),
+)
+#: E3SM's diagnostics the v8.4.2 table lacks (ocn_diagnostics_variables_init
+#: points its module arrays at them): (pool, name, kind, shape, packages)
+#: from Registry.xml; a field whose packages are all off is absent
+E3SM_PACKAGED = (
+    ("forcing", "forcingTimeIncrement", REAL, (), 'forwardMode'),
+    ("diagnostics", "indexBoundaryLayerDepth", REAL, ('C1',), 'forwardMode;analysisMode'),
+    ("diagnostics", "wettingVelocityFactor", REAL, ('L', 'E1'), 'forwardMode'),
+    ("diagnostics", "layerThicknessCellWetDry", REAL, ('L', 'C1'), 'forwardMode'),
+    ("diagnostics", "sshCellWetDry", REAL, ('C1',), 'forwardMode'),
+    ("diagnostics", "slopeTriadUp", REAL, ('L', 2, 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "slopeTriadDown", REAL, ('L', 2, 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "limiterUp", REAL, ('L', 2, 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "limiterDown", REAL, ('L', 2, 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "cGMphaseSpeed", REAL, ('E1',), 'gm'),
+    ("diagnostics", "gmStreamFuncTopOfEdge", REAL, ('LP1', 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "GMStreamFuncX", REAL, ('LP1', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "GMStreamFuncY", REAL, ('LP1', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "GMStreamFuncZ", REAL, ('LP1', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "GMStreamFuncZonal", REAL, ('LP1', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "GMStreamFuncMeridional", REAL, ('LP1', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "mleVelocityZonal", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "mleVelocityMeridional", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "eddyVelocityX", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "eddyVelocityY", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "eddyVelocityZ", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "GMBolusVelocityZonal", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "GMBolusVelocityMeridional", REAL, ('L', 'C1'), 'gm;submeso'),
+    ("diagnostics", "normalMLEvelocity", REAL, ('L', 'E1'), 'submeso'),
+    ("diagnostics", "vertMLEBolusVelocityTop", REAL, ('LP1', 'C1'), 'submeso'),
+    ("diagnostics", "layerThicknessEdgeDrag", REAL, ('L', 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "layerThicknessEdgeFlux", REAL, ('L', 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "layerThicknessEdgeMean", REAL, ('L', 'E1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "vertDiffPassiveTopOfCell", REAL, ('LP1', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "transportVelocityX", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "transportVelocityY", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "transportVelocityZ", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "transportVelocityZonal", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "transportVelocityMeridional", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "bulkRichardsonNumber", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "bulkRichardsonNumberBuoy", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "bulkRichardsonNumberShear", REAL, ('L', 'C1'), 'forwardMode;analysisMode'),
+    ("diagnostics", "surfaceBuoyancyForcing", REAL, ('C1',), 'forwardMode;analysisMode'),
+    ("diagnostics", "surfaceFrictionVelocity", REAL, ('C1',), 'forwardMode;analysisMode'),
+    ("diagnostics", "daysSinceStartOfSim", REAL, (), None),
+    ("diagnostics", "Time", REAL, (), None),
+    ("diagnostics", "Time_bnds", REAL, (2,), None),
+    ("diagnostics", "surfaceFluxAttenuationCoefficientSubglacialRunoff", REAL, ('C1',), 'dataSubglacialRunoffFluxPKG'),
+    ("diagnostics", "boundaryLayerDepth", REAL, ('C1',), None),
+    ("diagnostics", "boundaryLayerDepthSmooth", REAL, ('C1',), None),
+    ("diagnostics", "barotropicCoriolisTerm", REAL, ('E1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "betaEdge", REAL, ('E1',), None),
+    ("diagnostics", "bottomLayerShortwaveTemperatureFlux", REAL, ('C1',), 'forwardMode;analysisMode'),
+    ("diagnostics", "sshAdjustmentMask", INT, ('C1',), 'initMode'),
+    ("diagnostics", "indMLD", INT, ('C1',), None),
+    ("diagnostics", "dThreshMLD", REAL, ('C1',), None),
+    ("diagnostics", "surfacePressure", REAL, ('C1',), None),
+    ("diagnostics", "rx1InitSmoothingMask", INT, ('C1',), 'initMode'),
+    ("diagnostics", "verticalStretch", REAL, ('L', 'C1'), 'initMode'),
+    ("diagnostics", "CoriolisTermOld", REAL, ('L', 'E1'), 'splitAB2TimeIntegrator'),
+    ("diagnostics", "RediHorizontalTaper", REAL, ('E1',), 'gm'),
+    ("diagnostics", "RediKappa", REAL, ('E1',), 'gm'),
+    ("diagnostics", "RediKappaSfcTaper", REAL, ('LP1', 'C1'), 'gm'),
+    ("diagnostics", "RossbyRadius", REAL, ('E1',), 'gm'),
+    ("diagnostics", "SIvec_ph0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_ph1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_q0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_qh0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_r0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_r00", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_r1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_rh0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_rh1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_s0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_s1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_sh0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_sh1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_t0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_t1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_v0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_w0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_w1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_wh0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_wh1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_y0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_z0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_z1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_zh0", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("diagnostics", "SIvec_zh1", REAL, ('C1',), 'semiImplicitTimePKG'),
+    ("state", "accumulatedFrazilIceMass", REAL, ('C1',), 'frazilIce'),
+    ("state", "accumulatedFrazilIceSalinity", REAL, ('C1',), 'frazilIce'),
+    ("state", "accumulatedLandIceFrazilMass", REAL, ('C1',), 'frazilIce'),
+    ("state", "accumulatedLandIceHeat", REAL, ('C1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("state", "accumulatedLandIceMass", REAL, ('C1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("forcing", "areaIntegAnnMeanDataIcebergIceShelfFreshwaterFlux", REAL, (), 'scaledDISMFPKG;dataLandIceFluxesPKG'),
+    ("forcing", "avgEffectiveDensityInLandIce", REAL, ('C1',), 'landIceCouplingPKG'),
+    ("forcing", "avgLandIceFreshwaterFlux", REAL, ('C1',), None),
+    ("forcing", "avgLandIceHeatFlux", REAL, ('C1',), None),
+    ("forcing", "avgRemovedIceRunoffFlux", REAL, ('C1',), None),
+    ("forcing", "avgRemovedIceRunoffHeatFlux", REAL, ('C1',), None),
+    ("forcing", "avgRemovedRiverRunoffFlux", REAL, ('C1',), None),
+    ("forcing", "avgThermalForcingAtZLevels", REAL, (1, 'C1'), 'landIceThermalForcing3DPKG'),  # nGlcZLevels: 1 (absent)
+    ("forcing", "avgThermalForcingAtZLevelsMask", REAL, (1, 'C1'), 'landIceThermalForcing3DPKG'),  # nGlcZLevels: 1 (absent)
+    ("forcing", "avgTotalFreshWaterTemperatureFlux", REAL, ('C1',), None),
+    ("diagnostics", "bathy_stddev", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("diagnostics", "bed_slope_edges", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("forcing", "bottomDrag", REAL, ('C1',), 'variableBottomDragPKG'),
+    ("swForcing", "chlorophyllData", REAL, ('C1',), 'variableShortwave'),
+    ("swForcing", "clearSkyRadiation", REAL, ('C1',), 'variableShortwave'),
+    ("forcing", "dataLandIceFreshwaterFlux", REAL, ('C1',), 'dataLandIceFluxesPKG'),
+    ("forcing", "dataLandIceHeatFlux", REAL, ('C1',), 'dataLandIceFluxesPKG'),
+    ("state", "effectiveDensityInLandIce", REAL, ('C1',), 'landIceCouplingPKG'),
+    ("forcing", "ekeCorrection", REAL, ('E1',), None),
+    ("forcing", "evapTemperatureFlux", REAL, ('C1',), None),
+    ("forcing", "fractionAbsorbedSubglacialRunoff", REAL, ('L', 'C1'), 'dataSubglacialRunoffFluxPKG'),
+    ("forcing", "frazilIceFreshwaterFlux", REAL, ('C1',), 'frazilIce'),
+    ("forcing", "frazilLayerThicknessTendency", REAL, ('L', 'C1'), 'frazilIce'),
+    ("forcing", "frazilSalinityTendency", REAL, ('L', 'C1'), 'frazilIce'),
+    ("forcing", "frazilTemperatureTendency", REAL, ('L', 'C1'), 'frazilIce'),
+    ("forcing", "glcZLevels", REAL, (1,), 'landIceThermalForcing3DPKG'),  # nGlcZLevels: 1 (absent)
+    ("diagnostics", "globalRx1Max", REAL, (), 'initMode;debugDiagnosticsAMPKG'),
+    ("diagnostics", "globalVerticalStretchMax", REAL, (), 'initMode'),
+    ("diagnostics", "globalVerticalStretchMin", REAL, (), 'initMode'),
+    ("diagnostics", "gmBolusKappa", REAL, ('E1',), 'gm'),
+    ("diagnostics", "gmHorizontalTaper", REAL, ('E1',), 'gm'),
+    ("diagnostics", "gmKappaScaling", REAL, ('LP1', 'E1'), 'gm'),
+    ("diagnostics", "gradDensityEddy", REAL, ('L', 'E1'), 'gm;submeso'),
+    ("forcing", "heatFluxToLandIce", REAL, ('C1',), 'landIceFluxesPKG'),
+    ("forcing", "iceFraction", REAL, ('C1',), None),
+    ("forcing", "icebergFreshWaterFlux", REAL, ('C1',), None),
+    ("forcing", "icebergHeatFlux", REAL, ('C1',), 'activeTracersBulkRestoringPKG'),
+    ("diagnostics", "landIceDraftForSsh", REAL, ('C1',), 'landIcePressurePKG'),
+    ("forcing", "landIceFloatingFraction", REAL, ('C1',), 'landIcePressurePKG'),
+    ("forcing", "landIceFloatingMask", INT, ('C1',), 'landIcePressurePKG'),
+    ("forcing", "landIceFreshwaterFlux", REAL, ('C1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("forcing", "landIceFreshwaterFluxTotal", REAL, ('C1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("diagnostics", "landIceFrictionVelocity", REAL, ('C1',), 'landIceFluxesPKG'),
+    ("forcing", "landIceHeatFlux", REAL, ('C1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("forcing", "landIceSurfaceTemperature", REAL, ('C1',), 'landIceFluxesPKG'),
+    ("diagnostics", "latGradEdge", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("state", "layerThicknessLag", REAL, ('L', 'C1'), 'verticalRemapPKG'),
+    ("diagnostics", "lonGradEdge", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("forcing", "lowSalinityFrazilIce", REAL, ('C1',), 'frazilIce'),
+    ("diagnostics", "normalCoeffTWD", REAL, ('E1',), 'tidalPotentialForcingPKG'),
+    ("diagnostics", "normalVelocityTendOld", REAL, ('L', 'E1'), 'splitAB2TimeIntegrator'),
+    ("diagnostics", "pgf_sal", REAL, ('C1',), 'tidalPotentialForcingPKG'),
+    ("forcing", "rainTemperatureFlux", REAL, ('C1',), None),
+    ("diagnostics", "rediLimiterCount", INT, ('L', 'C1'), 'gm'),
+    ("forcing", "removedIceRunoffFlux", REAL, ('C1',), 'thicknessBulkPKG;activeTracersBulkRestoringPKG'),
+    ("forcing", "removedRiverRunoffFlux", REAL, ('C1',), 'thicknessBulkPKG'),
+    ("forcing", "runningMeanRemovedIceRunoff", REAL, (), 'scaledDISMFPKG'),
+    ("diagnostics", "rx1Cell", REAL, ('L', 'C1'), 'initMode'),
+    ("diagnostics", "rx1Edge", REAL, ('L', 'E1'), 'initMode'),
+    ("diagnostics", "rx1MaxCell", REAL, ('C1',), 'initMode;debugDiagnosticsAMPKG'),
+    ("diagnostics", "rx1MaxEdge", REAL, ('E1',), 'initMode'),
+    ("diagnostics", "salinitySurfaceRestoringTendency", REAL, ('C1',), 'activeTracersSurfaceRestoringPKG'),
+    ("forcing", "seaIceTemperatureFlux", REAL, ('C1',), None),
+    ("forcing", "sshSubcycleCurWithTides", REAL, ('C1',), 'tidalPotentialForcingPKG;tidalForcing'),
+    ("forcing", "sshSubcycleNewWithTides", REAL, ('C1',), 'tidalPotentialForcingPKG;tidalForcing'),
+    ("forcing", "stokesDriftMeridional", REAL, ('L', 'C1'), 'activeWavePKG'),
+    ("forcing", "stokesDriftMeridionalWavenumber", REAL, (1, 'C1'), 'activeWavePKG'),  # nStokesDriftWavenumbers: 1 (absent)
+    ("forcing", "stokesDriftSurfaceMeridional", REAL, ('C1',), 'activeWavePKG'),
+    ("forcing", "stokesDriftSurfaceZonal", REAL, ('C1',), 'activeWavePKG'),
+    ("forcing", "stokesDriftZonal", REAL, ('L', 'C1'), 'activeWavePKG'),
+    ("forcing", "stokesDriftZonalWavenumber", REAL, (1, 'C1'), 'activeWavePKG'),  # nStokesDriftWavenumbers: 1 (absent)
+    ("forcing", "subglacialRunoffFlux", REAL, ('C1',), 'dataSubglacialRunoffFluxPKG'),
+    ("mesh", "subgridCellBathymetryMin", REAL, ('C1',), 'subgridWetDryPKG'),
+    ("mesh", "subgridEdgeBathymetryMean", REAL, ('E1',), 'subgridWetDryPKG'),
+    ("mesh", "subgridEdgeBathymetryMin", REAL, ('E1',), 'subgridWetDryPKG'),
+    ("mesh", "subgridLayerThicknessDebug", REAL, ('C1',), 'subgridWetDryPKG'),
+    ("mesh", "subgridSshCellTableRange", REAL, (3, 'C1'), 'subgridWetDryPKG'),
+    ("mesh", "subgridSshEdgeTableRange", REAL, (3, 'E1'), 'subgridWetDryPKG'),
+    ("mesh", "subgridSshVertexTableRange", REAL, (3, 'V1'), 'subgridWetDryPKG'),
+    ("mesh", "subgridVertexBathymetryMean", REAL, ('V1',), 'subgridWetDryPKG'),
+    ("mesh", "subgridVertexBathymetryMin", REAL, ('V1',), 'subgridWetDryPKG'),
+    ("mesh", "subgridWetFractionCellTable", REAL, (1, 'C1'), 'subgridWetDryPKG'),  # nSubgridTableLevels: 1 (absent)
+    ("mesh", "subgridWetFractionEdgeTable", REAL, (1, 'E1'), 'subgridWetDryPKG'),  # nSubgridTableLevels: 1 (absent)
+    ("mesh", "subgridWetFractionVertexTable", REAL, (1, 'V1'), 'subgridWetDryPKG'),  # nSubgridTableLevels: 1 (absent)
+    ("mesh", "subgridWetVolumeCellTable", REAL, (1, 'C1'), 'subgridWetDryPKG'),  # nSubgridTableLevels: 1 (absent)
+    ("mesh", "subgridWetVolumeEdgeTable", REAL, (1, 'E1'), 'subgridWetDryPKG'),  # nSubgridTableLevels: 1 (absent)
+    ("mesh", "subgridWetVolumeVertexTable", REAL, (1, 'V1'), 'subgridWetDryPKG'),  # nSubgridTableLevels: 1 (absent)
+    ("forcing", "surfaceThicknessFluxSubglacialRunoff", REAL, ('C1',), 'dataSubglacialRunoffFluxPKG'),
+    ("diagnostics", "tangentialCoeffTWD", REAL, ('E1',), 'tidalPotentialForcingPKG'),
+    ("diagnostics", "temp_twd", REAL, ('E1',), 'tidalPotentialForcingPKG'),
+    ("forcing", "tidalBCValue", REAL, ('C1',), 'tidalForcing'),
+    ("forcing", "tidalInputMask", REAL, ('C1',), 'tidalForcing'),
+    ("forcing", "tidalLayerThicknessTendency", REAL, ('L', 'C1'), 'tidalForcing'),
+    ("forcing", "tidalPotentialConstituentAmplitude", REAL, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialConstituentAstronomical", REAL, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialConstituentFrequency", REAL, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialConstituentLoveNumbers", REAL, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialConstituentNodalAmplitude", REAL, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialConstituentNodalPhase", REAL, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialConstituentType", INT, (1,), 'tidalPotentialForcingPKG'),  # maxTidalConstituents: 1 (absent)
+    ("forcing", "tidalPotentialEta", REAL, ('C1',), 'forwardMode'),
+    ("forcing", "tidalPotentialLatitudeFunction", REAL, ('C1', 3), 'tidalPotentialForcingPKG'),
+    ("diagnostics", "topDrag", REAL, ('E1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("diagnostics", "topDragMagnitude", REAL, ('C1',), 'landIceFluxesPKG;dataLandIceFluxesPKG'),
+    ("diagnostics", "topo_buoyancy_N1B", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("diagnostics", "topo_buoyancy_N1V", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("diagnostics", "topo_rinv", REAL, ('E1',), 'topographicWaveDragPKG'),
+    ("diagnostics", "topographicWaveDrag", REAL, ('E1',), 'tidalPotentialForcingPKG'),
+    ("forcing", "totalFreshWaterTemperatureFlux", REAL, ('C1',), None),
+    ("diagnostics", "upwindFactor", REAL, ('E1',), None),
+    ("forcing", "vegetationDensity", REAL, ('C1',), 'vegetationDragPKG'),
+    ("forcing", "vegetationDiameter", REAL, ('C1',), 'vegetationDragPKG'),
+    ("forcing", "vegetationHeight", REAL, ('C1',), 'vegetationDragPKG'),
+    ("forcing", "vegetationManning", REAL, ('C1',), 'vegetationDragPKG'),
+    ("forcing", "vegetationMask", INT, ('C1',), 'vegetationDragPKG'),
+    ("diagnostics", "velocityTidalRMS", REAL, ('C1',), 'landIceFluxesPKG'),
+    ("forcing", "windSpeed10m", REAL, ('C1',), None),
+    ("swForcing", "zenithAngle", REAL, ('C1',), 'variableShortwave'),
+)
+
+
+def package_active(packages: str | None, config: dict) -> bool:
+    """Whether a Registry field is allocated: no package, or any of its
+    packages on, as ocn_setup_packages (mpas_ocn_core_interface.F) sets them."""
+    if not packages:
+        return True
+    c = config.get
+    integrator = c("config_time_integrator")
+    land_ice = c("config_land_ice_flux_mode", "off")
+    switches = {
+        "forwardMode": True, "analysisMode": False, "initMode": False,
+        "splitTimeIntegrator": integrator in ("split_explicit", "unsplit_explicit", "split_implicit",
+                                              "split_explicit_ab2"),
+        "semiImplicitTimePKG": integrator == "split_implicit",
+        "splitAB2TimeIntegrator": integrator == "split_explicit_ab2",
+        "thicknessFilter": bool(c("config_use_freq_filtered_thickness")),
+        "thicknessBulkPKG": bool(c("config_use_bulk_thickness_flux")),
+        "windStressBulkPKG": bool(c("config_use_bulk_wind_stress")),
+        "variableBottomDragPKG": bool(c("config_use_variable_drag")),
+        "tracerBudget": bool(c("config_compute_active_tracer_budgets")),
+        "variableShortwave": c("config_sw_absorption_type") == "ohlmann00",
+        "landIcePressurePKG": land_ice in ("pressure_only", "data", "standalone", "coupled"),
+        "dataLandIceFluxesPKG": land_ice == "data",
+        "landIceFluxesPKG": land_ice in ("standalone", "coupled"),
+        "landIceCouplingPKG": land_ice == "coupled",
+        "landIceThermalForcing3DPKG": c("config_glc_thermal_forcing_coupling_mode") == "3d",
+        "dataSubglacialRunoffFluxPKG": c("config_subglacial_runoff_mode", "off") == "data",
+        "frazilIce": bool(c("config_use_frazil_ice_formation")),
+        "tidalForcing": bool(c("config_use_tidal_forcing")),
+        "tidalPotentialForcingPKG": bool(c("config_use_tidal_potential_forcing")),
+        "vegetationDragPKG": bool(c("config_use_vegetation_drag")),
+        "topographicWaveDragPKG": bool(c("config_use_topographic_wave_drag")),
+        "gm": bool(c("config_use_GM") or c("config_use_Redi")),
+        "submeso": bool(c("config_submesoscale_enable")),
+        "timeVaryingAtmosphericForcingPKG": bool(c("config_use_time_varying_atmospheric_forcing")),
+        "timeVaryingLandIceForcingPKG": bool(c("config_use_time_varying_land_ice_forcing")),
+        "gotmPKG": bool(c("config_use_gotm")),
+        "verticalRemapPKG": c("config_vert_advection_method") == "remap",
+        "activeWavePKG": bool(c("config_use_active_wave")),
+        "subgridWetDryPKG": bool(c("config_use_subgrid_wetting_drying")),
+        "scaledDISMFPKG": bool(c("config_scale_dismf_by_removed_ice_runoff")),
+        "scaledSFWFPKG": bool(c("config_use_precip_scaling")),
+        "activeTracersPKG": bool(c("config_use_activeTracers", True)),
+        "activeTracersBulkRestoringPKG": bool(c("config_use_activeTracers_surface_bulk_forcing")),
+        "activeTracersSurfaceRestoringPKG": bool(c("config_use_activeTracers_surface_restoring")),
+        "debugDiagnosticsAMPKG": False,
+    }
+    for name in packages.split(";"):
+        if name not in switches:
+            raise KeyError(f"package {name} has no switch here")
+        if switches[name]:
+            return True
+    return False
+
+
+FIELDS = _v842.FIELDS + E3SM_FIELDS + tuple(row[:4] for row in E3SM_PACKAGED)
+
+
+def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
+    """Give every (cell, vertex-on-cell) pair a cellsOnVertex slot naming the
+    cell, so ocn_meshSignIndexFields finds a kite for each (the random
+    connectivity rarely does; an unmatched kite index stays 0, which the
+    diagnostics would read out of bounds).  A vertex whose slots are all
+    taken is swapped for one with a free slot."""
+    nec, voc, cov = m["nEdgesOnCell"], m["verticesOnCell"], m["cellsOnVertex"]
+    nv1, vd = cov.shape
+    owner = np.zeros((nv1, vd), np.int32)  # 0: free
+    order = rs.permutation(nv1 - 1)
+    for c in range(len(nec) - 1):
+        for i in range(int(nec[c])):
+            v = int(voc[c, i]) - 1
+            if (owner[v] == c + 1).any():
+                continue
+            free = np.flatnonzero(owner[v] == 0)
+            if not len(free):
+                mine = [u for u in range(nv1 - 1) if (owner[u] == c + 1).any()]
+                spare = [u for u in order if (owner[u] == 0).any()]
+                v = mine[0] if mine else (spare[0] if spare else None)
+                if v is None:
+                    raise ValueError("no free vertex slot for a kite")
+                voc[c, i] = v + 1
+                if mine:
+                    continue
+                free = np.flatnonzero(owner[v] == 0)
+            j = int(free[0])
+            owner[v, j] = c + 1
+            cov[v, j] = c + 1
+
+
+def _e3sm_mesh(case: dict, config: dict) -> None:
+    """The case's mesh as ocn_meshCreate leaves it (so the oracle's
+    rederivation changes nothing the stream gives) and E3SM's extra fields."""
+    from woof.hex.mpas_ocean_e3sm import mesh as e3mesh
+
+    pools, d = case["pools"], case["dims"]
+    m, vm = pools["mesh"], pools.setdefault("verticalMesh", {})
+    nc, ne, nv, nl = d["nCells"], d["nEdges"], d["nVertices"], d["nVertLevels"]
+    real = np.float64
+    rs = np.random.RandomState(case["seed"] + 7)
+    _claim_kites(m, rs)
+    # v8.4.2's columns all start at the top level
+    m["minLevelCell"] = np.ones(nc + 1, np.int32)
+    e3mesh.mesh_create(m, vm, config, nl)
+    kite = m["kiteIndexOnCell"]
+    for c in range(nc):
+        if (kite[c, :int(m["nEdgesOnCell"][c])] == 0).any():
+            raise ValueError(f"cell {c + 1} has a vertex without a kite")
+    m["maxEdges2"], m["nVertLevelsP1"] = d["maxEdges2"], nl + 1
+    pools["diagnostics"]["index_vertNonLocalFluxTemp"] = 1
+    config["diagnostics:xtime"] = config["config_start_time"]
+    config["diagnostics:simulationStartTime"] = config["config_start_time"]
+    m["indexToCellID"] = np.arange(1, nc + 2, dtype=np.int32)
+    m["indexToEdgeID"] = np.arange(1, ne + 2, dtype=np.int32)
+    m["indexToVertexID"] = np.arange(1, nv + 2, dtype=np.int32)
+
+    def uniform(lo, hi, shp):
+        return lo + (hi - lo) * rs.random_sample(shp)
+
+    radius = 6371229.0
+    for where, n in (("Cell", nc), ("Edge", ne), ("Vertex", nv)):
+        lat = m["latCell"] if where == "Cell" else uniform(-1.4, 1.4, n + 1)
+        lon = m["lonCell"] if where == "Cell" else uniform(0.0, 6.28, n + 1)
+        m[f"lat{where}"], m[f"lon{where}"] = np.asarray(lat, real), np.asarray(lon, real)
+        # Cartesian positions drawn, not computed from lat/lon: the inputs
+        # stay word-identical on every host (no libm)
+        for axis in "xyz":
+            m[f"{axis}{where}"] = uniform(-radius, radius, n + 1)
+    m["fCell"] = uniform(-1.4e-4, 1.4e-4, nc + 1)
+    m["meshDensity"] = np.ones(nc + 1, real)
+    m["distanceToCoast"] = uniform(0.0, 1.0e6, nc + 1)
+    m["edgeTangentVectors"] = uniform(-1.0, 1.0, (ne + 1, 3))
+    m["edgeNormalVectors"] = uniform(-1.0, 1.0, (ne + 1, 3))
+    m["localVerticalUnitVectors"] = uniform(-1.0, 1.0, (nc + 1, 3))
+    m["cellTangentPlane"] = uniform(-1.0, 1.0, (nc + 1, 2, 3))
+    # case["config"] is still the v8.4.2 case's here (make_case merges after)
+    config["mesh:sphere_radius"] = radius if case["config"].get("mesh:on_a_sphere") else 0.0
+
+    # E3SM's own diagnostics: absent with their packages off; the ones the
+    # step reads before it writes them get a state's values, the rest prior
+    # words the step overwrites or keeps
+    for pool, name, kind, fshape, packages in E3SM_PACKAGED:
+        if not package_active(packages, config):
+            # the stream has no absent scalar: a package-off scalar is 0
+            value = np.array(0.0, real) if fshape == () else None
+        elif name == "wettingVelocityFactor":
+            value = np.zeros(_stream.shape(case, fshape), real)  # no wetting and drying
+        elif name == "indMLD":
+            value = np.ones(_stream.shape(case, fshape), np.int32)
+        elif kind == INT:
+            value = rs.randint(0, 2, _stream.shape(case, fshape)).astype(np.int32)
+        elif fshape == ():
+            value = np.array(0.0, real)
+        else:
+            value = uniform(-1.0, 1.0, _stream.shape(case, fshape))
+        pools.setdefault(pool, {})[name] = value
+
+
+#: ocn_meshCreate alone (the driver's "mesh" mode): (name, split case it
+#: starts from, config overrides)
+MESH_CASES = (
+    ("e3sm_mesh_stretching", "e3sm_split_defaults", {"config_vert_coord_movement": "uniform_stretching"}),
+    ("e3sm_mesh_fixed", "e3sm_split_defaults", {"config_vert_coord_movement": "fixed"}),
+)
+
+#: every field ocn_meshCreate writes
+MESH_DERIVED = ("minLevelCell", "minLevelEdgeTop", "minLevelEdgeBot", "minLevelVertexTop", "minLevelVertexBot",
+                "maxLevelEdgeTop", "maxLevelEdgeBot", "maxLevelVertexTop", "maxLevelVertexBot", "edgeMask",
+                "cellMask", "vertexMask", "boundaryEdge", "boundaryCell", "boundaryVertex", "edgeSignOnCell",
+                "edgeSignOnVertex", "kiteIndexOnCell", "meshScalingDel2", "meshScalingDel4",
+                "refBottomDepthTopOfCell", "vertCoordMovementWeights", "areaCell")
+#: the mesh cases' fixture fields (``pool/name``, as the oracle's outputs)
+MESH_OUTPUTS = (*(f"mesh/{name}" for name in MESH_DERIVED), "verticalMesh/refLayerThickness",
+                "verticalMesh/refZMid")
+
+
+def make_mesh_case(name: str, split_name: str, overrides: dict, precision: str = "r8") -> dict:
+    """A split case's inputs with the fields ocn_meshCreate derives scrambled
+    (so each word the oracle returns is one that routine wrote), columns that
+    start below the top (minLevelCell in 1..maxLevelCell), and the kites left
+    as the random connectivity gives them (unmatched ones stay 0)."""
+    row = next(r for r in CASES if r[0] == split_name)
+    case = _v842.make_case(*next(r for r in _v842.CASES if r[0] == row[1]), precision=precision)
+    split = make_case(*row, precision=precision)
+    rs = np.random.RandomState(split["seed"] + 11)
+    m = split["pools"]["mesh"]
+    # the unclaimed connectivity
+    m["cellsOnVertex"] = case["pools"]["mesh"]["cellsOnVertex"]
+    m["verticesOnCell"] = case["pools"]["mesh"]["verticesOnCell"]
+    mlc = np.asarray(m["maxLevelCell"])
+    m["minLevelCell"] = np.array([rs.randint(1, max(int(k), 1) + 1) for k in mlc], np.int32)
+    for field in MESH_DERIVED:
+        if field == "minLevelCell":
+            continue
+        old = np.asarray(m[field])
+        if old.dtype.kind == "i":
+            m[field] = rs.randint(-3, 4, old.shape).astype(old.dtype)
+        else:
+            m[field] = (rs.random_sample(old.shape) - 0.5).astype(old.dtype)
+    vm = split["pools"]["verticalMesh"]
+    for field in ("refLayerThickness", "refZMid"):
+        vm[field] = rs.random_sample(np.shape(vm[field]))
+    split["config"].update(overrides)
+    # columns that start below the top no longer sum to bottomDepth: the
+    # check only logs (an error the stubs stop on), so it is off
+    split["config"]["config_check_ssh_consistency"] = False
+    split["name"] = name
+    return split
+
+
+def mesh_cases(precision: str = "r8") -> list[dict]:
+    return [make_mesh_case(*row, precision=precision) for row in MESH_CASES]
+
+
+def mesh_create_host(case: dict) -> dict[str, np.ndarray]:
+    """The host port's ocn_meshCreate on a mesh case: the fields it writes,
+    keyed as the oracle's outputs."""
+    import copy
+
+    from woof.hex.mpas_ocean_e3sm import mesh as e3mesh
+
+    pools = copy.deepcopy(case["pools"])
+    e3mesh.mesh_create(pools["mesh"], pools["verticalMesh"], case["config"], case["dims"]["nVertLevels"])
+    return {key: np.asarray(pools[key.split("/")[0]][key.split("/")[1]]) for key in MESH_OUTPUTS}
+
+
+def cases(precision: str = "r8") -> list[dict]:
+    return [make_case(*row, precision=precision) for row in CASES]
+
+
+def input_bytes(case: dict) -> bytes:
+    return _stream.input_bytes(FIELDS, case)
+
+
+def input_digest(case: dict) -> str:
+    return hashlib.sha256(input_bytes(case)).hexdigest()
+
+
+def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
+    return _stream.read_outputs(FIELDS, raw, case)
+
+
+word_mismatches = _stream.word_mismatches
+
+
+def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
+    return _tend.load_fixture(precision, FIXTURE_DIR)
+
+
+def measure(precision: str = "r8", reference: dict | None = None) -> dict[str, dict[str, int]]:
+    from woof.hex.mpas_ocean_e3sm import split_step as e3
+
+    reference = load_fixture(precision) if reference is None else reference
+    return measure_report(cases(precision), e3.run_case, word_mismatches, reference)
