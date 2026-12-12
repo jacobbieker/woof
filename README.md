@@ -425,8 +425,12 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   so the fork's word-exact parity gates are unchanged. WOOF-RDA
   (`recast-woof-rda`, `pip install "recast-woof[rda]"`, the `rda`
   subcommand of `woof`) comes in unchanged, next to the fork's own data assimilation
-  (WRFDA 4D-Var, hex var). The two have not been reconciled, and RDA has
-  not been ported to Metal: it is CUDA/CuPy only. Both are follow-ups. The
+  (WRFDA 4D-Var, hex var). RDA is installed from source on the fork
+  (`pixi install -e rda`, or `-e rda-cpu` for the card-free tests; no RDA
+  wheel is built or published from the fork, and `publish-rda.yml` stays
+  upstream's file, inert here). It has not been ported to Metal: it is
+  CUDA/CuPy only. That port and the reconciliation with the fork's data
+  assimilation are follow-ups. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
   slow-forcing kernel stands down on specified boundaries in correct mode
@@ -688,7 +692,8 @@ Notes on the 1.1.7 sync:
     pool),
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
-    lock_exchange and overflow setups,
+    lock_exchange, overflow, internal_waves, sea_mount, soma and ziso
+    setups,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil
@@ -1025,12 +1030,19 @@ Notes on the 1.1.7 sync:
     removed Antarctic runoff, the waves, the 10 m wind, the land ice's
     'standalone' and 'data', the 3-D thermal forcing, nonzero iceberg
     fluxes, precipitation scaling, the BGC tracers) or left out with the
-    reason (`Faoo_h2otemp` is sent as 0). E3SM's own MPAS-Ocean is not
-    ported yet: its oracle (`tools/e3sm_ocean_oracle`, E3SM v3.2.0's
-    split-explicit step compiled verbatim) and the lane's skeleton
-    (`woof/hex/mpas_ocean_e3sm`: namelist defaults, the `ocn_meshCreate`
-    rederivation word-exact against the oracle, the constants) are in;
-    the step itself is refused by name.
+    reason (`Faoo_h2otemp` is sent as 0). E3SM's own MPAS-Ocean
+    (`woof/hex/mpas_ocean_e3sm`): the split-explicit step
+    (`ocn_time_integrator_split`, `'split_explicit'`) is word-exact in
+    exact mode on every field against its oracle (`tools/e3sm_ocean_oracle`,
+    E3SM v3.2.0's step compiled verbatim), with E3SM's own diagnostics
+    (three edge thicknesses, the mid-step partial solve), tendencies,
+    monotone tracer advection, implicit vertical mixing and coupler means,
+    beside the `ocn_meshCreate` rederivation, the namelist defaults and the
+    constants. CVMix, GOTM, GM/Redi, the bulk and land-ice forcing,
+    short-wave absorption, tracer and del4/Leith momentum mixing, tidal
+    forcing and columns below the top are refused by name; corrections
+    `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
+    `woof_e3sm_vmix_bottom_interface` are on in correct mode.
   - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
     opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
     velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -1387,7 +1399,8 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
+    `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
     `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2449,8 +2462,18 @@ Notes on the 1.1.7 sync:
   one tree across restart legs: a nest that starts after a leg's stop is
   carried dormant (`NOT_STARTED`) and starts in the leg that holds its start
   (a start equal to a leg's stop opens in the next leg, from the analysed parent).
+  The default `reference` tier (NumPy binary64 on the host) does its
+  vertical balance and EOF transforms as one array operation per level
+  in WRFDA's summation order, the same words as the per-point loops: on a
+  98x98x256 domain with SEVIRI radiances its minimisation is about 1.7x
+  faster on pb (446 s to 263 s, 20 iterations).
   `--tier oracle` runs on CUDA or Metal with the same words;
-  `--tier production` (binary32) gives one digest on both. The production
+  `--tier production` (binary32) gives one digest on both. The default
+  `--tier auto` is the oracle tier on a CUDA device and the reference tier
+  otherwise (4D-Var, Metal, no device), printing one line with the reason;
+  it changes no word (`tests/test_var_tier_auto.py`, a radiance + VarBC
+  case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
+  (minimisation 263 s to 28.5 s on pb). The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with
   ~10^5 observations takes 3.1 s on an M3 Max (Metal) and 3.2-4.5 s on a shared
   A6000 (targets 20 s and 5 s; the tutorial case: 1.4 s and 2.3 s), with

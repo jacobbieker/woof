@@ -25,7 +25,7 @@ from __future__ import annotations
 import decimal
 import math
 
-__all__ = ["sin", "cos", "tan", "exp", "log", "log10", "pow_", "sqrt"]
+__all__ = ["sin", "cos", "sin_cos", "tan", "exp", "log", "log10", "pow_", "sqrt"]
 
 _C = decimal.Context(prec=80, rounding=decimal.ROUND_HALF_EVEN, Emax=999999, Emin=-999999)
 _TINY = decimal.Decimal("1e-85")
@@ -80,6 +80,12 @@ def sin(x: float) -> float:
 
 def cos(x: float) -> float:
     return float(_sin_cos(x)[1])
+
+
+def sin_cos(x: float) -> tuple[float, float]:
+    """``(sin(x), cos(x))``, the words of :func:`sin` and :func:`cos`, from one series."""
+    s, c = _sin_cos(x)
+    return (x if x == 0.0 else float(s)), float(c)
 
 
 def tan(x: float) -> float:

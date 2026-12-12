@@ -1,18 +1,56 @@
-"""E3SM v3.2.0 MPAS-Ocean's split-explicit step: the forward-mode skeleton.
+"""E3SM v3.2.0 MPAS-Ocean's split-explicit step (``ocn_time_integrator_split``) on the GPU.
 
-What exists (plan E0a): the oracle (``tools/e3sm_ocean_oracle``, one
-``ocn_time_integrator_split`` step and ``ocn_meshCreate`` alone, compiled
-verbatim), its fixture (``tests/data/oracles/e3sm_ocean_split_step``), the
-registry's defaults (``data/registry-defaults.json``), the mesh
-rederivation (:mod:`.mesh`, word-exact against the oracle's) and the
-constants (:mod:`.constants`).  What does not (plan E0b): the step itself on
-the device.  :func:`check_config` names what the E3SM lane refuses; every
-configuration :func:`run_case` is given is then refused as not ported, so no
-caller gets v8.4.2's step under E3SM's name.
+:func:`split_step` is E3SM's ``'split_explicit'`` step on one block, word-exact
+in exact mode against the E3SM oracle (``tools/e3sm_ocean_oracle``,
+``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
+v8.4.2's (:mod:`woof.hex.mpas_ocean.split_step_v842`), this lane follows
+E3SM:
+
+* every level loop runs from the element's minimum level to its maximum,
+  and the halo counts are ``nCellsHalo``/``nEdgesHalo`` as ``ocn_mesh``
+  holds them (stage 2's ``neededHalos = 1 + n_btr_cor_iter`` and its
+  decrement);
+* the edge thickness is three fields (``layerThickEdgeFlux``, ``Mean``,
+  ``Drag``; :mod:`.diagnostics`), each where E3SM reads it;
+* stage 1 forms the vertical transport from the current velocity before
+  the momentum tendency; the mid-step diagnostics (``full = .false.``) skip
+  the Brunt-Vaisala frequency, the Richardson number, the attenuation
+  coefficients and the pressure-adjusted SSH and its gradient;
+* the momentum and thickness tendencies (:mod:`.tendency`) use
+  ``mpas_constants``' gravity and ``rho_sw`` = SHR_CONST_RHOSW, zero over
+  ``nEdgesAll``/``nCellsAll`` only, write no viscosity and end with the
+  wetting factor; the tracer tendency zeroes the runoff and removed fluxes
+  whatever the forcing, mixes on ``layerThickEdgeMean`` and advects with
+  E3SM's monotone scheme (:mod:`.tracer_advection`);
+* the implicit vertical mixing (:mod:`.vmix`) solves on
+  ``layerThickEdgeMean`` with the bottom drag on ``layerThickEdgeDrag``;
+* the end: the surface fields at ``minLevelCell`` and the coupler means
+  with ``avgTotalFreshWaterTemperatureFlux``.
+
+Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
+(:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`) and
+``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`); exact mode is E3SM's
+arithmetic word for word. What the lane does not carry (CVMix, GOTM, GM,
+Redi, the bulk and land-ice forcing, short-wave absorption, KPP, tracer and
+del4/Leith momentum mixing, tidal forcing, columns below the top) is refused
+by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from importlib.resources import files
+
+import numpy as np
+
 from woof.hex.errors import ConfigurationRefusal
+from woof.hex.mpas_ice import rkind
+from woof.hex.mpas_ocean import vert_transport_v842
+from woof.hex.mpas_ocean import split_step_v842 as v842
+from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
+
+from . import constants
+from . import diagnostics as e3diag
+from . import tendency, tracer_advection, vmix
 
 #: E3SM options whose code the oracle does not compile (stand-ins that
 #: refuse; tools/e3sm_ocean_oracle/stubs_unported.F90), with the value the
@@ -28,6 +66,8 @@ NOT_COMPILED = {
 }
 #: integrators the lane is built for
 INTEGRATORS = ("split_explicit",)
+MODULE_OPTIONS = COMPILE_OPTIONS
+_BLOCK = 128
 
 
 def check_config(configs: dict) -> None:
@@ -48,13 +88,330 @@ def check_config(configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
                                    reason="vertical remapping (PPR) is plan item E3",
                                    declaration="config_vert_advection_method = 'flux-form'")
+    for knob in ("config_btr_solve_SSH2", "config_use_freq_filtered_thickness"):
+        if configs.get(knob, False):
+            raise ConfigurationRefusal(knob=knob, value=configs[knob],
+                                       reason="the E3SM lane's barotropic stage does not carry this option yet",
+                                       declaration=f"{knob} = .false.")
+    if configs.get("mesh:on_a_sphere", False) and not rkind.trig64():
+        raise ConfigurationRefusal(knob="on_a_sphere", value=True,
+                                   reason=rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
+                                   declaration="on_a_sphere = .false., or WOOF_GLIBC239_LIBM64=1")
+    e3diag.check_config(configs)
+    tendency.check_config(configs)
+    tendency.check_tracer_config(configs)
+    vmix.check_config(configs)
+    tracer_advection.check_config(configs)
+    for knob, carried in AVERAGE_NOT_CARRIED.items():
+        value = configs.get(knob, carried)
+        if (str(value).strip() if isinstance(carried, str) else value) != carried:
+            raise ConfigurationRefusal(knob=knob, value=value, reason="the E3SM lane's coupler means do not carry "
+                                       "this option yet", declaration=f"{knob} = {carried!r}")
 
 
-def run_case(case: dict, *args, **kwargs):
-    """One step of a case: refused until plan E0b ports it."""
-    check_config(case["config"])
-    raise ConfigurationRefusal(
-        knob="config_time_integrator", value=case["config"].get("config_time_integrator"),
-        reason="E3SM v3.2.0's split-explicit step is not ported yet (plan E0b; the oracle and its fixture "
-               "are in place)",
-        declaration="the v8.4.2 step (woof.hex.mpas_ocean.split_step_v842) for an MPAS v8.4.2 run")
+def module_source() -> str:
+    return files("woof.hex.mpas_ocean_e3sm").joinpath("split_step.cu").read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=None)
+def _module_on(device: int, options: tuple[str, ...]):
+    import cupy as cp
+    from woof.nvrtc_ptx_cache import compile_using_nvrtc
+
+    image, _ = compile_using_nvrtc(module_source(), options, None, "ocn_split_step_e3sm.cu")
+    with cp.cuda.Device(device):
+        module = cp.cuda.function.Module()
+        module.load(image.encode() if isinstance(image, str) else image)
+    return module
+
+
+def _launch(name: str, n: int, args: tuple) -> None:
+    import cupy as cp
+    if n > 0:
+        _module_on(cp.cuda.Device().id, launch_options()).get_function(name)(
+            ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
+
+
+def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None) -> None:
+    """``ocn_time_integrator_split`` for one block, in place on the pools.
+    ``checkpoint(label)``, when given, is called where the dev trace dumps."""
+    import cupy as cp
+    ck = checkpoint or (lambda label: None)
+    m, st, tr = pools["mesh"], pools["state"], pools["tracers"]
+    d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
+    tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
+    check_config(configs)
+    i32, real = np.int32, np.float64
+    nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
+    me2 = int(m["edgesOnEdge"].shape[1])
+    nt = int(tr["activeTracers"].shape[2])
+    rdt = real(dt)
+    gravity = real(constants.framework_constants(configs)["gravity"])
+    split_fact = real(1.0)
+    edges_owned = int(m["nEdgesArray"][0])
+    n_halos = int(configs["config_num_halos"])
+    if len(m["nEdgesArray"]) < n_halos + 2 or len(m["nCellsArray"]) < n_halos + 1:
+        raise ConfigurationRefusal(knob="config_num_halos", value=n_halos,
+                                   reason="the mesh's halo tables (nCellsArray, nEdgesArray) are sized for fewer halos",
+                                   declaration=f"config_num_halos = {len(m['nEdgesArray']) - 2}")
+    edges_bcl_thick = int(m["nEdgesArray"][n_halos + 1])
+
+    def lv(pool: dict, name: str, level: int):
+        return pool[name] if level == 1 else pool[f"{name}@2"]
+
+    def state_at(level: int) -> dict:
+        return {name: lv(st, name, level) for name in ("layerThickness", "normalVelocity", "ssh")}
+
+    def tracers_at(level: int) -> dict:
+        return {"activeTracers": lv(tr, "activeTracers", level), "index_temperature": tr["index_temperature"],
+                "index_salinity": tr["index_salinity"]}
+
+    def diag(level: int, full: bool = True) -> None:
+        e3diag.diagnostic_solve(dt=dt, mesh=m, state=state_at(level), tracers=tracers_at(level), diagnostics=d,
+                                forcing=f, vertical_mesh=vm, configs=configs, full=full)
+
+    # the preparation
+    f["forcingTimeIncrement"][...] = 0
+    _launch("ocn_ss_prep_edges_e3sm", ne * nl, (
+        st["normalBaroclinicVelocity"], st["normalVelocity@2"], st["normalBaroclinicVelocity@2"],
+        st["normalVelocity"], st["normalBarotropicVelocity"], i32(ne), i32(nl)))
+    _launch("ocn_ss_prep_cells_e3sm", nc, (
+        st["ssh@2"], st["layerThickness@2"], tr["activeTracers@2"], st["ssh"], st["layerThickness"],
+        tr["activeTracers"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
+
+    n_ts = int(configs["config_n_ts_iter"])
+    n_bcl = [int(configs["config_n_bcl_iter_mid"])] * n_ts
+    n_bcl[0] = int(configs["config_n_bcl_iter_beg"])
+    n_bcl[n_ts - 1] = int(configs["config_n_bcl_iter_end"])
+    u_temp = cp.zeros((ne + 1) * nl, dtype=real)
+    bcl_thickness = cp.zeros(ne + 1, dtype=real)
+    for step in range(1, n_ts + 1):
+        level = min(step, 2)
+        # stage 1: the vertical transport, the momentum tendency, the baroclinic iterations
+        vert_transport_v842.vert_transport_velocity_top(
+            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
+            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=lv(st, "normalVelocity", level),
+            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+        tendency.tend_vel(mesh=m, state={"normalVelocity": lv(st, "normalVelocity", level),
+                                         "activeTracers": lv(tr, "activeTracers", level)},
+                          diagnostics=d, forcing=f, tend=td["normalVelocity"], configs=configs,
+                          index_temperature=int(tr["index_temperature"]), index_salinity=int(tr["index_salinity"]),
+                          launch=_launch)
+        ck("tendvel")
+        for _ in range(n_bcl[step - 1]):
+            _launch("ocn_ss_fuperp_e3sm", edges_owned * nl, (
+                st["normalVelocity@2"], st["normalBaroclinicVelocity@2"], m["weightsOnEdge"], m["fEdge"],
+                m["edgesOnEdge"], m["nEdgesOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned),
+                i32(nl), i32(me2)))
+            _launch("ocn_ss_bcl_e3sm", edges_owned, (
+                st["normalBaroclinicVelocity@2"], d["barotropicForcing"], u_temp, st["normalBaroclinicVelocity"],
+                td["normalVelocity"], st["normalVelocity@2"], st["ssh@2"], d["layerThicknessEdgeFlux"],
+                m["dcEdge"], m["cellsOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned),
+                i32(nl), split_fact, rdt, gravity))
+            bcl_thickness.fill(0)
+            _launch("ocn_ss_bcl_thickness_e3sm", edges_bcl_thick, (
+                bcl_thickness, d["layerThicknessEdgeFlux"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"],
+                i32(edges_bcl_thick), i32(nl)))
+        ck("stage1")
+        # stage 2: the barotropic velocity
+        _barotropic_stage(dt=dt, n_btr_subcycles=n_btr_subcycles, mesh=m, state=st, diagnostics=d, tend=td,
+                          configs=configs, bcl_thickness=bcl_thickness, gravity=gravity)
+        ck("stage2")
+        # stage 3
+        vert_transport_v842.vert_transport_velocity_top(
+            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
+            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=d["normalTransportVelocity"],
+            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+        tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
+        ck("tendthick")
+        tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
+                             tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs)
+        ck("tendtracer")
+        h_cur, h_new = st["layerThickness"], st["layerThickness@2"]
+        tr_cur, tr_new = tr["activeTracers"], tr["activeTracers@2"]
+        if step < n_ts:
+            _launch("ocn_ss_mid_cells_e3sm", nc, (
+                h_new, tr_new, h_cur, td["layerThickness"], tr_cur, tt["activeTracersTend"], m["minLevelCell"],
+                m["maxLevelCell"], i32(nc), i32(nl), i32(nt), i32(tr["activeGRP_start"]), i32(tr["activeGRP_end"]),
+                rdt))
+            _launch("ocn_ss_mid_edges_e3sm", ne * nl, (
+                st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
+                m["edgeMask"], i32(ne), i32(nl)))
+            diag(2, full=False)
+        else:
+            _launch("ocn_ss_final_thickness_e3sm", nc, (
+                h_new, h_cur, td["layerThickness"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), rdt))
+            _launch("ocn_ss_final_tracers_e3sm", nc, (
+                tr_new, tr_cur, tt["activeTracersTend"], h_cur, h_new, m["minLevelCell"], m["maxLevelCell"],
+                i32(nc), i32(nl), i32(nt), i32(tr["index_salinity"]), rdt))
+            _launch("ocn_ss_final_velocity_e3sm", ne * nl, (
+                st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
+                st["normalBaroclinicVelocity"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
+        ck("loopend")
+
+    diag(2)
+    ck("diagA")
+    vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, configs=configs,
+                       launch=_launch)
+    ck("vmix")
+    if configs.get("config_prescribe_velocity", False):
+        st["normalVelocity@2"][:ne] = st["normalVelocity"][:ne]
+    if configs.get("config_prescribe_thickness", False):
+        st["layerThickness@2"][:nc] = st["layerThickness"][:nc]
+    diag(2)
+    ck("diagB")
+    _surface_fields(mesh=m, state=st, diagnostics=d, forcing=f, configs=configs)
+    ck("avg")
+
+
+#: the coupler-mean options the lane does not carry, with the value it carries
+AVERAGE_NOT_CARRIED = {"config_remove_ais_river_runoff": False, "config_remove_ais_ice_runoff": False,
+                       "config_glc_thermal_forcing_coupling_mode": "off"}
+
+
+def _surface_fields(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, configs: dict) -> None:
+    """The step's end: the cell-centred velocity and SSH gradient
+    (``mpas_reconstruct_gpu``, halos included), the coupler's surface fields
+    at ``minLevelCell`` and ``ocn_time_average_coupled_accumulate`` (v8.4.2's
+    means and ``avgTotalFreshWaterTemperatureFlux``)."""
+    m, st, d, f = mesh, state, diagnostics, forcing
+    i32 = np.int32
+    nc, nl = int(m["nCells"]), int(m["nVertLevels"])
+    me = int(m["edgesOnCell"].shape[1])
+    sphere = i32(bool(configs.get("mesh:on_a_sphere", False)))
+    for u, names, levels in ((st["normalVelocity@2"], ("velocityX", "velocityY", "velocityZ", "velocityZonal",
+                                                        "velocityMeridional"), nl),
+                             (d["gradSSH"], ("gradSSHX", "gradSSHY", "gradSSHZ", "gradSSHZonal",
+                                             "gradSSHMeridional"), 1)):
+        v842._launch("r8", "ocn_ss_reconstruct_v842", nc * levels, (
+            *(d[n] for n in names), u, m["coeffs_reconstruct"], m["nEdgesOnCell"], m["edgesOnCell"], m["latCell"],
+            m["lonCell"], i32(nc), i32(levels), i32(me), sphere, i32(levels), i32(levels)))
+    _launch("ocn_ss_surface_e3sm", nc, (
+        d["surfaceVelocity"], d["SSHGradient"], d["velocityZonal"], d["velocityMeridional"], d["gradSSHZonal"],
+        d["gradSSHMeridional"], m["minLevelCell"], i32(nc), i32(nl), i32(d["index_surfaceVelocityZonal"]),
+        i32(d["index_surfaceVelocityMeridional"]), i32(d["index_SSHGradientZonal"]),
+        i32(d["index_SSHGradientMeridional"])))
+    n_forcing, n_acc = int(f["nCells"]), int(f["nAccumulatedCoupled"])
+    v842._launch("r8", "ocn_ss_time_average_v842", n_forcing, (
+        f["avgTracersSurfaceValue"], f["avgSSHGradient"], f["avgSurfaceVelocity"], d["tracersSurfaceValue"],
+        d["gradSSHZonal"], d["gradSSHMeridional"], d["surfaceVelocity"], i32(n_forcing),
+        i32(f["avgTracersSurfaceValue"].shape[1]), i32(f["index_avgTemperatureSurfaceValue"]),
+        i32(f["index_avgSSHGradientZonal"]), i32(f["index_avgSSHGradientMeridional"]), i32(n_acc),
+        np.float64(constants.OCEAN["T0_Kelvin"])))
+    _launch("ocn_ss_avg_fw_temperature_flux_e3sm", n_forcing, (
+        f["avgTotalFreshWaterTemperatureFlux"], f["totalFreshWaterTemperatureFlux"], i32(n_forcing), i32(n_acc)))
+    f["nAccumulatedCoupled"] = n_acc + 1
+
+
+def _halo(counts, i: int) -> int:
+    """``n*Halo(i)`` (ocn_mesh: owned count at i = 0)."""
+    return int(counts[i])
+
+
+def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dict, diagnostics: dict, tend: dict,
+                      configs: dict, bcl_thickness, gravity) -> None:
+    """Stage 2 of E3SM's ``ocn_time_integrator_split`` ('split_explicit'), in place."""
+    import cupy as cp
+    m, st, d = mesh, state, diagnostics
+    i32, real = np.int32, np.float64
+    nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
+    me, me2 = int(m["edgesOnCell"].shape[1]), int(m["edgesOnEdge"].shape[1])
+    cells, edges = m["nCellsArray"], m["nEdgesArray"]
+    nh = int(configs["config_num_halos"])
+    n_cor = int(configs["config_n_btr_cor_iter"])
+    needed = 1 + n_cor
+    decrement = nh % needed
+    gam1, gam2 = real(configs["config_btr_gam1_velWt1"]), real(configs["config_btr_gam2_SSHWt1"])
+    flux_type = e3diag.THICK_EDGE_FLUX[str(configs.get("config_thickness_flux_type", "centered")).strip()]
+    rdt = real(dt)
+    n_sub = n_btr_subcycles * int(configs["config_btr_subcycle_loop_factor"])
+    ssh_new = st["ssh@2"]
+    btr_new = st["normalBarotropicVelocity@2"]
+    forcing, flux = d["barotropicForcing"], d["barotropicThicknessFlux"]
+    ssh_sub = [st["sshSubcycle"], st["sshSubcycle@2"]]
+    u_sub = [st["normalBarotropicVelocitySubcycle"], st["normalBarotropicVelocitySubcycle@2"]]
+
+    if configs.get("config_filter_btr_mode", False):
+        forcing[:ne] = 0
+    ssh_sub[0][:nc] = st["ssh"][:nc]
+    u_sub[0][:ne] = st["normalBarotropicVelocity"][:ne]
+    btr_new[:ne] = st["normalBarotropicVelocity"][:ne]
+    flux[:ne] = 0
+    vel_temp = cp.zeros(ne + 1, dtype=real)
+    wct = cp.zeros(ne + 1, dtype=real)
+    delta = cp.zeros(nc, dtype=real)
+
+    def edges_at(counter: int) -> int:
+        return _halo(edges, 0) if counter <= 1 else _halo(edges, counter - 1)
+
+    def cells_at(counter: int) -> int:
+        return _halo(cells, 0) if counter <= 1 else _halo(cells, counter - 1)
+
+    def velocity(new, cur, u_perp, ssh_cur, ssh_nxt, weighted: int, n_edges: int) -> None:
+        _launch("ocn_btr_velocity_e3sm", n_edges, (
+            new, cur, u_perp, ssh_cur, ssh_nxt, forcing, m["edgeMask"], m["cellsOnEdge"], m["nEdgesOnEdge"],
+            m["edgesOnEdge"], m["weightsOnEdge"], m["fEdge"], m["dcEdge"], i32(n_edges), i32(nl), i32(me2), rdt,
+            i32(n_btr_subcycles), gravity, i32(weighted), gam2))
+
+    old, new = 0, 1
+    cell_counter = edge_counter = 0
+    for _ in range(n_sub):
+        if cell_counter < needed:
+            cell_counter = nh - decrement
+            edge_counter = nh + 1 - decrement
+        if gam1 > real(1.0e-12):
+            velocity(u_sub[new], u_sub[old], u_sub[old], ssh_sub[old], ssh_sub[old], 0, edges_at(edge_counter))
+        edge_counter -= 1
+        n_cells, n_edges = cells_at(cell_counter), edges_at(edge_counter)
+        _launch("ocn_btr_vel_temp_e3sm", ne, (vel_temp, u_sub[old], u_sub[new], gam1, i32(ne)))
+        _launch("ocn_btr_delta_ssh_e3sm", nc, (delta, ssh_sub[old], ssh_new, i32(nc)))
+        _launch("ocn_btr_wct_edge_e3sm", ne, (wct, vel_temp, delta, bcl_thickness, m["cellsOnEdge"],
+                                              m["maxLevelEdgeTop"], i32(ne), i32(flux_type)))
+        _launch("ocn_btr_ssh_e3sm", n_cells, (
+            ssh_sub[new], tend["ssh"], ssh_sub[old], vel_temp, wct, m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["maxLevelEdgeTop"], m["dvEdge"], m["areaCell"], i32(n_cells), i32(me), rdt,
+            i32(n_btr_subcycles)))
+        _launch("ocn_btr_flux_sum_e3sm", n_edges, (flux, vel_temp, wct, m["maxLevelEdgeTop"], i32(n_edges), i32(1)))
+        cell_counter -= 1
+        for _ in range(n_cor):
+            n_copy = _halo(edges, min(edge_counter, nh)) + 1
+            vel_temp[:n_copy] = u_sub[new][:n_copy]
+            velocity(u_sub[new], u_sub[old], vel_temp, ssh_sub[old], ssh_sub[new], 1, edges_at(edge_counter))
+            edge_counter -= 1
+            cell_counter -= 1
+        _launch("ocn_btr_accumulate_e3sm", _halo(edges, 0), (btr_new, u_sub[new], i32(_halo(edges, 0))))
+        old, new = new, old
+
+    owned = _halo(edges, 0)
+    _launch("ocn_btr_means_e3sm", owned, (flux, btr_new, i32(owned), i32(n_sub)))
+    n_transport = _halo(edges, nh - 1)
+    use_correction = real(1.0 if configs.get("config_vel_correction", True) else 0.0)
+    _launch("ocn_btr_transport_e3sm", n_transport, (
+        d["normalTransportVelocity"], d["layerThicknessEdgeFlux"], btr_new, st["normalBaroclinicVelocity@2"], flux,
+        st["layerThickness"], m["edgeMask"], m["cellsOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"],
+        i32(n_transport), i32(nl), i32(flux_type == 3), use_correction))
+
+
+def run_case(case: dict, physics_mode: str = "exact") -> dict:
+    """One step of an oracle case on the device, as ``run_split_step.F90``
+    drives E3SM: the starting state's diagnostics (time level 1), then the
+    step; every real and integer field back as a host array. ``physics_mode``
+    is the case's ``config_physics_mode`` ('exact' by default: the oracle is
+    held word for word in exact mode)."""
+    import cupy as cp
+    from woof.verify import e3sm_ocean_split_step_oracle as oracle
+    from woof.verify import mpas_ocean_stream as stream
+
+    configs = {**case["config"], "config_physics_mode": physics_mode}
+    check_config(configs)
+    dev = stream.on_device(oracle.FIELDS, case)
+    tendency.check_mesh(dev["mesh"])
+    st, tr = dev["state"], dev["tracers"]
+    e3diag.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"],
+                            state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
+                            tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
+                            diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
+                            configs=configs)
+    split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs)
+    return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.FIELDS
+            if kind in (stream.REAL, stream.INT) and dev[pool][name] is not None}

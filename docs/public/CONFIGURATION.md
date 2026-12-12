@@ -845,7 +845,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_del4_tensor_viscosity = 'corrected'`,
   `woof_land_ice_hj_transfer_velocity = 'friction_velocity'` and
   `woof_land_ice_hj99_advdiff = 'run'`; the E3SM v3.2.0 ocean lane's
-  `woof_e3sm_framework_constants = 'r8'`.
+  `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
+  'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -905,12 +906,20 @@ Registry does not declare and dereferences the null pointer. In exact mode
 `landIceSurfaceTemperature`. A non-positive interface salinity stops the
 run, as v8.4.2's `MPAS_LOG_CRIT` does.
 
-The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, its step not yet
-ported) carries `woof_e3sm_framework_constants`, `'r8'` in correct mode:
-the framework constants `gravity`, `pii`, `omega` and `rv` take their
-literals at double precision. E3SM's `mpas_constants.F` writes them without
-a kind suffix, so gfortran reads binary32 words and widens them (`gravity`
-is 9.806159973144531; `'e3sm'`, exact mode). v8.4.2 spells them `_RKIND`.
+The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
+split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,
+`'r8'` in correct mode: the framework constants `gravity`, `pii`, `omega`
+and `rv` take their literals at double precision. E3SM's `mpas_constants.F`
+writes them without a kind suffix, so gfortran reads binary32 words and
+widens them (`gravity` is 9.806159973144531; `'e3sm'`, exact mode). v8.4.2
+spells them `_RKIND`. `woof_e3sm_ri_unset_levels`, `'fill'` in correct
+mode: a level of `RiTopOfCell` no edge reaches (the top interface) keeps
+its fill value 100; E3SM divides it by the empty norm 1e-12 and writes 1e14
+(`'e3sm'`). `woof_e3sm_vmix_bottom_interface`, `'zero'` in correct mode:
+`ocn_vmix_coefs` zeroes the bottom interface (level `nVertLevels+1`) of
+`vertViscTopOfEdge` and `vertDiffTopOfCell` with the rest, as v8.4.2 does;
+E3SM's loops stop at `nVertLevels` and leave the previous value there
+(`'keep'`). Neither solve reads that level.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that

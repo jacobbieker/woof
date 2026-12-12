@@ -285,8 +285,10 @@ for precision in r4 r8; do
     ( cd init
       init_dir="${source_root}/src/core_ocean/mode_init"
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
+      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/stubs_stream.F90"
       for unit in mpas_ocn_init_vertical_grids mpas_ocn_init_cell_markers mpas_ocn_init_baroclinic_channel \
-                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow; do
+                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow mpas_ocn_init_internal_waves \
+                  mpas_ocn_init_sea_mount mpas_ocn_init_soma mpas_ocn_init_ziso; do
           "${fc[@]}" "${flags[@]}" -I.. "${init_dir}/${unit}.F"
       done
       { cat "${script_dir}/init_routines_cut_head.F90"
@@ -391,7 +393,7 @@ for precision in r4 r8; do
         "${fc[@]}" -o "${build_dir}/run_forward_cvmix_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o \
             eos/oracle_stream.o "${step_objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     fi
-    "${fc[@]}" -o "${build_dir}/run_init_${precision}" init/run_init.o init/oracle_stream.o init/mpas_ocn_init_*.o \
+    "${fc[@]}" -o "${build_dir}/run_init_${precision}" init/run_init.o init/oracle_stream.o init/stubs_stream.o init/mpas_ocn_init_*.o \
         init/ocn_init_routines_cut.o mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_gm_${precision}" gm/run_gm.o gm/oracle_stream.o gm/mpas_ocn_gm.o \

@@ -7,6 +7,46 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --tier auto`, the new default: the oracle tier (device binary64 with WRFDA's serial dot product,
+  the reference tier's words) on a CUDA device, the reference tier otherwise, with one stderr line naming the
+  choice and why (`var: --tier auto: reference (4D-Var's observation term has no device tier)`; Metal, the host
+  backend and no CUDA device likewise). On Metal the oracle tier's soft binary64 is slower than NumPy (GR-V3
+  radiance + VarBC case, 20 iterations: minimisation 6.5 s reference, 45.4 s oracle), so `auto` keeps the
+  reference tier there; on CUDA the same case's minimisation is 17.4 s reference, 10.5 s oracle. On pb's 9 Feb 2026 d01 case (98x98x256, SEVIRI + VarBC) the oracle tier's minimisation
+  is 28.5 s against the reference's 263 s with byte-identical log, increment and VARBC.out. The bundle's
+  recipe records the tier that ran. `--tier reference|oracle|production` are unchanged.
+  `tests/test_var_tier_auto.py` gates the words (log, `cvt`, `xa`, WRF fields, VarBC coefficients) on
+  GR-V3 (`WOOF_GRV3_DIR`) on CUDA and Metal.
+
+- `woof var` reference tier speed-up, same words: `vptox`/`vptox_adj`'s `reg_psi_t` balance and
+  `vvtovp_adj` run one array operation per level (each output word still sums its terms in WRFDA's
+  order, in place over contiguous coefficient slices), and `LambertWRFDA.llxy` computes its two
+  true-latitude factors once per projection and sin/cos of one argument from one correctly rounded
+  series (`crmath.sin_cos`). 9 Feb 2026 d01 (98x98x256, 355 obs with SEVIRI and VarBC) on a loaded pb:
+  minimisation 446 s to 263 s; the CG log, increment file and VARBC.out are byte-identical. Witness
+  tests keep the old loops (`tests/test_var_reference_loops.py`).
+- WOOF-RDA contract guard (plan item I2): `tests/test_rda_contract.py` scans every file of `recast-woof-rda/woof_rda`
+  for the `woof.*` names it imports and calls (private ones included: `_BufToken`, `_DiskSnap`,
+  `_FWD_BRANCH_OUT_INDICES`, `NOOP_KERNELS`, `canonical_kernel`), resolves each on the live `woof`, binds every call
+  site against `inspect.signature`, checks the shape RDA reads of the private names, runs RDA's own
+  `verify_pinned_hexcore` (the strided-RK kernels of `require_hex076_strided_rk`) and imports every `woof_rda`
+  module where cupy allows. It runs without cupy or a card, and on pb. Added to the `test-rda*` tasks. Finding:
+  `LINEAR_NO_PRIMAL_KERNELS` and `_gather_kernels` do not exist in `woof.hex.ad.compiled.engine` (nor upstream 1.2.4);
+  RDA imports them under `try/except ImportError`, so it runs on fallbacks (empty set, no gather table). The guard pins
+  them absent and fails the day one appears.
+- WOOF-RDA packaging on the fork (plan item I1, no engine code). New pixi feature `rda` installs
+  `recast-woof-rda/` editable from the checkout (source only, user decision D10: the fork builds and publishes no
+  RDA wheel; `recast-woof-rda/woof_rda/VERSION` and its `recast-woof==` pin stay equal to the root version, held by
+  `tests/test_rda_packaging.py`). Environments `rda` (default's GPU stack + RDA) and `rda-cpu` (cpu + RDA); conda-forge
+  `eccodes` supplies the library the PyPI binding cannot carry on free-threaded builds. Tasks: `pixi run -e rda-cpu
+  test-rda-host` (`CUDA_VISIBLE_DEVICES= WOOF_BACKEND=host`, no card) and `pixi run -e rda test-rda`, over
+  `recast-woof-rda/tests` and `tests/test_rda_door.py`. `test_sigterm_mid_cycle_cleanup` now runs its child from the
+  temp dir (`python -m woof.hex.cli` puts the cwd first on `sys.path`, so from the repo root the child was the real
+  `woof`, not the test's stand-in). The upstream `publish-rda.yml` is kept unchanged and inert on the fork: a published release
+  starts it, but it proceeds only for a `vX.Y.Z` tag (fork releases are `metal-v*`, which stop at its tag check)
+  and its PyPI trusted-publisher binding is `recastsystems/woof/publish-rda.yml`, so no upload from this repository
+  is accepted; the fork publishes nothing to PyPI from Actions. CI lanes for these tasks
+  are a separate CI PR.
 - A nest born late from its parent (`start_from = "parent"`) no longer forces its parent off `[tiles]`:
   `refuse_streamed_parent_birth` refuses only a streamed child, and the birth copies a streamed parent's host
   store onto its resident state before the interpolation (a resume's second birth skips the copy; it needs only
@@ -17,6 +57,19 @@ releases and is kept as upstream wrote it.
   or profile files and said nothing. A station a domain does not contain is now named in a warning (and a
   domain with none says it writes no tslist files). New contracts in `tools/tslist_bridge/tests/contracts.rs`
   and `tests/test_tslist_stations_written.py` (root and a 3:1 nest, all eight files).
+- E3SM v3.2.0 MPAS-Ocean split-explicit step on the device (plan item E0b).
+  `woof.hex.mpas_ocean_e3sm.split_step` runs `ocn_time_integrator_split` ('split_explicit') with E3SM's
+  divergences from v8.4.2: min/max-level loop bounds and `ocn_mesh` halo counts, the three edge thicknesses,
+  stage 1's vertical transport before the momentum tendency, the mid-step partial diagnostics, E3SM's
+  tendencies (`mpas_constants` gravity, `rho_sw`, zeroing over the owned-plus-halo rows only, the wetting
+  factor, the runoff and removed fluxes always zeroed), E3SM's monotone tracer advection, the implicit
+  vertical mixing on the mean and drag edge thicknesses, and the coupler means with
+  `avgTotalFreshWaterTemperatureFlux`. Word-exact in exact mode against the oracle on all 257 fields.
+  New corrections: `woof_e3sm_ri_unset_levels` (`'fill'`: a `RiTopOfCell` level no edge reaches keeps 100;
+  E3SM writes 100/1e-12) and `woof_e3sm_vmix_bottom_interface` (`'zero'`: the coefficients' bottom
+  interface is zeroed; E3SM leaves the previous value). The oracle's stream now carries MPAS-sized halo
+  tables (the first fixture's edge table was one short, so E3SM read `nEdgesHalo(4)` out of bounds); the
+  fixture is regenerated. What the lane does not carry is refused by name.
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
@@ -150,6 +203,21 @@ releases and is kept as upstream wrote it.
   integrators still refuse `config_use_debugTracers`. The monthly forcing readers are the caller's.
   The oracle build compiles the five tracer-group modules and the variable short-wave module (cut)
   verbatim in place of their stand-ins; the existing fixtures are unchanged.
+- MPAS-Ocean init mode, second part (plan item P1b). `woof/hex/mpas_ocean/init_v842.py` now also
+  runs `config_init_configuration` 'internal_waves' (z-level and isopycnal), 'sea_mount' (sigma and
+  z-level; linear and exponential stratification), 'soma' (spherical: bathymetry, the T/S profile
+  on `config_eos_linear_alpha`, the surface restoring, the wind stress, 2 omega sin(lat)) and
+  'ziso' (flat or sloping bathymetry, both wind stress forms, both restoring sponges, the frazil
+  test, `config_write_cull_cell_mask`). Word-exact at RKIND 4 and 8 on CUDA, Metal and host against
+  the four modules compiled verbatim (`run_init.F90`, `tests/test_mpas_ocean_init_parity.py`); at
+  RKIND 8 internal_waves', soma's and ziso's binary64 `sin`/`cos` are glibc's under the LGPL opt-in
+  in exact mode and correctly rounded in correct mode. Refused by name: the planar cases on a sphere
+  and soma on a plane, a layer or stratification type v8.4.2 leaves unset, `config_soma_vert_levels`
+  / `config_ziso_vert_levels` other than nVertLevels (v8.4.2 overwrites the dimension), the
+  1dCVTgenerator grid for the cases (they pass no config pool), ziso's debug tracers without the
+  group. A soma or ziso column shallower than the first level keeps its depth (v8.4.2 reads
+  `refBottomDepth(0)`). The rx1 constraint and the Haney number are plan P1c. The init oracle gains
+  an empty `mpas_stream_manager` (`stubs_stream.F90`, not linked into the E3SM oracle); the init fixture is regenerated (the cases carry the new fields).
 - MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
   runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
   'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:

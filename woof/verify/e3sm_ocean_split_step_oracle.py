@@ -395,7 +395,12 @@ def package_active(packages: str | None, config: dict) -> bool:
     return False
 
 
-FIELDS = _v842.FIELDS + E3SM_FIELDS + tuple(row[:4] for row in E3SM_PACKAGED)
+#: MPAS's halo tables at config_num_halos = 3: nHalos+1 cell counts, nHalos+2
+#: edge and vertex counts (the v8.4.2 table's four entries each are one short)
+HALOS = 3
+_HALO_TABLES = {"nCellsArray": (HALOS + 1,), "nEdgesArray": (HALOS + 2,), "nVerticesArray": (HALOS + 2,)}
+FIELDS = (tuple((p, n, k, _HALO_TABLES.get(n, s) if k == DIMS else s) for p, n, k, s in _v842.FIELDS)
+          + E3SM_FIELDS + tuple(row[:4] for row in E3SM_PACKAGED))
 
 
 def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
@@ -442,6 +447,15 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     _claim_kites(m, rs)
     # v8.4.2's columns all start at the top level
     m["minLevelCell"] = np.ones(nc + 1, np.int32)
+    # MPAS's block creator gives edges and vertices one halo layer more than
+    # cells (nEdgesArray(nHalos+2)); E3SM's split step reads
+    # nEdgesHalo(config_num_halos+1), past the end of a nHalos+1 table
+    nh = int(config["config_num_halos"])
+    if nh != HALOS:
+        raise ValueError(f"the stream's halo tables are sized for config_num_halos = {HALOS}, not {nh}")
+    m["nCellsArray"] = np.full(nh + 1, nc, np.int32)
+    m["nEdgesArray"] = np.full(nh + 2, ne, np.int32)
+    m["nVerticesArray"] = np.full(nh + 2, nv, np.int32)
     e3mesh.mesh_create(m, vm, config, nl)
     kite = m["kiteIndexOnCell"]
     for c in range(nc):
