@@ -239,6 +239,20 @@ STAGE4 = FrontDoor(
         "precipitation_accumulation\tmm"),
 )
 
+#: The table-driven precipitation decoder (MRMS Pass2 GRIB, IMERG, the CPC
+#: gauge grids and the CMORPH CDR, ``woof.obs.cmorph``).  It is not in
+#: :data:`FRONT_DOORS` (that needs a ``woof obs`` instrument subcommand).
+PRECIP = FrontDoor(
+    name="rw_precip",
+    env_var="WOOF_RW_PRECIP",
+    subject="the precipitation decoder",
+    abi_marker=(
+        "gpuwm-obs.precipitation.v1\tgpuwm-obs.obs-grid.v1\t"
+        "precipitation_accumulation\tmm\taccumulation_start\tvalid_time\t"
+        "geometry_sha256\tgpuwm-obs.precipitation-fetch.v1\t"
+        "last_included_tick\tmm/day"),
+)
+
 #: The ASOS/METAR surface front door.
 ASOS = FrontDoor(
     name="rw_asos",
@@ -486,14 +500,14 @@ def door_by_binary(name: str) -> FrontDoor:
     a stream nobody can decode should say so rather than raise a bare KeyError.
     """
 
-    for door in (*FRONT_DOORS.values(), *STREAM_DOORS.values(), PREPBUFR):
+    for door in (*FRONT_DOORS.values(), *STREAM_DOORS.values(), PREPBUFR, PRECIP):
         if door.name == name:
             return door
-    known = ", ".join(sorted(d.name for d in (*FRONT_DOORS.values(), *STREAM_DOORS.values(), PREPBUFR)))
+    known = ", ".join(sorted(d.name for d in (*FRONT_DOORS.values(), *STREAM_DOORS.values(), PREPBUFR, PRECIP)))
     raise KeyError(f"{name} is not an observation front door on this install; the doors are: {known}")
 
 
 __all__ = ["AIRNOW", "AMV", "ASOS", "CARGO_BUILD_HINT", "FRONT_DOORS", "GNSSRO", "GOES", "IGRA2",  # noqa: F822 -- module __getattr__
-           "MADIS", "MRMS", "NDBC", "ODIM", "OPERA", "PREPBUFR", "RADAR_FEEDS", "STAGE4",
+           "MADIS", "MRMS", "NDBC", "ODIM", "OPERA", "PRECIP", "PREPBUFR", "RADAR_FEEDS", "STAGE4",
            "STREAM_DOORS", "WIS2",
            "FrontDoor", "crate_dir", "door_by_binary"]

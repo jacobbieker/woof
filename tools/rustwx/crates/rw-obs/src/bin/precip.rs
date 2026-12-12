@@ -3,8 +3,8 @@ use rw_obs::{err, precipitation as p, precipitation_hdf as h};
 use std::error::Error;
 use std::path::PathBuf;
 
-const ABI: &str="gpuwm-obs.precipitation.v1\tgpuwm-obs.obs-grid.v1\tprecipitation_accumulation\tmm\taccumulation_start\tvalid_time\tgeometry_sha256";
-const USAGE: &str="rw_precip decode --file FILE --product NAME --geometry GEO.obspack --out FIELD.obspack [--bbox W,S,E,N] [--valid-time TIME]\nrw_precip decode-hdf --file FILE --product NAME --geometry GEO.obspack --out FIELD.obspack [--bbox W,S,E,N] [--valid-time TIME]\nrw_precip inspect-hdf --file FILE --product NAME\nrw_precip accumulate --input FIELD.obspack [--input ...] --start TIME --end TIME --out TOTAL.obspack\nrw_precip verify --file FIELD.obspack\nrw_precip --abi\n";
+const ABI: &str="gpuwm-obs.precipitation.v1\tgpuwm-obs.obs-grid.v1\tprecipitation_accumulation\tmm\taccumulation_start\tvalid_time\tgeometry_sha256\tgpuwm-obs.precipitation-fetch.v1\tlast_included_tick\tmm/day";
+const USAGE: &str="rw_precip decode --file FILE --product NAME --geometry GEO.obspack --out FIELD.obspack [--bbox W,S,E,N] [--valid-time TIME]\nrw_precip decode-hdf --file FILE --product NAME --geometry GEO.obspack --out FIELD.obspack [--bbox W,S,E,N] [--valid-time TIME]\nrw_precip inspect-hdf --file FILE --product NAME\nrw_precip fetch --product NAME --start TIME --end TIME --cache DIR [--archive URL]\nrw_precip accumulate --input FIELD.obspack [--input ...] --start TIME --end TIME --out TOTAL.obspack\nrw_precip verify --file FIELD.obspack\nrw_precip --abi\n";
 pub static GPUWM_BRIDGE_SOURCE_REV_STAMP: &str =
     concat!("GPUWM_BRIDGE_SOURCE_REV=", env!("GPUWM_BRIDGE_SOURCE_REV"));
 
@@ -17,6 +17,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     if command == "--abi" {
         println!("{ABI}");
+        return Ok(());
+    }
+    if command == "--version" {
+        println!("rw_precip {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if command == "--help" {
@@ -50,6 +54,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             "--start",
             "--end",
             "--valid-time",
+            "--cache",
+            "--archive",
         ]
         .contains(&flag.as_str())
         {
@@ -72,6 +78,17 @@ fn run() -> Result<(), Box<dyn Error>> {
                 &h::product(required("--product")?)?
             )?)?
         );
+        return Ok(());
+    }
+    if command == "fetch" {
+        let record = h::fetch(
+            &h::product(required("--product")?)?,
+            p::instant(required("--start")?)?,
+            p::instant(required("--end")?)?,
+            &PathBuf::from(required("--cache")?),
+            options.get("--archive").map(String::as_str),
+        )?;
+        println!("{}", serde_json::to_string_pretty(&record)?);
         return Ok(());
     }
     let result = match command.as_str() {
