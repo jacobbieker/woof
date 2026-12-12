@@ -1872,6 +1872,14 @@ class RunConfig:
     #: "edgar_solar": UTC + lon/15 h (mean solar time); "none": the annual
     #: mean, constant in time, as every run before the key.
     inventory_temporal_profiles: str = _config_field(default="edgar", kw_only=True)
+    #: Not a WRF key: how fire_emission_mode trailing_24h_dcycle spreads a
+    #: fire's daily emission (and the plume's FRP) over the hours of the day.
+    #: "solar" (default): the fixed local-solar curve
+    #: (woof.core.chem_fire.diurnal_factor); "geo_frp": each fire's hourly
+    #: shape from geostationary fire radiative power over the same 24 h
+    #: (woof/chem_geo_frp.py), the daily total kept, the solar curve where
+    #: no geostationary profile qualifies.
+    fire_diurnal_profile: str = _config_field(default="solar", kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -6933,7 +6941,7 @@ CHEM_RUN_FIELDS = (
     "mynn_chem_vertmx", "fire_emission_mode", "plume_fire_properties",
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
-    "inventory_temporal_profiles")
+    "inventory_temporal_profiles", "fire_diurnal_profile")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -8886,6 +8894,19 @@ def validate_chem_config(cfg) -> None:
             "(the in-cloud SO2 -> sulfate the threshold gates), and this "
             "selection has no aerosol.sorgam rows, so the key would change "
             "nothing.  Leave it at 0.")
+    from woof.chem_geo_frp import PROFILE_CHOICES as FIRE_PROFILE_CHOICES
+    fire_profile = getattr(cfg, "fire_diurnal_profile", "solar")
+    if fire_profile not in FIRE_PROFILE_CHOICES:
+        raise ConfigurationRefused(
+            f"fire_diurnal_profile must be one of {FIRE_PROFILE_CHOICES} (the "
+            "local-solar curve, or geostationary hourly FRP), got "
+            f"{fire_profile!r}.")
+    if fire_profile != "solar" and cfg.fire_emission_mode != "trailing_24h_dcycle":
+        raise ConfigurationRefused(
+            f"fire_diurnal_profile={fire_profile!r} shapes the "
+            "trailing_24h_dcycle fire timing only; fire_emission_mode="
+            f"{cfg.fire_emission_mode!r} has its own hourly clock, so the key "
+            "would change nothing.  Leave it at 'solar'.")
     from woof.chem_temporal_profiles import PROFILE_CHOICES
     profiles = getattr(cfg, "inventory_temporal_profiles", "edgar")
     if profiles not in PROFILE_CHOICES:

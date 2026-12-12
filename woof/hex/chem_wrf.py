@@ -79,7 +79,7 @@ INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_ono
             "plumerisefire_frq", "spacewx_epp_opt")
 FLOAT_KEYS = ("chemdt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune")
 #: WOOF's fire keys (woof.config.RunConfig), strings.
-STR_KEYS = ("fire_emission_mode", "plume_fire_properties", "spacewx_epp_source")
+STR_KEYS = ("fire_emission_mode", "plume_fire_properties", "spacewx_epp_source", "fire_diurnal_profile")
 #: WOOF's solar-proton NOx/HOx source (woof.spacewx.epp_chem) in the RADM2 rows: set here, beside the rows it
 #: feeds, since the column physics' config is judged before the chemistry joins it.  The polar caps come from
 #: the cells' own latitude and longitude (set_geography), whatever the radiation.
