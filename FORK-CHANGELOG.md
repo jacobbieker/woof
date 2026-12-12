@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` oracle tier: WRFDA's serial dot product (`wrfda-serial`) forms its products on the device and adds
+  them on the host in index order (`np.add.accumulate` into a reused page-locked buffer) instead of with one
+  device thread; a dependent chain of binary64 adds is latency-bound, and a CPU core runs it about 6x faster
+  even with the copy (12.3 M values on pb: 630 ms to 101 ms, same word). 9 Feb 2026 d01 with SEVIRI, oracle
+  tier on pb: minimisation 18.3 s to 7.6 s, `woof var` 37.1 s to 27.7 s; increment file, VARBC.out and log
+  byte-identical. `WOOF_VAR_SERIAL_DOT=device` keeps the kernel. `docs/var.md`.
+
 - Internal: `woof.ad.gfs_v17.check` computes the finite-difference rounding allowance
   (`max(64 eps |y|, 2 x measured rounding) / h`) in one helper, `_allow`, at four of its five sites (the fifth,
   Richardson's `(q2 x allowance) / h`, keeps its own order). No gate result changes.

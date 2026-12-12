@@ -1074,8 +1074,13 @@ the whole tutorial run.
   `H'` under 1 ms, `H'^T` about 4 ms. The re-orthonormalisation's dot
   products stay on the device, so an iteration waits on the host three
   times rather than once per stored gradient.
-- The `oracle` tier keeps `da_dot`'s serial order: a block forms the
-  products and one thread adds them. Its time is recorded, not gated.
+- The `oracle` tier keeps `da_dot`'s serial order: the device forms the
+  products and the host adds them in index order (a dependent chain of
+  binary64 adds runs far faster on a CPU core than on one GPU thread: 12.3 M
+  values in about 0.1 s against 0.63 s on pb's A6000).
+  `WOOF_VAR_SERIAL_DOT=device` adds them with one device thread
+  (`var_dot_serial`); the words are the same. Its time is recorded, not
+  gated.
 
 ## Single-observation tests
 
