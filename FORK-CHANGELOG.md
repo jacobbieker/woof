@@ -26,6 +26,14 @@ releases and is kept as upstream wrote it.
   E3SM's unsuffixed framework literals (gravity, pi, omega, rv) are binary32 words widened to r8 (`'e3sm'`, exact
   mode); correct mode reads them at double precision (`'r8'`). The shared `tools/mpas_ocean_oracle/stubs.F90`
   gains E3SM's pool and timekeeping entry points; every non-CVMix v8.4.2 ocean fixture regenerates byte for byte.
+- CMORPH CDR precipitation loader (`woof.obs.cmorph`): three rows of the `rw_precip` HDF table
+  (8 km/30 min, 0.25 deg hourly, 0.25 deg daily), `rw_precip fetch` from the public
+  `noaa-cdr-precip-cmorph-pds` bucket into a cache with SHA-256 receipts, per-period decode and
+  accumulation into `gpuwm-obs.obs-grid.v1` packs, a `PrecipitationSource` for scoring and a remap to a
+  model grid. The HDF decoder gains closed time bounds (`time_bounds_last_included_tick_seconds`) and
+  `mm/day` rates; IMERG and CPC rows decode unchanged. `rw_precip` gains `--version`, and its `--abi`
+  line grows accordingly. Tests: synthetic files in the CDR layout, and a live smoke
+  (`WOOF_NETWORK_TESTS=1`) that matches netCDF4 exactly.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
