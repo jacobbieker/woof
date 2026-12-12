@@ -1987,7 +1987,10 @@ Notes on the 1.1.7 sync:
   `--scratch`, so a regional run in a fresh work dir no longer recompiles
   in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
   byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
-  cache).
+  cache). A CUDA process reads a decompressed copy of each `.xz` kernel
+  pack kept under `<kernel cache root>/pack-plain` instead of decompressing
+  it again (pack load 5.7 s to 1.8 s per process on pb;
+  `WOOF_PACK_PLAIN_CACHE=0` turns it off).
   Hex regional scalar transport reads each edge's advection stencil once
   per (edge, level chunk) and walks the tracers
   (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and

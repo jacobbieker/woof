@@ -10,6 +10,11 @@ releases and is kept as upstream wrote it.
 - Internal: `woof.ad.gfs_v17.check` computes the finite-difference rounding allowance
   (`max(64 eps |y|, 2 x measured rounding) / h`) in one helper, `_allow`, at four of its five sites (the fifth,
   Richardson's `(q2 x allowance) / h`, keeps its own order). No gate result changes.
+- CUDA process start: `woof.kernel_pack` keeps a decompressed copy of each `.xz` kernel pack under
+  `WOOF_KERNEL_CACHE/pack-plain/` (keyed by path, size and mtime; newest 8 kept, ~250 MB for the CUDA 13 packs)
+  and reads it instead of decompressing again. Loading the prebuilt kernel packs went from 5.7 s to 1.8 s per
+  process on pb (every `woof` CUDA process, e.g. each `woof var` of a cycle). Entry digests are still checked on
+  every read; `WOOF_PACK_PLAIN_CACHE=0` turns the copies off. `docs/kernel_packs.md`.
 
 - `woof var` radiances: `radiance.locate` places a scene's pixels with `LambertWRFDA.llxy_array`, WRFDA's
   `llxy` over arrays with the same binary64 operations, its `tan`, `**` and `sin`/`cos` from the new
