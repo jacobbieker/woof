@@ -165,6 +165,35 @@ class RadianceObs:
     def n(self) -> int:
         return int(self.bt.shape[0])
 
+    def with_channels(self, channels) -> "RadianceObs":
+        """This record on the channel layout ``channels`` (a superset of its own, any order).
+
+        A channel the record lacks has ``bt = NaN`` (rejected by QC as missing), ``qc = -1`` and a NaN
+        ``error`` (the settings' error applies); the others keep their values, moved to their place.
+        """
+        channels = np.asarray(channels, dtype=np.int64).ravel()
+        if len(set(channels.tolist())) != channels.size:
+            raise ValueError(f"{self.sensor}: channel layout {channels.tolist()} repeats a channel")
+        missing = sorted(set(self.channels.tolist()) - set(channels.tolist()))
+        if missing:
+            raise ValueError(f"{self.sensor}: channel layout {channels.tolist()} lacks the record's "
+                             f"channels {missing}")
+        where = {int(c): i for i, c in enumerate(channels)}
+        cols = np.array([where[int(c)] for c in self.channels], dtype=np.int64)
+
+        def widen(a, fill):
+            out = np.full((self.n, channels.size), fill, dtype=a.dtype)
+            out[:, cols] = a
+            return out
+
+        return RadianceObs(
+            sensor=self.sensor, channels=channels, time=self.time, provenance=dict(self.provenance),
+            bt=widen(self.bt, np.nan), lat=self.lat, lon=self.lon, sensor_zenith=self.sensor_zenith,
+            sensor_azimuth=self.sensor_azimuth, sensor_scan=self.sensor_scan, solar_zenith=self.solar_zenith,
+            solar_azimuth=self.solar_azimuth, scanpos=self.scanpos,
+            qc=None if self.qc is None else widen(self.qc, -1),
+            error=None if self.error is None else widen(self.error, np.nan))
+
     def subset(self, index) -> "RadianceObs":
         index = np.asarray(index)
         pick = {k: getattr(self, k)[index] for k in ("bt", "lat", "lon", "sensor_zenith", "sensor_azimuth",
@@ -173,6 +202,28 @@ class RadianceObs:
             pick[k] = None if getattr(self, k) is None else getattr(self, k)[index]
         return RadianceObs(sensor=self.sensor, channels=self.channels, time=self.time,
                            provenance=dict(self.provenance), **pick)
+
+
+def common_channel_layout(records: Sequence[RadianceObs]) -> list[RadianceObs]:
+    """The records with one channel layout per sensor, as VarBC (one set of coefficients per instrument) needs.
+
+    Two scenes of one sensor can carry different bands (``from_imager_scene`` drops a band a scene lacks).
+    Where a sensor's records differ, each is widened to the sorted union of their channels
+    (:meth:`RadianceObs.with_channels`: the channels a record lacks are missing there and QC rejects them).
+    Records that already agree, and sensors with one layout, are returned as they are, so the exact path is
+    untouched.
+    """
+    records = list(records)
+    union: dict = {}
+    for rec in records:
+        union.setdefault(rec.sensor, []).append(rec.channels)
+    layout = {}
+    for sensor, layouts in union.items():
+        if any(not np.array_equal(layouts[0], c) for c in layouts[1:]):
+            layout[sensor] = np.array(sorted({int(c) for ch in layouts for c in ch}), dtype=np.int64)
+    return [rec.with_channels(layout[rec.sensor])
+            if rec.sensor in layout and not np.array_equal(rec.channels, layout[rec.sensor]) else rec
+            for rec in records]
 
 
 def from_imager_scene(scene, bands: Sequence[int] = (6200, 6900, 7330, 11200), *, bbox=None) -> list[RadianceObs]:
@@ -996,6 +1047,7 @@ def radiance_term(obs: Sequence[RadianceObs], xb: dict, surface: Mapping, proj, 
     counts per sensor.  FGAT and 4D-Var use :func:`radiance_term_slots`.
     """
     settings = settings or RadianceQC()
+    obs = common_channel_layout(obs)
     shape = tuple(int(s) for s in np.shape(xb["t"]))
     batches, report = [], {"settings": _settings_report(settings), "sensors": {},
                            "omitted": ["surface-pressure Jacobian (not in woof's CRTM shim)"]}
@@ -1106,6 +1158,9 @@ def radiance_term_slots(slot_obs: Sequence[Sequence[RadianceObs]], xbs: Sequence
         raise ValueError(f"{len(slot_obs)} slots of radiances, {len(xbs)} backgrounds, {len(surfaces)} surfaces")
     if varbc is not None and bias is not None:
         raise ValueError("give varbc or bias, not both")
+    flat = common_channel_layout([r for recs in slot_obs for r in recs])
+    it = iter(flat)
+    slot_obs = [[next(it) for _ in recs] for recs in slot_obs]      # one layout per sensor over all slots
     shape = tuple(int(s) for s in np.shape(xbs[0]["t"]))
     batches = []
     report = {"settings": _settings_report(settings), "slots": [],
