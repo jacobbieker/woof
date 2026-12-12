@@ -432,11 +432,59 @@ within about 0.07 m/s and 0.04 K, but near-ground w and theta variance grow by
 this is not advective truncation. dt 0.125 with 12 sound steps matches
 dt 0.125 with 8, so the sound step is not the cause either: the bias grows
 with the large step dt itself and is already 55% in near-ground w variance
-at dt 0.1 (the FQ17 setting). The likely causes are the explicit vertical
-diffusion and the surface/obstacle fluxes on the 2-4 m bottom layers, which
-are applied once per large step. That was not isolated here; it is the
-next thing to study before any dt above 0.075 s is used for flux or
-variance work.
+at dt 0.1 (the FQ17 setting). The cause is the sixth-order filter's
+per-step definition; see "dt bias: root cause" below.
+
+### dt bias: root cause (2026-12-11)
+
+WRF's sixth-order filter (`diff_6th_opt = 2`, `diff_6th_factor = 0.06` in
+this suite) removes the fraction `diff_6th_factor` of the 2dx mode every
+large step: `diff_6th_coef = diff_6th_factor*0.015625/(2*dt)`
+(module_big_step_utilities_em.F), applied as a tendency over `dt`. Its
+damping per second therefore goes as `1/dt`. Doubling dt halves the
+near-grid-scale damping, and the near-ground eddies, shed at the building
+edges, are exactly the scales it damps.
+
+The probe: urban suite, 32x32x124, Kessler, no radiation, a 420 s run with
+statistics over 180-420 s every 3 s (81 samples), host backend on pb. It
+reports fluid-cell variances averaged over the lowest 10 levels (below
+24 m) and the lowest 40 levels (below 235 m), as a change against dt
+0.075 s / 6 sound steps:
+
+| run | ww, 10 | ww, 40 | tt, 10 | tt, 40 | uu, 10 | w't', 10 |
+|---|---|---|---|---|---|---|
+| dt 0.075, seed 777 (noise floor) | +5% | -5% | +8% | +8% | +4% | +10% |
+| dt 0.15, s10, smdiv 0.2 | **+128%** | +17% | **+33%** | +32% | +15% | +114% |
+| same, `diff_6th_factor` 0.1164 (= 1-0.94^2, the 0.075 s rate per second) | +8% | +1% | -1% | -1% | 0% | +9% |
+| same, `mix_upper_bound` 0.2 | +128% | +17% | +33% | +32% | +15% | +114% |
+| no buildings: dt 0.15 vs dt 0.075 | +22% | -2% | +60% | +59% | +12% | +56% |
+
+Matching the filter's rate per second removes the whole bias: every
+statistic falls back inside the seed noise floor. The Smagorinsky/TKE
+upper bound (`mix_upper_bound*dx^2/dt`) never binds here, since halving
+it changes nothing to the last digit. The sound step was already ruled out
+(s8 = s12). The bias also appears without buildings, so the obstacle
+penalisation (`a/dt`) is not its source. The buildings make it larger in
+w, because they feed the 2dx scales the filter damps.
+
+Fix: correct-mode finding FQ20, `diff_6th_rate_per_second` (on by default,
+off in exact mode). It composes `diff_6th_factor` over WRF's step
+guideline, 6 s per km of grid spacing (0.06 s at 10 m), so the damping
+per second no longer depends on dt. At 10 m the factor is then 0.0745 per
+step at dt 0.075 s and 0.143 at dt 0.15 s. Exact mode keeps WRF's
+per-step 0.06.
+
+The same probe with FQ20 on (the default):
+
+| run | ww, 10 | ww, 40 | tt, 10 | tt, 40 | uu, 10 | w't', 10 |
+|---|---|---|---|---|---|---|
+| dt 0.15 vs dt 0.075, both FQ20 | +9% | +3% | 0% | 0% | 0% | +12% |
+| dt 0.075 FQ20 vs dt 0.075 WRF | -24% | -7% | -11% | -11% | -5% | -27% |
+
+The dt bias is gone (at the noise floor). At 0.075 s the corrected filter
+is stronger than WRF's (0.0745 against 0.06 per step), because 0.075 s is
+above the 0.06 s guideline at 10 m. Near-ground variance falls by up to a
+quarter against the WRF-arithmetic campaign baseline, at every dt.
 
 ### Long runs
 
@@ -645,11 +693,12 @@ not worth its accuracy campaign; use the cheaper scheme instead.
    (see the correction under Baseline). Launch-overhead work and metric
    caching do not help this tree.
 2. The largest wins are in dt and domain depth, not in kernels. But dt
-   above the campaign's 0.075 s is a **stability** gain that costs
-   **accuracy** in the near-ground turbulence statistics (see "Accuracy of
-   the dt levers": +50-125% near-ground w variance at dt 0.125-0.15). Treat
-   it as a speed/fidelity choice. Validate it against a dt 0.075 run of the
-   same case before relying on near-ground variances or fluxes.
+   above the campaign's 0.075 s cost **accuracy** in WRF's arithmetic: +50-125%
+   near-ground w variance at dt 0.125-0.15 ("Accuracy of the dt levers").
+   The cause is the sixth-order filter's per-step definition ("dt bias: root
+   cause"). Correct mode's FQ20 (`diff_6th_rate_per_second`, the default)
+   removes that bias. In exact mode, or with FQ20 skipped, treat a larger
+   dt as a speed/fidelity choice and validate it against a dt 0.075 run.
 3. Urban LES configuration for a 10 m leaf when speed matters more than
    near-ground variance fidelity (all WRF namelist values; none is a default
    change):

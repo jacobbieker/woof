@@ -1376,8 +1376,8 @@ Notes on the 1.1.7 sync:
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
     `pd_adv_west_courant`, `eps_deng_w_factor`,
-    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent` and
-    `rrtm_lw_cold_cloud_ice` (WRF route);
+    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
+    `rrtm_lw_cold_cloud_ice` and `diff_6th_rate_per_second` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1520,6 +1520,17 @@ Notes on the 1.1.7 sync:
     shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
     Before this, woof radiated that cold cloud as liquid in both
     radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
+  - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
+    WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
+    2dx mode every step, so its damping per second goes as `1/dt` and the
+    solution does not converge as the step shrinks. On a 10 m urban LES,
+    doubling `dt` from 0.075 s to 0.15 s doubled the near-ground w variance.
+    The option keeps WRF's factor at WRF's step guideline (6 s per km of
+    grid spacing) and composes it over the run's `dt`, so the damping per
+    second is the same at every step; off (exact mode) it is WRF's
+    per-step fraction (finding FQ20). Every correct-mode run off the
+    guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
+    per step.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -1750,9 +1761,11 @@ Notes on the 1.1.7 sync:
   buildings (or an urban canopy under LES) takes bare-earth 3DEP terrain instead of the sub-km
   GLO-30 default, which has the buildings in it, and is refused outside
   3DEP unless a terrain source is named. At 10 m the LES leaf is bound by
-  GPU memory bandwidth, not by kernel launches. A periodic interior stays
-  stable at a larger dt than a nested campaign could run, so the nest
-  boundary is the likely dt limit (not yet reproduced). The measured cost
+  GPU memory bandwidth, not by kernel launches. In WRF's arithmetic a
+  larger dt inflated the near-ground w variance (+128% at 0.15 s against
+  0.075 s), because the sixth-order filter's damping per second goes as
+  1/dt. Correct mode's per-second filter (`diff_6th_rate_per_second`,
+  FQ20) removes that bias. The measured cost
   split and
   the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
 - **Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in).**

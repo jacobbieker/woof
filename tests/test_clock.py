@@ -1117,10 +1117,15 @@ def test_diff6_per_domain_plain_factor(bundle_exp):
     each domain's own dt (core/dycore.py:841-854)."""
     from woof.core.dycore import _clock_scaled_diff6_factor
 
+    from dataclasses import replace
+
     expected = {1: 0.12, 2: 0.10, 3: 0.08, 4: 0.06}
     for dc in bundle_exp.domains:
         assert dc.run.clock_dt == 0.0
-        factor = _clock_scaled_diff6_factor(dc.run)
+        # WRF's per-step factor (the per-second FQ20 composes it over the
+        # step guideline instead; tests/test_diff6_rate_per_second.py).
+        factor = _clock_scaled_diff6_factor(
+            replace(dc.run, diff_6th_rate_per_second=False))
         assert factor == dc.run.diff_6th_factor == expected[dc.grid_id]
 
 

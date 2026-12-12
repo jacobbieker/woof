@@ -37,6 +37,15 @@ releases and is kept as upstream wrote it.
   against its NumPy mirror on CUDA, on Metal through the facade. Kept by `full`, `severe` and `energy`;
   refused with `minimal`, `windfarm`, `balloon`, a between-hours subset that drops it, streamed domains,
   member capture and relocation. Named in the Icechunk names table (`woof/core/level_wind_diag.py`).
+- New correction `diff_6th_rate_per_second` (correct-mode FQ20, default on; off in exact mode). WRF's
+  sixth-order filter removes the fraction `diff_6th_factor` of the 2dx mode every step, so its damping per
+  second goes as 1/dt and the solution does not converge as the step shrinks. This was the root cause of the
+  urban LES dt bias: at 10 m, dt 0.15 s against 0.075 s gave +128% near-ground w variance, and matching the
+  filter's rate per second brought every statistic back inside the seed noise (docs/dev/URBAN-LES-SPEED.md
+  "dt bias: root cause"). The factor is now WRF's at WRF's step guideline (6 s per km) and is composed over
+  the run's dt. A run at the guideline step is unchanged. Every other correct-mode diff6 run changes: a
+  mesoscale run at 5 s per km with factor 0.12 now filters 0.101 per step. WRF-semantics diff6 gates and the fork-form oracle
+  pin the per-step factor (`tests/test_diff6_rate_per_second.py`).
 - GFS v17 adjoint report tools read the finite-difference size "closest to 1" through
   `woof.ad.gfs_v17.check.credible_central`, as the gates beside `slot_gates` already do (FU-12): the
   carried-field summary of `tools/ad_gfs_v17/check_radiation_chain.py`, and the `best |r-1|` report fields

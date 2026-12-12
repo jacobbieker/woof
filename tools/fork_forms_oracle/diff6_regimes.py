@@ -102,7 +102,9 @@ def _fork_cfg(dt):
                      run_seconds=60., diff_6th_opt=2, diff_6th_factor=0.12,
                      diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04,
                      diff_6th_slopeopt=1, diff_6th_thresh=0.05,
-                     specified=True)
+                     specified=True,
+                     # the fork's per-step factor word for word (FQ20 off)
+                     diff_6th_rate_per_second=False)
 
 
 def check_steps(build_dir: Path) -> dict:

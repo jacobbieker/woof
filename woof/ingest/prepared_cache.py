@@ -608,6 +608,9 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # RRTM longwave's cold cloud (FQ19, ra_lw_physics = 1 only, on in correct
     # mode): step-time radiation; preparation never reads it.
     "run.rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20, diff_6th_opt = 1 / 2 only, on
+    # in correct mode): step-time dynamics; preparation never reads it.
+    "run.diff_6th_rate_per_second",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.

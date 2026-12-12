@@ -23,6 +23,7 @@ def run(source,output):
         cfg=replace(input_config,km_opt=km,mp_physics=0,sf_surface_physics=0,sf_sfclay_physics=0,
                     bl_pbl_physics=0,ra_lw_physics=0,ra_sw_physics=0,cu_physics=0,
                     open_x=False,open_y=False,diff_6th_opt=2,diff_6th_factor=.12,
+                    diff_6th_rate_per_second=False,
                     isfflx=0,tke_drag_coefficient=0.,tke_heat_flux=0.)
         state=restore_domain_state(restored,cfg)
         close_periodic_alias(state,cfg)

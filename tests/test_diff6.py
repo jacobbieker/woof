@@ -170,7 +170,8 @@ def test_eight_internal_steps_apply_one_outer_clock_diff6_factor():
 
     cfg = RunConfig(nx=8, ny=8, nz=6, dx=1000.0, dy=1000.0,
                     ztop=6000.0, dt=7.5, clock_dt=60.0, run_seconds=0.0,
-                    diff_6th_opt=2, diff_6th_factor=FACTOR)
+                    diff_6th_opt=2, diff_6th_factor=FACTOR,
+                    diff_6th_rate_per_second=False)
     effective = _clock_scaled_diff6_factor(cfg)
     np.testing.assert_allclose(effective, np_clock_scaled_diff6_factor(cfg),
                                rtol=0.0, atol=1.0e-16)
@@ -564,7 +565,9 @@ def _cb_amp(a, cb):
 
 
 _STEP_BASE = dict(nx=8, ny=8, nz=6, dx=1000.0, dy=1000.0, ztop=6000.0,
-                  dt=0.05, run_seconds=0.0, time_step_sound=4)
+                  dt=0.05, run_seconds=0.0, time_step_sound=4,
+                  # WRF's per-step factor (FQ20 off): these gates pin it
+                  diff_6th_rate_per_second=False)
 
 
 @requires_gpu

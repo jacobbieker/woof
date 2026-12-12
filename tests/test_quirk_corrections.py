@@ -190,6 +190,7 @@ _WRF_SCHEMES = {
     "rhs_ph_specified_x_fourth": dict(h_sca_adv_order=5, specified=True),
     "afwa_ptype_cloud_top_intent": dict(afwa_diag_opt=1, afwa_ptype_opt=1, moist=True, output_interval_s=600),
     "rrtm_lw_cold_cloud_ice": dict(ra_lw_physics=1, ra_sw_physics=1, moist=True, mp_physics=3),
+    "diff_6th_rate_per_second": dict(diff_6th_opt=2),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }
