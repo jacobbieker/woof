@@ -2467,6 +2467,9 @@ Notes on the 1.1.7 sync:
   in WRFDA's summation order, the same words as the per-point loops: on a
   98x98x256 domain with SEVIRI radiances its minimisation is about 1.7x
   faster on pb (446 s to 263 s, 20 iterations).
+  Radiance scenes are placed on the grid with a vectorised, correctly
+  rounded `llxy` (double-double with Ziv's rounding test, the same words):
+  2.6 M pixels in 26 s instead of 9 minutes.
   `--tier oracle` runs on CUDA or Metal with the same words;
   `--tier production` (binary32) gives one digest on both. The default
   `--tier auto` is the oracle tier on a CUDA device and the reference tier
