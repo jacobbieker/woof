@@ -129,6 +129,16 @@ has no external-header binding and declines such requests. Historical AC
 measurements above predate this persistent-image change; they do not establish
 the new format's complete forecast coverage.
 
+## Decompressed pack copies
+
+Each `.xz` pack a process reads is decompressed once into
+`WOOF_KERNEL_CACHE/pack-plain/<sha256 of path, size and mtime>.json`, and
+later processes read that copy instead (the newest 8 copies are kept; about
+250 MB for the CUDA 13 packs). On pb that took a `woof` process's pack load
+from 5.7 s to 1.8 s. The entry digests are checked on every read either
+way, a missing or unparsable copy is decompressed again, and an unwritable
+cache only costs the decompression. `WOOF_PACK_PLAIN_CACHE=0` turns it off.
+
 ## Persistent images and box provisioning
 
 `WOOF_KERNEL_CACHE` selects the stable cache root (default
