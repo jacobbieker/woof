@@ -1,6 +1,7 @@
 // MPAS-Ocean v8.4.2: the init mode (shared vertical grids, partial bottom
 // cells, layer thicknesses from the bottom depth, cell markers, mesh scaling)
-// and its idealised cases (baroclinic_channel, lock_exchange, overflow).
+// and its idealised cases (baroclinic_channel, lock_exchange, overflow,
+// internal_waves, sea_mount, soma, ziso).
 //
 // A modified derivative of MPAS-Model v8.4.2 (MPAS-Dev/MPAS-Model,
 // f34984b2c89353cf31c235b08d3b4acd96b37bb3), transcribed from
@@ -10,6 +11,10 @@
 //   src/core_ocean/mode_init/mpas_ocn_init_baroclinic_channel.F
 //   src/core_ocean/mode_init/mpas_ocn_init_lock_exchange.F
 //   src/core_ocean/mode_init/mpas_ocn_init_overflow.F
+//   src/core_ocean/mode_init/mpas_ocn_init_internal_waves.F
+//   src/core_ocean/mode_init/mpas_ocn_init_sea_mount.F
+//   src/core_ocean/mode_init/mpas_ocn_init_soma.F
+//   src/core_ocean/mode_init/mpas_ocn_init_ziso.F
 //   src/core_ocean/shared/mpas_ocn_init_routines.F (ocn_init_routines_compute_mesh_scaling)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
@@ -23,9 +28,10 @@
 // source's order. The global extents (minval/maxval, exact in any order) are
 // the caller's.
 //
-// libm: RKIND 4 calls glibc's sinf (glibc_trig_flt32.cuh), tanhf (CORE-MATH,
-// sfire_libm.cuh) and powf (glibc_flt32.cuh); RKIND 8 calls glibc's pow
-// (glibc_flt64.cuh) and tanh (CORE-MATH, cr_tanh_flt64.cuh), and sin/cos
+// libm: RKIND 4 calls glibc's sinf and cosf (glibc_trig_flt32.cuh), tanhf
+// (CORE-MATH, sfire_libm.cuh), powf and expf (glibc_flt32.cuh); RKIND 8 calls
+// glibc's pow and exp (glibc_flt64.cuh) and tanh (CORE-MATH,
+// cr_tanh_flt64.cuh), and sin/cos
 // either as glibc's (INIT_TRIG_GLIBC: the opt-in LGPL transcription,
 // exact mode) or correctly rounded (wcr_sin, uw_cos: correct mode, decision
 // D4 of the MPAS-Ocean plan).
@@ -43,6 +49,8 @@ typedef double rk;
 #define C(x) x
 #define POW(a,b) glibc_pow((a),(b))
 #define TANH(a) g64_tanh::cr_tanh(a)
+#define EXP(a) glibc_exp(a)
+#define SQRT(a) __dsqrt_rn(a)
 #ifdef INIT_TRIG_GLIBC
 #define SIN(a) g239::g239_sin(a)
 #define COS(a) g239::g239_cos(a)
@@ -59,10 +67,13 @@ typedef float rk;
 #define C(x) x##f
 #define POW(a,b) gfk_pow((a),(b))
 #define TANH(a) sfire_tanhf(a)
+#define EXP(a) gfk_exp(a)
+#define SQRT(a) __fsqrt_rn(a)
 #define SIN(a) glibc_sinf(a)
 #define COS(a) glibc_cosf(a)
 #endif
 #define PII C(3.141592653589793)
+#define OMEGA C(7.29212e-5)
 __device__ __forceinline__ int oi_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 
 // ocn_generate_60layerPHC_vertical_grid's interface depths, as the source spells them
@@ -438,4 +449,367 @@ extern "C" __global__ void ocn_init_overflow_isopycnal_temperature_v842(
     rk *t = activeTracers + (long)iCell * nl * nTracers;
     t[iT - 1] = domainT;
     for (int k = 1; k < nl; ++k) t[k * nTracers + iT - 1] = plugT;
+}
+
+// ocn_init_setup_internal_waves's cell loop, cells 0..nCellsSolve-1: layer
+// type 0 z-level, 1 isopycnal. p = bottom depth, surface and bottom
+// temperature, temperature difference, salinity, isopycnal displacement,
+// perturbation width, yMid (global). nl >= 2 (the perturbation reads
+// refBottomDepth(nVertLevels-1)).
+extern "C" __global__ void ocn_init_internal_waves_v842(
+    rk *activeTracers, rk *debugTracers, rk *layerThickness, rk *restingThickness, rk *bottomDepth,
+    int *maxLevelCell, const rk *yCell, const rk *refZMid, const rk *refBottomDepth, const rk *il, const rk *p,
+    int n, int nl, int nTracers, int nDebug, int iT, int iS, int iDebug, int layerType)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk depth = p[0], surfaceT = p[1], bottomT = p[2], deltaT = p[3], salinity = p[4], displacement = p[5];
+    const rk width = p[6], yMid = p[7];
+    const rk y = yCell[iCell];
+    rk *t = activeTracers ? activeTracers + (long)iCell * nl * nTracers : 0;
+    rk *lt = layerThickness + (long)iCell * nl;
+    rk *rest = restingThickness + (long)iCell * nl;
+    if (debugTracers)
+        for (int k = 0; k < nl; ++k) debugTracers[((long)iCell * nl + k) * nDebug + iDebug - 1] = C(1.0);
+    const bool inside = fabs(S(y, yMid)) < width;
+    if (layerType == 0) {
+        if (t) {
+            for (int k = nl - 1; k >= 0; --k)
+                t[k * nTracers + iT - 1] = A(bottomT, M(S(surfaceT, bottomT),
+                                             D(S(refZMid[k], refZMid[nl - 1]), -refZMid[nl - 1])));
+            if (inside) {
+                for (int k = 1; k < nl; ++k) {
+                    const rk temperature = -M(M(deltaT, COS(D(M(M(C(0.5), PII), S(y, yMid)), width))),
+                                              SIN(D(M(PII, refBottomDepth[k - 1]), refBottomDepth[nl - 2])));
+                    t[k * nTracers + iT - 1] = A(t[k * nTracers + iT - 1], temperature);
+                }
+            }
+        }
+        for (int k = 0; k < nl; ++k) {
+            lt[k] = M(depth, S(il[k + 1], il[k]));
+            rest[k] = M(depth, S(il[k + 1], il[k]));
+        }
+    } else {
+        const rk deltaTemperature = D(S(surfaceT, bottomT), (rk)nl);
+        const rk refT1 = S(surfaceT, D(deltaTemperature, C(2.0)));
+        if (t) {
+            t[iT - 1] = refT1;
+            for (int k = 1; k < nl; ++k) t[k * nTracers + iT - 1] = S(refT1, M((rk)k, deltaTemperature));
+        }
+        if (inside) {
+            const rk shape = COS(D(M(M(C(0.5), PII), S(y, yMid)), width));
+            rk refZTop = C(0.0), zTop = C(0.0);
+            for (int k = 0; k < nl; ++k) {
+                rk zBelow;
+                if (k + 1 < nl) {
+                    refZTop = S(refZTop, D(depth, (rk)nl));
+                    zBelow = A(refZTop, M(M(displacement, SIN(D(M(PII, (rk)(k + 1)), (rk)(nl + 4)))), shape));
+                } else {
+                    zBelow = -depth;
+                }
+                lt[k] = S(zTop, zBelow);
+                rest[k] = lt[k];
+                zTop = zBelow;
+            }
+        } else {
+            for (int k = 0; k < nl; ++k) {
+                lt[k] = D(depth, (rk)nl);
+                rest[k] = lt[k];
+            }
+        }
+    }
+    if (t)
+        for (int k = 0; k < nl; ++k) t[k * nTracers + iS - 1] = salinity;
+    bottomDepth[iCell] = depth;
+    maxLevelCell[iCell] = nl;
+}
+
+// sea_mount's refLayerThickness from refBottomDepth. One thread.
+extern "C" __global__ void ocn_init_ref_layer_thickness_v842(rk *refLayerThickness, const rk *refBottomDepth, int nl)
+{
+    if (oi_thread() != 0) return;
+    refLayerThickness[0] = refBottomDepth[0];
+    for (int k = 1; k < nl; ++k) refLayerThickness[k] = S(refBottomDepth[k], refBottomDepth[k - 1]);
+}
+
+// ocn_init_setup_sea_mount's cell loop, cells 0..nCellsSolve-1: layer type 0
+// z-level, 1 sigma; stratification 0 linear, 1 exponential. p = bottom depth,
+// height, radius, width, xMid, yMid (global), linear coefficient, gradient
+// and depth, exponential coefficient, gradient and depth, reference density,
+// alpha, reference temperature, salinity.
+extern "C" __global__ void ocn_init_sea_mount_v842(
+    rk *activeTracers, rk *layerThickness, rk *restingThickness, rk *bottomDepth, int *maxLevelCell,
+    const rk *xCell, const rk *yCell, const rk *refBottomDepth, const rk *refLayerThickness, const rk *p, int n,
+    int nl, int nTracers, int iT, int iS, int layerType, int stratification)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk depth = p[0], height = p[1], mountRadius = p[2], width = p[3], xMid = p[4], yMid = p[5];
+    const rk coefLinear = p[6], gradientLinear = p[7], depthLinear = p[8];
+    const rk coefExp = p[9], gradientExp = p[10], depthExp = p[11];
+    const rk densityRef = p[12], alpha = p[13], tRef = p[14], salinity = p[15];
+    const rk dx = S(xCell[iCell], xMid), dy = S(yCell[iCell], yMid);
+    const rk radius = SQRT(A(M(dx, dx), M(dy, dy)));
+    rk over = S(radius, mountRadius);
+    over = over > C(0.0) ? over : C(0.0);
+    rk bd = S(depth, M(height, EXP(-D(M(over, over), M(width, width)))));
+    rk *t = activeTracers + (long)iCell * nl * nTracers;
+    rk *lt = layerThickness + (long)iCell * nl;
+    rk *rest = restingThickness + (long)iCell * nl;
+    int mlc;
+    if (layerType == 0) {
+        mlc = -1;
+        for (int k = 0; k < nl; ++k)
+            if (bd <= refBottomDepth[k]) {
+                mlc = k + 1;
+                bd = refBottomDepth[k];
+                break;
+            }
+        for (int k = 0; k < mlc; ++k) lt[k] = refLayerThickness[k];
+    } else {
+        mlc = nl;
+        for (int k = 0; k < nl; ++k) lt[k] = D(bd, (rk)nl);
+    }
+    bottomDepth[iCell] = bd;
+    maxLevelCell[iCell] = mlc;
+    for (int k = 0; k < mlc; ++k) rest[k] = lt[k];
+    rk z = C(0.0);
+    for (int k = 0; k < mlc; ++k) {
+        z = S(z, M(C(0.5), lt[k]));
+        const rk density = stratification == 0 ? S(coefLinear, D(M(gradientLinear, z), depthLinear))
+                                                : S(coefExp, M(gradientExp, EXP(D(z, depthExp))));
+        t[k * nTracers + iT - 1] = S(tRef, D(S(density, densityRef), alpha));
+        z = S(z, M(C(0.5), lt[k]));
+    }
+    for (int k = 0; k < nl; ++k) t[k * nTracers + iS - 1] = salinity;
+}
+
+// soma's layer thicknesses, which the source sets on every column of the
+// block (layerThickness(k, :)): columns 0..n-1 (nCells+1).
+extern "C" __global__ void ocn_init_soma_thickness_v842(
+    rk *layerThickness, rk *restingThickness, const rk *il, rk depth, int n, int nl)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    for (int k = 0; k < nl; ++k) {
+        layerThickness[(long)iCell * nl + k] = M(depth, S(il[k + 1], il[k]));
+        restingThickness[(long)iCell * nl + k] = layerThickness[(long)iCell * nl + k];
+    }
+}
+
+// soma's bathymetry, cells 0..nCells-1. p = centre latitude and longitude
+// (degrees), sphere radius, domain width, shelf width, shelf depth, bottom
+// depth, phi. A column shallower than the first level: the source then reads
+// refBottomDepth(0) (out of bounds); here the depth is left as computed.
+extern "C" __global__ void ocn_init_soma_bathymetry_v842(
+    rk *bottomDepth, int *maxLevelCell, const rk *latCell, const rk *lonCell, const rk *refBottomDepth,
+    const rk *p, int n, int nl)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk latCenter = D(M(p[0], PII), C(180.0)), lonCenter = D(M(p[1], PII), C(180.0));
+    const rk radius = p[2], width = p[3], shelfWidth = p[4], shelfDepth = p[5], depth = p[6], phi = p[7];
+    const rk lat = latCell[iCell];
+    rk deltaLon = fabs(S(lonCell[iCell], lonCenter));
+    if (deltaLon > PII) deltaLon = S(deltaLon, M(C(2.0), PII));
+    const rk deltaLat = S(lat, latCenter);
+    const rk xDistance = M(M(deltaLon, radius), COS(lat));
+    const rk yDistance = M(deltaLat, radius);
+    const rk distance = SQRT(A(M(xDistance, xDistance), M(yDistance, yDistance)));
+    const rk factor = S(C(1.0), D(M(distance, distance), M(width, width)));
+    rk bd = factor > shelfWidth
+        ? A(shelfDepth, M(D(S(depth, shelfDepth), C(2.0)), A(C(1.0), TANH(D(factor, phi)))))
+        : C(-1.0);
+    int mlc = bd > C(0.0) ? 1 : -1;
+    if (mlc > 0) {
+        mlc = nl;
+        if (nl > 1)
+            for (int k = 0; k < nl; ++k)
+                if (bd < refBottomDepth[k]) {
+                    mlc = k;
+                    if (k > 0) bd = refBottomDepth[k - 1];
+                    break;
+                }
+    }
+    bottomDepth[iCell] = bd;
+    maxLevelCell[iCell] = mlc;
+}
+
+// soma's tracers and surface restoring, cells 0..nCells-1. p = reference
+// density, density difference, its linear share, thermocline depth, bottom
+// depth, alpha (config_eos_linear_alpha), surface temperature and salinity,
+// restoring temperature at the centre latitude, its latitude gradient, the
+// centre latitude (degrees), the piston velocity.
+extern "C" __global__ void ocn_init_soma_tracers_v842(
+    rk *activeTracers, rk *debugTracers, rk *restoringValue, rk *pistonVelocity, const rk *latCell,
+    const rk *refZMid, const rk *p, int n, int nl, int nTracers, int nDebug, int iT, int iS, int iDebug,
+    int restoring)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk densityRef = p[0], difference = p[1], linear = p[2], thermocline = p[3], depth = p[4];
+    const rk alpha = p[5], surfaceT = p[6], surfaceS = p[7];
+    for (int k = 0; k < nl; ++k) {
+        const rk zMid = refZMid[k];
+        const rk distance = S(S(densityRef, M(M(S(C(1.0), linear), difference), TANH(D(zMid, thermocline)))),
+                              D(M(M(linear, difference), zMid), depth));
+        rk factor = D(S(densityRef, distance), alpha);
+        const rk temperature = A(surfaceT, factor);
+        factor = D(-zMid, depth);
+        const rk salinity = A(surfaceS, M(C(2.0), factor));
+        if (activeTracers) {
+            activeTracers[((long)iCell * nl + k) * nTracers + iT - 1] = temperature;
+            activeTracers[((long)iCell * nl + k) * nTracers + iS - 1] = salinity;
+        }
+    }
+    if (restoring) {
+        restoringValue[(long)iCell * nTracers + iT - 1] =
+            A(p[8], M(p[9], S(D(M(latCell[iCell], C(180.0)), PII), p[10])));
+        pistonVelocity[(long)iCell * nTracers + iT - 1] = p[11];
+        restoringValue[(long)iCell * nTracers + iS - 1] = C(34.0);
+        pistonVelocity[(long)iCell * nTracers + iS - 1] = C(0.0);
+    }
+    if (debugTracers)
+        for (int k = 0; k < nl; ++k) debugTracers[((long)iCell * nl + k) * nDebug + iDebug - 1] = C(1.0);
+}
+
+// soma's wind stress, cells 0..nCells-1. p = centre latitude (degrees),
+// sphere radius, domain width.
+extern "C" __global__ void ocn_init_soma_wind_v842(
+    rk *windStressZonal, rk *windStressMeridional, const rk *latCell, const rk *p, int n)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk latCenter = D(M(p[0], PII), C(180.0));
+    const rk radius = p[1], width = p[2];
+    const rk deltay = M(radius, S(latCell[iCell], latCenter));
+    const rk factor = S(C(1.0), D(M(C(0.5), deltay), width));
+    const rk q = D(deltay, width);
+    windStressZonal[iCell] = M(M(M(factor, C(0.1)), EXP(-M(q, q))), COS(D(M(PII, deltay), width)));
+    windStressMeridional[iCell] = C(0.0);
+}
+
+// f(i) = 2 omega sin(lat(i)), i < n (soma's Coriolis parameter).
+extern "C" __global__ void ocn_init_coriolis_sphere_v842(rk *f, const rk *lat, int n)
+{
+    const int i = oi_thread();
+    if (i < n) f[i] = M(M(C(2.0), OMEGA), SIN(lat[i]));
+}
+
+// f(i) = f0 + coord(i) * beta, i < n (ziso's beta plane).
+extern "C" __global__ void ocn_init_coriolis_beta_v842(rk *f, const rk *coord, rk f0, rk beta, int n)
+{
+    const int i = oi_thread();
+    if (i < n) f[i] = A(f0, M(coord[i], beta));
+}
+
+// ocn_init_setup_ziso's cell loops, cells 0..nCellsSolve-1. p = bottom
+// depth, shelf depth, slope centre, slope half width, initial temperature t1,
+// t2, h1, mt, meridional extent, wind transition position, Antarctic shelf
+// front width, wind stress maximum, shelf front maximum, mean restoring
+// temperature, its deviations ta and tb, piston velocity, ze, sponge length,
+// tau, frazil temperature anomaly. flags: 1 sloping bathymetry, 2 easterly
+// wind stress (ASF), 4 debug tracers, 8 frazil. A column shallower than the
+// first level: the source reads refBottomDepth(0); here the depth stays.
+extern "C" __global__ void ocn_init_ziso_v842(
+    rk *activeTracers, rk *debugTracers, rk *layerThickness, rk *restingThickness, rk *bottomDepth,
+    int *maxLevelCell, rk *windStressZonal, rk *windStressMeridional, rk *surfaceValue, rk *pistonVelocity,
+    rk *interiorValue, rk *interiorRate, const rk *xCell, const rk *yCell, const rk *refBottomDepth,
+    const rk *refZMid, const rk *il, const rk *p, int n, int nl, int nTracers, int nDebug, int iT, int iS,
+    int iDebug, int flags)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk depth = p[0], shelf = p[1], slopeCenter = p[2], slopeHalfWidth = p[3];
+    rk t1 = p[4], t2 = p[5], h1 = p[6], mt = p[7];
+    const rk extent = p[8], transition = p[9], frontWidth = p[10], stressMax = p[11], frontMax = p[12];
+    const rk meanT = p[13], ta = p[14], tb = p[15], piston = p[16], ze = p[17], sponge = p[18], tau = p[19];
+    const rk anomaly = p[20];
+    const rk x = xCell[iCell], y = yCell[iCell];
+    rk bd = (flags & 1) ? A(shelf, M(M(C(0.5), S(depth, shelf)), A(C(1.0), TANH(D(S(y, slopeCenter), slopeHalfWidth)))))
+                        : depth;
+    int mlc = nl;
+    if (nl > 1)
+        for (int k = 0; k < nl; ++k)
+            if (bd < refBottomDepth[k]) {
+                mlc = k;
+                if (k > 0) bd = refBottomDepth[k - 1];
+                break;
+            }
+    bottomDepth[iCell] = bd;
+    maxLevelCell[iCell] = mlc;
+    if (flags & 8) {  // the frazil block resets the initial temperature's configs (for every cell)
+        t1 = C(0.0);
+        t2 = C(-1.0);
+        h1 = C(300.0);
+        mt = C(0.0);
+    }
+    rk *t = activeTracers + (long)iCell * nl * nTracers;
+    rk *lt = layerThickness + (long)iCell * nl;
+    rk *rest = restingThickness + (long)iCell * nl;
+    for (int k = 0; k < nl; ++k)
+        t[k * nTracers + iT - 1] = A(A(t1, M(t2, TANH(D(refZMid[k], h1)))), M(mt, refZMid[k]));
+    for (int k = 0; k < nl; ++k) t[k * nTracers + iS - 1] = C(34.0);
+    for (int k = 0; k < nl; ++k) {
+        lt[k] = M(depth, S(il[k + 1], il[k]));
+        rest[k] = lt[k];
+    }
+    if (flags & 4)
+        for (int k = 0; k < nl; ++k) {
+            const rk a = A(refZMid[k], C(1250.0)), b = S(y, C(1250000.0));
+            debugTracers[((long)iCell * nl + k) * nDebug + iDebug - 1] =
+                A(C(1.0), M(M(C(100000.0), EXP(-D(M(a, a), C(10000.0)))), EXP(-D(M(b, b), C(2500000000.0)))));
+        }
+    const rk half = D(extent, C(2.0));
+    if (flags & 2) {
+        if (y >= transition) {
+            const rk s = SIN(D(M(PII, S(y, transition)), S(extent, transition)));
+            windStressZonal[iCell] = M(stressMax, M(s, s));
+        } else if (y >= S(transition, frontWidth)) {
+            windStressZonal[iCell] = C(0.0);
+            if (y < transition) {
+                const rk s = SIN(D(M(PII, S(transition, y)), frontWidth));
+                windStressZonal[iCell] = M(frontMax, M(s, s));
+            }
+        }
+    } else {
+        const rk q = D(S(y, half), half);
+        windStressZonal[iCell] = M(M(stressMax, EXP(-M(q, q))), COS(D(M(D(PII, C(2.0)), S(y, half)), half)));
+    }
+    windStressMeridional[iCell] = C(0.0);
+    const long c = (long)iCell * nTracers;
+    surfaceValue[c + iT - 1] = A(A(meanT, M(ta, TANH(D(M(C(2.0), S(y, half)), half)))), D(M(tb, S(y, half)), half));
+    pistonVelocity[c + iT - 1] = piston;
+    surfaceValue[c + iS - 1] = C(34.0);
+    pistonVelocity[c + iS - 1] = C(0.0);
+    for (int k = 0; k < nl; ++k) {
+        const long ck = ((long)iCell * nl + k) * nTracers;
+        if (S(extent, y) <= M(C(1.5), sponge)) {
+            interiorValue[ck + iT - 1] = M(surfaceValue[c + iT - 1], EXP(D(refZMid[k], ze)));
+            interiorRate[ck + iT - 1] = M(EXP(-D(S(extent, y), sponge)), D(C(1.0), M(tau, C(86400.0))));
+            interiorValue[ck + iS - 1] = C(34.0);
+            interiorRate[ck + iS - 1] = C(0.0);
+        }
+    }
+    for (int k = 0; k < nl; ++k) {
+        const long ck = ((long)iCell * nl + k) * nTracers;
+        if (y <= M(C(2.0), sponge)) {
+            interiorValue[ck + iT - 1] = surfaceValue[c + iT - 1];
+            interiorRate[ck + iT - 1] = M(EXP(-D(y, sponge)), D(C(1.0), M(tau, C(86400.0))));
+            interiorValue[ck + iS - 1] = C(34.0);
+            interiorRate[ck + iS - 1] = C(0.0);
+        }
+    }
+    if (flags & 8) {
+        const rk distanceX = S(D(extent, C(4.0)), x);
+        const rk distanceY = S(D(extent, C(2.0)), y);
+        const rk distance = SQRT(A(M(distanceY, distanceY), M(distanceX, distanceX)));
+        const rk scaleFactor = EXP(M(D(-distance, extent), C(20.0)));
+        for (int k = 0; k < nl; ++k) {
+            const rk z = refZMid[k];
+            rk frazil = A(A(anomaly, M(t2, TANH(D(z, h1)))), M(mt, z));
+            if (z > C(-50.0)) frazil = A(frazil, M(C(1.0), COS(D(M(D(z, C(50.0)), PII), C(2.0)))));
+            t[k * nTracers + iT - 1] = A(M(S(C(1.0), scaleFactor), t[k * nTracers + iT - 1]), M(scaleFactor, frazil));
+        }
+    }
 }

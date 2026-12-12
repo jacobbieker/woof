@@ -8,7 +8,7 @@ the bundle with `woof run --analysis BUNDLE`.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess wrfinput_d01 --out BUNDLE \
-    [--tier reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
+    [--tier auto|reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
 ```
 
 The port lives in `woof.da.var`. Only this command and its tests import it
@@ -1030,9 +1030,19 @@ cannot be thinned (97 and 101 are prime); 100x100 (f = 3, 34x34) or
 
 | `--tier` | arithmetic | where |
 |---|---|---|
-| `reference` (default) | NumPy binary64 | CPU |
+| `auto` (default) | `oracle` on a CUDA device, `reference` otherwise | CUDA, else CPU |
+| `reference` | NumPy binary64 | CPU |
 | `oracle` | binary64, WRFDA's serial dot product | CUDA or Metal |
 | `production` | binary32, fixed-tree dot product | CUDA or Metal |
+
+`auto` changes no word: the oracle tier is the reference tier's words
+(every log line, `cvt`, the increment, the WRF fields and VarBC's
+coefficients; `tests/test_var_tier_auto.py` on the GR-V3 radiance + VarBC
+case, on CUDA and Metal). It keeps the reference tier, and prints one line
+naming the reason (`var: --tier auto: reference (...)`), for 4D-Var (its
+observation term has no device tier), on Metal (the oracle tier's soft
+binary64 is slower than NumPy there), with the host backend and without a
+CUDA device. The bundle's recipe records the tier that ran.
 
 ## Speed
 

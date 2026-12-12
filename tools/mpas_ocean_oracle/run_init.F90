@@ -36,6 +36,10 @@ program run_init
   use ocn_init_baroclinic_channel
   use ocn_init_lock_exchange
   use ocn_init_overflow
+  use ocn_init_internal_waves
+  use ocn_init_sea_mount
+  use ocn_init_soma
+  use ocn_init_ziso
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -77,6 +81,14 @@ program run_init
      call ocn_init_setup_lock_exchange(domain, err)
      if (err /= 0) stop 13
      call ocn_init_setup_overflow(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_internal_waves(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_sea_mount(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_soma(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_ziso(domain, err)
      if (err /= 0) stop 13
   else if (trim(piece) == 'shared') then
      call shared()
