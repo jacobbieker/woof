@@ -23,6 +23,7 @@ DT = float(arg("--dt", "360"))
 INNER = float(arg("--inner", "0"))
 import cupy as cp
 from woof.ad import gates as G
+from woof.ad.gfs_v17.check import credible_functional
 from woof.ad.tempo_gfs.phase2 import SPECIES, TempoPhase2
 
 D = np.load(cols_path)
@@ -146,13 +147,13 @@ for name in ("theta", "pressure", "z", "qv", "qc", "qr", "qi", "qs", "qg", "ni",
                           {k: q64[k] + s * h * d["species"][k] for k in SPECIES})
             vals.append(float(cp.sum(tv * outvec(r))) / tt)
         jp.append(vals[0]); jm.append(vals[1])
-    res = G.taylor_test(j0, jp, jm, SIZES, 1.0,
-                        floor=8 * np.finfo(np.float64).eps * math.sqrt(float(cp.sum((tv * outvec(r0)) ** 2))) / tt)
-    errs = [abs(v - 1.0) if math.isfinite(v) else math.inf for v in res.ratios]
-    ib = int(np.argmin(errs))
-    pairs.append({"input": name, "g3": res.outcome, "reason": res.reason, "window": res.window, "best_err": errs[ib],
-                  "best_h": SIZES[ib], "ratios": res.ratios})
-    print(f"{name}: {res.outcome} best |r-1| {errs[ib]:.2e} at {SIZES[ib]:g} window {res.window}", flush=True)
+    floor = 8 * np.finfo(np.float64).eps * math.sqrt(float(cp.sum((tv * outvec(r0)) ** 2))) / tt
+    res = G.taylor_test(j0, jp, jm, SIZES, 1.0, floor=floor)
+    # the size closest to 1 as the slot gates read it: believed no closer to 1 than the finer sizes let it be
+    got = credible_functional(jp, jm, SIZES, floor)
+    pairs.append({"input": name, "g3": res.outcome, "reason": res.reason, "window": res.window, "best_err": got["dev"],
+                  "best_h": got["h"], "ratios": res.ratios})
+    print(f"{name}: {res.outcome} best |r-1| {got['dev']} at {got['h']} window {res.window}", flush=True)
 R["G3"] = pairs
 json.dump(R, open(out_path, "w"), indent=1, default=lambda v: v.item() if hasattr(v, "item") else str(v))
 print("wrote", out_path)

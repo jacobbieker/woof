@@ -167,7 +167,13 @@ def test_every_table_hour_of_a_gefs_region_reads_the_member(tmp_path, monkeypatc
     class Done:
         returncode = 0
 
-    def run(argv, **_kw):
+    real_run = door.subprocess.run
+
+    def run(argv, **kw):
+        # subprocess is process-wide: a call from another thread (a background compile, the Mac's Metal
+        # toolchain) is not one of this door's init-source calls, so it runs as it would have.
+        if "init-source" not in argv:
+            return real_run(argv, **kw)
         seen.append(list(argv))
         out = Path(argv[argv.index("--out-dir") + 1])
         (out / f"MET:{len(seen)}").write_bytes(b"")

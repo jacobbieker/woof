@@ -66,6 +66,8 @@ from woof.gpu_packing import (AUTO_MAX_SLOTS_PER_GPU, DEFAULT_MEM_MARGIN_GIB,
                               parse_kernel_cache)
 from woof.supervisor import (GPUFileLock, GPUIdentity, GPU_LOCK_ROOT_ENV,
                               SHARED_ADMISSION_BASIS,
+                              GPU_SLOTS_ENV, GPUSlotLock, lock_admission_reservation,
+                              requested_card_slots,
                               SHARED_INPUT_AUTHORITY_ROOT_ENV,
                               measured_device_memory,
                               preflight_exclusive_gpu,
@@ -95,7 +97,8 @@ _NON_FORECAST_ARGUMENTS = frozenset({
     "--materialize-authorities", "--show-capabilities",
 })
 _TOP_LEVEL_KEYS = frozenset(
-    {"schema", "summary", "preflight", "devices", "cache", "run"})
+    {"schema", "summary", "preflight", "devices", "cache", "run",
+     "card_sharing"})
 _DEVICES_KEYS = frozenset({"runs_per_gpu", "mem_margin_gib", "mps"})
 _CACHE_KEYS = frozenset({"kernels"})
 #: The digest options each prepared runner binds its preparation with.
@@ -159,6 +162,7 @@ MODULE_PRICING_BASIS = (
     "the prepared runner's own reservation: priced_reservation_bytes of "
     "its --experiment-config with its forcing source and prepared land "
     "cover, the number its locked worker re-prices at launch")
+_CARD_SHARING_KEYS = frozenset({"runs_per_card", "mps"})
 _COMMON_RUN_KEYS = frozenset(
     {"name", "device", "outdir", "scratch", "cache"})
 _RUN_KEYS = frozenset(
@@ -283,6 +287,11 @@ class MultiRunPlan:
     runs: tuple[RunSpec, ...]
     packing: PackingRequest = PackingRequest()
     kernel_cache: KernelCache = KernelCache()
+    #: EXPERIMENTAL ``[card_sharing]``: runs allowed on one card (1 = each
+    #: run needs its own card, unchanged) and whether shared cards run a
+    #: private CUDA multi-process service (MPS) for the forecast phase.
+    runs_per_card: int = 1
+    mps: bool = False
 
 
 @dataclass(frozen=True)
@@ -300,6 +309,8 @@ class PlannedRun:
     input_authority_store: Path | None = None
     environment_overrides: tuple[tuple[str, str], ...] = ()
     kernel_cache: KernelCache = KernelCache()
+    card_slots: int = 1
+    mps_pipe: Path | None = None
 
 
 @dataclass
@@ -1405,10 +1416,37 @@ def load_plan(path: str | Path, *, summary_override: str | Path | None = None,
         if bound.module is not None:
             bound = _bind_prepared_runner(bound)
         bound_runs.append(bound)
+    runs_per_card, mps = _card_sharing(raw.get("card_sharing"))
+    if runs_per_card > 1 and packing.packed:
+        raise ValueError(
+            "[card_sharing] and a packed [devices] (runs_per_gpu > 1) both share "
+            "cards; use one of them")
     return MultiRunPlan(
         plan_path, plan_sha256, plan_signature_after, summary,
         input_authority_store, preflight, tuple(bound_runs), packing,
-        kernel_cache)
+        kernel_cache, runs_per_card=runs_per_card, mps=mps)
+
+
+def _card_sharing(table) -> tuple[int, bool]:
+    """``[card_sharing] runs_per_card = N, mps = true`` (EXPERIMENTAL)."""
+
+    if table is None:
+        return 1, False
+    if not isinstance(table, dict):
+        raise ValueError("[card_sharing] must be a TOML table")
+    unknown = sorted(set(table) - _CARD_SHARING_KEYS)
+    if unknown:
+        raise ValueError(f"[card_sharing] has unknown keys: {unknown}")
+    runs = table.get("runs_per_card", 1)
+    if isinstance(runs, bool) or not isinstance(runs, int) or runs < 1:
+        raise ValueError("[card_sharing] runs_per_card must be a whole number >= 1")
+    mps = table.get("mps", runs > 1)
+    if not isinstance(mps, bool):
+        raise ValueError("[card_sharing] mps must be true or false")
+    if os.name == "nt" and runs > 1:
+        raise ValueError("[card_sharing] runs_per_card > 1 needs POSIX file locks; "
+                         "on Windows each run keeps a card of its own")
+    return runs, bool(mps and runs > 1)
 
 
 def resolve_devices(
@@ -1444,17 +1482,95 @@ def resolve_devices(
                 f"run {spec.name!r} requested device "
                 f"{spec.device_selector!r}, not present in {available}")
         previous = used.get(gpu.uuid)
-        if previous is not None and not plan.packing.packed:
+        if (previous is not None and not plan.packing.packed
+                and plan.runs_per_card == 1):
             raise ValueError(
                 f"runs {previous!r} and {spec.name!r} both resolve to GPU "
                 f"{gpu.uuid}; every run needs a unique physical device "
                 "unless the plan packs runs onto one card ([devices] "
                 "runs_per_gpu or --runs-per-gpu N|auto)")
+        sharing = [run for run in resolved if run.gpu.uuid == gpu.uuid]
+        if plan.runs_per_card > 1 and len(sharing) >= plan.runs_per_card:
+            raise ValueError(
+                f"run {spec.name!r} is run {len(sharing) + 1} on GPU {gpu.uuid}; "
+                f"[card_sharing] runs_per_card = {plan.runs_per_card}")
         used.setdefault(gpu.uuid, spec.name)
         resolved.append(PlannedRun(
             spec, gpu, lock_root, plan.input_authority_store,
-            kernel_cache=plan.kernel_cache))
+            kernel_cache=plan.kernel_cache, card_slots=plan.runs_per_card))
+    if plan.mps:
+        first = {}
+        for run in resolved:
+            first.setdefault(run.gpu.uuid, run)
+        counts = {uuid: sum(1 for run in resolved if run.gpu.uuid == uuid) for uuid in first}
+        resolved = [replace(run, mps_pipe=first[run.gpu.uuid].spec.scratch_dir / "cuda-mps")
+                    if counts[run.gpu.uuid] > 1 else run for run in resolved]
     return tuple(resolved)
+
+
+
+def _card_lock(gpu_uuid, *, run_id, reservation_bytes):
+    """This module's ordinary GPUFileLock, or a counted slot when the
+    parent asked for card sharing (WOOF_GPU_SLOTS, EXPERIMENTAL)."""
+
+    slots = requested_card_slots()
+    if slots == 1:
+        return GPUFileLock(gpu_uuid, run_id=run_id)
+    return GPUSlotLock(gpu_uuid, slots=slots, reservation_bytes=reservation_bytes,
+                       run_id=run_id)
+
+def _mps_environment(run: PlannedRun) -> dict[str, str]:
+    assert run.mps_pipe is not None
+    return {"CUDA_MPS_PIPE_DIRECTORY": str(run.mps_pipe / "pipe"),
+            "CUDA_MPS_LOG_DIRECTORY": str(run.mps_pipe / "log")}
+
+
+def start_card_mps(runs: Sequence[PlannedRun], *, popen=subprocess.Popen,
+                   timeout_s: float = 10.0) -> list[dict]:
+    """Start one private MPS control daemon per shared card (foreground mode,
+    owned by this process).  A daemon that does not come up stops the group
+    by name: clients pointed at a dead daemon would run without MPS and
+    nobody would know."""
+
+    daemons, seen = [], set()
+    for run in runs:
+        if run.mps_pipe is None or run.mps_pipe in seen:
+            continue
+        seen.add(run.mps_pipe)
+        env = _mps_environment(run)
+        for folder in env.values():
+            Path(folder).mkdir(parents=True, exist_ok=True)
+        environment = dict(os.environ, CUDA_VISIBLE_DEVICES=run.gpu.uuid, **env)
+        process = popen(["nvidia-cuda-mps-control", "-f"], env=environment,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + timeout_s
+        control = Path(env["CUDA_MPS_PIPE_DIRECTORY"]) / "control"
+        while not control.exists():
+            if process.poll() is not None or time.monotonic() > deadline:
+                stop_card_mps([{"process": process, "environment": environment}])
+                raise ValueError(
+                    f"[card_sharing] mps: the MPS control daemon for GPU {run.gpu.uuid} "
+                    f"did not start ({control} never appeared); no forecast was launched")
+            time.sleep(0.05)
+        daemons.append({"gpu_uuid": run.gpu.uuid, "process": process, "environment": environment,
+                        "pipe": env["CUDA_MPS_PIPE_DIRECTORY"]})
+    return daemons
+
+
+def stop_card_mps(daemons, *, run=subprocess.run) -> None:
+    for daemon in daemons:
+        process = daemon["process"]
+        if process.poll() is None:
+            try:
+                run(["nvidia-cuda-mps-control"], input=b"quit\n", env=daemon["environment"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 def _parent_lock_root(environment: Mapping[str, str]) -> Path:
@@ -1545,6 +1661,8 @@ def child_environment(run: PlannedRun,
     environment.update({
         **__import__("woof.gpu_smi",fromlist=["visibility_environment"]).visibility_environment(run.gpu.uuid),
         GPU_LOCK_ROOT_ENV: str(lock_root),
+        **({GPU_SLOTS_ENV: str(run.card_slots)} if run.card_slots > 1 else {}),
+        **(_mps_environment(run) if run.mps_pipe is not None else {}),
         "TEMP": scratch,
         "TMP": scratch,
         "TMPDIR": scratch,
@@ -1700,7 +1818,8 @@ def _locked_module_main(*, gpu_uuid: str, module_name: str, outdir: Path,
         raise ValueError(
             f"multi-run worker outdir already exists: {outdir}; refusing "
             "to mix production outputs")
-    with GPUFileLock(gpu_uuid, run_id=f"multi-run-{os.getpid()}"):
+    with _card_lock(gpu_uuid, run_id=f"multi-run-{os.getpid()}",
+                   reservation_bytes=reservation_bytes) as lock:
         # Another invocation can finish while this worker waits for the UUID
         # lock.  Recheck inside the lock before importing any CUDA-facing
         # target; prepared runners also retain their own atomic mkdir claim.
@@ -1713,7 +1832,7 @@ def _locked_module_main(*, gpu_uuid: str, module_name: str, outdir: Path,
         # ``woof run``, and one that does not is refused at both.
         preflight_exclusive_gpu(
             gpu_uuid, approved_pids={os.getpid()},
-            reservation_bytes=reservation_bytes)
+            reservation_bytes=lock_admission_reservation(lock, reservation_bytes))
         module = importlib.import_module(module_name)
         target = getattr(module, "main", None)
         if not callable(target):
@@ -1735,14 +1854,15 @@ def _locked_check_main(*, gpu_uuid: str, config: Path, mode: str) -> int:
             "multi-run check-worker device mask does not match its physical "
             f"UUID: CUDA_VISIBLE_DEVICES={visible!r}, UUID={gpu_uuid!r}")
     reservation_bytes = priced_reservation_bytes(config)
-    with GPUFileLock(gpu_uuid, run_id=f"multi-run-check-{os.getpid()}"):
+    with _card_lock(gpu_uuid, run_id=f"multi-run-check-{os.getpid()}",
+                   reservation_bytes=reservation_bytes) as lock:
         # Plan review prices the card from the configuration it is
         # reviewing, because a review that cleared a shared card the run
         # door then refused would be a plan review that reviewed a
         # different question than the run.
         preflight_exclusive_gpu(
             gpu_uuid, approved_pids={os.getpid()},
-            reservation_bytes=reservation_bytes)
+            reservation_bytes=lock_admission_reservation(lock, reservation_bytes))
         cli = importlib.import_module("woof.cli")
         command = ["check", str(config)]
         if mode == "alloc":
@@ -3180,6 +3300,9 @@ def _summary_payload(
         "plan_sha256": plan.sha256,
         "preflight_mode": plan.preflight,
         "runs": rows,
+        **({"card_sharing": {"runs_per_card": plan.runs_per_card, "mps": plan.mps,
+                             "status": "EXPERIMENTAL"}}
+           if plan.runs_per_card > 1 else {}),
         "schema": SUMMARY_SCHEMA,
         "started_at_utc": started_at_utc,
         "status": status,
@@ -3495,9 +3618,13 @@ def multi_run_main(args: argparse.Namespace) -> int:
                 receipt_stage="config_checks")
 
         state.stage = "forecast"
-        execution = execute_group(
-            runs, phase="run", command_for=_run_command,
-            log_for=lambda run: run.spec.log)
+        mps_daemons = start_card_mps(runs) if plan.mps else []
+        try:
+            execution = execute_group(
+                runs, phase="run", command_for=_run_command,
+                log_for=lambda run: run.spec.log)
+        finally:
+            stop_card_mps(mps_daemons)
 
         state.stage = "authority_monitor_stop"
         verification = stop_monitor()

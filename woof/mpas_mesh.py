@@ -1160,6 +1160,47 @@ def _spec_file(spec: dict, workdir: Path) -> Path:
     return path
 
 
+#: The generator's geometries.  1 (the default, and every registered mesh)
+#: lays halving rings; 2 grows the spacing by one rate per cell from each
+#: region's line, builds every spacing as asked and hands out no mesh with an
+#: obtuse triangle (EXPERIMENTAL in the engine door; the woof hex doors
+#: build with it by default).
+GEOMETRIES = (1, 2)
+
+
+def geometry_words(geometry: int | None = None,
+                   ramp_onset: float | None = None) -> list[str]:
+    """The generator words for a geometry: nothing at all for the default.
+
+    With neither given the argument vector is the one this door always
+    sent, so a default mesh is the same bytes.  ``ramp_onset`` belongs to
+    geometry 2 (geometry 1 has rings and no ramp to bend) and is refused
+    without it, as the generator itself refuses it.
+    """
+
+    if geometry is not None and int(geometry) not in GEOMETRIES:
+        raise MeshRequestError(
+            f"--geometry {geometry} is not 1 or 2.  1 is the halving ladder "
+            "every registered mesh was built on; 2 grows the spacing by one "
+            "rate per cell and builds every spacing as asked")
+    if ramp_onset is not None:
+        if geometry is None or int(geometry) != 2:
+            raise MeshRequestError(
+                "--ramp-onset belongs to --geometry 2: it turns the corner "
+                "where the ramp leaves the fine zone into a bend.  Geometry "
+                "1 lays halving rings and has no ramp to bend")
+        if not 0.0 <= float(ramp_onset) <= 6.0:
+            raise MeshRequestError(
+                f"--ramp-onset {ramp_onset:g} is not between 0 and 6 "
+                "transition widths")
+    words: list[str] = []
+    if geometry is not None:
+        words += ["--geometry", str(int(geometry))]
+    if ramp_onset is not None:
+        words += ["--ramp-onset", repr(float(ramp_onset))]
+    return words
+
+
 def _regional_arguments(regional_window: Path | None,
                         regional_halo_rings: float | None) -> list[str]:
     """The binary's regional flags, refused here when they cannot apply."""
@@ -1186,6 +1227,7 @@ def _regional_arguments(regional_window: Path | None,
 
 
 def plan(*, spec: dict, cells: int, workdir: Path,
+         geometry: list[str] | None = None,
          regional_window: Path | None = None,
          regional_halo_rings: float | None = None) -> dict:
     """Size and cost the request without writing a mesh.
@@ -1195,11 +1237,14 @@ def plan(*, spec: dict, cells: int, workdir: Path,
     the density field: the number that matters -- the steepest requested
     gradient -- is a property of the same sampled density function the
     generator relaxes against, and a second implementation of it here
-    would be a second answer nobody reconciles.
+    would be a second answer nobody reconciles.  ``geometry`` is
+    ``geometry_words(...)``: the plan is sized under the geometry the
+    build will use.
     """
 
     return _run_mesh(["--spec", str(_spec_file(spec, workdir)),
                       "--cells", str(int(cells)), "--dry-run",
+                      *(geometry or []),
                       *_regional_arguments(regional_window,
                                            regional_halo_rings)])
 
@@ -1259,6 +1304,7 @@ def generate(*, spec: dict, cells: int, out: Path, workdir: Path,
              clobber: bool = False, receipt: Path | None = None,
              sweeps: int | None = None, tolerance: float | None = None,
              triangulation: str | None = None,
+             geometry: list[str] | None = None,
              regional_window: Path | None = None,
              regional_halo_rings: float | None = None,
              progress=None) -> dict:
@@ -1266,6 +1312,7 @@ def generate(*, spec: dict, cells: int, out: Path, workdir: Path,
 
     arguments = ["--spec", str(_spec_file(spec, workdir)),
                  "--cells", str(int(cells)), "--out", str(out),
+                 *(geometry or []),
                  *_regional_arguments(regional_window, regional_halo_rings)]
     if clobber:
         arguments.append("--clobber")
@@ -1673,6 +1720,19 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
              "max(6, ceil(band_cells)) rings.  A halo that does not cover "
              "the spill is refused")
     parser.add_argument(
+        "--geometry", type=int, choices=GEOMETRIES, default=None,
+        help="EXPERIMENTAL: the generator's geometry.  1 (the default) "
+             "lays halving rings, the ladder every registered mesh was "
+             "built on.  2 grows the spacing by one rate per cell from each "
+             "region's line, builds every spacing as asked (no halving "
+             "ladder) and hands out no mesh with an obtuse triangle; the "
+             "woof hex doors build with it by default")
+    parser.add_argument(
+        "--ramp-onset", type=float, default=None, metavar="WIDTHS",
+        help="EXPERIMENTAL, --geometry 2 only: transition widths (0 to 6) "
+             "over which the ramp's growth rises to its full rate, so the "
+             "fine zone's line is a bend and not a corner.  Default 0")
+    parser.add_argument(
         "--clobber", action="store_true",
         help="replace an existing --out")
     parser.add_argument(
@@ -1901,6 +1961,8 @@ def mesh_main(args) -> int:
                     path, limit=not args.density_raster_no_limit,
                     max_gradient_per_cell=ceiling))
         cells, sizing_note = _resolve_cells(args, sizing)
+        words = geometry_words(getattr(args, "geometry", None),
+                               getattr(args, "ramp_onset", None))
         if not args.dry_run and args.out is None:
             raise MeshRequestError(
                 "--out was not given, and it has no default.  Add "
@@ -1925,11 +1987,21 @@ def mesh_main(args) -> int:
         with tempfile.TemporaryDirectory(prefix="gpuwm-mesh-") as scratch:
             work = Path(scratch)
             proposed = plan(spec=spec, cells=cells, workdir=work,
+                            geometry=words,
                             regional_window=args.regional_window,
                             regional_halo_rings=args.regional_halo_rings)
-            steep = gradient_gate_reading(proposed)
-            note = sizing.smoothness.check(
-                steep, allow_rough=args.allow_rough_mesh)
+            ramp_plan = proposed.get("geometry") == 2
+            if ramp_plan:
+                # Geometry 2 is sized under its own ramp and prints the
+                # ramp's growth, not the geometry-1 gradient reading the
+                # smoothness bound is written against; its own gates (every
+                # spacing as asked, no obtuse triangle) are the generator's.
+                steep = None
+                note = None
+            else:
+                steep = gradient_gate_reading(proposed)
+                note = sizing.smoothness.check(
+                    steep, allow_rough=args.allow_rough_mesh)
             if args.card:
                 sizing.check_fits(
                     args.card,
@@ -1949,9 +2021,19 @@ def mesh_main(args) -> int:
                       "active and "
                       f"{regional.get('predicted_frozen_cells', 0.0):,.0f} "
                       "frozen cells")
-            print(f"woof mesh: steepest requested gradient "
-                  f"{steep:.2f} %/cell (published reference "
-                  f"{reference:.2f} %/cell)")
+            if ramp_plan:
+                growth = proposed.get(
+                    "ramp_growth_percent_per_cell_at_18_cells")
+                print("woof mesh: geometry 2 (experimental): one growth "
+                      "rate per cell from each region's line"
+                      + (f", {growth:.2f} %/cell at the default 18-cell "
+                         "transition" if growth is not None else "")
+                      + "; the geometry-1 smoothness bound is not applied, "
+                      "the generator refuses an obtuse triangle")
+            else:
+                print(f"woof mesh: steepest requested gradient "
+                      f"{steep:.2f} %/cell (published reference "
+                      f"{reference:.2f} %/cell)")
             if note:
                 print(f"woof mesh: {note}")
             for line in raster_report_lines(proposed):
@@ -1969,7 +2051,7 @@ def mesh_main(args) -> int:
                 spec=spec, cells=cells, out=args.out, workdir=work,
                 clobber=args.clobber, receipt=args.receipt,
                 sweeps=args.sweeps, tolerance=args.tolerance,
-                triangulation=arm,
+                triangulation=arm, geometry=words,
                 regional_window=args.regional_window,
                 regional_halo_rings=args.regional_halo_rings,
                 progress=lambda line: print(f"woof mesh: {line}"))
@@ -2049,4 +2131,5 @@ __all__ = [
     "Smoothness", "build_parser", "build_spec", "build_static", "crate_dir",
     "default_static_path", "runnability_verdict", "static_geog_refusal",
     "generate", "load_sizing", "mesh_main", "plan", "register_cli",
+    "GEOMETRIES", "geometry_words",
 ]

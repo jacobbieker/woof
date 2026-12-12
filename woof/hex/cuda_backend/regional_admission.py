@@ -891,6 +891,14 @@ class RegionalContract:
 #: no code line, launch, argument or arithmetic of this set moved (the file's diff is those two comment lines).
 #: The former source set was 25f40f66d75f95da7eb9fdacce78bdee4070e0fa46183d19d90109f7699fc20e.
 #: Re-derived by tools/repin_source_tables.py.
+#: (47) LES integration: the strict dry mint skips the switched regional acoustic
+#: path, and its non-monotonic configuration skips the switched FCT fusion. The
+#: default padded LBC path fills the same slab words directly and drops unused
+#: allocations. Re-derived by tools/repin_source_tables.py. The archived class
+#: receipts retain their original source digests and measurement scopes.
+#: (48) The 0.7.4 fold: the large-eddy levers and the multi-card branch merged together, and cuda_driver.py back at
+#: its 0.7.1 bytes (the engine pins it), so the switched fused regional acoustic is not wired into the v8.4.1
+#: regional driver. Re-derived by tools/repin_source_tables.py.
 #: (fork-41) 2026-11-12 (jacobbieker/woof): four merges moved members of this set since (40), none of them arithmetic of a regional
 #: step: cuda_transport_v841.py d33a39ebf (the regional target-density finite/positive test as a broadcast
 #: mask, not boolean indexing: the same OR over the same kept words, without the host wait) and 1e633218a (the
@@ -913,9 +921,12 @@ class RegionalContract:
 #: of _recover_candidate. Host routing only, no CUDA source string changed; measured equal: Alps hex VR 1 h on pb,
 #: 131 history and 109 diag variables at 0 differing bytes against the base, twice each. Re-derived by
 #: tools/repin_source_tables.py; not a new mint.
-#: (47) 2026-11-22 (fork sync of upstream WOOF 1.1.7): the fork's notes (fork-41) to (fork-43) above were
+#: (fork-47) 2026-11-22 (fork sync of upstream WOOF 1.1.7): the fork's notes (fork-41) to (fork-43) above were
 #: written against the fork's own (40); upstream's (41) to (46) moved the same set. The merged set carries both;
 #: the value below was re-derived by tools/repin_source_tables.py on the merged tree.
+#: (fork-49) 2026-12-10 (fork sync of upstream WOOF 1.2.4): upstream (47) and (48) above moved the same set as the
+#: fork notes (fork-41) to (fork-47); the merged set carries both. The value below is the fork side, to be re-derived
+#: by tools/repin_source_tables.py on the merged tree (NEEDS-REPIN).
 MINTED_KERNEL_SET_SHA256 = (
     "32abb3d4dae5124daded91ac2115ae431aa43ebdda359f0e4a0f0ab7ce334489"
 )

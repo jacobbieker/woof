@@ -212,7 +212,7 @@ def test_ysu_runs_a_256_level_column_to_a_1_hpa_top(package):
     import cupy as cp
 
     Y = importlib.import_module(f"{package}.ysu")
-    assert Y.VERTICAL_LEVEL_BOUNDS == (4, DEEP)
+    assert Y.VERTICAL_LEVEL_BOUNDS == (4, None)  # no fixed ceiling (1.2.4)
     col = _pbl_columns(cp, DEEP, 64)
     out = _bits(Y.launch_ysu(**col, **_surface(cp, 64), dt=30.0))
     assert out["du"].shape == (DEEP, 1, 64)
@@ -314,7 +314,7 @@ def test_kf_runs_a_256_level_column_to_a_1_hpa_top():
 
     from woof.core import kf
 
-    assert kf.VERTICAL_LEVEL_BOUNDS == (8, DEEP)
+    assert kf.VERTICAL_LEVEL_BOUNDS == (8, None)  # no fixed ceiling (1.2.4)
     out = _bits(kf.launch_kf(*_kf_inputs(cp, DEEP, 64),
                              dx=12000.0, dt=60.0, cudt_minutes=5.0))
     _assert_ran(out, ("rthcuten", "rqvcuten"))
@@ -354,13 +354,13 @@ def test_kf_is_bit_identical_to_the_128_level_kernel(nz, monkeypatch):
     real = kf._kf_function
     served = []
 
-    def routed(name, trigger=1, rain_floor=False):
+    def routed(name, trigger=1, rain_floor=False, nz=None):
         # The 128-level image is built at kfeta_trigger = 1, the default,
         # without the FQ11 rain floor (launch_kf's default).
         if name == "kf_column" and trigger == 1 and not rain_floor:
             served.append(name)
             return old_fn
-        return real(name, trigger, rain_floor)
+        return real(name, trigger, rain_floor, nz)
 
     inputs = _kf_inputs(cp, nz, 96)
     triggered = 0

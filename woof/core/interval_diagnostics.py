@@ -30,7 +30,9 @@ in woof/core/hub_wind_diag.py).
 THE MEMBERS.  ``hub_wind`` (:mod:`woof.core.hub_wind_diag`, ``[output]
 hub_wind``/``hub_heights_m``) and ``windfarm_power``
 (:mod:`woof.core.windfarm_power_diag`, ``[output] windfarm_turbines``:
-rotor-equivalent wind, power and thrust at listed turbines).  Each is
+rotor-equivalent wind, power and thrust at listed turbines), and
+``level_wind_mean`` (:mod:`woof.core.level_wind_diag`, ``[output]
+level_wind_mean``: per-level interval means of U, V, W and speed).  Each is
 attached only when its key is set, so a run that sets neither keeps the
 empty registry and every byte it wrote before them.
 """

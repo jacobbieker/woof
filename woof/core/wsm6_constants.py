@@ -645,7 +645,7 @@ def wsm6_workspace_extent(nz: int) -> int:
     """
     nz = int(nz)
     minimum, maximum = WSM6_VERTICAL_LEVEL_BOUNDS
-    if not minimum <= nz <= maximum:
+    if nz < minimum or nz > maximum:
         raise ValueError(
             f"WSM6 requires {minimum} <= nz <= {maximum}, got {nz}")
     return nz + 1

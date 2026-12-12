@@ -26,7 +26,10 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+from threading import get_ident
 from typing import Any, Callable
+
+from ..turbo_controls import inline_scrub_enabled
 
 _ACTIVE: contextvars.ContextVar["DeferredChecks | None"] = contextvars.ContextVar(
     "hexcore_mpasphys_deferred_checks", default=None)
@@ -89,10 +92,12 @@ class DeferredChecks:
     def __init__(self, cp: Any):
         self.cp = cp
         self.step = 0
-        self._pending: list[tuple[Any, Any, Any]] = []
+        self._inline_scrub = inline_scrub_enabled()
+        self._pending: list[tuple[Any, Any, Any] | tuple[Any, Any, Any, Any, int]] = []
         self._inflight: list[tuple[Any, Any, list[Any], int]] = []
         self.flushed = 0
         self.words = 0
+        self.stream_waits = 0
         self.aborted: str | None = None
 
     def abort(self, reason: Any) -> None:
@@ -123,7 +128,12 @@ class DeferredChecks:
         else:
             value = _reduce(flag, reduce).astype(self.cp.int64, copy=False)
         # A slot may run on its own stream: the flush stream waits for this point.
-        self._pending.append((value, (message, error), self._mark(self.cp.cuda.get_current_stream())))
+        stream = self.cp.cuda.get_current_stream()
+        pending = (value, (message, error), self._mark(stream))
+        if self._inline_scrub:
+            self._pending.append((*pending, stream, get_ident()))
+        else:
+            self._pending.append(pending)
 
     def _mark(self, stream: Any) -> Any:
         """An untimed event at this point of ``stream``: only waited on and
@@ -145,10 +155,21 @@ class DeferredChecks:
             return
         cp = self.cp
         stream = cp.cuda.get_current_stream()
-        for _, _, ready in self._pending:
-            stream.wait_event(ready)
-        values = cp.stack([value for value, _, _ in self._pending])
-        messages = [message for _, message, _ in self._pending]
+        if self._inline_scrub:
+            thread = get_ident()
+            device = cp.cuda.Device().id
+            for value, _, ready, producer, producer_thread in self._pending:
+                # Default stream objects can be shared across threads and devices.
+                if producer is not stream or producer_thread != thread or value.device.id != device:
+                    stream.wait_event(ready)
+                    self.stream_waits += 1
+            values = cp.stack([value for value, *_ in self._pending])
+            messages = [message for _, message, *_ in self._pending]
+        else:
+            for _, _, ready in self._pending:
+                stream.wait_event(ready)
+            values = cp.stack([value for value, _, _ in self._pending])
+            messages = [message for _, message, _ in self._pending]
         self._pending = []
         host = cp.cuda.alloc_pinned_memory(values.nbytes)
         import numpy as np
@@ -242,9 +263,12 @@ class DeferredChecks:
         self.poll(block=True)
 
     def receipt(self) -> dict[str, Any]:
-        return dict(flushes=self.flushed, words=self.words,
-                    reader="pinned asynchronous copy per step; waits only for overdue checks or output/final boundaries",
-                    parallelism="GPU reductions; host inspection off the step path")
+        receipt = dict(flushes=self.flushed, words=self.words,
+                       reader="pinned asynchronous copy per step; waits only for overdue checks or output/final boundaries",
+                       parallelism="GPU reductions; host inspection off the step path")
+        if self._inline_scrub:
+            receipt["stream_waits"] = self.stream_waits
+        return receipt
 
 
 def active() -> "DeferredChecks | None":

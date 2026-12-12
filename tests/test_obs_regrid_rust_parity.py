@@ -293,7 +293,7 @@ def test_the_opt_out_prints_a_workaround_naming_the_breakage(
         source_latitude=pair[0], source_longitude=pair[1],
         destination_latitude=pair[2], destination_longitude=pair[3],
         method=regrid.NEAREST, max_distance_m=6_000.0)
-    printed = capsys.readouterr().out
+    printed = capsys.readouterr().err
     assert "WORKAROUND" in printed, (
         "a run on the Python engine said nothing; fixed-means-default "
         "requires the fallback to report itself")
@@ -311,7 +311,7 @@ def test_the_workaround_line_is_printed_once_per_operation(
             source_latitude=pair[0], source_longitude=pair[1],
             destination_latitude=pair[2], destination_longitude=pair[3],
             method=regrid.NEAREST, max_distance_m=6_000.0)
-    printed = capsys.readouterr().out
+    printed = capsys.readouterr().err
     assert printed.count("WORKAROUND") == 1, (
         "the workaround line repeated per call; a line printed on every "
         "remap is a line readers learn to ignore")

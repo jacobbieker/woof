@@ -327540,10 +327540,10 @@
   "fixture_manifest_sha256": "e6ca54054d518a7615bf12f46dd68a074776ceec74118ca292c96695c95e4bad",
   "gpu": "NVIDIA RTX A6000",
   "kernels": {
-    "advection": "eb8a2178b63eca066f1af63ae1438848b9bf8be5e79a40a4a3f794cf32624940",
+    "advection": "8782f30139886ce3a85e0aa4fd8be2d9500b302decdc34ddcf25f554026225ae",
     "openbc": "5bf7babe4a953b1a12f8ddca403f04d86fa0aed0f7684992b5eabb5d82cbca57",
-    "pd_advection": "099938066f79eec28a34ad75c7997fae8c47ce032cdb7838a07f23123d8c718c",
-    "pd_vertical_sl": "e70f21223bf6ae9b7bfc6128899554f0757966feda54ceed819471ac41c3da90"
+    "pd_advection": "f9d20ebee5416bbc529f4aca494b85a5770795375e9124c24b0301c73a921c14",
+    "pd_vertical_sl": "af13f8883123040325eeba129871dcd24103ddac0aa53441a26d579156ddbca7"
   },
   "mutation_rejected": true,
   "schema_version": 1,

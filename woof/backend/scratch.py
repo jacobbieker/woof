@@ -90,7 +90,11 @@ def _facade(xp) -> bool:
     if xp is not sys.modules.get("cupy"):
         return False
     from woof import backend
-    return backend.active() == "mlx"
+    if backend.active() != "mlx":
+        return False
+    # the facade itself, not a stand-in a caller put under the name (a test's fake CuPy)
+    from woof.backend.facade._array import ndarray
+    return getattr(xp, "ndarray", None) is ndarray
 
 
 def scratch_empty(xp, shape, dtype):

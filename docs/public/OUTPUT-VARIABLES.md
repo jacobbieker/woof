@@ -41,8 +41,8 @@ preset = "minimal"
 |---|---|
 | `"full"` | **the default.** Every variable the run produces. |
 | `"minimal"` | the 2-D surface state and the accumulators: `T2`, `Q2`, `TH2`, `PSFC`, `U10`/`V10`, `TSK`, the surface energy budget (`HFX`, `LH`, `QFX`, `GRDFLX`, `SWDOWN`, `GLW`, `OLR`), `PBLH`, the precipitation and snow accumulators, `UP_HELI_MAX` and the interval wind extremes (`WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX`, produced under `nwp_diagnostics = 1`), the grid metadata and the land identity, plus the two structural volumes below. |
-| `"severe"` | `minimal` plus the storm-scale volumes: `U`, `V`, `W`, `PH`, `P`, `PB`, the hydrometeor mixing ratios and number concentrations, and `REFL_10CM`. It sheds the restart-only scheme carriers no render product reads. |
-| `"energy"` | what a forecast along power lines, substations and renewable sites is sampled from (`woof energy extract`): the column winds and theta (`U`, `V`, `W`, `T`), the height and pressure coordinate (`PH`, `PHB`, `HGT`, `P`, `PB`), `QVAPOR`, `QCLOUD`, `QRAIN`, `QICE`, `QSNOW`, `QGRAUP`, the near-surface state (`T2`, `Q2`, `U10`, `V10`, `PSFC`), the surface shortwave trio (`SWDOWN`, `SWDDNI`, `SWDDIF`, `COSZEN`), `RAINNC`, `RAINC`, `SINALPHA`/`COSALPHA`, the georeference, and the history-interval wind extremes `WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX` when the run sets `nwp_diagnostics = 1` (see [Wind maxima and gusts](#wind-maxima-and-gusts)). |
+| `"severe"` | `minimal` plus the storm-scale volumes: `U`, `V`, `W`, `PH`, `P`, `PB`, the hydrometeor mixing ratios and number concentrations, `REFL_10CM`, and the per-level interval-mean winds when `level_wind_mean` is on (see [Per-level interval-mean wind fields](#per-level-interval-mean-wind-fields)). It sheds the restart-only scheme carriers no render product reads. |
+| `"energy"` | what a forecast along power lines, substations and renewable sites is sampled from (`woof energy extract`): the column winds and theta (`U`, `V`, `W`, `T`), the height and pressure coordinate (`PH`, `PHB`, `HGT`, `P`, `PB`), `QVAPOR`, `QCLOUD`, `QRAIN`, `QICE`, `QSNOW`, `QGRAUP`, the near-surface state (`T2`, `Q2`, `U10`, `V10`, `PSFC`), the surface shortwave trio (`SWDOWN`, `SWDDNI`, `SWDDIF`, `COSZEN`), `RAINNC`, `RAINC`, `SINALPHA`/`COSALPHA`, the georeference, and the history-interval wind extremes `WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX` when the run sets `nwp_diagnostics = 1` (see [Wind maxima and gusts](#wind-maxima-and-gusts)), and the per-level interval-mean winds when `level_wind_mean` is on (see [Per-level interval-mean wind fields](#per-level-interval-mean-wind-fields)). |
 | `"windfarm"` | **only 2-D planes**, for a wind-farm reanalysis whose reader is `woof energy extract`: the hub-height wind and its interval statistics plus the hub-height scalars (`T_HUB`, `P_HUB`, `RHO_HUB`, `QV_HUB`, `QC_HUB`, `QR_HUB`, `QNC_HUB`; see [Hub-height wind fields](#hub-height-wind-fields)), the near-surface state (`U10`, `V10`, `T2`, `Q2`, `PSFC`, `TSK`), the boundary layer and surface fluxes (`PBLH`, `UST`, `HFX`, `LH`, `SWDOWN`), `RAINNC`, `RAINC`, `SNOWNC`, the interval wind extremes (`WSPD10MAX`, `U10MAX`/`V10MAX`, `GUST`, `W_UP_MAX`/`W_DN_MAX`), the per-turbine power rows when `windfarm_turbines` is set (see [Wind-farm power fields](#wind-farm-power-fields)), the in-model scheme's `POWER` and (`mav`, native `fitch`) its `TURBINE_POWER`/`FARM_POWER`, `SINALPHA`/`COSALPHA`, `LANDMASK` and the georeference. **No 3-D volume**: it is the one preset that does not carry the structural `T` and `PHB` (see [What cannot be dropped](#what-cannot-be-dropped)). It needs `hub_wind = true` or `hub_heights_m`, and is refused without them. The reason for every field is the table `woof.io.history_selection.WINDFARM_FIELD_REASONS`. |
 | `"balloon"` | what a high-altitude balloon trajectory is sampled from, at a short cadence on a deep column: the column winds (`U`, `V`, `W`) with `SINALPHA`/`COSALPHA` to rotate them earth-relative, theta, pressure and geopotential (`T`, `P`, `PB`, `PH`, `PHB`), `QVAPOR`, `QCLOUD`, `QICE`, `QRAIN`, ONE subgrid turbulence volume per domain (`TKE` on a `km_opt = 2` large-eddy domain, `QKE` on a MYNN domain), the near-surface state and fluxes (`PSFC`, `T2`, `Q2`, `U10`, `V10`, `HFX`, `LH`, `UST`, `SWDOWN`, `GLW`), `RAINNC` and the georeference. Thirteen volumes: about 52 bytes per cell per frame (52.4 priced by the disk planner on a 256-level domain, staggering and 2-D planes included). Its render-product count has not been measured. |
 
@@ -443,6 +443,49 @@ written (after the step's microphysics), on the same `hub_height` axis:
 | `QNC_HUB` | kg-1 | cloud droplet number, where the microphysics carries it (the array `QNCLOUD` is written from) | The arithmetic, the
 restart behaviour and what is not supported are in
 [docs/energy-hindcast/hub-wind.md](../energy-hindcast/hub-wind.md).
+
+## Per-level interval-mean wind fields
+
+Off by default. `[output] level_wind_mean = true` (tree-wide, or on one
+domain's `output = { ... }`) folds every completed model step into a
+running window and writes, on every mass level:
+
+| variable | dimensions | meaning |
+|---|---|---|
+| `LEVMEAN_WINDOW_S` | `Time` | model seconds the window covers |
+| `U_LEVMEAN` | `Time, bottom_top, south_north, west_east` | time mean of `U` destaggered to the mass point, m s-1 |
+| `V_LEVMEAN` | same | time mean of `V` destaggered to the mass point, m s-1 |
+| `W_LEVMEAN` | same | time mean of `W` interpolated to the mass level (`0.5 (W[k] + W[k+1])`), m s-1 |
+| `WSPD_LEVMEAN` | same | time mean of the horizontal speed `sqrt(u^2 + v^2)` at the mass point, m s-1 |
+
+`U_LEVMEAN` and `V_LEVMEAN` are grid-relative, as WRF's `U` and `V`
+are; rotate them to earth-relative with `SINALPHA`/`COSALPHA`
+(`ue = u COSALPHA - v SINALPHA`, `ve = v COSALPHA + u SINALPHA`).
+`WSPD_LEVMEAN` is the mean of the speed, not the speed of the mean, so
+it is never below `sqrt(U_LEVMEAN^2 + V_LEVMEAN^2)`. Each step is
+weighted by its own `dt`. The window covers `(T_previous_frame, T_frame]`
+and resets after each history write; the cold-start frame (and the first
+frame after a resume) has no step behind it and reports the
+instantaneous values with `LEVMEAN_WINDOW_S = 0`. The window is not
+checkpointed: a resumed run starts a fresh window at the restart time
+(the hub-height rule, in
+[docs/energy-hindcast/hub-wind.md](../energy-hindcast/hub-wind.md)).
+
+The `full`, `severe` and `energy` presets keep these fields; `minimal`,
+`windfarm` and `balloon` carry no such volume, and `level_wind_mean`
+with one of them is refused (name the fields in `history_vars` instead).
+With `full_history_interval_s`, the between-hours subset must keep them
+(add them to `between_history_add`), because the window restarts at every
+frame. `[tiles]`-streamed domains, ensemble member capture and nest
+relocation are refused by name, as for the hub-height window. The
+fields cost four float32 volumes of device memory per domain.
+
+These are woof's own fields. WRF's nearest relatives are different:
+`do_avgflx_em`'s `AVGFLX_RUM`/`AVGFLX_RVM`/`AVGFLX_WWM` are mu-coupled
+fluxes on the staggered faces for offline transport, CLWRF's
+`U10MEAN`/`V10MEAN`/`SPDUV10MEAN` are 10 m only, and the
+`nwp_diagnostics` `W_MEAN` is one column mean of w between eta 0.5 and
+0.8. Source: `woof/core/level_wind_diag.py`.
 
 ## Wind-farm power fields
 

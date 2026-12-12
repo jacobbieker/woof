@@ -433,6 +433,7 @@ static inline f32s __woof_shfl(f32s v, uint src) {
   return f32s(as_type<float>(metal::simd_shuffle(as_type<uint>(v.v), ushort(src))));
 }
 static inline f32s __powf(f32s a, f32s b) { return f32s(__powf(a.v, b.v)); }
+static inline f32s __fdividef(f32s a, f32s b) { return f32s(__fdividef(a.v, b.v)); }
 // a volatile load of an f32s reads its float's bits (prelude __woof_vload)
 #define WOOF_F32S_VLOAD(AS) \
   static inline f32s __woof_vload(const AS f32s& x) { return f32s(*(const volatile AS float*)&x.v); }

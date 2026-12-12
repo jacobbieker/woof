@@ -4214,6 +4214,16 @@ class _Rewriter:
         initialisers (one space for the whole array)."""
         K = self.ci.CursorKind
         spaces = set(self.spaces.var_spaces.get(node.get_usr(), set()))
+        stmt = self._decl_stmts().get(node.get_usr())
+        fn = node.semantic_parent
+        if (len(spaces) > 1 and stmt is not None and fn is not None
+                and len([c for c in stmt.get_children() if c.kind == K.VAR_DECL]) == 1
+                and len(self.spaces.instances.get(fn.get_usr(), ())) > 1):
+            # a function instanced per space (rrtmgp_mcica's mcica_seed takes
+            # `__shared__` seeds in one kernel, locals in another): each
+            # rendered copy qualifies the array with its own instance's space
+            self._qualified_sites.setdefault(self.span(stmt)[0], (stmt, [node.get_usr()], fn.get_usr(), "thread"))
+            return
         if len(spaces) > 1:
             self.refuse(node, f"array of pointers {node.spelling!r} holds {' and '.join(sorted(spaces))} pointers")
         tokens = list(node.get_tokens())
@@ -4278,6 +4288,8 @@ class _Rewriter:
             from woof.backend.translate.spaces import _pointer_record
             if _pointer_record(field.type) in self.spaces.local_only():
                 return "thread"     # a pointer to a struct that lives only in functions' storage
+            if self.spaces.objectless(_pointer_record(field.type)):
+                return "thread"     # a pointer to a struct no object of which exists: nullptr on every path
         return "device"
 
     def _assigned_field_spaces(self, field):

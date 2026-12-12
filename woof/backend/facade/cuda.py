@@ -118,6 +118,8 @@ def _attributes() -> dict:
             "MaxRegistersPerBlock": 65536,
             "MaxSharedMemoryPerBlock": 32768,
             "MaxSharedMemoryPerMultiprocessor": 32768,
+            # no opt-in above the 32 KiB threadgroup memory a Metal kernel may take
+            "MaxSharedMemoryPerBlockOptin": 32768,
             "MaxBlockDimX": 1024, "MaxBlockDimY": 1024, "MaxBlockDimZ": 64,
             "MaxGridDimX": 2**31 - 1, "MaxGridDimY": 65535, "MaxGridDimZ": 65535,
             "ComputeCapabilityMajor": 0, "ComputeCapabilityMinor": 0,
@@ -482,7 +484,7 @@ _DEVICE_ATTRIBUTE_IDS = {
     "WarpSize": 10, "MaxRegistersPerBlock": 12, "MultiProcessorCount": 16, "ConcurrentKernels": 31,
     "MaxThreadsPerMultiProcessor": 39, "UnifiedAddressing": 41, "ComputeCapabilityMajor": 75,
     "ComputeCapabilityMinor": 76, "MaxSharedMemoryPerMultiprocessor": 81,
-    "MaxRegistersPerMultiprocessor": 82, "ManagedMemory": 83,
+    "MaxRegistersPerMultiprocessor": 82, "ManagedMemory": 83, "MaxSharedMemoryPerBlockOptin": 97,
 }
 
 
@@ -525,6 +527,8 @@ runtime = types.SimpleNamespace(
     driverGetVersion=lambda: 0,
     is_hip=False,
     CUDARuntimeError=RuntimeError,
+    # cudaStreamCaptureMode: Stream.begin_capture records under any mode (_capture)
+    streamCaptureModeGlobal=0, streamCaptureModeThreadLocal=1, streamCaptureModeRelaxed=2,
 )
 
 
@@ -534,8 +538,15 @@ class _MemoryPool:
         self.allocator = allocator
 
     def used_bytes(self):
-        """Bytes in live facade arrays, in CuPy's 512-byte units."""
-        from woof.backend.facade._array import LIVE_BYTES
+        """Bytes in live facade arrays, in CuPy's 512-byte units.
+
+        The pending list holds each new storage until its value is encoded, so
+        an array its caller already dropped (a refused snapshot's source) would
+        still count: encoding the pending values first lets those go, as CuPy's
+        count holds only allocations something still references."""
+        from woof.backend.facade._array import LIVE_BYTES, PENDING, flush_pending
+        if PENDING:
+            flush_pending()
         return LIVE_BYTES[0]
 
     def total_bytes(self):
@@ -763,8 +774,22 @@ class _NVRTCProgram:
         raise AttributeError("NVRTC is not available on woof's mlx backend")
 
 
+def _get_bool_env_variable(name, default):
+    """CuPy's compiler._get_bool_env_variable: an integer 1 is true, an empty
+    or unset variable the default, anything else false."""
+    import os
+    value = os.environ.get(name)
+    if not value:
+        return default
+    try:
+        return int(value) == 1
+    except ValueError:
+        return False
+
+
 compiler = types.SimpleNamespace(
     CompileException=RuntimeError, compile_using_nvrtc=_compile_using_nvrtc,
+    _get_bool_env_variable=_get_bool_env_variable,
     # CuPy's raw route under compile_using_nvrtc (woof.kernel_aot wraps it)
     _compile_using_nvrtc_no_warning=_compile_using_nvrtc,
     _compile_with_cache_cuda=_compile_with_cache_cuda, _NVRTCProgram=_NVRTCProgram,
