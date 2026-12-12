@@ -402,7 +402,7 @@ def test_flashes_to_reports_by_slot():
     assert a.flashrate == pytest.approx(3.0) and c.flashrate == pytest.approx(2.0)
     assert (a.lat, a.lon) == (g.lat[5, 6], g.lon[5, 6])
     assert slots[0].nlevels == 30 and slots[0].coff.max() == pytest.approx(1.0, abs=0.01)
-    one = lw.lightning_slots(fl, g, xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 1)
+    one = lw.lightning_slots(fl, g, xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 1, unit_product="wrfda")
     assert len(one) == 1 and one[0].reports[0].date == "2008-02-05_13:00:00"
     with pytest.raises(ValueError, match="flash grid"):
         lw.lightning_slots(fl, _grid(11, 10), xb, "2008-02-05T12:00Z", "2008-02-05T14:00Z", 3)
@@ -534,7 +534,8 @@ def test_var_lightning_obs_door(tmp_path, capsys, monkeypatch):
     rc = lightning_obs_main(types.SimpleNamespace(
         flashes=[str(tmp_path / "f.csv")], first_guess=fg, start="2008-02-05T12:00Z", end="2008-02-05T14:00Z",
         slots=3, out=tmp_path / "out", aggregate=1, reference_area_km2=81.0, reference_seconds=1800.0,
-        min_rate=0.0, rh_indicator=0, edge=3, w_base=1000.0, w_top=15000.0, min_confidence=None))
+        min_rate=0.0, rh_indicator=0, edge=3, w_base=1000.0, w_top=15000.0, min_confidence=None,
+        unit_product="wrfda", flash_product=None))
     assert rc == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert [s["reports"] for s in out["slots"]] == [1, 0, 0]
@@ -786,3 +787,22 @@ def test_lightning_production_tier_is_within_binary32():
     a, f = minimise_cg(rc, ntmax=8, eps=1e-12), minimise_cg(dc, ntmax=8, eps=1e-12)
     assert f.iterations == a.iterations
     assert abs(f.j_final - a.j_final) <= 1e-5 * a.j_final
+
+
+def test_wrfda_lane_unit_follows_the_product_and_wrfda_is_selectable():
+    from woof.obs.lightning import Flashes
+
+    g = _grid()
+    t0 = np.datetime64("2008-02-05T12:00", "ms")
+    fl = Flashes(np.array([t0 + np.timedelta64(10, "m")] * 3, dtype="datetime64[ms]"),
+                 np.array([g.lat[5, 6]] * 3), np.array([g.lon[5, 6]] * 3))        # a table: no product
+    a, b = "2008-02-05T12:00Z", "2008-02-05T12:30Z"
+    with pytest.raises(ValueError, match="flash product is unknown"):
+        lw.flashes_to_reports(fl, g, a, b)                                         # no product, no unit
+    wrfda = lw.flashes_to_reports(fl, g, a, b, unit_product="wrfda")
+    explicit = lw.flashes_to_reports(fl, g, a, b, reference_area_km2=81.0, reference_seconds=1800.0)
+    assert [r.flashrate for r in wrfda] == [r.flashrate for r in explicit]
+    li = Flashes(fl.time, fl.lat, fl.lon, product="mtg-li-lfl")
+    r = lw.flashes_to_reports(li, g, a, b)                                         # the product's own unit
+    # same count and window: the rate scales with area / seconds of the unit (9 km2 per 600 s vs 81 per 1800)
+    assert r[0].flashrate == pytest.approx(wrfda[0].flashrate * (9.0 / 81.0) * (600.0 / 1800.0))

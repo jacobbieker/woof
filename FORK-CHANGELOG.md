@@ -56,6 +56,16 @@ releases and is kept as upstream wrote it.
   error that the h^2 truncation cancels at one size is no longer reported as clean there. A pair with no
   size to read now reports `None` (unknown), not a number. Verdicts still come from `taylor_test`.
   `tools/ad_tempo_gfs/fd_noise.py` is a rounding-floor study, not a gate, and is unchanged.
+- Lightning flash rate unit per product. The gridded flash rate's unit (flashes per area per interval) is no
+  longer one global default: `woof.obs.lightning.FLASH_RATE_UNITS` gives it per product (`mtg-li-lfl` and
+  `glm`: Fierro et al. 2012, 9 km2 per 600 s; `wrfda`: WRFDA's 81 km2 per 1800 s), `read_li_lfl` names its
+  product, a CSV table is named with `--product` / `--flash-product` (or given `--reference-area-km2` and
+  `--reference-seconds`, which override), and a table with no product, an unknown product, one of the two
+  reference values alone, or flashes of different products is refused by name. `woof var-lightning-obs`
+  (the WRFDA lane) defaults to the flashes' product unit (9 km2 / 600 s for LI and GLM, so no change for them;
+  `--unit-product wrfda` selects WRFDA's 81 km2 / 1800 s). A CSV table now needs `--flash-product` or an
+  explicit unit there, where it used to get 9 / 600 silently. The
+  lightning grid file records the unit's basis. WRFDA parity gates pass the unit explicitly and are unchanged.
 - 4D-Var with radiances and outer loops (`max_ext_its > 1`; plan 4D.6.R-c): no longer refused. VarBC is
   updated after every loop from that loop's `xhat` (`da_varbc_update`), preconditioned in loop 1 only, and
   pixels that are not monotonic in a loop stay missing later, as in WRFDA. On the two-loop L1 lane with
