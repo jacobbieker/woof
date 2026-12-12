@@ -1726,6 +1726,8 @@ _IMPORT_NAME = {
     "nvidia-nccl-cu13": "nvidia",
     # The PyTorch front for the adjoints ([regional-torch] and [regional-torch-cu12], experimental, docs/ad-torch.md).
     "torch": "torch",
+    # (1.2.3) hex 0.7.6 decodes its ERA5 climatology chunks with numcodecs.
+    "numcodecs": "numcodecs",
     # The kernel-image companions (3.0 size split): the AOT images and
     # the startup subset, imported by the kernel loader when present.
     "gpuwm-kernels": "gpuwm_kernels",

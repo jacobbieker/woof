@@ -101,7 +101,7 @@ auditable local deltas required by the native GFS bridge:
   cannot stand in for descriptor bytes. This is an original local change,
   with no new upstream import or change to the MIT declaration above.
   Patched-file SHA-256:
-  `6ce9273f4c1d5530ab3ed9681b7ba87f643a062cd4ab25982364898befedf6b1`.
+  `ef0443282930c3921b4a766a3acd8e41e5c10903eae541dd7f77c2469df13c87`.
 - `src/grib2/mod.rs` re-exports that identification value object and
   `DECODE_TEMPLATES`, `StatisticalTimeRange`, and `MissingValueMode` / `missing_value_mode`
   beside the unpackers, (A135, 2026-09-30) `StoredRect` and

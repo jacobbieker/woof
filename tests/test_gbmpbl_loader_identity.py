@@ -39,8 +39,9 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # added the fast_libm switch, off by default) with the fork's modules and
     # options merged in (the fork's face-route units, the numerics-mode
     # options); the GBM source and options above are unchanged.
+    # Re-pinned at the fork's upstream 1.2.4 sync: upstream's 1.2.4 loader changes merged with the fork's.
     root = Path(__file__).resolve().parents[1]
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "dc204aaa397aa9b71783ec4c7d57e04d726ebd1b7e61ce6e898afca83dd1d17e"
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "a4a524054fd18ad70db77dc108183486dbc2b56f4c47080bbd36eb1466c1fcb3"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

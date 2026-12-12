@@ -15,7 +15,7 @@ Fixed (all in the WOOF-RDA distribution, `recast-woof-rda`):
   `FileNotFoundError`. The file ships from 1.2.4. A new test reads the built
   wheel and fails if any file the package opens next to its own modules is
   missing from it. The `fast` engine was not affected.
-- On RTX 50-series and RTX PRO Blackwell cards with CUDA 12.9 (the NVRTC
+- On Blackwell-generation workstation and consumer cards (compute capability 12.0) with CUDA 12.9 (the NVRTC
   that the `gpu` extra installs), the `4dvar` engine's boundary-layer inner
   model computed wrong values in 1.2.3, with no compiler error: the compiler
   mistranslated two inlined tridiagonal solvers. They are no longer inlined,

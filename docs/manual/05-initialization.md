@@ -8,9 +8,9 @@ per-model adapter file fails the test (section 1.6).
 
 ## 5.1 The source registry: ids, coverage, horizons
 
-The registry (`woof/source_adapters.py`) holds 92 rows. 65 are runnable;
-63 of them launch through `woof go` (62 on the prepared route, `era5` on the
-experiment chain; section 5.8), and 73 ids have a `woof fetch --source` door. The other
+The registry (`woof/source_adapters.py`) holds 98 rows. 71 are runnable;
+69 of them launch through `woof go` (68 on the prepared route, `era5` on the
+experiment chain; section 5.8), and 79 ids have a `woof fetch --source` door. The other
 29 rows are registered and refused at the door with their own reason. Every
 count here is a live read of the registry through the functions the doors use
 (`woof.source_drivability.intent_drivability`, `woof.fetch_routes.all_fetchable_sources`),
@@ -24,6 +24,9 @@ held to the text by [tests/test_manual_registry_counts.py].
 | `gem-hrdps` | `hrdps`, `gem-hrdps-continental`, `hrdps-continental` | 1 h | f048 | `prepared:staged` | yes | GEM HRDPS (Canadian high-resolution, 2.5 km) |
 | `gem-rdps` | `rdps`, `gem-regional` | 1 h | f084 | `prepared:staged` | yes | GEM RDPS (Canadian regional, 10 km) |
 | `icon-global` | `icon`, `icon-13km`, `dwd-icon`, `dwd-icon-global` | 3 h | f180 | `prepared:staged` | yes | ICON global 13 km (DWD) |
+| `icon-global-ml` | `icon-ml`, `icon-global-model-level`, `dwd-icon-global-ml` | 3 h | f180 | `prepared:staged` | yes | ICON global 13 km, 120 model levels (DWD) |
+| `met-office-global` | `metoffice-global`, `ukmo-global`, `um-global` | 3 h | f144 | `prepared:staged` | yes | Met Office global 10 km (UM, AWS open data) |
+| `ukv` | `ukv-2km`, `met-office-ukv`, `metoffice-ukv`, `uk-deterministic-2km`, `ukv-sc` | 1 h | analysis only | `prepared:staged` | yes | UKV 2 km (Met Office UK deterministic) |
 | `icon-eu` | `dwd-icon-eu`, `icon-eu-regular` | 1 h | f120 | `prepared:staged` | yes | ICON-EU (DWD regional) |
 | `icon-d2` | `icon-2km`, `dwd-icon-d2` | 1 h | f048 | `prepared:staged` | yes | ICON-D2 2.2 km (DWD, Germany) |
 | `hrrr-ak` | `hrrrak`, `hrrr-alaska` | 1 h | f048 | `prepared:staged` | yes | HRRR Alaska (3 km polar stereographic) |
@@ -51,6 +54,9 @@ held to the text by [tests/test_manual_registry_counts.py].
 | `nam` | `nam-12km`, `nam12`, `nam-awphys` | 3 h | f084 | `prepared:staged` | yes | NAM 12 km forecasts (AWIPS grid 218, CONUS) |
 | `rrfs` | `rrfs-ops` | 1 h | f084 | `prepared:staged` | yes | RRFS (operational 3 km CONUS) |
 | `rrfs-ens` | `rrfsens` | 1 h | f060 | `prepared:staged` | yes | RRFS ensemble (public member subset) |
+| `rrfs-ens-ak` | `rrfsens-ak`, `refs-ak` | 1 h | f060 | `prepared:staged` | yes | RRFS ensemble, Alaska (public member subset) |
+| `rrfs-ens-hi` | `rrfsens-hi`, `refs-hi` | 1 h | f060 | `prepared:staged` | yes | RRFS ensemble, Hawaii (public member subset) |
+| `rrfs-ens-pr` | `rrfsens-pr`, `refs-pr` | 1 h | f060 | `prepared:staged` | yes | RRFS ensemble, Puerto Rico (public member subset) |
 | `rrfs-public` | `rrfs-retro`, `rrfs-retrospective` | 1 h | f084 | `prepared:staged` | yes | RRFS v1 public retrospectives (3 km CONUS) |
 | `era5` |  | 6 h | analysis only | `experiment (`[case_data]`)` | yes | ERA5 reanalysis (ECMWF) |
 | `era5-l137` | `era5-model-level`, `era5-ml` | 1 h | analysis only | `prepared:staged` (local bytes only) | no | ERA5 reanalysis (native 137 model levels) |
@@ -92,12 +98,12 @@ directions [tests/test_documented_source_spellings.py].
 
 ## 5.2 Fetch: which sources download, which refuse by name
 
-`woof fetch --source` accepts 73 ids (`woof.fetch_routes.all_fetchable_sources`, read live; the table in 5.1 marks which). `era5` downloads keyless from the ARCO
+`woof fetch --source` accepts 79 ids (`woof.fetch_routes.all_fetchable_sources`, read live; the table in 5.1 marks which). `era5` downloads keyless from the ARCO
 store with `--era5-provider arco`. With the CDS provider, it emits the exact
 two-part `cdsapi` request (pressure-level z/t/u/v/r at all 37 levels plus 16
 single-level fields), or retrieves it with `--retrieve` and configured
 credentials. Validate the CDS retrieval with `--validate`
-[docs/public/SOURCES.md; docs/public/DATA.md]. 33 sources ride a packaged route
+[docs/public/SOURCES.md; docs/public/DATA.md]. 38 sources ride a packaged route
 table (`woof/authorities/rw-wps-fetch-routes.v1.json`, one engine;
 `woof.fetch_routes.table_route_sources`, read live); `gfs`, `gdas`,
 `hrrr`, and `era5` keep hand-written transports predating the table.
@@ -424,12 +430,12 @@ in section 6.6.
 The single-command chain (`woof go`, fetch through render) launches a source
 through the chain its registry row declares, not through a list of model names
 [woof/runplan.py `prepared_chain_for_source`; woof/source_drivability.py
-`intent_drivability`]. Read from the registry, of its 92 source rows:
+`intent_drivability`]. Read from the registry, of its 98 source rows:
 
-- **62 sources launch on the prepared route**: `gfs` on its own preparation
-  chain (`prepared:go`), `hrrr` on its own (`prepared:hrrr`), and 60 on the
+- **68 sources launch on the prepared route**: `gfs` on its own preparation
+  chain (`prepared:go`), `hrrr` on its own (`prepared:hrrr`), and 66 on the
   mapped preparation chain (`prepared:staged`) from their packaged profiles.
-  2 of the 62 (`20crv3`, `era5-l137`) take local bytes only: `data_dir` in the
+  2 of the 68 (`20crv3`, `era5-l137`) take local bytes only: `data_dir` in the
   plan, `woof go --data-dir DIR`, or `[fetch].source_root`.
 - **1 source (`era5`) launches on the experiment chain** (`[case_data]`
   inputs).

@@ -1543,8 +1543,10 @@ def cli(args) -> int:
     supplied = ["--" + key.replace("_", "-") for key in unsupported
                 if getattr(args, key, None) is not None]
     supplied += ["--" + key.replace("_", "-") for key in
-                 ("retrieve", "all_levels", "author_front_door_manifest",
-                  "accept_inventory_change") if getattr(args, key, False)]
+                 ("retrieve", "all_levels", "author_front_door_manifest")
+                 if getattr(args, key, False)]
+    # --accept-inventory-change is on by default since 3.0.11 (woof.fetch) and speaks to a
+    # provider inventory a UKV archive window does not have, so it is not counted as a request.
     if supplied:
         raise ValueError(
             f"{', '.join(supplied)} does not describe a UKV archive window; use "

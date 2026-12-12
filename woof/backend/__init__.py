@@ -63,6 +63,10 @@ def _default() -> str:
         # A spec-less module already in sys.modules: a caller's CuPy
         # stand-in, which asks for the CUDA route upstream's default takes.
         cupy_present = True
+    except ImportError:
+        # A finder that refuses the name by raising (a CPU-only install
+        # that hides CuPy from find_spec as well as from import).
+        cupy_present = False
     if cupy_present:
         return "cuda"
     if (sys.platform == "darwin" and platform.machine() == "arm64"

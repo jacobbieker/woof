@@ -133,7 +133,7 @@ The Linux wheel carries the native tools (GRIB and NetCDF decoding, the
 WPS-equivalent preprocessor, the renderer).
 
 `fetch-geog --datasets wrf` downloads the global geography every forecast
-builds its terrain, land use and soil from: about 2.6 GB, about 28 GB
+builds its terrain, land use and soil from: about 2.6 GB, about 26 GiB
 unpacked, once per computer. `fetch-tables` adds two Thompson microphysics tables (about 314 MiB).
 Reference tables and map assets arrive with the `recast-woof-data` package.
 `woof doctor` reports each remedy as a command or a `#` comment explaining
@@ -423,8 +423,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   state (`GPUWM_HEX_GFS_V17_FAST_DEFAULT=0` restores binary64). Strict
   numerics and exact mode (`GPUWM_WRF_EXACT=1`) keep the ordinary kernels,
   so the fork's word-exact parity gates are unchanged. WOOF-RDA
-  (`recast-woof-rda`, `pip install "recast-woof[rda]"`, the `woof rda`
-  door) comes in unchanged, next to the fork's own data assimilation
+  (`recast-woof-rda`, `pip install "recast-woof[rda]"`, the `rda`
+  subcommand of `woof`) comes in unchanged, next to the fork's own data assimilation
   (WRFDA 4D-Var, hex var). The two have not been reconciled, and RDA has
   not been ported to Metal: it is CUDA/CuPy only. Both are follow-ups. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is

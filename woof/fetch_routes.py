@@ -164,8 +164,8 @@ ROUTE_TABLE_SHA256 = (
     # file-name change), the later one refused by name.
     # Moved by refs/engine-refs-domains: the rrfs-ens-ak, -hi and -pr member
     # routes (Alaska polar-stereographic, Hawaii and Puerto Rico Mercator).
-    # NEEDS-REPIN after the 1.2.4 sync: the pin below is the fork's last, not the merged table's.
-    "a6d68763b7d3ff72ea1cb4fd6ed3e9f874626f092a426488e69ee3ca86885daf"
+    # Re-pinned at the fork's upstream 1.2.4 sync (upstream's v1 ICON rows and the fork's rows merged).
+    "c9c357fb261d07a601616d25d889526d342c5d3dc17bd9ba0ea518bc5e3098ff"
 )
 
 #: Sources whose acquisition predates the route table and keeps its own
