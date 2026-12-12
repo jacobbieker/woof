@@ -1139,7 +1139,7 @@ def slot_gates(binding, twin, pre: dict, ctx, *, sizes=(1e-2, 1e-3, 1e-4, 1e-5, 
                     q2 = (hq / h) ** 2
                     fr = (q2 * fd - fdq) / (q2 - 1.0)
                     tol_r = (1e-6 * cp.maximum(cp.abs(fr), cp.abs(t))
-                             + (q2 * _allow(ymag, rnd, h)
+                             + (q2 * cp.maximum(64 * EPS * ymag, 2 * rnd) / h
                                 + _allow(ymagq, rnd, hq)) / (q2 - 1.0) + 1e-300)
                     # its own switch points: where the extrapolated difference and the tangent differ (a switch
                     # crossed at either size, or the larger size's truncation not removed); counted, as above
