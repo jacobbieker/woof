@@ -266,6 +266,15 @@ def _compile_unit(unit_name: str, extra_code: str, defines: tuple = (), fast: bo
     return mod
 
 
+_DTPTR_LOCAL_MACROS = {
+    ("pd_advection", "pd_renorm_apply"): (
+        "#ifdef GPUWM_PD_ZERO_FIRST\n#define PD_TEND0(at) (0.0f)\n#else\n"
+        "#define PD_TEND0(at) (tend_out[at])\n#endif\n",
+        "\n#undef PD_TEND0\n",
+    ),
+}
+
+
 def _get_dtptr_kernel(
     unit_name: str,
     fn_name: str,
@@ -422,6 +431,11 @@ def _get_dtptr_kernel(
     }
     repls, inject = specs[(unit_name, fn_name)]
     extra = _extract_kernel_dtptr(base_src, fn_name, repls, inject)
+    # Kernel-local macros the unit defines just before the kernel and #undefs after it: the clone,
+    # appended after the unit, needs them again (pd_renorm_apply's GPUWM_PD_ZERO_FIRST start word).
+    wrap = _DTPTR_LOCAL_MACROS.get((unit_name, fn_name))
+    if wrap is not None:
+        extra = wrap[0] + extra + wrap[1]
     if sdefs:
         extra = specialize_source(unit_name, extra, sdefs, functions=(f"{fn_name}_dtptr",))
     mod = _compile_unit(unit_name, extra, defines=defines, fast=fast)
@@ -1160,6 +1174,17 @@ def _do_install_hooks() -> None:
     dycore.launch_diff6 = dtptr_launch_diff6
     dycore._launch_diff6_seam = dtptr_launch_diff6_seam
 
+    # The fork's diff6_multi table bakes each row's coef(factor, dt) into a by-value launch
+    # argument; under capture the rows take the per-row dt-pointer launch_diff6 (the same words).
+    orig_d6_multi_rows = dycore._diff6_multi_rows
+
+    def dtptr_diff6_multi_rows(rows, c1, c2, mut, planes):
+        if _CTX.active:
+            return False
+        return orig_d6_multi_rows(rows, c1, c2, mut, planes)
+
+    dycore._diff6_multi_rows = dtptr_diff6_multi_rows
+
     # 5. dycore.apply_w_damping & record_wrf_vertical_cfl
     orig_wdamp = dycore.apply_w_damping
     orig_wcfl = dycore.record_wrf_vertical_cfl
@@ -1310,6 +1335,25 @@ def _do_install_hooks() -> None:
     lbc_mod._launch_mu_boundary_values = dtptr_lbc_mu
     lbc_mod._launch_finalize_field = dtptr_lbc_fin
 
+    # The fork's state_relaxation_multi / finalize_state_multi tables take dtbc by value and the
+    # dt-keyed resident Davies weights by address; under capture every row takes the per-row
+    # dt-pointer launchers above (the tables' words are the per-row launches' by construction).
+    orig_lbc_relax_rows = lbc_mod._relaxation_multi_rows
+    orig_lbc_fin_multi = lbc_mod._launch_finalize_multi
+
+    def dtptr_lbc_relax_rows(state, rows):
+        if _CTX.active:
+            return False
+        return orig_lbc_relax_rows(state, rows)
+
+    def dtptr_lbc_fin_multi(state, names, device_interval, old_mup_frame, dtbc, spec_zone):
+        if _CTX.active:
+            return False
+        return orig_lbc_fin_multi(state, names, device_interval, old_mup_frame, dtbc, spec_zone)
+
+    lbc_mod._relaxation_multi_rows = dtptr_lbc_relax_rows
+    lbc_mod._launch_finalize_multi = dtptr_lbc_fin_multi
+
     # 7. moist.py leaf dt launchers (_pd_fold_sources, launch_pd_fluxes, launch_pd_renorm_apply, _update_scalar_in_place, fast advection)
     orig_pd_fold = moist_mod._pd_fold_sources
     orig_pd_fluxes = moist_mod.launch_pd_fluxes
@@ -1364,7 +1408,8 @@ def _do_install_hooks() -> None:
             msft = dycore._cached_unit_msf((ny, nx))
         defs = () if horder == 5 else (("GPUWM_HORDER", int(horder)),)
         kern = _get_dtptr_kernel("pd_advection", "pd_fluxes", defines=defs)
-        grid = ((nx + 1 + moist_mod._TPB - 1) // moist_mod._TPB, ny + 1, nz + 1)
+        block = moist_mod._pd_block()
+        grid = ((nx + 1 + block[0] - 1) // block[0], (ny + 1 + block[1] - 1) // block[1], nz + 1)
         args = (
             q, q0, ru, rv, rw, moist_mod._mut2d(mut, ny, nx),
             coord.c1h, coord.c2h, coord.rdnw, coord.fnm, coord.fnp, msft,
@@ -1374,10 +1419,12 @@ def _do_install_hooks() -> None:
             np.int32(int(bool(open_x)) | (2 if open_x and west_symmetric else 0)),
             np.int32(open_y), np.int32(vorder),
         )
-        kern(grid, (moist_mod._TPB, 1, 1), args)
+        kern(grid, block, args)
         if vorder == 5:
+            # pd_vertical_sl indexes rows by blockIdx.y: the row block, as moist.launch_pd_fluxes.
             _get_dtptr_kernel("pd_vertical_sl", "pd_vertical_sl")(
-                grid, (moist_mod._TPB, 1, 1), args,
+                ((nx + 1 + moist_mod._TPB - 1) // moist_mod._TPB, ny + 1, nz + 1),
+                (moist_mod._TPB, 1, 1), args,
             )
 
     def dtptr_launch_pd_renorm_apply(q0, mu_old, fxl, fxc, fyl, fyc, fzl, fzc,
@@ -1391,10 +1438,6 @@ def _do_install_hooks() -> None:
                 msft=msft, has_msf=has_msf, open_x=open_x, open_y=open_y,
                 zero_first=zero_first,
             )
-        if zero_first:
-            # The fork's zero_first is the fill followed by the accumulating launch (same words); the
-            # dt-pointer kernels below only accumulate.
-            tend.fill(0)
         nz, ny, nx = q0.shape
         if has_msf is None:
             has_msf = msft is not None
@@ -1404,6 +1447,10 @@ def _do_install_hooks() -> None:
         dx_inv = np.float32(1.0 / dx)
         dy_inv = np.float32(1.0 / dy)
         if hasattr(coord, "scratch") and dycore_fast.advection_enabled():
+            if zero_first:
+                # As moist.launch_pd_renorm_apply: pd_renorm_apply_scaled only accumulates, so
+                # zero_first is the fill then the accumulate.
+                tend.fill(0)
             sc = coord.scratch((nz, ny, nx), "pd_scale")
             block2 = (32, 8, 1)
             grid2 = ((nx + 31) // 32, (ny + 7) // 8, nz)
@@ -1423,10 +1470,15 @@ def _do_install_hooks() -> None:
                  np.int32(has_msf), np.int32(open_x), np.int32(open_y)),
             )
             return
-        kern = _get_dtptr_kernel("pd_advection", "pd_renorm_apply")
-        grid = ((nx + moist_mod._TPB - 1) // moist_mod._TPB, ny, nz)
+        # The fork folds zero_first into the launch (GPUWM_PD_ZERO_FIRST) on the 2-D PD block.
+        kern = _get_dtptr_kernel(
+            "pd_advection", "pd_renorm_apply",
+            defines=(("GPUWM_PD_ZERO_FIRST", 1),) if zero_first else (),
+        )
+        block = moist_mod._pd_block()
+        grid = ((nx + block[0] - 1) // block[0], (ny + block[1] - 1) // block[1], nz)
         kern(
-            grid, (moist_mod._TPB, 1, 1),
+            grid, block,
             (q0, moist_mod._mut2d(mu_old, ny, nx),
              fxl, fxc, fyl, fyc, fzl, fzc,
              coord.c1h, coord.c2h, coord.rdnw, msft,
@@ -1556,6 +1608,20 @@ def _do_install_hooks() -> None:
     moist_mod._update_scalar_in_place = dtptr_update_scalar_in_place
     moist_mod._fast_pd_stage = dtptr_fast_pd_stage
     moist_mod._fast_scalar_stage = dtptr_fast_scalar_stage
+
+    # The fork's deferred species batch (glue_update_scalars) takes dt_eff by value; under capture
+    # the per-species dt-pointer update runs instead (the batch moves no word, only the launch).
+    # The hook is the module's own update now, so an uncaptured step keeps the batch.
+    orig_species_batch = moist_mod._species_batch
+
+    def dtptr_species_batch(state, cfg, **kwargs):
+        if _CTX.active:
+            return None
+        return orig_species_batch(state, cfg, **kwargs)
+
+    if moist_mod._UPDATE_SCALAR_IN_PLACE is orig_upd_scalar:
+        moist_mod._UPDATE_SCALAR_IN_PLACE = dtptr_update_scalar_in_place
+    moist_mod._species_batch = dtptr_species_batch
 
 
 # ---------------------------------------------------------------------------
