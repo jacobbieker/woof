@@ -1931,8 +1931,10 @@ readers fill it exactly.
   share the operator, but they need BUFR ingest, scan-dependent bias and
   channel selection. WRFDA's V4.3 starts with AMSU-A, which is that
   follow-on.
-- **CRTM coefficients for FCI** are not in the v2.4.1 package (measured),
-  so FCI waits for v2.4-readable coefficients.
+- **CRTM coefficients for FCI** are not in the v2.4.1 package (measured).
+  CRTM v3's `fix_REL-3.2.0.0` has `fci_mtg-i1` (IR channels 9-16) as
+  netCDF; `crtm_build --add-fci` converts them to the v2.4.1 binary layout
+  (opt-in, 2026-12-11; docs/satellite-imagers.md).
 
 **PR sequence:**
 
@@ -2051,8 +2053,9 @@ ignored.
     package.
   - FCI is not: the package has no `fci_*` file. Whether it has an AMI
     file (`ami_gk2a`): checked 2026-11-20 in `fix_REL-2.4.1_20221109`'s TauCoeff
-    listing, it has none either (CRTM 3 lists `ami_gk2`); the skylab inventory in 11.3 names none. FCI and
-    AMI wait for v2.4-readable files, or a proxy-plus-bias like GOES-19's.
+    listing, it has none either (CRTM 3 lists `ami_gk2`); the skylab inventory in 11.3 names none. AMI
+    waits for v2.4-readable files, or a proxy-plus-bias like GOES-19's. FCI (MTG-I1) now converts
+    from CRTM v3's netCDF (`crtm_build --add-fci`, 2026-12-11).
     woof refuses `--satellite gk2a` by name.
 - **MTG-IRS** is the natural later hyperspectral-sounder target. It needs
   the same operator with an IRS coefficient file, channel selection, and

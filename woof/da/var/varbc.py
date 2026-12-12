@@ -87,6 +87,9 @@ VARBC_IDS = {
     "abi_g16": (4, 16, 44), "abi_g17": (4, 17, 44), "abi_g18": (4, 18, 44), "abi_g19": (4, 19, 44),
     "ahi_himawari8": (31, 8, 56), "ahi_himawari9": (31, 9, 56),
     "seviri_m08": (12, 1, 21), "seviri_m09": (12, 2, 21), "seviri_m10": (12, 3, 21), "seviri_m11": (12, 4, 21),
+    # MTG-I1 FCI: RTTOV platform 32 (MTG), satellite 1, sensor 61 (FCI; NWP SAF "platforms supported");
+    # WRFDA has no FCI entry.  Chanl_nb is FCI's own channel number (RTTOV's FCI files carry all 16).
+    "fci_mtg-i1": (32, 1, 61),
     "amsua_n15": (1, 15, 3), "amsua_n18": (1, 18, 3), "amsua_n19": (1, 19, 3),
     "amsua_metop-a": (10, 2, 3), "amsua_metop-b": (10, 1, 3), "amsua_metop-c": (10, 3, 3),
     "mhs_n19": (1, 19, 15), "mhs_metop-a": (10, 2, 15), "mhs_metop-b": (10, 1, 15), "mhs_metop-c": (10, 3, 15),

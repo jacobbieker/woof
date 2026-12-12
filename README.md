@@ -2578,8 +2578,12 @@ Notes on the 1.1.7 sync:
   from NOAA/STAR's sectorized CMI stores, which hold brightness temperature
   and reflectance with no quality flag, and Meteosat SEVIRI (`--satellite msg`,
   `rss` or `odegree`) and MTG FCI (`--satellite fci`) from Satpy-calibrated
-  stores. GK-2A is refused, and FCI cannot be simulated: CRTM v2.4 has no AMI
-  or FCI coefficients. `woof.rtm` adds a clear-sky
+  stores. GK-2A is refused: CRTM v2.4 has no AMI coefficients. FCI's
+  (MTG-I1, infrared) come from CRTM v3's package with the opt-in
+  `python -m woof.rtm.crtm_build --add-fci`, which converts them to the
+  v2.4.1 binary layout. 3D-Var then assimilates FCI's 6.3 and 7.3 µm
+  water-vapour channels with SEVIRI's errors and QC (woof's own
+  `radiance_info` row, since WRFDA has none). `woof.rtm` adds a clear-sky
   infrared operator. It uses JCSDA CRTM v2.4+ (CC0). One command,
   `python -m woof.rtm.crtm_build --install`, clones it, builds it and
   fetches only the imager sensors' coefficients into `~/.woof/crtm`, where

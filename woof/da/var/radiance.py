@@ -87,7 +87,8 @@ def _info(errors: Mapping[int, float], use: Sequence[int], window: int | None) -
 #: ABI from ``goes-16-abi.info``, AHI from ``himawari-8-ahi.info``, SEVIRI
 #: from ``msg-4-seviri.info`` (WRFDA numbers SEVIRI's IR channels 1-8; CRTM
 #: numbers them 4-11).  ``window`` is the 11.2 um channel the optional
-#: window screen uses.
+#: window screen uses (10.5 um for FCI, which has none).  FCI's entry is
+#: woof's own (see its comment); it needs ``crtm_build --add-fci``.
 SATINFO = {
     "abi": _info({7: 2.72, 8: 1.79, 9: 1.92, 10: 1.74, 11: 5.0, 12: 2.79, 13: 3.08, 14: 3.06, 15: 2.82,
                   16: 1.74}, (8, 9, 10), 14),
@@ -95,6 +96,12 @@ SATINFO = {
                   15: 0.933, 16: 0.787}, (8,), 14),
     "seviri": _info({4: 1.8, 5: 2.5, 6: 2.25, 7: 1.25, 8: 1.25, 9: 1.25, 10: 1.45, 11: 1.25},
                     (5, 6, 7, 10), 9),
+    # MTG FCI (CRTM v3 fci_mtg-i1, infrared channels 9-16).  WRFDA 4.8.1 has no FCI
+    # radiance_info, so this is woof's choice, not WRFDA's: each channel takes the error of its
+    # SEVIRI counterpart (3.8, 6.2/6.3, 7.3, 8.7, 9.7, 10.8/10.5, 12.0/12.3, 13.4/13.3 um),
+    # only the two water-vapour channels are used, and 10.5 um is the window channel.
+    "fci": _info({9: 1.8, 10: 2.5, 11: 2.25, 12: 1.25, 13: 1.25, 14: 1.25, 15: 1.45, 16: 1.25},
+                 (10, 11), 14),
 }
 #: Families whose WRFDA QC rejects mixed surfaces and cloudy backgrounds
 #: (da_qc_goesabi, da_qc_ahi); SEVIRI's has only the gross checks.
