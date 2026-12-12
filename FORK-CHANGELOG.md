@@ -130,6 +130,15 @@ releases and is kept as upstream wrote it.
   `woof.da.var.radiance.SATINFO["fci"]` is woof's own row, since WRFDA has no FCI `radiance_info`: SEVIRI's
   errors by counterpart channel, channels 10/11 (6.3/7.3 um) used, 10.5 um the window. VarBC knows FCI by
   RTTOV ids (32, 1, 61). The WRFDA-parity lanes are unchanged.
+- Lightning flash-to-stroke scale, fitted from public data (queue #38). `python -m woof.obs.lightning_calibration
+  fit-glm` streams every GOES GLM L2 LCFA file of a UTC day from NODD. It counts good flashes per 0.1 deg tile
+  and fits them against NCEI's public daily NLDN tile counts, pooled over 1 deg block-days. On four public
+  days in June and July 2026 (GOES-19, 105-75W 25-45N) the scale is 0.276 NLDN strikes per GLM flash (per day
+  0.236-0.310). It is recorded per product in `STROKE_SCALES`. MTG LI is refused by name: there are no public
+  ground counts in its view. The GSI lightning opt-in takes it with `--scale-from glm`; `--scale` stays 1 by
+  default, and receipts carry `scale_basis`. The WRFDA lightning lane is unchanged. The
+  GSI windows tool gives `grid_flashes` an explicit unit (it reads counts only), so a product-less CSV table
+  works again after the per-product flash rate unit.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
