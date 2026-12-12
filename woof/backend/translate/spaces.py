@@ -464,7 +464,17 @@ class SpaceAnalysis:
                 break
             local -= dropped
         self._local_only = frozenset(local)
+        self._known_records = frozenset(known)
         return self._local_only
+
+    def objectless(self, name) -> bool:
+        """No object of struct ``name`` exists anywhere in the unit (no local, kernel
+        parameter, program-scope variable, by-value field or cast target): a pointer to
+        it holds nullptr on every path.  woof.ad's RevTape in a tangent-only unit, whose
+        unused RevVar overloads still compile; thread memory is the space whose
+        unqualified methods they call."""
+        self.local_only()
+        return name is not None and name not in self._known_records
 
     def _kernel_usrs(self) -> set:
         return {k.get_usr() for k in (self.kernel_cursors or getattr(self.rw, "_kernel_cursors", ()) or ())}
@@ -744,6 +754,8 @@ class SpaceAnalysis:
             return THREAD
         if _pointer_record(parm.type) in self.local_only():
             return THREAD       # a pointer to a struct that lives only in functions' storage
+        if self.objectless(_pointer_record(parm.type)):
+            return THREAD       # a pointer to a struct no object of which exists (as _field_space)
         usr = parm.get_usr()
         held = set()
         for n in info.cursor.walk_preorder():
@@ -914,6 +926,8 @@ class SpaceAnalysis:
                             sp = self.space(e, env)
                             if sp not in (None, NULL):
                                 self.var_spaces.setdefault(node.get_usr(), set()).add(sp)
+                                self.inst_var_spaces.setdefault(self._instance, {}).setdefault(
+                                    node.get_usr(), set()).add(sp)
             if kind == K.VAR_DECL and _indirection(node.type) in ("ptr", "ref"):
                 init = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
                 if init:
@@ -973,11 +987,15 @@ class SpaceAnalysis:
                     bucket = self.cast_spaces.setdefault(self._instance, {}).setdefault(key, set())
                     if space not in (None, NULL):
                         bucket.add(space)
-            # a template's `a[c] = p` on `T* a[NCAT]` is typed DEPENDENT in the pattern (p3)
+            # a template's `a[c] = p` on `T* a[NCAT]` is typed DEPENDENT in the pattern (p3); so is
+            # `t = a.tape` on a pointer local declared over nullptr (param_ad's rf32_unary, RevF32<D>)
             if kind == K.BINARY_OPERATOR and (_indirection(node.type) == "ptr" or (
                     node.type.get_canonical().kind.name == "DEPENDENT"
                     and (lhs := next(iter(node.get_children()), None)) is not None
-                    and _pointer_array_element(lhs))):
+                    and (_pointer_array_element(lhs) or (
+                        lhs.kind == K.DECL_REF_EXPR and lhs.referenced is not None
+                        and lhs.referenced.kind.name == "VAR_DECL"
+                        and _indirection(lhs.referenced.type) == "ptr")))):
                 kids = list(node.get_children())
                 if len(kids) == 2 and kids[0].kind == K.DECL_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "VAR_DECL":
@@ -1002,6 +1020,8 @@ class SpaceAnalysis:
                         space = self.space(kids[1], env)
                         if space not in (None, NULL):
                             self.var_spaces.setdefault(arr.get_usr(), set()).add(space)
+                            self.inst_var_spaces.setdefault(self._instance, {}).setdefault(
+                                arr.get_usr(), set()).add(space)
                     field = _pointer_array_field(kids[0])
                     if field is not None and op == "=":
                         # `s.ps[k] = p` into a field that is an array of pointers: the

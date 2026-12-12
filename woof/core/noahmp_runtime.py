@@ -252,6 +252,13 @@ def graph_columns(cfg) -> int:
     return columns
 
 
+def _backend_replays_array_ops() -> bool:
+    """False on the mlx facade, whose stream capture records kernel launches,
+    host functions and events but refuses array allocations and operations."""
+    from woof import backend
+    return backend.active() != "mlx"
+
+
 def graph_requested() -> bool:
     """Whether ``WOOF_NOAHMP_CUDA_GRAPH`` leaves the graph on (the default).
 
@@ -3026,6 +3033,9 @@ def _lsm_step_slab(
         and options.get("opt_scf", 1) != 2
         and int(sf_urban_physics) == 0
         and not cp.cuda.get_current_stream().is_capturing()
+        # the mlx facade replays a capture of kernel launches only; this body
+        # allocates and runs facade array operations (GraphCaptureRefused)
+        and _backend_replays_array_ops()
     )
     if _want_graph:
         _dev_id = int(cp.cuda.Device().id)

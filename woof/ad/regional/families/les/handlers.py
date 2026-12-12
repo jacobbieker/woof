@@ -34,6 +34,8 @@ try:  # the handlers run on a card; the tables are read without one
 except ImportError:  # pragma: no cover - CPU-only installs
     cp = None
 
+from woof.ad.kernels import check_float64_atomic_code
+
 _HERE = pathlib.Path(__file__).resolve().parent
 GEN_DIR = _HERE / "generated"
 HEADER_DIR = _HERE.parents[2] / "headers"   # woof/ad/headers: the header this tree's generator writes for
@@ -569,7 +571,9 @@ def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nod
                 fn(((n + bx - 1) // bx,), (bx,), tuple(base) + (
                     nodes, adj, np.uint64(n), np.uint32(max_nodes), ov, np.int32(0), np.uint64(0), pk,
                     tids, np.int32(n)))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         elif colored and strides == "kessler_cols":
             ny_k, nx_k = int(pre_args[-2]), int(pre_args[-1])
@@ -586,14 +590,18 @@ def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nod
                 fn(cgrid, (bx,), tuple(base) + (
                     nodes, adj, np.uint64(threads), np.uint32(max_nodes), ov, np.int32(0), np.uint64(0), pk,
                     np.int32(off), np.int32(cnt)))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         elif not colored:
             threads = int(np.prod(grid)) * int(np.prod(block))
             nodes, adj, ov, pk = _tape(threads, max_nodes, F)
             fn(grid, block, tuple(base) + (nodes, adj, np.uint64(threads), np.uint32(max_nodes), ov,
                                            np.int32(1 if atomic else 0), np.uint64(0), pk))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         else:
             sk, sj, si = strides
@@ -642,7 +650,9 @@ def make_bwd(stem: str, kname: str, *, colored: bool, strides=(1, 1, 1), max_nod
                             np.int32(ci), np.int32(sip), np.int32(imax),
                             np.int32(cj), np.int32(sjp), np.int32(jmax),
                             np.int32(ck), np.int32(skp), np.int32(kmax)))
-            if int(ov.get()[0]):
+            code = int(ov.get()[0])
+            if code:
+                check_float64_atomic_code(f"{kname}_ad", code)
                 raise RuntimeError(f"{kname}_ad: tape overflow (max_nodes={max_nodes}, peak={int(pk.get()[0])})")
         if drop_mut:
             # Exact g_mut via 1 launch of wrf_tke_rhs_tl with d_mut = 1 and deterministic k-sum

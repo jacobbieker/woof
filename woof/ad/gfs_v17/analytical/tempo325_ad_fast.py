@@ -3062,6 +3062,8 @@ TWIN_PTX_ARCH = "compute_89"
 def twin_compile_target(nvrtc_version, compute_capability) -> str | None:
     """The virtual architecture the TEMPO twin is compiled for, or None for CuPy's own build (a cubin for the card).
     ``nvrtc_version`` is kept in the signature for callers (woof hex); every NVRTC measured needs the rule on 12.x."""
+    if not str(compute_capability).isdigit():
+        return None     # not an NVIDIA card (the Metal facade's 'metal'): the backend's own build
     cc = int(str(compute_capability))
     if 120 <= cc < 130:
         return TWIN_PTX_ARCH
