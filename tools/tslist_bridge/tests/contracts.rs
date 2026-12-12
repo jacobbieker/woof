@@ -147,6 +147,22 @@ fn fixed_columns_limits_and_collisions() {
 }
 
 #[test]
+fn misaligned_coordinates_are_refused_not_sign_stripped() {
+    // A three-letter prefix followed by two spaces puts a southern latitude's
+    // sign in the separator column; WRF's F7.3 read would drop it.
+    let header = list(&[]);
+    let text = format!("{header}{:26}ABC  -12.500   45.250\n", "station");
+    let error = parse(&text, 5, false).unwrap_err().to_string();
+    assert!(error.contains("column 32 must be blank"), "{error}");
+    let aligned = list(&[("ABC", "-12.500", "45.250")]);
+    let got = parse(&aligned, 5, false).unwrap();
+    assert_eq!(got.stations[0].first.to_bits(), (-12.5_f32).to_bits());
+    // Longitude running into the separator (column 40).
+    let text = list(&[("ABC", "-12.500", "45.250")]).replace("-12.500 ", "-12.500-");
+    assert!(parse(&text, 5, false).unwrap_err().to_string().contains("column 40"));
+}
+
+#[test]
 fn checkpoint_rollback_and_read_only_validation() {
     let dir = scratch("resume");
     let mut writer =

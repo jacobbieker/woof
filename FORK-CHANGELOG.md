@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- tslist station files: a row whose coordinate is misaligned with WRF's fixed columns (a sign or digit in the
+  separator column 32 or 40) is refused with the column named, instead of being read with the sign dropped.
+  That misread put a southern-hemisphere station outside every domain, so a configured `tslist` wrote no `.TS`
+  or profile files and said nothing. A station a domain does not contain is now named in a warning (and a
+  domain with none says it writes no tslist files). New contracts in `tools/tslist_bridge/tests/contracts.rs`
+  and `tests/test_tslist_stations_written.py` (root and a 3:1 nest, all eight files).
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one

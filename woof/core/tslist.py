@@ -129,7 +129,19 @@ def placement(node, streamed=None):
     if geographic and cfg.map_proj != 0:
         _transform(node.grid, first, second, 1)
     placed = place_stations(source, first, second, cfg.nx, cfg.ny)
+    wanted = [row.split("\t") for row in source.splitlines()]
     rows = [row.split("\t") for row in placed.splitlines()]
+    kept = {row[0] for row in rows}
+    outside = [row[9] for row in wanted if row[0] not in kept]
+    if outside:
+        # WRF skips a station that lies outside a domain without a word, so
+        # a mistyped or misplaced station used to mean no files at all.
+        import warnings
+        warnings.warn(
+            f"tslist: d{int(cfg.grid_id):02d} writes no time series for "
+            f"{', '.join(outside)}: outside the domain"
+            + (" (no station in it at all, so no tslist files for this domain)"
+               if not rows else ""), RuntimeWarning, stacklevel=2)
     ij = np.array([(int(row[1]) - 1, int(row[2]) - 1) for row in rows], dtype=np.int32).reshape(-1, 2)
     if not rows:
         return geographic, placed, ij
