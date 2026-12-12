@@ -2562,7 +2562,10 @@ Notes on the 1.1.7 sync:
   latent-heating door heats a forecast from lightning alone. That door now
   runs on prepared trees (every domain from its own `<windows>/dNN`), takes
   `woof sim --radar-heating-table`, and with `anchor = "restart"` heats each
-  restart leg of a cycle from its own windows
+  restart leg of a cycle from its own windows. The flash-to-stroke scale is
+  fitted from public data, GOES GLM against NCEI's daily NLDN tiles: 0.276
+  on four 2026 days (`woof.obs.lightning_calibration`; `--scale-from glm`,
+  off by default)
   ([docs/lightning-da.md](docs/lightning-da.md)).
 - **SatWeave imager reader (opt-in; in progress).** `woof fetch satweave`
   subsets and caches Google's SatWeave geostationary mosaic (17 bands at
