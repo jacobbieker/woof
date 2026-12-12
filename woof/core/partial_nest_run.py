@@ -164,6 +164,18 @@ kernels see any model top.  Obstacles (``obstacle_opt``) build their faces
 from the child's truncated levels; a building that reaches the top zone is
 refused by name (:func:`refuse_obstacles_in_top_zone`).
 
+A different scheme in the band
+------------------------------
+The band's ``mp_physics`` may differ from its parent's (Kessler in an urban
+LES leaf under a Thompson parent: 1.3x on CUDA and 1.6x on Metal for the
+leaf, accuracy-neutral in a nearly dry case, docs/dev/URBAN-LES-SPEED.md)
+when the edge is one-way and maps every child species from the parent's
+species of the same name (:func:`mixed_scheme_transition`): Kessler takes
+qv, qc and qr and the parent's ice and numbers are dropped, the matrix
+edge's own mapping.  Two-way mixed bands are refused by name (the reverse
+edge's diagnosis is a full-depth nest's); so are pairs whose edge diagnoses
+or converts a species.
+
 Scope (refused by name in :func:`woof.core.partial_nest.validate_partial_nest`
 and :func:`refuse_child`): the default arithmetic build; km_opt mixing on
 the child only as the LES closures above, or as km_opt = 4 with
@@ -300,6 +312,50 @@ def refuse_obstacles_in_top_zone(child: DomainState, cfg: RunConfig,
             "raise the interface (k_top) or narrow the zone")
 
 
+def mixed_scheme_transition(pcfg: RunConfig, ccfg: RunConfig,
+                            band: PartialNestBand, species) -> object | None:
+    """The band's mixed microphysics edge, resolved, or None for one scheme.
+
+    A band whose child runs another ``mp_physics`` than its parent (an urban
+    LES leaf with Kessler under a Thompson parent) is forced through its
+    frame and interface with the child's own species, taken by name from
+    the parent.  That is the matrix edge's mapping
+    (:func:`woof.core.microphysics_transition.resolve_microphysics_transition`)
+    only when every species the edge maps is a shared mass species of the
+    same name and the edge diagnoses nothing: the target then holds no
+    number or volume moment the band would have to diagnose.  Feedback is
+    refused by name: restricting the child's species onto a parent of
+    another scheme needs the reverse edge's diagnosis (its rain number, for
+    one), which a full-depth nest carries and a band does not.
+    """
+    mp_p, mp_c = int(getattr(pcfg, "mp_physics", 0)), int(getattr(ccfg, "mp_physics", 0))
+    if mp_p == mp_c or not species:
+        return None
+    from woof.core.microphysics_transition import resolve_microphysics_transition
+    try:
+        contract = resolve_microphysics_transition(pcfg, ccfg)
+    except ValueError as exc:
+        raise PartialNestRefused(f"the band's microphysics edge: {exc}") from exc
+    actions = [dict(a) for a in contract.species_actions()]
+    byname = {a["target_field"]: a for a in actions if a.get("target_field")}
+    unmapped = [q for q in species
+                if byname.get(q, {}).get("action") != "mapped"
+                or byname[q].get("source_field") != q]
+    if unmapped:
+        raise PartialNestRefused(
+            f"MP{mp_p} -> MP{mp_c} on a partial band: the edge does not map "
+            f"{unmapped} name for name from the parent's own species (it "
+            "diagnoses or converts them), which the band's frame and interface "
+            "do not; use a full-depth nest for this pair")
+    if int(band.feedback):
+        raise PartialNestRefused(
+            f"MP{mp_p} -> MP{mp_c} on a partial band with feedback = 1: "
+            "restricting the child's species onto a parent of another scheme "
+            "needs the reverse edge's diagnosis, which a band does not carry. "
+            "Set the band's feedback = 0 (one-way), or nest the leaf full-depth")
+    return contract
+
+
 def refuse_child(cfg: RunConfig, state: DomainState) -> None:
     """What the running child does not carry (beyond the band's D0 rules)."""
     from woof.config import constant_k_mixing_active, wrf_mixing_package_active
@@ -398,6 +454,9 @@ class PartialNest:
         missing = [q for q in self.species if getattr(parent, q, None) is None]
         if missing:
             raise PartialNestRefused(f"a moist child needs its parent to carry {missing}")
+        #: The mixed microphysics edge (module docstring, "A different
+        #: scheme in the band"), or None when parent and child share one.
+        self.transition = mixed_scheme_transition(pcfg, ccfg, band, self.species)
         from woof.core.nest_interp import bdy_width, register_nest
         self.regs = {
             s: register_nest(nri=r, nrj=r, i_parent_start=band.i_parent_start,
@@ -1071,8 +1130,9 @@ class PartialNestCoupler:
         receipt words (woof.runtime._write_microphysics_transition_receipt
         checks one force per parent step).  The band carries every moist
         species its child holds, through its lateral frame and its
-        interface: the parent's and the child's microphysics are one
-        scheme (a band is its parent's column)."""
+        interface, by name from the parent: one scheme on both, or a
+        one-way mixed edge that maps exactly those species
+        (:func:`mixed_scheme_transition`)."""
         from types import MappingProxyType
         node = self.child_node
         if node is None:
@@ -1087,8 +1147,13 @@ class PartialNestCoupler:
             "target_domain": int(node.cfg.grid_id),
             "requested_policy": str(getattr(node.cfg.run,
                                             "nest_microphysics_transition", "")),
-            "effective_policy": "partial-nest-band:every-moist-species",
+            "effective_policy": (
+                "partial-nest-band:every-moist-species"
+                if self.nest.transition is None
+                else "partial-nest-band:one-way:" + str(self.nest.transition.policy_id)),
             "species": list(self.nest.species),
+            "source_mp_physics": int(self.nest.pcfg.mp_physics),
+            "target_mp_physics": int(self.nest.ccfg.mp_physics),
             "observation_scope": "current_process_since_build_or_restore",
             "process_start_parent_ticks": start,
             "process_force_count": int(self.force_count),
