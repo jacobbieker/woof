@@ -48,13 +48,21 @@ def test_a_kessler_band_under_a_thompson_root_runs_one_way():
     assert nest.species == ("qv", "qc", "qr")
     assert nest.transition is not None and nest.transition.mixed
     assert getattr(nest.child, "qi", None) is None
-    parent_qv = cp.asnumpy(nest.parent.qv).copy()
     run(nest, run_seconds=3.0, time_step=0, time_step_fract=URBAN_GEOMETRY["dt_fract"])
     for name in ("u", "v", "w", "thp", "qv", "qc", "qr", "tke"):
         assert bool(cp.isfinite(getattr(nest.child, name)).all()), name
-    # One-way: the band never writes the parent's moisture (the parent's own
-    # Thompson step moves it, by far less than a restriction would).
-    assert np.abs(cp.asnumpy(nest.parent.qv) - parent_qv).max() < 1e-4
+    # One-way: the band never writes the parent.  A control parent with the
+    # same root and no band ends word for word where the banded one does.
+    control, _ = build_urban_les(physics=_MOIST, child_physics=_KESSLER,
+                                 band_overrides=dict(feedback=0))
+    from woof.core import dycore
+    for _ in range(int(round(3.0 / control.pcfg.dt))):
+        dycore.step(control.parent, control.pcfg)
+    for name in ("u", "v", "w", "thp", "qv", "qc", "qr", "qi"):
+        a, b = getattr(nest.parent, name, None), getattr(control.parent, name, None)
+        if a is None:
+            continue
+        assert bool(cp.array_equal(a, b)), name
 
 
 @requires_gpu
