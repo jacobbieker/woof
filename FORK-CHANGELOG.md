@@ -34,6 +34,15 @@ releases and is kept as upstream wrote it.
   `mm/day` rates; IMERG and CPC rows decode unchanged. `rw_precip` gains `--version`, and its `--abi`
   line grows accordingly. Tests: synthetic files in the CDR layout, and a live smoke
   (`WOOF_NETWORK_TESTS=1`) that matches netCDF4 exactly.
+- MTG FCI water-vapour radiances in 3D-Var (opt-in coefficients). `python -m woof.rtm.crtm_build --add-fci`
+  streams CRTM v3's `fix_REL-3.2.0.0.tgz` once and keeps `fci_mtg-i1`'s SpcCoeff and ODPS TauCoeff netCDF
+  (IR channels 9-16). It checks them against pinned SHA-256s and converts them to CRTM v2.4.1's little-endian
+  binary layout (`woof.rtm.crtm_coeffs`). Converting v3's `seviri_m11` netCDF this way reproduces the 2.4.1
+  binaries byte for byte. Nothing from the package is redistributed: it carries no licence file. The FCI
+  reader now names `fci_mtg-i1` (`fci_mtg-i2` for Meteosat-13, which has no coefficients yet).
+  `woof.da.var.radiance.SATINFO["fci"]` is woof's own row, since WRFDA has no FCI `radiance_info`: SEVIRI's
+  errors by counterpart channel, channels 10/11 (6.3/7.3 um) used, 10.5 um the window. VarBC knows FCI by
+  RTTOV ids (32, 1, 61). The WRFDA-parity lanes are unchanged.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at

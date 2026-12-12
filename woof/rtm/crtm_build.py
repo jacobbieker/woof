@@ -6,7 +6,9 @@
 ``--install`` is the one command: it clones the pinned CC0 tag, builds the
 library (under ``pixi exec`` when there is no netCDF-Fortran), copies the
 runtime libraries beside it, and streams CRTM's own coefficient package once,
-keeping only the files woof's imager sensors need.  The result lives in
+keeping only the files woof's imager sensors need.  ``--add-fci`` (opt-in)
+adds MTG-I1 FCI from CRTM v3's package, converted to the 2.4.1 binary
+layout (:mod:`woof.rtm.crtm_coeffs`); a later ``--install --force`` keeps it.  The result lives in
 ``$WOOF_CRTM_HOME`` or ``~/.woof/crtm`` (``lib/`` and ``coeffs/``), where
 woof finds it with no environment variables.
 
@@ -41,6 +43,8 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+from woof.rtm.crtm_coeffs import FCI_PACKAGE_URL, CoefficientError, carry_fci, fci_installed, fetch_fci
 
 SHIM = Path(__file__).with_name("woof_crtm_shim.f90")
 LIBRARY_STEM = "libwoof_crtm"
@@ -429,6 +433,8 @@ def install(root: Path | None = None, *, force: bool = False, jobs: int = 4, fc:
         if coefficients is None:
             print(f"crtm_build: fetching CRTM coefficients (one streaming read of {COEFFICIENT_URL}, about 4.5 GB)")
             coefficients = fetch_coefficients(stage / "coeffs")
+        if carry_fci(root / "coeffs", stage / "coeffs"):
+            print("crtm_build: keeping the installed FCI coefficients (--add-fci, sha256 verified)")
         receipt.update(source=f"{CRTM_REPO} {CRTM_TAG}",
                        library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
                        bundled_runtime=sorted(bundled), coefficient_url=COEFFICIENT_URL,
@@ -454,6 +460,9 @@ def main(argv=None) -> int:
     parser.add_argument("--install", action="store_true",
                         help=f"clone {CRTM_TAG}, build, fetch the sensors' coefficients into $WOOF_CRTM_HOME or ~/.woof/crtm")
     parser.add_argument("--force", action="store_true", help="with --install: rebuild even if installed")
+    parser.add_argument("--add-fci", action="store_true",
+                        help="opt-in: add MTG-I1 FCI (fci_mtg-i1) to the install from CRTM v3's coefficient "
+                             "package (one streaming read, about 3.4 GB; woof.rtm.crtm_coeffs)")
     parser.add_argument("--source", help="a JCSDA CRTM v2.4+ checkout (CC0)")
     parser.add_argument("--out", help="directory for the library and its receipt")
     parser.add_argument("--fc", default=None, help="Fortran compiler (default $FC or gfortran)")
@@ -461,6 +470,22 @@ def main(argv=None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(raw)
     try:
+        if args.add_fci:
+            if args.install:
+                if args.force or not installed():
+                    _under_pixi(raw)
+                install(force=args.force, jobs=args.jobs, fc=args.fc)
+            if not installed():
+                parser.error(f"--add-fci adds to a complete install, and {default_root()} has none: "
+                             "python -m woof.rtm.crtm_build --install first (or both flags together)")
+            coeffs = default_root() / "coeffs"
+            if fci_installed(coeffs) and not args.force:
+                print(f"crtm_build: FCI coefficients already in {coeffs}")
+                return 0
+            print(f"crtm_build: fetching FCI coefficients (one streaming read of {FCI_PACKAGE_URL}, about 3.4 GB)")
+            receipt = fetch_fci(coeffs)
+            print(json.dumps(receipt["binary_sha256"], indent=2))
+            return 0
         if args.install:
             if args.force or not installed():
                 _under_pixi(raw)  # a complete install needs no toolchain to report itself
@@ -471,7 +496,7 @@ def main(argv=None) -> int:
         if not (args.source and args.out):
             parser.error("give --install, or --source and --out")
         receipt = build(Path(args.source), Path(args.out), fc=args.fc, jobs=args.jobs)
-    except CrtmBuildError as error:
+    except (CrtmBuildError, CoefficientError) as error:
         print(f"crtm_build: {error}", file=sys.stderr)
         return 2
     print(json.dumps(receipt, indent=2))
