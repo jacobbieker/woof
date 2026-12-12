@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.hex.mpas_ocean.init_v842 import DEFAULT_CONFIGS as _INIT_DEFAULTS
 from woof.verify import mpas_ocean_stream as _stream
 from woof.verify import mpas_ocean_tend_oracle as _tend
 from woof.verify.measure_common import measure_report
@@ -70,6 +71,17 @@ CASE_FIELDS = (
     ("tracers", "activeTracers", REAL, ("T", "L", "C1")),
     ("tracers", "debugTracers", REAL, (N_DEBUG, "L", "C1")),
     ("verticalMesh", "refZMid", REAL, ("L",)), ("verticalMesh", "restingThickness", REAL, ("L", "C1")),
+    # internal_waves, sea_mount, soma, ziso
+    ("mesh", "nVerticesSolve", DIM, ()),
+    ("mesh", "latCell", REAL, ("C1",)), ("mesh", "lonCell", REAL, ("C1",)), ("mesh", "latEdge", REAL, ("E1",)),
+    ("mesh", "latVertex", REAL, ("V1",)), ("mesh", "yEdge", REAL, ("E1",)), ("mesh", "yVertex", REAL, ("V1",)),
+    ("mesh", "xEdge", REAL, ("E1",)), ("mesh", "xVertex", REAL, ("V1",)),
+    ("verticalMesh", "refLayerThickness", REAL, ("L",)),
+    ("forcing", "windStressZonal", REAL, ("C1",)), ("forcing", "windStressMeridional", REAL, ("C1",)),
+    ("tracersSurfaceRestoringFields", "activeTracersSurfaceRestoringValue", REAL, ("T", "C1")),
+    ("tracersSurfaceRestoringFields", "activeTracersPistonVelocity", REAL, ("T", "C1")),
+    ("tracersInteriorRestoringFields", "activeTracersInteriorRestoringValue", REAL, ("T", "L", "C1")),
+    ("tracersInteriorRestoringFields", "activeTracersInteriorRestoringRate", REAL, ("T", "L", "C1")),
 )
 
 #: Registry defaults (v8.4.2, mode_init/Registry*.xml) of the init configs the drivers read
@@ -96,6 +108,18 @@ BASE_CONFIG = {
     "config_overflow_slope_center_dist": 40e3, "config_overflow_slope_width_dist": 7e3,
     "config_overflow_layer_type": "z-level", "config_overflow_isopycnal_min_thickness": 0.01,
 }
+# internal_waves, sea_mount, soma and ziso: their Registry defaults, as the port records them
+BASE_CONFIG.update({name: value for name, value in _INIT_DEFAULTS.items()
+                    if name.startswith(("config_internal_waves_", "config_sea_mount_", "config_soma_", "config_ziso_"))
+                    or name in ("config_write_cull_cell_mask", "config_use_debugTracers", "config_eos_linear_alpha")})
+# ziso reads config_ziso_restoring_temp_ts, which no Registry declares, and never uses it
+BASE_CONFIG["config_ziso_restoring_temp_ts"] = 0.0
+#: the ZISO cases' channel, scaled to the test meshes (about 220 km north to south)
+_ZISO = {"mesh:y_period": 2.2e5, "config_ziso_meridional_extent": 2.2e5, "config_ziso_restoring_sponge_l": 2.0e4,
+         "config_ziso_wind_transition_position": 1.2e5, "config_ziso_antarctic_shelf_front_width": 6.0e4,
+         "config_ziso_slope_center_position": 1.0e5, "config_ziso_slope_half_width": 3.0e4}
+#: the spherical (soma) cases' radius
+_SPHERE = {"mesh:on_a_sphere": True, "mesh:sphere_radius": 6.371e6}
 
 #: (name, seed, piece, (nx, ny) cells, nVertLevels, halo cells, debug tracers present, overrides)
 CASES = (
@@ -136,6 +160,31 @@ CASES = (
     ("overflow_z_level_100layer", 20263304, "case", (3, 16), 100, 4, False, {
         "config_init_configuration": "overflow", "config_vertical_grid": "100layerACMEv1",
         "config_overflow_ridge_depth": 3500.0, "config_overflow_bottom_depth": 5900.0}),
+    ("internal_waves_z_level", 20263401, "case", (6, 14), 20, 8, True, {
+        "config_init_configuration": "internal_waves"}),
+    ("internal_waves_isopycnal_distances", 20263402, "case", (5, 14), 12, 6, False, {
+        "config_init_configuration": "internal_waves", "config_internal_waves_layer_type": "isopycnal",
+        "config_internal_waves_use_distances": True, "config_internal_waves_amplitude_width_dist": 30e3}),
+    ("sea_mount_sigma_exponential", 20263501, "case", (12, 12), 10, 10, False, {
+        "config_init_configuration": "sea_mount"}),
+    ("sea_mount_z_level_linear", 20263502, "case", (11, 12), 16, 8, True, {
+        "config_init_configuration": "sea_mount", "config_sea_mount_layer_type": "z-level",
+        "config_sea_mount_stratification_type": "linear"}),
+    ("soma_100layer", 20263601, "case", (10, 12), 100, 10, True, {
+        **_SPHERE, "config_init_configuration": "soma", "config_vertical_grid": "100layerACMEv1"}),
+    ("soma_restoring_wrapped", 20263602, "case", (9, 10), 30, 8, False, {
+        **_SPHERE, "config_init_configuration": "soma", "config_soma_vert_levels": 30,
+        "config_soma_shelf_depth": 200.0, "config_soma_center_longitude": 359.0,
+        "config_soma_use_surface_temp_restoring": True, "config_soma_domain_width": 1.0e6}),
+    ("ziso_flat", 20263701, "case", (6, 26), 30, 8, False, {
+        **_ZISO, "config_init_configuration": "ziso", "config_ziso_vert_levels": 30}),
+    ("ziso_slope_asf_frazil_debug", 20263702, "case", (6, 26), 40, 8, True, {
+        **_ZISO, "config_init_configuration": "ziso", "config_ziso_vert_levels": 40,
+        "config_ziso_use_slopping_bathymetry": True, "config_ziso_add_easterly_wind_stress_ASF": True,
+        "config_ziso_frazil_enable": True, "config_use_debugTracers": True}),
+    ("ziso_no_cull_mask", 20263703, "case", (5, 24), 12, 6, False, {
+        **_ZISO, "config_init_configuration": "ziso", "config_ziso_vert_levels": 12,
+        "config_write_cull_cell_mask": False, "config_ziso_add_easterly_wind_stress_ASF": True}),
 )
 
 
@@ -213,7 +262,16 @@ def make_case(name, seed, piece, cells, n_levels, halo, debug, overrides, precis
         dc_edge = np.append(grid["dc"] * _uniform(rs, 0.9, 1.1, ne), 0.0)
         if halo:
             dc_edge[ne - 3 * halo:ne] *= 0.5  # shorter than any owned edge: a halo-inclusive minimum shows
+        # latitude and longitude about (35 N, 0 E), 0.3 rad either side, for the spherical cases
+        y_mid, x_mid = 0.5 * (y[:nc].min() + y[:nc].max()), 0.5 * (x[:nc].min() + x[:nc].max())
+        y_half, x_half = 0.5 * (y[:nc].max() - y[:nc].min()), 0.5 * (x[:nc].max() - x[:nc].min())
+        lat = np.append(math.radians(35.0) + 0.3 * ((y[:nc] - y_mid) / y_half), 0.0)
+        lon = np.append(0.3 * ((x[:nc] - x_mid) / x_half), 0.0)
         values.update({
+            "nVerticesSolve": nv - 2 * halo, "latCell": lat, "lonCell": lon,
+            "latEdge": _uniform(rs, -1.2, 1.2, ne + 1), "latVertex": _uniform(rs, -1.2, 1.2, nv + 1),
+            "yEdge": _uniform(rs, float(y[:nc].min()), float(y[:nc].max()), ne + 1),
+            "yVertex": _uniform(rs, float(y[:nc].min()), float(y[:nc].max()), nv + 1),
             "dcEdge": dc_edge, "maxLevelCell": rs.randint(-3, nl + 3, nc + 1).astype(np.int32),
             "cullCell": (rs.random_sample(nc + 1) < 0.05).astype(np.int32),
             "index_temperature": 1, "index_salinity": 2, "index_tracer1": 1,

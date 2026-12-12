@@ -1,8 +1,8 @@
 """MPAS-Ocean's init mode, word for word against v8.4.2, at RKIND 4 and 8.
 
 The reference is MPAS-Model v8.4.2's own init mode (``src/core_ocean/mode_init``:
-the vertical grids, the cell markers, the baroclinic_channel, lock_exchange
-and overflow setups, compiled verbatim, and ``ocn_init_routines_compute_mesh_scaling``
+the vertical grids, the cell markers, the baroclinic_channel, lock_exchange,
+overflow, internal_waves, sea_mount, soma and ziso setups, compiled verbatim, and ``ocn_init_routines_compute_mesh_scaling``
 cut verbatim) with gfortran -O0 -ffp-contract=off at MPAS's default single
 precision and at its double precision, driven by
 ``tools/mpas_ocean_oracle/run_init.F90``. The outputs are committed
@@ -10,9 +10,10 @@ precision and at its double precision, driven by
 gfortran on PATH) and ``WOOF_MPAS_V842_SOURCE`` are set, the fixture itself is
 rebuilt and compared.
 
-At RKIND 8 baroclinic_channel calls glibc's binary64 ``sin``: its word-exact
-gate runs in exact mode with the opt-in (``WOOF_GLIBC239_LIBM64=1``); in
-correct mode (the default) its words are held to the correctly rounded sine.
+At RKIND 8 baroclinic_channel, internal_waves, soma and ziso call glibc's
+binary64 ``sin``/``cos``: their word-exact gate runs in exact mode with the
+opt-in (``WOOF_GLIBC239_LIBM64=1``); in correct mode (the default) their words
+are held to the correctly rounded sine and cosine.
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -24,8 +25,11 @@ THE BREAKAGES THESE PREVENT
    bottom cells, a level dropped and a depth raised; single-level and dry
    columns; thicknesses with and without restingThickness and ssh; every
    marker culling; the mesh scaling on and off, with the maximum density
-   computed and given; each case's layer types and directions; halo columns
-   left alone.
+   computed and given; each case's layer types, directions and
+   stratifications; sea_mount's and soma's dry and partial columns; soma's
+   wrapped longitudes and surface restoring; ziso's slope, both wind stress
+   forms, both sponges, the frazil block and the cull mask off; halo columns
+   left alone (soma sets every column, as the source does).
 4. A gate that cannot fail: mutated kernels must produce mismatches.
 5. A configuration the port does not carry run anyway: refused by name.
 """
@@ -102,9 +106,14 @@ def test_fixture_covers_the_branches(precision):
             solved = int(case["pools"]["mesh"]["nCellsSolve"])
             nc = mesh["xCell"].size - 1
             # the halo columns are not set by the cell loops (overflow's isopycnal
-            # temperature is set over the whole block)
-            assert (out["state/layerThickness"][solved:] == given["state"]["layerThickness"][solved:]).all()
-            assert (out["mesh/bottomDepth"][solved:nc] == mesh["bottomDepth"][solved:nc]).all()
+            # temperature is set over the whole block; soma sets every column; ziso
+            # zeroes every bottom depth first)
+            if cfg["config_init_configuration"] == "soma":
+                assert (out["state/layerThickness"] != given["state"]["layerThickness"]).all()
+            else:
+                assert (out["state/layerThickness"][solved:] == given["state"]["layerThickness"][solved:]).all()
+                halo = 0 if cfg["config_init_configuration"] == "ziso" else mesh["bottomDepth"][solved:nc]
+                assert (out["mesh/bottomDepth"][solved:nc] == halo).all()
             assert np.isfinite(out["state/layerThickness"][:solved]).all()
             if (out["mesh/cullCell"][:nc] != mesh["cullCell"][:nc]).any():
                 culled.add("case")
@@ -125,6 +134,46 @@ def test_the_cases_set_their_fronts():
     assert (mlc[:int(_cases("r4")["overflow_z_level"]["pools"]["mesh"]["nCellsSolve"])] >= 1).all()
 
 
+def test_the_p1b_cases_reach_their_branches():
+    """internal_waves, sea_mount, soma and ziso: each branch the fixture is meant to hold (r4)."""
+    fixture, cases = oo.load_fixture("r4"), _cases("r4")
+
+    def solved(name):
+        return int(cases[name]["pools"]["mesh"]["nCellsSolve"])
+
+    # internal_waves: the perturbation reaches some columns and not others
+    t = fixture["internal_waves_z_level"][T][:solved("internal_waves_z_level"), :, 0]
+    assert len({tuple(row) for row in t}) >= 3
+    lt = fixture["internal_waves_isopycnal_distances"]["state/layerThickness"]
+    assert len({tuple(row) for row in lt[:solved("internal_waves_isopycnal_distances")]}) >= 3
+    # sea_mount: sigma columns follow the mount; z-level columns stop at different levels
+    mlc = fixture["sea_mount_z_level_linear"]["mesh/maxLevelCell"][:solved("sea_mount_z_level_linear")]
+    assert len(set(mlc)) >= 3
+    # soma: dry (culled) and wet columns, every level reached somewhere, the restoring set
+    for name in ("soma_100layer", "soma_restoring_wrapped"):
+        out, mesh = fixture[name], cases[name]["pools"]["mesh"]
+        mlc = out["mesh/maxLevelCell"][:-1]
+        assert (mlc == -1).any() and (mlc > 1).any() and (out["mesh/cullCell"][:-1] == 1).any(), name
+    restoring = fixture["soma_restoring_wrapped"]["tracersSurfaceRestoringFields/activeTracersSurfaceRestoringValue"]
+    assert (restoring[:-1, 1] == 34).all()
+    # ziso: the slope's columns, both wind forms, both sponges, the frazil mix
+    out = fixture["ziso_slope_asf_frazil_debug"]
+    n = solved("ziso_slope_asf_frazil_debug")
+    assert len(set(out["mesh/maxLevelCell"][:n])) >= 3
+    y = cases["ziso_slope_asf_frazil_debug"]["pools"]["mesh"]["yCell"][:n]
+    wind, given = out["forcing/windStressZonal"][:n], cases["ziso_slope_asf_frazil_debug"]["pools"]["forcing"]
+    north, front, south = y >= 1.2e5, (y >= 6.0e4) & (y < 1.2e5), y < 6.0e4  # the easterly form's three bands
+    assert north.any() and front.any() and south.any()
+    assert (wind[north] > 0).all() and (wind[front] < 0).all()
+    assert (wind[south] == given["windStressZonal"][:n][south]).all()  # the source leaves them
+    rate = out["tracersInteriorRestoringFields/activeTracersInteriorRestoringRate"][:n, 0, 0]
+    assert (rate[y < 4.0e4] > 0).all() and (rate[y > 1.9e5] > 0).all() and (rate[(y > 4.1e4) & (y < 1.89e5)] == 0).all()
+    assert len(set(out[T][:n, 0, 0])) > 1  # the frazil mix varies with the distance from its centre
+    assert len(set(fixture["ziso_flat"][T][:solved("ziso_flat"), 0, 0])) == 1
+    cull = cases["ziso_no_cull_mask"]["pools"]["mesh"]["cullCell"]
+    assert (fixture["ziso_no_cull_mask"]["mesh/cullCell"] == cull).all()
+
+
 @requires_gpu
 @pytest.mark.parametrize("precision", BOTH)
 def test_gpu_matches_the_v842_oracle_word_for_word(precision):
@@ -141,12 +190,12 @@ def test_word_exact_in_fast_and_strict_children(numerics, exact):
 
 @requires_gpu
 def test_correct_mode_double_sine_is_the_correctly_rounded_one():
-    """Correct mode at RKIND 8 (the default): baroclinic_channel calls the
-    correctly rounded sine, whose words differ from glibc's by at most one
-    unit in the last place on a small share of arguments. Every field the sine
-    does not reach is word for word; the temperatures are within a few units
-    in the last place of the oracle's (the front's position, a comparison
-    against the sine, is the same)."""
+    """Correct mode at RKIND 8 (the default): baroclinic_channel,
+    internal_waves, soma and ziso call the correctly rounded sine and cosine,
+    whose words differ from glibc's by at most one unit in the last place on a
+    small share of arguments. The integer fields are word for word; the real
+    fields are within a few units in the last place of the oracle's (no
+    comparison against a sine or cosine flips here)."""
     want = oo.load_fixture("r8")
     for case in oo.cases("r8"):
         if not oo.calls_double_trig(case):
@@ -154,9 +203,9 @@ def test_correct_mode_double_sine_is_the_correctly_rounded_one():
         got = oo.run_gpu(case, configs={"config_physics_mode": "correct"})
         ref = want[case["name"]]
         for key, value in ref.items():
-            if key == T:
+            if value.dtype == np.float64:
                 ulps = np.abs(got[key].view(np.int64) - value.view(np.int64))
-                assert ulps.max() <= 8, (case["name"], int(ulps.max()))
+                assert ulps.max() <= 8, (case["name"], key, int(ulps.max()))
             else:
                 assert oo.word_mismatches(got[key], value) == 0, (case["name"], key)
 
@@ -182,6 +231,15 @@ def test_correct_mode_double_sine_is_the_correctly_rounded_one():
     ("k < nl / 2 ? warm : cold", "k <= nl / 2 ? warm : cold", T, ("lock_exchange_z_odd",)),
     # overflow's slope without its half
     ("M(M(C(0.5), S(depth, ridge))", "M(S(depth, ridge)", "mesh/bottomDepth", ("overflow",)),
+    # internal_waves' isopycnal displacement over one interface too few
+    ("(rk)(nl + 4)", "(rk)(nl + 3)", "state/layerThickness", ("internal_waves_isopycnal",)),
+    # sea_mount's z-level depth not snapped to its level
+    ("bd = refBottomDepth[k];", "bd = bd;", "mesh/bottomDepth", ("sea_mount_z_level",)),
+    # soma's salinity gradient halved
+    ("A(surfaceS, M(C(2.0), factor))", "A(surfaceS, factor)", T, ("soma",)),
+    # ziso's northern sponge narrowed
+    ("M(C(1.5), sponge)", "M(C(1.0), sponge)",
+     "tracersInteriorRestoringFields/activeTracersInteriorRestoringRate", ("ziso",)),
 ])
 def test_a_mutated_kernel_is_caught(monkeypatch, precision, original, mutated, field, names):
     from woof.hex.mpas_ocean import init_v842
@@ -206,17 +264,28 @@ def _case(name, precision="r4"):
 
 
 @requires_gpu
-@pytest.mark.parametrize("override, knob", [
-    ({"config_init_configuration": "global_ocean"}, "config_init_configuration"),
-    ({"config_vertical_grid": "tanh_dz"}, "config_vertical_grid"),
-    ({"config_vertical_grid": "60layerPHC"}, "config_vertical_grid"),  # 20 layers
-    ({"config_lock_exchange_layer_type": "sigma"}, "config_lock_exchange_layer_type"),
-    ({"config_lock_exchange_direction": "w"}, "config_lock_exchange_direction"),
-    ({"mesh:on_a_sphere": True}, "on_a_sphere"),
+@pytest.mark.parametrize("name, override, knob", [
+    ("lock_exchange_y", {"config_init_configuration": "global_ocean"}, "config_init_configuration"),
+    ("lock_exchange_y", {"config_vertical_grid": "tanh_dz"}, "config_vertical_grid"),
+    ("lock_exchange_y", {"config_vertical_grid": "60layerPHC"}, "config_vertical_grid"),  # 20 layers
+    ("lock_exchange_y", {"config_vertical_grid": "1dCVTgenerator"}, "config_vertical_grid"),  # no config pool
+    ("lock_exchange_y", {"config_lock_exchange_layer_type": "sigma"}, "config_lock_exchange_layer_type"),
+    ("lock_exchange_y", {"config_lock_exchange_direction": "w"}, "config_lock_exchange_direction"),
+    ("lock_exchange_y", {"mesh:on_a_sphere": True}, "on_a_sphere"),
+    ("internal_waves_z_level", {"config_internal_waves_layer_type": "sigma"}, "config_internal_waves_layer_type"),
+    ("sea_mount_sigma_exponential", {"config_sea_mount_layer_type": "isopycnal"}, "config_sea_mount_layer_type"),
+    ("sea_mount_sigma_exponential", {"config_sea_mount_stratification_type": "tanh"},
+     "config_sea_mount_stratification_type"),
+    ("sea_mount_sigma_exponential", {"mesh:on_a_sphere": True}, "on_a_sphere"),
+    ("soma_100layer", {"mesh:on_a_sphere": False}, "on_a_sphere"),
+    ("soma_100layer", {"config_soma_vert_levels": 60}, "config_soma_vert_levels"),
+    ("ziso_flat", {"mesh:on_a_sphere": True}, "on_a_sphere"),
+    ("ziso_flat", {"config_ziso_vert_levels": 100}, "config_ziso_vert_levels"),
+    ("ziso_flat", {"config_use_debugTracers": True}, "config_use_debugTracers"),  # no debugTracers
 ])
-def test_unported_configurations_are_refused(override, knob):
+def test_unported_configurations_are_refused(name, override, knob):
     with pytest.raises(ConfigurationRefusal) as refusal:
-        oo.run_gpu(_case("lock_exchange_y"), configs=override)
+        oo.run_gpu(_case(name), configs=override)
     assert refusal.value.knob == knob
 
 

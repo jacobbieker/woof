@@ -100,6 +100,21 @@ releases and is kept as upstream wrote it.
   integrators still refuse `config_use_debugTracers`. The monthly forcing readers are the caller's.
   The oracle build compiles the five tracer-group modules and the variable short-wave module (cut)
   verbatim in place of their stand-ins; the existing fixtures are unchanged.
+- MPAS-Ocean init mode, second part (plan item P1b). `woof/hex/mpas_ocean/init_v842.py` now also
+  runs `config_init_configuration` 'internal_waves' (z-level and isopycnal), 'sea_mount' (sigma and
+  z-level; linear and exponential stratification), 'soma' (spherical: bathymetry, the T/S profile
+  on `config_eos_linear_alpha`, the surface restoring, the wind stress, 2 omega sin(lat)) and
+  'ziso' (flat or sloping bathymetry, both wind stress forms, both restoring sponges, the frazil
+  test, `config_write_cull_cell_mask`). Word-exact at RKIND 4 and 8 on CUDA, Metal and host against
+  the four modules compiled verbatim (`run_init.F90`, `tests/test_mpas_ocean_init_parity.py`); at
+  RKIND 8 internal_waves', soma's and ziso's binary64 `sin`/`cos` are glibc's under the LGPL opt-in
+  in exact mode and correctly rounded in correct mode. Refused by name: the planar cases on a sphere
+  and soma on a plane, a layer or stratification type v8.4.2 leaves unset, `config_soma_vert_levels`
+  / `config_ziso_vert_levels` other than nVertLevels (v8.4.2 overwrites the dimension), the
+  1dCVTgenerator grid for the cases (they pass no config pool), ziso's debug tracers without the
+  group. A soma or ziso column shallower than the first level keeps its depth (v8.4.2 reads
+  `refBottomDepth(0)`). The rx1 constraint and the Haney number are plan P1c. The oracle stubs gain
+  an empty `mpas_stream_manager`; the init fixture is regenerated (the cases carry the new fields).
 - MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
   runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
   'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:

@@ -286,7 +286,8 @@ for precision in r4 r8; do
       init_dir="${source_root}/src/core_ocean/mode_init"
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
       for unit in mpas_ocn_init_vertical_grids mpas_ocn_init_cell_markers mpas_ocn_init_baroclinic_channel \
-                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow; do
+                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow mpas_ocn_init_internal_waves \
+                  mpas_ocn_init_sea_mount mpas_ocn_init_soma mpas_ocn_init_ziso; do
           "${fc[@]}" "${flags[@]}" -I.. "${init_dir}/${unit}.F"
       done
       { cat "${script_dir}/init_routines_cut_head.F90"

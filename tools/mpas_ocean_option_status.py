@@ -15,10 +15,16 @@ import re
 
 STATUSES = ("G", "U", "P", "M", "E", "W")
 
-#: init-mode options not yet ported (P1a carries the vertical grids, partial bottom cells, the cell
-#: markers, the mesh scaling and three idealised cases; the rest is plan P1b)
-_INIT = re.compile(
-    r"config_(rx1_|iterative_init|expand_sphere|realistic_coriolis|write_cull|use_rx1|vert_levels)")
+#: init-mode options not yet ported (P1a/P1b carry the vertical grids, partial bottom cells, the cell
+#: markers, the mesh scaling and the seven idealised cases), each with its note
+_INIT = (
+    (re.compile(r"config_(rx1_|use_rx1)"), "init mode: the rx1 constraint (P1c)"),
+    (re.compile(r"config_(iterative_init|expand_sphere|realistic_coriolis)"),
+     "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's "
+     "config_init_configuration does not carry"),
+    (re.compile(r"config_vert_levels"), "init mode: the validation routines set nVertLevels from it (P2 stream "
+                                        "I/O); soma and ziso refuse their own count unless it is nVertLevels"),
+)
 
 #: name -> note, the options v8.4.2 has and the port does not carry
 _MISSING = {
@@ -40,10 +46,10 @@ _MISSING = {
 }
 #: name -> note, ported with some valid value refused by name
 _PARTIAL = {
-    "config_ocean_run_mode": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1a); "
+    "config_ocean_run_mode": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1); "
                              "analysis refused (P3)",
-    "config_init_configuration": "baroclinic_channel, lock_exchange, overflow (P1a); every other case refused "
-                                 "by name (P1b)",
+    "config_init_configuration": "baroclinic_channel, lock_exchange, overflow (P1a), internal_waves, sea_mount, "
+                                 "soma, ziso (P1b); the realistic configurations refused by name",
     "config_hmix_scaleWithMesh": "ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the "
                                  "forward step still refuses it by name (P1b)",
     "config_maxMeshDensity": "the forward mode's maximum mesh density ported and gated (init_v842); the forward "
@@ -67,8 +73,9 @@ def v842_status(name: str) -> tuple[str, str]:
     """``(status, note)`` of a v8.4.2 option."""
     if name in _MISSING:
         return "M", _MISSING[name]
-    if _INIT.match(name):
-        return "M", "init mode (P1b)"
+    for pattern, note in _INIT:
+        if pattern.match(name):
+            return "M", note
     if name in _PARTIAL:
         return "P", _PARTIAL[name]
     if name in _UNGATED:

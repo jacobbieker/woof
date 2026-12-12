@@ -19,14 +19,21 @@ configurations call is public too:
   mode's maximum mesh density and ``ocn_init_routines_compute_mesh_scaling``
   (``config_hmix_scaleWithMesh``, ``config_maxMeshDensity``).
 
+Two departures where v8.4.2 reads out of bounds: a soma or ziso column
+shallower than the first level (the source then reads ``refBottomDepth(0)``)
+keeps its depth here, with ``maxLevelCell`` 0. The idealised cases call
+``ocn_generate_vertical_grid`` without a config pool, so the 1dCVTgenerator
+grid (which stops without one upstream) is refused for them.
+
 The kernels (``init_v842.cu``) are held word for word to v8.4.2, the init mode
 compiled verbatim with gfortran ``-O0 -ffp-contract=off`` at RKIND 4 and 8
 (``tools/mpas_ocean_oracle/run_init.F90``, ``tests/test_mpas_ocean_init_parity.py``).
 The global extents MPAS takes with ``minval``/``maxval`` and ``mpas_dmpar_min/max_real``
 are taken here on the host (a minimum or maximum is exact in any order).
 
-libm (decision D4 of the MPAS-Ocean plan): at RKIND 8 baroclinic_channel calls
-binary64 ``sin``, whose glibc words (IBM's, LGPL, not correctly rounded) only
+libm (decision D4 of the MPAS-Ocean plan): at RKIND 8 baroclinic_channel,
+internal_waves, soma and ziso (:data:`TRIG_CASES`) call binary64 ``sin`` or
+``cos``, whose glibc words (IBM's, LGPL, not correctly rounded) only
 the opt-in transcription gives. Exact mode (``config_physics_mode = 'exact'``)
 uses it and is refused without ``WOOF_GLIBC239_LIBM64=1``; correct mode (the
 default) calls the correctly rounded ``sin`` and ``cos`` (``f64cr.cuh``,
@@ -54,6 +61,10 @@ SOURCE_FILES = (
     "src/core_ocean/mode_init/mpas_ocn_init_baroclinic_channel.F",
     "src/core_ocean/mode_init/mpas_ocn_init_lock_exchange.F",
     "src/core_ocean/mode_init/mpas_ocn_init_overflow.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_internal_waves.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_sea_mount.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_soma.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_ziso.F",
     "src/core_ocean/shared/mpas_ocn_init_routines.F:323-365",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:296-308",
 )
@@ -63,9 +74,9 @@ MATH_HEADERS = {"r4": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh", "sfire_libm.cu
 _BLOCK = 128
 
 #: the idealised cases this port carries (config_init_configuration)
-CASES = ("baroclinic_channel", "lock_exchange", "overflow")
+CASES = ("baroclinic_channel", "lock_exchange", "overflow", "internal_waves", "sea_mount", "soma", "ziso")
 #: the cases whose RKIND 8 setup calls binary64 sin or cos
-TRIG_CASES = ("baroclinic_channel",)
+TRIG_CASES = ("baroclinic_channel", "internal_waves", "soma", "ziso")
 #: ocn_generate_vertical_grid's grid types, as the kernel numbers them
 GRIDS = {"uniform": 0, "60layerPHC": 1, "42layerWOCE": 2, "100layerACMEv1": 3, "1dCVTgenerator": 4}
 #: the fixed grids' layer counts (the source stops on any other)
@@ -96,6 +107,41 @@ DEFAULT_CONFIGS = {
     "config_overflow_plug_width_dist": 20e3, "config_overflow_slope_center_dist": 40e3,
     "config_overflow_slope_width_dist": 7e3, "config_overflow_layer_type": "z-level",
     "config_overflow_isopycnal_min_thickness": 0.01,
+    "config_write_cull_cell_mask": True, "config_use_debugTracers": False, "config_eos_linear_alpha": 0.2,
+    "config_internal_waves_use_distances": False, "config_internal_waves_surface_temperature": 20.1,
+    "config_internal_waves_bottom_temperature": 10.1, "config_internal_waves_temperature_difference": 2.0,
+    "config_internal_waves_amplitude_width_frac": 0.33, "config_internal_waves_amplitude_width_dist": 50e3,
+    "config_internal_waves_bottom_depth": 500.0, "config_internal_waves_salinity": 35.0,
+    "config_internal_waves_layer_type": "z-level", "config_internal_waves_isopycnal_displacement": 125.0,
+    "config_sea_mount_layer_type": "sigma", "config_sea_mount_stratification_type": "exponential",
+    "config_sea_mount_density_coef_linear": 1024.0, "config_sea_mount_density_coef_exp": 1028.0,
+    "config_sea_mount_density_gradient_linear": 0.1, "config_sea_mount_density_gradient_exp": 3.0,
+    "config_sea_mount_density_depth_linear": 4500.0, "config_sea_mount_density_depth_exp": 500.0,
+    "config_sea_mount_density_ref": 1028.0, "config_sea_mount_density_Tref": 5.0,
+    "config_sea_mount_density_alpha": 0.2, "config_sea_mount_bottom_depth": 5000.0,
+    "config_sea_mount_height": 4500.0, "config_sea_mount_radius": 10.0e3, "config_sea_mount_width": 40.0e3,
+    "config_sea_mount_salinity": 35.0, "config_sea_mount_coriolis_parameter": -1.0e-4,
+    "config_soma_vert_levels": 100, "config_soma_domain_width": 1.25e6, "config_soma_center_latitude": 35.0,
+    "config_soma_center_longitude": 0.0, "config_soma_phi": 0.1, "config_soma_bottom_depth": 2500.0,
+    "config_soma_shelf_width": -0.4, "config_soma_shelf_depth": 100.0, "config_soma_ref_density": 1000.0,
+    "config_soma_density_difference": 4.0, "config_soma_thermocline_depth": 300.0,
+    "config_soma_density_difference_linear": 0.05, "config_soma_surface_temperature": 20.0,
+    "config_soma_surface_salinity": 33.0, "config_soma_use_surface_temp_restoring": False,
+    "config_soma_surface_temp_restoring_at_center_latitude": 7.5,
+    "config_soma_surface_temp_restoring_latitude_gradient": 0.5, "config_soma_restoring_temp_piston_vel": 1.0e-5,
+    "config_ziso_vert_levels": 100, "config_ziso_add_easterly_wind_stress_ASF": False,
+    "config_ziso_wind_transition_position": 800000.0, "config_ziso_antarctic_shelf_front_width": 600000.0,
+    "config_ziso_wind_stress_shelf_front_max": -0.05, "config_ziso_use_slopping_bathymetry": False,
+    "config_ziso_meridional_extent": 2.0e6, "config_ziso_bottom_depth": 2500.0, "config_ziso_shelf_depth": 500.0,
+    "config_ziso_slope_half_width": 1.0e5, "config_ziso_slope_center_position": 5.0e5,
+    "config_ziso_reference_coriolis": -1e-4, "config_ziso_coriolis_gradient": 1e-11,
+    "config_ziso_wind_stress_max": 0.2, "config_ziso_mean_restoring_temp": 3.0,
+    "config_ziso_restoring_temp_dev_ta": 2.0, "config_ziso_restoring_temp_dev_tb": 2.0,
+    "config_ziso_restoring_temp_tau": 30.0, "config_ziso_restoring_temp_piston_vel": 1.93e-5,
+    "config_ziso_restoring_temp_ze": 1250.0, "config_ziso_restoring_sponge_l": 8.0e4,
+    "config_ziso_initial_temp_t1": 6.0, "config_ziso_initial_temp_t2": 3.6, "config_ziso_initial_temp_h1": 300.0,
+    "config_ziso_initial_temp_mt": 7.5e-5, "config_ziso_frazil_enable": False,
+    "config_ziso_frazil_temperature_anomaly": -3.0,
 }
 
 
@@ -306,6 +352,10 @@ def _extents(mesh: dict, x: bool = True) -> tuple:
 
 def _interfaces(configs: dict, n_levels: int, real):
     import cupy as cp
+    if _config(configs, "config_vertical_grid") == "1dCVTgenerator":
+        _refuse("config_vertical_grid", "1dCVTgenerator", "the idealised cases pass no config pool to "
+                "ocn_generate_vertical_grid, and v8.4.2 stops for the 1d CVT grid without one",
+                "config_vertical_grid one of uniform, 60layerPHC, 42layerWOCE, 100layerACMEv1")
     il = cp.empty(n_levels + 1, real)
     vertical_grid(_config(configs, "config_vertical_grid"), il)  # the cases pass no config pool
     return il
@@ -456,8 +506,241 @@ def setup_overflow(*, pools: dict, configs: dict) -> None:
     _fill(mesh["vertCoordMovementWeights"], 1.0)
 
 
+def _levels(configs: dict, mesh: dict, case: str) -> int:
+    """soma and ziso set nVertLevels to their own config (the mesh's dimension, in place): the block's
+    arrays are the mesh's, so the two must agree."""
+    nl = int(mesh["nVertLevels"])
+    knob = f"config_{case}_vert_levels"
+    if int(_config(configs, knob)) != nl:
+        _refuse(knob, _config(configs, knob), f"v8.4.2 overwrites nVertLevels ({nl}) with it while the "
+                "block's arrays keep their size", f"{knob} = nVertLevels = {nl}")
+    return nl
+
+
+def _need(array, knob: str, value, what: str):
+    if array is None:
+        _refuse(knob, value, f"v8.4.2 writes {what}, which this block does not carry", f"a block with {what}")
+    return array
+
+
+_WAVE_LAYERS = {"z-level": 0, "isopycnal": 1}
+
+
+def setup_internal_waves(*, pools: dict, configs: dict) -> None:
+    """``ocn_init_setup_internal_waves`` for one block, in place."""
+    import cupy as cp
+    mesh, state, tracers, vmesh = pools["mesh"], pools["state"], pools["tracers"], pools["verticalMesh"]
+    layer = _config(configs, "config_internal_waves_layer_type").strip()
+    if layer not in _WAVE_LAYERS:
+        _refuse("config_internal_waves_layer_type", layer, "v8.4.2 sets neither the layers nor the temperature",
+                "config_internal_waves_layer_type = 'z-level' | 'isopycnal'")
+    h = state["layerThickness"]
+    precision = _precision_of(h)
+    real = PRECISIONS[precision]
+    nl = int(mesh["nVertLevels"])
+    if nl < 2:
+        _refuse("nVertLevels", nl, "internal_waves reads refBottomDepth(nVertLevels-1)", "nVertLevels >= 2")
+    trig = _trig(configs, precision, "internal_waves' perturbation calls glibc's double sin and cos")
+    il = _interfaces(configs, nl, real)
+    _, _, y_min, y_max, edge_min = _extents(mesh)
+    y_mid = (y_min + y_max) * real(0.5)
+    if _config(configs, "config_internal_waves_use_distances"):
+        width = real(_config(configs, "config_internal_waves_amplitude_width_dist"))
+    else:
+        width = (y_max - y_min) * real(_config(configs, "config_internal_waves_amplitude_width_frac"))
+    mark_boundaries(mesh=mesh, sides={"north": y_max, "south": y_min}, edge_min=edge_min)
+    depth = real(_config(configs, "config_internal_waves_bottom_depth"))
+    _launch(precision, "ocn_init_reference_columns_v842", 1, (
+        mesh["refBottomDepth"], vmesh["refZMid"], None, il, depth, np.int32(nl)))
+    _fill(mesh["vertCoordMovementWeights"], 1.0)
+    active, debug, nt, nd = _tracer_args(tracers)
+    params = cp.asarray(np.array([
+        depth, _config(configs, "config_internal_waves_surface_temperature"),
+        _config(configs, "config_internal_waves_bottom_temperature"),
+        _config(configs, "config_internal_waves_temperature_difference"),
+        _config(configs, "config_internal_waves_salinity"),
+        _config(configs, "config_internal_waves_isopycnal_displacement"), width, y_mid], real))
+    n = int(mesh["nCellsSolve"])
+    _launch(precision, "ocn_init_internal_waves_v842", n, (
+        active, debug, h, vmesh["restingThickness"], mesh["bottomDepth"], mesh["maxLevelCell"], mesh["yCell"],
+        vmesh["refZMid"], mesh["refBottomDepth"], il, params, np.int32(n), np.int32(nl), np.int32(nt),
+        np.int32(nd), np.int32(tracers["index_temperature"]), np.int32(tracers["index_salinity"]),
+        np.int32(tracers.get("index_tracer1", 1)), np.int32(_WAVE_LAYERS[layer])), trig)
+
+
+_MOUNT_LAYERS = {"z-level": 0, "sigma": 1}
+_MOUNT_STRATIFICATIONS = {"linear": 0, "exponential": 1}
+
+
+def setup_sea_mount(*, pools: dict, configs: dict) -> None:
+    """``ocn_init_setup_sea_mount`` for one block, in place."""
+    import cupy as cp
+    mesh, state, tracers, vmesh = pools["mesh"], pools["state"], pools["tracers"], pools["verticalMesh"]
+    _planar(mesh, "sea mount")
+    layer = _config(configs, "config_sea_mount_layer_type").strip()
+    strat = _config(configs, "config_sea_mount_stratification_type").strip()
+    if layer not in _MOUNT_LAYERS:
+        _refuse("config_sea_mount_layer_type", layer, "v8.4.2 sets neither the levels nor the layers",
+                "config_sea_mount_layer_type = 'z-level' | 'sigma'")
+    if strat not in _MOUNT_STRATIFICATIONS:
+        _refuse("config_sea_mount_stratification_type", strat, "v8.4.2 stops (an unset density)",
+                "config_sea_mount_stratification_type = 'linear' | 'exponential'")
+    h = state["layerThickness"]
+    precision = _precision_of(h)
+    real = PRECISIONS[precision]
+    nl = int(mesh["nVertLevels"])
+    active, _, nt, _ = _tracer_args(tracers)
+    _need(active, "config_init_configuration", "sea_mount", "activeTracers")
+    il = _interfaces(configs, nl, real)
+    x_min, x_max, y_min, y_max, edge_min = _extents(mesh)
+    x_mid, y_mid = (x_min + x_max) * real(0.5), (y_min + y_max) * real(0.5)
+    mark_boundaries(mesh=mesh, sides={"north": y_max, "south": y_min, "east": x_max, "west": x_min},
+                    edge_min=edge_min)
+    depth = real(_config(configs, "config_sea_mount_bottom_depth"))
+    _launch(precision, "ocn_init_reference_columns_v842", 1, (
+        mesh["refBottomDepth"], vmesh["refZMid"], None, il, depth, np.int32(nl)))
+    _launch(precision, "ocn_init_ref_layer_thickness_v842", 1, (
+        vmesh["refLayerThickness"], mesh["refBottomDepth"], np.int32(nl)))
+    _fill(mesh["vertCoordMovementWeights"], 1.0)
+    c = lambda name: _config(configs, f"config_sea_mount_{name}")  # noqa: E731
+    params = cp.asarray(np.array([
+        depth, c("height"), c("radius"), c("width"), x_mid, y_mid, c("density_coef_linear"),
+        c("density_gradient_linear"), c("density_depth_linear"), c("density_coef_exp"), c("density_gradient_exp"),
+        c("density_depth_exp"), c("density_ref"), c("density_alpha"), c("density_Tref"), c("salinity")], real))
+    n = int(mesh["nCellsSolve"])
+    _launch(precision, "ocn_init_sea_mount_v842", n, (
+        active, h, vmesh["restingThickness"], mesh["bottomDepth"], mesh["maxLevelCell"], mesh["xCell"],
+        mesh["yCell"], mesh["refBottomDepth"], vmesh["refLayerThickness"], params, np.int32(n), np.int32(nl),
+        np.int32(nt), np.int32(tracers["index_temperature"]), np.int32(tracers["index_salinity"]),
+        np.int32(_MOUNT_LAYERS[layer]), np.int32(_MOUNT_STRATIFICATIONS[strat])))
+    for name in ("fCell", "fEdge", "fVertex"):
+        _fill(mesh[name], c("coriolis_parameter"))
+
+
+def _restoring(pools: dict):
+    surface = pools.get("tracersSurfaceRestoringFields") or {}
+    interior = pools.get("tracersInteriorRestoringFields") or {}
+    return (surface.get("activeTracersSurfaceRestoringValue"), surface.get("activeTracersPistonVelocity"),
+            interior.get("activeTracersInteriorRestoringValue"), interior.get("activeTracersInteriorRestoringRate"))
+
+
+def setup_soma(*, pools: dict, configs: dict) -> None:
+    """``ocn_init_setup_soma`` for one block, in place."""
+    import cupy as cp
+    mesh, state, tracers, vmesh = pools["mesh"], pools["state"], pools["tracers"], pools["verticalMesh"]
+    forcing = pools.get("forcing") or {}
+    if not mesh.get("on_a_sphere", False):
+        _refuse("on_a_sphere", False, "SOMA is spherical (v8.4.2 stops)", "a spherical mesh")
+    h = state["layerThickness"]
+    precision = _precision_of(h)
+    real = PRECISIONS[precision]
+    nl = _levels(configs, mesh, "soma")
+    trig = _trig(configs, precision, "soma's bathymetry, wind stress and Coriolis parameter call glibc's double "
+                 "sin and cos")
+    restoring = bool(_config(configs, "config_soma_use_surface_temp_restoring"))
+    surface, piston, _, _ = _restoring(pools)
+    if restoring:
+        _need(surface, "config_soma_use_surface_temp_restoring", True, "activeTracersSurfaceRestoringValue")
+        _need(piston, "config_soma_use_surface_temp_restoring", True, "activeTracersPistonVelocity")
+    stress_u = _need(forcing.get("windStressZonal"), "config_init_configuration", "soma", "windStressZonal")
+    stress_v = _need(forcing.get("windStressMeridional"), "config_init_configuration", "soma",
+                     "windStressMeridional")
+    il = _interfaces(configs, nl, real)
+    c = lambda name: _config(configs, f"config_soma_{name}")  # noqa: E731
+    depth = real(c("bottom_depth"))
+    radius = real(mesh["sphere_radius"])
+    _launch(precision, "ocn_init_soma_thickness_v842", int(h.shape[0]), (
+        h, vmesh["restingThickness"], il, depth, np.int32(h.shape[0]), np.int32(nl)))
+    _launch(precision, "ocn_init_reference_columns_v842", 1, (
+        mesh["refBottomDepth"], vmesh["refZMid"], None, il, depth, np.int32(nl)))
+    n = int(mesh["nCells"])
+    _fill(mesh["bottomDepth"], 0.0)
+    params = cp.asarray(np.array([
+        c("center_latitude"), c("center_longitude"), radius, c("domain_width"), c("shelf_width"),
+        c("shelf_depth"), depth, c("phi")], real))
+    _launch(precision, "ocn_init_soma_bathymetry_v842", n, (
+        mesh["bottomDepth"], mesh["maxLevelCell"], mesh["latCell"], mesh["lonCell"], mesh["refBottomDepth"],
+        params, np.int32(n), np.int32(nl)), trig)
+    mark_max_level_cell(mesh=mesh)
+    active, debug, nt, nd = _tracer_args(tracers)
+    params = cp.asarray(np.array([
+        c("ref_density"), c("density_difference"), c("density_difference_linear"), c("thermocline_depth"), depth,
+        _config(configs, "config_eos_linear_alpha"), c("surface_temperature"), c("surface_salinity"),
+        c("surface_temp_restoring_at_center_latitude"), c("surface_temp_restoring_latitude_gradient"),
+        c("center_latitude"), c("restoring_temp_piston_vel")], real))
+    _launch(precision, "ocn_init_soma_tracers_v842", n, (
+        active, debug, surface, piston, mesh["latCell"], vmesh["refZMid"], params, np.int32(n), np.int32(nl),
+        np.int32(nt), np.int32(nd), np.int32(tracers["index_temperature"]), np.int32(tracers["index_salinity"]),
+        np.int32(tracers.get("index_tracer1", 1)), np.int32(restoring)))
+    params = cp.asarray(np.array([c("center_latitude"), radius, c("domain_width")], real))
+    _launch(precision, "ocn_init_soma_wind_v842", n, (stress_u, stress_v, mesh["latCell"], params, np.int32(n)), trig)
+    for name, lat, count in (("fCell", "latCell", "nCellsSolve"), ("fEdge", "latEdge", "nEdgesSolve"),
+                             ("fVertex", "latVertex", "nVerticesSolve")):
+        k = int(mesh[count])
+        _launch(precision, "ocn_init_coriolis_sphere_v842", k, (mesh[name], mesh[lat], np.int32(k)), trig)
+
+
+def setup_ziso(*, pools: dict, configs: dict) -> None:
+    """``ocn_init_setup_ziso`` for one block, in place."""
+    import cupy as cp
+    mesh, state, tracers, vmesh = pools["mesh"], pools["state"], pools["tracers"], pools["verticalMesh"]
+    forcing = pools.get("forcing") or {}
+    _planar(mesh, "ZISO")
+    h = state["layerThickness"]
+    precision = _precision_of(h)
+    real = PRECISIONS[precision]
+    nl = _levels(configs, mesh, "ziso")
+    trig = _trig(configs, precision, "ziso's wind stress and frazil temperature call glibc's double sin and cos")
+    active, debug, nt, nd = _tracer_args(tracers)
+    _need(active, "config_init_configuration", "ziso", "activeTracers")
+    use_debug = bool(_config(configs, "config_use_debugTracers"))
+    if use_debug:
+        _need(debug, "config_use_debugTracers", True, "debugTracers")
+    surface, piston, interior_value, interior_rate = _restoring(pools)
+    for array, what in ((surface, "activeTracersSurfaceRestoringValue"), (piston, "activeTracersPistonVelocity"),
+                        (interior_value, "activeTracersInteriorRestoringValue"),
+                        (interior_rate, "activeTracersInteriorRestoringRate"),
+                        (forcing.get("windStressZonal"), "windStressZonal"),
+                        (forcing.get("windStressMeridional"), "windStressMeridional")):
+        _need(array, "config_init_configuration", "ziso", what)
+    il = _interfaces(configs, nl, real)
+    _, _, y_min, y_max, edge_min = _extents(mesh)
+    if _config(configs, "config_write_cull_cell_mask"):
+        mark_boundaries(mesh=mesh, sides={"north": y_max, "south": y_min}, edge_min=edge_min)
+    for array in (interior_rate, interior_value, piston, surface):
+        _fill(array, 0.0)
+    c = lambda name: _config(configs, f"config_ziso_{name}")  # noqa: E731
+    depth = real(c("bottom_depth"))
+    _launch(precision, "ocn_init_reference_columns_v842", 1, (
+        mesh["refBottomDepth"], vmesh["refZMid"], None, il, depth, np.int32(nl)))
+    _fill(mesh["bottomDepth"], 0.0)
+    _fill(mesh["vertCoordMovementWeights"], 1.0)
+    params = cp.asarray(np.array([
+        depth, c("shelf_depth"), c("slope_center_position"), c("slope_half_width"), c("initial_temp_t1"),
+        c("initial_temp_t2"), c("initial_temp_h1"), c("initial_temp_mt"), c("meridional_extent"),
+        c("wind_transition_position"), c("antarctic_shelf_front_width"), c("wind_stress_max"),
+        c("wind_stress_shelf_front_max"), c("mean_restoring_temp"), c("restoring_temp_dev_ta"),
+        c("restoring_temp_dev_tb"), c("restoring_temp_piston_vel"), c("restoring_temp_ze"),
+        c("restoring_sponge_l"), c("restoring_temp_tau"), c("frazil_temperature_anomaly")], real))
+    flags = (int(bool(c("use_slopping_bathymetry"))) | 2 * int(bool(c("add_easterly_wind_stress_ASF")))
+             | 4 * int(use_debug) | 8 * int(bool(c("frazil_enable"))))
+    n = int(mesh["nCellsSolve"])
+    _launch(precision, "ocn_init_ziso_v842", n, (
+        active, debug, h, vmesh["restingThickness"], mesh["bottomDepth"], mesh["maxLevelCell"],
+        forcing["windStressZonal"], forcing["windStressMeridional"], surface, piston, interior_value,
+        interior_rate, mesh["xCell"], mesh["yCell"], mesh["refBottomDepth"], vmesh["refZMid"], il, params,
+        np.int32(n), np.int32(nl), np.int32(nt), np.int32(nd), np.int32(tracers["index_temperature"]),
+        np.int32(tracers["index_salinity"]), np.int32(tracers.get("index_tracer1", 1)), np.int32(flags)), trig)
+    f0, beta = real(c("reference_coriolis")), real(c("coriolis_gradient"))
+    for name, coord, count, slope in (("fCell", "yCell", "nCellsSolve", beta), ("fEdge", "yEdge", "nEdgesSolve", beta),
+                                      ("fVertex", "yVertex", "nVerticesSolve", f0)):  # fVertex: as the source spells it
+        k = int(mesh[count])
+        _launch(precision, "ocn_init_coriolis_beta_v842", k, (mesh[name], mesh[coord], f0, slope, np.int32(k)))
+
+
 _SETUP = {"baroclinic_channel": setup_baroclinic_channel, "lock_exchange": setup_lock_exchange,
-          "overflow": setup_overflow}
+          "overflow": setup_overflow, "internal_waves": setup_internal_waves, "sea_mount": setup_sea_mount,
+          "soma": setup_soma, "ziso": setup_ziso}
 
 
 def init_mode_run(*, pools: dict, configs: dict) -> None:
@@ -471,6 +754,7 @@ def init_mode_run(*, pools: dict, configs: dict) -> None:
                 f"config_init_configuration one of {list(CASES)}")
     mesh = dict(pools["mesh"])
     mesh.setdefault("on_a_sphere", bool(configs.get("mesh:on_a_sphere", False)))
+    mesh.setdefault("sphere_radius", float(configs.get("mesh:sphere_radius", 1.0)))
     _SETUP[case](pools={**pools, "mesh": mesh}, configs=configs)
 
 

@@ -688,7 +688,8 @@ Notes on the 1.1.7 sync:
     pool),
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
-    lock_exchange and overflow setups,
+    lock_exchange, overflow, internal_waves, sea_mount, soma and ziso
+    setups,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil
