@@ -333,24 +333,32 @@ def test_the_pbl_surface_pairings_the_driver_accepts_are_wrfs_own():
             num_soil_layers=4 if land_surface else 4,
             bl_pbl_physics=pbl)
 
-    seen = {"fatal": 0, "legal": 0}
+    seen = {"fatal": 0, "legal": 0, "no_rmol": 0}
     for (pbl, surface), (verdict, citation) in \
             PBL_SURFACE_LAYER_AUTHORITY.items():
         # Noah needs a surface layer to write its exchange seam; with the
         # surface layer off that ArWen-structural refusal would mask the
-        # verdict this test is about, so the LSM comes off with it.
-        land_surface = 2 if surface else 0
+        # verdict this test is about, so the LSM comes off with it.  The
+        # ideal-SCM prescribed-flux layer (89) has no producer for Noah's
+        # inputs either, so it takes the LSM off too.
+        land_surface = 2 if surface not in (0, 89) else 0
         if verdict is WRFVerdict.FATAL:
             with pytest.raises(UnsupportedPhysicsSuiteError) as caught:
                 validate_run_config(config(surface, pbl, land_surface))
             assert citation.path in str(caught.value)
             seen["fatal"] += 1
+        elif surface == 3 and pbl in (5, 16):
+            # WRF-legal, but the GFS surface layer publishes no RMOL, which
+            # these two PBLs read (validate_gfs_surface_pairing refuses it
+            # rather than let them use an allocated zero).
+            with pytest.raises(ValueError, match="publishes no RMOL"):
+                validate_run_config(config(surface, pbl, land_surface))
+            seen["no_rmol"] += 1
         else:
             cfg = config(surface, pbl, land_surface)
             assert validate_run_config(cfg) is cfg
             seen["legal"] += 1
 
-    # WRF's complete 16-cell table: 11 legal, 5 fatal.  Grew by exactly
-    # Shin-Hong's four cells (2 legal, 2 fatal) when bl_pbl_physics=11 was
-    # admitted; before that, 12 cells at 9 legal / 3 fatal.
-    assert seen == {"legal": 11, "fatal": 5}
+    # WRF's complete 49-cell table (the PBL-off row, the ideal-SCM layer and
+    # the other PBL schemes included): 27 legal, 22 fatal.
+    assert seen == {"legal": 25, "fatal": 22, "no_rmol": 2}

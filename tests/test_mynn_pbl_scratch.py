@@ -205,6 +205,7 @@ def _forecast(steps=6, chunk=None, poison=None, nx=24, ny=18):
     kernel does not fully overwrite shows up as a NaN in the forecast.
     """
     from woof.core.dycore import step
+    from woof.core.state import DomainState
     from woof.core.mynn_pbl_scratch import (
         MynnPblScratch, resolve_mynn_column_chunk)
 
@@ -317,25 +318,42 @@ def test_the_registry_prices_exactly_the_slots_the_solver_asks_for():
     from woof.core import preflight as pf
     from woof.core.dycore import step
     from woof.core.state import DomainState
+    from woof.core.mynn_pbl_scratch import (
+        MYNN_PBL_CONSTANT_ZERO_SLOTS, MynnPblScratch)
 
     from test_mynn_pbl_runtime import _build
 
+    # The workspace is the one place every slot the solver asks for is
+    # named, whether it is drawn from DomainState.scratch, leased from the
+    # domain's transient block (the write-before-read slots of a borrowing
+    # domain) or a view of the shared zero face.
     requested: dict[str, tuple[int, ...]] = {}
-    original = DomainState.scratch
+    original = MynnPblScratch.__init__
 
-    def recording(self, shape, slot, dtype=None):
-        buffer = original(self, shape, slot, dtype=dtype)
+    def recording(self, buffers, **kw):
+        original(self, buffers, **kw)
+        for slot, buffer in buffers.items():
+            if slot.startswith("mynn_pbl_"):
+                requested[slot] = tuple(buffer.shape)
+
+    # The tendency fields are drawn straight from DomainState.scratch.
+    drawn = DomainState.scratch
+
+    def recording_scratch(self, shape, slot, dtype=None):
+        buffer = drawn(self, shape, slot, dtype=dtype)
         if slot.startswith("mynn_pbl_"):
             requested[slot] = tuple(buffer.shape)
         return buffer
 
-    DomainState.scratch = recording
+    MynnPblScratch.__init__ = recording
+    DomainState.scratch = recording_scratch
     try:
         state, cfg, driver = _build(nx=24, ny=18)
         for _ in range(2):
             step(state, cfg)
     finally:
-        DomainState.scratch = original
+        MynnPblScratch.__init__ = original
+        DomainState.scratch = drawn
 
     priced = {name: tuple(shape)
               for name, shape in pf.mynn_pbl_scratch_slots(cfg).items()}
@@ -343,7 +361,10 @@ def test_the_registry_prices_exactly_the_slots_the_solver_asks_for():
     assert set(requested) == set(priced), (
         f"unpriced: {sorted(set(requested) - set(priced))}; "
         f"stale registry rows: {sorted(set(priced) - set(requested))}")
-    assert requested == priced
+    # A borrowing domain hands every constant-zero name one zero face view.
+    shared = set(MYNN_PBL_CONSTANT_ZERO_SLOTS)
+    assert ({k: v for k, v in requested.items() if k not in shared}
+            == {k: v for k, v in priced.items() if k not in shared})
 
     # And every one of them is classified in the lifetime audit, which is
     # what decides whether the shared arena may back it.
