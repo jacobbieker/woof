@@ -108,10 +108,14 @@ def test_llxy_hoisted_factors_give_the_same_words():
     from woof.core import crmath as cm
     from woof.da.var.obs_wrfda import RAD_PER_DEG, LambertWRFDA
 
-    proj = LambertWRFDA(cen_lat=-30.5, cen_lon=21.0, stand_lon=21.0, truelat1=-25.0, truelat2=-35.0,
-                        moad_cen_lat=-30.5, dx=9000.0, ide=97, jde=97)
+    south = LambertWRFDA(cen_lat=-30.5, cen_lon=21.0, stand_lon=21.0, truelat1=-25.0, truelat2=-35.0,
+                         moad_cen_lat=-30.5, dx=9000.0, ide=97, jde=97)
+    north = LambertWRFDA(cen_lat=40.0, cen_lon=-98.0, stand_lon=-98.0, truelat1=30.0, truelat2=60.0,
+                         moad_cen_lat=40.0, dx=30000.0, ide=73, jde=60)
     rng = np.random.default_rng(3)
-    for lat, lon in zip(rng.uniform(-36, -25, 40), rng.uniform(14, 28, 40)):
+    cases = [(south, lat, lon) for lat, lon in zip(rng.uniform(-36, -25, 30), rng.uniform(14, 28, 30))]
+    cases += [(north, lat, lon) for lat, lon in zip(rng.uniform(30, 50, 30), rng.uniform(-120, -75, 30))]
+    for proj, lat, lon in cases:
         lat, lon = float(lat), float(lon)
         deltalon = lon - proj.stand_lon
         ctl1r = cm.cos(proj.truelat1 * RAD_PER_DEG)
