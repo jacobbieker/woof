@@ -25,6 +25,15 @@ releases and is kept as upstream wrote it.
   series (`crmath.sin_cos`). 9 Feb 2026 d01 (98x98x256, 355 obs with SEVIRI and VarBC) on a loaded pb:
   minimisation 446 s to 263 s; the CG log, increment file and VARBC.out are byte-identical. Witness
   tests keep the old loops (`tests/test_var_reference_loops.py`).
+- WOOF-RDA contract guard (plan item I2): `tests/test_rda_contract.py` scans every file of `recast-woof-rda/woof_rda`
+  for the `woof.*` names it imports and calls (private ones included: `_BufToken`, `_DiskSnap`,
+  `_FWD_BRANCH_OUT_INDICES`, `NOOP_KERNELS`, `canonical_kernel`), resolves each on the live `woof`, binds every call
+  site against `inspect.signature`, checks the shape RDA reads of the private names, runs RDA's own
+  `verify_pinned_hexcore` (the strided-RK kernels of `require_hex076_strided_rk`) and imports every `woof_rda`
+  module where cupy allows. It runs without cupy or a card, and on pb. Added to the `test-rda*` tasks. Finding:
+  `LINEAR_NO_PRIMAL_KERNELS` and `_gather_kernels` do not exist in `woof.hex.ad.compiled.engine` (nor upstream 1.2.4);
+  RDA imports them under `try/except ImportError`, so it runs on fallbacks (empty set, no gather table). The guard pins
+  them absent and fails the day one appears.
 - WOOF-RDA packaging on the fork (plan item I1, no engine code). New pixi feature `rda` installs
   `recast-woof-rda/` editable from the checkout (source only, user decision D10: the fork builds and publishes no
   RDA wheel; `recast-woof-rda/woof_rda/VERSION` and its `recast-woof==` pin stay equal to the root version, held by
