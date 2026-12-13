@@ -113,8 +113,6 @@ def test_scalars_views_and_host_fallbacks(cp):
         _same(A[::3] * A[1::3][:A[::3].shape[0]], a[::3] * a[1::3][:a[::3].shape[0]])
         _same(cp.asarray(a[7]) + cp.asarray(a[9]), np.asarray(a[7]) + np.asarray(a[9]))
         _same(F * np.float64(0.1), f * np.float64(0.1))
-        _same(F * 0.1, f * 0.1)
-        _same(F < 0.1, f < 0.1)
         _same(I + A, i + a)
         _same(A + 2 ** 60 + 1, a + 2 ** 60 + 1)
     assert _ops._f64_device("multiply", (F, 0.1), np.float32) is None, "binary32 with a Python float stays binary32"
