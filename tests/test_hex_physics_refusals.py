@@ -97,7 +97,11 @@ def _resolve_output(args):
 ADMITTED = [
     # 40b35ac79 (MYNN qsat_blend pole guards, then RP8, RP9 since the 1.1.7 sync) added it to the
     # default suite's corrections_applied; re-recorded from 214ec49ca59cf16d.  Nothing else moved.
-    ([], "a9ad2bdd717af479"),
+    # Re-recorded from a9ad2bdd717af479: the 1.1.7 sync renumbered the fork's qsat_blend guard
+    # RP8 -> RP9 (upstream took RP8 for the BouLac sign, active only at config_mynn_mixlength = 1;
+    # driver_v842.py) and d79449e2f reworded the RP3 gap owner "p18-seaice" -> "hex sea-ice port
+    # (seaice slot)".  Putting both back reproduces a9ad2bdd717af479 byte for byte.
+    ([], "48966f4a26b4c702"),
     (["--physics-suite", "rrfs_v2_dev"], "b2fa7a27c16f90d8"),
     (["--physics", "ifire=0"], "761f1b8678879127"),
     (["--physics", "slope_rad=0", "--physics", "topo_shading=0"], "03e7ae03a4e6387d"),
