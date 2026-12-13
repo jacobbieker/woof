@@ -618,6 +618,16 @@ def _indirection_kind(t):
     return "ptr" if k == "POINTER" else "ref" if k in ("LVALUEREFERENCE", "RVALUEREFERENCE") else None
 
 
+def _ref_to_pointer_array(t) -> bool:
+    """``T* const (&xs)[N]``: an lvalue reference to an array of pointers."""
+    c = t.get_canonical()
+    if c.kind.name != "LVALUEREFERENCE":
+        return False
+    a = c.get_pointee().get_canonical()
+    return a.kind.name in ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY") \
+        and a.element_type.get_canonical().kind.name == "POINTER"
+
+
 from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent  # noqa: E402  (spaces is a leaf module)
 
 
@@ -3069,6 +3079,19 @@ class _Rewriter:
                     plan.append((amp.extent.start.offset, "/* "))
                     plan.append((amp.extent.end.offset, " */"))
                 continue
+            elem = self._ref_pointer_array_spaces().get((info.cursor.get_usr(), index)) \
+                if ind == "ref" and _ref_to_pointer_array(params[index].type) else None
+            if elem is not None:
+                # `float* const (&xs)[N]`: the pointers' space leads, the reference's
+                # qualifies the array it binds (`device float* const thread (&xs)[N]`)
+                toks = list(params[index].get_tokens())
+                paren = next((t for t in toks if t.spelling == "("), None)
+                if paren is None:
+                    self.refuse(params[index], f"cannot place the address space of reference-to-array "
+                                               f"parameter {params[index].spelling!r}")
+                plan.append((params[index].extent.start.offset, f"{elem} "))
+                plan.append((paren.extent.start.offset, f"{space} "))
+                continue
             plan.append((params[index].extent.start.offset, f"{space} "))
         multi = len(self.spaces.instances.get(info.cursor.get_usr(), ())) > 1
         if cursor is info.cursor and multi:
@@ -3093,6 +3116,71 @@ class _Rewriter:
             if start is not None:
                 plan.append((start, f"{ret} "))
         return plan
+
+    def _ref_pointer_array_spaces(self) -> dict:
+        """(function usr, parameter index) -> the space of the pointers in the
+        arrays a ``T* const (&xs)[N]`` parameter binds (RRFS TEMPO's
+        ``tempo_fsed``, given ``float* const xs[2] = {W.rr, W.nr}``): the
+        local arrays' element space at every call, followed through
+        parameters passed on.  Calls that disagree are refused."""
+        cached = self.__dict__.get("_ref_ptr_arrays")
+        if cached is not None:
+            return cached
+        from woof.backend.translate.spaces import _call_arguments, _local_pointer_array
+        K = self.ci.CursorKind
+        kinds = (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE, K.CXX_METHOD)
+        storage, forwards, where = {}, [], {}
+        for call in self.tu.cursor.walk_preorder():
+            if call.kind != K.CALL_EXPR or not self.main_file(call):
+                continue
+            fn = call.referenced
+            if fn is None and getattr(self, "spaces", None) is not None:
+                info = self.spaces.resolve_call(call)
+                fn = info.cursor if info is not None else None
+            if fn is None or fn.kind not in kinds:
+                continue
+            # an instantiation's parameters are its template's (the key emit_spaces asks with)
+            pattern = self.ci.conf.lib.clang_getSpecializedCursorTemplate(fn)
+            if pattern is not None and pattern.kind in kinds:
+                fn = pattern
+            parms = [p for p in fn.get_children() if p.kind == K.PARM_DECL]
+            for i, arg in enumerate(_call_arguments(call)):
+                if i >= len(parms) or not _ref_to_pointer_array(parms[i].type):
+                    continue
+                key = (fn.get_usr(), i)
+                storage.setdefault(key, set())
+                where.setdefault(key, parms[i])
+                bare = arg
+                while bare.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(bare.get_children())) == 1:
+                    bare = list(bare.get_children())[0]
+                d = bare.referenced if bare.kind.name == "DECL_REF_EXPR" else None
+                if d is not None and d.kind == K.PARM_DECL and _ref_to_pointer_array(d.type):
+                    owner = d.semantic_parent
+                    index = [p.get_usr() for p in owner.get_children() if p.kind == K.PARM_DECL].index(d.get_usr())
+                    forwards.append(((owner.get_usr(), index), key))
+                    continue
+                local = _local_pointer_array(bare) if bare.kind.name == "DECL_REF_EXPR" else None
+                if local is None:
+                    self.refuse(arg, f"cannot tell the space of the pointers passed to reference-to-array "
+                                     f"parameter {parms[i].spelling!r} (pass a local array of pointers)")
+                held = self.spaces.var_spaces.get(local.get_usr(), set()) or {"thread"}
+                storage[key] |= held
+        changed = True
+        while changed:
+            changed = False
+            for src, dst in forwards:
+                got = storage.get(src, set())
+                if not got <= storage[dst]:
+                    storage[dst] |= got
+                    changed = True
+        out = {}
+        for key, spaces in storage.items():
+            if len(spaces) > 1:
+                self.refuse(where[key], f"reference-to-array parameter {where[key].spelling!r} is given arrays "
+                                        f"of {' and '.join(sorted(spaces))} pointers")
+            out[key] = next(iter(spaces), "device")
+        self.__dict__["_ref_ptr_arrays"] = out
+        return out
 
     def table_field_stores(self, top):
         """``s->table[k] = p`` into a ``T**`` struct field (cam3's

@@ -84,6 +84,11 @@
   ``operator=`` for a device right side; ``(T*)nullptr`` barred ``T`` from
   thread memory; and a struct held by value in a header struct the unit
   never declares lost its thread placement.
+* A reference-to-array-of-pointers parameter (RRFS TEMPO's fast-numerics
+  ``tempo_fsed``, ``float* const (&xs)[NF]``) was spelled
+  ``thread float* const (&xs)[NF]`` while its calls pass local arrays of
+  device pointers: no call matched.  The pointers now take the space of
+  the arrays the calls pass, the reference stays thread.
 """
 
 import importlib.util
@@ -741,3 +746,36 @@ def test_regional_ad_spaces_in_the_translation():
     assert "thread T&& x" in msl                                # a forwarding reference
     assert "thread A* cell;" in msl                             # SP<T>{&val}: a braced aggregate in a call
     assert "thread Tape* t;" in msl                             # not barred by (Tape*)nullptr nor by Unused
+
+
+_REF_POINTER_ARRAY = r'''
+template <int N>
+__device__ void axpy_all(float* const (&xs)[N], const float* const (&vs)[N], const float (&lims)[N], int at) {
+    for (int j = 0; j < N; ++j) xs[j][at] = fminf(xs[j][at] + vs[j][at], lims[j]);
+}
+extern "C" __global__ void ref_pointer_array(float* a, float* b, const float* va, const float* vb, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float* const xs[2] = {a, b};
+    const float* const vs[2] = {va, vb};
+    const float ls[2] = {40.0f, 1000.0f};
+    axpy_all<2>(xs, vs, ls, i);
+    float* const one[1] = {b};
+    const float* const vone[1] = {va};
+    const float lone[1] = {1.0e9f};
+    axpy_all<1>(one, vone, lone, i);
+}
+'''
+
+
+def test_reference_to_array_of_pointers_parameter(cp):
+    """``float* const (&xs)[N]`` given local arrays of device pointers (the RRFS TEMPO fast-sedimentation
+    helper, tempo_fsed): the parameter's pointer elements are device pointers, the reference is thread."""
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    va = np.full(32, 2.0, dtype=np.float32)
+    vb = np.arange(32, dtype=np.float32) * 0.5
+    da, db, dva, dvb = (cp.asarray(x) for x in (a, b, va, vb))
+    cp.RawKernel(_REF_POINTER_ARRAY, "ref_pointer_array")((1,), (32,), (da, db, dva, dvb, np.int32(32)))
+    assert cp.asnumpy(da).tobytes() == np.minimum(a + va, np.float32(40.0)).tobytes()
+    assert cp.asnumpy(db).tobytes() == (np.minimum(b + vb, np.float32(1000.0)) + va).tobytes()
