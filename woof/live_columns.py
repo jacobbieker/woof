@@ -590,10 +590,15 @@ class MemberColumns:
             # the frame with netCDF4, whose HDF5/netCDF-C is not thread-safe, beside the members' own per-domain
             # writers, which hold this lock. THE BREAKAGE: unguarded, a member's wrfout failed its inventory check
             # and this frame read "NetCDF: Not a valid ID" (2.9.7 R6, test_ensemble_member_release_gpu).
+            # The lock is held for the whole create/write/close, and it is not reentrant, so the writer is told
+            # (``_session_locked``) not to take it again for its closing validation. THE BREAKAGE: without it the
+            # close blocked on this thread's own lock, so the writer thread hung on the first member frame, kept
+            # the lock for the rest of the process, wrote no store, and stop() waited out its whole timeout
+            # (2430 s on a 1-member, 1-hour ensemble on pb, 2026-12-13).
             from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
             with NETCDF4_IO_LOCK:
                 with WrfoutWriter(path, nx=nx, ny=ny, nz=nz, dx=1000.0, dy=1000.0, title="woof member columns",
-                                  global_attrs={}, field_schema=frame) as w:
+                                  global_attrs={}, field_schema=frame, _session_locked=True) as w:
                     w.write_frame(stamp, frame)
             try:
                 rows = self._writer(path, self.out, threads=self._threads, member=member, as_domain=domain)

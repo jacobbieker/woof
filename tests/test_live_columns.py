@@ -337,3 +337,100 @@ def test_the_no_renderer_warning_keeps_its_remedy_whole():
     live.frame_committed(domain=1, valid_time=None, path=frame(1, "2024-04-26_18_00_00"))
     live.stop()
     assert len(messages) == 1 and messages[0].endswith(remedy), messages
+
+
+def _member_frame(nz=3, ny=4, nx=5):
+    """A small, physically plausible member frame carrying every field a column store needs."""
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    levels = np.linspace(95000.0, 30000.0, nz, dtype=np.float32)[:, None, None]
+    stag = np.linspace(0.0, 9000.0, nz + 1, dtype=np.float32)[:, None, None]
+
+    def full(base, shape, spread):
+        return (base + spread * rng.standard_normal(shape)).astype(np.float32)
+
+    return {
+        "P": full(0.0, (nz, ny, nx), 50.0), "PB": np.broadcast_to(levels, (nz, ny, nx)).astype(np.float32),
+        "PH": full(0.0, (nz + 1, ny, nx), 5.0),
+        "PHB": (9.81 * np.broadcast_to(stag, (nz + 1, ny, nx))).astype(np.float32),
+        "T": full(5.0, (nz, ny, nx), 1.0), "QVAPOR": np.abs(full(0.008, (nz, ny, nx), 0.001)),
+        "U": full(5.0, (nz, ny, nx + 1), 2.0), "V": full(-3.0, (nz, ny + 1, nx), 2.0),
+        "W": full(0.0, (nz + 1, ny, nx), 0.1), "PSFC": full(97000.0, (ny, nx), 100.0),
+        "HGT": np.abs(full(300.0, (ny, nx), 20.0)), "T2": full(293.0, (ny, nx), 1.0),
+        "Q2": np.abs(full(0.009, (ny, nx), 0.001)), "U10": full(4.0, (ny, nx), 1.0),
+        "V10": full(-2.0, (ny, nx), 1.0),
+        "XLAT": np.broadcast_to(np.linspace(35.0, 35.1, ny, dtype=np.float32)[:, None], (ny, nx)).copy(),
+        "XLONG": np.broadcast_to(np.linspace(-97.6, -97.4, nx, dtype=np.float32)[None, :], (ny, nx)).copy(),
+        "COSALPHA": np.ones((ny, nx), np.float32), "SINALPHA": np.zeros((ny, nx), np.float32),
+    }
+
+
+def test_member_columns_write_their_frames_and_stop_promptly(tmp_path):
+    """Each member frame becomes a WRF-shaped frame with the member's exact words, handed to the store writer, and
+    stop() returns at once.
+
+    THE BREAKAGE (pb, 2026-12-13): MemberColumns._write holds the process's non-reentrant netCDF lock around the
+    frame's create/write/close, and the frame's closing validation took the same lock again. The writer thread hung
+    on the first frame for the rest of the process with the lock held, no member store was written, and the
+    ensemble's end waited out the whole stop timeout (2430 s after a 19 s forecast).
+    """
+    import time
+    from datetime import datetime
+
+    import numpy as np
+    from woof.io.netcdf_serialization import NETCDF4_IO_LOCK, netCDF4
+    from woof.live_columns import MemberColumns
+
+    frame = _member_frame()
+    seen = []
+
+    def writer(path, out, threads=None, member=None, as_domain=None):
+        with NETCDF4_IO_LOCK, netCDF4.Dataset(path) as ds:
+            words = {name: np.array(ds.variables[name][0]) for name in frame}
+        seen.append((member, as_domain, Path(path).name, words))
+        target = Path(out) / "members" / member / as_domain / "20261002T180000Z.wcol"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"wcol")
+        return [{"path": str(target), "bytes": 4}]
+
+    members = MemberColumns(tmp_path, writer=writer, minutes=0, timeout=5.0, say=lambda line: None)
+    for member in ("m0000", "m0001"):
+        members._queue.put((member, "d01", datetime(2026, 10, 2, 18), frame))
+    started = time.monotonic()
+    summary = members.stop(timeout=20.0)
+    assert time.monotonic() - started < 15.0, "the member columns writer did not finish"
+    assert not members._thread.is_alive()
+    assert summary["files"] == 2 and summary["failed"] == [] and summary["missing"] is None
+    assert [(m, d) for m, d, _, _ in seen] == [("m0000", "d01"), ("m0001", "d01")]
+    for _, _, _, words in seen:
+        for name, value in frame.items():
+            assert words[name].shape == value.shape, name
+            assert words[name].tobytes() == value.tobytes(), name
+    assert all((tmp_path / "columns" / "members" / m / "d01" / "20261002T180000Z.wcol").is_file()
+               for m in ("m0000", "m0001"))
+    # The process lock is free again: another netCDF user is not left waiting behind a hung writer.
+    assert NETCDF4_IO_LOCK.acquire(timeout=1.0)
+    NETCDF4_IO_LOCK.release()
+
+
+def test_member_columns_end_to_end_with_the_sounding_renderer(tmp_path):
+    """The default writer (``rw_soundings --columns``) turns a member frame into the member's store file."""
+    import pytest
+    from datetime import datetime
+
+    from woof.live_columns import MemberColumns
+    from woof.soundings import RendererUnavailable, binary
+
+    try:
+        binary()
+    except (RendererUnavailable, FileNotFoundError) as missing:
+        pytest.skip(f"no sounding renderer: {missing}")
+    said = []
+    members = MemberColumns(tmp_path, minutes=0, timeout=60.0, threads=2, say=said.append)
+    members._queue.put(("m0003", "d01", datetime(2026, 10, 2, 18), _member_frame()))
+    summary = members.stop(timeout=150.0)
+    assert not members._thread.is_alive(), said
+    assert summary["failed"] == [] and summary["files"] >= 1, (summary, said)
+    stores = list((tmp_path / "columns" / "members" / "m0003" / "d01").glob("*.wcol"))
+    assert stores and all(path.stat().st_size > 0 for path in stores), (summary, said)
