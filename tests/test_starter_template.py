@@ -442,7 +442,10 @@ def tile_machine(monkeypatch):
     """Real planner arithmetic, deterministic observations, no device contact."""
     from woof.core import preflight, streaming
     from tilestream import autoplan
-    probe = dict(total_bytes=10 * dw.GIB, free_bytes=int(7.72 * dw.GIB),
+    # 7.72 -> 7.74 GiB free: #916 (moist species batch, 80c6aff1f) added the
+    # bounded moist_rq_species / moist_pd_q0_species scratch planes to the
+    # priced slots, which took the pinned 64x64 tile from 7.22 to 7.23 GiB.
+    probe = dict(total_bytes=10 * dw.GIB, free_bytes=int(7.74 * dw.GIB),
                  profile=dict(name="NVIDIA GeForce RTX 3080", multiprocessor_count=68,
                               max_threads_per_multiprocessor=1536,
                               default_stack_limit_bytes=1024, bare_context_bytes=182452224))
@@ -542,7 +545,7 @@ def test_tiles_on_refuses_when_the_canonical_plan_exceeds_reserved_budget(
     from woof.cli import main
     path, _ = tile_starter(tmp_path)
     # The current itemized streaming policy fits this domain at the ordinary
-    # fixture's 7.72 GiB free. Model a busy card whose reserved budget is
+    # fixture's 7.74 GiB free. Model a busy card whose reserved budget is
     # below the minimum complete tile working set instead.
     tile_machine["probe"]["free_bytes"] = 2 * dw.GIB
     out = tmp_path / "forced-busy" / "tiles.toml"
