@@ -52,6 +52,21 @@ sequential loop per region, level and field.
 Quirk (``woof_layer_volume_max``, QUIRKS.md): v8.4.2 writes each region's
 volume maxima as the maximum of the layer MINIMA. ``'v842'`` (exact mode)
 keeps it; ``'max'`` (correct mode) takes the maximum of the layer maxima.
+
+mixedLayerDepths (``ocn_compute_mixed_layer_depths``, one thread per cell):
+the temperature- and density-threshold depths (the reference value
+interpolated in pressure at ``config_AM_mixedLayerDepths_reference_pressure``,
+then the first level departing from it by the threshold) and the
+temperature- and density-gradient depths (|dv/dp|, smoothed in place, then
+the first level reaching the threshold), through interp_bw_levels' linear,
+quadratic or cubic fit. A column that never reaches a threshold falls back
+to the deepest level (thresholds) or the largest gradient's zTop.
+
+Quirk (``woof_mld_density_gradient_fallback``, QUIRKS.md): v8.4.2's
+density-gradient fallback takes ``maxloc`` of the level-index column, so it
+is always the deepest level filled. ``'v842'`` (exact mode) keeps it;
+``'gradient'`` (correct mode) takes the largest gradient, as the temperature
+path does.
 """
 from __future__ import annotations
 

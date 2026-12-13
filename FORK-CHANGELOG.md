@@ -19,6 +19,13 @@ releases and is kept as upstream wrote it.
   `nEdgesArray(2)`, which on an unnested block can already be every edge), so the remaining edges kept stale
   words. `'v842'` and exact mode keep v8.4.2's extent, still graded word for word against the oracles. With KPP,
   its surface-layer average still rewrites the owned edges; the halo edges past them now hold the copy.
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's mixedLayerDepths analysis member
+  (`config_AM_mixedLayerDepths_enable`): the temperature and density threshold and gradient mixed layer depths
+  through linear, quadratic or cubic interpolation, word for word with the native `ocean_model` at RKIND 4 and 8 in
+  exact mode (fixture group `mixed_layer_depths`: default and small thresholds, the three interpolations, the
+  variable-resolution mesh). New correction `woof_mld_density_gradient_fallback` (`'gradient'` by default: a column
+  that never reaches the density-gradient threshold falls back to its largest gradient; `'v842'` keeps v8.4.2's
+  deepest filled level). No existing default result changes.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
   `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
   builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and

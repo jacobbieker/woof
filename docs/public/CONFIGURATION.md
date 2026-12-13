@@ -864,8 +864,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_land_ice_hj_transfer_velocity = 'friction_velocity'`,
   `woof_land_ice_hj99_advdiff = 'run'`,
   `woof_global_stats_land_ice_area = 'zero'`,
-  `woof_layer_volume_max = 'max'` and
-  `woof_surface_velocity_edges = 'all'`; the E3SM v3.2.0 ocean lane's
+  `woof_layer_volume_max = 'max'`,
+  `woof_surface_velocity_edges = 'all'` and
+  `woof_mld_density_gradient_fallback = 'gradient'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -951,6 +952,15 @@ first nCells edges in MPAS's block-local order (`nEdgesArray(2)` after APVM),
 and the rest keep whatever words they held (`'v842'`, exact mode). This
 changes the default `normalVelocitySurfaceLayer` output of `woof hex ocean
 run` from v8.4.2's; every other word is the same in both modes.
+
+The mixedLayerDepths analysis member (`config_AM_mixedLayerDepths_enable`)
+carries one. `woof_mld_density_gradient_fallback` is `'gradient'` in correct
+mode: a column whose smoothed density gradient never reaches
+`config_AM_mixedLayerDepths_den_gradient_threshold` gets `dGradMLD` at zTop
+of its largest gradient, as the temperature path does. v8.4.2 takes `maxloc`
+of its level-index column, always the deepest level filled (`'v842'`, exact
+mode). `config_AM_mixedLayerDepths_interp_method` other than 1, 2 or 3 is
+refused (v8.4.2 reads an unset flag).
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
 split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,
