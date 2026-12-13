@@ -295,6 +295,9 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
                      radiance_qc=sv.qc_settings(lane), varbc=sv.varbc_from_lane(lane), report_fit=False)
     hyb = hybrid_inputs(lane, fg)
     how = os.environ.get("WOOF_L1_HYBRID_INCREMENT", "wrfda")
+    # &wrfvar1 write_increments: WRFDA's next-loop boundary values from the static analysis
+    wi = re.search(r"^\s*write_increments\s*=\s*\.?(t|f)", (lane / "namelist.input").read_text(), re.I | re.M)
+    write_increments = bool(wi) and wi.group(1).lower() == "t"
     extra.update(hyb)
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots1,
                 lightning=lightning,
@@ -302,7 +305,8 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
                 check_rh=0, var4d=f4.Var4D(model=model, nl_model=nl_model, var4d_bin=VAR4D_BIN,
                                            time_step=TIME_STEP, lbc=lbc, lbc_first_guess=fg02,
                                            lbc_end_increment=os.environ.get("WOOF_L1_LBC_END", "wrfda"),
-                                           jcdfi=jcdfi, hybrid_increment=how),
+                                           jcdfi=jcdfi, hybrid_increment=how,
+                                           write_increments=write_increments),
                 write=lines.append, **extra)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
@@ -314,7 +318,8 @@ def main(lane: Path, work: Path, max_ext_its: int) -> dict:
                       for k, inst in extra["varbc"].instruments.items()} if extra.get("varbc") else None),
            "varbc_loops": (r.radiance or {}).get("varbc_loops")}
     if hyb:
-        out["hybrid"] = {"ne": hyb["ensemble"].ne, "je_factor": hyb["hybrid"].je_factor, "increment": how}
+        out["hybrid"] = {"ne": hyb["ensemble"].ne, "je_factor": hyb["hybrid"].je_factor, "increment": how,
+                         "write_increments": write_increments}
     final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     if max_ext_its > 1 and 1 in analyses and (lane / "wrfvar_output_01").exists():

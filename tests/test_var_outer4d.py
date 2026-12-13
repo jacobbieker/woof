@@ -810,10 +810,15 @@ L1_JF_RTOL = {"4.7.1": (3e-3, 1e-3), "4.8.1": (3e-3, 1e-3)}
 L1_ITER_SLACK = 2
 L1_INC_CORR = 0.999
 
-#: Hybrid L1 tolerances (plan 4D.6.H4): L1's until the CUDA hybrid gate's measurement replaces them.
+#: Hybrid L1 tolerances (plan 4D.6.H4): L1's.  Against WRFDA 4.8.1 (write_increments .false., 2026-12-13):
+#: loop 1 J0 2.2e-4, |grad J0| 8.4e-4, final J 5.2e-4; loop 2 J0 1.4e-4, final J 4.5e-4; 50 and 67
+#: iterations on both sides.
 L1HYB_J0_RTOL = L1_J0_RTOL
 L1HYB_G0_RTOL = L1_G0_RTOL
 L1HYB_JF_RTOL = L1_JF_RTOL
+#: write_increments .true. (WRFDA's mixed tables, Var4D.write_increments): loop 2 J0 1.2e-4, |grad J0|
+#: 3.2e-3, final J 1.5e-3 (4.8.1, 2026-12-13); loop 1 is the .false. lane's.
+L1HYBWI_JF_RTOL = {"4.8.1": (L1_JF_RTOL["4.8.1"][0], 2e-3)}
 #: The corrected default against WRFDA's lane: loop 1's analysis correlates with WRFDA's static-only one
 #: below this, and loop 2's J0 is at least this fraction below WRFDA's.
 L1HYB_ADD_CORR_MAX = 0.999
@@ -832,8 +837,23 @@ def test_l1_hybrid_against_wrfda(tmp_path, oracle, generation):
     d = _lane_dir("L1HYB", oracle)
     loops = _lane_loops(d)
     out = _l1_child(d, tmp_path, generation, loops, WOOF_L1_HYBRID_INCREMENT="wrfda")
-    assert out["hybrid"] == {"ne": 10, "je_factor": 2.0, "increment": "wrfda"}
+    assert out["hybrid"] == {"ne": 10, "je_factor": 2.0, "increment": "wrfda", "write_increments": False}, \
+        "the lane sets write_increments: that is the L1HYBWI gate's lane"
     _assert_l1(out, oracle, loops, j0=L1HYB_J0_RTOL, g0=L1HYB_G0_RTOL, jf=L1HYB_JF_RTOL)
+
+
+def test_l1_hybrid_write_increments_against_wrfda(tmp_path):
+    """Exact mode with ``write_increments = .true.`` (``Var4D.write_increments``, read from the
+    lane's namelist): WRFDA's ``da_transfer_xatoanalysis`` rewrites loop 2's boundary values
+    from the static-only analysis while its tendencies keep the hybrid TL start's, and woof
+    reproduces those mixed tables.  ``WOOF_WRFDA481_4DVAR_L1HYBWI_DIR`` is the two-loop
+    hybrid lane run with ``NL_SET=wrfvar1.write_increments=.true.``."""
+    d = _lane_dir("L1HYBWI", "4.8.1")
+    if _lane_loops(d) < 2:
+        pytest.skip("write_increments acts from loop 2: the lane needs MAX_EXT_ITS=2")
+    out = _l1_child(d, tmp_path, "wrf_481", 2, WOOF_L1_HYBRID_INCREMENT="wrfda")
+    assert out["hybrid"]["write_increments"] is True, "the lane does not set write_increments"
+    _assert_l1(out, "4.8.1", 2, j0=L1HYB_J0_RTOL, g0=L1HYB_G0_RTOL, jf=L1HYBWI_JF_RTOL)
 
 
 def test_l1_hybrid_corrected_default_against_wrfda(tmp_path):

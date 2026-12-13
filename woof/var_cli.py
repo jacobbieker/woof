@@ -784,10 +784,17 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                  if key in _VAR4D_LBC_KEYS and getattr(args, key) != default]
         if given:
             raise ValueError(f"{', '.join(given)} need --var4d-lbc")
+    write_increments = False
+    if hybrid and args.var4d_hybrid_increment == "wrfda" and args.namelist is not None:
+        # WRFDA's &wrfvar1 write_increments (default .false.): with it the next loop's boundary
+        # values come from the static analysis (Var4D.write_increments, a WRFDA quirk)
+        from woof.fortran_namelist import parse_namelist
+        nl = parse_namelist(args.namelist)
+        write_increments = bool(nl.get("wrfvar1", {}).get("write_increments", [False])[0])
     var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step,
                   lbc=bool(args.var4d_lbc), lbc_first_guess=args.var4d_lbc_first_guess if args.var4d_lbc else None,
                   lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi,
-                  hybrid_increment=args.var4d_hybrid_increment)
+                  hybrid_increment=args.var4d_hybrid_increment, write_increments=write_increments)
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
@@ -802,6 +809,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                                "wrfbdy": Path(args.boundary).name if args.boundary is not None else None}
     if hybrid:
         recipe["hybrid_increment"] = args.var4d_hybrid_increment
+        if write_increments:
+            recipe["write_increments"] = True
     if jcdfi is not None:
         recipe["jcdfi"] = {"use": jcdfi.use, "diag": jcdfi.diag, "penalty": jcdfi.penalty,
                            "dfi_nfilter": jcdfi.nfilter, "dfi_cutoff_seconds": jcdfi.cutoff_seconds,

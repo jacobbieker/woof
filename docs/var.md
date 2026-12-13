@@ -581,6 +581,18 @@ hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
   started from the hybrid increment in either mode (WRFDA's
   `da_transfer_xatowrf.inc` 665-727), and the reported O-A fit is the
   minimisation's (the hybrid increment's).
+- **`write_increments`** (`Var4D(write_increments=)`; the CLI reads
+  `&wrfvar1 write_increments` from `--namelist`, default `.false.` as
+  WRFDA's). Read only with `"wrfda"` and more than one outer loop. With it,
+  WRFDA's `da_transfer_xatoanalysis` (lines 24-27) runs
+  `da_transfer_xatowrftl` on the static-only analysis, which rewrites the
+  boundary value tables (`da_transfer_wrftl_lbc_t0`,
+  `da_transfer_xatowrftl.inc` 282) before the TL tables are added: loop
+  2's boundary values carry the static increment and its tendencies the
+  hybrid one. woof reproduces those mixed tables in exact mode with
+  `write_increments`; otherwise both come from the hybrid increment. A
+  WRFDA quirk (QUIRKS.md): an output switch changes the next loop's
+  boundary.
 - **Refused by name.**
   - A list of ensembles (one per slot) and `use_4denvar`. 4D-Var reads one
     ensemble at the window's start, and WRFDA reads `use_4denvar` only
@@ -593,8 +605,11 @@ hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
 - **Gate.** `test_l1_hybrid_against_wrfda` in `tests/test_var_outer4d.py`
   (`WOOF_WRFDA481_4DVAR_L1HYB_DIR` or `WOOF_WRFDA471_4DVAR_L1HYB_DIR` =
   `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `ENS=10` and
-  two loops; CUDA) runs `"wrfda"` against WRFDA 4.8.1 and 4.7.1 to the L1
-  tolerances. `test_l1_hybrid_corrected_default_against_wrfda` runs `"add"`
+  two loops, `NL_SET=wrfvar1.write_increments=.false.`; CUDA) runs
+  `"wrfda"` against WRFDA 4.8.1 and 4.7.1 to the L1 tolerances.
+  `test_l1_hybrid_write_increments_against_wrfda`
+  (`WOOF_WRFDA481_4DVAR_L1HYBWI_DIR`, the lane with `.true.`, the script's
+  default) checks the mixed tables against 4.8.1 (loop-2 final J 2e-3). `test_l1_hybrid_corrected_default_against_wrfda` runs `"add"`
   against 4.8.1: loop 1's minimisation is WRFDA's, and the analysis then
   differs by the ensemble increment. The ten members are WRFDA's gen_be
   sample forecasts (`gen_be_ep2.exe`), with `je_factor = 2`,

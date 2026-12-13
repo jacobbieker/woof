@@ -13,7 +13,10 @@ releases and is kept as upstream wrote it.
   through the TL model (`da_transform_vtoy.inc` 45-50). WRFDA's final analysis (`da_solve.inc` 1030-1033) leaves
   the ensemble increment out; woof adds it by default (a correction), and `Var4D(hybrid_increment="wrfda")` /
   `--var4d-hybrid-increment wrfda` is WRFDA's analysis (exact mode, gated against WRFDA 4.8.1 and 4.7.1 on a
-  two-loop L1 lane with ten members). Still refused: the hybrid with `var4d_lbc`, `use_4denvar` or a list of
+  two-loop L1 lane with ten members). In that mode `Var4D.write_increments` (the CLI reads `&wrfvar1
+  write_increments` from `--namelist`) reproduces WRFDA's side effect of that switch: loop 2's boundary values
+  from the static analysis, its tendencies from the hybrid increment (`da_transfer_xatoanalysis.inc` 24-27).
+  Still refused: the hybrid with `var4d_lbc`, `use_4denvar` or a list of
   ensembles. `tools/wrfda_oracle/run_4dvar.sh` gains `ENS=N`.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as

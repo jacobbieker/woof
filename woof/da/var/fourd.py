@@ -189,6 +189,18 @@ class Var4D:
       ensemble increment never reaches ``wrfvar_output`` nor the next outer
       loop's start, while ``Je`` keeps the alphas in ``cvt``.  Word-exact
       mode, the parity gates' setting.
+
+    ``write_increments``: WRFDA's namelist switch (``&wrfvar1``, default
+    ``.false.``), read only by hybrid 4D-Var with ``hybrid_increment =
+    "wrfda"`` and more than one outer loop.  With it, WRFDA's
+    ``da_transfer_xatoanalysis`` (lines 24-27) runs ``da_transfer_xatowrftl``
+    on the written (static-only) analysis before ``da_transfer_xatowrf``
+    adds the TL tables, and its ``da_transfer_wrftl_lbc_t0``
+    (``da_transfer_xatowrftl.inc:282``) rewrites the value tables from it:
+    the next loop's boundary values carry the static increment while its
+    tendencies carry the last TL call's hybrid one.  ``True`` reproduces
+    that; otherwise (and in ``"add"``) values and tendencies come from the
+    hybrid increment, as WRFDA without ``write_increments``.
     """
 
     model: TLModel = field(default_factory=IdentityModel)
@@ -203,6 +215,7 @@ class Var4D:
     lbc_end_increment: str = "total"
     jcdfi: object = None
     hybrid_increment: str = "add"
+    write_increments: bool = False
 
 
 #: ``Var4D.hybrid_increment``: the static plus the ensemble increment (a correction), or the static only

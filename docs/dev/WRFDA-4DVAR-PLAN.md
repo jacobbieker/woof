@@ -1617,6 +1617,22 @@ WRFDA 4.8.1 and 4.7.1 run 4D-Var with the hybrid B; woof refused it by name
   loop 2's nonlinear run starts from that analysis, so `"wrfda"` follows
   WRFDA's relinearisation about the static-only analysis. Quirk logged in
   QUIRKS.md and docs/public/CONFIGURATION.md.
+- **Boundary tables and `write_increments`.** After each loop
+  `da_transfer_xatowrf.inc` 665-727 adds the last TL call's tables
+  (`vtoy(xhat)` in `da_calculate_j`, `da_minimise_cg.inc` 258): values and
+  tendencies from the hybrid increment. With `write_increments = .true.`
+  (default `.false.`, Registry.var 85), `da_transfer_xatoanalysis.inc`
+  24-27 first calls `da_transfer_xatowrftl` on the static-only `xa`, whose
+  `da_transfer_wrftl_lbc_t0` (`da_transfer_xatowrftl.inc` 282) rewrites the
+  `g_` value tables: loop 2's values are static, its tendencies hybrid.
+  `Var4D.write_increments` (the CLI reads `&wrfvar1` from `--namelist`)
+  reproduces that in `"wrfda"` mode; a second quirk key in QUIRKS.md. Found
+  on the loop-2 J0 gap (woof 55325 against WRFDA 58735 on `.true.` lanes):
+  geoamv u/v O-B differed by 1.2-2.1 m/s at 16-17Z within three points of
+  the edges. WRFDA with `.false.`: loop-2 J0 55332.96 against woof's
+  55325.01 (1.4e-4), final J 4.5e-4, 67 iterations each; woof's mixed
+  tables against WRFDA's `.true.` lane: J0 1.2e-4, |grad J0| 3.2e-3, final J
+  1.5e-3, 68 iterations each.
 - **Refused by name.** A list of ensembles or `use_4denvar` (WRFDA reads
   `use_4denvar` only outside var4d, `da_transform_vtoy.inc` 185, 207);
   hybrid with `var4d_lbc` (WRFDA's end `vtox` reads the alpha block past
@@ -1632,8 +1648,10 @@ WRFDA 4.8.1 and 4.7.1 run 4D-Var with the hybrid B; woof refused it by name
   iterations to 37704.34). L-id cannot be compared on woof's side: WRFDA
   keeps no `nl_d01` slot files (the trajectory is in memory).
 - **Gates** (`tests/test_var_outer4d.py`, CUDA, two loops):
-  `test_l1_hybrid_against_wrfda` (`"wrfda"`, 4.8.1 and 4.7.1, L1
-  tolerances) and `test_l1_hybrid_corrected_default_against_wrfda`
+  `test_l1_hybrid_against_wrfda` (`"wrfda"`, `write_increments = .false.`,
+  4.8.1 and 4.7.1, L1 tolerances),
+  `test_l1_hybrid_write_increments_against_wrfda` (4.8.1 `.true.`, loop-2
+  final J 2e-3) and `test_l1_hybrid_corrected_default_against_wrfda`
   (`"add"` against 4.8.1: loop 1's CG is WRFDA's, then the increment and
   loop 2's J0 move). Host unit tests: `tests/test_var_hybrid4d.py`. Host
   smoke run (tutorial, identity model, persistence slots, ntmax 5): loop 1's

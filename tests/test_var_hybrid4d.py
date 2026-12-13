@@ -16,7 +16,10 @@ Breakage this prevents:
   not being the hybrid ``U``'s;
 - the hybrid accepted with what WRFDA does not run under ``var4d``
   (``use_4denvar``, an ensemble per slot) or with ``var4d_lbc`` (not ported),
-  or an unknown ``hybrid_increment``, and the CLI's refusals and flag.
+  or an unknown ``hybrid_increment``, and the CLI's refusals and flag;
+- the next loop's boundary tables not from the hybrid TL start, or
+  ``write_increments`` (exact mode) not mixing them as WRFDA does: values from
+  the static analysis, tendencies from the hybrid start.
 
 Against WRFDA itself: tests/test_var_outer4d.py ``test_l1_hybrid_against_wrfda``
 (lane L1 with ``run_4dvar.sh`` ``ENS=10``, CUDA).
@@ -137,6 +140,70 @@ def test_hybrid_increment_add_and_wrfda_through_the_pieces(monkeypatch):
     for how, r in runs.items():
         assert r.cg[1].j[0] == pytest.approx(jbe + jo[how], rel=1e-12)
     assert jo["add"] < jo["wrfda"]
+
+
+class ToyHybridU5(ToyHybridU):
+    """:class:`ToyHybridU` with the zero ``u``, ``v``, ``q``, ``psfc`` the boundary tables read."""
+
+    def split(self, cv):
+        static, vp, rest = super().split(cv)
+        return dict(static, **{k: np.zeros_like(static["t"]) for k in ("u", "v", "q", "psfc")}), vp, rest
+
+    def apply(self, cv):
+        xa = super().apply(cv)["xa"]
+        return {"xa": dict(xa, **{k: np.zeros_like(xa["t"]) for k in ("u", "v", "q", "psfc")})}
+
+
+class TableModel(SpyIdentity):
+    """The identity TL with one boundary table: its value the TL start's ``t``, its tendency minus that
+    over an hour (``lbc_{f}_{side}`` / ``lbc_{f}_{side}_t``, as WindowModel's)."""
+
+    def __init__(self):
+        super().__init__()
+        self.added = []
+
+    def boundary_increment(self, g0):
+        return {"lbc_t_xs": g0["t"].copy(), "lbc_t_xs_t": -g0["t"] / 3600.0}
+
+    def add_boundary_increment(self, inc):
+        self.added.append(inc)
+
+
+@pytest.mark.parametrize(("how", "write_increments"),
+                         [("add", False), ("add", True), ("wrfda", False), ("wrfda", True)])
+def test_hybrid4d_boundary_tables_and_write_increments(monkeypatch, how, write_increments):
+    """Loop 1's tables for loop 2 come from the last TL start, the hybrid increment
+    (``da_transfer_xatowrf.inc:665-727``), whichever analysis is written; only ``"wrfda"``
+    with ``write_increments`` mixes them as WRFDA's ``da_transfer_xatoanalysis`` does:
+    values from the static analysis, tendencies from the hybrid start."""
+    from woof.da.var import transfer4d as t4
+
+    A, bg, y, fg, stamps, ep, _ = _hybrid_pieces(monkeypatch)
+    monkeypatch.setattr(hy, "hybrid_cost", lambda b, xb, obs, ens, cfg, vertloc=None: VarCost(
+        ToyHybridU5(ens), obs[0], jb_factor=JB_FACTOR, je_factor=JE_FACTOR))
+    monkeypatch.setattr(t4, "xa_to_tl", lambda x, xb, grid, press=None, ph=None: {"t": np.array(x["t"])})
+    model = TableModel()
+
+    def nl_model(it, state):
+        return o4.Trajectory(slots=[fg(state.fields["t"], s) for s in stamps])
+
+    first = [fg(bg, s) for s in stamps]
+    xb, grid = A.wrftoxb(first[0])
+    r = A._analyse_var4d(None, first[0], xb, grid, ["o"] * 3, first, "proj",
+                         {"time_window_min": stamps[0], "time_window_max": stamps[-1]},
+                         f4.Var4D(model=model, nl_model=nl_model, hybrid_increment=how,
+                                  write_increments=write_increments),
+                         max_ext_its=2, ntmax=30, eps=1e-8, check_rh=0, landuse_table=None, write=None,
+                         timings={}, t0=time.perf_counter(), ensemble=ep, hybrid=hy.HybridConfig(je_factor=JE_FACTOR),
+                         vertloc="vl")
+    assert len(model.added) == 1   # after loop 1 only: the last loop's analysis is not rerun
+    u = ToyHybridU(ep)
+    x1 = np.asarray(r.cg[0].xhat)
+    static1, full1 = u.split(x1)[0]["t"], u.apply(x1)["xa"]["t"]
+    inc = model.added[0]
+    np.testing.assert_array_equal(inc["lbc_t_xs_t"], -full1 / 3600.0)
+    mixed = how == "wrfda" and write_increments
+    np.testing.assert_array_equal(inc["lbc_t_xs"], static1 if mixed else full1)
 
 
 def test_hybrid4d_increment_is_the_hybrid_u_or_its_static_part():

@@ -1236,6 +1236,11 @@ WRFDA's `ensdim_alpha > 0`) has `--var4d-hybrid-increment`
 holds the static and ensemble increments the cost was minimised with;
 `wrfda` (exact) writes WRFDA's analysis, which `da_solve.inc` 1030-1033
 rebuilds without the ensemble increment. The parity gates run `wrfda`.
+In `wrfda` mode the `&wrfvar1 write_increments` switch of `--namelist`
+(default `.false.`) is honoured as WRFDA does: with `.true.` the next
+outer loop's boundary values come from the static-only analysis while the
+tendencies keep the hybrid increment (`da_transfer_xatoanalysis.inc`
+24-27). The corrected default ignores it (values and tendencies agree).
 
 ### `[perturbation]` -- initial-state theta bubbles (WOOF-only)
 

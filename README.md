@@ -2498,7 +2498,8 @@ Notes on the 1.1.7 sync:
   at the window's start through the TL model. WRFDA drops the ensemble
   increment from the analysis it writes; woof adds it by default, and
   `--var4d-hybrid-increment wrfda` (`Var4D(hybrid_increment="wrfda")`)
-  writes WRFDA's static-only analysis.
+  writes WRFDA's static-only analysis (with `write_increments` in the
+  namelist, also WRFDA's mixed boundary tables for the next loop).
   Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
   full resolution and the minimisation on a thinned grid (docs/var.md).
   On a dry OSSE, two outer loops lower

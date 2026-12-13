@@ -982,6 +982,14 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             ge = term.end_tl(last["xhat_jl"]) if lbc_end is not None else None
             inc = (var4d.model.boundary_increment(g0, ge) if ge is not None
                    else var4d.model.boundary_increment(g0))
+            if inc and xa_tl is not xa and var4d.write_increments:
+                # WRFDA with write_increments (da_transfer_xatoanalysis.inc:24-27): the value tables
+                # are rewritten from the written static-only analysis (da_transfer_xatowrftl.inc:282),
+                # the tendencies stay the hybrid TL call's
+                xs = {k: np.asarray(xa[k], dtype=np.float64) for k in ("u", "v", "t", "q", "psfc")}
+                values = var4d.model.boundary_increment(t4.xa_to_tl(xs, xb0, grid0, press=var4d.press,
+                                                                    ph=var4d.ph))
+                inc = {k: (v if k.endswith("_t") else values[k]) for k, v in inc.items()}
             if inc:
                 var4d.model.add_boundary_increment(inc)
                 state.lbc_increment = inc
