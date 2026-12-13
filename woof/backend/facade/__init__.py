@@ -173,6 +173,24 @@ def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
     return r
 
 
+def _host_quantile(fn):
+    # a host reduction like median (WOOF-RDA's 4dvar L-BFGS gradient soft clip: cp.percentile)
+    def reduce(a, q, axis=None, out=None, overwrite_input=False, method="linear", keepdims=False, *,
+               interpolation=None):
+        r = asarray(fn(asnumpy(a), asnumpy(q) if isinstance(q, ndarray) else q, axis=axis,
+                       method=interpolation or method, keepdims=keepdims))
+        if out is not None:
+            out[...] = r
+            return out
+        return r
+    reduce.__name__ = fn.__name__
+    return reduce
+
+
+percentile = _host_quantile(np.percentile)
+quantile = _host_quantile(np.quantile)
+
+
 def argsort(a, axis=-1, kind=None):
     # CuPy's signature: the MPAS longwave groups columns with kind='stable'.
     return asarray(np.argsort(asnumpy(a), axis=axis, kind=kind))

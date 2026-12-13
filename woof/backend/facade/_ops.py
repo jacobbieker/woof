@@ -639,6 +639,36 @@ class _BinaryUfunc:
     def outer(self, a, b, **kwargs):
         return self._host_method("outer", a, b, **kwargs)
 
+    def at(self, a, indices, b=None):
+        """``ufunc.at(a, indices, b)``: unbuffered in place, a repeated index
+        applies once per occurrence.  ``add`` on float32 or int32 with integer
+        array indices runs on the device (MLX's scatter-add; the order the
+        repeats are summed in is unspecified, as with CuPy's atomics); any
+        other case runs NumPy's on the host words and writes them back."""
+        if not isinstance(a, ndarray):
+            raise TypeError(f"{self.__name__}.at needs a device array, got {type(a).__name__}")
+        items = indices if isinstance(indices, tuple) else (indices,)
+        if len(items) > a.ndim:
+            raise IndexError(f"too many indices for {a.ndim}-dimensional array: {len(items)} were indexed")
+        if (self.__name__ == "add" and b is not None and a.dtype in (np.float32, np.int32)
+                and all(isinstance(k, ndarray) and k.dtype.kind in "iu" for k in items)):
+            idx = []
+            for k, n in zip(items, a.shape):
+                v = k._values()
+                if k.dtype.kind == "i":
+                    v = _mx().where(v < 0, v + n, v)     # NumPy's negative indices
+                idx.append(v)
+            new = a._values().at[tuple(idx) if isinstance(indices, tuple) else idx[0]].add(
+                operand_values(b, a.dtype))
+            copyto(a, _wrap(new, a.dtype, fresh=True))
+            return None
+        host = _host(a).copy()
+        key = tuple(_host(k) if isinstance(k, ndarray) else k for k in items)
+        key = key if isinstance(indices, tuple) else key[0]
+        getattr(np, self.__name__).at(host, key, *([] if b is None else [_host(b)]))
+        copyto(a, from_host(host))
+        return None
+
 
 UFUNCS = {}
 UFUNCS.update({n: _BinaryUfunc(_binary(n)) for n in _BINARY})

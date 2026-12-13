@@ -3425,8 +3425,14 @@ class _Rewriter:
     #: the other units with ``__noinline__`` (noah, sfclay, mynn_surface,
     #: kf, urban_ucm480, the MPAS ports) give the same results either way,
     #: and fully inlined sfclay took 46 minutes to compile cold.
+    #: WOOF-RDA's 4D-Var PBL (recast-woof-rda pbl_sfclay_lsm_rad_ad.py)
+    #: keeps thomas_fwd_f32 out of line for NVRTC 12.9 on sm_120; out of
+    #: line on Metal its third call in pbl_sfclay_fwd_f32 (theta) returned
+    #: NaN in every column from finite inputs, while u, v and qv were right.
+    #: Fully inlined, theta is the host build's to 2e-4 K.
     #: WOOF_INLINE_NOINLINE=1|0 forces either way, for diagnosis.
-    INLINE_NOINLINE_BY_KERNEL = frozenset({"fsbm_tile_f64", "fsbm_tile_f32"})
+    INLINE_NOINLINE_BY_KERNEL = frozenset({"fsbm_tile_f64", "fsbm_tile_f32",
+                                           "pbl_sfclay_fwd_f32", "pbl_sfclay_ad_f32"})
 
     #: The same, only for a tier: (kernel, macro, smallest value) -> policy.
     #: Thompson's column kernel crashes Metal's compiler service fully

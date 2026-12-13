@@ -779,3 +779,56 @@ def test_reference_to_array_of_pointers_parameter(cp):
     cp.RawKernel(_REF_POINTER_ARRAY, "ref_pointer_array")((1,), (32,), (da, db, dva, dvb, np.int32(32)))
     assert cp.asnumpy(da).tobytes() == np.minimum(a + va, np.float32(40.0)).tobytes()
     assert cp.asnumpy(db).tobytes() == (np.minimum(b + vb, np.float32(1000.0)) + va).tobytes()
+
+
+_PBL_THOMAS = r'''
+#define KPBL 4
+__device__ __noinline__ void thomas_fwd_f32(const int K, const float* a, const float* b, const float* c,
+                                            const float* r, float* y) {
+    float cp_t[KPBL], dp_t[KPBL];
+    cp_t[0] = c[0] / b[0];
+    dp_t[0] = r[0] / b[0];
+    for (int k = 1; k < K; ++k) {
+        float inv = 1.0f / (b[k] - a[k] * cp_t[k - 1]);
+        cp_t[k] = c[k] * inv;
+        dp_t[k] = (r[k] - a[k] * dp_t[k - 1]) * inv;
+    }
+    y[K - 1] = dp_t[K - 1];
+    for (int k = K - 2; k >= 0; --k) y[k] = dp_t[k] - cp_t[k] * y[k + 1];
+}
+extern "C" __global__ void pbl_sfclay_fwd_f32(const float* r, float* y) {
+    const float a[KPBL] = {0.0f, -0.5f, -0.5f, -0.5f}, b[KPBL] = {2.0f, 2.0f, 2.0f, 2.0f};
+    const float c[KPBL] = {-0.5f, -0.5f, -0.5f, 0.0f};
+    float rr[KPBL], yy[KPBL];
+    for (int k = 0; k < KPBL; ++k) rr[k] = r[k];
+    thomas_fwd_f32(KPBL, a, b, c, rr, yy);
+    for (int k = 0; k < KPBL; ++k) y[k] = yy[k];
+}
+'''
+
+
+def test_rda_pbl_thomas_helper_is_inlined():
+    """WOOF-RDA's 4D-Var PBL keeps ``thomas_fwd_f32`` ``__noinline__`` (NVRTC 12.9 on sm_120); Metal's
+    out-of-line call gave NaN theta in every column of pbl_sfclay_fwd_f32, so its unit is fully inlined."""
+    from woof.backend.translate import translate
+    msl = translate(_PBL_THOMAS, unit="pbl_thomas").msl.split("// ---- translated unit:", 1)[1]
+    assert "noinline" not in msl
+    assert "__attribute__((always_inline)) void thomas_fwd_f32(" in msl
+
+
+def test_rda_pbl_forward_theta_is_finite(cp):
+    """The 4D-Var PBL forward on synthetic columns: theta finite and the implicit diffusion's (the first
+    forward step of the HRRR 4dvar case on Metal refused every cell of rho_theta before the fix)."""
+    pbl = pytest.importorskip("woof_rda.engines.fourdvar.pbl_sfclay_lsm_rad_ad")
+    nz, nc = 28, 64
+    z = (np.arange(1, nz + 1, dtype=np.float32) * 40.0)[:, None] * np.ones((1, nc + 1), np.float32)
+    f = lambda a: cp.asarray(np.ascontiguousarray(np.broadcast_to(a, z.shape), dtype=np.float32))  # noqa: E731
+    one = lambda v: cp.asarray(np.full(nc + 1, v, np.float32))  # noqa: E731
+    out = pbl.PblSfclayF32Adjoint(nz, nc, nc + 1, 25.0).forward(
+        f(5.0), f(3.0), f(295.0 + 0.004 * z), f(0.008), f(1.1), f(1.0e5 - 11.0 * z),
+        f(((1.0e5 - 11.0 * z) / 1.0e5) ** 0.2857), f(z - 20.0), f(40.0),
+        one(297.0), one(0.3), one(0.5), one(1.0), one(0.1), one(1.0))
+    theta = cp.asnumpy(out["theta"])[:, :nc]
+    assert np.isfinite(theta).all()
+    # warm skin under a stable column: the lowest level warms, the top stays near its input
+    assert 295.0 < theta[0, 0] < 297.0 and abs(theta[-1, 0] - (295.0 + 0.004 * 1120.0)) < 0.5

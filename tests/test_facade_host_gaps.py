@@ -122,3 +122,43 @@ def test_linalg_scalar_results_are_0d_device_arrays_as_cupys(cp):
     m = np.array([[2.0, 1.0], [1.0, 3.0]])
     assert float(cp.linalg.det(cp.asarray(m)).get()) == float(np.linalg.det(m))
     assert f"{n:.3e}" == f"{np.linalg.norm(v):.3e}"
+
+
+def test_add_at_sums_each_repeated_index_as_numpy(cp):
+    rng = np.random.default_rng(3)
+    for dtype in (np.float32, np.int32, np.float64):
+        a = (rng.standard_normal(50) * 10).astype(dtype)
+        idx = rng.integers(-50, 50, 400)
+        b = (rng.standard_normal(400) * 10).astype(dtype)
+        want = a.copy()
+        np.add.at(want, idx, b)
+        d = cp.asarray(a)
+        assert cp.add.at(d, cp.asarray(idx), cp.asarray(b)) is None
+        assert np.allclose(cp.asnumpy(d), want, rtol=1e-5, atol=1e-4), dtype
+    # a 2-D target with a tuple of index arrays, a scalar operand and a view
+    a = np.zeros((6, 7), np.float32)
+    rows, cols = np.array([0, 5, 5, 2]), np.array([1, 6, 6, 3])
+    want = a.copy()
+    np.add.at(want, (rows, cols), 1.5)
+    d = cp.asarray(a)
+    cp.add.at(d, (cp.asarray(rows), cp.asarray(cols)), 1.5)
+    assert cp.asnumpy(d).tolist() == want.tolist()
+    base = cp.zeros(10, dtype=cp.float32)
+    cp.add.at(base[2:8], cp.asarray([0, 0, 5]), cp.asarray([1.0, 2.0, 4.0], dtype=cp.float32))
+    assert cp.asnumpy(base).tolist() == [0, 0, 3, 0, 0, 0, 0, 4, 0, 0]
+    # another ufunc runs on the host
+    m = cp.asarray(np.zeros(4, np.float32))
+    cp.maximum.at(m, cp.asarray([1, 1, 3]), cp.asarray([2.0, 5.0, -1.0], dtype=cp.float32))
+    assert cp.asnumpy(m).tolist() == [0, 5, 0, 0]
+
+
+def test_percentile_and_quantile_match_numpy(cp):
+    """WOOF-RDA's 4dvar L-BFGS soft-clips its first gradient at ``cp.percentile(act[::stride], 99.9)``."""
+    a = np.random.default_rng(4).standard_normal((7, 300)).astype(np.float32)
+    d = cp.asarray(a)
+    got = cp.percentile(d[:, ::3], 99.9)
+    assert got.dtype == np.percentile(a[:, ::3], 99.9).dtype
+    assert float(got.get()) == float(np.percentile(a[:, ::3], 99.9))
+    assert cp.asnumpy(cp.percentile(d, [10.0, 50.0], axis=1)).tolist() == np.percentile(a, [10.0, 50.0], axis=1).tolist()
+    assert cp.asnumpy(cp.quantile(d, cp.asarray([0.25]), axis=0, keepdims=True)).tolist() == \
+        np.quantile(a, [0.25], axis=0, keepdims=True).tolist()

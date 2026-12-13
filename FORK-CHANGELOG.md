@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA 4dvar engine on Metal, first fixes. The facade gains `ufunc.at` (`cp.add.at` on float32/int32 runs
+  on the device as MLX's scatter-add; other cases go through NumPy on the host) and `cupy.percentile`/`quantile`
+  (host reductions, like `median`). The translator inlines `thomas_fwd_f32` in RDA's `pbl_sfclay_fwd_f32`/
+  `pbl_sfclay_ad_f32`. Kept out of line on Metal, its theta solve returned NaN in every column from finite inputs.
+  Inlined, theta is within 2e-4 K of the host build. CUDA is unchanged. With these, the 94,592-cell README case runs
+  the 4dvar forward (26 s), the adjoint (144 s) and an L-BFGS step (J -14.2%) on an M3 Max.
 - The pixi `rda`, `rda-cpu` and `rda-mlx` environments install WOOF-RDA from this checkout again. The lock had
   them on the recast-woof-rda 1.2.4 wheel from PyPI, because the feature's `dependency-overrides` entry (a
   version range, `>=0`) replaced the editable path requirement. The override now names the path. The wheel
