@@ -6283,19 +6283,35 @@ def _translation_dir() -> Path | None:
     return (base / "woof" / "metal-translations").expanduser()
 
 
+#: environment variables the rewriter reads that change a unit's MSL (the
+#: inline policy; INLINE_POLICY_BY_UNIT and kin are translator source, so
+#: :func:`translator_digest` already covers them).  A translation made under
+#: one of them set is cached under its own key, not the default's.
+INLINE_ENV = ("WOOF_INLINE_POLICY", "WOOF_KEEP_CALL", "WOOF_INLINE_NOINLINE")
+
+
+def inline_overrides() -> tuple[tuple[str, str], ...]:
+    """The set (non-empty) :data:`INLINE_ENV` variables, sorted, as ``(name, value)`` pairs."""
+    return tuple((k, os.environ[k]) for k in sorted(INLINE_ENV) if os.environ.get(k, ""))
+
+
 def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):
     """``(cached unit or None, store)``: translations persist across processes
     under :func:`_translation_dir`, keyed by the PREPROCESSED text (so an
     edited header is a new key), the unit's name and flags (``f64`` among them), the integer
-    macros the source and options define, and :func:`translator_digest`.
+    macros the source and options define, :func:`translator_digest`, and the
+    inline-policy overrides (:data:`INLINE_ENV`) when one is set: with none
+    set the key is the one it always was.
     Parsing and rewriting a large unit costs seconds; a hit costs a read."""
     directory = _translation_dir()
     if directory is None:
         return None, lambda result: None
+    overrides = inline_overrides()
     key = hashlib.sha256("\0".join((
         translator_digest(), unit, str(bool(contract)), str(bool(retain_subnormals)), f64,
         repr(sorted(_integer_macros(source, defines).items())), text,
-        *([repr(tuple(name_expressions))] if name_expressions else []))).encode()).hexdigest()
+        *([repr(tuple(name_expressions))] if name_expressions else []),
+        *([repr(overrides)] if overrides else []))).encode()).hexdigest()
     path = directory / f"{key}.pickle"
     try:
         with open(path, "rb") as f:

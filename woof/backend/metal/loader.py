@@ -662,7 +662,8 @@ def f64_mode(name: str, source: str, options) -> str:
 @lru_cache(maxsize=None)
 def _translated(source: str, unit: str, contract: bool, retain: bool, defines=(),
                 include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
-                native: bool = False) -> TranslatedUnit:
+                native: bool = False, inline=()) -> TranslatedUnit:
+    # ``inline``: the set inline-policy overrides (translate reads them itself); here, the cache key
     return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,
                      include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions,
                      native=native)
@@ -690,11 +691,14 @@ def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -
     # NVRTC's pre-included headers (woof.ad's gfs_v17 after-microphysics twin: glibc_flt64.cuh) open the unit
     source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
     with _TRANSLATE_LOCK:
-        # WOOF_METAL_GFK_FAST and WOOF_MAC_NATIVE_LIBM are read here, so they are part of the cache key
+        # WOOF_METAL_GFK_FAST, WOOF_MAC_NATIVE_LIBM and the inline-policy overrides are read here, so they
+        # are part of the cache key
+        from woof.backend.translate import inline_overrides
         f64 = f64_mode(name, source, options)
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
                            option_defines(effective), option_include_dirs(effective), f64,
-                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())), native_libm(f64))
+                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())), native_libm(f64),
+                           inline_overrides())
 
 
 def load_unit(name: str, source: str, *, options=(), name_expressions=()) -> MetalModule:
