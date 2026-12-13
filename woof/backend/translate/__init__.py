@@ -3582,8 +3582,11 @@ class _Rewriter:
     #: The same, for units known by a kernel they define (a RawModule's unit
     #: name is a hash of its text).  TEMPO's column kernel did not finish
     #: compiling fully inlined in 35 minutes; its column oracle holds the
-    #: out-of-line build to CUDA's words.
-    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size"}
+    #: out-of-line build to CUDA's words.  The generated Noah tangent-linear
+    #: and adjoint (woof.ad.regional pbl_sfclay_noah): fully inlined,
+    #: noah_column_tl had not finished its cold Metal build after 75 minutes;
+    #: out of line it builds in about 6 s.
+    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23

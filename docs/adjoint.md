@@ -493,6 +493,23 @@ hold, worst 3.6e-14, 0 fail). The 6-step window holds radiation, so its G3 is sc
 |---|---|---|---|
 | smooth, dynamics; dynamics | 6 | first-order (scoped out: held radiation) | 0.993, 0.984, 0.989, 0.932, 1.177, ... |
 
+#### On Metal
+
+The same commands run on the MLX/Metal backend. Metal regional adjoint units call Apple's binary32 libm
+(`metal::precise::exp`, `pow`, ...) where the CUDA build calls CUDA's, so their words are not CUDA's in the
+last bits; the gate on Metal is G2 per kernel and byte-identical repeat runs. The generated YSU and Noah
+derivative units were replayed on the same inputs (one recorded `storm32` step, seeded tangents and
+cotangents) on Metal and on CUDA (compute capability 8.6):
+
+| Unit | G2 on Metal (relative) | Repeat runs | Words differing from CUDA | Size of the differences |
+|---|---|---|---|---|
+| `ysu_column` (`ysu_480_tl`/`_ad`) | 4.3e-16 | byte-identical | 112k of 1.65M (33 of 52 arrays) | median 10 ULP; at most 2e-10 relative on non-zero values; where a value cancels to exactly 0 on one backend the other gives +-2^-34 (about 1e-14 of that field's scale) |
+| `noah_column` (`noah_column_tl`/`_ad`) | 9.5e-16 | byte-identical | 38 of 91 arrays | at most 1.6e-10 relative on non-zero values, no NaN or sign differences, except the energy-balance residual `reslin`, a sum of terms of order 100 W m-2 that cancels to about 1e-3: its tangent differs by at most 4.8e-8 (about 1e-10 of the cancelling terms), with sign and zero differences in about 350 of 1024 columns |
+
+`noah_column_tl` and `noah_column_ad` are built out of line on Metal (`INLINE_POLICY_BY_KERNEL`, size
+policy): fully inlined, `noah_column_tl` had not finished its cold build after 75 minutes; out of line the two
+build in about 6 s and 8 s. YSU builds fully inlined (2 s and 3 s).
+
 #### One step, switching columns set aside (the release rule)
 
 Over one step the check is judged per direction, and per field (each prognostic field perturbed alone,
