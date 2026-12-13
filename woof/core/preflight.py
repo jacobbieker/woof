@@ -10124,7 +10124,14 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
                # rrfs-v1 suite, HRRR's MYNN settings) died at preflight
                # with `KeyError: scratch slot 'nest_qke_adv_bxs' has no
                # lifetime audit row` (LA 750 m, gpuwm 2.9.9, 2026-10-29).
-               "qke_adv"))
+               "qke_adv",
+               # EEPS (bl_pbl_physics 16) and K-epsilon (17) advected scalars
+               # (nest_field_kinds appends them).  MEASURED without them:
+               # `woof check` died with `KeyError: scratch slot
+               # 'nest_pek_adv_bxs'` / `'nest_keps_tke_adv_bxs' has no
+               # lifetime audit row` on any nest with those PBL schemes.
+               "pek_adv", "pep_adv",
+               "keps_tke_adv", "keps_diss_adv", "keps_tpe_adv"))
         # Chem rows' rolling frames, one per transported row a nest carries
         # (woof/core/nest_fields.py), named by the chem table.
         + ("nest_tr17_*", "nest_chem_*", "nest_ff1i*", "nest_ff5i*", "nest_ff6i*", "nest_ff8i*"),
