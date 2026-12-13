@@ -415,3 +415,46 @@ def test_dynamic_mrms_file_tracker():
     assert tr.mrms_files_analysis() == []
     assert tr.mrms_files_verif_panel() == ["/obs/mrms_3d_nc/mrms_3d_20261206T1900Z.nc"]
 
+
+
+# fork: scratch a SIGKILLed cycle left in /dev/shm is swept at the next cycle's start
+def test_sweep_orphaned_shm_removes_dead_owners_only(tmp_path):
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    tag = "0123456789"
+    # killed cycle: dir + lock naming a dead PID
+    (tmp_path / f"woof_rda_fast_c_A_{tag}").mkdir()
+    (tmp_path / f"woof_rda_fast_c_A_{tag}" / "history.nc").write_bytes(b"x" * 16)
+    (tmp_path / f"woof_rda_fast_c_A_{tag[:8]}.lock").write_text(f"pid={dead.pid} acquired_utc=x\n")
+    # live cycle: lock naming this process
+    (tmp_path / f"woof_rda_fast_c_B_{tag}").mkdir()
+    (tmp_path / f"woof_rda_fast_c_B_{tag[:8]}.lock").write_text(f"pid={os.getpid()} acquired_utc=x\n")
+    # lock being acquired (no PID written yet)
+    (tmp_path / f"woof_rda_fast_c_C_{tag}").mkdir()
+    (tmp_path / f"woof_rda_fast_c_C_{tag[:8]}.lock").write_text("")
+    # dir whose lock is gone (the finally released the lock, the kill came before the rmtree ended)
+    (tmp_path / f"woof_rda_fast_c_D_{tag}").mkdir()
+    # our own run is never swept
+    own = tmp_path / f"woof_rda_fast_c_E_{tag}"
+    own.mkdir()
+    # not ours
+    (tmp_path / "other_scratch").mkdir()
+
+    removed = W.sweep_orphaned_shm(tmp_path, keep=(own,))
+
+    assert sorted(removed) == sorted([f"woof_rda_fast_c_A_{tag}", f"woof_rda_fast_c_A_{tag[:8]}.lock",
+                                      f"woof_rda_fast_c_D_{tag}"])
+    left = sorted(p.name for p in tmp_path.iterdir())
+    assert left == sorted([f"woof_rda_fast_c_B_{tag}", f"woof_rda_fast_c_B_{tag[:8]}.lock",
+                           f"woof_rda_fast_c_C_{tag}", f"woof_rda_fast_c_C_{tag[:8]}.lock",
+                           f"woof_rda_fast_c_E_{tag}", "other_scratch"])
+
+
+def test_sweep_orphaned_shm_matches_the_lock_the_driver_takes(tmp_path):
+    """The dir/lock pairing (tag10 dir, tag8 lock) is the one run_cycle and CycleOverlapLock use."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    lock = W.CycleOverlapLock(out_dir, "c_20261206T1900Z")
+    tag10 = W.hashlib.sha256(str(out_dir.resolve()).encode("utf-8")).hexdigest()[:10]
+    run = lock.shm_lock_path.parent / f"woof_rda_fast_c_20261206T1900Z_{tag10}"
+    assert run.name[:-2] + ".lock" == lock.shm_lock_path.name

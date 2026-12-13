@@ -522,6 +522,61 @@ class CycleOverlapLock:
         self.acquired = False
 
 
+def _lock_owner_pid(lock_path: Path) -> Optional[int]:
+    """The ``pid=N`` a CycleOverlapLock wrote into its /dev/shm lock file, or None (absent, empty or unreadable)."""
+    try:
+        m = re.match(r"pid=(\d+)", lock_path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sweep_orphaned_shm(shm_base: Path, keep: Sequence[Path] = ()) -> List[str]:
+    """Remove fast-cycle scratch a killed cycle left behind (fork).
+
+    A cycle's scratch ``woof_rda_fast_<cycle>_<tag10>`` lives while its lock ``woof_rda_fast_<cycle>_<tag8>.lock``
+    names a live PID.  The cycle's own ``finally`` removes both, but SIGKILL (the OOM killer) skips it, and the
+    tmpfs scratch, often GBs, then holds host RAM until reboot.  Removed here: a dir whose lock is gone or names
+    a dead PID, and a lock naming a dead PID.  A lock with no PID yet (being acquired) is left alone.
+    """
+    removed: List[str] = []
+    keep_names = {p.name for p in keep}
+    try:
+        entries = sorted(shm_base.glob("woof_rda_fast_*"))
+    except OSError:
+        return removed
+    for p in entries:
+        if p.name in keep_names:
+            continue
+        try:
+            if p.is_dir() and not p.is_symlink():
+                lock_p = p.with_name(p.name[:-2] + ".lock")
+                if lock_p.exists():
+                    pid = _lock_owner_pid(lock_p)
+                    if pid is None or _pid_alive(pid):
+                        continue
+                shutil.rmtree(p, ignore_errors=True)
+                removed.append(p.name)
+            elif p.name.endswith(".lock") and p.is_file():
+                pid = _lock_owner_pid(p)
+                if pid is not None and not _pid_alive(pid):
+                    p.unlink(missing_ok=True)
+                    removed.append(p.name)
+        except OSError:
+            continue
+    return removed
+
+
 def read_nc_xtime(nc_path: Path) -> dt.datetime:
     """Read MPAS xtime[0] string (YYYY-MM-DD_HH:MM:SS) as UTC datetime."""
     with _NC_LOCK, nc.Dataset(str(nc_path), "r") as ds:
@@ -1573,6 +1628,9 @@ def run_cycle(args: argparse.Namespace) -> int:
 
     try:
         cycle_dir.mkdir(parents=True, exist_ok=True)
+        swept = sweep_orphaned_shm(_shm_base, keep=(shm_run, lock.shm_lock_path))
+        if swept:
+            print(f"[fast] removed scratch left by killed cycles: {', '.join(swept)}", flush=True)
         shutil.rmtree(shm_run, ignore_errors=True)
         shm_run.mkdir(parents=True, exist_ok=True)
 
