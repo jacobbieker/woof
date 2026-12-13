@@ -1013,6 +1013,48 @@ def _load_fci_wv_closest(
     )
 
 
+def _load_wis2_upper_air(
+    aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t_beg_ep: float, t0_dt: dt.datetime,
+    o_cfg: Mapping[str, Any], bg_nc: Path,
+) -> Any:
+    """Fork (full WIS2): soundings and aircraft from ``woof rda build-wis2`` (``raob_*.npz``, ``acars_*.npz``) through
+    upstream's own upper-air loader, interpolated in log pressure on the window-end background's column; ``None``
+    unless the recipe sets ``include_raob`` or ``include_acars`` (which only the fork's recipes may)."""
+    inc_raob, inc_acars = bool(o_cfg.get("include_raob", False)), bool(o_cfg.get("include_acars", False))
+    if aux_obs_root is None or not (inc_raob or inc_acars):
+        return None
+    import netCDF4 as nc
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import load_upper_air_3d_obs
+
+    with nc.Dataset(str(bg_nc), "r") as ds:
+        p = (np.asarray(ds["pressure"][0], np.float64) if "pressure" in ds.variables else
+             np.asarray(ds["pressure_base"][0], np.float64) + np.asarray(ds["pressure_p"][0], np.float64))
+    return load_upper_air_3d_obs(
+        Path(aux_obs_root), geom, tree_deg, t_beg_ep, t0_dt.timestamp(), logp_model_cnz=np.log(np.maximum(p, 1.0)),
+        include_raob=inc_raob, include_acars=inc_acars, include_vad=False,
+        w_raob=float(o_cfg.get("w_raob", 1.0)), w_acars=float(o_cfg.get("w_acars", 1.0)),
+    )
+
+
+def _upper_air(vad: Any, wis2: Any) -> Any:
+    """The upper-air term's observations: the VAD winds, WIS2's, or both in one set (upstream: VAD alone)."""
+    if wis2 is None or wis2.interp.nObs == 0:
+        return vad
+    if vad is None or vad.interp.nObs == 0:
+        return wis2
+    import cupy as cp
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import UpperAir3DObs, _concat_interp3d
+
+    cat = lambda name: cp.concatenate([getattr(vad, name), getattr(wis2, name)])  # noqa: E731
+    counts = {k: int(vad.counts.get(k, 0)) + int(wis2.counts.get(k, 0)) for k in set(vad.counts) | set(wis2.counts)}
+    return UpperAir3DObs(
+        interp=_concat_interp3d([vad.interp, wis2.interp], vad.interp.nVert),
+        **{k: cat(k) for k in ("u_obs", "v_obs", "t_obs", "qv_obs", "inv_sig_uv", "inv_sig_t", "inv_sig_qv", "w_uv",
+                               "w_t", "w_qv")},
+        counts=counts,
+    )
+
+
 def _load_clear_wv(
     sat: Mapping[str, Any], aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
     center_lat: float, t_g: Any, qv_g: Any, p_g: Any, o_cfg: Mapping[str, Any], col_levels: Mapping[str, Any],
@@ -1144,6 +1186,7 @@ def run_phase_da(
     for glm_slot in aux["glm_slots"]:
         if glm_slot is not None:
             glm_slot.k_range = tuple(col_levels["glm"])
+    wis2_upper = _load_wis2_upper_air(aux_obs_root, geom, tree_deg, t_beg_ep, t0_dt, o_cfg, h_end)
     stage_times["obs_load_s"] = round(time.perf_counter() - t_obs0, 2)
 
     t_b0 = time.perf_counter()
@@ -1222,7 +1265,8 @@ def run_phase_da(
                 "rh": None,
                 "glm": None,
                 "sfc": None,
-                "upper": aux["vad_s1"] if (m == win_min and bool(o_cfg.get("vad_wind_profiles", True))) else None,
+                "upper": _upper_air(aux["vad_s1"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
+                if m == win_min else None,
                 "abi": abi_obs if m == win_min else None,
             }
             for i, m in enumerate(slot_mins)
@@ -1240,7 +1284,7 @@ def run_phase_da(
             w_vr=float(w1["w_vr"]),
             w_rh=0.0,
             w_upper_uv=float(w1["w_upper_uv"]),
-            w_upper_tq=0.0,
+            w_upper_tq=float(w1.get("w_upper_tq", 0.0)) if wis2_upper is not None else 0.0,
             w_dense_sfc=0.0,
             use_mo_surface=use_mo_surface,
             w_abi_wv=float(w1["w_abi_wv"]),
@@ -1322,7 +1366,8 @@ def run_phase_da(
             "rh": rh_slots[i],
             "glm": aux["glm_slots"][i] if sat_terms["lightning"] is not None else None,
             "sfc": aux["sfc_slots"][i],
-            "upper": aux["vad_s2"] if (m == win_min and bool(o_cfg.get("vad_wind_profiles", True))) else None,
+            "upper": _upper_air(aux["vad_s2"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
+            if m == win_min else None,
             "abi": abi_obs if m == win_min else None,
         }
         for i, m in enumerate(slot_mins)
@@ -1340,7 +1385,7 @@ def run_phase_da(
         w_vr=float(w2["w_vr"]),
         w_rh=float(w2["w_rh"]),
         w_upper_uv=float(w2["w_upper_uv"]),
-        w_upper_tq=0.0,
+        w_upper_tq=float(w2.get("w_upper_tq", 0.0)) if wis2_upper is not None else 0.0,
         w_dense_sfc=float(w2["w_dense_sfc"]),
         sigma_t2m=float(o_cfg["sigma_t2m"]),
         use_mo_surface=use_mo_surface,
@@ -1430,6 +1475,7 @@ def run_phase_da(
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
         "column_levels": rda_levels.as_receipt(col_levels),
+        **({"wis2_upper_air": dict(wis2_upper.counts)} if wis2_upper is not None else {}),
         **({"satellites": {**sat_terms, **({"fci_wv_proxy": fci} if fci else {})}}
            if "mtg" in f"{sat_terms['wv']}{sat_terms['lightning']}" else {}),
         "gpu_id": int(gpu_id),
@@ -1724,8 +1770,9 @@ def _run_full_cycle_locked(
         **({"satellites": da_rec["satellites"]} if da_rec.get("satellites") else {}),
         "mrms_files_opened": list(da_rec.get("mrms_files_opened", [])),
         "Jo_mrms_z": 0.0,
-        "include_raob": False,
-        "include_acars": False,
+        "include_raob": bool(cfg["observations"].get("include_raob", False)),
+        "include_acars": bool(cfg["observations"].get("include_acars", False)),
+        **({"wis2_upper_air": da_rec["wis2_upper_air"]} if da_rec.get("wis2_upper_air") else {}),
         "include_mrms": False,
         "degraded": degraded,
         "wengert_hits": da_rec["wengert_hits"],

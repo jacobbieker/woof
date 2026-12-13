@@ -5098,7 +5098,11 @@ def run_distributed_phase_da(
         raise _Refused("observations.column_levels: pressure runs on one card (the multi-card 4dvar analysis keeps "
                        "upstream's level indices)")
 
-    if "mtg" in "".join(str(v) for v in rda_levels.satellite_terms(cfg.get("observations") or {}).values()):
+    _o = cfg.get("observations") or {}
+    if bool(_o.get("include_raob", False)) or bool(_o.get("include_acars", False)):
+        # fork (full WIS2): the multi-card driver has no upper-air term but VAD
+        raise _Refused("observations.include_raob / include_acars (WIS2 soundings and aircraft) run on one card")
+    if "mtg" in "".join(str(v) for v in rda_levels.satellite_terms(_o).values()):
         # fork (plan item R5): the multi-card driver loads GOES files only
         raise _Refused("observations.mtg_li_lightning / mtg_fci_clear_wv run on one card (the multi-card 4dvar "
                        "analysis reads GOES files only)")
