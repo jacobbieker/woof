@@ -5931,7 +5931,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "a9006b459866290f4adeb629ca9f57fc25c116b79f2db123caa6577804be621e"
+    "sha256": "2d8cbdbedb79c0ed635e51e7bfea12220453b1035dc71b06451c380cda063234"
    },
    {
     "file": "woof/backend/host/loader.py",
