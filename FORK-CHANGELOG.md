@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: a reference-to-array-of-pointers parameter (`float* const (&xs)[N]`, RRFS TEMPO's fast-numerics
+  `tempo_fsed`) now spells its pointers in the space of the local pointer arrays its calls pass
+  (`device float* const thread (&xs)[N]`); before, it was `thread float* const (&xs)[N]` and the hrrrv5 TEMPO
+  warp unit (v3.0.3 and v3.2.5) did not compile under fast numerics. Calls passing arrays of pointers in
+  different spaces are refused by name.
 - Metal: the RRFS (hrrrv5) route's MPAS_to_physics preparation translates uncontracted, as the v8.4.2 route's
   does. `StrictPhysicsKernelCache` binds the carrier maths into the source and now registers the bound text
   (`uncontracted_derivative`); before, `validate_prep_v841_f32` refused every hrrrv5 forecast's first step on
