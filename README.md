@@ -453,7 +453,14 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   forecast upstream RDA 1.2.4 ran (its door default, correct mode with
   RC1 and TP4-TP7), not the hex door's `--physics-mode exact`; it is
   refused by name if the fork's route ever applies a different set. On
-  today's tree the two modes run the same forecast. The rest of the
+  today's tree the two modes run the same forecast. A recipe names its
+  region with a top-level `region` key (`woof_rda.regions`): `conus`
+  (the default, so upstream's recipes keep upstream's guard and refusal
+  words), `europe`, `southern_africa`, or a mapping with its own box,
+  radar network (`nexrad` or none) and engines. A region without radar
+  runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
+  background (a follow-up); the cycle receipt records the region. The
+  rest of the
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
