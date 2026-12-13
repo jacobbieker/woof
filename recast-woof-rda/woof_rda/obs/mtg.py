@@ -88,22 +88,13 @@ def _bounds(s: str) -> Tuple[float, float, float, float]:
 
 # ----------------------------------------------------------------------------------------------------- LI flashes
 def _open_li_group(group: str, root: Optional[str] = None):
-    try:
-        import icechunk
-        import zarr
-    except ImportError:
-        raise MissingDataError("the MTG builders need icechunk and zarr (pip install icechunk zarr)") from None
+    """One group of the LI L2 store, through woof's bkr/geo reader (which owns the icechunk and zarr imports)."""
     from woof.obs import geo_icechunk as gi
 
     root = root or gi.default_root()
-    if root.startswith("s3://"):
-        bucket, _, prefix = root[len("s3://"):].partition("/")
-        storage = icechunk.s3_storage(bucket=bucket, prefix=f"{prefix}/{LI_STORE}.icechunk".lstrip("/"),
-                                      region=gi.REGION, anonymous=True)
-    else:
-        storage = icechunk.local_filesystem_storage(str(Path(root) / f"{LI_STORE}.icechunk"))
     try:
-        repo = icechunk.Repository.open(storage)
+        _, zarr = gi._require()
+        repo = gi._require()[0].Repository.open(gi._storage(LI_STORE, "", root))
         return zarr.open_group(repo.readonly_session("main").store, mode="r")[group]
     except Exception as exc:
         raise MissingDataError(f"{LI_STORE}/{group}: cannot open ({str(exc).splitlines()[0]})") from exc
