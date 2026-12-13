@@ -220,6 +220,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
         "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
         "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
+    QuirkCorrection(
+        "woof_global_stats_land_ice_area", "mpas_ocean", "v842", "zero", "config_AM_globalStats_enable with "
+        "config_land_ice_flux_mode 'standalone' or 'coupled'",
+        "globalStats's land-ice averages and rms over no floating land ice are 0, not v8.4.2's 0/0 (NaN)"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

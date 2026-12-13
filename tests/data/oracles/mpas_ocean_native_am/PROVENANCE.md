@@ -1,0 +1,35 @@
+# MPAS-Ocean v8.4.2 native analysis-member fixture
+
+Written by MPAS-Model v8.4.2's own `ocean_model` forward mode, the same
+native builds as the stream fixture (`../mpas_ocean_native/PROVENANCE.md`:
+source, compiler, flags, libraries and build.sh's edits; RKIND 4's
+`mpas_ocn_okubo_weiss.F` edit is outside every member run here), run by
+`tools/mpas_ocean_native/make_am_fixture.py` on pb (Linux 6.12 x86_64,
+glibc 2.44), 2026-12-13.
+
+Each case runs on its mesh's init file from the stream fixture
+(`../mpas_ocean_native/<mesh>/<precision>/init.nc`, pinned here by sha256)
+with `namelist.ocean.forward` as the build writes it,
+`config_run_duration = '00:15:00'` (three 5-minute steps) and the group's
+settings. `streams.ocean` holds the mesh, input and restart streams and the
+members' output streams (one file each, `filename_interval="none"`,
+`reference_time="0001-01-01_00:00:00"`, `output_interval="00:05:00"`); the
+forward `output` stream is not written (the stream fixture holds it).
+
+Each `<group>/<case>/<r4|r8>/` keeps the namelist, the streams, each
+member's output file byte for byte as MPAS wrote it (CDF-5; its `file_id`
+and `parent_id` attributes are random per run, every word is reproducible)
+and the member's text files as written. `inputs.sha256` pins every file.
+
+## Groups
+
+`global_stats`: `globalStats` (output stream `globalStatsOutput`:
+`globalStatsAM`, `xtime`, `daysSinceStartOfSim`), with
+`config_AM_globalStats_text_file` on (`analysis_members/stats_*.txt`).
+
+| case | mesh | settings | records |
+|---|---|---|---|
+| `channel` | channel (72 cells) | compute `'output_interval'`, compute and write on startup | 4 (0, 5, 10, 15 min) |
+| `varres` | varres (82 cells, 5 to 7 sides) | compute every 10 minutes and on startup, no write on startup | 3 (5 min: the startup words; 10 min; 15 min: the 10-minute words) |
+| `channel_filter_frazil` | channel | as `channel`, with `config_use_freq_filtered_thickness` and `config_use_frazil_ice_formation` | 4 |
+

@@ -861,8 +861,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
   `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'`,
   `woof_del4_tensor_viscosity = 'corrected'`,
-  `woof_land_ice_hj_transfer_velocity = 'friction_velocity'` and
-  `woof_land_ice_hj99_advdiff = 'run'`; the E3SM v3.2.0 ocean lane's
+  `woof_land_ice_hj_transfer_velocity = 'friction_velocity'`,
+  `woof_land_ice_hj99_advdiff = 'run'` and
+  `woof_global_stats_land_ice_area = 'zero'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -923,6 +924,14 @@ Registry does not declare and dereferences the null pointer. In exact mode
 (`'refuse'`) the option is refused by name; the run needs the ice's
 `landIceSurfaceTemperature`. A non-positive interface salinity stops the
 run, as v8.4.2's `MPAS_LOG_CRIT` does.
+
+The globalStats analysis member (`config_AM_globalStats_enable`) carries
+one. `woof_global_stats_land_ice_area` is `'zero'` in correct mode: with the
+land-ice fluxes on (`config_land_ice_flux_mode = 'standalone'` or
+`'coupled'`) and no floating land ice, the land-ice fields' averages and rms
+are 0. v8.4.2 divides their sums by the zero floating area and writes NaN
+(`'v842'`, exact mode). Every other globalStats word is the same in both
+modes.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
 split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,
