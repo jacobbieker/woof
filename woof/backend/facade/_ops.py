@@ -648,6 +648,8 @@ class _BinaryUfunc:
         if not isinstance(a, ndarray):
             raise TypeError(f"{self.__name__}.at needs a device array, got {type(a).__name__}")
         items = indices if isinstance(indices, tuple) else (indices,)
+        if len(items) > a.ndim:
+            raise IndexError(f"too many indices for {a.ndim}-dimensional array: {len(items)} were indexed")
         if (self.__name__ == "add" and b is not None and a.dtype in (np.float32, np.int32)
                 and all(isinstance(k, ndarray) and k.dtype.kind in "iu" for k in items)):
             idx = []
