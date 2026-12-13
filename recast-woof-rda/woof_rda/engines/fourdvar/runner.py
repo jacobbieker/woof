@@ -830,7 +830,9 @@ def _load_optional_aux_obs(
 
     # 3. GOES GLM lightning slots
     glm_slots: List[Optional[GoesGlmSlotObs]] = []
-    p_glm = _find_first(aux_obs_root, ("goes*_glm_*.npz",))
+    # fork (plan item R5): MTG LI flash extent density in GLM's file format (woof_rda.obs.mtg) when the recipe asks
+    p_glm = _find_first(aux_obs_root, ("mtg_li_fed_*.npz",) if bool(o_cfg.get("mtg_li_lightning", False))
+                        else ("goes*_glm_*.npz",))
     glm_d = np.load(p_glm, allow_pickle=True) if p_glm is not None else None
     for ep in slot_eps:
         if glm_d is None:
@@ -938,6 +940,99 @@ def _load_goes_abi_closest(
     )
 
 
+def _load_fci_wv_closest(
+    aux_obs_root: Optional[Path],
+    geom: Any,
+    tree_deg: Any,
+    t0_dt: dt.datetime,
+    center_lat: float,
+    bg_temp_nzc: Any,
+    bg_qv_nzc: Any,
+    bg_p_nzc: Any,
+    proxy: Mapping[str, Any],
+    stride: int = 5,
+    window_screen_k: float = 8.0,
+) -> Any:
+    """Fork (plan item R5): MTG FCI WV 6.3 and 7.3 um (``woof rda build-mtg fci-wv``) as the water-vapour term's
+    6.2 and 7.3 um bands, the 6.9 um band left out.  The scan nearest t0 within 20 minutes; clear pixels are the
+    builder's cold-cloud screen and a background screen: the 10.5 um window no colder than ``window_screen_k`` below
+    the background's lowest-level temperature."""
+    import cupy as cp
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import GoesAbiClearWvObs
+    from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
+
+    p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz",))
+    if p is None:
+        return None
+    d = np.load(p, allow_pickle=True)
+    ep = np.asarray(d["slot_epoch"], np.float64)
+    if ep.size == 0:
+        return None
+    si = int(np.argmin(np.abs(ep - t0_dt.timestamp())))
+    if abs(ep[si] - t0_dt.timestamp()) > 1200.0:
+        return None
+    lat = d["lat"][::stride, ::stride].ravel().astype(np.float64)
+    lon = d["lon"][::stride, ::stride].ravel().astype(np.float64)
+    clr = (d["clear_sky_mask"][si, ::stride, ::stride].ravel() > 0) & (d["box_mask"][::stride, ::stride].ravel() > 0)
+    w63 = d["tb_wv63"][si, ::stride, ::stride].ravel().astype(np.float32)
+    w73 = d["tb_wv73"][si, ::stride, ::stride].ravel().astype(np.float32)
+    ir = d["tb_ir105"][si, ::stride, ::stride].ravel().astype(np.float32)
+    m = clr & np.isfinite(w63) & np.isfinite(w73) & np.isfinite(ir) & (w63 > 210.0) & (ir > 220.0)
+    if not np.any(m):
+        return None
+    cos_ref = max(0.2, math.cos(math.radians(center_lat)))
+    dists, idx = tree_deg.query(np.column_stack([lat[m], lon[m] * cos_ref]), k=1)
+    bdy = geom.bdyWeight.get()
+    t_low = cp.asnumpy(bg_temp_nzc[0]).astype(np.float32)
+    ok = (dists < 0.08) & (bdy[idx] > 0.15) & (ir[m] >= t_low[idx] - np.float32(window_screen_k))
+    if not np.any(ok):
+        return None
+    (a63, a73) = (float(x) for x in proxy["a"])
+    (k63, k73) = (tuple(int(v) for v in k) for k in proxy["k_ranges"])
+    k_top = max(k63[1], k73[1])
+    if int(bg_temp_nzc.shape[0]) < k_top:
+        raise RefusedInputError(f"MTG FCI WV operator requires >= {k_top} vertical levels, got nz={bg_temp_nzc.shape[0]}")
+    ci = cp.asarray(idx[ok].astype(np.int32))
+    tb63 = cp.asarray(w63[m][ok])
+    tb73 = cp.asarray(w73[m][ok])
+    qvs_bg = compute_qvs_gpu(bg_temp_nzc, bg_p_nzc)
+    rh_bg = cp.clip(bg_qv_nzc / qvs_bg, np.float32(0.02), np.float32(1.2))
+    m63 = cp.mean(bg_temp_nzc[k63[0]:k63[1], ci] - np.float32(a63) * cp.log(rh_bg[k63[0]:k63[1], ci]), axis=0)
+    m73 = cp.mean(bg_temp_nzc[k73[0]:k73[1], ci] - np.float32(a73) * cp.log(rh_bg[k73[0]:k73[1], ci]), axis=0)
+    return GoesAbiClearWvObs(
+        cell_idx=ci,
+        tb_c08=tb63,
+        tb_c09=None,
+        tb_c10=tb73,
+        bias_c08=float(cp.mean(tb63 - m63).get()),
+        bias_c09=0.0,
+        bias_c10=float(cp.mean(tb73 - m73).get()),
+        n_obs=int(ci.size),
+        k_ranges=(k63, k63, k73),
+        coeffs=(a63, 0.0, a73),
+    )
+
+
+def _load_clear_wv(
+    sat: Mapping[str, Any], aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
+    center_lat: float, t_g: Any, qv_g: Any, p_g: Any, o_cfg: Mapping[str, Any], col_levels: Mapping[str, Any],
+    fci: Optional[Mapping[str, Any]],
+) -> Any:
+    """The water-vapour term's observations from the recipe's instrument (``rda_levels.satellite_terms``)."""
+    if sat["wv"] == "goes_abi":
+        return _load_goes_abi_closest(
+            aux_obs_root, geom, tree_deg, t0_dt, center_lat, t_g, qv_g, p_g, stride=int(o_cfg["goes_abi_stride"]),
+            k_ranges=col_levels["wv"],
+        )
+    if sat["wv"] == "mtg_fci":
+        return _load_fci_wv_closest(
+            aux_obs_root, geom, tree_deg, t0_dt, center_lat, t_g, qv_g, p_g, fci,
+            stride=int(o_cfg.get("fci_wv_stride", o_cfg.get("goes_abi_stride", 5))),
+            window_screen_k=float(o_cfg.get("fci_wv_window_screen_k", 8.0)),
+        )
+    return None
+
+
 def run_phase_da(
     *,
     routing: Dict[str, Any],
@@ -996,6 +1091,8 @@ def run_phase_da(
     # the WV proxy's and lightning term's levels (woof_rda.levels): upstream's indices unless the recipe asks for
     # pressure layers, which read the window-end background's pressure
     col_levels = rda_levels.column_levels(o_cfg, h_end)
+    sat_terms = rda_levels.satellite_terms(o_cfg)
+    fci = rda_levels.fci_proxy(o_cfg, col_levels, h_end) if sat_terms["wv"] == "mtg_fci" else None
     geom = MpasGpuGeometry.from_mpas_nc(routing["init_nc"])
     tree_deg = build_mpas_kdtree(geom)
 
@@ -1116,14 +1213,8 @@ def run_phase_da(
         )
         xform1.block_scale_rel = tuple(float(x) for x in s1_cfg["block_scale_rel"])
         t0_g, qv0, p0_g = _bg_thermo(xform1.base.bg_pad)
-        abi_obs = (
-            _load_goes_abi_closest(
-                aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"]),
-                k_ranges=col_levels["wv"],
-            )
-            if bool(o_cfg.get("goes_abi_clear_wv", True))
-            else None
-        )
+        abi_obs = _load_clear_wv(sat_terms, aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g,
+                                 o_cfg, col_levels, fci)
         obs_s1 = {
             int(round(m * 60.0 / dt_s)): {
                 "z": None,
@@ -1219,19 +1310,17 @@ def run_phase_da(
     if not use_mo_surface and len(bs2) >= 13:
         bs2[12] = 0.0
     xform2.block_scale_rel = tuple(bs2)
-    if abi_obs is None and bool(o_cfg.get("goes_abi_clear_wv", True)):
+    if abi_obs is None and sat_terms["wv"] is not None:
         t0_g, qv0, p0_g = _bg_thermo(xform2.base.bg_pad)
-        abi_obs = _load_goes_abi_closest(
-            aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"]),
-            k_ranges=col_levels["wv"],
-        )
+        abi_obs = _load_clear_wv(sat_terms, aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g,
+                                 o_cfg, col_levels, fci)
 
     obs_s2 = {
         int(round(m * 60.0 / dt_s)): {
             "z": z_slots[i],
             "vr": vr_slots[i],
             "rh": rh_slots[i],
-            "glm": aux["glm_slots"][i] if bool(o_cfg.get("goes_glm_lightning", True)) else None,
+            "glm": aux["glm_slots"][i] if sat_terms["lightning"] is not None else None,
             "sfc": aux["sfc_slots"][i],
             "upper": aux["vad_s2"] if (m == win_min and bool(o_cfg.get("vad_wind_profiles", True))) else None,
             "abi": abi_obs if m == win_min else None,
@@ -1341,6 +1430,8 @@ def run_phase_da(
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
         "column_levels": rda_levels.as_receipt(col_levels),
+        **({"satellites": {**sat_terms, **({"fci_wv_proxy": fci} if fci else {})}}
+           if "mtg" in f"{sat_terms['wv']}{sat_terms['lightning']}" else {}),
         "gpu_id": int(gpu_id),
         "warm_start": bool(warm_start),
         "dt_s": dt_s,
@@ -1630,6 +1721,7 @@ def _run_full_cycle_locked(
         "inner_vs_forecast_physics_note": da_rec["inner_vs_forecast_physics_note"],
         "hourly_synoptic_anchor": anchor_info,
         "column_levels": da_rec.get("column_levels"),
+        **({"satellites": da_rec["satellites"]} if da_rec.get("satellites") else {}),
         "mrms_files_opened": list(da_rec.get("mrms_files_opened", [])),
         "Jo_mrms_z": 0.0,
         "include_raob": False,

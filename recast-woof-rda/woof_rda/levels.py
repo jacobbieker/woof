@@ -10,6 +10,11 @@ On the CONUS case (README, 2025-03-15 18Z) those levels lie, by domain median, i
 high plateau, another vertical grid) the same indices sit at other pressures, so a recipe may ask for the layers by
 pressure instead: ``observations.column_levels: pressure`` picks the levels whose domain-median pressure lies in each
 layer.  Without the key (upstream's recipes) the indices are upstream's, word for word.
+
+Outside the Americas the two terms read Meteosat Third Generation instead of GOES (plan item R5,
+:mod:`woof_rda.obs.mtg`): ``observations.mtg_li_lightning`` and ``observations.mtg_fci_clear_wv``, each refused
+alongside its GOES key.  FCI has two water-vapour channels (6.3 and 7.3 um) where ABI has three, so the proxy runs on
+two layers; ``observations.fci_wv_proxy`` may set their ``a`` and layers (``woof rda build-mtg fit-wv`` fits both).
 """
 from __future__ import annotations
 
@@ -79,6 +84,48 @@ def column_levels(o_cfg: Mapping[str, Any], bg_nc: Path) -> Dict[str, Any]:
     wv = tuple(layer_levels(p, bot, top) for bot, top in WV_LAYERS_HPA)
     glm = layer_levels(p, *GLM_LAYER_HPA)
     return {"mode": "pressure", "wv": wv, "glm": glm}
+
+
+#: The FCI proxy's defaults: ABI's 6.2 and 7.3 um coefficients and layers (FCI 6.3 and 7.3 um sit close to them).
+FCI_WV_A: Tuple[float, float] = (9.0, 11.5)
+FCI_WV_LAYERS_HPA: Tuple[Tuple[float, float], Tuple[float, float]] = (WV_LAYERS_HPA[0], WV_LAYERS_HPA[2])
+
+
+def satellite_terms(o_cfg: Mapping[str, Any]) -> Dict[str, Any]:
+    """Which instrument feeds the water-vapour and lightning terms: ``goes_abi`` / ``mtg_fci`` and ``goes_glm`` /
+    ``mtg_li`` (``None`` when off).  GOES keys default on (upstream's recipes), MTG keys off; both on is refused."""
+    o = o_cfg or {}
+    out: Dict[str, Any] = {}
+    for term, goes_key, goes_name, mtg_key, mtg_name in (
+            ("wv", "goes_abi_clear_wv", "goes_abi", "mtg_fci_clear_wv", "mtg_fci"),
+            ("lightning", "goes_glm_lightning", "goes_glm", "mtg_li_lightning", "mtg_li")):
+        goes, mtg = bool(o.get(goes_key, True)), bool(o.get(mtg_key, False))
+        if goes and mtg:
+            raise RefusedInputError(f"observations.{mtg_key} needs observations.{goes_key}: false (one instrument "
+                                    f"per term)")
+        out[term] = mtg_name if mtg else (goes_name if goes else None)
+    return out
+
+
+def fci_proxy(o_cfg: Mapping[str, Any], levels: Mapping[str, Any], bg_nc: Path) -> Dict[str, Any]:
+    """The FCI proxy's ``a`` and [k0, k1) for WV 6.3 and 7.3 um.  Without ``fci_wv_proxy.layers_hpa`` the layers
+    are the run's 6.2 and 7.3 um ABI layers (``levels``); with it, they are picked by pressure on ``bg_nc``."""
+    spec = dict((o_cfg or {}).get("fci_wv_proxy") or {})
+    a = tuple(float(x) for x in spec.get("a", FCI_WV_A))
+    if len(a) != 2 or not all(0.0 < x < 40.0 for x in a):
+        raise RefusedInputError(f"INVALID observations.fci_wv_proxy.a {spec.get('a')!r}: two values in (0, 40)")
+    layers = spec.get("layers_hpa")
+    if layers is None:
+        ks = (tuple(levels["wv"][0]), tuple(levels["wv"][2]))
+        hpa = [list(x) for x in FCI_WV_LAYERS_HPA] if levels["mode"] == "pressure" else None
+    else:
+        if len(layers) != 2 or any(len(x) != 2 or not float(x[0]) > float(x[1]) for x in layers):
+            raise RefusedInputError(f"INVALID observations.fci_wv_proxy.layers_hpa {layers!r}: two [bottom, top] "
+                                    "pairs with bottom > top")
+        p = median_pressure_hpa(bg_nc)
+        ks = tuple(layer_levels(p, float(b), float(t)) for b, t in layers)
+        hpa = [[float(b), float(t)] for b, t in layers]
+    return {"a": list(a), "k_ranges": [list(k) for k in ks], "layers_hpa": hpa}
 
 
 def as_receipt(levels: Mapping[str, Any]) -> Dict[str, Any]:

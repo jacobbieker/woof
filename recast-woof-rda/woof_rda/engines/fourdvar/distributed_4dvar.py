@@ -5098,6 +5098,11 @@ def run_distributed_phase_da(
         raise _Refused("observations.column_levels: pressure runs on one card (the multi-card 4dvar analysis keeps "
                        "upstream's level indices)")
 
+    if "mtg" in "".join(str(v) for v in rda_levels.satellite_terms(cfg.get("observations") or {}).values()):
+        # fork (plan item R5): the multi-card driver loads GOES files only
+        raise _Refused("observations.mtg_li_lightning / mtg_fci_clear_wv run on one card (the multi-card 4dvar "
+                       "analysis reads GOES files only)")
+
     run_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
     part_info = partition_mpas_mesh_for_da(routing["grid_nc"], routing["init_nc"], n_ranks, ring_depth=3)

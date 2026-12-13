@@ -551,6 +551,9 @@ class GoesAbiClearWvObs:
     n_obs: int
     #: [k0, k1) of the three bands (woof_rda.levels; upstream's indices unless the recipe asks for pressure layers)
     k_ranges: Tuple[Tuple[int, int], ...] = ((30, 38), (22, 30), (15, 22))
+    #: the proxy's ``a`` per band, and a band left out (``tb_c0x`` None): fork (plan item R5), for MTG FCI's two
+    #: water-vapour channels in the 6.2 and 7.3 um slots; ABI keeps upstream's coefficients and all three bands
+    coeffs: Tuple[float, float, float] = (9.0, 10.5, 11.5)
 
 
 def load_goes_abi_clear_wv(
@@ -749,11 +752,14 @@ def eval_all7_extra_obs_and_cotangent(
         qvs = compute_qvs_gpu(temp, p)
         rh = cp.clip(qv / qvs, np.float32(0.02), np.float32(1.2))
         (k08, k09, k10) = abi_wv.k_ranges
+        (a08, a09, a10) = abi_wv.coeffs
         for k0, k1, a_c, bias_c, tb_obs in (
-            (k08[0], k08[1], np.float32(9.0), np.float32(abi_wv.bias_c08), abi_wv.tb_c08),
-            (k09[0], k09[1], np.float32(10.5), np.float32(abi_wv.bias_c09), abi_wv.tb_c09),
-            (k10[0], k10[1], np.float32(11.5), np.float32(abi_wv.bias_c10), abi_wv.tb_c10),
+            (k08[0], k08[1], np.float32(a08), np.float32(abi_wv.bias_c08), abi_wv.tb_c08),
+            (k09[0], k09[1], np.float32(a09), np.float32(abi_wv.bias_c09), abi_wv.tb_c09),
+            (k10[0], k10[1], np.float32(a10), np.float32(abi_wv.bias_c10), abi_wv.tb_c10),
         ):
+            if tb_obs is None:
+                continue
             nk = float(k1 - k0)
             rh_sub = rh[k0:k1, ci]
             tb_mod = cp.mean(temp[k0:k1, ci] - a_c * cp.log(rh_sub), axis=0) + bias_c
