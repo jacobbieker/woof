@@ -38,6 +38,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -67,6 +68,10 @@ _SECRET_WORDS = (r"token|secret|passw(?:or)?d|passwd|credential|api[_-]?key|"
 SECRET_KEY = re.compile(rf"(?i)(?:{_SECRET_WORDS})|(?:^|[^a-z0-9])key(?:$|[^a-z0-9])")
 #: Values that are secrets whatever their key.
 _SECRET_VALUES = (
+    # ``name=value`` / ``name: value`` with a secret-looking name, anywhere in a string: presigned
+    # URL queries, inline tables, comments, option strings.
+    (re.compile(rf"(?i)(\b[\w.\-]*(?:{_SECRET_WORDS})[\w.\-]*\s*[=:]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s&;,\"'}}\]]+)"),
+     r"\1" + REDACTED),
     (re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/\s:@]+(?::[^/\s@]*)?@"), r"\1" + REDACTED + "@"),
     (re.compile(r"\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b"), REDACTED),
     (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]{8,}"), "Bearer " + REDACTED),
@@ -92,9 +97,15 @@ def redact_text(text: str) -> str:
 
     lines = []
     secret_table = False
+    closing: str | None = None  # the end of a multi-line secret value being skipped
     for line in text.splitlines(keepends=True):
         body = line.rstrip("\r\n")
         ending = line[len(body):]
+        if closing is not None:
+            if closing in body:
+                closing = None
+            lines.append(REDACTED + ending)
+            continue
         header = re.match(r"^\s*\[+\s*([^\]]*?)\s*\]+\s*(?:#.*)?$", body)
         if header:
             # every key of a [credentials]-style table is secret
@@ -103,7 +114,13 @@ def redact_text(text: str) -> str:
             match = _SECRET_LINE.match(body)
             if match and (secret_table or SECRET_KEY.search(match.group("key"))) \
                     and match.group("value").strip():
+                value = match.group("value").strip()
                 body = f'{match.group("head")}"{REDACTED}"{match.group("tail")}'
+                for opener in ('"""', "'''"):
+                    if value.startswith(opener) and value.count(opener) == 1:
+                        closing = opener
+                if value.startswith("[") and value.count("[") > value.count("]"):
+                    closing = "]"
         for pattern, replacement in _SECRET_VALUES:
             body = pattern.sub(replacement, body)
         lines.append(body + ending)
@@ -128,6 +145,8 @@ def redact(value: Any, key: str | None = None) -> Any:
         for pattern, replacement in _SECRET_VALUES:
             value = pattern.sub(replacement, value)
         return value
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)  # JSON has no NaN/Infinity, and the Rust writer's parser refuses them
     if isinstance(value, (bool, int, float)) or value is None:
         return value
     if isinstance(value, Path):
@@ -186,7 +205,7 @@ def digest(document: Mapping[str, Any]) -> str:
 
 def pointer(document: Mapping[str, Any] | None) -> str:
     """The suffix the Icechunk commit message carries."""
-    if not document:
+    if not document or not document.get("digest"):
         return ""
     return f" [{ATTR} sha256:{document['digest'][:12]}]"
 
@@ -384,7 +403,9 @@ def merged_attrs(existing: Mapping[str, Any], document: Mapping[str, Any]) -> di
     """The root attributes to set so the store records ``document``;
     empty when it already does (same digest).  A differing stored document
     is appended to :data:`ATTR_HISTORY`, never overwritten.  The Rust
-    history writer (tools/rw_icechunk) applies the same rule."""
+    history writer (tools/rw_icechunk) applies the same rule.  The digest
+    covers the command line too, so a restart with other flags is recorded;
+    one with the identical command line and config adds nothing."""
 
     if existing.get(ATTR_DIGEST) == document["digest"]:
         return {}
@@ -421,6 +442,9 @@ def activate(document: Mapping[str, Any] | None) -> None:
 
     global _active, _factory
     _active = None if document is None else dict(document)
+    if _active is not None and not _active.get("digest"):
+        _active["digest"] = digest(_active)
+        _active.setdefault("schema", SCHEMA)
     _factory = None
 
 
@@ -453,14 +477,32 @@ def active() -> dict[str, Any] | None:
 
 def stamp_session(session, document: Mapping[str, Any] | None = None) -> bool:
     """Write ``document`` (default: the active one) into the root group of
-    an Icechunk writable session."""
+    an Icechunk writable session.  A failure is reported, never raised: the
+    data commit must not be lost to its metadata."""
 
     document = document or _active
     if not document:
         return False
-    import zarr
-    root = zarr.open_group(session.store, mode="a")
-    return stamp_attrs(root.attrs, document)
+    try:
+        import zarr
+        root = zarr.open_group(session.store, mode="a")
+        return stamp_attrs(root.attrs, document)
+    except Exception as error:
+        print(f"[run-config] not recorded in the store: {type(error).__name__}: {error}",
+              file=sys.stderr, flush=True)
+        return False
+
+
+def for_scope(arguments, *, engine: str) -> dict[str, Any] | None:
+    """The document the history writer of a command scope sends, or ``None``
+    when it cannot be built: a run is never stopped by its receipt."""
+
+    try:
+        return active() or collect(arguments, engine=engine)
+    except Exception as error:
+        print(f"[run-config] not recorded in the store: {type(error).__name__}: {error}",
+              file=sys.stderr, flush=True)
+        return None
 
 
 # --------------------------------------------------------------------------

@@ -542,7 +542,7 @@ def command_scope(arguments, *, engine="woof"):
         return
     from woof.io import run_config
     with HistoryOutputs(root, rows, store, engine=engine, policy=export_policy(arguments),
-                        run_config=run_config.active() or run_config.collect(arguments, engine=engine)) as scope:
+                        run_config=run_config.for_scope(arguments, engine=engine)) as scope:
         os.environ["WOOF_OUTPUT_SCOPE_ROOT"] = str(root)
         try:
             yield scope

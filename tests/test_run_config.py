@@ -79,6 +79,37 @@ def test_redact_text_lines_tables_and_namelists():
     assert "# comment" in out
 
 
+def test_redact_urls_inline_tables_multiline_and_nonfinite():
+    out = rc.redact({"u": "https://h/x?X-Amz-Signature=abcdef123456&X-Amz-Credential=zzz&keep=1",
+                     "opts": "secret_access_key=s3cr3t-value,region=eu", "inf": float("inf"),
+                     "nan": float("nan")})
+    assert "abcdef123456" not in out["u"] and "keep=1" in out["u"]
+    assert "s3cr3t-value" not in out["opts"] and "region=eu" in out["opts"]
+    assert out["inf"] == "inf" and out["nan"] == "nan"
+    json.dumps(out, allow_nan=False)
+    text = ('creds = { password = "s3cr3t-value", user = "u" }\n# token = hunter2\n'
+            'api_token = [\n  "s3cr3t-value",\n  "hunter2",\n]\nafter = 1\n'
+            'password = """\ns3cr3t-value\nhunter2\n"""\nlast = 2\n')
+    redacted = rc.redact_text(text)
+    assert "s3cr3t-value" not in redacted and "hunter2" not in redacted
+    assert "after = 1" in redacted and "last = 2" in redacted and 'user = "u"' in redacted
+
+
+def test_a_failing_collection_never_stops_the_scope(tmp_path, monkeypatch):
+    monkeypatch.setattr(rc, "collect", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    rc.activate(None)
+    assert rc.for_scope(Namespace(command="run"), engine="woof") is None
+
+
+def test_activating_a_document_without_a_digest_completes_it():
+    rc.activate({"schema": rc.SCHEMA, "x": 1})
+    try:
+        assert rc.active()["digest"] and rc.pointer(rc.active())
+    finally:
+        rc.activate(None)
+    assert rc.pointer({"x": 1}) == ""
+
+
 def test_redact_argv_and_env():
     argv = ["run", "--api-key", "s3cr3t-value", "--token=hunter2", "--output-format", "icechunk"]
     out = rc.redact_argv(argv)
