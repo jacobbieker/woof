@@ -11,8 +11,8 @@ CONUS run, keep upstream's guard, refusal text and word guard unchanged.
 
 A profile carries:
 
-* its box (``lat_bounds_deg``, ``lon_bounds_deg``): the run's centre and the four corners of ``--bounds`` must lie
-  inside it;
+* its box (``lat_bounds_deg``, ``lon_bounds_deg``, longitudes -180..180 with low < high, so a box cannot cross
+  the dateline): the run's centre and the four corners of ``--bounds`` must lie inside it (when they are given);
 * its radar network: ``nexrad`` (the 144 lower-48 WSR-88D sites of ``woof_rda.obs.nexrad_sites``) or none.
   Outside the United States RDA runs without radar (user decision 2026-12-10), so no other network exists yet;
 * the engines that may run there: the fast engine assimilates radar first and stays on NEXRAD regions;
@@ -137,25 +137,44 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
     network = doc["radar_network"]
     if network is not None and network not in RADAR_NETWORKS:
         raise RefusedInputError(f"INVALID REGION radar_network {network!r}: expected one of {list(RADAR_NETWORKS)} or null")
+    if not isinstance(doc["engines"], (list, tuple)):
+        raise RefusedInputError(f"INVALID REGION engines {doc['engines']!r}: expected a list")
     engines = tuple(str(e) for e in doc["engines"])
     if not engines or any(e not in ENGINES for e in engines):
         raise RefusedInputError(f"INVALID REGION engines {list(engines)}: expected a subset of {list(ENGINES)}")
     if "fast" in engines and network is None:
         raise RefusedInputError("INVALID REGION: the fast engine assimilates radar first; a region without a radar "
                                 "network runs the 4dvar engine only")
-    min_radars = int(doc["min_covering_radars"])
+    if "fast" in engines:
+        # the fast engine guards its domain with its own recipe's start_analysis.domain_guard (CONUS)
+        raise RefusedInputError("INVALID REGION: the fast engine runs on the built-in conus region only")
+    try:
+        min_radars = int(doc["min_covering_radars"])
+        max_range = float(doc["radar_max_range_km"])
+    except (TypeError, ValueError) as exc:
+        raise RefusedInputError(f"INVALID REGION radar numbers: {exc}") from exc
+    if min_radars < 0 or not (max_range >= 0.0):
+        raise RefusedInputError("INVALID REGION: min_covering_radars and radar_max_range_km must be >= 0")
     if network is None and min_radars != 0:
         raise RefusedInputError("INVALID REGION: min_covering_radars must be 0 without a radar network")
-    words = tuple(str(w) for w in doc.get("public_forbidden", ()) or ())
+    raw_words = doc.get("public_forbidden", ()) or ()
+    if not isinstance(raw_words, (list, tuple)):
+        raise RefusedInputError(f"INVALID REGION public_forbidden {raw_words!r}: expected a list of patterns")
+    words = tuple(str(w) for w in raw_words)
     for w in words:
-        re.compile(w)
+        try:
+            re.compile(w)
+        except re.error as exc:
+            raise RefusedInputError(f"INVALID REGION public_forbidden pattern {w!r}: {exc}") from exc
+    if not name.strip():
+        raise RefusedInputError("INVALID REGION: name must be a non-empty string")
     return RegionProfile(
         name=name,
         lat_bounds_deg=_pair(doc["lat_bounds_deg"], "lat_bounds_deg", -90.0, 90.0),
         lon_bounds_deg=_pair(doc["lon_bounds_deg"], "lon_bounds_deg", -180.0, 180.0),
         radar_network=network,
         min_covering_radars=min_radars,
-        radar_max_range_km=float(doc["radar_max_range_km"]),
+        radar_max_range_km=max_range,
         refusal_reason=str(doc["refusal_reason"]),
         engines=engines,
         public_forbidden=_NON_US_SOURCES + words,
@@ -221,6 +240,17 @@ def forbidden_public_patterns(profile: RegionProfile) -> Tuple["re.Pattern[str]"
     from .engines.fast.cycle_driver import FORBIDDEN_PUBLIC_PATTERNS
 
     return FORBIDDEN_PUBLIC_PATTERNS + tuple(re.compile(w, re.IGNORECASE) for w in profile.public_forbidden)
+
+
+def scrub_failure_reason(reason: str, profile: RegionProfile) -> str:
+    """A failure reason for public status.json: upstream's scrub (sanitize_public_failure_reason) runs in the status
+    writer; outside CONUS the region's words are blanked first."""
+    if profile.name == "conus":
+        return reason
+    out = reason
+    for pat in forbidden_public_patterns(profile):
+        out = pat.sub("[internal]", out)
+    return out
 
 
 def check_public_words(payload_text: str, context: str, profile: RegionProfile) -> None:

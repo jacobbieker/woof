@@ -278,7 +278,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             physics_mode=args.physics_mode,
         )
     except Exception as exc:
-        _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__)
+        _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)
         raise
     if not args.skip_forecast:
         _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {},
@@ -371,12 +371,14 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
                           measured_cycle_s=receipt.get("total_wall_s"))
 
 
-def _fourdvar_failed(out_dir: Path, t0_dt: dt.datetime, reason: str) -> None:
+def _fourdvar_failed(out_dir: Path, t0_dt: dt.datetime, reason: str,
+                     region: regions.RegionProfile = regions.CONUS) -> None:
     from .engines.fast import cycle_driver as fd
 
     try:
-        fd.write_status_files(out_dir, f"c_{t0_dt:%Y%m%dT%H%MZ}", t0_dt, "failed", {}, {}, "National hourly analysis",
-                              done=False, failure_reason=reason)
+        fd.write_status_files(out_dir, f"c_{t0_dt:%Y%m%dT%H%MZ}", t0_dt, "failed", {}, {},
+                              "National hourly analysis" if region.name == "conus" else "Hourly analysis",
+                              done=False, failure_reason=regions.scrub_failure_reason(reason, region))
     except Exception:  # the failure itself is what the caller reports
         pass
 

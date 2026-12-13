@@ -56,7 +56,15 @@ def test_resolve():
                        ({"lat_bounds_deg": [10, -10]}, "increasing"),
                        ({"radar_network": "opera"}, "radar_network"),
                        ({"name": "conus"}, "built-in"),
-                       ({"colour": "red"}, "unknown keys")):
+                       ({"colour": "red"}, "unknown keys"),
+                       ({"radar_network": "nexrad", "min_covering_radars": 1, "engines": ["4dvar", "fast"]},
+                        "built-in conus region only"),
+                       ({"engines": "4dvar"}, "expected a list"),
+                       ({"min_covering_radars": "two"}, "radar numbers"),
+                       ({"radar_max_range_km": float("nan")}, ">= 0"),
+                       ({"public_forbidden": "SENAMHI"}, "list of patterns"),
+                       ({"public_forbidden": ["("]}, "pattern"),
+                       ({"name": " "}, "non-empty")):
         with pytest.raises(RefusedInputError, match=match):
             regions.from_mapping({**doc, **bad})
 
@@ -83,6 +91,12 @@ def test_a_nexrad_region_without_cover_is_missing_data():
            "engines": ["4dvar"]}
     with pytest.raises(MissingDataError, match="NO RADAR IN RANGE"):
         regions.assert_domain_and_radars(15.0, -90.0, (-92.0, -88.0, 14.0, 16.0), regions.from_mapping(doc))
+
+
+def test_failure_reasons_outside_conus():
+    eu = regions.BUILTIN["europe"]
+    assert regions.scrub_failure_reason("IFS init missing", regions.CONUS) == "IFS init missing"
+    assert regions.scrub_failure_reason("IFS init missing", eu) == "[internal] init missing"
 
 
 def test_public_words():
@@ -117,6 +131,11 @@ def test_the_cli_guards_the_recipes_region(tmp_path, monkeypatch, capsys):
         assert "outside lower-48 CONUS" in capsys.readouterr().err
         assert cli.main([*args, "--config", str(eu), "--center=35.8,-88.5", "--bounds=-94.12,-82.88,32.10,39.50"]) == 3
         assert "outside region europe" in capsys.readouterr().err
+        # a failed cycle outside CONUS: the public status is the region's, with its words blanked
+        with mock.patch.object(runner, "run_full_cycle", side_effect=RuntimeError("ECMWF IFS start missing")):
+            assert cli.main([*args, "--config", str(eu), "--center=52.0,5.0", "--bounds=3,7,50,54"]) == 1
+        status = (tmp_path / "o" / "status.json").read_text(encoding="utf-8")
+        assert "ECMWF" not in status and "IFS" not in status and "National" not in status
     fast_eu = _recipe(tmp_path, "europe", "fast_2026-12-07.yaml")
     assert cli.main(["run", "--engine", "fast", "--config", str(fast_eu), "--out-dir", "o"]) == 3
     assert "DOES NOT ADMIT --engine fast" in capsys.readouterr().err
