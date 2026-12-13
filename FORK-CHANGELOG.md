@@ -8,10 +8,11 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - `woof var --tier auto` picks the oracle tier on Metal too (it kept the reference tier there because the
-  oracle tier's one-thread soft-binary64 dot was slower than NumPy). With the serial sum on the host (#1181), the
-  GR-V3 radiance + VarBC case's minimisation on an M4 takes 3.0 s on the oracle tier against 6.1 s on the
-  reference tier, with the same words (`tests/test_var_tier_auto.py` now asserts the pick on Metal as on CUDA).
-  4D-Var, the host backend and no device keep the reference tier.
+  oracle tier's one-thread soft-binary64 dot was slower than NumPy; this supersedes that part of the
+  `--tier auto` entry below). With the serial sum on the host (#1181), the GR-V3 radiance + VarBC case's
+  minimisation on an M4 takes 3.0-4.1 s on the oracle tier against 6.1 s on the reference tier, with the same
+  words (`tests/test_var_tier_auto.py` now asserts the pick on Metal as on CUDA). 4D-Var, a hybrid or 4DEnVar
+  run on Metal (not measured there), the host backend and no device keep the reference tier.
 
 - `woof var` oracle tier: WRFDA's serial dot product (`wrfda-serial`) forms its products on the device and adds
   them on the host in index order (`np.add.accumulate` into a reused page-locked buffer) instead of with one

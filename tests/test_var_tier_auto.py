@@ -54,6 +54,8 @@ def test_auto_on_metal_is_oracle():
     tier, why = resolve_tier("auto", backend="mlx")
     assert tier == "oracle" and "Metal" in why
     assert resolve_tier("auto", var4d=True, backend="mlx")[0] == "reference"
+    tier, why = resolve_tier("auto", backend="mlx", ensemble=True)
+    assert tier == "reference" and "ensemble" in why
 
 
 def test_auto_with_4dvar_is_reference():
