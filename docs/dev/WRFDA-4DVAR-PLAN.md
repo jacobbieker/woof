@@ -641,11 +641,23 @@ the two 4DEnVar runs' minimiser logs are the same words.
 - Gate: the CLI's L0 and L1 WRFDA lanes (`tests/test_var_4dvar_cli.py`,
   `test_cli_l0_against_wrfda`, `test_cli_l1_against_wrfda`; lanes (4.8.1,
   wrf_481) and (4.7.1, wrf_471)) accept `WOOF_TEST_VAR4D_BACKEND=mlx` and
-  check that the door reran on the host. The tolerances are CUDA's. Mac run
-  (M3 Max, data copied from pb's `run/{l0,l0-481,l1dx2,l1dx2-481}`): see
-  the receipt below. Known failure on main, not chased here: the host
-  backend's L0 final J at 4.7.1 (35948 against 35871, bound 35.9) is open
-  item A0-J0gap.
+  check that the door reran on the host. The tolerances are CUDA's. Mac
+  run (M3 Max, 8 host threads, data copied from pb's
+  `run/{l0,l0-481,l1dx2,l1dx2-481}`, 2026-12-11/13): all four lanes pass,
+  woof against WRFDA as follows.
+
+  | lane | J0 | final J | CG lines | increments |
+  |---|---|---|---|---|
+  | L0, 4.8.1 | 57262.33 / 57214.72 | 35855.71 / 35848.65 | 42 / 35 | U, V, T, MU, PH corr >= 0.9970; QVAPOR 0.953 |
+  | L0, 4.7.1 | 57260.56 / 57252.46 | 35816.08 / 35871.25 | 41 / 36 | U, V, T, MU, PH corr >= 0.9971; QVAPOR 0.957 |
+  | L1 loop 1, 4.8.1 | 60449.86 / 60436.54 | 35715.10 / 35679.43 | 36 / 36 | corr >= 0.9996 |
+  | L1 loop 2, 4.8.1 | 43956.49 / 43995.66 | 39084.20 / 39095.28 | 36 / 36 | |
+  | L1 loop 1, 4.7.1 | 60429.27 / 60415.39 | 35705.87 / 35678.27 | 36 / 36 | corr >= 0.9998 |
+  | L1 loop 2, 4.7.1 | 43963.57 / 43973.14 | 39084.57 / 39078.59 | 36 / 36 | |
+
+  Each L0 lane takes about 4 h 15 min, and each L1 lane 1 to 1.75 h.
+  The earlier host-backend L0 failure at 4.7.1 (final J 35948 against
+  35871, item A0-J0gap) did not recur here.
 - Mac timings for L0 (90x60x41, 60 steps of 360 s, strict numerics, 12
   host threads): the forecast with its trajectory takes 70 s on the host.
   One TL or AD sweep of the window takes about 150 s, so a 40-iteration
