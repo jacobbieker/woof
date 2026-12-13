@@ -31,6 +31,8 @@ class EnsembleRequest:
     sounding_points: tuple = ()
     cyclone_products: dict | None = None
     comparison: dict | str | None = None
+    #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
+    adaptive: dict | None = None
 
     def __post_init__(self):
         if self.hydro is not None:
@@ -187,6 +189,10 @@ class EnsembleRequest:
             from woof.ensemble.admission import _integer
             object.__setattr__(self, "max_ordinary_members_per_device", _integer(
                 self.max_ordinary_members_per_device, "max_ordinary_members_per_device", positive=True))
+        if self.adaptive is not None:
+            from woof.ensemble import adaptive
+            object.__setattr__(self, "adaptive", adaptive.validate(self.adaptive, members=members))
+            adaptive.refuse_request(self)
 
     @classmethod
     def from_mapping(cls, value):
@@ -257,4 +263,6 @@ class EnsembleRequest:
                      "surface": dict(item["surface"]), **({"wind": item["wind"]} if item.get("wind") else {})} for item in self.member_variants]}),
                 **({"family_weights": dict(self.family_weights)} if self.family_weights else {}),
                 **({"provenance": list(self.provenance)} if self.provenance else {}),
-                **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {})}
+                **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {}),
+                **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
+                    for key, value in self.adaptive.items()}})}
