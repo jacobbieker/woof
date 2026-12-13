@@ -1,14 +1,14 @@
 {
-  "build_recipe": "10d6e178d96648e35b826217cc001a1f598232bf6ceabd9ce07074a1f65e2031.build-recipe.md",
-  "build_recipe_sha256": "97a75ad6b3e12d00a48d952bbf322e52fa7ec92ca1accf8502e68b148e860b71",
-  "config_sha256": "10d6e178d96648e35b826217cc001a1f598232bf6ceabd9ce07074a1f65e2031",
+  "build_recipe": "339fbd9c085d243bc33d9994b2c4e8c3de5b17f6870259c7ae2bb66f826e0fe4.build-recipe.md",
+  "build_recipe_sha256": "e80135e5cdf62b9e82cb5a6e1517453422b93941c4c853828d04aa4568590e4a",
+  "config_sha256": "339fbd9c085d243bc33d9994b2c4e8c3de5b17f6870259c7ae2bb66f826e0fe4",
   "namelist_sha256": {
     "namelist.input": "89a6511550a1a6952bf7fc812f7ab0d5c827fd9589d9209f4d814eb38df552f7",
     "namelist.wps": "98ca11f2d870b1a4bdb4574f9c0fcf3cca1f9fe2c3304592199378a850aa1dd0"
   },
   "namelists": {
-    "namelist.input": "10d6e178d96648e35b826217cc001a1f598232bf6ceabd9ce07074a1f65e2031.namelist.input",
-    "namelist.wps": "10d6e178d96648e35b826217cc001a1f598232bf6ceabd9ce07074a1f65e2031.namelist.wps"
+    "namelist.input": "339fbd9c085d243bc33d9994b2c4e8c3de5b17f6870259c7ae2bb66f826e0fe4.namelist.input",
+    "namelist.wps": "339fbd9c085d243bc33d9994b2c4e8c3de5b17f6870259c7ae2bb66f826e0fe4.namelist.wps"
   },
   "reference_wrfout_sha256": {
     "wrfout_d01_1974-04-03_12_00_00": "eacbc0de595016c8712fe1d3070c0679d65a8b55dc16d5fa11e8a13b6cb45cf3",
@@ -55,5 +55,7 @@
   },
   "namelist_normalization": {
     "namelist.wps": "Personal geography-root locator replaced by /reference/; all other bytes unchanged."
-  }
+  },
+  "build_recipe_original_sha256": "54037e0664e96f210d976e27467c435a6da2c0c478d11a68fbf1bb92bfd0c3d4",
+  "build_recipe_normalization": "The build host's name replaced by a neutral label in two places; all other bytes unchanged."
 }

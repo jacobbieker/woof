@@ -279,8 +279,10 @@ def test_a_grid_coarser_than_600_m_never_reaches_the_soil_fetch(monkeypatch):
     monkeypatch.setattr(production, "fetch_soilgrids", no_soil)
     monkeypatch.setattr(production, "_fetch_and_bind", no_soil)
     terrain_only = object()
+    # _apply_terrain_only returns (fields, detail) since the terrain-source
+    # selection (c6c87519a) made _apply attach a record to the detail.
     monkeypatch.setattr(production, "_apply_terrain_only",
-                        lambda *a, **k: terrain_only)
+                        lambda *a, **k: (terrain_only, {}))
     assert production.default_static_highres([3000.0]) is None
     config = production.default_static_highres([3000.0, 1000.0])
     one_km = grid(1000.0)
@@ -288,4 +290,4 @@ def test_a_grid_coarser_than_600_m_never_reaches_the_soil_fetch(monkeypatch):
     assert production._apply(
         {}, one_km, config=production.grid_highres_config(config, one_km),
         case_date=date(2026, 11, 29), landuse_attrs={},
-        urlopen=None) is terrain_only
+        urlopen=None)[0] is terrain_only

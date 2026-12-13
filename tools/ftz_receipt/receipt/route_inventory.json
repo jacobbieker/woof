@@ -9,9 +9,9 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 969,
+  "site_count": 971,
   "site_count_by_kind": {
-    "cupy.ElementwiseKernel": 61,
+    "cupy.ElementwiseKernel": 63,
     "cupy.RawKernel": 161,
     "cupy.RawModule": 472,
     "cupy.ReductionKernel": 24,
@@ -25,7 +25,7 @@
       "cupy.cuda.compiler.compile_using_nvrtc": 26
     },
     "package": {
-      "cupy.ElementwiseKernel": 48,
+      "cupy.ElementwiseKernel": 50,
       "cupy.RawKernel": 57,
       "cupy.RawModule": 226,
       "cupy.ReductionKernel": 11,
@@ -1326,7 +1326,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fourdvar/distributed_4dvar.py",
-      "line": 282,
+      "line": 287,
       "column": 24,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -3166,7 +3166,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 456,
+      "line": 477,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3182,7 +3182,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 476,
+      "line": 497,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3198,7 +3198,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 521,
+      "line": 542,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -4104,7 +4104,7 @@
     },
     {
       "file": "tests/test_mynn_sfclay_gsl_wrf39.py",
-      "line": 265,
+      "line": 268,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -9108,7 +9108,7 @@
     },
     {
       "file": "woof/backend/facade/__init__.py",
-      "line": 492,
+      "line": 494,
       "column": 25,
       "surface": "package",
       "constructor": "RawModule",
@@ -9172,7 +9172,7 @@
     },
     {
       "file": "woof/backend/facade/_ops.py",
-      "line": 358,
+      "line": 361,
       "column": 38,
       "surface": "package",
       "constructor": "ElementwiseKernel",
@@ -9185,6 +9185,38 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "k = _SUBNORMAL_KERNELS[key] = ElementwiseKernel("
+    },
+    {
+      "file": "woof/backend/facade/_ops.py",
+      "line": 508,
+      "column": 32,
+      "surface": "package",
+      "constructor": "ElementwiseKernel",
+      "constructor_kind": "cupy.ElementwiseKernel",
+      "enclosing": "_f64_astype",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = _F64_KERNELS[key] = ElementwiseKernel(f\"{pair[0].name} a\", f\"{pair[1].name} out\", f\"out = {cast}\","
+    },
+    {
+      "file": "woof/backend/facade/_ops.py",
+      "line": 541,
+      "column": 32,
+      "surface": "package",
+      "constructor": "ElementwiseKernel",
+      "constructor_kind": "cupy.ElementwiseKernel",
+      "enclosing": "_f64_device",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = _F64_KERNELS[key] = ElementwiseKernel(ins, out, f\"out = {expr}\", f\"woof_f64_{np_name}\")"
     },
     {
       "file": "woof/backend/hostfacade/__init__.py",
@@ -14664,7 +14696,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/init_v842.py",
-      "line": 139,
+      "line": 185,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -15360,7 +15392,7 @@
     },
     {
       "file": "woof/hex/mpasphys/rrfs/driver_rrfs.py",
-      "line": 1213,
+      "line": 1221,
       "column": 35,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",

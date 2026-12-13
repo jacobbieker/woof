@@ -95,9 +95,12 @@ def test_a_second_fetch_into_a_filled_directory_downloads_nothing(
     from datetime import datetime
 
     import woof.fetch as fetch
-    from test_fetch import _fake_hrrr_product
+    from test_fetch import _fake_hrrr_product, _install_runtime_surface_inputs
     from tools import download_hrrr_native_subset as hrrr_transport
 
+    # The runtime surface records come through the Rust backbone, which a
+    # test must not start: the sibling fetch tests' synthetic transport.
+    _install_runtime_surface_inputs(monkeypatch)
     monkeypatch.setattr(
         hrrr_transport, "_download_product", _fake_hrrr_product)
     out = tmp_path / "data"
@@ -740,6 +743,8 @@ def test_the_prepare_event_says_which_of_the_two_happened(tmp_path,
 
     fetches, prepares = _chain_that_fails_at_the_forecast(
         tmp_path, monkeypatch)
+    from test_fetch import _install_runtime_surface_inputs
+    _install_runtime_surface_inputs(monkeypatch)
     run_dir = tmp_path / "run"
 
     decisions = []

@@ -6,7 +6,7 @@ from woof.kernel_dependencies import include_tree_dependencies
 
 def test_refused_tree_is_scanned_once_and_stays_refused(tmp_path, monkeypatch):
     root = tmp_path / 'include'; root.mkdir()
-    (root / 'escape.h').write_text('#include "../outside.h"\n')
+    (root / 'escape.h').write_text('#include <../outside.h>\n')
     (tmp_path / 'outside.h').write_text('int outside;\n')
     scans = []
     original = Path.rglob

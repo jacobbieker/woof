@@ -149,6 +149,20 @@ _PLUMBING_OR_BLOCKED = {
     "woof/energy/icing_turbine.py": "xarray-api",
     "woof/energy/ramps.py": "xarray-api",
     "woof/ml_export.py": "xarray-api",
+    # DT global attribute and dimension lengths only
+    "woof/var_cli.py": "plumbing",
+    # the DT global attribute only
+    "woof/ncep_suite/hiresw.py": "plumbing",
+    # Times character records
+    "woof/da/var/hybrid.py": "char",
+    # sets int global attributes on a copied wrfinput
+    "woof/da/var/nlmodel4d.py": "attrs",
+    # byte comparison of the stored words of two runs
+    "woof/ensemble/les_batch.py": "bytes",
+    # xarray over a Zarr/Icechunk store, no NetCDF file
+    "woof/io/icechunk_names.py": "xarray-api",
+    # xarray over a Zarr/Icechunk store, no NetCDF file
+    "woof/grad/obs_stores.py": "xarray-api",
 }
 
 #: Modules whose netCDF4 import IS an announced workaround engine: the
@@ -191,7 +205,34 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/energy/sample_hex.py": "reads MPAS history cells with netCDF4",
     "woof/radtran/reptran.py": "reads the REPTRAN gas-optics tables with netCDF4 (cc980b540)",
     "woof/regional_crop.py": "reads and writes the cropped global source with netCDF4 (30a4a3f56)",
-    "woof/setup_targets.py": "reads frame fields (XLAT, the target field) with netCDF4",
+    "woof/ad/gfs_v17/columns.py": "reads the GFS column pool variables with netCDF4",
+    "woof/ad/gfs_v17/radiation/step.py": "reads the radiation grid lat/lon with netCDF4",
+    "woof/chem_inventory_frames.py": "reads emission-inventory fields from in-memory zip bytes with netCDF4 (the bridge takes a path)",
+    "woof/chem_tuvx.py": "reads the TUV-x tables with netCDF4",
+    "woof/core/gfs_radiation.py": "reads the GFS radiation gas-optics tables with netCDF4",
+    "woof/core/gfs_radiation_inputs.py": "reads the aerosol fields with netCDF4",
+    "woof/core/gfs_v17_host.py": "reads the GFS init and column fields with netCDF4",
+    "woof/core/gfs_v17_pool_f32.py": "reads the GFS init and column fields with netCDF4",
+    "woof/core/mpas_column_suite.py": "reads init fields of the MPAS column suite with netCDF4",
+    "woof/core/solar_sites_diag.py": "writes the per-site solar NetCDF4 product with netCDF4",
+    "woof/core/urban_param.py": "reads URB_PARAM and urban fractions with netCDF4",
+    "woof/da/lightning.py": "reads wrfout fields for lightning assimilation with netCDF4",
+    "woof/da/tree_increments.py": "reads WRF state fields for tree increments with netCDF4",
+    "woof/da/var/analysis.py": "reads and rewrites WRF analysis fields with netCDF4",
+    "woof/da/var/gen_be.py": "reads WRF fields for the background-error statistics with netCDF4",
+    "woof/da/var/multi_inc.py": "rewrites a WRF file at another resolution with netCDF4",
+    "woof/da/var/radiance.py": "reads WRF surface fields for radiance assimilation with netCDF4",
+    "woof/ducting.py": "reads wrfout fields and writes the ducting product with netCDF4",
+    "woof/gfs_v17_start.py": "reads and rewrites GFS init and surface-analysis files with netCDF4",
+    "woof/grad/obs_cost.py": "reads WRF fields for the observation cost with netCDF4",
+    "woof/grad/sensitivity.py": "reads and writes WRF sensitivity fields with netCDF4",
+    "woof/io/analysis_bundle.py": "copies the analysis bundle to a NETCDF3 file with netCDF4",
+    "woof/obs/imager_scene.py": "writes and reads the imager scene file with netCDF4",
+    "woof/obs/lightning.py": "reads flash fields with netCDF4 (CF unpacking, grouped files)",
+    "woof/obs/lightning_calibration.py": "reads flash fields from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/obs/satweave.py": "writes and reads the satweave scene with netCDF4",
+    "woof/solar_nsrdb.py": "writes and reads the solar series product with xarray",
+    "woof/static/buildings.py": "writes and reads the building-morphology NetCDF4 with netCDF4",
     "woof/track/splice.py": "reads and rewrites history frames with netCDF4 (d97400bcc)",
     "woof/ukv_source.py": "reads and writes UKV fields with netCDF4 (8929f6032)",
 }
@@ -301,7 +342,8 @@ def test_the_sweep_actually_converted_something():
     That 29 counted a tree without the folded-in hex model, whose MPAS I/O
     is an open finding by prefix (73 importers at 1.1.6), and the tree
     outside it has since grown declared importers too (21 at upstream
-    1.1.0, 38 now), so the count is held at today's population, every one
+    1.1.0, 72 now with the 35 found by the CPU triage of 2026-12 each
+    classified above; the hex tree 136), so the count is held at today's population, every one
     declared: it may fall, and a new importer has to raise it here with its
     reason.
     """
@@ -316,9 +358,9 @@ def test_the_sweep_actually_converted_something():
         f"{declared} are declared exempt")
     hex_tree = sum(1 for name in importers
                    if any(name.startswith(prefix) for prefix in _OPEN_FINDING_PREFIXES))
-    assert hex_tree <= 73 and len(importers) - hex_tree <= 38, (
-        f"{len(importers) - hex_tree} importers outside the hex tree (38 when "
-        f"this was pinned) and {hex_tree} in it (73): the population climbed")
+    assert hex_tree <= 136 and len(importers) - hex_tree <= 72, (
+        f"{len(importers) - hex_tree} importers outside the hex tree (72 when "
+        f"this was pinned) and {hex_tree} in it (136): the population climbed")
 
 
 @pytest.mark.parametrize("module", sorted(_DECODERS))

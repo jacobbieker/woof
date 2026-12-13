@@ -8,7 +8,12 @@ def test_nvidia_aot_identity_does_not_load_hiprtc(monkeypatch, tmp_path):
     compiler = tmp_path / 'bin' / 'nvcc'
     compiler.parent.mkdir()
     compiler.write_bytes(b'actual-aot-compiler')
+    compiler.chmod(0o755)
     monkeypatch.setenv('CUDA_PATH', str(tmp_path))
+    # woof.cuda_toolkit tries PATH and CUDA_HOME before CUDA_PATH; only the
+    # planted compiler may be found.
+    monkeypatch.delenv('CUDA_HOME', raising=False)
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
     monkeypatch.setenv('HIPCC_NVIDIA', '/private/hipcc-nvidia')
     monkeypatch.setattr(hip_backend, 'requested', lambda: 'hip-nvidia')
     monkeypatch.setattr(hip_backend, 'toolchain_identity', lambda: ('/hip/hipcc', 'HIP'))
