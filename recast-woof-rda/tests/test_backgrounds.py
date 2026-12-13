@@ -222,3 +222,10 @@ def test_the_abi_bias_follows_the_levels(tmp_path):
     log_rh = 9.0 * np.log(0.5)
     assert up.bias_c08 == pytest.approx(235.0 - (200.0 + 33.5 - log_rh), abs=1e-3)   # levels 30..37
     assert moved.bias_c08 == pytest.approx(235.0 - (200.0 + 23.5 - log_rh), abs=1e-3)  # levels 20..27
+
+
+def test_the_multi_card_driver_refuses_pressure_levels(tmp_path):
+    D = pytest.importorskip("woof_rda.engines.fourdvar.distributed_4dvar")
+    with pytest.raises(RefusedInputError, match="runs on one card"):
+        D.run_distributed_phase_da(routing={}, obs_win_dir=tmp_path, aux_obs_root=None, gpu_ids=[0, 1],
+                                   cfg={"observations": {"column_levels": "pressure"}}, run_dir=tmp_path / "r")

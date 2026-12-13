@@ -587,6 +587,7 @@ def load_goes_abi_clear_wv(
     ci = cp.asarray(idx[ok].astype(np.int32))
     tb8 = cp.asarray(c08[m][ok]); tb9 = cp.asarray(c09[m][ok]); tb10 = cp.asarray(c10[m][ok])
     # Calibrate static RT mean bias on background clear-sky mean (preserves exact horizontal WV gradients!)
+    # (fork: this upstream loader keeps upstream's level indices; the 4dvar runner's loader takes woof_rda.levels)
     qvs_bg = compute_qvs_gpu(bg_temp_nzc, bg_p_nzc)
     rh_bg = cp.clip(bg_qv_nzc / qvs_bg, np.float32(0.02), np.float32(1.2))
     m8 = cp.mean(bg_temp_nzc[30:38, ci] - np.float32(9.0) * cp.log(rh_bg[30:38, ci]), axis=0)

@@ -31,9 +31,9 @@ BACKGROUNDS = UPSTREAM_BACKGROUNDS + FORK_BACKGROUNDS
 SOURCE_ROWS: Dict[str, tuple] = {
     "rrfs": ("rrfs", "rrfs-gfs", "rrfs-ens"),
     "hrrr": ("hrrr", "hrrr-gfs"),
-    "ifs": ("ifs",),
+    "ifs": ("ifs", "ifs-gfs-top"),            # IFS below 50 hPa, GFS above
     "ifs-0p1": ("ifs-0p1",),
-    "gfs": ("gfs", "gfs-gdex", "gfs-rrfs"),
+    "gfs": ("gfs", "gfs-gdex", "gfs-rrfs"),   # gfs-rrfs: GFS with every isobaric level (pgrb2 + pgrb2b)
 }
 
 #: The largest gap between a fork background's cold-start init and the window it starts (seconds).
