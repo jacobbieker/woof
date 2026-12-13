@@ -91,7 +91,7 @@ def test_level_rows_fill_height_and_pressure():
 
 def test_build_wis2_writes_the_engines_files(tmp_path):
     with mock.patch.object(wis2, "read_reports", return_value=(_reports(), Counter({"land_reports": 3}))) as rr:
-        rec = W.build_wis2(T0, (25.0, 35.0, 30.0, 40.0), tmp_path, root=object())
+        rec = W.build_wis2(T0, (25.0, 35.0, 30.0, 40.0), tmp_path, thin_km=0.0, root=object())
     assert rr.call_args.args[3] == (30.0, 40.0, 25.0, 35.0)       # (south, north, west, east)
     assert set(rr.call_args.args[4]) == set(W.ALL_FAMILIES)
     tag = "20261211T0600Z"

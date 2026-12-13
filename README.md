@@ -472,7 +472,14 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   10 km, 5-minute flash extent density, `build-mtg fci-wv` writes FCI's
   clear-sky 6.3/7.3 um brightness temperatures, and `build-mtg fit-wv`
   fits the proxy's coefficient and layers against a background (no CRTM
-  inside RDA). The mesh receipt
+  inside RDA). Their conventional observations come from the WIS2 archive
+  (`woof rda build-wis2`, `bkr/obs/wis2.icechunk` through
+  `woof.obs.wis2`'s QC): SYNOP, METAR, ship, buoy and scatterometer winds
+  as surface stations, TEMP, PILOT and profiler levels as soundings, and
+  aircraft and AMVs (thinned to 25 km) through upstream's upper-air term,
+  with RDA's hashed 20% station holdout written apart; radio occultation
+  has no operator yet and is only counted. Upstream's recipes still
+  refuse `include_raob`/`include_acars`. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window, and `observations.column_levels: pressure` puts

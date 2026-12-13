@@ -16,6 +16,7 @@ Global Cache archive (Source Cooperative ``bkr/obs/wis2.icechunk``), read and qu
     Aircraft (``aircraft``) and atmospheric motion vectors (``amv``, winds only): the same columns, ``z_m`` for
     ``z_msl``, and ``in_da_window``.
 
+AMVs and scatterometer winds are thinned to one per ``--thin-km`` (25 km; :func:`woof.obs.wis2.thin_satellite_winds`).
 A level with a pressure and no height takes the ICAO standard-atmosphere height of its pressure and the reverse
 (a profiler or a PILOT level by height); the engine interpolates in log pressure on the background's column.
 GNSS radio occultation (``ro``) has no operator in the 4dvar engine and is counted, not written.
@@ -155,7 +156,7 @@ def _split(rows: Dict[str, np.ndarray]) -> Tuple[Dict[str, np.ndarray], Dict[str
 
 def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], out_dir: Path, *,
                window_min: int = 60, upper_window_min: int = 180, families: Sequence[str] = ALL_FAMILIES,
-               root=None, snapshot: Optional[str] = None) -> Dict[str, Any]:
+               thin_km: float = 25.0, root=None, snapshot: Optional[str] = None) -> Dict[str, Any]:
     from woof.obs import wis2
 
     bad = [f for f in families if f not in ALL_FAMILIES]
@@ -172,6 +173,7 @@ def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], 
     start = t0 - dt.timedelta(minutes=max(int(window_min), int(upper_window_min)))
     reports, counts = wis2.read_reports(root, start, t0, (s, n, w, e), tuple(families))
     counts = Counter(counts)
+    reports = wis2.thin_satellite_winds(reports, float(thin_km), counts)
     t_sfc = t0_ep - 60.0 * int(window_min)
     t_up = t0_ep - 60.0 * int(upper_window_min)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -206,6 +208,7 @@ def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], 
     receipt = {"schema": "woof-rda.wis2-build/v1", "store": f"s3://{wis2.BUCKET}/{wis2.PREFIX}",
                "snapshot": snapshot_id, "t0": t0.isoformat(), "bounds_wesn": list(bounds_wesn),
                "window_min": int(window_min), "upper_window_min": int(upper_window_min), "families": list(families),
+               "thin_km": float(thin_km),
                "holdout_pct": HOLDOUT_PCT, "written": written, "qc": {k: int(v) for k, v in sorted(counts.items())}}
     (out_dir / f"wis2_{tag}.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(f"[wis2] {json.dumps({k: v.get('rows') for k, v in written.items()})} -> {out_dir}")
@@ -222,11 +225,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--window-min", type=int, default=60, help="surface reports from t0 - this (minutes)")
     ap.add_argument("--upper-window-min", type=int, default=180, help="sounding/aircraft levels from t0 - this")
     ap.add_argument("--families", default=",".join(ALL_FAMILIES), help=f"comma list of {','.join(ALL_FAMILIES)}")
+    ap.add_argument("--thin-km", type=float, default=25.0,
+                    help="thin AMVs and scatterometer winds to one per this many km (woof.obs.wis2; 0 = all)")
     ap.add_argument("--snapshot", default=None, help="the store snapshot to read (default: main)")
     args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
     fams = tuple(f.strip() for f in args.families.split(",") if f.strip())
     build_wis2(_utc(args.t0), _bounds(args.bounds), args.out_dir, window_min=args.window_min,
-               upper_window_min=args.upper_window_min, families=fams, snapshot=args.snapshot)
+               upper_window_min=args.upper_window_min, families=fams, thin_km=args.thin_km, snapshot=args.snapshot)
     return 0
 
 
