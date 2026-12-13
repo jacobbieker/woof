@@ -183,7 +183,9 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
 
 def resolve(cfg: Optional[Mapping[str, Any]], engine: str) -> RegionProfile:
     """The region a recipe names (``conus`` when it names none), refused for an engine it does not admit."""
-    value = (cfg or {}).get("region", "conus")
+    value = (cfg or {}).get("region")
+    if value is None:  # no key, or an empty ``region:``
+        value = "conus"
     if isinstance(value, Mapping):
         profile = from_mapping(value)
     elif isinstance(value, str) and value in BUILTIN:

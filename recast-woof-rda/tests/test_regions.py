@@ -139,3 +139,17 @@ def test_the_cli_guards_the_recipes_region(tmp_path, monkeypatch, capsys):
     fast_eu = _recipe(tmp_path, "europe", "fast_2026-12-07.yaml")
     assert cli.main(["run", "--engine", "fast", "--config", str(fast_eu), "--out-dir", "o"]) == 3
     assert "DOES NOT ADMIT --engine fast" in capsys.readouterr().err
+
+
+def test_an_empty_region_key_is_conus():
+    assert regions.resolve({"region": None}, "fast") is regions.BUILTIN["conus"]
+    assert regions.resolve({}, "4dvar") is regions.BUILTIN["conus"]
+
+
+def test_the_fast_driver_refuses_a_region_it_does_not_run():
+    """``python -m woof_rda.engines.fast.cycle_driver`` (not only ``woof rda run``) refuses a non-NEXRAD region
+    before it parses the domain."""
+    from woof_rda.engines.fast import cycle_driver
+    src = Path(cycle_driver.__file__).read_text(encoding="utf-8")
+    call = src.index('regions.resolve(cfg, "fast")')
+    assert call < src.index("covering_radars = assert_conus_domain_and_radars(c_lat, c_lon, bounds_tuple, cfg)")
