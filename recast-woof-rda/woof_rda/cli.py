@@ -5,7 +5,7 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 ``woof-rda ...``; the two are the same program.
 
 Subcommands:
-  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr] [--config ...] [--physics-mode correct|exact]
+  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs] [--config ...] [--physics-mode correct|exact]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
   - woof-rda build-obs ...
@@ -45,6 +45,7 @@ from .errors import (
     MissingDataError,
     RefusedInputError,
 )
+from .backgrounds import BACKGROUNDS
 from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
 from . import regions
 from .receipt import verify_cycle_receipt
@@ -100,8 +101,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
         description="Run one WOOF-RDA analysis and forecast cycle (engine 4dvar or fast)",
     )
     ap.add_argument("--engine", choices=("4dvar", "fast"), required=True)
-    ap.add_argument("--background", choices=("rrfs", "hrrr"), default=None,
-                    help="start and boundary source (4dvar: rrfs by default, or hrrr; fast: hrrr only)")
+    ap.add_argument("--background", choices=BACKGROUNDS, default=None,
+                    help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1 "
+                         "and gfs with a recipe that admits them; fast: hrrr only)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -139,6 +141,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")
+        if args.background is not None and args.background != "hrrr":
+            raise RefusedInputError(f"UNSUPPORTED --background {args.background} FOR --engine fast: the fast engine "
+                                    "assimilates radar first and starts from HRRR only (the 4dvar engine takes it)")
         args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"

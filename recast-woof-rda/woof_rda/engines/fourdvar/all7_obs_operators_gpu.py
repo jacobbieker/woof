@@ -549,6 +549,8 @@ class GoesAbiClearWvObs:
     bias_c09: float
     bias_c10: float
     n_obs: int
+    #: [k0, k1) of the three bands (woof_rda.levels; upstream's indices unless the recipe asks for pressure layers)
+    k_ranges: Tuple[Tuple[int, int], ...] = ((30, 38), (22, 30), (15, 22))
 
 
 def load_goes_abi_clear_wv(
@@ -605,6 +607,8 @@ class GoesGlmSlotObs:
     cell_idx: cp.ndarray       # (nObs,) int32
     fed: cp.ndarray            # (nObs,) float32 (>= 1)
     n_obs: int
+    #: [k0, k1) of the mixed-phase layer (woof_rda.levels; upstream's indices unless the recipe asks for pressure)
+    k_range: Tuple[int, int] = (16, 30)
 
 
 def load_goes_glm_slot(
@@ -743,10 +747,11 @@ def eval_all7_extra_obs_and_cotangent(
         ci = abi_wv.cell_idx
         qvs = compute_qvs_gpu(temp, p)
         rh = cp.clip(qv / qvs, np.float32(0.02), np.float32(1.2))
+        (k08, k09, k10) = abi_wv.k_ranges
         for k0, k1, a_c, bias_c, tb_obs in (
-            (30, 38, np.float32(9.0), np.float32(abi_wv.bias_c08), abi_wv.tb_c08),
-            (22, 30, np.float32(10.5), np.float32(abi_wv.bias_c09), abi_wv.tb_c09),
-            (15, 22, np.float32(11.5), np.float32(abi_wv.bias_c10), abi_wv.tb_c10),
+            (k08[0], k08[1], np.float32(9.0), np.float32(abi_wv.bias_c08), abi_wv.tb_c08),
+            (k09[0], k09[1], np.float32(10.5), np.float32(abi_wv.bias_c09), abi_wv.tb_c09),
+            (k10[0], k10[1], np.float32(11.5), np.float32(abi_wv.bias_c10), abi_wv.tb_c10),
         ):
             nk = float(k1 - k0)
             rh_sub = rh[k0:k1, ci]
@@ -775,7 +780,7 @@ def eval_all7_extra_obs_and_cotangent(
         w_if = rw / rho_if
         w_mid = np.float32(0.5) * (w_if[:-1] + w_if[1:])
         # Mixed-phase layer k=16..30 (~4-9 km): smooth target qg_mean >= 0.6 g/kg, w_mean >= 1.5 m/s scaled by log(1+FED)
-        k0, k1 = 16, 30
+        k0, k1 = glm_slot.k_range
         nk = float(k1 - k0)
         scale_f = cp.clip(cp.log1p(glm_slot.fed) / np.float32(2.5), np.float32(0.5), np.float32(1.8))
         qg_mean = cp.mean(qg[k0:k1, ci], axis=0)

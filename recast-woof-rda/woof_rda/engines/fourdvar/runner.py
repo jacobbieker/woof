@@ -41,6 +41,8 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 import yaml
 
+from woof_rda import backgrounds as rda_backgrounds
+from woof_rda import levels as rda_levels
 from woof_rda import physics_mode as rda_physics_mode
 from woof_rda import regions as rda_regions
 from woof_rda.config import load_and_validate_config, sha256_file
@@ -499,10 +501,8 @@ def resolve_init_routing(
     lbc_dir_override: Optional[Path] = None,
     restart_from: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Validate mesh receipt and resolve RRFS vs HRRR init/LBC/background routing cleanly."""
-    src = background.strip().lower()
-    if src not in ("rrfs", "hrrr"):
-        raise RefusedInputError(f"INVALID BACKGROUND '{background}': expected 'rrfs' or 'hrrr'")
+    """Validate mesh receipt and resolve the init/LBC/background routing (woof_rda.backgrounds)."""
+    src = rda_backgrounds.validate(background)
     if not mesh_receipt_path.is_file():
         raise MissingDataError(f"Mesh receipt not found: {mesh_receipt_path}")
     try:
@@ -513,6 +513,7 @@ def resolve_init_routing(
     for key in ("mesh_row", "grid_nc", "static_nc", "init_nc", "lbc_dir"):
         if not rec.get(key):
             raise RefusedInputError(f"Mesh receipt missing required field '{key}': {mesh_receipt_path}")
+    recorded_sources = rda_backgrounds.check_mesh_receipt(src, rec, mesh_receipt_path)
 
     grid_nc = Path(rec["grid_nc"])
     static_nc = Path(rec["static_nc"])
@@ -550,8 +551,10 @@ def resolve_init_routing(
                 raise RefusedInputError(
                     f"XTIME MISMATCH on {role} ({p_chk.name}): file xtime={xt.isoformat()} != expected {exp_dt.isoformat()}"
                 )
+    if rda_backgrounds.is_fork(src) and init_nc in (bg_beg_nc, bg_end_nc):
+        rda_backgrounds.check_cold_start_time(src, _read_xtime_utc(init_nc), t_beg_dt, t0_dt, init_nc)
 
-    return {
+    routing = {
         "background": src,
         "lbc_source": src,
         "mesh_row": str(rec["mesh_row"]),
@@ -567,6 +570,11 @@ def resolve_init_routing(
         "t0_dt": t0_dt,
         "label_prefix": f"woof_rda_4dvar_{src}",
     }
+    if rda_backgrounds.is_fork(src):
+        # the regional door's own record of the start and boundary sources (a fork background's receipt has it)
+        routing["background_source"] = recorded_sources.get("background_source")
+        routing["lbc_source"] = recorded_sources.get("lbc_source") or src
+    return routing
 
 
 def _nc_var_names(nc_path: Path) -> set[str]:
@@ -863,6 +871,7 @@ def _load_goes_abi_closest(
     bg_qv_nzc: Any,
     bg_p_nzc: Any,
     stride: int = 5,
+    k_ranges: Optional[Tuple[Tuple[int, int], ...]] = None,
 ) -> Any:
     import cupy as cp
     from woof_rda.engines.fourdvar.all7_obs_operators_gpu import GoesAbiClearWvObs
@@ -906,13 +915,16 @@ def _load_goes_abi_closest(
     tb8 = cp.asarray(c08[m][ok])
     tb9 = cp.asarray(c09[m][ok])
     tb10 = cp.asarray(c10[m][ok])
-    if int(bg_temp_nzc.shape[0]) < 38:
-        raise RefusedInputError(f"GOES ABI WV operator requires >= 38 vertical levels, got nz={bg_temp_nzc.shape[0]}")
+    # the bands' levels (woof_rda.levels): upstream's indices unless the recipe asks for pressure layers
+    (a8, b8), (a9, b9), (a10, b10) = k_ranges = tuple(k_ranges or rda_levels.UPSTREAM_WV_LEVELS)
+    k_top = max(b8, b9, b10)
+    if int(bg_temp_nzc.shape[0]) < k_top:
+        raise RefusedInputError(f"GOES ABI WV operator requires >= {k_top} vertical levels, got nz={bg_temp_nzc.shape[0]}")
     qvs_bg = compute_qvs_gpu(bg_temp_nzc, bg_p_nzc)
     rh_bg = cp.clip(bg_qv_nzc / qvs_bg, np.float32(0.02), np.float32(1.2))
-    m8 = cp.mean(bg_temp_nzc[30:38, ci] - np.float32(9.0) * cp.log(rh_bg[30:38, ci]), axis=0)
-    m9 = cp.mean(bg_temp_nzc[22:30, ci] - np.float32(10.5) * cp.log(rh_bg[22:30, ci]), axis=0)
-    m10 = cp.mean(bg_temp_nzc[15:22, ci] - np.float32(11.5) * cp.log(rh_bg[15:22, ci]), axis=0)
+    m8 = cp.mean(bg_temp_nzc[a8:b8, ci] - np.float32(9.0) * cp.log(rh_bg[a8:b8, ci]), axis=0)
+    m9 = cp.mean(bg_temp_nzc[a9:b9, ci] - np.float32(10.5) * cp.log(rh_bg[a9:b9, ci]), axis=0)
+    m10 = cp.mean(bg_temp_nzc[a10:b10, ci] - np.float32(11.5) * cp.log(rh_bg[a10:b10, ci]), axis=0)
     return GoesAbiClearWvObs(
         cell_idx=ci,
         tb_c08=tb8,
@@ -922,6 +934,7 @@ def _load_goes_abi_closest(
         bias_c09=float(cp.mean(tb9 - m9).get()),
         bias_c10=float(cp.mean(tb10 - m10).get()),
         n_obs=int(ci.size),
+        k_ranges=k_ranges,
     )
 
 
@@ -980,6 +993,9 @@ def run_phase_da(
 
     stage_times: Dict[str, float] = {}
     t_obs0 = time.perf_counter()
+    # the WV proxy's and lightning term's levels (woof_rda.levels): upstream's indices unless the recipe asks for
+    # pressure layers, which read the window-end background's pressure
+    col_levels = rda_levels.column_levels(o_cfg, h_end)
     geom = MpasGpuGeometry.from_mpas_nc(routing["init_nc"])
     tree_deg = build_mpas_kdtree(geom)
 
@@ -1028,6 +1044,9 @@ def run_phase_da(
         float(s1_cfg["weights"]["w_vad"]),
         float(s2_cfg["weights"]["w_vad"]),
     )
+    for glm_slot in aux["glm_slots"]:
+        if glm_slot is not None:
+            glm_slot.k_range = tuple(col_levels["glm"])
     stage_times["obs_load_s"] = round(time.perf_counter() - t_obs0, 2)
 
     t_b0 = time.perf_counter()
@@ -1099,7 +1118,8 @@ def run_phase_da(
         t0_g, qv0, p0_g = _bg_thermo(xform1.base.bg_pad)
         abi_obs = (
             _load_goes_abi_closest(
-                aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"])
+                aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"]),
+                k_ranges=col_levels["wv"],
             )
             if bool(o_cfg.get("goes_abi_clear_wv", True))
             else None
@@ -1202,7 +1222,8 @@ def run_phase_da(
     if abi_obs is None and bool(o_cfg.get("goes_abi_clear_wv", True)):
         t0_g, qv0, p0_g = _bg_thermo(xform2.base.bg_pad)
         abi_obs = _load_goes_abi_closest(
-            aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"])
+            aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"]),
+            k_ranges=col_levels["wv"],
         )
 
     obs_s2 = {
@@ -1319,6 +1340,7 @@ def run_phase_da(
     da_out = {
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
+        "column_levels": rda_levels.as_receipt(col_levels),
         "gpu_id": int(gpu_id),
         "warm_start": bool(warm_start),
         "dt_s": dt_s,
@@ -1466,6 +1488,9 @@ def _run_full_cycle_locked(
     anchor_info: Dict[str, Any] = {"applied": False}
     bg_end_for_da = routing["bg_end_nc"]
     if hourly_anchor_nc is not None:
+        if rda_backgrounds.is_fork(routing["background"]) and Path(hourly_anchor_nc).is_file():
+            rda_backgrounds.check_anchor(routing["background"], _read_xtime_utc(Path(hourly_anchor_nc)), t0_dt,
+                                         Path(hourly_anchor_nc))
         bg_anchored = out_dir / f"bg_anchored_{t0_dt.strftime('%H%M')}.nc"
         anchor_info = apply_scale_selective_synoptic_anchor(
             routing["init_nc"],
@@ -1589,6 +1614,7 @@ def _run_full_cycle_locked(
         "resolved_recipe_sha256": sha256_file(resolved_yaml_path),
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
+        **({"background_source": routing["background_source"]} if routing.get("background_source") else {}),
         "t0_utc": t0_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "cold_start": not warm_start,
         "warm_chain_restart_from": str(routing["restart_from"]) if routing["restart_from"] else None,
@@ -1603,6 +1629,7 @@ def _run_full_cycle_locked(
         "inner_window_omitted_physics": da_rec["inner_window_omitted_physics"],
         "inner_vs_forecast_physics_note": da_rec["inner_vs_forecast_physics_note"],
         "hourly_synoptic_anchor": anchor_info,
+        "column_levels": da_rec.get("column_levels"),
         "mrms_files_opened": list(da_rec.get("mrms_files_opened", [])),
         "Jo_mrms_z": 0.0,
         "include_raob": False,
@@ -1645,7 +1672,7 @@ def _parse_iso_utc(s: str) -> dt.datetime:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="WOOF-RDA 4dvar engine runner")
     ap.add_argument("--phase", choices=["full", "da"], default="full")
-    ap.add_argument("--background", choices=["rrfs", "hrrr"], default="rrfs")
+    ap.add_argument("--background", choices=list(rda_backgrounds.BACKGROUNDS), default="rrfs")
     ap.add_argument("--config", type=Path, default=None)
     ap.add_argument("--mesh-receipt", type=Path, required=True)
     ap.add_argument("--obs-dir", type=Path, required=True)
