@@ -400,6 +400,8 @@ def test_surface_velocity_opt_in_values_are_named():
     assert not dg.surface_velocity_all_edges({"woof_surface_velocity_edges": "v842"})
     with pytest.raises(ConfigurationRefusal, match="woof_surface_velocity_edges"):
         dg.surface_velocity_all_edges({"woof_surface_velocity_edges": "every"})
+    with pytest.raises(ConfigurationRefusal, match="woof_surface_velocity_edges"):
+        dg.check_config({"woof_surface_velocity_edges": "every"})  # refused up front, before any kernel
 
 
 @requires_gpu

@@ -127,6 +127,7 @@ def check_config(configs: dict) -> None:
     """Refuse, by name, what this port does not carry."""
     land_ice_v842.check_config(configs)
     eos_v842.eos_type(configs)
+    surface_velocity_all_edges(configs)
     pgrad = configs.get("config_pressure_gradient_type", "pressure_and_zmid")
     if pgrad not in ("pressure_and_zmid", "MontgomeryPotential", "MontgomeryPotential_and_density",
                      "Jacobian_from_density", "Jacobian_from_TS"):
@@ -219,10 +220,11 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         i32(vd), i32(0)))
     # v8.4.2 sets nEdges to the cell count here; APVM, when it runs, resets it
     # (woof_surface_velocity_edges = 'all', the default, copies every edge)
-    surface_edges = n_edges if surface_velocity_all_edges(configs) else n_cells
+    all_edges = surface_velocity_all_edges(configs)
+    surface_edges = n_edges if all_edges else n_cells
     apvm = real(configs["config_apvm_scale_factor"])
     if apvm > real(np.float32(1e-10)):
-        if surface_edges != n_edges:
+        if not all_edges:
             surface_edges = edges[1]
         _launch(precision, "ocn_diag_apvm_v842", edges[1] * nl, (
             d["normalizedRelativeVorticityEdge"], d["normalizedRelativeVorticityCell"], nrv_vertex, u,
