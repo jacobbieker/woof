@@ -42,6 +42,7 @@ from scipy.ndimage import gaussian_filter
 import yaml
 
 from woof_rda import physics_mode as rda_physics_mode
+from woof_rda import regions as rda_regions
 from woof_rda.config import load_and_validate_config, sha256_file
 from woof_rda.device import is_metal, metal_used_mib
 from woof_rda.doctor import query_nvidia_gpus
@@ -1392,6 +1393,7 @@ def run_full_cycle(
 
     m_cfg = cfg["model"]
     physics_mode = rda_physics_mode.validate(physics_mode)
+    region = rda_regions.resolve(cfg, "4dvar")
     physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")))
     routing = resolve_init_routing(
         background=background,
@@ -1428,6 +1430,7 @@ def run_full_cycle(
             t_total0=t_total0,
             physics_mode=physics_mode,
             physics_mode_record=physics_mode_record,
+            region=region,
         )
     finally:
         lock.release()
@@ -1453,6 +1456,7 @@ def _run_full_cycle_locked(
     t_total0: float,
     physics_mode: str = rda_physics_mode.DEFAULT_PHYSICS_MODE,
     physics_mode_record: Optional[Dict[str, Any]] = None,
+    region: rda_regions.RegionProfile = rda_regions.CONUS,
 ) -> Dict[str, Any]:
     m_cfg = cfg["model"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1625,6 +1629,7 @@ def _run_full_cycle_locked(
         "out_an_nc": da_rec["out_an_nc"],
         "forecast_dir": str(fc_dir) if not skip_forecast else None,
         rda_physics_mode.RECEIPT_KEY: physics_mode_record,
+        "region": region.as_receipt(),
     }
     (out_dir / "cycle_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return receipt

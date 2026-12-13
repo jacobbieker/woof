@@ -66,6 +66,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial import cKDTree
 
 from woof_rda import physics_mode
+from woof_rda import regions
 from woof_rda.configs import CONFIGS_DIR
 from woof_rda.device import is_metal, metal_free_gib, metal_used_mib
 from woof_rda.errors import (
@@ -1435,6 +1436,7 @@ def run_cycle(args: argparse.Namespace) -> int:
     check_site_word_guard(public_label, "--public-label")
 
     # 1. Parse & validate domain (center + all 4 corners inside lower-48 CONUS + at least 1 WSR-88D radar)
+    regions.resolve(cfg, "fast")  # fork (R1): a recipe naming a region the fast engine does not run is refused here too
     c_lat, c_lon = parse_center_latlon(args.center)
     bounds_tuple = parse_bounds_wesn(args.bounds)
     covering_radars = assert_conus_domain_and_radars(c_lat, c_lon, bounds_tuple, cfg)
