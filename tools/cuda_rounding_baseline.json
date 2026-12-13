@@ -3257,7 +3257,7 @@
    },
    {
     "file": "woof/backend/translate/vendor_libm64.cuh",
-    "sha256": "9275682a59b3a15ba5b5336d1123de26502451cea4a574c055c409b2bb38b49e"
+    "sha256": "9e242aef552725e1481d4130864d6d6516c15de0dfc97cbf4ae13e34487aa3c4"
    },
    {
     "file": "woof/core/kernels/acm2pbl.cu",
@@ -5927,7 +5927,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "953075f1d91cccf01dc0b89b384d0e891b776343928090d0351869ee772cc8b6"
+    "sha256": "a496084a5d6cfc6c8f29ceb01ba3892287113e0738a4609994a4e8c3289c6de5"
    },
    {
     "file": "woof/chem_micm.py",

@@ -2908,7 +2908,7 @@
     },
     {
       "file": "tests/test_metal_df64.py",
-      "line": 155,
+      "line": 167,
       "column": 9,
       "surface": "tests",
       "constructor": "cp.RawKernel",
