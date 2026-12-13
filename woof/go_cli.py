@@ -1749,6 +1749,40 @@ def _icechunk_for_chain(args, config):
     return options
 
 
+def _members_need_their_files(args) -> None:
+    """``--products none`` on an ensemble keeps the member files.
+
+    The ensemble door drops each member's captured frames once the products
+    aggregate them, and ``--products none`` aggregates nothing, so the run
+    exited 0 with no ``wrfout`` anywhere (a successful run with zero output).
+    Nothing else reads the frames, so the member files are kept; an explicit
+    ``[ensemble] keep_member_files = false`` is refused with the fix.
+    """
+    if str(getattr(args, "render_products", None) or "").strip().lower() != "none":
+        return
+    config = getattr(args, "config", None)
+    if config is None or not Path(config).is_file():
+        return
+    import tomllib
+    try:
+        table = tomllib.loads(Path(config).read_text(encoding="utf-8-sig")).get("ensemble")
+    except (OSError, ValueError):
+        return
+    if not (table or getattr(args, "members", None)):
+        return
+    if (isinstance(table, dict) and table.get("keep_member_files") is False
+            and not getattr(args, "keep_member_files", None)):
+        raise GoRefusal(
+            "--products none with [ensemble] keep_member_files = false would "
+            "write no output at all: the member frames are dropped and nothing "
+            "aggregates them. Next: remove keep_member_files = false (the run "
+            "then keeps the member files), or draw products.")
+    if getattr(args, "keep_member_files", None) is None:
+        args.keep_member_files = True
+        print("go: --products none on an ensemble: keeping the member files "
+              "(nothing else would be written).", flush=True)
+
+
 def _refuse_render_with_deleted_frames(icechunk, products) -> None:
     """``icechunk_delete_after_commit`` unlinks each history frame of the
     exported domains once the store holds it, while ``go``'s render stage,
@@ -7181,6 +7215,7 @@ def _go_config_main(args, *, observer=None) -> int:
     from woof.ensemble.runtime_context import current_session
     inherited = current_session()
     from woof.ensemble import recipe_door
+    _members_need_their_files(args)
     try:
         from woof.ensemble.door import stochastic_switches
         request = (request_for_config(args.config,
