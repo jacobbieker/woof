@@ -139,11 +139,9 @@ DEFAULT_FORECAST_SECONDS = 1800.
 DA_SCRATCH_MIB = 256
 
 
-class PlanError(ValueError):
-    def __init__(self, message: str, *, code: str = "INVALID_PLAN", details=None):
-        super().__init__(message)
-        self.code = code
-        self.details = details or {}
+# One class: the background review in regional_preparation raises it
+# (FORCING_HORIZON) and the ladder below catches it.
+from woof.regional_preparation import PlanError  # noqa: E402
 
 
 def _positive(value, name: str) -> float:

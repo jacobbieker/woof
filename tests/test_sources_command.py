@@ -92,14 +92,24 @@ def test_no_refusal_in_the_package_cites_a_command_that_does_not_exist():
     from pathlib import Path
 
     package = Path(__file__).resolve().parents[1] / "woof"
-    subcommands = set(_parser()._subparsers._group_actions[0].choices)
+    from woof.components import OPTIONAL_COMPONENTS
+
+    # An optional component (``woof rda``) is a real command once its package
+    # is installed.  The two next-door hints in next_doors.py are emitted only
+    # when the separate woof global package (arwen_global) is installed, and
+    # name that package's own ``woof global`` command; the engine's own
+    # ``woof global`` is retired (components.RETIRED).
+    subcommands = (set(_parser()._subparsers._group_actions[0].choices)
+                   | set(OPTIONAL_COMPONENTS))
     offenders: list[str] = []
     for source in sorted(package.rglob("*.py")):
         text = source.read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.splitlines(), 1):
             if '"' not in line and "'" not in line:
                 continue
-            for name in _cited_commands(line) - subcommands:
+            known = (subcommands | {"global"}
+                     if source.name == "next_doors.py" else subcommands)
+            for name in _cited_commands(line) - known:
                 offenders.append(f"{source.relative_to(package.parent)}:"
                                  f"{number} cites `woof {name}`")
     assert not offenders, "\n".join(offenders)

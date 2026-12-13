@@ -984,7 +984,10 @@ mod tests {
     //
     // The digest below was computed by the core as it stood before the
     // global mode existed (the `arwen.gdt101-regional-remap.v1` plan and
-    // wire), on this exact problem.  Any change to a regional plan's bytes
+    // wire, upstream 1.2.0's 3d956b8dd), on this exact problem.  The
+    // problem is a mesh that covers the target: the first one (scattered
+    // points) was built before SUPPORT_FACTOR refused a point beyond the
+    // mesh, and the 1.2.0 merge made that plan unbuildable.  Any change to a regional plan's bytes
     // or a regional field's GRIB bytes moves it.
     /// FNV-1a 64 over a byte stream: the regional golden needs no
     /// dependency, and a collision would need a crafted input.
@@ -1007,9 +1010,12 @@ mod tests {
         let mut next = || { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                             ((state >> 11) as f64) / ((1u64 << 53) as f64) };
         let (mut lat, mut lon, mut land) = (Vec::new(), Vec::new(), Vec::new());
+        // A jittered lattice, not scattered points: the mesh has to cover the
+        // target (SUPPORT_FACTOR refuses a point beyond it), and random
+        // points leave holes wider than 1.6 of a crowded neighbour's spacing.
         for i in 0..n {
-            lat.push(20. + 20. * next());
-            lon.push(-10. + 30. * next());
+            lat.push(20. + 0.4 * (i / 60) as f64 + 0.16 * (next() - 0.5));
+            lon.push(-10. + 0.5 * (i % 60) as f64 + 0.2 * (next() - 0.5));
             let u = next();
             land.push(if i % 997 == 0 { f64::NAN } else if u < 0.4 { 1. } else if u < 0.5 { 0.3 } else { 0. });
         }
@@ -1047,7 +1053,7 @@ mod tests {
     #[cfg_attr(not(all(target_os = "linux", target_env = "gnu")),
                ignore = "the digest was measured with glibc's sin/cos")]
     #[test] fn regional_plan_and_wire_bytes_are_unchanged_by_the_global_mode() {
-        assert_eq!(regional_wire_digest(), 0x5e4a_51a0_93b4_228d);
+        assert_eq!(regional_wire_digest(), 0x9035_82bd_b1be_94bd);
     }
     #[test] fn the_regional_envelope_is_exactly_as_it_was() {
         // 2M points, a sub-180-degree span and +/-88 degrees still bound a
