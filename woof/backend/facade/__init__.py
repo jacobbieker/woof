@@ -309,6 +309,32 @@ ogrid = _OGrid()
 linalg = types.SimpleNamespace(**{n: _on_host(getattr(np.linalg, n))
                                   for n in ("eigh", "eigvalsh", "solve", "lstsq", "inv", "norm", "cholesky",
                                             "det", "svd", "qr")})
+_host_norm = linalg.norm
+
+
+def _norm(x, ord=None, axis=None, keepdims=False):
+    """``linalg.norm``.  The 2-norm of a whole C-contiguous binary64 array of
+    ``MIN_DEVICE`` or more values on Metal is ``sqrt(sum(x * x))`` on the GPU
+    by default (user decision 2026-12-13, the fastest route: 33 to 7 ms on
+    44.6 M values, an M3 Max; WOOF-RDA's L-BFGS takes 72 a cycle), not
+    NumPy's (OpenBLAS ``dnrm2``) words.  Under ``WOOF_DETERMINISTIC=1`` (or
+    exact or strict numerics), with ``WOOF_METAL_F64_HOST=1``, for any other
+    argument, or when the squares overflow or underflow (a result that is not
+    finite or is below 1e-140, where ``dnrm2``'s scaling matters), it is
+    NumPy's on the host."""
+    if ord is None and axis is None and isinstance(x, ndarray) and x.dtype == np.float64:
+        from woof.backend.facade._f64sum import MIN_DEVICE
+        from woof.backend.facade._ops import _f64_on_device
+        from woof.determinism import enabled
+        if x.size >= MIN_DEVICE and x.is_c_contiguous() and _f64_on_device() and not enabled():
+            r = sqrt(REDUCTIONS["sum"](UFUNCS["square"](x)))
+            v = float(r.get())
+            if np.isfinite(v) and v >= 1e-140:
+                return r.reshape((1,) * x.ndim) if keepdims else r
+    return _host_norm(x, ord=ord, axis=axis, keepdims=keepdims)
+
+
+linalg.norm = _norm
 
 
 def putmask(a, mask, values):
