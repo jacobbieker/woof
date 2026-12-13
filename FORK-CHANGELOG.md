@@ -15,6 +15,13 @@ releases and is kept as upstream wrote it.
   runs are byte-identical. The words differ from CUDA's by Apple's binary32 libm: YSU 112k of 1.65M words, median
   10 ULP, at most 2e-10 relative, and +-2^-34 where a value cancels to exactly 0; Noah at most 1.6e-10 relative
   but for its energy-balance residual `reslin`, which cancels by construction (docs/adjoint.md, "On Metal").
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's surfaceAreaWeightedAverages and layerVolumeWeightedAverage
+  analysis members (`config_AM_surfaceAreaWeightedAverages_enable`, `config_AM_layerVolumeWeightedAverage_enable`):
+  the seven regions' masks and the area- and volume-weighted averages, minima and maxima, word for word with the
+  native `ocean_model` at RKIND 4 and 8 in exact mode (channel, variable-resolution mesh, channel with the
+  active-tracer budgets; fixture group `weighted_averages`). New correction `woof_layer_volume_max` (`'max'` by
+  default: the volume maxima are the maximum of the layer maxima; `'v842'` keeps v8.4.2's maximum of the layer
+  minima). No existing default result changes.
 - MPAS-Ocean: `woof hex ocean run` carries v8.4.2's globalStats analysis member (`config_AM_globalStats_enable`,
   `woof.hex.mpas_ocean.analysis_v842`): its compute and output alarms, startup compute and write, output stream and
   `stats_*.txt` files, word for word with the native `ocean_model` at RKIND 4 and 8 in exact mode, on the channel,

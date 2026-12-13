@@ -13,7 +13,11 @@ and cases:
   seven-sided cells), computed on startup and every 10 minutes, written
   every 5 minutes but not on startup;
 - ``global_stats/channel_filter_frazil``: the filtered thickness's and the
-  frazil formation's fields read.
+  frazil formation's fields read;
+- ``weighted_averages/{channel,varres,channel_budgets}``:
+  surfaceAreaWeightedAverages and layerVolumeWeightedAverage as globalStats's
+  cases (the regions' masks, empty regions' HUGE and 1e20 extrema), the last
+  with the active-tracer budgets read.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -51,11 +55,17 @@ BOTH = ("r4", "r8")
 #: group -> case -> (mesh, member output files, text files, records)
 STATS_TEXT = tuple(f"stats_{n}.txt" for n in ("avg", "colmax", "colmin", "max", "min", "readme", "rms", "sum",
                                                   "time"))
+WEIGHTED = ("layerVolumeWeightedAverage.nc", "surfaceAreaWeightedAverages.nc")
 GROUPS = {
     "global_stats": {
         "channel": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
         "varres": ("varres", ("globalStats.nc",), STATS_TEXT, 3),
         "channel_filter_frazil": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
+    },
+    "weighted_averages": {
+        "channel": ("channel", WEIGHTED, (), 4),
+        "varres": ("varres", WEIGHTED, (), 3),
+        "channel_budgets": ("channel", WEIGHTED, (), 4),
     },
 }
 CASES = [(g, c) for g, cases in GROUPS.items() for c in cases]
@@ -251,7 +261,7 @@ def test_the_land_ice_averages_over_no_floating_ice(value):
                     "accumulatedLandIceMass": cp.ones(4, real), "accumulatedLandIceHeat": cp.ones(4, real),
                     "landIceMask": cp.zeros(4, np.int32)},
     }
-    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4")
+    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4", 1)
     configs = {"config_land_ice_flux_mode": "standalone", "config_density0": 1026.0,
                am.LAND_ICE_AREA_KEY: value}
     am.compute_global_stats(pools=pools, configs=configs, dt=300)
@@ -265,3 +275,27 @@ def test_the_land_ice_averages_over_no_floating_ice(value):
     else:
         assert avg[i] == 0.0 and cp.asnumpy(stats["rmsGlobalStats"])[i] == 0.0
     assert avg[0] == 1.0 and not np.isnan(np.delete(avg, range(i, i + 4))).any()
+
+
+@requires_gpu
+def test_the_volume_maxima_correction():
+    """``woof_layer_volume_max``: 'max' (correct mode) writes the volume maxima
+    as the maximum of the layer maxima; v8.4.2 writes the maximum of the layer
+    minima. Every other word is v8.4.2's."""
+    import tempfile
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    native = FIXTURE / "weighted_averages" / "channel" / "r4"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "namelist.ocean").write_text((native / "namelist.ocean").read_text(encoding="utf-8")
+                                            + "&woof\n    config_physics_mode = 'exact'\n"
+                                            "    woof_layer_volume_max = 'max'\n/\n", encoding="utf-8")
+        run_v842.run(namelist=tmp / "namelist.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=native / "streams.ocean", out=tmp / "out")
+        got = sio.read_output(tmp / "out" / "layerVolumeWeightedAverage.nc")
+    want = sio.read_output(native / "layerVolumeWeightedAverage.nc")
+    moved = {k for k in want if k != "xtime" and word_mismatches(got[k], want[k])}
+    assert moved and all(k.startswith("maxVolume") for k in moved), sorted(moved)
+    for k in moved:
+        layer = got["maxLayer" + k[len("maxVolume"):]]
+        assert word_mismatches(got[k], layer.max(axis=-1)) == 0, k

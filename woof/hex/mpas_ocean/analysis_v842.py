@@ -64,11 +64,14 @@ SOURCE_FILES = (
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the analysis members the port runs (their Registry names)
-PORTED = ("globalStats",)
-#: each ported member's Registry var_struct and package
-STRUCTS = {"globalStats": "globalStatsAM"}
+PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage")
+#: each ported member's Registry var_struct
+STRUCTS = {"globalStats": "globalStatsAM", "surfaceAreaWeightedAverages": "surfaceAreaWeightedAveragesAM",
+           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM"}
 LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
 LAND_ICE_AREA_VALUES = ("v842", "zero")
+VOLUME_MAX_KEY = "woof_layer_volume_max"
+VOLUME_MAX_VALUES = ("v842", "max")
 
 
 def module_source(precision: str = "r4") -> str:
@@ -194,9 +197,14 @@ class Analysis:
                 self.alarms[member] = ("clock", every, reference)
             struct = STRUCTS[member]
             if struct not in pools:
-                pools[struct] = _member_pool(struct, precision)
+                pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]))
             if member == "globalStats":
                 check_global_stats(pools, configs)
+            elif member == "surfaceAreaWeightedAverages":
+                _surface_rows(pools, configs)
+            elif member == "layerVolumeWeightedAverage":
+                _layer_rows(pools, configs)
+                layer_volume_max_of_maxes(configs)
         if "globalStats" in self.members and config[_key("globalStats", "text_file")]:
             self._text_dir().mkdir(parents=True, exist_ok=True)
             (self._text_dir() / "stats_readme.txt").write_text(_README, encoding="utf-8")
@@ -212,7 +220,11 @@ class Analysis:
         return every is not None and (self.clock.now - stream["reference"]) % every == 0
 
     def compute(self, member: str) -> None:
-        if member == "globalStats":
+        if member == "surfaceAreaWeightedAverages":
+            compute_surface_area_weighted_averages(pools=self.pools, configs=self.configs)
+        elif member == "layerVolumeWeightedAverage":
+            compute_layer_volume_weighted_averages(pools=self.pools, configs=self.configs)
+        elif member == "globalStats":
             compute_global_stats(pools=self.pools, configs=self.configs, dt=self.clock.step)
             if self.config[_key(member, "text_file")]:
                 self._write_text()
@@ -304,17 +316,24 @@ def _record(values) -> str:
     return "".join(es(v) for v in values)
 
 
-def _member_pool(struct: str, precision: str) -> dict:
-    """A member's Registry var_struct as MPAS allocates it: every real field zero."""
+def _member_pool(struct: str, precision: str, n_levels: int) -> dict:
+    """A member's Registry var_struct as MPAS allocates it: every real field
+    zero, C order (the Fortran dimensions reversed, without Time; a var_array's
+    constituents last)."""
     import cupy as cp
     real = PRECISIONS[precision]
+    fixed = {d["name"]: d.get("definition") for d in sio.registry()["dims"]}
     pool = {}
     for name, entry in sio.registry()["fields"].items():
         if entry["struct"] != struct or "array" in entry:
             continue
-        if entry["dims"].split() != ["Time"] or entry["type"] != "real":
-            raise ValueError(f"{struct}/{name}: only Time-only real fields are allocated here")
-        pool[name] = cp.zeros(len(entry["constituents"]) if "constituents" in entry else (), real)
+        dims = entry["dims"].split()
+        if dims[-1:] != ["Time"] or entry["type"] != "real":
+            raise ValueError(f"{struct}/{name}: only real fields with a Time dimension are allocated here")
+        shape = tuple(n_levels if d == "nVertLevels" else int(fixed[d]) for d in reversed(dims[:-1]))
+        if "constituents" in entry:
+            shape += (len(entry["constituents"]),)
+        pool[name] = cp.zeros(shape, real)
     return pool
 
 
@@ -481,6 +500,185 @@ def compute_global_stats(*, pools: dict, configs: dict, dt: int) -> None:
         edge_cfl, np.int32(n_cells), np.int32(n_edges), np.int32(n_vertices), np.int32(nl), real(dt),
         real(configs["config_density0"]), np.int32(names.index("layerThicknessPreviousTimestep")),
         np.int32(names.index("frazilLayerThicknessTendency")), np.int32(land_ice_area_zero(configs))))
+
+
+# ---------------------------------------------------------------- the weighted averages
+
+
+def layer_volume_max_of_maxes(configs: dict) -> bool:
+    """``woof_layer_volume_max``: 'max' (correct mode) writes the volume
+    maxima as the maximum of the layer maxima; 'v842' (exact mode) as v8.4.2
+    does, the maximum of the layer minima."""
+    value = quirk_corrections.option(configs, VOLUME_MAX_KEY)
+    if value not in VOLUME_MAX_VALUES:
+        _refuse(VOLUME_MAX_KEY, value, "layerVolumeWeightedAverage's volume maxima are v8.4.2's (the maximum of the "
+                "layer minima) or the maximum of the layer maxima", f"{VOLUME_MAX_KEY} = 'v842' | 'max'")
+    return value == "max"
+
+
+def _region_bounds(precision: str):
+    """compute_mask's seven regions: (bounds, tests), bounds[r*4 + 0..3] the
+    latitude maximum and minimum and longitude minimum and maximum times dtr
+    (``4.0*atan(1.0)/180.0`` at RKIND, as gfortran folds it), tests whether
+    each is tested; region 7 none."""
+    import cupy as cp
+    real = PRECISIONS[precision]
+    dtr = real(real(4.0) * real(math.pi / 4)) / real(180.0)
+    table = {0: (None, 60.0, None, None), 1: (15.0, -15.0, None, None), 2: (-50.0, None, None, None),
+             3: (5.0, -5.0, 210.0, 270.0), 4: (5.0, -5.0, 160.0, 210.0), 5: (5.0, -5.0, 190.0, 240.0)}
+    bounds, tests = np.zeros(28, real), np.zeros(28, np.int32)
+    for r, (lat_hi, lat_lo, lon_lo, lon_hi) in table.items():
+        for j, v in enumerate((lat_hi, lat_lo, lon_lo, lon_hi)):
+            if v is not None:
+                bounds[r * 4 + j], tests[r * 4 + j] = real(real(v) * dtr), 1
+    return cp.asarray(bounds), cp.asarray(tests)
+
+
+def _access(name: str, pools: dict, active: set, *, level: bool):
+    """(array, elemStride, levelStride, offset) of a field (a constituent at
+    its tracer index), or None when v8.4.2 leaves it unassociated."""
+    if not _associated(name, active):
+        return None
+    hit = sio._locate(name, pools)
+    if hit is None:
+        _refuse("config_AM_<member>_enable", True, f"the member reads {name}, which this configuration allocates "
+                "and the port's pools do not carry", "the member disabled")
+    array, index = hit
+    shape = tuple(array.shape)
+    n_t, offset = (shape[-1], index - 1) if index is not None else (1, 0)
+    inner = shape[:-1] if index is not None else shape
+    if len(inner) == 2:
+        return array, inner[1] * n_t, (n_t if level else 0), offset
+    return array, n_t, 0, offset
+
+
+def _surface_rows(pools: dict, configs: dict) -> list:
+    """ocn_compute_surface_area_weighted_averages's workArray rows 2..30 (0-based
+    1..29): (row, [(field access, op)] summed left to right) for the rows it
+    fills; the rest stay 0."""
+    active = sio.active_packages(configs)
+    bulk = "activeTracersBulkRestoringPKG" in active
+    frazil = "frazilIce" in active
+
+    def get(name, **kw):
+        hit = _access(name, pools, active, level=False, **kw)
+        if hit is None:
+            _refuse("config_AM_surfaceAreaWeightedAverages_enable", True, f"v8.4.2 reads {name}, which this "
+                    "configuration does not allocate", "the member disabled")
+        return hit
+
+    rows = [(1, [get("areaCell")])]
+    heat = ("latentHeatFlux", "sensibleHeatFlux", "longWaveHeatFluxUp", "longWaveHeatFluxDown", "seaIceHeatFlux",
+            "shortWaveHeatFlux")
+    water = ("evaporationFlux", "seaIceFreshWaterFlux", "riverRunoffFlux", "iceRunoffFlux", "rainFlux", "snowFlux")
+    if bulk:
+        rows += [(2 + i, [get(n)]) for i, n in enumerate(heat + water)]
+    if frazil:
+        rows.append((14, [get("seaIceEnergy")]))
+    rows += [(15, [get("surfaceThicknessFlux")]), (16, [get("temperatureSurfaceFlux")]),
+             (17, [get("salinitySurfaceFlux")])]
+    if bulk:
+        rows.append((18, [get("seaIceSalinityFlux")]))
+    rows.append((19, [get("surfaceStressMagnitude")]))
+    if bulk:
+        rows += [(20, [get("windStressZonal")]), (21, [get("windStressMeridional")])]
+    rows += [(22, [get("atmosphericPressure")]), (23, [get("ssh")])]
+    tracers = pools["tracers"]["activeTracers"]
+    n_l, n_t = int(tracers.shape[1]), int(tracers.shape[2])
+    rows += [(24, [(tracers, n_l * n_t, 0, 0)]), (25, [(tracers, n_l * n_t, 0, 1)]),
+             (26, [get("boundaryLayerDepth")])]
+    if bulk:
+        rows += [(27, [get(n) for n in ("latentHeatFlux", "sensibleHeatFlux", "longWaveHeatFluxUp",
+                                         "longWaveHeatFluxDown", "shortWaveHeatFlux", "seaIceHeatFlux")]),
+                 (28, [get("seaIceSalinityFlux")]), (29, [get(n) for n in water])]
+    return rows
+
+
+def _layer_rows(pools: dict, configs: dict) -> list:
+    """ocn_compute_layer_volume_weighted_averages's workArray rows 2..26
+    (0-based 1..25) at every level, as _surface_rows."""
+    active = sio.active_packages(configs)
+
+    def get(name, *, level=True):
+        hit = _access(name, pools, active, level=level)
+        if hit is None:
+            _refuse("config_AM_layerVolumeWeightedAverage_enable", True, f"v8.4.2 reads {name}, which this "
+                    "configuration does not allocate", "the member disabled")
+        return hit
+
+    rows = [(1, [get("areaCell", level=False)])]
+    names = ("layerThickness", "density", "potentialDensity", "BruntVaisalaFreqTop", "velocityZonal",
+             "velocityMeridional", "vertVelocityTop", "temperature", "salinity", "kineticEnergyCell",
+             "relativeVorticityCell", "divergence")
+    rows += [(2 + i, [get(n)]) for i, n in enumerate(names)]
+    rows.append((14, [(*get("relativeVorticityCell"), 1)]))
+    if configs.get("config_compute_active_tracer_budgets"):
+        budget = ("temperatureHorizontalAdvectionTendency", "salinityHorizontalAdvectionTendency",
+                  "temperatureVerticalAdvectionTendency", "salinityVerticalAdvectionTendency",
+                  "temperatureSurfaceFluxTendency", "salinitySurfaceFluxTendency", "temperatureShortWaveTendency",
+                  "temperatureNonLocalTendency", "salinityNonLocalTendency", "temperatureVertMixTendency",
+                  "salinityVertMixTendency")
+        rows += [(15 + i, [get(n)]) for i, n in enumerate(budget)]
+    return rows
+
+
+def _work_array(pools: dict, rows: list, n_rows: int, levels: int):
+    import cupy as cp
+    h = pools["state"]["layerThickness"]
+    precision = _precision_of(h)
+    n = int(pools["mesh"]["nCells"])
+    work = cp.zeros((levels, n_rows, n), PRECISIONS[precision])
+    for row, terms in rows:
+        for j, term in enumerate(terms):
+            array, elem, lev, offset, *op = term
+            op = 4 if j else (op[0] if op else 0)
+            _launch(precision, "ocn_am_rows_v842", n * levels, (
+                work, np.int32(row), np.int32(n_rows), array, array, np.int32(op), np.int32(elem), np.int32(lev),
+                np.int32(offset), np.int32(n), np.int32(levels)))
+    return work
+
+
+def _region_stats(pools: dict, work, n_fields: int, levels: int, layer: bool):
+    import cupy as cp
+    m = pools["mesh"]
+    precision = _precision_of(pools["state"]["layerThickness"])
+    real = PRECISIONS[precision]
+    n = int(m["nCells"])
+    bounds, tests = _region_bounds(precision)
+    out = [cp.empty((7, levels, n_fields), real) for _ in range(3)]
+    _launch(precision, "ocn_am_region_stats_v842", 7 * levels * n_fields, (
+        *out, work, m["latCell"], m["lonCell"], m["maxLevelCell"], bounds, tests, np.int32(work.shape[1]),
+        np.int32(n_fields), np.int32(n), np.int32(levels), np.int32(7), np.int32(layer)))
+    return out
+
+
+def compute_surface_area_weighted_averages(*, pools: dict, configs: dict) -> None:
+    """``ocn_compute_surface_area_weighted_averages`` for one block, in place
+    on ``pools['surfaceAreaWeightedAveragesAM']``."""
+    am = pools["surfaceAreaWeightedAveragesAM"]
+    n_fields = int(am["avgValueWithinOceanRegion"].shape[-1])
+    work = _work_array(pools, _surface_rows(pools, configs), n_fields, 1)
+    sums, lows, highs = _region_stats(pools, work, n_fields, 1, False)
+    precision = _precision_of(pools["state"]["layerThickness"])
+    _launch(precision, "ocn_am_surface_finish_v842", 1, (
+        am["avgValueWithinOceanRegion"], am["minValueWithinOceanRegion"], am["maxValueWithinOceanRegion"], sums,
+        lows, highs, np.int32(7), np.int32(n_fields)))
+
+
+def compute_layer_volume_weighted_averages(*, pools: dict, configs: dict) -> None:
+    """``ocn_compute_layer_volume_weighted_averages`` for one block, in place
+    on ``pools['layerVolumeWeightedAverageAM']``."""
+    am = pools["layerVolumeWeightedAverageAM"]
+    n_fields = int(am["avgValueWithinOceanLayerRegion"].shape[-1])
+    nl = int(pools["mesh"]["nVertLevels"])
+    work = _work_array(pools, _layer_rows(pools, configs), n_fields, nl)
+    sums, lows, highs = _region_stats(pools, work, n_fields, nl, True)
+    precision = _precision_of(pools["state"]["layerThickness"])
+    _launch(precision, "ocn_am_layer_finish_v842", 1, (
+        am["avgValueWithinOceanLayerRegion"], am["minValueWithinOceanLayerRegion"],
+        am["maxValueWithinOceanLayerRegion"], am["avgValueWithinOceanVolumeRegion"],
+        am["minValueWithinOceanVolumeRegion"], am["maxValueWithinOceanVolumeRegion"], sums, lows, highs,
+        np.int32(7), np.int32(nl), np.int32(n_fields), np.int32(layer_volume_max_of_maxes(configs))))
 
 
 #: stats_readme.txt as ocn_init_global_stats writes it
