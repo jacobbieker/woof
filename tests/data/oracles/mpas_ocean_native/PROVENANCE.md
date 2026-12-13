@@ -7,12 +7,18 @@ MPAS's stream layer: SMIOL over PnetCDF), built by
 2.44), 2026-12-13.
 
 - MPAS source: github.com/MPAS-Dev/MPAS-Model tag v8.4.2, commit
-  `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified apart from the
-  Makefile's optimisation flags; `src/core_ocean/Registry.xml` checked by
-  sha256 in build.sh. CVMix v0.84-beta and Ocean-BGC 9c31e70 fetched as
-  core_ocean's `get_cvmix.sh` and `get_BGC.sh` do (the RKIND 4 build binds
-  their kinds to RKIND 4, as v8.4.2's single build needs to compile; no case
-  here runs either).
+  `f34984b2c89353cf31c235b08d3b4acd96b37bb3`; `src/core_ocean/Registry.xml`
+  checked by sha256 in build.sh. CVMix v0.84-beta and Ocean-BGC 9c31e70
+  fetched as core_ocean's `get_cvmix.sh` and `get_BGC.sh` do. build.sh's
+  edits (none in code these cases run):
+  - the Makefile's gfortran optimisation flags (below);
+  - the fetched CVMix and BGC `makedep.py` build scripts made to run under
+    Python 3 (`print` statements);
+  - RKIND 4 only, which v8.4.2 does not compile as released: CVMix's
+    `cvmix_r8` and BGC's `BGC_r8`, `DMS_r8` and `MACROS_r8` kinds bound to
+    RKIND 4, and `analysis_members/mpas_ocn_okubo_weiss.F`'s `c_double`
+    interfaces made `c_float` (no case here runs CVMix, BGC or the analysis
+    members).
 - Compiler: GNU Fortran (conda-forge gcc 16.2.0) 16.2.0, `-O0
   -ffp-contract=off -ffrontend-optimize` (MATMUL inlined: libgfortran's
   run-time AVX2/FMA variant would make `mpas_poly_fit_2`'s words depend on

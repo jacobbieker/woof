@@ -94,8 +94,10 @@ def _compare(got: dict, want: dict) -> dict:
         if isinstance(words, (str, list)):
             if got[name] != words:
                 bad[name] = (got[name], words)
-        elif word_mismatches(got[name].astype(words.dtype), words):
-            bad[name] = word_mismatches(got[name].astype(words.dtype), words)
+        elif got[name].dtype != words.dtype:
+            bad[name] = (got[name].dtype, words.dtype)
+        elif word_mismatches(got[name], words):
+            bad[name] = word_mismatches(got[name], words)
     return bad
 
 
@@ -215,6 +217,43 @@ def test_namelist_options_outside_the_port_are_refused(tmp_path):
         with pytest.raises(ConfigurationRefusal) as refusal:
             sio.read_namelist(path)
         assert knob in refusal.value.knob
+    # an option in another record's group: MPAS's namelist read stops on it
+    path = tmp_path / "record.ocean"
+    path.write_text(base + "&woof_extra\n    config_dt = '00:05:00'\n/\n", encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="time_integration"):
+        sio.read_namelist(path)
+
+
+def test_runs_the_port_cannot_start_are_refused(tmp_path):
+    from woof.hex.mpas_ocean import run_v842
+    native = FIXTURE / "channel" / "r4"
+    base = (native / "namelist.ocean").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="not both"):
+        run_v842.run(namelist=native / "namelist.ocean", input=native / "init.nc", restart=tmp_path / "r.npz",
+                     out=tmp_path / "out")
+    for knob, value in (("config_do_restart", ".true."), ("config_start_time", "'file'")):
+        path = tmp_path / f"{knob}.ocean"
+        path.write_text(re.sub(rf"^(\s*{knob}\s*=).*$", rf"\g<1> {value}", base, flags=re.M), encoding="utf-8")
+        with pytest.raises(ConfigurationRefusal) as refusal:
+            run_v842.run(namelist=path, input=native / "init.nc", out=tmp_path / "out")
+        assert refusal.value.knob == knob
+
+
+def test_intervals_and_nested_structs_are_read_as_mpas_reads_them():
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    assert run_v842._interval("0000-00-01_00:00:00", "k") == 86400
+    assert run_v842._interval("0000-00-00_00:05:00", "k") == 300
+    assert run_v842._interval("01:00:00", "k") == 3600 and run_v842._interval("none", "k") is None
+    for text in ("0000-01-00_00:00:00", "0001-00-00_00:00:00"):
+        with pytest.raises(ConfigurationRefusal):
+            run_v842._interval(text, "k")
+    # a var_struct member brings the structs nested in it (forcing's tracer-group structs)
+    fields = sio.registry()["fields"]
+    nested = [n for n, e in fields.items() if e["struct"].startswith("forcing/") and "array" not in e
+              and "constituents" not in e and e["type"] != "text"]
+    assert nested
+    pools = {"forcing": {n: np.zeros(1) for n in nested}}
+    assert set(sio.output_fields([("var_struct", "forcing")], pools)) == set(nested)
 
 
 def test_streams_with_time_stamped_output_are_refused(tmp_path):

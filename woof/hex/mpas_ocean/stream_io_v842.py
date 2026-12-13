@@ -159,6 +159,9 @@ def read_namelist(path) -> dict:
             if name not in options and name not in woof_keys:
                 _refuse(f"&{group}/{name}", values, "not an MPAS-Ocean v8.4.2 namelist option",
                         "woof hex ocean options lists the ocean core's options")
+            if name in options and options[name]["record"].lower() != group.lower():
+                _refuse(f"&{group}/{name}", values, f"{name} belongs to &{options[name]['record']}; MPAS's "
+                        "namelist read stops on it elsewhere", f"&{options[name]['record']} {name} = ...")
             if len(values) != 1:
                 _refuse(name, values, "an ocean option takes one value", f"{name} = <one value>")
             config[name] = values[0] if name in woof_keys else _coerce(name, values[0], options[name]["type"])
@@ -175,8 +178,8 @@ def read_namelist(path) -> dict:
 
 def read_streams(path) -> dict:
     """``streams.ocean``: ``{"mesh": file, "input": file, "output": {"file",
-    "interval", "members": [(kind, name)]} | None}``, the files relative to
-    the streams file's folder."""
+    "interval", "reference_time", "members": [(kind, name)]} | None}``, the
+    files relative to the streams file's folder."""
     path = Path(path)
     root = ET.fromstring(path.read_bytes().lstrip())
     out: dict = {"mesh": None, "input": None, "output": None}
@@ -191,6 +194,7 @@ def read_streams(path) -> dict:
                         "one output file is written; a template with time stamps is not expanded",
                         'filename_template="output.nc" (and filename_interval="none")')
             out["output"] = {"file": template or "output.nc", "interval": stream.get("output_interval") or "none",
+                             "reference_time": stream.get("reference_time"),
                              "members": [(m.tag, m.get("name")) for m in stream]}
     return out
 
@@ -232,8 +236,9 @@ def stream_members(stream: str, mode: str = "forward") -> list[str]:
         if m["kind"] == "stream":
             names += stream_members(m["name"], mode)
         elif m["kind"] == "var_struct":
+            # a struct with every struct nested in it, as MPAS expands it
             names += [n for n, e in registry()["fields"].items()
-                      if e["struct"].split("/")[-1] == m["name"] and "array" not in e]
+                      if m["name"] in e["struct"].split("/") and "array" not in e]
         else:
             names.append(m["name"])
     return list(dict.fromkeys(names))
@@ -592,8 +597,8 @@ def output_fields(members, pools: dict, config: dict | None = None) -> list[str]
     active = None if config is None else active_packages(config)
     for kind, name in members:
         if kind == "var_struct":
-            names = [n for n, e in fields.items() if e["struct"].split("/")[-1] == name
-                     or (name == "state" and e["struct"].startswith("state/tracers"))]
+            # a struct with every struct nested in it (state/tracers/activeTracers, forcing/...), as MPAS expands it
+            names = [n for n, e in fields.items() if name in e["struct"].split("/")]
         elif kind == "var_array":
             names = list(fields.get(name, {}).get("constituents", []))
         elif kind == "stream":
