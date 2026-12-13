@@ -11,6 +11,12 @@ woof var --be be.dat --obs ob.ascii --first-guess wrfinput_d01 --out BUNDLE \
     [--tier auto|reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
 ```
 
+`woof var` is one of the fork's three variational systems. WOOF-RDA
+(`woof rda`, upstream's rapid-update 4D-Var on hex meshes, CUDA and Metal)
+and hex var (`woof.hex.var`, below) are the others; they share no analysis
+file. RDA's water-vapour and lightning proxies are RDA's own and are not
+offered here.
+
 The port lives in `woof.da.var`. Only this command and its tests import it
 (`tests/test_var_import_graph.py`), so no forecast path changes. The plan is
 [docs/dev/WRFDA-3DVAR-PLAN.md](dev/WRFDA-3DVAR-PLAN.md); provenance is in
