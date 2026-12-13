@@ -50,8 +50,13 @@ def test_pixi_rda_feature_is_an_editable_source_install_of_this_checkout():
 
 
 def test_every_rda_environment_locks_this_checkout_not_the_wheel():
+    import re
+
     lock = (ROOT / "pixi.lock").read_text(encoding="utf-8")
-    assert "- pypi: ./recast-woof-rda\n" in lock
+    envs = lock.split("\nenvironments:\n", 1)[1].split("\npackages:\n", 1)[0]
+    blocks = dict(re.findall(r"^  (\S+):\n((?:(?:    .*)?\n)*)", envs, re.M))
+    for name in ("rda", "rda-cpu", "rda-mlx"):
+        assert "      - pypi: ./recast-woof-rda\n" in blocks[name], name
     assert "/recast_woof_rda-" not in lock
 
 
