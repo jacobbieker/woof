@@ -33,7 +33,7 @@ import tomllib
 
 TABLE = Path(__file__).with_name("data") / "output_formats.json"
 ABI_MARKER = ("rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 "
-              "modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1")
+              "modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1 run-config=woof.run-config/v1")
 
 
 def table():
@@ -242,12 +242,16 @@ def options(arguments):
     return rows, store
 
 
-def writer_request(row, mode, store, inputs):
-    """The writer's request: a new store gets ERA5-style names (woof.io.icechunk_names)."""
+def writer_request(row, mode, store, inputs, run_config=None):
+    """The writer's request: a new store gets ERA5-style names (woof.io.icechunk_names)
+    and records the run's resolved configuration (``run_config``, woof.io.run_config)."""
     from woof.io.icechunk_names import request_names
-    return {"schema": row["request_schema"], "mode": mode, "store": store,
-            "inputs": [str(p) for p in inputs], "chunks": row["chunks"],
-            "names": request_names()}
+    request = {"schema": row["request_schema"], "mode": mode, "store": store,
+               "inputs": [str(p) for p in inputs], "chunks": row["chunks"],
+               "names": request_names()}
+    if run_config is not None:
+        request["run_config"] = run_config
+    return request
 
 
 def writer_launch(row, command):
@@ -288,8 +292,9 @@ class HistoryOutputs:
     path existing by itself is insufficient. Failed exports are surfaced at
     close and preserved in the receipt, never converted to successful runs.
     """
-    def __init__(self, root, rows, store=None, *, engine="woof", policy=None):
+    def __init__(self, root, rows, store=None, *, engine="woof", policy=None, run_config=None):
         self.root = Path(root).resolve()
+        self.run_config = run_config
         self.rows = [(r, require_binary(r)) for r in rows if r["writer"]]
         self.store = store
         self.engine = engine
@@ -371,7 +376,7 @@ class HistoryOutputs:
     def _invoke(self, row, binary, store, inputs, mode):
         receipt_dir = self.root / "output-formats"
         receipt_dir.mkdir(parents=True, exist_ok=True)
-        request = writer_request(row, mode, store, inputs)
+        request = writer_request(row, mode, store, inputs, self._config_for(inputs))
         with tempfile.TemporaryDirectory(prefix="request-", dir=receipt_dir) as directory:
             path = Path(directory) / "request.json"
             path.write_text(json.dumps(request), encoding="utf-8")
@@ -388,6 +393,15 @@ class HistoryOutputs:
                 raise RuntimeError(f"{row['writer']} failed: {result.stderr.strip()}")
             self.events.append({"event": "stage", "format": row["id"],
                                 "wall_seconds": time.monotonic()-started, "mode": mode})
+
+    def _config_for(self, inputs):
+        """The run's configuration for this store; an ensemble member's store adds its own
+        seed and perturbation record (woof.io.run_config.member_record)."""
+        if self.run_config is None or not inputs:
+            return None  # finalize writes no frame: the store keeps what it holds
+        from woof.io import run_config
+        member = run_config.member_record(Path(inputs[0]), self.root)
+        return run_config.with_member(self.run_config, member)
 
     @staticmethod
     def _grid_id(path):
@@ -526,8 +540,9 @@ def command_scope(arguments, *, engine="woof"):
     if inherited and root.is_relative_to(Path(inherited)):
         yield None
         return
-    with HistoryOutputs(root, rows, store, engine=engine,
-                        policy=export_policy(arguments)) as scope:
+    from woof.io import run_config
+    with HistoryOutputs(root, rows, store, engine=engine, policy=export_policy(arguments),
+                        run_config=run_config.active() or run_config.collect(arguments, engine=engine)) as scope:
         os.environ["WOOF_OUTPUT_SCOPE_ROOT"] = str(root)
         try:
             yield scope

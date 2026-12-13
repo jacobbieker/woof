@@ -1900,6 +1900,24 @@ Notes on the 1.1.7 sync:
   table is `woof/data/icechunk_names.json`. A store written before keeps its
   native names on resume, and `woof.io.icechunk_names.open_history` reads
   either kind with either set of names. The netCDF wrfout keeps WRF's names.
+- **A run's full config is stored in its Icechunk store.** Every Icechunk
+  write (the history writer behind `--output-format icechunk`, `woof
+  icechunk-export`, the site and gridded stores, `ml-export`, the NN tap)
+  records the run's resolved configuration in the root group attributes:
+  `woof_run_config` (the user's config text, the loaders' fully resolved
+  config with every default filled in, the woof version and git commit, the
+  backend, the physics/numerics mode, every active `WOOF_*` opt-in such as
+  `WOOF_TEMPO_GLIBC_TABLES` and `WOOF_MAC_NATIVE_LIBM`, and an ensemble
+  member's seed and perturbation record), `woof_run_config_schema` and
+  `woof_run_config_digest`; the commit message ends `[woof_run_config
+  sha256:...]`. A restart under a different config never overwrites it: the
+  replaced document joins `woof_run_config_history`. Keys and values that look
+  like credentials are redacted (`<redacted>`); paths and names in the config
+  are kept, so share a store as you would the config. `woof icechunk config
+  STORE` prints it (`--text`, `--digest`, `--history`); only metadata is
+  written, the arrays are word-identical. A store written before has none.
+  The history writer needs the rebuilt `rw_icechunk` (an older binary is
+  refused by its ABI marker).
 - **Radar ducting diagnostic.** `woof ducting PATH... --out DIR` reads
   `wrfout` frames and writes per-frame NetCDF fields of duct type
   (surface-based or elevated), base, top and strength from modified

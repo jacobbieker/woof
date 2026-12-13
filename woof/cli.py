@@ -811,6 +811,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     # A run's history frames into Icechunk: the export `go` runs beside
     # a forecast, and the door that resumes or completes it.
     icechunk_export_register_cli(sub)
+    _lazy_register("woof.io.run_config")(sub)
     _lazy_register("woof.earth2_export")(sub)
     _lazy_register("woof.soundings")(sub)
     scoreboard_register_cli(sub)
@@ -1757,10 +1758,17 @@ def _refuse_members_of_one_checkpoint(args) -> None:
 
 
 def _dispatch(args) -> int:
+    from woof.io import run_config
     from woof.output_formats import command_scope
-    with command_scope(args) as scope:
-        result = _dispatch_with_outputs(args)
-        return scope.finish(result) if scope else result
+    # Every Icechunk store this command writes records the run's resolved configuration
+    # (woof.io.run_config); built on first use.
+    run_config.activate_lazy(lambda: run_config.collect(args))
+    try:
+        with command_scope(args) as scope:
+            result = _dispatch_with_outputs(args)
+            return scope.finish(result) if scope else result
+    finally:
+        run_config.activate(None)
 
 
 def _dispatch_with_outputs(args) -> int:
