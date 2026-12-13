@@ -14,7 +14,7 @@ releases and is kept as upstream wrote it.
   TEMPO's Z and gradients differ by at most 9 ulp (the libm calls powf, log10f and cbrtf). The README fast
   cycle (94,592 cells, 59 levels, two DA windows, a 2 h forecast, `--skip-render`) ran end to end on an
   M3 Max: total 2,768 s; DA 149 s + 218 s; forecasts 376 s + 383 s; polish 214 s; 2 h forecast 1,420 s;
-  peak 24.8 GiB. An A6000 took 1,137 s (DA 50 s + 63 s; forecasts 226 s + 242 s; 2 h forecast 502 s;
+  peak 24.8 GiB. An A6000 took 1,137 s (DA 50 s + 63 s; forecasts 226 s + 242 s; polish 42 s; 2 h forecast 502 s;
   25.8 GiB). Fast numerics: the analyses differ from CUDA's (rms theta 0.039 K, u 0.086 m/s). Fixes this
   needed went in as #1188 (facade 0-d results), #1193 (RRFS prep uncontracted) and #1198 (translator
   reference-to-pointer-array parameters). Not yet on a stock Mac: the hrrrv5 TEMPO tables are refused
