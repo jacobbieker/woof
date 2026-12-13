@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: the RRFS (hrrrv5) route's MPAS_to_physics preparation translates uncontracted, as the v8.4.2 route's
+  does. `StrictPhysicsKernelCache` binds the carrier maths into the source and now registers the bound text
+  (`uncontracted_derivative`); before, `validate_prep_v841_f32` refused every hrrrv5 forecast's first step on
+  Metal, including WOOF-RDA's fast engine. CUDA is unchanged.
 - Metal and host facade: NumPy-scalar results of host-routed calls (`cupy.linalg.norm`, `det`, ...) come back
   as 0-d device arrays, as CuPy's do, so `.get()` and `.item()` work on them (WOOF-RDA's solvers call
   `float(cp.linalg.norm(g).get())`). Values are unchanged; CUDA is untouched.
