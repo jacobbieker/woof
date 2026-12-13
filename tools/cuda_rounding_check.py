@@ -1333,6 +1333,17 @@ def main(argv=None) -> int:
             if not units:
                 raise ValueError("requested unit filter matched no source")
         current_nvrtc = _nvrtc_version()
+        if args.update_baseline:
+            # Refuse before the sweep: without NVRTC every unit fails to compile and would overwrite
+            # recorded rows, and a different target sequence is rejected only after the whole run.
+            if current_nvrtc is None:
+                parser.error("--update-baseline needs an installed NVRTC; without one every unit "
+                             "fails to compile and would replace its recorded row")
+            recorded = json.loads(args.update_baseline.read_text(encoding="utf-8"))["architectures"]
+            requested = args.arch or list(DEFAULT_ARCHITECTURES)
+            if recorded != requested:
+                parser.error(f"--update-baseline must run the recorded target sequence {recorded}; "
+                             f"pass --arch for exactly those, not {requested}")
         data = {"inventory": public_inventory(source_inventory), "units": [],
                 "architectures": args.arch or list(DEFAULT_ARCHITECTURES),
                 "nvrtc_version": current_nvrtc,

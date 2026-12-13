@@ -868,3 +868,19 @@ def test_heavy_units_wait_for_memory_then_proceed_even_if_it_never_frees():
     assert not wait_for_memory(20, 120, read=lambda: 1.0,
                                sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
     assert wait_for_memory(20, 120, read=lambda: None)
+
+
+def test_update_baseline_refuses_before_sweeping_on_a_target_or_compiler_mismatch(tmp_path):
+    recorded = json.loads(BASELINE.read_text(encoding="utf-8"))["architectures"]
+    copy = tmp_path / "baseline.json"
+    copy.write_text(BASELINE.read_text(encoding="utf-8"), encoding="utf-8")
+    environment = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+    wrong = [a for a in (80, 90) if [a] != recorded][:1]
+    process = subprocess.run(
+        [sys.executable, "-m", "tools.cuda_rounding_check", "--root", str(ROOT), "--unit", "smag2d",
+         "--arch", str(wrong[0]), "--json", str(tmp_path / "audit.json"), "--update-baseline", str(copy)],
+        cwd=ROOT, env=environment, capture_output=True, text=True, timeout=600)
+    assert process.returncode == 2
+    assert ("needs an installed NVRTC" in process.stderr
+            or "must run the recorded target sequence" in process.stderr)
+    assert copy.read_text(encoding="utf-8") == BASELINE.read_text(encoding="utf-8")
