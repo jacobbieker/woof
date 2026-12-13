@@ -398,6 +398,12 @@ def test_warm_chain_forecast_cmd_and_blackwell_fp32_env(tmp_path):
     assert "--da-analysis" in cmd and str(tmp_path / "an_1900.nc") in cmd
     assert "--checkpoint-hours" in cmd
     assert "--radiation-seconds" in cmd and "180" in cmd
+    assert cmd[cmd.index("--history-codec") + 1] == "deflate-fast"
+    cmd = R.build_gpuwm_hex_forecast_cmd(
+        mesh_row="q3.test", grid_nc=tmp_path / "g.nc", static_nc=tmp_path / "s.nc", init_nc=tmp_path / "init.nc",
+        lbc_dir=tmp_path / "lbc", start_time_mpas="2026-12-06_19:00:00", hours=3.0, out_dir=tmp_path / "fc",
+        scratch_dir=tmp_path / "sc", history_codec="deflate")
+    assert cmd[cmd.index("--history-codec") + 1] == "deflate"
 
     env = R.fp32_forecast_env(0)
     assert env["WOOF_SATMEDMF_FAST_FLOAT"] == "1"
@@ -444,6 +450,7 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
         call_order.append(("forecast", kw))
         assert kw["restart_from"] == ckpt
         assert kw["da_analysis"] == out_dir / "an_1900.nc"
+        assert kw["history_codec"] == "deflate-fast"     # the built-in recipe names none
         return 255.0
 
     class _NoopMon:
