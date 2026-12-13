@@ -2302,6 +2302,14 @@
     "status": "unresolved"
    },
    {
+    "file": "woof/da/var/radiance_device.py",
+    "constructor": "RawModule",
+    "factory": "_module",
+    "call_sha256": "df21e4f1cc1a3bd63a15f0a393c49d5e9507f1c7e286987f0e4dd531cc2854fa",
+    "factory_sha256": "839fb0884c812b7a0b8133ba6ce4e6f696fe2193bf8cdc8bbcd0960b4d2e9dff",
+    "status": "resolved_literal"
+   },
+   {
     "call_sha256": "e0addc87c45c0e304159f7a4df30a548994b6bc7dae4a57e716acb6a082f252a",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_mrf_module",
@@ -6478,6 +6486,10 @@
     "sha256": "bbaf89582bf33cdbf1e4fac5a4fcf16700fde4d96ccd362ba391e0840e9ff019"
    },
    {
+    "file": "woof/da/var/radiance_device.py",
+    "sha256": "94d5a0316ee38cecfbcb25ff5138521944e6fcfb95fbfcb56d70920baf9d4ed4"
+   },
+   {
     "file": "woof/da/var/transforms.py",
     "sha256": "995bff89e979aa6a54767f79208ea6e1c959c8df17be3c97d0e20c241309d2b6"
    },
@@ -8038,6 +8050,10 @@
    {
     "file": "woof/da/radar_tten.py",
     "sha256": "9e5dbe6f9975afa901f44162a09b9493a12aabaa8a4261b9ec591970df8b8e7b"
+   },
+   {
+    "file": "woof/da/var/radiance_device.py",
+    "sha256": "0c2f4b34d4a55c513c135ef507b07c64c401cddeccb2ff8e3b9403ebcbcb8468"
    },
    {
     "file": "woof/doctor.py",

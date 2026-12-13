@@ -773,6 +773,10 @@ class RadianceTerm:
     four-corner scatter, location by location in order (no atomics).
     Arithmetic is on the host in the input's real type, so the words do not
     depend on the backend.
+
+    Binary64 device arrays (the cost's device tier) stay on the GPU
+    (woof/da/var/radiance_device.py): the same operations and scatter order,
+    so the same words.
     """
 
     kind = "radiance"
@@ -789,6 +793,7 @@ class RadianceTerm:
         self.err = np.asarray(cat("error"), dtype=np.float64)
         self.mask = np.asarray(cat("qc")) >= 0 if self.batches else np.zeros(0, bool)
         self._f = [b.tl_factors() for b in self.batches]
+        self._dev = None
         #: The VarBC control block (:meth:`woof.da.var.varbc.VarBC.attach`), or None.
         self.varbc = None
 
@@ -845,7 +850,54 @@ class RadianceTerm:
     def _ps(self, x, dt):
         return _host(x["psfc"]).astype(dt, copy=False) if self.has_kps else None
 
+    # -------------------------------------------------------------- device route
+
+    def _device(self):
+        if self._dev is None:
+            from woof.da.var.radiance_device import DeviceBatch
+            self._dev = [DeviceBatch(b, f, self.shape) for b, f in zip(self.batches, self._f)]
+        return self._dev
+
+    def _device_fields(self, x: dict):
+        """``(t, q, psfc)`` as flat binary64 device arrays, or None for the host route."""
+        from woof.da.var.radiance_device import on_device
+        t = x["t"]
+        if not on_device(t) or t.dtype != np.float64 or not self.batches:
+            return None
+        import cupy as cp
+        flat = lambda a: cp.ascontiguousarray(cp.asarray(a), dtype=np.float64).reshape(-1)
+        return flat(t), flat(x["q"]), (flat(x["psfc"]) if self.has_kps else None)
+
+    def _tl_device(self, fields_of, varbc):
+        import cupy as cp
+        out = [d.tl(*fields_of(b)) for d, b in zip(self._device(), self.batches)]
+        if self.varbc is not None and varbc is not None:
+            out = [y.get() for y in out]
+            self.varbc.tl_add(out, _host(varbc))
+            return np.concatenate([y.ravel() for y in out])
+        return cp.concatenate([y.reshape(-1) for y in out])
+
+    def _ad_device(self, y, nslots: int | None):
+        import cupy as cp
+        y = cp.ascontiguousarray(y, dtype=np.float64).reshape(-1)
+        nx, ny, nz = self.shape
+        ps = self.has_kps
+        acc = [(cp.zeros(nx * ny * nz), cp.zeros(nx * ny * nz), cp.zeros(nx * ny) if ps else None)
+               for _ in range(1 if nslots is None else nslots)]
+        for k, (d, b) in enumerate(zip(self._device(), self.batches)):
+            d.ad(y[self.offsets[k]:self.offsets[k + 1]], *acc[0 if nslots is None else b.slot])
+        out = []
+        for ft, fq, fps in acc:
+            out.append({"t": ft.reshape(nx, ny, nz), "q": fq.reshape(nx, ny, nz)})
+            if fps is not None:
+                out[-1]["psfc"] = fps.reshape(nx, ny)
+        vb = self.varbc.ad(self._y_batches(y.get())) if self.varbc is not None else None
+        return out, vb
+
     def tl(self, x: dict):
+        dev = self._device_fields(x)
+        if dev is not None:
+            return self._tl_device(lambda b: dev, x.get("varbc"))
         t = _host(x["t"])
         q = _host(x["q"]).astype(t.dtype, copy=False)
         ps = self._ps(x, t.dtype)
@@ -858,6 +910,9 @@ class RadianceTerm:
         """4D-Var's ``H'``: each batch's TL applied to the increment at its own slot,
         ``xs[batch.slot]`` (``da_transform_vtoy``'s ``var4d`` slot loop), then
         VarBC's ``da_varbc_tl`` over every batch with the block ``varbc``."""
+        devs = [self._device_fields(x) for x in xs] if self.batches else []
+        if devs and all(d is not None for d in devs):
+            return self._tl_device(lambda b: devs[b.slot], varbc)
         fields = {}
         out = []
         for k, b in enumerate(self.batches):
@@ -911,6 +966,12 @@ class RadianceTerm:
                 for k, b in enumerate(self.batches)]
 
     def ad(self, y) -> dict:
+        from woof.da.var.radiance_device import on_device
+        if on_device(y) and y.dtype == np.float64 and self.batches:
+            (out,), vb = self._ad_device(y, None)
+            if vb is not None:
+                out["varbc"] = vb
+            return out
         y = _host(y)
         dt = y.dtype
         nx, ny, nz = self.shape
@@ -931,6 +992,9 @@ class RadianceTerm:
         """The adjoint of :meth:`tl_slots`: per slot ``{"t", "q"}`` (and ``"psfc"``
         with ``kps``; batches in order, each into its own slot's fields) and
         VarBC's block gradient (None without VarBC)."""
+        from woof.da.var.radiance_device import on_device
+        if on_device(y) and self.batches:
+            return self._ad_device(y, nslots)
         y = np.asarray(_host(y), dtype=np.float64)
         nx, ny, nz = self.shape
         ps = self.has_kps
