@@ -506,6 +506,15 @@ cotangents) on Metal and on CUDA (compute capability 8.6):
 | `ysu_column` (`ysu_480_tl`/`_ad`) | 4.3e-16 | byte-identical | 112k of 1.65M (33 of 52 arrays) | median 10 ULP; at most 2e-10 relative on non-zero values; where a value cancels to exactly 0 on one backend the other gives +-2^-34 (about 1e-14 of that field's scale) |
 | `noah_column` (`noah_column_tl`/`_ad`) | 9.5e-16 | byte-identical | 38 of 91 arrays | at most 1.6e-10 relative on non-zero values, no NaN or sign differences, except the energy-balance residual `reslin`, a sum of terms of order 100 W m-2 that cancels to about 1e-3: its tangent differs by at most 4.8e-8 (about 1e-10 of the cancelling terms), with sign and zero differences in about 350 of 1024 columns |
 
+The `reslin` differences are not a wrong-word bug and need no chasing. In 1024 columns its tangent has 293
+sign differences and 63 zero-against-non-zero words between Metal and CUDA, at most 4.8e-8. `reslin` is the
+surface energy-balance residual (`fdown - emissi*sigma*T^4 + rch*(th2 - sfctmp) - eta - ... - ssoil`): terms of
+order 1e2 W m-2 that cancel by construction, so its primal (at most 1.85e-3) is float32 rounding of those terms
+and its tangent is their cancellation residue; 4.8e-8 is about 1e-10 of the cancelling terms, the size of every
+other difference. `reslin` is only written out (noah.cu stores it and never reads it back), so it feeds no
+iteration: the skin temperature, fluxes, soil state and every input gradient are among the arrays within
+1.6e-10 relative with no sign or zero differences.
+
 `noah_column_tl` and `noah_column_ad` are built out of line on Metal (`INLINE_POLICY_BY_KERNEL`, size
 policy): fully inlined, `noah_column_tl` had not finished its cold build after 75 minutes; out of line the two
 build in about 6 s and 8 s. YSU builds fully inlined (2 s and 3 s).
