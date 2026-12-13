@@ -591,6 +591,12 @@ class ResidentNestedEdgeFactory:
                 edge.feedback_prepare(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
                 edge.feedback_commit()
                 parent.copy_mutations_to_originals(tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid]))
+                # The original commit's Registry surface/physics feedback (map
+                # factors and geography included) follows the restriction.
+                for request, node in zip(group.requests, nodes, strict=True):
+                    coupler = node.coupler
+                    request.binding.context.run(coupler._feedback_surface, coupler._prepared_feedback["surface"])
+                    request.binding.context.run(coupler.feedback_registry_fields, node)
         elif kind == "feedback_finalize":
             edge.feedback_finalize()
             if edge.feedback:
