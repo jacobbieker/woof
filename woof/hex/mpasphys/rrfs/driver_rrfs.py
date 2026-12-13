@@ -1168,7 +1168,15 @@ class StrictPhysicsKernelCache(KernelCache):
             # mpas_atmphys_interface.F:504-519), so they bind to the same GNU single-precision words the
             # v8.4.2 carrier cache uses. With CUDA's own sinf/cosf, uReconstructZonal/Meridional differed from
             # native in the last places at 732 of 2562 x1.2562 cells from the first step.
-            source = bind_common_carrier_math(source)
+            bound = bind_common_carrier_math(source)
+            from ...metal_lane import installed as _metal_lane
+            if _metal_lane():
+                # The checker kernel compares the producers' words: keep the bound text uncontracted on Metal
+                # too, as the v8.4.2 carrier cache does (compile_v842.py). Without it validate_prep_v841_f32
+                # refused the hrrrv5 (WOOF-RDA fast engine) forecast's first step on Metal.
+                from woof.backend.metal.loader import uncontracted_derivative
+                uncontracted_derivative(source, bound)
+            source = bound
         if _fast_phys:
             extra = (*options, '--fmad=true', '--ftz=true', '--prec-div=false', '--prec-sqrt=false')
             requested = (*self.base_options, *extra)
