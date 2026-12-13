@@ -103,7 +103,7 @@ recursive-exclude tilestream test_*.py skeptic_*.py
 include install.sh install.ps1
 recursive-include docs/public *.md
 # The NCEP suite page the 3.0.14 release note names.
-include docs/ncep-suite.md
+include docs/ncep-suite.md docs/rda.md
 # A draft is not documentation: the announcement draft carries the
 # project's own attribution text, which the packet's attribution gate
 # refuses in a public asset (2.9.2 cut, packet verifier).  It stays
