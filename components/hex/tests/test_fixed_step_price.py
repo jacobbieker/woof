@@ -96,7 +96,11 @@ def test_the_arwen_door_asked_under_what_its_14090_cell_runs_held_before():
     before = forecast_door.admission_verdict(mesh="m", cells=14090, free_bytes=total, total_bytes=total,
                                              headroom_bytes=None, registry={}, model=model,
                                              suite="arwen_mpas_column").required_bytes / MIB
-    assert before == pytest.approx(5182.7, abs=0.2)
+    # The fork charges WSM6's runtime workspace (device_admission.WSM6_WORKSPACE,
+    # 992bba102, 2026-10-12), which upstream's 1.2.0 pins predate: +75 MiB at 14,090
+    # cells for the arwen door and, in the curve price the GFS recipe's 14,088 cells
+    # carry, 678 MiB less (23,719.73 to 23,041.89).
+    assert before == pytest.approx(5258.08, abs=0.2)
     shadow = [row for row in card_fit.FULLSTEP_LTS_RUNS if row["route"] == "arwen" and row["cells"] == 14090
               and row["card"] == "32gib-170sm"][0]
     assert before < shadow["peak_process_vram_mib"] < arwen_door_mib(14090, "32gib-170sm", "shadow")
@@ -134,10 +138,10 @@ def test_more_cells_never_cost_less(card, physics):
 
 
 def test_the_gfs_recipe_on_small_cards_is_priced_from_its_runs():
-    # The old curve asked 23,720 MiB of a 32 GB card at 14,088 cells and 13,154 MiB of a 16 GB card at 56,610.
+    # The old curve asked 23,042 MiB of a 32 GB card (23,720 before the fork's WSM6 workspace charge, 992bba102) at 14,088 cells and 13,154 MiB of a 16 GB card at 56,610.
     # The 16 GB card's price at 56,610 cells is the door's own ask there (11,335 MiB, the legacy row it prices the
     # recipe with), over 1.1 x its run (6,894 MiB).
-    for card, cells, old, under in (("rtx-5090", 14088, 23719.7, 0.4), ("rtx-5070-ti", 56610, 13154.0, 0.9)):
+    for card, cells, old, under in (("rtx-5090", 14088, 23041.9, 0.4), ("rtx-5070-ti", 56610, 13154.0, 0.9)):
         fit = price(cells, card=card)
         assert fit["required_free_mib"] < old * under
         assert fit["required_free_mib"] == pytest.approx(fit["forecast_admission_mib"], abs=0.5)

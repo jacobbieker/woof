@@ -44,8 +44,8 @@ def test_the_rehearsal_lts_globe_is_priced_from_its_own_runs_not_the_fixed_step_
     fixed = price(14088, lts=None)
     lts = price(14088)
     # The fixed step is priced from its own measured runs too (tests/test_fixed_step_price.py); its curve price was
-    # 23,720 MiB, which the old code asked the shadow as well.
-    assert price(14088, lts="active")["required_free_mib"] == pytest.approx(23719.73, abs=0.01)
+    # 23,042 MiB (23,720 before the fork's WSM6 workspace charge, 992bba102), which the old code asked the shadow as well.
+    assert price(14088, lts="active")["required_free_mib"] == pytest.approx(23041.89, abs=0.01)
     assert lts["required_free_mib"] < 9000
     # ... and never under what the forecast door asks at its start (rank_requirements, 7,919 MiB measured at start)
     assert lts["required_free_mib"] >= card_fit.admission_required_mib(
@@ -85,11 +85,11 @@ def test_more_cells_never_cost_less():
 
 
 @pytest.mark.parametrize("cells,profile,required", [
-    (14088, "hrrr-like-aerosol", 23719.73), (124859, "hrrr-like-aerosol", 36591.6), (119691, None, 15418.8),
+    (14088, "hrrr-like-aerosol", 23041.89), (124859, "hrrr-like-aerosol", 36591.6), (119691, None, 15418.8),
     (163842, None, 18822.0), (286530, "hrrr-like-aerosol", 81696.6)])
 def test_the_fixed_step_price_is_unchanged(cells, profile, required):
     # With --fullstep-lts-mode active (other executors) the plan is the whole-run curve's, as before: the values of
-    # cc0e8e064.  Without the shadow the plain suite keeps that price; the GFS recipe on this card is priced from the
+    # cc0e8e064 (the 14,088-cell row moved 23,719.73 to 23,041.89 with the fork's WSM6 workspace charge, 992bba102).  Without the shadow the plain suite keeps that price; the GFS recipe on this card is priced from the
     # fixed step's own measured runs (tests/test_fixed_step_price.py), its curve price kept in the receipt.
     physics = dict(AEROSOL, profile=profile)
     fixed = price(cells, lts=None, **physics)
