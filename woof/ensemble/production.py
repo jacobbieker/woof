@@ -662,7 +662,11 @@ class PreparedEnsembleSession:
                     cp.cuda.get_current_stream().synchronize()
                     cp.get_default_memory_pool().free_all_blocks()
         from woof.ensemble.packing_policy import ordinary_member_policy
-        ordinary_cap, cap_policy = ordinary_member_policy(self.request, concurrent=concurrent_ordinary)
+        from woof.backend import active as _active_backend
+        from woof.ensemble.packing_policy import member_columns
+        ordinary_cap, cap_policy = ordinary_member_policy(self.request, concurrent=concurrent_ordinary,
+            columns=member_columns(prepared.experiment for prepared in member_inputs_by_id.values()),
+            backend=_active_backend())
         packing = pack_members(self.request.members, tuple(cards), model, batched=native,
             concurrent_ordinary=concurrent_ordinary,
             max_ordinary_members_per_device=ordinary_cap,
