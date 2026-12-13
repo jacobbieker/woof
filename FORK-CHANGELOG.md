@@ -22,7 +22,9 @@ releases and is kept as upstream wrote it.
 - WOOF-RDA 4dvar: the free forecast's history codec comes from the recipe (`model.free_forecast_history_codec`,
   default `deflate-fast` as before), like the fast engine's `history_codec`. This fork's MPAS physics route
   writes only `deflate`, so with the built-in recipes (SHA-locked, unchanged, still `deflate-fast`) the forecast
-  after the DA fails on every host. A recipe of your own can set `deflate`.
+  after the DA would fail on every host; WOOF-RDA now asks the bridge's `--abi` line and uses `deflate` (same values, zlib
+  bytes, with a warning) for `deflate-fast` on the MPAS physics route when `rw_mpas_stream` lacks the codec, in both the
+  4dvar free forecast and the fast engine. A bridge that has the codec, and the `tempo_edmf` route, are used as before.
 - WOOF-RDA 4dvar engine on Metal, first fixes. The facade gains `ufunc.at` (`cp.add.at` on float32/int32 runs
   on the device as MLX's scatter-add; other cases go through NumPy on the host) and `cupy.percentile`/`quantile`
   (host reductions, like `median`). The translator inlines `thomas_fwd_f32` in RDA's `pbl_sfclay_fwd_f32`/
@@ -218,6 +220,15 @@ releases and is kept as upstream wrote it.
   `expo2.rs` over the vendored `exp` and `expm1`, in both numerics modes, graded against the Rust crate
   by `tools/vendor_libm64_grade.py` (CUDA keeps libdevice's words). The AD reach units `tc_spray` and `tc_waves` (binary64 `cosh`) are no
   longer refused on Metal.
+- Metal: woof.ad units whose `RevVar` values live in device memory now translate and build. The samf
+  chain and cnvc90 twins, the GFS v17 sea-ice twin (`sice_tl`/`sice_ad`) and the generated YSU adjoint
+  `ysu_480_ad` hold `&tape` in a device workspace, which Metal cannot do with a thread-local tape. The
+  translator gives such a kernel-local tape a per-thread device slot (`slot_locals`: a module global
+  `__woof_slots_<kernel>` the loader grows per launch; CUDA source unchanged). It also gives a slotted
+  struct's methods their device-`this` copies, passes a dependent `*this` on as a device reference,
+  and returns `*this` in the object's own space from out-of-line operators and member templates.
+  The YSU adjoint now translates, but it stays refused on Metal: its build (about 1 MB of MSL, like the
+  generated `noah_column_tl`) did not finish in 75 minutes on a cold Metal cache, so it has no Metal run yet.
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one

@@ -446,7 +446,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (`WOOF_TEMPO_GLIBC_TABLES`, see Licensing and opt-ins): by default it
   refuses on macOS because `tempo_table_compute` there gives Apple-libm
   words. Upstream's default `history_codec: deflate-fast` needs a stream
-  bridge the fork does not build (`history_codec: deflate` works). The
+  bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). The
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
@@ -3003,6 +3003,11 @@ on it:
     Apple GPU it keeps its semi-Lagrangian tape in threadgroup memory, and its
     operators that touch the tape become named functions; its sub-step and
     transpose tests pass there as they do on CUDA.
+  - woof.ad units that keep `RevVar` values in device memory (the samf
+    twins and the GFS v17 sea-ice twin) build on Metal. The generated YSU
+    adjoint translates but stays refused there until its Metal build is
+    timed. Each thread's kernel-local tape lives in a per-thread device slot,
+    because Metal cannot store a thread pointer in device memory.
   - NaN payloads can differ.
 - **The first run compiles.** Every kernel unit is translated and compiled on
   first load. Pipelines are then kept on disk (`~/.cache/woof/metal-pipelines`),

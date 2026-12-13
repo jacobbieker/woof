@@ -112,3 +112,42 @@ fn a_run_without_the_options_reads_as_before() {
     assert!(frame.companion_diag.as_ref().is_some_and(|d| d.fields == vec!["T2".to_string()]));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_frame_carrying_hailcast_converts_with_one_variable_per_wrf_name() {
+    // Two FIELD_MAP rows name HAILCAST_DIAM_MAX (hex 0.6.x's spelling and the option's); the conversion once planned
+    // both and stopped with "duplicate variable name 'HAILCAST_DIAM_MAX'".
+    use rw_mpas::convert::{ConvertOptions, convert_frame};
+    use rw_mpas::weights::{AngleUnits, NearestCellWeights};
+    use rw_mpas::window::{LatLonWindow, Window};
+    let dir = scratch("convert");
+    let history = dir.join("history.2024-05-21_20.00.00.nc");
+    write_history(&history);
+    write_diag(&dir.join("diag.2024-05-21_20.00.00.nc"), true);
+    let frame = read_history_with_init(&history, None, time(), None).unwrap();
+    let weights = NearestCellWeights {
+        window_name: "test".into(),
+        window: Window::LatLon(LatLonWindow {
+            south: 0., north: 1., west: 0., east: 2., spacing_degrees: 1., description: "test grid".into(),
+        }),
+        target_latitude: vec![0., 0., 0., 1., 1., 1.],
+        target_longitude: vec![0., 1., 2., 0., 1., 2.],
+        cell_index: vec![0, 1, 2, 0, 1, 2],
+        off_mesh: Vec::new(),
+        distance_km: vec![0.; 6],
+        mesh_sha256: "test-mesh".into(),
+        mesh_path: "native-history.nc".into(),
+        mesh_angle_units: AngleUnits::Declared,
+        n_cells: 3,
+        ny: 2,
+        nx: 3,
+        weights_sha256: "test-weights".into(),
+        build_seconds: 0.,
+    };
+    let output = dir.join("converted.nc");
+    let options = ConvertOptions { field_set: "full".into(), ..Default::default() };
+    convert_frame(&frame, &weights, &output, &options).expect("one variable per WRF name");
+    let converted = netcrust::File::open(&output).unwrap();
+    assert!(converted.variable("HAILCAST_DIAM_MAX").is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}

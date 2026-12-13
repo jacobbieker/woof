@@ -78,6 +78,7 @@ from woof_rda.errors import (
     RefusedInputError,
 )
 from woof_rda.obs.nexrad_sites import NEXRAD_SITES, find_covering_radars, find_covering_radars_for_box
+from woof_rda.history_codec import usable_history_codec
 
 PKG_ROOT = Path(__file__).resolve().parent
 
@@ -714,7 +715,8 @@ def run_hrrrv5_gpu(
         "--hours", repr(hours),
         "--dt", str(dt_s),
         "--history-every-minutes", str(hist_min),
-        "--history-codec", str(eng.get("history_codec", "deflate-fast")),
+        "--history-codec", usable_history_codec(str(eng.get("history_codec", "deflate-fast")),
+                                                str(eng.get("physics_suite", "hrrrv5"))),
         "--no-products", "--no-store", "--waves", waves_str,
         "--physics-suite", str(eng.get("physics_suite", "hrrrv5")),
         "--numerics", str(eng.get("numerics", "fast")),
