@@ -2219,6 +2219,7 @@ def run_cycle(args: argparse.Namespace) -> int:
             "provenance": provenance,
             "resolved_config": cfg,
             physics_mode.RECEIPT_KEY: physics_mode_record,
+            "determinism": _determinism_receipt(),
         }
         (cycle_dir / "cycle_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
         (out_dir / "live_2card_timing_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
@@ -2256,6 +2257,18 @@ def run_cycle(args: argparse.Namespace) -> int:
                 pass
         shutil.rmtree(shm_run, ignore_errors=True)
         lock.release()
+
+
+
+def _determinism_receipt() -> dict:
+    """Whether the cycle ran the ordered (run-to-run reproducible) variants: WOOF_DETERMINISTIC=1, or exact
+    or strict numerics (woof/determinism.py).  The default's radar adjoint adds atomically."""
+    try:
+        from woof.determinism import receipt
+    except ImportError:     # a recast-woof without the switch: the variable alone
+        on = os.environ.get("WOOF_DETERMINISTIC", "0").strip() == "1"
+        return {"deterministic": on, "env": "WOOF_DETERMINISTIC", "forced_by": None}
+    return receipt()
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
