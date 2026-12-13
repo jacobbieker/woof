@@ -927,8 +927,14 @@ class RegionalContract:
 #: (fork-49) 2026-12-10 (fork sync of upstream WOOF 1.2.4): upstream (47) and (48) above moved the same set as the
 #: fork notes (fork-41) to (fork-47); the merged set carries both. The value below is the fork side, to be re-derived
 #: by tools/repin_source_tables.py on the merged tree (NEEDS-REPIN).
+#: (fork-50) 2026-12-13: re-derived by tools/repin_source_tables.py on the merged tree; NOT a new mint and not
+#: re-measured on a card (no contract deck was run, and the class receipts are held out of the fork).  Since the
+#: value minted at 479ff2a15 four members moved: cuda_driver.py (obstacle_heat_opt hooks, cd84ce261), and
+#: cuda_regional_forecast_v841.py, cuda_regional_v841.py and cuda_transport_v841.py through upstream's 1.2.3 and
+#: 1.2.4 (notes (47) and (48)) and the fork's merges of them (620d0a2de, bda980ad3).  The archived class receipts
+#: keep their own source digests and scopes.
 MINTED_KERNEL_SET_SHA256 = (
-    "32abb3d4dae5124daded91ac2115ae431aa43ebdda359f0e4a0f0ab7ce334489"
+    "bfe0a3209476a5167833d5b325dc64e5d117dc629fa17bdd38af92b0fdc5b993"
 )
 
 _DRY_MINT_CAVEAT = (
