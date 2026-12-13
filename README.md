@@ -464,8 +464,15 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
-  `4dvar_southern_africa_ifs_2026-12-13.yaml` (no radar or GOES terms;
-  locked in their own `FORK_CONFIG_SHA256SUMS.json`). The mesh receipt
+  `4dvar_southern_africa_ifs_2026-12-13.yaml` (no radar terms; locked in
+  their own `FORK_CONFIG_SHA256SUMS.json`). There the water-vapour and
+  lightning terms read Meteosat Third Generation instead of GOES
+  (`observations.mtg_fci_clear_wv`, `mtg_li_lightning`):
+  `woof rda build-mtg li` turns LI L2 flashes from `bkr/geo` into GLM's
+  10 km, 5-minute flash extent density, `build-mtg fci-wv` writes FCI's
+  clear-sky 6.3/7.3 um brightness temperatures, and `build-mtg fit-wv`
+  fits the proxy's coefficient and layers against a background (no CRTM
+  inside RDA). The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window, and `observations.column_levels: pressure` puts

@@ -6,7 +6,10 @@
 #      radial-velocity, in-cloud humidity and VAD terms are off;
 #   2. a global background: ifs (ECMWF IFS HRES 0.25 degree), or ifs-0p1 / gfs (woof_rda.backgrounds), from
 #      `woof hex regional --source ...`, whose mesh receipt records the source;
-#   3. the GOES ABI water-vapour and GLM lightning terms off (GOES does not see this region);
+#   3. GOES does not see this region, so the water-vapour and lightning terms read Meteosat Third Generation
+#      (plan item R5, woof_rda.obs.mtg): FCI WV 6.3/7.3 um (mtg_fci_wv_*.npz) and LI flash extent density
+#      (mtg_li_fed_*.npz), built by `woof rda build-mtg fci-wv|li`; the FCI proxy's a and layers are ABI's 6.2 and
+#      7.3 um until `woof rda build-mtg fit-wv` fits them (fci_wv_proxy);
 #   4. column_levels: pressure, so the column operators' layers follow pressure (woof_rda.levels).
 #   5. the free forecast writes history with deflate, not deflate-fast: a mesh off the hrrrv5 deck's rows runs
 #      the MPAS physics route, which has no deflate-fast writer.
@@ -74,6 +77,8 @@ observations:
   goes_abi_clear_wv: false
   goes_abi_stride: 5
   goes_glm_lightning: false
+  mtg_fci_clear_wv: true
+  mtg_li_lightning: true
   dense_surface_monin_obukhov_coupled_tskin: true
   include_raob: false
   include_acars: false
