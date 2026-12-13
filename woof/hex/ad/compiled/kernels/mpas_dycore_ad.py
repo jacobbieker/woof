@@ -256,7 +256,9 @@ def _ensure_tape(n_threads: int, max_nodes: int, *, is_fp64: bool = False):
         _TAPE_POOL["nodes"] = None
         _TAPE_POOL["adj"] = None
         cp.get_default_memory_pool().free_all_blocks()
-        _TAPE_POOL["nodes"] = cp.empty(need_nodes_bytes, dtype=cp.uint8)
+        # in 8-byte words: a real grid's tape passes 2**31 bytes, and the MLX backend sizes an array by its
+        # element count in int32 (the kernels take the pointer; the element type is not read)
+        _TAPE_POOL["nodes"] = cp.empty(-(-need_nodes_bytes // 8), dtype=cp.uint64)
     if _TAPE_POOL["adj"] is None or _TAPE_POOL["adj"].dtype != adj_dtype or _TAPE_POOL["adj"].size < total_nodes:
         _TAPE_POOL["adj"] = cp.empty(total_nodes, dtype=adj_dtype)
     if _TAPE_POOL["n_nodes"] is None or _TAPE_POOL["n_nodes"].size < n_threads:
