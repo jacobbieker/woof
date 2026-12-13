@@ -442,10 +442,10 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   and trajectory operators are word-identical to CUDA's, TEMPO's within
   9 ulp), and a whole README fast cycle (two DA windows, a 2 h forecast,
   94,592 cells) completed on an M3 Max in 2,768 s against 1,137 s on an
-  A6000. It cannot yet run on a stock Mac: the hrrrv5 forecast refuses on
-  macOS because `tempo_table_compute` there gives Apple-libm words (the
-  measured run served glibc-computed TEMPO tables through a debug shim),
-  and upstream's default `history_codec: deflate-fast` needs a stream
+  A6000. On a Mac the hrrrv5 forecast needs the opt-in glibc TEMPO tables
+  (`WOOF_TEMPO_GLIBC_TABLES`, see Licensing and opt-ins): by default it
+  refuses on macOS because `tempo_table_compute` there gives Apple-libm
+  words. Upstream's default `history_codec: deflate-fast` needs a stream
   bridge the fork does not build (`history_codec: deflate` works). The
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
@@ -2934,6 +2934,12 @@ carry none of the following. Each is off until selected:
   glibc's binary64 words on the GPU and host. It lifts some MALI,
   MPAS-Ocean and MPAS-Seaice RKIND 8 refusals, and E3SM's
   atmosphere-ocean flux.
+- **glibc-computed TEMPO tables** (`WOOF_TEMPO_GLIBC_TABLES=<dir>`): the
+  hrrrv5/RRFS route on macOS, where `tempo_table_compute` under Apple's
+  libm gives other words and is refused by name. Make the directory on a
+  Linux glibc host with `python tools/tempo_glibc_tables.py --out <dir>`
+  and copy it over; each table file is keyed by the sha256 of its input and
+  served byte for byte after its recorded digest is checked.
 - **NVIDIA-derived `powf`**: CUDA's transcription for Metal strict numerics.
   The default is WOOF's own correctly rounded `powf`.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
@@ -3008,7 +3014,8 @@ on it:
   own run does with contraction off. Within hex:
   - the MPAS v8.4.2 suite route (R2) runs end to end on a Mac (a new
     12 km geometry for 1 h took about 10 minutes of wall time), but some
-    kernel units are refused by name: TEMPO on macOS and Grell-Freitas
+    kernel units are refused by name: TEMPO on macOS (unless
+    `WOOF_TEMPO_GLIBC_TABLES` is set) and Grell-Freitas
     `gfl_columns` on Metal. RRFS `mynnedmf_run_l1` (strict and its fast
     v6.1.1 units) compiles and runs on Metal;
   - the LTS executor's scalar kernels run without 64-bit atomics on Metal:
