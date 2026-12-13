@@ -221,11 +221,12 @@ def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], 
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    from .mtg import _bounds, _utc
+    from .mtg import _utc
 
     ap = argparse.ArgumentParser(prog="woof rda build-wis2", description=__doc__.split("\n\n")[0])
     ap.add_argument("--t0", required=True, help="analysis time (UTC ISO)")
-    ap.add_argument("--bounds", required=True, help="W,E,S,N")
+    ap.add_argument("--bounds", default=None, help="W,E,S,N")
+    ap.add_argument("--area", default=None, help="the run's --area instead of --bounds (woof_rda.area)")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--window-min", type=int, default=60, help="surface reports from t0 - this (minutes)")
     ap.add_argument("--upper-window-min", type=int, default=90, help="sounding/aircraft levels from t0 - this")
@@ -235,7 +236,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--snapshot", default=None, help="the store snapshot to read (default: main)")
     args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
     fams = tuple(f.strip() for f in args.families.split(",") if f.strip())
-    build_wis2(_utc(args.t0), _bounds(args.bounds), args.out_dir, window_min=args.window_min,
+    from ..area import builder_bounds
+
+    build_wis2(_utc(args.t0), builder_bounds(args.bounds, args.area), args.out_dir, window_min=args.window_min,
                upper_window_min=args.upper_window_min, families=fams, thin_km=args.thin_km, snapshot=args.snapshot)
     return 0
 

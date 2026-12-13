@@ -122,7 +122,7 @@ def test_the_cli_guards_the_recipes_region(tmp_path, monkeypatch, capsys):
     eu = _recipe(tmp_path, "europe")
     seen = {}
     with mock.patch.object(runner, "run_full_cycle", side_effect=lambda **k: seen.update(k) or {}), \
-         mock.patch.object(cli, "_fourdvar_publish"):
+         mock.patch.object(cli, "_fourdvar_publish"), mock.patch.object(cli, "_refuse_empty_window"):
         args = ["run", "--engine", "4dvar", "--start", "2025-03-15T18:00:00Z", "--mesh-receipt", "m.json",
                 "--obs-dir", ".", "--out-dir", "o"]
         assert cli.main([*args, "--config", str(eu), "--center=52.0,5.0", "--bounds=3,7,50,54"]) == 0

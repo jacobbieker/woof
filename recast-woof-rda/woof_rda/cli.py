@@ -6,6 +6,8 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 
 Subcommands:
   - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs] [--config ...] [--physics-mode correct|exact]
+    [--area box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT|global]
+  - woof-rda coverage --area ... [--start ...] [--json]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
   - woof-rda build-obs ...
@@ -47,8 +49,10 @@ from .errors import (
     MissingDataError,
     RefusedInputError,
 )
-from .backgrounds import BACKGROUNDS
+from .backgrounds import BACKGROUNDS, FORK_BACKGROUNDS
+from .configs import FORK_RECIPES
 from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
+from . import area as rda_area
 from . import regions
 from .receipt import verify_cycle_receipt
 
@@ -63,6 +67,52 @@ class _SingleLineArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> None:
         raise RefusedInputError(f"INVALID ARGUMENT: {message}")
+
+
+#: The background of a 4dvar ``--area`` run given none (the any-area recipe's own).
+AREA_DEFAULT_BACKGROUND = "ifs"
+
+#: The 4dvar engine's auxiliary observation files (woof_rda.engines.fourdvar.runner and all7_obs_operators_gpu).
+_AUX_OBS_GLOBS = ("surface_dense_*.npz", "raob_*.npz", "acars_*.npz", "vad_winds*.npz", "goes*_abi_*.npz",
+                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "mtg_li_fed_*.npz")
+
+
+def _npz_rows(path: Path) -> int:
+    """Observations in one auxiliary file: its rows (surface: the assimilated ones), or a lightning grid's cells."""
+    import numpy as np
+
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            if "fed_5min_10km" in z.files:
+                return int(z["fed_5min_10km"].size)
+            if "lat" not in z.files:
+                return 0
+            keep = np.ones(np.asarray(z["lat"]).shape[0], dtype=bool)
+            if "split_withheld" in z.files:
+                keep &= np.asarray(z["split_withheld"]) == 0
+            return int(keep.sum())
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.datetime,
+                         region: regions.RegionProfile) -> None:
+    """Outside CONUS: refuse a cycle with nothing to assimilate (the minimiser would get an empty cost), naming
+    what was looked for."""
+    counts = {k: v for k, v in _fourdvar_obs_counts(obs_dir, t0_dt).items() if v}
+    if aux_obs_dir is not None and Path(aux_obs_dir).is_dir():
+        for pat in _AUX_OBS_GLOBS:
+            for p in sorted(Path(aux_obs_dir).glob(pat)):
+                if "verif" not in p.name.lower():
+                    n = _npz_rows(p)
+                    if n:
+                        counts[p.name] = n
+    if not counts:
+        raise MissingDataError(
+            f"NO OBSERVATIONS for the {region.name} cycle at {t0_dt:%Y-%m-%dT%H:%MZ}: no radar or surface file under "
+            f"--obs-dir {obs_dir} and no {', '.join(_AUX_OBS_GLOBS)} with rows under --aux-obs-dir "
+            f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` "
+            "(and build-mtg where Meteosat Third Generation sees the area), or see `woof rda coverage`")
 
 
 def _parse_iso_utc(s: str) -> dt.datetime:
@@ -121,6 +171,10 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--start", type=str, default=None, help="UTC ISO analysis time T0 (e.g. 2026-12-06T19:00:00Z)")
     ap.add_argument("--center", type=str, default=None, help="Domain center LAT,LON")
     ap.add_argument("--bounds", type=str, default=None, help="Domain bounds W,E,S,N")
+    ap.add_argument("--area", type=str, default=None,
+                    help="the run's area instead of --center/--bounds: box:W,E,S,N, circle:LAT,LON,RADIUS_KM, "
+                         "cap:N|S,LAT or global (woof_rda.area); with a fork background and no --config the 4dvar "
+                         "engine takes the fork's any-area recipe")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
@@ -138,6 +192,21 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="the forecast legs' physics mode: correct (the fork's correct mode, default) or exact "
                          "(upstream WOOF-RDA 1.2.4's forecast words; refused where this tree cannot reproduce them)")
     args, extra = ap.parse_known_args(argv)
+
+    area = None
+    if args.area is not None:
+        if args.center or args.bounds:
+            raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
+        area = rda_area.parse(args.area)
+        why = area.regional_refusal()
+        if why:
+            raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}): {why}")
+        args.center, args.bounds = area.center_text(), area.bounds_text()
+        if args.engine == "4dvar" and args.config is None:
+            if args.background is None:
+                args.background = AREA_DEFAULT_BACKGROUND
+            if args.background in FORK_BACKGROUNDS:
+                args.config = FORK_RECIPES[("4dvar", regions.AREA_REGION)]
 
     if args.engine == "fast":
         if args.background == "rrfs":
@@ -158,7 +227,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         expected_sha256=args.expected_config_sha256,
         verify_lock=True,
     )
-    region = regions.resolve(cfg, args.engine)
+    region = regions.resolve(cfg, args.engine, area=area)
 
     if args.engine == "fast":
         if extra:
@@ -227,7 +296,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
 
     # Optional 4-corner domain check of the recipe's region (woof_rda.regions; CONUS when it names none) if
     # center/bounds supplied
-    if args.center and args.bounds:
+    if area is not None:
+        regions.assert_domain_and_radars(area.center_lat, area.center_lon, area.bounds_wesn(), region)
+    elif args.center and args.bounds:
         from .engines.fast.cycle_driver import parse_bounds_wesn, parse_center_latlon
 
         clat, clon = parse_center_latlon(args.center)
@@ -261,6 +332,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
                 if ckpt_cand.is_file():
                     restart_path = ckpt_cand
 
+    if region.name != "conus":
+        _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region)
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
     try:
         receipt = run_full_cycle(
@@ -283,6 +357,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             skip_forecast=args.skip_forecast,
             expected_config_sha256=args.expected_config_sha256,
             physics_mode=args.physics_mode,
+            area=area,
         )
     except Exception as exc:
         _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)
@@ -426,7 +501,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  build-obs       Fetch Level-II radar and ASOS surface observations for one analysis window (no MRMS)\n"
                 "  mesh-receipt    Write mesh_receipt.json from a WOOF-HEX-A regional work directory\n"
                 "  build-mtg       Build MTG LI flash extent density / FCI water-vapour files for the 4dvar engine\n"
-                "  build-wis2      Build surface, sounding and aircraft files from the WIS2 archive for the 4dvar engine"
+                "  build-wis2      Build surface, sounding and aircraft files from the WIS2 archive for the 4dvar engine\n"
+                "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)"
             )
             return EXIT_OK
         if args_list[0] in ("-V", "--version"):
@@ -449,12 +525,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .obs import mtg
 
             return mtg.main(rest)
+        if sub == "coverage":
+            from . import coverage
+
+            return coverage.main(rest)
         if sub == "build-wis2":
             from .obs import wis2_obs
 
             return wis2_obs.main(rest)
         raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
-                                "mesh-receipt, build-mtg, build-wis2")
+                                "mesh-receipt, build-mtg, build-wis2, coverage")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)

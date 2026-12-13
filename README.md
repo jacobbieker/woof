@@ -460,7 +460,18 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   words), `europe`, `southern_africa`, or a mapping with its own box,
   radar network (`nexrad` or none) and engines. A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
-  background; the cycle receipt records the region. The 4dvar engine
+  background; the cycle receipt records the region. Any other area
+  runs without a recipe of its own: `woof rda run --engine 4dvar --area
+  box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT` (and `--area` on
+  `build-wis2`/`build-mtg`) takes the any-area recipe
+  `4dvar_area_ifs_2026-12-13.yaml` (`region: area`; the southern-Africa
+  recipe but for its region), and `woof rda coverage --area ...` reports
+  which engine, backgrounds, geostationary imagers and lightning sensors
+  serve the area before a run. A cycle outside CONUS with no
+  observation at all is refused by name. On this tree an area across
+  the 180th meridian, poleward of 68 degrees or global is refused by
+  name (the regional engine places observations with a planar
+  longitude/latitude tree; the global 4D-Var is its own driver). The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
