@@ -161,8 +161,9 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
     analysis = None
     if analysis_v842.enabled(config):
         analysis = analysis_v842.Analysis(pools=pools, config=config, configs=configs, clock=clock,
-                                          streams=stream_files.get("streams", {}), out=out, attributes=attributes,
-                                          interval_seconds=_interval)
+                                          streams=None if streams is None else stream_files["streams"], out=out,
+                                          attributes=attributes, interval_seconds=_interval,
+                                          restart=restart is not None)
         analysis.startup()
     written = False
     if output is not None and config["config_write_output_on_startup"]:

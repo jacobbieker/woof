@@ -133,9 +133,13 @@ class Analysis:
     """The enabled members of one run: their pools in ``pools``, their
     alarms on ``clock``, their output streams and text files under ``out``."""
 
-    def __init__(self, *, pools: dict, config: dict, configs: dict, clock, streams: dict, out, attributes: dict,
-                 interval_seconds):
+    def __init__(self, *, pools: dict, config: dict, configs: dict, clock, streams: dict | None, out,
+                 attributes: dict, interval_seconds, restart: bool = False):
+        """``streams``: the streams file's analysis output streams (None
+        without a streams file); ``restart``: a continued run, whose member
+        files in ``out`` are appended to."""
         self.pools, self.config, self.configs, self.clock = pools, config, configs, clock
+        self.restart = restart
         self.out = Path(out)
         self.attributes = attributes
         self.members = enabled(config)
@@ -147,11 +151,21 @@ class Analysis:
             name = config[_key(member, "output_stream")]
             stream = None
             if name != "none":
+                if streams is None:
+                    _refuse(_key(member, "output_stream"), name, "without a streams file only the output stream "
+                            "is written; a member's stream needs its <stream> in streams.ocean",
+                            "--streams streams.ocean, or 'none'")
+                if name in ("output", "restart", "input", "mesh"):
+                    _refuse(_key(member, "output_stream"), name, "a member written into the forward mode's own "
+                            "streams is not ported", "a <stream> of the member's own in streams.ocean, or 'none'")
                 stream = streams.get(name)
                 if stream is None:
                     _refuse(_key(member, "output_stream"), name, "v8.4.2 stops: the stream does not exist "
                             "(MPAS_LOG_CRIT)", f"a <stream name=\"{name}\"> in streams.ocean, or 'none'")
-                if "$" in (stream["file"] or ""):
+                if not stream["file"]:
+                    _refuse(f"streams.{name}.filename_template", None, "the stream names no file",
+                            'filename_template="<name>.nc"')
+                if "$" in stream["file"]:
                     _refuse(f"streams.{name}.filename_template", stream["file"],
                             "one output file is written; a template with time stamps is not expanded",
                             'filename_template="<name>.nc" (and filename_interval="none")')
@@ -159,6 +173,7 @@ class Analysis:
                 stream = {**stream, "every": interval_seconds(stream["interval"], f"streams.{name}.output_interval")}
                 stream["reference"] = (clock.seconds(stream["reference_time"], f"streams.{name}.reference_time")
                                        if stream.get("reference_time") else clock.start)
+                _on_steps(clock, stream["every"], stream["reference"], f"streams.{name}.output_interval")
             self.streams[member] = stream
             interval = config[_key(member, "compute_interval")]
             if interval == "output_interval":
@@ -168,13 +183,20 @@ class Analysis:
                             "'<stream>', or a compute interval")
                 self.alarms[member] = ("stream", None, 0)
             else:
+                # (the 'dt' alarm, too, rings from the stream's reference time, as ocn_analysis_init sets it)
                 every = clock.step if interval == "dt" else interval_seconds(interval, _key(member,
                                                                                             "compute_interval"))
+                if every is None:
+                    _refuse(_key(member, "compute_interval"), interval, "the member needs a compute alarm",
+                            f"{_key(member, 'compute_interval')} = 'output_interval', 'dt' or '[DDDD_]hh:mm:ss'")
                 reference = clock.start if stream is None else stream["reference"]
+                _on_steps(clock, every, reference, _key(member, "compute_interval"))
                 self.alarms[member] = ("clock", every, reference)
             struct = STRUCTS[member]
             if struct not in pools:
                 pools[struct] = _member_pool(struct, precision)
+            if member == "globalStats":
+                check_global_stats(pools, configs)
         if "globalStats" in self.members and config[_key("globalStats", "text_file")]:
             self._text_dir().mkdir(parents=True, exist_ok=True)
             (self._text_dir() / "stats_readme.txt").write_text(_README, encoding="utf-8")
@@ -198,8 +220,9 @@ class Analysis:
     def write(self, member: str) -> None:
         stream = self.streams[member]
         target = self.out / Path(stream["file"]).name
-        if member in self.written:
+        if member in self.written or (self.restart and target.exists()):
             sio.append_output(target, pools=self.pools)
+            self.written.add(member)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             sio.write_output(target, pools=self.pools, members=stream["members"], attributes=self.attributes,
@@ -247,6 +270,14 @@ class Analysis:
         _append(folder / "stats_time.txt", str(d["xtime"]).rstrip() + _record([days, host["CFLNumberGlobal"]]))
         _append(folder / "stats_colmin.txt", _record(host["vertSumMinGlobalStats"][:n]))
         _append(folder / "stats_colmax.txt", _record(host["vertSumMaxGlobalStats"][:n]))
+
+
+def _on_steps(clock, every, reference: int, knob: str) -> None:
+    """Refuse an alarm that rings between steps: the port rings it on the
+    steps it falls on, where MPAS rings it at the first step past it."""
+    if every is not None and (every % clock.step or (clock.start - reference) % clock.step):
+        _refuse(knob, every, f"an alarm that is not on the {clock.step} s step grid (its interval and its "
+                "reference time whole steps from the start) is not ported", f"{knob}: a multiple of config_dt")
 
 
 def _append(path: Path, line: str) -> None:
@@ -375,6 +406,27 @@ def _variables(pools: dict, configs: dict) -> list:
     return out
 
 
+def _land_ice_mask(pools: dict, configs: dict):
+    """landIceMask when v8.4.2 allocates it (refused if the pools do not carry it), else None."""
+    if not _associated("landIceMask", sio.active_packages(configs)):
+        return None
+    hit = sio._locate("landIceMask", pools)
+    if hit is None:
+        _refuse("config_AM_globalStats_enable", True, "globalStats reads landIceMask, which this configuration "
+                "allocates and the port's pools do not carry", "config_AM_globalStats_enable = .false.")
+    return hit[0]
+
+
+def check_global_stats(pools: dict, configs: dict) -> None:
+    """What globalStats refuses, checked at set-up (not at its first compute)."""
+    n_var = len(_variables(pools, configs))
+    if n_var != len(sio.registry()["fields"]["minGlobalStats"]["constituents"]):
+        _refuse("num_activeTracers", n_var - 29, "globalStats's arrays hold the two active tracers",
+                "temperature and salinity")
+    land_ice_area_zero(configs)
+    _land_ice_mask(pools, configs)
+
+
 def compute_global_stats(*, pools: dict, configs: dict, dt: int) -> None:
     """``ocn_compute_global_stats`` for one block (time level 1; the previous
     thickness time level 2), in place on ``pools['globalStatsAM']``."""
@@ -387,17 +439,13 @@ def compute_global_stats(*, pools: dict, configs: dict, dt: int) -> None:
     n_cells, n_edges, n_vertices = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"])
     variables = _variables(pools, configs)
     n_var = len(variables)
-    if n_var != len(sio.registry()["fields"]["minGlobalStats"]["constituents"]):
-        _refuse("num_activeTracers", n_var - 29, "globalStats's arrays hold the two active tracers",
-                "temperature and salinity")
     n_max = max(n_cells, n_edges, n_vertices)
     col = [cp.empty(n_max + 1, real) for _ in range(4)]
     area_edge = cp.empty(n_edges + 1, real)
     _launch(precision, "ocn_am_product_v842", n_edges, (area_edge, m["dcEdge"], m["maxLevelCell"], m["dvEdge"],
                                                        np.int32(0), np.int32(n_edges)))
     land_ice_area = cp.empty(n_cells + 1, real)
-    hit = sio._locate("landIceMask", pools) if _associated("landIceMask", sio.active_packages(configs)) else None
-    mask = None if hit is None else hit[0]
+    mask = _land_ice_mask(pools, configs)
     _launch(precision, "ocn_am_product_v842", n_cells, (land_ice_area, m["areaCell"],
                                                        m["maxLevelCell"] if mask is None else mask, m["areaCell"],
                                                        np.int32(2 if mask is None else 1), np.int32(n_cells)))

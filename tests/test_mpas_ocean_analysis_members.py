@@ -171,6 +171,44 @@ def test_what_v842_stops_on_is_refused(tmp_path):
     template = (FIXTURE / "global_stats" / "channel" / "r4" / "streams.ocean").read_text(encoding="utf-8")
     with pytest.raises(ConfigurationRefusal, match="filename_template"):
         run_v842.run(**_settings(tmp_path, {}, template.replace("globalStats.nc", "globalStats.$Y.nc")))
+    with pytest.raises(ConfigurationRefusal, match="filename_template"):
+        run_v842.run(**_settings(tmp_path, {}, template.replace('filename_template="globalStats.nc" ', "")))
+
+
+@requires_gpu
+def test_what_the_port_does_not_carry_is_refused_at_set_up(tmp_path):
+    from woof.hex.mpas_ocean import run_v842
+    knob = "config_AM_globalStats_compute_interval"
+    for value, match in (("'none'", knob), ("'00:07:00'", knob)):
+        with pytest.raises(ConfigurationRefusal, match=match):
+            run_v842.run(**_settings(tmp_path, {knob: value}))
+    with pytest.raises(ConfigurationRefusal, match="config_AM_globalStats_output_stream"):
+        run_v842.run(**_settings(tmp_path, {"config_AM_globalStats_output_stream": "'output'"}))
+    template = (FIXTURE / "global_stats" / "channel" / "r4" / "streams.ocean").read_text(encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="output_interval"):
+        run_v842.run(**_settings(tmp_path, {}, template.replace('output_interval="00:05:00" >',
+                                                                'output_interval="00:07:00" >')))
+    # a bad correction value is refused before the first step, with no startup compute
+    kwargs = _settings(tmp_path, {"config_AM_globalStats_compute_on_startup": ".false."})
+    text = kwargs["namelist"].read_text(encoding="utf-8")
+    kwargs["namelist"].write_text(text.replace("&woof\n", "&woof\n    woof_global_stats_land_ice_area = 'nan'\n"),
+                                  encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="woof_global_stats_land_ice_area"):
+        run_v842.run(**kwargs)
+    assert not (tmp_path / "out" / "restart.npz").exists()
+
+
+@requires_gpu
+def test_a_restart_appends_to_the_members_files(tmp_path):
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    kwargs = _settings(tmp_path, {})
+    run_v842.run(**kwargs)
+    run_v842.run(**{**kwargs, "input": None, "restart": tmp_path / "out" / "restart.npz"})
+    got = sio.read_output(tmp_path / "out" / "globalStats.nc")
+    want = sio.read_output(FIXTURE / "global_stats" / "channel" / "r4" / "globalStats.nc")
+    # the first leg (0, 5 min), then the restart's startup (5 min again) and its step (10 min)
+    assert got["xtime"] == [want["xtime"][i] for i in (0, 1, 1, 2)]
+    assert word_mismatches(got["layerThicknessSum"], want["layerThicknessSum"][[0, 1, 1, 2]]) == 0
 
 
 @requires_gpu
