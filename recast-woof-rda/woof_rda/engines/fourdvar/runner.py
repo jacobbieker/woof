@@ -41,6 +41,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 import yaml
 
+from woof_rda import physics_mode as rda_physics_mode
 from woof_rda.config import load_and_validate_config, sha256_file
 from woof_rda.device import is_metal, metal_used_mib
 from woof_rda.doctor import query_nvidia_gpus
@@ -332,6 +333,7 @@ def build_gpuwm_hex_forecast_cmd(
     da_analysis: Optional[Path] = None,
     checkpoint_hours: Optional[float] = None,
     python_exe: Optional[str] = None,
+    physics_mode: Optional[str] = None,
 ) -> List[str]:
     """Construct standalone WOOF-HEX-A forecast CLI command with --restart-from + --da-analysis warm-chain support."""
     eff_start_time, eff_hours, eff_ckpt_hours, _ = resolve_restart_origin_start_and_hours(
@@ -385,6 +387,7 @@ def build_gpuwm_hex_forecast_cmd(
         "--out",
         str(out_dir),
     ]
+    cmd.extend(rda_physics_mode.forecast_argv(physics_mode))
     if eff_ckpt_hours is not None:
         cmd.extend(["--checkpoint-hours", repr(float(eff_ckpt_hours))])
     if restart_from is not None:
@@ -415,6 +418,7 @@ def run_gpuwm_hex_forecast(
     restart_from: Optional[Path] = None,
     da_analysis: Optional[Path] = None,
     checkpoint_hours: Optional[float] = None,
+    physics_mode: Optional[str] = None,
 ) -> float:
     """Launch unmodified standalone WOOF-HEX-A forecast on a clean GPU."""
     # the MPAS physics route changes into the forecast's output directory (native_working_directory), so a
@@ -445,6 +449,7 @@ def run_gpuwm_hex_forecast(
         restart_from=restart_from,
         da_analysis=da_analysis,
         checkpoint_hours=checkpoint_hours,
+        physics_mode=physics_mode,
     )
     env = fp32_forecast_env(gpu_id, mesh_rows_json=mesh_rows_json)
     t0 = time.perf_counter()
@@ -1365,8 +1370,11 @@ def run_full_cycle(
     overrides: Optional[Dict[str, Any]] = None,
     skip_forecast: bool = False,
     expected_config_sha256: Optional[str] = None,
+    physics_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt)."""
+    """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt).
+
+    ``physics_mode`` is the free forecast's (woof_rda.physics_mode: correct by default, or exact)."""
     t_total0 = time.perf_counter()
     cfg, resolved_cfg_path, cfg_sha = load_and_validate_config(
         "4dvar",
@@ -1383,6 +1391,8 @@ def run_full_cycle(
         raise MissingDataError(f"Observation window directory not found: {obs_win_dir}")
 
     m_cfg = cfg["model"]
+    physics_mode = rda_physics_mode.validate(physics_mode)
+    physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")))
     routing = resolve_init_routing(
         background=background,
         mesh_receipt_path=mesh_receipt_path,
@@ -1416,6 +1426,8 @@ def run_full_cycle(
             out_dir=out_dir,
             skip_forecast=skip_forecast,
             t_total0=t_total0,
+            physics_mode=physics_mode,
+            physics_mode_record=physics_mode_record,
         )
     finally:
         lock.release()
@@ -1439,6 +1451,8 @@ def _run_full_cycle_locked(
     out_dir: Path,
     skip_forecast: bool,
     t_total0: float,
+    physics_mode: str = rda_physics_mode.DEFAULT_PHYSICS_MODE,
+    physics_mode_record: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     m_cfg = cfg["model"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1551,6 +1565,7 @@ def _run_full_cycle_locked(
             restart_from=routing["restart_from"],
             da_analysis=Path(da_rec["out_an_nc"]) if use_warm_chain else None,
             checkpoint_hours=fc_checkpoint_hours,
+            physics_mode=physics_mode,
         )
         fc_vram = smi_fc.stop()
 
@@ -1609,6 +1624,7 @@ def _run_full_cycle_locked(
         "incremental_writeback_stats": da_rec["incremental_writeback_stats"],
         "out_an_nc": da_rec["out_an_nc"],
         "forecast_dir": str(fc_dir) if not skip_forecast else None,
+        rda_physics_mode.RECEIPT_KEY: physics_mode_record,
     }
     (out_dir / "cycle_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return receipt

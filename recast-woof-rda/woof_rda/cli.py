@@ -5,7 +5,7 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 ``woof-rda ...``; the two are the same program.
 
 Subcommands:
-  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr] [--config ...]
+  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr] [--config ...] [--physics-mode correct|exact]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
   - woof-rda build-obs ...
@@ -45,6 +45,7 @@ from .errors import (
     MissingDataError,
     RefusedInputError,
 )
+from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
 from .receipt import verify_cycle_receipt
 
 
@@ -128,6 +129,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--public-label", type=str, default=None)
     ap.add_argument("--checkpoint-mode", choices=("warm", "cold", "none"), default=None)
     ap.add_argument("--no-control-maps", action="store_true")
+    ap.add_argument("--physics-mode", choices=PHYSICS_MODES, default=DEFAULT_PHYSICS_MODE,
+                    help="the forecast legs' physics mode: correct (the fork's correct mode, default) or exact "
+                         "(upstream WOOF-RDA 1.2.4's forecast words; refused where this tree cannot reproduce them)")
     args, extra = ap.parse_known_args(argv)
 
     if args.engine == "fast":
@@ -195,6 +199,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             fwd.extend(["--checkpoint-mode", args.checkpoint_mode])
         if args.no_control_maps:
             fwd.append("--no-control-maps")
+        fwd.extend(["--physics-mode", args.physics_mode])
         return int(fast_driver.main(fwd))
 
     # 4dvar engine
@@ -279,6 +284,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             out_dir=args.out_dir,
             skip_forecast=args.skip_forecast,
             expected_config_sha256=args.expected_config_sha256,
+            physics_mode=args.physics_mode,
         )
     except Exception as exc:
         _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__)

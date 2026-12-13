@@ -65,6 +65,7 @@ import yaml
 from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial import cKDTree
 
+from woof_rda import physics_mode
 from woof_rda.configs import CONFIGS_DIR
 from woof_rda.device import is_metal, metal_free_gib, metal_used_mib
 from woof_rda.errors import (
@@ -679,6 +680,10 @@ def _terminate_active_subprocs() -> None:
                     pass
 
 
+#: The physics mode of this process's forecast legs (woof_rda.physics_mode; run_cycle sets it from --physics-mode).
+FORECAST_PHYSICS_MODE = physics_mode.DEFAULT_PHYSICS_MODE
+
+
 def run_hrrrv5_gpu(
     gpu_id: int,
     mesh_info: Dict[str, Any],
@@ -723,6 +728,7 @@ def run_hrrrv5_gpu(
         "--scratch", str(sc),
         "--out", str(out_dir),
     ]
+    cmd.extend(physics_mode.forecast_argv(FORECAST_PHYSICS_MODE))
     if checkpoint_hours is not None:
         cmd.extend(["--checkpoint-hours", repr(checkpoint_hours)])
     if restart_from is not None:
@@ -1396,6 +1402,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--keep-warm-states", type=int, default=2, help="Keep newest N cycles warm restart files; prune older heavy checkpoints (0 = keep all)")
     ap.add_argument("--skip-render", action="store_true", help="Skip PNG rendering (for fast scoring benchmarks)")
     ap.add_argument("--out-dir", type=Path, required=True, help="Cycle output root directory")
+    ap.add_argument("--physics-mode", choices=physics_mode.PHYSICS_MODES, default=physics_mode.DEFAULT_PHYSICS_MODE,
+                    help="forecast legs: correct (the fork's correct mode, default) or exact (upstream WOOF-RDA "
+                         "1.2.4's forecast words; refused where this tree cannot reproduce them)")
     return ap
 
 
@@ -1416,6 +1425,11 @@ def run_cycle(args: argparse.Namespace) -> int:
     p2a_cfg = slv["polish_2a"]
     p2c_cfg = slv["polish_2c_asos"]
     p2b_cfg = slv["polish_2b"]
+
+    global FORECAST_PHYSICS_MODE
+    FORECAST_PHYSICS_MODE = physics_mode.validate(getattr(args, "physics_mode", None))
+    physics_mode_record = physics_mode.receipt_record(
+        FORECAST_PHYSICS_MODE, str(cfg["engine"].get("physics_suite", "hrrrv5")))
 
     public_label = args.public_label or str(cfg.get("public_product_label", DEFAULT_PUBLIC_BRAND))
     check_site_word_guard(public_label, "--public-label")
@@ -2202,6 +2216,7 @@ def run_cycle(args: argparse.Namespace) -> int:
             "observed_sheet_count": len(site_render_info["observed_vs_forecast_sheets"]),
             "provenance": provenance,
             "resolved_config": cfg,
+            physics_mode.RECEIPT_KEY: physics_mode_record,
         }
         (cycle_dir / "cycle_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
         (out_dir / "live_2card_timing_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
