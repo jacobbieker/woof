@@ -4,12 +4,13 @@ The facade stores binary64 as its words; its add, subtract, multiply,
 divide, square, negative, sqrt, the six comparisons and binary32 -> binary64
 ``astype`` used to run NumPy on the host copy.  They now run one translated
 kernel each (woof/backend/metal/f64_soft.h, IEEE binary64 rounded to nearest
-even with subnormals kept), so every word must be NumPy's: random words,
-signed zeros, infinities, NaNs, subnormals, binary32 and Python scalar
-operands, broadcasts, operator expressions and in-place updates, under fast
-and exact numerics.  ``WOOF_METAL_F64_HOST=1`` keeps the host route.  Narrowing ``astype`` stays
-on the host (Metal flushes binary32 subnormal kernel results), and its
-words are checked too.
+even with subnormals kept), so every word must be NumPy's (a NaN only has to
+be a NaN: payloads are not compared, as elsewhere on Metal): random words,
+signed zeros, infinities, NaNs, subnormals, binary32, NumPy and Python scalar
+operands, 0-d and strided arrays, broadcasts, operator expressions and
+in-place updates, under fast and exact numerics.  ``WOOF_METAL_F64_HOST=1``
+keeps the host route.  Narrowing ``astype`` stays on the host (Metal flushes
+binary32 subnormal kernel results), and its words are checked too.
 """
 
 import importlib.util
@@ -99,6 +100,24 @@ def test_expressions_and_in_place(cp):
         C += B
         c += b
         _same(C, c)
+
+
+def test_scalars_views_and_host_fallbacks(cp):
+    from woof.backend.facade import _ops
+    rng = np.random.default_rng(15)
+    a, f = _f64(rng, 512), _f32(rng, 512)
+    A, F = cp.asarray(a), cp.asarray(f)
+    I, i = cp.asarray(np.arange(512, dtype=np.int64)), np.arange(512, dtype=np.int64)
+    with np.errstate(all="ignore"):
+        _same(2.5 - A, 2.5 - a)
+        _same(A[::3] * A[1::3][:A[::3].shape[0]], a[::3] * a[1::3][:a[::3].shape[0]])
+        _same(cp.asarray(a[7]) + cp.asarray(a[9]), np.asarray(a[7]) + np.asarray(a[9]))
+        _same(F * np.float64(0.1), f * np.float64(0.1))
+        _same(F * 0.1, f * 0.1)
+        _same(F < 0.1, f < 0.1)
+        _same(I + A, i + a)
+        _same(A + 2 ** 60 + 1, a + 2 ** 60 + 1)
+    assert _ops._f64_device("multiply", (F, 0.1), np.float32) is None, "binary32 with a Python float stays binary32"
 
 
 def test_astype_between_binary32_and_binary64(cp):

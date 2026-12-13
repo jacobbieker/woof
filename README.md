@@ -2906,8 +2906,9 @@ on it:
   keep them, and their words, in both modes (CLM lake still compiles 5.6x
   sooner, from the faster division and square root). The CuPy facade's own
   float64 arrays (`+ - * /`, square root, negation, comparisons and
-  float32->float64 casts; narrowing stays on the host, as Metal flushes binary32 subnormal results) run in the same soft binary64 on the GPU, with
-  NumPy's words, instead of on the host (about 14x faster on a million
+  float32->float64 casts; narrowing stays on the host, as Metal flushes
+  binary32 subnormal results) run in the same soft binary64 on the GPU, with
+  NumPy's words (NaN payloads aside), instead of on the host (about 14x faster on a million
   values; `WOOF_METAL_F64_HOST=1` keeps the host route).
 - **The answers are not CUDA's bits everywhere.**
   - Metal never contracts a multiply-add, so where a CUDA result carries
