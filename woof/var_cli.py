@@ -47,15 +47,17 @@ TIERS = ("reference", "oracle", "production")
 TIER_CHOICES = ("auto", *TIERS)
 
 
-def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None) -> tuple[str, str | None]:
+def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None,
+                 ensemble: bool = False) -> tuple[str, str | None]:
     """``--tier``'s tier and, for ``auto``, the one-line reason it was chosen.
 
     ``auto`` is the ``oracle`` tier (binary64 with WRFDA's serial dot product,
     the reference tier's words on CUDA and Metal; ``tests/test_var_tier_auto.py``)
-    where a CUDA device is present, and the ``reference`` tier otherwise:
+    on a CUDA device or on Metal, and the ``reference`` tier otherwise:
 
     - 4D-Var (its observation term has no device tier yet);
-    - Metal, where the oracle tier's soft binary64 is slower than NumPy;
+    - Metal with an ensemble (hybrid or 4DEnVar: their soft-binary64 alpha
+      transforms are not measured faster than the host there);
     - no CUDA device, or the host backend.
 
     An explicit tier is returned as given, with no reason.
@@ -71,8 +73,10 @@ def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None) 
             backend = requested()
         except BackendUnavailable as exc:
             return "reference", f"no device backend ({exc})"
+    if backend == "mlx" and ensemble:
+        return "reference", "Metal with an ensemble (the hybrid's oracle tier is not measured faster there)"
     if backend == "mlx":
-        return "reference", "Metal's oracle tier (soft binary64) is slower than the host reference"
+        return "oracle", "Metal (the oracle tier gives the reference tier's words)"
     if backend != "cuda":
         return "reference", f"backend {backend} has no device tier"
     try:
@@ -103,8 +107,8 @@ def register_cli(subparsers):
     p.add_argument("--out", type=Path, default=None,
                    help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
     p.add_argument("--tier", choices=TIER_CHOICES, default="auto",
-                   help="auto (default): oracle on a CUDA device, otherwise reference (4D-Var, Metal, no "
-                        "device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
+                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, a hybrid "
+                        "or 4DEnVar on Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
                         "WRFDA's serial dot product (the reference's words); production: GPU binary32")
     p.add_argument("--ntmax", type=_ntmax, default=50,
                    help="inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's")
@@ -303,7 +307,8 @@ def main(args) -> int:
     def write(line: str) -> None:
         print(line, flush=True)
 
-    args.tier, why = resolve_tier(args.tier, var4d=args.var4d)
+    args.tier, why = resolve_tier(args.tier, var4d=args.var4d,
+                                  ensemble=bool(args.ensemble_member) or bool(args.use_4denvar))
     if why is not None:
         print(f"var: --tier auto: {args.tier} ({why})", file=sys.stderr)
     try:

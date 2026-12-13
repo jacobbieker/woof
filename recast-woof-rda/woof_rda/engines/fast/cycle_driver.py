@@ -66,6 +66,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial import cKDTree
 
 from woof_rda.configs import CONFIGS_DIR
+from woof_rda.device import is_metal, metal_free_gib, metal_used_mib
 from woof_rda.errors import (
     EXIT_INSUFFICIENT_VRAM,
     EXIT_MISSING_DATA,
@@ -401,7 +402,9 @@ def verify_pinned_hexcore(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def query_gpu_free_vram_gib(gpu_ids: Sequence[int]) -> Dict[int, float]:
-    """Return {gpu_id: free_vram_gib} via nvidia-smi."""
+    """Return {gpu_id: free_vram_gib} via nvidia-smi (on Metal, woof_rda.device: the one Apple GPU)."""
+    if is_metal():
+        return metal_free_gib(gpu_ids)
     idx_arg = ",".join(str(g) for g in gpu_ids)
     try:
         out = subprocess.check_output(
@@ -609,8 +612,15 @@ class GpuVramMonitor:
 
     def _run(self) -> None:
         idx_arg = ",".join(str(g) for g in self.gpu_ids)
+        metal = is_metal()
         while not self._stop.is_set():
             try:
+                if metal:  # MLX's active memory in this process (woof_rda.device.metal_used_mib)
+                    mb = metal_used_mib()
+                    for gi in self.peak_mib:
+                        self.peak_mib[gi] = max(self.peak_mib[gi], mb)
+                    self._stop.wait(self.interval_s)
+                    continue
                 out = subprocess.check_output(
                     ["nvidia-smi", "-i", idx_arg, "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"],
                     text=True, stderr=subprocess.DEVNULL, timeout=5.0,

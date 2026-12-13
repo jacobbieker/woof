@@ -1,15 +1,15 @@
 """``woof var --tier auto`` (the default): which tier it picks, and that the pick changes no word.
 
-``auto`` is the oracle tier on a CUDA device and the reference tier otherwise
-(4D-Var, Metal, the host backend, no device), with a one-line notice naming
+``auto`` is the oracle tier on a CUDA device or Metal and the reference tier
+otherwise (4D-Var, the host backend, no device), with a one-line notice naming
 the reason.  The gate runs the GR-V3 case (``WOOF_GRV3_DIR``, see
 ``tests/test_var_radiance_case.py``: conventional observations plus ABI
 radiances with VarBC from a cold start) on the reference tier and on the
 oracle tier and asserts the two are the same words: every minimiser log line,
 the control vector, the increment, the WRF fields and VarBC's coefficients.
-On CUDA it also asserts that ``auto`` picks the oracle tier there.  It runs on
-CUDA and on Metal (where ``auto`` keeps the reference tier for speed, but the
-oracle tier's words are still checked).
+On CUDA and Metal it also asserts that ``auto`` picks the oracle tier there
+(on Metal since the serial sum moved to the host, the oracle tier's GR-V3
+minimisation takes 3.0 s against the reference's 6.1 s).
 """
 
 from __future__ import annotations
@@ -44,10 +44,18 @@ def test_auto_is_the_default_choice():
 
 
 @pytest.mark.parametrize("backend, reason", [
-    ("mlx", "Metal"), ("host", "backend host"), ("cpu", "backend cpu")])
+    ("host", "backend host"), ("cpu", "backend cpu")])
 def test_auto_falls_back_to_reference_with_a_reason(backend, reason):
     tier, why = resolve_tier("auto", backend=backend)
     assert tier == "reference" and reason in why
+
+
+def test_auto_on_metal_is_oracle():
+    tier, why = resolve_tier("auto", backend="mlx")
+    assert tier == "oracle" and "Metal" in why
+    assert resolve_tier("auto", var4d=True, backend="mlx")[0] == "reference"
+    tier, why = resolve_tier("auto", backend="mlx", ensemble=True)
+    assert tier == "reference" and "ensemble" in why
 
 
 def test_auto_with_4dvar_is_reference():
@@ -105,8 +113,7 @@ def test_auto_tier_is_the_reference_words_on_a_radiance_varbc_case():
 
     backend = requested()
     auto, why = resolve_tier("auto", backend=backend)
-    if backend == "cuda":
-        assert auto == "oracle", why
+    assert auto == "oracle", why
     ref, ref_params, ref_s = _run(d, "reference")
     ora, ora_params, ora_s = _run(d, "oracle")
     print(f"GRV3-TIER backend={backend} auto={auto} reference={ref_s:.1f}s oracle={ora_s:.1f}s "

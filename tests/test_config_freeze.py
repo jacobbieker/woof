@@ -384,6 +384,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # default; 'wrf_461' keeps 4.6.1 through 4.8.0's.
     # WRF 4.8.0's chem_prep dry density (C1), appended keyword-only at the
     # 4.8.0/4.8.1 default; 'wrf_471' keeps 4.6.1/4.7.1's moist rho.
+    # The per-second sixth-order filter (finding FQ20), appended.
+    assert names.pop() == "diff_6th_rate_per_second"
+    assert RunConfig.__dataclass_fields__["diff_6th_rate_per_second"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["diff_6th_rate_per_second"].kw_only
     # RRTM longwave's cold cloud (finding FQ19), appended.
     assert names.pop() == "rrtm_lw_cold_cloud_ice"
     assert RunConfig.__dataclass_fields__["rrtm_lw_cold_cloud_ice"].default is _cm.CORRECT_KEYS_DEFAULT
@@ -1326,6 +1330,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("wdm7_version") == "wrf_481"
     # WRF 4.8.0 chem_prep dry density (C1).
     assert actual.pop("chem_prep_version") == "wrf_480"
+    # The per-second sixth-order filter (FQ20).
+    assert actual.pop("diff_6th_rate_per_second") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # RRTM longwave's cold cloud (FQ19).
     assert actual.pop("rrtm_lw_cold_cloud_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # AFWA's precipitation-type cloud top (FQ18).

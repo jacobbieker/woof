@@ -2230,6 +2230,10 @@ def main() -> int:
     ap.add_argument("--no-freeze-fct-limiter-ad", action="store_true", help="Force-disable frozen FCT limiter AD even for windows > 30m")
     args = ap.parse_args()
 
+    from woof_rda.device import refuse_on_metal
+    refuse_on_metal("the 8-card native 15 km global 4D-Var driver",
+                    "it partitions the mesh across CUDA cards with the ShmComm halo communicator")
+
     from woof_rda.engines.fourdvar.distributed_4dvar import (
         NvidiaSmiMultiMonitor,
         init_shm_comm_dir,

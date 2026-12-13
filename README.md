@@ -428,9 +428,13 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (WRFDA 4D-Var, hex var). RDA is installed from source on the fork
   (`pixi install -e rda`, or `-e rda-cpu` for the card-free tests; no RDA
   wheel is built or published from the fork, and `publish-rda.yml` stays
-  upstream's file, inert here). It has not been ported to Metal: it is
-  CUDA/CuPy only. That port and the reconciliation with the fork's data
-  assimilation are follow-ups. The
+  upstream's file, inert here). The Metal port is under way: RDA sizes
+  the device through `woof_rda.device` (nvidia-smi on CUDA, unchanged; on
+  Metal the Apple GPU's working set capped by the host's available
+  memory), and refuses its multi-card pieces on Metal by name (`--gpus`
+  with two cards, the `ShmComm` halo communicator of the distributed
+  4dvar and the 8-card global driver). The reconciliation with the fork's
+  data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
   slow-forcing kernel stands down on specified boundaries in correct mode
@@ -906,7 +910,8 @@ Notes on the 1.1.7 sync:
     refused by name until their phases land;
   - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
     thermal initialisation, the thermal solver and basal melt, thickness
-    and tracer advection, calving (every option, and front restoration),
+    and tracer advection, calving (every option, and front restoration,
+    whose restored columns are gathered and re-initialised on the device),
     subglacial hydrology, one forward-Euler time step, and the forward mode
     around it (the clock with its adaptive-step force alarm, the cold-start
     initialisation, the initial solve and the time-step loop, with a
@@ -1392,8 +1397,8 @@ Notes on the 1.1.7 sync:
     `noah_snow_series_conductivity`, `mynn_sfclay_q2_land_cap`,
     `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
     `pd_adv_west_courant`, `eps_deng_w_factor`,
-    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent` and
-    `rrtm_lw_cold_cloud_ice` (WRF route);
+    `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
+    `rrtm_lw_cold_cloud_ice` and `diff_6th_rate_per_second` (WRF route);
     `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
     flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1537,6 +1542,17 @@ Notes on the 1.1.7 sync:
     shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
     Before this, woof radiated that cold cloud as liquid in both
     radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
+  - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
+    WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
+    2dx mode every step, so its damping per second goes as `1/dt` and the
+    solution does not converge as the step shrinks. On a 10 m urban LES,
+    doubling `dt` from 0.075 s to 0.15 s doubled the near-ground w variance.
+    The option keeps WRF's factor at WRF's step guideline (6 s per km of
+    grid spacing) and composes it over the run's `dt`, so the damping per
+    second is the same at every step; off (exact mode) it is WRF's
+    per-step fraction (finding FQ20). Every correct-mode run off the
+    guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
+    per step.
 - **Observation-driven corrections, each opt-in and off by default** (GF's
   is also a quirk correction, so it is on in correct mode):
   - `gf_deep_rain_evaporation_booking` (Grell-Freitas, `cu_physics = 3`).
@@ -1767,11 +1783,20 @@ Notes on the 1.1.7 sync:
   buildings (or an urban canopy under LES) takes bare-earth 3DEP terrain instead of the sub-km
   GLO-30 default, which has the buildings in it, and is refused outside
   3DEP unless a terrain source is named. At 10 m the LES leaf is bound by
-  GPU memory bandwidth, not by kernel launches. A periodic interior stays
-  stable at a larger dt than a nested campaign could run, so the nest
-  boundary is the likely dt limit (not yet reproduced). The measured cost
+  GPU memory bandwidth, not by kernel launches. In WRF's arithmetic a
+  larger dt inflated the near-ground w variance (+128% at 0.15 s against
+  0.075 s), because the sixth-order filter's damping per second goes as
+  1/dt. Correct mode's per-second filter (`diff_6th_rate_per_second`,
+  FQ20) removes that bias. The measured cost
   split and
   the ranked speed levers are in `docs/dev/URBAN-LES-SPEED.md`.
+  The innermost (LES) domain may run Kessler (`mp_physics = 1` in its
+  `[[domain]]` table) while its parents keep Thompson or another scheme.
+  That makes the 10 m leaf 1.3x faster on CUDA and 1.6x on Metal, inside
+  the noise floor for a dry or nearly dry case; the parent's ice and
+  numbers are dropped at the edge. Thompson in the leaf stays the default.
+  A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
+  partial-depth band takes the same mapping, one-way only.
 - **Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in).**
   This is `obstacle_opt = 1` plus chem moved out of solid cells at every
   chem step. Each solid cell's chem goes to the open cells beside it, or to
@@ -1798,7 +1823,9 @@ Notes on the 1.1.7 sync:
   LES leaf: TKE stays the band's own (WRF does not force it on nests
   either), the interface is a lid for the closure's vertical fluxes, and
   resolved buildings (`obstacle_opt`) must stay below the band's top zone.
-  Bands write no checkpoints and cannot resume.
+  A band may run another microphysics scheme than its parent (Kessler in
+  an LES leaf) one-way, when the edge maps the band's species name for
+  name. Bands write no checkpoints and cannot resume.
 - **Terrain drag on nests.** As WRF's geogrid does for every domain, a nest
   present from the start builds the sub-grid orographic statistics its own
   `topo_wind`, `gwd_opt` (ELVMAX under `gwdo_version = "wrf_480"`) and
@@ -1987,7 +2014,10 @@ Notes on the 1.1.7 sync:
   `--scratch`, so a regional run in a fresh work dir no longer recompiles
   in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
   byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
-  cache).
+  cache). A CUDA process reads a decompressed copy of each `.xz` kernel
+  pack kept under `<kernel cache root>/pack-plain` instead of decompressing
+  it again (pack load 5.7 s to 1.8 s per process on pb;
+  `WOOF_PACK_PLAIN_CACHE=0` turns it off).
   Hex regional scalar transport reads each edge's advection stencil once
   per (edge, level chunk) and walks the tracers
   (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
@@ -2467,13 +2497,22 @@ Notes on the 1.1.7 sync:
   in WRFDA's summation order, the same words as the per-point loops: on a
   98x98x256 domain with SEVIRI radiances its minimisation is about 1.7x
   faster on pb (446 s to 263 s, 20 iterations).
+  Radiance scenes are placed on the grid with a vectorised, correctly
+  rounded `llxy` (double-double with Ziv's rounding test, the same words):
+  2.6 M pixels in 26 s instead of 9 minutes.
   `--tier oracle` runs on CUDA or Metal with the same words;
   `--tier production` (binary32) gives one digest on both. The default
-  `--tier auto` is the oracle tier on a CUDA device and the reference tier
-  otherwise (4D-Var, Metal, no device), printing one line with the reason;
+  `--tier auto` is the oracle tier on a CUDA device or Metal and the
+  reference tier otherwise (4D-Var, a hybrid on Metal, no device), printing one line with the reason;
   it changes no word (`tests/test_var_tier_auto.py`, a radiance + VarBC
   case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
-  (minimisation 263 s to 28.5 s on pb). The production
+  (minimisation 263 s to 28.5 s on pb). The oracle tier takes the
+  analysis increment from the device `U` (same words; 11.7 s to 0.1 s there).
+  Its serial dot product forms its products on the device and sums them on
+  the host in index order, the same words several times sooner
+  (`WOOF_VAR_SERIAL_DOT=device` keeps the one-thread kernel).
+  `woof var` builds only its own command-line parser, not every door's, so
+  each analysis starts about a second sooner (1.58 s to 0.33 s on pb). The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with
   ~10^5 observations takes 3.1 s on an M3 Max (Metal) and 3.2-4.5 s on a shared
   A6000 (targets 20 s and 5 s; the tutorial case: 1.4 s and 2.3 s), with
@@ -2585,7 +2624,10 @@ Notes on the 1.1.7 sync:
   latent-heating door heats a forecast from lightning alone. That door now
   runs on prepared trees (every domain from its own `<windows>/dNN`), takes
   `woof sim --radar-heating-table`, and with `anchor = "restart"` heats each
-  restart leg of a cycle from its own windows
+  restart leg of a cycle from its own windows. The flash-to-stroke scale is
+  fitted from public data, GOES GLM against NCEI's daily NLDN tiles: 0.276
+  on four 2026 days (`woof.obs.lightning_calibration`; `--scale-from glm`,
+  off by default)
   ([docs/lightning-da.md](docs/lightning-da.md)).
 - **SatWeave imager reader (opt-in; in progress).** `woof fetch satweave`
   subsets and caches Google's SatWeave geostationary mosaic (17 bands at
@@ -2601,8 +2643,12 @@ Notes on the 1.1.7 sync:
   from NOAA/STAR's sectorized CMI stores, which hold brightness temperature
   and reflectance with no quality flag, and Meteosat SEVIRI (`--satellite msg`,
   `rss` or `odegree`) and MTG FCI (`--satellite fci`) from Satpy-calibrated
-  stores. GK-2A is refused, and FCI cannot be simulated: CRTM v2.4 has no AMI
-  or FCI coefficients. `woof.rtm` adds a clear-sky
+  stores. GK-2A is refused: CRTM v2.4 has no AMI coefficients. FCI's
+  (MTG-I1, infrared) come from CRTM v3's package with the opt-in
+  `python -m woof.rtm.crtm_build --add-fci`, which converts them to the
+  v2.4.1 binary layout. 3D-Var then assimilates FCI's 6.3 and 7.3 µm
+  water-vapour channels with SEVIRI's errors and QC (woof's own
+  `radiance_info` row, since WRFDA has none). `woof.rtm` adds a clear-sky
   infrared operator. It uses JCSDA CRTM v2.4+ (CC0). One command,
   `python -m woof.rtm.crtm_build --install`, clones it, builds it and
   fetches only the imager sensors' coefficients into `~/.woof/crtm`, where

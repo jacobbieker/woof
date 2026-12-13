@@ -3065,6 +3065,20 @@ class RunConfig:
     rrtm_lw_cold_cloud_ice: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    # Correction of a WRF quirk (urban LES dt bias, 2026-12-11), appended.
+    # The sixth-order filter's coefficient is a per-step fraction,
+    # diff_6th_coef = diff_6th_factor*0.015625/(2*dt)
+    # (module_big_step_utilities_em.F), inside a tendency integrated over
+    # dt, so its damping per second goes as 1/dt and the solution does not
+    # converge as dt shrinks (a 10 m urban LES at dt 0.15 s had twice the
+    # near-ground w variance it had at 0.075 s).  True composes the factor
+    # over WRF's step guideline, 6 s per km (dycore.diff6_reference_dt),
+    # holding the rate per second fixed; False is WRF's arithmetic.  Read
+    # where diff_6th_opt = 1 or 2.  Correct-mode finding FQ20: on by
+    # default, off in physics.mode = 'exact'.
+    diff_6th_rate_per_second: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -10783,9 +10797,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("afwa_ptype_cloud_top_intent must be true or false")
     if type(cfg.rrtm_lw_cold_cloud_ice) is not bool:
         raise ConfigurationRefused("rrtm_lw_cold_cloud_ice must be true or false")
+    if type(cfg.diff_6th_rate_per_second) is not bool:
+        raise ConfigurationRefused("diff_6th_rate_per_second must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ19)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ20)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

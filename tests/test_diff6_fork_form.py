@@ -35,7 +35,9 @@ from woof.config import RunConfig, validate_run_config
 
 def _cfg(**overrides) -> RunConfig:
     base = dict(nx=16, ny=14, nz=6, dx=3000., dy=3000., ztop=20000.,
-                dt=20., run_seconds=60., diff_6th_opt=2)
+                dt=20., run_seconds=60., diff_6th_opt=2,
+                # WRF's and the fork's per-step factor (FQ20 off)
+                diff_6th_rate_per_second=False)
     base.update(overrides)
     return RunConfig(**base)
 
@@ -527,6 +529,7 @@ def _fork_edge_states(cp, slopeopt):
                        "diff_6th_factor": 0.12,
                        "diff_6th_form": "noaa_wrf39",
                        "diff_6th_factor2": 0.04, "specified": True,
+                       "diff_6th_rate_per_second": False,
                        "diff_6th_slopeopt": slopeopt,
                        "diff_6th_thresh": 0.05})
     assert states[0].phb.ndim == 3

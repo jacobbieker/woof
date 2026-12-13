@@ -357,7 +357,7 @@ def test_mynn_noahmp_writer_order_matches_wrf_for_two_microphysics_schemes(
     captured = {}
     real = runtime._write_back_slab
 
-    def capture(fields, j, i, result, *, nsoil, dt):
+    def capture(fields, j, i, result, *, nsoil, dt, active=None):
         captured["j"] = _host(j)
         captured["i"] = _host(i)
         captured["result"] = {
@@ -365,7 +365,7 @@ def test_mynn_noahmp_writer_order_matches_wrf_for_two_microphysics_schemes(
             for name in ("trad", "fsh", "ecan", "edir", "etran",
                          "fcev", "fgev", "fctr", "qsfc", "z0wrf")
         }
-        return real(fields, j, i, result, nsoil=nsoil, dt=dt)
+        return real(fields, j, i, result, nsoil=nsoil, dt=dt, active=active)
 
     monkeypatch.setattr(runtime, "_write_back_slab", capture)
     driver._run_noahmp(atmosphere, cfg, 1)

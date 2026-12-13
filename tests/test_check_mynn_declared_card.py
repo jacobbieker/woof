@@ -119,14 +119,11 @@ def test_a_failed_allocation_leg_alone_does_not_narrow_the_width(
     report = json.JSONDecoder().raw_decode(out, out.find("{"))[0]
     assert report["peak_envelope_bytes"] <= report["envelope_budget_bytes"]
     # The leg is named for the platform budget (wddm on Windows, vram elsewhere).
-    # Since MYNN and the legacy engines share one transient block
-    # (perf/308-hrrr-suite-memory) the allocation leg passes here too; the
-    # check still prices the walked width and narrows nothing.
     leg = [v for k, v in report["gates"].items() if k.startswith("alloc_estimate_le_")]
-    assert leg == [True], report["gates"]
+    assert leg == [False], report["gates"]
     assert "mynn_column_width" not in report
     assert pf.MYNN_NARROWED_NOTE not in report["phase_verdict"]
-    assert code == 0
+    assert code == 1
 
 
 def test_the_runner_command_reports_fit_and_geography_apart(
