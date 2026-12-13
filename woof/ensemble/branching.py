@@ -49,7 +49,8 @@ def validate_branch_hours(value):
 
 
 def branch_seconds(hours):
-    return float(hours) * 3600.0
+    # Rounded to the microsecond so 0.5 h and 1/120 h name whole clock ticks.
+    return round(float(hours) * 3600.0, 6)
 
 
 def validate_branch_experiment(hours, experiment):

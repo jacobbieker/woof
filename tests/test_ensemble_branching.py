@@ -1,0 +1,246 @@
+"""[ensemble] branch_at_hours: members branched off the control at hour h.
+
+Host-only: the runner is a fixture, the surface kernels are replaced by
+recorders, so these tests pin the session's ordering, the restart handoff,
+the post-restore seam, the receipts and the default being unchanged.
+"""
+from contextlib import nullcontext
+from datetime import datetime
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from woof.ensemble import branching, restart_roster
+from woof.ensemble.admission import EnsembleMemoryModel, MemoryComponent
+from woof.ensemble.packing import CardBudget
+from woof.ensemble.production import PreparedEnsembleSession
+from woof.ensemble.request import EnsembleRequest
+from woof.ensemble.runtime_context import apply_current_member_branch, current_capture
+
+SURFACE = {"kind": "surface-state", "soil_moisture_scale": [0.8, 1.2], "sst_offset_k": [-1.0, 1.0]}
+START = datetime(2024, 1, 1)
+#: 30 s of a 60 s fixture forecast, as hours.
+HALF = 30 / 3600
+
+
+class Collector:
+    def __init__(self, root):
+        self.root, self.rows = root, []
+
+    def submit(self, **row):
+        self.rows.append(row["member_id"])
+
+    def save_resume(self):
+        restart_roster.atomic_json(self.root / ".ensemble-resume" / "collector.json",
+            {"rows": self.rows, "files": []})
+
+    def finish_run(self):
+        return {"members": self.rows}
+
+    def require_complete(self):
+        return None
+
+
+def experiment(restart_interval_s=30, run_seconds=60, domains=1):
+    return SimpleNamespace(run_seconds=run_seconds, restart_interval_s=restart_interval_s,
+        start_time=START, root=SimpleNamespace(run=SimpleNamespace()),
+        domains=tuple(SimpleNamespace(grid_id=i + 1, run=SimpleNamespace()) for i in range(domains)))
+
+
+def prepared(member=0, **kwargs):
+    return SimpleNamespace(experiment=experiment(**kwargs), member=member, source="fixture",
+        prepared_root="shared-prepared-root", prepared_head_sha256="shared-head",
+        boundary_interval_seconds=3600)
+
+
+def session(root, request, collector=None):
+    return PreparedEnsembleSession(request, output_directory=root,
+        input_provider=lambda **kwargs: prepared(kwargs["member_id"]),
+        collector=collector or Collector(root), cards=(CardBudget(0, 1000),),
+        memory_model=EnsembleMemoryModel((MemoryComponent("ordinary", "ordinary", fixed_bytes=100),)),
+        device_scope=lambda _: nullcontext())
+
+
+@pytest.fixture
+def identity(monkeypatch):
+    from woof.core import model
+    from woof.io import restart
+    from woof import supervisor
+    monkeypatch.setattr(model, "restart_identity_payload", lambda exp: {"dt": 3, "physics": 16})
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: {"elapsed_seconds": 30})
+    monkeypatch.setattr(supervisor, "validate_manifest_checkpoint", lambda path: path)
+
+
+@pytest.fixture
+def kernels(monkeypatch):
+    """Replace the GPU surface kernels with recorders of what they were asked."""
+    from woof.ensemble import surface_recipe
+    calls = []
+    monkeypatch.setattr(surface_recipe, "realize_surface_recipe",
+        lambda value, *, seed, array_module=None: (None, {"seed": seed, "realized_fp32_hex": f"{seed:016x}"}))
+    def apply(state, *, value, member_id, seed, domain_id=None, array_module=None,
+              realization=None, at_checkpoint_branch=False):
+        calls.append({"member_id": member_id, "seed": seed, "elapsed": state.elapsed_seconds,
+                      "at_checkpoint_branch": at_checkpoint_branch})
+        return {**realization[1], "member_id": member_id, "domain_id": domain_id, "applied": True}
+    monkeypatch.setattr(surface_recipe, "apply_surface_recipe", apply)
+    return calls
+
+
+def model_at(seconds):
+    node = SimpleNamespace(cfg=SimpleNamespace(grid_id=1), state=SimpleNamespace(elapsed_seconds=seconds))
+    return SimpleNamespace(walk_parent_first=lambda: [node])
+
+
+def branched_request(members=3, hours=HALF):
+    return {"members": members, "base_seed": 73, "perturbation": SURFACE, "branch_at_hours": hours}
+
+
+def test_absent_option_leaves_the_request_receipt_unchanged():
+    plain = EnsembleRequest.from_mapping({"members": 4, "recipe": "surface-state", "perturbation": SURFACE})
+    assert plain.branch_at_hours is None
+    assert "branch_at_hours" not in plain.receipt()
+    chosen = EnsembleRequest.from_mapping({"members": 4, "recipe": "surface-state",
+                                           "perturbation": SURFACE, "branch_at_hours": 2})
+    assert chosen.receipt()["branch_at_hours"] == 2.0
+    assert {key: value for key, value in chosen.receipt().items() if key != "branch_at_hours"} == plain.receipt()
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"branch_at_hours": 0}, "positive number of hours"),
+    ({"branch_at_hours": True}, "positive number of hours"),
+    ({"branch_at_hours": float("nan")}, "positive number of hours"),
+    ({"members": 1}, "at least two members"),
+    ({"perturbation": None}, "surface-state"),
+    ({"stochastic": {"sppt": {}}}, None),
+])
+def test_branching_refuses_what_it_cannot_branch(change, words):
+    value = {"members": 4, "perturbation": SURFACE, "branch_at_hours": 2, **change}
+    with pytest.raises(ValueError, match=words):
+        EnsembleRequest.from_mapping(value)
+
+
+@pytest.mark.parametrize("kwargs, words", [
+    ({"restart_interval_s": 0}, "restart_interval_s is 0"),
+    ({"restart_interval_s": 25}, "not a multiple"),
+    ({"run_seconds": 30}, "not before the end"),
+    ({"domains": 2}, "single-domain"),
+])
+def test_branch_time_the_control_cannot_checkpoint_is_refused(kwargs, words):
+    with pytest.raises(ValueError, match=words):
+        branching.validate_branch_experiment(HALF, experiment(**kwargs))
+
+
+def test_control_runs_first_and_branches_restore_its_checkpoint_at_h(tmp_path, identity, kernels):
+    restarts, perturbed_before_step = {}, {}
+    collector = Collector(tmp_path)
+
+    def runner(inputs, *, output_directory, **options):
+        capture = current_capture()
+        member = capture.member_id
+        restarts[member] = options.get("restart")
+        # No member is perturbed at t0: the control runs unperturbed and the
+        # branches are perturbed once, after restore.
+        assert capture.initialize_callback is None
+        if member == 0:
+            assert capture.restored_callback is None
+            for seconds in (30, 60):
+                path = output_directory / f"gpuwmrst_d01_2024-01-01_00_00_{seconds % 60:02d}.npz"
+                if seconds == 60:
+                    path = output_directory / "gpuwmrst_d01_2024-01-01_00_01_00.npz"
+                path.write_bytes(b"control-%d" % seconds)
+                options["progress_callback"](model_elapsed_seconds=seconds, outer_step=seconds // 3,
+                                             last_checkpoint=path)
+        else:
+            assert options["restart"].read_bytes() == b"control-30"
+            apply_current_member_branch(model_at(30.0), restart_info=object())
+            perturbed_before_step[member] = len(kernels)
+        collector.submit(member_id=member)
+        return {"status": "PASS", "member": member}
+
+    report = session(tmp_path, branched_request(), collector).run_prepared(runner, prepared())
+    assert report["status"] == "PASS"
+    assert restarts[0] is None
+    assert restarts[1] == restarts[2] == tmp_path / "branch-parent" / "gpuwmrst_d01_2024-01-01_00_00_30.npz"
+    assert [call["member_id"] for call in kernels] == [1, 2]
+    assert all(call["at_checkpoint_branch"] and call["elapsed"] == 30.0 for call in kernels)
+    branch = report["ensemble_branch"]
+    assert branch["branch_at_hours"] == HALF and branch["control_member_id"] == 0
+    assert branch["branched_member_ids"] == [1, 2] == branch["branched_members_applied"]
+    assert branch["statistics_before_branch"]["policy"] == "suppressed"
+    assert branch["parent_checkpoint"]["files"][0]["path"] == "gpuwmrst_d01_2024-01-01_00_00_30.npz"
+    assert report["request"]["branch_at_hours"] == HALF
+    rows = {row["member_id"]: row for row in report["surface_perturbations"]}
+    assert set(rows) == {1, 2}
+    for member, row in rows.items():
+        assert row["contract"] == branching.CONTRACT
+        assert row["applied_at_seconds"] == 30.0
+        assert row["perturbation"]["contract"] == "gpuwm-ensemble-surface-state.v1"
+        assert row["parent_checkpoint"]["files"] == branch["parent_checkpoint"]["files"]
+    written = json.loads((tmp_path / "ensemble-run.json").read_text())
+    assert written["ensemble_branch"]["branched_members_applied"] == [1, 2]
+
+
+def test_a_branch_whose_runner_skips_the_seam_fails_instead_of_running_unperturbed(tmp_path, identity, kernels):
+    def runner(inputs, *, output_directory, **options):
+        if current_capture().member_id == 0:
+            path = output_directory / "gpuwmrst_d01_2024-01-01_00_00_30.npz"
+            path.write_bytes(b"control")
+            options["progress_callback"](model_elapsed_seconds=30, outer_step=10, last_checkpoint=path)
+        return {"status": "PASS"}
+    with pytest.raises(RuntimeError, match="without its perturbation"):
+        session(tmp_path, branched_request(), Collector(tmp_path)).run_prepared(runner, prepared())
+
+
+def test_control_without_the_checkpoint_releases_branches_with_its_reason(tmp_path, identity, kernels):
+    def runner(inputs, *, output_directory, **options):
+        return {"status": "PASS"}
+    with pytest.raises(RuntimeError, match="without a checkpoint at branch_at_hours"):
+        session(tmp_path, branched_request(), Collector(tmp_path)).run_prepared(runner, prepared())
+    written = json.loads((tmp_path / "ensemble-run.json").read_text())
+    assert written["status"] == "failed"
+    assert written["ensemble_branch"]["parent_checkpoint"] is None
+
+
+def test_branch_seam_refuses_a_restore_at_another_time(tmp_path, kernels):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    plan.parent = {"files": []}
+    apply = plan.restored_callback(1, perturbation=SURFACE, seed=5, record=lambda row: None)
+    with pytest.raises(ValueError, match="not the branch time"):
+        apply(model=model_at(60.0))
+    assert not kernels
+
+
+def test_seam_is_inert_without_a_branch_callback():
+    # No capture, and a capture without restored_callback: nothing is called.
+    apply_current_member_branch(model_at(30.0), restart_info=object())
+
+
+class Spool:
+    domain = "d01"
+
+    def __init__(self, frames):
+        import threading
+        self._lock = threading.RLock()
+        self.frames = frames
+        self.retired = []
+
+    def retire_pending_frame(self, valid, *, reason, status):
+        self.retired.append((valid, status))
+        self.frames[valid]["status"] = status
+
+
+def test_only_control_frames_at_or_before_h_are_suppressed(tmp_path):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    frames = {"2024-01-01_00:00:00": {"status": "pending", "members_received": [0]},
+              "2024-01-01_00:00:30": {"status": "pending", "members_received": [0]},
+              "2024-01-01_00:01:00": {"status": "pending", "members_received": [0]},
+              "2024-01-01_00:00:15": {"status": "pending", "members_received": [0, 1]}}
+    spool = Spool(frames)
+    rows = plan.suppress_control_only_frames(SimpleNamespace(spools={"d01": spool}))
+    assert spool.retired == [("2024-01-01_00:00:00", "unavailable"), ("2024-01-01_00:00:30", "unavailable")]
+    assert [row["valid_time"] for row in rows] == ["2024-01-01_00:00:00", "2024-01-01_00:00:30"]
+    assert plan.receipt()["statistics_before_branch"]["frames"] == rows
