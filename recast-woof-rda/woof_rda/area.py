@@ -218,15 +218,16 @@ def builder_bounds(bounds: Optional[str], area_spec: Optional[str], *,
     """The W,E,S,N window of an observation builder from ``--bounds`` or ``--area`` (exactly one).
 
     A builder that takes longitudes modulo 360 (``wraps``, the WIS2 builder) gets an area across the 180th meridian
-    as ``W, E + 360`` and one over every longitude as ``-180, 180``; any other builder refuses both by name."""
+    as ``W, E + 360`` and one over every longitude as ``-180, 180``; any other builder refuses those and areas
+    poleward of :data:`PLANAR_MAX_ABS_LAT` by name (:attr:`Area.needs_spherical`)."""
     if (bounds is None) == (area_spec is None):
         raise RefusedInputError("pass exactly one of --bounds W,E,S,N or --area")
     if area_spec is not None:
         area = regional(area_spec, "spherical")
+        if area.needs_spherical and not wraps:
+            raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}) by this builder: its longitude/latitude "
+                                    "grid does not cross the 180th meridian or reach the poles")
         if area.full_longitude or area.crosses_dateline:
-            if not wraps:
-                raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}) by this builder: its longitude/latitude "
-                                        "grid does not cross the 180th meridian")
             if area.crosses_dateline:
                 return area.west, area.east + 360.0, area.south, area.north
             return -180.0, 180.0, area.south, area.north

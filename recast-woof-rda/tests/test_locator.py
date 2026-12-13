@@ -30,11 +30,11 @@ def test_the_keys_default_to_upstream():
     assert locator.QC_DEFAULTS["surface_t_k"] == (230.0, 325.0) and locator.QC_DEFAULTS["upper_wind_ms"] == 90.0
     q = locator.qc_limits({"qc_limits": {"surface_t_k": [180, 325], "surface_wind_ms": 50}})
     assert q["surface_t_k"] == (180.0, 325.0) and q["surface_wind_ms"] == 50.0 and q["raob_t_k"] == (180.0, 330.0)
-    for bad in ({"locator": "flat"}, {"qc_limits": {"sfc_t": [1, 2]}}, {"qc_limits": {"surface_t_k": [325, 180]}},
-                {"qc_limits": {"surface_t_k": 230}}, {"qc_limits": {"upper_wind_ms": -1}}, {"qc_limits": [1]}):
-        with pytest.raises(RefusedInputError, match="INVALID observations"):
-            locator.locator(bad)
-            locator.qc_limits(bad)
+    with pytest.raises(RefusedInputError, match="INVALID observations.locator"):
+        locator.locator({"locator": "flat"})
+    for bad in ({"sfc_t": [1, 2]}, {"surface_t_k": [325, 180]}, {"surface_t_k": 230}, {"upper_wind_ms": -1}, [1]):
+        with pytest.raises(RefusedInputError, match="INVALID observations.qc_limits"):
+            locator.qc_limits({"qc_limits": bad})
     cfg = yaml.safe_load(AREA_RECIPE.read_text())
     cfg["observations"]["locator"] = "flat"
     with pytest.raises(RefusedInputError, match="observations.locator"):
@@ -111,8 +111,9 @@ def test_builders_across_the_dateline():
     assert rda_area.builder_bounds(None, "box:3,7,50,54", wraps=True) == (3.0, 7.0, 50.0, 54.0)
     w, e, s, n = rda_area.builder_bounds(None, "box:170,-170,-10,10", wraps=True)
     assert in_box([0, 0, 0], [175.0, -175.0, 0.0], (s, n, w, e)).tolist() == [True, True, False]
-    with pytest.raises(RefusedInputError, match="by this builder"):
-        rda_area.builder_bounds(None, "box:170,-170,-10,10")
+    for spec in ("box:170,-170,-10,10", "cap:N,70", "box:0,10,70,75"):
+        with pytest.raises(RefusedInputError, match="by this builder"):
+            rda_area.builder_bounds(None, spec)
     with pytest.raises(RefusedInputError, match="AREA NOT SUPPORTED"):
         rda_area.builder_bounds(None, "global", wraps=True)
 
@@ -166,8 +167,15 @@ def test_the_anchor_unwraps_the_dateline_and_refuses_a_pole(tmp_path):
     assert info["applied"]
     with nc.Dataset(str(tmp_path / "out.nc")) as ds:  # a uniform +1 K difference blends to +0.25 K everywhere
         assert np.allclose(np.asarray(ds["theta"][0]), 300.25, atol=1e-4)
-    plat = np.array([88.0, 88.0, 88.0, 88.0])
-    plon = np.array([0.0, 90.0, 180.0, 270.0])
+    # a domain spanning 180 degrees or less is untouched by the unwrap: the same words as before
+    wlon = np.array([-100.0, -40.0, 20.0, 79.0])
+    _mesh_nc(tmp_path / "winit.nc", np.zeros(4), np.mod(wlon, 360.0))
+    _mesh_nc(tmp_path / "wbg.nc", np.zeros(4), wlon, theta=np.full((1, 4, 2), 300.0))
+    _mesh_nc(tmp_path / "whr.nc", np.zeros(4), wlon, theta=np.full((1, 4, 2), 301.0))
+    assert runner.apply_scale_selective_synoptic_anchor(tmp_path / "winit.nc", tmp_path / "wbg.nc",
+                                                        tmp_path / "whr.nc", tmp_path / "wout.nc")["applied"]
+    plon = np.arange(5.0, 360.0, 10.0)  # a ring round the pole
+    plat = np.full_like(plon, 88.0)
     _mesh_nc(tmp_path / "pinit.nc", plat, plon)
     with pytest.raises(RefusedInputError, match="HOURLY ANCHOR REFUSED"):
         runner.apply_scale_selective_synoptic_anchor(tmp_path / "pinit.nc", tmp_path / "bg.nc", tmp_path / "hr.nc",

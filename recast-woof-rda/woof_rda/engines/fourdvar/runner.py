@@ -629,10 +629,12 @@ def apply_scale_selective_synoptic_anchor(
         bdy_c = np.asarray(di["bdyMaskCell"][:], np.int32)
         bdy_e = np.asarray(di["bdyMaskEdge"][:], np.int32)
 
-    # fork ("RDA anywhere" A2): the low-pass grid below is planar in longitude.  A domain across the 180th meridian
-    # has its longitudes unwrapped about its centre; one that still spans more than 180 degrees (it holds a pole)
-    # has no planar grid, so the anchor is refused there by name.  Other domains never enter this branch.
-    if float(lon_c.max() - lon_c.min()) > 180.0:
+    # fork ("RDA anywhere" A2): the low-pass grid below is planar in longitude.  A domain with cells either side of
+    # the 180th meridian has its longitudes unwrapped about its centre; one that still spans more than 180 degrees
+    # (it holds a pole) has no planar grid, so the anchor is refused there by name.  Other domains never enter this
+    # branch.
+    if (float(lon_c.max() - lon_c.min()) > 180.0 and bool(np.any(lon_c < -170.0))
+            and bool(np.any(lon_c > 170.0))):
         mid = math.degrees(math.atan2(float(np.mean(np.sin(np.radians(lon_c)))),
                                       float(np.mean(np.cos(np.radians(lon_c))))))
         lon_c = mid + ((lon_c - mid + 180.0) % 360.0) - 180.0
