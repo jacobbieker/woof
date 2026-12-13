@@ -188,6 +188,8 @@ class DeviceBatch:
     def tl(self, t, q, ps):
         cp = _cp()
         y = cp.empty(self.n * self.nchan, dtype=np.float64)
+        if self.n == 0:
+            return y.reshape(0, self.nchan)
         has_ps = self.kps is not None and ps is not None
         dummy = self.f
         _fn("woof_rad_tl")(_grid(y.size), (_TPB,), (
@@ -197,6 +199,8 @@ class DeviceBatch:
         return y.reshape(self.n, self.nchan)
 
     def ad(self, yb, ft, fq, fps=None) -> None:
+        if self.n == 0:
+            return
         cp = _cp()
         yb = cp.ascontiguousarray(yb, dtype=np.float64)
         vt = cp.empty(self.n * 4 * self.nz, dtype=np.float64)

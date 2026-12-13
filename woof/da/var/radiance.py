@@ -865,7 +865,7 @@ class RadianceTerm:
         if not on_device(t) or t.dtype != np.float64 or not self.batches:
             return None
         import cupy as cp
-        flat = lambda a: cp.ascontiguousarray(a, dtype=np.float64).reshape(-1)
+        flat = lambda a: cp.ascontiguousarray(cp.asarray(a), dtype=np.float64).reshape(-1)
         return flat(t), flat(x["q"]), (flat(x["psfc"]) if self.has_kps else None)
 
     def _tl_device(self, fields_of, varbc):
