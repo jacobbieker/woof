@@ -1588,6 +1588,13 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     # nest coupling at run time; WRF has no key for it.
     "nest_accumulation_archive": (
         "woof/core/nest_accumulation.py, the nest accumulation archive"),
+    # The RADM2SORG so2so4 cloud threshold (0 = WRF's qc > 0): read by the
+    # chemistry column each step from the bound TOML; WRF has no key for it.
+    "so2so4_qc_threshold": "woof/core/chem_radm2.py, the so2so4 cloud test",
+    # The umbrella over the quirk corrections: resolved into the individual
+    # correction fields by RunConfig.__post_init__ from the bound TOML; the
+    # namelist pair spells no fork correction.
+    "woof_quirk_corrections": "woof/quirk_corrections.py, the corrections umbrella",
     # The Thompson fork table directory: read by the Thompson column at
     # load, never by preparation.
     "thompson_table_dir": "woof/core/thompson_column.py, the Thompson table loader",
