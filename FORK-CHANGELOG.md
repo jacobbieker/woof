@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: the CuPy facade's whole-array float64 `sum` (`cp.sum`, `.sum()`, `cp.vdot`) of a C-contiguous array of
+  16,384 or more values runs on the GPU in soft binary64, in NumPy's pairwise order: the tree is laid out once per
+  length (deterministic leaf sums, then a fixed-order join per depth), so the words are NumPy's
+  (`tests/test_metal_facade_f64_sum.py`; NaN payloads aside). `x ** 2` on float64 is the GPU square (NumPy's own
+  `square` fast path), so `cp.sum(x.astype(cp.float64) ** 2)` no longer leaves the device. WOOF-RDA fast engine,
+  first cycle's DA on an M3 Max: 156 s to 109 s, and all 2,058 float64 sums checked in the run against NumPy's
+  words (identical). Axis sums, strided views, `dot` and `linalg.norm` stay on the host;
+  `WOOF_METAL_F64_HOST=1` keeps the host route. CUDA and the host backend are unchanged.
 - One run-to-run determinism switch, `WOOF_DETERMINISTIC=1` (`woof/determinism.py`; user decision 2026-12-13).
   The default for DA and forecasts becomes the fastest route, atomics allowed. The switch selects ordered
   variants; exact mode (`GPUWM_WRF_EXACT=1`) and strict numerics force it

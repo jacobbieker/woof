@@ -3025,6 +3025,12 @@ on it:
   binary32 subnormal results) run in the same soft binary64 on the GPU, with
   NumPy's words (NaN payloads aside), instead of on the host (about 14x faster on a million
   values; `WOOF_METAL_F64_HOST=1` keeps the host route).
+  A whole-array float64 `sum` of a C-contiguous array (`cp.sum`, `.sum()`,
+  `cp.vdot`, and `x ** 2` as a square) also stays on the GPU, in NumPy's
+  pairwise order, word for word (the WOOF-RDA fast DA's 2,058 float64 sums
+  per cycle: 31 ms to 3.6 ms each on an M3 Max; its first cycle's DA 156 s
+  to 109 s). Axis sums, strided views, `dot`, `linalg.norm` and other
+  float64 reductions still run on the host.
 - **The answers are not CUDA's bits everywhere.**
   - Metal never contracts a multiply-add, so where a CUDA result carries
     NVRTC's fused multiply-adds, Metal gives CUDA's `--fmad=false` words
