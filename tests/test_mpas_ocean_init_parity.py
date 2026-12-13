@@ -223,6 +223,28 @@ def test_the_rx1_cases_reach_their_branches(precision):
 
 
 @requires_gpu
+@pytest.mark.parametrize("want_max", (True, False))
+def test_the_ordered_extrema_pass_over_nan_as_the_scan_does(want_max):
+    """gfortran's MAX/MIN keep the running value against a NaN word: the chunked
+    extremum is the sequential scan's even when a chunk starts with NaN."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import init_v842
+    rs = np.random.RandomState(7)
+    a = rs.standard_normal(1000)
+    chunk = -(-a.size // init_v842._CHUNKS)
+    a[::chunk] = np.nan  # every chunk's first word
+    a[np.argmax(np.nan_to_num(a, nan=-9.0) if want_max else -np.nan_to_num(a, nan=9.0)) + 1] = np.nan
+    start = -1e30 if want_max else 1e30
+    want = start
+    for v in a:
+        if (v > want) if want_max else (v < want):
+            want = v
+    out = cp.zeros(1, np.float64)
+    init_v842._extreme(out, cp.asarray(a), a.size, start, want_max)
+    assert float(out[0]) == want
+
+
+@requires_gpu
 @pytest.mark.parametrize("precision", BOTH)
 def test_gpu_matches_the_v842_oracle_word_for_word(precision):
     report = oo.measure(precision)

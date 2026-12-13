@@ -906,10 +906,11 @@ extern "C" __global__ void ocn_init_haney_cells_v842(
     rx1MaxCell[iCell] = cellMax;
 }
 
-// Chunk t's extremum of a(0..n-1) (want 1 max, 0 min), chunks of `chunk`
-// words in memory order; has[t] 0 for an empty chunk.
+// Chunk t's running extremum of a(0..n-1) from `start` (want 1 max, 0 min),
+// chunks of `chunk` words in memory order; has[t] 0 for an empty chunk.
+// Seeded from `start`, as the sequential scan is, a NaN word is passed over.
 extern "C" __global__ void ocn_init_chunk_extreme_v842(
-    rk *part, int *has, const rk *a, int n, int chunk, int nChunks, int want)
+    rk *part, int *has, const rk *a, int n, int chunk, int nChunks, int want, rk start)
 {
     const int t = oi_thread();
     if (t >= nChunks) return;
@@ -917,8 +918,8 @@ extern "C" __global__ void ocn_init_chunk_extreme_v842(
     const long hi = lo + chunk < n ? lo + chunk : n;
     has[t] = lo < hi;
     if (lo >= hi) return;
-    rk v = a[lo];
-    for (long i = lo + 1; i < hi; ++i) v = want ? OI_MAX(v, a[i]) : OI_MIN(v, a[i]);
+    rk v = start;
+    for (long i = lo; i < hi; ++i) v = want ? OI_MAX(v, a[i]) : OI_MIN(v, a[i]);
     part[t] = v;
 }
 
@@ -933,13 +934,14 @@ extern "C" __global__ void ocn_init_chunk_stretch_v842(
     const int lo = t * chunk;
     const int hi = lo + chunk < nCells ? lo + chunk : nCells;
     int any = 0;
-    rk vmin = C(0.0), vmax = C(0.0);
+    rk vmin = C(1e30), vmax = C(-1e30);  // the sequential scan's seeds: a NaN word is passed over
     for (int iCell = lo; iCell < hi; ++iCell) {
         const int mlc = maxLevelCell[iCell];
         for (int k = 0; k < mlc; ++k) {
             const rk v = verticalStretch[(long)iCell * nl + k];
-            if (!any) { vmin = v; vmax = v; any = 1; }
-            else { vmin = OI_MIN(vmin, v); vmax = OI_MAX(vmax, v); }
+            vmin = OI_MIN(vmin, v);
+            vmax = OI_MAX(vmax, v);
+            any = 1;
         }
     }
     has[t] = any;

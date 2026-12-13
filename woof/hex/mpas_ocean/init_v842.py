@@ -375,7 +375,7 @@ def _extreme(out, a, n: int, start: float, want_max: bool) -> None:
     chunk = max(1, -(-n // _CHUNKS))
     part, has = cp.empty(_CHUNKS, real), cp.empty(_CHUNKS, np.int32)
     _launch(precision, "ocn_init_chunk_extreme_v842", _CHUNKS, (
-        part, has, a, np.int32(n), np.int32(chunk), np.int32(_CHUNKS), np.int32(want_max)))
+        part, has, a, np.int32(n), np.int32(chunk), np.int32(_CHUNKS), np.int32(want_max), real(start)))
     _launch(precision, "ocn_init_finish_extreme_v842", 1, (
         out, part, has, np.int32(_CHUNKS), real(start), np.int32(want_max)))
 
