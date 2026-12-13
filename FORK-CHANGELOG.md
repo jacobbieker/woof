@@ -27,6 +27,16 @@ releases and is kept as upstream wrote it.
   `config_rx1_*` options are now G; `config_use_rx1_constraint` stays M (only the unported realistic
   configurations read it). The existing init fixture's words are unchanged; the oracle driver also files
   the scratch pool.
+- MPAS-Ocean forward mode with `config_hmix_scaleWithMesh` (plan item P1d). The forward mode's cold
+  start (`woof/hex/mpas_ocean/forward_v842.py`) now takes the maximum mesh density when
+  `config_maxMeshDensity` is negative (`mpas_ocn_forward_mode.F:296-308`) and sets the three mesh
+  scalings with `ocn_init_routines_compute_mesh_scaling` (the init mode's port), in v8.4.2's place,
+  before GM's vectors; the split-explicit step no longer refuses the option. The forward oracle
+  (`run_forward.F90`) gains the same code (the routine cut verbatim); every existing forward fixture
+  regenerates word for word. Word-exact at RKIND 4 and 8 on CUDA, Metal and host over 2-3 steps on
+  the split-explicit, unsplit and RK4 integrators, with the density computed and given, del2 and
+  Leith momentum mixing (`tests/test_mpas_ocean_forward_mesh_scaling_parity.py`, `woof hex ocean
+  verify`). With the option off the input's scalings stand, as before.
 - WOOF-RDA 4dvar: the free forecast after the DA gets absolute paths. With a relative `--out-dir` (the
   README's `--out-dir run1`) it was handed `run1/lbc_debiased` and the analysis as relative paths, but the MPAS
   physics route changes into the forecast's output directory, so it failed with "no such NetCDF file" on every host.

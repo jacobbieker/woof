@@ -766,8 +766,8 @@ Notes on the 1.1.7 sync:
     marks the routines the two trees share byte for byte. CVMix tidal mixing
     and double diffusion, which v8.4.2 only initialises, are refused by name in
     correct mode and stay the no-op in exact mode; the high-frequency thickness
-    options, `config_dzdk_positive` and `config_hmix_scaleWithMesh` are refused
-    by name. Three v8.4.2 quirks keep
+    options and `config_dzdk_positive` are refused by name;
+    `config_hmix_scaleWithMesh` runs in the forward mode's cold start. Three v8.4.2 quirks keep
     their words by default and have corrected opt-ins, each tested on its
     own: the ISOMIP freezing point taken at the boundary layer's salinity
     rather than its temperature

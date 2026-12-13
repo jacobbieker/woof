@@ -383,8 +383,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If false, del2 and del4 coefficients are constant throughout the mesh (equivalent to setting $\\rho_m=1$ throughout the mesh).  If true, these coefficients scale as mesh density to the -3/4 power.",
-      "status": "P",
-      "note": "ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the forward step still refuses it by name (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_maxMeshDensity",
@@ -392,8 +392,8 @@
       "default": "-1.0",
       "units": "unitless",
       "description": "Global maximum of the mesh density",
-      "status": "P",
-      "note": "the forward mode's maximum mesh density ported and gated (init_v842); the forward step refuses config_hmix_scaleWithMesh (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_apvm_scale_factor",
