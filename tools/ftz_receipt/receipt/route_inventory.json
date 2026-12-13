@@ -3166,7 +3166,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 456,
+      "line": 477,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3182,7 +3182,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 476,
+      "line": 497,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3198,7 +3198,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 521,
+      "line": 542,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -9108,7 +9108,7 @@
     },
     {
       "file": "woof/backend/facade/__init__.py",
-      "line": 492,
+      "line": 494,
       "column": 25,
       "surface": "package",
       "constructor": "RawModule",
@@ -15392,7 +15392,7 @@
     },
     {
       "file": "woof/hex/mpasphys/rrfs/driver_rrfs.py",
-      "line": 1213,
+      "line": 1221,
       "column": 35,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
