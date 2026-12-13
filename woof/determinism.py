@@ -48,9 +48,16 @@ def enabled(environ=None) -> bool:
 
 
 def receipt(environ=None) -> dict:
-    """What a receipt records about determinism."""
+    """What a receipt records about determinism.  It reads the environment as it is now (the hex door's
+    ``set_mode`` writes both numerics variables, so they agree with the modes a run compiled under).  It
+    never raises: receipts are written at the end of a run, so a bad value is recorded, not refused (a
+    route that reads :func:`enabled` refuses it when the run starts)."""
     environ = os.environ if environ is None else environ
-    requested = _requested(environ)
     forced = _forced_by(environ)
+    try:
+        requested = _requested(environ)
+    except ValueError:
+        return {"deterministic": forced is not None, "env": ENV, "forced_by": forced,
+                "invalid_value": environ.get(ENV)}
     return {"deterministic": requested or forced is not None, "env": ENV,
             "forced_by": None if requested else forced}

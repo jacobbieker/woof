@@ -27,9 +27,11 @@ def test_exact_and_strict_modes_imply_determinism(name, value):
     assert determinism.enabled({"GPUWM_NUMERICS": "fast", "WOOF_HEX_NUMERICS": "fast"}) is False
 
 
-def test_a_bad_value_is_refused():
+def test_a_bad_value_is_refused_but_a_receipt_records_it():
     with pytest.raises(ValueError):
         determinism.enabled({"WOOF_DETERMINISTIC": "yes"})
+    assert determinism.receipt({"WOOF_DETERMINISTIC": "yes"}) == {
+        "deterministic": False, "env": "WOOF_DETERMINISTIC", "forced_by": None, "invalid_value": "yes"}
 
 
 def test_receipts_record_it():

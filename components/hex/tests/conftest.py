@@ -40,7 +40,7 @@ import pytest
 # native MPAS, so the battery names strict, and so does every subprocess it starts.  Tests of the fast
 # default select it themselves (test_numerics.py).
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
-os.environ.setdefault("WOOF_DETERMINISTIC", "1")   # the battery grades words (woof/determinism.py)
+os.environ["WOOF_DETERMINISTIC"] = "1"   # the battery grades words (woof/determinism.py)
 os.environ["GPUWM_NUMERICS"] = "strict"
 
 
