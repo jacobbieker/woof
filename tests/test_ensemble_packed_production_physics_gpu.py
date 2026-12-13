@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import requires_gpu, requires_netcdf_bridge
+from conftest import requires_cu99_bridge, requires_gpu, requires_netcdf_bridge
 from woof.ensemble.packed_production_physics import PackedProductionPhysics
 
 pytestmark = [pytest.mark.gpu, requires_gpu]
@@ -56,6 +56,7 @@ def _assert_driver_words(left, right, member, step):
             assert got.get().tobytes() == expected.get().tobytes(), (member, step, "composed", name)
 
 
+@requires_cu99_bridge
 @pytest.mark.parametrize("edrates", [0, 1])
 def test_cu99_join_keeps_private_trigger_hold_rain_and_optional_diagnostics(edrates):
     import cupy as cp
@@ -102,6 +103,7 @@ def test_cu99_join_keeps_private_trigger_hold_rain_and_optional_diagnostics(edra
         _assert_driver_words(driver, originals[member], member, "fallback")
 
 
+@requires_cu99_bridge
 def test_joined_cu99_active_columns_match_the_native_oracle_words():
     """Distinct convecting members exercise the joined arithmetic, not zeros."""
     from collections import defaultdict
