@@ -121,3 +121,4 @@ def test_linalg_scalar_results_are_0d_device_arrays_as_cupys(cp):
     assert float(n.get()) == float(np.linalg.norm(v))
     m = np.array([[2.0, 1.0], [1.0, 3.0]])
     assert float(cp.linalg.det(cp.asarray(m)).get()) == float(np.linalg.det(m))
+    assert f"{n:.3e}" == f"{np.linalg.norm(v):.3e}"
