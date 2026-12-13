@@ -224,7 +224,8 @@ def build_li(t0: dt.datetime, bounds_wesn, window_min: int, out_dir: Path, *, mi
 # --------------------------------------------------------------------------------------------- FCI water vapour
 def build_fci_wv(t0: dt.datetime, bounds_wesn, window_min: int, out_dir: Path, *, root: Optional[str] = None,
                  read_scene=None) -> Path:
-    """Every FCI repeat cycle from ``t0 - window_min`` to ``t0`` (module docstring)."""
+    """Every FCI repeat cycle from ``t0 - window_min`` to ``t0`` (module docstring).  A scan's time is its
+    midpoint, so the last can lie a few minutes after t0; the engine takes the scan nearest t0."""
     if read_scene is None:
         from woof.obs.geo_icechunk import read_fci_scene
 
@@ -284,8 +285,20 @@ def build_fci_wv(t0: dt.datetime, bounds_wesn, window_min: int, out_dir: Path, *
 
 
 # ----------------------------------------------------------------------------------------------- proxy fitting
-#: Candidate pressure layers (bottom, top) in hPa the fit chooses from: 100 hPa thick, every 25 hPa.
-FIT_LAYERS_HPA = tuple((b, b - 150.0) for b in np.arange(900.0, 349.0, -25.0))
+#: Candidate pressure layers (bottom, top) in hPa the fit chooses from: 150 hPa thick, bottoms every 25 hPa from
+#: 900 to 350 hPa (ABI's default layers are 105-245 hPa thick).
+FIT_LAYERS_HPA = tuple((float(b), float(b) - 150.0) for b in np.arange(900.0, 349.0, -25.0))
+
+
+def qvs_engine(temp_k: np.ndarray, p_pa: np.ndarray) -> np.ndarray:
+    """The engine's saturation specific humidity (``obs_and_b_gpu.compute_qvs_gpu``) in NumPy: water above
+    -20 C blended to ice below, the same constants and clips, so a fitted ``a`` means what the operator computes."""
+    tc = np.clip(temp_k - 273.15, -80.0, 50.0)
+    es_w = 611.2 * np.exp(17.67 * tc / (tc + 243.5))
+    es_i = 611.2 * np.exp(21.875 * tc / (tc + 265.5))
+    w_liq = np.clip((temp_k - 253.15) / 20.0, 0.0, 1.0)
+    es = w_liq * es_w + (1.0 - w_liq) * es_i
+    return np.clip(0.622 * es / np.maximum(100.0, p_pa - es), 1e-6, 0.05)
 
 
 def fit_proxy(tb_obs: np.ndarray, temp_kc: np.ndarray, ln_rh_kc: np.ndarray, p_med_hpa: np.ndarray,
@@ -337,24 +350,29 @@ def _cmd_fit(args) -> int:
              np.asarray(ds["pressure_base"][0], np.float64) + np.asarray(ds["pressure_p"][0], np.float64))
         bdy = np.asarray(ds["bdyMaskCell"][:], np.int32) if "bdyMaskCell" in ds.variables else np.zeros(len(lat_c), int)
     temp = theta * (p / 1.0e5) ** (287.0 / 1004.5)
-    tc = np.clip(temp - 273.15, -80.0, 45.0)
-    es = 611.2 * np.exp(17.67 * tc / (tc + 243.5))
-    qvs = 0.622 * es / np.maximum(p - es, 1.0)
-    ln_rh = np.log(np.clip(qv / qvs, 0.02, 1.2))
+    qv = np.clip(qv, 1e-7, 0.035)                        # as the engine's background thermodynamics
+    ln_rh = np.log(np.clip(qv / qvs_engine(temp, p), 0.02, 1.2))
     si = int(np.argmin(np.abs(d["slot_epoch"] - _utc(args.when).timestamp()))) if args.when else len(d["slots"]) - 1
     lat = d["lat"][::args.stride, ::args.stride].ravel()
     lon = d["lon"][::args.stride, ::args.stride].ravel()
-    ok = ((d["clear_sky_mask"][si][::args.stride, ::args.stride].ravel() > 0)
-          & (d["box_mask"][::args.stride, ::args.stride].ravel() > 0))
+    w63 = d["tb_wv63"][si][::args.stride, ::args.stride].ravel()
+    ir_all = d["tb_ir105"][si][::args.stride, ::args.stride].ravel()
+    with np.errstate(invalid="ignore"):                  # the engine loader's cuts (runner._load_fci_wv_closest)
+        ok = ((d["clear_sky_mask"][si][::args.stride, ::args.stride].ravel() > 0)
+              & (d["box_mask"][::args.stride, ::args.stride].ravel() > 0)
+              & np.isfinite(w63) & np.isfinite(d["tb_wv73"][si][::args.stride, ::args.stride].ravel())
+              & np.isfinite(ir_all) & (w63 > 210.0) & (ir_all > 220.0))
     cos_ref = max(0.2, math.cos(math.radians(float(np.mean(lat_c)))))
     tree = cKDTree(np.column_stack([lat_c, lon_c * cos_ref]))
     dist, idx = tree.query(np.column_stack([lat[ok], lon[ok] * cos_ref]), k=1)
-    near = (dist < 0.08) & (bdy[idx] == 0)
+    near = (dist < 0.08) & (bdy[idx] == 0)                # interior cells (the engine: boundary weight > 0.15)
     ci = idx[near]
     # background screen as the engine's loader applies it: the window channel no colder than k below the lowest level
-    ir = d["tb_ir105"][si][::args.stride, ::args.stride].ravel()[ok][near]
+    ir = ir_all[ok][near]
     screen = ir >= temp[ci, 0] - float(args.window_screen_k)
     ci = ci[screen]
+    if ci.size < 10:
+        raise RefusedInputError(f"only {ci.size} clear FCI pixels on the mesh in scan {d['slots'][si]}: nothing to fit")
     p_med = median_pressure_hpa(Path(args.background))
     res = {"scan": str(d["slots"][si]), "background": str(args.background), "n_clear": int(ci.size)}
     for name, key in (("wv63", "tb_wv63"), ("wv73", "tb_wv73")):

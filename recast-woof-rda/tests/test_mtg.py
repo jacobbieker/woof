@@ -246,3 +246,14 @@ def test_the_cli_door(capsys):
     assert cli.main(["build-mtg", "li", "--t0", "2026-07-01T15:00Z", "--bounds", "5,4,40,50", "--out-dir", "x"]) == 3
     assert "INVALID --bounds" in capsys.readouterr().err
 
+
+
+def test_the_fit_uses_the_engines_saturation():
+    t = np.array([300.0, 263.15, 240.0])
+    p = np.array([100000.0, 60000.0, 40000.0])
+    tc = t - 273.15
+    es_w = 611.2 * np.exp(17.67 * tc / (tc + 243.5))
+    es_i = 611.2 * np.exp(21.875 * tc / (tc + 265.5))
+    w = np.clip((t - 253.15) / 20.0, 0.0, 1.0)
+    es = w * es_w + (1 - w) * es_i
+    np.testing.assert_allclose(mtg.qvs_engine(t, p), 0.622 * es / (p - es))
