@@ -816,7 +816,21 @@ Notes on the 1.1.7 sync:
     and double diffusion, which v8.4.2 only initialises, are refused by name in
     correct mode and stay the no-op in exact mode; the high-frequency thickness
     options and `config_dzdk_positive` are refused by name;
-    `config_hmix_scaleWithMesh` runs in the forward mode's cold start. Three v8.4.2 quirks keep
+    `config_hmix_scaleWithMesh` runs in the forward mode's cold start.
+    `woof hex ocean run --namelist namelist.ocean --streams streams.ocean
+    --input init.nc --out DIR` runs the forward mode on an MPAS-Ocean init
+    file as v8.4.2's `ocean_model` does: it reads the `mesh` and `input`
+    streams (MPAS's local edge and vertex order and connectivity
+    reindexing), derives the forward mode's mesh fields (deriv_two, the
+    advection coefficients, the reconstruction), refuses a namelist option
+    outside the port by name, and writes the output stream to `output.nc`
+    and a bitwise `restart.npz` (`--restart` continues it). An init file
+    v8.4.2's own init mode wrote, on a hexagonal channel and a
+    variable-resolution mesh of five- to seven-sided cells, runs word for
+    word with a native v8.4.2 `ocean_model` build at RKIND 4 and 8 (exact
+    mode; RKIND 8 with `WOOF_GLIBC239_LIBM64=1`), every field it writes;
+    GM's, KPP's and the slope tapering's diagnostic fields, which the
+    port's pools do not carry, are not written yet. Three v8.4.2 quirks keep
     their words by default and have corrected opt-ins, each tested on its
     own: the ISOMIP freezing point taken at the boundary layer's salinity
     rather than its temperature

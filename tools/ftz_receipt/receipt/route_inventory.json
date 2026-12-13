@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 976,
+  "site_count": 980,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 63,
-    "cupy.RawKernel": 165,
-    "cupy.RawModule": 473,
+    "cupy.RawKernel": 166,
+    "cupy.RawModule": 475,
     "cupy.ReductionKernel": 24,
-    "cupy.cuda.compiler.compile_using_nvrtc": 251
+    "cupy.cuda.compiler.compile_using_nvrtc": 252
   },
   "site_count_by_surface": {
     "other": {
@@ -27,13 +27,13 @@
     "package": {
       "cupy.ElementwiseKernel": 50,
       "cupy.RawKernel": 57,
-      "cupy.RawModule": 226,
+      "cupy.RawModule": 228,
       "cupy.ReductionKernel": 11,
-      "cupy.cuda.compiler.compile_using_nvrtc": 170
+      "cupy.cuda.compiler.compile_using_nvrtc": 171
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
-      "cupy.RawKernel": 76,
+      "cupy.RawKernel": 77,
       "cupy.RawModule": 135,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
@@ -1242,7 +1242,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fast/multi_radar_obs_gpu.py",
-      "line": 119,
+      "line": 156,
       "column": 19,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -2821,6 +2821,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "mod = cp.RawModule(code=src, options=module_options(\"lin\"))"
+    },
+    {
+      "file": "tests/test_mac_native_libm.py",
+      "line": 163,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_the_native_bind_functions_on_metal",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_BIND_KERNEL, \"bind\")(((n + 127) // 128,), (128,),"
     },
     {
       "file": "tests/test_member_leg_cost.py",
@@ -9257,6 +9273,22 @@
       "text": "module = RawModule(code=self._split_source(types, is_array),"
     },
     {
+      "file": "woof/backend/facade/_f64sum.py",
+      "line": 120,
+      "column": 8,
+      "surface": "package",
+      "constructor": "RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_kernels",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "m = RawModule(code=_SOURCE)"
+    },
+    {
       "file": "woof/backend/facade/_ops.py",
       "line": 361,
       "column": 38,
@@ -12569,6 +12601,28 @@
       "text": "return cp.RawKernel(_full_source(), name, options=(\"-std=c++17\",))"
     },
     {
+      "file": "woof/da/var/radiance_device.py",
+      "line": 124,
+      "column": 11,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\", \"--fmad=false\")",
+      "options": [
+        "--std=c++17",
+        "--fmad=false"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\"",
+        "\"--fmad=false\""
+      ],
+      "options_are_literal": true,
+      "text": "return cp.RawModule(code=_SOURCE, options=(\"--std=c++17\", \"--fmad=false\"))"
+    },
+    {
       "file": "woof/da/var/transforms.py",
       "line": 59,
       "column": 11,
@@ -14811,6 +14865,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_land_ice_v842_{precision}.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean/mesh_init_v842.py",
+      "line": 96,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision, trig), options, None,"
     },
     {
       "file": "woof/hex/mpas_ocean/pgrad_hmix_v842.py",
