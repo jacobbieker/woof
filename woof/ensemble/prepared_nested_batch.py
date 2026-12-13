@@ -579,6 +579,13 @@ class ResidentNestedEdgeFactory:
             parent.synchronize_from_originals()
             child.synchronize_from_originals()
             edge.force(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
+            if edge._wrf_exact:
+                # Exact mode's FORCE couples and uncouples both domains in
+                # place ((x*m)*(1/m), nest_round_trip); the members' own
+                # states take those words, as the standalone FORCE leaves them.
+                round_tripped = tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid] if name != "mu")
+                child.copy_mutations_to_originals(round_tripped)
+                parent.copy_mutations_to_originals(round_tripped)
         elif kind == "feedback_commit":
             if edge.feedback:
                 for node in nodes:
