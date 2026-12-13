@@ -102,7 +102,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ19 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ20 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -203,6 +203,16 @@ FQ19 WRF's RRTM longwave (ra_lw_physics = 1) under a scheme without F_QI
      SWRAD keeps the same ice.  The key radiates it as ice
      (``rrtm_lw_cold_cloud_ice``).  Found as the 4D-Var L0 lane's J0 gap
      against WRFDA 4.8.1 (docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
+FQ20 WRF's sixth-order filter (diff_6th_opt = 1, 2) sizes a tendency that
+     is integrated over dt by a per-step fraction, diff_6th_coef =
+     diff_6th_factor*0.015625/(2*dt) (module_big_step_utilities_em.F), so
+     its damping per second goes as 1/dt and the solution does not converge
+     as the step shrinks: a 10 m urban LES at dt 0.15 s carried twice the
+     near-ground w variance it carried at 0.075 s (docs/dev/URBAN-LES-SPEED.md
+     "dt bias").  The key composes the factor over WRF's step guideline,
+     6 s per km of grid spacing, so the rate per second is the one the
+     factor gives at that step whatever dt the run takes
+     (``diff_6th_rate_per_second``).  Inert where dt is the guideline step.
 
 WHICH SCHEMES CARRY EACH FINDING is data too (:attr:`Correction.carriers`),
 separate from which schemes a key corrects (:data:`KEY_SCOPE`).  A domain
@@ -507,6 +517,15 @@ CORRECTIONS: tuple[Correction, ...] = (
             "no cold cloud at all"),
         carriers=(("ra_lw_physics", (1,)),),
     ),
+    Correction(
+        finding="FQ20",
+        keys=("diff_6th_rate_per_second",),
+        summary=(
+            "the sixth-order filter's factor is composed over WRF's step "
+            "guideline (6 s per km), holding its damping per second fixed, "
+            "where WRF's per-step fraction damps as 1/dt"),
+        carriers=(("diff_6th_opt", (1, 2)),),
+    ),
 )
 
 #: Finding -> ``(selector, absent value, values)``: a carrier that is a
@@ -598,6 +617,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "afwa_ptype_cloud_top_intent": ("afwa_ptype_opt", (1,)),
     # FQ19: RRTM longwave (ra_lw_physics = 1); inert for a scheme with ice.
     "rrtm_lw_cold_cloud_ice": ("ra_lw_physics", (1,)),
+    # FQ20: the sixth-order filter (diff_6th_opt = 1 or 2).
+    "diff_6th_rate_per_second": ("diff_6th_opt", (1, 2)),
 }
 
 #: A launch setting, not a RunConfig field, that :data:`KEY_UNREAD` reads
