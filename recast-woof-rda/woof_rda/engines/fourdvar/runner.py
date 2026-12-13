@@ -42,6 +42,7 @@ from scipy.ndimage import gaussian_filter
 import yaml
 
 from woof_rda.config import load_and_validate_config, sha256_file
+from woof_rda.device import is_metal, metal_used_mib
 from woof_rda.doctor import query_nvidia_gpus
 from woof_rda.errors import InsufficientVramError, MissingDataError, RefusedInputError
 
@@ -101,10 +102,14 @@ class NvidiaSmiPeakMonitor:
             "--query-gpu=memory.used",
             "--format=csv,noheader,nounits",
         ]
+        metal = is_metal()
         while not self._stop.is_set():
             try:
-                out = subprocess.check_output(cmd, text=True, timeout=2.0).strip()
-                mib = float(out.splitlines()[0].strip())
+                if metal:  # MLX's active memory in this process (woof_rda.device.metal_used_mib)
+                    mib = metal_used_mib()
+                else:
+                    out = subprocess.check_output(cmd, text=True, timeout=2.0).strip()
+                    mib = float(out.splitlines()[0].strip())
                 with self._lock:
                     self.n_samples += 1
                     if mib > self.overall_peak_mib:

@@ -36,6 +36,7 @@ def _run_cli(*args: str):
 ALLOWED_THIRD_PARTY = {
     "numpy", "scipy", "netCDF4", "yaml", "PIL", "requests", "urllib3",
     "cupy", "cupyx", "woof", "eccodes", "woof_rda",
+    "mlx",  # woof's Metal backend: woof_rda.device sizes the Apple GPU with it
 }
 
 

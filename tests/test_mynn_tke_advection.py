@@ -10,6 +10,7 @@ import sys
 
 from woof.config import RunConfig, validate_run_config
 import _mynn_families as F
+from conftest import requires_netcdf_bridge
 
 
 def config(on=True):
@@ -250,6 +251,7 @@ def test_qke_only_scalar_takes_wrfs_first_scalar_zero_out_rule():
 
 
 @pytest.mark.gpu
+@requires_netcdf_bridge
 @pytest.mark.parametrize("supplied", (True, False))
 def test_native_initializer_preserves_scalar_or_seeds_it_from_qke(tmp_path, monkeypatch, supplied):
     import cupy as cp

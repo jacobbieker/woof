@@ -428,9 +428,13 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (WRFDA 4D-Var, hex var). RDA is installed from source on the fork
   (`pixi install -e rda`, or `-e rda-cpu` for the card-free tests; no RDA
   wheel is built or published from the fork, and `publish-rda.yml` stays
-  upstream's file, inert here). It has not been ported to Metal: it is
-  CUDA/CuPy only. That port and the reconciliation with the fork's data
-  assimilation are follow-ups. The
+  upstream's file, inert here). The Metal port is under way: RDA sizes
+  the device through `woof_rda.device` (nvidia-smi on CUDA, unchanged; on
+  Metal the Apple GPU's working set capped by the host's available
+  memory), and refuses its multi-card pieces on Metal by name (`--gpus`
+  with two cards, the `ShmComm` halo communicator of the distributed
+  4dvar and the 8-card global driver). The reconciliation with the fork's
+  data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
   slow-forcing kernel stands down on specified boundaries in correct mode

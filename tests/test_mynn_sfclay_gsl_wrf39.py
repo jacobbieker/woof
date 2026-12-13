@@ -203,8 +203,11 @@ def test_kernel_default_unchanged_by_the_variant_plumbing(oracle):
     cupy = _cuda()
     from woof.core.kernels import get_kernel
     from woof.core.mynn_sfclay import mynn_surface_kernel
-    assert mynn_surface_kernel("wrf_461") is get_kernel(
-        "mynn_surface", "mynn_surface_column")
+    # The shipped-image loader wraps the driver function afresh on every
+    # lookup, so the same kernel is the same CUfunction handle.
+    variant = mynn_surface_kernel("wrf_461")
+    default = get_kernel("mynn_surface", "mynn_surface_column")
+    assert variant is default or variant.ptr == default.ptr
     a = cmp.run_kernel(DECK, 3, "wrf_461")
     cpu = cmp.run_reference(DECK, 3, "wrf_461")
     table = cmp.ulp_table(a, cpu)
