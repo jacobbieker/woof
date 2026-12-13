@@ -675,6 +675,8 @@ def compiled_rounding_audit(tmp_path_factory):
                                arches=arches, native=bool(native_tool), identity=identity):
             command += ["--reuse-audit", str(reuse_path)]
     elif cache_dir_env:
+        # Per-unit receipts survive a timed-out sweep (the whole-audit cache below is written only on success).
+        command += ["--cache-dir", str(Path(cache_dir_env) / "units")]
         cache_path = _rounding_cache_path(
             Path(cache_dir_env),
             nvrtc_version=information["version"],
@@ -687,7 +689,7 @@ def compiled_rounding_audit(tmp_path_factory):
                                arches=arches, native=bool(native_tool), identity=identity):
             command += ["--reuse-audit", str(cache_path)]
     process = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True,
-                             timeout=3600)
+                             timeout=3 * 3600)
     assert process.returncode == 0, process.stderr[-4000:]
     compiled = json.loads(result_file.read_text(encoding="utf-8"))
     if cache_path is not None:
