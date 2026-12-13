@@ -1,13 +1,15 @@
 """Binary64 element-wise arithmetic through the Metal facade runs on the GPU, word for word.
 
 The facade stores binary64 as its words; its add, subtract, multiply,
-divide, square, negative, sqrt, the six comparisons and binary32 <-> binary64
+divide, square, negative, sqrt, the six comparisons and binary32 -> binary64
 ``astype`` used to run NumPy on the host copy.  They now run one translated
 kernel each (woof/backend/metal/f64_soft.h, IEEE binary64 rounded to nearest
 even with subnormals kept), so every word must be NumPy's: random words,
 signed zeros, infinities, NaNs, subnormals, binary32 and Python scalar
 operands, broadcasts, operator expressions and in-place updates, under fast
-and exact numerics.  ``WOOF_METAL_F64_HOST=1`` keeps the host route.
+and exact numerics.  ``WOOF_METAL_F64_HOST=1`` keeps the host route.  Narrowing ``astype`` stays
+on the host (Metal flushes binary32 subnormal kernel results), and its
+words are checked too.
 """
 
 import importlib.util

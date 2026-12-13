@@ -493,12 +493,12 @@ def _f64_on_device() -> bool:
 
 
 def _f64_astype(a, dtype):
-    """binary32 <-> binary64 ``astype`` as one translated kernel on the GPU
-    (widening is exact; narrowing rounds to nearest even, keeping binary32
-    subnormals, as NumPy's cast does), or None for any other cast."""
+    """binary32 -> binary64 ``astype`` as one translated kernel on the GPU
+    (exact), or None for any other cast.  Narrowing stays on the host: the
+    soft-binary64 rounding is right, but Metal flushes a binary32 subnormal
+    result on its way out of the kernel, where NumPy keeps it."""
     pair = (a.dtype, np.dtype(dtype))
-    if pair not in ((_F64_FLOATS[0], _F64_FLOATS[1]), (_F64_FLOATS[1], _F64_FLOATS[0])) \
-            or not _f64_on_device():
+    if pair != (np.dtype(np.float32), np.dtype(np.float64)) or not _f64_on_device():
         return None
     key = ("astype",) + tuple(d.name for d in pair)
     k = _F64_KERNELS.get(key)
