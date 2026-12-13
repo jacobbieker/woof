@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` parses with its own parser (`cli.build_parser(var_only=True)`, as `render`, `preset`, `run`, `go` and
+  `race` already do) instead of registering every door. The full surface's `domain` help alone loads and
+  validates every source mapping. Importing the CLI and building its parser went from 1.58 s to 0.33 s on pb,
+  and `woof var --help` from 1.45 s to 0.55 s on the Mac. The `var` subcommand's help and arguments are the full surface's
+  (`tests/test_cli_var_parser.py`).
+
 - MALI calving-front restoration (`calving_v842.restore_calving_front`) gathers the restored cells' six
   thermal fields, runs the linear temperature initialisation and scatters them back on the device. Before, it
   copied the restored mask, the thickness and all six fields to the host and the fields back up on every
