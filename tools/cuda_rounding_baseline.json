@@ -446,11 +446,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_f64sum.py",
+    "call_sha256": "3ac9ebf061f28bbe79c3ed4e4494ce3f9ee591bbf3db2b763e47b223bfaa3cbb",
     "constructor": "RawModule",
     "factory": "_kernels",
-    "call_sha256": "3ac9ebf061f28bbe79c3ed4e4494ce3f9ee591bbf3db2b763e47b223bfaa3cbb",
     "factory_sha256": "ddd06e90c49680cf7addcdff43725a35a59f83e7ba0fbce6238a6d49618b539a",
+    "file": "woof/backend/facade/_f64sum.py",
     "status": "resolved_literal"
    },
    {
@@ -1414,11 +1414,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_ops.py",
+    "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_device",
-    "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
     "factory_sha256": "28edbf60fef69168b30b3f553596d19eb35135a05779eeb85dc8bbac9f37c322",
+    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -1958,11 +1958,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_ops.py",
+    "call_sha256": "b48fdbd7eb956be44e09b9bf49b2bcc050129607422040e5118ae28dfc3a7e6a",
     "constructor": "ElementwiseKernel",
     "factory": "_subnormal_arith",
-    "call_sha256": "b48fdbd7eb956be44e09b9bf49b2bcc050129607422040e5118ae28dfc3a7e6a",
     "factory_sha256": "e3c6bfa3346311c3d64b9c1a47cfcd6c89ee7487650246e5befd594ae6560e47",
+    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -2270,19 +2270,19 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/__init__.py",
+    "call_sha256": "d8926b85cad2ad43063317edaf73ba38f7e79fcbf68d4ec31ed9dddfc32f2a48",
     "constructor": "RawModule",
     "factory": "__init__",
-    "call_sha256": "d8926b85cad2ad43063317edaf73ba38f7e79fcbf68d4ec31ed9dddfc32f2a48",
     "factory_sha256": "647ff4469dc753ed018e117c7e5a2c2d0be522da68c0a522ab4ff55338c1f61d",
+    "file": "woof/backend/facade/__init__.py",
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_ops.py",
+    "call_sha256": "da426c6cf33a640ba7fbbf77e15c36021a0c20a0750a02ab367de3fe3c16b2e2",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_astype",
-    "call_sha256": "da426c6cf33a640ba7fbbf77e15c36021a0c20a0750a02ab367de3fe3c16b2e2",
     "factory_sha256": "9f622105a60a9674869da3636fbf9a9ebe193fb3b8cb01c4d28bfbe584d5c35b",
+    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -2302,11 +2302,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/da/var/radiance_device.py",
+    "call_sha256": "df21e4f1cc1a3bd63a15f0a393c49d5e9507f1c7e286987f0e4dd531cc2854fa",
     "constructor": "RawModule",
     "factory": "_module",
-    "call_sha256": "df21e4f1cc1a3bd63a15f0a393c49d5e9507f1c7e286987f0e4dd531cc2854fa",
     "factory_sha256": "839fb0884c812b7a0b8133ba6ce4e6f696fe2193bf8cdc8bbcd0960b4d2e9dff",
+    "file": "woof/da/var/radiance_device.py",
     "status": "resolved_literal"
    },
    {
@@ -5947,7 +5947,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "8a9570f093024847c46c55913dd897bd562cb08c950979efacd33794cc96fc72"
+    "sha256": "13c2ce62bc6fafc4ca63f09ebd9dd57e9ebfe7edd78a822ac03cf179a69431fd"
    },
    {
     "file": "woof/chem_micm.py",
