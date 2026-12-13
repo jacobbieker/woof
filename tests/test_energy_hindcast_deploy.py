@@ -557,7 +557,8 @@ def test_entrypoint_is_valid_bash_and_stages_a_file_url(tmp_path):
 
 def test_the_dockerfile_matches_what_the_renderers_assume():
     text = (DEPLOY_DIR / "Dockerfile").read_text()
-    assert "ARG CUDA=12" in text and "cuda13" in text
+    # CUDA 12 builds the cuda12 environment, CUDA 13 the pixi default (700d8ea68)
+    assert "ARG CUDA=12" in text and "12) env=cuda12" in text and "13) env=default" in text
     assert "pixi install --locked" in text
     assert "build-native" in text and "woof fetch-tables" in text
     assert f"USER {deploy.CONTAINER_UID}:{deploy.CONTAINER_UID}" in text

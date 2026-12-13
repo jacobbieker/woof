@@ -15,13 +15,13 @@ WHAT THIS FILE HOLDS
 --------------------
 * The key is correct-mode finding FQ11: on by default, off in exact mode,
   read only under cu_physics = 1 (kf.cu), 10 (kfcup.cu) and 11 (mskf.cu).
-* Exact mode is WRF's program: each unit carries the floor only inside one
+* Exact mode is WRF's program: kf.cu carries the floor only inside one
   ``#ifdef KF_CAPPED_DOWNDRAFT_RAIN_FLOOR`` block after WRF's bare
-  subtraction, and each unit with the block removed is byte-identical to
-  its source with the earlier unconditional floor taken out (kfcup.cu: the
-  file at a70e40753, before the floor; mskf.cu and kf.cu: the files at
-  a70e40753 with WRF's ``PPTFLX = TRPPT - TDER`` back in place of the
-  floored statement, as before 695ddf87a and d547dc8c3).
+  subtraction; kfcup.cu and mskf.cu (as recast in upstream 1.2.0, 3d956b8dd,
+  same code as the block form of e954676fc) carry it as the ``#ifdef`` arm
+  of an ``#ifdef/#else`` whose ``#else`` arm is WRF's bare subtraction.  Each
+  unit with the define off is byte-identical to its source with the earlier
+  unconditional floor taken out (a70e40753 lineage: 695ddf87a, d547dc8c3).
 * Every launcher compiles the define exactly when the key reaches the run;
   a direct launcher call is WRF's arithmetic unless it asks.
 * A checkpoint written before the key resumes as that build ran: KF-eta and
@@ -53,16 +53,20 @@ DEFINE = "KF_CAPPED_DOWNDRAFT_RAIN_FLOOR"
 UNITS = {
     "kf.cu": ("pptflx = trppt - tder;", "pptflx = fmaxf(pptflx, 0.0f);",
               "cec65b1c6d537c0960b910283e49623b2ff1fce12c7776ccad38d6787b168093"),
-    "kfcup.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(PPTFLX, 0.0f);",
-                 "2a77ac6f1bbaf0f3704c7a4d6813774cfe7b19525649c528cdae21134d702dae"),
-    "mskf.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(PPTFLX, 0.0f);",
-                "4881ebc1510695b0dd8de0414403a974c359af53ec612839c632c663a4bf9df1"),
+    "kfcup.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(TRPPT - TDER, 0.0f);",
+                 "b27454c301ed4f87351db9bd5256c801fedd0ba99c35f7fb3f16daea621e9c89"),
+    "mskf.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(TRPPT - TDER, 0.0f);",
+                "152862f854fe9c9841e4de0ed9f1096020940d9e165b6136974b6cb162b5bb83"),
 }
 
 
 def _split_blocks(text):
-    """(block bodies, text with the blocks removed)."""
-    bodies, kept, current = [], [], None
+    """(block bodies, text with the define off).
+
+    The define-off text drops the ``#ifdef`` arm and its directives and keeps
+    an ``#else`` arm in place.
+    """
+    bodies, kept, current, in_else = [], [], None, False
     for line in text.splitlines(keepends=True):
         word = line.strip()
         if current is None:
@@ -70,6 +74,17 @@ def _split_blocks(text):
                 current = []
             else:
                 kept.append(line)
+            continue
+        if in_else:
+            if word.startswith("#endif"):
+                current, in_else = None, False
+            else:
+                assert not word.startswith("#"), "the else arm holds no preprocessor arm"
+                kept.append(line)
+            continue
+        if word.startswith("#else"):
+            bodies.append("".join(current))
+            in_else = True
             continue
         if word.startswith("#endif"):
             bodies.append("".join(current))
@@ -126,8 +141,12 @@ def test_without_the_define_every_unit_is_wrfs_subtraction(unit):
                   if line.strip() and not line.strip().startswith(("/*", "*"))]
     assert statements == [floor], (unit, statements)
     assert text.count(bare) == 1, unit
-    head = text[:text.index(f"#ifdef {DEFINE}")]
-    assert head.rstrip().endswith(bare), unit
+    if unit != "kf.cu":
+        tail = text[text.index("#else", text.index(f"#ifdef {DEFINE}")):]
+        assert tail.split("\n", 1)[1].lstrip().startswith(bare), unit
+    else:
+        head = text[:text.index(f"#ifdef {DEFINE}")]
+        assert head.rstrip().endswith(bare), unit
     assert "fmaxf(trppt - tder" not in stripped.lower(), unit
     assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == digest, unit
 
