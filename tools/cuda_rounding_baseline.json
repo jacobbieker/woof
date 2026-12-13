@@ -446,11 +446,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_f64sum.py",
+    "call_sha256": "3ac9ebf061f28bbe79c3ed4e4494ce3f9ee591bbf3db2b763e47b223bfaa3cbb",
     "constructor": "RawModule",
     "factory": "_kernels",
-    "call_sha256": "3ac9ebf061f28bbe79c3ed4e4494ce3f9ee591bbf3db2b763e47b223bfaa3cbb",
     "factory_sha256": "ddd06e90c49680cf7addcdff43725a35a59f83e7ba0fbce6238a6d49618b539a",
+    "file": "woof/backend/facade/_f64sum.py",
     "status": "resolved_literal"
    },
    {
@@ -1414,11 +1414,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_ops.py",
+    "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_device",
-    "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
     "factory_sha256": "28edbf60fef69168b30b3f553596d19eb35135a05779eeb85dc8bbac9f37c322",
+    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -1958,11 +1958,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_ops.py",
+    "call_sha256": "b48fdbd7eb956be44e09b9bf49b2bcc050129607422040e5118ae28dfc3a7e6a",
     "constructor": "ElementwiseKernel",
     "factory": "_subnormal_arith",
-    "call_sha256": "b48fdbd7eb956be44e09b9bf49b2bcc050129607422040e5118ae28dfc3a7e6a",
     "factory_sha256": "e3c6bfa3346311c3d64b9c1a47cfcd6c89ee7487650246e5befd594ae6560e47",
+    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -2270,19 +2270,19 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/__init__.py",
+    "call_sha256": "d8926b85cad2ad43063317edaf73ba38f7e79fcbf68d4ec31ed9dddfc32f2a48",
     "constructor": "RawModule",
     "factory": "__init__",
-    "call_sha256": "d8926b85cad2ad43063317edaf73ba38f7e79fcbf68d4ec31ed9dddfc32f2a48",
     "factory_sha256": "647ff4469dc753ed018e117c7e5a2c2d0be522da68c0a522ab4ff55338c1f61d",
+    "file": "woof/backend/facade/__init__.py",
     "status": "unresolved"
    },
    {
-    "file": "woof/backend/facade/_ops.py",
+    "call_sha256": "da426c6cf33a640ba7fbbf77e15c36021a0c20a0750a02ab367de3fe3c16b2e2",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_astype",
-    "call_sha256": "da426c6cf33a640ba7fbbf77e15c36021a0c20a0750a02ab367de3fe3c16b2e2",
     "factory_sha256": "9f622105a60a9674869da3636fbf9a9ebe193fb3b8cb01c4d28bfbe584d5c35b",
+    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -2302,11 +2302,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/da/var/radiance_device.py",
+    "call_sha256": "df21e4f1cc1a3bd63a15f0a393c49d5e9507f1c7e286987f0e4dd531cc2854fa",
     "constructor": "RawModule",
     "factory": "_module",
-    "call_sha256": "df21e4f1cc1a3bd63a15f0a393c49d5e9507f1c7e286987f0e4dd531cc2854fa",
     "factory_sha256": "839fb0884c812b7a0b8133ba6ce4e6f696fe2193bf8cdc8bbcd0960b4d2e9dff",
+    "file": "woof/da/var/radiance_device.py",
     "status": "resolved_literal"
    },
    {
@@ -8294,6 +8294,10 @@
   ]
  },
  "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
+ "nvrtc_version": [
+  13,
+  4
+ ],
  "schema": 1,
  "units": {
   "composed:acm2pbl": {
@@ -10221,9 +10225,9 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "9c518864dccde40b7a2e770f3e3cc997db27d5fd37598b978701cb69de4c17a0",
     "sites": {
-     "100": 0
+     "100": 1
     }
    },
    "differences": {
@@ -10742,15 +10746,15 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "155acc965b3205716e1e98337d61b4e5a92bdc5902299cd72b8110c280cabc63",
     "sites": {
-     "100": 0
+     "100": 3
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "1e0b13de2f731e39096af89b616a567dd651cb5eb34e9e9dde26b8a0d1884ff7",
     "sites": {
-     "100": 0
+     "100": 12
     }
    },
    "errors": {},
@@ -10795,9 +10799,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "1131727e878551d6b1cd95e96f9e2139ea6cc55de3a784854069477a70d5f3b3",
     "sites": {
-     "100": 0
+     "100": 9
     }
    },
    "errors": {},
@@ -11888,9 +11892,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "11ef2d8f4fd330b4ba74c3ee2bcf257eb6d10a1c8c813b80188e5df75e03cd47",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "errors": {},
@@ -14952,9 +14956,9 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "ef712c63b8084423f33403045761b2c3a5ca2f3672adf9fcdd1480b0e58223eb",
     "sites": {
-     "100": 0
+     "100": 10
     }
    },
    "differences": {
@@ -16521,9 +16525,9 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "96bc44c1932cf69ec72ffe4c2e9ac958c0467bb3e0a131fd369b205fa90e02ca",
     "sites": {
-     "100": 0
+     "100": 3
     }
    },
    "differences": {
@@ -16764,9 +16768,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "4e896a9c8833f8f982b55d663f014c61e314000d0f3599cf221509b819ed8952",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "errors": {},
@@ -16995,15 +16999,15 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "71db41f761ffcd38c869d50332005bee138f28c163c2de1f8ea07105462cd7ee",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "b7d2907e9fa270ce5984e24e95254ebffc3b8bc60d5b2566520213985fa1ab27",
     "sites": {
-     "100": 0
+     "100": 1
     }
    },
    "errors": {},
@@ -17706,9 +17710,9 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "b64efc7af505712270b5deb89853e9594fcb959b428e1967513fae07d1189fcf",
     "sites": {
-     "100": 0
+     "100": 5
     }
    },
    "differences": {
@@ -21151,9 +21155,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "5726347d536500f4656f4a6f26a5d0c452c5df7e5dee87513a355a09390fcbe7",
     "sites": {
-     "100": 0
+     "100": 1
     }
    },
    "errors": {},
@@ -21245,9 +21249,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "14e4caf41ff98cc038253f278bd916f488aa67634b48811e1fbf6b3e58cdf4f0",
     "sites": {
-     "100": 0
+     "100": 4
     }
    },
    "errors": {},
@@ -22659,9 +22663,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "7d9008dd53ee23c889db5f5a220f0d4c915517325c082a4e298349aaad33936b",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "errors": {},
@@ -25336,15 +25340,15 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "b36ed63d97036afdeaac03d8ee723b0d0c4ff14f6432a8d1b06a9c69a58f676a",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "4caca70d9f72ee3a3fd656a6b54df596f80701c412ef2db3703ef22b000e4020",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "errors": {},
@@ -26196,9 +26200,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "7679698b2f3b88535fd6cfea93aa63feaeef868f05b2d1bf21ac248889c94407",
     "sites": {
-     "100": 0
+     "100": 9
     }
    },
    "errors": {},
@@ -27861,9 +27865,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "0d80ba613535c52b9d5e5948c8d6fe02a2b5023c4178dd116a2a0d066cb9b47d",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "errors": {},
@@ -28137,9 +28141,9 @@
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "2b1bb1e8887f84440aae98197b3ddf64191e324c5d6d6bb5385781402183cbf8",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "differences": {
@@ -28963,6 +28967,51 @@
     ]
    },
    "source_sha256": "a4e2987e9f2b6dee595de933be361e8cd18e0ef755e4fabfdd14e1cfd909fb52"
+  },
+  "literal:woof/backend/facade/_f64sum.py:120": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "ca73426b84687d8afdcf7e9b054f5d795ace5208bd011da384e62e9fde9b81ab"
   },
   "literal:woof/core/deferred_device_checks.py:76": {
    "assessment": "static_diagnostic_only",
@@ -30034,6 +30083,55 @@
     ]
    },
    "source_sha256": "bcabc9bdba7b2c9b963dd5fa43c76d5f34e8766edb6906373a3d2ab965db4a49"
+  },
+  "literal:woof/da/var/radiance_device.py:124": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "--std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "--std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "0c2f4b34d4a55c513c135ef507b07c64c401cddeccb2ff8e3b9403ebcbcb8468"
   },
   "literal:woof/ensemble/batch_perturbation.py:51": {
    "assessment": "static_diagnostic_only",
@@ -31633,9 +31731,9 @@
     }
    },
    "differences": {
-    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sha256": "6079c60f2a92cbccee722a6cdf19c3d4b1f09aec36e750143dea154cf9a37215",
     "sites": {
-     "100": 0
+     "100": 2
     }
    },
    "errors": {},
