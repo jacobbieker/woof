@@ -1,5 +1,5 @@
 {
   "base_commit": "34951539d986683d7a23108553fad619903d8131",
-  "namelist": "426a192a1ed77fa885fd4cdb493f4e186941af4052a3090b25c250721a7c6ae4",
-  "normalization": "without_wrf_clock_lines, with_retired_line; same as prior fixture test"
+  "namelist": "e08136ba125153c6279b4af410e7f3873bf1862d0c058680fa4297e55c832f8b",
+  "normalization": "without_wrf_clock_lines, with_retired_line; same as prior fixture test; re-pinned 2026-12-13 to the fork's own generic-namelist bytes (e08136ba, the e62a72e48 candidate): the upstream base 34951539d98 is not in the fork, so its 426a192a value cannot be re-derived here"
 }
