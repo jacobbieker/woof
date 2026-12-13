@@ -21,6 +21,16 @@ from woof.core.streaming import planner_machine
 from woof.experiment import experiment_from_run_config
 
 GIB = 1 << 30
+# The OKC run reached 10.40 GiB on an RTX 5090 on 2026-11-12 with the HAILCAST
+# frame, 7,392 B and the widest of its kernel set, reserved per resident thread.
+# Upstream 1.2.0 (3d956b8dd) moved that frame into a workspace (112 B; the
+# widest frame is now refl, 3,528 B), which takes 0.91 GiB off the price at the
+# 5090's 170 SMs (10.92 to 10.01 GiB at four waves) and, the card no longer
+# reserving it, off the peak.  The 5090 was not available to read the peak
+# again, so PEAK_GIB is the measurement less that reserve; the free figures the
+# cases below ask with are the 2026-11-12 ones less the same 0.91.
+HAIL_FRAME_RESERVE_GIB = 0.91
+PEAK_GIB = 10.40 - HAIL_FRAME_RESERVE_GIB
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -55,7 +65,7 @@ def test_the_okc_price_is_above_the_peak_the_run_measured():
     """The run reached 10.40 GiB (NVML, this process) on a 5090 with 30.9 GiB
     free; the check priced 6.29.  The price must sit above it, a few % up."""
     envelope = _phases(_okc_shape(), 30.9).forecast_envelope_bytes
-    assert 10.40 * GIB < envelope < 1.10 * 10.40 * GIB
+    assert PEAK_GIB * GIB < envelope < 1.10 * PEAK_GIB * GIB
 
 
 def test_a_card_with_room_is_priced_at_the_four_wave_width_the_call_takes():
@@ -71,12 +81,12 @@ def test_a_card_with_room_is_priced_at_the_four_wave_width_the_call_takes():
     assert round(_legacy_call(exp, None) / GIB, 1) == 2.0
     assert round(wide.workspace_bytes / GIB, 1) == 6.2
     # The whole-process envelope now sits above the measured 10.40 GiB peak.
-    assert 10.40 * GIB < wide.peak_envelope_bytes < 11.5 * GIB
+    assert PEAK_GIB * GIB < wide.peak_envelope_bytes < 11.5 * GIB
 
 
 def test_the_price_steps_down_to_the_width_that_fits_and_never_past_the_budget():
     exp = _okc_shape()
-    two = _phases(exp, 9.0)
+    two = _phases(exp, 8.0)
     assert two.forecast.legacy_radiation_widths == (4096,)
     assert two.forecast.legacy_radiation_take_widths == ()   # the call takes that too
     one = _phases(exp, 7.0)
@@ -84,10 +94,10 @@ def test_the_price_steps_down_to_the_width_that_fits_and_never_past_the_budget()
     assert one.forecast.workspace_bytes == _legacy_call(exp, None)
     # Four waves priced in full are over an 11.4 GiB card's whole-process
     # budget, and two fit: the forecast needs the two-wave price.
-    assert _phases(exp, 11.4).forecast.legacy_radiation_widths == (4096,)
+    assert _phases(exp, 10.5).forecast.legacy_radiation_widths == (4096,)
     # The width never prices a run over the card it was chosen for when one
     # wave fits it.
-    for free_gib in (7.0, 9.0, 11.4, 12.0, 16.0, 30.9):
+    for free_gib in (7.0, 9.0, 10.5, 12.0, 16.0, 30.9):
         phases = _phases(exp, free_gib)
         assert phases.forecast_envelope_bytes <= free_gib * GIB - pf.EXTERNAL_MARGIN_BYTES
 
@@ -99,22 +109,22 @@ def test_where_the_price_steps_down_the_width_the_call_still_takes_is_recorded()
     stepped-down price said 7.59 GiB with 3.31 to spare.  With 10.60 GiB
     free it reached the same 10.40 GiB and left 0.20."""
     exp = _okc_shape()
-    tight = _phases(exp, 11.4).forecast
+    tight = _phases(exp, 10.5).forecast
     assert tight.legacy_radiation_widths == (4096,)
     assert tight.legacy_radiation_take_widths == (8192,)
-    assert tight.peak_envelope_bytes < 10.40 * GIB          # the need, which fits
-    assert 10.40 * GIB < tight.legacy_radiation_take_envelope_bytes < 1.10 * 10.40 * GIB
+    assert tight.peak_envelope_bytes < PEAK_GIB * GIB          # the need, which fits
+    assert PEAK_GIB * GIB < tight.legacy_radiation_take_envelope_bytes < 1.10 * PEAK_GIB * GIB
     # The take's envelope is the price the same call has on a card with room.
     assert (tight.legacy_radiation_take_envelope_bytes
             == _phases(exp, 30.9).forecast_envelope_bytes)
     # One wave priced, two taken.
-    small = _phases(exp, 7.8).forecast
+    small = _phases(exp, 6.9).forecast
     assert small.legacy_radiation_widths == ()
     assert small.legacy_radiation_take_widths == (4096,)
     # No take is recorded where the price already is the take, or where
     # nothing wider than one wave can be taken.
     assert _phases(exp, 30.9).forecast.legacy_radiation_take_widths == ()
-    assert _phases(exp, 6.0).forecast.legacy_radiation_take_widths == ()
+    assert _phases(exp, 5.1).forecast.legacy_radiation_take_widths == ()
     note = pf.legacy_take_note(tight)
     assert "d01 8192 columns per engine chunk where 4096 are priced" in note
     assert f"{tight.legacy_radiation_take_envelope_bytes / GIB:.2f} GiB" in note
@@ -130,17 +140,17 @@ def test_the_free_figure_a_door_read_through_its_own_context_still_finds_the_tak
     exp = _okc_shape()
     dc = exp.domains[0]
     profile = pf.card_local_memory_profile(None)
-    seen = _phases(exp, 10.11).forecast
+    seen = _phases(exp, 9.2).forecast
     beside = seen.envelope_intercept_bytes + seen.resident_bytes
     terms = dict(ncol=dc.run.nx * dc.run.ny, nz=dc.run.nz, p_top=exp.vertical.p_top,
                  ncol_day=None, base=2048,
                  resident_threads=profile.resident_thread_capacity)
     assert legacy.legacy_wide_chunk_width(
-        free_bytes=int(10.11 * GIB) - beside, **terms) == 4096
+        free_bytes=int(9.2 * GIB) - beside, **terms) == 4096
     assert legacy.legacy_wide_chunk_width(
-        free_bytes=int(10.60 * GIB) - beside, **terms) == 8192
+        free_bytes=int(9.7 * GIB) - beside, **terms) == 8192
     assert seen.legacy_radiation_take_widths == (8192,)
-    assert seen.legacy_radiation_take_envelope_bytes > 10.40 * GIB
+    assert seen.legacy_radiation_take_envelope_bytes > PEAK_GIB * GIB
 
 
 def test_the_width_never_fails_an_allocation_leg_that_one_wave_passes():
@@ -177,13 +187,13 @@ def test_the_width_never_fails_an_allocation_leg_that_one_wave_passes():
 def test_the_note_names_the_free_memory_where_the_take_is_over_it():
     """A process cannot hold more than the card has free: the note read "can
     come to hold 95.67 GiB" beside "94.42 GiB free" on the HRRR recipe."""
-    tight = _phases(_okc_shape(), 11.4).forecast
+    tight = _phases(_okc_shape(), 10.5).forecast
     take = tight.legacy_radiation_take_envelope_bytes
     under = pf.legacy_take_note(tight, take + 1)
     assert f"can come to hold {take / GIB:.2f} GiB" in under
     assert under == pf.legacy_take_note(tight)
-    over = pf.legacy_take_note(tight, int(10.11 * GIB))
-    assert "can come to fill the 10.11 GiB this card has free" in over
+    over = pf.legacy_take_note(tight, int(9.2 * GIB))
+    assert "can come to fill the 9.20 GiB this card has free" in over
     assert "place no other job beside it" in over
     assert "can come to hold" not in over
     assert "d01 8192 columns per engine chunk where 4096 are priced" in over
