@@ -138,7 +138,7 @@ def sensitivity(case: str, steps: int, measure: str, *, slots: int | None = None
         raise ValueError(f"no large-eddy stabiliser {unknown}: they are sgs_k, eddy_viscosity, filter6, "
                          "lowpass, damping")
     from woof.ad.regional import session as _session
-    from woof.ad.regional.cases import CASES, case_config, parse_real_case
+    from woof.ad.regional.cases import CASES, case_config
     _cfg = case_config(CASES[case]) if case in CASES else None
     if case in CASES and CASES[case].les:
         from woof.ad.regional import les as _les

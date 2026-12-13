@@ -187,8 +187,11 @@ def test_kernel_g2_holds_within_the_measured_rounding_floor_and_no_further():
 
 def test_the_generated_ysu_adjoint_is_not_refused_on_metal(monkeypatch):
     """FU-13: the generated YSU adjoint (ysu_480_ad.cu) was refused by name on Metal, and the Metal gates held
-    both YSU switches, because its RevVar workspace held thread-local tape pointers.  The translator now gives
-    that tape a per-thread device slot (slot_locals), so nothing is refused or held by backend."""
+    both YSU switches, because its RevVar workspace held thread-local tape pointers.  Two changes lift it: the
+    translator gives that tape a per-thread device slot (slot_locals), so ysu_480_ad compiles; and the generated
+    Noah tangent-linear and adjoint build out of line on Metal (INLINE_POLICY_BY_KERNEL), without which the first
+    Metal gradient of a YSU/Noah case sat in a cold noah_column_tl build for over 75 minutes.  The Metal run of
+    both is tests/test_ad_regional_metal_words.py."""
     from woof.ad.regional import gates, session
     monkeypatch.setenv("WOOF_BACKEND", "mlx")
     assert not hasattr(session, "refuse_generated_ysu_adjoint_on_metal")

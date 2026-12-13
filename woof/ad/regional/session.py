@@ -116,11 +116,6 @@ def _loaders_untouched() -> bool:
     return True
 
 
-def uses_ysu(cfg) -> bool:
-    """True when ``cfg`` runs the YSU boundary layer (bl_pbl_physics = 1)."""
-    return int(getattr(cfg, "bl_pbl_physics", 0) or 0) == 1
-
-
 def attach(*, allow_unproven_arch: bool = False):
     """Attach the recorder to the engine's launch observer and seams (once per process).
 
