@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The pixi `rda`, `rda-cpu` and `rda-mlx` environments install WOOF-RDA from this checkout again. The lock had
+  them on the recast-woof-rda 1.2.4 wheel from PyPI, because the feature's `dependency-overrides` entry (a
+  version range, `>=0`) replaced the editable path requirement. The override now names the path. The wheel
+  lacks the checkout's changes, among them the Metal device plumbing, so `woof rda run --engine 4dvar` on a
+  Mac stopped at the memory check ("not detected via nvidia-smi"). `tests/test_rda_packaging.py` checks the lock.
 - WOOF-RDA on Metal, phase (b): the `fast` engine. New pixi environment `rda-mlx` (base, gpu, mlx, rda,
   freethreaded). RDA's GPU tests pass on Metal (245 passed, 2 skipped). Seeded operator words on the kansas12 init (367,290
   per field), strict numerics (`GPUWM_NUMERICS=strict`; CUDA without fast math, `--fmad=false`): B,

@@ -410,9 +410,11 @@ eccodes = ">=2.37"
 
 # recast-woof's own `rda` extra pins recast-woof-rda==<version>; the RDA distribution's version is dynamic
 # (read from woof_rda/VERSION), which pixi's lock records as 0a0.dev0, so without this override the lock never
-# satisfies that pin and `--locked` fails.  The version equality itself is held by tests/test_rda_packaging.py.
+# satisfies that pin and `--locked` fails.  The override names the checkout: an override replaces every
+# requirement on the package, and a version range here made the lock take the PyPI wheel instead.
+# The version equality itself is held by tests/test_rda_packaging.py.
 [tool.pixi.feature.rda.pypi-options]
-dependency-overrides = { recast-woof-rda = ">=0" }
+dependency-overrides = { recast-woof-rda = { path = "recast-woof-rda", editable = true } }
 
 [tool.pixi.feature.rda.pypi-dependencies]
 recast-woof-rda = { path = "recast-woof-rda", editable = true, extras = ["dev"] }
