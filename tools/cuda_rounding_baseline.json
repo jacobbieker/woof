@@ -28968,7 +28968,7 @@
    },
    "source_sha256": "a4e2987e9f2b6dee595de933be361e8cd18e0ef755e4fabfdd14e1cfd909fb52"
   },
-  "literal:woof/backend/facade/_f64sum.py:120": {
+  "literal:woof/backend/facade/_f64sum.py:145": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -29011,7 +29011,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "ca73426b84687d8afdcf7e9b054f5d795ace5208bd011da384e62e9fde9b81ab"
+   "source_sha256": "49689f699640f6b731a2b9bc0513714357ac788b4ac12005e98271f4a1113f8f"
   },
   "literal:woof/core/deferred_device_checks.py:76": {
    "assessment": "static_diagnostic_only",
