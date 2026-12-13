@@ -162,3 +162,34 @@ def test_percentile_and_quantile_match_numpy(cp):
     assert cp.asnumpy(cp.percentile(d, [10.0, 50.0], axis=1)).tolist() == np.percentile(a, [10.0, 50.0], axis=1).tolist()
     assert cp.asnumpy(cp.quantile(d, cp.asarray([0.25]), axis=0, keepdims=True)).tolist() == \
         np.quantile(a, [0.25], axis=0, keepdims=True).tolist()
+
+
+def test_cupyx_scatter_add_with_leading_slices_matches_numpy(cp, monkeypatch):
+    """WOOF-RDA's global 4D-Var control-transform adjoint folds edge cotangents onto cells with
+    ``cupyx.scatter_add(du_b, (slice(None), c0), du_e_b * w0)``; it raised BackendUnsupported."""
+    import cupyx
+    from woof.backend.facade import _ops
+
+    rng = np.random.default_rng(5)
+    nz, nc, ne = 4, 9, 30
+    c0 = rng.integers(0, nc, ne)
+    vals = rng.standard_normal((nz, ne)).astype(np.float32)
+    want = np.zeros((nz, nc), np.float32)
+    np.add.at(want, (slice(None), c0), vals)
+    d = cp.zeros((nz, nc), dtype=cp.float32)
+    c0_d, vals_d = cp.asarray(c0), cp.asarray(vals)
+    # the device path, not the host fallback: fail if the words go through the host
+    monkeypatch.setattr(_ops, "from_host", lambda *a, **k: pytest.fail("scatter_add fell back to the host"))
+    assert cupyx.scatter_add(d, (slice(None), c0_d), vals_d) is None
+    assert np.allclose(cp.asnumpy(d), want, rtol=1e-6, atol=1e-6)
+    monkeypatch.undo()
+    # a 3-D target with two leading slices, negative indices; float64 goes through the host and agrees
+    a = rng.standard_normal((2, 3, 5))
+    idx = np.array([-1, 0, 4, 4])
+    v = rng.standard_normal((2, 3, 4))
+    for dtype in (np.float32, np.float64):
+        want = a.astype(dtype)
+        np.add.at(want, (slice(None), slice(None), idx), v.astype(dtype))
+        d = cp.asarray(a.astype(dtype))
+        cupyx.scatter_add(d, (slice(None), slice(None), cp.asarray(idx)), cp.asarray(v.astype(dtype)))
+        assert np.allclose(cp.asnumpy(d), want, rtol=1e-5, atol=1e-5), dtype

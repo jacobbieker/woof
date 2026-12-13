@@ -541,6 +541,8 @@ def _cupyx_getattr(name):
 
 
 cupyx.__getattr__ = _cupyx_getattr
+# cupyx.scatter_add(a, slices, value) is add.at (WOOF-RDA's global 4D-Var control transform adjoint)
+cupyx.scatter_add = lambda a, slices, value: UFUNCS["add"].at(a, slices, value)
 # unified memory: a pinned host array is a host array
 cupyx.empty_pinned = lambda shape, dtype=np.float64, order="C": np.empty(shape, dtype=dtype, order=order)
 cupyx.zeros_pinned = lambda shape, dtype=np.float64, order="C": np.zeros(shape, dtype=dtype, order=order)
