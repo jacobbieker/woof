@@ -775,9 +775,8 @@ class RadianceTerm:
     depend on the backend.
 
     Binary64 device arrays (the cost's device tier) stay on the GPU
-    (woof/da/var/radiance_device.py): the same operations, so the TL is the
-    host's words, and so is the AD under ``WOOF_DETERMINISTIC=1`` or on Metal;
-    CUDA's default AD scatter adds atomically (the last bits vary run to run).
+    (woof/da/var/radiance_device.py): the same operations and scatter order,
+    so the same words.
     """
 
     kind = "radiance"

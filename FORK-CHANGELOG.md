@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var`: the radiance term's TL and AD run on the GPU when the cost hands it binary64 device arrays (the
+  oracle tier and other device tiers), instead of copying the increment to the host and back
+  (`woof/da/var/radiance_device.py`). Same operations without contraction, and the AD's scatter in the host's
+  `np.add.at` order, so the words are the host route's on CUDA, Metal and the host backend
+  (`tests/test_var_radiance_device.py`). 50,000 locations x 8 channels x 50 levels: TL 2.6 s to 6.7 ms, AD 2.4 s
+  to 2.6 ms (A6000); 368 to 15 ms and 296 to 9 ms (M3 Max). An atomic scatter was measured and not taken (no
+  quicker). No default result changes.
 - Metal: the CuPy facade's whole-array float64 `sum` (`cp.sum`, `.sum()`, `cp.vdot`) of a C-contiguous array of
   16,384 or more values runs on the GPU in soft binary64, in NumPy's pairwise order: the tree is laid out once per
   length (deterministic leaf sums, then a fixed-order join per depth), so the words are NumPy's

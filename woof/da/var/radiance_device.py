@@ -6,14 +6,13 @@ The host route's arithmetic, operation for operation, compiled without contracti
   layer, accumulated top first as ``(y + Kt dT) + Kr (f dq)``, then ``+ Kps (0.01 dp_s)``.
 - AD column, one thread per (location, layer): channel by channel in order, then ``f`` and the four corner
   weights, into values laid out (location, corner, level) -- the host's ``np.add.at`` order.
-- The scatter into the analysis fields.  By default (user decision 2026-12-13: the fastest route) it is
-  binary64 ``atomicAdd`` on CUDA, so repeated targets are summed in whatever order threads finish and the
-  last bits vary run to run.  Under ``WOOF_DETERMINISTIC=1`` (or exact or strict numerics,
-  woof/determinism.py), and always on Metal (no binary64 atomics) and the host backend, one thread per target sums its entries
-  in the host's order, starting from the field's value: the host route's words exactly.
+- The scatter into the analysis fields: one thread per target point sums its entries in the host's order,
+  starting from the field's value.
 
-So with the switch the TL and AD are the host's words on either backend; by default only the AD's
-scatter differs, in the last bits.  tests/test_var_radiance_device.py.
+So the TL and AD are the host route's words on every backend.  An atomic scatter (CUDA binary64
+``atomicAdd``) was measured and not taken: 2.56 against 2.61 ms for the AD of 50,000 locations x 8
+channels x 50 levels on an A6000, and it would break the oracle tier's promise of the reference tier's
+words.  tests/test_var_radiance_device.py.
 """
 
 from __future__ import annotations
@@ -114,37 +113,19 @@ extern "C" __global__ void woof_rad_scatter_ordered(
 }
 """
 
-_ATOMIC = r"""
-extern "C" __global__ void woof_rad_scatter_atomic(
-    long long m, const long long* idx, const double* v, double* field)
-{
-  long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-  if (e >= m) return;
-  atomicAdd(&field[idx[e]], v[e]);
-}
-"""
-
-
 def _cp():
     import cupy
     return cupy
 
 
-def _atomics() -> bool:
-    """Binary64 atomicAdd is CUDA's alone (Metal has none; the host backend's kernels take the ordered
-    route too)."""
-    from woof import backend
-    return backend.active() == "cuda"
-
-
-@lru_cache(maxsize=2)
-def _module(atomic: bool):
+@lru_cache(maxsize=1)
+def _module():
     cp = _cp()
-    return cp.RawModule(code=_SOURCE + (_ATOMIC if atomic else ""), options=("--std=c++17", "--fmad=false"))
+    return cp.RawModule(code=_SOURCE, options=("--std=c++17", "--fmad=false"))
 
 
 def _fn(name: str):
-    return _module(_atomics()).get_function(name)
+    return _module().get_function(name)
 
 
 def _grid(n: int):
@@ -157,13 +138,11 @@ def on_device(a) -> bool:
 
 
 class _Scatter:
-    """Adding values laid out like ``idx`` into a flat field, in ``idx``'s order under the switch."""
+    """Adding values laid out like ``idx`` into a flat field, in ``idx``'s order."""
 
     def __init__(self, idx: np.ndarray):
-        cp = _cp()
         idx = np.ascontiguousarray(idx, dtype=np.int64).ravel()
         self.m = idx.size
-        self.idx = cp.asarray(idx)
         self._ordered = None
         self._host_idx = idx
 
@@ -180,15 +159,11 @@ class _Scatter:
         return self._ordered
 
     def add(self, v, field) -> None:
-        from woof.determinism import enabled
         if self.m == 0:
             return
-        if enabled() or not _atomics():
-            target, start, entry = self._plan()
-            _fn("woof_rad_scatter_ordered")(_grid(target.size), (_TPB,),
-                                            (np.int64(target.size), target, start, entry, v, field))
-        else:
-            _fn("woof_rad_scatter_atomic")(_grid(self.m), (_TPB,), (np.int64(self.m), self.idx, v, field))
+        target, start, entry = self._plan()
+        _fn("woof_rad_scatter_ordered")(_grid(target.size), (_TPB,),
+                                        (np.int64(target.size), target, start, entry, v, field))
 
 
 class DeviceBatch:

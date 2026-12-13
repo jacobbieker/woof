@@ -1,9 +1,9 @@
 """The radiance term's device route (woof/da/var/radiance_device.py) against its host route.
 
-With ``WOOF_DETERMINISTIC=1`` (the battery's) the TL and AD are the host's words on CUDA and Metal: the
-same binary64 operations without contraction, and the AD's scatter summed in the host's ``np.add.at``
-order.  By default CUDA's scatter is atomic: the TL is still the host's words, the AD agrees to round-off.
-Several batches, repeated targets, the surface-pressure term and 4D-Var slots are covered.
+The TL and AD are the host's words on every backend, with or without ``WOOF_DETERMINISTIC``: the same
+binary64 operations without contraction, and the AD's scatter summed in the host's ``np.add.at`` order
+(no atomics: measured no quicker).  Several batches, repeated targets, the surface-pressure term and 4D-Var
+slots are covered.
 """
 
 from __future__ import annotations
@@ -42,9 +42,8 @@ def _words(a):
     return a.view(np.uint64)
 
 
-def test_device_route_is_the_host_words_under_the_switch(monkeypatch):
+def test_device_route_is_the_host_words(monkeypatch):
     cp = _cp_or_skip()
-    monkeypatch.setenv("WOOF_DETERMINISTIC", "1")
     rng = np.random.default_rng(31)
     term = _term(rng)
     x = _x(rng)
@@ -59,9 +58,8 @@ def test_device_route_is_the_host_words_under_the_switch(monkeypatch):
             assert np.array_equal(_words(dev_ad[k]), _words(host_ad[k])), k
 
 
-def test_device_slots_are_the_host_words_under_the_switch(monkeypatch):
+def test_device_slots_are_the_host_words(monkeypatch):
     cp = _cp_or_skip()
-    monkeypatch.setenv("WOOF_DETERMINISTIC", "1")
     rng = np.random.default_rng(32)
     term = _term(rng, slots=True)
     xs = [_x(rng), _x(rng)]
@@ -75,7 +73,7 @@ def test_device_slots_are_the_host_words_under_the_switch(monkeypatch):
             assert np.array_equal(_words(d[k]), _words(h[k])), k
 
 
-def test_default_route_agrees_to_round_off(monkeypatch):
+def test_no_switch_needed(monkeypatch):
     cp = _cp_or_skip()
     for name in ("WOOF_DETERMINISTIC", "GPUWM_WRF_EXACT", "GPUWM_NUMERICS", "WOOF_HEX_NUMERICS"):
         monkeypatch.delenv(name, raising=False)
@@ -86,4 +84,4 @@ def test_default_route_agrees_to_round_off(monkeypatch):
     assert np.array_equal(_words(term.tl({k: cp.asarray(v) for k, v in x.items()})), _words(term.tl(x)))
     host_ad, dev_ad = term.ad(y), term.ad(cp.asarray(y))
     for k in ("t", "q", "psfc"):
-        np.testing.assert_allclose(dev_ad[k].get(), host_ad[k], rtol=1e-12, atol=1e-12 * np.abs(host_ad[k]).max())
+        assert np.array_equal(_words(dev_ad[k]), _words(host_ad[k])), k

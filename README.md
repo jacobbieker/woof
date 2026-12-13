@@ -2556,6 +2556,11 @@ Notes on the 1.1.7 sync:
   case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
   (minimisation 263 s to 28.5 s on pb). The oracle tier takes the
   analysis increment from the device `U` (same words; 11.7 s to 0.1 s there).
+  The radiance term's TL and AD run on the device for the device tiers'
+  binary64 arrays (`woof/da/var/radiance_device.py`), the host's operations
+  and scatter order, so the same words: 50,000 locations x 8 channels x 50
+  levels, TL 2.6 s to 6.7 ms and AD 2.4 s to 2.6 ms on pb's A6000, 368 to
+  15 ms and 296 to 9 ms on an M3 Max.
   Its serial dot product forms its products on the device and sums them on
   the host in index order, the same words several times sooner
   (`WOOF_VAR_SERIAL_DOT=device` keeps the one-thread kernel).
