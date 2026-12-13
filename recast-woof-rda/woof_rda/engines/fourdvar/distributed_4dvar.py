@@ -5090,6 +5090,13 @@ def run_distributed_phase_da(
     refuse_on_metal("the distributed 4dvar analysis (run_distributed_phase_da)", _SHM_COMM_WHY)
     if n_ranks < 2:
         raise ValueError(f"run_distributed_phase_da requires >= 2 GPUs, got {gpu_list}")
+    from woof_rda import levels as rda_levels
+    from woof_rda.errors import RefusedInputError as _Refused
+
+    if rda_levels.mode(cfg.get("observations") or {}) != "indices":
+        # fork (plan item R3): the multi-card driver keeps upstream's level indices in its own WV and lightning terms
+        raise _Refused("observations.column_levels: pressure runs on one card (the multi-card 4dvar analysis keeps "
+                       "upstream's level indices)")
 
     run_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()

@@ -459,7 +459,17 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   words), `europe`, `southern_africa`, or a mapping with its own box,
   radar network (`nexrad` or none) and engines. A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
-  background (a follow-up); the cycle receipt records the region. The
+  background; the cycle receipt records the region. The 4dvar engine
+  also starts from the fork's global backgrounds (`--background ifs`,
+  `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
+  them: `4dvar_europe_ifs_2026-12-13.yaml` and
+  `4dvar_southern_africa_ifs_2026-12-13.yaml` (no radar or GOES terms;
+  locked in their own `FORK_CONFIG_SHA256SUMS.json`). The mesh receipt
+  records the regional door's start and boundary sources, a global
+  background refuses a receipt from another source or a cold start not
+  valid in the window, and `observations.column_levels: pressure` puts
+  the water-vapour and lightning operators on pressure layers instead of
+  upstream's level indices (which upstream's recipes keep). The
   rest of the
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is

@@ -8,7 +8,8 @@ from typing import Any, Dict, Optional, Tuple
 
 import yaml
 
-from .configs import CONFIGS_DIR, CONFIG_LOCK_FILE, DEFAULT_CONFIGS
+from . import backgrounds
+from .configs import CONFIGS_DIR, CONFIG_LOCK_FILE, DEFAULT_CONFIGS, FORK_CONFIG_LOCK_FILE, FORK_RECIPES
 from .errors import MissingDataError, RefusedInputError
 
 
@@ -28,7 +29,18 @@ def load_config_lock_table(lock_path: Path = CONFIG_LOCK_FILE) -> Dict[str, str]
     doc = json.loads(lock_path.read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or not isinstance(doc.get("configs"), dict):
         raise RefusedInputError(f"Malformed config lock file: {lock_path}")
-    return {str(k): str(v) for k, v in doc["configs"].items()}
+    table = {str(k): str(v) for k, v in doc["configs"].items()}
+    if lock_path == CONFIG_LOCK_FILE and FORK_CONFIG_LOCK_FILE.is_file():
+        # the fork's own recipes (region profiles, non-HRRR backgrounds), locked in their own table so upstream's
+        # stays upstream's file
+        fork = json.loads(FORK_CONFIG_LOCK_FILE.read_text(encoding="utf-8"))
+        if not isinstance(fork, dict) or not isinstance(fork.get("configs"), dict):
+            raise RefusedInputError(f"Malformed config lock file: {FORK_CONFIG_LOCK_FILE}")
+        for k, v in fork["configs"].items():
+            if str(k) in table:
+                raise RefusedInputError(f"{FORK_CONFIG_LOCK_FILE.name} locks {k}, which upstream's table locks")
+            table[str(k)] = str(v)
+    return table
 
 
 def verify_config_sha256(
@@ -81,8 +93,8 @@ def resolve_config_path(
     src = background.strip().lower()
     if eng not in ("4dvar", "fast"):
         raise RefusedInputError(f"INVALID ENGINE '{engine}': expected '4dvar' or 'fast'")
-    if src not in ("rrfs", "hrrr"):
-        raise RefusedInputError(f"INVALID BACKGROUND '{background}': expected 'rrfs' or 'hrrr'")
+    if src not in backgrounds.BACKGROUNDS:
+        raise RefusedInputError(f"INVALID BACKGROUND '{background}': expected one of {list(backgrounds.BACKGROUNDS)}")
 
     if config_arg is not None:
         p = Path(config_arg)
@@ -93,6 +105,11 @@ def resolve_config_path(
             return builtin.resolve()
         raise MissingDataError(f"Config not found: {config_arg}")
 
+    if (eng, src) not in DEFAULT_CONFIGS:
+        names = sorted(name for (e, _region), name in FORK_RECIPES.items() if e == eng)
+        raise RefusedInputError(
+            f"NO DEFAULT RECIPE for --engine {eng} --background {src}: pass --config with a recipe that names its "
+            f"region ({', '.join(names) or 'none built in'}, or your own)")
     p = DEFAULT_CONFIGS[(eng, src)]
     if not p.is_file():
         raise MissingDataError(f"Default config missing: {p}")
@@ -110,8 +127,16 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
     if cfg.get("engine") != "4dvar":
         raise RefusedInputError(f"Config engine mismatch: got {cfg.get('engine')!r}, expected '4dvar'")
     init_src = str(cfg.get("background", "")).lower()
-    if init_src not in ("rrfs", "hrrr"):
+    if init_src not in backgrounds.BACKGROUNDS:
         raise RefusedInputError(f"INVALID background in config: {init_src!r}")
+    if backgrounds.is_fork(init_src):
+        for b in cfg.get("backgrounds") or []:
+            if str(b).strip().lower() not in backgrounds.FORK_BACKGROUNDS:
+                raise RefusedInputError(f"INVALID backgrounds entry in config: {b!r} (expected fork backgrounds "
+                                        f"{list(backgrounds.FORK_BACKGROUNDS)})")
+    elif "backgrounds" in cfg:
+        raise RefusedInputError("INVALID config: 'backgrounds' is for recipes on the fork's backgrounds "
+                                f"{list(backgrounds.FORK_BACKGROUNDS)}")
 
     obs = cfg.get("observations") or {}
     if bool(obs.get("include_mrms", False)):
@@ -186,7 +211,9 @@ def load_and_validate_config(
     if eng == "4dvar":
         validate_fourdvar_config(cfg)
         cfg_src = str(cfg.get("background", "")).strip().lower()
-        if cfg_src != src:
+        # a fork recipe may admit several of the fork's backgrounds (`backgrounds: [ifs, ifs-0p1, gfs]`)
+        admitted = [str(b).strip().lower() for b in (cfg.get("backgrounds") or [])] if backgrounds.is_fork(cfg_src) else []
+        if cfg_src != src and src not in admitted:
             raise RefusedInputError(
                 f"BACKGROUND MISMATCH: --background {src} does not match config background={cfg_src!r} in {path.name}"
             )
