@@ -3007,6 +3007,8 @@ Notes on the 1.1.7 sync:
   `woof/determinism.py`. Routes that read it:
   - Metal facade whole-array float64 `sum`: block sum by default, NumPy's
     pairwise words under the switch.
+  - Metal facade float64 `linalg.norm` (whole array, 2-norm): the device sum
+    by default, NumPy's host norm under the switch.
   - WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
     a serial loop's order under the switch.
 
@@ -3117,8 +3119,10 @@ on it:
   M3 Max; its first cycle's DA 156 s to 109 s). By default it is a two-pass
   block sum, the same words on every run but not NumPy's in the last bits;
   under `WOOF_DETERMINISTIC=1` (or exact or strict numerics) it is NumPy's
-  pairwise order, word for word (3.6 ms). Axis sums, strided views, `dot`, `linalg.norm` and other
-  float64 reductions still run on the host.
+  pairwise order, word for word (3.6 ms). A whole-array float64
+  `linalg.norm` takes the same device sum by default (33 to 7 ms on 44.6 M
+  values) and NumPy's host norm under the switch. Axis sums, strided views,
+  `dot` and other float64 reductions still run on the host.
 - **The answers are not CUDA's bits everywhere.**
   - Metal never contracts a multiply-add, so where a CUDA result carries
     NVRTC's fused multiply-adds, Metal gives CUDA's `--fmad=false` words

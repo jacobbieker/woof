@@ -5915,7 +5915,7 @@
    },
    {
     "file": "woof/backend/facade/__init__.py",
-    "sha256": "8d3e2790269a44edc4d15a95b5f61bf5e873361f66feb3119a86277910c282d0"
+    "sha256": "625eb7903e2f5d4390f3fd76063466a0ddd8b2cc1a6cd51eb18d6919b8fe4176"
    },
    {
     "file": "woof/backend/facade/_elementwise.py",

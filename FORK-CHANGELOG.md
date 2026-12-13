@@ -27,6 +27,12 @@ releases and is kept as upstream wrote it.
   (400,000 values: 13.8 ms to 0.13 ms per iteration on an A6000; no change on Metal's unified memory). Same
   words (`tests/test_var_radiance_grady.py`). A cost with a control block (VarBC) keeps the host route: the
   device route's TL would leave the block's contribution out. No default result changes.
+- Metal facade `cp.linalg.norm` (user decision 2026-12-13, the fastest route by default): the 2-norm of a whole
+  C-contiguous float64 array of 16,384 or more values is `sqrt(sum(x * x))` on the GPU, 33 to 7 ms on 44.6 M values
+  (M3 Max; the WOOF-RDA fast engine's L-BFGS takes 72 a cycle, ~1.9 s). DEFAULT WORDS CHANGE: such norms on
+  Metal are no longer NumPy's (OpenBLAS `dnrm2`) last bits. `WOOF_DETERMINISTIC=1`, exact mode, strict numerics,
+  `WOOF_METAL_F64_HOST=1`, other arguments, and squares that overflow or underflow keep NumPy's host norm. CUDA and
+  the host backend are unchanged.
 - `woof var`: the radiance term's TL and AD run on the GPU when the cost hands it binary64 device arrays (the
   oracle tier and other device tiers), instead of copying the increment to the host and back
   (`woof/da/var/radiance_device.py`). Same operations without contraction, and the AD's scatter in the host's

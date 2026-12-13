@@ -220,3 +220,28 @@ def test_square_by_power_runs_on_the_device(cp, monkeypatch):
         assert not host_power
         _same(cp.asarray(a[:64]) ** 3, a[:64] ** 3)
     assert host_power
+
+
+@needs_mlx
+def test_norm_on_the_device_by_default_numpys_under_the_switch(cp, monkeypatch):
+    import os
+    for name in ("WOOF_DETERMINISTIC", "GPUWM_NUMERICS", "WOOF_HEX_NUMERICS"):
+        monkeypatch.delenv(name, raising=False)
+    exact = os.environ["GPUWM_WRF_EXACT"] == "1"
+    rng = np.random.default_rng(24)
+    a = rng.standard_normal(3 * MIN_DEVICE + 5)
+    d = cp.asarray(a)
+    got = cp.linalg.norm(d)
+    if exact:
+        assert got.get().view(np.uint64) == np.linalg.norm(a).view(np.uint64)
+    else:
+        assert got.get().view(np.uint64) == cp.sqrt(cp.sum(d * d)).get().view(np.uint64)
+        np.testing.assert_allclose(got.get(), np.linalg.norm(a), rtol=1e-13)
+    assert cp.linalg.norm(d, keepdims=True).shape == (1,)
+    monkeypatch.setenv("WOOF_DETERMINISTIC", "1")
+    assert cp.linalg.norm(d).get().view(np.uint64) == np.linalg.norm(a).view(np.uint64)
+    monkeypatch.delenv("WOOF_DETERMINISTIC")
+    tiny = a * 1e-160                                   # squares underflow: NumPy's scaled dnrm2
+    assert cp.linalg.norm(cp.asarray(tiny)).get().view(np.uint64) == np.linalg.norm(tiny).view(np.uint64)
+    big = a * 1e200                                     # squares overflow
+    assert cp.linalg.norm(cp.asarray(big)).get().view(np.uint64) == np.linalg.norm(big).view(np.uint64)
