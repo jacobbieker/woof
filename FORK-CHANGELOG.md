@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The compiled reverse's real-case tests (`WOOF_HEX_COMPILED_GRID`/`INIT`) start `python -m woof.hex`, not the
+  renamed-away `hexcore`, so the door test failed with "No module named hexcore" on every card; the same fix in
+  the two regional compiled tests and the other tests and tools that started `-m hexcore`.
+  `tools/ad/compiled_reverse_forward_bytes.py` installs the backend before `import cupy` (it failed on Metal)
+  and its leak check looks for `woof.hex.ad.compiled.*`, the modules that exist (it could not see a leak). The
+  dycore tape pool is allocated in 8-byte words, so a 2-16 GB tape fits the MLX backend's per-array element
+  limit. On Metal the x1.40962 case goes from 15 passed / 4 failed to 17 / 2; the two gather tests grow the
+  tape to about 19.8 GB in one allocation, past that limit, and need a pieced tape.
 - WOOF-RDA 4dvar: the free forecast after the DA gets absolute paths. With a relative `--out-dir` (the
   README's `--out-dir run1`) it was handed `run1/lbc_debiased` and the analysis as relative paths, but the MPAS
   physics route changes into the forecast's output directory, so it failed with "no such NetCDF file" on every host.
