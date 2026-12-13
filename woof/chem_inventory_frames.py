@@ -573,13 +573,24 @@ class InventoryFrames:
 
     def _user_field(self, row, field: str) -> tuple[np.ndarray, dict]:
         """``(values on the points, receipt)`` of a user-file inventory."""
-        from woof.chem_user_inventory import (UserInventoryError,
-                                              decode_user_file, file_sha256)
+        from woof.chem_user_inventory import UserInventoryError, decode_user_file
 
         spec = row.variables[field]
         if spec.get("absent") is True:
             return (np.zeros(self._lat.shape, dtype=np.float64),
                     {"absent": True, "why": spec.get("why", "")})
+        domain = row.grid["domain"]
+        wrapped = np.mod(self._lon + 180.0, 360.0) - 180.0
+        outside = ((self._lat < domain["lat_south"]) | (self._lat > domain["lat_north"])
+                   | (wrapped < domain["lon_west"]) | (wrapped > domain["lon_east"]))
+        if np.any(outside):
+            raise InventoryFrameError(
+                f"{row.name} covers {domain['lat_south']}..{domain['lat_north']} N, "
+                f"{domain['lon_west']}..{domain['lon_east']} E only, and "
+                f"{int(np.count_nonzero(outside))} of this domain's points lie "
+                "outside it.  WOOF does not splice two inventories, so run "
+                "chem_sources = \"edgar-v81\" (global) for this domain, or move "
+                "it inside.")
         resolved = self._user_files(row)
         path = resolved.files[field]
         try:
@@ -596,9 +607,7 @@ class InventoryFrames:
                 "this domain reaches outside it.  WOOF does not splice two "
                 "inventories, so run chem_sources = \"edgar-v81\" (global) for "
                 "this domain, or move it inside.") from None
-        receipt = {"user_file": path.name, "file_sha256": file_sha256(path),
-                   "file_bytes": path.stat().st_size, "year": resolved.year,
-                   **facts,
+        receipt = {"user_file": path.name, "year": resolved.year, **facts,
                    "remap": (row.remap if remap.side == 1
                              else f"{row.remap}_footprint_mean"),
                    "footprint_side": remap.side}

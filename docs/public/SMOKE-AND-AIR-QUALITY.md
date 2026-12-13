@@ -262,7 +262,9 @@ speciation.
   - **Variable and grid.** The variable read is ECCAD's sector total
     `sum`; the grid is the file's own.
   - **Refusals.** A missing species, two files of one species and year,
-    another unit, fill values or a monthly file are each refused by name.
+    another unit, fill values, a monthly file (by its name, its time
+    bounds or its shape) and an axis that is not a regular (lat, lon) grid
+    are each refused by name.
   - **When the check runs.** A missing file is refused when the run
     starts, before the first step.
 - **Receipt.** The forecast receipt records each file's name, sha256,

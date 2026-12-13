@@ -40,14 +40,23 @@ def _plane(field, lat, lon):
 
 
 def _write(path, field, *, lat=LAT, lon=LON, units="kg m-2 s-1",
-           molecular_weight=None, times=1, fill=False, variable="sum"):
+           molecular_weight=None, times=1, fill=False, variable="sum",
+           lon_first=False, bound_days=None):
     with netCDF4.Dataset(str(path), "w") as ds:
         ds.createDimension("time", times)
         ds.createDimension("lat", lat.size)
         ds.createDimension("lon", lon.size)
         ds.createVariable("lat", "f8", ("lat",))[:] = lat
         ds.createVariable("lon", "f8", ("lon",))[:] = lon
-        var = ds.createVariable(variable, "f4", ("time", "lat", "lon"),
+        if bound_days is not None:
+            ds.createDimension("nv", 2)
+            time = ds.createVariable("time", "f8", ("time",))
+            time.units = "days since 2022-01-01 00:00:00"
+            time.bounds = "time_bnds"
+            time[:] = [0.5 * bound_days]
+            ds.createVariable("time_bnds", "f8", ("time", "nv"))[:] = [[0.0, bound_days]]
+        dims = ("time", "lon", "lat") if lon_first else ("time", "lat", "lon")
+        var = ds.createVariable(variable, "f4", dims,
                                 fill_value=np.float32(-999.0))
         var.units = units
         if molecular_weight is not None:
@@ -56,6 +65,8 @@ def _write(path, field, *, lat=LAT, lon=LON, units="kg m-2 s-1",
         values = np.broadcast_to(_plane(field, glat, glon), (times,) + glat.shape).copy()
         if fill:
             values[0, 0, 0] = -999.0
+        if lon_first:
+            values = values.transpose(0, 2, 1)
         var[:] = values.astype(np.float32)
 
 
@@ -193,7 +204,8 @@ def test_decode_reads_the_grid_from_the_file_and_flips_north_to_south(tmp_path):
     assert grid["spacing_lon_deg"] == pytest.approx(0.1)
     glat, glon = np.meshgrid(LAT, LON, indexing="ij")
     np.testing.assert_allclose(values, np.float32(_plane("pm25", glat, glon)), rtol=0)
-    assert facts == {"variable": "sum"}
+    assert facts == {"variable": "sum", "file_sha256": user.file_sha256(path),
+                     "file_bytes": path.stat().st_size}
 
 
 @pytest.mark.parametrize("weight,scale,how", [
@@ -220,6 +232,8 @@ def test_nox_is_taken_to_no2_equivalent_mass(tmp_path, weight, scale, how):
     (dict(lat=50.0 + 0.07 * np.arange(10)), "regular 0.05 degree"),
     (dict(lat=10.025 + 0.05 * np.arange(10)), "beyond the row's domain"),
     (dict(molecular_weight=17.0), "neither NO"),
+    (dict(lat=np.array([50.0, 50.05, 50.0, 50.05])), "changes direction"),
+    (dict(bound_days=31.0), "span 31.0 days"),
 ])
 def test_unusable_files_are_refused_by_name(tmp_path, kwargs, match):
     path = tmp_path / _name("nox")
@@ -316,3 +330,39 @@ def test_runconfig_accepts_it_in_place_of_edgar(sets):
                     sf_sfclay_physics=1, sf_surface_physics=2)
     assert cfg.chem_sources == "cams-reg-ant"
     validate_chem_config(cfg)
+
+
+def test_a_lon_lat_layout_is_transposed_and_a_year_of_bounds_is_accepted(tmp_path):
+    path = tmp_path / _name("co")
+    _write(path, "co", lon_first=True, bound_days=365.0)
+    values, _grid, facts = user.decode_user_file(_row(), "co", path)
+    glat, glon = np.meshgrid(LAT, LON, indexing="ij")
+    np.testing.assert_allclose(values, _f32("co", glat, glon), rtol=0)
+    assert facts["file_sha256"] == user.file_sha256(path)
+    assert facts["file_bytes"] == path.stat().st_size
+
+
+@pytest.mark.parametrize("name", ["CAMS-REG-ANT_nox_2022_01.nc",
+                                  "CAMS-REG-ANT_nox_202203.nc",
+                                  "CAMS-REG-ANT_nox_monthly_2022.nc"])
+def test_sub_annual_file_names_are_refused(tmp_path, name):
+    path = tmp_path / name
+    _write(path, "nox")
+    with pytest.raises(user.UserInventoryError, match="sub-annual"):
+        user.decode_user_file(_row(), "nox", path)
+
+
+def test_points_beyond_the_declared_domain_are_refused_even_inside_the_file(
+        tmp_path, monkeypatch):
+    """ECCAD's grid reaches 72.1 N; the row's box stops at 72 N."""
+    monkeypatch.setenv("WOOF_CHEM_SOURCE_CACHE", str(tmp_path))
+    directory = tmp_path / "cams-reg-ant"
+    directory.mkdir()
+    lat = 71.025 + 0.05 * np.arange(22)          # to 72.075 N
+    for field in FIELDS:
+        _write(directory / _name(field), field, lat=lat)
+    ok = inv.InventoryFrames(np.array([71.5]), np.array([4.0]))
+    assert ok.field("cams-reg-ant", "co").shape == (1,)
+    provider = inv.InventoryFrames(np.array([72.05]), np.array([4.0]))
+    with pytest.raises(inv.InventoryFrameError, match="1 of this domain's points"):
+        provider.field("cams-reg-ant", "co")

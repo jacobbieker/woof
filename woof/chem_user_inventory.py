@@ -208,6 +208,10 @@ def _regular(values, step, what, source, field, path):
         raise UserInventoryError(
             f"{source.name}/{field}: {path.name}'s {what} is not a 1-D axis")
     diffs = np.diff(values)
+    if not (np.all(diffs > 0.0) or np.all(diffs < 0.0)):
+        raise UserInventoryError(
+            f"{source.name}/{field}: {path.name}'s {what} changes direction; "
+            "a regular axis runs one way")
     if np.max(np.abs(np.abs(diffs) - step)) > 1e-4:
         raise UserInventoryError(
             f"{source.name}/{field}: {path.name}'s {what} is not the row's "
@@ -215,21 +219,64 @@ def _regular(values, step, what, source, field, path):
             f"..{float(np.max(np.abs(diffs))):.6g})")
 
 
+_LAT_DIMS = ("lat", "latitude", "y")
+_LON_DIMS = ("lon", "longitude", "x")
+#: A sub-annual file name: a month word, or a year followed by a month.
+_SUBANNUAL = re.compile(
+    r"(^|[_.\-])(month|monthly|mon|daily|day|hourly)([_.\-]|$)"
+    r"|(?<![0-9])(19|20)[0-9]{2}([_.\-]?)(0[1-9]|1[0-2])(?![0-9])", re.I)
+
+
+def _period_days(dataset):
+    """The span in days of the time axis's bounds, or None when the file
+    declares no time bounds."""
+    import netCDF4
+
+    if "time" not in dataset.variables:
+        return None
+    time = dataset.variables["time"]
+    bounds = getattr(time, "bounds", None)
+    if not bounds or bounds not in dataset.variables:
+        return None
+    edges = np.asarray(dataset.variables[bounds][:], dtype=np.float64).reshape(-1)
+    units = getattr(time, "units", "")
+    calendar = getattr(time, "calendar", "standard")
+    try:
+        first, last = netCDF4.num2date([edges.min(), edges.max()], units, calendar)
+    except Exception:
+        return None
+    return (last - first).total_seconds() / 86400.0
+
+
 def decode_user_file(source, field: str, path) -> tuple[np.ndarray, dict, dict]:
     """``(values, grid, facts)``: the (nlat, nlon) float64 flux density of
     ``field`` south to north in kg m-2 s-1 (NOx as NO2-equivalent mass), the
     grid it lies on (a ``regular_latlon`` mapping
     :func:`woof.chem_inventory_frames.bilinear` reads), and what the receipt
-    records (variable, NOx mass basis and scale)."""
+    records (variable, NOx mass basis and scale, and the sha256 and size of
+    the very bytes decoded: the file is read once into memory)."""
     import netCDF4
 
     path = Path(path)
+    if _SUBANNUAL.search(path.name[:-3] if path.name.lower().endswith(".nc") else path.name):
+        raise UserInventoryError(
+            f"{source.name}/{field}: {path.name} names a month or a sub-annual "
+            "period; the yearly file is read (its mean is the annual mean the "
+            "temporal profiles scale), so download the yearly product")
+    raw = path.read_bytes()
+    snapshot = {"file_sha256": hashlib.sha256(raw).hexdigest(),
+                "file_bytes": len(raw)}
     spec = source.variables[field]
     selector = spec["selector"]
     row_grid = source.grid
     step_lat = float(row_grid["spacing_lat_deg"])
     step_lon = float(row_grid["spacing_lon_deg"])
-    with netCDF4.Dataset(str(path), mode="r") as dataset:
+    with netCDF4.Dataset(path.name, mode="r", memory=raw) as dataset:
+        span = _period_days(dataset)
+        if span is not None and span < 360.0:
+            raise UserInventoryError(
+                f"{source.name}/{field}: {path.name}'s time bounds span "
+                f"{span:.1f} days; the yearly file (a year's mean) is read")
         name = next((v for v in selector["variables"] if v in dataset.variables), None)
         if name is None:
             raise UserInventoryError(
@@ -244,6 +291,7 @@ def decode_user_file(source, field: str, path) -> tuple[np.ndarray, dict, dict]:
                 "kg m-2 s-1 (ECCAD's unit); a file in another unit (TNO's "
                 "native kg per cell per year) is not read")
         molecular = getattr(variable, "molecular_weight", None)
+        dims = tuple(d.lower() for d in variable.dimensions)
         data = variable[:]
         lat = _coordinate(dataset, ("lat", "latitude"), "latitude", source, field, path)
         lon = _coordinate(dataset, ("lon", "longitude"), "longitude", source, field, path)
@@ -255,6 +303,14 @@ def decode_user_file(source, field: str, path) -> tuple[np.ndarray, dict, dict]:
     values = np.asarray(np.ma.getdata(data), dtype=np.float64)
     while values.ndim > 2 and values.shape[0] == 1:
         values = values[0]
+        dims = dims[1:]
+    if len(dims) == 2:
+        if dims[0] in _LON_DIMS and dims[1] in _LAT_DIMS:
+            values, dims = values.T, (dims[1], dims[0])
+        if not (dims[0] in _LAT_DIMS and dims[1] in _LON_DIMS):
+            raise UserInventoryError(
+                f"{source.name}/{field}: {path.name}:{name} is laid out as "
+                f"{dims}; a (lat, lon) field is read")
     if values.ndim != 2:
         raise UserInventoryError(
             f"{source.name}/{field}: {path.name}:{name} has shape {values.shape}; "
@@ -288,7 +344,7 @@ def decode_user_file(source, field: str, path) -> tuple[np.ndarray, dict, dict]:
     if np.any(values < 0.0):
         raise UserInventoryError(
             f"{source.name}/{field}: negative flux densities in {path.name}:{name}")
-    facts = {"variable": name}
+    facts = {"variable": name, **snapshot}
     basis = spec.get("nox_mass_as")
     if basis is not None:
         if molecular is not None:
