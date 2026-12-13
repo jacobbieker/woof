@@ -2480,7 +2480,8 @@ Notes on the 1.1.7 sync:
   otherwise (4D-Var, Metal, no device), printing one line with the reason;
   it changes no word (`tests/test_var_tier_auto.py`, a radiance + VarBC
   case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
-  (minimisation 263 s to 28.5 s on pb). The production
+  (minimisation 263 s to 28.5 s on pb). The oracle tier takes the
+  analysis increment from the device `U` (same words; 11.7 s to 0.1 s there). The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with
   ~10^5 observations takes 3.1 s on an M3 Max (Metal) and 3.2-4.5 s on a shared
   A6000 (targets 20 s and 5 s; the tutorial case: 1.4 s and 2.3 s), with

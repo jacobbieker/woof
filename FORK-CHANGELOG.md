@@ -15,6 +15,16 @@ releases and is kept as upstream wrote it.
   `flatnonzero` still reads the mask). pb A6000, 200,000 cells: 19.1 ms to 0.9 ms
   per restore (r4), 20.3 ms to 4.2 ms (r8); the forward-Euler step's outputs are word-identical.
 
+- `woof var` oracle tier: the analysis increment `xa` comes from the device `U` (`DeviceU.apply`, the reference
+  `U`'s words) instead of rerunning the host reference transforms on the solution. 9 Feb 2026 d01 (98x98x256,
+  SEVIRI + VarBC) on pb: that step 11.7 s to 0.1 s; increment file, VARBC.out and log byte-identical.
+  `tests/test_var_transforms_gpu.py::test_oracle_analysis_increment_is_xa_from_cv` checks the words (cv5, cv7)
+  on CUDA and Metal. The production tier and the hybrid keep the host transform.
+
+- Internal: `woof.ad.gfs_v17.check` computes the finite-difference rounding allowance
+  (`max(64 eps |y|, 2 x measured rounding) / h`) in one helper, `_allow`, at four of its five sites (the fifth,
+  Richardson's `(q2 x allowance) / h`, keeps its own order). No gate result changes.
+
 - CUDA process start: `woof.kernel_pack` keeps a decompressed copy of each `.xz` kernel pack under
   `WOOF_KERNEL_CACHE/pack-plain/` (keyed by path, size and mtime; newest 8 kept, ~250 MB for the CUDA 13 packs)
   and reads it instead of decompressing again. Loading the prebuilt kernel packs went from 5.7 s to 1.8 s per
@@ -320,8 +330,8 @@ releases and is kept as upstream wrote it.
   exact mode keeps the no-op. Also refused by name: the high-frequency
   thickness options, `config_dzdk_positive`, `config_hmix_scaleWithMesh`, and
   non-default `config_cvmix_prandtl_number` / `config_cvmix_kpp_stop_OBL_search`.
-  `components/hex/examples/coupled-ocean-ian-2022.json`, the case file
-  docs/coupled-ocean-work.md names, is restored (it was never in the tree).
+  `components/hex/examples/coupled-ocean-ian-2022.json`, the coupled-ocean
+  case file the work notes refer to, is restored (it was never in the tree).
 - 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
   - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
     recursive clone of tag v4.8.1. The release tarball lacks the physics
