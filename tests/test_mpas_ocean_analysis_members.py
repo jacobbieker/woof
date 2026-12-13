@@ -414,6 +414,10 @@ def test_the_density_gradient_fallback(fallback):
     am.compute_mixed_layer_depths(pools=pools, config=config, configs={am.MLD_FALLBACK_KEY: fallback})
     assert cp.asnumpy(pools["mixedLayerDepthsAM"]["dGradMLD"])[0] == abs(z_top[level])
     assert not cp.asnumpy(pools["mixedLayerDepthsAM"]["tGradMLD"]).any()  # off: left alone
+    # a cell with no level is refused (v8.4.2 reads zMid(0, iCell))
+    pools["mesh"]["maxLevelCell"][0] = 0
+    with pytest.raises(ConfigurationRefusal, match="maxLevelCell"):
+        am.compute_mixed_layer_depths(pools=pools, config=config, configs={am.MLD_FALLBACK_KEY: fallback})
 
 
 @requires_gpu

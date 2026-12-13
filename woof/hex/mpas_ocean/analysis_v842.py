@@ -247,6 +247,7 @@ class Analysis:
                 layer_volume_max_of_maxes(configs)
             elif member == "mixedLayerDepths":
                 _mld_settings(config, configs)
+                _mld_inputs(pools)
         if "globalStats" in self.members and config[_key("globalStats", "text_file")]:
             self._text_dir().mkdir(parents=True, exist_ok=True)
             (self._text_dir() / "stats_readme.txt").write_text(_README, encoding="utf-8")
@@ -764,23 +765,36 @@ def _mld_settings(config: dict, configs: dict) -> dict:
             "index_fallback": mld_density_index_fallback(configs)}
 
 
+def _mld_inputs(pools: dict) -> tuple:
+    """(activeTracers, temperature's 0-based index), refused at set-up where
+    the member cannot run: no temperature, or a cell with no level (v8.4.2
+    reads zMid(0, iCell))."""
+    d, m = pools["diagnostics"], pools["mesh"]
+    tracers = pools["tracers"].get("activeTracers")
+    hit = sio._locate("temperature", pools)
+    if tracers is None or hit is None or hit[0] is not tracers:
+        _refuse("config_AM_mixedLayerDepths_enable", True, "v8.4.2 reads the temperature of activeTracers, "
+                "which this configuration does not allocate", "the member disabled")
+    n, nl = int(m["nCells"]), int(m["nVertLevels"])
+    if int(sio._host(m["maxLevelCell"])[:n].min(initial=1)) < 1:
+        _refuse("config_AM_mixedLayerDepths_enable", True, "a cell has no level (maxLevelCell < 1): v8.4.2 reads "
+                "zMid(0, iCell) for its depths", "a mesh whose cells all have a level, or the member disabled")
+    for name in ("potentialDensity", "pressure", "zMid", "zTop"):
+        if tuple(d[name].shape) != (n + 1, nl):
+            raise ValueError(f"diagnostics/{name}: shape {tuple(d[name].shape)}, expected {(n + 1, nl)}")
+    return tracers, hit[1] - 1
+
+
 def compute_mixed_layer_depths(*, pools: dict, config: dict, configs: dict) -> None:
     """``ocn_compute_mixed_layer_depths`` for one block (nCellsSolve = nCells),
     in place on ``pools['mixedLayerDepthsAM']``."""
     import cupy as cp
     settings = _mld_settings(config, configs)
     am, d, m = pools["mixedLayerDepthsAM"], pools["diagnostics"], pools["mesh"]
-    tracers = pools["tracers"]["activeTracers"]
+    tracers, temperature = _mld_inputs(pools)
     precision = _precision_of(tracers)
     real = PRECISIONS[precision]
     n, nl = int(m["nCells"]), int(m["nVertLevels"])
-    hit = sio._locate("temperature", pools)
-    if hit is None or hit[0] is not tracers:
-        _refuse("config_AM_mixedLayerDepths_enable", True, "v8.4.2 reads the temperature of activeTracers, "
-                "which this configuration does not allocate", "the member disabled")
-    for name in ("potentialDensity", "pressure", "zMid", "zTop"):
-        if tuple(d[name].shape) != (n + 1, nl):
-            raise ValueError(f"diagnostics/{name}: shape {tuple(d[name].shape)}, expected {(n + 1, nl)}")
     scratch = cp.zeros((n, nl), real)
     _launch(precision, "ocn_am_mixed_layer_depths_v842", n, (
         am["tThreshMLD"], am["dThreshMLD"], am["tGradMLD"], am["dGradMLD"], scratch, tracers,
@@ -788,7 +802,7 @@ def compute_mixed_layer_depths(*, pools: dict, config: dict, configs: dict) -> N
         cp.asarray(np.array(settings["flags"], np.int32)),
         cp.asarray(np.array([real(t) for t in settings["thresholds"]], real)), real(settings["reference_pressure"]),
         np.int32(settings["interp"]), np.int32(settings["index_fallback"]), np.int32(n), np.int32(nl),
-        np.int32(tracers.shape[-1]), np.int32(hit[1] - 1)))
+        np.int32(tracers.shape[-1]), np.int32(temperature)))
 
 
 #: stats_readme.txt as ocn_init_global_stats writes it
