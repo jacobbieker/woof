@@ -39,6 +39,8 @@ ALLOCATES = (
     ChemAllocation("fire_windgustpot", "2d", restart="rebuild"),
     ChemAllocation("fire_hpbl2d", "2d", restart="rebuild"),
     ChemAllocation("fire_type", "2d", dtype="int32", restart="rebuild"),
+    ChemAllocation("fire_dcycle", "2d", dtype="int32", restart="rebuild", output_name="FIRE_DCYCLE",
+                   description="Diurnal profile each fire used (woof.chem_geo_frp.CODES; 10+i geostationary source i)"),
     ChemAllocation("fire_ebu", "rows_3d"),
     ChemAllocation("fire_cache_hour", "rows_2d", dtype="int32"),
     ChemAllocation("fire_cache_ref", "rows_2d", dtype="int32"),
@@ -272,11 +274,54 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
                 "key": key, "hours": hours,
                 "mass": (mass_sum / seen).astype(cp.float32),
                 "frp": (frp_sum / seen).astype(cp.float32)}
+        cache.update(_diurnal_shapes(ctx, frames, cache))
     hour = valid.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     fire = ((getattr(source, "variables", None) or {}).get(field) or {}).get("fire") or {}
     factor = diurnal_factor(cp, ctx.met("xlong"), hour + timedelta(minutes=30),
                             fire.get("diurnal_peak_local_solar_hour"))
+    if cache["dcycle_table"].shape[0]:
+        # Fires with a geostationary profile take its value at this UTC hour
+        # of day; the rest keep the solar curve (woof.chem_geo_frp).
+        index = cache["dcycle_index"]
+        geo = cache["dcycle_table"][cp.maximum(index, 0), hour.hour]
+        factor = cp.where(index >= 0, geo, factor).astype(cp.float32)
     return cache["mass"] * factor, cache["frp"] * factor, hour
+
+
+def _diurnal_shapes(ctx, frames, cache):
+    """The trailing window's per-fire diurnal profiles (device index plane
+    and table) and FIRE_DCYCLE codes, under ``fire_diurnal_profile``:
+    ``solar`` (default) leaves every fire on :func:`diurnal_factor`;
+    ``geo_frp`` shapes each fire by the geostationary FRP of the same 24 h
+    (:mod:`woof.chem_geo_frp`), falling back to the solar curve per fire."""
+    import sys
+
+    import cupy as cp
+    import numpy as np
+
+    from woof import chem_geo_frp as geo
+    mode = getattr(getattr(ctx, "cfg", None), "fire_diurnal_profile", "solar")
+    fire = cp.asnumpy(cache["mass"]) > 0
+    profiles, refused = None, {}
+    if mode == "geo_frp" and cache["hours"] and fire.any():
+        from woof.chem_emission_frames import source_cache_dir
+        hours = geo.window_hours(cache["hours"][-1])
+        windows, refused = geo.load_windows(hours, cache=source_cache_dir("geo-frp"),
+                                            before=frames.reference_time)
+        lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
+        lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
+        grid = geo.ShapeGrid(float(geo.sources_table()["shape_cell_deg"]))
+        rows, cols = grid.index(lat[fire], lon[fire])
+        profiles = geo.build_profiles(windows, set(zip(rows.tolist(), cols.tolist())), refused=tuple(refused))
+    else:
+        lat = lon = np.zeros(fire.shape)
+    index, table, code = geo.model_planes(profiles, lat, lon, fire, mode=mode)
+    summary = geo.summarize(code)
+    if mode == "geo_frp":
+        print(f"fire diurnal profile: {summary}", file=sys.stderr, flush=True)
+    return {"dcycle_index": cp.asarray(index), "dcycle_table": cp.asarray(table),
+            "dcycle_code": cp.asarray(code), "dcycle_summary": summary,
+            "dcycle_refused": refused}
 
 
 def select_frames(mode, valid_time, available_hours):
@@ -565,6 +610,7 @@ def step(ctx, dt, ktau):
                 if getattr(ctx.state.chem,"fire_inputs_loaded",None)!=loaded:
                     ctx.diag["fire_input_mass"][...]=mass
                     ctx.diag["fire_input_frp"][...]=frp
+                    ctx.diag["fire_dcycle"][...]=ctx.state.chem.fire_trailing["dcycle_code"]
                     ctx.diag["fire_prev_hwp"].fill(0);ctx.diag["fire_prev_rain"].fill(0);ctx.diag["fire_end"].fill(0)
                     get_kernel("chem_fire","chem_fire_units")(block,threads,
                         (ctx.diag["fire_input_mass"],ctx.met("msftx"),ctx.met("msfty"),ctx.diag["fire_flux"],ctx.diag["fire_area"],
