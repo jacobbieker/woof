@@ -143,4 +143,4 @@ def device_sum(a):
         m = end - first
         joins(((m + _TPB - 1) // _TPB,), (_TPB,),
               (s, d_join, np.int64(first), np.int64(m), np.int64(root)))
-    return s[root]
+    return s[root].copy()     # (not a view keeping the node buffer alive)

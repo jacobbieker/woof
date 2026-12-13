@@ -732,8 +732,10 @@ def _f64_device_sum(np_name, a, axis, dtype) -> bool:
     if dtype is not None and np.dtype(dtype) != np.float64:
         return False
     if axis is not None:
-        axes = {int(x) % a.ndim for x in np.atleast_1d(axis)} if a.ndim else set()
-        if len(axes) != a.ndim:
+        given = [int(x) for x in np.atleast_1d(axis)]
+        # (an out-of-range or repeated axis goes to the host, where NumPy raises)
+        if any(not -a.ndim <= x < a.ndim for x in given) or len({x % a.ndim for x in given}) != len(given) \
+                or len(given) != a.ndim:
             return False
     return a.is_c_contiguous()
 

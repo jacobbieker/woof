@@ -144,6 +144,10 @@ def test_special_values_shapes_and_arguments(cp, monkeypatch):
     _same(cp.sum(cp.asarray(a)[::2]), np.sum(a[::2]))
     _same(cp.sum(cp.asarray(a[:MIN_DEVICE - 1])), np.sum(a[:MIN_DEVICE - 1]))
     assert len(calls) == device
+    for bad in (2, (0, 0), (0, 1, 1)):
+        with pytest.raises(Exception):
+            cp.sum(M, axis=bad)
+    assert len(calls) == device
 
 
 @needs_mlx
