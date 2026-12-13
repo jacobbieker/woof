@@ -7,6 +7,21 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Opt-in native macOS maths, `WOOF_MAC_NATIVE_LIBM=1` (`woof.core.mac_native_libm`). On a Mac, woof takes Apple's
+  libm on the host and Metal's own maths on the GPU instead of refusing or emulating glibc/CUDA words.
+  - Host: the hrrrv5/RRFS TEMPO tables are computed locally (3,785 words differ from glibc's) instead of refused,
+    and the WRF TEMPO init keeps Apple's libm fields. `WOOF_TEMPO_GLIBC_TABLES` wins when both are set.
+  - Metal: the translator's `native_routes` rewrites glibc binary32 emulations (`gfk_*`, `mynn_glibc_*`,
+    `glibc_*f`, Thompson-aerosol's, RRTMGP's and others) to `metal::precise::`, and binary64 libm calls take
+    the df64 libm in both numerics modes, plus `f64_native_bind.h` for cosh, sinh, asin, acos, log1pf and cbrtf.
+    tgamma, lgamma, erf and erfc stay vendored; binary64 `+ - * /` and sqrt keep their exact words.
+  - Exact mode refuses the opt-in by name. Run receipts carry a `mac_native_libm` block, and output files carry
+    `woof_mac_native_libm = "not exact: native macOS libm"`.
+  - With the opt-in off, a 15 min hrrrv5 forecast on Metal is word-identical to main (every history and diag
+    variable).
+  - With it on, the forecast runs on a stock Mac with no table opt-in. Its RMS against CUDA (theta 4.2e-3 K,
+    zonal wind 3.0e-3 m/s, qv 1.9e-6, 2 m temperature 4.2e-2 K) is that of the default Metal run (3.9e-3,
+    2.8e-3, 1.8e-6, 4.3e-2).
 - `woof var`: the radiance term has a device `grady`, so a device tier's CG products with radiances keep the TL,
   `grady` and AD on the GPU instead of copying the observation-space vector to the host and back each iteration
   (400,000 values: 13.8 ms to 0.13 ms per iteration on an A6000; no change on Metal's unified memory). Same

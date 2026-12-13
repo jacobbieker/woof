@@ -4,7 +4,12 @@
 // libm's (woof/backend/translate/vendor_libm64.cuh) words; the results differ from CUDA's in their last bits.
 // No default translation includes this file.
 static inline f64 cosh(f64 a) {
-  f64 e = exp(fabs(a));
+  f64 x = fabs(a);
+  if (x > f64(709)) {                                  // exp(x) overflows before cosh does: (exp(x/2)/2)*exp(x/2)
+    f64 h = exp(x * f64::bits(0x3FE0000000000000UL));
+    return (h * f64::bits(0x3FE0000000000000UL)) * h;
+  }
+  f64 e = exp(x);
   return (e + f64(1) / e) * f64::bits(0x3FE0000000000000UL);
 }
 static inline f64 sinh(f64 a) {
@@ -12,6 +17,9 @@ static inline f64 sinh(f64 a) {
   if (x < f64::bits(0x3FE0000000000000UL)) {          // |a| < 1/2: (m + m/(m+1))/2 keeps the small words
     f64 m = expm1(x);
     r = (m + m / (m + f64(1))) * f64::bits(0x3FE0000000000000UL);
+  } else if (x > f64(709)) {                           // as cosh: exp(x) overflows before sinh does
+    f64 h = exp(x * f64::bits(0x3FE0000000000000UL));
+    r = (h * f64::bits(0x3FE0000000000000UL)) * h;
   } else {
     f64 e = exp(x);
     r = (e - f64(1) / e) * f64::bits(0x3FE0000000000000UL);

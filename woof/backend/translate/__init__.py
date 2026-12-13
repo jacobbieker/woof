@@ -6554,6 +6554,8 @@ def native_routes(text: str, f64: str = "df64") -> str:
             if depth == 0:
                 break
             j += 1
+        if j >= len(text):                                          # no closing brace: leave the rest as it is
+            break
         call = "::" + ((op + "f") if kind == "float" else op)       # (inside a namespace: ad::exp hides it)
         out.append(text[at:m.end()])
         out.append(f" return {call}({', '.join(names)}); }}")

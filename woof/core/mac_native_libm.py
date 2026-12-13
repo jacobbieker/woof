@@ -94,11 +94,13 @@ def output_attributes(environ=None, platform: str | None = None) -> dict:
 
 def stamp_write_request(request: dict, environ=None, platform: str | None = None) -> dict:
     """A stream-bridge write request (woof.hex.restart_v842 / restart_rrfs) with :func:`output_attributes` added to
-    its ``global_attrs`` (and ``global_attribute_order``); the request itself when the opt-in is off."""
+    its ``global_attrs`` (and ``global_attribute_order``); the request itself when the opt-in is off or the request
+    writes no global attributes."""
     extra = output_attributes(environ, platform)
-    if not extra or request.get("operation") != "write" or not isinstance(request.get("global_attrs"), dict):
-        return request
-    stamped = {**request, "global_attrs": {**request["global_attrs"], **extra}}
+    attrs = request.get("global_attrs")
+    if not extra or request.get("operation") != "write" or not isinstance(attrs, dict) or not attrs:
+        return request                          # an empty dict: the stream writes no global attributes
+    stamped = {**request, "global_attrs": {**attrs, **extra}}
     order = request.get("global_attribute_order")
     if isinstance(order, list):
         stamped["global_attribute_order"] = order + [name for name in extra if name not in order]
