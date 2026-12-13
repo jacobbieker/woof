@@ -626,7 +626,7 @@ def final_divergence_shear_weak(*, mesh: dict, solver: dict, weak: dict, ridging
         np.int32(bool(use_column_package)), np.int32("weak_ridge_delta" in corrections), np.int32(ncs)))
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=None)
 def _ones(device: int, n: int):
     """A device nEdgesOnCell of ones (the variational per-point kernel's mask), once per size."""
     import cupy as cp
