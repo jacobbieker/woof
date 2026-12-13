@@ -4785,7 +4785,7 @@ Takes no options of its own.
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--scheme KEY=VALUE` | a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, ...); repeat for several |
 | `--thinning-km` | GSI thinning mesh (WRFDA thinning_mesh; default 60 km) |
-| `--tier {auto,reference,oracle,production}` | auto (default): oracle on a CUDA device, otherwise reference (4D-Var, Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with WRFDA's serial dot product (the reference's words); production: GPU binary32 |
+| `--tier {auto,reference,oracle,production}` | auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with WRFDA's serial dot product (the reference's words); production: GPU binary32 |
 | `--time-step` | WRF time_step in seconds (default: the first guess's DT) |
 | `--time-window-max` | WRFDA time_window_max (default: the last --fgat-first-guess's time) |
 | `--time-window-min` | WRFDA time_window_min, YYYY-MM-DD_hh:mm:ss (default: --first-guess's time); 4D-Var's analysis is at the window's start |

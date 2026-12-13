@@ -52,10 +52,9 @@ def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None) 
 
     ``auto`` is the ``oracle`` tier (binary64 with WRFDA's serial dot product,
     the reference tier's words on CUDA and Metal; ``tests/test_var_tier_auto.py``)
-    where a CUDA device is present, and the ``reference`` tier otherwise:
+    on a CUDA device or on Metal, and the ``reference`` tier otherwise:
 
     - 4D-Var (its observation term has no device tier yet);
-    - Metal, where the oracle tier's soft binary64 is slower than NumPy;
     - no CUDA device, or the host backend.
 
     An explicit tier is returned as given, with no reason.
@@ -72,7 +71,7 @@ def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None) 
         except BackendUnavailable as exc:
             return "reference", f"no device backend ({exc})"
     if backend == "mlx":
-        return "reference", "Metal's oracle tier (soft binary64) is slower than the host reference"
+        return "oracle", "Metal (the oracle tier gives the reference tier's words)"
     if backend != "cuda":
         return "reference", f"backend {backend} has no device tier"
     try:
@@ -103,7 +102,7 @@ def register_cli(subparsers):
     p.add_argument("--out", type=Path, default=None,
                    help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
     p.add_argument("--tier", choices=TIER_CHOICES, default="auto",
-                   help="auto (default): oracle on a CUDA device, otherwise reference (4D-Var, Metal, no "
+                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, no "
                         "device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
                         "WRFDA's serial dot product (the reference's words); production: GPU binary32")
     p.add_argument("--ntmax", type=_ntmax, default=50,
