@@ -5915,7 +5915,7 @@
    },
    {
     "file": "woof/backend/facade/_f64sum.py",
-    "sha256": "905bf0050f4be91e6cb00d3d8b412fa10ee4089d61c7226e4c4cf823dc10e653"
+    "sha256": "a2ade2fe85303aead96a495c50c413bb4c5b292e19e2492bc926e55796116b7c"
    },
    {
     "file": "woof/backend/facade/_ops.py",
@@ -7057,7 +7057,7 @@
    },
    {
     "file": "woof/backend/facade/_f64sum.py",
-    "sha256": "0c05857f61af74105e5c9a1b2fc5f55f92bf9079d41579531579bef41d5db1c9"
+    "sha256": "ca73426b84687d8afdcf7e9b054f5d795ace5208bd011da384e62e9fde9b81ab"
    },
    {
     "file": "woof/backend/host/loader.py",
