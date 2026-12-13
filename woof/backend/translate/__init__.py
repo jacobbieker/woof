@@ -5769,16 +5769,23 @@ class _Rewriter:
 
 
 def prelude(*, contract: bool, retain_subnormals: bool = False, ieee_helpers: bool = False,
-            f64: str = "soft") -> str:
+            f64: str = "soft", native: bool = False) -> str:
     """``retain_subnormals``: the unit is --ftz=false (float is f32s);
     ``ieee_helpers``: it uses the subnormal-keeping ops of non-.ftz PTX,
     which f32s.h also defines, in a unit that otherwise flushes;
     ``f64``: ``soft`` (strict: f64_soft.h, with f64_df64.h's exact division
-    and square root) or ``df64`` (fast numerics, :func:`_df64_prelude`)."""
+    and square root) or ``df64`` (fast numerics, :func:`_df64_prelude`);
+    ``native`` (``df64`` only; the opt-in WOOF_MAC_NATIVE_LIBM=1): also
+    f64_native_bind.h, the binary64 functions the df64 libm lacks."""
     soft = (METAL_DIR / "f64_soft.h").read_text()
+    if f64 == "df64" and native:
+        return (_df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=ieee_helpers)
+                + "\n" + NATIVE_BIND.read_text())
     if f64 == "df64":
         return _df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals,
                              ieee_helpers=ieee_helpers)
+    if native:
+        raise ValueError("the native libm prelude is df64's")
     if f64 != "soft":
         raise ValueError(f"f64 must be soft or df64, not {f64!r}")
     # strict: soft-float, but division and square root from f64_df64.h's
@@ -5826,9 +5833,17 @@ CR_CBRT = HERE.parents[1] / "core" / "kernels" / "cr_cbrt_flt64.cuh"
 DF64_NATIVE = ("exp", "expm1", "log", "log2", "log10", "log1p", "pow", "sin", "cos", "tan",
                "atan", "atan2", "tanh", "hypot")
 _VENDOR_CALL_DF64 = re.compile(r"\b(cosh|sinh|tgammaf?|lgamma|log1pf|cbrtf|erfc?|acos|asin)\s*\(")
+#: the opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1): f64_native_bind.h
+#: defines these on top of the df64 libm, so the vendored libm keeps only
+#: tgamma, lgamma, erf, erfc and tgammaf
+NATIVE_BIND = METAL_DIR / "f64_native_bind.h"
+NATIVE_BOUND = ("cosh", "sinh", "acos", "asin", "log1pf", "cbrtf")
+#: the first line of a native translation's preprocessed text (translate())
+NATIVE_MARK = "// woof: WOOF_MAC_NATIVE_LIBM=1 (native macOS maths; not CUDA's words)\n"
+_VENDOR_CALL_NATIVE = re.compile(r"\b(tgammaf?|lgamma|erfc?)\s*\(")
 
 
-def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
+def compose(source: str, expanded: str | None = None, f64: str = "soft", native: bool = False) -> str:
     """Prepend the binary64 libm (vendor_libm64.cuh, with f64cr.cuh) to a
     unit that calls one of CUDA's binary64 libm names, in its own text or
     (``expanded``, the preprocessed unit) in a header it includes.
@@ -5837,9 +5852,15 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
     itself, so only a unit calling one of the rest (cosh, sinh, acos, asin,
     tgamma, lgamma, erf, erfc and the binary32 log1pf, cbrtf, tgammaf) gets
     the vendored text,
-    without its wrappers for the native names."""
+    without its wrappers for the native names.
+
+    ``native`` (``df64`` only; WOOF_MAC_NATIVE_LIBM=1): f64_native_bind.h
+    defines :data:`NATIVE_BOUND` too, so only a unit calling tgamma,
+    lgamma, erf, erfc or tgammaf gets the vendored text."""
     if f64 == "df64":
-        return _compose_df64(source, expanded)
+        return _compose_df64(source, expanded, native=native)
+    if native:
+        raise ValueError("the native libm composes with df64")
     if not _VENDOR_CALL.search(source) and not (expanded and _VENDOR_CALL.search(expanded)):
         return source
     f64cr = F64CR.read_text(encoding="utf-8")
@@ -5880,9 +5901,11 @@ def cuda_libm64_prelude() -> str:
             + "\n" + "\n".join(vendor) + "\n")
 
 
-def _compose_df64(source: str, expanded: str | None) -> str:
-    if not _VENDOR_CALL_DF64.search(source) and not (expanded and _VENDOR_CALL_DF64.search(expanded)):
+def _compose_df64(source: str, expanded: str | None, native: bool = False) -> str:
+    calls = _VENDOR_CALL_NATIVE if native else _VENDOR_CALL_DF64
+    if not calls.search(source) and not (expanded and calls.search(expanded)):
         return source
+    dropped = DF64_NATIVE + (NATIVE_BOUND if native else ())
     f64cr = F64CR.read_text(encoding="utf-8")
     hook = "#define WCR_PLATFORM_SIN(x) sin(x)"
     if hook not in f64cr:
@@ -5892,7 +5915,7 @@ def _compose_df64(source: str, expanded: str | None) -> str:
     wrapper = re.compile(r"^__device__ __forceinline__ (?:double|float) (\w+)\(")
     for line in VENDOR_LIBM64.read_text(encoding="utf-8").splitlines():
         m = wrapper.match(line)
-        if m and m.group(1) in DF64_NATIVE:
+        if m and m.group(1) in dropped:
             continue
         kept += bool(m and m.group(1) in ("tgamma", "lgamma", "erf", "erfc"))
         vendor.append(line)
@@ -6459,6 +6482,88 @@ def gfk_fast(text: str, enabled: bool | None = None) -> str:
     return text
 
 
+#: The opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1,
+#: woof.core.mac_native_libm): kernel headers that reproduce glibc's (or
+#: CORE-MATH's) words in software, by function, and the libm operation
+#: each computes.  :func:`native_routes` gives every definition of one of
+#: these names whose return and parameter types all agree the body
+#: ``return <op>(args);`` -- binary32 through the prelude's ``<op>f``
+#: (Metal's precise:: maths), binary64 through the df64 libm.
+NATIVE_ROUTES = {
+    "exp": ("gfk_exp", "gfk_exp_fma", "mynn_glibc_expf", "msf_expf", "rrtmgp_expf", "thompson_aa_expf",
+            "thompson_aa_exp", "hailcast_glibc_exp", "rcon_exp", "udm_exp", "glibc_exp"),
+    "log": ("gfk_log", "mynn_glibc_logf", "msf_logf", "rrtmgp_logf", "thompson_aa_logf", "thompson_aa_log",
+            "hailcast_glibc_log", "rcon_log", "udm_log", "glibc_log"),
+    "pow": ("gfk_pow", "gfk_pow_fma", "mynn_glibc_powf", "msf_powf", "thompson_aa_powf", "thompson_aa_pow",
+            "rcon_pow", "udm_pow", "glibc_pow"),
+    "log10": ("gfk_log10", "thompson_aa_log10f", "thompson_aa_log10", "hailcast_glibc_log10", "rcon_log10",
+              "udm_log10"),
+    "sin": ("glibc_sinf", "hailcast_glibc_sin"),
+    "cos": ("glibc_cosf", "uw_cos"),
+    "tan": ("glibc_tanf",),
+    "asin": ("glibc_asinf",),
+    "acos": ("glibc_acosf", "uw_acos"),
+    "atan": ("glibc_atanf", "mynn_glibc_atanf", "msf_atanf", "sfc_classic_atanf"),
+    "atan2": ("thompson_aa_atan2",),
+    "hypot": ("thompson_aa_hypot",),
+    "log1p": ("thompson_aa_log1p",),
+    "tanh": ("sfire_tanhf", "km5_tanh", "gfk_tanh", "cr_tanh"),
+    "sinh": ("gfk_sinh",),
+    "expm1": ("gfk_expm1",),
+}
+_NATIVE_OP = {name: op for op, names in NATIVE_ROUTES.items() for name in names}
+_NATIVE_HEAD = re.compile(
+    r"(?m)^[ \t]*((?:(?:static|inline|__(?:inline|device|host|forceinline|noinline)__|constexpr)\b|"
+    r"__attribute__\(\([^()]*(?:\([^()]*\)[^()]*)*\)\))[ \t]*)*"
+    r"(float|double|real)\s+(%s)\s*\(([^()]*)\)\s*\{" % "|".join(sorted(_NATIVE_OP, key=len, reverse=True)))
+
+
+def native_routes(text: str, f64: str = "df64") -> str:
+    """WOOF_MAC_NATIVE_LIBM=1: every definition in preprocessed ``text`` of
+    a :data:`NATIVE_ROUTES` function, whose return type and every
+    parameter's are the same binary32 (or binary64, under ``f64="df64"``)
+    type, keeps its signature and returns the libm operation instead:
+    ``float glibc_sinf(float x)`` becomes ``{ return ::sinf(x); }``.  Its
+    helpers stay, unused.  ``real`` is resolved from the unit's typedef; a
+    unit that defines it more than one way, an overload taking other
+    types, and binary64 under soft-float are left as they are."""
+    if not any(name in text for name in _NATIVE_OP):
+        return text
+    reals = {a or b for a, b in _REAL_TYPE.findall(text)}
+    real = reals.pop() if len(reals) == 1 else None
+    out, at = [], 0
+    for m in _NATIVE_HEAD.finditer(text):
+        if m.start() < at:
+            continue
+        kind = real if m.group(2) == "real" else m.group(2)
+        params = [p.strip() for p in m.group(4).split(",")]
+        names, ok = [], kind in ("float", "double") and (kind == "float" or f64 == "df64")
+        for p in params:
+            words = p.replace("const ", "").split()
+            ptype = real if words[:1] == ["real"] else (words[0] if words else None)
+            if len(words) != 2 or ptype != kind or not re.fullmatch(r"[A-Za-z_]\w*", words[1]):
+                ok = False
+                break
+            names.append(words[1])
+        op = _NATIVE_OP[m.group(3)]
+        if not ok or len(names) != (2 if op in ("pow", "atan2", "hypot") else 1):
+            continue
+        depth, j = 0, m.end() - 1
+        while j < len(text):
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        if j >= len(text):                                          # no closing brace: leave the rest as it is
+            break
+        call = "::" + ((op + "f") if kind == "float" else op)       # (inside a namespace: ad::exp hides it)
+        out.append(text[at:m.end()])
+        out.append(f" return {call}({', '.join(names)}); }}")
+        at = j + 1
+    out.append(text[at:])
+    return "".join(out)
+
+
 def _with_gfk_fast(head: str, contract: bool) -> str:
     """The prelude followed by gfk_fast.h, which always compiles uncontracted
     (its float-pair sums are error-free only unfused); a contracting unit
@@ -6469,7 +6574,8 @@ def _with_gfk_fast(head: str, contract: bool) -> str:
 
 def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
               retain_subnormals: bool = False, defines=(), include_dirs=(),
-              f64: str = "soft", gfk: bool | None = None, name_expressions=()) -> TranslatedUnit:
+              f64: str = "soft", gfk: bool | None = None, name_expressions=(),
+              native: bool = False) -> TranslatedUnit:
     """CUDA unit text -> :class:`TranslatedUnit` (MSL plus kernel signatures).
 
     ``retain_subnormals``: the unit's ``float`` is ``f32s`` (gradual
@@ -6484,11 +6590,18 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     ``WOOF_METAL_GFK_FAST``.
     ``name_expressions``: CuPy's RawModule name expressions; a template
     kernel's are instantiated (``TranslatedUnit.aliases``).
+    ``native``: the opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1;
+    ``f64`` must be ``df64``): :func:`native_routes` in place of
+    :func:`gfk_fast`, and f64_native_bind.h in place of most of the
+    vendored libm.  Not CUDA's words.
     """
+    if native and f64 != "df64":
+        raise ValueError("the native libm translation needs f64='df64'")
     text = preprocess(source, defines, include_dirs)
-    if compose(source, text, f64) is not source:
-        text = preprocess(compose(source, text, f64), defines, include_dirs)
-    text = gfk_fast(text, gfk)
+    if compose(source, text, f64, native) is not source:
+        text = preprocess(compose(source, text, f64, native), defines, include_dirs)
+    # the native translation's text opens with NATIVE_MARK: its own cache key, and its prelude
+    text = NATIVE_MARK + native_routes(text, f64) if native else gfk_fast(text, gfk)
     name_expressions = tuple(str(e) for e in name_expressions)
     cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64,
                                        name_expressions)
@@ -6503,6 +6616,7 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
 
 def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool,
                             retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:
+    native = text.startswith(NATIVE_MARK)
     text = rewrite_ptx_asm(text, unit)
     if retain_subnormals:
         text = explicit_float_to_integral(text)
@@ -6513,11 +6627,14 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     # what every such unit's prelude defines: f32s.h's overloads come with the IEEE helpers
     # only where the translation turns out to use them
     have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))
+    if native:
+        for name, types in provided(NATIVE_BIND.read_text()).items():
+            have.setdefault(name, set()).update(types)
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
                        macros=_integer_macros(source, defines), provided_builtins=have,
                        name_expressions=name_expressions).run()
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
-                   ieee_helpers="__woof_ieee_" in result.msl, f64=f64)
+                   ieee_helpers="__woof_ieee_" in result.msl, f64=f64, native=native)
     if "__woof_gfk_" in result.msl:
         head = _with_gfk_fast(head, contract)
     result.msl = head + "\n// ---- translated unit: " + unit + "\n" + result.msl
