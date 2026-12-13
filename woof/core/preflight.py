@@ -8755,8 +8755,13 @@ def scratch_slot_registry(cfg: RunConfig, *,
     if mixing_package:
         # The multi-row scalar flux launch (dycore.launch_wrf_smag2d_hd_multi)
         # holds one H1/H2 face pair per row of a chunk: diff6_x/y and these.
-        from woof.core.dycore import SMAG_MULTI_ROWS
-        for extra in range(1, SMAG_MULTI_ROWS):
+        # WOOF_SMAG_MULTI=0 never takes that launch, so only the stored TKE
+        # faces (WOOF_TKE_FACES, pair 1) still borrow one of these pairs.
+        from woof.core import dycore as _dycore
+        for extra in range(1, _dycore.SMAG_MULTI_ROWS):
+            if not (_dycore.SMAG_MULTI_ENABLED
+                    or (extra == 1 and _dycore._tke_faces_enabled())):
+                continue
             slots[f"smag_fx_{extra}"] = xs
             slots[f"smag_fy_{extra}"] = ys
         # The u/v stress divergences read the stress coefficients stored
