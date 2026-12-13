@@ -29,6 +29,13 @@ Groups and cases (``GROUPS``):
     5 minutes but not on startup, the budgets off;
   - ``channel_budgets``: as ``channel`` with the active-tracer budgets on
     (their fields are read).
+- ``mixed_layer_depths``: ``mixedLayerDepths`` (no text files).
+  - ``channel``: the default thresholds, linear interpolation;
+  - ``channel_sensitive``: thresholds small enough that the columns find
+    their mixed layer;
+  - ``varres_quadratic``: quadratic interpolation, small thresholds,
+    computed on startup and every 10 minutes, not written on startup;
+  - ``channel_cubic``: cubic interpolation, small thresholds.
 
 Run on pb inside the ``mesh`` environment, with the native builds made by
 ``build.sh`` (the stream fixture's ``make_fixture.py`` sits beside this file):
@@ -69,6 +76,8 @@ _SURFACE_STREAM = ("surfaceAreaWeightedAveragesOutput", "surfaceAreaWeightedAver
                    ('<var_struct name="surfaceAreaWeightedAveragesAM"/>', '<var name="xtime"/>'))
 _LAYER_STREAM = ("layerVolumeWeightedAverageOutput", "layerVolumeWeightedAverage.nc",
                  ('<var_struct name="layerVolumeWeightedAverageAM"/>', '<var name="xtime"/>'))
+_MLD_STREAM = ("mixedLayerDepthsOutput", "mixedLayerDepths.nc",
+               ('<var_struct name="mixedLayerDepthsAM"/>', '<var name="xtime"/>'))
 
 
 def _member(name: str, compute_interval: str = "output_interval", on_startup: bool = True,
@@ -82,6 +91,21 @@ def _member(name: str, compute_interval: str = "output_interval", on_startup: bo
 def _weighted(compute_interval: str = "output_interval", write_on_startup: bool = True) -> dict:
     return {**_member("surfaceAreaWeightedAverages", compute_interval, write_on_startup=write_on_startup),
             **_member("layerVolumeWeightedAverage", compute_interval, write_on_startup=write_on_startup)}
+
+
+def _mld(interp: int = 1, sensitive: bool = False, compute_interval: str = "output_interval",
+         write_on_startup: bool = True) -> dict:
+    """mixedLayerDepths; ``sensitive``: thresholds small enough that most
+    columns find their mixed layer (the defaults leave the channel's to the
+    fallbacks)."""
+    settings = {**_member("mixedLayerDepths", compute_interval, write_on_startup=write_on_startup),
+                "config_AM_mixedLayerDepths_interp_method": str(interp)}
+    if sensitive:
+        settings.update({"config_AM_mixedLayerDepths_crit_temp_threshold": "1.0e-6",
+                         "config_AM_mixedLayerDepths_crit_dens_threshold": "1.0e-7",
+                         "config_AM_mixedLayerDepths_temp_gradient_threshold": "1.0e-12",
+                         "config_AM_mixedLayerDepths_den_gradient_threshold": "1.0e-13"})
+    return settings
 
 
 #: group -> case -> (mesh, namelist settings, AM streams)
@@ -100,6 +124,12 @@ GROUPS = {
                               "config_compute_active_tracer_budgets": ".false."}, (_SURFACE_STREAM, _LAYER_STREAM)),
         "channel_budgets": ("channel", {**_weighted(), "config_compute_active_tracer_budgets": ".true."},
                             (_SURFACE_STREAM, _LAYER_STREAM)),
+    },
+    "mixed_layer_depths": {
+        "channel": ("channel", _mld(), (_MLD_STREAM,)),
+        "channel_sensitive": ("channel", _mld(sensitive=True), (_MLD_STREAM,)),
+        "varres_quadratic": ("varres", _mld(2, True, "00:10:00", write_on_startup=False), (_MLD_STREAM,)),
+        "channel_cubic": ("channel", _mld(3, True), (_MLD_STREAM,)),
     },
 }
 

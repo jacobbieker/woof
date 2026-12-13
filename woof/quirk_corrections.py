@@ -232,6 +232,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_surface_velocity_edges", "mpas_ocean", "v842", "all", "every diagnostic solve",
         "normalVelocitySurfaceLayer is copied from the top level on every edge, not on the first nCells local "
         "edges only (v8.4.2 reassigns nEdges from nCellsArray above the copy)"),
+    QuirkCorrection(
+        "woof_mld_density_gradient_fallback", "mpas_ocean", "v842", "gradient",
+        "config_AM_mixedLayerDepths_Dgradient",
+        "mixedLayerDepths' density-gradient MLD of a column where the gradient never reaches the threshold is zTop at "
+        "the largest smoothed gradient (as the temperature path), not v8.4.2's maxloc of the level-index column "
+        "(always the deepest filled level)"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

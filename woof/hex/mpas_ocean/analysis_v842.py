@@ -74,19 +74,22 @@ SOURCE_FILES = (
     "src/core_ocean/analysis_members/mpas_ocn_global_stats.F:75-1575",
     "src/core_ocean/analysis_members/mpas_ocn_surface_area_weighted_averages.F:124-547",
     "src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F:131-586",
+    "src/core_ocean/analysis_members/mpas_ocn_mixed_layer_depths.F:124-559",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:509-613",
 )
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the analysis members the port runs (their Registry names)
-PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage")
+PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage", "mixedLayerDepths")
 #: each ported member's Registry var_struct
 STRUCTS = {"globalStats": "globalStatsAM", "surfaceAreaWeightedAverages": "surfaceAreaWeightedAveragesAM",
-           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM"}
+           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM", "mixedLayerDepths": "mixedLayerDepthsAM"}
 LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
 LAND_ICE_AREA_VALUES = ("v842", "zero")
 VOLUME_MAX_KEY = "woof_layer_volume_max"
 VOLUME_MAX_VALUES = ("v842", "max")
+MLD_FALLBACK_KEY = "woof_mld_density_gradient_fallback"
+MLD_FALLBACK_VALUES = ("v842", "gradient")
 
 
 def module_source(precision: str = "r4") -> str:
@@ -218,7 +221,8 @@ class Analysis:
                 self.alarms[member] = ("clock", every, reference)
             struct = STRUCTS[member]
             if struct not in pools:
-                pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]))
+                pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]),
+                                             int(pools["mesh"]["nCells"]))
             if member == "globalStats":
                 check_global_stats(pools, configs)
             elif member == "surfaceAreaWeightedAverages":
@@ -226,6 +230,8 @@ class Analysis:
             elif member == "layerVolumeWeightedAverage":
                 _layer_rows(pools, configs)
                 layer_volume_max_of_maxes(configs)
+            elif member == "mixedLayerDepths":
+                _mld_settings(config, configs)
         if "globalStats" in self.members and config[_key("globalStats", "text_file")]:
             self._text_dir().mkdir(parents=True, exist_ok=True)
             (self._text_dir() / "stats_readme.txt").write_text(_README, encoding="utf-8")
@@ -245,6 +251,8 @@ class Analysis:
             compute_surface_area_weighted_averages(pools=self.pools, configs=self.configs)
         elif member == "layerVolumeWeightedAverage":
             compute_layer_volume_weighted_averages(pools=self.pools, configs=self.configs)
+        elif member == "mixedLayerDepths":
+            compute_mixed_layer_depths(pools=self.pools, config=self.config, configs=self.configs)
         elif member == "globalStats":
             compute_global_stats(pools=self.pools, configs=self.configs, dt=self.clock.step)
             if self.config[_key(member, "text_file")]:
@@ -337,10 +345,10 @@ def _record(values) -> str:
     return "".join(es(v) for v in values)
 
 
-def _member_pool(struct: str, precision: str, n_levels: int) -> dict:
+def _member_pool(struct: str, precision: str, n_levels: int, n_cells: int | None = None) -> dict:
     """A member's Registry var_struct as MPAS allocates it: every real field
     zero, C order (the Fortran dimensions reversed, without Time; a var_array's
-    constituents last)."""
+    constituents last; nCells with the missing-neighbour element)."""
     import cupy as cp
     real = PRECISIONS[precision]
     fixed = {d["name"]: d.get("definition") for d in sio.registry()["dims"]}
@@ -351,7 +359,10 @@ def _member_pool(struct: str, precision: str, n_levels: int) -> dict:
         dims = entry["dims"].split()
         if dims[-1:] != ["Time"] or entry["type"] != "real":
             raise ValueError(f"{struct}/{name}: only real fields with a Time dimension are allocated here")
-        shape = tuple(n_levels if d == "nVertLevels" else int(fixed[d]) for d in reversed(dims[:-1]))
+        if "nCells" in dims and n_cells is None:
+            raise ValueError(f"{struct}/{name}: nCells needed")
+        shape = tuple(n_levels if d == "nVertLevels" else n_cells + 1 if d == "nCells" else int(fixed[d])
+                      for d in reversed(dims[:-1]))
         if "constituents" in entry:
             shape += (len(entry["constituents"]),)
         pool[name] = cp.zeros(shape, real)
@@ -705,6 +716,64 @@ def compute_layer_volume_weighted_averages(*, pools: dict, configs: dict) -> Non
         am["maxValueWithinOceanLayerRegion"], am["avgValueWithinOceanVolumeRegion"],
         am["minValueWithinOceanVolumeRegion"], am["maxValueWithinOceanVolumeRegion"], sums, lows, highs,
         np.int32(7), np.int32(nl), np.int32(n_fields), np.int32(layer_volume_max_of_maxes(configs))))
+
+
+# ---------------------------------------------------------------- mixedLayerDepths
+
+
+def mld_density_index_fallback(configs: dict) -> bool:
+    """``woof_mld_density_gradient_fallback``: 'gradient' (correct mode) takes
+    a column with no density-gradient MLD at zTop of its largest smoothed
+    gradient, as the temperature path does; 'v842' (exact mode) at maxloc of
+    the level-index column, the deepest level filled (maxLevelCell - 1)."""
+    value = quirk_corrections.option(configs, MLD_FALLBACK_KEY)
+    if value not in MLD_FALLBACK_VALUES:
+        _refuse(MLD_FALLBACK_KEY, value, "a column with no density-gradient mixed layer depth falls back to v8.4.2's "
+                "deepest filled level or to the largest gradient", f"{MLD_FALLBACK_KEY} = 'v842' | 'gradient'")
+    return value == "v842"
+
+
+def _mld_settings(config: dict, configs: dict) -> dict:
+    """The member's namelist settings, refused where v8.4.2 is undefined."""
+    key = _key("mixedLayerDepths", "interp_method")
+    interp = config[key]
+    if interp not in (1, 2, 3):
+        _refuse(key, interp, "v8.4.2 leaves its interpolation flag unset (an undefined read) for other values",
+                f"{key} = 1 (linear) | 2 (quadratic) | 3 (cubic)")
+    flags = [bool(config[_key("mixedLayerDepths", n)]) for n in ("Tthreshold", "Dthreshold", "Tgradient",
+                                                                  "Dgradient")]
+    thresholds = [config[_key("mixedLayerDepths", n)] for n in ("crit_temp_threshold", "crit_dens_threshold",
+                                                                "temp_gradient_threshold", "den_gradient_threshold")]
+    return {"interp": int(interp), "flags": flags, "thresholds": thresholds,
+            "reference_pressure": config[_key("mixedLayerDepths", "reference_pressure")],
+            "index_fallback": mld_density_index_fallback(configs)}
+
+
+def compute_mixed_layer_depths(*, pools: dict, config: dict, configs: dict) -> None:
+    """``ocn_compute_mixed_layer_depths`` for one block (nCellsSolve = nCells),
+    in place on ``pools['mixedLayerDepthsAM']``."""
+    import cupy as cp
+    settings = _mld_settings(config, configs)
+    am, d, m = pools["mixedLayerDepthsAM"], pools["diagnostics"], pools["mesh"]
+    tracers = pools["tracers"]["activeTracers"]
+    precision = _precision_of(tracers)
+    real = PRECISIONS[precision]
+    n, nl = int(m["nCells"]), int(m["nVertLevels"])
+    hit = sio._locate("temperature", pools)
+    if hit is None or hit[0] is not tracers:
+        _refuse("config_AM_mixedLayerDepths_enable", True, "v8.4.2 reads the temperature of activeTracers, "
+                "which this configuration does not allocate", "the member disabled")
+    for name in ("potentialDensity", "pressure", "zMid", "zTop"):
+        if tuple(d[name].shape) != (n + 1, nl):
+            raise ValueError(f"diagnostics/{name}: shape {tuple(d[name].shape)}, expected {(n + 1, nl)}")
+    scratch = cp.zeros((n, nl), real)
+    _launch(precision, "ocn_am_mixed_layer_depths_v842", n, (
+        am["tThreshMLD"], am["dThreshMLD"], am["tGradMLD"], am["dGradMLD"], scratch, tracers,
+        d["potentialDensity"], d["pressure"], d["zMid"], d["zTop"], m["maxLevelCell"],
+        cp.asarray(np.array(settings["flags"], np.int32)),
+        cp.asarray(np.array([real(t) for t in settings["thresholds"]], real)), real(settings["reference_pressure"]),
+        np.int32(settings["interp"]), np.int32(settings["index_fallback"]), np.int32(n), np.int32(nl),
+        np.int32(tracers.shape[-1]), np.int32(hit[1] - 1)))
 
 
 #: stats_readme.txt as ocn_init_global_stats writes it
