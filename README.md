@@ -466,10 +466,16 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   recipe but for its region), and `woof rda coverage --area ...` reports
   which engine, backgrounds, geostationary imagers and lightning sensors
   serve the area before a run. A cycle outside CONUS with no
-  observation at all is refused by name. On this tree an area across
-  the 180th meridian, poleward of 68 degrees or global is refused by
-  name (the regional engine places observations with a planar
-  longitude/latitude tree; the global 4D-Var is its own driver). The 4dvar engine
+  observation at all is refused by name. An area across the 180th
+  meridian, over every longitude (a polar cap) or poleward of 68
+  degrees takes the spherical any-area recipe
+  `4dvar_area_spherical_ifs_2026-12-13.yaml` by itself: its
+  `observations.locator: spherical` places observations on the unit
+  sphere with upstream's distance gates read as great-circle degrees,
+  and `observations.qc_limits` lets the surface temperature check reach
+  a polar winter (180 K; upstream's 230 K stays the default). Every
+  other area keeps upstream's planar locator, word for word; a global
+  area is refused by name (the global 4D-Var is its own driver). The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and

@@ -122,8 +122,9 @@ def test_cli_area_takes_the_area_recipe(tmp_path, capsys):
         assert seen["background"] == "gfs" and seen["config_path"] == AREA_RECIPE.resolve()
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--center=52,5"]) == 3
     assert "--area replaces" in capsys.readouterr().err
-    assert cli.main([*_run_args(tmp_path), "--area", "box:170,-170,-10,10"]) == 3
-    assert "180th meridian" in capsys.readouterr().err
+    # item A2: an area across the 180th meridian takes the spherical any-area recipe (tests/test_locator.py)
+    assert cli.main([*_run_args(tmp_path), "--area", "global"]) == 3
+    assert "global 4D-Var" in capsys.readouterr().err
     # upstream's CONUS recipe with an area outside CONUS keeps upstream's refusal
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--background", "rrfs"]) == 3
     assert "outside region conus" in capsys.readouterr().err
@@ -167,7 +168,9 @@ def test_coverage_report():
     assert _status(nairobi, "MTG LI lightning") == "available"
     assert _status(nairobi, "GOES-West ABI water vapour") == "not seen"
     arctic = coverage.report(rda_area.parse("cap:N,80"))
-    assert not arctic["engines"]["4dvar"]["runs"] and len(arctic["missing"]) == 2
+    assert arctic["engines"]["4dvar"]["runs"] and len(arctic["missing"]) == 2  # item A2: the spherical recipe
+    assert arctic["engines"]["4dvar"]["recipe"] == FORK_RECIPES[("4dvar", "area_spherical")]
+    assert tokyo["engines"]["4dvar"]["recipe"] == FORK_RECIPES[("4dvar", "area")]
     alabama = coverage.report(rda_area.parse("box:-88,-85,32,35"))
     assert alabama["engines"]["fast"]["runs"] and alabama["engines"]["fast"]["radars"]
     assert coverage.satellite_zenith_deg(0.0, 0.0, 0.0) == pytest.approx(0.0)
@@ -175,7 +178,8 @@ def test_coverage_report():
     assert cli.main(["coverage", "--area", "box:35,38,-3,0", "--json"]) == 0
     assert cli.main(["coverage", "--area", "box:35,38,-3,0", "--start", "soon"]) == 3
     ring = coverage.report(rda_area.parse("box:-180,180,-10,10"))
-    assert not ring["engines"]["4dvar"]["runs"] and not ring["engines"]["fast"]["runs"]
+    assert ring["engines"]["4dvar"]["runs"] and not ring["engines"]["fast"]["runs"]
+    assert not coverage.report(rda_area.parse("global"))["engines"]["4dvar"]["runs"]
     # the edge midpoints are probed: IODC's nearest point of this box is the middle of its south edge
     iodc = next(r for r in coverage.report(rda_area.parse("box:30,60,10,30"))["satellite"]
                 if r["sensor"].startswith("Meteosat IODC"))

@@ -189,13 +189,16 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
 
 #: The ``region`` value of a recipe whose region is the command line's ``--area`` (woof_rda.area).
 AREA_REGION = "area"
+#: The configs.FORK_RECIPES key of the any-area recipe with the spherical observation locator (woof_rda.locator).
+AREA_SPHERICAL_RECIPE = "area_spherical"
 
 
-def from_area(area: Area) -> RegionProfile:
+def from_area(area: Area, locator: str = "planar") -> RegionProfile:
     """The profile of a recipe with ``region: area``: the area itself, no radar, the 4dvar engine only.
 
-    Refused by name for an area the regional engine cannot run on this tree (:meth:`Area.regional_refusal`)."""
-    why = area.regional_refusal()
+    Refused by name for an area the regional engine cannot run with the recipe's observation locator
+    (:meth:`Area.regional_refusal`, :mod:`woof_rda.locator`)."""
+    why = area.regional_refusal(locator)
     if why:
         raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}): {why}")
     return RegionProfile(
@@ -224,7 +227,9 @@ def resolve(cfg: Optional[Mapping[str, Any]], engine: str, area: Optional[Area] 
         if area is None:
             raise RefusedInputError("RECIPE NEEDS AN AREA: its region is the command line's; pass --area "
                                     "(box:W,E,S,N, circle:LAT,LON,RADIUS_KM, cap:N|S,LAT or global)")
-        profile = from_area(area)
+        from .locator import locator
+
+        profile = from_area(area, locator((cfg or {}).get("observations") or {}))
     elif isinstance(value, Mapping):
         profile = from_mapping(value)
     elif isinstance(value, str) and value in BUILTIN:

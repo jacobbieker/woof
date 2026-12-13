@@ -43,6 +43,7 @@ import yaml
 
 from woof_rda import backgrounds as rda_backgrounds
 from woof_rda import levels as rda_levels
+from woof_rda import locator as rda_locator
 from woof_rda import physics_mode as rda_physics_mode
 from woof_rda import regions as rda_regions
 from woof_rda.config import load_and_validate_config, sha256_file
@@ -628,6 +629,19 @@ def apply_scale_selective_synoptic_anchor(
         bdy_c = np.asarray(di["bdyMaskCell"][:], np.int32)
         bdy_e = np.asarray(di["bdyMaskEdge"][:], np.int32)
 
+    # fork ("RDA anywhere" A2): the low-pass grid below is planar in longitude.  A domain across the 180th meridian
+    # has its longitudes unwrapped about its centre; one that still spans more than 180 degrees (it holds a pole)
+    # has no planar grid, so the anchor is refused there by name.  Other domains never enter this branch.
+    if float(lon_c.max() - lon_c.min()) > 180.0:
+        mid = math.degrees(math.atan2(float(np.mean(np.sin(np.radians(lon_c)))),
+                                      float(np.mean(np.cos(np.radians(lon_c))))))
+        lon_c = mid + ((lon_c - mid + 180.0) % 360.0) - 180.0
+        lon_e = mid + ((lon_e - mid + 180.0) % 360.0) - 180.0
+        if float(lon_c.max() - lon_c.min()) > 180.0:
+            raise RefusedInputError("HOURLY ANCHOR REFUSED: the domain spans every longitude (it holds a pole), "
+                                    "where the anchor's planar low-pass grid does not exist; run without "
+                                    "--hourly-anchor-nc")
+
     dx_km = 25.0
     cos_ref = max(0.2, math.cos(math.radians(float(np.mean(lat_c)))))
     dlat = dx_km / 111.195
@@ -737,7 +751,7 @@ def _load_optional_aux_obs(
 ) -> Dict[str, Any]:
     """Load optional VAD, dense surface (strictly split_withheld==0), and GOES GLM slots (zero MRMS/RAOB/ACARS)."""
     import cupy as cp
-    from woof_rda.engines.fast.multi_radar_obs_gpu import build_obs_interp3d
+    from woof_rda.engines.fast.multi_radar_obs_gpu import build_obs_interp3d, query_deg
     from woof_rda.engines.fourdvar.all7_obs_operators_gpu import (
         DenseSurfaceObs,
         GoesGlmSlotObs,
@@ -789,6 +803,8 @@ def _load_optional_aux_obs(
     p_sfc = _find_first(aux_obs_root, ("surface_dense_*.npz",))
     sfc_d = np.load(p_sfc, allow_pickle=True) if p_sfc is not None else None
     half_sfc = float(o_cfg.get("dense_sfc_half_win_sec", 1200.0))
+    qc = rda_locator.qc_limits(o_cfg)
+    (t_lo, t_hi), uv_max = qc["surface_t_k"], qc["surface_wind_ms"]
     bdy = geom.bdyWeight.get()
     for ep in slot_eps:
         if sfc_d is None:
@@ -798,9 +814,8 @@ def _load_optional_aux_obs(
         if not np.any(m):
             sfc_slots.append(None)
             continue
-        dists, idx = tree_deg.query(
-            np.column_stack([sfc_d["lat"][m].astype(np.float64), sfc_d["lon"][m].astype(np.float64) * cos_ref]), k=1
-        )
+        dists, idx = query_deg(tree_deg, sfc_d["lat"][m].astype(np.float64), sfc_d["lon"][m].astype(np.float64),
+                               cos_ref, k=1)
         ok = (dists < 0.08) & (bdy[idx] > 0.15)
         if not np.any(ok):
             sfc_slots.append(None)
@@ -810,9 +825,9 @@ def _load_optional_aux_obs(
         qv = sfc_d["qv2m"][m][ok].astype(np.float64)
         uv = sfc_d["u10"][m][ok].astype(np.float64)
         vv = sfc_d["v10"][m][ok].astype(np.float64)
-        vt = (np.isfinite(tv) & (tv > 230.0) & (tv < 325.0)).astype(np.float32)
+        vt = (np.isfinite(tv) & (tv > t_lo) & (tv < t_hi)).astype(np.float32)
         vq = (np.isfinite(qv) & (qv > 1e-5) & (qv < 0.035)).astype(np.float32)
-        vuv = (np.isfinite(uv) & np.isfinite(vv) & (np.abs(uv) < 40.0) & (np.abs(vv) < 40.0)).astype(np.float32)
+        vuv = (np.isfinite(uv) & np.isfinite(vv) & (np.abs(uv) < uv_max) & (np.abs(vv) < uv_max)).astype(np.float32)
         sfc_slots.append(
             DenseSurfaceObs(
                 cell_idx=cp.asarray(ci),
@@ -851,7 +866,7 @@ def _load_optional_aux_obs(
         la = glm_d["lat_centers"][yy].astype(np.float64)
         lo = glm_d["lon_centers"][xx].astype(np.float64)
         fv = fed2d[yy, xx].astype(np.float32)
-        dists, idx = tree_deg.query(np.column_stack([la, lo * cos_ref]), k=1)
+        dists, idx = query_deg(tree_deg, la, lo, cos_ref, k=1)
         ok = (dists < 0.08) & (bdy[idx] > 0.15)
         if not np.any(ok):
             glm_slots.append(None)
@@ -877,6 +892,7 @@ def _load_goes_abi_closest(
 ) -> Any:
     import cupy as cp
     from woof_rda.engines.fourdvar.all7_obs_operators_gpu import GoesAbiClearWvObs
+    from woof_rda.engines.fast.multi_radar_obs_gpu import query_deg
     from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
 
     p = _find_first(aux_obs_root, ("goes*_abi_*.npz",))
@@ -908,7 +924,7 @@ def _load_goes_abi_closest(
     if not np.any(m):
         return None
     cos_ref = max(0.2, math.cos(math.radians(center_lat)))
-    dists, idx = tree_deg.query(np.column_stack([lat[m], lon[m] * cos_ref]), k=1)
+    dists, idx = query_deg(tree_deg, lat[m], lon[m], cos_ref, k=1)
     bdy = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy[idx] > 0.15)
     if not np.any(ok):
@@ -959,6 +975,7 @@ def _load_fci_wv_closest(
     the background's lowest-level temperature."""
     import cupy as cp
     from woof_rda.engines.fourdvar.all7_obs_operators_gpu import GoesAbiClearWvObs
+    from woof_rda.engines.fast.multi_radar_obs_gpu import query_deg
     from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
 
     p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz",))
@@ -981,7 +998,7 @@ def _load_fci_wv_closest(
     if not np.any(m):
         return None
     cos_ref = max(0.2, math.cos(math.radians(center_lat)))
-    dists, idx = tree_deg.query(np.column_stack([lat[m], lon[m] * cos_ref]), k=1)
+    dists, idx = query_deg(tree_deg, lat[m], lon[m], cos_ref, k=1)
     bdy = geom.bdyWeight.get()
     t_low = cp.asnumpy(bg_temp_nzc[0]).astype(np.float32)
     ok = (dists < 0.08) & (bdy[idx] > 0.15) & (ir[m] >= t_low[idx] - np.float32(window_screen_k))
@@ -1033,6 +1050,7 @@ def _load_wis2_upper_air(
         Path(aux_obs_root), geom, tree_deg, t_beg_ep, t0_dt.timestamp(), logp_model_cnz=np.log(np.maximum(p, 1.0)),
         include_raob=inc_raob, include_acars=inc_acars, include_vad=False,
         w_raob=float(o_cfg.get("w_raob", 1.0)), w_acars=float(o_cfg.get("w_acars", 1.0)),
+        qc=rda_locator.qc_limits(o_cfg),
     )
 
 
@@ -1094,7 +1112,7 @@ def run_phase_da(
 
     import cupy as cp
     from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
-    from woof_rda.engines.fast.multi_radar_obs_gpu import build_mpas_kdtree, load_nexrad_window_slots
+    from woof_rda.engines.fast.multi_radar_obs_gpu import build_obs_tree, load_nexrad_window_slots
     from woof_rda.engines.fourdvar.compiled_hrrrv5_model import GAMMA as _G, P0 as _P0, RCP as _RCP, RD as _RD
     from woof_rda.engines.fourdvar.inner_physics_control_and_obs import InnerPhysicsControlTransform
     from woof_rda.engines.fourdvar.obs_and_b_gpu import (
@@ -1138,7 +1156,7 @@ def run_phase_da(
     sat_terms = rda_levels.satellite_terms(o_cfg)
     fci = rda_levels.fci_proxy(o_cfg, col_levels, h_end) if sat_terms["wv"] == "mtg_fci" else None
     geom = MpasGpuGeometry.from_mpas_nc(routing["init_nc"])
-    tree_deg = build_mpas_kdtree(geom)
+    tree_deg = build_obs_tree(geom, rda_locator.locator(o_cfg))
 
     win_min = int(round(float(m_cfg.get("window_minutes", 15))))
     slot_step = max(1, int(round(float(m_cfg.get("slot_interval_minutes", 5)))))
