@@ -27,7 +27,12 @@ macros), so the comparison is word for word:
   advection-diffusion fluxes run (v8.4.2 dereferences null scratch fields;
   exact mode refuses them). Their arithmetic is graded word for word against
   the verbatim routines in test_mpas_ocean_land_ice_parity.py; here they are
-  checked against the physics they solve.
+  checked against the physics they solve;
+* ``woof_surface_velocity_edges = 'all'``: ``normalVelocitySurfaceLayer`` is
+  the top level's ``normalVelocity`` on every edge (v8.4.2 copies the first
+  nCells local edges, its nEdgesArray(2) after APVM, so the rest keep their
+  earlier words). Exact mode keeps v8.4.2's extent, graded word for word in
+  test_mpas_ocean_diagnostics_parity.py and test_mpas_ocean_stream_io.py.
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -48,7 +53,8 @@ from woof.hex.errors import ConfigurationRefusal
 
 GPU_TESTS = ["test_isomip_freezing_point_at_the_boundary_layer_salinity", "test_dry_edges_skipped_on_request",
              "test_rayleigh_bottom_friction_corrected", "test_holland_jenkins_transfer_velocity_has_its_friction_velocity",
-             "test_hj99_advection_diffusion_fluxes_solve_the_interface"]
+             "test_hj99_advection_diffusion_fluxes_solve_the_interface",
+             "test_surface_velocity_copied_on_every_edge"]
 
 
 # ------------------------------------------------------------ ISOMIP freezing point
@@ -355,6 +361,44 @@ def test_forcing_opt_in_values_are_named():
         assert knob not in fo.DEFAULT_CONFIGS  # the oracle streams carry MPAS's configs only
         with pytest.raises(ConfigurationRefusal):
             fo._configs({knob: "corrrected"})
+
+
+# ------------------------------------------------------------ surface-layer velocity
+
+@requires_gpu
+def test_surface_velocity_copied_on_every_edge():
+    """'all' (the default, here named in exact mode) copies
+    normalVelocitySurfaceLayer on every edge without KPP (KPP's own loop then
+    rewrites it); every other word is v8.4.2's."""
+    from woof.verify import mpas_ocean_diagnostics_oracle as do
+    field = "diagnostics/normalVelocitySurfaceLayer"
+    moved = 0
+    for precision in ("r4", "r8"):
+        fixture = do.load_fixture(precision)
+        for case in do.cases(precision):
+            case = dict(case, config=dict(case["config"], config_physics_mode="exact",
+                                          woof_surface_velocity_edges="all"))
+            got, want = do.run_gpu(case), fixture[case["name"]]
+            others = sorted(k for k in want if k != field and do.word_mismatches(got[k], want[k]))
+            assert not others, (precision, case["name"], others)
+            if case["config"]["config_use_cvmix_kpp"]:
+                continue
+            ne = case["dims"]["nEdges"]
+            assert (got[field][:ne] == got["state/normalVelocity"][:ne, 0]).all(), (precision, case["name"])
+            moved += do.word_mismatches(got[field], want[field]) > 0
+    assert moved  # v8.4.2 leaves edges past its extent alone in the fixture's cases
+
+
+def test_surface_velocity_opt_in_values_are_named():
+    from woof.hex.mpas_ocean import diagnostics_v842 as dg
+    # every edge in correct mode (the default), v8.4.2's extent in exact mode
+    assert dg.surface_velocity_all_edges({})
+    assert dg.surface_velocity_all_edges({"config_physics_mode": "correct"})
+    assert not dg.surface_velocity_all_edges({"config_physics_mode": "exact"})
+    assert dg.surface_velocity_all_edges({"config_physics_mode": "exact", "woof_surface_velocity_edges": "all"})
+    assert not dg.surface_velocity_all_edges({"woof_surface_velocity_edges": "v842"})
+    with pytest.raises(ConfigurationRefusal, match="woof_surface_velocity_edges"):
+        dg.surface_velocity_all_edges({"woof_surface_velocity_edges": "every"})
 
 
 @requires_gpu

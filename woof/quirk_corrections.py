@@ -228,6 +228,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_layer_volume_max", "mpas_ocean", "v842", "max", "config_AM_layerVolumeWeightedAverage_enable",
         "layerVolumeWeightedAverage's volume maxima are the maximum of the layer maxima, not v8.4.2's maximum of "
         "the layer minima"),
+    QuirkCorrection(
+        "woof_surface_velocity_edges", "mpas_ocean", "v842", "all", "every diagnostic solve",
+        "normalVelocitySurfaceLayer is copied from the top level on every edge, not on the first nCells local "
+        "edges only (v8.4.2 reassigns nEdges from nCellsArray above the copy)"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

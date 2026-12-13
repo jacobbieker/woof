@@ -32,13 +32,17 @@ v8.4.2's own behaviours kept as written:
 - the missing-neighbour sentinels are the single-precision ``-1e34`` widened;
 - below ``maxLevelCell`` only ``vertVelocityTop`` is set to 0 before the
   upward sums; the transport and GM-bolus sums start from the words there;
-- the ``normalVelocitySurfaceLayer`` copy runs over ``nCellsArray`` edges
-  (``nEdges`` is set from ``nCellsArray`` above it) unless APVM ran;
 - KPP weighs its partial layer by ``FRACTION`` (the significand) of the layer
   index, not its fractional part;
 - APVM reads normal vorticity gradients below ``maxLevelEdgeTop`` that it
   never computed; MPAS keeps ``normalVelocity``, their factor, 0 there, and
   the port computes them as 0.
+
+Corrected by default (QUIRKS.md): v8.4.2's ``normalVelocitySurfaceLayer``
+copy runs over ``nCellsArray`` edges (``nEdges`` is set from ``nCellsArray``
+above it) unless APVM ran, so the edges past the cell count keep earlier
+words. ``woof_surface_velocity_edges = 'all'`` (correct mode) copies every
+edge; ``'v842'`` (exact mode) keeps v8.4.2's extent.
 
 The state arrays are dicts of device arrays named as in the Fortran pools
 (``mesh``, ``state``, ``tracers``, ``diagnostics``, ``forcing``), in the
@@ -58,10 +62,13 @@ from importlib.resources import files
 
 import numpy as np
 
+from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 
 from . import eos_v842, land_ice_v842
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
+
+SURFACE_VELOCITY_KEY = "woof_surface_velocity_edges"
 
 SOURCE_FILES = (
     "src/core_ocean/shared/mpas_ocn_diagnostics.F:90-870,1279-1308,1541-1830",
@@ -101,6 +108,19 @@ def _function(precision: str, name: str):
 def _launch(precision: str, name: str, n: int, args: tuple) -> None:
     if n > 0:
         _function(precision, name)(((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
+
+
+def surface_velocity_all_edges(configs: dict) -> bool:
+    """``woof_surface_velocity_edges``: 'all' (correct mode) copies
+    ``normalVelocitySurfaceLayer`` on every edge; 'v842' (exact mode) on the
+    first nCells local edges, as v8.4.2 does without APVM (its nEdgesArray(2)
+    with APVM)."""
+    value = quirk_corrections.option(configs, SURFACE_VELOCITY_KEY)
+    if value not in ("v842", "all"):
+        raise ConfigurationRefusal(knob=SURFACE_VELOCITY_KEY, value=value,
+                                   reason="normalVelocitySurfaceLayer is copied on v8.4.2's edges or on every edge",
+                                   declaration=f"{SURFACE_VELOCITY_KEY} = 'v842' | 'all'")
+    return value == "all"
 
 
 def check_config(configs: dict) -> None:
@@ -198,10 +218,12 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         d["normalizedRelativeVorticityCell"], nrv_vertex, *vertex_to_cell, i32(cells[1]), i32(nl), i32(me),
         i32(vd), i32(0)))
     # v8.4.2 sets nEdges to the cell count here; APVM, when it runs, resets it
-    surface_edges = n_cells
+    # (woof_surface_velocity_edges = 'all', the default, copies every edge)
+    surface_edges = n_edges if surface_velocity_all_edges(configs) else n_cells
     apvm = real(configs["config_apvm_scale_factor"])
     if apvm > real(np.float32(1e-10)):
-        surface_edges = edges[1]
+        if surface_edges != n_edges:
+            surface_edges = edges[1]
         _launch(precision, "ocn_diag_apvm_v842", edges[1] * nl, (
             d["normalizedRelativeVorticityEdge"], d["normalizedRelativeVorticityCell"], nrv_vertex, u,
             d["tangentialVelocity"], m["dcEdge"], m["dvEdge"], m["cellsOnEdge"], m["verticesOnEdge"],
