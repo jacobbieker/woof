@@ -11,6 +11,7 @@ Subcommands:
   - woof-rda build-obs ...
   - woof-rda mesh-receipt ...
   - woof-rda build-mtg li|fci-wv|fit-wv ...
+  - woof-rda build-wis2 ...
 
 Exit codes (a refusal is one line on stderr, with no traceback):
   0 = success
@@ -424,7 +425,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  verify-receipt  Check a cycle_receipt.json (no MRMS opened, subprocess isolation, hashes)\n"
                 "  build-obs       Fetch Level-II radar and ASOS surface observations for one analysis window (no MRMS)\n"
                 "  mesh-receipt    Write mesh_receipt.json from a WOOF-HEX-A regional work directory\n"
-                "  build-mtg       Build MTG LI flash extent density / FCI water-vapour files for the 4dvar engine"
+                "  build-mtg       Build MTG LI flash extent density / FCI water-vapour files for the 4dvar engine\n"
+                "  build-wis2      Build surface, sounding and aircraft files from the WIS2 archive for the 4dvar engine"
             )
             return EXIT_OK
         if args_list[0] in ("-V", "--version"):
@@ -447,8 +449,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .obs import mtg
 
             return mtg.main(rest)
+        if sub == "build-wis2":
+            from .obs import wis2_obs
+
+            return wis2_obs.main(rest)
         raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
-                                "mesh-receipt, build-mtg")
+                                "mesh-receipt, build-mtg, build-wis2")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)

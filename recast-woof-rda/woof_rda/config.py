@@ -141,7 +141,9 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
     obs = cfg.get("observations") or {}
     if bool(obs.get("include_mrms", False)):
         raise RefusedInputError("POLICY REFUSAL: include_mrms must be false in WOOF-RDA analysis configs")
-    if bool(obs.get("include_raob", False)) or bool(obs.get("include_acars", False)):
+    if (bool(obs.get("include_raob", False)) or bool(obs.get("include_acars", False))) and not backgrounds.is_fork(init_src):
+        # fork (full WIS2): recipes on the fork's global backgrounds may read WIS2 soundings and aircraft
+        # (woof_rda.obs.wis2_obs); upstream's recipes keep upstream's refusal
         raise RefusedInputError("POLICY REFUSAL: include_raob and include_acars must be false in frozen 4dvar recipes")
 
     mdl = cfg.get("model") or {}
