@@ -2094,6 +2094,8 @@ def test_global_rk_scratch_requests_match_registry(monkeypatch, nx, ny, nz):
     module = types.SimpleNamespace(get_function=lambda name: lambda *a: None)
     kernels = types.ModuleType("woof.core.kernels")
     kernels.load_module_no_ftz = lambda *args, **kwargs: module
+    # The global stepper's modules import get_kernel from the same package.
+    kernels.get_kernel = lambda *args, **kwargs: (lambda *a, **k: None)
     monkeypatch.setitem(sys.modules, "woof.core.kernels", kernels)
     stub = lambda *args, **kwargs: types.SimpleNamespace()
     for owner, names in ((global_geometry, ("GlobalGeometry",)),
