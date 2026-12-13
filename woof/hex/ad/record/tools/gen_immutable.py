@@ -61,36 +61,41 @@ def uploads(recorder, max_step=1):
                 c[(d["sha256"], int(d["bytes"]))] += 1
     return c
 
-equal_only = "--equal-only" in sys.argv
-sys.argv = [x for x in sys.argv if x != "--equal-only"]
-skipped = 0
-a, b = uploads(sys.argv[1]), uploads(sys.argv[2])
-base = {l.split()[0] for l in open(sys.argv[3]) if l.strip() and not l.startswith("#")}
-both = sorted(k for k in set(a) & set(b) if a[k] == b[k] and k[0] not in base)
-if len(sys.argv) > 6:
-    need = json.load(open(sys.argv[6]))["residual"].get("upload_needs_live_rule", [])
-    seq = by_sequence(sys.argv[1], {int(row[2]) for row in need})
-    named = set(seq.values())
-    # A named upload after step 1 (a first-use buffer, e.g. the resident output diagnostics' initial words, uploaded
-    # at the first output step) is compared over the whole recording: equal sha and count in both.
-    a_all, b_all = uploads(sys.argv[1], 1 << 30), uploads(sys.argv[2], 1 << 30)
-    equal_any = {k for k in set(a_all) & set(b_all) if a_all[k] == b_all[k]}
-    missing = [k for k in named if k not in set(both) and k not in equal_any and k[0] not in base]
-    if (missing or any(k[0] is None for k in named)) and not equal_only:
-        sys.exit(f"residual uploads not equal in both recordings (or without sha): {missing}")
-    # --equal-only (woof.hex.ad.record): list the named uploads equal in both recordings and leave the others to the
-    # seal, which still refuses them (a pointer table that differs between recordings is never immutable input).
-    both = sorted(k for k in named if k[0] is not None and k[0] not in base and k not in set(missing))
-    skipped = len(missing)
-only = sum(v for k, v in (a - b).items())
-with open(sys.argv[4], "w") as out:
-    out.write(open(sys.argv[3]).read())
-    # The tracer reads this file with fgets(line, 256): every line must stay under 255 characters, or the rest of a
-    # long comment is parsed as an entry and the recording aborts (rc 134, pk120-1d 2026-11-07).
-    for text in (f"# recorder {sys.argv[5]}: {len(both)} step<=1 uploads equal in both recordings of the pair;",
-                 f"# {only} uploads of A differ from B (pointer tables etc.) and are not listed.",
-                 f"# A: {sys.argv[1]}", f"# B: {sys.argv[2]}"):
-        out.write(text[:250] + "\n")
-    for sha, n in both:
-        out.write(f"{sha} {n}\n")
-print(json.dumps({"added": len(both), "named_not_equal_skipped": skipped, "a_step_le1": sum(a.values()), "b_step_le1": sum(b.values()), "a_only": only}))
+def main():
+    equal_only = "--equal-only" in sys.argv
+    sys.argv = [x for x in sys.argv if x != "--equal-only"]
+    skipped = 0
+    a, b = uploads(sys.argv[1]), uploads(sys.argv[2])
+    base = {l.split()[0] for l in open(sys.argv[3]) if l.strip() and not l.startswith("#")}
+    both = sorted(k for k in set(a) & set(b) if a[k] == b[k] and k[0] not in base)
+    if len(sys.argv) > 6:
+        need = json.load(open(sys.argv[6]))["residual"].get("upload_needs_live_rule", [])
+        seq = by_sequence(sys.argv[1], {int(row[2]) for row in need})
+        named = set(seq.values())
+        # A named upload after step 1 (a first-use buffer, e.g. the resident output diagnostics' initial words, uploaded
+        # at the first output step) is compared over the whole recording: equal sha and count in both.
+        a_all, b_all = uploads(sys.argv[1], 1 << 30), uploads(sys.argv[2], 1 << 30)
+        equal_any = {k for k in set(a_all) & set(b_all) if a_all[k] == b_all[k]}
+        missing = [k for k in named if k not in set(both) and k not in equal_any and k[0] not in base]
+        if (missing or any(k[0] is None for k in named)) and not equal_only:
+            sys.exit(f"residual uploads not equal in both recordings (or without sha): {missing}")
+        # --equal-only (woof.hex.ad.record): list the named uploads equal in both recordings and leave the others to the
+        # seal, which still refuses them (a pointer table that differs between recordings is never immutable input).
+        both = sorted(k for k in named if k[0] is not None and k[0] not in base and k not in set(missing))
+        skipped = len(missing)
+    only = sum(v for k, v in (a - b).items())
+    with open(sys.argv[4], "w") as out:
+        out.write(open(sys.argv[3]).read())
+        # The tracer reads this file with fgets(line, 256): every line must stay under 255 characters, or the rest of a
+        # long comment is parsed as an entry and the recording aborts (rc 134, pk120-1d 2026-11-07).
+        for text in (f"# recorder {sys.argv[5]}: {len(both)} step<=1 uploads equal in both recordings of the pair;",
+                     f"# {only} uploads of A differ from B (pointer tables etc.) and are not listed.",
+                     f"# A: {sys.argv[1]}", f"# B: {sys.argv[2]}"):
+            out.write(text[:250] + "\n")
+        for sha, n in both:
+            out.write(f"{sha} {n}\n")
+    print(json.dumps({"added": len(both), "named_not_equal_skipped": skipped, "a_step_le1": sum(a.values()), "b_step_le1": sum(b.values()), "a_only": only}))
+
+
+if __name__ == "__main__":
+    main()
