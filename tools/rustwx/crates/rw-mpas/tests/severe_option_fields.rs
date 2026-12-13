@@ -128,7 +128,7 @@ fn a_frame_carrying_hailcast_converts_with_one_variable_per_wrf_name() {
     let weights = NearestCellWeights {
         window_name: "test".into(),
         window: Window::LatLon(LatLonWindow {
-            south: 0., north: 0., west: 0., east: 2., spacing_degrees: 1., description: "test grid".into(),
+            south: 0., north: 1., west: 0., east: 2., spacing_degrees: 1., description: "test grid".into(),
         }),
         target_latitude: vec![0.1, -0.2, 0.3],
         target_longitude: vec![0.5, 1.0, -2.0],
