@@ -8,6 +8,8 @@
 #      `woof hex regional --source ...`, whose mesh receipt records the source;
 #   3. the GOES ABI water-vapour and GLM lightning terms off (GOES does not see this region);
 #   4. column_levels: pressure, so the column operators' layers follow pressure (woof_rda.levels).
+#   5. the free forecast writes history with deflate, not deflate-fast: a mesh off the hrrrv5 deck's rows runs
+#      the MPAS physics route, which has no deflate-fast writer.
 # Surface stations (surface_dense_*.npz) are its observations here; the weights are upstream's, not re-tuned.
 schema: "woof-rda-4dvar-config/1"
 recipe_version: "4dvar_europe_ifs_2026-12-13"
@@ -34,6 +36,7 @@ inner_window_omitted_physics: []
 
 model:
   class: "InnerLoopModel"
+  free_forecast_history_codec: "deflate"
   dt_s: 25.0
   window_minutes: 15
   n_steps: 36

@@ -53,8 +53,10 @@ def test_the_fork_recipes(region, background):
                                   "goes_glm_lightning"))
     # everything else is upstream's rrfs recipe
     up = yaml.safe_load((CONFIGS_DIR / "4dvar_rrfs_2026-12-07.yaml").read_text(encoding="utf-8"))
-    for key in ("model", "guardrails", "stage1_synoptic", "stage2_storm", "hardware_gates"):
+    for key in ("guardrails", "stage1_synoptic", "stage2_storm", "hardware_gates"):
         assert cfg[key] == up[key]
+    # but the free forecast's history codec (the MPAS physics route has no deflate-fast writer)
+    assert cfg["model"].pop("free_forecast_history_codec") == "deflate" and cfg["model"] == up["model"]
 
 
 def test_background_refusals(tmp_path):
