@@ -11463,7 +11463,7 @@ packages:
   - numcodecs>=0.12
   - cupy-cuda12x[ctk]>=14.0 ; extra == 'gpu-cu12'
   - cupy-cuda13x[ctk]>=14.0 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
-  - nvidia-cuda-nvrtc>=13.0,<13.5 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
+  - nvidia-cuda-nvrtc==13.4.92 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
   - nvidia-nvjitlink>=13.0,<13.5 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
   - recast-woof[gpu-cu13] ; extra == 'gpu'
   - mlx>=0.29 ; platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'gpu-mlx'
