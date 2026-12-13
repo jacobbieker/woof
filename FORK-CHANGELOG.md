@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var`: the radiance term has a device `grady`, so a device tier's CG products with radiances keep the TL,
+  `grady` and AD on the GPU instead of copying the observation-space vector to the host and back each iteration
+  (400,000 values: 13.8 ms to 0.13 ms per iteration on an A6000; no change on Metal's unified memory). Same
+  words (`tests/test_var_radiance_grady.py`). A cost with a control block (VarBC) keeps the host route: the
+  device route's TL would leave the block's contribution out. No default result changes.
 - `woof var`: the radiance term's TL and AD run on the GPU when the cost hands it binary64 device arrays (the
   oracle tier and other device tiers), instead of copying the increment to the host and back
   (`woof/da/var/radiance_device.py`). Same operations without contraction, and the AD's scatter in the host's
