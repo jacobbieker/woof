@@ -2268,6 +2268,7 @@ def _determinism_receipt() -> dict:
         return {"deterministic": on, "env": "WOOF_DETERMINISTIC", "forced_by": None}
     return receipt()
 
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     install_term_handlers()
     ap = build_arg_parser()
