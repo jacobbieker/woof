@@ -2302,7 +2302,7 @@
     },
     {
       "file": "tests/test_ensemble_prepared_nested_batch_gpu.py",
-      "line": 28,
+      "line": 30,
       "column": 10,
       "surface": "tests",
       "constructor": "cp.ElementwiseKernel",
