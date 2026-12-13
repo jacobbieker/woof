@@ -8,7 +8,8 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - The compiled reverse's real-case tests (`WOOF_HEX_COMPILED_GRID`/`INIT`) start `python -m woof.hex`, not the
-  renamed-away `hexcore`, so the door test ran nothing on any card; the same in the two regional compiled tests.
+  renamed-away `hexcore`, so the door test failed with "No module named hexcore" on every card; the same fix in
+  the two regional compiled tests and the other tests and tools that started `-m hexcore`.
   `tools/ad/compiled_reverse_forward_bytes.py` installs the backend before `import cupy` (it failed on Metal)
   and its leak check looks for `woof.hex.ad.compiled.*`, the modules that exist (it could not see a leak). The
   dycore tape pool is allocated in 8-byte words, so a 2-16 GB tape fits the MLX backend's per-array element
