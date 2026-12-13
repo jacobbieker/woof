@@ -687,7 +687,8 @@ def apply_history_compression(args) -> None:
 
 
 def build_parser(*, render_only: bool = False, preset_only: bool = False,
-                 run_only: bool = False, go_only: bool = False, race_only: bool = False) -> argparse.ArgumentParser:
+                 run_only: bool = False, go_only: bool = False, race_only: bool = False,
+                 var_only: bool = False) -> argparse.ArgumentParser:
     """The whole woof command surface, assembled.
 
     Split out of :func:`main` so the parser can be inspected without
@@ -737,6 +738,13 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
         _lazy_register("woof.model_presets")(sub)
         add_explain_flag(parser)
         add_explain_flag(sub.choices["preset"])
+        return parser
+    if var_only:
+        # `woof var` (every analysis of a cycle) needs its own parser, not the
+        # other doors' registration (the domain wizard's help alone walks every
+        # source's mapping: ~2 s of each analysis's start on pb).
+        _lazy_register("woof.var_cli")(sub)
+        add_explain_flag(sub.choices["var"])
         return parser
     if render_only:
         # A live frame needs this parser and the common dispatch checks, not
@@ -1219,7 +1227,9 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
               build_parser(go_only=True)
               if tokens and tokens[0] == "go" else
               build_parser(race_only=True)
-              if tokens and tokens[0] == "race" else build_parser())
+              if tokens and tokens[0] == "race" else
+              build_parser(var_only=True)
+              if tokens and tokens[0] == "var" else build_parser())
     if not tokens:
         parser.print_help()
         return 0

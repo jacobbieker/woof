@@ -27,7 +27,7 @@ def _base(tmp_path):
 def test_parser_defaults_are_the_tutorial_namelist(tmp_path):
     args = build_parser().parse_args(_base(tmp_path))
     assert (args.tier, args.ntmax, args.eps, args.max_ext_its, args.orthonorm_gradient, args.check_rh,
-            args.window_minutes, args.ph) == ("reference", 50, 0.01, 1, True, 0, 60.0, "analysis")
+            args.window_minutes, args.ph) == ("auto", 50, 0.01, 1, True, 0, 60.0, "analysis")
     assert callable(args.func)
 
 

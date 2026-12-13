@@ -696,7 +696,8 @@ Notes on the 1.1.7 sync:
     pool),
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
-    lock_exchange and overflow setups,
+    lock_exchange, overflow, internal_waves, sea_mount, soma and ziso
+    setups,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil
@@ -909,7 +910,8 @@ Notes on the 1.1.7 sync:
     refused by name until their phases land;
   - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
     thermal initialisation, the thermal solver and basal melt, thickness
-    and tracer advection, calving (every option, and front restoration),
+    and tracer advection, calving (every option, and front restoration,
+    whose restored columns are gathered and re-initialised on the device),
     subglacial hydrology, one forward-Euler time step, and the forward mode
     around it (the clock with its adaptive-step force alarm, the cold-start
     initialisation, the initial solve and the time-step loop, with a
@@ -1990,7 +1992,10 @@ Notes on the 1.1.7 sync:
   `--scratch`, so a regional run in a fresh work dir no longer recompiles
   in its first step (edi-vr 1 h on an A6000: step 1 from 42.5 s to 3.6 s,
   byte-identical; `WOOF_HEX_SHARED_KERNEL_IMAGES=0` restores the per-run
-  cache).
+  cache). A CUDA process reads a decompressed copy of each `.xz` kernel
+  pack kept under `<kernel cache root>/pack-plain` instead of decompressing
+  it again (pack load 5.7 s to 1.8 s per process on pb;
+  `WOOF_PACK_PLAIN_CACHE=0` turns it off).
   Hex regional scalar transport reads each edge's advection stencil once
   per (edge, level chunk) and walks the tracers
   (`transport_edge_values_regional_hoist_v841`, byte-identical in fast and
@@ -2470,8 +2475,22 @@ Notes on the 1.1.7 sync:
   in WRFDA's summation order, the same words as the per-point loops: on a
   98x98x256 domain with SEVIRI radiances its minimisation is about 1.7x
   faster on pb (446 s to 263 s, 20 iterations).
+  Radiance scenes are placed on the grid with a vectorised, correctly
+  rounded `llxy` (double-double with Ziv's rounding test, the same words):
+  2.6 M pixels in 26 s instead of 9 minutes.
   `--tier oracle` runs on CUDA or Metal with the same words;
-  `--tier production` (binary32) gives one digest on both. The production
+  `--tier production` (binary32) gives one digest on both. The default
+  `--tier auto` is the oracle tier on a CUDA device and the reference tier
+  otherwise (4D-Var, Metal, no device), printing one line with the reason;
+  it changes no word (`tests/test_var_tier_auto.py`, a radiance + VarBC
+  case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
+  (minimisation 263 s to 28.5 s on pb). The oracle tier takes the
+  analysis increment from the device `U` (same words; 11.7 s to 0.1 s there).
+  Its serial dot product forms its products on the device and sums them on
+  the host in index order, the same words several times sooner
+  (`WOOF_VAR_SERIAL_DOT=device` keeps the one-thread kernel).
+  `woof var` builds only its own command-line parser, not every door's, so
+  each analysis starts about a second sooner (1.58 s to 0.33 s on pb). The production
   tier's 50-iteration minimisation on a synthetic 200x200x50 case with
   ~10^5 observations takes 3.1 s on an M3 Max (Metal) and 3.2-4.5 s on a shared
   A6000 (targets 20 s and 5 s; the tutorial case: 1.4 s and 2.3 s), with
@@ -2583,7 +2602,10 @@ Notes on the 1.1.7 sync:
   latent-heating door heats a forecast from lightning alone. That door now
   runs on prepared trees (every domain from its own `<windows>/dNN`), takes
   `woof sim --radar-heating-table`, and with `anchor = "restart"` heats each
-  restart leg of a cycle from its own windows
+  restart leg of a cycle from its own windows. The flash-to-stroke scale is
+  fitted from public data, GOES GLM against NCEI's daily NLDN tiles: 0.276
+  on four 2026 days (`woof.obs.lightning_calibration`; `--scale-from glm`,
+  off by default)
   ([docs/lightning-da.md](docs/lightning-da.md)).
 - **SatWeave imager reader (opt-in; in progress).** `woof fetch satweave`
   subsets and caches Google's SatWeave geostationary mosaic (17 bands at
@@ -2599,8 +2621,12 @@ Notes on the 1.1.7 sync:
   from NOAA/STAR's sectorized CMI stores, which hold brightness temperature
   and reflectance with no quality flag, and Meteosat SEVIRI (`--satellite msg`,
   `rss` or `odegree`) and MTG FCI (`--satellite fci`) from Satpy-calibrated
-  stores. GK-2A is refused, and FCI cannot be simulated: CRTM v2.4 has no AMI
-  or FCI coefficients. `woof.rtm` adds a clear-sky
+  stores. GK-2A is refused: CRTM v2.4 has no AMI coefficients. FCI's
+  (MTG-I1, infrared) come from CRTM v3's package with the opt-in
+  `python -m woof.rtm.crtm_build --add-fci`, which converts them to the
+  v2.4.1 binary layout. 3D-Var then assimilates FCI's 6.3 and 7.3 µm
+  water-vapour channels with SEVIRI's errors and QC (woof's own
+  `radiance_info` row, since WRFDA has none). `woof.rtm` adds a clear-sky
   infrared operator. It uses JCSDA CRTM v2.4+ (CC0). One command,
   `python -m woof.rtm.crtm_build --install`, clones it, builds it and
   fetches only the imager sensors' coefficients into `~/.woof/crtm`, where

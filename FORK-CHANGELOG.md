@@ -15,6 +15,64 @@ releases and is kept as upstream wrote it.
   on Metal by name (rc 3): a two-card `fast` run, `ShmComm` (the /dev/shm pinned-DMA halo communicator),
   `run_distributed_phase_da` and the 8-card native 15 km global driver. Card-free tests in
   `recast-woof-rda/tests/test_device_backend.py`.
+- `woof var` oracle tier: WRFDA's serial dot product (`wrfda-serial`) forms its products on the device and adds
+  them on the host in index order (`np.add.accumulate` into a reused page-locked buffer) instead of with one
+  device thread; a dependent chain of binary64 adds is latency-bound, and a CPU core runs it about 6x faster
+  even with the copy (12.3 M values on pb: 630 ms to 101 ms, same word). 9 Feb 2026 d01 with SEVIRI, oracle
+  tier on pb: minimisation 18.3 s to 7.6 s, `woof var` 37.1 s to 27.7 s; increment file, VARBC.out and log
+  byte-identical. `WOOF_VAR_SERIAL_DOT=device` keeps the kernel. `docs/var.md`.
+
+- `woof var` parses with its own parser (`cli.build_parser(var_only=True)`, as `render`, `preset`, `run`, `go` and
+  `race` already do) instead of registering every door. The full surface's `domain` help alone loads and
+  validates every source mapping. Importing the CLI and building its parser went from 1.58 s to 0.33 s on pb,
+  and `woof var --help` from 1.45 s to 0.55 s on the Mac. The `var` subcommand's help and arguments are the full surface's
+  (`tests/test_cli_var_parser.py`).
+
+- MALI calving-front restoration (`calving_v842.restore_calving_front`) gathers the restored cells' six
+  thermal fields, runs the linear temperature initialisation and scatters them back on the device. Before, it
+  copied the restored mask, the thickness and all six fields to the host and the fields back up on every
+  step that restores (about 14 MB down and 13 MB up per step at 200,000 cells and 6 levels in single
+  precision); now on CUDA only the restored-cell count reaches the host (on Metal the facade's
+  `flatnonzero` still reads the mask). pb A6000, 200,000 cells: 19.1 ms to 0.9 ms
+  per restore (r4), 20.3 ms to 4.2 ms (r8); the forward-Euler step's outputs are word-identical.
+
+- `woof var` oracle tier: the analysis increment `xa` comes from the device `U` (`DeviceU.apply`, the reference
+  `U`'s words) instead of rerunning the host reference transforms on the solution. 9 Feb 2026 d01 (98x98x256,
+  SEVIRI + VarBC) on pb: that step 11.7 s to 0.1 s; increment file, VARBC.out and log byte-identical.
+  `tests/test_var_transforms_gpu.py::test_oracle_analysis_increment_is_xa_from_cv` checks the words (cv5, cv7)
+  on CUDA and Metal. The production tier and the hybrid keep the host transform.
+
+- Internal: `woof.ad.gfs_v17.check` computes the finite-difference rounding allowance
+  (`max(64 eps |y|, 2 x measured rounding) / h`) in one helper, `_allow`, at four of its five sites (the fifth,
+  Richardson's `(q2 x allowance) / h`, keeps its own order). No gate result changes.
+
+- CUDA process start: `woof.kernel_pack` keeps a decompressed copy of each `.xz` kernel pack under
+  `WOOF_KERNEL_CACHE/pack-plain/` (keyed by path, size and mtime; newest 8 kept, ~250 MB for the CUDA 13 packs)
+  and reads it instead of decompressing again. Loading the prebuilt kernel packs went from 5.7 s to 1.8 s per
+  process on pb (every `woof` CUDA process, e.g. each `woof var` of a cycle). Entry digests are still checked on
+  every read; `WOOF_PACK_PLAIN_CACHE=0` turns the copies off. `docs/kernel_packs.md`.
+
+- `woof var` radiances: `radiance.locate` places a scene's pixels with `LambertWRFDA.llxy_array`, WRFDA's
+  `llxy` over arrays with the same binary64 operations, its `tan`, `**` and `sin`/`cos` from the new
+  `woof.core.crmath_vec`: double-double evaluation with an error bound and Ziv's rounding test, and
+  `woof.core.crmath` itself for any element the test cannot settle (or out of range), so every word is
+  crmath's correctly rounded one. GR-V3 (2.6 M ABI pixels near the domain, Mac CPU): analysis setup 552 s
+  to 26.5 s. 9 Feb 2026 d01 with SEVIRI on pb: locate 53.4 s to 0.5 s, the whole oracle-tier `woof var`
+  124 s to 50 s; increment file, VARBC.out and log byte-identical. `tests/test_crmath_vec.py` compares
+  words with crmath and the per-point `llxy` (both hemispheres, `locate`); a soak of 300,000 arguments
+  per function and 100,000 scene pixels found no difference.
+
+- `woof var --tier auto`, the new default: the oracle tier (device binary64 with WRFDA's serial dot product,
+  the reference tier's words) on a CUDA device, the reference tier otherwise, with one stderr line naming the
+  choice and why (`var: --tier auto: reference (4D-Var's observation term has no device tier)`; Metal, the host
+  backend and no CUDA device likewise). On Metal the oracle tier's soft binary64 is slower than NumPy (GR-V3
+  radiance + VarBC case, 20 iterations: minimisation 6.5 s reference, 45.4 s oracle), so `auto` keeps the
+  reference tier there; on CUDA the same case's minimisation is 17.4 s reference, 10.5 s oracle. On pb's 9 Feb 2026 d01 case (98x98x256, SEVIRI + VarBC) the oracle tier's minimisation
+  is 28.5 s against the reference's 263 s with byte-identical log, increment and VARBC.out. The bundle's
+  recipe records the tier that ran. `--tier reference|oracle|production` are unchanged.
+  `tests/test_var_tier_auto.py` gates the words (log, `cvt`, `xa`, WRF fields, VarBC coefficients) on
+  GR-V3 (`WOOF_GRV3_DIR`) on CUDA and Metal.
+
 - `woof var` reference tier speed-up, same words: `vptox`/`vptox_adj`'s `reg_psi_t` balance and
   `vvtovp_adj` run one array operation per level (each output word still sums its terms in WRFDA's
   order, in place over contiguous coefficient slices), and `LambertWRFDA.llxy` computes its two
@@ -84,6 +142,24 @@ releases and is kept as upstream wrote it.
   `mm/day` rates; IMERG and CPC rows decode unchanged. `rw_precip` gains `--version`, and its `--abi`
   line grows accordingly. Tests: synthetic files in the CDR layout, and a live smoke
   (`WOOF_NETWORK_TESTS=1`) that matches netCDF4 exactly.
+- MTG FCI water-vapour radiances in 3D-Var (opt-in coefficients). `python -m woof.rtm.crtm_build --add-fci`
+  streams CRTM v3's `fix_REL-3.2.0.0.tgz` once and keeps `fci_mtg-i1`'s SpcCoeff and ODPS TauCoeff netCDF
+  (IR channels 9-16). It checks them against pinned SHA-256s and converts them to CRTM v2.4.1's little-endian
+  binary layout (`woof.rtm.crtm_coeffs`). Converting v3's `seviri_m11` netCDF this way reproduces the 2.4.1
+  binaries byte for byte. Nothing from the package is redistributed: it carries no licence file. The FCI
+  reader now names `fci_mtg-i1` (`fci_mtg-i2` for Meteosat-13, which has no coefficients yet).
+  `woof.da.var.radiance.SATINFO["fci"]` is woof's own row, since WRFDA has no FCI `radiance_info`: SEVIRI's
+  errors by counterpart channel, channels 10/11 (6.3/7.3 um) used, 10.5 um the window. VarBC knows FCI by
+  RTTOV ids (32, 1, 61). The WRFDA-parity lanes are unchanged.
+- Lightning flash-to-stroke scale, fitted from public data (queue #38). `python -m woof.obs.lightning_calibration
+  fit-glm` streams every GOES GLM L2 LCFA file of a UTC day from NODD. It counts good flashes per 0.1 deg tile
+  and fits them against NCEI's public daily NLDN tile counts, pooled over 1 deg block-days. On four public
+  days in June and July 2026 (GOES-19, 105-75W 25-45N) the scale is 0.276 NLDN strikes per GLM flash (per day
+  0.236-0.310). It is recorded per product in `STROKE_SCALES`. MTG LI is refused by name: there are no public
+  ground counts in its view. The GSI lightning opt-in takes it with `--scale-from glm`; `--scale` stays 1 by
+  default, and receipts carry `scale_basis`. The WRFDA lightning lane is unchanged. The
+  GSI windows tool gives `grid_flashes` an explicit unit (it reads counts only), so a product-less CSV table
+  works again after the per-product flash rate unit.
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
@@ -200,6 +276,21 @@ releases and is kept as upstream wrote it.
   integrators still refuse `config_use_debugTracers`. The monthly forcing readers are the caller's.
   The oracle build compiles the five tracer-group modules and the variable short-wave module (cut)
   verbatim in place of their stand-ins; the existing fixtures are unchanged.
+- MPAS-Ocean init mode, second part (plan item P1b). `woof/hex/mpas_ocean/init_v842.py` now also
+  runs `config_init_configuration` 'internal_waves' (z-level and isopycnal), 'sea_mount' (sigma and
+  z-level; linear and exponential stratification), 'soma' (spherical: bathymetry, the T/S profile
+  on `config_eos_linear_alpha`, the surface restoring, the wind stress, 2 omega sin(lat)) and
+  'ziso' (flat or sloping bathymetry, both wind stress forms, both restoring sponges, the frazil
+  test, `config_write_cull_cell_mask`). Word-exact at RKIND 4 and 8 on CUDA, Metal and host against
+  the four modules compiled verbatim (`run_init.F90`, `tests/test_mpas_ocean_init_parity.py`); at
+  RKIND 8 internal_waves', soma's and ziso's binary64 `sin`/`cos` are glibc's under the LGPL opt-in
+  in exact mode and correctly rounded in correct mode. Refused by name: the planar cases on a sphere
+  and soma on a plane, a layer or stratification type v8.4.2 leaves unset, `config_soma_vert_levels`
+  / `config_ziso_vert_levels` other than nVertLevels (v8.4.2 overwrites the dimension), the
+  1dCVTgenerator grid for the cases (they pass no config pool), ziso's debug tracers without the
+  group. A soma or ziso column shallower than the first level keeps its depth (v8.4.2 reads
+  `refBottomDepth(0)`). The rx1 constraint and the Haney number are plan P1c. The init oracle gains
+  an empty `mpas_stream_manager` (`stubs_stream.F90`, not linked into the E3SM oracle); the init fixture is regenerated (the cases carry the new fields).
 - MPAS-Ocean init mode, first part (plan item P1a). `woof/hex/mpas_ocean/init_v842.py` (`init_v842.cu`)
   runs `ocn_init_mode_run`'s case setup for `config_init_configuration` 'baroclinic_channel',
   'lock_exchange' and 'overflow' (every layer type and direction), and the shared machinery:
@@ -278,8 +369,8 @@ releases and is kept as upstream wrote it.
   exact mode keeps the no-op. Also refused by name: the high-frequency
   thickness options, `config_dzdk_positive`, `config_hmix_scaleWithMesh`, and
   non-default `config_cvmix_prandtl_number` / `config_cvmix_kpp_stop_OBL_search`.
-  `components/hex/examples/coupled-ocean-ian-2022.json`, the case file
-  docs/coupled-ocean-work.md names, is restored (it was never in the tree).
+  `components/hex/examples/coupled-ocean-ian-2022.json`, the coupled-ocean
+  case file the work notes refer to, is restored (it was never in the tree).
 - 4D-Var and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1.
   - `tools/wrfda_oracle/build_4dvar.sh` builds both from a manifest-checked
     recursive clone of tag v4.8.1. The release tarball lacks the physics

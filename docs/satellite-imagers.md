@@ -245,11 +245,67 @@ temperature. Channels are FCI's numbers in wavelength order (`C10` is
 11.2 µm band. Time, geometry (WGS84) and caching are as for SEVIRI: the scan
 observed 17:50-17:59 is labelled "18:00".
 
-**FCI cannot be assimilated yet.** CRTM v2.4 has no FCI coefficient file
-(its TauCoeff listing and the CRTM 3 sensor list have none). The scene names
-`fci_mtg1` and says why in its platform note. Opening a CRTM operator for
-that sensor is refused by naming the missing `fci_mtg1.SpcCoeff.bin` and
-`.TauCoeff.bin`. The reader is for comparison and later use.
+### FCI water vapour radiances (opt-in coefficients)
+
+CRTM v2.4.1's coefficient package has no FCI. CRTM v3's package
+`fix_REL-3.2.0.0.tgz` (same SSEC directory, about 3.4 GB) carries
+`fci_mtg-i1` for the eight infrared channels (9-16), but only as netCDF,
+which woof's CRTM v2.4.1 binary loaders do not read. One opt-in command adds
+them to an existing install:
+
+```
+python -m woof.rtm.crtm_build --add-fci
+```
+
+It streams the v3 package once and keeps the two FCI files
+(`SpcCoeff/netCDF/fci_mtg-i1.SpcCoeff.nc`,
+`TauCoeff/ODPS/netCDF/fci_mtg-i1.TauCoeff.nc`). It checks each against the
+SHA-256 pinned in `woof.rtm.crtm_coeffs`, so a changed package is refused
+rather than converted. It then writes them as `fci_mtg-i1.SpcCoeff.bin` and
+`.TauCoeff.bin` in v2.4.1's little-endian layout, with a receipt
+(`coeffs/fci-coefficients.json`). A later `--install --force` keeps them.
+The converter is checked against CRTM's own files: converting v3's
+`seviri_m11` netCDF reproduces the 2.4.1 package's `seviri_m11` binaries
+byte for byte. CRTM v2.4.1 then loads `fci_mtg-i1` beside `seviri_m11`, and on the
+same columns the 6.3, 7.3 and 10.5 µm brightness temperatures sit within
+about 1-2 K of SEVIRI's 6.2, 7.3 and 10.8 µm (different spectral responses).
+
+What is known about the coefficients:
+
+- the files were created on 2024-11-27, and `Sensor_Id` was renamed from
+  `fci_mtg1` on 2026-02-19. Their history says "Inherited from the REL-3.1.4
+  coefficient tree; upstream provenance unrecorded". JCSDA's open issue
+  [CRTMv3#398](https://github.com/JCSDA/CRTMv3/issues/398), which adds the
+  visible channels 1-8, documents the FCI recipe: crtm-coeffgen with
+  LBLRTM 12.17 and the EUMETSAT FCI spectral responses v02 (2021-09-13),
+  via the NWP SAF. Visible channels are not in the package yet, and woof
+  assimilates infrared only in any case;
+- like the 2.4.1 package, the v3 package holds no licence or terms file
+  (the CRTM software is CC0). So woof downloads it and never redistributes
+  it or anything converted from it;
+- generating the coefficients from the published FCI spectral responses is
+  possible in principle, but it needs line-by-line (LBLRTM) transmittances
+  over a training profile set and JCSDA's coefficient generator. That is a
+  large job, and the infrared files already exist. The spectral responses
+  are on EUMETSAT's public server and the NWP SAF pages, with no licence
+  text found there. pyspectral's Zenodo bundle repackages them under
+  CC-BY-4.0;
+- MTG-I2 (Meteosat-13) has no coefficients yet. Its scene names
+  `fci_mtg-i2`, and the operator refuses it by naming the missing files.
+
+In 3D-Var (`woof.da.var.radiance`), the scene's sensor is `fci_mtg-i1`. Its
+`radiance_info` row is woof's own, because WRFDA has none for FCI. Each
+channel takes the error of its SEVIRI counterpart. Only the water-vapour
+channels 10 (6.3 µm, 2.5 K) and 11 (7.3 µm, 2.25 K) are used. Channel 14
+(10.5 µm) is the window channel for the optional window screen. QC is
+SEVIRI's: gross checks, no surface or cloud-water tests. VarBC knows FCI by
+RTTOV's ids (platform 32, satellite 1, sensor 61), and scan predictors use
+the satellite zenith angle as for the other geostationary imagers.
+`RadianceQC(use_channels={"fci": ...}, error_k=...)` overrides both
+choices. Read the scene with bands that include FCI's (6200, 7330 and
+10400 nm; FCI has no 6.9 or 11.2 µm band). Without `--add-fci`, the
+operator refuses the sensor by naming `fci_mtg-i1.SpcCoeff.bin` and
+`.TauCoeff.bin`, and the platform note gives the command.
 
 ## What woof refuses, and why
 
@@ -431,6 +487,6 @@ is wired up correctly; it does not show forecast skill.
 
 These come next, in the plan's order:
 
-- FCI coefficients, which CRTM v2.4 lacks;
+- FCI's visible channels and MTG-I2 coefficients (CRTM v3 has neither yet);
 - variational bias correction, and the radiance operator for woof's
   3D-Var (plan section 11).

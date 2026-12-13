@@ -8,7 +8,7 @@ the bundle with `woof run --analysis BUNDLE`.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess wrfinput_d01 --out BUNDLE \
-    [--tier reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
+    [--tier auto|reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
 ```
 
 The port lives in `woof.da.var`. Only this command and its tests import it
@@ -1030,9 +1030,22 @@ cannot be thinned (97 and 101 are prime); 100x100 (f = 3, 34x34) or
 
 | `--tier` | arithmetic | where |
 |---|---|---|
-| `reference` (default) | NumPy binary64 | CPU |
+| `auto` (default) | `oracle` on a CUDA device, `reference` otherwise | CUDA, else CPU |
+| `reference` | NumPy binary64 | CPU |
 | `oracle` | binary64, WRFDA's serial dot product | CUDA or Metal |
 | `production` | binary32, fixed-tree dot product | CUDA or Metal |
+
+`auto` changes no word: the oracle tier is the reference tier's words
+(every log line, `cvt`, the increment, the WRF fields and VarBC's
+coefficients; `tests/test_var_tier_auto.py` on the GR-V3 radiance + VarBC
+case, on CUDA and Metal). It keeps the reference tier, and prints one line
+naming the reason (`var: --tier auto: reference (...)`), for 4D-Var (its
+observation term has no device tier), on Metal (the oracle tier's soft
+binary64 is slower than NumPy there), with the host backend and without a
+CUDA device. The bundle's recipe records the tier that ran. The oracle tier's analysis
+increment is the device `U` of the solution (the reference `U`'s words,
+`test_oracle_analysis_increment_is_xa_from_cv`); the production tier and
+the hybrid take it from the host transforms.
 
 ## Speed
 
@@ -1062,10 +1075,16 @@ the whole tutorial run.
   `gpspw` and `satem` keep their host code; they feed the same gather.
 - Per iteration at 200x200x50, production: `U` 10-13 ms, `U^T` 12-18 ms,
   `H'` under 1 ms, `H'^T` about 4 ms. The re-orthonormalisation's dot
-  products stay on the device, so an iteration waits on the host three
-  times rather than once per stored gradient.
-- The `oracle` tier keeps `da_dot`'s serial order: a block forms the
-  products and one thread adds them. Its time is recorded, not gated.
+  products stay on the device (`fixed-tree`), so an iteration waits on the
+  host three times rather than once per stored gradient; the oracle tier's
+  serial sum runs on the host and waits once per dot product, still sooner.
+- The `oracle` tier keeps `da_dot`'s serial order: the device forms the
+  products and the host adds them in index order (a dependent chain of
+  binary64 adds runs far faster on a CPU core than on one GPU thread: 12.3 M
+  values in about 0.1 s against 0.63 s on pb's A6000).
+  `WOOF_VAR_SERIAL_DOT=device` adds them with one device thread
+  (`var_dot_serial`); the words are the same. Its time is recorded, not
+  gated.
 
 ## Single-observation tests
 

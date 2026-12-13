@@ -193,17 +193,17 @@ def test_fci_reads_the_infrared_store_and_names_the_missing_coefficients(mirror,
     assert set(scene.values) == {6200, 10400}
     assert np.allclose(scene.values[6200][np.isfinite(scene.values[6200])], 240.0)
     p = scene.platforms[0]
-    assert (p.name, p.family, p.sector, p.crtm_sensor) == ("Meteosat-12", "fci", "meteosat_0", "fci_mtg1")
-    assert "no FCI coefficients" in p.coefficient_note
+    assert (p.name, p.family, p.sector, p.crtm_sensor) == ("Meteosat-12", "fci", "meteosat_0", "fci_mtg-i1")
+    assert "no FCI coefficients" in p.coefficient_note and "--add-fci" in p.coefficient_note
     assert scene.provenance["channels"]["C14"]["store"] == "mtg_2000m"
     with pytest.raises(geo.GeoIcechunkError, match="FCI does not carry"):
         geo.read_fci_scene("2025-03-01T18:00Z", channels=[11200], root=str(mirror), use_cache=False)
     with pytest.raises(geo.GeoIcechunkError, match="has no channel"):
         geo.read_fci_scene("2025-03-01T18:00Z", channels=["C03"], root=str(mirror), use_cache=False)
-    # the operator refuses the scene's sensor by naming the files CRTM v2.4 does not have
+    # without --add-fci the operator refuses the scene's sensor by naming the files it lacks
     from woof.rtm.crtm import CrtmError, ClearSkyOperator
 
-    with pytest.raises(CrtmError, match=r"missing CRTM coefficients.*fci_mtg1\.SpcCoeff\.bin"):
+    with pytest.raises(CrtmError, match=r"missing CRTM coefficients.*fci_mtg-i1\.SpcCoeff\.bin"):
         ClearSkyOperator([scene.platforms[0].crtm_sensor], coefficients=tmp_path)
 
 

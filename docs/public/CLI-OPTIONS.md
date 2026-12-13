@@ -2621,7 +2621,7 @@ Takes no options of its own.
 | `--channels` | comma-separated channels of the instrument (C08 or 8; SEVIRI numbers its own 1-11) or band wavelengths (default C08,C09,C10,C14 for ABI and AHI; 6200,7330,11200 for SEVIRI; 6200,7330,10400 for FCI) |
 | `--refresh` | re-read even when the cache holds the subset |
 | `--root` | store root: s3://us-west-2.opendata.source.coop/bkr/geo (default) or a local mirror ($WOOF_GEO_ROOT) |
-| `--satellite` | GOES satellite number (16-19), himawari8 / himawari9, or a Meteosat SEVIRI service: msg (0 degrees, 2025 on), rss (rapid scan), odegree (0 degrees, 2018-2022); or fci (MTG FCI, which woof cannot simulate) |
+| `--satellite` | GOES satellite number (16-19), himawari8 / himawari9, or a Meteosat SEVIRI service: msg (0 degrees, 2025 on), rss (rapid scan), odegree (0 degrees, 2018-2022); or fci (MTG FCI; woof simulates it once `python -m woof.rtm.crtm_build --add-fci` adds its CRTM coefficients) |
 | `--summary-json` | write the scene summary and provenance here |
 | `--time` | UTC time with offset, e.g. 2025-06-01T18:00Z |
 | `--tolerance-minutes` | nearest scan accepted within this many minutes (default 5) |
@@ -4785,7 +4785,7 @@ Takes no options of its own.
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--scheme KEY=VALUE` | a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, ...); repeat for several |
 | `--thinning-km` | GSI thinning mesh (WRFDA thinning_mesh; default 60 km) |
-| `--tier {reference,oracle,production}` | reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot product; production: GPU binary32 |
+| `--tier {auto,reference,oracle,production}` | auto (default): oracle on a CUDA device, otherwise reference (4D-Var, Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with WRFDA's serial dot product (the reference's words); production: GPU binary32 |
 | `--time-step` | WRF time_step in seconds (default: the first guess's DT) |
 | `--time-window-max` | WRFDA time_window_max (default: the last --fgat-first-guess's time) |
 | `--time-window-min` | WRFDA time_window_min, YYYY-MM-DD_hh:mm:ss (default: --first-guess's time); 4D-Var's analysis is at the window's start |

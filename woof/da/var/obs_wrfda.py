@@ -336,6 +336,34 @@ class LambertWRFDA:
             y = 2.0 - y
         return x + self.knowni - 1.0, y + self.knownj - 1.0
 
+    def llxy_array(self, lat, lon) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`llxy` of every element, the same words: the same binary64
+        operations in the same order over arrays, the transcendentals from
+        :mod:`woof.core.crmath_vec` (crmath's words).  A ``host`` libm keeps
+        the scalar loop."""
+        lat = np.asarray(lat, dtype=np.float64).ravel()
+        lon = np.asarray(lon, dtype=np.float64).ravel()
+        if self.libm != "correctly-rounded":
+            xy = [self.llxy(float(a), float(o)) for a, o in zip(lat.tolist(), lon.tolist())]
+            return (np.array([v[0] for v in xy], dtype=np.float64).reshape(lat.shape),
+                    np.array([v[1] for v in xy], dtype=np.float64).reshape(lat.shape))
+        from woof.core import crmath_vec as cv
+
+        deltalon = lon - self.stand_lon
+        deltalon = np.where(deltalon > 180.0, deltalon - 360.0, deltalon)
+        deltalon = np.where(deltalon < -180.0, deltalon + 360.0, deltalon)
+        ctl1r, tan_true = _true_factors(self.libm, self.truelat1, self.hemi)
+        ratio = cv.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0) / tan_true
+        rm = self.rebydx * ctl1r / self.cone * cv.pow_(ratio, self.cone)
+        arg = self.cone * (deltalon * RAD_PER_DEG)
+        sin_arg, cos_arg = cv.sin_cos(arg)
+        x = self.polei + self.hemi * rm * sin_arg
+        y = self.polej - rm * cos_arg
+        if self.hemi == -1.0:
+            x = 2.0 - x
+            y = 2.0 - y
+        return x + self.knowni - 1.0, y + self.knownj - 1.0
+
     def ffdduv(self, speed: float, direction: float, lon: float) -> tuple[float, float]:
         """``da_ffdduv(convert_fd2uv)``: speed and direction to grid-relative u, v."""
         cm = _libm(self.libm)
