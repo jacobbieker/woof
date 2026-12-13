@@ -16,10 +16,10 @@ import re
 STATUSES = ("G", "U", "P", "M", "E", "W")
 
 #: init-mode options not yet ported (P1a/P1b carry the vertical grids, partial bottom cells, the cell
-#: markers, the mesh scaling and the seven idealised cases), each with its note
+#: markers, the mesh scaling and the seven idealised cases; P1c the rx1-constrained grid and the Haney
+#: number), each with its note
 _INIT = (
-    (re.compile(r"config_(rx1_|use_rx1)"), "init mode: the rx1 constraint (P1c)"),
-    (re.compile(r"config_(iterative_init|expand_sphere|realistic_coriolis)"),
+    (re.compile(r"config_(iterative_init|expand_sphere|realistic_coriolis|use_rx1_constraint)"),
      "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's "
      "config_init_configuration does not carry"),
     (re.compile(r"config_vert_levels"), "init mode: the validation routines set nVertLevels from it (P2 stream "

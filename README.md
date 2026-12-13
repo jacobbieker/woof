@@ -720,7 +720,8 @@ Notes on the 1.1.7 sync:
     the init mode's shared machinery (vertical grids, partial bottom
     cells, cell markers, mesh scaling) and its baroclinic_channel,
     lock_exchange, overflow, internal_waves, sea_mount, soma and ziso
-    setups,
+    setups, the Haney-number (rx1) constrained vertical grid under land
+    ice and the Haney number itself,
     forward mode (clock on `config_calendar_type`'s calendar, the 365-day
     `gregorian_noleap` by default or `gregorian`; cold start, N steps,
     bitwise restart), and frazil

@@ -15,6 +15,18 @@ releases and is kept as upstream wrote it.
   dycore tape pool is allocated in 8-byte words, so a 2-16 GB tape fits the MLX backend's per-array element
   limit. On Metal the x1.40962 case goes from 15 passed / 4 failed to 17 / 2; the two gather tests grow the
   tape to about 19.8 GB in one allocation, past that limit, and need a pieced tape.
+- MPAS-Ocean init mode, the rx1 constraint (plan item P1c). `woof/hex/mpas_ocean/init_v842.py`
+  (`init_v842.cu`) gains `vertical_grid_with_max_rx1` (v8.4.2's `ocn_init_vertical_grid_with_max_rx1`: the
+  smoothing mask under land ice grown into the open ocean, the smoothed vertical stretch, each layer's bottom
+  interface found and moved toward the bathymetry, `constrain_rx1_layer`'s edge loop and relaxation, the
+  final columns with partial or full bottom cells) and `compute_haney_number` (`ocn_compute_Haney_number`).
+  Word-exact at RKIND 4 and 8 on CUDA, Metal and host against `mpas_ocn_init_vertical_grids.F` compiled
+  verbatim (new 'rx1' and 'haney' pieces of `run_init.F90`, six cases on hexagonal meshes with an ice shelf,
+  culled and dry columns, `tests/test_mpas_ocean_init_parity.py`). The source's sequential edge loops run
+  as per-cell gathers in edge order and the global extrema as ordered chunks, so no atomics. The
+  `config_rx1_*` options are now G; `config_use_rx1_constraint` stays M (only the unported realistic
+  configurations read it). The existing init fixture's words are unchanged; the oracle driver also files
+  the scratch pool.
 - WOOF-RDA 4dvar: the free forecast after the DA gets absolute paths. With a relative `--out-dir` (the
   README's `--out-dir run1`) it was handed `run1/lbc_debiased` and the analysis as relative paths, but the MPAS
   physics route changes into the forecast's output directory, so it failed with "no such NetCDF file" on every host.
