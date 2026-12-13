@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var` oracle tier: WRFDA's serial dot product (`wrfda-serial`) forms its products on the device and adds
+  them on the host in index order (`np.add.accumulate` into a reused page-locked buffer) instead of with one
+  device thread; a dependent chain of binary64 adds is latency-bound, and a CPU core runs it about 6x faster
+  even with the copy (12.3 M values on pb: 630 ms to 101 ms, same word). 9 Feb 2026 d01 with SEVIRI, oracle
+  tier on pb: minimisation 18.3 s to 7.6 s, `woof var` 37.1 s to 27.7 s; increment file, VARBC.out and log
+  byte-identical. `WOOF_VAR_SERIAL_DOT=device` keeps the kernel. `docs/var.md`.
+
 - `woof var` parses with its own parser (`cli.build_parser(var_only=True)`, as `render`, `preset`, `run`, `go` and
   `race` already do) instead of registering every door. The full surface's `domain` help alone loads and
   validates every source mapping. Importing the CLI and building its parser went from 1.58 s to 0.33 s on pb,
