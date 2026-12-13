@@ -5899,7 +5899,7 @@
    },
    {
     "file": "woof/backend/facade/__init__.py",
-    "sha256": "958dcc2e5847b0dcfcd087cfa52823f96fb7c64e1d4f4d98f68fc2c46e32af37"
+    "sha256": "8d3e2790269a44edc4d15a95b5f61bf5e873361f66feb3119a86277910c282d0"
    },
    {
     "file": "woof/backend/facade/_elementwise.py",
@@ -5907,7 +5907,7 @@
    },
    {
     "file": "woof/backend/facade/_ops.py",
-    "sha256": "6c8c81ad9ae0a43e0651bcd6fb43d9b9177db8b901c4a91505c931a79739193f"
+    "sha256": "b96faf7ebb23091bf9e727692909f9b446c881fdcbae1e243d47f0c34a0e631a"
    },
    {
     "file": "woof/backend/facade/cuda.py",
@@ -5927,7 +5927,7 @@
    },
    {
     "file": "woof/backend/translate/__init__.py",
-    "sha256": "a496084a5d6cfc6c8f29ceb01ba3892287113e0738a4609994a4e8c3289c6de5"
+    "sha256": "66c66517522a6f961abad560350853f5365c25ce9d67c3155ce4edda98fb4a3e"
    },
    {
     "file": "woof/chem_micm.py",
