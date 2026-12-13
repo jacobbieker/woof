@@ -43,6 +43,10 @@ os.environ["GPUWM_NUMERICS"] = "strict"
 # components/hex/tests/conftest.py names both the same way.  Tests of the hex fast route select it
 # themselves (hex numerics.set_mode or WOOF_HEX_NUMERICS in a child; tests/_numerics_child.py).
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
+# Run-to-run determinism (user decision 2026-12-13: the fastest, possibly unordered path is the default,
+# determinism the opt-in): the battery grades words, so it selects the ordered variants
+# (woof/determinism.py).  Tests of an unordered default select it themselves.
+os.environ.setdefault("WOOF_DETERMINISTIC", "1")
 if "woof.hex.numerics" in sys.modules:
     # Imported ahead of this file (a plugin): its mode is read once, so name it before any hex compile.
     sys.modules["woof.hex.numerics"].set_mode("strict", source="tests/conftest.py")
