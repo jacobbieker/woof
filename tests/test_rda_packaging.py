@@ -37,13 +37,22 @@ def test_pixi_rda_feature_is_an_editable_source_install_of_this_checkout():
     assert dep == {"path": "recast-woof-rda", "editable": True, "extras": ["dev"]}
     # the gpu extra would add a second CuPy line beside the environment's own
     assert "gpu" not in dep["extras"]
-    # pixi locks the dynamic-version RDA as 0a0.dev0: the override keeps recast-woof's `rda` pin satisfiable
-    assert pixi["feature"]["rda"]["pypi-options"]["dependency-overrides"] == {"recast-woof-rda": ">=0"}
+    # pixi locks the dynamic-version RDA as 0a0.dev0: the override keeps recast-woof's `rda` pin satisfiable.
+    # It names the checkout itself: an override replaces every requirement on the package, so a version
+    # range here (">=0") made the lock take the PyPI wheel instead of this tree.
+    assert pixi["feature"]["rda"]["pypi-options"]["dependency-overrides"] == {
+        "recast-woof-rda": {"path": "recast-woof-rda", "editable": True}}
     envs = pixi["environments"]
     assert "rda" in envs["rda"]["features"] and "rda" in envs["rda-cpu"]["features"]
     assert "gpu" in envs["rda"]["features"] and "cpu" in envs["rda-cpu"]["features"]
     for task in ("test-rda", "test-rda-host"):
         assert task in pixi["feature"]["rda"]["tasks"]
+
+
+def test_every_rda_environment_locks_this_checkout_not_the_wheel():
+    lock = (ROOT / "pixi.lock").read_text(encoding="utf-8")
+    assert "- pypi: ./recast-woof-rda\n" in lock
+    assert "/recast_woof_rda-" not in lock
 
 
 def test_the_host_gate_runs_without_a_card():
