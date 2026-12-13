@@ -894,6 +894,15 @@ class RadianceTerm:
         vb = self.varbc.ad(self._y_batches(y.get())) if self.varbc is not None else None
         return out, vb
 
+    def grady(self, y, err, mask):
+        """``da_calculate_grady`` on the device (:class:`~woof.da.var.cost.VarCost`'s device tiers):
+        ``-re / (error * error)`` with ``re = 0`` where rejected, the host's operations in the tier's real type
+        (``err``'s), so the cost's TL, grady and AD stay on the device.  ``err`` and ``mask`` (int32) are
+        device arrays; ``y`` is this term's TL, on the device or (VarBC, binary32 tiers) the host."""
+        import cupy as cp
+        y = cp.asarray(y).astype(err.dtype, copy=False).reshape(-1)
+        return -cp.where(mask != 0, y, err.dtype.type(0.0)) / (err * err)
+
     def tl(self, x: dict):
         dev = self._device_fields(x)
         if dev is not None:
