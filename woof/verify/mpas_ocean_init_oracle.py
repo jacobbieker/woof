@@ -9,7 +9,12 @@
   and ``ocn_compute_layerThickness_zMid_from_bottomDepth`` per column, the five
   cell markers, and the forward mode's maximum mesh density with
   ``ocn_init_routines_compute_mesh_scaling``;
-- ``case``: ``ocn_init_mode_run``'s case setup for ``config_init_configuration``.
+- ``case``: ``ocn_init_mode_run``'s case setup for ``config_init_configuration``;
+- ``rx1``: ``ocn_init_vertical_grid_with_max_rx1`` (the Haney-number
+  constrained grid under land ice) on a mesh with real connectivity
+  (:func:`woof.verify.mpas_ocean_hexmesh.hex_mesh`), rough bathymetry and a land
+  ice shelf;
+- ``haney``: ``ocn_compute_Haney_number`` on the same kind of mesh.
 
 The planar meshes have halo cells and edges beyond ``nCellsSolve`` and
 ``nEdgesSolve`` (the halo edges shortest, so a minimum taken over the halo
@@ -26,13 +31,14 @@ import numpy as np
 
 from woof.hex.mpas_ocean.init_v842 import DEFAULT_CONFIGS as _INIT_DEFAULTS
 from woof.verify import mpas_ocean_stream as _stream
+from woof.verify.mpas_ocean_hexmesh import hex_mesh as _hex_mesh
 from woof.verify import mpas_ocean_tend_oracle as _tend
 from woof.verify.measure_common import measure_report
 from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mpas_ocean_init"
 CASES_PER_PRECISION = True
-REAL, INT, DIM, DIMS = _stream.REAL, _stream.INT, _stream.DIM, _stream.DIMS
+REAL, INT, DIM, DIMS, SCRATCH = _stream.REAL, _stream.INT, _stream.DIM, _stream.DIMS, _stream.SCRATCH
 #: the fixed-size vertical grids and their interface counts
 FIXED_GRIDS = {"60layerPHC": 61, "42layerWOCE": 43, "100layerACMEv1": 101}
 
@@ -53,6 +59,33 @@ SHARED_FIELDS = (
     *(("diagnostics", name, REAL, ("L", "C1"))
       for name in ("ltBare", "zMidBare", "ltRest", "zMidRest", "restRest", "ltSsh", "zMidSsh", "restSsh")),
 )
+
+#: the rx1 and haney pieces' fields (mpas_ocn_init_vertical_grids.F:636-1076)
+RX1_FIELDS = (
+    ("mesh", "nCells", DIM, ()), ("mesh", "nEdges", DIM, ()), ("mesh", "nVertLevels", DIM, ()),
+    ("mesh", "maxEdges", DIM, ()),
+    ("mesh", "nEdgesOnCell", INT, ("C1",)), ("mesh", "cellsOnCell", INT, ("ME", "C1")),
+    ("mesh", "edgesOnCell", INT, ("ME", "C1")), ("mesh", "cellsOnEdge", INT, (2, "E1")),
+    ("mesh", "maxLevelCell", INT, ("C1",)), ("mesh", "cullCell", INT, ("C1",)),
+    ("mesh", "bottomDepth", REAL, ("C1",)), ("mesh", "refBottomDepth", REAL, ("L",)),
+    ("verticalMesh", "refLayerThickness", REAL, ("L",)), ("verticalMesh", "restingThickness", REAL, ("L", "C1")),
+    ("state", "ssh", REAL, ("C1",)), ("state", "layerThickness", REAL, ("L", "C1")),
+    ("forcing", "landIceFraction", REAL, ("C1",)),
+    ("diagnostics", "zMid", REAL, ("L", "C1")), ("diagnostics", "verticalStretch", REAL, ("L", "C1")),
+    ("diagnostics", "rx1InitSmoothingMask", INT, ("C1",)),
+    ("diagnostics", "rx1Edge", REAL, ("L", "E1")), ("diagnostics", "rx1Cell", REAL, ("L", "C1")),
+    ("diagnostics", "rx1MaxEdge", REAL, ("E1",)), ("diagnostics", "rx1MaxCell", REAL, ("C1",)),
+    ("diagnostics", "globalRx1Max", REAL, ()), ("diagnostics", "globalVerticalStretchMax", REAL, ()),
+    ("diagnostics", "globalVerticalStretchMin", REAL, ()),
+    ("scratch", "zInterfaceScratch", SCRATCH, ("LP1", "C1")), ("scratch", "goalStretchScratch", SCRATCH, ("L", "C1")),
+    ("scratch", "goalWeightScratch", SCRATCH, ("L", "C1")), ("scratch", "zTopScratch", SCRATCH, ("C1",)),
+    ("scratch", "zBotScratch", SCRATCH, ("C1",)), ("scratch", "zBotNewScratch", SCRATCH, ("C1",)),
+    ("scratch", "smoothingMaskNewScratch", INT, ("C1",)),
+)
+#: Registry defaults (v8.4.2, Registry.xml) of the rx1 configs
+RX1_CONFIG = {"config_density0": 1026.0, "config_alter_ICs_for_pbcs": False,
+              "config_pbc_alteration_type": "full_cell", "config_min_pbc_fraction": 0.10,
+              **{name: value for name, value in _INIT_DEFAULTS.items() if name.startswith("config_rx1_")}}
 
 #: debugTracers' group size (index_tracer1 is its first tracer)
 N_DEBUG = 2
@@ -185,11 +218,32 @@ CASES = (
     ("ziso_no_cull_mask", 20263703, "case", (5, 24), 12, 6, False, {
         **_ZISO, "config_init_configuration": "ziso", "config_ziso_vert_levels": 12,
         "config_write_cull_cell_mask": False, "config_ziso_add_easterly_wind_stress_ASF": True}),
+    # rx1 and haney: (nq, nr) hexagons on a torus; halo and debug unused
+    ("rx1_partial_cell", 20263801, "rx1", (9, 8), 14, 0, False, {
+        "config_alter_ICs_for_pbcs": True, "config_pbc_alteration_type": "partial_cell",
+        "config_rx1_outer_iter_count": 6, "config_rx1_inner_iter_count": 5,
+        "config_rx1_horiz_smooth_open_ocean_cells": 2}),
+    ("rx1_full_cell_tight", 20263802, "rx1", (8, 8), 10, 0, False, {
+        "config_alter_ICs_for_pbcs": True, "config_pbc_alteration_type": "full_cell",
+        "config_rx1_max": 1.5, "config_rx1_outer_iter_count": 4, "config_rx1_inner_iter_count": 4,
+        "config_rx1_min_levels": 1, "config_rx1_horiz_smooth_open_ocean_cells": 1,
+        "config_rx1_min_layer_thickness": 5.0, "config_rx1_slope_weight": 0.3}),
+    ("rx1_single_iterations_unaltered", 20263803, "rx1", (7, 9), 12, 0, False, {
+        "config_rx1_outer_iter_count": 1, "config_rx1_inner_iter_count": 1, "config_rx1_max": 2.0,
+        "config_rx1_horiz_smooth_open_ocean_cells": 0, "config_rx1_min_levels": 2,
+        "config_rx1_horiz_smooth_weight": 0.5, "config_rx1_vert_smooth_weight": 2.0,
+        "config_rx1_zstar_weight": 0.25}),
+    ("rx1_defaults", 20263804, "rx1", (8, 7), 16, 0, False, {}),
+    ("haney", 20263901, "haney", (9, 8), 14, 0, False, {}),
+    ("haney_shallow", 20263902, "haney", (7, 7), 6, 0, False, {}),
 )
 
 
 def fields_of(case: dict) -> tuple:
-    return SHARED_FIELDS if case["config"]["oracle_init_piece"] == "shared" else CASE_FIELDS
+    piece = case["config"]["oracle_init_piece"]
+    if piece in ("rx1", "haney"):
+        return RX1_FIELDS
+    return SHARED_FIELDS if piece == "shared" else CASE_FIELDS
 
 
 def _uniform(rs: np.random.RandomState, low: float, high: float, size=None):
@@ -213,7 +267,80 @@ def _planar_mesh(nx: int, ny: int, rs: np.random.RandomState) -> dict:
     return {"dc": dc, "x": x, "y": y}
 
 
+def _make_rx1_case(name, seed, piece, cells, n_levels, overrides, precision) -> dict:
+    """A hexagonal torus with some land culled away (sentinel neighbours), some
+    land columns kept (``maxLevelCell`` 0) and a few cells flagged in
+    ``cullCell``; rough bathymetry (some below the grid), and an ice shelf (a
+    blob with land ice, a depressed ssh, some cells under a fraction below
+    the mask's threshold). ``haney``: zMid of z* columns over the bathymetry."""
+    rs = np.random.RandomState(seed)
+    real = PRECISIONS[precision]
+    nl = n_levels
+    m = _hex_mesh(*cells, 0.08, nl, rs)
+    nc, ne = m["nCells"], m["nEdges"]
+    config = {**RX1_CONFIG, "oracle_init_piece": piece, **overrides}
+    dims = {"nCells": nc, "nEdges": ne, "nVertLevels": nl, "maxEdges": m["maxEdges"]}
+    case = {"name": name, "precision": precision, "dims": dims, "config": config, "dt": 0.0}
+    layers = np.sort(_uniform(rs, 8.0, 90.0, nl))
+    ref = np.cumsum(layers)
+    bottom = np.zeros(nc + 1)
+    bottom[:nc] = ref[-1] * _uniform(rs, 0.04, 1.15, nc)  # some below the grid
+    bottom[: nc // 6] = ref[min(2, nl - 1)] * _uniform(rs, 0.3, 1.0, nc // 6)  # shallow shelf columns
+    rs.shuffle(bottom[:nc])
+    mlc = np.zeros(nc + 1, np.int32)
+    mlc[:nc] = np.minimum(np.searchsorted(ref, bottom[:nc]) + 1, nl)
+    land = rs.choice(np.arange(3, nc), max(1, nc // 20), replace=False)
+    mlc[land] = 0
+    cull = np.zeros(nc + 1, np.int32)
+    cull[rs.choice(np.arange(3, nc), max(1, nc // 25), replace=False)] = 1
+    # an ice shelf: a blob grown from one cell through cellsOnCell
+    coc = m["cellsOnCell"]
+    blob, front = {0}, [0]
+    for _ in range(2):
+        front = [int(n) - 1 for c in front for n in coc[c, :m["nEdgesOnCell"][c]] if int(n) <= nc
+                 and int(n) - 1 not in blob]
+        blob.update(front)
+    blob = np.array(sorted(blob))
+    ice = np.zeros(nc + 1)
+    ice[blob] = _uniform(rs, 0.3, 1.0, blob.size)
+    ice[blob[::4]] = 1.0e-7  # below the mask's threshold
+    ssh = _uniform(rs, -0.5, 0.5, nc + 1)
+    shelf = ice > 1.0e-6
+    ssh[shelf] = -np.minimum(0.6 * bottom[shelf], _uniform(rs, 20.0, 400.0, int(shelf.sum())))
+    values = {**{k: m[k] for k in ("nCells", "nEdges", "maxEdges", "nEdgesOnCell", "cellsOnCell", "edgesOnCell",
+                                   "cellsOnEdge")},
+              "nVertLevels": nl, "maxLevelCell": mlc, "cullCell": cull, "bottomDepth": bottom,
+              "refBottomDepth": ref, "refLayerThickness": layers, "ssh": ssh, "landIceFraction": ice}
+    if piece == "haney":
+        z_mid = _uniform(rs, -1.0e3, 1.0e3, (nc + 1, nl))
+        for c in range(nc):
+            if mlc[c] > 0:
+                stretch = (ssh[c] + bottom[c]) / bottom[c]
+                top = ssh[c] - np.concatenate(([0.0], np.cumsum(stretch * layers)))
+                z_mid[c] = 0.5 * (top[:-1] + top[1:])
+        values["zMid"] = z_mid
+    pools: dict[str, dict] = {}
+    for pool, field, kind, fshape in RX1_FIELDS:
+        if kind in (DIM, DIMS) or field in values:
+            value = values[field]
+        elif kind == SCRATCH:
+            value = None
+        elif kind == INT:
+            value = rs.randint(-5, 50, _stream.shape(case, fshape)).astype(np.int32)
+        else:
+            value = _uniform(rs, -1.0e3, 1.0e3, _stream.shape(case, fshape))
+        if kind == REAL and value is not None:
+            value = np.asarray(value).astype(real)
+        elif kind == INT:
+            value = np.ascontiguousarray(value, np.int32).reshape(_stream.shape(case, fshape))
+        pools.setdefault(pool, {})[field] = value
+    case["pools"] = pools
+    return case
+
+
 def make_case(name, seed, piece, cells, n_levels, halo, debug, overrides, precision="r4") -> dict:
+    if piece in ("rx1", "haney"):
+        return _make_rx1_case(name, seed, piece, cells, n_levels, overrides, precision)
     rs = np.random.RandomState(seed)
     real = PRECISIONS[precision]
     nl = n_levels
@@ -347,6 +474,10 @@ def run_gpu(case: dict, configs: dict | None = None) -> dict[str, np.ndarray]:
     config.update(configs or {})
     if config["oracle_init_piece"] == "shared":
         init_v842.oracle_shared(pools=dev, configs=config)
+    elif config["oracle_init_piece"] == "rx1":
+        init_v842.oracle_rx1(pools=dev, configs=config)
+    elif config["oracle_init_piece"] == "haney":
+        init_v842.oracle_haney(pools=dev, configs=config)
     else:
         init_v842.init_mode_run(pools=dev, configs=config)
     return {f"{pool}/{name}": cp.asnumpy(array) for (pool, name), array in given.items()}
