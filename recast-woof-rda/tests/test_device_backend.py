@@ -152,3 +152,93 @@ def test_multi_card_communicator_is_refused_on_metal(metal):
     with pytest.raises(RefusedInputError, match="distributed 4dvar"):
         M.run_distributed_phase_da(routing={}, obs_win_dir=None, aux_obs_root=None, gpu_ids=[0, 1], cfg={},
                                    run_dir=None)
+
+
+def _distributed_4dvar():
+    try:
+        from woof_rda.engines.fourdvar import distributed_4dvar as M
+    except ImportError as exc:  # needs cupy (or woof's facade)
+        pytest.skip(f"distributed_4dvar does not import here ({exc})")
+    return M
+
+
+def _global_driver():
+    _distributed_4dvar()
+    from woof_rda.engines.global_4dvar import native_15km_8gpu_4dvar as G
+
+    return G
+
+
+def test_local_comm_is_a_one_rank_shm_comm():
+    import numpy as np
+
+    M = _distributed_4dvar()
+    comm = M.LocalComm()
+    assert comm.rank == 0 and comm.n_ranks == 1
+    comm.barrier()
+    assert comm.barrier_count == 1
+    assert comm.allreduce_sum_f64(3) == 3.0 and isinstance(comm.allreduce_sum_f64(np.float32(1.5)), float)
+    x = np.arange(6, dtype=np.float32).reshape(2, 3)
+    y = comm.allreduce_sum_f64(x)
+    assert y.dtype == np.float64 and np.array_equal(y, x) and not np.shares_memory(y, x)
+    assert comm.gather_obj("a") == ["a"] and comm.broadcast_obj({"k": 1}) == {"k": 1}
+    comm.close()
+
+
+def test_whole_mesh_layout_and_halo_are_the_identity(tmp_path):
+    import netCDF4 as nc
+    import numpy as np
+
+    M = _distributed_4dvar()
+    grid = tmp_path / "g.nc"
+    with nc.Dataset(str(grid), "w") as ds:
+        ds.createDimension("nCells", 7)
+        ds.createDimension("nEdges", 15)
+    info = M.whole_mesh_part_info(grid)
+    (lay,) = info["layouts"]
+    assert info["n_global_cells"] == 7 and info["n_global_edges"] == 15 and info["peers_by_rank"] == [()]
+    assert lay.n_owned_cells == lay.n_local_cells == 7 and lay.n_owned_edges == lay.n_local_edges == 15
+    assert np.array_equal(lay.cell_l2g, np.arange(7)) and np.array_equal(lay.edge_l2g, np.arange(15))
+    arr = np.arange(14, dtype=np.float32).reshape(2, 7)
+    halo = M.WholeMeshHaloExchanger()
+    halo.exchange_cell_1ring_nzc_fwd(arr)
+    halo.exchange_cell_1ring_nzc_ad(arr)
+    assert np.array_equal(arr, np.arange(14, dtype=np.float32).reshape(2, 7))
+
+
+def test_global_driver_refuses_multi_card_on_metal_but_runs_one_rank(metal, monkeypatch, tmp_path):
+    G = _global_driver()
+    M = _distributed_4dvar()
+
+    class Reached(Exception):
+        pass
+
+    def whole_mesh(grid_nc):
+        raise Reached(str(grid_nc))
+
+    monkeypatch.setattr(M, "whole_mesh_part_info", whole_mesh)
+    monkeypatch.setattr(M, "partition_mpas_mesh_for_da",
+                        mock.Mock(side_effect=AssertionError("partitioned a one-rank run")))
+    base = ["prog", "--grid-nc", str(tmp_path / "g.nc"), "--init-nc", str(tmp_path / "i.nc"),
+            "--out-dir", str(tmp_path / "out")]
+    monkeypatch.setattr(sys, "argv", base + ["--gpus", "0,1"])
+    with pytest.raises(RefusedInputError, match="ShmComm"):
+        G.main()
+    monkeypatch.setattr(sys, "argv", base + ["--gpus", "1"])
+    with pytest.raises(RefusedInputError, match="one GPU, index 0"):
+        G.main()
+    monkeypatch.setattr(sys, "argv", base + ["--gpus", "0"])
+    with pytest.raises(Reached):
+        G.main()
+
+
+def test_global_monitor_samples_mlx_on_metal(metal, monkeypatch):
+    M = _distributed_4dvar()
+    monkeypatch.setattr(M, "is_metal", lambda: True)
+    monkeypatch.setattr(M, "metal_used_mib", lambda: 2048.0)
+    monkeypatch.setattr(M.subprocess, "check_output", mock.Mock(side_effect=AssertionError("nvidia-smi")))
+    mon = M.NvidiaSmiMultiMonitor([0], interval_s=0.01)
+    mon.start()
+    mon._stop.wait(0.05)
+    rep = mon.stop()
+    assert rep["max_gpu_peak_gib"] == 2.0 and rep["n_samples"] >= 1
