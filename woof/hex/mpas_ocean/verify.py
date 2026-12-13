@@ -24,7 +24,8 @@ def verify() -> dict:
                              mpas_ocean_forward_rk4_oracle, mpas_ocean_forward_rk4_gm_oracle,
                              mpas_ocean_forward_rk4_cvmix_oracle, mpas_ocean_forward_rk4_frazil_oracle,
                              mpas_ocean_forward_rk4_land_ice_oracle, mpas_ocean_forward_ztilde_oracle,
-                             mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle)
+                             mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle,
+                             mpas_ocean_forward_mesh_scaling_oracle)
 
     from . import (btr_subcycle_v842, diagnostics_v842, forward_v842, split_step_v842, eos_v842, forcing_v842, pgrad_hmix_v842, tend_tracer_v842, tend_v842,
                    tracer_advection_v842, tracer_hmix_v842, vert_transport_v842, vmix_v842, frazil_v842,
@@ -61,6 +62,8 @@ def verify() -> dict:
                                        ("split_explicit_step_gm", mpas_ocean_split_step_gm_oracle,
                                         split_step_v842),
                                        ("forward_mode_gm", mpas_ocean_forward_gm_oracle, forward_v842),
+                                       ("forward_mode_mesh_scaling", mpas_ocean_forward_mesh_scaling_oracle,
+                                        forward_v842),
                                        ("forward_mode_rk4", mpas_ocean_forward_rk4_oracle, rk4_v842),
                                        ("forward_mode_rk4_gm", mpas_ocean_forward_rk4_gm_oracle, rk4_v842),
                                        ("forward_mode_rk4_cvmix", mpas_ocean_forward_rk4_cvmix_oracle, rk4_v842),

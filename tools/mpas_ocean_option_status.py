@@ -50,10 +50,6 @@ _PARTIAL = {
                              "analysis refused (P3)",
     "config_init_configuration": "baroclinic_channel, lock_exchange, overflow (P1a), internal_waves, sea_mount, "
                                  "soma, ziso (P1b); the realistic configurations refused by name",
-    "config_hmix_scaleWithMesh": "ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the "
-                                 "forward step still refuses it by name (P1b)",
-    "config_maxMeshDensity": "the forward mode's maximum mesh density ported and gated (init_v842); the forward "
-                             "step refuses config_hmix_scaleWithMesh (P1b)",
     "config_do_restart": "the port restarts from its own restart; MPAS's restart stream refused (P2)",
     "config_monotonic": "config_monotonic = .false. refused",
     "config_cvmix_kpp_EkmanOBL": "true refused (CVMix v0.84-beta words are not carried)",

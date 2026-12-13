@@ -135,8 +135,9 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
         _refuse("config_time_integrator", integrator,
                 "ocn_time_integrator_split leaves its split flag unset for any other integrator",
                 "config_time_integrator = 'split_explicit' | 'unsplit_explicit'")
-    for knob, what in (("config_dzdk_positive", "the tracer advection's positive-dz/dk convention"),
-                       ("config_hmix_scaleWithMesh", "the mesh-density scaling of the mixing coefficients")):
+    # config_hmix_scaleWithMesh acts at the forward mode's start (forward_v842.cold_start), on the
+    # mesh's scalings the step reads
+    for knob, what in (("config_dzdk_positive", "the tracer advection's positive-dz/dk convention"),):
         if configs.get(knob, False):
             _refuse(knob, True, f"{what} is not ported (v8.4.2 acts on it; it is not silently ignored here)",
                     f"{knob} = .false.")
