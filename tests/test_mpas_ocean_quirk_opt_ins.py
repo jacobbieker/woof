@@ -368,8 +368,9 @@ def test_forcing_opt_in_values_are_named():
 @requires_gpu
 def test_surface_velocity_copied_on_every_edge():
     """'all' (the default, here named in exact mode) copies
-    normalVelocitySurfaceLayer on every edge without KPP (KPP's own loop then
-    rewrites it); every other word is v8.4.2's."""
+    normalVelocitySurfaceLayer on every edge; with KPP its loop then rewrites
+    the owned edges (nEdgesArray(1)) as v8.4.2 does, and the edges past them
+    hold the copy. Every other word is v8.4.2's."""
     from woof.verify import mpas_ocean_diagnostics_oracle as do
     field = "diagnostics/normalVelocitySurfaceLayer"
     moved = 0
@@ -381,10 +382,10 @@ def test_surface_velocity_copied_on_every_edge():
             got, want = do.run_gpu(case), fixture[case["name"]]
             others = sorted(k for k in want if k != field and do.word_mismatches(got[k], want[k]))
             assert not others, (precision, case["name"], others)
-            if case["config"]["config_use_cvmix_kpp"]:
-                continue
             ne = case["dims"]["nEdges"]
-            assert (got[field][:ne] == got["state/normalVelocity"][:ne, 0]).all(), (precision, case["name"])
+            first = int(case["pools"]["mesh"]["nEdgesArray"][0]) if case["config"]["config_use_cvmix_kpp"] else 0
+            assert do.word_mismatches(got[field][:first], want[field][:first]) == 0, (precision, case["name"])
+            assert (got[field][first:ne] == got["state/normalVelocity"][first:ne, 0]).all(), (precision, case["name"])
             moved += do.word_mismatches(got[field], want[field]) > 0
     assert moved  # v8.4.2 leaves edges past its extent alone in the fixture's cases
 

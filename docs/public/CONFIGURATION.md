@@ -863,8 +863,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_del4_tensor_viscosity = 'corrected'`,
   `woof_land_ice_hj_transfer_velocity = 'friction_velocity'`,
   `woof_land_ice_hj99_advdiff = 'run'`,
-  `woof_global_stats_land_ice_area = 'zero'` and
-  `woof_layer_volume_max = 'max'`; the E3SM v3.2.0 ocean lane's
+  `woof_global_stats_land_ice_area = 'zero'`,
+  `woof_layer_volume_max = 'max'` and
+  `woof_surface_velocity_edges = 'all'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -940,6 +941,16 @@ The layerVolumeWeightedAverage analysis member
 maxima (`maxVolume*`) are the maximum of its layer maxima. v8.4.2 takes the
 maximum of the layer minima (`'v842'`, exact mode). Every other word is the
 same in both modes.
+
+The diagnostic solve carries one more. `woof_surface_velocity_edges` is
+`'all'` in correct mode: `normalVelocitySurfaceLayer` is the top level's
+`normalVelocity` on every edge (with KPP, its surface-layer average then
+rewrites the owned edges, as in v8.4.2). v8.4.2
+sets `nEdges` from `nCellsArray` just above the copy, so it copies only the
+first nCells edges in MPAS's block-local order (`nEdgesArray(2)` after APVM),
+and the rest keep whatever words they held (`'v842'`, exact mode). This
+changes the default `normalVelocitySurfaceLayer` output of `woof hex ocean
+run` from v8.4.2's; every other word is the same in both modes.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
 split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,

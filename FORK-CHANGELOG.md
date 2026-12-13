@@ -13,6 +13,11 @@ releases and is kept as upstream wrote it.
   so it built MSL under a policy it had not asked for. With none set the key is unchanged: existing caches stay
   valid and default words do not move. The numerics mode (`f64` soft/df64, subnormals, contraction) and the
   per-unit policy tables were already part of the key.
+- MPAS-Ocean: DEFAULT OUTPUT CHANGE. `normalVelocitySurfaceLayer` is now the top level's `normalVelocity` on every
+  edge by default (new correction `woof_surface_velocity_edges = 'all'`). v8.4.2 copies it on the first nCells
+  local edges only (it reassigns `nEdges` from `nCellsArray` above the copy), so the remaining edges kept stale
+  words. `'v842'` and exact mode keep v8.4.2's extent, still graded word for word against the oracles. With KPP,
+  its surface-layer average still rewrites the owned edges; the halo edges past them now hold the copy.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
   `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
   builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and
