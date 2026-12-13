@@ -446,6 +446,14 @@
     "status": "unresolved"
    },
    {
+    "file": "woof/backend/facade/_f64sum.py",
+    "constructor": "RawModule",
+    "factory": "_kernels",
+    "call_sha256": "3ac9ebf061f28bbe79c3ed4e4494ce3f9ee591bbf3db2b763e47b223bfaa3cbb",
+    "factory_sha256": "8e6f0cc22702abd24e52b9716f03666500551e30839ae52e643fffc12535d990",
+    "status": "resolved_literal"
+   },
+   {
     "call_sha256": "3ba1deaa5a6780a929e09c88afa5e97c02413b27a21ba433629db86a7d46ec8e",
     "constructor": "ReductionKernel",
     "factory": "check_health",
@@ -1406,11 +1414,11 @@
     "status": "unresolved"
    },
    {
-    "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
+    "file": "woof/backend/facade/_ops.py",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_device",
+    "call_sha256": "84e5b761ebcdd69cc55c3d4a669dabdad5c36eb8bfd8827178d1186f1385bc21",
     "factory_sha256": "28edbf60fef69168b30b3f553596d19eb35135a05779eeb85dc8bbac9f37c322",
-    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -1950,11 +1958,11 @@
     "status": "unresolved"
    },
    {
-    "call_sha256": "b48fdbd7eb956be44e09b9bf49b2bcc050129607422040e5118ae28dfc3a7e6a",
+    "file": "woof/backend/facade/_ops.py",
     "constructor": "ElementwiseKernel",
     "factory": "_subnormal_arith",
+    "call_sha256": "b48fdbd7eb956be44e09b9bf49b2bcc050129607422040e5118ae28dfc3a7e6a",
     "factory_sha256": "e3c6bfa3346311c3d64b9c1a47cfcd6c89ee7487650246e5befd594ae6560e47",
-    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -2262,19 +2270,19 @@
     "status": "unresolved"
    },
    {
-    "call_sha256": "d8926b85cad2ad43063317edaf73ba38f7e79fcbf68d4ec31ed9dddfc32f2a48",
+    "file": "woof/backend/facade/__init__.py",
     "constructor": "RawModule",
     "factory": "__init__",
+    "call_sha256": "d8926b85cad2ad43063317edaf73ba38f7e79fcbf68d4ec31ed9dddfc32f2a48",
     "factory_sha256": "647ff4469dc753ed018e117c7e5a2c2d0be522da68c0a522ab4ff55338c1f61d",
-    "file": "woof/backend/facade/__init__.py",
     "status": "unresolved"
    },
    {
-    "call_sha256": "da426c6cf33a640ba7fbbf77e15c36021a0c20a0750a02ab367de3fe3c16b2e2",
+    "file": "woof/backend/facade/_ops.py",
     "constructor": "ElementwiseKernel",
     "factory": "_f64_astype",
+    "call_sha256": "da426c6cf33a640ba7fbbf77e15c36021a0c20a0750a02ab367de3fe3c16b2e2",
     "factory_sha256": "9f622105a60a9674869da3636fbf9a9ebe193fb3b8cb01c4d28bfbe584d5c35b",
-    "file": "woof/backend/facade/_ops.py",
     "status": "unresolved"
    },
    {
@@ -5906,8 +5914,12 @@
     "sha256": "88827b74840b8f7bf6c964258aa40dd624a45bfe1b60ea653470bf526ec76253"
    },
    {
+    "file": "woof/backend/facade/_f64sum.py",
+    "sha256": "a2ade2fe85303aead96a495c50c413bb4c5b292e19e2492bc926e55796116b7c"
+   },
+   {
     "file": "woof/backend/facade/_ops.py",
-    "sha256": "b96faf7ebb23091bf9e727692909f9b446c881fdcbae1e243d47f0c34a0e631a"
+    "sha256": "581f40d412f60deacb8c9bd996dfadf76d66cb969cacbbd9c5c4205d6dbb4a37"
    },
    {
     "file": "woof/backend/facade/cuda.py",
@@ -7042,6 +7054,10 @@
    {
     "file": "woof/backend/_elementwise_source.py",
     "sha256": "d300827e73c302eee4aee9f28843fd537e5a565a1e463fabeb7880c5408161ae"
+   },
+   {
+    "file": "woof/backend/facade/_f64sum.py",
+    "sha256": "ca73426b84687d8afdcf7e9b054f5d795ace5208bd011da384e62e9fde9b81ab"
    },
    {
     "file": "woof/backend/host/loader.py",

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import __version__
+from .backgrounds import FORK_BACKGROUNDS
 from .config import load_and_validate_config, load_config_lock_table, verify_config_sha256
 from .configs import CONFIGS_DIR
 from .device import is_metal, metal_gpus
@@ -79,6 +80,7 @@ def run_doctor(
             sha = verify_config_sha256(p, strict_builtin=True)
             eng_guess = "4dvar" if fname.startswith("4dvar") else "fast"
             src_guess = "rrfs" if "rrfs" in fname else "hrrr"
+            src_guess = next((b for b in FORK_BACKGROUNDS if f"_{b}_" in fname), src_guess)  # fork recipes (R3)
             load_and_validate_config(eng_guess, background=src_guess, config_arg=p, verify_lock=True)
             config_checks[fname] = {"ok": True, "sha256": sha}
         except Exception as exc:

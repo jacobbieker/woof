@@ -1,0 +1,147 @@
+"""Binary64 ``sum`` on the Metal GPU, word for word NumPy's.
+
+NumPy sums a C-contiguous binary64 array as ``0.0 + pairwise(a)``: below 8
+elements a running sum from ``0.``, up to 128 eight running sums (one per
+lane) folded ``((r0+r1)+(r2+r3))+((r4+r5)+(r6+r7))`` plus the tail, and above
+that the two halves (the first ``n // 2`` rounded down to a multiple of 8)
+summed separately and added.  The split depends on ``n`` alone, so the tree
+is a fixed order: :func:`_plan` lays it out once per length (the leaves, and
+the joins grouped by depth), one kernel sums every leaf, and one kernel per
+depth, deepest first, adds each join's two children -- deterministic partial
+sums and a fixed-order final reduction, every addition in soft binary64
+(woof/backend/metal/f64_soft.h, round to nearest even, subnormals kept).  So
+the words are NumPy's, a NaN only having to be a NaN, as for the facade's
+other binary64 kernels.  tests/test_metal_facade_f64_sum.py.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+import numpy as np
+
+#: NumPy's PW_BLOCKSIZE (numpy/_core/src/umath/loops_utils.h.src)
+_BLOCK = 128
+#: below this many elements the host sum is quicker than ~20 launches
+MIN_DEVICE = 1 << 14
+_TPB = 256
+
+_SOURCE = r"""
+extern "C" __global__ void woof_f64sum_leaves(const double* a, const long long* lo, const int* len,
+                                              double* s, long long nleaf, long long root, double* out) {
+  long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= nleaf) return;
+  const double* p = a + lo[t];
+  long long n = len[t];
+  double res;
+  if (n < 8) {
+    res = 0.0;
+    for (long long i = 0; i < n; i++) res += p[i];
+  } else {
+    double r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3], r4 = p[4], r5 = p[5], r6 = p[6], r7 = p[7];
+    long long i = 8;
+    for (; i < n - (n % 8); i += 8) {
+      r0 += p[i + 0]; r1 += p[i + 1]; r2 += p[i + 2]; r3 += p[i + 3];
+      r4 += p[i + 4]; r5 += p[i + 5]; r6 += p[i + 6]; r7 += p[i + 7];
+    }
+    res = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7));
+    for (; i < n; i++) res += p[i];
+  }
+  if (t == root) { res = 0.0 + res; out[0] = res; }
+  s[t] = res;
+}
+
+extern "C" __global__ void woof_f64sum_joins(double* s, const int* join, long long first, long long m,
+                                             long long root, double* out) {
+  long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= m) return;
+  const int* j = join + 3 * (first + t);
+  double res = s[j[1]] + s[j[2]];
+  if (j[0] == root) { res = 0.0 + res; out[0] = res; }
+  s[j[0]] = res;
+}
+"""
+
+
+@lru_cache(maxsize=64)
+def _plan(n: int):
+    """NumPy's pairwise tree over ``n`` elements: the leaves' starts and
+    lengths in index order (node ids 0..L-1), the joins as (node, left,
+    right) rows deepest first, each depth's [first, end) rows, the node count
+    and the root's id."""
+    lo = np.zeros(1, np.int64)
+    ln = np.array([n], np.int64)
+    ids = np.zeros(1, np.int64)          # the nodes' provisional ids (breadth first)
+    leaf_lo, leaf_ln, leaf_id = [], [], []
+    levels = []                          # per depth: (node, left, right) provisional ids
+    nxt = 1
+    while lo.size:
+        leaf = ln <= _BLOCK
+        leaf_lo.append(lo[leaf]); leaf_ln.append(ln[leaf]); leaf_id.append(ids[leaf])
+        lo, ln, ids = lo[~leaf], ln[~leaf], ids[~leaf]
+        if not lo.size:
+            break
+        n2 = ln // 2
+        n2 -= n2 % 8
+        k = lo.size
+        left = nxt + 2 * np.arange(k, dtype=np.int64)
+        nxt += 2 * k
+        levels.append(np.stack([ids, left, left + 1], axis=1))
+        lo = np.stack([lo, lo + n2], axis=1).ravel()
+        ln = np.stack([n2, ln - n2], axis=1).ravel()
+        ids = np.stack([left, left + 1], axis=1).ravel()
+    leaf_lo = np.concatenate(leaf_lo)
+    leaf_ln = np.concatenate(leaf_ln)
+    leaf_id = np.concatenate(leaf_id)
+    order = np.argsort(leaf_lo, kind="stable")
+    nleaf = order.size
+    # final ids: leaves 0..L-1 in index order, then the joins
+    final = np.empty(nxt, np.int64)
+    final[leaf_id[order]] = np.arange(nleaf)
+    joins = [j for j in levels]
+    internal = np.concatenate([j[:, 0] for j in joins]) if joins else np.zeros(0, np.int64)
+    final[internal] = nleaf + np.arange(internal.size)
+    rows, bounds, at = [], [], 0
+    for j in reversed(joins):
+        rows.append(final[j])
+        bounds.append((at, at + j.shape[0]))
+        at += j.shape[0]
+    join = (np.concatenate(rows) if rows else np.zeros((0, 3), np.int64)).astype(np.int32)
+    root = int(final[0])
+    if nxt >= 2 ** 31:
+        raise ValueError("binary64 device sum: too many tree nodes for int32 ids")
+    return (leaf_lo[order].astype(np.int64), leaf_ln[order].astype(np.int32), join.ravel(),
+            tuple(bounds), nxt, root)
+
+
+@lru_cache(maxsize=1)
+def _kernels():
+    from woof.backend.facade import RawModule
+    m = RawModule(code=_SOURCE)
+    return m.get_function("woof_f64sum_leaves"), m.get_function("woof_f64sum_joins")
+
+
+@lru_cache(maxsize=64)
+def _device_plan(n: int):
+    from woof.backend.facade._ops import from_host
+    leaf_lo, leaf_ln, join, bounds, nodes, root = _plan(n)
+    return from_host(leaf_lo), from_host(leaf_ln), from_host(join), bounds, nodes, root, leaf_lo.size
+
+
+def device_sum(a):
+    """``0.0 + pairwise(a)`` of a C-contiguous binary64 facade array as a
+    0-d facade array computed on the GPU."""
+    from woof.backend.facade._ops import empty
+    n = int(a.size)
+    d_lo, d_ln, d_join, bounds, nodes, root, nleaf = _device_plan(n)
+    leaves, joins = _kernels()
+    s = empty((nodes,), np.float64)
+    out = empty((), np.float64)    # the root's words, apart from the node buffer
+    flat = a.reshape(n)
+    leaves(((nleaf + _TPB - 1) // _TPB,), (_TPB,),
+           (flat, d_lo, d_ln, s, np.int64(nleaf), np.int64(root), out))
+    for first, end in bounds:
+        m = end - first
+        joins(((m + _TPB - 1) // _TPB,), (_TPB,),
+              (s, d_join, np.int64(first), np.int64(m), np.int64(root), out))
+    return out

@@ -720,10 +720,35 @@ def clip(a, a_min=None, a_max=None, out=None, *, min=None, max=None):
 
 # ---------------------------------------------------------------- reductions
 
+def _f64_device_sum(np_name, a, axis, dtype) -> bool:
+    """A whole-array binary64 ``sum`` that runs on the GPU in NumPy's
+    pairwise order (woof.backend.facade._f64sum): a C-contiguous array of at
+    least ``MIN_DEVICE`` elements, every axis reduced, no other dtype.
+    Anything else (axis sums, strided views, whose NumPy order follows the
+    memory layout) stays on the host."""
+    from woof.backend.facade._f64sum import MIN_DEVICE
+    if np_name != "sum" or a.dtype != np.float64 or a.size < MIN_DEVICE or not _f64_on_device():
+        return False
+    if dtype is not None and np.dtype(dtype) != np.float64:
+        return False
+    if axis is not None:
+        given = [int(x) for x in np.atleast_1d(axis)]
+        # (an out-of-range or repeated axis goes to the host, where NumPy raises)
+        if any(not -a.ndim <= x < a.ndim for x in given) or len({x % a.ndim for x in given}) != len(given) \
+                or len(given) != a.ndim:
+            return False
+    return a.is_c_contiguous()
+
+
 def _reduce(np_name, mx_name, a, axis=None, dtype=None, out=None, keepdims=False, **_):
     a = asarray(a)
     mx = _mx()
-    if on_host(a.dtype) or (dtype is not None and on_host(np.dtype(dtype))) or mx_name is None:
+    if _f64_device_sum(np_name, a, axis, dtype):
+        from woof.backend.facade._f64sum import device_sum
+        r = device_sum(a)
+        if keepdims:
+            r = r.reshape((1,) * a.ndim)
+    elif on_host(a.dtype) or (dtype is not None and on_host(np.dtype(dtype))) or mx_name is None:
         host = getattr(np, np_name)(a.get(), axis=axis, keepdims=keepdims,
                                     **({"dtype": dtype} if dtype is not None else {}))
         r = from_host(np.asarray(host))
@@ -867,6 +892,18 @@ for _name, (_uf, _reflected) in _DUNDER.items():
             return lambda self, other: fn(other, self)
         return lambda self, other: fn(self, other)
     setattr(ndarray, _name, _make())
+
+
+def _pow(self, other):
+    # NumPy's ``a ** 2`` on a float array is ``square(a)`` (fast_scalar_power):
+    # for binary64, square's GPU kernel (the same words) rather than the host power
+    if (self.dtype == np.float64 and type(other) in (int, float) and other == 2
+            and _f64_on_device()):
+        return UFUNCS["square"](self)
+    return UFUNCS["power"](self, other)
+
+
+ndarray.__pow__ = _pow
 
 for _name, _uf in {"__iadd__": "add", "__isub__": "subtract", "__imul__": "multiply",
                    "__itruediv__": "divide", "__ifloordiv__": "floor_divide",

@@ -5,7 +5,7 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 ``woof-rda ...``; the two are the same program.
 
 Subcommands:
-  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr] [--config ...]
+  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs] [--config ...] [--physics-mode correct|exact]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
   - woof-rda build-obs ...
@@ -45,6 +45,9 @@ from .errors import (
     MissingDataError,
     RefusedInputError,
 )
+from .backgrounds import BACKGROUNDS
+from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
+from . import regions
 from .receipt import verify_cycle_receipt
 
 
@@ -98,8 +101,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
         description="Run one WOOF-RDA analysis and forecast cycle (engine 4dvar or fast)",
     )
     ap.add_argument("--engine", choices=("4dvar", "fast"), required=True)
-    ap.add_argument("--background", choices=("rrfs", "hrrr"), default=None,
-                    help="start and boundary source (4dvar: rrfs by default, or hrrr; fast: hrrr only)")
+    ap.add_argument("--background", choices=BACKGROUNDS, default=None,
+                    help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1 "
+                         "and gfs with a recipe that admits them; fast: hrrr only)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -128,12 +132,18 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--public-label", type=str, default=None)
     ap.add_argument("--checkpoint-mode", choices=("warm", "cold", "none"), default=None)
     ap.add_argument("--no-control-maps", action="store_true")
+    ap.add_argument("--physics-mode", choices=PHYSICS_MODES, default=DEFAULT_PHYSICS_MODE,
+                    help="the forecast legs' physics mode: correct (the fork's correct mode, default) or exact "
+                         "(upstream WOOF-RDA 1.2.4's forecast words; refused where this tree cannot reproduce them)")
     args, extra = ap.parse_known_args(argv)
 
     if args.engine == "fast":
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")
+        if args.background is not None and args.background != "hrrr":
+            raise RefusedInputError(f"UNSUPPORTED --background {args.background} FOR --engine fast: the fast engine "
+                                    "assimilates radar first and starts from HRRR only (the 4dvar engine takes it)")
         args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"
@@ -146,6 +156,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         expected_sha256=args.expected_config_sha256,
         verify_lock=True,
     )
+    region = regions.resolve(cfg, args.engine)
 
     if args.engine == "fast":
         if extra:
@@ -195,6 +206,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             fwd.extend(["--checkpoint-mode", args.checkpoint_mode])
         if args.no_control_maps:
             fwd.append("--no-control-maps")
+        fwd.extend(["--physics-mode", args.physics_mode])
         return int(fast_driver.main(fwd))
 
     # 4dvar engine
@@ -211,25 +223,14 @@ def _cmd_run(argv: Sequence[str]) -> int:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
     t0_dt = _parse_iso_utc(args.start)
 
-    # Optional 4-corner CONUS domain check if center/bounds supplied
+    # Optional 4-corner domain check of the recipe's region (woof_rda.regions; CONUS when it names none) if
+    # center/bounds supplied
     if args.center and args.bounds:
-        from .engines.fast.cycle_driver import assert_conus_domain_and_radars, parse_bounds_wesn, parse_center_latlon
+        from .engines.fast.cycle_driver import parse_bounds_wesn, parse_center_latlon
 
         clat, clon = parse_center_latlon(args.center)
         bounds = parse_bounds_wesn(args.bounds)
-        conus_cfg = {
-            "start_analysis": {
-                "domain_guard": {
-                    "conus_only": True,
-                    "lat_bounds_deg": [24.0, 50.0],
-                    "lon_bounds_deg": [-126.0, -66.0],
-                    "min_covering_radars": 1,
-                    "radar_max_range_km": 230.0,
-                    "refusal_reason": "Weather radar coverage and regional analysis cover the contiguous United States only.",
-                }
-            }
-        }
-        assert_conus_domain_and_radars(clat, clon, bounds, conus_cfg)
+        regions.assert_domain_and_radars(clat, clon, bounds, region)
 
     if args.mesh_receipt is None:
         raise MissingDataError("Missing required --mesh-receipt path")
@@ -279,12 +280,14 @@ def _cmd_run(argv: Sequence[str]) -> int:
             out_dir=args.out_dir,
             skip_forecast=args.skip_forecast,
             expected_config_sha256=args.expected_config_sha256,
+            physics_mode=args.physics_mode,
         )
     except Exception as exc:
-        _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__)
+        _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)
         raise
     if not args.skip_forecast:
-        _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {})
+        _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {},
+                          region=region)
     return EXIT_OK
 
 
@@ -326,8 +329,9 @@ FOURDVAR_LEADS_MIN = tuple(range(0, 181, 15))
 
 
 def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: dt.datetime, bounds: Optional[str],
-                      receipt: dict) -> None:
-    """Maps, manifest, done marker and status of one finished 4dvar cycle (the fast engine's writers and names)."""
+                      receipt: dict, region: regions.RegionProfile = regions.CONUS) -> None:
+    """Maps, manifest, done marker and status of one finished 4dvar cycle (the fast engine's writers and names);
+    the public word guard is the region's (woof_rda.regions)."""
     from .engines.fast import cycle_driver as fd
 
     cycle_id = f"c_{t0_dt:%Y%m%dT%H%MZ}"
@@ -358,7 +362,7 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
         "observed_vs_forecast_sheets": [],
     }
     text = json.dumps(manifest, indent=2) + "\n"
-    fd.check_site_word_guard(text, "public/manifest.json")
+    regions.check_public_words(text, "public/manifest.json", region)
     (out_dir / "public").mkdir(parents=True, exist_ok=True)
     (out_dir / "public" / "manifest.json").write_text(text, encoding="utf-8")
     done = {"cycle_id": cycle_id, "status": "done", "forecast_ready_utc": ready,
@@ -366,17 +370,20 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
             "maps": len(rendered["products"])}
     (out_dir / "done.json").write_text(json.dumps(done, indent=2) + "\n", encoding="utf-8")
     fd.write_status_files(out_dir, cycle_id, t0_dt, "complete", receipt.get("stage_wall_times_s", {}),
-                          _fourdvar_obs_counts(obs_dir, t0_dt), "National hourly analysis", done=True,
+                          _fourdvar_obs_counts(obs_dir, t0_dt),
+                          "National hourly analysis" if region.name == "conus" else "Hourly analysis", done=True,
                           public_label=label, forecast_ready_utc=ready,
                           measured_cycle_s=receipt.get("total_wall_s"))
 
 
-def _fourdvar_failed(out_dir: Path, t0_dt: dt.datetime, reason: str) -> None:
+def _fourdvar_failed(out_dir: Path, t0_dt: dt.datetime, reason: str,
+                     region: regions.RegionProfile = regions.CONUS) -> None:
     from .engines.fast import cycle_driver as fd
 
     try:
-        fd.write_status_files(out_dir, f"c_{t0_dt:%Y%m%dT%H%MZ}", t0_dt, "failed", {}, {}, "National hourly analysis",
-                              done=False, failure_reason=reason)
+        fd.write_status_files(out_dir, f"c_{t0_dt:%Y%m%dT%H%MZ}", t0_dt, "failed", {}, {},
+                              "National hourly analysis" if region.name == "conus" else "Hourly analysis",
+                              done=False, failure_reason=regions.scrub_failure_reason(reason, region))
     except Exception:  # the failure itself is what the caller reports
         pass
 

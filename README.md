@@ -446,7 +446,31 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (`WOOF_TEMPO_GLIBC_TABLES`, see Licensing and opt-ins): by default it
   refuses on macOS because `tempo_table_compute` there gives Apple-libm
   words. Upstream's default `history_codec: deflate-fast` needs a stream
-  bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). The
+  bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). RDA's
+  forecast legs take `woof rda run --physics-mode correct|exact` (default
+  `correct`) and record the mode, the hrrrv5 corrections applied and
+  upstream's set in the cycle receipt (`physics_mode`). `exact` is the
+  forecast upstream RDA 1.2.4 ran (its door default, correct mode with
+  RC1 and TP4-TP7), not the hex door's `--physics-mode exact`; it is
+  refused by name if the fork's route ever applies a different set. On
+  today's tree the two modes run the same forecast. A recipe names its
+  region with a top-level `region` key (`woof_rda.regions`): `conus`
+  (the default, so upstream's recipes keep upstream's guard and refusal
+  words), `europe`, `southern_africa`, or a mapping with its own box,
+  radar network (`nexrad` or none) and engines. A region without radar
+  runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
+  background; the cycle receipt records the region. The 4dvar engine
+  also starts from the fork's global backgrounds (`--background ifs`,
+  `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
+  them: `4dvar_europe_ifs_2026-12-13.yaml` and
+  `4dvar_southern_africa_ifs_2026-12-13.yaml` (no radar or GOES terms;
+  locked in their own `FORK_CONFIG_SHA256SUMS.json`). The mesh receipt
+  records the regional door's start and boundary sources, a global
+  background refuses a receipt from another source or a cold start not
+  valid in the window, and `observations.column_levels: pressure` puts
+  the water-vapour and lightning operators on pressure layers instead of
+  upstream's level indices (which upstream's recipes keep). The
+  rest of the
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
@@ -2926,6 +2950,20 @@ Notes on the 1.1.7 sync:
   is refused by name (give it `tiles = { mode = "off" }` or `start_from =
   "analysis"`). Covered by CPU wiring tests; not yet run on a card.
 
+- **Run-to-run determinism is an opt-in.** By default, data assimilation and
+  forecasts take the fastest route, and a route may use atomics or reductions
+  that accumulate in whatever order threads finish, so two identical runs can
+  differ in the last bits. `WOOF_DETERMINISTIC=1` selects each such route's
+  ordered variant, which gives the same words on every run (where a route was
+  ordered before it gained an unordered default, those are the old words).
+  Exact mode (`GPUWM_WRF_EXACT=1`) and strict numerics (`GPUWM_NUMERICS` or
+  `WOOF_HEX_NUMERICS` = `strict`) force it on. The test battery sets it, and
+  so do word gates. Receipts record it under `determinism`
+  (`woof.numerics.receipt()` and the hex numerics block). The switch is
+  `woof/determinism.py`. This change adds only the switch: no route reads it
+  yet, so no default result changes. Each route that gains an unordered
+  default will be listed here.
+
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)
@@ -2987,6 +3025,12 @@ on it:
   binary32 subnormal results) run in the same soft binary64 on the GPU, with
   NumPy's words (NaN payloads aside), instead of on the host (about 14x faster on a million
   values; `WOOF_METAL_F64_HOST=1` keeps the host route).
+  A whole-array float64 `sum` of a C-contiguous array (`cp.sum`, `.sum()`,
+  `cp.vdot`, and `x ** 2` as a square) also stays on the GPU, in NumPy's
+  pairwise order, word for word (the WOOF-RDA fast DA's 2,058 float64 sums
+  per cycle: 31 ms to 3.6 ms each on an M3 Max; its first cycle's DA 156 s
+  to 109 s). Axis sums, strided views, `dot`, `linalg.norm` and other
+  float64 reductions still run on the host.
 - **The answers are not CUDA's bits everywhere.**
   - Metal never contracts a multiply-add, so where a CUDA result carries
     NVRTC's fused multiply-adds, Metal gives CUDA's `--fmad=false` words

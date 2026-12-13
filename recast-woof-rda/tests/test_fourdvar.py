@@ -482,6 +482,8 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
     assert receipt["Jo_mrms_z"] == 0.0
     assert receipt["update_surface_diagnostics"] is True
     assert receipt["warm_chain_restart_from"] == str(ckpt)
+    assert receipt["physics_mode"]["mode"] == "correct"     # fork: woof_rda.physics_mode (I3)
+    assert receipt["region"]["name"] == "conus"             # fork: woof_rda.regions (R1)
 
 
 def test_fourdvar_vram_gate_refusal_rc5():
