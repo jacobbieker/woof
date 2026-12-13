@@ -2997,6 +2997,11 @@ on it:
     Apple GPU it keeps its semi-Lagrangian tape in threadgroup memory, and its
     operators that touch the tape become named functions; its sub-step and
     transpose tests pass there as they do on CUDA.
+  - woof.ad units that keep `RevVar` values in device memory (the samf
+    twins and the GFS v17 sea-ice twin) build on Metal. The generated YSU
+    adjoint translates but stays refused there until its Metal build is
+    timed. Each thread's kernel-local tape lives in a per-thread device slot,
+    because Metal cannot store a thread pointer in device memory.
   - NaN payloads can differ.
 - **The first run compiles.** Every kernel unit is translated and compiled on
   first load. Pipelines are then kept on disk (`~/.cache/woof/metal-pipelines`),

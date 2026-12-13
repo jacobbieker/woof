@@ -93,6 +93,8 @@ class MetalFunction:
         ordinal = -1                      # the pointer's position: slot, or table entry
         blob = bytearray(sig.scalar_size)
         for p in params:
+            if p.global_name is not None and self.unit.globals.get(p.global_name, {}).get("per_thread"):
+                self.module.per_thread_slots(p.global_name, _dim3(grid), _dim3(block))
             a = self.module.globals[p.global_name] if p.global_name is not None else next(supplied)
             if p.pointer:
                 ordinal += 1
@@ -455,6 +457,22 @@ class MetalModule:
                 self.globals[gname] = asarray(np.frombuffer(g["init"], dtype=dtype).copy())
             else:
                 self.globals[gname] = ndarray((count,), dtype)
+
+    def per_thread_slots(self, name, grid, block):
+        """A per-thread slot buffer (the translator's slot_locals: bytes per
+        thread) holds the launch's every thread: grown, never shrunk."""
+        per_thread = int(self.unit.globals[name]["per_thread"])
+        threads = int(np.prod(grid)) * int(np.prod(block))
+        need = per_thread * max(threads, 1)
+        cap = int(os.environ.get("WOOF_METAL_SLOT_BYTES_MAX", str(4 << 30)))
+        if need > cap:
+            raise MemoryError(
+                f"{name}: {threads} threads x {per_thread} bytes of device slot (a kernel-local tape that "
+                f"device memory points to) is {need} bytes, over WOOF_METAL_SLOT_BYTES_MAX={cap}; launch "
+                "over fewer threads at a time (tile the columns) or raise the cap")
+        if self.globals[name].nbytes < need:
+            from woof.backend.facade._array import ndarray
+            self.globals[name] = ndarray((need,), np.uint8)
 
     def get_global(self, name):
         """CuPy's RawModule.get_global: the global's MemoryPointer."""
