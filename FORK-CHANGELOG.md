@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: the CuPy facade's float64 elementwise operations (`add`, `subtract`, `multiply`, `divide`, `square`,
+  `negative`, `sqrt`, the six comparisons) and float32->float64 `astype` run on the GPU through the translated
+  soft binary64 (the facade's `ElementwiseKernel`) instead of NumPy on the host. Words are NumPy's
+  (`tests/test_metal_facade_f64_device.py`: 0 mismatches over random, subnormal, signed-zero, infinite and
+  NaN inputs, NaN payloads aside); three operations on 1 M values went from 9.9 ms to 0.7 ms on an M4. `WOOF_METAL_F64_HOST=1`
+  keeps the host route. CUDA and the host backend are unchanged.
 - `woof var --tier auto` picks the oracle tier on Metal too (it kept the reference tier there because the
   oracle tier's one-thread soft-binary64 dot was slower than NumPy; this supersedes that part of the
   `--tier auto` entry below). With the serial sum on the host (#1181), the GR-V3 radiance + VarBC case's
