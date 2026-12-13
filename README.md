@@ -2480,8 +2480,8 @@ Notes on the 1.1.7 sync:
   2.6 M pixels in 26 s instead of 9 minutes.
   `--tier oracle` runs on CUDA or Metal with the same words;
   `--tier production` (binary32) gives one digest on both. The default
-  `--tier auto` is the oracle tier on a CUDA device and the reference tier
-  otherwise (4D-Var, Metal, no device), printing one line with the reason;
+  `--tier auto` is the oracle tier on a CUDA device or Metal and the
+  reference tier otherwise (4D-Var, a hybrid on Metal, no device), printing one line with the reason;
   it changes no word (`tests/test_var_tier_auto.py`, a radiance + VarBC
   case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
   (minimisation 263 s to 28.5 s on pb). The oracle tier takes the

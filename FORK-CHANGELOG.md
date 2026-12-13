@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof var --tier auto` picks the oracle tier on Metal too (it kept the reference tier there because the
+  oracle tier's one-thread soft-binary64 dot was slower than NumPy; this supersedes that part of the
+  `--tier auto` entry below). With the serial sum on the host (#1181), the GR-V3 radiance + VarBC case's
+  minimisation on an M4 takes 3.0-4.1 s on the oracle tier against 6.1 s on the reference tier, with the same
+  words (`tests/test_var_tier_auto.py` now asserts the pick on Metal as on CUDA). 4D-Var, a hybrid or 4DEnVar
+  run on Metal (not measured there), the host backend and no device keep the reference tier.
+
 - WOOF-RDA on Metal, phase (a): backend plumbing. New `woof_rda/device.py` answers which device RDA runs on
   (`woof.backend.requested()`; CUDA when woof's backend module is absent) and sizes it. On CUDA every nvidia-smi
   query (doctor, the `fast` driver's free-VRAM admission and peak monitor, the `4dvar` runner's peak monitor) runs
