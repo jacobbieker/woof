@@ -443,7 +443,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   9 ulp), and a whole README fast cycle (two DA windows, a 2 h forecast,
   94,592 cells) completed on an M3 Max in 2,768 s against 1,137 s on an
   A6000. On a Mac the hrrrv5 forecast needs the opt-in glibc TEMPO tables
-  (`WOOF_TEMPO_GLIBC_TABLES`, see Licensing and opt-ins): by default it
+  (`WOOF_TEMPO_GLIBC_TABLES`) or the opt-in native macOS maths
+  (`WOOF_MAC_NATIVE_LIBM=1`; see Licensing and opt-ins): by default it
   refuses on macOS because `tempo_table_compute` there gives Apple-libm
   words. Upstream's default `history_codec: deflate-fast` needs a stream
   bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). RDA's
@@ -2984,6 +2985,23 @@ carry none of the following. Each is off until selected:
   Linux glibc host with `python tools/tempo_glibc_tables.py --out <dir>`
   and copy it over; each table file is keyed by the sha256 of its input and
   served byte for byte after its recorded digest is checked.
+- **Native macOS maths** (`WOOF_MAC_NATIVE_LIBM=1`, macOS only): woof
+  uses Apple's libm on the host and Metal's own maths on the GPU instead of
+  refusing or emulating glibc/CUDA words, so results differ from CUDA's in
+  their last bits. On the host the hrrrv5/RRFS TEMPO tables are computed
+  with Apple's libm (3,785 of their words differ from glibc's), and the
+  WRF TEMPO init keeps Apple's words instead of the shipped glibc fields.
+  If `WOOF_TEMPO_GLIBC_TABLES` is also set, the glibc tables are used. On
+  Metal, kernel headers that reproduce glibc's binary32 routines (`gfk_*`,
+  MYNN's, Thompson-aerosol's, RRTMGP's and others) call Metal's `precise::`
+  functions, and binary64 libm calls use the df64 libm in both numerics
+  modes instead of the vendored correctly rounded libm. tgamma, lgamma,
+  erf and erfc stay vendored. Exact mode (`--physics-mode exact`,
+  `physics.mode = 'exact'`, `GPUWM_WRF_EXACT=1`) refuses the opt-in by
+  name. Every run receipt with the opt-in on carries a `mac_native_libm`
+  block, and every output file gets the global attribute
+  `woof_mac_native_libm = "not exact: native macOS libm"`. With the
+  variable unset, nothing changes.
 - **NVIDIA-derived `powf`**: CUDA's transcription for Metal strict numerics.
   The default is WOOF's own correctly rounded `powf`.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**

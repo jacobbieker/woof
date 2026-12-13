@@ -594,6 +594,7 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         """The large tables tempo_init computes, from the parameters and bins already held (Rust, all cores)."""
         import subprocess
         from . import tempo_glibc_tables
+        from woof.core import mac_native_libm
         n = self.native
         get = lambda name: n.get_table('module_mp_tempo_params.' + name)[0]
         scalars, f32, f64 = self.TEMPO_COMPUTE_INPUTS
@@ -601,13 +602,15 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         parts += [np.asarray(get(name), np.float32).tobytes(order='F') for name in f32]
         parts += [np.asarray(get(name), np.float64).tobytes(order='F') for name in f64]
         refusal = tempo_compute_refusal()
-        if refusal is not None:
-            if tempo_glibc_tables.directory() is None:
-                raise ValueError(refusal)
+        if refusal is not None and tempo_glibc_tables.directory() is not None:
             # The opt-in: the glibc host's tempo_table_compute stdout for this exact input (tempo_glibc_tables).
+            # It wins over WOOF_MAC_NATIVE_LIBM: glibc's words where a run named them.
             expected = 8 * sum(int(np.prod(shape)) for _, shape in self.TEMPO_COMPUTED_TABLES)
             raw = tempo_glibc_tables.serve(b''.join(parts), expected)
+        elif refusal is not None and not mac_native_libm.active():
+            raise ValueError(refusal)
         else:
+            # Linux glibc hosts, or macOS with WOOF_MAC_NATIVE_LIBM=1: this host's libm (Apple's, its last bits).
             from ..resources_build import default_cache, locate_decoders
             tool = locate_decoders(default_cache())['tempo_table_compute']
             raw = subprocess.run([str(tool)], input=b''.join(parts), check=True, capture_output=True).stdout
@@ -883,12 +886,14 @@ def tempo_compute_refusal(platform: str | None = None) -> str | None:
     On macOS the program built from rust/physics-tables writes different words than the native reference host
     (components/hex/tests/test_tempo_table_programs.py: stdout sha256 4855f9d0... against db16d024...): its
     binary64 maths goes through Apple's libm.  A run would carry those tables silently, so it is refused by name,
-    unless the opt-in WOOF_TEMPO_GLIBC_TABLES serves a glibc host's words for the run's input (tempo_glibc_tables).
+    unless the opt-in WOOF_TEMPO_GLIBC_TABLES serves a glibc host's words for the run's input (tempo_glibc_tables),
+    or the opt-in WOOF_MAC_NATIVE_LIBM=1 (woof.core.mac_native_libm) accepts this host's words.
     """
     import sys
     if (platform or sys.platform) == "darwin":
         from .tempo_glibc_tables import refusal_suffix
+        from woof.core.mac_native_libm import LABEL, VARIABLE
         return ("tempo_table_compute on macOS writes TEMPO tables that differ from the native reference words "
                 "(Apple libm under its binary64 maths); the TEMPO microphysics tables cannot be built on this host"
-                + refusal_suffix())
+                + refusal_suffix() + f", or set {VARIABLE}=1 to accept Apple libm's tables ({LABEL})")
     return None

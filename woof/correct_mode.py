@@ -953,6 +953,8 @@ def resolve(mode: str | None = None,
                 "physics.correct_skip is set while physics.mode = 'exact', "
                 "which applies no correction; name the skip list on a "
                 "correct-mode arm")
+        from woof.core import mac_native_libm
+        mac_native_libm.refuse_exact_mode(mode)     # WOOF_MAC_NATIVE_LIBM=1 is not word-exact
         return (EXACT if forced_by is None else CorrectModeResolution(
             mode=PHYSICS_MODE_EXACT, skipped=(), applied=(),
             forced_by=forced_by))
@@ -1087,12 +1089,16 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
     arithmetic it ran rather than leaving it to the defaults of the build
     that reads it later (and a strict run says exact was forced)."""
 
+    from woof.core import mac_native_libm
+    native = mac_native_libm.receipt()
     return {
         "schema": "gpuwm-correct-mode-run-v2",
         "default": PHYSICS_MODE_DEFAULT,
         **({"forced_by": STRICT_FORCED_BY} if STRICT else {}),
         "domains": {str(int(grid_id)): _domain_receipt(cfg)
                     for grid_id, cfg in sorted(configs.items())},
+        # WOOF_MAC_NATIVE_LIBM=1 only: "not exact: native macOS libm"
+        **({"mac_native_libm": native} if native is not None else {}),
     }
 
 

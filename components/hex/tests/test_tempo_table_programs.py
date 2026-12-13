@@ -137,10 +137,15 @@ def _words():
 
 
 def test_macos_without_the_opt_in_still_refuses(monkeypatch):
+    from woof.core import mac_native_libm
     from woof.hex.mpasphys.rrfs import tempo_glibc_tables as tg
     monkeypatch.delenv(tg.VARIABLE, raising=False)
+    monkeypatch.delenv(mac_native_libm.VARIABLE, raising=False)
     _as_macos(monkeypatch)
     with pytest.raises(ValueError, match=tg.VARIABLE):
+        _compute_session().compute_tempo_tables()
+    monkeypatch.setenv(mac_native_libm.VARIABLE, '0')
+    with pytest.raises(ValueError, match=mac_native_libm.VARIABLE):
         _compute_session().compute_tempo_tables()
 
 
@@ -176,3 +181,57 @@ def test_the_opt_in_refuses_a_missing_or_altered_entry(monkeypatch, tmp_path):
     tg.write_entry(tmp_path, payload, bytes(words[:-8]))
     with pytest.raises(ValueError, match='bytes'):
         session.compute_tempo_tables()
+
+
+def test_the_macos_refusal_names_the_native_libm_opt_in():
+    from woof.core import mac_native_libm
+    assert mac_native_libm.VARIABLE in fi.tempo_compute_refusal('darwin')
+
+
+def _native_tool(monkeypatch, words):
+    """tempo_table_compute faked: the bytes the run fed it, and ``words`` as its stdout."""
+    from woof.hex.mpasphys import resources_build
+    fed = []
+
+    class _Done:
+        stdout = words
+
+    def run(command, input=None, **kwargs):
+        fed.append(input)
+        return _Done()
+    monkeypatch.setattr(resources_build, 'locate_decoders', lambda cache: {'tempo_table_compute': 'tool'})
+    monkeypatch.setattr(subprocess, 'run', run)
+    return fed
+
+
+def test_the_native_libm_opt_in_computes_the_tables_on_this_host(monkeypatch):
+    from woof.core import mac_native_libm
+    from woof.hex.mpasphys.rrfs import tempo_glibc_tables as tg
+    monkeypatch.delenv(tg.VARIABLE, raising=False)
+    monkeypatch.setattr(mac_native_libm, 'active', lambda *a, **k: True)
+    _as_macos(monkeypatch)
+    session = _compute_session()
+    words = _words()
+    fed = _native_tool(monkeypatch, words)
+    session.compute_tempo_tables()
+    assert fed == [_payload(session)]
+    served = b''.join(np.asarray(session.native.tables['module_mp_tempo_params.' + name], '<f8')
+                      .tobytes(order='F') for name, _ in fi.FrameworkInitializationRRFS.TEMPO_COMPUTED_TABLES)
+    assert served == words
+
+
+def test_the_glibc_tables_win_over_the_native_libm_opt_in(monkeypatch, tmp_path):
+    from woof.core import mac_native_libm
+    from woof.hex.mpasphys.rrfs import tempo_glibc_tables as tg
+    session = _compute_session()
+    words = _words()
+    tg.write_entry(tmp_path, _payload(session), words, glibc='test')
+    monkeypatch.setenv(tg.VARIABLE, str(tmp_path))
+    monkeypatch.setattr(mac_native_libm, 'active', lambda *a, **k: True)
+    _as_macos(monkeypatch)
+    fed = _native_tool(monkeypatch, bytes(len(words)))
+    session.compute_tempo_tables()
+    assert fed == []
+    served = b''.join(np.asarray(session.native.tables['module_mp_tempo_params.' + name], '<f8')
+                      .tobytes(order='F') for name, _ in fi.FrameworkInitializationRRFS.TEMPO_COMPUTED_TABLES)
+    assert served == words

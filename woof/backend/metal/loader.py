@@ -637,9 +637,14 @@ def f64_mode(name: str, source: str, options) -> str:
     marked ``-DGPUWM_PREPARATION_IDENTITY=1`` (one arithmetic contract
     across backends), a unit in :data:`SOFT_F64_UNITS`, and every unit
     under ``WOOF_METAL_F64=soft`` (diagnosis: the fast numerics with the
-    strict binary64).
+    strict binary64).  The opt-in WOOF_MAC_NATIVE_LIBM=1
+    (woof.core.mac_native_libm): ``df64`` in both numerics modes, except a
+    ``-DGPUWM_PREPARATION_IDENTITY=1`` unit.
     """
     from woof import numerics
+    from woof.core import mac_native_libm
+    if mac_native_libm.active() and "-DGPUWM_PREPARATION_IDENTITY=1" not in tuple(options or ()):
+        return "df64"           # the opt-in native macOS maths: df64 in every numerics mode
     if numerics.is_strict():
         return "soft"
     choice = os.environ.get("WOOF_METAL_F64", "df64").strip().lower()
@@ -656,9 +661,21 @@ def f64_mode(name: str, source: str, options) -> str:
 
 @lru_cache(maxsize=None)
 def _translated(source: str, unit: str, contract: bool, retain: bool, defines=(),
-                include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=()) -> TranslatedUnit:
+                include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
+                native: bool = False) -> TranslatedUnit:
     return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,
-                     include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions)
+                     include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions,
+                     native=native)
+
+
+def native_libm(f64: str) -> bool:
+    """Whether a unit translates with the opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1,
+    woof.core.mac_native_libm): on, and the unit's binary64 is df64.  Refused by name in WRF-exact mode."""
+    from woof.core import mac_native_libm
+    if not mac_native_libm.active():
+        return False
+    mac_native_libm.refuse_exact_mode()
+    return f64 == "df64"
 
 
 #: translations run one at a time: the compile prefetch translates on its own thread
@@ -673,10 +690,11 @@ def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -
     # NVRTC's pre-included headers (woof.ad's gfs_v17 after-microphysics twin: glibc_flt64.cuh) open the unit
     source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
     with _TRANSLATE_LOCK:
-        # WOOF_METAL_GFK_FAST is read here, so it is part of the cache key
+        # WOOF_METAL_GFK_FAST and WOOF_MAC_NATIVE_LIBM are read here, so they are part of the cache key
+        f64 = f64_mode(name, source, options)
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
-                           option_defines(effective), option_include_dirs(effective), f64_mode(name, source, options),
-                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())))
+                           option_defines(effective), option_include_dirs(effective), f64,
+                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())), native_libm(f64))
 
 
 def load_unit(name: str, source: str, *, options=(), name_expressions=()) -> MetalModule:
