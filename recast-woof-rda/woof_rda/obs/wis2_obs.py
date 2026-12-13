@@ -21,8 +21,8 @@ A level with a pressure and no height takes the ICAO standard-atmosphere height 
 (a profiler or a PILOT level by height); the engine interpolates in log pressure on the background's column.
 GNSS radio occultation (``ro``) has no operator in the 4dvar engine and is counted, not written.
 
-Holdout: as RDA's ASOS builder (``build_cycle_obs``), a station whose salted SHA-256 falls in the lowest 20% is
-withheld.  Surface rows carry ``split_withheld`` (the engine reads only 0); withheld soundings and aircraft go to
+Holdout: as RDA's ASOS builder (``build_cycle_obs``), a station whose salted SHA-256 (of its bare id, so a WMO station is withheld in every family alike) falls in the
+lowest 20% is withheld.  Surface rows carry ``split_withheld`` (the engine reads only 0); withheld soundings and aircraft go to
 ``verif/`` under the output directory, which the engine never reads.  Only observations at or before t0 are
 written.
 """
@@ -53,6 +53,11 @@ def is_holdout(station: str) -> bool:
     """RDA's ASOS holdout rule (``build_cycle_obs.fetch_and_build_surface_obs``), on the WIS2 station id."""
     h = hashlib.sha256(f"{HOLDOUT_SALT}{station}".encode("utf-8")).hexdigest()
     return (int(h[:8], 16) % 10000) < HOLDOUT_PCT * 100
+
+
+def _bare(station: str) -> str:
+    """The station id without its family prefix, so one WMO station is withheld (or not) in every family."""
+    return str(station).split(":", 1)[-1]
 
 
 def _es_pa(t_k: np.ndarray) -> np.ndarray:
@@ -110,14 +115,14 @@ def surface_rows(reports: Iterable[Any], t_beg_ep: float, t0_ep: float) -> Dict[
             continue
         p = float(station_pressure(r.p[:1], r.elev)[0])
         t = float(r.t[0])
-        q = float(qv_from(r.t[:1], r.td[:1], r.rh[:1], [p])[0]) if np.isfinite(t) else float("nan")
+        q = float(qv_from(r.t[:1], r.td[:1], r.rh[:1], [p])[0])   # NaN only with no dewpoint and no T/RH pair
         u, v = wind_components(r.spd[:1], r.wdir[:1])
         for k, val in (("lat", r.lat), ("lon", r.lon), ("epoch", ep), ("station", f"{r.family}:{r.station}"),
                        ("T2m_k", t), ("qv2m", q), ("u10", float(u[0])), ("v10", float(v[0])), ("elev_m", r.elev),
                        ("psfc_pa", p), ("family", r.family)):
             cols[k].append(val)
     out = {k: np.asarray(v, dtype=object if k in ("station", "family") else np.float64) for k, v in cols.items()}
-    out["split_withheld"] = np.array([is_holdout(s) for s in out["station"]], dtype=np.int8)
+    out["split_withheld"] = np.array([is_holdout(_bare(s)) for s in out["station"]], dtype=np.int8)
     out["in_da_window"] = np.ones(len(out["lat"]), dtype=np.int8)
     return out
 
@@ -150,12 +155,12 @@ def level_rows(reports: Iterable[Any], families: Sequence[str], t_beg_ep: float,
 
 
 def _split(rows: Dict[str, np.ndarray]) -> Tuple[Dict[str, np.ndarray], Dict[str, np.ndarray]]:
-    w = np.array([is_holdout(s) for s in rows["station"]], dtype=bool)
+    w = np.array([is_holdout(_bare(s)) for s in rows["station"]], dtype=bool)
     return {k: v[~w] for k, v in rows.items()}, {k: v[w] for k, v in rows.items()}
 
 
 def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], out_dir: Path, *,
-               window_min: int = 60, upper_window_min: int = 180, families: Sequence[str] = ALL_FAMILIES,
+               window_min: int = 60, upper_window_min: int = 90, families: Sequence[str] = ALL_FAMILIES,
                thin_km: float = 25.0, root=None, snapshot: Optional[str] = None) -> Dict[str, Any]:
     from woof.obs import wis2
 
@@ -223,7 +228,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--bounds", required=True, help="W,E,S,N")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--window-min", type=int, default=60, help="surface reports from t0 - this (minutes)")
-    ap.add_argument("--upper-window-min", type=int, default=180, help="sounding/aircraft levels from t0 - this")
+    ap.add_argument("--upper-window-min", type=int, default=90, help="sounding/aircraft levels from t0 - this")
     ap.add_argument("--families", default=",".join(ALL_FAMILIES), help=f"comma list of {','.join(ALL_FAMILIES)}")
     ap.add_argument("--thin-km", type=float, default=25.0,
                     help="thin AMVs and scatterometer winds to one per this many km (woof.obs.wis2; 0 = all)")
