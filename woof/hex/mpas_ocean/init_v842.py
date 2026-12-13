@@ -13,6 +13,15 @@ configurations call is public too:
   ``config_min_pbc_fraction``);
 - :func:`thickness_from_bottom_depth`:
   ``ocn_compute_layerThickness_zMid_from_bottomDepth`` on every column;
+- :func:`compute_haney_number`: ``ocn_compute_Haney_number`` (rx1 at edges and
+  cells, and its global maximum);
+- :func:`vertical_grid_with_max_rx1`: ``ocn_init_vertical_grid_with_max_rx1``
+  and its ``constrain_rx1_layer`` (the vertical grid under land ice smoothed
+  and thickened until rx1 is at most ``config_rx1_max``; ``config_rx1_*``).
+  The realistic configurations that call it (``global_ocean``,
+  ``isomip_plus`` through ``ocn_init_ssh_and_landIcePressure``) are not
+  ported; it is public for a caller that sets the ssh, bottom depth and land
+  ice itself;
 - :func:`mark_boundaries` and :func:`mark_max_level_cell`: the cell markers
   (``mpas_ocn_init_cell_markers.F``);
 - :func:`max_mesh_density` and :func:`compute_mesh_scaling`: the forward
@@ -56,7 +65,7 @@ from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_option
 
 SOURCE_FILES = (
     "src/core_ocean/mode_init/mpas_ocn_init_mode.F:257-271",
-    "src/core_ocean/mode_init/mpas_ocn_init_vertical_grids.F:76-646",
+    "src/core_ocean/mode_init/mpas_ocn_init_vertical_grids.F:76-1076",
     "src/core_ocean/mode_init/mpas_ocn_init_cell_markers.F",
     "src/core_ocean/mode_init/mpas_ocn_init_baroclinic_channel.F",
     "src/core_ocean/mode_init/mpas_ocn_init_lock_exchange.F",
@@ -89,6 +98,10 @@ DEFAULT_CONFIGS = {
     "config_1dCVTgenerator_dzSeed": 1.2,
     "config_alter_ICs_for_pbcs": False, "config_pbc_alteration_type": "full_cell", "config_min_pbc_fraction": 0.10,
     "config_hmix_scaleWithMesh": False, "config_maxMeshDensity": -1.0,
+    "config_rx1_outer_iter_count": 20, "config_rx1_inner_iter_count": 10, "config_rx1_init_inner_weight": 0.1,
+    "config_rx1_max": 5.0, "config_rx1_horiz_smooth_weight": 1.0, "config_rx1_vert_smooth_weight": 1.0,
+    "config_rx1_slope_weight": 1e-1, "config_rx1_zstar_weight": 1.0, "config_rx1_horiz_smooth_open_ocean_cells": 20,
+    "config_rx1_min_levels": 3, "config_rx1_min_layer_thickness": 1.0,
     "config_baroclinic_channel_use_distances": False,
     "config_baroclinic_channel_surface_temperature": 13.1, "config_baroclinic_channel_bottom_temperature": 10.1,
     "config_baroclinic_channel_temperature_difference": 1.2,
@@ -331,6 +344,166 @@ def compute_mesh_scaling(*, mesh: dict, configs: dict) -> None:
         _launch(precision, "ocn_init_mesh_scaling_v842", n_edges, (
             del2, del4, scaling, mesh["meshDensity"], mesh["cellsOnEdge"], np.int32(n_edges),
             real(max_mesh_density(mesh=mesh, configs=configs))))
+
+
+#: the chunk count of the ordered extrema (each chunk a contiguous run of words)
+_CHUNKS = 256
+
+
+def _cell_edges(cells_on_edge, n_cells: int):
+    """The (edge, side) pairs naming each cell 1..nCells as ``cellsOnEdge(side+1, edge)``,
+    in edge order (``2 * iEdge + side``), as a row pointer and entries on the device:
+    a cell's updates from the source's edge loops in the source's order."""
+    import cupy as cp
+    coe = cp.asnumpy(cells_on_edge).reshape(-1, 2)[:-1].astype(np.int64)
+    entries = np.arange(coe.size, dtype=np.int64)
+    cells = coe.ravel()
+    keep = (cells >= 1) & (cells <= n_cells)
+    cells, entries = cells[keep] - 1, entries[keep]
+    order = np.lexsort((entries, cells))
+    ptr = np.zeros(n_cells + 1, np.int64)
+    np.cumsum(np.bincount(cells, minlength=n_cells), out=ptr[1:])
+    return cp.asarray(ptr.astype(np.int32)), cp.asarray(entries[order].astype(np.int32))
+
+
+def _extreme(out, a, n: int, start: float, want_max: bool) -> None:
+    """``out = MAX(start, maxval(a(1:n)))`` (``MIN``/``minval`` for not ``want_max``) on the
+    device: chunks in memory order, combined in order (the sequential scan's word)."""
+    import cupy as cp
+    precision = _precision_of(a)
+    real = PRECISIONS[precision]
+    chunk = max(1, -(-n // _CHUNKS))
+    part, has = cp.empty(_CHUNKS, real), cp.empty(_CHUNKS, np.int32)
+    _launch(precision, "ocn_init_chunk_extreme_v842", _CHUNKS, (
+        part, has, a, np.int32(n), np.int32(chunk), np.int32(_CHUNKS), np.int32(want_max), real(start)))
+    _launch(precision, "ocn_init_finish_extreme_v842", 1, (
+        out, part, has, np.int32(_CHUNKS), real(start), np.int32(want_max)))
+
+
+def compute_haney_number(*, mesh: dict, state: dict, diagnostics: dict) -> None:
+    """``ocn_compute_Haney_number`` for one block, in place on ``diagnostics``'s
+    ``rx1Edge``, ``rx1Cell``, ``rx1MaxEdge``, ``rx1MaxCell`` and ``globalRx1Max``
+    (from ``diagnostics['zMid']``, ``state['ssh']``, ``maxLevelCell``, ``cellsOnEdge``)."""
+    n_cells, n_edges, nl = int(mesh["nCells"]), int(mesh["nEdges"]), int(mesh["nVertLevels"])
+    rx1_edge = diagnostics["rx1Edge"]
+    precision = _precision_of(rx1_edge)
+    ptr, entries = _cell_edges(mesh["cellsOnEdge"], n_cells)
+    _launch(precision, "ocn_init_haney_edges_v842", n_edges + 1, (
+        rx1_edge, diagnostics["rx1MaxEdge"], diagnostics["zMid"], state["ssh"], mesh["maxLevelCell"],
+        mesh["cellsOnEdge"], np.int32(n_cells), np.int32(n_edges), np.int32(nl)))
+    _launch(precision, "ocn_init_haney_cells_v842", n_cells + 1, (
+        diagnostics["rx1Cell"], diagnostics["rx1MaxCell"], rx1_edge, mesh["maxLevelCell"], mesh["cellsOnEdge"],
+        ptr, entries, np.int32(n_cells), np.int32(nl)))
+    # the per-level maxima are only logged; globalRx1Max ends as the edges' maximum
+    _extreme(diagnostics["globalRx1Max"], diagnostics["rx1MaxEdge"], n_edges + 1, 0.0, True)
+
+
+def vertical_grid_with_max_rx1(*, pools: dict, configs: dict) -> None:
+    """``ocn_init_vertical_grid_with_max_rx1`` for one block, in place: ``mesh``'s
+    ``maxLevelCell``, ``bottomDepth`` (and ``cullCell`` read when present);
+    ``state``'s ``layerThickness``; ``verticalMesh``'s ``restingThickness``;
+    ``diagnostics``' ``zMid``, ``verticalStretch``, ``rx1InitSmoothingMask``,
+    ``rx1Edge``, ``globalRx1Max``, ``globalVerticalStretchMin`` and ``...Max``;
+    from ``state['ssh']``, ``forcing['landIceFraction']``, ``refBottomDepth`` and
+    ``refLayerThickness``. The scratch fields are this call's own, filled with the
+    largest real as the oracle's allocation fills them (the garbage column reads them)."""
+    import cupy as cp
+    mesh, state, vmesh, diag = pools["mesh"], pools["state"], pools["verticalMesh"], pools["diagnostics"]
+    kind = _config(configs, "config_pbc_alteration_type")
+    alter = bool(_config(configs, "config_alter_ICs_for_pbcs"))
+    if alter and kind not in PBC_TYPES:
+        _refuse("config_pbc_alteration_type", kind, "v8.4.2 logs an error and the rx1 grid stops",
+                "config_pbc_alteration_type = 'partial_cell' | 'full_cell'")
+    n_cells, n_edges, nl = int(mesh["nCells"]), int(mesh["nEdges"]), int(mesh["nVertLevels"])
+    n1 = n_cells + 1
+    max_edges = int(mesh["cellsOnCell"].shape[1])
+    ssh, bd, mlc = state["ssh"], mesh["bottomDepth"], mesh["maxLevelCell"]
+    vs, mask, zmid = diag["verticalStretch"], diag["rx1InitSmoothingMask"], diag["zMid"]
+    ref_lt, ref_bd = vmesh["refLayerThickness"], mesh["refBottomDepth"]
+    precision = _precision_of(ssh)
+    real = PRECISIONS[precision]
+    i32 = np.int32
+    outer = int(_config(configs, "config_rx1_outer_iter_count"))
+    inner = int(_config(configs, "config_rx1_inner_iter_count"))
+    init_inner = real(_config(configs, "config_rx1_init_inner_weight"))
+    rx1_max = real(_config(configs, "config_rx1_max"))
+    weights = [real(_config(configs, f"config_rx1_{w}_weight")) for w in ("horiz_smooth", "slope", "vert_smooth",
+                                                                          "zstar")]
+    open_cells = int(_config(configs, "config_rx1_horiz_smooth_open_ocean_cells"))
+    min_levels = int(_config(configs, "config_rx1_min_levels"))
+    min_lt = real(_config(configs, "config_rx1_min_layer_thickness"))
+    huge = float(np.finfo(real).max)
+
+    def scratch(*shape):
+        a = cp.empty(shape, real)
+        _fill(a, huge)
+        return a
+
+    z_interface, z_top, z_bot = scratch(n1, nl + 1), scratch(n1), scratch(n1)
+    ptr, entries = _cell_edges(mesh["cellsOnEdge"], n_cells)
+    _launch(precision, "ocn_init_rx1_mask_v842", n1, (
+        mlc, mask, mesh.get("cullCell"), pools["forcing"]["landIceFraction"], i32(n_cells)))
+    # the driver's own smoothingMaskNewScratch when given (the oracle's integer scratch keeps its words)
+    mask_new = pools.get("scratch", {}).get("smoothingMaskNewScratch")
+    mask_new = cp.empty(n1, np.int32) if mask_new is None else mask_new
+    for _ in range(open_cells):
+        _launch(precision, "ocn_init_copy_int_v842", n1, (mask_new, mask, i32(n1)))
+        _launch(precision, "ocn_init_rx1_expand_v842", n_cells, (
+            mask_new, mask, mlc, mesh["nEdgesOnCell"], mesh["cellsOnCell"], i32(n_cells), i32(max_edges)))
+        _launch(precision, "ocn_init_copy_int_v842", n1, (mask, mask_new, i32(n1)))
+    _launch(precision, "ocn_init_rx1_columns_v842", n_cells, (
+        z_interface, vs, bd, mlc, ssh, ref_bd, ref_lt, i32(n_cells), i32(nl)))
+    goal_stretch, goal_weight = scratch(n1, nl), scratch(n1, nl)
+    z_bot_new = scratch(n1)
+    one = real(1.0)
+    for it in range(1, outer + 1):
+        for _ in range(2):
+            _launch(precision, "ocn_init_rx1_goal_v842", n_cells, (
+                goal_stretch, goal_weight, vs, z_interface, ssh, bd, mlc, mask, mesh["nEdgesOnCell"],
+                mesh["cellsOnCell"], i32(n_cells), i32(nl), i32(max_edges), *weights))
+            _launch(precision, "ocn_init_rx1_apply_goal_v842", n_cells, (
+                vs, goal_stretch, goal_weight, mask, ref_lt, i32(n_cells), i32(nl), min_lt))
+        _launch(precision, "ocn_init_rx1_outer_start_v842", n1, (z_top, mlc, ssh, mask, i32(n_cells), i32(nl)))
+        weight = one if outer == 1 else (real(it) - one) / (real(outer) - one)
+        for k in range(1, nl + 1):
+            _launch(precision, "ocn_init_rx1_layer_v842", n1, (
+                z_interface, z_bot, mlc, vs, bd, mask, ref_lt, i32(n_cells), i32(nl), i32(k),
+                i32(k >= min_levels), real(weight), min_lt))
+            goal = real(2.0) * rx1_max if k == 1 else rx1_max
+            for jt in range(1, inner + 1):
+                w = one if inner == 1 else (real(jt) - one) / (real(inner) - one)
+                w = (one - w) * init_inner + w
+                _launch(precision, "ocn_init_rx1_constrain_v842", n1, (
+                    z_bot_new, z_bot, z_top, bd, mlc, mask, mesh["cellsOnEdge"], ptr, entries, i32(n_cells),
+                    real(goal), i32(k > min_levels)))
+                _launch(precision, "ocn_init_rx1_relax_v842", n1, (z_bot, z_bot_new, mask, i32(n_cells), real(w)))
+            _launch(precision, "ocn_init_rx1_layer_end_v842", n1, (
+                vs, z_interface, z_top, zmid, z_bot, mask, ref_lt, i32(n_cells), i32(nl), i32(k)))
+        _launch(precision, "ocn_init_rx1_outer_end_v842", n1, (mlc, mask, i32(n_cells), i32(nl)))
+        _launch(precision, "ocn_init_rx1_edges_v842", n_edges + 1, (
+            diag["rx1Edge"], zmid, ssh, mlc, mesh["cellsOnEdge"], i32(n_cells), i32(n_edges), i32(nl)))
+        _extreme(diag["globalRx1Max"], diag["rx1Edge"], (n_edges + 1) * nl, -1e30, True)
+        _stretch_extremes(diag, vs, mlc, n_cells, nl)
+    _launch(precision, "ocn_init_rx1_finish_v842", n_cells, (
+        bd, mlc, zmid, state["layerThickness"], vmesh["restingThickness"], vs, z_interface, ssh, mask, ref_bd,
+        ref_lt, i32(n_cells), i32(nl), i32(alter), i32(PBC_TYPES.get(kind, 1)),
+        real(_config(configs, "config_min_pbc_fraction"))))
+
+
+def _stretch_extremes(diag: dict, vs, mlc, n_cells: int, nl: int) -> None:
+    """``globalVerticalStretchMin``/``Max``: the running extrema from +-1e30 over levels
+    1..maxLevelCell of the cells with maxLevelCell > 0, in order."""
+    import cupy as cp
+    precision = _precision_of(vs)
+    real = PRECISIONS[precision]
+    chunk = max(1, -(-n_cells // _CHUNKS))
+    lo, hi, has = cp.empty(_CHUNKS, real), cp.empty(_CHUNKS, real), cp.empty(_CHUNKS, np.int32)
+    _launch(precision, "ocn_init_chunk_stretch_v842", _CHUNKS, (
+        lo, hi, has, vs, mlc, np.int32(n_cells), np.int32(nl), np.int32(chunk), np.int32(_CHUNKS)))
+    _launch(precision, "ocn_init_finish_extreme_v842", 1, (
+        diag["globalVerticalStretchMin"], lo, has, np.int32(_CHUNKS), real(1e30), np.int32(0)))
+    _launch(precision, "ocn_init_finish_extreme_v842", 1, (
+        diag["globalVerticalStretchMax"], hi, has, np.int32(_CHUNKS), real(-1e30), np.int32(1)))
 
 
 def _fill(a, value) -> None:
@@ -784,3 +957,13 @@ def oracle_shared(*, pools: dict, configs: dict) -> None:
                     edge_min=configs["oracle_edgeMin"])
     mark_max_level_cell(mesh=mesh)
     compute_mesh_scaling(mesh=mesh, configs=configs)
+
+
+def oracle_rx1(*, pools: dict, configs: dict) -> None:
+    """``run_init.F90``'s ``rx1`` piece: :func:`vertical_grid_with_max_rx1`."""
+    vertical_grid_with_max_rx1(pools=pools, configs=configs)
+
+
+def oracle_haney(*, pools: dict, configs: dict) -> None:
+    """``run_init.F90``'s ``haney`` piece: :func:`compute_haney_number`."""
+    compute_haney_number(mesh=pools["mesh"], state=pools["state"], diagnostics=pools["diagnostics"])

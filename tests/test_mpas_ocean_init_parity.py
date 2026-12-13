@@ -2,7 +2,9 @@
 
 The reference is MPAS-Model v8.4.2's own init mode (``src/core_ocean/mode_init``:
 the vertical grids, the cell markers, the baroclinic_channel, lock_exchange,
-overflow, internal_waves, sea_mount, soma and ziso setups, compiled verbatim, and ``ocn_init_routines_compute_mesh_scaling``
+overflow, internal_waves, sea_mount, soma and ziso setups, the Haney-number
+constrained vertical grid (``ocn_init_vertical_grid_with_max_rx1``) and
+``ocn_compute_Haney_number``, compiled verbatim, and ``ocn_init_routines_compute_mesh_scaling``
 cut verbatim) with gfortran -O0 -ffp-contract=off at MPAS's default single
 precision and at its double precision, driven by
 ``tools/mpas_ocean_oracle/run_init.F90``. The outputs are committed
@@ -29,7 +31,11 @@ THE BREAKAGES THESE PREVENT
    stratifications; sea_mount's and soma's dry and partial columns; soma's
    wrapped longitudes and surface restoring; ziso's slope, both wind stress
    forms, both sponges, the frazil block and the cull mask off; halo columns
-   left alone (soma sets every column, as the source does).
+   left alone (soma sets every column, as the source does); the rx1 grid's
+   mask from land ice (a fraction under its threshold left out) grown into
+   open ocean, culled and dry columns, the interface moved to the bottom and
+   held at the minimum thickness, the constraint lowering interfaces, single
+   and many iterations, both bottom-cell alterations and none.
 4. A gate that cannot fail: mutated kernels must produce mismatches.
 5. A configuration the port does not carry run anyway: refused by name.
 """
@@ -74,6 +80,8 @@ def test_fixture_covers_the_branches(precision):
     for name, case in cases.items():
         out, given = fixture[name], case["pools"]
         cfg = case["config"]
+        if cfg["oracle_init_piece"] in ("rx1", "haney"):
+            continue  # test_the_rx1_cases_reach_their_branches
         if cfg["oracle_init_piece"] == "shared":
             mesh = given["mesh"]
             mlc0, mlc1 = mesh["pbcMaxLevelCell"], out["mesh/pbcMaxLevelCell"]
@@ -174,6 +182,68 @@ def test_the_p1b_cases_reach_their_branches():
     assert (fixture["ziso_no_cull_mask"]["mesh/cullCell"] == cull).all()
 
 
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_rx1_cases_reach_their_branches(precision):
+    fixture = oo.load_fixture(precision)
+    grown = thickened = lowered = moved = 0
+    for name, case in _cases(precision).items():
+        cfg, given = case["config"], case["pools"]
+        if cfg["oracle_init_piece"] == "haney":
+            out = fixture[name]
+            n = case["dims"]["nCells"]
+            assert (out["diagnostics/rx1MaxCell"][:n] > 0).any()
+            assert out["diagnostics/globalRx1Max"].max() == out["diagnostics/rx1MaxEdge"].max()
+            continue
+        if cfg["oracle_init_piece"] != "rx1":
+            continue
+        out = fixture[name]
+        n, nl = case["dims"]["nCells"], case["dims"]["nVertLevels"]
+        mesh = given["mesh"]
+        ice = (given["forcing"]["landIceFraction"][:n] > 1e-6) & (mesh["maxLevelCell"][:n] > 0) \
+            & (mesh["cullCell"][:n] != 1)
+        mask = out["diagnostics/rx1InitSmoothingMask"][:n] == 1
+        assert mask[ice].all()
+        if cfg["config_rx1_horiz_smooth_open_ocean_cells"] == 0:  # a fraction under the threshold left out
+            assert (mask == ice).all() and ((given["forcing"]["landIceFraction"][:n] > 0) & ~ice).any()
+        grown += int(mask.sum() > ice.sum())
+        culled = mesh["cullCell"][:n] == 1
+        assert culled.any() and (out["mesh/maxLevelCell"][:n][culled] == -1).all()
+        assert (out["mesh/bottomDepth"][:n][culled] == 0).all()
+        assert (out["mesh/maxLevelCell"][:n][(mesh["maxLevelCell"][:n] == 0) & ~culled] == 0).all()
+        mlc = out["mesh/maxLevelCell"][:n]
+        moved += int((mlc[mask] != mesh["maxLevelCell"][:n][mask]).any())
+        lt = out["state/layerThickness"][:n]
+        live = np.arange(nl)[None, :] < mlc[:, None]
+        thickened += int(np.isclose(lt[mask][live[mask]], cfg["config_rx1_min_layer_thickness"]).any())
+        stretch = out["diagnostics/verticalStretch"][:n]
+        lowered += int((stretch[mask][live[mask]] != 1).any())
+        if cfg["config_rx1_outer_iter_count"] > 1:
+            assert out["diagnostics/globalRx1Max"].max() <= cfg["config_rx1_max"] * 1.001, name
+    assert grown and thickened and lowered and moved
+
+
+@requires_gpu
+@pytest.mark.parametrize("want_max", (True, False))
+def test_the_ordered_extrema_pass_over_nan_as_the_scan_does(want_max):
+    """gfortran's MAX/MIN keep the running value against a NaN word: the chunked
+    extremum is the sequential scan's even when a chunk starts with NaN."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import init_v842
+    rs = np.random.RandomState(7)
+    a = rs.standard_normal(1000)
+    chunk = -(-a.size // init_v842._CHUNKS)
+    a[::chunk] = np.nan  # every chunk's first word
+    a[np.argmax(np.nan_to_num(a, nan=-9.0) if want_max else -np.nan_to_num(a, nan=9.0)) + 1] = np.nan
+    start = -1e30 if want_max else 1e30
+    want = start
+    for v in a:
+        if (v > want) if want_max else (v < want):
+            want = v
+    out = cp.zeros(1, np.float64)
+    init_v842._extreme(out, cp.asarray(a), a.size, start, want_max)
+    assert float(out[0]) == want
+
+
 @requires_gpu
 @pytest.mark.parametrize("precision", BOTH)
 def test_gpu_matches_the_v842_oracle_word_for_word(precision):
@@ -240,6 +310,20 @@ def test_correct_mode_double_sine_is_the_correctly_rounded_one():
     # ziso's northern sponge narrowed
     ("M(C(1.5), sponge)", "M(C(1.0), sponge)",
      "tracersInteriorRestoringFields/activeTracersInteriorRestoringRate", ("ziso",)),
+    # the Haney number's top level from the sea surface reversed
+    ("dzEdgeK = S(ssh[i2], ssh[i1]);", "dzEdgeK = S(ssh[i1], ssh[i2]);", "diagnostics/rx1Edge", ("haney",)),
+    # land ice of any fraction smoothed
+    ("landIceFraction[iCell] > C(1e-6)", "landIceFraction[iCell] > C(0.0)", "diagnostics/rx1InitSmoothingMask",
+     ("rx1_",)),
+    # the slope term without the interface fraction
+    ("M(M(wSlope, frac), vs[kk])", "M(wSlope, vs[kk])", "diagnostics/verticalStretch", ("rx1_",)),
+    # the constraint's goal ignored
+    ("D(dzEdgeMean, rx1Goal)", "dzEdgeMean", "diagnostics/zMid", ("rx1_",)),
+    # the constraint against the cell's own zBot, not its neighbour's
+    ("zBot[side == 0 ? i2 : i1]", "zBot[side == 0 ? i1 : i2]", "diagnostics/zMid", ("rx1_",)),
+    # the relaxation without its weight
+    ("zBot[iCell] = A(M(S(C(1.0), weight), zBot[iCell]), M(weight, zBotNew[iCell]));",
+     "zBot[iCell] = zBotNew[iCell];", "diagnostics/zMid", ("rx1_",)),
 ])
 def test_a_mutated_kernel_is_caught(monkeypatch, precision, original, mutated, field, names):
     from woof.hex.mpas_ocean import init_v842
@@ -282,6 +366,8 @@ def _case(name, precision="r4"):
     ("ziso_flat", {"mesh:on_a_sphere": True}, "on_a_sphere"),
     ("ziso_flat", {"config_ziso_vert_levels": 100}, "config_ziso_vert_levels"),
     ("ziso_flat", {"config_use_debugTracers": True}, "config_use_debugTracers"),  # no debugTracers
+    ("rx1_defaults", {"config_alter_ICs_for_pbcs": True, "config_pbc_alteration_type": "half_cell"},
+     "config_pbc_alteration_type"),
 ])
 def test_unported_configurations_are_refused(name, override, knob):
     with pytest.raises(ConfigurationRefusal) as refusal:

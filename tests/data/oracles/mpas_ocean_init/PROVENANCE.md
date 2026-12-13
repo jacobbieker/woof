@@ -3,7 +3,8 @@
 Written by `tools/mpas_ocean_oracle/build.sh` and
 `make_fixture.py --piece init` on pb (Linux 6.12 x86_64, glibc 2.44),
 2026-12-10; regenerated 2026-12-12 with the P1b cases (P1a's cases carry the
-new fields, so their inputs and noise differ).
+new fields, so their inputs and noise differ) and 2026-12-13 with the P1c
+rx1 and haney cases (the earlier cases' words unchanged).
 
 - MPAS source: github.com/MPAS-Dev/MPAS-Model tag v8.4.2, commit
   `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified. build.sh checks
@@ -28,8 +29,10 @@ new fields, so their inputs and noise differ).
   per cell `ocn_alter_bottomDepth_for_pbcs` and
   `ocn_compute_layerThickness_zMid_from_bottomDepth` three ways; the five cell
   markers; the forward mode's maximum mesh density,
-  `mpas_ocn_forward_mode.F:296-308` transcribed, and the mesh scaling). Every
-  field is written back.
+  `mpas_ocn_forward_mode.F:296-308` transcribed, and the mesh scaling), `rx1`
+  (`ocn_init_vertical_grid_with_max_rx1`) or `haney`
+  (`ocn_compute_Haney_number`). Every field is written back; the scratch
+  fields are allocated filled with `huge()`.
 
 ## Cases
 
@@ -58,8 +61,20 @@ new fields, so their inputs and noise differ).
 | `ziso_flat` | 156 (148) | 30 | flat bottom, the Gaussian wind stress, both sponges |
 | `ziso_slope_asf_frazil_debug` | 156 (148) | 40 | the slope, the easterly wind stress's three bands, the frazil mix, debug tracers |
 | `ziso_no_cull_mask` | 120 (114) | 12 | `config_write_cull_cell_mask` off |
+| `rx1_partial_cell` | 64 | 14 | the rx1 grid with partial bottom cells, 6 outer and 5 inner iterations, the mask grown 2 cells |
+| `rx1_full_cell_tight` | 56 | 10 | full bottom cells, `config_rx1_max` 1.5, a 5 m minimum layer, one level minimum |
+| `rx1_single_iterations_unaltered` | 57 | 12 | one outer and one inner iteration, the mask not grown (a fraction under the threshold left out), bottom cells unaltered, non-default weights |
+| `rx1_defaults` | 50 | 16 | the Registry defaults (20 outer, 10 inner iterations) |
+| `haney` | 71 | 14 | the Haney number of z* columns |
+| `haney_shallow` | 46 | 6 | the same on 6 levels |
 
-Each mesh is a perturbed planar hexagonal layout with its cells permuted, so
+The rx1 and haney meshes are hexagonal tori (`woof.verify.mpas_ocean_hexmesh`)
+with some cells removed as land (their neighbours' sentinels), a few dry
+columns, a few cells flagged in `cullCell`, bathymetry partly below the grid,
+and an ice shelf (land ice with a depressed sea surface, one cell in four of
+it under the mask's 1e-6 threshold).
+
+Each other mesh is a perturbed planar hexagonal layout with its cells permuted, so
 the halo (cells beyond `nCellsSolve`) is a scattered share; the halo edges are
 the shortest, so a minimum taken over them would show. The soma cases' latitude
 and longitude span 0.3 rad either side of (35 N, 0 E); the ziso cases' channel
