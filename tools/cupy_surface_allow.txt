@@ -22,3 +22,10 @@ cupyx.scipy.fft.get_fft_plan                     # spectral nudging (1.1.4) cach
 cupy._core.core.shape                            # not CuPy: smoke_9652bbf's _alias names a local array 'core' in a module that imports cupy._core.core elsewhere (the census binds names per module)
 cupy._core.core.strides                          # (same)
 cupy._core.core.data.ptr                         # (same)
+cupy.from_dlpack                                 # woof/grad/bridge.py: CUDA branch only (the facade branch of the same function uses mx.from_dlpack)
+cupy.cuda.ExternalStream                         # woof/grad/bridge.py: torch<->CuPy stream ordering on CUDA only (older-CuPy fallback)
+cupy.cuda.Stream.from_external                   # (same; CuPy >= 14)
+cupy.cuda.Memory                                 # device_share.py (CUDA IPC handles) and radtran/solver.py (guarded by get_backend().name != "cuda"): raw cudaMalloc outside the pool
+cupy._sorting.search._where_ufunc                # microphysics_aerosol: taken only when cp.__name__ == "cupy"; any other module uses the cp.where stand-in
+cupy.cuda._compiler_cache.DiskKernelCacheBackend # CuPy NVRTC disk-cache binding (cuda_backend/cupy_cache.py): CUDA builds only, returns early when the compiler lacks the hook
+cupy.nanmedian                                   # ad/gfs_v17/check.py AD report tool: _xp() returns NumPy for host arrays and CuPy for device arrays, so it runs on a CUDA card only
