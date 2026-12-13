@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MALI calving-front restoration (`calving_v842.restore_calving_front`) gathers the restored cells' six
+  thermal fields, runs the linear temperature initialisation and scatters them back on the device. Before, it
+  copied the restored mask, the thickness and all six fields to the host and the fields back up on every
+  step that restores (about 14 MB down and 13 MB up per step at 200,000 cells and 6 levels in single
+  precision); now on CUDA only the restored-cell count reaches the host (on Metal the facade's
+  `flatnonzero` still reads the mask). pb A6000, 200,000 cells: 19.1 ms to 0.9 ms
+  per restore (r4), 20.3 ms to 4.2 ms (r8); the forward-Euler step's outputs are word-identical.
+
 - `woof var` oracle tier: the analysis increment `xa` comes from the device `U` (`DeviceU.apply`, the reference
   `U`'s words) instead of rerunning the host reference transforms on the solution. 9 Feb 2026 d01 (98x98x256,
   SEVIRI + VarBC) on pb: that step 11.7 s to 0.1 s; increment file, VARBC.out and log byte-identical.

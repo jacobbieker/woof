@@ -906,7 +906,8 @@ Notes on the 1.1.7 sync:
     refused by name until their phases land;
   - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
     thermal initialisation, the thermal solver and basal melt, thickness
-    and tracer advection, calving (every option, and front restoration),
+    and tracer advection, calving (every option, and front restoration,
+    whose restored columns are gathered and re-initialised on the device),
     subglacial hydrology, one forward-Euler time step, and the forward mode
     around it (the clock with its adaptive-step force alarm, the cold-start
     initialisation, the initial solve and the time-step loop, with a
