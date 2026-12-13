@@ -541,13 +541,48 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def shm_run_dir(shm_base: Path, out_dir: Path, cycle_id: str) -> Path:
+    """The /dev/shm scratch dir run_cycle uses for (out_dir, cycle_id); its lock is CycleOverlapLock.shm_lock_path."""
+    tag = hashlib.sha256(str(out_dir.resolve()).encode("utf-8")).hexdigest()[:10]
+    return shm_base / f"woof_rda_fast_{cycle_id}_{tag}"
+
+
+_SHM_RUN_RE = re.compile(r"woof_rda_fast_.+_[0-9a-f]{10}")
+_SHM_LOCK_RE = re.compile(r"woof_rda_fast_.+_[0-9a-f]{8}\.lock")
+
+
+def _take_orphan_lock(lock_p: Path) -> Optional[Any]:
+    """Exclusive non-blocking flock on a cycle lock whose recorded owner is gone, or None if anyone may hold it.
+
+    A lock naming a live PID, or no PID yet (being acquired), is left alone.  The flock decides the rest: a lock
+    naming a dead PID can be held again by a new cycle that has not yet rewritten it.
+    """
+    if fcntl is None:
+        return None
+    if lock_p.exists():
+        pid = _lock_owner_pid(lock_p)
+        if pid is None or _pid_alive(pid):
+            return None
+    try:
+        f = open(lock_p, "a+", encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def sweep_orphaned_shm(shm_base: Path, keep: Sequence[Path] = ()) -> List[str]:
     """Remove fast-cycle scratch a killed cycle left behind (fork).
 
-    A cycle's scratch ``woof_rda_fast_<cycle>_<tag10>`` lives while its lock ``woof_rda_fast_<cycle>_<tag8>.lock``
-    names a live PID.  The cycle's own ``finally`` removes both, but SIGKILL (the OOM killer) skips it, and the
-    tmpfs scratch, often GBs, then holds host RAM until reboot.  Removed here: a dir whose lock is gone or names
-    a dead PID, and a lock naming a dead PID.  A lock with no PID yet (being acquired) is left alone.
+    A cycle's scratch ``woof_rda_fast_<cycle>_<tag10>`` (shm_run_dir) is guarded by its CycleOverlapLock flock on
+    ``woof_rda_fast_<cycle>_<tag8>.lock``.  The cycle's own ``finally`` removes both, but SIGKILL (the OOM killer)
+    skips it, and the tmpfs scratch, often GBs, then holds host RAM until reboot.  Removed here, while holding that
+    flock: a dir whose lock is gone or names a dead PID, and a lock naming a dead PID.  A lock naming a live PID or
+    no PID yet, or one another process holds, is left alone.
     """
     removed: List[str] = []
     keep_names = {p.name for p in keep}
@@ -559,19 +594,28 @@ def sweep_orphaned_shm(shm_base: Path, keep: Sequence[Path] = ()) -> List[str]:
         if p.name in keep_names:
             continue
         try:
-            if p.is_dir() and not p.is_symlink():
+            if _SHM_RUN_RE.fullmatch(p.name) and p.is_dir() and not p.is_symlink():
                 lock_p = p.with_name(p.name[:-2] + ".lock")
-                if lock_p.exists():
-                    pid = _lock_owner_pid(lock_p)
-                    if pid is None or _pid_alive(pid):
-                        continue
-                shutil.rmtree(p, ignore_errors=True)
-                removed.append(p.name)
-            elif p.name.endswith(".lock") and p.is_file():
-                pid = _lock_owner_pid(p)
-                if pid is not None and not _pid_alive(pid):
+                if lock_p.name in keep_names:
+                    continue
+                f = _take_orphan_lock(lock_p)
+                if f is None:
+                    continue
+                try:
+                    shutil.rmtree(p, ignore_errors=True)
+                    removed.append(p.name)
+                    lock_p.unlink(missing_ok=True)
+                finally:
+                    f.close()
+            elif _SHM_LOCK_RE.fullmatch(p.name) and p.is_file() and _lock_owner_pid(p) is not None:
+                f = _take_orphan_lock(p)
+                if f is None:
+                    continue
+                try:
                     p.unlink(missing_ok=True)
                     removed.append(p.name)
+                finally:
+                    f.close()
         except OSError:
             continue
     return removed
@@ -1617,8 +1661,7 @@ def run_cycle(args: argparse.Namespace) -> int:
 
     cycle_dir = out_dir / "cycles" / cycle_id
     _shm_base = Path("/dev/shm") if Path("/dev/shm").is_dir() else Path(tempfile.gettempdir())
-    _out_tag = hashlib.sha256(str(out_dir.resolve()).encode("utf-8")).hexdigest()[:10]
-    shm_run = _shm_base / f"woof_rda_fast_{cycle_id}_{_out_tag}"
+    shm_run = shm_run_dir(_shm_base, out_dir, cycle_id)
     vram_mon: Optional[GpuVramMonitor] = None
     ctrl_exec: Optional[cf.ThreadPoolExecutor] = None
     stage_timings: Dict[str, Any] = {}

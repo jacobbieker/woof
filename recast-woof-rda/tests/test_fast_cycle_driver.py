@@ -455,6 +455,23 @@ def test_sweep_orphaned_shm_matches_the_lock_the_driver_takes(tmp_path):
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     lock = W.CycleOverlapLock(out_dir, "c_20261206T1900Z")
-    tag10 = W.hashlib.sha256(str(out_dir.resolve()).encode("utf-8")).hexdigest()[:10]
-    run = lock.shm_lock_path.parent / f"woof_rda_fast_c_20261206T1900Z_{tag10}"
+    run = W.shm_run_dir(lock.shm_lock_path.parent, out_dir, "c_20261206T1900Z")
     assert run.name[:-2] + ".lock" == lock.shm_lock_path.name
+
+
+@pytest.mark.skipif(W.fcntl is None, reason="needs fcntl.flock")
+def test_sweep_orphaned_shm_spares_a_held_lock_naming_a_dead_pid(tmp_path):
+    """A new cycle holds the stale lock's flock before rewriting its PID: the sweep must not take its scratch."""
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    tag = "0123456789"
+    run = tmp_path / f"woof_rda_fast_c_A_{tag}"
+    run.mkdir()
+    lock_p = tmp_path / f"woof_rda_fast_c_A_{tag[:8]}.lock"
+    lock_p.write_text(f"pid={dead.pid} acquired_utc=x\n")
+    with open(lock_p, "a+", encoding="utf-8") as held:
+        W.fcntl.flock(held.fileno(), W.fcntl.LOCK_EX | W.fcntl.LOCK_NB)
+        assert W.sweep_orphaned_shm(tmp_path) == []
+        assert run.is_dir() and lock_p.is_file()
+    assert sorted(W.sweep_orphaned_shm(tmp_path)) == sorted([run.name, lock_p.name])
+    assert list(tmp_path.iterdir()) == []
