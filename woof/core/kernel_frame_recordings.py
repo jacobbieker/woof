@@ -729,10 +729,12 @@ SM86_NVRTC_12_9_86 = KernelFrameRecording(
         'myjpbl': 0,
         'myjurb': 0,
         'nest_microphysics': 0,
-        # RE-READ 2026-10-30 on the RTX A6000 (tools/vram_reserve_probe.py
-        # frames, same platform key): 464 B at the WOOF 1.1.x Noah source,
-        # where the 2026-09 desktop reading of the older source was 224 B.
-        'noah': 464,
+        # 'noah' is not recorded here (user decision, 2026-12-13): the
+        # RTX A6000 reads 464 B at NVRTC 12.9.86 and 480 B at NVRTC 13.4.92
+        # on the WOOF 1.1.x+ source, and the 480 B reading lives in the
+        # sm_86-scoped ARCHITECTURE_FRAME_RECORDINGS row; the platform
+        # ceiling therefore falls back to the 320 B sm_89 reading rather
+        # than being raised.
         'nssl2_fused_gs': 112,
         # WRF aer_opt = 3 (rrtmg_aer3.cu), read 2026-10-12 on an RTX A6000
         # (same sm_86 / NVRTC 12.9.86 platform key, Linux, fresh process)

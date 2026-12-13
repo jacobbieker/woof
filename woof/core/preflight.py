@@ -2819,11 +2819,12 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # sm_86 compiles Noah 48 B wider than sm_120 (224 against 176); sm_89
     # compiles the 2026-10-12 source to 320 B (re-read 2026-10-22), so the
     # ceiling is the sm_89 reading.  Well under the default stack either
-    # way, so it reserves nothing on any card.  RAISED 2026-10-30: sm_86 at
-    # NVRTC 12.9.86 (RTX A6000) compiles the WOOF 1.1.x source to 464 B,
-    # wider than the sm_89 reading, so the ceiling is that reading; still
-    # under the 1,024 B default stack.
-    "noah": 464,
+    # way, so it reserves nothing on any card.  The sm_86 A6000 reads wider
+    # on the WOOF 1.1.x source (464 B at NVRTC 12.9.86, 480 B at 13.4.92);
+    # that reading is carried by the sm_86-scoped architecture recording,
+    # not the platform ceiling (user decision 2026-12-13, which dropped
+    # noah from SM86_NVRTC_12_9_86), so the ceiling is the sm_89 reading.
+    "noah": 320,
     "noahmp_bareflux": 0,
     "noahmp_fluxprep": 0,
     "noahmp_leaves": 272,
