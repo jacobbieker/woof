@@ -2383,3 +2383,16 @@ _PHYSICS_ALLOCATION_INVENTORY["woof/core/mynn_pbl_runtime.py"]["_borrow_mynn_sca
 _PHYSICS_ALLOCATION_INVENTORY["woof/core/dycore.py"]["_cached_unit_msf"] = 1
 _PHYSICS_ALLOCATION_INVENTORY["woof/core/dycore.py"]["_cached_unit_msf_ready"] = 1
 _PHYSICS_ALLOCATION_INVENTORY["woof/core/physics.py"]["_prepare_atmosphere_fused"] = 9
+
+# Three sites added after the 1.2.0 sync, recorded at today's counts:
+# GFAS's plume planes (chem_fire.injection_planes): one (ny, nx) float32 zero
+# plane, shared by the returned top and bottom, only on an hour a source has no
+# injection for, released with the emission update.  The MYNN surface layer's
+# psi tables (mynn_psi_table): one 4,004-element float32 table, made once per
+# (device, stochastic, compile defines, module options, exact-mode) key and
+# kept in _PSI_TABLES.  RRTMGP's gas-table bound buffers (_gas_bound_out): the
+# play and temperature columns' shape, one pair per role and shape, kept on the
+# instance and made only inside a graph capture (or forced before a Metal one).
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/chem_fire.py"]["injection_planes"] = 1
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/mynn_sfclay.py"]["mynn_psi_table"] = 1
+_PHYSICS_ALLOCATION_INVENTORY["woof/core/rrtmgp.py"]["_gas_bound_out"] = 1
