@@ -433,8 +433,17 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   Metal the Apple GPU's working set capped by the host's available
   memory), and refuses its multi-card pieces on Metal by name (`--gpus`
   with two cards, the `ShmComm` halo communicator of the distributed
-  4dvar and the 8-card global driver). The reconciliation with the fork's
-  data assimilation is a follow-up. The
+  4dvar and the 8-card global driver). The `fast` engine's operators run
+  on Metal (`pixi install -e rda-mlx`; in strict numerics the B, continuity
+  and trajectory operators are word-identical to CUDA's, TEMPO's within
+  9 ulp), and a whole README fast cycle (two DA windows, a 2 h forecast,
+  94,592 cells) completed on an M3 Max in 2,768 s against 1,137 s on an
+  A6000. It cannot yet run on a stock Mac: the hrrrv5 forecast refuses on
+  macOS because `tempo_table_compute` there gives Apple-libm words (the
+  measured run served glibc-computed TEMPO tables through a debug shim),
+  and upstream's default `history_codec: deflate-fast` needs a stream
+  bridge the fork does not build (`history_codec: deflate` works). The
+  reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
   slow-forcing kernel stands down on specified boundaries in correct mode

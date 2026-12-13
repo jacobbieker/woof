@@ -7,6 +7,19 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA on Metal, phase (b): the `fast` engine. New pixi environment `rda-mlx` (base, gpu, mlx, rda,
+  freethreaded). RDA's GPU tests pass on Metal (245 passed, 2 skipped). Seeded operator words on the kansas12 init (367,290
+  per field), strict numerics (`GPUWM_NUMERICS=strict`; CUDA without fast math, `--fmad=false`): B,
+  continuity forward/adjoint and the 3-step trajectory forward/adjoint are identical to CUDA's word for word;
+  TEMPO's Z and gradients differ by at most 9 ulp (the libm calls powf, log10f and cbrtf). The README fast
+  cycle (94,592 cells, 59 levels, two DA windows, a 2 h forecast, `--skip-render`) ran end to end on an
+  M3 Max: total 2,768 s; DA 149 s + 218 s; forecasts 376 s + 383 s; polish 214 s; 2 h forecast 1,420 s;
+  peak 24.8 GiB. An A6000 took 1,137 s (DA 50 s + 63 s; forecasts 226 s + 242 s; polish 42 s; 2 h forecast 502 s;
+  25.8 GiB). Fast numerics: the analyses differ from CUDA's (rms theta 0.039 K, u 0.086 m/s). Fixes this
+  needed went in as #1188 (facade 0-d results), #1193 (RRFS prep uncontracted) and #1198 (translator
+  reference-to-pointer-array parameters). Not yet on a stock Mac: the hrrrv5 TEMPO tables are refused
+  on macOS (the run used glibc-computed tables through a debug shim). Also the host's float64 reductions
+  make Metal DA 3x CUDA's. CUDA is unchanged.
 - Metal: a reference-to-array-of-pointers parameter (`float* const (&xs)[N]`, RRFS TEMPO's fast-numerics
   `tempo_fsed`) now spells its pointers in the space of the local pointer arrays its calls pass
   (`device float* const thread (&xs)[N]`); before, it was `thread float* const (&xs)[N]` and the hrrrv5 TEMPO
