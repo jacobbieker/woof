@@ -1042,7 +1042,10 @@ case, on CUDA and Metal). It keeps the reference tier, and prints one line
 naming the reason (`var: --tier auto: reference (...)`), for 4D-Var (its
 observation term has no device tier), on Metal (the oracle tier's soft
 binary64 is slower than NumPy there), with the host backend and without a
-CUDA device. The bundle's recipe records the tier that ran.
+CUDA device. The bundle's recipe records the tier that ran. The oracle tier's analysis
+increment is the device `U` of the solution (the reference `U`'s words,
+`test_oracle_analysis_increment_is_xa_from_cv`); the production tier and
+the hybrid take it from the host transforms.
 
 ## Speed
 

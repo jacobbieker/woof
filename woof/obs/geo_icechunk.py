@@ -844,7 +844,9 @@ _FCI_CHANNELS = {
         ("ir_38", "wv_63", "wv_73", "ir_87", "ir_97", "ir_105", "ir_123", "ir_133"), 9)},
 }
 FCI_STORE = "mtg_2000m"
-FCI_SENSORS = {"Meteosat-12": "fci_mtg1", "Meteosat-13": "fci_mtg2"}
+#: CRTM v3's sensor id for MTG-I1 is ``fci_mtg-i1``; MTG-I2 (Meteosat-13) has no coefficients yet,
+#: so its name follows the same pattern and the operator refuses it by naming the missing files.
+FCI_SENSORS = {"Meteosat-12": "fci_mtg-i1", "Meteosat-13": "fci_mtg-i2"}
 
 
 def _ns_datetime(value) -> datetime:
@@ -918,9 +920,11 @@ def read_fci_scene(when, *, channels: Iterable = ("6200", "7330", "10400"), bbox
     micron band.  Time, geometry and the cache are as for
     :func:`read_meteosat_scene`, on WGS84.
 
-    CRTM v2.4 has no FCI coefficients, so the scene names ``fci_mtg1`` and
-    says so in its platform's ``coefficient_note``: the radiance adapter
-    refuses it when it opens the operator, by naming the missing files.
+    The scene names CRTM v3's sensor ``fci_mtg-i1``.  CRTM v2.4's package has
+    no FCI coefficients; ``python -m woof.rtm.crtm_build --add-fci`` adds
+    them (opt-in, :mod:`woof.rtm.crtm_coeffs`).  Without them the radiance
+    adapter refuses the sensor when it opens the operator, by naming the
+    missing files, and the platform's ``coefficient_note`` says how to add them.
     """
 
     return _satpy_scene("fci", FCI_STORE, "mtg-fci", when, channels, bbox, tolerance, root, cache, refresh,
@@ -942,7 +946,9 @@ def _fci_platform(meta, name) -> Platform:
         raise GeoIcechunkError(f"{name}: the scan's platform {meta['platform']!r} is not Meteosat-12 or 13")
     return Platform(meta["platform"], "meteosat_0" if abs(meta["origin"]) < 1.0 else "meteosat_iodc", "fci",
                     sensor, meta["origin"],
-                    "CRTM v2.4 has no FCI coefficients: the radiance adapter refuses this sensor")
+                    "CRTM v2.4's package has no FCI coefficients: add MTG-I1's with "
+                    "`python -m woof.rtm.crtm_build --add-fci` (CRTM v3 fix_REL-3.2.0.0, opt-in); "
+                    "without them the radiance adapter refuses this sensor")
 
 
 def _satpy_scene(family, name, label, when, channels, bbox, tolerance, root, cache, refresh, use_cache,
@@ -1173,7 +1179,8 @@ def register_cli(obs_sub) -> None:
     fetch.add_argument("--satellite", type=_satellite_arg, required=True,
                        help="GOES satellite number (16-19), himawari8 / himawari9, or a Meteosat SEVIRI "
                             "service: msg (0 degrees, 2025 on), rss (rapid scan), odegree (0 degrees, 2018-2022); "
-                            "or fci (MTG FCI, which woof cannot simulate)")
+                            "or fci (MTG FCI; woof simulates it once `python -m woof.rtm.crtm_build "
+                            "--add-fci` adds its CRTM coefficients)")
     fetch.add_argument("--time", required=True, type=_satweave_time("--time"),
                        help="UTC time with offset, e.g. 2025-06-01T18:00Z")
     fetch.add_argument("--channels", type=lambda v: [c for c in v.split(",") if c.strip()], default=None,

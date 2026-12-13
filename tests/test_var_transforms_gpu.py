@@ -194,6 +194,21 @@ def test_oracle_tier_is_the_reference_word_for_word(cv_options):
 
 @requires_gpu
 @pytest.mark.parametrize("cv_options", [5, 7])
+def test_oracle_analysis_increment_is_xa_from_cv(cv_options):
+    """``analyse``'s oracle tier takes ``xa`` from the device ``U`` (``_device_xa``): ``xa_from_cv``'s words."""
+    from woof.da.var.analysis import _device_xa, xa_from_cv
+    from woof.da.var.transforms import DeviceU
+
+    b, xb, cv, _ = _case(cv_options)
+    got, want = _device_xa(DeviceU(b, xb, "oracle"), cv), xa_from_cv(b, xb, cv)
+    assert sorted(got) == sorted(want)
+    for k in want:
+        assert got[k].dtype == want[k].dtype and got[k].shape == want[k].shape, k
+        assert got[k].tobytes() == np.ascontiguousarray(want[k]).tobytes(), k
+
+
+@requires_gpu
+@pytest.mark.parametrize("cv_options", [5, 7])
 def test_production_tier_is_within_binary32_of_the_reference(cv_options):
     report, _ = _stages(cv_options, "production")
     bad = {k: v for k, v in report.items() if not v <= 2e-6}
