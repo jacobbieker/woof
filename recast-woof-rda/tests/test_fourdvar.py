@@ -450,7 +450,7 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
         call_order.append(("forecast", kw))
         assert kw["restart_from"] == ckpt
         assert kw["da_analysis"] == out_dir / "an_1900.nc"
-        assert kw["history_codec"] == "deflate-fast"     # the built-in recipe names none
+        assert kw["history_codec"] in ("deflate-fast", "deflate")  # the recipe names none; deflate when the bridge lacks deflate-fast
         return 255.0
 
     class _NoopMon:

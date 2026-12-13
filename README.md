@@ -446,7 +446,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   macOS because `tempo_table_compute` there gives Apple-libm words (the
   measured run served glibc-computed TEMPO tables through a debug shim),
   and upstream's default `history_codec: deflate-fast` needs a stream
-  bridge the fork does not build (`history_codec: deflate` works). The
+  bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). The
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast

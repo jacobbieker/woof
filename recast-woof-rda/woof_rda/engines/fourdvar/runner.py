@@ -44,6 +44,7 @@ import yaml
 from woof_rda.config import load_and_validate_config, sha256_file
 from woof_rda.device import is_metal, metal_used_mib
 from woof_rda.doctor import query_nvidia_gpus
+from woof_rda.history_codec import usable_history_codec
 from woof_rda.errors import InsufficientVramError, MissingDataError, RefusedInputError
 
 RVORD = 461.6 / 287.0
@@ -1541,7 +1542,9 @@ def _run_full_cycle_locked(
             history_every_min=int(m_cfg["free_forecast_history_every_minutes"]),
             # as the fast engine's history_codec: deflate-fast unless the recipe names another
             # (the MPAS physics route's history writer takes only deflate)
-            history_codec=str(m_cfg.get("free_forecast_history_codec", "deflate-fast")),
+            history_codec=usable_history_codec(
+                str(m_cfg.get("free_forecast_history_codec", "deflate-fast")),
+                str(m_cfg.get("free_forecast_suite", "hrrrv5"))),
             case_label=f"{routing['label_prefix']}_{t0_dt.strftime('%H%MZ')}",
             physics_suite=str(m_cfg.get("free_forecast_suite", "hrrrv5")),
             mesh_rows_json=routing["mesh_rows_json"],
