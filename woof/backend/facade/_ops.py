@@ -642,18 +642,23 @@ class _BinaryUfunc:
     def at(self, a, indices, b=None):
         """``ufunc.at(a, indices, b)``: unbuffered in place, a repeated index
         applies once per occurrence.  ``add`` on float32 or int32 with integer
-        array indices runs on the device (MLX's scatter-add; the order the
-        repeats are summed in is unspecified, as with CuPy's atomics); any
-        other case runs NumPy's on the host words and writes them back."""
+        array indices, optionally after leading full slices (``cupyx.scatter_add(
+        a, (slice(None), idx), b)``), runs on the device (MLX's scatter-add; the
+        order the repeats are summed in is unspecified, as with CuPy's atomics);
+        any other case runs NumPy's on the host words and writes them back."""
         if not isinstance(a, ndarray):
             raise TypeError(f"{self.__name__}.at needs a device array, got {type(a).__name__}")
         items = indices if isinstance(indices, tuple) else (indices,)
         if len(items) > a.ndim:
             raise IndexError(f"too many indices for {a.ndim}-dimensional array: {len(items)} were indexed")
+        lead = 0
+        while lead < len(items) and isinstance(items[lead], slice) and items[lead] == slice(None):
+            lead += 1
         if (self.__name__ == "add" and b is not None and a.dtype in (np.float32, np.int32)
-                and all(isinstance(k, ndarray) and k.dtype.kind in "iu" for k in items)):
-            idx = []
-            for k, n in zip(items, a.shape):
+                and lead < len(items)
+                and all(isinstance(k, ndarray) and k.dtype.kind in "iu" for k in items[lead:])):
+            idx = [slice(None)] * lead
+            for k, n in zip(items[lead:], a.shape[lead:]):
                 v = k._values()
                 if k.dtype.kind == "i":
                     v = _mx().where(v < 0, v + n, v)     # NumPy's negative indices

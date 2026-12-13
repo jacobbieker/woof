@@ -433,7 +433,11 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   Metal the Apple GPU's working set capped by the host's available
   memory), and refuses its multi-card pieces on Metal by name (`--gpus`
   with two cards, the `ShmComm` halo communicator of the distributed
-  4dvar and the 8-card global driver). The `fast` engine's operators run
+  4dvar and the 8-card global driver). The global 4D-Var driver
+  (`native_15km_8gpu_4dvar`) also takes one device (`--gpus 0`): the whole
+  mesh runs in-process with a one-rank communicator and no partition, on
+  Metal or one CUDA card; a 120 km global analysis (30 min, 6 L-BFGS
+  iterations, J -18.1%) took 166 s on an M3 Max and 108 s on an A6000. The `fast` engine's operators run
   on Metal (`pixi install -e rda-mlx`; in strict numerics the B, continuity
   and trajectory operators are word-identical to CUDA's, TEMPO's within
   9 ulp), and a whole README fast cycle (two DA windows, a 2 h forecast,
