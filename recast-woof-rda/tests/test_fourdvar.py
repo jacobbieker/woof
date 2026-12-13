@@ -811,3 +811,27 @@ def test_inner_physics_lockstep_allreduce_guard_in_forward_trajectories():
 
 
 
+def test_the_forecast_gets_absolute_paths_from_a_relative_out_dir(tmp_path, monkeypatch):
+    """`woof rda run --out-dir run1` (the README's form): the forecast's MPAS physics route changes into its
+    output directory (native_working_directory), so every path must reach it absolute."""
+    import os
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = [str(a) for a in cmd]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(R.subprocess, "run", fake_run)
+    R.run_gpuwm_hex_forecast(
+        gpu_id=0, mesh_row="q3.test", grid_nc=Path("g.nc"), static_nc=Path("s.nc"),
+        init_nc=Path("run1/an_1800.nc"), lbc_dir=Path("run1/lbc_debiased"),
+        start_time_mpas="2025-03-15_18:00:00", hours=3.0, out_dir=Path("run1/fc_3h"))
+    cmd = seen["cmd"]
+    for flag in ("--grid", "--static", "--init", "--lbc-dir", "--scratch", "--out"):
+        assert flag in cmd, flag
+        assert os.path.isabs(cmd[cmd.index(flag) + 1]), (flag, cmd[cmd.index(flag) + 1])
+    assert cmd[cmd.index("--lbc-dir") + 1] == str(tmp_path / "run1" / "lbc_debiased")
+    assert (tmp_path / "run1" / "fc_3h").is_dir()

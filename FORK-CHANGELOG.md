@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA 4dvar: the free forecast after the DA gets absolute paths. With a relative `--out-dir` (the
+  README's `--out-dir run1`) it was handed `run1/lbc_debiased` and the analysis as relative paths, but the MPAS
+  physics route changes into the forecast's output directory, so it failed with "no such NetCDF file" on every host.
 - WOOF-RDA global 4D-Var on one device. `native_15km_8gpu_4dvar --gpus 0` runs the whole mesh in-process: a
   one-rank communicator (`LocalComm`), an identity layout and no halo exchange, with no /dev/shm and no
   cudaHostRegister. It runs on Metal or one CUDA card; two or more cards keep the `ShmComm` workers unchanged,
