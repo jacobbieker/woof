@@ -8,8 +8,9 @@ line to it unchanged instead of re-declaring its options here.
 
 (1.2.3) WOOF-RDA, rapid data assimilation on GPUs, is a separate distribution (recast-woof-rda,
 ``pip install "recast-woof[rda]"``), experimental and off by default.  Its door is an optional
-component: it is listed and dispatched only when ``importlib.util.find_spec("woof_rda")`` finds the
-package, so an install without it has the same ``woof --help`` and the same doors as before.
+component: its door is always listed (so ``woof --help`` and the generated reference page do not depend
+on the environment) and dispatched only when ``importlib.util.find_spec("woof_rda")`` finds the
+package; without it, ``woof rda`` refuses by name and says how to install it.
 
 The spectral global model (``woof global``) was retired in WOOF 1.1.1; the
 word stays only to say so and to name the global model that replaced it.
@@ -68,8 +69,16 @@ def component_available(word: str) -> bool:
 
 
 def register_component_doors(sub) -> None:
-    """List each component in the front door's help; dispatch happens earlier."""
-    for word, (_module, _func, _label, text) in active_components().items():
+    """List each component in the front door's help; dispatch happens earlier.
+
+    An optional component's door is always listed, so ``woof --help`` and the
+    generated reference page are the same in every environment; without its
+    package the door refuses by name (dispatch_component).
+    """
+    doors = dict(active_components())
+    for word, (_package, _module, _func, _label, text) in OPTIONAL_COMPONENTS.items():
+        doors.setdefault(word, (_module, _func, _label, text))
+    for word, (_module, _func, _label, text) in doors.items():
         door = sub.add_parser(word, help=text, add_help=False)
         # Every word after the component's name goes to the component's own
         # parser (dispatch_component runs before this one), so this entry
@@ -86,6 +95,13 @@ def dispatch_component(tokens: list[str]) -> int | None:
     """
     if tokens and tokens[0] in RETIRED:
         print(f"woof {tokens[0]}: {RETIRED[tokens[0]]}", file=sys.stderr)
+        return 2
+    if tokens and tokens[0] in OPTIONAL_COMPONENTS and not _installed(OPTIONAL_COMPONENTS[tokens[0]][0]):
+        package, _module, _func, label, _text = OPTIONAL_COMPONENTS[tokens[0]]
+        print(f"woof {tokens[0]}: the {label} is not installed. Install "
+              f"{package.replace('_', '-').replace('woof-', 'recast-woof-')} "
+              f"(pip install \"recast-woof[{tokens[0]}]\") or use a pixi {tokens[0]} environment.",
+              file=sys.stderr)
         return 2
     components = active_components() if tokens else COMPONENTS
     if not tokens or tokens[0] not in components:

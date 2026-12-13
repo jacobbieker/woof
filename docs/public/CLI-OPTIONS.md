@@ -3291,6 +3291,12 @@ Takes no options of its own.
 | `--tiles {auto,off,on}` | _(the parser declares no help text for this option)_ |
 | `--watch-timeout` | observation budget in seconds; never kills forecast |
 
+## `woof rda`
+
+| option | what it does |
+|---|---|
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+
 ## `woof relocation`
 
 | option | what it does |

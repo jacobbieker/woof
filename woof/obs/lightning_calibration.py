@@ -40,7 +40,7 @@ What the number means, and what it does not
   efficiency varies with the time of day, the view angle and the storm
   (dense cloud above the channel hides optical emission), and the ratio of
   intra-cloud to CG lightning varies with the storm regime.  The spread over
-  cases is the honest uncertainty, not a standard error.
+  cases is the realistic uncertainty, not a standard error.
 * The GSI table was tuned on 13 km RAP cells over 20 minutes; a daily ratio
   carries over to a 20-minute count only if the ratio does not depend on the
   flash rate.  That is assumed, not measured.
