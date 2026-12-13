@@ -39,6 +39,19 @@ land-ice fields' sums by ``landIceFloatingAreaSum`` whenever the land-ice
 fluxes are on, so a run with them on and no floating ice writes 0/0 (NaN)
 averages and rms. ``'v842'`` (exact mode) keeps it; ``'zero'`` (correct mode)
 writes 0 over no floating area.
+
+surfaceAreaWeightedAverages and layerVolumeWeightedAverage
+(``ocn_compute_surface_area_weighted_averages``,
+``ocn_compute_layer_volume_weighted_averages``): compute_mask's seven
+latitude/longitude regions, the area-weighted averages, minima and maxima of
+30 surface fields and the volume-weighted ones of 26 fields at each layer
+and over the column (the active-tracer budget rows with
+``config_compute_active_tracer_budgets`` and activeTracers on), one
+sequential loop per region, level and field.
+
+Quirk (``woof_layer_volume_max``, QUIRKS.md): v8.4.2 writes each region's
+volume maxima as the maximum of the layer MINIMA. ``'v842'`` (exact mode)
+keeps it; ``'max'`` (correct mode) takes the maximum of the layer maxima.
 """
 from __future__ import annotations
 
@@ -59,6 +72,8 @@ from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_option
 SOURCE_FILES = (
     "src/core_ocean/analysis_members/mpas_ocn_analysis_driver.F:388-929",
     "src/core_ocean/analysis_members/mpas_ocn_global_stats.F:75-1575",
+    "src/core_ocean/analysis_members/mpas_ocn_surface_area_weighted_averages.F:124-547",
+    "src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F:131-586",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:509-613",
 )
 MODULE_OPTIONS = COMPILE_OPTIONS
@@ -534,14 +549,14 @@ def _region_bounds(precision: str):
     return cp.asarray(bounds), cp.asarray(tests)
 
 
-def _access(name: str, pools: dict, active: set, *, level: bool):
+def _access(name: str, pools: dict, active: set, *, level: bool, member: str):
     """(array, elemStride, levelStride, offset) of a field (a constituent at
     its tracer index), or None when v8.4.2 leaves it unassociated."""
     if not _associated(name, active):
         return None
     hit = sio._locate(name, pools)
     if hit is None:
-        _refuse("config_AM_<member>_enable", True, f"the member reads {name}, which this configuration allocates "
+        _refuse(f"config_AM_{member}_enable", True, f"the member reads {name}, which this configuration allocates "
                 "and the port's pools do not carry", "the member disabled")
     array, index = hit
     shape = tuple(array.shape)
@@ -561,7 +576,7 @@ def _surface_rows(pools: dict, configs: dict) -> list:
     frazil = "frazilIce" in active
 
     def get(name, **kw):
-        hit = _access(name, pools, active, level=False, **kw)
+        hit = _access(name, pools, active, level=False, member="surfaceAreaWeightedAverages", **kw)
         if hit is None:
             _refuse("config_AM_surfaceAreaWeightedAverages_enable", True, f"v8.4.2 reads {name}, which this "
                     "configuration does not allocate", "the member disabled")
@@ -583,6 +598,9 @@ def _surface_rows(pools: dict, configs: dict) -> list:
     if bulk:
         rows += [(20, [get("windStressZonal")]), (21, [get("windStressMeridional")])]
     rows += [(22, [get("atmosphericPressure")]), (23, [get("ssh")])]
+    if "activeTracersPKG" not in active:
+        _refuse("config_AM_surfaceAreaWeightedAverages_enable", True, "v8.4.2 reads activeTracers, which this "
+                "configuration does not allocate", "the member disabled")
     tracers = pools["tracers"]["activeTracers"]
     n_l, n_t = int(tracers.shape[1]), int(tracers.shape[2])
     rows += [(24, [(tracers, n_l * n_t, 0, 0)]), (25, [(tracers, n_l * n_t, 0, 1)]),
@@ -596,11 +614,13 @@ def _surface_rows(pools: dict, configs: dict) -> list:
 
 def _layer_rows(pools: dict, configs: dict) -> list:
     """ocn_compute_layer_volume_weighted_averages's workArray rows 2..26
-    (0-based 1..25) at every level, as _surface_rows."""
+    (0-based 1..25) at every level, as _surface_rows; temperature, salinity
+    and the budget rows only with activeTracers associated, as v8.4.2."""
     active = sio.active_packages(configs)
+    tracers = "activeTracersPKG" in active
 
     def get(name, *, level=True):
-        hit = _access(name, pools, active, level=level)
+        hit = _access(name, pools, active, level=level, member="layerVolumeWeightedAverage")
         if hit is None:
             _refuse("config_AM_layerVolumeWeightedAverage_enable", True, f"v8.4.2 reads {name}, which this "
                     "configuration does not allocate", "the member disabled")
@@ -610,9 +630,9 @@ def _layer_rows(pools: dict, configs: dict) -> list:
     names = ("layerThickness", "density", "potentialDensity", "BruntVaisalaFreqTop", "velocityZonal",
              "velocityMeridional", "vertVelocityTop", "temperature", "salinity", "kineticEnergyCell",
              "relativeVorticityCell", "divergence")
-    rows += [(2 + i, [get(n)]) for i, n in enumerate(names)]
+    rows += [(2 + i, [get(n)]) for i, n in enumerate(names) if tracers or n not in ("temperature", "salinity")]
     rows.append((14, [(*get("relativeVorticityCell"), 1)]))
-    if configs.get("config_compute_active_tracer_budgets"):
+    if tracers and configs.get("config_compute_active_tracer_budgets"):
         budget = ("temperatureHorizontalAdvectionTendency", "salinityHorizontalAdvectionTendency",
                   "temperatureVerticalAdvectionTendency", "salinityVerticalAdvectionTendency",
                   "temperatureSurfaceFluxTendency", "salinitySurfaceFluxTendency", "temperatureShortWaveTendency",

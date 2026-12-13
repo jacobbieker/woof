@@ -16,8 +16,10 @@ and cases:
   frazil formation's fields read;
 - ``weighted_averages/{channel,varres,channel_budgets}``:
   surfaceAreaWeightedAverages and layerVolumeWeightedAverage as globalStats's
-  cases (the regions' masks, empty regions' HUGE and 1e20 extrema), the last
-  with the active-tracer budgets read.
+  cases (the regions' masks, empty regions' HUGE and 1e20 extrema), the
+  first two with the active-tracer budgets off (their rows 0), the last with
+  them read. The planar meshes reach regions 2 and 7 only, so every region's
+  bounds are also checked on synthetic cells against compute_mask.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -299,3 +301,54 @@ def test_the_volume_maxima_correction():
     for k in moved:
         layer = got["maxLayer" + k[len("maxVolume"):]]
         assert word_mismatches(got[k], layer.max(axis=-1)) == 0, k
+
+
+#: compute_mask's regions as v8.4.2 writes them: (lat max, lat min, lon min, lon max) in degrees, None untested
+REGIONS = ((None, 60.0, None, None), (15.0, -15.0, None, None), (-50.0, None, None, None),
+           (5.0, -5.0, 210.0, 270.0), (5.0, -5.0, 160.0, 210.0), (5.0, -5.0, 190.0, 240.0),
+           (None, None, None, None))
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_region_masks_on_every_bound(precision):
+    """compute_mask on cells at, and one word either side of, every region's
+    bounds (the fixture's planar meshes reach regions 2 and 7 only): each
+    region's count, area sum, minimum and maximum against compute_mask
+    transcribed (strict comparisons, bounds real(v)*dtr at RKIND)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    real = np.float32 if precision == "r4" else np.float64
+    dtr = real(real(4.0) * real(np.pi / 4)) / real(180.0)
+    lat_marks = sorted({v for r in REGIONS for v in r[:2] if v is not None} | {0.0, 89.0, -89.0})
+    lon_marks = sorted({v for r in REGIONS for v in r[2:] if v is not None} | {0.0, 359.0})
+
+    def near(v):
+        at = real(real(v) * dtr)
+        return np.nextafter(at, real(-np.inf)), at, np.nextafter(at, real(np.inf))
+
+    lats = [x for v in lat_marks for x in near(v)]
+    lons = [x for v in lon_marks for x in near(v)]
+    lat, lon = (np.array(a, real) for a in zip(*[(a, b) for a in lats for b in lons]))
+    n = lat.size
+    value = np.arange(n, dtype=real)[::-1] - real(n // 2)
+    area = real(1.0) + np.arange(n, dtype=real) % real(7)
+    pools = {"mesh": {"nCells": n, "latCell": cp.asarray(np.append(lat, real(0))),
+                      "lonCell": cp.asarray(np.append(lon, real(0))),
+                      "maxLevelCell": cp.ones(n + 1, np.int32)},
+             "state": {"layerThickness": cp.ones((n + 1, 1), real)}}
+    work = np.zeros((1, 3, n), real)
+    work[0, 1], work[0, 2] = area, value
+    sums, lows, highs = (cp.asnumpy(a) for a in am._region_stats(pools, cp.asarray(work), 3, 1, False))
+    huge = np.finfo(real).max
+    for r, (lat_hi, lat_lo, lon_lo, lon_hi) in enumerate(REGIONS):
+        mask = np.ones(n, bool)
+        for bound, cells, outside in ((lat_hi, lat, np.greater), (lat_lo, lat, np.less),
+                                      (lon_lo, lon, np.less), (lon_hi, lon, np.greater)):
+            if bound is not None:
+                mask &= ~outside(cells, real(real(bound) * dtr))
+        assert 0 < mask.sum() < n or r == 6, r
+        assert sums[r, 0, 0] == mask.sum(), r
+        assert sums[r, 0, 1] == sum(area[mask].tolist(), real(0)), r
+        assert lows[r, 0, 2] == (value[mask].min() if mask.any() else huge), r
+        assert highs[r, 0, 2] == (value[mask].max() if mask.any() else -huge), r

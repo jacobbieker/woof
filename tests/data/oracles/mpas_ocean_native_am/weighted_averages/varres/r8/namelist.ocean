@@ -268,7 +268,7 @@
     config_prescribe_thickness = .false.
     config_include_KE_vertex = .false.
     config_check_tracer_monotonicity = .false.
-    config_compute_active_tracer_budgets = .true.
+    config_compute_active_tracer_budgets = .false.
     config_disable_thick_all_tend = .false.
     config_disable_thick_hadv = .false.
     config_disable_thick_vadv = .false.

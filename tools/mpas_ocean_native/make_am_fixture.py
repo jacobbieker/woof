@@ -23,11 +23,12 @@ Groups and cases (``GROUPS``):
     thickness and frazil formation on (their fields are read).
 - ``weighted_averages``: ``surfaceAreaWeightedAverages`` and
   ``layerVolumeWeightedAverage`` (no text files).
-  - ``channel``: both computed and written on startup and every step;
+  - ``channel``: both computed and written on startup and every step, the
+    active-tracer budgets off (their rows stay 0);
   - ``varres``: computed on startup and every 10 minutes, written every
-    5 minutes but not on startup;
-  - ``channel_budgets``: the active-tracer budgets on (their fields are
-    read).
+    5 minutes but not on startup, the budgets off;
+  - ``channel_budgets``: as ``channel`` with the active-tracer budgets on
+    (their fields are read).
 
 Run on pb inside the ``mesh`` environment, with the native builds made by
 ``build.sh`` (the stream fixture's ``make_fixture.py`` sits beside this file):
@@ -83,7 +84,6 @@ def _weighted(compute_interval: str = "output_interval", write_on_startup: bool 
             **_member("layerVolumeWeightedAverage", compute_interval, write_on_startup=write_on_startup)}
 
 
-
 #: group -> case -> (mesh, namelist settings, AM streams)
 GROUPS = {
     "global_stats": {
@@ -94,8 +94,10 @@ GROUPS = {
                                   (_GLOBAL_STATS_STREAM,)),
     },
     "weighted_averages": {
-        "channel": ("channel", _weighted(), (_SURFACE_STREAM, _LAYER_STREAM)),
-        "varres": ("varres", _weighted("00:10:00", write_on_startup=False), (_SURFACE_STREAM, _LAYER_STREAM)),
+        "channel": ("channel", {**_weighted(), "config_compute_active_tracer_budgets": ".false."},
+                    (_SURFACE_STREAM, _LAYER_STREAM)),
+        "varres": ("varres", {**_weighted("00:10:00", write_on_startup=False),
+                              "config_compute_active_tracer_budgets": ".false."}, (_SURFACE_STREAM, _LAYER_STREAM)),
         "channel_budgets": ("channel", {**_weighted(), "config_compute_active_tracer_budgets": ".true."},
                             (_SURFACE_STREAM, _LAYER_STREAM)),
     },
