@@ -2995,13 +2995,22 @@ carry none of the following. Each is off until selected:
   Metal, kernel headers that reproduce glibc's binary32 routines (`gfk_*`,
   MYNN's, Thompson-aerosol's, RRTMGP's and others) call Metal's `precise::`
   functions, and binary64 libm calls use the df64 libm in both numerics
-  modes instead of the vendored correctly rounded libm. tgamma, lgamma,
-  erf and erfc stay vendored. Exact mode (`--physics-mode exact`,
+  modes instead of the vendored correctly rounded libm. Binary64 `+ - * /`
+  and `sqrt` keep their exact words. tgamma, lgamma, erf and erfc stay
+  vendored. Exact mode (`--physics-mode exact`,
   `physics.mode = 'exact'`, `GPUWM_WRF_EXACT=1`) refuses the opt-in by
   name. Every run receipt with the opt-in on carries a `mac_native_libm`
-  block, and every output file gets the global attribute
+  block, and every output file that has global attributes gets
   `woof_mac_native_libm = "not exact: native macOS libm"`. With the
-  variable unset, nothing changes.
+  variable unset, nothing changes: a 15 min hrrrv5 forecast on Metal is
+  word-identical to the one without this code. With it on, the forecast
+  runs on a stock Mac. Its RMS against CUDA (theta 4.2e-3 K, 2 m
+  temperature 4.2e-2 K, 10 m v 1.5e-2 m/s) matches that of the default
+  Metal run (3.9e-3, 4.3e-2, 1.4e-2), because fast numerics already
+  differs from CUDA's words. Biggest gain in strict numerics: the
+  generated Noah tangent-linear unit builds in 34 s instead of more than
+  20 min, and YSU's adjoint in 8 s instead of 74 s. Translation is about
+  9% faster over 408 units.
 - **NVIDIA-derived `powf`**: CUDA's transcription for Metal strict numerics.
   The default is WOOF's own correctly rounded `powf`.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
