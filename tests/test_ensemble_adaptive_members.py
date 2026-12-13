@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 from datetime import datetime
 import json
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -157,14 +158,15 @@ def test_statistics_read_the_spool_words_in_roster_order(tmp_path):
 # --- the session -----------------------------------------------------------
 
 RULE = {"min_members": 2, "check_every": 2, "mean_change_max": {"temperature2": 0.01},
-        "spread_change_max": {"temperature2": 0.01}}
+        "spread_change_max": {"temperature2": 0.2}}
 
 
 def test_quiet_case_stops_early_and_records_every_check(tmp_path):
     manifest, collector, seen = _run(tmp_path, {"members": 8, "adaptive": RULE},
                                      lambda member: (290.0 + member % 2, 0.0), members=8)
     assert manifest["status"] == "PASS"
-    # N=2: nothing to compare with yet; N=4: [290,291,290,291] equals N=2 in mean and spread.
+    # N=2: nothing to compare with yet; N=4: [290,291,290,291] keeps N=2's mean, and its
+    # spread moves by 0.707 - 0.577 = 0.13 K, inside 0.2.
     assert seen == [0, 1, 2, 3] and collector.adopted == (0, 1, 2, 3)
     record = manifest["adaptive_members"]
     assert (record["n_max"], record["n_used"], record["stopped_early"]) == (8, 4, True)
@@ -246,15 +248,25 @@ def test_adopted_prefix_publishes_the_plain_ensembles_bytes(tmp_path):
     planned = _roster_spool(tmp_path / "adaptive", 7, 4)
     assert planned.adopt_member_prefix((0, 1, 2, 3)) == [TIMES[0]]
     plain = _roster_spool(tmp_path / "plain", 4, 4)
-    planned.finish(TIMES[0], available_bytes=1 << 30, array_module=np, render_products=())
-    plain.finish(TIMES[0], available_bytes=1 << 30, array_module=np, render_products=())
+    planned.finish(TIMES[0], available_bytes=1 << 30, array_module=np)
+    plain.finish(TIMES[0], available_bytes=1 << 30, array_module=np)
     product = "d01/ensemble/products/ensemble_2024-01-01_00-30-00.nc"
     assert (tmp_path / "adaptive" / product).read_bytes() == (tmp_path / "plain" / product).read_bytes()
-    strip = lambda record: {key: value for key, value in record.items() if key != "frames"} | {
-        "frames": [{k: v for k, v in frame.items() if not k.endswith("_seconds") and k != "renderer_transcript"}
-                   for frame in record["frames"]]}
-    read = lambda root: json.loads((root / "d01" / "ensemble-manifest.json").read_text())
-    assert strip(read(tmp_path / "adaptive")) == strip(read(tmp_path / "plain"))
+    # What a plain run itself varies between runs is left out: stage timings, the renderer's
+    # transcript (absolute paths), its parallel render order and the reducer's temporary directory.
+    def stable(root):
+        record = json.loads((root / "d01" / "ensemble-manifest.json").read_text())
+        for frame in record["frames"]:
+            for key in [key for key in frame if key.endswith("_seconds") or key == "renderer_transcript"]:
+                del frame[key]
+            frame["maps"] = sorted(frame["maps"])
+        record["deleted_scratch"] = sorted(re.sub(r"cpu-reduce-[^/]+", "cpu-reduce-*", row["path"])
+                                           for row in record["deleted_scratch"])
+        return record
+    planned_record, plain_record = stable(tmp_path / "adaptive"), stable(tmp_path / "plain")
+    assert planned_record == plain_record and planned_record["members_requested"] == 4
+    for path in plain_record["frames"][0]["maps"]:
+        assert (tmp_path / "adaptive" / path).read_bytes() == (tmp_path / "plain" / path).read_bytes()
 
 
 def test_prefix_adoption_refuses_members_that_wrote(tmp_path):
@@ -265,3 +277,29 @@ def test_prefix_adoption_refuses_members_that_wrote(tmp_path):
         collector.spool.adopt_member_prefix((0, 1, 2))
     with pytest.raises(ValueError, match="prefix"):
         collector.spool.adopt_member_prefix((1, 2, 3, 4))
+
+
+def test_headline_collector_adopts_the_prefix_everywhere(tmp_path):
+    from woof.ensemble.batch_product_output import HeadlineDiagnosticCollector
+    metadata = [{"member_id": member, "seed": 100 + member} for member in range(6)]
+    collector = HeadlineDiagnosticCollector(tmp_path, members=6, renderer="rw_wrfbatch",
+        start_time=datetime(2024, 1, 1), array_module=np, defer_replay=True,
+        retain_member_diagnostics=True, member_metadata=metadata, requests=REQUESTS)
+    coords = np.zeros(SHAPE, np.float32)
+    spool = NativeDiagnosticSpool(tmp_path, members=6, requests=REQUESTS, latitude=coords, longitude=coords,
+        renderer="rw_wrfbatch", member_order=range(6), member_metadata=metadata)
+    collector.spools[("d01", "geometry")] = spool
+    for member in range(4):
+        spool.submit({"temperature2": np.full((1,) + SHAPE, 290, np.float32),
+                      "rain_total": np.zeros((1,) + SHAPE, np.float32)},
+                     member_ids=(member,), valid_time=TIMES[0], array_module=np)
+    receipt = collector.adopt_member_prefix((0, 1, 2, 3))
+    assert receipt["members_requested"] == 4 and receipt["member_order"] == [0, 1, 2, 3]
+    assert receipt["member_metadata"] == metadata[:4]
+    assert collector.member_archive.receipt()["member_order"] == [0, 1, 2, 3]
+    assert collector.history_ledger.member_order == (0, 1, 2, 3)
+    assert spool.members == 4 and spool.member_metadata == tuple(metadata[:4])
+    # Deferred replay: the complete prefix roster is no longer reported missing.
+    assert collector.require_complete()["members_requested"] == 4
+    with pytest.raises(ValueError, match="prefix"):
+        collector.adopt_member_prefix((1, 2))
