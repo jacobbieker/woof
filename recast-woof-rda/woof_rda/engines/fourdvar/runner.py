@@ -1119,6 +1119,8 @@ def run_phase_da(
     n_steps = int(round(float(m_cfg["window_minutes"]) * 60.0 / dt_s))
     n_sub = int(m_cfg["n_acoustic_sub_steps"])
     write_mode = str(m_cfg.get("write_mode", "direct"))
+    # fork opt-in (model.segment_steps > 0): segmented replay instead of a full-window pinned host trajectory
+    segment_steps = max(0, int(m_cfg.get("segment_steps", 0) or 0))
     update_surface_diags = bool(m_cfg.get("update_surface_diagnostics", True))
     use_mo_surface = bool(o_cfg.get("dense_surface_monin_obukhov_coupled_tskin", True))
 
@@ -1207,6 +1209,7 @@ def run_phase_da(
         max_vram_gib=float(max_vram_gib) if max_vram_gib is not None else 88.0,
         bdy_target_ncs=[(0.0, h_beg), (float(m_cfg["window_minutes"]) * 60.0, h_end)],
         use_pinned_snaps=True,
+        **({"hbm_snap_slots": 0, "host_snap_slots": 0} if segment_steps > 0 else {}),
     )
     stage_times["model_build_s"] = round(time.perf_counter() - t_b0, 2)
 
@@ -1294,6 +1297,7 @@ def run_phase_da(
             obs_norm=norm_s1,
             min_iters_required=int(g_cfg["min_iters_required"]),
             min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]),
+            segment_steps=segment_steps,
             tag=f"{routing['label_prefix']}_s1_syn",
         )
         x0_syn_pad, _ = xform1.forward(v_s1)
@@ -1400,6 +1404,7 @@ def run_phase_da(
         min_iters_required=int(g_cfg["min_iters_required"]),
         min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]),
         relinearize_at_iter=int(s2_cfg.get("relinearize_at_iter", 0)),
+        segment_steps=segment_steps,
         tag=f"{routing['label_prefix']}_s2_storm",
     )
     if endpoint_bg is None:
@@ -1483,6 +1488,7 @@ def run_phase_da(
         "dt_s": dt_s,
         "n_steps": n_steps,
         "n_acoustic_sub_steps": n_sub,
+        **({"segment_steps": segment_steps} if segment_steps > 0 else {}),
         "smooth_switches": bool(m_cfg["smooth_switches"]),
         "write_mode": write_mode,
         "update_surface_diagnostics": update_surface_diags,

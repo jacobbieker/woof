@@ -58,6 +58,7 @@ def run_preconditioned_lbfgs_window(
     min_iters_required: int = 3,
     min_cost_drop_pct: float = 15.0,
     relinearize_at_iter: int = 0,
+    segment_steps: int = 0,
     tag: str = "4dvar_lbfgs",
 ) -> Tuple[Dict[str, cp.ndarray], cp.ndarray, Dict[str, Any], Dict[str, cp.ndarray]]:
     """Fixed Preconditioned Inner-Physics L-BFGS with alpha=1.0 snapshot reuse + stall recovery."""
@@ -160,7 +161,14 @@ def run_preconditioned_lbfgs_window(
                 obs_s_local += time.perf_counter() - t_o
 
         t_f = time.perf_counter()
-        traj = model.forward_trajectory(x0_pad, n_steps, on_step=_on_step, store_for_adjoint=store_for_ad)
+        if int(segment_steps) > 0:
+            # fork opt-in: checkpoint every segment_steps and replay each segment in the adjoint, instead of
+            # holding every step's snapshot in pinned host memory (one extra forward per gradient)
+            traj = model.forward_trajectory_segmented(
+                x0_pad, n_steps, int(segment_steps), on_step=_on_step, save_checkpoints=store_for_ad
+            )
+        else:
+            traj = model.forward_trajectory(x0_pad, n_steps, on_step=_on_step, store_for_adjoint=store_for_ad)
         fwd_w = (time.perf_counter() - t_f) - obs_s_local
         prof_tot["obs_op_s"] += obs_s_local
         prof_tot["fwd_traj_s"] += max(0.0, fwd_w)
@@ -173,7 +181,10 @@ def run_preconditioned_lbfgs_window(
 
     def _eval_adjoint(v_vec: cp.ndarray, traj: Dict[str, Any], cache: Any, cot_by_step: Dict[int, Dict[str, cp.ndarray]]):
         t_a = time.perf_counter()
-        xbar0 = model.adjoint_trajectory(traj, cot_by_step)
+        if int(segment_steps) > 0:
+            xbar0 = model.adjoint_trajectory_segmented(traj, lambda _s, _st: cot_by_step.get(_s))
+        else:
+            xbar0 = model.adjoint_trajectory(traj, cot_by_step)
         cp.cuda.Stream.null.synchronize()
         ad_w = time.perf_counter() - t_a
         prof_tot["ad_traj_s"] += ad_w
@@ -398,7 +409,8 @@ def run_preconditioned_lbfgs_window(
         endpoint = {k: arr.copy() for k, arr in traj_best["endpoint"].items()}
         t_ad_it = {"ad_s": 0.0, "b_adj_s": 0.0}
         if need_ad:
-            if not traj_best["pre_snaps"]:
+            if not (traj_best.get("pre_snaps") or traj_best.get("segments")
+                    or traj_best.get("k_hbm_start", 999999) < traj_best.get("n_steps", 0)):
                 del traj_best, cache_best, cot_best
                 J_best, traj_best, cache_best, cot_best, bd_best, tf_re = _eval_forward(v_best, store_for_ad=True)
                 t_fwd_best["fwd_s"] += tf_re["fwd_s"]

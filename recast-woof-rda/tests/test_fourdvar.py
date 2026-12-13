@@ -232,6 +232,98 @@ def test_lbfgs_solver_obs_norm_scale_lookup_and_pdiag_persistence():
 
 
 # 3. +0m u10/v10/t2m/q2 diagnostic writer fix test
+# fork: model.segment_steps > 0 runs the single-card solver on segmented replay (no full-window host trajectory)
+def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
+    fake_cp, wrap = _make_numpy_cupy_shim()
+    n = 8
+    target = np.linspace(-0.5, 0.5, n).astype(np.float32)
+    curv = np.linspace(1.0, 4.0, n).astype(np.float32)
+
+    class _Xform:
+        total_size = n
+        block_slices = [(0, n)]
+        block_scale_rel = (1.0,)
+        cfg = types.SimpleNamespace(jb_weight=0.0)
+        base = types.SimpleNamespace(n0r_cnz=None, n0g_cnz=None, rhog_cnz=None)
+
+        def forward(self, v_vec):
+            return {"v": v_vec.copy()}, {}
+
+        def adjoint(self, xbar0, cache):
+            return xbar0["v"]
+
+    class _Model:
+        inner_window_differentiated_physics = ["test_physics"]
+        inner_window_omitted_physics = []
+        metrics = {"wengert_hits": 0, "host_snap_spills": 0, "peak_vram_gib": 0.0}
+        prof = {}
+
+        def __init__(self):
+            self.calls = []
+
+        def forward_trajectory(self, x0_pad, n_steps, on_step=None, store_for_adjoint=True):
+            self.calls.append("fwd")
+            on_step(1, x0_pad)
+            return {"endpoint": {"v": x0_pad["v"].copy()}, "pre_snaps": [1] if store_for_adjoint else []}
+
+        def adjoint_trajectory(self, traj, cot_by_step):
+            self.calls.append("ad")
+            return {"v": cot_by_step[1]["v"]}
+
+        def forward_trajectory_segmented(self, x0_pad, n_steps, segment_steps, on_step=None, save_checkpoints=True):
+            self.calls.append(f"fwd_seg{segment_steps}")
+            on_step(1, x0_pad)
+            return {"endpoint": {"v": x0_pad["v"].copy()}, "n_steps": n_steps, "k_hbm_start": n_steps,
+                    "segments": [{"k_start": 0, "k_end": n_steps}] if save_checkpoints else []}
+
+        def adjoint_trajectory_segmented(self, seg_traj, cot_fn):
+            self.calls.append("ad_seg")
+            return {"v": cot_fn(1, None)["v"]}
+
+    def _fake_eval_rad(model, st_pad, **kw):
+        diff = np.asarray(st_pad["v"], dtype=np.float64) - target.astype(np.float64)
+        jo = 0.5 * float(np.sum(curv * diff * diff))
+        return ({"Jo_nexrad_z": jo, "Jo_nexrad_clear": 0.0, "Jo_nexrad_vr": 0.0, "Jo_nexrad_rh": 0.0},
+                {"v": wrap((curv * diff).astype(np.float32))})
+
+    def _fake_eval_ext(*a, **kw):
+        return {"Jo_upper_uv": 0.0, "Jo_upper_tq": 0.0, "Jo_dense_sfc": 0.0, "Jo_abi_wv": 0.0, "Jo_glm": 0.0}
+
+    fake_obs_b = types.ModuleType("woof_rda.engines.fourdvar.obs_and_b_gpu")
+    fake_obs_b.eval_prog_state_obs_and_cotangent = _fake_eval_rad
+    fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
+    fake_all7.eval_all7_extra_obs_and_cotangent = _fake_eval_ext
+    fake_inner_obs = types.ModuleType("woof_rda.engines.fourdvar.inner_physics_control_and_obs")
+    fake_inner_obs.eval_all7_inner_physics_extra_obs = _fake_eval_ext
+
+    sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+    out = {}
+    with mock.patch.dict(sys.modules, {
+        "cupy": fake_cp,
+        "woof_rda.engines.fourdvar.obs_and_b_gpu": fake_obs_b,
+        "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7,
+        "woof_rda.engines.fourdvar.inner_physics_control_and_obs": fake_inner_obs,
+    }):
+        lbfgs_solver = importlib.import_module("woof_rda.engines.fourdvar.lbfgs_solver")
+        for seg in (0, 3):
+            m = _Model()
+            _, v_opt, summary, _ = lbfgs_solver.run_preconditioned_lbfgs_window(
+                m, _Xform(), {1: {"z": "dummy"}}, n_steps=6, max_iters=4, w_z=1.0, w_clear=0.0, w_vr=0.0,
+                init_step_scale=0.15, max_step_rms=1.0, segment_steps=seg, tag="unit_test_seg",
+            )
+            out[seg] = (m.calls, np.asarray(v_opt).copy(), summary["iters_completed"])
+    sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+
+    calls0, v0, it0 = out[0]
+    calls3, v3, it3 = out[3]
+    assert set(calls0) == {"fwd", "ad"}
+    assert set(calls3) == {"fwd_seg3", "ad_seg"}
+    assert it0 == it3 >= 2
+    assert np.array_equal(v0, v3)
+    # a stored segmented trajectory is reused by the adjoint, as a stored full one is
+    assert calls3.count("fwd_seg3") == calls0.count("fwd")
+
+
 def test_fourdvar_plus0m_u10_v10_diagnostic_writer_and_zero_shock(tmp_path):
     """Tests the real InnerPhysicsCompiledHrrrv5Model.write_surface_soil_to_nc with +0m u10/v10 fix."""
     fake_cp, wrap = _make_numpy_cupy_shim()
