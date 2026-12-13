@@ -415,6 +415,9 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         self.host_snap_spills: int = 0
         self.host_snap_bytes_total: int = 0
         self.arena_snap_hits: int = 0
+        # fork: per-step adjoint working set, kept across reset_step (sizes the trajectory rings that share the card)
+        self.tape_step_peak_bytes: int = 0
+        self.pool_step_peak_bytes: int = 0
 
     def _enforce_vram_budget(self, *args: Any, **kwargs: Any) -> None:
         native_enforce = getattr(super(), "_enforce_vram_budget", None)
@@ -703,6 +706,9 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         """Release a completed strict-HBM step, keeping registry, mesh CSR and pool."""
         if self.active or self.tl_active or self._offload_ops:
             raise RuntimeError("reset_step requires a completed step")
+        self.tape_step_peak_bytes = max(self.tape_step_peak_bytes,
+                                        int(self.hbm_snap_bytes_total) + int(self.host_snap_bytes_total))
+        self.pool_step_peak_bytes = max(self.pool_step_peak_bytes, int(cp.get_default_memory_pool().used_bytes()))
         for finalizer in self._finalizers:
             finalizer.detach()
         self._finalizers.clear()

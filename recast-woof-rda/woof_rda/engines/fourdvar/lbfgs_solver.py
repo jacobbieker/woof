@@ -482,6 +482,8 @@ def run_preconditioned_lbfgs_window(
         "wengert_hits": int(model.metrics.get("wengert_hits", 0)),
         "host_snap_spills": int(model.metrics.get("host_snap_spills", 0)),
         "peak_vram_gib_cupy": round(float(model.metrics.get("peak_vram_gib", 0.0)), 3),
+        "ad_tape_step_peak_gib": round(int(getattr(getattr(model, "_ad_engine", None), "tape_step_peak_bytes", 0)) / 1024**3, 3),
+        "ad_pool_step_peak_gib": round(int(getattr(getattr(model, "_ad_engine", None), "pool_step_peak_bytes", 0)) / 1024**3, 3),
         "stage_profile_s": {k: (round(vv, 3) if isinstance(vv, float) else vv) for k, vv in prof_tot.items()},
         "model_profile_s": {k: round(vv, 3) for k, vv in model.prof.items()},
     }
