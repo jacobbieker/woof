@@ -227,6 +227,8 @@ releases and is kept as upstream wrote it.
   `__woof_slots_<kernel>` the loader grows per launch; CUDA source unchanged). It also gives a slotted
   struct's methods their device-`this` copies, passes a dependent `*this` on as a device reference,
   and returns `*this` in the object's own space from out-of-line operators and member templates.
+  The YSU adjoint now translates, but it stays refused on Metal: its build (about 1 MB of MSL, like the
+  generated `noah_column_tl`) did not finish in 75 minutes on a cold Metal cache, so it has no Metal run yet.
 - E3SM v3.2.0 MPAS-Ocean oracle and the E3SM ocean lane's skeleton (plan item E0a). `tools/e3sm_ocean_oracle`
   compiles E3SM 648b167b7f's `ocn_time_integrator_split` and every forward-mode module it reaches verbatim
   (E3SM's cpp switches, the registry parser's `config_*.inc`, sources pinned in `SOURCES.sha256`) and runs one
