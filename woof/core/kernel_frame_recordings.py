@@ -3318,7 +3318,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
         frames=MappingProxyType({
             "cam3_emissivity": 19648, "cammgmp": 4720, "camzm": 1560,
             "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
-            "kfcup": 1360, "mskf": 2208, "noah": 480,
+            "kfcup": 1360, "mskf": 672, "noah": 480,
             "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
             "snow_papers": 1984, "udm": 40864, "uwshcu": 4272,
             "wrf_stock_aer3": 24,
