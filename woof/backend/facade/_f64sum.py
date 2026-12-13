@@ -28,7 +28,7 @@ _TPB = 256
 
 _SOURCE = r"""
 extern "C" __global__ void woof_f64sum_leaves(const double* a, const long long* lo, const int* len,
-                                              double* s, long long nleaf, long long root) {
+                                              double* s, long long nleaf, long long root, double* out) {
   long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
   if (t >= nleaf) return;
   const double* p = a + lo[t];
@@ -47,17 +47,17 @@ extern "C" __global__ void woof_f64sum_leaves(const double* a, const long long* 
     res = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7));
     for (; i < n; i++) res += p[i];
   }
-  if (t == root) res = 0.0 + res;
+  if (t == root) { res = 0.0 + res; out[0] = res; }
   s[t] = res;
 }
 
 extern "C" __global__ void woof_f64sum_joins(double* s, const int* join, long long first, long long m,
-                                             long long root) {
+                                             long long root, double* out) {
   long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
   if (t >= m) return;
   const int* j = join + 3 * (first + t);
   double res = s[j[1]] + s[j[2]];
-  if (j[0] == root) res = 0.0 + res;
+  if (j[0] == root) { res = 0.0 + res; out[0] = res; }
   s[j[0]] = res;
 }
 """
@@ -136,11 +136,12 @@ def device_sum(a):
     d_lo, d_ln, d_join, bounds, nodes, root, nleaf = _device_plan(n)
     leaves, joins = _kernels()
     s = empty((nodes,), np.float64)
+    out = empty((), np.float64)    # the root's words, apart from the node buffer
     flat = a.reshape(n)
     leaves(((nleaf + _TPB - 1) // _TPB,), (_TPB,),
-           (flat, d_lo, d_ln, s, np.int64(nleaf), np.int64(root)))
+           (flat, d_lo, d_ln, s, np.int64(nleaf), np.int64(root), out))
     for first, end in bounds:
         m = end - first
         joins(((m + _TPB - 1) // _TPB,), (_TPB,),
-              (s, d_join, np.int64(first), np.int64(m), np.int64(root)))
-    return s[root].copy()     # (not a view keeping the node buffer alive)
+              (s, d_join, np.int64(first), np.int64(m), np.int64(root), out))
+    return out
