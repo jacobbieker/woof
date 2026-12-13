@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_netcdf_bridge
 from woof.ensemble.packed_production_physics import PackedProductionPhysics
 
 pytestmark = [pytest.mark.gpu, requires_gpu]
@@ -193,6 +193,7 @@ def test_current_ruc_selectors_and_private_fractions_keep_whole_physics_composit
         bound.close()
 
 
+@requires_netcdf_bridge
 @pytest.mark.parametrize("members", [2, 4])
 @pytest.mark.parametrize("specified", [False, True])
 def test_complete_surface_ruc_mynn_rte_compositions_match_ordinary_members(members, specified):
