@@ -224,6 +224,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_global_stats_land_ice_area", "mpas_ocean", "v842", "zero", "config_AM_globalStats_enable with "
         "config_land_ice_flux_mode 'standalone' or 'coupled'",
         "globalStats's land-ice averages and rms over no floating land ice are 0, not v8.4.2's 0/0 (NaN)"),
+    QuirkCorrection(
+        "woof_layer_volume_max", "mpas_ocean", "v842", "max", "config_AM_layerVolumeWeightedAverage_enable",
+        "layerVolumeWeightedAverage's volume maxima are the maximum of the layer maxima, not v8.4.2's maximum of "
+        "the layer minima"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

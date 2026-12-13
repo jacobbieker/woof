@@ -33,3 +33,25 @@ and the member's text files as written. `inputs.sha256` pins every file.
 | `varres` | varres (82 cells, 5 to 7 sides) | compute every 10 minutes and on startup, no write on startup | 3 (5 min: the startup words; 10 min; 15 min: the 10-minute words) |
 | `channel_filter_frazil` | channel | as `channel`, with `config_use_freq_filtered_thickness` and `config_use_frazil_ice_formation` | 4 |
 
+`weighted_averages`: `surfaceAreaWeightedAverages` (stream
+`surfaceAreaWeightedAveragesOutput`) and `layerVolumeWeightedAverage`
+(stream `layerVolumeWeightedAverageOutput`), each its var_struct and
+`xtime`. On these planar meshes `latCell` and `lonCell` put every cell in
+regions 2 and 7 only; the other five regions are empty (their minima and
+maxima are gfortran's HUGE, the layer member's 1e20).
+
+| case | mesh | settings | records |
+|---|---|---|---|
+| `channel` | channel | both computed `'output_interval'`, computed and written on startup; budgets off | 4 |
+| `varres` | varres | both computed every 10 minutes and on startup, no write on startup; budgets off | 3 |
+| `channel_budgets` | channel | as `channel`, with `config_compute_active_tracer_budgets` | 4 |
+
+A `channel` run with the bulk forcing and the budgets on stopped in
+v8.4.2's set-up (SIGSEGV, no forcing input), so no fixture case has the bulk
+forcing's rows; the port reads them as the Fortran does. `ocean_model` also
+sometimes crashed after `Logging complete` at exit (SIGSEGV, outputs
+complete); `make_am_fixture.py` was re-run until every case exited 0.
+A run with `config_use_activeTracers = .false.` (layerVolumeWeightedAverage
+only) also stopped in v8.4.2's forward mode (SIGSEGV), so the member's
+temperature, salinity and budget rows without activeTracers (left 0, as
+v8.4.2's `associated(activeTracers)` tests) have no fixture case.

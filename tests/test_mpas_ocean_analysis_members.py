@@ -13,7 +13,13 @@ and cases:
   seven-sided cells), computed on startup and every 10 minutes, written
   every 5 minutes but not on startup;
 - ``global_stats/channel_filter_frazil``: the filtered thickness's and the
-  frazil formation's fields read.
+  frazil formation's fields read;
+- ``weighted_averages/{channel,varres,channel_budgets}``:
+  surfaceAreaWeightedAverages and layerVolumeWeightedAverage as globalStats's
+  cases (the regions' masks, empty regions' HUGE and 1e20 extrema), the
+  first two with the active-tracer budgets off (their rows 0), the last with
+  them read. The planar meshes reach regions 2 and 7 only, so every region's
+  bounds are also checked on synthetic cells against compute_mask.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -51,11 +57,17 @@ BOTH = ("r4", "r8")
 #: group -> case -> (mesh, member output files, text files, records)
 STATS_TEXT = tuple(f"stats_{n}.txt" for n in ("avg", "colmax", "colmin", "max", "min", "readme", "rms", "sum",
                                                   "time"))
+WEIGHTED = ("layerVolumeWeightedAverage.nc", "surfaceAreaWeightedAverages.nc")
 GROUPS = {
     "global_stats": {
         "channel": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
         "varres": ("varres", ("globalStats.nc",), STATS_TEXT, 3),
         "channel_filter_frazil": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
+    },
+    "weighted_averages": {
+        "channel": ("channel", WEIGHTED, (), 4),
+        "varres": ("varres", WEIGHTED, (), 3),
+        "channel_budgets": ("channel", WEIGHTED, (), 4),
     },
 }
 CASES = [(g, c) for g, cases in GROUPS.items() for c in cases]
@@ -196,6 +208,16 @@ def test_what_the_port_does_not_carry_is_refused_at_set_up(tmp_path):
     with pytest.raises(ConfigurationRefusal, match="woof_global_stats_land_ice_area"):
         run_v842.run(**kwargs)
     assert not (tmp_path / "out" / "restart.npz").exists()
+    # two members writing one stream
+    native = FIXTURE / "weighted_averages" / "channel" / "r4"
+    text = (native / "namelist.ocean").read_text(encoding="utf-8")
+    text, n = re.subn(r"^(\s*config_AM_layerVolumeWeightedAverage_output_stream\s*=).*$",
+                      r"\g<1> 'surfaceAreaWeightedAveragesOutput'", text, flags=re.M)
+    assert n == 1
+    (tmp_path / "shared.ocean").write_text(text + "&woof\n    config_physics_mode = 'exact'\n/\n", encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="config_AM_layerVolumeWeightedAverage_output_stream"):
+        run_v842.run(namelist=tmp_path / "shared.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=native / "streams.ocean", out=tmp_path / "shared", n_steps=1)
 
 
 @requires_gpu
@@ -251,7 +273,7 @@ def test_the_land_ice_averages_over_no_floating_ice(value):
                     "accumulatedLandIceMass": cp.ones(4, real), "accumulatedLandIceHeat": cp.ones(4, real),
                     "landIceMask": cp.zeros(4, np.int32)},
     }
-    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4")
+    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4", 1)
     configs = {"config_land_ice_flux_mode": "standalone", "config_density0": 1026.0,
                am.LAND_ICE_AREA_KEY: value}
     am.compute_global_stats(pools=pools, configs=configs, dt=300)
@@ -265,3 +287,78 @@ def test_the_land_ice_averages_over_no_floating_ice(value):
     else:
         assert avg[i] == 0.0 and cp.asnumpy(stats["rmsGlobalStats"])[i] == 0.0
     assert avg[0] == 1.0 and not np.isnan(np.delete(avg, range(i, i + 4))).any()
+
+
+@requires_gpu
+def test_the_volume_maxima_correction():
+    """``woof_layer_volume_max``: 'max' (correct mode) writes the volume maxima
+    as the maximum of the layer maxima; v8.4.2 writes the maximum of the layer
+    minima. Every other word is v8.4.2's."""
+    import tempfile
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    native = FIXTURE / "weighted_averages" / "channel" / "r4"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "namelist.ocean").write_text((native / "namelist.ocean").read_text(encoding="utf-8")
+                                            + "&woof\n    config_physics_mode = 'exact'\n"
+                                            "    woof_layer_volume_max = 'max'\n/\n", encoding="utf-8")
+        run_v842.run(namelist=tmp / "namelist.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=native / "streams.ocean", out=tmp / "out")
+        got = sio.read_output(tmp / "out" / "layerVolumeWeightedAverage.nc")
+    want = sio.read_output(native / "layerVolumeWeightedAverage.nc")
+    moved = {k for k in want if k != "xtime" and word_mismatches(got[k], want[k])}
+    assert moved and all(k.startswith("maxVolume") for k in moved), sorted(moved)
+    for k in (k for k in got if k.startswith("maxVolume")):
+        layer = got["maxLayer" + k[len("maxVolume"):]]
+        assert word_mismatches(got[k], layer.max(axis=-1)) == 0, k
+
+
+#: compute_mask's regions as v8.4.2 writes them: (lat max, lat min, lon min, lon max) in degrees, None untested
+REGIONS = ((None, 60.0, None, None), (15.0, -15.0, None, None), (-50.0, None, None, None),
+           (5.0, -5.0, 210.0, 270.0), (5.0, -5.0, 160.0, 210.0), (5.0, -5.0, 190.0, 240.0),
+           (None, None, None, None))
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_region_masks_on_every_bound(precision):
+    """compute_mask on cells at, and one word either side of, every region's
+    bounds (the fixture's planar meshes reach regions 2 and 7 only): each
+    region's count, area sum, minimum and maximum against compute_mask
+    transcribed (strict comparisons, bounds real(v)*dtr at RKIND)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    real = np.float32 if precision == "r4" else np.float64
+    dtr = real(real(4.0) * real(np.pi / 4)) / real(180.0)
+    lat_marks = sorted({v for r in REGIONS for v in r[:2] if v is not None} | {0.0, 89.0, -89.0})
+    lon_marks = sorted({v for r in REGIONS for v in r[2:] if v is not None} | {0.0, 359.0})
+
+    def near(v):
+        at = real(real(v) * dtr)
+        return np.nextafter(at, real(-np.inf)), at, np.nextafter(at, real(np.inf))
+
+    lats = [x for v in lat_marks for x in near(v)]
+    lons = [x for v in lon_marks for x in near(v)]
+    lat, lon = (np.array(a, real) for a in zip(*[(a, b) for a in lats for b in lons]))
+    n = lat.size
+    value = np.arange(n, dtype=real)[::-1] - real(n // 2)
+    area = real(1.0) + np.arange(n, dtype=real) % real(7)
+    pools = {"mesh": {"nCells": n, "latCell": cp.asarray(np.append(lat, real(0))),
+                      "lonCell": cp.asarray(np.append(lon, real(0))),
+                      "maxLevelCell": cp.ones(n + 1, np.int32)},
+             "state": {"layerThickness": cp.ones((n + 1, 1), real)}}
+    work = np.zeros((1, 3, n), real)
+    work[0, 1], work[0, 2] = area, value
+    sums, lows, highs = (cp.asnumpy(a) for a in am._region_stats(pools, cp.asarray(work), 3, 1, False))
+    huge = np.finfo(real).max
+    for r, (lat_hi, lat_lo, lon_lo, lon_hi) in enumerate(REGIONS):
+        mask = np.ones(n, bool)
+        for bound, cells, outside in ((lat_hi, lat, np.greater), (lat_lo, lat, np.less),
+                                      (lon_lo, lon, np.less), (lon_hi, lon, np.greater)):
+            if bound is not None:
+                mask &= ~outside(cells, real(real(bound) * dtr))
+        assert 0 < mask.sum() < n or r == 6, r
+        assert sums[r, 0, 0] == mask.sum(), r
+        assert sums[r, 0, 1] == sum(area[mask].tolist(), real(0)), r
+        assert lows[r, 0, 2] == (value[mask].min() if mask.any() else huge), r
+        assert highs[r, 0, 2] == (value[mask].max() if mask.any() else -huge), r

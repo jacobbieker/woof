@@ -4,6 +4,9 @@
 // f34984b2c89353cf31c235b08d3b4acd96b37bb3), transcribed from
 //   src/core_ocean/analysis_members/mpas_ocn_global_stats.F
 //     (ocn_compute_global_stats and its three local-stats routines)
+//   src/core_ocean/analysis_members/mpas_ocn_surface_area_weighted_averages.F
+//   src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F
+//     (their compute routines with compute_mask and compute_statistics)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
@@ -271,4 +274,155 @@ extern "C" __global__ void ocn_am_global_stats_finish_v842(
     *netFreshwaterInput = net;
     *absoluteConservation = S(change, net);
     *relativeConservation = fabs(change) < C(1e-12) ? C(0.0) : D(S(change, net), change);
+}
+
+// ---------------------------------------------------------------- the weighted averages
+
+// workArray rows, level k, row, cell c at work[(k*nRows + row)*n + c]
+// (cells 0..n-1, levels 0..levels-1): row = the field's value at level k,
+// x(c, k) = f[c*elemStride + k*levelStride + offset] (am_value's op 0..3), or
+// op 4 the row plus x (a sum of fluxes, left to right).
+extern "C" __global__ void ocn_am_rows_v842(
+    rk *work, int row, int nRows, const rk *f, const rk *g, int op, int elemStride, int levelStride, int offset,
+    int n, int levels)
+{
+    const int t = am_thread();
+    if (t >= n * levels) return;
+    const int k = t / n, c = t - k * n;
+    const long i = (long)c * elemStride + (long)k * levelStride + offset;
+    rk *w = work + ((long)k * nRows + row) * n + c;
+    *w = op == 4 ? A(*w, f[i]) : am_value(f, g, op, i);
+}
+
+// compute_mask: 1 on cells 1..nCellsSolve (layer: where k+1 <= maxLevelCell),
+// then 0 where the region's tests hold, in the Fortran's order; bound[r*4 +
+// 0..3] are the region's latitude maximum and minimum and longitude minimum and
+// maximum (already multiplied by dtr), tests[r*4 + j] whether each is tested.
+__device__ __forceinline__ rk am_region_mask(const rk *lat, const rk *lon, const int *maxLevelCell, int layer, int k,
+                                             int c, const rk *bound, const int *tests, int r)
+{
+    rk m = (!layer || k + 1 <= maxLevelCell[c]) ? C(1.0) : C(0.0);
+    const rk *b = bound + r * 4;
+    const int *on = tests + r * 4;
+    if (on[0] && lat[c] > b[0]) m = C(0.0);
+    if (on[1] && lat[c] < b[1]) m = C(0.0);
+    if (on[2] && lon[c] < b[2]) m = C(0.0);
+    if (on[3] && lon[c] > b[3]) m = C(0.0);
+    return m;
+}
+
+// compute_statistics for region r, level k and field f, one thread each,
+// cells in order: the masked sums (surface: area*x*mask; layer: the cell's
+// volume mask*area*h times x) and the masked MINVAL/MAXVAL (gfortran's: an
+// all-masked field gives +HUGE/-HUGE). Field 0 is the mask, 1 the area,
+// layer 2 the thickness. Out at ((r*levels + k)*nFields + f).
+extern "C" __global__ void ocn_am_region_stats_v842(
+    rk *sumOut, rk *minOut, rk *maxOut, const rk *work, const rk *lat, const rk *lon, const int *maxLevelCell,
+    const rk *bound, const int *tests, int nRows, int nFields, int n, int levels, int nRegions, int layer)
+{
+    const int t = am_thread();
+    if (t >= nRegions * levels * nFields) return;
+    const int f = t % nFields, k = (t / nFields) % levels, r = t / (nFields * levels);
+    const rk *row = work + ((long)k * nRows + f) * n;
+    const rk *areaRow = work + ((long)k * nRows + 1) * n;
+    const rk *hRow = work + ((long)k * nRows + 2) * n;
+    rk s = C(0.0), lo = am_inf(), hi = -am_inf();
+    int fastLo = 0, fastHi = 0, any = 0;
+    for (int c = 0; c < n; ++c) {
+        const rk m = am_region_mask(lat, lon, maxLevelCell, layer, k, c, bound, tests, r);
+        const rk x = f == 0 ? m : row[c];
+        if (layer) {
+            const rk cellArea = M(m, areaRow[c]);
+            const rk cellVolume = M(cellArea, hRow[c]);
+            s = A(s, f == 0 ? m : f == 1 ? cellArea : f == 2 ? cellVolume : M(cellVolume, x));
+        } else {
+            s = A(s, f == 0 ? m : f == 1 ? M(areaRow[c], m) : M(M(areaRow[c], x), m));
+        }
+        if (m > C(0.5)) {
+            any = 1;
+            if (fastLo) { if (x < lo) lo = x; }
+            else if (x <= lo) { lo = x; fastLo = 1; }
+            if (fastHi) { if (x > hi) hi = x; }
+            else if (x >= hi) { hi = x; fastHi = 1; }
+        }
+    }
+    if (!fastLo) lo = any ? am_nan() : am_huge();
+    if (!fastHi) hi = any ? am_nan() : -am_huge();
+    sumOut[t] = s;
+    minOut[t] = lo;
+    maxOut[t] = hi;
+}
+
+// ocn_compute_surface_area_weighted_averages after compute_statistics, one
+// thread: the region's sums, minima and maxima; the averages over the area
+// sum (field 2 on: sum / max(area sum, 1e-8)), the area over the mask sum.
+extern "C" __global__ void ocn_am_surface_finish_v842(
+    rk *avg, rk *minOut, rk *maxOut, const rk *sum, const rk *lo, const rk *hi, int nRegions, int nFields)
+{
+    if (am_thread() != 0) return;
+    for (int i = 0; i < nRegions * nFields; ++i) {
+        avg[i] = sum[i];
+        minOut[i] = lo[i];
+        maxOut[i] = hi[i];
+    }
+    for (int r = 0; r < nRegions; ++r) {
+        rk *a = avg + (long)r * nFields;
+        for (int f = 2; f < nFields; ++f) a[f] = D(a[f], am_max(a[1], C(1.0e-8)));
+        a[1] = D(a[1], am_max(a[0], C(1.0e-8)));
+    }
+}
+
+// ocn_compute_layer_volume_weighted_averages after compute_statistics, one
+// thread: each layer's sums (from 0), minima MIN(1e20, .) and maxima
+// MAX(-1e20, .); the volume sums over the levels from 0, divided as the
+// Fortran does (fields 3 on by the volume, the volume by the area, the area
+// by the mask count, each at least 1e-8); the volume minima MINVAL of the
+// layer minima, the volume maxima MAXVAL of the layer minima as v8.4.2
+// writes it (maxOfMaxes: of the layer maxima); then each layer's averages
+// divided the same way.
+extern "C" __global__ void ocn_am_layer_finish_v842(
+    rk *avgL, rk *minL, rk *maxL, rk *avgV, rk *minV, rk *maxV, const rk *sum, const rk *lo, const rk *hi,
+    int nRegions, int nl, int nFields, int maxOfMaxes)
+{
+    if (am_thread() != 0) return;
+    for (int i = 0; i < nRegions * nl * nFields; ++i) {
+        avgL[i] = A(C(0.0), sum[i]);
+        minL[i] = am_min(C(1.0e20), lo[i]);
+        maxL[i] = am_max(C(-1.0e20), hi[i]);
+    }
+    for (int r = 0; r < nRegions; ++r) {
+        rk *v = avgV + (long)r * nFields;
+        for (int f = 0; f < nFields; ++f) {
+            rk s = C(0.0);
+            for (int k = 0; k < nl; ++k) s = A(s, avgL[((long)r * nl + k) * nFields + f]);
+            v[f] = s;
+        }
+        for (int f = 3; f < nFields; ++f) v[f] = D(v[f], am_max(v[2], C(1.0e-8)));
+        v[2] = D(v[2], am_max(v[1], C(1.0e-8)));
+        v[1] = D(v[1], am_max(v[0], C(1.0e-8)));
+    }
+    for (int r = 0; r < nRegions; ++r) {
+        for (int f = 0; f < nFields; ++f) {
+            rk vlo = am_inf(), vhi = -am_inf();
+            int fastLo = 0, fastHi = 0;
+            for (int k = 0; k < nl; ++k) {
+                const long i = ((long)r * nl + k) * nFields + f;
+                const rk x = minL[i], y = maxOfMaxes ? maxL[i] : minL[i];
+                if (fastLo) { if (x < vlo) vlo = x; }
+                else if (x <= vlo) { vlo = x; fastLo = 1; }
+                if (fastHi) { if (y > vhi) vhi = y; }
+                else if (y >= vhi) { vhi = y; fastHi = 1; }
+            }
+            if (!fastLo) vlo = nl > 0 ? am_nan() : am_huge();
+            if (!fastHi) vhi = nl > 0 ? am_nan() : -am_huge();
+            minV[(long)r * nFields + f] = vlo;
+            maxV[(long)r * nFields + f] = vhi;
+        }
+        for (int k = 0; k < nl; ++k) {
+            rk *a = avgL + ((long)r * nl + k) * nFields;
+            for (int f = 3; f < nFields; ++f) a[f] = D(a[f], am_max(a[2], C(1.0e-8)));
+            a[2] = D(a[2], am_max(a[1], C(1.0e-8)));
+            a[1] = D(a[1], am_max(a[0], C(1.0e-8)));
+        }
+    }
 }
