@@ -416,8 +416,8 @@ def run_gpuwm_hex_forecast(
     checkpoint_hours: Optional[float] = None,
 ) -> float:
     """Launch unmodified standalone WOOF-HEX-A forecast on a clean GPU."""
-    # the forecast runs from its own working directory: a relative --out-dir (the README's) would
-    # leave it looking for run-dir/lbc_debiased/... where there is none
+    # the MPAS physics route changes into the forecast's output directory (native_working_directory), so a
+    # relative --out-dir (the README's) would leave it looking for run-dir/lbc_debiased/... in there
     _abs = lambda p: None if p is None else Path(os.path.abspath(p))  # noqa: E731
     grid_nc, static_nc, init_nc, lbc_dir, out_dir = (_abs(grid_nc), _abs(static_nc), _abs(init_nc),
                                                      _abs(lbc_dir), _abs(out_dir))
