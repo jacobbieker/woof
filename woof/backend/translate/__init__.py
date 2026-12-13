@@ -3161,8 +3161,10 @@ class _Rewriter:
                     continue
                 local = _local_pointer_array(bare) if bare.kind.name == "DECL_REF_EXPR" else None
                 if local is None:
-                    self.refuse(arg, f"cannot tell the space of the pointers passed to reference-to-array "
-                                     f"parameter {parms[i].spelling!r} (pass a local array of pointers)")
+                    # not a local array of pointers (a member array, ...): the spelling before this
+                    # analysis, thread pointers, so a unit that compiled before still does
+                    storage[key].add("thread")
+                    continue
                 held = self.spaces.var_spaces.get(local.get_usr(), set()) or {"thread"}
                 storage[key] |= held
         changed = True
@@ -3178,7 +3180,7 @@ class _Rewriter:
             if len(spaces) > 1:
                 self.refuse(where[key], f"reference-to-array parameter {where[key].spelling!r} is given arrays "
                                         f"of {' and '.join(sorted(spaces))} pointers")
-            out[key] = next(iter(spaces), "device")
+            out[key] = next(iter(spaces), "thread")     # nothing known: the old spelling
         self.__dict__["_ref_ptr_arrays"] = out
         return out
 
