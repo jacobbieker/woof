@@ -70,6 +70,11 @@ from .obs_and_b_gpu import (
     write_trajectory_endpoint_to_init_nc,
 )
 from .obs_norm import compute_obs_count_norm_factors, resolve_obs_norm_scales
+from woof_rda.device import refuse_on_metal
+
+# Multi-card only: refused by name on Metal (woof_rda.device), which has one GPU and no CUDA IPC.
+_SHM_COMM_WHAT = "the /dev/shm pinned-DMA halo communicator ShmComm (distributed 4dvar, global 15 km 8-card driver)"
+_SHM_COMM_WHY = "it needs one CUDA card per rank, cudaHostRegister and CUDA stream memory operations"
 
 
 # =============================================================================
@@ -442,6 +447,7 @@ class ShmComm:
         register_cuda_pinned: bool = True,
         timeout_s: float = 300.0,
     ) -> None:
+        refuse_on_metal(_SHM_COMM_WHAT, _SHM_COMM_WHY)
         from woof.hex.partition_p2p_ipc_v841 import AtomicU64Ops
 
         self.shm_dir = Path(spec["shm_dir"])
@@ -4969,6 +4975,7 @@ def run_distributed_phase_da(
     """Driver entry point (rank 0): partitions mesh, launches P GPU workers, monitors per-card VRAM, returns receipt."""
     gpu_list = [int(g) for g in gpu_ids]
     n_ranks = len(gpu_list)
+    refuse_on_metal("the distributed 4dvar analysis (run_distributed_phase_da)", _SHM_COMM_WHY)
     if n_ranks < 2:
         raise ValueError(f"run_distributed_phase_da requires >= 2 GPUs, got {gpu_list}")
 

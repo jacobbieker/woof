@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA on Metal, phase (a): backend plumbing. New `woof_rda/device.py` answers which device RDA runs on
+  (`woof.backend.requested()`; CUDA when woof's backend module is absent) and sizes it. On CUDA every nvidia-smi
+  query (doctor, the `fast` driver's free-VRAM admission and peak monitor, the `4dvar` runner's peak monitor) runs
+  exactly as before. On Metal: one GPU, index 0, `compute_cap` `metal`; free = the recommended working set less MLX's
+  active memory, capped by the host's available pages (`vm_stat`); used = MLX's active memory in the process. Refused
+  on Metal by name (rc 3): a two-card `fast` run, `ShmComm` (the /dev/shm pinned-DMA halo communicator),
+  `run_distributed_phase_da` and the 8-card native 15 km global driver. Card-free tests in
+  `recast-woof-rda/tests/test_device_backend.py`.
 - `woof var` oracle tier: WRFDA's serial dot product (`wrfda-serial`) forms its products on the device and adds
   them on the host in index order (`np.add.accumulate` into a reused page-locked buffer) instead of with one
   device thread; a dependent chain of binary64 adds is latency-bound, and a CPU core runs it about 6x faster

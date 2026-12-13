@@ -14,11 +14,14 @@ from typing import Any, Dict, List, Optional
 from . import __version__
 from .config import load_and_validate_config, load_config_lock_table, verify_config_sha256
 from .configs import CONFIGS_DIR
+from .device import is_metal, metal_gpus
 from .errors import InsufficientVramError, MissingDataError, RefusedInputError
 
 
 def query_nvidia_gpus() -> List[Dict[str, Any]]:
-    """Query local NVIDIA GPUs via nvidia-smi (returns [] if unavailable)."""
+    """Query local NVIDIA GPUs via nvidia-smi (returns [] if unavailable); on Metal, the one Apple GPU."""
+    if is_metal():
+        return metal_gpus()
     if shutil.which("nvidia-smi") is None:
         return []
     try:
@@ -127,7 +130,7 @@ def run_doctor(
     if not deps["woof.hex"]["available"]:
         warnings.append("woof.hex (WOOF-HEX-A, in recast-woof) does not import in this Python environment")
     if not gpus:
-        warnings.append("no NVIDIA GPU detected via nvidia-smi")
+        warnings.append("no Metal GPU answered (woof's mlx backend)" if is_metal() else "no NVIDIA GPU detected via nvidia-smi")
 
     report = {
         "package": "woof-rda",
@@ -185,8 +188,12 @@ def format_doctor_report(report: Dict[str, Any], as_json: bool = False) -> str:
         st = f"OK ({info['version']})" if info["available"] else "MISSING"
         lines.append(f"    - {pkg}: {st}")
     if report["gpus"]:
-        lines.append(f"  NVIDIA GPUs ({len(report['gpus'])}):")
+        metal = all(g["compute_cap"] == "metal" for g in report["gpus"])
+        lines.append(f"  {'Metal' if metal else 'NVIDIA'} GPUs ({len(report['gpus'])}):")
         for g in report["gpus"]:
+            if metal:
+                lines.append(f"    - GPU {g['index']}: {g['name']} | {g['free_gib']}/{g['total_gib']} GiB free | Metal")
+                continue
             lines.append(
                 f"    - GPU {g['index']}: {g['name']} | {g['free_gib']}/{g['total_gib']} GiB free | sm_{g['compute_cap'].replace('.', '')}"
             )
