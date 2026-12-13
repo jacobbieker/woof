@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal and host facade: NumPy-scalar results of host-routed calls (`cupy.linalg.norm`, `det`, ...) come back
+  as 0-d device arrays, as CuPy's do, so `.get()` and `.item()` work on them (WOOF-RDA's solvers call
+  `float(cp.linalg.norm(g).get())`). Values are unchanged; CUDA is untouched.
 - `woof var --4dvar` with the forecast runs on a Metal Mac (plan item 4D.6.M4 step 1): the door reruns the
   command in a host-backend child process (CPU binary64 forecast, window and minimisation) instead of refusing.
   The host facade now reads free memory on macOS (`vm_stat`), so a domain state is admitted there. The CLI's L0

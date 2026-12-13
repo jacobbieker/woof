@@ -242,7 +242,9 @@ def _on_host(np_fn):
             return x
 
         def up(r):
-            if isinstance(r, np.ndarray):
+            if isinstance(r, (np.ndarray, np.generic)):
+                # NumPy scalars (linalg.norm, det, ...) come back as 0-d device
+                # arrays, as CuPy's do, so `.get()` and `.item()` work on them.
                 return asarray(r)
             if isinstance(r, tuple) and hasattr(r, "_fields"):
                 # NumPy 2's named results (linalg.eigh's EighResult, ...)

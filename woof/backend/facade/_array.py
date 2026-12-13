@@ -802,6 +802,10 @@ class ndarray:
     def __float__(self):
         return float(self.item())
 
+    def __format__(self, spec):
+        # f"{x:.3e}" on a 0-d array, as CuPy's (NumPy formats the host copy).
+        return format(self.get(), spec)
+
     def __int__(self):
         return int(self.item())
 

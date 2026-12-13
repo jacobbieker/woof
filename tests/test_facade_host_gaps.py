@@ -110,3 +110,15 @@ def test_clip_keywords_and_a_tuple_inside_a_key_index_like_numpy(cp):
     assert cp.asnumpy(cp.clip(a, min=0.0)).tobytes() == np.clip(h, 0.0, None).tobytes()
     with pytest.raises(ValueError):
         a.clip()
+
+
+def test_linalg_scalar_results_are_0d_device_arrays_as_cupys(cp):
+    # WOOF-RDA's solvers do float(cp.linalg.norm(g).get()); NumPy hands back a
+    # numpy.float64, CuPy a 0-d array.
+    v = np.array([3.0, 4.0, 12.0])
+    n = cp.linalg.norm(cp.asarray(v))
+    assert isinstance(n, cp.ndarray) and n.shape == ()
+    assert float(n.get()) == float(np.linalg.norm(v))
+    m = np.array([[2.0, 1.0], [1.0, 3.0]])
+    assert float(cp.linalg.det(cp.asarray(m)).get()) == float(np.linalg.det(m))
+    assert f"{n:.3e}" == f"{np.linalg.norm(v):.3e}"
