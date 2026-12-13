@@ -244,3 +244,21 @@ def test_only_control_frames_at_or_before_h_are_suppressed(tmp_path):
     assert spool.retired == [("2024-01-01_00:00:00", "unavailable"), ("2024-01-01_00:00:30", "unavailable")]
     assert [row["valid_time"] for row in rows] == ["2024-01-01_00:00:00", "2024-01-01_00:00:30"]
     assert plan.receipt()["statistics_before_branch"]["frames"] == rows
+
+
+def test_generation_suffixed_checkpoint_sets_are_recognised_at_h(tmp_path):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    assert plan.at_branch("gpuwmrst_d01_2024-01-01_00_00_30.npz") == "2024-01-01_00_00_30.npz"
+    suffixed = "gpuwmrst_d01_2024-01-01_00_00_30__07674db2077145b8b44213c5d43c6b69.npz"
+    assert plan.at_branch(suffixed) == suffixed[len("gpuwmrst_d01_"):]
+    assert plan.at_branch("gpuwmrst_d01_2024-01-01_00_00_300.npz") is None
+    assert plan.at_branch("gpuwmrst_d01_2024-01-01_00_01_00__ab.npz") is None
+    control = tmp_path / "members" / "member-0000"
+    control.mkdir(parents=True)
+    (control / suffixed).write_bytes(b"control at h")
+    (control / suffixed.replace(".npz", ".member.json")).write_text("{}")
+    plan.control_progress(None)(last_checkpoint=control / suffixed)
+    assert plan.ready.is_set() and plan.failure is None
+    assert plan.wait_parent().read_bytes() == b"control at h"
+    assert [row["path"] for row in plan.parent["files"]] == [suffixed]

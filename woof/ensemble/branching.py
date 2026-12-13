@@ -113,7 +113,22 @@ class BranchPlan:
         return member in self.branched
 
     def instant(self):
-        return self.valid_time.strftime("%Y-%m-%d_%H_%M_%S") + ".npz"
+        return self.valid_time.strftime("%Y-%m-%d_%H_%M_%S")
+
+    def at_branch(self, name):
+        """Whether a checkpoint file name is a set written at the branch time.
+
+        The writer names a set ``gpuwmrst_dNN_<instant>.npz`` where the
+        instant is the valid time, optionally followed by ``__<generation>``.
+        """
+        match = _INSTANT.match(name)
+        if match is None:
+            return None
+        instant = match.group("instant")
+        stamp = self.instant()
+        if instant == stamp + ".npz" or instant.startswith(stamp + "__"):
+            return instant
+        return None
 
     # -- control side -----------------------------------------------------
     def control_progress(self, callback):
@@ -130,8 +145,8 @@ class BranchPlan:
         return observe
 
     def _maybe_keep(self, checkpoint):
-        match = _INSTANT.match(checkpoint.name)
-        if match is None or match.group("instant") != self.instant():
+        instant = self.at_branch(checkpoint.name)
+        if instant is None:
             return
         from woof.bridge_assets import sha256_file
         with self.lock:
@@ -139,7 +154,7 @@ class BranchPlan:
                 return
             self.root.mkdir(parents=True, exist_ok=True)
             files = []
-            for source in sorted(checkpoint.parent.glob(f"gpuwmrst_d*_{self.instant()}")):
+            for source in sorted(checkpoint.parent.glob(f"gpuwmrst_d*_{instant}")):
                 target = self.root / source.name
                 if not target.exists():
                     try:
