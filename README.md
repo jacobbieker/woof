@@ -3004,13 +3004,27 @@ carry none of the following. Each is off until selected:
   `woof_mac_native_libm = "not exact: native macOS libm"`. With the
   variable unset, nothing changes: a 15 min hrrrv5 forecast on Metal is
   word-identical to the one without this code. With it on, the forecast
-  runs on a stock Mac. Its RMS against CUDA (theta 4.2e-3 K, 2 m
-  temperature 4.2e-2 K, 10 m v 1.5e-2 m/s) matches that of the default
-  Metal run (3.9e-3, 4.3e-2, 1.4e-2), because fast numerics already
-  differs from CUDA's words. Biggest gain in strict numerics: the
-  generated Noah tangent-linear unit builds in 34 s instead of more than
-  20 min, and YSU's adjoint in 8 s instead of 74 s. Translation is about
-  9% faster over 408 units.
+  runs on a stock Mac (case of 44,262 cells, 3 km, fast numerics). Its
+  RMS against CUDA matches the default Metal run's, because fast numerics
+  already differs from CUDA's words:
+
+  | RMS vs CUDA, 15 min | theta (K) | u (m/s) | qv (kg/kg) | t2m (K) | v10 (m/s) |
+  |---|---|---|---|---|---|
+  | Metal, opt-in on | 4.2e-3 | 3.0e-3 | 1.9e-6 | 4.2e-2 | 1.5e-2 |
+  | Metal, default | 3.9e-3 | 2.8e-3 | 1.8e-6 | 4.3e-2 | 1.4e-2 |
+
+  Metal build times (M3 Max, Metal function cache defeated):
+
+  | Unit | Numerics | Default | Opt-in on |
+  |---|---|---|---|
+  | generated Noah tangent linear | strict | over 20 min | 34 s |
+  | generated YSU adjoint | strict | 74 s | 8 s |
+  | generated Noah tangent linear | fast | 34 s | 33 s |
+  | cu_osas | fast | 8 s | 6 s |
+  | gfs_radiation_inputs | fast | 5 s | 2 s |
+
+  Translating 408 units takes about 9% less time, and the MSL is about 5%
+  smaller.
 - **NVIDIA-derived `powf`**: CUDA's transcription for Metal strict numerics.
   The default is WOOF's own correctly rounded `powf`.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
