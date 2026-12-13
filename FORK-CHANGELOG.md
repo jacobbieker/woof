@@ -13,7 +13,9 @@ releases and is kept as upstream wrote it.
   and are still refused on Metal. The facade gains `cupyx.scatter_add` (`add.at` on the device, now also after
   leading full slices). On the 120 km mesh (40,962 cells) with the GDAS 2026-12-12 00Z prepbufr and GPS-RO
   (201,172 scalars), a 30 min window with 6 L-BFGS iterations cut J by 18.1% on an M3 Max (166 s, 13.0 GiB) and
-  on an A6000 (108 s); the two analyses' increments correlate at 0.95 (theta) and 0.996 (u).
+  on an A6000 (108 s, 17.5 GiB); the two analyses' increments correlate at 0.996 (u), 0.955 (theta) and 0.904
+  (qv). The starting qv gradient differs by 9-18% between them (other controls within about 1%); the moist
+  adjoint is queued for a word-level comparison.
 - WOOF-RDA 4dvar: the free forecast's history codec comes from the recipe (`model.free_forecast_history_codec`,
   default `deflate-fast` as before), like the fast engine's `history_codec`. This fork's MPAS physics route
   writes only `deflate`, so with the built-in recipes (SHA-locked, unchanged, still `deflate-fast`) the forecast
