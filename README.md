@@ -2980,9 +2980,11 @@ Notes on the 1.1.7 sync:
   `WOOF_HEX_NUMERICS` = `strict`) force it on. The test battery sets it, and
   so do word gates. Receipts record it under `determinism`
   (`woof.numerics.receipt()` and the hex numerics block). The switch is
-  `woof/determinism.py`. This change adds only the switch: no route reads it
-  yet, so no default result changes. Each route that gains an unordered
-  default will be listed here.
+  `woof/determinism.py`. Routes that read it:
+  - Metal facade whole-array float64 `sum`: block sum by default, NumPy's
+    pairwise words under the switch.
+  - WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
+    a serial loop's order under the switch.
 
 ### Licensing and opt-ins
 
@@ -3086,10 +3088,12 @@ on it:
   NumPy's words (NaN payloads aside), instead of on the host (about 14x faster on a million
   values; `WOOF_METAL_F64_HOST=1` keeps the host route).
   A whole-array float64 `sum` of a C-contiguous array (`cp.sum`, `.sum()`,
-  `cp.vdot`, and `x ** 2` as a square) also stays on the GPU, in NumPy's
-  pairwise order, word for word (the WOOF-RDA fast DA's 2,058 float64 sums
-  per cycle: 31 ms to 3.6 ms each on an M3 Max; its first cycle's DA 156 s
-  to 109 s). Axis sums, strided views, `dot`, `linalg.norm` and other
+  `cp.vdot`, and `x ** 2` as a square) also stays on the GPU (the WOOF-RDA
+  fast DA's 2,058 float64 sums per cycle: 31 ms to about 2.7 ms each on an
+  M3 Max; its first cycle's DA 156 s to 109 s). By default it is a two-pass
+  block sum, the same words on every run but not NumPy's in the last bits;
+  under `WOOF_DETERMINISTIC=1` (or exact or strict numerics) it is NumPy's
+  pairwise order, word for word (3.6 ms). Axis sums, strided views, `dot`, `linalg.norm` and other
   float64 reductions still run on the host.
 - **The answers are not CUDA's bits everywhere.**
   - Metal never contracts a multiply-add, so where a CUDA result carries
