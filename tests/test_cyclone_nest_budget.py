@@ -36,7 +36,12 @@ CARD = dw.SizingBudget(16.0, int(9.0 * dw.GIB), None, "fixture", measured=False)
 #: arrays left its frame for a (7, nz, 32,768) FP32 workspace slot, so the
 #: 3 km nest's widest frame is Morrison's again (-593 MB of backing store,
 #: +45 MB of workspace).  Every band below was read again at this price.
-FLOOR_PRICE_READ_AT = 5_450_322_619
+#: 5,511,983,642 B on the fork's tree: the dycore's multi-row Smagorinsky face
+#: pairs (smag_fx_1..3, smag_fy_1..3; aff34e2de) and stored stress coefficients
+#: (smag_cm, smag_c12; ecdb1930d) are scratch the fork prices and upstream's
+#: tree does not hold: +44.9 MB and +15.0 MB on the floor's two domains, with
+#: 1.8 MB more elsewhere.  The bands were read again at this price.
+FLOOR_PRICE_READ_AT = 5_511_983_642
 
 
 def priced(dims, sizing=CARD):
@@ -375,7 +380,10 @@ def layout(plan):
 # steps from 5.3 to 6.4 (5.55 is over the budget, 5.9 inside the fit target);
 # 5.1 through 5.3 at the present FLOOR_PRICE_READ_AT, read at 0.05 GiB steps
 # from 4.8 to 6.3 (5.05 is over the budget, 5.35 inside the fit target).
-@pytest.mark.parametrize("budget_gib", [5.1, 5.2, 5.3])
+# At the fork's FLOOR_PRICE_READ_AT (5.134 GiB), read at 0.05 GiB steps from 5.0
+# to 6.5: over the budget through 5.10, in the band 5.15 through 5.40, inside
+# the fit target from 5.45.
+@pytest.mark.parametrize("budget_gib", [5.15, 5.25, 5.35])
 def test_a_floor_inside_its_budget_is_the_preset_and_not_a_refusal(budget_gib):
     narrowed, bound = tc._budget_sizing(CARD, budget_gib)
     assert bound == "request"
@@ -402,7 +410,7 @@ def test_a_floor_inside_its_budget_is_the_preset_and_not_a_refusal(budget_gib):
     assert dropped["memory"]["budget_bytes"] == budget
 
 
-@pytest.mark.parametrize("budget_gib", [5.5, 5.55])
+@pytest.mark.parametrize("budget_gib", [4.6, 4.7])
 def test_the_floor_refusal_quotes_the_budget_it_was_compared_against(budget_gib):
     """The number printed is the number compared, so a refused floor's price
     is above it and raising the flag past that price is the way out."""
@@ -567,7 +575,10 @@ def test_the_request_bound_flag_and_the_flagless_door_give_one_answer(
 # under the price throughout the band; the flat road's budget is the number
 # that would have admitted the floor.  At the present FLOOR_PRICE_READ_AT,
 # read at 0.02 GiB steps from 4.9 to 5.7: refused with the flat road's budget
-# above the price from 5.08 through 5.34, and the preset admitted from 5.36.)
+# above the price from 5.08 through 5.34, and the preset admitted from 5.36.
+# At the fork's FLOOR_PRICE_READ_AT, read at 0.02 GiB steps from 4.9 to 5.5:
+# the flat road's budget is above the price from 5.14 through 5.40, and the
+# preset is admitted from 5.42.)
 TILE_BAND = [5.30, 5.32, 5.34]
 
 
@@ -598,7 +609,7 @@ def test_the_tile_roads_band_ends_where_its_own_budget_clears_the_price():
     """And it ends there rather than where the flat road's budget or the fit
     target does, which is the whole reason neither can be the number quoted."""
     plan = tc.plan_cyclone(cycle=CYCLE, point=POINT, sizing=CARD, hours=3,
-                           tiles="auto", nest_budget_gib=5.36)
+                           tiles="auto", nest_budget_gib=5.42)
     assert plan["nest"]["dimensions"] == list(tc.CHILD_DIMS)
 
 

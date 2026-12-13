@@ -211,12 +211,6 @@ def test_full_hrrr_1x4_prices_bound_the_measured_cards():
         assert card["total_bytes"] >= measured[card["card"]], card
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "the two middle 1x4 ranks price 30.96 and 31.26 GiB against box E's "
-    "30.86 GiB: 0.23 GiB is the lake frame priced at its cross-platform "
-    "ceiling (4,528 B, sm_86, de4b3acef) where the 5090 reads 1,240 B, and "
-    "the rest was already in the upstream 1.1.0 tree this test came with "
-    "(9c5ebdda9)"))
 def test_full_hrrr_1x4_is_admitted_on_the_cards_it_ran_on():
     """Every rank of the layout the receipts measured is admitted.
 
@@ -228,7 +222,12 @@ def test_full_hrrr_1x4_is_admitted_on_the_cards_it_ran_on():
     narrower seams), cd2d67020 and 3ad7ac74d (the 2.8.7 clean-room post
     and DA-line merges).  They now price 30.66-30.75 GiB, still above
     the 29.44 and 29.54 GiB those ranks measured, and the four cards
-    the receipts ran are admitted."""
+    the receipts ran are admitted.
+
+    On the fork this was a strict xfail (the middle ranks priced 30.96 and
+    31.26 GiB: the lake frame at its cross-platform ceiling, 4,528 B, where
+    the 5090 reads 1,240 B).  At 1.2.4 they price 30.77 and 30.85 GiB against
+    the 30.86 GiB budget, so the marker is gone; the margin is 0.01 GiB."""
     estimate = _price("1x4")
     gate = devices_gate(estimate, budgets={i: BUDGET for i in range(4)})
     admitted = [card["total_bytes"] <= BUDGET for card in estimate["cards"]]
