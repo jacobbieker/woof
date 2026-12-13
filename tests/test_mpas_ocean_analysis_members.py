@@ -208,6 +208,16 @@ def test_what_the_port_does_not_carry_is_refused_at_set_up(tmp_path):
     with pytest.raises(ConfigurationRefusal, match="woof_global_stats_land_ice_area"):
         run_v842.run(**kwargs)
     assert not (tmp_path / "out" / "restart.npz").exists()
+    # two members writing one stream
+    native = FIXTURE / "weighted_averages" / "channel" / "r4"
+    text = (native / "namelist.ocean").read_text(encoding="utf-8")
+    text, n = re.subn(r"^(\s*config_AM_layerVolumeWeightedAverage_output_stream\s*=).*$",
+                      r"\g<1> 'surfaceAreaWeightedAveragesOutput'", text, flags=re.M)
+    assert n == 1
+    (tmp_path / "shared.ocean").write_text(text + "&woof\n    config_physics_mode = 'exact'\n/\n", encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="config_AM_layerVolumeWeightedAverage_output_stream"):
+        run_v842.run(namelist=tmp_path / "shared.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=native / "streams.ocean", out=tmp_path / "shared", n_steps=1)
 
 
 @requires_gpu
@@ -298,7 +308,7 @@ def test_the_volume_maxima_correction():
     want = sio.read_output(native / "layerVolumeWeightedAverage.nc")
     moved = {k for k in want if k != "xtime" and word_mismatches(got[k], want[k])}
     assert moved and all(k.startswith("maxVolume") for k in moved), sorted(moved)
-    for k in moved:
+    for k in (k for k in got if k.startswith("maxVolume")):
         layer = got["maxLayer" + k[len("maxVolume"):]]
         assert word_mismatches(got[k], layer.max(axis=-1)) == 0, k
 

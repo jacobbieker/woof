@@ -165,10 +165,16 @@ class Analysis:
         self.alarms: dict[str, tuple[str, int | None, int]] = {}
         self.streams: dict[str, dict | None] = {}
         precision = _precision_of(pools["state"]["layerThickness"])
+        owners: dict[str, str] = {}
         for member in self.members:
             name = config[_key(member, "output_stream")]
             stream = None
             if name != "none":
+                if name in owners:
+                    _refuse(_key(member, "output_stream"), name, f"{owners[name]} already writes this stream; "
+                            "members sharing one stream (one write per alarm, each startup write forced) are not "
+                            "ported", "a <stream> of each member's own in streams.ocean")
+                owners[name] = member
                 if streams is None:
                     _refuse(_key(member, "output_stream"), name, "without a streams file only the output stream "
                             "is written; a member's stream needs its <stream> in streams.ocean",
