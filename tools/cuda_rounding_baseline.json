@@ -6259,7 +6259,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "cfa9aaa49eb5032bcc7c5b081551ef752633b52e7228e95b0b5a97269aee52d9"
+    "sha256": "3d85513a6a030a0b61e0c07cdb14cd03671f7412edcb315b4cc4448552399943"
    },
    {
     "file": "woof/core/refl.py",
