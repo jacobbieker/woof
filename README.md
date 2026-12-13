@@ -446,7 +446,14 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (`WOOF_TEMPO_GLIBC_TABLES`, see Licensing and opt-ins): by default it
   refuses on macOS because `tempo_table_compute` there gives Apple-libm
   words. Upstream's default `history_codec: deflate-fast` needs a stream
-  bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). The
+  bridge the fork does not build (WOOF-RDA falls back to `deflate` with a warning). RDA's
+  forecast legs take `woof rda run --physics-mode correct|exact` (default
+  `correct`) and record the mode, the hrrrv5 corrections applied and
+  upstream's set in the cycle receipt (`physics_mode`). `exact` is the
+  forecast upstream RDA 1.2.4 ran (its door default, correct mode with
+  RC1 and TP4-TP7), not the hex door's `--physics-mode exact`; it is
+  refused by name if the fork's route ever applies a different set. On
+  today's tree the two modes run the same forecast. The rest of the
   reconciliation with the fork's data assimilation is a follow-up. The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
