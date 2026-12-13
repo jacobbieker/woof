@@ -53,11 +53,12 @@ from .cuda_fullstep_lts_active import (
     _RESET, _SOURCE as ACTIVE_SOURCE, _SPLIT_START_MASK, _WRITE, _ZERO, _Holder, _field)
 from .cuda_fullstep_lts_scalars import (
     AMOUNT_NAMES, END, MID, SCALAR_PLANES, START, STAT_NAMES, _FINISH, _KERNEL_NAMES as SCALAR_KERNELS,
-    _LOW_ORDER, _RESERVE_MARGIN, _SOURCE as SCALAR_SOURCE, _UntappedAudit, fold_sums, sums_buffer, tap_kernel)
+    _LOW_ORDER, _RESERVE_MARGIN, _SOURCE as SCALAR_SOURCE, _SUMS, _UntappedAudit, fold_sums, sums_buffer,
+    tap_kernel)
 from .fullstep_lts_classes import (
     child_flux_intervals, lts_acoustic_substeps, macro_schedule, plan_macros, plane_weights, planes_per_step, trajectory_plane)
 
-_MULTI_SOURCE = CUDA_FTZ_HELPERS + r"""
+_MULTI_SOURCE = CUDA_FTZ_HELPERS + _SUMS + r"""
 #define LTS_LOOP(total) \
     for (long long element = (long long)blockDim.x * blockIdx.x + threadIdx.x; \
          element < (long long)(total); element += (long long)gridDim.x * blockDim.x)
@@ -160,11 +161,11 @@ extern "C" __global__ void lts_guard_keep(
             const double reduce = need - native;
             if (reduce <= (native > 0.0 ? 4.0e-6 * (fabs(exported) + outflow + fabs(content)) : 0.0))
                 continue;
-            if (reduce > outflow) atomicAdd(&stats[1], 1ULL);
+            if (reduce > outflow) LTS_COUNT(&stats[1]);
             if (outflow <= 0.0) continue;
-            atomicAdd(&stats[0], 1ULL);
+            LTS_COUNT(&stats[0]);
             const double keep = reduce < outflow ? (outflow - reduce) / outflow : 0.0;
-            atomicAdd(&amounts[3 * tracer + 2], (1.0 - keep) * outflow / inverse_area);
+            LTS_SUM(amounts, 3 * tracer + 2, (1.0 - keep) * outflow / inverse_area);
             const float scale = (float)keep;
             keep_out[q] = scale;
             if (up > 0.0 && value > 0.0) {
@@ -249,14 +250,14 @@ extern "C" __global__ void lts_cap_keep(
         if (low > available) {
             keep_low = available / low;
             keep_high = 0.0;
-            atomicAdd(&stats[2], 1ULL);
+            LTS_COUNT(&stats[2]);
         } else if (low + high > available) {
             keep_high = (available - low) / high;
-            atomicAdd(&stats[3], 1ULL);
+            LTS_COUNT(&stats[3]);
         }
         if (keep_high < 1.0)
-            atomicAdd(&amounts[3 * (tk / nlev) + 1],
-                      (1.0 - keep_low) * low + (1.0 - keep_high) * high);
+            LTS_SUM(amounts, 3 * (tk / nlev) + 1,
+                    (1.0 - keep_low) * low + (1.0 - keep_high) * high);
         keep_low_out[tk * ncells + cell[row]] = keep_low;
         keep_high_out[tk * ncells + cell[row]] = keep_high;
     }
@@ -1387,13 +1388,15 @@ class FullStepLtsMulti:
                 block.packet_edge_list, block.packet_slot, lane.reg_scalar, upwind, residual))
             if self.guard:
                 rows = block.n_guard_owned
+                sums = sums_buffer(self.cp, ntr * rows)
                 lane.run("lts_guard_keep", ntr * rows, (
                     i32(ntr), i32(nlev), i32(rows), i32(block.reflux_width), i32(ncells),
                     i32(nedges), i32(self.nslots), i32(max_edges), dt,
                     block.reflux_cell, block.reflux_slot, block.reflux_coef, lane.reg_scalar,
                     lane.reg_mass_fine, counts, edges, signs, inverse_area, block.packet_mask,
                     source_old, rho_old, ww, rdzw, upwind, mass, vertical_residual, block.keep_guard,
-                    block.stats, block.amounts))
+                    block.stats, sums))
+                fold_sums(lane.run, self.cp, block.amounts, sums, ntr, 2, 3)
                 block.exchanger.peer("H", [("keep_guard", block.keep_guard, "cell")])
                 rows = int(block.guard_cell.size)
                 lane.run("lts_guard_apply", ntr * nlev * rows, (
@@ -1402,12 +1405,14 @@ class FullStepLtsMulti:
                     upwind, residual))
         if c > 0:
             rows = block.n_cap_owned
+            sums = sums_buffer(self.cp, ntr * nlev * rows)
             lane.run("lts_cap_keep", ntr * nlev * rows, (
                 i32(ntr), i32(nlev), i32(rows), i32(block.cap_width), i32(nedges), i32(self.nslots),
                 i32(ncells), block.cap_cell, block.cap_slot, block.cap_coef, block.edge_of_slot,
                 i32(1 if self.cap else 0), np.float64(_RESERVE_MARGIN), block.reserve, block.content_start,
                 block.air_start, lane.reg_mass_fine, upwind, residual, block.keep_low, block.keep_high,
-                block.stats, block.amounts))
+                block.stats, sums))
+            fold_sums(lane.run, self.cp, block.amounts, sums, ntr, 1, 3)
             block.exchanger.peer("H", [("keep_low", block.keep_low, "cell"), ("keep_high", block.keep_high, "cell")])
             rows = int(block.cap_cell.size)
             lane.run("lts_cap_apply", ntr * nlev * rows, (
@@ -1427,13 +1432,12 @@ class FullStepLtsMulti:
         ntr, nlev, _ncells, nedges = (int(v) for v in arguments[:4])
         if block.index > 0:
             rows = block.n_cap_owned
-            # The capture's receipt sums: CUDA adds into block.amounts; Metal into a per-element buffer folded here.
-            sums = sums_buffer(self.cp, block.amounts, ntr * nlev * rows)
+            sums = sums_buffer(self.cp, ntr * nlev * rows)
             block.lane.run("lts_packet_capture", ntr * nlev * rows, (
                 i32(ntr), i32(nlev), i32(rows), i32(block.cap_width), i32(nedges), i32(self.nslots),
                 block.cap_slot, block.cap_coef, block.edge_of_slot, block.lane.hold, arguments[10],
                 block.lane.reg_scalar, block.reserve, sums))
-            fold_sums(block.amounts, sums, ntr, 0, 3)
+            fold_sums(block.lane.run, self.cp, block.amounts, sums, ntr, 0, 3)
         if block.audit is not None:
             block.audit.observe(arguments)
 

@@ -72,12 +72,13 @@ def test_split_donor_guard_equals_the_one_card_guard():
                   reg=cp.asarray(register), air=cp.asarray(air))
     one = {name: cp.asarray(v) for name, v in dict(up=upwind, res=residual, mass=mass, vres=vres).items()}
     stats1 = cp.zeros(4, dtype=cp.uint64)
+    sums1, sums2 = cp.zeros(ntr * rows.size), cp.zeros(ntr * rows.size)
     _launch(k["lts_donor_guard"], ntr * rows.size, (
         i32(ntr), i32(nlev), i32(rows.size), i32(width), i32(ncells), i32(nedges), i32(nslots), i32(max_edges),
         np.float32(1.3), common["rows"], common["slot"], common["coef"], common["reg"], common["air"],
         common["counts"], common["eoc"], common["sign"], common["inv"], common["packet"], common["src"],
         common["rho"], common["ww"], common["rdzw"], one["up"], one["res"], one["mass"], one["vres"],
-        stats1, cp.zeros(3 * ntr, dtype=cp.float64)))
+        stats1, sums1))
     two = {name: cp.asarray(v) for name, v in dict(up=upwind, res=residual, mass=mass, vres=vres).items()}
     keep = cp.ones((ntr, nlev, ncells), dtype=cp.float32)
     stats2 = cp.zeros(4, dtype=cp.uint64)
@@ -86,12 +87,14 @@ def test_split_donor_guard_equals_the_one_card_guard():
         np.float32(1.3), common["rows"], common["slot"], common["coef"], common["reg"], common["air"],
         common["counts"], common["eoc"], common["sign"], common["inv"], common["packet"], common["src"],
         common["rho"], common["ww"], common["rdzw"], two["up"], two["mass"], two["vres"], keep,
-        stats2, cp.zeros(3 * ntr, dtype=cp.float64)))
+        stats2, sums2))
     _launch(k["lts_guard_apply"], ntr * nlev * rows.size, (
         i32(ntr), i32(nlev), i32(rows.size), i32(ncells), i32(nedges), i32(max_edges), common["rows"],
         common["counts"], common["eoc"], common["sign"], common["packet"], keep, two["up"], two["res"]))
     assert int(cp.asnumpy(stats1)[0]) > 0
     np.testing.assert_array_equal(cp.asnumpy(stats1), cp.asnumpy(stats2))
+    assert cp.asnumpy(sums1).any()
+    np.testing.assert_array_equal(cp.asnumpy(sums1), cp.asnumpy(sums2))
     for name in one:
         np.testing.assert_array_equal(cp.asnumpy(one[name]), cp.asnumpy(two[name]), err_msg=name)
 
@@ -120,10 +123,11 @@ def test_split_reserve_cap_equals_the_one_card_cap():
     up1, res1 = cp.asarray(upwind), cp.asarray(residual)
     hold1 = cp.zeros((ntr, nlev, nslots), dtype=cp.float32)
     stats1 = cp.zeros(4, dtype=cp.uint64)
+    sums1, sums2 = cp.zeros(ntr * nlev * rows), cp.zeros(ntr * nlev * rows)
     _launch(k["lts_reserve_cap"], ntr * nlev * rows, (
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(nslots), *table, i32(1), np.float64(margin),
         cp.asarray(reserve), cp.asarray(content), cp.asarray(air_start), cp.asarray(reg_mass),
-        up1, res1, hold1, stats1, cp.zeros(3 * ntr, dtype=cp.float64)))
+        up1, res1, hold1, stats1, sums1))
     up2, res2 = cp.asarray(upwind), cp.asarray(residual)
     hold2 = cp.zeros((ntr, nlev, nslots), dtype=cp.float32)
     low = cp.ones((ntr, nlev, ncells), dtype=cp.float64)
@@ -132,7 +136,7 @@ def test_split_reserve_cap_equals_the_one_card_cap():
     _launch(k["lts_cap_keep"], ntr * nlev * rows, (
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(nslots), i32(ncells), cp.asarray(cells),
         *table, i32(1), np.float64(margin), cp.asarray(reserve), cp.asarray(content), cp.asarray(air_start),
-        cp.asarray(reg_mass), up2, res2, low, high, stats2, cp.zeros(3 * ntr, dtype=cp.float64)))
+        cp.asarray(reg_mass), up2, res2, low, high, stats2, sums2))
     _launch(k["lts_cap_apply"], ntr * nlev * rows, (
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(ncells), cp.asarray(cells), *table,
         low, high, up2, res2))
@@ -140,6 +144,8 @@ def test_split_reserve_cap_equals_the_one_card_cap():
         i32(ntr), i32(nlev), i32(rows), i32(width), i32(nedges), i32(nslots), *table, up2, hold2))
     assert int(cp.asnumpy(stats1)[2:].sum()) > 0
     np.testing.assert_array_equal(cp.asnumpy(stats1), cp.asnumpy(stats2))
+    assert cp.asnumpy(sums1).any()
+    np.testing.assert_array_equal(cp.asnumpy(sums1), cp.asnumpy(sums2))
     np.testing.assert_array_equal(cp.asnumpy(up1), cp.asnumpy(up2))
     np.testing.assert_array_equal(cp.asnumpy(res1), cp.asnumpy(res2))
     np.testing.assert_array_equal(cp.asnumpy(hold1), cp.asnumpy(hold2))
