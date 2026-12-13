@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
+  `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
+  builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and
+  `noah_column_ad` now avoid by building out of line on Metal (`INLINE_POLICY_BY_KERNEL`, about 6 s and 8 s).
+  Replayed on one recorded `storm32` step against CUDA: G2 holds on Metal (YSU 4.3e-16, Noah 9.5e-16) and repeat
+  runs are byte-identical. The words differ from CUDA's by Apple's binary32 libm: YSU 112k of 1.65M words, median
+  10 ULP, at most 2e-10 relative, and +-2^-34 where a value cancels to exactly 0; Noah at most 1.6e-10 relative
+  but for its energy-balance residual `reslin`, which cancels by construction (docs/adjoint.md, "On Metal").
 - MPAS-Ocean: `woof hex ocean run` carries v8.4.2's globalStats analysis member (`config_AM_globalStats_enable`,
   `woof.hex.mpas_ocean.analysis_v842`): its compute and output alarms, startup compute and write, output stream and
   `stats_*.txt` files, word for word with the native `ocean_model` at RKIND 4 and 8 in exact mode, on the channel,

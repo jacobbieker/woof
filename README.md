@@ -268,13 +268,11 @@ were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
 says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
 configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
 `les-tke-kessler`, `les-tke-thompson`).
-The same commands run on the MLX/Metal backend, gated on `storm32` there.
-One exception: the generated YSU boundary-layer adjoint (`ysu_480_ad`) does
-not compile on Metal yet, so a window with `bl_pbl_physics = 1` is refused by
-name there (no fallback to CUDA or CPU) unless both YSU switches are held
-(`--held pbl_top,cloud_top_mixing`, the analytic held YSU adjoint). On Metal,
-`woof adjoint-test` holds both switches for a YSU case and says so in its log
-and receipt (`held_by_backend`).
+The same commands run on the MLX/Metal backend, gated on `storm32` there,
+the generated YSU boundary-layer adjoint (`ysu_480_ad`) included. On Metal the
+words follow Apple's binary32 libm, not CUDA's: the YSU and Noah derivative
+units differ from CUDA's by libm-sized amounts (YSU: median 10 ULP, at most
+2e-10 relative; docs/adjoint.md, "On Metal").
 
 ```bash
 woof adjoint-test storm32 --steps 1
@@ -517,9 +515,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   checked on with one warning line instead of refusing, and global
   `gfs_v17` fast mode loses its shape list.
 - The regional adjoint (`woof adjoint-test`, `woof sensitivity`) runs on
-  Metal, gated on `storm32`. The generated YSU adjoint (`ysu_480_ad`) is
-  still refused there by name unless both YSU switches are held; the Metal
-  gates hold them and say so.
+  Metal, gated on `storm32`, the generated YSU adjoint (`ysu_480_ad`)
+  included.
 - Where the fork and upstream 1.2.0 fixed the same thing, the fork now uses
   upstream's code: among others the typed `StepStabilityError` and
   `DeferredHealthError` (in `woof.core.health`; `woof.core.lagged_health`

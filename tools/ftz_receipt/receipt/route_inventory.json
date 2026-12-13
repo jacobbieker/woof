@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 980,
+  "site_count": 981,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 63,
     "cupy.RawKernel": 166,
     "cupy.RawModule": 475,
     "cupy.ReductionKernel": 24,
-    "cupy.cuda.compiler.compile_using_nvrtc": 252
+    "cupy.cuda.compiler.compile_using_nvrtc": 253
   },
   "site_count_by_surface": {
     "other": {
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 57,
       "cupy.RawModule": 228,
       "cupy.ReductionKernel": 11,
-      "cupy.cuda.compiler.compile_using_nvrtc": 171
+      "cupy.cuda.compiler.compile_using_nvrtc": 172
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
@@ -8990,7 +8990,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 151,
+      "line": 148,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -9006,7 +9006,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 634,
+      "line": 631,
       "column": 24,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -9030,7 +9030,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 797,
+      "line": 794,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -9210,7 +9210,7 @@
     },
     {
       "file": "woof/backend/facade/__init__.py",
-      "line": 512,
+      "line": 538,
       "column": 25,
       "surface": "package",
       "constructor": "RawModule",
@@ -9274,7 +9274,7 @@
     },
     {
       "file": "woof/backend/facade/_f64sum.py",
-      "line": 120,
+      "line": 145,
       "column": 8,
       "surface": "package",
       "constructor": "RawModule",
@@ -14689,6 +14689,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None,"
+    },
+    {
+      "file": "woof/hex/mpas_ocean/analysis_v842.py",
+      "line": 86,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_analysis_v842_{precision}.cu\")"
     },
     {
       "file": "woof/hex/mpas_ocean/btr_subcycle_v842.py",
