@@ -135,9 +135,12 @@ EMIS_OF = {"so2": "e_so2", "co": "e_co", "no": "e_no", "no2": "e_no2",
            "no3ai": "e_no3i", "no3aj": "e_no3j", "naaj": "e_naaj", "naai": "e_naai"}
 #: The inventories emission.radm2 can read, the namelist's choice first
 #: (woof.namelist_chem FIRST_SOURCE_ONLY): EDGAR v8.1, then WOOF's synthetic
-#: fallback, which a run names in chem_sources by hand.
+#: fallback and the opt-in CAMS-REG-ANT, which a run names in chem_sources by
+#: hand.
 INVENTORIES = (("edgar-v81", "EDGAR v8.1 AP 2022 annual totals"),
-               ("synthetic-anthro", "WOOF's synthetic urban-plume fallback"))
+               ("synthetic-anthro", "WOOF's synthetic urban-plume fallback"),
+               ("cams-reg-ant", "CAMS-REG-ANT yearly totals (user-downloaded "
+                "from ECCAD; NOx as NO2-equivalent mass, BC and OC absent)"))
 
 
 def emissions(name):

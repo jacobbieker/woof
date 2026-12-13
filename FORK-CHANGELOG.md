@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
+  EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
+  behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache
+  (`$WOOF_CHEM_SOURCE_CACHE` or `~/.woof/chem-sources`, under `cams-reg-ant/`) and refuses by name, at run
+  start, when a species file is absent. It feeds the rows EDGAR feeds (GOCART `so2`, `P25`, `P10`; every RADM2
+  `e_*` row). It has no gridded BC/OC, so `BC1`/`OC1` take none from it and its whole PM2.5 goes to the
+  unspeciated rows. NOx is taken from ECCAD's NO mass to NO2-equivalent mass. Domains reaching outside
+  30-72 N, 30 W-60 E are refused, with `edgar-v81` named as the way out. The inventory regrid now takes
+  separate latitude and longitude spacings (EDGAR unchanged). The reader follows ECCAD's documentation and has
+  not been checked against a real file.
 - WOOF-RDA 4dvar: the free forecast after the DA gets absolute paths. With a relative `--out-dir` (the
   README's `--out-dir run1`) it was handed `run1/lbc_debiased` and the analysis as relative paths, but the MPAS
   physics route changes into the forecast's output directory, so it failed with "no such NetCDF file" on every host.

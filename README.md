@@ -601,6 +601,14 @@ Notes on the 1.1.7 sync:
   each model cell's footprint when the cell is larger than half an
   inventory cell (plan:
   [docs/dev/URBAN-AEROSOL-PLAN.md](docs/dev/URBAN-AEROSOL-PLAN.md)).
+  Opt-in `chem_sources = "cams-reg-ant"` uses the European CAMS-REG-ANT
+  inventory (0.05 x 0.1 deg, 30-72 N, 30 W-60 E) instead. ECCAD needs a
+  login and has no download API, so the user downloads the yearly files
+  into the emission cache under `cams-reg-ant/`. WOOF refuses a run by name
+  when the files are absent or the domain leaves Europe. CAMS-REG has no
+  BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
+  follows ECCAD's documented format and has not been checked against a
+  real file.
   Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
   (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
   multimode aerosol activation uses a solver, both written clean-room from
