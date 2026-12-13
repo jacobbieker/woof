@@ -18,6 +18,10 @@ then runs what ``ocn_forward_mode_init`` and ``ocn_forward_mode_run`` do:
   the intervals count from the stream's ``reference_time``;
 - the time steps (:func:`woof.hex.mpas_ocean.forward_v842.advance`) until
   ``config_run_duration`` (or ``config_stop_time``) or ``--steps``;
+- the enabled analysis members (:mod:`woof.hex.mpas_ocean.analysis_v842`):
+  computed on startup and after each step as their alarms ring, their
+  output streams written to ``out/<file>`` and their text files under
+  ``out/<directory>``;
 - ``out/restart.npz`` (:func:`woof.hex.mpas_ocean.forward_v842.write_restart`,
   bitwise): ``--restart`` continues the run as if never stopped.
 
@@ -35,7 +39,7 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
-from . import forward_v842, mesh_init_v842, stream_io_v842
+from . import analysis_v842, forward_v842, mesh_init_v842, stream_io_v842
 
 #: the output stream without a streams file: the default streams.ocean's
 DEFAULT_OUTPUT = (("var_struct", "mesh"), ("var_struct", "state"), ("var_struct", "diagnostics"),
@@ -154,6 +158,13 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
     reference = clock.start
     if output is not None and output.get("reference_time"):
         reference = clock.seconds(output["reference_time"], "streams.output.reference_time")
+    analysis = None
+    if analysis_v842.enabled(config):
+        analysis = analysis_v842.Analysis(pools=pools, config=config, configs=configs, clock=clock,
+                                          streams=None if streams is None else stream_files["streams"], out=out,
+                                          attributes=attributes, interval_seconds=_interval,
+                                          restart=restart is not None)
+        analysis.startup()
     written = False
     if output is not None and config["config_write_output_on_startup"]:
         stream_io_v842.write_output(target, pools=pools, members=output["members"], attributes=attributes,
@@ -162,6 +173,8 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
     total = _steps(config, clock) if n_steps is None else n_steps
     for _ in range(total):
         forward_v842.advance(pools=pools, configs=configs, clock=clock, n_steps=1)
+        if analysis is not None:
+            analysis.after_step()
         if every is not None and (clock.now - reference) % every == 0:
             if written:
                 stream_io_v842.append_output(target, pools=pools)

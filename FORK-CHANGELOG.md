@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's globalStats analysis member (`config_AM_globalStats_enable`,
+  `woof.hex.mpas_ocean.analysis_v842`): its compute and output alarms, startup compute and write, output stream and
+  `stats_*.txt` files, word for word with the native `ocean_model` at RKIND 4 and 8 in exact mode, on the channel,
+  the variable-resolution mesh and the channel with the filtered thickness and frazil on
+  (`tests/test_mpas_ocean_analysis_members.py`, fixture `tests/data/oracles/mpas_ocean_native_am`). Each
+  reduction is a fixed-order loop on the GPU. New correction `woof_global_stats_land_ice_area` (`'zero'` by
+  default; `'v842'` keeps v8.4.2's 0/0 land-ice averages over no floating ice). The other analysis members are
+  refused by name. No default result changes.
 - Opt-in native macOS maths, `WOOF_MAC_NATIVE_LIBM=1` (`woof.core.mac_native_libm`). On a Mac, woof takes Apple's
   libm on the host and Metal's own maths on the GPU instead of refusing or emulating glibc/CUDA words.
   - Host: the hrrrv5/RRFS TEMPO tables are computed locally (3,785 words differ from glibc's) instead of refused,

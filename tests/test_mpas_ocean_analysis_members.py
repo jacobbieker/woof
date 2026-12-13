@@ -1,0 +1,267 @@
+"""``woof hex ocean run``'s analysis members, word for word against v8.4.2's ocean_model.
+
+The reference is MPAS-Model v8.4.2's own ``ocean_model`` (the native builds of
+``tools/mpas_ocean_native/build.sh``, gfortran -O0 -ffp-contract=off at RKIND
+4 and 8). Its forward mode ran three 5-minute steps on the stream fixture's
+init files with the members enabled and wrote each member's output stream
+and text files (``tools/mpas_ocean_native/make_am_fixture.py``; the fixture is
+committed in tests/data/oracles/mpas_ocean_native_am, PROVENANCE.md). Groups
+and cases:
+
+- ``global_stats/channel``: computed and written on startup and every step;
+- ``global_stats/varres``: the variable-resolution mesh (five- to
+  seven-sided cells), computed on startup and every 10 minutes, written
+  every 5 minutes but not on startup;
+- ``global_stats/channel_filter_frazil``: the filtered thickness's and the
+  frazil formation's fields read.
+
+At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
+binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
+``WOOF_GLIBC239_LIBM64=1`` (skipped without it).
+
+THE BREAKAGES THESE PREVENT
+---------------------------
+1. A reduction in another order than MPAS's block-local loops (a tree sum,
+   an atomic): the sums and averages lose words.
+2. gfortran's MINVAL/MAXVAL and MIN/MAX semantics lost (an empty column's
+   HUGE, the 1e34 seeds): the column-sum extrema and the minima differ.
+3. A schedule that drifts from ocn_analysis_compute/write: the startup
+   compute and write, the compute interval apart from the output interval
+   (the varres case's stale 15-minute record).
+4. The text files' ES24.14 edits or rows drifting from gfortran's.
+5. An analysis member the port does not carry run anyway: refused by name.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from conftest import requires_gpu
+from woof.hex.errors import ConfigurationRefusal
+from woof.verify.mpas_ocean_stream import word_mismatches
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests" / "data" / "oracles" / "mpas_ocean_native_am"
+STREAM_FIXTURE = ROOT / "tests" / "data" / "oracles" / "mpas_ocean_native"
+BOTH = ("r4", "r8")
+#: group -> case -> (mesh, member output files, text files, records)
+STATS_TEXT = tuple(f"stats_{n}.txt" for n in ("avg", "colmax", "colmin", "max", "min", "readme", "rms", "sum",
+                                                  "time"))
+GROUPS = {
+    "global_stats": {
+        "channel": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
+        "varres": ("varres", ("globalStats.nc",), STATS_TEXT, 3),
+        "channel_filter_frazil": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
+    },
+}
+CASES = [(g, c) for g, cases in GROUPS.items() for c in cases]
+
+
+def _exact_namelist(native: Path, tmp_path: Path, extra: str = "") -> Path:
+    text = (native / "namelist.ocean").read_text(encoding="utf-8")
+    path = tmp_path / "namelist.ocean"
+    path.write_text(text + extra + "&woof\n    config_physics_mode = 'exact'\n/\n", encoding="utf-8")
+    return path
+
+
+def _needs_trig(precision: str) -> None:
+    from woof.hex.mpas_ice import rkind
+    if precision == "r8" and not rkind.trig64():
+        pytest.skip("RKIND 8 deriv_two: exact mode needs WOOF_GLIBC239_LIBM64=1")
+
+
+def _run(group: str, case: str, precision: str, tmp_path: Path, extra: str = "", **kwargs):
+    from woof.hex.mpas_ocean import run_v842
+    mesh = GROUPS[group][case][0]
+    native = FIXTURE / group / case / precision
+    return run_v842.run(namelist=_exact_namelist(native, tmp_path, extra), input=STREAM_FIXTURE / mesh / precision /
+                        "init.nc", streams=native / "streams.ocean", out=tmp_path / "out", **kwargs)
+
+
+def test_fixture_is_the_recorded_bytes():
+    recorded = dict(reversed(line.split()) for line in
+                    (FIXTURE / "inputs.sha256").read_text(encoding="utf-8").splitlines())
+    files = {str(p.relative_to(FIXTURE)): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in sorted(FIXTURE.glob("*/*/*/*"))}
+    inits = {k: v for k, v in recorded.items() if k.startswith("../")}
+    assert {k: v for k, v in recorded.items() if not k.startswith("../")} == files
+    assert set(files) == {f"{g}/{c}/{p}/{n}" for g, c in CASES for p in BOTH
+                          for n in ("namelist.ocean", "streams.ocean", *GROUPS[g][c][1], *GROUPS[g][c][2])}
+    # the init files each case ran on are the stream fixture's
+    for name, digest in inits.items():
+        assert hashlib.sha256((FIXTURE / name).resolve().read_bytes()).hexdigest() == digest, name
+    assert {n.split("/")[2] for n in inits} == {GROUPS[g][c][0] for g, c in CASES}
+
+
+def test_es_edits_as_gfortran():
+    from woof.hex.mpas_ocean.analysis_v842 import es
+    assert es(0.0) == "    0.00000000000000E+00"
+    assert es(-1.0e34) == "   -1.00000000000000E+34"
+    assert es(np.float32(0.1)) == "    1.00000001490116E-01"
+    assert es(1.0e100) == "    1.00000000000000+100"
+    assert es(float("nan")) == "                     NaN"
+    assert es(float("inf")) == "                Infinity"
+
+
+@requires_gpu
+@pytest.mark.parametrize("group,case", CASES)
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_members_run_word_for_word(tmp_path, group, case, precision):
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    _needs_trig(precision)
+    _run(group, case, precision, tmp_path)
+    native = FIXTURE / group / case / precision
+    _, outputs, texts, records = GROUPS[group][case]
+    for name in outputs:
+        got, want = sio.read_output(tmp_path / "out" / name), sio.read_output(native / name)
+        assert set(got) == set(want), set(got) ^ set(want)
+        assert len(want["xtime"]) == records
+        assert got["xtime"] == want["xtime"]
+        bad = {}
+        for field, words in want.items():
+            if field == "xtime":
+                continue
+            if got[field].dtype != words.dtype or word_mismatches(got[field], words):
+                bad[field] = (got[field], words)
+        assert not bad, sorted(bad)
+    folder = tmp_path / "out" / "analysis_members"
+    for name in texts:
+        assert (folder / name).read_text(encoding="ascii") == (native / name).read_text(encoding="ascii"), name
+
+
+def _settings(tmp_path: Path, settings: dict, streams: str | None = None) -> dict:
+    """The channel r4 case with ``settings`` (namelist lines it holds) changed, for one step."""
+    native = FIXTURE / "global_stats" / "channel" / "r4"
+    text = (native / "namelist.ocean").read_text(encoding="utf-8")
+    for name, value in settings.items():
+        text, n = re.subn(rf"^(\s*{name}\s*=).*$", rf"\g<1> {value}", text, flags=re.M)
+        assert n == 1, name
+    path = tmp_path / "namelist.ocean"
+    path.write_text(text + "&woof\n    config_physics_mode = 'exact'\n/\n", encoding="utf-8")
+    kwargs = {"namelist": path, "input": STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+              "streams": native / "streams.ocean", "out": tmp_path / "out", "n_steps": 1}
+    if streams is not None:
+        (tmp_path / "streams.ocean").write_text(streams, encoding="utf-8")
+        kwargs["streams"] = tmp_path / "streams.ocean"
+    return kwargs
+
+
+def test_a_member_not_ported_is_refused(tmp_path):
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    path = tmp_path / "namelist.ocean"
+    path.write_text("&AM_okuboWeiss\n    config_AM_okuboWeiss_enable = .true.\n/\n", encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="config_AM_okuboWeiss_enable"):
+        sio.read_namelist(path)
+    path.write_text("&AM_globalStats\n    config_AM_globalStats_enable = .true.\n/\n", encoding="utf-8")
+    assert sio.read_namelist(path)["config_AM_globalStats_enable"] is True
+    assert "globalStatsAMPKG" in sio.active_packages(sio.read_namelist(path))
+
+
+@requires_gpu
+def test_what_v842_stops_on_is_refused(tmp_path):
+    from woof.hex.mpas_ocean import run_v842
+    with pytest.raises(ConfigurationRefusal, match="config_AM_globalStats_output_stream"):
+        run_v842.run(**_settings(tmp_path, {"config_AM_globalStats_output_stream": "'missing'"}))
+    with pytest.raises(ConfigurationRefusal, match="config_AM_globalStats_compute_interval"):
+        run_v842.run(**_settings(tmp_path, {"config_AM_globalStats_output_stream": "'none'"}))
+    template = (FIXTURE / "global_stats" / "channel" / "r4" / "streams.ocean").read_text(encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="filename_template"):
+        run_v842.run(**_settings(tmp_path, {}, template.replace("globalStats.nc", "globalStats.$Y.nc")))
+    with pytest.raises(ConfigurationRefusal, match="filename_template"):
+        run_v842.run(**_settings(tmp_path, {}, template.replace('filename_template="globalStats.nc" ', "")))
+
+
+@requires_gpu
+def test_what_the_port_does_not_carry_is_refused_at_set_up(tmp_path):
+    from woof.hex.mpas_ocean import run_v842
+    knob = "config_AM_globalStats_compute_interval"
+    for value, match in (("'none'", knob), ("'00:07:00'", knob)):
+        with pytest.raises(ConfigurationRefusal, match=match):
+            run_v842.run(**_settings(tmp_path, {knob: value}))
+    with pytest.raises(ConfigurationRefusal, match="config_AM_globalStats_output_stream"):
+        run_v842.run(**_settings(tmp_path, {"config_AM_globalStats_output_stream": "'output'"}))
+    template = (FIXTURE / "global_stats" / "channel" / "r4" / "streams.ocean").read_text(encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="output_interval"):
+        run_v842.run(**_settings(tmp_path, {}, template.replace('output_interval="00:05:00" >',
+                                                                'output_interval="00:07:00" >')))
+    # a bad correction value is refused before the first step, with no startup compute
+    kwargs = _settings(tmp_path, {"config_AM_globalStats_compute_on_startup": ".false."})
+    text = kwargs["namelist"].read_text(encoding="utf-8")
+    kwargs["namelist"].write_text(text.replace("&woof\n", "&woof\n    woof_global_stats_land_ice_area = 'nan'\n"),
+                                  encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="woof_global_stats_land_ice_area"):
+        run_v842.run(**kwargs)
+    assert not (tmp_path / "out" / "restart.npz").exists()
+
+
+@requires_gpu
+def test_a_restart_appends_to_the_members_files(tmp_path):
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    kwargs = _settings(tmp_path, {})
+    run_v842.run(**kwargs)
+    run_v842.run(**{**kwargs, "input": None, "restart": tmp_path / "out" / "restart.npz"})
+    got = sio.read_output(tmp_path / "out" / "globalStats.nc")
+    want = sio.read_output(FIXTURE / "global_stats" / "channel" / "r4" / "globalStats.nc")
+    # the first leg (0, 5 min), then the restart's startup (5 min again) and its step (10 min)
+    assert got["xtime"] == [want["xtime"][i] for i in (0, 1, 1, 2)]
+    assert word_mismatches(got["layerThicknessSum"], want["layerThicknessSum"][[0, 1, 1, 2]]) == 0
+
+
+@requires_gpu
+def test_a_member_without_a_stream_computes_on_its_own_alarm(tmp_path):
+    """compute every step, no stream: the text files still get a row per compute."""
+    from woof.hex.mpas_ocean import run_v842
+    run_v842.run(**_settings(tmp_path, {"config_AM_globalStats_output_stream": "'none'",
+                                        "config_AM_globalStats_compute_interval": "'dt'"}))
+    folder = tmp_path / "out" / "analysis_members"
+    want = (FIXTURE / "global_stats" / "channel" / "r4" / "stats_sum.txt").read_text(encoding="ascii").splitlines()
+    assert (folder / "stats_sum.txt").read_text(encoding="ascii").splitlines() == want[:2]
+    assert not (tmp_path / "out" / "globalStats.nc").exists()
+
+
+@requires_gpu
+@pytest.mark.parametrize("value", ("v842", "zero"))
+def test_the_land_ice_averages_over_no_floating_ice(value):
+    """``woof_global_stats_land_ice_area``: the land-ice fluxes on and no
+    floating ice. 'v842' writes v8.4.2's 0/0; 'zero' writes 0. The other
+    words do not move."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    real = np.float32
+    n_cells = 3
+    pools = {
+        "mesh": {"nVertLevels": 1, "nCells": n_cells, "nEdges": 1, "nVertices": 1,
+                 "areaCell": cp.asarray(np.array([1, 2, 3, 0], real)), "areaTriangle": cp.ones(2, real),
+                 "dcEdge": cp.ones(2, real), "dvEdge": cp.ones(2, real),
+                 "maxLevelCell": cp.ones(n_cells + 1, np.int32), "maxLevelEdgeTop": cp.ones(2, np.int32),
+                 "maxLevelVertexBot": cp.ones(2, np.int32)},
+        "state": {k: cp.ones(n, real) for k, n in (("layerThickness", 4), ("layerThickness@2", 4),
+                                                   ("normalVelocity", 2))},
+        "diagnostics": {k: cp.ones(n, real) for k, n in (
+            ("layerThicknessEdge", 2), ("tangentialVelocity", 2), ("relativeVorticity", 2),
+            ("kineticEnergyCell", 4), ("normalizedRelativeVorticityEdge", 2),
+            ("normalizedPlanetaryVorticityEdge", 2), ("pressure", 4), ("montgomeryPotential", 4),
+            ("vertVelocityTop", 8), ("vertAleTransportTop", 8))},
+        "tracers": {"activeTracers": cp.ones((4, 1, 2), real)},
+        "forcing": {"activeTracersSurfaceFlux": cp.ones((4, 2), real), "landIceFreshwaterFlux": cp.ones(4, real),
+                    "accumulatedLandIceMass": cp.ones(4, real), "accumulatedLandIceHeat": cp.ones(4, real),
+                    "landIceMask": cp.zeros(4, np.int32)},
+    }
+    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4")
+    configs = {"config_land_ice_flux_mode": "standalone", "config_density0": 1026.0,
+               am.LAND_ICE_AREA_KEY: value}
+    am.compute_global_stats(pools=pools, configs=configs, dt=300)
+    stats = pools["globalStatsAM"]
+    avg = cp.asnumpy(stats["avgGlobalStats"])
+    i = [n for n, _, _ in am._variables(pools, configs)].index("landIceFreshwaterFlux")
+    assert float(cp.asnumpy(stats["landIceFloatingAreaSum"])) == 0.0
+    assert float(cp.asnumpy(stats["sumGlobalStats"])[i]) == 0.0
+    if value == "v842":
+        assert np.isnan(avg[i]) and np.isnan(cp.asnumpy(stats["rmsGlobalStats"])[i])
+    else:
+        assert avg[i] == 0.0 and cp.asnumpy(stats["rmsGlobalStats"])[i] == 0.0
+    assert avg[0] == 1.0 and not np.isnan(np.delete(avg, range(i, i + 4))).any()

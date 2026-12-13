@@ -1,0 +1,514 @@
+"""MPAS-Ocean v8.4.2's analysis members in the forward mode (``ocn_analysis_*``).
+
+What ``mpas_ocn_analysis_driver.F`` does around the forward mode's steps, for
+the members the port carries (:data:`PORTED`), word for word against v8.4.2's
+own ``ocean_model`` (``tools/mpas_ocean_native``,
+``tests/test_mpas_ocean_analysis_members.py``):
+
+- set-up (``ocn_analysis_init``): each enabled member's pool (its Registry
+  var_struct, ``globalStatsAM``: every field zero, as MPAS allocates it) and
+  its init (``ocn_init_global_stats`` writes ``stats_readme.txt``); its
+  compute alarm (``config_AM_<name>_compute_interval``: ``'output_interval'``
+  computes when its output stream's alarm rings; ``'dt'`` or an interval
+  rings from the output stream's ``reference_time``, or
+  ``config_start_time`` without a stream);
+- startup (``ocn_analysis_compute_startup``): ``compute_on_startup``, then
+  ``write_on_startup`` (only after a startup compute, as v8.4.2 skips it
+  otherwise);
+- after each step (``ocn_analysis_compute`` then ``ocn_analysis_write``):
+  every member whose alarm rings computes, then every member's output
+  stream whose alarm rings is written (one ``Time`` record each,
+  :mod:`woof.hex.mpas_ocean.stream_io_v842`).
+
+A member enabled but not ported is refused by name
+(:func:`woof.hex.mpas_ocean.stream_io_v842.read_namelist`), as is a set-up
+v8.4.2 stops on (``MPAS_LOG_CRIT``: a named stream that does not exist,
+``'output_interval'`` without a stream).
+
+globalStats (``ocn_compute_global_stats``, one block: ``nCellsSolve =
+nCells``): area- and volume-weighted sums, sums of squares, minima, maxima,
+column-sum extrema, averages and rms of 31 fields, the global areas and
+volumes, the CFL number, the volume change and the fresh-water conservation
+check; with ``config_AM_globalStats_text_file`` the ``stats_*.txt`` rows
+(gfortran's ``ES24.14``). Every reduction is a sequential loop in MPAS's
+block-local element order on the device (``analysis_v842.cu``); a field of
+an inactive package (MPAS's unassociated pointer) contributes zeros.
+
+Quirk (``woof_global_stats_land_ice_area``, QUIRKS.md): v8.4.2 divides the
+land-ice fields' sums by ``landIceFloatingAreaSum`` whenever the land-ice
+fluxes are on, so a run with them on and no floating ice writes 0/0 (NaN)
+averages and rms. ``'v842'`` (exact mode) keeps it; ``'zero'`` (correct mode)
+writes 0 over no floating area.
+"""
+from __future__ import annotations
+
+import math
+import warnings
+from functools import lru_cache
+from importlib.resources import files
+from pathlib import Path
+
+import numpy as np
+
+from woof import quirk_corrections
+from woof.hex.errors import ConfigurationRefusal
+
+from . import stream_io_v842 as sio
+from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
+
+SOURCE_FILES = (
+    "src/core_ocean/analysis_members/mpas_ocn_analysis_driver.F:388-929",
+    "src/core_ocean/analysis_members/mpas_ocn_global_stats.F:75-1575",
+    "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:509-613",
+)
+MODULE_OPTIONS = COMPILE_OPTIONS
+_BLOCK = 128
+#: the analysis members the port runs (their Registry names)
+PORTED = ("globalStats",)
+#: each ported member's Registry var_struct and package
+STRUCTS = {"globalStats": "globalStatsAM"}
+LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
+LAND_ICE_AREA_VALUES = ("v842", "zero")
+
+
+def module_source(precision: str = "r4") -> str:
+    if precision not in PRECISIONS:
+        raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
+    body = files("woof.hex.mpas_ocean").joinpath("analysis_v842.cu").read_text(encoding="utf-8")
+    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + body
+
+
+@lru_cache(maxsize=None)
+def _module_on(device: int, precision: str, options: tuple[str, ...]):
+    import cupy as cp
+    from woof.nvrtc_ptx_cache import compile_using_nvrtc
+
+    image, _ = compile_using_nvrtc(module_source(precision), options, None, f"ocn_analysis_v842_{precision}.cu")
+    with cp.cuda.Device(device):
+        module = cp.cuda.function.Module()
+        module.load(image.encode() if isinstance(image, str) else image)
+    return module
+
+
+def _launch(precision: str, name: str, n: int, args: tuple) -> None:
+    import cupy as cp
+    if n > 0:
+        _module_on(cp.cuda.Device().id, precision, launch_options()).get_function(name)(
+            ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
+
+
+def _refuse(knob: str, value, reason: str, declaration: str):
+    raise ConfigurationRefusal(knob=knob, value=value, reason=reason, declaration=declaration)
+
+
+def _key(member: str, option: str) -> str:
+    return f"config_AM_{member}_{option}"
+
+
+def enabled(config: dict) -> tuple[str, ...]:
+    """The ported members ``config`` enables."""
+    return tuple(m for m in PORTED if config.get(_key(m, "enable")))
+
+
+def land_ice_area_zero(configs: dict) -> bool:
+    """``woof_global_stats_land_ice_area``: 'zero' (correct mode) averages the
+    land-ice fields to 0 over no floating area; 'v842' (exact mode) divides by it."""
+    value = quirk_corrections.option(configs, LAND_ICE_AREA_KEY)
+    if value not in LAND_ICE_AREA_VALUES:
+        _refuse(LAND_ICE_AREA_KEY, value, "globalStats averages the land-ice fields over no floating area as "
+                "v8.4.2 does (0/0) or as zero", f"{LAND_ICE_AREA_KEY} = 'v842' | 'zero'")
+    return value == "zero"
+
+
+def _associated(name: str, active: set[str]) -> bool:
+    """Whether v8.4.2 allocates ``name`` (its pointer is associated) under the active packages."""
+    packages = sio.registry()["fields"][name]["packages"]
+    return not packages or bool(set(packages.split(";")) & active)
+
+
+# ---------------------------------------------------------------- the schedule
+
+
+class Analysis:
+    """The enabled members of one run: their pools in ``pools``, their
+    alarms on ``clock``, their output streams and text files under ``out``."""
+
+    def __init__(self, *, pools: dict, config: dict, configs: dict, clock, streams: dict | None, out,
+                 attributes: dict, interval_seconds, restart: bool = False):
+        """``streams``: the streams file's analysis output streams (None
+        without a streams file); ``restart``: a continued run, whose member
+        files in ``out`` are appended to."""
+        self.pools, self.config, self.configs, self.clock = pools, config, configs, clock
+        self.restart = restart
+        self.out = Path(out)
+        self.attributes = attributes
+        self.members = enabled(config)
+        self.written: set[str] = set()
+        self.alarms: dict[str, tuple[str, int | None, int]] = {}
+        self.streams: dict[str, dict | None] = {}
+        precision = _precision_of(pools["state"]["layerThickness"])
+        for member in self.members:
+            name = config[_key(member, "output_stream")]
+            stream = None
+            if name != "none":
+                if streams is None:
+                    _refuse(_key(member, "output_stream"), name, "without a streams file only the output stream "
+                            "is written; a member's stream needs its <stream> in streams.ocean",
+                            "--streams streams.ocean, or 'none'")
+                if name in ("output", "restart", "input", "mesh"):
+                    _refuse(_key(member, "output_stream"), name, "a member written into the forward mode's own "
+                            "streams is not ported", "a <stream> of the member's own in streams.ocean, or 'none'")
+                stream = streams.get(name)
+                if stream is None:
+                    _refuse(_key(member, "output_stream"), name, "v8.4.2 stops: the stream does not exist "
+                            "(MPAS_LOG_CRIT)", f"a <stream name=\"{name}\"> in streams.ocean, or 'none'")
+                if not stream["file"]:
+                    _refuse(f"streams.{name}.filename_template", None, "the stream names no file",
+                            'filename_template="<name>.nc"')
+                if "$" in stream["file"]:
+                    _refuse(f"streams.{name}.filename_template", stream["file"],
+                            "one output file is written; a template with time stamps is not expanded",
+                            'filename_template="<name>.nc" (and filename_interval="none")')
+            if stream is not None:
+                stream = {**stream, "every": interval_seconds(stream["interval"], f"streams.{name}.output_interval")}
+                stream["reference"] = (clock.seconds(stream["reference_time"], f"streams.{name}.reference_time")
+                                       if stream.get("reference_time") else clock.start)
+                _on_steps(clock, stream["every"], stream["reference"], f"streams.{name}.output_interval")
+            self.streams[member] = stream
+            interval = config[_key(member, "compute_interval")]
+            if interval == "output_interval":
+                if stream is None:
+                    _refuse(_key(member, "compute_interval"), interval, "v8.4.2 stops: 'output_interval' "
+                            "without an output stream (MPAS_LOG_CRIT)", f"{_key(member, 'output_stream')} = "
+                            "'<stream>', or a compute interval")
+                self.alarms[member] = ("stream", None, 0)
+            else:
+                # (the 'dt' alarm, too, rings from the stream's reference time, as ocn_analysis_init sets it)
+                every = clock.step if interval == "dt" else interval_seconds(interval, _key(member,
+                                                                                            "compute_interval"))
+                if every is None:
+                    _refuse(_key(member, "compute_interval"), interval, "the member needs a compute alarm",
+                            f"{_key(member, 'compute_interval')} = 'output_interval', 'dt' or '[DDDD_]hh:mm:ss'")
+                reference = clock.start if stream is None else stream["reference"]
+                _on_steps(clock, every, reference, _key(member, "compute_interval"))
+                self.alarms[member] = ("clock", every, reference)
+            struct = STRUCTS[member]
+            if struct not in pools:
+                pools[struct] = _member_pool(struct, precision)
+            if member == "globalStats":
+                check_global_stats(pools, configs)
+        if "globalStats" in self.members and config[_key("globalStats", "text_file")]:
+            self._text_dir().mkdir(parents=True, exist_ok=True)
+            (self._text_dir() / "stats_readme.txt").write_text(_README, encoding="utf-8")
+
+    def _text_dir(self) -> Path:
+        return self.out / self.config[_key("globalStats", "directory")]
+
+    def _stream_rings(self, member: str) -> bool:
+        stream = self.streams[member]
+        if stream is None:
+            return False
+        every = stream["every"]
+        return every is not None and (self.clock.now - stream["reference"]) % every == 0
+
+    def compute(self, member: str) -> None:
+        if member == "globalStats":
+            compute_global_stats(pools=self.pools, configs=self.configs, dt=self.clock.step)
+            if self.config[_key(member, "text_file")]:
+                self._write_text()
+
+    def write(self, member: str) -> None:
+        stream = self.streams[member]
+        target = self.out / Path(stream["file"]).name
+        if member in self.written or (self.restart and target.exists()):
+            sio.append_output(target, pools=self.pools)
+            self.written.add(member)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            sio.write_output(target, pools=self.pools, members=stream["members"], attributes=self.attributes,
+                             config=self.config)
+            self.written.add(member)
+
+    def startup(self) -> None:
+        """``ocn_analysis_compute_startup``."""
+        for member in self.members:
+            on_startup = self.config[_key(member, "compute_on_startup")]
+            if on_startup:
+                self.compute(member)
+            if self.config[_key(member, "write_on_startup")]:
+                if not on_startup:
+                    warnings.warn(f"write_on_startup called without compute_on_startup for analysis member: "
+                                  f"{member}. Skipping output...", stacklevel=2)
+                elif self.streams[member] is not None:
+                    self.write(member)
+
+    def after_step(self) -> None:
+        """``ocn_analysis_compute`` then ``ocn_analysis_write``, after a step (and the time-level shift)."""
+        for member in self.members:
+            kind, every, reference = self.alarms[member]
+            rings = self._stream_rings(member) if kind == "stream" else (self.clock.now - reference) % every == 0
+            if rings:
+                self.compute(member)
+        for member in self.members:
+            if self._stream_rings(member):
+                self.write(member)
+
+    def _write_text(self) -> None:
+        am, d = self.pools["globalStatsAM"], self.pools["diagnostics"]
+        host = {k: np.asarray(sio._host(am[k])) for k in ("minGlobalStats", "maxGlobalStats", "sumGlobalStats",
+                                                          "rmsGlobalStats", "avgGlobalStats",
+                                                          "vertSumMinGlobalStats", "vertSumMaxGlobalStats",
+                                                          "CFLNumberGlobal")}
+        days = np.asarray(sio._host(d["daysSinceStartOfSim"]))
+        n = _n_variables(self.pools)
+        folder = self._text_dir()
+        rows = (("stats_min.txt", "minGlobalStats"), ("stats_max.txt", "maxGlobalStats"),
+                ("stats_sum.txt", "sumGlobalStats"), ("stats_rms.txt", "rmsGlobalStats"),
+                ("stats_avg.txt", "avgGlobalStats"))
+        for name, key in rows:
+            _append(folder / name, _record([days, *host[key][:n]]))
+        _append(folder / "stats_time.txt", str(d["xtime"]).rstrip() + _record([days, host["CFLNumberGlobal"]]))
+        _append(folder / "stats_colmin.txt", _record(host["vertSumMinGlobalStats"][:n]))
+        _append(folder / "stats_colmax.txt", _record(host["vertSumMaxGlobalStats"][:n]))
+
+
+def _on_steps(clock, every, reference: int, knob: str) -> None:
+    """Refuse an alarm that rings between steps: the port rings it on the
+    steps it falls on, where MPAS rings it at the first step past it."""
+    if every is not None and (every % clock.step or (clock.start - reference) % clock.step):
+        _refuse(knob, every, f"an alarm that is not on the {clock.step} s step grid (its interval and its "
+                "reference time whole steps from the start) is not ported", f"{knob}: a multiple of config_dt")
+
+
+def _append(path: Path, line: str) -> None:
+    with open(path, "a", encoding="ascii") as f:
+        f.write(line + "\n")
+
+
+def es(value, width: int = 24, digits: int = 14) -> str:
+    """gfortran's ``ESw.d`` edit of one real (correctly rounded; an exponent
+    beyond two digits drops its ``E``, as the standard's ``Ew.d`` form does)."""
+    x = float(value)
+    if math.isnan(x):
+        text = "NaN"
+    elif math.isinf(x):
+        text = "Infinity" if x > 0 else "-Infinity"
+    else:
+        mantissa, exponent = f"{x:.{digits}E}".split("E")
+        e = int(exponent)
+        text = f"{mantissa}E{e:+03d}" if abs(e) <= 99 else f"{mantissa}{e:+04d}"
+    return text.rjust(width)
+
+
+def _record(values) -> str:
+    return "".join(es(v) for v in values)
+
+
+def _member_pool(struct: str, precision: str) -> dict:
+    """A member's Registry var_struct as MPAS allocates it: every real field zero."""
+    import cupy as cp
+    real = PRECISIONS[precision]
+    pool = {}
+    for name, entry in sio.registry()["fields"].items():
+        if entry["struct"] != struct or "array" in entry:
+            continue
+        if entry["dims"].split() != ["Time"] or entry["type"] != "real":
+            raise ValueError(f"{struct}/{name}: only Time-only real fields are allocated here")
+        pool[name] = cp.zeros(len(entry["constituents"]) if "constituents" in entry else (), real)
+    return pool
+
+
+# ---------------------------------------------------------------- globalStats
+
+
+def _n_variables(pools: dict) -> int:
+    return 29 + int(pools["tracers"]["activeTracers"].shape[-1])
+
+
+def _variables(pools: dict, configs: dict) -> list:
+    """ocn_compute_global_stats's variables in order: (name, spec or None for
+    a field v8.4.2 leaves unassociated, average kind)."""
+    m, st, d, tr = pools["mesh"], pools["state"], pools["diagnostics"], pools["tracers"]
+    nl = int(m["nVertLevels"])
+    n_cells, n_edges, n_vertices = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"])
+    active = sio.active_packages(configs)
+    filt = bool(configs.get("config_use_freq_filtered_thickness"))
+
+    def column(field, *, h=None, cells=True, edges=False, vertices=False, g=None, op=0, stride=None,
+               level=1, offset=0):
+        if edges:
+            n, top, area = n_edges, m["maxLevelEdgeTop"], "areaEdge"
+        elif vertices:
+            n, top, area = n_vertices, m["maxLevelVertexBot"], m["areaTriangle"]
+        else:
+            n, top, area = n_cells, m["maxLevelCell"], m["areaCell"]
+        return {"f": field, "g": g, "op": op, "h": h, "top": top, "n": n, "stride": stride or nl, "level": level,
+                "offset": offset, "area": area, "surface": 0}
+
+    def surface(field, *, area=None, g=None, op=0, stride=1, offset=0):
+        return {"f": field, "g": g, "op": op, "h": None, "top": None, "n": n_cells, "stride": stride, "level": 0,
+                "offset": offset, "area": m["areaCell"] if area is None else area, "surface": 1}
+
+    def locate(name):
+        if not _associated(name, active):
+            return None
+        hit = sio._locate(name, pools)
+        if hit is None:
+            _refuse("config_AM_globalStats_enable", True, f"globalStats reads {name}, which this configuration "
+                    "allocates and the port's pools do not carry", "config_AM_globalStats_enable = .false.")
+        return hit
+
+    he, h = d["layerThicknessEdge"], st["layerThickness"]
+    out = [
+        ("layerThickness", column(h), 0),
+        ("normalVelocity", column(st["normalVelocity"], h=he, edges=True), 1),
+        ("tangentialVelocity", column(d["tangentialVelocity"], h=he, edges=True), 1),
+        ("layerThicknessEdge", column(he, edges=True), 2),
+        ("relativeVorticity", column(d["relativeVorticity"], vertices=True), 3),
+        ("enstrophy", column(d["relativeVorticity"], vertices=True, op=1), 3),
+        ("kineticEnergyCell", column(d["kineticEnergyCell"], h=h), 4),
+        ("normalizedAbsoluteVorticity", column(d["normalizedRelativeVorticityEdge"], h=he, edges=True,
+                                               g=d["normalizedPlanetaryVorticityEdge"], op=2), 1),
+        ("pressure", column(d["pressure"], h=h), 4),
+        ("montgomeryPotential", column(d["montgomeryPotential"], h=h), 4),
+        ("vertVelocityTop", column(d["vertVelocityTop"], h=h, stride=nl + 1), 4),
+        ("vertAleTransportTop", column(d["vertAleTransportTop"], h=h, stride=nl + 1), 4),
+        ("lowFreqDivergence", column(st["lowFreqDivergence"], h=h) if filt else None, 4 if filt else 7),
+        ("highFreqThickness", column(st["highFreqThickness"], h=h) if filt else None, 4 if filt else 7),
+    ]
+    tracers = tr["activeTracers"]
+    n_tracers = int(tracers.shape[-1])
+    for i in range(n_tracers):
+        out.append((f"tracer{i + 1}", column(tracers, h=h, stride=nl * n_tracers, level=n_tracers, offset=i), 4))
+    out.append(("layerThicknessPreviousTimestep", column(st["layerThickness@2"]), 0))
+    frazil = locate("frazilLayerThicknessTendency")
+    out.append(("frazilLayerThicknessTendency", None if frazil is None else column(frazil[0]), 0))
+    for name in ("evaporationFlux", "rainFlux", "snowFlux", "seaIceFreshWaterFlux", "riverRunoffFlux",
+                 "iceRunoffFlux"):
+        hit = locate(name)
+        out.append((name, None if hit is None else surface(hit[0]), 5))
+    flux = locate("activeTracersSurfaceFlux")
+    for i, name in enumerate(("temperatureFlux", "salinityFlux")):
+        out.append((name, None if flux is None else surface(flux[0], stride=n_tracers, offset=i), 5))
+    piston, value = locate("activeTracersPistonVelocity"), locate("activeTracersSurfaceRestoringValue")
+    restoring = None
+    if piston is not None and value is not None:
+        restoring = surface(piston[0], g=value[0], op=3, stride=n_tracers, offset=1)
+    out.append(("salinityRestoringFlux", restoring, 5))
+    fluxes_on = "landIceFluxesPKG" in active
+    for name in ("landIceFreshwaterFlux", "accumulatedLandIceMass", "accumulatedLandIceHeat"):
+        hit = locate(name)
+        out.append((name, None if hit is None else surface(hit[0], area="landIceArea"), 6 if hit else 7))
+    frazil_mass = None
+    if fluxes_on and "frazilIce" in active:
+        frazil_mass = surface(locate("accumulatedLandIceFrazilMass")[0], area="landIceArea")
+    out.append(("accumulatedLandIceFrazilMass", frazil_mass, 6 if frazil_mass else 7))
+    return out
+
+
+def _land_ice_mask(pools: dict, configs: dict):
+    """landIceMask when v8.4.2 allocates it (refused if the pools do not carry it), else None."""
+    if not _associated("landIceMask", sio.active_packages(configs)):
+        return None
+    hit = sio._locate("landIceMask", pools)
+    if hit is None:
+        _refuse("config_AM_globalStats_enable", True, "globalStats reads landIceMask, which this configuration "
+                "allocates and the port's pools do not carry", "config_AM_globalStats_enable = .false.")
+    return hit[0]
+
+
+def check_global_stats(pools: dict, configs: dict) -> None:
+    """What globalStats refuses, checked at set-up (not at its first compute)."""
+    n_var = len(_variables(pools, configs))
+    if n_var != len(sio.registry()["fields"]["minGlobalStats"]["constituents"]):
+        _refuse("num_activeTracers", n_var - 29, "globalStats's arrays hold the two active tracers",
+                "temperature and salinity")
+    land_ice_area_zero(configs)
+    _land_ice_mask(pools, configs)
+
+
+def compute_global_stats(*, pools: dict, configs: dict, dt: int) -> None:
+    """``ocn_compute_global_stats`` for one block (time level 1; the previous
+    thickness time level 2), in place on ``pools['globalStatsAM']``."""
+    import cupy as cp
+    m = pools["mesh"]
+    h = pools["state"]["layerThickness"]
+    precision = _precision_of(h)
+    real = PRECISIONS[precision]
+    nl = int(m["nVertLevels"])
+    n_cells, n_edges, n_vertices = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"])
+    variables = _variables(pools, configs)
+    n_var = len(variables)
+    n_max = max(n_cells, n_edges, n_vertices)
+    col = [cp.empty(n_max + 1, real) for _ in range(4)]
+    area_edge = cp.empty(n_edges + 1, real)
+    _launch(precision, "ocn_am_product_v842", n_edges, (area_edge, m["dcEdge"], m["maxLevelCell"], m["dvEdge"],
+                                                       np.int32(0), np.int32(n_edges)))
+    land_ice_area = cp.empty(n_cells + 1, real)
+    mask = _land_ice_mask(pools, configs)
+    _launch(precision, "ocn_am_product_v842", n_cells, (land_ice_area, m["areaCell"],
+                                                       m["maxLevelCell"] if mask is None else mask, m["areaCell"],
+                                                       np.int32(2 if mask is None else 1), np.int32(n_cells)))
+    areas = {"areaEdge": area_edge, "landIceArea": land_ice_area}
+    stats = cp.zeros(n_var * 6, real)
+    kinds = np.zeros(n_var, np.int32)
+    for v, (_, spec, kind) in enumerate(variables):
+        kinds[v] = kind
+        if spec is None:
+            continue
+        n = spec["n"]
+        _launch(precision, "ocn_am_columns_v842", n, (
+            *col, spec["f"], spec["f"] if spec["g"] is None else spec["g"], np.int32(spec["op"]),
+            spec["f"] if spec["h"] is None else spec["h"], np.int32(spec["h"] is not None),
+            m["maxLevelCell"] if spec["top"] is None else spec["top"], np.int32(spec["surface"]), np.int32(n),
+            np.int32(spec["stride"]), np.int32(spec["level"]), np.int32(spec["offset"]), np.int32(nl)))
+        area = areas.get(spec["area"], spec["area"]) if isinstance(spec["area"], str) else spec["area"]
+        _launch(precision, "ocn_am_variable_v842", 1, (stats, np.int32(v), *col, area, np.int32(n),
+                                                       np.int32(spec["surface"])))
+    edge_cfl = cp.empty(n_edges + 1, real)
+    _launch(precision, "ocn_am_cfl_edges_v842", n_edges, (
+        edge_cfl, pools["state"]["normalVelocity"], m["dcEdge"], m["maxLevelEdgeTop"], real(dt), np.int32(n_edges),
+        np.int32(nl)))
+    names = [n for n, _, _ in variables]
+    am = pools["globalStatsAM"]
+    _launch(precision, "ocn_am_global_stats_finish_v842", 1, (
+        am["minGlobalStats"], am["maxGlobalStats"], am["sumGlobalStats"], am["rmsGlobalStats"],
+        am["avgGlobalStats"], am["vertSumMinGlobalStats"], am["vertSumMaxGlobalStats"],
+        am["areaCellGlobal"], am["areaEdgeGlobal"], am["areaTriangleGlobal"], am["volumeCellGlobal"],
+        am["volumeEdgeGlobal"], am["CFLNumberGlobal"], am["landIceFloatingAreaSum"], am["totalVolumeChange"],
+        am["netFreshwaterInput"], am["absoluteFreshWaterConservation"], am["relativeFreshWaterConservation"],
+        stats, cp.asarray(kinds), np.int32(n_var), m["areaCell"], area_edge, m["areaTriangle"], land_ice_area,
+        edge_cfl, np.int32(n_cells), np.int32(n_edges), np.int32(n_vertices), np.int32(nl), real(dt),
+        real(configs["config_density0"]), np.int32(names.index("layerThicknessPreviousTimestep")),
+        np.int32(names.index("frazilLayerThicknessTendency")), np.int32(land_ice_area_zero(configs))))
+
+
+#: stats_readme.txt as ocn_init_global_stats writes it
+_README = """readme file for MPAS-Ocean global statistics
+
+stats_time.txt. contains: timestamp, time (in days), CFLNumberGlobal
+
+All other stats_*.txt. contain the following columns.  Rows correspond to timestamps in rows of stats_time.txt
+See user's guide for units associated with these variables.
+    1. time, in days
+    2. layerThickness
+    3. normalVelocity
+    4. tangentialVelocity
+    5. layerThicknessEdge
+    6. relativeVorticity
+    7. enstrophy = relativeVorticity**2
+    8. kineticEnergyCell
+    9. normalizedAbsoluteVorticity = (relative vorticity + planetary vorticity)/layer thickness
+   10. pressure
+   11. montgomeryPotential
+   12. vertVelocityTop vertical velocity
+   13. vertAleTransportTop vertical transport
+   14. lowFreqDivergence
+   15. highFreqThickness
+   16. Tracers: usually T, S, then others in remaining columns
+
+A chain of simple unix commands may be used to access a specific part of the data. For example,
+to view the last three values of column eight (KE) in the global average, use:
+cat stats_avg.txt | awk '{print $8}' | tail -n3
+cat stats_max.txt | awk '{print $8}' | tail -n3
+"""

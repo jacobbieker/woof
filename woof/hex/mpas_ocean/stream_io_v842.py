@@ -136,9 +136,10 @@ def _checked(config: dict) -> None:
             continue
         record = o["record"]
         if record.startswith("AM_"):
-            if name.endswith("_enable") and value:
-                _refuse(name, value, "the analysis members are not ported (MPAS-Ocean plan item P3)",
-                        f"{name} = .false.")
+            from .analysis_v842 import PORTED
+            if name.endswith("_enable") and value and record[3:] not in PORTED:
+                _refuse(name, value, f"the analysis member {record[3:]} is not ported (MPAS-Ocean plan item P3; "
+                        f"ported: {', '.join(PORTED)})", f"{name} = .false.")
         elif o["mode"] and "forward" not in o["mode"].split(";"):
             continue   # an init-mode record: the forward mode reads it and does not use it
         elif value != _literal(o["default"], o["type"]):
@@ -178,14 +179,20 @@ def read_namelist(path) -> dict:
 
 def read_streams(path) -> dict:
     """``streams.ocean``: ``{"mesh": file, "input": file, "output": {"file",
-    "interval", "reference_time", "members": [(kind, name)]} | None}``, the
-    files relative to the streams file's folder."""
+    "interval", "reference_time", "members": [(kind, name)]} | None,
+    "streams": {name: {...}}}`` (``streams``: the other output streams, an
+    analysis member's), the files relative to the streams file's folder."""
     path = Path(path)
     root = ET.fromstring(path.read_bytes().lstrip())
-    out: dict = {"mesh": None, "input": None, "output": None}
+    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}}
     for stream in root:
         name = stream.get("name")
         template = stream.get("filename_template")
+        if name not in ("mesh", "input", "output", "restart") and "output" in (stream.get("type") or ""):
+            # an analysis member's stream (refused where a member writes it with a time-stamped template)
+            out["streams"][name] = {"file": template, "interval": stream.get("output_interval") or "none",
+                                    "reference_time": stream.get("reference_time"),
+                                    "members": [(m.tag, m.get("name")) for m in stream]}
         if name in ("mesh", "input") and template:
             out[name] = path.parent / template
         elif name == "output" and "output" in (stream.get("type") or ""):
@@ -562,9 +569,11 @@ def _host(value):
 
 
 def active_packages(config: dict) -> set[str]:
-    """The packages ``ocn_setup_packages`` turns on for a forward run (the
-    analysis members' are off: they are refused)."""
+    """The packages ``ocn_setup_packages`` turns on for a forward run (with
+    each enabled analysis member's ``<name>AMPKG``)."""
     on = {"forwardMode"}
+    on |= {f"{record[3:]}AMPKG" for record in {o["record"] for o in registry()["options"]}
+           if record.startswith("AM_") and config.get(f"config_{record}_enable")}
     if config.get("config_time_integrator") in ("split_explicit", "unsplit_explicit"):
         on.add("splitTimeIntegrator")
     flags = {"thicknessFilter": "config_use_freq_filtered_thickness", "thicknessBulkPKG": "config_use_bulk_thickness_flux",

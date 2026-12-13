@@ -861,7 +861,17 @@ Notes on the 1.1.7 sync:
     and monotone vertical advection a thread per cell and level, so a
     column's loads coalesce: the 33,000-cell step takes 42 instead of 58 ms
     on an A6000, the same words. Metal keeps a thread per column,
-    which is faster there (switch: `WOOF_OCEAN_COLUMN_LANES=1` or `32`);
+    which is faster there (switch: `WOOF_OCEAN_COLUMN_LANES=1` or `32`).
+    The run carries v8.4.2's globalStats analysis member
+    (`config_AM_globalStats_enable`): the global sums, minima, maxima,
+    averages, rms and column-sum extrema of 31 fields, the CFL number and
+    the fresh-water conservation check, computed on startup and on its
+    compute interval and written to its output stream and its
+    `stats_*.txt` files, word for word with the native `ocean_model` at
+    RKIND 4 and 8 (exact mode), each reduction a fixed-order loop on the
+    GPU. Over no floating land ice its land-ice averages are 0 by default
+    (`woof_global_stats_land_ice_area = 'zero'`; v8.4.2's NaN with
+    `'v842'`). The other analysis members are refused by name;
   - MPAS-Seaice: variational EVP internal stress with its basis set-up
     (Wachspress and PWL under every integration rule, computed on the host
     in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -1491,7 +1501,8 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff` (MPAS-Ocean); `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
+    `woof_land_ice_hj99_advdiff` and `woof_global_stats_land_ice_area` (MPAS-Ocean);
+    `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
     `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
     `woof_analysis_empty` (MALI); the MPAS-Seaice column's
