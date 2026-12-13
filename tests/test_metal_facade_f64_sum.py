@@ -105,6 +105,49 @@ def test_device_sum_is_numpys_words(cp, monkeypatch):
     assert len(calls) == 12
 
 
+def _block_order(a, grid=512, tpb=256):
+    """The default route's order (_f64sum._block_sum), on the host."""
+    def one(v, g):
+        width = g * tpb
+        rows = -(-v.size // width)
+        m = np.zeros(rows * width)
+        m[:v.size] = v                       # (a +0.0 leaves a running sum from 0.0 unchanged)
+        acc = np.zeros(width)
+        for r in m.reshape(rows, width):
+            acc = acc + r
+        sh = acc.reshape(g, tpb)
+        h = tpb // 2
+        while h:
+            sh[:, :h] = sh[:, :h] + sh[:, h:2 * h]
+            h //= 2
+        return sh[:, 0].copy()
+    return one(one(np.asarray(a, np.float64), grid), 1)[0]
+
+
+def test_block_order_emulation_is_a_sum():
+    a = np.random.default_rng(3).standard_normal(70001)
+    assert abs(_block_order(a) - np.sum(a)) < 1e-9
+
+
+@needs_mlx
+def test_default_is_the_block_sum_and_the_switch_numpys(cp, monkeypatch):
+    # The fastest route is the default (user decision 2026-12-13); exact mode and WOOF_DETERMINISTIC=1 give
+    # NumPy's words.  The battery sets the switch, so clear it and the strict numerics names here.
+    for name in ("WOOF_DETERMINISTIC", "GPUWM_NUMERICS", "WOOF_HEX_NUMERICS"):
+        monkeypatch.delenv(name, raising=False)
+    import os
+    exact = os.environ["GPUWM_WRF_EXACT"] == "1"
+    rng = np.random.default_rng(23)
+    for n in (MIN_DEVICE, 100003, 3 * 1000 * 1000 + 5):
+        a = _wide(rng, n)
+        d = cp.asarray(a)
+        want = np.sum(a) if exact else _block_order(a)
+        assert cp.sum(d).get().view(np.uint64) == np.float64(want).view(np.uint64), n
+        assert cp.sum(d).get().view(np.uint64) == cp.sum(d).get().view(np.uint64)
+    monkeypatch.setenv("WOOF_DETERMINISTIC", "1")
+    _same(cp.sum(cp.asarray(a)), np.sum(a))
+
+
 @needs_mlx
 def test_special_values_shapes_and_arguments(cp, monkeypatch):
     calls = _counted(monkeypatch)

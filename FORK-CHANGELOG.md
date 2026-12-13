@@ -34,6 +34,11 @@ releases and is kept as upstream wrote it.
   (`tests/test_var_radiance_device.py`). 50,000 locations x 8 channels x 50 levels: TL 2.6 s to 6.7 ms, AD 2.4 s
   to 2.6 ms (A6000); 368 to 15 ms and 296 to 9 ms (M3 Max). An atomic scatter was measured and not taken (no
   quicker). No default result changes.
+- Metal facade float64 `sum` (user decision 2026-12-13, the fastest route by default): the default is now a
+  two-pass block sum on the GPU (512 blocks of 256 threads, then one block), 3.5 to 2.7 ms on 44.6 M values on an
+  M3 Max. DEFAULT WORDS CHANGE: whole-array float64 sums on Metal (C-contiguous, 16,384 or more values) differ
+  from NumPy's in the last bits; they are still the same on every run. `WOOF_DETERMINISTIC=1`, exact mode or
+  strict numerics keep NumPy's pairwise words (#1224's route). CUDA and the host backend are unchanged.
 - Metal: the CuPy facade's whole-array float64 `sum` (`cp.sum`, `.sum()`, `cp.vdot`) of a C-contiguous array of
   16,384 or more values runs on the GPU in soft binary64, in NumPy's pairwise order: the tree is laid out once per
   length (deterministic leaf sums, then a fixed-order join per depth), so the words are NumPy's

@@ -450,7 +450,7 @@
     "constructor": "RawModule",
     "factory": "_kernels",
     "call_sha256": "3ac9ebf061f28bbe79c3ed4e4494ce3f9ee591bbf3db2b763e47b223bfaa3cbb",
-    "factory_sha256": "8e6f0cc22702abd24e52b9716f03666500551e30839ae52e643fffc12535d990",
+    "factory_sha256": "ddd06e90c49680cf7addcdff43725a35a59f83e7ba0fbce6238a6d49618b539a",
     "status": "resolved_literal"
    },
    {
@@ -5923,7 +5923,7 @@
    },
    {
     "file": "woof/backend/facade/_f64sum.py",
-    "sha256": "a2ade2fe85303aead96a495c50c413bb4c5b292e19e2492bc926e55796116b7c"
+    "sha256": "9f0e8933be79904ee7efeb6f7a436416b5afa5edc549564ed767bfe761499099"
    },
    {
     "file": "woof/backend/facade/_ops.py",
@@ -7069,7 +7069,7 @@
    },
    {
     "file": "woof/backend/facade/_f64sum.py",
-    "sha256": "ca73426b84687d8afdcf7e9b054f5d795ace5208bd011da384e62e9fde9b81ab"
+    "sha256": "49689f699640f6b731a2b9bc0513714357ac788b4ac12005e98271f4a1113f8f"
    },
    {
     "file": "woof/backend/host/loader.py",
