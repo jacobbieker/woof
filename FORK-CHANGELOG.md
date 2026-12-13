@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA 4dvar: the free forecast's history codec comes from the recipe (`model.free_forecast_history_codec`,
+  default `deflate-fast` as before), like the fast engine's `history_codec`. This fork's MPAS physics route
+  writes only `deflate`, so the built-in recipes' forecast stops there on every host. A recipe of your own can
+  set `deflate`.
 - WOOF-RDA 4dvar engine on Metal, first fixes. The facade gains `ufunc.at` (`cp.add.at` on float32/int32 runs
   on the device as MLX's scatter-add; other cases go through NumPy on the host) and `cupy.percentile`/`quantile`
   (host reductions, like `median`). The translator inlines `thomas_fwd_f32` in RDA's `pbl_sfclay_fwd_f32`/
