@@ -63,9 +63,11 @@ def _probe_points(area: rda_area.Area) -> List[tuple]:
         return [(lat, lon) for lat in (-60.0, 0.0, 60.0) for lon in range(-180, 180, 45)]
     w, e, s, n = area.bounds_wesn()
     if area.full_longitude:
-        edge = s if area.north >= 90.0 else n
-        return [(edge, float(lon)) for lon in range(-180, 180, 30)]
-    return [(area.center_lat, area.center_lon), (s, w), (s, e), (n, w), (n, e)]
+        return [(lat, float(lon)) for lat in (s, n) if abs(lat) < 90.0 for lon in range(-180, 180, 30)]
+    mid_lon = area.center_lon if area.kind != "circle" else rda_area._wrap(w + ((e - w) % 360.0) / 2.0)
+    mid_lat = (s + n) / 2.0
+    return [(area.center_lat, area.center_lon), (s, w), (s, e), (n, w), (n, e),
+            (s, mid_lon), (n, mid_lon), (mid_lat, w), (mid_lat, e)]
 
 
 def _limb_zenith() -> float:
@@ -162,7 +164,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
     start = None
     if args.start:
-        start = dt.datetime.fromisoformat(args.start.replace("Z", "+00:00"))
+        try:
+            start = dt.datetime.fromisoformat(args.start.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise RefusedInputError(f"INVALID --start {args.start!r}: expected a UTC ISO time") from exc
         start = start if start.tzinfo else start.replace(tzinfo=dt.timezone.utc)
     rep = report(rda_area.parse(args.area), start)
     print(json.dumps(rep, indent=2) if args.as_json else _text(rep))

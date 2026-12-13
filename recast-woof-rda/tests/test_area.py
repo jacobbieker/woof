@@ -28,6 +28,8 @@ def test_box_and_dateline_box():
     assert d.in_bbox(0.0, 175.0) and d.in_bbox(0.0, -175.0) and d.in_bbox(0.0, 180.0)
     assert not d.in_bbox(0.0, 0.0) and not d.in_bbox(11.0, 175.0)
     assert "180th meridian" in d.regional_refusal()
+    ring = rda_area.parse("box:-180,180,-10,10")
+    assert ring.full_longitude and "every longitude" in ring.regional_refusal()
 
 
 def test_circle_bounding_box():
@@ -126,6 +128,7 @@ def test_cli_area_takes_the_area_recipe(tmp_path, capsys):
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--background", "rrfs"]) == 3
     assert "outside region conus" in capsys.readouterr().err
     assert cli.main(["run", "--engine", "fast", "--area", "box:3,7,50,54", "--out-dir", str(tmp_path)]) == 3
+    assert "outside region conus" in capsys.readouterr().err
 
 
 def test_an_empty_window_is_refused_by_name(tmp_path):
@@ -135,13 +138,19 @@ def test_an_empty_window_is_refused_by_name(tmp_path):
     t0 = cli._parse_iso_utc("2025-03-15T18:00:00Z")
     with pytest.raises(MissingDataError, match="NO OBSERVATIONS"):
         cli._refuse_empty_window(tmp_path, aux, t0, prof)
-    np.savez(aux / "surface_dense_wis2_x.npz", lat=np.zeros(3), split_withheld=np.ones(3, dtype=np.int8))
-    np.savez(aux / "verif_raob_x.npz", lat=np.zeros(3))
+    ep = t0.timestamp()
+    # withheld stations, a verification file, and observations from another day do not count
+    np.savez(aux / "surface_dense_wis2_x.npz", lat=np.zeros(3), split_withheld=np.ones(3, dtype=np.int8),
+             epoch=np.full(3, ep))
+    np.savez(aux / "raob_wis2_verif_x.npz", lat=np.zeros(3), epoch=np.full(3, ep))
+    np.savez(aux / "acars_wis2_x.npz", lat=np.zeros(3), epoch=np.full(3, ep - 86400.0))
+    np.savez(aux / "mtg_li_fed_x.npz", fed_5min_10km=np.zeros((2, 4, 4)), bin_start_epoch=np.full(2, ep - 86400.0))
     with pytest.raises(MissingDataError, match="NO OBSERVATIONS"):
         cli._refuse_empty_window(tmp_path, aux, t0, prof)
-    np.savez(aux / "raob_wis2_x.npz", lat=np.zeros(2))
+    assert cli._npz_rows(aux / "raob_wis2_verif_x.npz", ep) == 3      # skipped by name, not by count
+    np.savez(aux / "raob_wis2_x.npz", lat=np.zeros(2), epoch=np.array([ep - 3600.0, ep - 86400.0]))
     cli._refuse_empty_window(tmp_path, aux, t0, prof)
-    assert cli._npz_rows(aux / "raob_wis2_x.npz") == 2
+    assert cli._npz_rows(aux / "raob_wis2_x.npz", ep) == 1 and cli._npz_rows(aux / "raob_wis2_x.npz") == 2
 
 
 def _status(rep, name):
@@ -164,3 +173,10 @@ def test_coverage_report():
     assert coverage.satellite_zenith_deg(0.0, 0.0, 0.0) == pytest.approx(0.0)
     assert coverage.satellite_zenith_deg(0.0, 90.0, 0.0) > 90.0
     assert cli.main(["coverage", "--area", "box:35,38,-3,0", "--json"]) == 0
+    assert cli.main(["coverage", "--area", "box:35,38,-3,0", "--start", "soon"]) == 3
+    ring = coverage.report(rda_area.parse("box:-180,180,-10,10"))
+    assert not ring["engines"]["4dvar"]["runs"] and not ring["engines"]["fast"]["runs"]
+    # the edge midpoints are probed: IODC's nearest point of this box is the middle of its south edge
+    iodc = next(r for r in coverage.report(rda_area.parse("box:30,60,10,30"))["satellite"]
+                if r["sensor"].startswith("Meteosat IODC"))
+    assert iodc["min_zenith_deg"] == pytest.approx(coverage.satellite_zenith_deg(10.0, 45.0, 45.5), abs=0.05)

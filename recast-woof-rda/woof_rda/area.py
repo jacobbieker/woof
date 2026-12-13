@@ -105,6 +105,9 @@ class Area:
         if self.kind == "global":
             return ("a global area is the global 4D-Var's (woof_rda.engines.global_4dvar, the single-device "
                     "native_15km_8gpu_4dvar driver with --gpus 0), not the regional engine's")
+        if self.full_longitude:
+            return ("the area spans every longitude, and the regional engine's observation locator is a planar "
+                    "longitude/latitude tree that does not wrap at the 180th meridian")
         if self.crosses_dateline:
             return ("the area crosses the 180th meridian, and the regional engine's observation locator is a "
                     "planar longitude/latitude tree that does not wrap there")

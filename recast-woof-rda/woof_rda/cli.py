@@ -77,19 +77,39 @@ _AUX_OBS_GLOBS = ("surface_dense_*.npz", "raob_*.npz", "acars_*.npz", "vad_winds
                   "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "mtg_li_fed_*.npz")
 
 
-def _npz_rows(path: Path) -> int:
-    """Observations in one auxiliary file: its rows (surface: the assimilated ones), or a lightning grid's cells."""
+#: An auxiliary observation counts toward a cycle at T0 when its time lies in [T0 - before, T0 + after] (seconds):
+#: wider than any of the engine's own windows (upper air 90 min, surface and imagery 20-60 min), so this check
+#: never refuses what the engine would read, and a file from another day does not count.
+_AUX_OBS_SPAN_S = (3.0 * 3600.0, 1800.0)
+
+
+def _npz_rows(path: Path, t0_ep: Optional[float] = None) -> int:
+    """Observations in one auxiliary file: its rows (surface: the assimilated ones), or a lightning grid's cells,
+    near T0 (:data:`_AUX_OBS_SPAN_S`) when the file carries times and ``t0_ep`` is given."""
     import numpy as np
+
+    def near(ep) -> "np.ndarray":
+        ep = np.asarray(ep, dtype=np.float64)
+        if t0_ep is None:
+            return np.ones(ep.shape, dtype=bool)
+        return (ep >= t0_ep - _AUX_OBS_SPAN_S[0]) & (ep <= t0_ep + _AUX_OBS_SPAN_S[1])
 
     try:
         with np.load(path, allow_pickle=False) as z:
             if "fed_5min_10km" in z.files:
-                return int(z["fed_5min_10km"].size)
+                fed = np.asarray(z["fed_5min_10km"])
+                bins = np.asarray(z["bin_start_epoch"]) if "bin_start_epoch" in z.files else None
+                if bins is not None and fed.ndim >= 1 and bins.shape == fed.shape[:1]:
+                    fed = fed[near(bins)]
+                return int(fed.size)
             if "lat" not in z.files:
                 return 0
             keep = np.ones(np.asarray(z["lat"]).shape[0], dtype=bool)
             if "split_withheld" in z.files:
                 keep &= np.asarray(z["split_withheld"]) == 0
+            for key in ("epoch", "slot_epoch"):
+                if key in z.files and np.asarray(z[key]).shape == keep.shape:
+                    keep &= near(z[key])
             return int(keep.sum())
     except (OSError, ValueError, KeyError):
         return 0
@@ -104,7 +124,7 @@ def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.d
         for pat in _AUX_OBS_GLOBS:
             for p in sorted(Path(aux_obs_dir).glob(pat)):
                 if "verif" not in p.name.lower():
-                    n = _npz_rows(p)
+                    n = _npz_rows(p, t0_dt.timestamp())
                     if n:
                         counts[p.name] = n
     if not counts:
@@ -173,8 +193,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--bounds", type=str, default=None, help="Domain bounds W,E,S,N")
     ap.add_argument("--area", type=str, default=None,
                     help="the run's area instead of --center/--bounds: box:W,E,S,N, circle:LAT,LON,RADIUS_KM, "
-                         "cap:N|S,LAT or global (woof_rda.area); with a fork background and no --config the 4dvar "
-                         "engine takes the fork's any-area recipe")
+                         "cap:N|S,LAT or global (woof_rda.area). With --engine 4dvar and no --config it takes the "
+                         "fork's any-area recipe (region: area, no radar) on --background ifs (the default here), "
+                         "ifs-0p1 or gfs, also inside CONUS; pass --background rrfs|hrrr for upstream's CONUS recipe")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
