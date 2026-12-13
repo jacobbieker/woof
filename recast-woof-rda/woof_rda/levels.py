@@ -61,8 +61,13 @@ def median_pressure_hpa(nc_path: Path) -> np.ndarray:
     with nc.Dataset(str(nc_path), "r") as ds:
         if "pressure" in ds.variables:
             p = np.asarray(ds["pressure"][0], np.float64)
-        else:
+        elif "pressure_base" in ds.variables and "pressure_p" in ds.variables:
             p = np.asarray(ds["pressure_base"][0], np.float64) + np.asarray(ds["pressure_p"][0], np.float64)
+        else:
+            from .errors import RefusedInputError
+
+            raise RefusedInputError(f"column_levels: pressure needs pressure, or pressure_base and pressure_p, in "
+                                    f"{nc_path}")
     return np.median(p, axis=0) / 100.0
 
 

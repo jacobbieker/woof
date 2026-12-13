@@ -183,6 +183,11 @@ def test_column_levels(tmp_path):
     assert levels.as_receipt(lv)["wv"] == [[30, 38], [22, 30], [15, 22]]
     with pytest.raises(RefusedInputError, match="column_levels"):
         levels.mode({"column_levels": "sigma"})
+    bare = tmp_path / "bare.nc"
+    with nc.Dataset(str(bare), "w") as ds:
+        ds.createDimension("Time", 1)
+    with pytest.raises(RefusedInputError, match="pressure_base and pressure_p"):
+        levels.column_levels({"column_levels": "pressure"}, bare)
 
 
 def test_the_operators_default_to_upstreams_indices():
