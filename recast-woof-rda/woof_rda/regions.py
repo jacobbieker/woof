@@ -1,0 +1,234 @@
+"""Region profiles of WOOF-RDA (fork; reconciliation plan item R1, user decision D3).
+
+Upstream WOOF-RDA 1.2.4 runs over the contiguous United States only: the 4dvar engine's command line hard-codes
+lat 24..50 and lon -126..-66, and the fast engine reads the same limits from its recipe's
+``start_analysis.domain_guard``.  Nothing in the numerical core is US-specific (the mesh is a hex MPAS mesh,
+Coriolis comes from each cell's latitude, the B constants are not geographic), so the region is a profile here.
+
+A recipe names its region with a top-level ``region`` key: the name of a built-in profile (:data:`BUILTIN`) or a
+mapping with the same fields (any region).  A recipe without the key is ``conus``, so upstream's recipes, and every
+CONUS run, keep upstream's guard, refusal text and word guard unchanged.
+
+A profile carries:
+
+* its box (``lat_bounds_deg``, ``lon_bounds_deg``): the run's centre and the four corners of ``--bounds`` must lie
+  inside it;
+* its radar network: ``nexrad`` (the 144 lower-48 WSR-88D sites of ``woof_rda.obs.nexrad_sites``) or none.
+  Outside the United States RDA runs without radar (user decision 2026-12-10), so no other network exists yet;
+* the engines that may run there: the fast engine assimilates radar first and stays on NEXRAD regions;
+* the extra words its public products must not carry (:func:`forbidden_public_patterns`).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from .errors import MissingDataError, RefusedInputError
+
+RADAR_NETWORKS = ("nexrad",)
+ENGINES = ("4dvar", "fast")
+
+
+@dataclass(frozen=True)
+class RegionProfile:
+    """One region: its box, radar network and engines (module docstring)."""
+
+    name: str
+    lat_bounds_deg: Tuple[float, float]
+    lon_bounds_deg: Tuple[float, float]
+    radar_network: Optional[str]
+    min_covering_radars: int
+    radar_max_range_km: float
+    refusal_reason: str
+    engines: Tuple[str, ...]
+    #: words (regular expressions, case-insensitive) the public products must not carry, beyond upstream's
+    public_forbidden: Tuple[str, ...] = field(default=())
+
+    def domain_guard(self) -> Dict[str, Any]:
+        """The recipe-shaped ``domain_guard`` mapping (``start_analysis.domain_guard`` of the fast recipe)."""
+        return {
+            "conus_only": self.name == "conus",
+            "lat_bounds_deg": [float(self.lat_bounds_deg[0]), float(self.lat_bounds_deg[1])],
+            "lon_bounds_deg": [float(self.lon_bounds_deg[0]), float(self.lon_bounds_deg[1])],
+            "min_covering_radars": int(self.min_covering_radars),
+            "radar_max_range_km": float(self.radar_max_range_km),
+            "refusal_reason": self.refusal_reason,
+        }
+
+    def as_receipt(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "lat_bounds_deg": list(self.lat_bounds_deg),
+            "lon_bounds_deg": list(self.lon_bounds_deg),
+            "radar_network": self.radar_network,
+            "min_covering_radars": self.min_covering_radars,
+            "engines": list(self.engines),
+        }
+
+
+#: Upstream's own words and limits (woof_rda/cli.py of upstream 1.2.4), so a CONUS run refuses as it did.
+CONUS = RegionProfile(
+    name="conus",
+    lat_bounds_deg=(24.0, 50.0),
+    lon_bounds_deg=(-126.0, -66.0),
+    radar_network="nexrad",
+    min_covering_radars=1,
+    radar_max_range_km=230.0,
+    refusal_reason="Weather radar coverage and regional analysis cover the contiguous United States only.",
+    engines=("4dvar", "fast"),
+)
+
+#: Words outside the United States: the global and European sources the non-CONUS inputs come from.
+_NON_US_SOURCES = (r"\bIFS\b", r"\bECMWF\b", r"\bGFS\b", r"\bNCEP\b", r"\bWIS2\b", r"\bEUMETSAT\b", r"\bMTG\b",
+                   r"\bFCI\b")
+
+BUILTIN: Dict[str, RegionProfile] = {
+    "conus": CONUS,
+    "europe": RegionProfile(
+        name="europe",
+        lat_bounds_deg=(30.0, 72.0),
+        lon_bounds_deg=(-30.0, 45.0),
+        radar_network=None,
+        min_covering_radars=0,
+        radar_max_range_km=0.0,
+        refusal_reason="This recipe's regional analysis covers Europe only.",
+        engines=("4dvar",),
+        public_forbidden=_NON_US_SOURCES,
+    ),
+    "southern_africa": RegionProfile(
+        name="southern_africa",
+        lat_bounds_deg=(-36.0, -15.0),
+        lon_bounds_deg=(10.0, 42.0),
+        radar_network=None,
+        min_covering_radars=0,
+        radar_max_range_km=0.0,
+        refusal_reason="This recipe's regional analysis covers southern Africa only.",
+        engines=("4dvar",),
+        public_forbidden=_NON_US_SOURCES,
+    ),
+}
+
+_FIELDS = ("lat_bounds_deg", "lon_bounds_deg", "radar_network", "min_covering_radars", "radar_max_range_km",
+           "refusal_reason", "engines")
+
+
+def _pair(value: Any, key: str, lo: float, hi: float) -> Tuple[float, float]:
+    try:
+        a, b = (float(v) for v in value)
+    except Exception as exc:
+        raise RefusedInputError(f"INVALID REGION {key}: expected [low, high], got {value!r}") from exc
+    if not (lo <= a < b <= hi):
+        raise RefusedInputError(f"INVALID REGION {key}: [{a}, {b}] must be increasing within [{lo}, {hi}]")
+    return a, b
+
+
+def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
+    """A profile from a recipe's ``region`` mapping (every field of :class:`RegionProfile` but the word list)."""
+    missing = [k for k in ("name", *_FIELDS) if k not in doc]
+    if missing:
+        raise RefusedInputError(f"INVALID REGION: missing {missing}")
+    unknown = sorted(set(doc) - {"name", *_FIELDS, "public_forbidden"})
+    if unknown:
+        raise RefusedInputError(f"INVALID REGION: unknown keys {unknown}")
+    name = str(doc["name"])
+    if name in BUILTIN:
+        raise RefusedInputError(f"INVALID REGION: {name!r} is a built-in region; name it as region: {name}")
+    network = doc["radar_network"]
+    if network is not None and network not in RADAR_NETWORKS:
+        raise RefusedInputError(f"INVALID REGION radar_network {network!r}: expected one of {list(RADAR_NETWORKS)} or null")
+    engines = tuple(str(e) for e in doc["engines"])
+    if not engines or any(e not in ENGINES for e in engines):
+        raise RefusedInputError(f"INVALID REGION engines {list(engines)}: expected a subset of {list(ENGINES)}")
+    if "fast" in engines and network is None:
+        raise RefusedInputError("INVALID REGION: the fast engine assimilates radar first; a region without a radar "
+                                "network runs the 4dvar engine only")
+    min_radars = int(doc["min_covering_radars"])
+    if network is None and min_radars != 0:
+        raise RefusedInputError("INVALID REGION: min_covering_radars must be 0 without a radar network")
+    words = tuple(str(w) for w in doc.get("public_forbidden", ()) or ())
+    for w in words:
+        re.compile(w)
+    return RegionProfile(
+        name=name,
+        lat_bounds_deg=_pair(doc["lat_bounds_deg"], "lat_bounds_deg", -90.0, 90.0),
+        lon_bounds_deg=_pair(doc["lon_bounds_deg"], "lon_bounds_deg", -180.0, 180.0),
+        radar_network=network,
+        min_covering_radars=min_radars,
+        radar_max_range_km=float(doc["radar_max_range_km"]),
+        refusal_reason=str(doc["refusal_reason"]),
+        engines=engines,
+        public_forbidden=_NON_US_SOURCES + words,
+    )
+
+
+def resolve(cfg: Optional[Mapping[str, Any]], engine: str) -> RegionProfile:
+    """The region a recipe names (``conus`` when it names none), refused for an engine it does not admit."""
+    value = (cfg or {}).get("region", "conus")
+    if isinstance(value, Mapping):
+        profile = from_mapping(value)
+    elif isinstance(value, str) and value in BUILTIN:
+        profile = BUILTIN[value]
+    else:
+        raise RefusedInputError(f"UNKNOWN REGION {value!r}: expected one of {sorted(BUILTIN)} or a region mapping")
+    if engine not in profile.engines:
+        raise RefusedInputError(f"REGION {profile.name!r} DOES NOT ADMIT --engine {engine}: it runs "
+                                f"{list(profile.engines)}")
+    return profile
+
+
+def assert_domain_and_radars(
+    center_lat: float,
+    center_lon: float,
+    bounds_wesn: Tuple[float, float, float, float],
+    profile: RegionProfile,
+) -> List[Tuple[str, float, float, float, float]]:
+    """The centre and the four corners of the bounds lie in the region, and its radar network covers the bounds.
+
+    CONUS is upstream's own check, word for word (woof_rda.engines.fast.cycle_driver.assert_conus_domain_and_radars).
+    Returns the covering radars (none without a network)."""
+    if profile.name == "conus":
+        from .engines.fast.cycle_driver import assert_conus_domain_and_radars
+
+        return assert_conus_domain_and_radars(center_lat, center_lon, bounds_wesn,
+                                              {"start_analysis": {"domain_guard": profile.domain_guard()}})
+    lat_lo, lat_hi = profile.lat_bounds_deg
+    lon_lo, lon_hi = profile.lon_bounds_deg
+    w, e, s, n = bounds_wesn
+    for label, lat, lon in (("center", center_lat, center_lon), ("SW corner", s, w), ("SE corner", s, e),
+                            ("NW corner", n, w), ("NE corner", n, e)):
+        if not (lat_lo <= lat <= lat_hi and lon_lo <= lon <= lon_hi):
+            raise RefusedInputError(
+                f"DOMAIN REFUSED: {label} ({lat:.3f}, {lon:.3f}) is outside region {profile.name} "
+                f"lat=[{lat_lo}, {lat_hi}], lon=[{lon_lo}, {lon_hi}]. {profile.refusal_reason}"
+            )
+    if profile.radar_network is None:
+        return []
+    from .obs.nexrad_sites import find_covering_radars_for_box
+
+    covering = find_covering_radars_for_box(w, e, s, n, max_range_km=profile.radar_max_range_km)
+    if len(covering) < profile.min_covering_radars:
+        raise MissingDataError(
+            f"NO RADAR IN RANGE: found {len(covering)} {profile.radar_network} sites within "
+            f"{profile.radar_max_range_km:.0f} km of bounds [{w:.2f},{e:.2f},{s:.2f},{n:.2f}] "
+            f"(minimum required: {profile.min_covering_radars})"
+        )
+    return covering
+
+
+def forbidden_public_patterns(profile: RegionProfile) -> Tuple["re.Pattern[str]", ...]:
+    """Upstream's public word guard plus the region's own words."""
+    from .engines.fast.cycle_driver import FORBIDDEN_PUBLIC_PATTERNS
+
+    return FORBIDDEN_PUBLIC_PATTERNS + tuple(re.compile(w, re.IGNORECASE) for w in profile.public_forbidden)
+
+
+def check_public_words(payload_text: str, context: str, profile: RegionProfile) -> None:
+    """Upstream's site word guard (check_site_word_guard) with the region's words added."""
+    from .engines.fast.cycle_driver import check_site_word_guard
+
+    check_site_word_guard(payload_text, context)
+    for word in profile.public_forbidden:
+        m = re.search(word, payload_text, re.IGNORECASE)
+        if m:
+            raise RefusedInputError(f"SITE WORD GUARD VIOLATION in {context}: matched forbidden token {m.group(0)!r}")

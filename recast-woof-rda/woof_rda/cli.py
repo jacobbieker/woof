@@ -46,6 +46,7 @@ from .errors import (
     RefusedInputError,
 )
 from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
+from . import regions
 from .receipt import verify_cycle_receipt
 
 
@@ -150,6 +151,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         expected_sha256=args.expected_config_sha256,
         verify_lock=True,
     )
+    region = regions.resolve(cfg, args.engine)
 
     if args.engine == "fast":
         if extra:
@@ -216,25 +218,14 @@ def _cmd_run(argv: Sequence[str]) -> int:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
     t0_dt = _parse_iso_utc(args.start)
 
-    # Optional 4-corner CONUS domain check if center/bounds supplied
+    # Optional 4-corner domain check of the recipe's region (woof_rda.regions; CONUS when it names none) if
+    # center/bounds supplied
     if args.center and args.bounds:
-        from .engines.fast.cycle_driver import assert_conus_domain_and_radars, parse_bounds_wesn, parse_center_latlon
+        from .engines.fast.cycle_driver import parse_bounds_wesn, parse_center_latlon
 
         clat, clon = parse_center_latlon(args.center)
         bounds = parse_bounds_wesn(args.bounds)
-        conus_cfg = {
-            "start_analysis": {
-                "domain_guard": {
-                    "conus_only": True,
-                    "lat_bounds_deg": [24.0, 50.0],
-                    "lon_bounds_deg": [-126.0, -66.0],
-                    "min_covering_radars": 1,
-                    "radar_max_range_km": 230.0,
-                    "refusal_reason": "Weather radar coverage and regional analysis cover the contiguous United States only.",
-                }
-            }
-        }
-        assert_conus_domain_and_radars(clat, clon, bounds, conus_cfg)
+        regions.assert_domain_and_radars(clat, clon, bounds, region)
 
     if args.mesh_receipt is None:
         raise MissingDataError("Missing required --mesh-receipt path")
@@ -290,7 +281,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
         _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__)
         raise
     if not args.skip_forecast:
-        _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {})
+        _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {},
+                          region=region)
     return EXIT_OK
 
 
@@ -332,8 +324,9 @@ FOURDVAR_LEADS_MIN = tuple(range(0, 181, 15))
 
 
 def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: dt.datetime, bounds: Optional[str],
-                      receipt: dict) -> None:
-    """Maps, manifest, done marker and status of one finished 4dvar cycle (the fast engine's writers and names)."""
+                      receipt: dict, region: regions.RegionProfile = regions.CONUS) -> None:
+    """Maps, manifest, done marker and status of one finished 4dvar cycle (the fast engine's writers and names);
+    the public word guard is the region's (woof_rda.regions)."""
     from .engines.fast import cycle_driver as fd
 
     cycle_id = f"c_{t0_dt:%Y%m%dT%H%MZ}"
@@ -364,7 +357,7 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
         "observed_vs_forecast_sheets": [],
     }
     text = json.dumps(manifest, indent=2) + "\n"
-    fd.check_site_word_guard(text, "public/manifest.json")
+    regions.check_public_words(text, "public/manifest.json", region)
     (out_dir / "public").mkdir(parents=True, exist_ok=True)
     (out_dir / "public" / "manifest.json").write_text(text, encoding="utf-8")
     done = {"cycle_id": cycle_id, "status": "done", "forecast_ready_utc": ready,
@@ -372,7 +365,8 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
             "maps": len(rendered["products"])}
     (out_dir / "done.json").write_text(json.dumps(done, indent=2) + "\n", encoding="utf-8")
     fd.write_status_files(out_dir, cycle_id, t0_dt, "complete", receipt.get("stage_wall_times_s", {}),
-                          _fourdvar_obs_counts(obs_dir, t0_dt), "National hourly analysis", done=True,
+                          _fourdvar_obs_counts(obs_dir, t0_dt),
+                          "National hourly analysis" if region.name == "conus" else "Hourly analysis", done=True,
                           public_label=label, forecast_ready_utc=ready,
                           measured_cycle_s=receipt.get("total_wall_s"))
 
