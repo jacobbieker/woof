@@ -140,7 +140,13 @@ def receipt_block() -> dict[str, object]:
         "land_surface_ftz": "false",
         "bitwise_to_native": False,
         "bitwise_proof_requested": current == "strict",
+        "determinism": _determinism_receipt(),
     }
+
+
+def _determinism_receipt() -> dict:
+    from woof.determinism import receipt
+    return receipt()
 
 
 def resolve(cli_value: str | None, namelist_text: str | None = None) -> tuple[str, str]:

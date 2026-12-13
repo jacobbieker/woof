@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- One run-to-run determinism switch, `WOOF_DETERMINISTIC=1` (`woof/determinism.py`; user decision 2026-12-13).
+  The default for DA and forecasts becomes the fastest route, atomics allowed. The switch selects ordered
+  variants; exact mode (`GPUWM_WRF_EXACT=1`) and strict numerics force it
+  on; `tests/conftest.py` and the hex battery's conftest
+  set it; `woof.numerics.receipt()` and the hex numerics receipt block record it under `determinism`. No route
+  reads it yet, so no default result changes.
 - The compiled reverse's real-case tests (`WOOF_HEX_COMPILED_GRID`/`INIT`) start `python -m woof.hex`, not the
   renamed-away `hexcore`, so the door test failed with "No module named hexcore" on every card; the same fix in
   the two regional compiled tests and the other tests and tools that started `-m hexcore`.

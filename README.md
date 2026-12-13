@@ -2933,6 +2933,20 @@ Notes on the 1.1.7 sync:
   is refused by name (give it `tiles = { mode = "off" }` or `start_from =
   "analysis"`). Covered by CPU wiring tests; not yet run on a card.
 
+- **Run-to-run determinism is an opt-in.** By default, data assimilation and
+  forecasts take the fastest route, and a route may use atomics or reductions
+  that accumulate in whatever order threads finish, so two identical runs can
+  differ in the last bits. `WOOF_DETERMINISTIC=1` selects each such route's
+  ordered variant, which gives the same words on every run (where a route was
+  ordered before it gained an unordered default, those are the old words).
+  Exact mode (`GPUWM_WRF_EXACT=1`) and strict numerics (`GPUWM_NUMERICS` or
+  `WOOF_HEX_NUMERICS` = `strict`) force it on. The test battery sets it, and
+  so do word gates. Receipts record it under `determinism`
+  (`woof.numerics.receipt()` and the hex numerics block). The switch is
+  `woof/determinism.py`. This change adds only the switch: no route reads it
+  yet, so no default result changes. Each route that gains an unordered
+  default will be listed here.
+
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)
