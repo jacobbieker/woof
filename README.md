@@ -484,9 +484,19 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   background refuses a receipt from another source or a cold start not
   valid in the window, and `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). The
-  rest of the
-  reconciliation with the fork's data assimilation is a follow-up. The
+  upstream's level indices (which upstream's recipes keep). The fork
+  keeps three variational systems and they do not share an analysis:
+  WOOF-RDA (upstream's FP32 nonlinear 4D-Var on hex meshes, radar first,
+  speed over parity), `woof var` (the WRFDA 4.7.1/4.8.1 port on WRF
+  grids, word-exact or tolerance gates; [docs/var.md](docs/var.md)) and
+  hex var (`woof.hex.var`, MPAS-JEDI parity on hex meshes, under
+  construction). Hex var reuses RDA's pieces instead of porting new ones:
+  its production B will be RDA's `MultiScaleMpasB`, a single-precision
+  4D-Var route will wrap RDA's adjoint, the global components are reused
+  as building blocks, and RDA's water-vapour and lightning proxies stay
+  inside RDA (the fork's CRTM and WRFDA lightning operators serve
+  `woof var` and hex var). See docs/dev/WRFDA-4DVAR-PLAN.md, "WOOF-RDA
+  and the fork's DA". The
   upstream fast-libm WSM6 form (`kernels/fast/wsm6.cu.diff`, opt-in) is
   rebased onto the fork's 256-level `wsm6.cu`. Upstream's fused fast
   slow-forcing kernel stands down on specified boundaries in correct mode

@@ -1675,3 +1675,27 @@ Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 
 Still refused: radiances on Metal (R-d), and 4D-Var with the hybrid B
 (4D.6.A8; not a radiance refusal).
+
+## WOOF-RDA and the fork's DA (decisions D1-D8, 2026-12-10)
+
+WOOF-RDA (`recast-woof-rda`) came in with upstream 1.2.4. Its 4dvar
+engine is a full nonlinear FP32 4D-Var on hex meshes (no TL, no
+outer/inner split, L-BFGS), with RDA's own simplified physics adjoints.
+The user's decisions on how it relates to this plan and to hex var
+(reconciliation plan, decisions D1-D8):
+
+| | Decision | Effect on this plan and on hex var |
+|---|---|---|
+| D1 | Hex var's production static B is RDA's `MultiScaleMpasB` (with `MpasContinuityBalance`) behind a `HexB` interface | H4 shrinks to gen_be-derived scales, normalisation and the SABER gate as options; NICAS stays for MPAS-JEDI parity |
+| D2 | Wrap RDA's inner-loop model and compiled adjoint as a `fourd.TLModel` ("route R", binary32, opt-in) | `Var4D`/`outer4d`/CG can run on it; route A (binary64) stays the gated lane; routes B/C are not replaced |
+| D3 | RDA runs in any region from its recipe (`region`), from IFS/GFS backgrounds, with MTG and WIS2 observations | RDA is the regional rapid-update product; the LETKF nowcast stays; no OPERA radar for now |
+| D4 | RDA's global 4D-Var is reused only: its CPU pieces (`BalancedSphericalB`, `HybridEnsembleB`, `incremental_projector`, `global_obs_ops`, `physics_calibration`) are building blocks | H9/H10 keep their dry global binary64 lane |
+| D5 | Operators stay separate: CRTM radiances with VarBC and the WRFDA lightning operator for `woof var` and hex var; RDA's water-vapour proxy and GLM/LI term stay inside RDA | none here |
+| D6 | Radar: port WRFDA radar for WRF parity later, and expose RDA's TEMPO Z/Vr operators to hex var as an `ObsTerm` when hex var reaches H5 | radar remains refused by `woof var` until then |
+| D7 | RDA keeps its own Level II, dealias, superob and ASOS readers; fork code keeps upstream main's | none |
+| D8 | An opt-in `--minimiser lbfgs` from RDA's `lbfgs_solver`, for route R only | CG stays the WRFDA-parity minimiser |
+
+RDA's forecast legs run the fork's correct mode by default and upstream
+1.2.4's forecast in `--physics-mode exact` (D9). RDA is installed from
+source on the fork (D10).
+
