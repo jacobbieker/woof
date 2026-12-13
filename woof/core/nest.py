@@ -1844,18 +1844,29 @@ class NestCoupler:
         self._feedback_surface(payload["surface"])
         if streamed_parent and not canonical_parent:
             _sync_out(parent.state, tuple(dict.fromkeys(written)))
-        feedback_done = set(self.surface_feedback_fields)
-        if not start:
-            # Registry u-marked surface, soil and carried physics fields
-            # follow the same runtime feedback transaction at either theta.
-            from woof.core.nest_physics_feedback import feedback_physics
-            feedback_done.update(feedback_physics(self, node, skip_names=feedback_done))
         if bounded_operands:
             self.feedback_sync_bytes += (
                 child_source.host_to_device_bytes + parent_source.host_to_device_bytes
                 + parent_source.device_to_host_bytes)
             self.feedback_host_scratch_bytes = max(
                 self.feedback_host_scratch_bytes, parent_source.max_host_scratch_bytes)
+        self.feedback_registry_fields(node, start=start)
+        self.feedback_count += 1
+        self.last_feedback_ticks = int(node.clock.ticks)
+
+    def feedback_registry_fields(self, node, *, start: bool = False) -> None:
+        """Feed back the Registry u-marked physics and surface fields.
+
+        Runs after ``_feedback_surface``. A packed nest edge restricts only
+        the atmospheric fields, so it calls these two per member as well.
+        """
+        parent, run = node.parent, node.cfg.run
+        feedback_done = set(self.surface_feedback_fields)
+        if not start:
+            # Registry u-marked surface, soil and carried physics fields
+            # follow the same runtime feedback transaction at either theta.
+            from woof.core.nest_physics_feedback import feedback_physics
+            feedback_done.update(feedback_physics(self, node, skip_names=feedback_done))
         from woof.core.surface_nests import commit_surface_feedback
         surface = commit_surface_feedback(
             parent.state, node.state, run, self.registrations["m"],
@@ -1871,8 +1882,6 @@ class NestCoupler:
             from woof.core.pxlsm_runtime import feedback_surface
             feedback_surface(parent, node, self.registrations["m"],
                              spec_zone=run.spec_zone, skip_names=feedback_done)
-        self.feedback_count += 1
-        self.last_feedback_ticks = int(node.clock.ticks)
 
     def feedback_finalize(self, node, *, start: bool = False) -> None:
         if node is not self.child_node:
