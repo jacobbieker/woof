@@ -1141,7 +1141,48 @@ def main(argv: list[str] | None = None) -> int:
     # in _dispatch_argv; this gives it back when the call returns.
     with explain_scope(False), licence_scope(_values(tokens, "--accept-licence")), \
             verification_scope(None):
-        return _dispatch_argv(tokens)
+        try:
+            return _dispatch_argv(tokens)
+        except Exception as error:
+            named = device_out_of_memory_message(error)
+            if named is None:
+                raise
+            print(named, file=sys.stderr)
+            return 2
+
+
+_OUT_OF_MEMORY_MARKERS = (
+    "out of memory", "cudaerrormemoryallocation", "cuda_error_out_of_memory",
+    "failed to allocate", "insufficient memory")
+
+
+def device_out_of_memory_message(error: BaseException) -> str | None:
+    """The named refusal for a device allocation failure, else ``None``.
+
+    A forecast that passed memory admission can still run out of device
+    memory later, when other processes sharing the card grow; that used to
+    leave a traceback (or a bare "forecast failed (exit 2)" in a chain).  The
+    error and its causes are searched for a MemoryError (CuPy's
+    OutOfMemoryError is one) or the CUDA/Metal allocation-failure words.
+    """
+
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        text = f"{type(current).__name__}: {current}".lower()
+        if isinstance(current, MemoryError) or any(
+                marker in text for marker in _OUT_OF_MEMORY_MARKERS):
+            detail = str(current).strip().splitlines()[0][:300] if str(current).strip() else type(current).__name__
+            return (
+                "woof: OUT_OF_MEMORY: the run ran out of memory (device, or host if the allocation was host-side) "
+                f"after admission passed ({detail}). Memory admission prices this "
+                "run and what the card had free at the start; other processes "
+                "sharing the card that grew afterwards took the headroom. "
+                "Next: free the card (nvidia-smi shows who holds it), run fewer "
+                "jobs per card, or use a smaller grid or [tiles] store = 'host'.")
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def _dispatch_argv(argv: list[str] | None = None) -> int:
