@@ -659,11 +659,19 @@ def f64_mode(name: str, source: str, options) -> str:
     return "df64"
 
 
-@lru_cache(maxsize=None)
 def _translated(source: str, unit: str, contract: bool, retain: bool, defines=(),
                 include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
-                native: bool = False, inline=()) -> TranslatedUnit:
-    # ``inline``: the set inline-policy overrides (translate reads them itself); here, the cache key
+                native: bool = False) -> TranslatedUnit:
+    from woof.backend.translate import inline_overrides
+    return _translated_keyed(source, unit, contract, retain, defines, include_dirs, f64, gfk,
+                             name_expressions, native, inline_overrides())
+
+
+@lru_cache(maxsize=None)
+def _translated_keyed(source: str, unit: str, contract: bool, retain: bool, defines=(),
+                      include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
+                      native: bool = False, inline=()) -> TranslatedUnit:
+    # ``inline``: the inline-policy overrides in effect (translate reads them itself); here, the cache key
     return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,
                      include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions,
                      native=native)
@@ -693,12 +701,10 @@ def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -
     with _TRANSLATE_LOCK:
         # WOOF_METAL_GFK_FAST, WOOF_MAC_NATIVE_LIBM and the inline-policy overrides are read here, so they
         # are part of the cache key
-        from woof.backend.translate import inline_overrides
         f64 = f64_mode(name, source, options)
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
                            option_defines(effective), option_include_dirs(effective), f64,
-                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())), native_libm(f64),
-                           inline_overrides())
+                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())), native_libm(f64))
 
 
 def load_unit(name: str, source: str, *, options=(), name_expressions=()) -> MetalModule:

@@ -57,3 +57,12 @@ def test_an_override_is_its_own_key(cache_dir, monkeypatch, name, value):
 def test_an_empty_override_is_no_override(cache_dir, monkeypatch):
     monkeypatch.setenv("WOOF_INLINE_POLICY", "")
     assert T.inline_overrides() == ()
+
+
+def test_overrides_key_as_the_rewriter_reads_them(cache_dir, monkeypatch):
+    monkeypatch.setenv("WOOF_INLINE_NOINLINE", "true")      # the rewriter honours only 0 and 1
+    assert T.inline_overrides() == ()
+    monkeypatch.setenv("WOOF_KEEP_CALL", "g,f,,g")
+    a = T.inline_overrides()
+    monkeypatch.setenv("WOOF_KEEP_CALL", "f,g")
+    assert T.inline_overrides() == a == (("WOOF_KEEP_CALL", "f,g"),)

@@ -6291,8 +6291,20 @@ INLINE_ENV = ("WOOF_INLINE_POLICY", "WOOF_KEEP_CALL", "WOOF_INLINE_NOINLINE")
 
 
 def inline_overrides() -> tuple[tuple[str, str], ...]:
-    """The set (non-empty) :data:`INLINE_ENV` variables, sorted, as ``(name, value)`` pairs."""
-    return tuple((k, os.environ[k]) for k in sorted(INLINE_ENV) if os.environ.get(k, ""))
+    """The :data:`INLINE_ENV` overrides in effect, as sorted ``(name, value)`` pairs, in the form the
+    rewriter reads them: ``WOOF_KEEP_CALL`` as its sorted set of names, ``WOOF_INLINE_NOINLINE`` only
+    when ``0`` or ``1`` (any other value is ignored there, so here too).  Empty when none is."""
+    out = []
+    policy = os.environ.get("WOOF_INLINE_POLICY", "")
+    if policy:
+        out.append(("WOOF_INLINE_POLICY", policy))
+    keep = sorted({n for n in os.environ.get("WOOF_KEEP_CALL", "").split(",") if n})
+    if keep:
+        out.append(("WOOF_KEEP_CALL", ",".join(keep)))
+    forced = os.environ.get("WOOF_INLINE_NOINLINE", "")
+    if forced in ("0", "1"):
+        out.append(("WOOF_INLINE_NOINLINE", forced))
+    return tuple(sorted(out))
 
 
 def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):
