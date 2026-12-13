@@ -467,6 +467,20 @@ def test_full_hrrr_is_admitted_resident_on_one_96gb_card(monkeypatch):
         mynn_column_chunk=mynn_pbl_scratch.MYNN_PBL_COLUMN_CHUNK_MINIMUM)
     assert need.peak_envelope_bytes < walked.peak_envelope_bytes
     assert need.peak_envelope_bytes > FREE_96GB
+    # And the planner takes streaming for it: with the experiment as its
+    # admission context (as the run door supplies it) `auto` weighs the
+    # 97 GiB resident envelope against the card and streams, rather than
+    # reporting a resident road the card would OOM on.
+    from tilestream import autoplan
+    from woof.core import streaming as st
+    options = st.StreamingOptions(
+        mode="auto", resident_context=st.ResidentAdmissionContext(exp))
+    decision = st.decide(exp.root.run, options,
+                         machine=autoplan.Machine(FREE_96GB, 256 * GIB),
+                         resident_estimate=walked)
+    assert decision.stream, decision.reason
+    assert decision.reason == (
+        "the configured resident envelope exceeds the admission budget")
     # An 80 GB card does not hold even the need: still refused resident.
     small = SimpleNamespace(vram_bytes=int(79 * GIB),
                             device_profile=RTX_PRO_6000)
