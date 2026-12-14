@@ -55,3 +55,23 @@ A run with `config_use_activeTracers = .false.` (layerVolumeWeightedAverage
 only) also stopped in v8.4.2's forward mode (SIGSEGV), so the member's
 temperature, salinity and budget rows without activeTracers (left 0, as
 v8.4.2's `associated(activeTracers)` tests) have no fixture case.
+
+`mixed_layer_depths`: `mixedLayerDepths` (stream `mixedLayerDepthsOutput`,
+its var_struct and `xtime`). The small thresholds are
+`crit_temp_threshold = 1.0e-6`, `crit_dens_threshold = 1.0e-7`,
+`temp_gradient_threshold = 1.0e-12` and `den_gradient_threshold = 1.0e-13`.
+
+| case | mesh | settings | records |
+|---|---|---|---|
+| `channel` | channel | default thresholds, linear; computed and written on startup and every step | 4 |
+| `channel_sensitive` | channel | small thresholds, linear | 4 |
+| `varres_quadratic` | varres | small thresholds, quadratic; computed every 10 minutes and on startup, no write on startup | 3 |
+| `channel_cubic` | channel | small thresholds, cubic | 4 |
+| `channel_unreached` | channel | thresholds 1.0e3 (temperature, density) and 1.0 (both gradients): every column falls back | 4 |
+
+The recorded words are v8.4.2's, so they carry its two mixedLayerDepths
+quirks: the density-gradient fallback at the deepest filled level
+(`channel_unreached`; `woof_mld_density_gradient_fallback`) and the
+quadratic interpolation's reversed endpoints (`varres_quadratic`;
+`woof_mld_quadratic_endpoints`). Graded in exact mode; the corrections are
+tested against these cases in `test_the_mld_corrections_in_a_run`.

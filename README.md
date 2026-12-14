@@ -898,7 +898,15 @@ Notes on the 1.1.7 sync:
     and 26 layer fields, the active-tracer budgets' when on), word for word
     the same way; the volume maxima are the maximum of the layer maxima by
     default (`woof_layer_volume_max = 'max'`; v8.4.2's maximum of the layer
-    minima with `'v842'`). The other analysis members are refused by name.
+    minima with `'v842'`). mixedLayerDepths runs too (the temperature and
+    density threshold and gradient depths, linear, quadratic or cubic), word
+    for word; a column whose density gradient never reaches its threshold
+    falls back to zTop at its largest gradient by default
+    (`woof_mld_density_gradient_fallback = 'gradient'`; v8.4.2's deepest
+    filled level with `'v842'`), and the quadratic interpolation passes
+    through both bracketing points by default
+    (`woof_mld_quadratic_endpoints = 'endpoints'`; v8.4.2's reversed
+    endpoints with `'v842'`). The other analysis members are refused by name.
     `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
     every edge by default (`woof_surface_velocity_edges = 'all'`; a
     default output change: v8.4.2 copies only the first nCells local edges
@@ -1534,8 +1542,9 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max` and
-    `woof_surface_velocity_edges` (MPAS-Ocean);
+    `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
+    `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback` and
+    `woof_mld_quadratic_endpoints` (MPAS-Ocean);
     `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
     `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and

@@ -7,6 +7,8 @@
 //   src/core_ocean/analysis_members/mpas_ocn_surface_area_weighted_averages.F
 //   src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F
 //     (their compute routines with compute_mask and compute_statistics)
+//   src/core_ocean/analysis_members/mpas_ocn_mixed_layer_depths.F
+//     (ocn_compute_mixed_layer_depths and interp_bw_levels)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
@@ -48,6 +50,7 @@ __device__ __forceinline__ rk am_max(rk a, rk b) {
 __device__ __forceinline__ rk am_inf() { return __longlong_as_double(0x7ff0000000000000LL); }
 __device__ __forceinline__ rk am_huge() { return __longlong_as_double(0x7fefffffffffffffLL); }
 __device__ __forceinline__ rk am_nan() { return __longlong_as_double(0x7ff8000000000000LL); }
+__device__ __forceinline__ rk am_abs(rk a) { return __longlong_as_double(__double_as_longlong(a) & 0x7fffffffffffffffLL); }
 #else
 typedef float rk;
 #define A(a,b) __fadd_rn((a),(b))
@@ -65,6 +68,7 @@ __device__ __forceinline__ rk am_max(rk a, rk b) {
 __device__ __forceinline__ rk am_inf() { return __int_as_float(0x7f800000); }
 __device__ __forceinline__ rk am_huge() { return __int_as_float(0x7f7fffff); }
 __device__ __forceinline__ rk am_nan() { return __int_as_float(0x7fc00000); }
+__device__ __forceinline__ rk am_abs(rk a) { return __int_as_float(__float_as_int(a) & 0x7fffffff); }
 #endif
 __device__ __forceinline__ int am_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 
@@ -426,3 +430,144 @@ extern "C" __global__ void ocn_am_layer_finish_v842(
         }
     }
 }
+
+// ---------------------------------------------------------------- mixedLayerDepths
+
+// interp_bw_levels: y = c(4)*x**3 + c(3)*x**2 + c(2)*x + c(1) through
+// (x0, y0), (x1, y1) (and the slope at (xm1, ym1) when given), in the
+// Fortran's order; x**2 is x*x and x**3 (x*x)*x (gfortran's expansion),
+// every coefficient a sum from 0. f = 2 is v8.4.2's quadratic, whose
+// right-hand side (y0, y1) is the reverse of the order its inverse is built
+// for, so the curve takes y1 at x0 and y0 at x1; f = 4 is the same quadratic
+// with the endpoints in the inverse's order (y1, y0), so it passes through
+// both points (woof_mld_quadratic_endpoints = 'endpoints').
+__device__ rk am_interp(rk y0, rk y1, rk x0, rk x1, rk xT, int f, int slope, rk xm1, rk ym1)
+{
+    rk c[4] = {C(0.0), C(0.0), C(0.0), C(0.0)};
+    if (f == 1) {
+        c[1] = D(S(y1, y0), S(x1, x0));
+        c[0] = S(y0, M(c[1], x0));
+    } else if (f == 2 || f == 4) {
+        const rk d = S(x1, x0);
+        const rk det = -M(d, d);
+        const rk rhs[3] = {f == 2 ? y0 : y1, f == 2 ? y1 : y0, slope ? D(S(y0, ym1), S(x0, xm1)) : C(0.0)};
+        rk mi[3][3];
+        mi[0][0] = -D(C(1.0), det);
+        mi[0][1] = D(C(1.0), det);
+        mi[0][2] = -D(C(1.0), d);
+        mi[1][0] = D(M(C(2.0), x0), det);
+        mi[1][1] = -D(M(C(2.0), x0), det);
+        mi[1][2] = D(A(x1, x0), d);
+        mi[2][0] = -D(M(x0, x0), det);
+        mi[2][1] = D(M(x1, S(M(C(2.0), x0), x1)), det);
+        mi[2][2] = -D(M(x1, x0), d);
+        for (int k = 0; k < 3; ++k)
+            for (int k2 = 0; k2 < 3; ++k2) c[k2] = A(c[k2], M(mi[2 - k2][k], rhs[k]));
+    } else {
+        const rk d = S(x1, x0);
+        const rk det = -M(M(d, d), d);
+        const rk rhs[4] = {y1, y0, slope ? D(S(y0, ym1), S(x0, xm1)) : C(0.0), D(S(y1, y0), d)};
+        rk mi[4][4];
+        mi[0][0] = D(C(2.0), det);
+        mi[0][1] = -D(C(2.0), det);
+        mi[0][2] = D(S(x0, x1), det);
+        mi[0][3] = D(S(x0, x1), det);
+        mi[1][0] = -D(M(C(3.0), A(x1, x0)), det);
+        mi[1][1] = D(M(C(3.0), A(x1, x0)), det);
+        mi[1][2] = D(M(d, A(M(C(2.0), x1), x0)), det);
+        mi[1][3] = D(M(d, A(M(C(2.0), x0), x1)), det);
+        mi[2][0] = D(M(M(C(6.0), x1), x0), det);
+        mi[2][1] = -D(M(M(C(6.0), x1), x0), det);
+        mi[2][2] = -D(M(M(x1, d), A(M(C(2.0), x0), x1)), det);
+        mi[2][3] = -D(M(M(x0, d), A(M(C(2.0), x1), x0)), det);
+        mi[3][0] = -D(M(M(x0, x0), S(M(C(3.0), x1), x0)), det);
+        mi[3][1] = -D(M(M(x1, x1), A(-M(C(3.0), x0), x1)), det);
+        mi[3][2] = D(M(M(x0, M(x1, x1)), d), det);
+        mi[3][3] = D(M(M(x1, M(x0, x0)), d), det);
+        for (int k = 0; k < 4; ++k)
+            for (int k2 = 0; k2 < 4; ++k2) c[k2] = A(c[k2], M(mi[3 - k2][k], rhs[k]));
+    }
+    return A(A(A(M(c[3], M(M(xT, xT), xT)), M(c[2], M(xT, xT))), M(c[1], xT)), c[0]);
+}
+
+// One cell's threshold MLD (tracer or potential density v, 1-based level k at
+// v[(k-1)*stride]): the reference value interpolated in pressure at refPress,
+// then the first level whose departure reaches the threshold.
+__device__ rk am_mld_threshold(const rk *v, int stride, const rk *p, const rk *zMid, int mlc, rk refPress,
+                               rk thresh, int f)
+{
+    int refIndex = mlc;
+    rk ref = C(0.0);
+    for (int k = 1; k <= mlc - 1; ++k) {
+        if (p[k] > refPress) {
+            ref = am_interp(v[(k - 1) * stride], v[k * stride], p[k - 1], p[k], refPress, f, 0, C(0.0), C(0.0));
+            refIndex = k;
+            break;
+        }
+    }
+    for (int k = refIndex; k <= mlc - 1; ++k) {
+        if (am_abs(S(v[k * stride], ref)) >= thresh) {
+            const rk dVp1 = am_abs(S(v[k * stride], ref));
+            const rk dV = am_abs(S(v[(k - 1) * stride], ref));
+            rk mld = am_interp(zMid[k - 1], zMid[k], dV, dVp1, thresh, f, 0, C(0.0), C(0.0));
+            mld = am_max(mld, zMid[k]);
+            return am_abs(am_min(mld, zMid[k - 1]));
+        }
+    }
+    return am_abs(zMid[mlc - 1]);
+}
+
+// One cell's gradient MLD: g (the cell's nl-long scratch) the smoothed
+// |dv/dp| (in place, each level from the already smoothed one above), then
+// the first level where it reaches the threshold; not found, zTop at
+// maxloc(g) (gfortran's first maximum) or, for v8.4.2's density path, at
+// maxloc of the level-index column (the deepest level it filled).
+__device__ rk am_mld_gradient(const rk *v, int stride, const rk *p, const rk *zTop, int mlc, int nl, rk thresh,
+                              int f, rk *g, int indexColumn)
+{
+    for (int k = 1; k <= nl; ++k) g[k - 1] = C(0.0);
+    for (int k = 2; k <= mlc - 1; ++k) {
+        const rk dz = am_abs(S(p[k - 2], p[k - 1]));
+        g[k - 1] = D(am_abs(S(v[(k - 2) * stride], v[(k - 1) * stride])), dz);
+    }
+    for (int k = 2; k <= mlc - 1; ++k) g[k - 1] = D(A(A(g[k - 2], g[k - 1]), g[k]), C(3.0));
+    for (int k = 2; k <= mlc - 1; ++k) {
+        if (g[k] >= thresh) {
+            rk mld = am_interp(zTop[k - 1], zTop[k], g[k - 1], g[k], thresh, f, 1, g[k - 2], zTop[k - 2]);
+            mld = am_max(mld, zTop[k]);
+            return am_abs(am_min(mld, zTop[k - 1]));
+        }
+    }
+    int ref = 1;
+    if (indexColumn) {
+        if (mlc - 1 >= 2) ref = mlc - 1;
+    } else {
+        rk lim = g[0];
+        for (int k = 2; k <= nl; ++k) if (g[k - 1] > lim) { lim = g[k - 1]; ref = k; }
+    }
+    return am_abs(zTop[ref - 1]);
+}
+
+// ocn_compute_mixed_layer_depths, one thread per cell: on[0..3] the
+// Tthreshold, Dthreshold, Tgradient and Dgradient flags (an off output is
+// left alone); thresholds th[0..3] the matching criteria.
+extern "C" __global__ void ocn_am_mixed_layer_depths_v842(
+    rk *tThresh, rk *dThresh, rk *tGrad, rk *dGrad, rk *scratch, const rk *tracers, const rk *rho, const rk *p,
+    const rk *zMid, const rk *zTop, const int *maxLevelCell, const int *on, const rk *th, rk refPress,
+    int interp, int densityIndexColumn, int n, int nl, int nTracers, int iT)
+{
+    const int c = am_thread();
+    if (c >= n) return;
+    const int mlc = maxLevelCell[c];
+    const rk *t = tracers + (long)c * nl * nTracers + iT;
+    const rk *r = rho + (long)c * nl;
+    const rk *pc = p + (long)c * nl;
+    const rk *zm = zMid + (long)c * nl;
+    const rk *zt = zTop + (long)c * nl;
+    rk *g = scratch + (long)c * nl;
+    if (on[0]) tThresh[c] = am_mld_threshold(t, nTracers, pc, zm, mlc, refPress, th[0], interp);
+    if (on[1]) dThresh[c] = am_mld_threshold(r, 1, pc, zm, mlc, refPress, th[1], interp);
+    if (on[2]) tGrad[c] = am_mld_gradient(t, nTracers, pc, zt, mlc, nl, th[2], interp, g, 0);
+    if (on[3]) dGrad[c] = am_mld_gradient(r, 1, pc, zt, mlc, nl, th[3], interp, g, densityIndexColumn);
+}
+

@@ -52,6 +52,29 @@ sequential loop per region, level and field.
 Quirk (``woof_layer_volume_max``, QUIRKS.md): v8.4.2 writes each region's
 volume maxima as the maximum of the layer MINIMA. ``'v842'`` (exact mode)
 keeps it; ``'max'`` (correct mode) takes the maximum of the layer maxima.
+
+mixedLayerDepths (``ocn_compute_mixed_layer_depths``, one thread per cell):
+the temperature- and density-threshold depths (the reference value
+interpolated in pressure at ``config_AM_mixedLayerDepths_reference_pressure``,
+then the first level departing from it by the threshold) and the
+temperature- and density-gradient depths (|dv/dp|, smoothed in place, then
+the first level reaching the threshold), through interp_bw_levels' linear,
+quadratic or cubic fit. A column that never reaches a threshold falls back
+to the deepest level (thresholds) or the largest gradient's zTop.
+
+Quirk (``woof_mld_density_gradient_fallback``, QUIRKS.md): v8.4.2's
+density-gradient fallback takes ``maxloc`` of the level-index column, so it
+is always the deepest level filled. ``'v842'`` (exact mode) keeps it;
+``'gradient'`` (correct mode) takes the largest gradient, as the temperature
+path does.
+
+Quirk (``woof_mld_quadratic_endpoints``, QUIRKS.md): interp_bw_levels'
+quadratic (``config_AM_mixedLayerDepths_interp_method = 2``) builds its
+inverse for the right-hand side (y1, y0, slope) but fills it (y0, y1,
+slope), so the curve takes y1 at x0 and y0 at x1 (the cubic fills it in the
+inverse's order). ``'v842'`` (exact mode) keeps it; ``'endpoints'`` (correct
+mode) fills it in the inverse's order, so the curve passes through both
+points with the slope at x0.
 """
 from __future__ import annotations
 
@@ -74,19 +97,24 @@ SOURCE_FILES = (
     "src/core_ocean/analysis_members/mpas_ocn_global_stats.F:75-1575",
     "src/core_ocean/analysis_members/mpas_ocn_surface_area_weighted_averages.F:124-547",
     "src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F:131-586",
+    "src/core_ocean/analysis_members/mpas_ocn_mixed_layer_depths.F:124-559",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:509-613",
 )
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the analysis members the port runs (their Registry names)
-PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage")
+PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage", "mixedLayerDepths")
 #: each ported member's Registry var_struct
 STRUCTS = {"globalStats": "globalStatsAM", "surfaceAreaWeightedAverages": "surfaceAreaWeightedAveragesAM",
-           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM"}
+           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM", "mixedLayerDepths": "mixedLayerDepthsAM"}
 LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
 LAND_ICE_AREA_VALUES = ("v842", "zero")
 VOLUME_MAX_KEY = "woof_layer_volume_max"
 VOLUME_MAX_VALUES = ("v842", "max")
+MLD_FALLBACK_KEY = "woof_mld_density_gradient_fallback"
+MLD_FALLBACK_VALUES = ("v842", "gradient")
+MLD_QUADRATIC_KEY = "woof_mld_quadratic_endpoints"
+MLD_QUADRATIC_VALUES = ("v842", "endpoints")
 
 
 def module_source(precision: str = "r4") -> str:
@@ -218,7 +246,8 @@ class Analysis:
                 self.alarms[member] = ("clock", every, reference)
             struct = STRUCTS[member]
             if struct not in pools:
-                pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]))
+                pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]),
+                                             int(pools["mesh"]["nCells"]))
             if member == "globalStats":
                 check_global_stats(pools, configs)
             elif member == "surfaceAreaWeightedAverages":
@@ -226,6 +255,9 @@ class Analysis:
             elif member == "layerVolumeWeightedAverage":
                 _layer_rows(pools, configs)
                 layer_volume_max_of_maxes(configs)
+            elif member == "mixedLayerDepths":
+                _mld_settings(config, configs)
+                _mld_inputs(pools)
         if "globalStats" in self.members and config[_key("globalStats", "text_file")]:
             self._text_dir().mkdir(parents=True, exist_ok=True)
             (self._text_dir() / "stats_readme.txt").write_text(_README, encoding="utf-8")
@@ -245,6 +277,8 @@ class Analysis:
             compute_surface_area_weighted_averages(pools=self.pools, configs=self.configs)
         elif member == "layerVolumeWeightedAverage":
             compute_layer_volume_weighted_averages(pools=self.pools, configs=self.configs)
+        elif member == "mixedLayerDepths":
+            compute_mixed_layer_depths(pools=self.pools, config=self.config, configs=self.configs)
         elif member == "globalStats":
             compute_global_stats(pools=self.pools, configs=self.configs, dt=self.clock.step)
             if self.config[_key(member, "text_file")]:
@@ -337,10 +371,10 @@ def _record(values) -> str:
     return "".join(es(v) for v in values)
 
 
-def _member_pool(struct: str, precision: str, n_levels: int) -> dict:
+def _member_pool(struct: str, precision: str, n_levels: int, n_cells: int | None = None) -> dict:
     """A member's Registry var_struct as MPAS allocates it: every real field
     zero, C order (the Fortran dimensions reversed, without Time; a var_array's
-    constituents last)."""
+    constituents last; nCells with the missing-neighbour element)."""
     import cupy as cp
     real = PRECISIONS[precision]
     fixed = {d["name"]: d.get("definition") for d in sio.registry()["dims"]}
@@ -351,7 +385,10 @@ def _member_pool(struct: str, precision: str, n_levels: int) -> dict:
         dims = entry["dims"].split()
         if dims[-1:] != ["Time"] or entry["type"] != "real":
             raise ValueError(f"{struct}/{name}: only real fields with a Time dimension are allocated here")
-        shape = tuple(n_levels if d == "nVertLevels" else int(fixed[d]) for d in reversed(dims[:-1]))
+        if "nCells" in dims and n_cells is None:
+            raise ValueError(f"{struct}/{name}: nCells needed")
+        shape = tuple(n_levels if d == "nVertLevels" else n_cells + 1 if d == "nCells" else int(fixed[d])
+                      for d in reversed(dims[:-1]))
         if "constituents" in entry:
             shape += (len(entry["constituents"]),)
         pool[name] = cp.zeros(shape, real)
@@ -705,6 +742,91 @@ def compute_layer_volume_weighted_averages(*, pools: dict, configs: dict) -> Non
         am["maxValueWithinOceanLayerRegion"], am["avgValueWithinOceanVolumeRegion"],
         am["minValueWithinOceanVolumeRegion"], am["maxValueWithinOceanVolumeRegion"], sums, lows, highs,
         np.int32(7), np.int32(nl), np.int32(n_fields), np.int32(layer_volume_max_of_maxes(configs))))
+
+
+# ---------------------------------------------------------------- mixedLayerDepths
+
+
+def mld_density_index_fallback(configs: dict) -> bool:
+    """``woof_mld_density_gradient_fallback``: 'gradient' (correct mode) takes
+    a column with no density-gradient MLD at zTop of its largest smoothed
+    gradient, as the temperature path does; 'v842' (exact mode) at maxloc of
+    the level-index column, the deepest level filled (maxLevelCell - 1)."""
+    value = quirk_corrections.option(configs, MLD_FALLBACK_KEY)
+    if value not in MLD_FALLBACK_VALUES:
+        _refuse(MLD_FALLBACK_KEY, value, "a column with no density-gradient mixed layer depth falls back to v8.4.2's "
+                "deepest filled level or to the largest gradient", f"{MLD_FALLBACK_KEY} = 'v842' | 'gradient'")
+    return value == "v842"
+
+
+def mld_quadratic_endpoints(configs: dict) -> bool:
+    """``woof_mld_quadratic_endpoints``: 'endpoints' (correct mode) fits the
+    quadratic through (x0, y0) and (x1, y1); 'v842' (exact mode) keeps
+    v8.4.2's reversed right-hand side (y1 at x0, y0 at x1)."""
+    value = quirk_corrections.option(configs, MLD_QUADRATIC_KEY)
+    if value not in MLD_QUADRATIC_VALUES:
+        _refuse(MLD_QUADRATIC_KEY, value, "the quadratic interpolation takes v8.4.2's reversed endpoints or passes "
+                "through both", f"{MLD_QUADRATIC_KEY} = 'v842' | 'endpoints'")
+    return value == "endpoints"
+
+
+def _mld_settings(config: dict, configs: dict) -> dict:
+    """The member's namelist settings, refused where v8.4.2 is undefined."""
+    key = _key("mixedLayerDepths", "interp_method")
+    interp = config[key]
+    if interp not in (1, 2, 3):
+        _refuse(key, interp, "v8.4.2 leaves its interpolation flag unset (an undefined read) for other values",
+                f"{key} = 1 (linear) | 2 (quadratic) | 3 (cubic)")
+    flags = [bool(config[_key("mixedLayerDepths", n)]) for n in ("Tthreshold", "Dthreshold", "Tgradient",
+                                                                  "Dgradient")]
+    thresholds = [config[_key("mixedLayerDepths", n)] for n in ("crit_temp_threshold", "crit_dens_threshold",
+                                                                "temp_gradient_threshold", "den_gradient_threshold")]
+    # the kernel's interp 4 is the quadratic through both endpoints
+    endpoints = mld_quadratic_endpoints(configs)
+    interp = 4 if interp == 2 and endpoints else int(interp)
+    return {"interp": interp, "flags": flags, "thresholds": thresholds,
+            "reference_pressure": config[_key("mixedLayerDepths", "reference_pressure")],
+            "index_fallback": mld_density_index_fallback(configs)}
+
+
+def _mld_inputs(pools: dict) -> tuple:
+    """(activeTracers, temperature's 0-based index), refused at set-up where
+    the member cannot run: no temperature, or a cell with no level (v8.4.2
+    reads zMid(0, iCell))."""
+    d, m = pools["diagnostics"], pools["mesh"]
+    tracers = pools["tracers"].get("activeTracers")
+    hit = sio._locate("temperature", pools)
+    if tracers is None or hit is None or hit[0] is not tracers:
+        _refuse("config_AM_mixedLayerDepths_enable", True, "v8.4.2 reads the temperature of activeTracers, "
+                "which this configuration does not allocate", "the member disabled")
+    n, nl = int(m["nCells"]), int(m["nVertLevels"])
+    if int(sio._host(m["maxLevelCell"])[:n].min(initial=1)) < 1:
+        _refuse("config_AM_mixedLayerDepths_enable", True, "a cell has no level (maxLevelCell < 1): v8.4.2 reads "
+                "zMid(0, iCell) for its depths", "a mesh whose cells all have a level, or the member disabled")
+    for name in ("potentialDensity", "pressure", "zMid", "zTop"):
+        if tuple(d[name].shape) != (n + 1, nl):
+            raise ValueError(f"diagnostics/{name}: shape {tuple(d[name].shape)}, expected {(n + 1, nl)}")
+    return tracers, hit[1] - 1
+
+
+def compute_mixed_layer_depths(*, pools: dict, config: dict, configs: dict) -> None:
+    """``ocn_compute_mixed_layer_depths`` for one block (nCellsSolve = nCells),
+    in place on ``pools['mixedLayerDepthsAM']``."""
+    import cupy as cp
+    settings = _mld_settings(config, configs)
+    am, d, m = pools["mixedLayerDepthsAM"], pools["diagnostics"], pools["mesh"]
+    tracers, temperature = _mld_inputs(pools)
+    precision = _precision_of(tracers)
+    real = PRECISIONS[precision]
+    n, nl = int(m["nCells"]), int(m["nVertLevels"])
+    scratch = cp.zeros((n, nl), real)
+    _launch(precision, "ocn_am_mixed_layer_depths_v842", n, (
+        am["tThreshMLD"], am["dThreshMLD"], am["tGradMLD"], am["dGradMLD"], scratch, tracers,
+        d["potentialDensity"], d["pressure"], d["zMid"], d["zTop"], m["maxLevelCell"],
+        cp.asarray(np.array(settings["flags"], np.int32)),
+        cp.asarray(np.array([real(t) for t in settings["thresholds"]], real)), real(settings["reference_pressure"]),
+        np.int32(settings["interp"]), np.int32(settings["index_fallback"]), np.int32(n), np.int32(nl),
+        np.int32(tracers.shape[-1]), np.int32(temperature)))
 
 
 #: stats_readme.txt as ocn_init_global_stats writes it
