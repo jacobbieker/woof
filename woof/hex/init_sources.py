@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .errors import MpasPortError
 
@@ -444,17 +444,30 @@ def resolve_source(table: dict[str, Any], name: str, accepted_licences=(), *, co
     raise AssertionError("unreachable")
 
 
+#: Weight licences a generated row may run under by default, given its ``license.attribution`` text.
+ATTRIBUTION_LICENCES = frozenset({"CC BY 4.0", "NVIDIA Open Model License"})
+
+
 def require_source_licences(row: dict[str, Any], accepted=()) -> None:
     """Check model code AND weights before acquiring inputs or opening a card."""
     if not row.get("generation"):
         return
+    from woof.earth2_licensing import accepted_licences
+
+    # A door that took --accept-licence holds it in the shared licence scope (woof.earth2_licensing.licence_scope), so
+    # the rows it resolves deep in a plan see the same opt-in as its own init-source words.
+    accepted = (*(accepted or ()), *accepted_licences())
     policy = row["license"]
     permissive = {"Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "public domain"}
     for role in ("code", "weights"):
         grant = policy[role]
         if not grant.get("source"):
             _refuse(f"{row['id']}: {role} licence has no source citation")
-        restricted = grant["name"] not in permissive or (role == "weights" and not policy["default_enabled"])
+        # CC BY 4.0 and the NVIDIA Open Model License are allowed by default when the row carries the credit they ask
+        # for (user decision 2026-12-14, B9); the run's receipts carry that attribution.
+        attributed = grant["name"] in ATTRIBUTION_LICENCES and bool(policy.get("attribution"))
+        restricted = ((grant["name"] not in permissive and not attributed)
+                      or (role == "weights" and not policy["default_enabled"]))
         if restricted and grant["name"] not in accepted:
             _refuse(f"{row['id']}: research-only {role}, licence {grant['name']}; "
                     f"explicitly opt in with --accept-licence {grant['name']!r}")
@@ -1571,12 +1584,43 @@ def generation_preflight(row: dict[str, Any], accepted=()) -> None:
         _refuse(f"{engine}: missing Rust WPS intermediate export; refusing before inference")
 
 
+def generation_reuse(row: dict[str, Any], inference_cycle: datetime, member: int | None,
+                     candidates: Sequence[Path] = ()) -> Path | None:
+    """The completed Earth-2 generation (``--earth2-input DIR``) that holds this row's model, inference cycle and
+    member, else None.  Only the receipt's identity is read here; ``woof.earth2_run.reuse_completed`` then verifies
+    every frame's bytes, the donor and the native member/seed before the run takes them.
+
+    A regional ensemble generates every member of one model and cycle in ONE card job (all its leads) and hands each
+    member door this folder, so no lead of any member runs inference again; a Mac run hands it the batch made on a
+    CUDA host (ML batches are precomputed there; nothing here opens a card)."""
+    from woof.earth2_run import RECEIPT
+
+    wanted = 0 if member is None else int(member)
+    for folder in candidates:
+        path = Path(folder).expanduser() / RECEIPT
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            when = datetime.fromisoformat(str(saved["cycle"]).replace("Z", "+00:00"))
+        except (OSError, ValueError, KeyError):
+            continue
+        when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+        if (saved.get("model") == row["generation"]["model"] and when == inference_cycle
+                and wanted in (saved.get("members") or ())):
+            return path.parent.absolute()
+    return None
+
+
 def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | None,
-             out_dir: Path, accepted=(), workers: int | None = None) -> dict[str, Any]:
+             out_dir: Path, accepted=(), workers: int | None = None,
+             reuse: Sequence[Path] = ()) -> dict[str, Any]:
     """One table-driven inference call; the requested hex clock is its valid time.
 
     The positive spinup is intentional: a bare global source request consumes a
     real forecast, including when the caller asks for source lead zero.
+
+    ``reuse`` (``--earth2-input``): completed generations to take this member's frames from (see
+    :func:`generation_reuse`); none matching is refused rather than run, since the caller asked for precomputed
+    frames.
     """
     from woof.earth2_licensing import licence_scope
     from woof.earth2_run import run_model
@@ -1592,6 +1636,13 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     selected = set(sorted(affinity)[:workers]) if affinity else None
     reused = False
     cached = out_dir / "earth2-run.json"
+    shared = None
+    if reuse:
+        shared = generation_reuse(row, inference_cycle, member, reuse)
+        if shared is None:
+            _refuse(f"{row['id']}: no --earth2-input folder holds {declaration['model']} member "
+                    f"{0 if member is None else member} from {inference_cycle.isoformat()} "
+                    f"(looked in {', '.join(str(Path(p)) for p in reuse)})")
     if cached.is_file():
         prior = json.loads(cached.read_text())
         expected_members = [0 if member is None else member]
@@ -1625,7 +1676,11 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
             with licence_scope(accepted):
                 receipt = run_model(model=declaration["model"], cycle=inference_cycle,
                                     hours=spinup + lead, area=None, out=out_dir,
-                                    ic_source=declaration["ic_source"], member=member)
+                                    ic_source=declaration["ic_source"], member=member,
+                                    **({"reuse_fetch": shared} if shared is not None else {}))
+            if shared is not None and "reuse" not in receipt:
+                _refuse(f"{shared}: the --earth2-input generation does not cover {declaration['model']} member "
+                        f"{0 if member is None else member} to lead {spinup + lead} h on the whole globe")
     finally:
         if affinity is not None:
             os.sched_setaffinity(0, affinity)
@@ -2053,6 +2108,10 @@ def add_init_source_parser(commands: Any) -> None:
                              "retains legacy raw soil")
     parser.add_argument("--accept-licence", action="append", default=[], metavar="LICENCE",
                         help="research-only opt-in naming each exact model code/weight licence")
+    parser.add_argument("--earth2-input", type=Path, action="append", default=[], metavar="DIR",
+                        help="a generated (Earth-2) row: a completed generation folder (earth2-run.json) holding this "
+                             "member and lead, taken after its bytes are verified instead of running inference; "
+                             "repeatable (the first whose model, cycle and member match)")
     parser.add_argument("--cycle", help="YYYY-MM-DDTHH")
     parser.add_argument("--lead-hours", type=int, default=0, help="forecast lead from source cycle; init clock is cycle + lead")
     parser.add_argument("--member", type=int, default=None, help="ensemble member (ensemble rows only)")
@@ -2274,7 +2333,9 @@ def run_init_source_command(arguments: argparse.Namespace) -> int:
                 _refuse("generated initialization owns inference provenance; --staged is for downloaded products")
             try:
                 receipt["generation"] = generate(row, source_cycle, lead, arguments.member,
-                                                 out_dir / "generation", accepted, arguments.jobs)
+                                                 out_dir / "generation", accepted, arguments.jobs,
+                                                 **({"reuse": arguments.earth2_input}
+                                                    if getattr(arguments, "earth2_input", None) else {}))
             except Exception as error:
                 stages["acquire"] = round(time.time() - t0, 3)
                 receipt["failed"] = f"{type(error).__name__}: {error}"

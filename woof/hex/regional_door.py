@@ -1409,6 +1409,14 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
             argv += ["--coverage", row["coverage"]]
         if value["source"]["id"] in (value.get("member_rows") or ()):
             argv += ["--member", str(value["member"])]
+        # A generated (Earth-2) row: the licences the door was given, and the completed generations its leads are
+        # taken from (an ensemble's one card job per model and cycle, or a batch made on another host).  Neither word
+        # is written for a run that names neither, so its command is the command it was.
+        for licence in getattr(args, "accept_licence", None) or ():
+            argv += ["--accept-licence", str(licence)]
+        if row.get("generation"):
+            for folder in getattr(args, "earth2_input", None) or ():
+                argv += ["--earth2-input", str(Path(folder).expanduser().absolute())]
         # Only the initial hour needs a cold land donor. Boundary hours are meteorology,
         # not new cold starts; the analysis-only donor cannot be attached to those leads. A split boundary series
         # (its own met directory) holds no start at all, so none of its hours takes the donor.
@@ -2373,6 +2381,15 @@ def _start_receipt(value) -> dict[str, Any]:
 
 
 def run_regional(args: argparse.Namespace) -> int:
+    """The door: one region, or a regional ensemble with --members.  ``--accept-licence`` holds for everything the run
+    resolves (woof.earth2_licensing.licence_scope), the members' own doors included."""
+    from woof.earth2_licensing import licence_scope
+
+    with licence_scope(getattr(args, "accept_licence", None) or ()):
+        return _run_regional(args)
+
+
+def _run_regional(args: argparse.Namespace) -> int:
     from .run_status import StatusWriter, utc_now
 
     from .regional_ensemble import ensemble_requested, run_regional_ensemble
@@ -2575,6 +2592,13 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                              "row such as gfs, which drives the region from its own later leads; "
                              "`woof hex sources` lists them")
     parser.add_argument("--source-parameters", help="table-declared KEY=VALUE selectors")
+    parser.add_argument("--accept-licence", action="append", default=[], metavar="LICENCE",
+                        help="research-only model opt-in naming each exact code/weight licence (a generated Earth-2 "
+                             "row whose weights are not enabled by default); repeatable, handed to every member")
+    parser.add_argument("--earth2-input", type=Path, action="append", default=[], metavar="DIR",
+                        help="a generated (Earth-2) source: completed generation folders (earth2-run.json, e.g. a "
+                             "batch made on a CUDA host) its start and boundary leads are taken from, verified, "
+                             "instead of running inference; repeatable")
     from woof.storm_merge import add_arguments
     add_arguments(parser)
     parser.add_argument("--lead-hours", type=int, default=0, metavar="L",

@@ -60,7 +60,15 @@ ENSEMBLE_DESTS = frozenset({"members", "lagged", "members_per_card", "cards_per_
 #: Options the ensemble sets per member, or that would name one member's folder for all of them.
 MEMBER_DESTS = frozenset({"work_dir", "source", "member", "lead_hours", "cycle", "boundary_source", "boundary_cycle",
                           "boundary_member", "stage", "skip", "no_products", "source_cache", "recenter_on", "recenter_humidity",
-                          "help", "handler", "command"})
+                          "earth2_input", "help", "handler", "command"})
+#: How a roster that mixes members driven by ML (generated, Earth-2) rows with members driven by physics rows is
+#: weighed until a calibration says otherwise (user decision 2026-12-14, B9): every member counts once, so each family
+#: weighs its share of the members, and the products say the weights are not calibrated.
+MIXED_WEIGHTS = {"rule": "member-count", "calibration": "uncalibrated",
+                 "note": "each member counts once (each family weighs its share of the members); no calibration "
+                         "has set the weights of ML-driven against physics-driven members"}
+#: Folder (under RUN) of the one card job per generated model and inference cycle that every member of it reads.
+EARTH2_DIR = "earth2"
 #: Host bytes one member's preparation holds at its peak (the intermediate door's compose and decode, then the
 #: init); bounds ``--init-jobs auto`` by host RAM.  Measured on the real case (REFS 2026-12-07 00Z, 3 km r220 region,
 #: a 122 GB shared host): a REFS member's intermediate stage peaked 11,230,932 KB resident (the member compose, 7 times), a GEFS,
@@ -280,7 +288,49 @@ def member_requests(args: argparse.Namespace, run: Path) -> tuple[dict[str, Any]
     for request in requests:
         if paired.get(request["key"]) is not None:
             request["boundary_member"] = paired[request["key"]]
+    _ml_members(args, requests, table, run)
     return start_row, requests
+
+
+def _attribution(row: Mapping[str, Any]) -> str:
+    """The credit a generated row's weights licence asks for (CC BY 4.0, the NVIDIA Open Model License)."""
+    grant = row["license"]["weights"]
+    return str(row["license"].get("attribution")
+               or f"{row.get('display_name', row['id'])}: weights {grant['name']} ({grant['source']})")
+
+
+def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], run: Path) -> None:
+    """Mark the members a generated (Earth-2 ML) row drives: ``parent_family`` ai (physics for the others), the ML
+    block (model, noise id, seed, licence, attribution) and the generation folder their leads are read from.  A roster
+    without a generated row is left exactly as it was."""
+    from .init_sources import Cycle
+    from .member_spec import generated_seed_base
+    from .regional_door import resolve_regional_source
+
+    marked = False
+    for request in requests:
+        _, row = resolve_regional_source(request["row"], table)
+        base = generated_seed_base(row)
+        if base is None:
+            continue
+        marked = True
+        generation = row["generation"]
+        number = int(request["member"] or 0)
+        inference = Cycle.parse(request["source_cycle"]).when - timedelta(hours=int(generation["spinup_hours"]))
+        supplied = [str(Path(p).expanduser().absolute()) for p in getattr(args, "earth2_input", None) or ()]
+        request["ml"] = {
+            "model": generation["model"], "noise_id": request["member_tag"], "seed": base + number,
+            "member_index": number, "ic_source": generation["ic_source"], "spinup_hours": generation["spinup_hours"],
+            "inference_cycle": inference.strftime("%Y-%m-%dT%H"),
+            "licence": {"code": row["license"]["code"]["name"], "weights": row["license"]["weights"]["name"]},
+            "attribution": _attribution(row),
+            # the one card job of this model and cycle (made in the preparation, before any forecast), or the
+            # completed batches the caller supplied (--earth2-input: made on a CUDA host, read on any)
+            "earth2_input": supplied or [str(run / EARTH2_DIR / f"{generation['model']}-{inference:%Y%m%dT%H}")],
+            "supplied": bool(supplied)}
+    if marked:
+        for request in requests:
+            request["parent_family"] = "ai" if request.get("ml") else "physics"
 
 
 def member_argv(args: argparse.Namespace, request: Mapping[str, Any], base: Sequence[str],
@@ -297,6 +347,8 @@ def member_argv(args: argparse.Namespace, request: Mapping[str, Any], base: Sequ
         argv.append(f"--boundary-source={request['boundary_source']}")
     if request.get("boundary_member") is not None:
         argv.append(f"--boundary-member={request['boundary_member']}")
+    for folder in (request.get("ml") or {}).get("earth2_input") or ():
+        argv.append(f"--earth2-input={folder}")
     if any("--source-cache" in action.option_strings for action in parser._actions):
         # The fetch cache the members share: the one asked for (several runs of one cycle share it), else RUN's own.
         cache = getattr(args, "source_cache", None) or Path(request["work_dir"]).parent.parent / "source-cache"
@@ -363,8 +415,13 @@ def plan_members(args: argparse.Namespace) -> dict[str, Any]:
         if shape is None:
             shape = mine
         elif mine != shape:
+            differs = ", ".join(f"{key} {mine[key]!r} (first member: {shape[key]!r})" for key in mine
+                                if mine[key] != shape[key])
             request["refused"] = ("its regional plan names another mesh, vertical grid, physics or length than the "
-                                  "ensemble's first member; every member of one ensemble runs on one mesh")
+                                  "ensemble's first member; every member of one ensemble runs on one mesh: "
+                                  + differs + ("; a source's default physics differs by row, so name the suite "
+                                               "(--forecast-arg=--physics-suite=...) for a roster of several rows"
+                                               if mine["forecast_args"] != shape["forecast_args"] else ""))
             continue
         request["plan"] = value
     planned = [request for request in requests if not request.get("refused")]
@@ -456,12 +513,21 @@ class Record:
             "products": dict(prior.get("products") or {"ensemble_manifest": None})}
         if prior.get("region", {}).get("mesh"):
             self.data["region"]["mesh"] = prior["region"]["mesh"]
+        ml = [m for m in planned["members"] if m.get("ml")]
+        if ml:
+            self.data["weights"] = dict(MIXED_WEIGHTS)
+            self.data["attribution"] = list(dict.fromkeys(m["ml"]["attribution"] for m in ml))
         held = {m["key"]: m for m in prior.get("members") or [] if m.get("source_cycle")}
         kept = set()
         for request in planned["members"]:
             row = {key: request.get(key) for key in ("key", "row", "member", "member_tag", "source_cycle", "lead_hours",
                                                      "lag_hours", "valid_time", "boundary_source", "work_dir")}
             row["boundary_member"] = _edges_member(request)
+            if request.get("parent_family"):
+                # only a roster with ML-driven members carries these (a physics-only record is as it was)
+                row["parent_family"] = request["parent_family"]
+                if request.get("ml"):
+                    row["ml"] = {k: v for k, v in request["ml"].items() if k != "supplied"}
             before = held.get(request["key"])
             same = before is not None and all(before.get(k) == row[k] for k in ("row", "member", "source_cycle",
                                                                                  "lead_hours"))
@@ -612,6 +678,8 @@ def _stage_prep(args, planned, record: Record, stages: Sequence[str], status, en
     for request in todo:
         if not (Path(request["work_dir"]) / "mesh").is_dir():
             link_member_mesh(Path(planned["run"]) / "mesh", Path(request["work_dir"]) / "mesh")
+    generations, lost = _stage_generation(planned, todo, record, status) if "intermediate" in stages else ({}, set())
+    todo = [request for request in todo if request["key"] not in lost]
     words = (["--stage", stages[0]] if len(stages) == 1 else
              [item for name in regional_door_stages() if name not in stages and name != "mesh"
               for item in ("--skip", name)])
@@ -652,7 +720,80 @@ def _stage_prep(args, planned, record: Record, stages: Sequence[str], status, en
             status.step(done[0], note=f"{key} {'+'.join(stages)} exited {rc} in {seconds} s")
             record.save()
     return {"jobs": jobs, "members": rows, "already_prepared": [request["key"] for request in held],
+            **({"earth2": generations} if generations else {}),
             "seconds": round(time.monotonic() - started, 1)}
+
+
+def _generation_hours(request: Mapping[str, Any]) -> int:
+    """The model hours a generated member reads: its spinup plus its last boundary lead."""
+    from .regional_door import _series_hours
+
+    return int(request["ml"]["spinup_hours"]) + _series_hours(request["plan"])[1]
+
+
+def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record,
+                      status) -> tuple[dict[str, Any], set[str]]:
+    """ONE card job per generated model and inference cycle, every member and lead of it, before any member's
+    preparation; each member's door then takes its frames from that folder (``--earth2-input``), verified.
+
+    THE BREAKAGE THIS PREVENTS (B9, 2026-12-14): a generated row's start and every boundary lead were each one
+    inference (init-source per lead, four at once on the card: a 12 h FCN3 member was three 17 GB jobs side by side),
+    and every member repeated them.  A batch the caller supplied (--earth2-input) is read, never run."""
+    from woof.earth2_licensing import accepted_licences, licence_scope
+    from woof.earth2_run import RECEIPT, run_model
+
+    groups: dict[str, dict[str, Any]] = {}
+    for request in todo:
+        ml = request.get("ml")
+        if not ml or ml["supplied"]:
+            continue
+        group = groups.setdefault(ml["earth2_input"][0], {"model": ml["model"], "cycle": ml["inference_cycle"],
+                                                          "ic_source": ml["ic_source"], "members": set(), "hours": 0,
+                                                          "keys": []})
+        group["members"].add(int(ml["member_index"]))
+        group["hours"] = max(group["hours"], _generation_hours(request))
+        group["keys"].append(request["key"])
+    results: dict[str, Any] = {}
+    lost: set[str] = set()
+    for folder, group in groups.items():
+        out = Path(folder)
+        members = sorted(group["members"])
+        receipt = out / RECEIPT
+        began = time.monotonic()
+        if receipt.is_file():
+            saved = json.loads(receipt.read_text(encoding="utf-8"))
+            if set(members) <= set(saved.get("members") or ()) and int(saved.get("hours") or 0) >= group["hours"]:
+                results[folder] = {"model": group["model"], "members": members, "hours": group["hours"],
+                                   "reused": True}
+                continue
+            reason = (f"{out} holds a {saved.get('model')} generation of members {saved.get('members')} to "
+                      f"{saved.get('hours')} h; this ensemble needs members {members} to {group['hours']} h: remove "
+                      "it, or give the ensemble a new --work-dir")
+            for key in group["keys"]:
+                record.lose(key, "intermediate", reason)
+            lost.update(group["keys"])
+            results[folder] = {"refused": reason}
+            continue
+        status.note(f"earth2 {group['model']} {group['cycle']} members {members} to {group['hours']} h, one card job")
+        try:
+            with licence_scope(accepted_licences()):
+                made = run_model(model=group["model"],
+                                 cycle=datetime.strptime(group["cycle"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc),
+                                 hours=group["hours"], area=None, out=out, ic_source=group["ic_source"],
+                                 member=members)
+        except Exception as error:  # the members of this model are lost; the others run
+            for key in group["keys"]:
+                record.lose(key, "intermediate", f"earth2 {group['model']} generation: {type(error).__name__}: "
+                                                 f"{error}")
+            lost.update(group["keys"])
+            results[folder] = {"failed": f"{type(error).__name__}: {error}"}
+            continue
+        finally:
+            record.save()
+        results[folder] = {"model": group["model"], "members": members, "hours": group["hours"],
+                           "seconds": round(time.monotonic() - began, 1),
+                           "stages": made.get("stages") if isinstance(made, dict) else None}
+    return results, lost
 
 
 #: The first words of a door's or the engine's own refusal line.
