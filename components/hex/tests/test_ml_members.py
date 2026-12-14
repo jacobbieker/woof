@@ -396,3 +396,23 @@ def test_a_rerun_from_another_start_analysis_does_not_keep_the_members_made_befo
     assert again["aifs-ens-n0333"]["init"] == "init.nc" and again["gfs"]["init"] == "init.nc"
     _, other = record("--earth2-ic-source", "era5")
     assert other["aifs-ens-n0333"]["init"] is None and other["gfs"]["init"] == "init.nc"
+
+
+def test_the_table_road_takes_a_composed_lead_with_its_receipt_beside_it(tmp_path, monkeypatch):
+    from woof.hex import regional_door
+
+    def run(argv, stdout=None, stderr=None):
+        out = Path(argv[argv.index("--out-dir") + 1])
+        (out / "MET:2025-06-15_00").write_bytes(b"")
+        (out / "MET:2025-06-15_00.receipt.json").write_text("{}")      # what source-intermediate writes
+        return argparse.Namespace(returncode=0)
+
+    monkeypatch.setattr(regional_door.subprocess, "run", run)
+
+    class Status:
+        def note(self, *a, **k): pass
+
+    value = {"paths": {"met": str(tmp_path / "met")}, "lead_hours": 0, "boundary_interval_hours": 6, "hours": 0,
+             "source": {"id": "earth2-fcn3"}, "cycle": "2025-06-15T00", "member_rows": ["earth2-fcn3"], "member": 0}
+    regional_door._stage_intermediate_from_table(argparse.Namespace(workers=1), value, Status())
+    assert (tmp_path / "met" / "MET:2025-06-15_00").is_symlink()

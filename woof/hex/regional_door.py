@@ -1426,7 +1426,9 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
             argv += ["--soil-remap", "off"]
         with (out / "init-source.log").open("w", encoding="utf-8") as handle:
             code = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT).returncode
-        made = sorted(out.glob("MET:*"))
+        # the intermediate itself, not the receipt a mapped composition (Earth-2, ERA5 NetCDF) writes beside it
+        # (MET:<date>.receipt.json), which counted as a second intermediate and refused every generated lead (B9)
+        made = sorted(path for path in out.glob("MET:*") if not path.name.endswith(".receipt.json"))
         if code != 0 or len(made) != 1:
             raise RegionalRefusal(f"init-source for lead {lead} h exited {code} with {len(made)} intermediates; "
                                   f"see {out / 'init-source.log'}")
