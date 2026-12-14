@@ -484,7 +484,14 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   background refuses a receipt from another source or a cold start not
   valid in the window, and `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). The fork
+  upstream's level indices (which upstream's recipes keep). The 4dvar
+  engine keeps every step's trajectory for the adjoint in pinned host
+  memory (21.7 GB for a 15-minute window on a 35,874-cell mesh);
+  `model.segment_steps: N` in a recipe (opt-in, default 0) instead keeps
+  a checkpoint every N steps and replays each segment during the adjoint,
+  which took the DA's host memory from 23.5 GB to 7.8 GB at N = 6 for
+  26% more DA wall time on an A6000 (the analysis is not word-identical,
+  because the 4dvar adjoint's atomics already vary run to run). The fork
   keeps three variational systems and they do not share an analysis:
   WOOF-RDA (upstream's FP32 nonlinear 4D-Var on hex meshes, radar first,
   speed over parity), `woof var` (the WRFDA 4.7.1/4.8.1 port on WRF
