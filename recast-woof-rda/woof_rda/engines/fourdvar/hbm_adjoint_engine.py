@@ -418,6 +418,11 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         # fork: per-step adjoint working set, kept across reset_step (sizes the trajectory rings that share the card)
         self.tape_step_peak_bytes: int = 0
         self.pool_step_peak_bytes: int = 0
+        # largest pool footprint at the end of a step, less what the caller keeps outside the step (excluded_bytes,
+        # e.g. a checkpoint ring): the resident set plus the step's live tape, cotangents and captures
+        self.excluded_bytes: int = 0
+        self.live_step_peak_bytes: int = 0
+        self._base_snap_cap_bytes: int = self.hbm_snap_cap_bytes
 
     def _enforce_vram_budget(self, *args: Any, **kwargs: Any) -> None:
         native_enforce = getattr(super(), "_enforce_vram_budget", None)
@@ -708,7 +713,9 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             raise RuntimeError("reset_step requires a completed step")
         self.tape_step_peak_bytes = max(self.tape_step_peak_bytes,
                                         int(self.hbm_snap_bytes_total) + int(self.host_snap_bytes_total))
-        self.pool_step_peak_bytes = max(self.pool_step_peak_bytes, int(cp.get_default_memory_pool().used_bytes()))
+        _used_before = int(cp.get_default_memory_pool().used_bytes())
+        self.pool_step_peak_bytes = max(self.pool_step_peak_bytes, _used_before)
+        self.live_step_peak_bytes = max(self.live_step_peak_bytes, _used_before - int(self.excluded_bytes))
         for finalizer in self._finalizers:
             finalizer.detach()
         self._finalizers.clear()
@@ -741,6 +748,23 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             self._kept_on_card.clear()
         if hasattr(self, "unfollowed_pointer_tables"):
             self.unfollowed_pointer_tables.clear()
+
+    def set_excluded_bytes(self, nbytes: int, card_bytes: int = 0) -> None:
+        """fork (model.tier1_ring): the caller holds nbytes on the card outside any step (a checkpoint ring); the
+        live-set sample leaves them out. The capture checks already see the ring (it sits in the same pool), so the
+        capture limit is not reduced by it; while a ring is held, card_bytes (what the card can actually give,
+        co-tenants included) scales the limit the same way it scales the budget."""
+        self.excluded_bytes = max(0, int(nbytes))
+        base = int(self._base_snap_cap_bytes)
+        if self.excluded_bytes > 0 and int(card_bytes) > 0 and self.max_vram_bytes > 0:
+            base = min(base, int(base * (int(card_bytes) / float(self.max_vram_bytes))))
+        self.hbm_snap_cap_bytes = base
+
+    def reset_step_peaks(self) -> None:
+        """Forget the per-step peaks (a new solve whose working set may differ, e.g. a later DA stage)."""
+        self.tape_step_peak_bytes = 0
+        self.pool_step_peak_bytes = 0
+        self.live_step_peak_bytes = 0
 
     def close(self) -> None:
         self._arena_buf = None

@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
+  ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
+  window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
+  through the TL model (`da_transform_vtoy.inc` 45-50). WRFDA's final analysis (`da_solve.inc` 1030-1033) leaves
+  the ensemble increment out; woof adds it by default (a correction), and `Var4D(hybrid_increment="wrfda")` /
+  `--var4d-hybrid-increment wrfda` is WRFDA's analysis (exact mode, gated against WRFDA 4.8.1 and 4.7.1 on a
+  two-loop L1 lane with ten members). In that mode `Var4D.write_increments` (the CLI reads `&wrfvar1
+  write_increments` from `--namelist`) reproduces WRFDA's side effect of that switch: loop 2's boundary values
+  from the static analysis, its tendencies from the hybrid increment (`da_transfer_xatoanalysis.inc` 24-27).
+  Still refused: the hybrid with `var4d_lbc`, `use_4denvar` or a list of
+  ensembles. `tools/wrfda_oracle/run_4dvar.sh` gains `ENS=N`.
 - The on-disk Metal translation cache (`~/.cache/woof/metal-translations`) keys on the inline-policy overrides
   `WOOF_INLINE_POLICY`, `WOOF_KEEP_CALL` and `WOOF_INLINE_NOINLINE` when one is set, and so does the loader's
   in-process cache. A run with one set used to read the translation a default run had stored (or the reverse),

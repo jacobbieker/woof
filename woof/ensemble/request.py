@@ -31,6 +31,9 @@ class EnsembleRequest:
     sounding_points: tuple = ()
     cyclone_products: dict | None = None
     comparison: dict | str | None = None
+    #: Opt-in branching (woof.ensemble.branching): member 0 runs from t0 and
+    #: the other members start from its checkpoint at this hour.
+    branch_at_hours: float | None = None
     #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
     adaptive: dict | None = None
 
@@ -185,6 +188,8 @@ class EnsembleRequest:
                     or len(set(ids)) != len(ids)):
                 raise ValueError("member_device_ids must name distinct nonnegative cards")
             object.__setattr__(self, "member_device_ids", ids)
+        if self.branch_at_hours is not None:
+            self._validate_branch()
         if self.max_ordinary_members_per_device is not None:
             from woof.ensemble.admission import _integer
             object.__setattr__(self, "max_ordinary_members_per_device", _integer(
@@ -193,6 +198,20 @@ class EnsembleRequest:
             from woof.ensemble import adaptive
             object.__setattr__(self, "adaptive", adaptive.validate(self.adaptive, members=members))
             adaptive.refuse_request(self)
+
+    def _validate_branch(self):
+        from woof.ensemble.branching import BRANCH_PERTURBATIONS, validate_branch_hours
+        object.__setattr__(self, "branch_at_hours", validate_branch_hours(self.branch_at_hours))
+        if self.members < 2:
+            raise ValueError("[ensemble] branch_at_hours needs at least two members: a control and a branch")
+        kind = self.perturbation.get("kind") if isinstance(self.perturbation, dict) else None
+        if (kind not in BRANCH_PERTURBATIONS or self.recipe not in (None, "surface-state")
+                or self.sources or self.trajectories or self.member_variants or self.stochastic is not None
+                or self.hydro is not None or self.cyclone_products is not None or self.adaptive is not None):
+            raise ValueError("[ensemble] branch_at_hours branches members off one control trajectory, "
+                             f"so it takes a perturbation of kind {list(BRANCH_PERTURBATIONS)} applied at "
+                             "the branch time, one shared source, and no recipe other than surface-state, "
+                             "member_variants, stochastic physics, hydro, cyclone products or an adaptive member count")
 
     @classmethod
     def from_mapping(cls, value):
@@ -264,5 +283,8 @@ class EnsembleRequest:
                 **({"family_weights": dict(self.family_weights)} if self.family_weights else {}),
                 **({"provenance": list(self.provenance)} if self.provenance else {}),
                 **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {}),
+                # Stated only when branching is selected, so every other
+                # request keeps the receipt earlier manifests recorded.
+                **({} if self.branch_at_hours is None else {"branch_at_hours": self.branch_at_hours}),
                 **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
                     for key, value in self.adaptive.items()}})}

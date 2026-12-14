@@ -152,7 +152,8 @@ def test_the_hex_keys_are_door_flags():
 
 
 def test_the_docs_list_every_correction():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    # the fork's specifics (the umbrella's paragraphs) live in docs/public/FORK.md
+    readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
     # the window spans the umbrella's paragraphs: 6000 characters, as the MPAS-Seaice list grows
