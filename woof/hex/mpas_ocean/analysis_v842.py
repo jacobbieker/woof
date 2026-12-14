@@ -1264,59 +1264,18 @@ class TimeSeriesStats:
     def write(self, path: Path, *, pools: dict, attributes: dict, config: dict, first: bool) -> None:
         """One record of the output stream: xtime, the fields time series
         stats do not apply to as they are, then the instance's fields."""
-        import netCDF4
         dims = sio._out_dims(pools)
-        if first:
-            fixed = {d["name"]: d["definition"] for d in sio.registry()["dims"]}
-            raw = sio.output_fields(self.raw, pools, config)
-            with netCDF4.Dataset(path, "w", format="NETCDF4") as ds:
-                ds.createDimension("Time", None)
-                ds.createDimension("StrLen", sio.STRLEN)
-                for k, n in {**dims, "nVertLevelsP1": dims["nVertLevels"] + 1,
-                             "nAdvectionCells": dims["maxEdges2"]}.items():
-                    ds.createDimension(k, n)
-                for k, value in (attributes or {}).items():
-                    ds.setncattr(k, value)
-                ds.createVariable("xtime", "S1", ("Time", "StrLen"))
-                for name in raw:
-                    entry = sio._field(name)
-                    value = sio._file_value(name, pools, dims)
-                    if value is None:
-                        continue
-                    axes = sio._netcdf_dims(entry)
-                    for a in axes:
-                        if a not in ds.dimensions:
-                            ds.createDimension(a, int(fixed[a]))
-                    timed = "Time" in entry["dims"].split()
-                    ds.createVariable(name, value.dtype, (("Time",) if timed else ()) + axes)
-                for name, kind, payload in self._names():
-                    if kind == "counter":
-                        ds.createVariable(name, np.int32, ("Time",))
-                    elif kind in ("start", "end"):
-                        ds.createVariable(name, "S1", ("Time", "StrLen"))
-                    else:
-                        v, b, field, index = payload
-                        entry = sio._field(field)
-                        value = self._value(kind, payload, pools, dims)
-                        axes = sio._netcdf_dims(entry)
-                        for a in axes:
-                            if a not in ds.dimensions:
-                                ds.createDimension(a, int(fixed[a]))
-                        ds.createVariable(name, value.dtype, ("Time",) + axes)
-        own = {name: (kind, payload) for name, kind, payload in self._names()}
-        with netCDF4.Dataset(path, "a") as ds:
-            t = len(ds.dimensions["Time"])
-            ds.variables["xtime"][t] = np.frombuffer(
-                str(pools["diagnostics"]["xtime"]).ljust(sio.STRLEN)[:sio.STRLEN].encode("ascii"), "S1")
-            for name, var in ds.variables.items():
-                if name == "xtime":
-                    continue
-                value = (self._value(*own[name], pools, dims) if name in own
-                         else sio._file_value(name, pools, dims))
-                if var.dimensions and var.dimensions[0] == "Time":
-                    var[t] = value
-                else:
-                    var[...] = value
+        extra = []
+        for name, kind, payload in self._names():
+            value = self._value(kind, payload, pools, dims)
+            if kind == "counter":
+                extra.append((name, ("Time",), value))
+            elif kind in ("start", "end"):
+                extra.append((name, ("Time", "StrLen"), value))
+            else:
+                extra.append((name, ("Time",) + sio._netcdf_dims(sio._field(payload[2])), value))
+        sio.write_record(path, pools=pools, members=self.raw, extra=extra, attributes=attributes, config=config,
+                         first=first)
 
 
 def tss_bootstrap(host: dict, config: dict, streams: dict | None) -> dict:
