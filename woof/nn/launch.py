@@ -17,9 +17,13 @@ imported by a forecast.
                  nothing.  ``"residual"``: add the model's output to the
                  scheme's tendencies.  ``"replace"``: use the model's output
                  in place of the scheme's (the scheme still runs: its
-                 tendency is the fallback and the fixer's budget).  Either
-                 applying mode makes the run NOT WRF-identical and is
-                 refused under ``GPUWM_WRF_EXACT=1``.
+                 tendency is the fallback and the fixer's budget).
+                 ``"substitute"``: the model stands in for the scheme's
+                 CALL -- the scheme does not run (where time is saved);
+                 ``scheme = "radiation"`` only, with ``model_sw`` and/or
+                 ``model_lw`` (:mod:`woof.nn.substitute`).  Every applying
+                 mode makes the run NOT WRF-identical and is refused under
+                 ``GPUWM_WRF_EXACT=1`` and in physics mode exact.
 ``scheme``       whose tendencies: ``"pbl"``, ``"radiation"``, ``"cumulus"``
                  or ``"total"`` (every non-microphysics tendency the step
                  holds, after SPPT/SKEBS on the WRF route; before them on
@@ -48,6 +52,9 @@ imported by a forecast.
 Applying modes only (the inputs, outputs and levels are the artefact's):
 
 ``model``          the artefact directory (:mod:`woof.nn.manifest`).
+``model_sw``       ``mode = "substitute"``: the shortwave artefact.
+``model_lw``       ``mode = "substitute"``: the longwave artefact (the WRF
+                   route's one radiation call needs both).
 ``backend``        ``"auto"`` (MLX on Metal, PyTorch on CUDA), ``"torch"``,
                    ``"mlx"`` or ``"numpy"``.
 ``device``         a torch device string (default: the array's).
@@ -68,12 +75,14 @@ from pathlib import Path
 
 ENV_CONFIG = "WOOF_NN_CONFIG"
 
-MODES = ("tap", "residual", "replace")
-APPLYING = ("residual", "replace")
+MODES = ("tap", "residual", "replace", "substitute")
+APPLYING = ("residual", "replace", "substitute")
+#: The schemes ``mode = "substitute"`` can stand in for (woof.nn.substitute).
+SUBSTITUTE_SCHEMES = ("radiation",)
 SCHEMES = ("pbl", "radiation", "cumulus", "total")
 _TAP_KEYS = {"inputs", "outputs", "levels", "tap", "tap_every", "tap_columns", "tap_seed", "tap_target"}
 TAP_TARGETS = ("physics", "nudging")
-_APPLY_KEYS = {"model", "backend", "device", "out_of_range", "margin", "fixer", "limit_outputs",
+_APPLY_KEYS = {"model", "model_sw", "model_lw", "backend", "device", "out_of_range", "margin", "fixer", "limit_outputs",
                "positivity"}
 _KEYS = {"mode", "scheme"} | _TAP_KEYS | _APPLY_KEYS
 
@@ -103,6 +112,8 @@ class NNSettings:
     fixer: str = "none"
     limit_outputs: bool = True
     positivity: bool = True
+    model_sw: Path | None = None
+    model_lw: Path | None = None
 
     @property
     def applies(self) -> bool:
@@ -117,6 +128,9 @@ class NNSettings:
             from woof.nn.models import default_backend
             backend = default_backend()
         return {"mode": self.mode, "scheme": self.scheme, "backend": backend, "device": self.device,
+                **({"model_sw": None if self.model_sw is None else str(self.model_sw.name),
+                    "model_lw": None if self.model_lw is None else str(self.model_lw.name)}
+                   if self.mode == "substitute" else {}),
                 "out_of_range": self.out_of_range, "margin": float(self.margin), "fixer": self.fixer,
                 "limit_outputs": self.limit_outputs, "positivity": self.positivity}
 
@@ -136,7 +150,7 @@ def check_intended_mode(manifest, settings) -> None:
     scheme, ``residual`` for a correction trained on the nudging
     increment).  An artefact without the mark is admitted."""
     intended = (manifest.training or {}).get("intended_mode")
-    if intended in ("residual", "replace") and intended != settings.mode:
+    if intended in APPLYING and intended != settings.mode:
         raise NNConfigError(
             f"--nn model {manifest.name} was trained for mode = {intended!r} "
             f"({(manifest.training or {}).get('target')}); this run asks for mode = {settings.mode!r}")
@@ -174,6 +188,9 @@ def read_settings(path) -> NNSettings:
     scheme = table.get("scheme")
     if scheme not in SCHEMES:
         raise NNConfigError(f"--nn {path}: scheme must be one of {SCHEMES}; got {scheme!r}")
+    if mode == "substitute" and scheme not in SUBSTITUTE_SCHEMES:
+        raise NNConfigError(f"--nn {path}: mode = \"substitute\" stands in for {SUBSTITUTE_SCHEMES} only; "
+                            f"got scheme = {scheme!r}")
 
     def names(key):
         value = table.get(key)
@@ -210,8 +227,21 @@ def read_settings(path) -> NNSettings:
         from woof.nn.safety import FIXERS, OUT_OF_RANGE
 
         model = table.get("model")
-        if not isinstance(model, str) or not model:
+        if mode == "substitute":
+            if model is not None:
+                raise NNConfigError(f"--nn {path}: mode = \"substitute\" names model_sw and/or model_lw, "
+                                    "not model")
+            for key in ("model_sw", "model_lw"):
+                value = table.get(key)
+                if value is not None and (not isinstance(value, str) or not value):
+                    raise NNConfigError(f"--nn {path}: {key} must be an artefact directory path")
+                apply[key] = None if value is None else (path.parent / value).resolve()
+            if apply["model_sw"] is None and apply["model_lw"] is None:
+                raise NNConfigError(f"--nn {path}: mode = \"substitute\" needs model_sw and/or model_lw")
+        elif not isinstance(model, str) or not model:
             raise NNConfigError(f"--nn {path}: mode = {mode!r} needs model = \"<artefact directory>\"")
+        elif table.get("model_sw") is not None or table.get("model_lw") is not None:
+            raise NNConfigError(f"--nn {path}: model_sw and model_lw belong to mode = \"substitute\"")
         choices = {"backend": BACKENDS, "out_of_range": OUT_OF_RANGE, "fixer": FIXERS}
         defaults = {"backend": "auto", "out_of_range": "fallback", "fixer": "none"}
         for key, allowed in choices.items():
@@ -230,7 +260,8 @@ def read_settings(path) -> NNSettings:
         device = table.get("device")
         if device is not None and not isinstance(device, str):
             raise NNConfigError(f"--nn {path}: device must be a string such as \"cuda:0\"")
-        apply.update(model=(path.parent / model).resolve(), margin=float(margin), device=device)
+        apply.update(model=None if model is None else (path.parent / model).resolve(), margin=float(margin),
+                     device=device)
     return NNSettings(
         source=path, mode=mode, scheme=scheme, inputs=names("inputs"), outputs=names("outputs"),
         levels=positive("levels", None), tap=None if tap is None else (path.parent / tap).resolve(),
