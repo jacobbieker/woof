@@ -173,7 +173,8 @@ def _wrf(tmp_path, monkeypatch):
                   for k in ("pressure", "temperature", "dz", "qv", "qc")}
     atmosphere.update(qi=None, qs=None)
     fields = {k: rng.random((NY, NX), dtype=np.float32) * 0.5 for k in ("tsk", "albedo", "emiss", "xland")}
-    fields["cldfra"] = rng.random((NZ, NY, NX), dtype=np.float32) * 0.5
+    fields["radiation_cldfra3"] = rng.random((NZ, NY, NX), dtype=np.float32) * 0.5
+    seat._wrf_cloud = "view"   # what attach_wrf picks for icloud = 3
     return seat, state, atmosphere, fields, cos
 
 
@@ -192,6 +193,39 @@ def test_wrf_stand_in_returns_a_radiation_result_without_the_scheme(tmp_path, mo
     np.testing.assert_array_equal(result.olr, np.ones((NY, NX)))
     np.testing.assert_array_equal(result.coszen, cos.reshape(NY, NX))
     assert result.swddir is None and result.swddif is None
+    np.testing.assert_array_equal(result.cldfra, fields["radiation_cldfra3"])   # the fraction the model was fed
+
+
+def test_wrf_cloud_fraction_source_follows_icloud():
+    source = substitute.RadiationSubstitute._wrf_cloud_source
+    assert source(SimpleNamespace(icloud=3, cu_rad_feedback=False)) == "view"
+    assert source(SimpleNamespace(icloud=1, cu_rad_feedback=True)) == "view"
+    assert source(SimpleNamespace(icloud=1, cu_rad_feedback=False)) == "cal_cldfra1"
+    assert source(SimpleNamespace(icloud=0, cu_rad_feedback=False)) == "clear"
+    with pytest.raises(launch.NNConfigError, match="icloud = 2"):
+        source(SimpleNamespace(icloud=2, cu_rad_feedback=False))
+
+
+def test_a_fallback_drops_the_schemes_total_heating(tmp_path, monkeypatch):
+    from woof.core.physics import RadiationResult
+
+    seat, state, atmosphere, fields, cos = _wrf(tmp_path, monkeypatch)
+    sw, lw = _pair(tmp_path / "narrow", in_max=1e-3)   # every column out of range: the scheme runs once
+    narrow = substitute.RadiationSubstitute(_settings(sw, lw), "wrf")
+    narrow._wrf_cloud, narrow._wrf_coszen = seat._wrf_cloud, seat._wrf_coszen
+    seat = narrow
+    z = np.zeros((NZ, NY, NX), np.float32)
+    s2 = np.full((NY, NX), 7.0, np.float32)
+    calls = []
+
+    def real():
+        calls.append(1)
+        return RadiationResult(rthratenlw=z, rthratensw=z, swdown=s2, glw=s2, gsw=s2 * 0.5, olr=s2,
+                               rthraten_total=z + 1.0)
+    result = seat.wrf_radiation(real=real, atmosphere=atmosphere, fields=fields, state=state,
+                                cfg=SimpleNamespace(), geometry=SimpleNamespace())
+    assert len(calls) == 1 and result.rthraten_total is None
+    np.testing.assert_array_equal(result.swdown, s2)
 
 
 def test_wrf_seat_receipt_and_identity(tmp_path, monkeypatch):
@@ -263,6 +297,17 @@ def test_hex_attach_refuses_exact_mode_and_other_slots(tmp_path):
     native = SimpleNamespace(driver=SimpleNamespace(registry=SimpleNamespace(_callbacks={
         ("radiation_sw", "rrtmg_sw", Backend.HEX_CUDA): shortwave_slot,
         ("radiation_lw", "rrtmg_lw", Backend.HEX_CUDA): radiation_lw_slot})))
+    # A refusal on the second slot leaves the seam empty (nothing installed before every check passed).
+    half = SimpleNamespace(driver=SimpleNamespace(registry=SimpleNamespace(_callbacks={
+        ("radiation_sw", "rrtmg_sw", Backend.HEX_CUDA): shortwave_slot})))
+    with pytest.raises(NotImplementedError):
+        substitute.RadiationSubstitute(_settings(sw, lw), "hex").attach_hex(half, mode="correct", n_levels=NZ)
+    assert emulator_seam.installed() == ()
+    spectral = SimpleNamespace(driver=SimpleNamespace(registry=native.driver.registry,
+                                                      config=SimpleNamespace(spectral_output="bands")))
+    with pytest.raises(launch.NNConfigError, match="spectral"):
+        substitute.RadiationSubstitute(_settings(sw, lw), "hex").attach_hex(spectral, mode="correct",
+                                                                             n_levels=NZ)
     seat = substitute.RadiationSubstitute(_settings(sw, lw), "hex")
     seat.attach_hex(native, mode="correct", n_levels=NZ)
     assert emulator_seam.installed() == ("hex.radiation_lw", "hex.radiation_sw")
@@ -270,6 +315,22 @@ def test_hex_attach_refuses_exact_mode_and_other_slots(tmp_path):
     receipt = seat.close()
     assert receipt["route"] == "hex" and receipt["mpas_identical"] is False
     assert emulator_seam.installed() == ()
+
+
+def test_a_stand_in_serves_only_its_own_live_run():
+    class Run:
+        pass
+    run, other = Run(), Run()
+    stand_in = lambda **_: "stood in"
+    emulator_seam.install("wrf.radiation", stand_in, owner=run)
+    assert emulator_seam.get("wrf.radiation", owner=run) is stand_in
+    assert emulator_seam.get("wrf.radiation", owner=other) is None
+    # A run that dies without closing its seat leaks nothing into the next one.
+    del run
+    import gc
+    gc.collect()
+    assert emulator_seam.get("wrf.radiation") is None and emulator_seam.installed() == ()
+    emulator_seam.install("wrf.radiation", lambda **_: None, owner=other)
 
 
 def test_seam_is_empty_by_default_and_refuses_unknown_seats():

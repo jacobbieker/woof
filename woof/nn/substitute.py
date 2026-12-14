@@ -226,15 +226,16 @@ class RadiationSubstitute:
         self.seats: list[str] = []
         self.not_emulated: set[str] = set()
         self.closed = False
+        self._wrf_cloud: str | None = None
 
     # -------------------------------------------------- lifecycle (both routes)
     def identity(self) -> dict:
         return identity(self.settings, None if self.sw is None else self.sw.manifest,
                         None if self.lw is None else self.lw.manifest)
 
-    def install(self, seat: str, stand_in) -> None:
+    def install(self, seat: str, stand_in, owner=None) -> None:
         from woof.core import emulator_seam
-        emulator_seam.install(seat, stand_in)
+        emulator_seam.install(seat, stand_in, owner=owner)
         self.seats.append(seat)
 
     def receipt(self) -> dict:
@@ -291,13 +292,68 @@ class RadiationSubstitute:
                 "or rrtmg_spectral_output, which the stand-in does not produce")
         if sparse_radiation_enabled():
             raise NotImplementedError("--nn substitute of radiation with sparse radiation columns")
+        driver = getattr(state, "physics", None)
+        if driver is None:
+            raise NNConfigError("--nn substitute of radiation attaches after the physics driver is built")
+        # Products the driver reads from the radiation call that the stand-in does not make: refused here,
+        # at launch, rather than at the first radiation call.
+        needs = [label for label, wanted in (
+            ("OLR (publishes_olr) without an lwupt output", getattr(driver, "olr", None) is not None
+             and "lwupt" not in self.lw.output_names),
+            ("aerosol optical depth (aer_opt 1/2)", getattr(driver, "aodtot", None) is not None
+             or getattr(driver, "aod5503d", None) is not None),
+            ("the column land surface's spectral surface shortwave",
+             getattr(driver, "column_surface_params", None) is not None and int(cfg.ra_sw_physics) == 4),
+            ("clear-sky surface shortwave (SWDOWNC/SWDDIRC)", getattr(driver, "surface_swdownc", None) is not None),
+        ) if wanted]
+        if needs:
+            raise NNConfigError(f"--nn substitute of radiation: this configuration reads {', '.join(needs)} from "
+                                "radiation, which the stand-in does not produce")
+        self._wrf_cloud = self._wrf_cloud_source(cfg) if (
+            "cldfra" in self.sw.input_names + self.lw.input_names
+            or getattr(driver, "cldfra", None) is not None) else None
         nz = int(state.p.shape[0])
         for e in (self.sw, self.lw):
             e.check_levels(nz, "this domain")
         self.not_emulated = {n for n in ("swddir", "swddif", "swdownc", "swddirc", "olr")
                              if n not in self.sw.output_names + self.lw.output_names
                              and not (n == "olr" and "lwupt" in self.lw.output_names)}
-        self.install("wrf.radiation", self.wrf_radiation)
+        # Owned by this run's physics driver: the call site asks with its own driver.
+        self.install("wrf.radiation", self.wrf_radiation, owner=driver)
+
+    @staticmethod
+    def _wrf_cloud_source(cfg) -> str:
+        """Where the WRF route's radiation cloud fraction comes from: the
+        driver's own view (icloud = 3 or cumulus feedback), WRF's icloud = 1
+        Xu-Randall fraction (what the scheme computes itself), or none."""
+        if int(cfg.icloud) == 3 or cfg.cu_rad_feedback:
+            return "view"
+        if int(cfg.icloud) == 1:
+            return "cal_cldfra1"
+        if int(cfg.icloud) == 0:
+            return "clear"
+        raise NNConfigError(f"--nn substitute of radiation: a cloud-fraction input with icloud = {cfg.icloud} "
+                            "is not supported (icloud 0, 1 or 3)")
+
+    def _wrf_cldfra(self, atmosphere, fields, state, cfg, nz, n, xp):
+        """[nz, column] radiation cloud fraction (see :meth:`_wrf_cloud_source`)."""
+        if self._wrf_cloud == "view":
+            fraction = fields.get("radiation_cldfra3")
+            if fraction is None:
+                raise NNConfigError("--nn substitute of radiation: the radiation cloud view carries no fraction")
+            return xp.ascontiguousarray(fraction[:nz]).reshape(nz, n)
+        if self._wrf_cloud == "clear":
+            return xp.zeros((nz, n), dtype=np.float32)
+        from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags
+        from woof.core.rrtmgp import cal_cldfra1
+        fqi, fqs = legacy_cloud_fraction_flags(int(cfg.mp_physics))
+        cols = lambda a: xp.ascontiguousarray(a[:nz].reshape(nz, n).T)
+        zero = xp.zeros((n, nz), dtype=np.float32)
+        species = [zero if atmosphere.get(k) is None else cols(atmosphere[k]) for k in ("qv", "qc", "qi", "qs")]
+        fraction = cal_cldfra1(*species, cols(atmosphere["temperature"]), cols(atmosphere["pressure"]),
+                               f_qc=int(cfg.mp_physics) != 0, f_qi=fqi, f_qs=fqs, mp_physics=int(cfg.mp_physics),
+                               f_ice_phy=cols(state.f_ice_phy) if int(cfg.mp_physics) == 95 else None)
+        return xp.ascontiguousarray(fraction.T)
 
     def _wrf_coszen(self, geometry, state, cfg):
         """The interval-midpoint zenith cosine on the radiation callable's
@@ -311,10 +367,18 @@ class RadiationSubstitute:
         generation = getattr(cfg, "solar_generation", "wrf_480")
         julian, xtime, gmt = calendar_scalars(geometry.start_time, state.elapsed_seconds, generation=generation)
         minutes = np.float32(cfg.radt if cfg.radt > 0.0 else cfg.radt_minutes)
-        _ds, cosine, _ha = solar_geometry_device(julian, xtime + minutes * np.float32(0.5), gmt,
-                                                 geometry.latitude_deg, geometry.longitude_deg,
-                                                 generation=generation)
-        return cosine
+        if generation == "wrf_480":
+            _ds, cosine, _ha = solar_geometry_device(julian, xtime + minutes * np.float32(0.5), gmt,
+                                                     geometry.latitude_deg, geometry.longitude_deg)
+            return cosine
+        # The older generation's radconst + calc_coszen, as the driver's alb_sol branch evaluates it.
+        from woof.core.rrtmg_legacy import calc_coszen, radconst
+        host = lambda v: v.get() if hasattr(v, "get") and not isinstance(v, np.ndarray) else v
+        declin, _ = radconst(julian)
+        return _xp(state.p).asarray(calc_coszen(
+            julian, xtime + minutes * np.float32(0.5), gmt,
+            np.asarray(host(geometry.latitude_deg), np.float32).reshape(-1),
+            np.asarray(host(geometry.longitude_deg), np.float32).reshape(-1), declin, generation="wrf_461"))
 
     def wrf_radiation(self, *, real, atmosphere, fields, state, cfg, geometry):
         """Stand-in for one WRF-route radiation call: a RadiationResult."""
@@ -345,8 +409,8 @@ class RadiationSubstitute:
         for name in ("qv", "qc", "qi", "qs"):
             columns[name] = layer(atmosphere.get(name))
         wanted = set(self.sw.input_names) | set(self.lw.input_names)
-        if "cldfra" in wanted:
-            columns["cldfra"] = layer(fields.get("cldfra"))
+        if self._wrf_cloud is not None:
+            columns["cldfra"] = self._wrf_cldfra(atmosphere, fields, state, cfg, nz, n, xp)
         for name in ("tsk", "albedo", "emiss", "xland"):
             if name in wanted:
                 columns[name] = surface(name)
@@ -358,8 +422,10 @@ class RadiationSubstitute:
             r = held["result"]
             flat = {"rthratensw": r.rthratensw, "rthratenlw": r.rthratenlw, "swdnb": r.swdown, "lwdnb": r.glw,
                     "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif}
-            if r.gsw is not None:
-                flat["swupb"] = r.swdown - r.gsw
+            if r.gsw is None:
+                raise NNConfigError("--nn substitute of radiation: the fallback scheme returned no GSW, so its "
+                                    "surface upward shortwave is unknown; use out_of_range = \"clip\"")
+            flat["swupb"] = r.swdown - r.gsw
             return {k: (None if v is None else xp.asarray(v).reshape((nz, n) if v.ndim == 3 else (n,)))
                     for k, v in flat.items()}
 
@@ -376,18 +442,20 @@ class RadiationSubstitute:
         for name in ("swddir", "swddif"):
             if name in sw:
                 out[name] = as2(sw[name])
-        if getattr(geometry, "publishes_cldfra", False) and fields.get("cldfra") is not None:
-            out["cldfra"] = fields["cldfra"]
+        if self._wrf_cloud is not None:
+            out["cldfra"] = as3(columns["cldfra"])
         if "result" in held:
-            # A call that fell back: the scheme's own result, carrying the merged fields.
+            # A call that fell back: the scheme's own result, carrying the merged fields.  Its
+            # pre-subtraction total heating covers every column with the scheme's own rates, so it goes.
             result = held["result"]
             for name, value in out.items():
                 setattr(result, name, value)
+            result.rthraten_total = None
             return result
         return RadiationResult(**out)
 
     # -------------------------------------------------- hex route (MPAS suite)
-    def attach_hex(self, session, *, mode: str, n_levels: int) -> None:
+    def attach_hex(self, session, *, mode: str, n_levels: int, owner=None) -> None:
         from woof.hex.mpasphys.driver_v842 import Backend
 
         if str(mode) == "exact":
@@ -397,10 +465,15 @@ class RadiationSubstitute:
         registry = getattr(getattr(session, "driver", None), "registry", None)
         callbacks = getattr(registry, "_callbacks", {})
         from woof.hex.mpasphys import rrtmg_lw_v842, rrtmg_sw_v842
+        spectral = getattr(getattr(getattr(session, "driver", None), "config", None), "spectral_output", "none")
+        if spectral not in (None, "none"):
+            raise NNConfigError(f"--nn substitute of radiation: spectral radiation output ({spectral!r}) is not "
+                                "produced by the stand-in")
         plan = (("sw", self.sw, ("radiation_sw", "rrtmg_sw"), rrtmg_sw_v842.shortwave_slot, "hex.radiation_sw",
                  self.hex_sw, rrtmg_sw_v842.SCALAR_OUTPUTS),
                 ("lw", self.lw, ("radiation_lw", "rrtmg_lw"), rrtmg_lw_v842.radiation_lw_slot, "hex.radiation_lw",
                  self.hex_lw, rrtmg_lw_v842.FLUX_FIELDS))
+        chosen = []
         for side, emulator, (slot, scheme), native, seat, stand_in, written in plan:
             if emulator is None:
                 continue
@@ -412,9 +485,16 @@ class RadiationSubstitute:
                     f"({slot}/{scheme} hex-cuda); this run's {slot} is "
                     f"{getattr(registered, '__module__', None)}.{getattr(registered, '__name__', registered)}"
                     " (RRFS suites and native-CPU radiation are not yet supported)")
-            derived = {"gsw", "coszr", "glw", "olr"}
-            self.not_emulated |= {n for n in written if n not in emulator.output_names and n not in derived}
-            self.install(seat, stand_in)
+            outs = emulator.output_names
+            derived = {"gsw", "coszr", "glw"}
+            derived |= {"olr"} if "lwupt" in outs else set()
+            derived |= {"swcf"} if {"swdnbc", "swupbc"} <= set(outs) else set()
+            derived |= {"lwcf"} if {"lwuptc", "lwupt"} <= set(outs) else set()
+            self.not_emulated |= {n for n in written if n not in outs and n not in derived}
+            chosen.append((seat, stand_in))
+        # Every check passed before any seat is installed: a refused attach leaves the seam empty.
+        for seat, stand_in in chosen:
+            self.install(seat, stand_in, owner=owner)
 
     @staticmethod
     def _hex_coszen(xp, lat_cell, lon_cell, options):
@@ -506,7 +586,7 @@ def attach_wrf(state, cfg, settings: NNSettings) -> RadiationSubstitute:
 
 def attach_hex(coupling, *, config, settings: NNSettings, n_levels: int) -> RadiationSubstitute:
     seat = RadiationSubstitute(settings, "hex")
-    seat.attach_hex(coupling.session, mode=getattr(config, "mode", "exact"), n_levels=n_levels)
+    seat.attach_hex(coupling.session, mode=getattr(config, "mode", "exact"), n_levels=n_levels, owner=coupling)
     coupling.nn_seat = seat
     coupling.dycore.nn_seat = seat
     return seat

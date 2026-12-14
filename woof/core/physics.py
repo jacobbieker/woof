@@ -3505,7 +3505,7 @@ class PhysicsDriver:
         # from its neighbours (woof.core.radiation_columns); else as called.
         from woof.core.sparse_radiation import get_controller, sparse_radiation_enabled
         from woof.core import emulator_seam
-        stand_in = emulator_seam.get("wrf.radiation")
+        stand_in = emulator_seam.get("wrf.radiation", owner=self)
         if stand_in is not None:
             # --nn mode = "substitute" (woof.nn.substitute): the column model stands in for this call; the
             # scheme runs only when the stand-in's fallback asks for it.  Empty on every default run.

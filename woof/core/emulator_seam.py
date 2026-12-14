@@ -22,24 +22,49 @@ Seat names, one per call site:
 
 from __future__ import annotations
 
+import weakref
 from typing import Any, Callable
 
 SEATS = ("wrf.radiation", "hex.radiation_sw", "hex.radiation_lw")
 
-_ACTIVE: dict[str, Callable[..., Any]] = {}
+#: seat -> (stand-in, weak reference to the run object it serves, or None).
+_ACTIVE: dict[str, tuple[Callable[..., Any], Any]] = {}
 
 
-def get(seat: str) -> Callable[..., Any] | None:
-    """The stand-in installed at ``seat``, or None (the default)."""
-    return _ACTIVE.get(seat)
+def _live(seat: str, owner: Any = None) -> Callable[..., Any] | None:
+    entry = _ACTIVE.get(seat)
+    if entry is None:
+        return None
+    stand_in, ref = entry
+    if ref is not None:
+        held = ref()
+        if held is None:
+            # The run it served is gone (it raised before closing its seat): never serve another run.
+            _ACTIVE.pop(seat, None)
+            return None
+        if owner is not None and held is not owner:
+            return None
+    return stand_in
 
 
-def install(seat: str, stand_in: Callable[..., Any]) -> None:
+def get(seat: str, owner: Any = None) -> Callable[..., Any] | None:
+    """The stand-in installed at ``seat``, or None (the default).
+
+    A stand-in installed for a run object (``install(..., owner=)``) serves
+    only while that object lives, and, when the call site names its own run
+    object (``owner``), only that object: a run that raised before closing
+    its seat cannot leak its stand-in into the next forecast in the process.
+    """
+    return _live(seat, owner) if _ACTIVE else None
+
+
+def install(seat: str, stand_in: Callable[..., Any], owner: Any = None) -> None:
     if seat not in SEATS:
         raise ValueError(f"unknown substitution seat {seat!r}; known: {SEATS}")
-    if seat in _ACTIVE and _ACTIVE[seat] is not stand_in:
+    current = _live(seat)
+    if current is not None and current is not stand_in:
         raise RuntimeError(f"substitution seat {seat!r} already holds a stand-in; one forecast per process")
-    _ACTIVE[seat] = stand_in
+    _ACTIVE[seat] = (stand_in, None if owner is None else weakref.ref(owner))
 
 
 def remove(seat: str) -> None:
@@ -47,4 +72,4 @@ def remove(seat: str) -> None:
 
 
 def installed() -> tuple[str, ...]:
-    return tuple(sorted(_ACTIVE))
+    return tuple(sorted(seat for seat in list(_ACTIVE) if _live(seat) is not None))
