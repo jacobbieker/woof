@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 42287,
+   "collected_total": 42288,
    "files": {
     "tests/test_runplan.py": 169,
     "tests/test_nest_spawn_soil.py": 21,
@@ -2233,7 +2233,7 @@
     "tests/test_native_source_profiles.py": 11,
     "tests/test_aerosol_analysis_input.py": 9,
     "tests/test_initial_source.py": 78,
-    "tests/test_ensemble_recipe_door.py": 153,
+    "tests/test_ensemble_recipe_door.py": 154,
     "tests/test_ensemble_batch_kernel.py": 156,
     "tests/test_ensemble_batch_advection_family_gpu.py": 4,
     "tests/test_ensemble_batch_layout_trials_gpu.py": 4,

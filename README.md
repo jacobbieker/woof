@@ -3103,6 +3103,16 @@ Notes on the 1.1.7 sync:
   N_max, N_used, the rule and every check
   ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
 
+- **Coarser ensemble members with a full-resolution control (opt-in).**
+  `[ensemble] member_dx_factor = k` runs member 0 on the configured grid
+  and the other members on one shared, once-prepared root grid with dx
+  times k (same footprint, time step times k). Single-domain recipe
+  ensembles only. Coarse members are diagnosed on their own grid. They are
+  then interpolated bilinearly, on the GPU, onto the control grid for every
+  ensemble product and the member diagnostics. `ensemble-run.json` records
+  the factor, both grids and the regrid method
+  ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
+
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)

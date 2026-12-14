@@ -120,3 +120,26 @@ A wave starts only after the previous wave has finished and been checked. The ru
 Refused: rosters whose members are not exchangeable seeded draws (the `wofs`, `time-lagged`, `multi-model` and `member-roster` recipes, listed sources or trajectories, family weights or lineage records), every-step cyclone swaths, NextGen products, native member packs, posted source executions, and continuation from a restart roster.
 
 Stopping rules bias verification if the rule watches the verified variable. Fix the rule before the run, and compare runs with different N using fair scores.
+
+## Coarser members with a full-resolution control (opt-in)
+
+`[ensemble] member_dx_factor = k` (an integer from 2 to 8) runs the roster's first member, the control, on the configured grid. Every other member runs on one coarser root grid with the same projection, centre and footprint. Without the key nothing changes.
+
+```toml
+[ensemble]
+members = 8
+recipe = "surface-state"
+base_seed = 73
+member_dx_factor = 2
+```
+
+- Each coarse member's grid has `dx` (and `dy`) times k. It has `nx' = ceil((nx - 1) / k) + 1` mass points, and `ny'` likewise, so its mass points span at least the control's. Its root time step (`time_step` and its fraction) is also multiplied by k. With the adaptive clock, the time step then follows the member's own Courant number. Other settings, including `radt` and the physics, are kept.
+- The recipe door writes each coarse member's configuration and renders its WPS namelist from it. Coarse members of one source trajectory bind the same preparation key, so the coarse grid is prepared once and every coarse member uses it. For a surface-state roster, the run therefore has two preparations: the control's and the coarse grid's.
+- Products use the control grid. Each coarse member is first diagnosed on its own grid: rain counters and accumulations, QPF windows, visibility, 10 m wind speed and reflectivity composites. Its diagnosed surface planes are then interpolated bilinearly onto the control grid. Only then do they join the control's product spool and the retained member diagnostics (`retain_member_diagnostics`).
+  - Bilinear interpolation suits this direction. Every coarse cell is larger than a control cell, so the interpolation only up-samples and cannot alias. A conservative remap would put one coarse value into every control cell it covers, which adds blockiness and no information.
+  - The interpolation is separable, because both grids share one projection plane with parallel axes; the session checks this. It runs as row and column gathers plus linear blends in the run's array module, so the planes stay on the GPU on CUDA and on Metal.
+  - A missing value (NaN) spreads only to the control points it carries weight for.
+- `ensemble-run.json` records `coarse_members`: the factor, the control member, the coarse members, both grids (nx, ny, dx, time step), the regrid method and the regrid's geometry checks. The request receipt carries `member_dx_factor`.
+- Refused: a configuration with more than one `[[domain]]` (nest placement is tied to its parent grid), the `wofs` recipe, an ensemble with no recipe, NextGen products, native member packs and posted source executions. Coarse runs use ordinary member runs. The automatic first-member native route and the prepared component route are not used.
+
+Coarser members are less skilful at convective scales than the control. Probabilities mix two resolutions, so they need calibration before they are read as calibrated forecasts. Keep k small enough that the members stay convection-permitting (for 3 km, k = 2 gives 6 km members).
