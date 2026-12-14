@@ -736,6 +736,33 @@ def test_surface_recipe_shares_one_unchanged_preparation_for_all_seeded_members(
         request=stages.session.request) is shared
 
 
+def test_member_dx_factor_prepares_one_coarse_grid_shared_by_every_coarse_member(
+        tmp_path, door, stages):
+    config = _case(tmp_path, table=(
+        '\n[ensemble]\nmembers=4\nrecipe="surface-state"\nmember_dx_factor=2\n'
+        '[ensemble.perturbation]\nkind="surface-state"\n'
+        'soil_moisture_scale=[0.8,1.2]\nsst_offset_k=[-1.0,1.0]\n'))
+    base = tomllib.loads(config.read_text(encoding="utf-8"))["domain"][0]
+    result = door("ensemble", config, "--outdir", tmp_path / "out", "--products", "none")
+    assert result.code == 0, result.text
+    _run, receipt = _receipt(tmp_path / "out")
+    # The control and ONE coarse preparation; members 2 and 3 reuse member 1's.
+    assert [row["member"] for row in _prepared_in_roster_order(stages)] == [0, 1]
+    assert [row.get("preparation_reused_from_member") for row in receipt["members"]] == [None, None, 1, 1]
+    assert receipt["request"]["member_dx_factor"] == 2
+    control, coarse = (tomllib.loads(Path(receipt["members"][member]["experiment_config"]).read_text(
+        encoding="utf-8"))["domain"][0] for member in (0, 1))
+    assert {key: control[key] for key in ("nx", "ny", "dx", "time_step")} == {
+        key: base[key] for key in ("nx", "ny", "dx", "time_step")}
+    assert coarse["dx"] == 2 * base["dx"] and coarse["time_step"] == 2 * base["time_step"]
+    assert coarse["nx"] == -(-(base["nx"] - 1) // 2) + 1 and coarse["ny"] == -(-(base["ny"] - 1) // 2) + 1
+    wps = Path(receipt["members"][1]["wps_namelist"]).read_text(encoding="utf-8")
+    import re
+    wps_value = lambda name: float(re.search(rf"\b{name}\s*=\s*([0-9.]+)", wps).group(1))
+    assert (wps_value("e_we"), wps_value("e_sn"), wps_value("dx")) == (
+        coarse["nx"] + 1, coarse["ny"] + 1, coarse["dx"])
+
+
 @pytest.mark.parametrize("command", ["go", "ensemble", "run"])
 def test_surface_recipe_post_preparation_binds_inputs_before_real_session_construction(
         command, tmp_path, door, stages, monkeypatch):

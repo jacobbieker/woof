@@ -508,6 +508,22 @@ class PreparedEnsembleSession:
                 getattr(self.collector, "adopt_member_prefix", None))):
             raise ValueError("[ensemble.adaptive] needs the ensemble diagnostic collector, which can "
                              "publish the completed prefix of the roster (NextGen products cannot)")
+        coarse = None
+        if self.request.member_dx_factor is not None:
+            # Opt-in only: woof.ensemble.coarse_members. Coarse members are
+            # diagnosed on their own grid and regridded onto the control's
+            # before they reach the product spools and the member archive.
+            from woof.ensemble.batch_product_output import HeadlineDiagnosticCollector
+            if any(nextgen) or not isinstance(self.collector, HeadlineDiagnosticCollector):
+                raise ValueError("member_dx_factor needs the ensemble diagnostic collector, which regrids "
+                                 "coarse members onto the control grid (NextGen and custom collectors cannot)")
+            if self.source_execution is not None or self.native_executor is not None:
+                raise ValueError("member_dx_factor needs ordinary member runs; posted source executions "
+                                 "and native member packs run every member on one grid")
+            from woof.ensemble.coarse_members import session_regrids
+            regrids, coarse = session_regrids(self.request.member_dx_factor, self.member_order,
+                                              member_inputs_by_id, array_module=self.collector.xp)
+            self.collector.member_regrids = regrids
         if resumed is not None:
             restore = getattr(self.collector, "restore_resume", None)
             if not callable(restore):
@@ -700,7 +716,8 @@ class PreparedEnsembleSession:
             packing, adaptive_checkpoints = pack_member_waves(adaptive.sizes, tuple(cards), model, **packing_options)
         component_plans, component_rows = {}, []
         component_candidate = (not checkpoint_members and self.request.members > 1 and self.native_executor is None and
-            original_source and not has_radar and ordinary_cuda_available and concurrent_ordinary)
+            original_source and not has_radar and ordinary_cuda_available and concurrent_ordinary
+            and coarse is None)
         if component_candidate:
             from woof.ensemble.production_component_route import source_component_route_reason
             accepts_handoff = ("schedule_dispatch" in parameters or any(
@@ -778,6 +795,8 @@ class PreparedEnsembleSession:
             manifest["warnings"] = warnings
         if adaptive is not None:
             manifest["adaptive_members"] = adaptive.receipt()
+        if coarse is not None:
+            manifest["coarse_members"] = coarse
         if self._initial_receipts or self.request.perturbation is not None and is_initial_perturbation(self.request.perturbation):
             manifest["initial_perturbations"] = []
         provenance_directories = set()
@@ -896,7 +915,7 @@ class PreparedEnsembleSession:
                 and self.cards is None and self.memory_model is None
                 and not component_plans
                 and not (original_reasons and ordinary_cuda_available)
-                and adaptive is None):
+                and adaptive is None and coarse is None):
             from woof.ensemble.prepared_execution import make_automatic_prepared_executor
             automatic = make_automatic_prepared_executor(admitted_runner, request=resolved_request,
                 collector=self.collector, output_directory=out, member_roster=self.member_roster,

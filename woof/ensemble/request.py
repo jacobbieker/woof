@@ -33,6 +33,8 @@ class EnsembleRequest:
     comparison: dict | str | None = None
     #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
     adaptive: dict | None = None
+    #: Opt-in coarser members (woof.ensemble.coarse_members); None runs every member on the configured grid.
+    member_dx_factor: int | None = None
 
     def __post_init__(self):
         if self.hydro is not None:
@@ -193,6 +195,10 @@ class EnsembleRequest:
             from woof.ensemble import adaptive
             object.__setattr__(self, "adaptive", adaptive.validate(self.adaptive, members=members))
             adaptive.refuse_request(self)
+        if self.member_dx_factor is not None:
+            from woof.ensemble.coarse_members import validate as validate_factor
+            object.__setattr__(self, "member_dx_factor", validate_factor(
+                self.member_dx_factor, members=members, recipe=self.recipe))
 
     @classmethod
     def from_mapping(cls, value):
@@ -265,4 +271,5 @@ class EnsembleRequest:
                 **({"provenance": list(self.provenance)} if self.provenance else {}),
                 **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {}),
                 **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
-                    for key, value in self.adaptive.items()}})}
+                    for key, value in self.adaptive.items()}}),
+                **({} if self.member_dx_factor is None else {"member_dx_factor": self.member_dx_factor})}

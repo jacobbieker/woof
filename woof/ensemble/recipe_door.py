@@ -656,6 +656,20 @@ def _names_folder(experiment, directory) -> bool:
     return any(str(path) in text for path in {directory, directory.resolve()})
 
 
+def coarse_member_factor(raw, recipe, member):
+    """``[ensemble] member_dx_factor`` for a coarse member, else None.
+
+    The roster's first member is the full-resolution control
+    (:mod:`woof.ensemble.coarse_members`); absent the key every member keeps
+    the configured grid.
+    """
+    table = raw.get("ensemble")
+    factor = table.get("member_dx_factor") if isinstance(table, dict) else None
+    if factor is None or member.index == recipe.members[0].index:
+        return None
+    return int(factor)
+
+
 def member_configuration(raw, config, wps, recipe, member, directory, *, original=None,
                          loaded=None):
     """Write the config and WPS namelist that prepare one member's trajectory.
@@ -714,6 +728,13 @@ def member_configuration(raw, config, wps, recipe, member, directory, *, origina
     if recipe.member_variants:
         from woof.ensemble.member_variants import variant_configuration
         changed = variant_configuration(changed, recipe.member_variants[member.index])
+    coarse = coarse_member_factor(raw, recipe, member)
+    if coarse is not None:
+        from woof.ensemble.coarse_members import coarse_configuration
+        try:
+            changed = coarse_configuration(changed, coarse)
+        except ValueError as error:
+            raise RecipeRefusal(str(error)) from error
     changed["fetch"] = member_fetch(raw, original, recipe, member)
     from woof.ensemble.wofs_recipe import per_member_route, selection_owner
     from woof.source_adapters import get_source_adapter
@@ -773,7 +794,7 @@ def member_configuration(raw, config, wps, recipe, member, directory, *, origina
     if selected.get("configuration"):
         from woof.companion_domains import configuration_wps_namelist
         namelist = configuration_wps_namelist(target, experiment, raw=changed, into=directory)
-    elif trajectory.source == recipe.base.source:
+    elif trajectory.source == recipe.base.source and coarse is None:
         namelist.write_bytes(Path(wps).read_bytes())
     else:
         from woof.companion_domains import candidate_wps_text

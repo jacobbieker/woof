@@ -55,7 +55,8 @@ TABLE_KEYS = ("members, keep_member_files, sounding_points, thresholds, comparis
               "member_variants (named member-roster land/surface arms), or "
               "perturbation (kind = 'surface-state', soil_moisture_scale, sst_offset_k), "
               "with optional max_ordinary_members_per_device concurrency cap and an optional "
-              "adaptive table (an adaptive member count)")
+              "adaptive table (an adaptive member count) and an optional member_dx_factor "
+              "(coarser members with a full-resolution control)")
 
 
 #: rand_perturb is the one selector whose loss changes no forecast field:

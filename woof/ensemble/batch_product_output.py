@@ -1113,6 +1113,8 @@ class HeadlineDiagnosticCollector:
         #: (:class:`woof.live_columns.MemberColumns`); armed on the first member frame, off with WOOF_COLUMNS=off.
         self.member_columns = None
         self._columns_end_time = columns_end_time
+        #: Opt-in member_dx_factor (woof.ensemble.coarse_members): member id -> regrid onto the control grid.
+        self.member_regrids = {}
 
     def _member_column_frame(self, *, state, streamed, fields, metadata, valid_time, domain, member_id):
         """Queue this member frame for its column store when it is due. Never raises into the member."""
@@ -1656,12 +1658,18 @@ class HeadlineDiagnosticCollector:
         domain = f"d{index(grid_id):02d}" + (f"-episode-{index(episode):03d}" if episode else "")
         valid = valid_time.strftime("%Y-%m-%d_%H:%M:%S") if hasattr(valid_time, "strftime") else str(valid_time)
         geometry = hashlib.sha256(latitude.tobytes() + longitude.tobytes()).hexdigest()
-        key = (domain, geometry)
-        if any(old_domain == domain and old_geometry != geometry for old_domain, old_geometry in self.spools):
+        # A coarse member (member_dx_factor) keeps its own grid for its rain
+        # counters and diagnostics and joins the control grid's spool.
+        regrid = self.member_regrids.get(index(member_id)) if self.member_regrids else None
+        spool_latitude, spool_longitude, spool_geometry = ((latitude, longitude, geometry) if regrid is None else
+            (regrid.target_latitude, regrid.target_longitude, hashlib.sha256(
+                regrid.target_latitude.tobytes() + regrid.target_longitude.tobytes()).hexdigest()))
+        key = (domain, spool_geometry)
+        if any(old_domain == domain and old_geometry != spool_geometry for old_domain, old_geometry in self.spools):
             # Each moving footprint has its own native coordinate truth. It
             # cannot be painted on the earlier frame's static mesh.
-            domain += "-grid-" + geometry[:12]
-            key = (domain, geometry)
+            domain += "-grid-" + spool_geometry[:12]
+            key = (domain, spool_geometry)
         rain_key = self._placement_key(index(grid_id), index(episode), index(member_id), geometry, advance=True)
         tick = self._tick(valid_time)
         if (rain_key, tick) in self._resume_output_ticks:
@@ -1670,7 +1678,7 @@ class HeadlineDiagnosticCollector:
             valid_time=valid_time, domain=domain, member_id=member_id)
         if key not in self.spools:
             self.spools[key] = NativeDiagnosticSpool(self.root, members=self.members,
-                requests=self.requests, latitude=latitude, longitude=longitude,
+                requests=self.requests, latitude=spool_latitude, longitude=spool_longitude,
                 renderer=self.renderer, domain=domain, keep_member_files=self.keep_member_files,
                 member_order=self.member_order, member_metadata=self.member_metadata,
                 export_coordinates=self.defer_replay,
@@ -1776,8 +1784,10 @@ class HeadlineDiagnosticCollector:
             archive_fields = {name: resident[name] for name in ("T2", "U10", "V10") if name in resident}
             if "rain_total" in diagnosed:
                 archive_fields["RAIN_TOTAL"] = diagnosed["rain_total"]
+            if regrid is not None:
+                archive_fields = {name: regrid(value) for name, value in archive_fields.items()}
             self.member_archive.submit(archive_fields, member_id=member_id, valid_time=valid_time,
-                grid_id=grid_id, episode=episode, latitude=latitude, longitude=longitude, array_module=xp)
+                grid_id=grid_id, episode=episode, latitude=spool_latitude, longitude=spool_longitude, array_module=xp)
         if "REFD_MAX" in resident:
             diagnosed["refl"] = resident["REFD_MAX"]
         elif "REFL_10CM" in fields:
@@ -1802,6 +1812,9 @@ class HeadlineDiagnosticCollector:
         for suffix in ("01", "02", "03"):
             if "UP_HELI_MAX" + suffix in resident:
                 diagnosed["uh" + suffix] = resident["UP_HELI_MAX" + suffix]
+        if regrid is not None:
+            diagnosed = {name: regrid(value) for name, value in diagnosed.items()}
+            latitude = spool_latitude
         for name, conditions in self.events.items():
             required = {condition.field for condition in conditions}
             if required <= set(diagnosed):
@@ -1829,7 +1842,7 @@ class HeadlineDiagnosticCollector:
         for event in self._events.values():
             event.fields = {}
         cohort = self.cohorts.setdefault((index(grid_id), index(episode), valid), {})
-        entry = cohort.setdefault(geometry, {"members": set(), "spool": spool})
+        entry = cohort.setdefault(spool_geometry, {"members": set(), "spool": spool})
         entry["members"].add(index(member_id))
         if complete and not self.defer_replay:
             self._schedule_product(spool, valid, device=device)
