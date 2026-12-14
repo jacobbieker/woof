@@ -2940,6 +2940,15 @@ Notes on the 1.1.7 sync:
   without MPS each ran 2.2-9.1x slower, so packing gains only start-up
   overlap there. MPS options compete on their measured makespan like the
   others ([docs/public/HARDWARE.md](docs/public/HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
+- **Branched surface-state ensembles (opt-in).** `[ensemble]
+  branch_at_hours = h` runs member 0, the control, unperturbed from the
+  start. The other members restore its checkpoint at hour h, apply their
+  seeded surface perturbation there and run to the end, so they cost
+  (T-h)/T of a full member. Before h there is no spread, and ensemble
+  statistics for those hours are suppressed. After h the ensemble is
+  under-dispersive while the perturbations grow. Single-domain,
+  shared-source surface-state ensembles only
+  ([docs/ensemble-prepared-execution.md](docs/ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 - **Continuous integration and releases:** GitHub Actions on Linux and
   macOS, with a self-hosted CUDA job. Hosted runners skip a few heavyweight
   tests by name, and main's full run is periodic. Every merge to `main`
