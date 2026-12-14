@@ -397,11 +397,27 @@ def _vertical(row: Mapping[str, Any], *, regional: bool, boundary_met: Path) -> 
     return result
 
 
+#: The producer's init findings, applied in correct mode only (woof.hex.mpasphys.driver_v842.CORRECTIONS_V842).
+INIT_FINDINGS: tuple[str, ...] = ("IN7",)
+
+
+def init_physics_mode(mode: str | None) -> str:
+    """The init's ``physics_mode``: the run's, else the default of every shipped entry point (correct)."""
+    from ...correct_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
+    mode = mode or DEFAULT_PHYSICS_MODE
+    if mode not in PHYSICS_MODES:
+        raise RrfsInitError(f"--physics-mode takes {' or '.join(PHYSICS_MODES)}, not {mode!r}")
+    return mode
+
+
 def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: str, nfglevels: int,
                nfgsoillevels: int, artifact: Path, out: Path, levels_file: Path, aerosols: Path,
                regional: bool = False, sfc_met: Path | None = None, seaice_met: Path | None = None,
-               version: str = "") -> list[dict[str, Any]]:
-    """``prepare`` then ``case7``, exactly as the fork's hrrrv5 init_atmosphere namelist sets them."""
+               version: str = "", physics_mode: str | None = None) -> list[dict[str, Any]]:
+    """``prepare`` then ``case7``, exactly as the fork's hrrrv5 init_atmosphere namelist sets them.
+
+    ``physics_mode`` (default correct, woof.hex.correct_mode): correct applies the producer's init findings
+    (:data:`INIT_FINDINGS`); exact runs the fork's case 7 word for word."""
 
     decl = declarations(row, start_time, "prepare")
     prepare = {"stage": "prepare", "config": {
@@ -427,7 +443,7 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
         "coef_3rd_order": c["coef_3rd_order"], "virtual_factor": c["virtual_factor"],
         "deep_moisture": c["deep_moisture"], "landuse_table": c["landuse_table"],
         "frac_seaice": c["frac_seaice"], "tsk_seaice_threshold": c["tsk_seaice_threshold"],
-        "oned_underflow": c["oned_underflow"],
+        "oned_underflow": c["oned_underflow"], "physics_mode": init_physics_mode(physics_mode),
         "provenance": f"woof hex init, RRFS producer {row['source_pin'][:8]}",
         "lineage": {**row["lineage"], "version": version or "unknown",
                     "git_version": f"gpuwm-hex-{version}" if version else "woof hex"}}}
@@ -467,7 +483,7 @@ def case9_jobs(row: Mapping[str, Any], *, init: Path, start_time: str, intervals
 
 def init_on_template(*, suite: str, template: Path, met: Path, out: Path, start_time: str,
                      nfglevels: int, nfgsoillevels: int,
-                     condensate_balance: bool | None = None) -> dict[str, Any]:
+                     condensate_balance: bool | None = None, physics_mode: str | None = None) -> dict[str, Any]:
     """Case 7 on a cut of an existing producer init, retaining its vertical grid cell for cell.
 
     Preparing the cut again smooths its terrain with different neighbours and changes its vertical grid.
@@ -497,7 +513,7 @@ def init_on_template(*, suite: str, template: Path, met: Path, out: Path, start_
     jobs = case7_jobs(row, static=template, met=case7_met, start_time=start_time,
                      nfglevels=nfglevels, nfgsoillevels=soil_levels, artifact=template,
                      out=out, levels_file=out.parent / "unused-levels.txt", aerosols=aerosols,
-                     regional=True)[1:]
+                     regional=True, physics_mode=physics_mode)[1:]
     stages = run_jobs(worker, jobs, out.parent / "template-init-logs")
     shutil.rmtree(out.parent / "template-init-soil", ignore_errors=True)
     _refuse_cold_land_soil(out, row, soil_levels)
@@ -854,7 +870,8 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
                        nfglevels=arguments.nfglevels, nfgsoillevels=soil_levels,
                        artifact=work / "artifact.nc", out=out, levels_file=levels, aerosols=aerosols,
                        regional=regional, sfc_met=getattr(arguments, "sfc_met", None),
-                       seaice_met=getattr(arguments, "seaice_met", None), version=__version__)
+                       seaice_met=getattr(arguments, "seaice_met", None), version=__version__,
+                       physics_mode=getattr(arguments, "physics_mode", None))
     receipts = run_jobs(worker, jobs, work / "logs")
     # The re-layered copy is rebuilt from the source's intermediate on every run.
     shutil.rmtree(work / "first-guess-soil", ignore_errors=True)
@@ -895,6 +912,8 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
         "tool": "woof hex init",
         "door_version": __version__,
         "physics_suite": arguments.physics_suite,
+        "physics_mode": (mode := init_physics_mode(getattr(arguments, "physics_mode", None))),
+        "corrections": list(INIT_FINDINGS) if mode == "correct" else [],
         "producer": {"key": key, "source_pin": row["source_pin"], "worker": str(worker),
                      "worker_sha256": _sha256(worker), "abi": row["worker"]["abi"]},
         "recipe": {name: row[name] for name in ("soil", "vertical", "case7", "aerosols", "hydrometeors", "lbc")},
