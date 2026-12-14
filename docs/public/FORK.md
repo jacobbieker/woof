@@ -147,7 +147,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
   box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT` (and `--area` on
-  `build-wis2`/`build-mtg`) takes the any-area recipe
+  `build-wis2`/`build-mtg`/`build-geo-wv`) takes the any-area recipe
   `4dvar_area_ifs_2026-12-13.yaml` (`region: area`; the southern-Africa
   recipe but for its region), and `woof rda coverage --area ...` reports
   which engine, backgrounds, geostationary imagers and lightning sensors
@@ -173,7 +173,13 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   10 km, 5-minute flash extent density, `build-mtg fci-wv` writes FCI's
   clear-sky 6.3/7.3 um brightness temperatures, and `build-mtg fit-wv`
   fits the proxy's coefficient and layers against a background (no CRTM
-  inside RDA). Their conventional observations come from the WIS2 archive
+  inside RDA). Anywhere else `woof rda build-geo-wv --area ...` writes the
+  same file from the geostationary imager nearest nadir that has scans:
+  GOES-East or GOES-West ABI, Himawari AHI, GK-2A AMI, MTG FCI or SEVIRI
+  (`--satellite` picks one; each family's satellite follows the date). An
+  imager with no scan in the window gives way to the next, and when none
+  has one the builder refuses, naming each imager and why. The term reads
+  this file when there is no FCI file. Their conventional observations come from the WIS2 archive
   (`woof rda build-wis2`, `bkr/obs/wis2.icechunk` through
   `woof.obs.wis2`'s QC): SYNOP, METAR, ship, buoy and scatterometer winds
   as surface stations, TEMP, PILOT and profiler levels as soundings, and
@@ -2568,7 +2574,10 @@ geometry. The same door reads Himawari-8/9 AHI (`--satellite himawari9`)
 from NOAA/STAR's sectorized CMI stores, which hold brightness temperature
 and reflectance with no quality flag, and Meteosat SEVIRI (`--satellite msg`,
 `rss` or `odegree`) and MTG FCI (`--satellite fci`) from Satpy-calibrated
-stores. GK-2A is refused: CRTM v2.4 has no AMI coefficients. FCI's
+stores. GK-2A AMI's level-1B infrared channels are read with KMA's own
+calibration (`woof.obs.geo_icechunk.read_gk2a_scene`) for WOOF-RDA's
+water-vapour term, but the radiance operator refuses them: CRTM v2.4 has
+no AMI coefficients. FCI's
 (MTG-I1, infrared) come from CRTM v3's package with the opt-in
 `python -m woof.rtm.crtm_build --add-fci`, which converts them to the
 v2.4.1 binary layout. 3D-Var then assimilates FCI's 6.3 and 7.3 µm
