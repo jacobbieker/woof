@@ -238,9 +238,11 @@ def run_launches_apart(module, arrays) -> None:
     for launch in module.pending_launches(list(arrays)):
         key, inputs = module.launch_inputs(launch)
         if module.any_unscheduled(inputs):
-            module.time_current_buffer("mlx<" + key)
+            spent = module.time_current_buffer("mlx<" + key)
             evaluate(*inputs)
             sync()
+            if spent:
+                module.time_finished_buffer("mlx<" + key, spent)
         evaluate(launch)
         sync()
 
@@ -292,10 +294,13 @@ def _wrap(module, mx, isolated: bool) -> None:
                 run_launches_apart(module, found)
             if isolated:
                 sync()
-            module.time_current_buffer("mlx@" + call_site())
+            key = "mlx@" + call_site()
+            spent = module.time_current_buffer(key)
             result = fn(*args, **kwargs)
             if isolated:
                 sync()
+                if spent:
+                    module.time_finished_buffer(key, spent)
             return result
         call.__name__, call.__doc__ = fn.__name__, fn.__doc__
         return call
