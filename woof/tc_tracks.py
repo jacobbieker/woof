@@ -722,7 +722,7 @@ def register_cli(subparsers):
     p=subparsers.add_parser('tc-tracks',help='Track tropical cyclones in completed member output',
         description='Track tropical cyclones in completed member output.',
         epilog=('Backends and what they run: wuduan (default) and vitart run the Earth2Studio GPU trackers '
-                'in an Earth2Studio interpreter (earth2studio==0.19.0 with the [cyclone] extra); '
+                'in an Earth2Studio interpreter (earth2studio==1.0.0 with the [cyclone] extra); '
                 'tempestextremes runs the TempestExtremes executables DetectNodes and StitchNodes. '
                 'The interpreter is WOOF_EARTH2_PYTHON when set, else the managed environment; the '
                 'tools are WOOF_DETECTNODES/WOOF_STITCHNODES, else PATH, else the managed environment. '

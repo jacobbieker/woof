@@ -2,8 +2,8 @@
 
 The example scripts use `woof earth2`; set `WOOF_BIN=woof` for the engine spelling.
 
-These runs used Earth2Studio 0.19.0. For a separate environment, set
-`WOOF_EARTH2_PYTHON` to that environment's Python executable.
+The managed environment pins Earth2Studio 1.0.0; the measurements below were taken under 0.19.0. For a separate
+environment, set `WOOF_EARTH2_PYTHON` to that environment's Python executable.
 
 FCN3 inference needs 17 GiB of free GPU memory, a 24 GB card or larger (measured peak 16,552 MiB; smaller cards refuse before any download).
 

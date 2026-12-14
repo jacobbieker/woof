@@ -12,6 +12,13 @@ file names no model.
 REQUEST: {"model_class", "ic_class", "init", "steps", "output",
           "area": [south, west, north, east] (west/east in 0..360) or null}
 Prints one JSON line: load and run seconds, peak GPU memory, output path.
+
+Written against the Earth2Studio 1.x interfaces (DataArray fields and
+coordinate signatures, explicit model state, ``set_rng``). The NetCDF frames
+keep the layout the packaged profiles read (the 0.19 writer's encoding:
+time in hours since 0001-01-01, integer lead hours), written here with
+netCDF4 rather than Earth2Studio's IO backend, whose encoding is not part of
+woof's profile contract.
 """
 from __future__ import annotations
 
@@ -42,7 +49,7 @@ def select_batch_size(request, coords, *, free_bytes, total_bytes):
                 "total_bytes": int(total_bytes), "requested_cap": cap,
                 "native_rng_serial": serial_rng, "capacity_is_estimate": True}
     if memory:
-        state = math.prod(max(1, len(values)) for axis, values in coords.items()
+        state = math.prod(max(1, size) for axis, size in _sizes(coords).items()
                           if axis not in ("batch", "ensemble")) * int(memory["element_bytes"])
         per_member = state * int(memory["resident_state_copies"])
         fixed = int(memory["workspace_bytes"]) + int(memory["reserve_bytes"]) + state
@@ -72,6 +79,66 @@ def select_batch_size(request, coords, *, free_bytes, total_bytes):
     return cap, estimate
 
 
+def _sizes(signature):
+    """Axis lengths of an Earth2Studio 1.x coordinate signature, or of a plain
+    mapping of axis labels (dynamic axes count as empty)."""
+    if hasattr(signature, "sizes") and hasattr(signature, "dims"):
+        dynamic = set(signature.attrs.get("earth2studio_dynamic_dims", ()))
+        return {str(axis): (0 if axis in dynamic else int(size))
+                for axis, size in signature.sizes.items()}
+    return {str(axis): len(values) for axis, values in signature.items()}
+
+
+def _labels(signature, axis):
+    """The labels of one axis of a coordinate signature (DataArray or mapping)."""
+    import numpy as np
+    if hasattr(signature, "coords") and hasattr(signature, "dims"):
+        return np.asarray(signature.coords[axis].values)
+    return np.asarray(signature[axis])
+
+
+def _torch_values(x):
+    """A field's values as a torch tensor on its device, without a copy where possible."""
+    import torch
+    accessor = getattr(x, "e2s", None)
+    if accessor is not None:
+        return accessor.to_torch()[0]
+    return torch.as_tensor(x.values)
+
+
+def _with_values(tensor, like):
+    """A field with ``like``'s labels and the tensor's values."""
+    try:
+        from earth2studio.utils.cupy import from_torch
+    except ImportError:
+        return like.copy(data=tensor.detach().cpu().numpy())
+    return from_torch(tensor, like)
+
+
+def _host_values(x):
+    """A field's values as a NumPy array on the host (CuPy arrays are copied down)."""
+    import numpy as np
+    data = x.data
+    if hasattr(data, "get") and not isinstance(data, np.ndarray):
+        return data.get()
+    if hasattr(data, "detach"):
+        return data.detach().cpu().numpy()
+    return np.asarray(data)
+
+
+def _native_rng_seed(model, native, seed):
+    """Seed the model's own stream, Earth2Studio 1.x ``set_rng(seed, reset=True)``.
+
+    ``seed_method`` may name an attribute path (``model.set_rng`` reaches the
+    wrapped network's generator, which FCN3's noise state draws from).
+    """
+    target = model
+    *path, method = native["seed_method"].split(".")
+    for name in path:
+        target = getattr(target, name)
+    getattr(target, method)(seed=int(seed), reset=True)
+
+
 def member_perturbation(model, policy, seeds):
     """Configure native noise or an Earth2Studio perturbation from TABLE DATA.
 
@@ -95,15 +162,15 @@ def member_perturbation(model, policy, seeds):
                 raise ValueError("native RNG member count differs from workflow batch")
             states = []
             for seed in active_seeds:
-                getattr(model, native["seed_method"])(seed=int(seed), reset=True)
+                _native_rng_seed(model, native, seed)
                 original(1, num_time)
                 states.append(getattr(model, native["state_attribute"])[0])
             setattr(model, native["state_attribute"], states)
 
         setattr(model, native["state_initializer"], initialize)
 
-    def apply(x, coords):
-        active_seeds[:] = [int(seeds[int(index)]) for index in coords["ensemble"]]
+    def apply(x):
+        active_seeds[:] = [int(seeds[int(index)]) for index in _labels(x, "ensemble")]
         if native and (native.get("seed_attribute") or
                        (native.get("seed_method") and not native.get("state_initializer"))):
             if len(active_seeds) != 1:
@@ -111,7 +178,7 @@ def member_perturbation(model, policy, seeds):
             if native.get("seed_attribute"):
                 setattr(model, native["seed_attribute"], active_seeds[0])
             if native.get("seed_method") and not native.get("state_initializer"):
-                getattr(model, native["seed_method"])(seed=active_seeds[0])
+                _native_rng_seed(model, native, active_seeds[0])
         if native and native.get("generator") == "torch":
             if len(active_seeds) != 1:
                 raise ValueError("global torch native RNG requires batch_size=1 for per-member replay")
@@ -119,18 +186,18 @@ def member_perturbation(model, policy, seeds):
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(active_seeds[0])
         if policy["kind"] == "perturbation":
-            axis = list(coords).index("ensemble")
+            # Each member draws alone under its own seed, so its noise does
+            # not depend on the batch it ran in.
+            values = _torch_values(x).clone()
+            axis = list(x.dims).index("ensemble")
             for index, seed in enumerate(active_seeds):
                 torch.manual_seed(seed)
                 if torch.cuda.is_available():
                     torch.cuda.manual_seed_all(seed)
-                selection = [slice(None)] * x.ndim
-                selection[axis] = slice(index, index + 1)
-                subset = coords.copy()
-                subset["ensemble"] = coords["ensemble"][index:index + 1]
-                x[tuple(selection)], _ = scaled(x[tuple(selection)], subset)
-            return x, coords
-        return scaled(x, coords)
+                member = x.isel(ensemble=slice(index, index + 1))
+                values.narrow(axis, index, 1).copy_(_torch_values(scaled(member)))
+            return _with_values(values, x)
+        return scaled(x)
     return apply
 
 
@@ -154,18 +221,18 @@ def scaled_noise(operation, scale):
     import torch
     base = operation.noise_amplitude
 
-    def apply(x, coords):
+    def apply(x):
         # Spatial axes are the last two, the layout SphericalGaussian checks.
-        values = x.float()
+        values = _torch_values(x).float()
         finite = torch.isfinite(values)
         count = finite.sum(dim=(-2, -1), keepdim=True).clamp(min=1)
         filled = torch.where(finite, values, torch.zeros_like(values))
         mean = filled.sum(dim=(-2, -1), keepdim=True) / count
         spread = torch.where(finite, (values - mean) ** 2, torch.zeros_like(values))
         spread = (spread.sum(dim=(-2, -1), keepdim=True) / count).sqrt()
-        operation.noise_amplitude = base.to(x.device) * spread.to(x.dtype)
+        operation.noise_amplitude = base.to(values.device) * spread
         try:
-            return operation(x, coords)
+            return operation(x)
         finally:
             operation.noise_amplitude = base
     return apply
@@ -621,9 +688,9 @@ def build_constructed(request, loader_inputs, kwargs, workers):
         for asset in assets:
             asset["mtime_ns"] = os.stat(asset["path"]).st_mtime_ns
         coords = model.input_coords()
-        input_coords = dict(variable=[str(value) for value in coords["variable"]],
+        input_coords = dict(variable=[str(value) for value in _labels(coords, "variable")],
                             lead_time_ns=[int(value) for value in
-                                          coords["lead_time"].astype("timedelta64[ns]").astype("int64")])
+                                          _labels(coords, "lead_time").astype("timedelta64[ns]").astype("int64")])
         temporary = model_path.with_suffix(".pt.new")
         torch.save(model, temporary)
         temporary.replace(model_path)
@@ -644,11 +711,11 @@ def prefetch_initial_conditions(request, input_coords, workers):
     from earth2studio.data import fetch_data
     torch.set_num_threads(workers)
     source = getattr(data, request["ic_class"])(**request.get("ic_kwargs", {}))
-    tensor, coords = fetch_data(source=source, time=np.array([np.datetime64(request["init"])]),
-                                variable=np.array(input_coords["variable"]),
-                                lead_time=np.array(input_coords["lead_time_ns"], dtype="timedelta64[ns]"),
-                                device=torch.device("cpu"))
-    absent = absent_initial_fields(tensor, coords)
+    x = fetch_data(source=source, time=np.array([np.datetime64(request["init"])]),
+                   variable=np.array(input_coords["variable"]),
+                   lead_time=np.array(input_coords["lead_time_ns"], dtype="timedelta64[ns]"),
+                   device=torch.device("cpu"))
+    absent = absent_initial_fields(x)
     if absent:
         # Breakage it prevents: WOOF owner canary run_b4dfcfa2b3767fb7 (AIFS from the GFS analysis, 2026-10-26): GFS has
         # no skt, stl1, stl2, swvl1, swvl2 or tcw, the model ran on NaN inputs and every output field was NaN, found
@@ -660,14 +727,14 @@ def prefetch_initial_conditions(request, input_coords, workers):
                 variables=len(input_coords["variable"]))
 
 
-def absent_initial_fields(tensor, coords) -> list[str]:
+def absent_initial_fields(x) -> list[str]:
     """Input variables whose values are all missing or non-finite (a field partly missing, such as SST over land,
-    is the source's own mask and stays)."""
-    import torch
-    axis = list(coords).index("variable")
-    values = torch.movedim(tensor, axis, 0).reshape(tensor.shape[axis], -1)
-    finite = torch.isfinite(values).any(dim=1)
-    return [str(name) for name, ok in zip(coords["variable"], finite.tolist()) if not ok]
+    is the source's own mask and stays). ``x`` is a fetched field with a ``variable`` axis."""
+    import numpy as np
+    axis = list(x.dims).index("variable")
+    values = np.moveaxis(_host_values(x), axis, 0).reshape(x.sizes["variable"], -1)
+    finite = np.isfinite(values).any(axis=1)
+    return [str(name) for name, ok in zip(_labels(x, "variable"), finite.tolist()) if not ok]
 
 
 @contextmanager
@@ -731,10 +798,11 @@ def prepare_loader_inputs(request):
         from earth2studio.data import fetch_data
         torch.set_num_threads(_cpu_count())
         source = getattr(data, source_class)(**source_kwargs)
-        tensor, _ = fetch_data(source=source, time=np.array([np.datetime64(clock)]),
-                               variable=preparation["variables"], device=torch.device("cpu"))
+        x = fetch_data(source=source, time=np.array([np.datetime64(clock)]),
+                       variable=preparation["variables"], device=torch.device("cpu"))
         temporary = path.with_suffix(path.suffix + ".new")
-        torch.save(tensor.squeeze(), temporary)
+        # float32, as 0.19's tensor fetch returned; the loader reads this file.
+        torch.save(_torch_values(x).to(torch.float32).squeeze(), temporary)
         temporary.replace(path)
         asset = _sha256(path)
         temporary_manifest = manifest.with_suffix(manifest.suffix + ".new")
@@ -851,19 +919,6 @@ class PackageAudit:
             Package.open = self.original_open
 
 
-def annotate_output(store, attributes):
-    """Publish the producer's units declared by the selected profile mapping.
-
-    Earth2Studio supplies numeric coordinates and vocabulary but leaves units
-    absent. Explicit CF metadata lets independent native readers validate the
-    output, including coordinate readers that do not apply field overrides.
-    """
-    for name, values in attributes.items():
-        if name in store.root.variables:
-            store.root[name].setncatts(values)
-
-
-
 def _frame_worker_init():
     # Run before task unpickling imports numpy: all cores belong to the
     # process pool, rather than to a BLAS pool inside every writer.
@@ -872,16 +927,28 @@ def _frame_worker_init():
         os.environ[key] = "1"
 
 
+_LEAD_UNITS = {"h": "hours", "D": "days", "s": "seconds", "m": "minutes", "Y": "years"}
+
+
 def _write_frame(path, arrays, coords, variables, member, seed, attributes=None, geolocation=None):
-    # Each process owns an independent HDF5 file. NetCDF is not thread safe.
+    """Write one member/lead NetCDF frame in the layout the packaged profiles read.
+
+    The layout is the one Earth2Studio 0.19's NetCDF4Backend wrote and every
+    earth2 profile was authored against: one dimension coordinate per axis,
+    ``time`` as float hours since 0001-01-01 (proleptic Gregorian), lead
+    times as integers in the profile's declared unit, one float32 variable per
+    channel over all axes. Each process owns an independent HDF5 file; NetCDF
+    is not thread safe.
+    """
     import os
     begin, cpu_begin = time.time(), time.process_time()
     os.environ["OMP_NUM_THREADS"] = "1"
+    from datetime import datetime, timezone
     from pathlib import Path
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     import numpy as np
-    import torch
-    from earth2studio.io import NetCDF4Backend
+    from cftime import date2num
+    from netCDF4 import Dataset
     coords = OrderedDict(coords)
     for key, values in coords.items():
         if np.issubdtype(values.dtype, np.timedelta64):
@@ -891,31 +958,55 @@ def _write_frame(path, arrays, coords, variables, member, seed, attributes=None,
             converted = values.astype(f"timedelta64[{code}]")
             if not np.all(converted == values):
                 raise ValueError(f"NetCDF forecast coordinate {key} needs whole {units}; fractional leads cannot be rounded")
-            # Match the native profile contract; E2S has no ns units_map entry.
             coords[key] = converted
-    io = NetCDF4Backend(path, backend_kwargs={"mode": "w"})
+    root = Dataset(path, mode="w", format="NETCDF4")
     try:
-        io.add_array(coords, variables)
-        annotate_output(io, attributes or {})
-        io.write([torch.from_numpy(value) for value in arrays], coords, variables)
+        for name, values in coords.items():
+            values = np.asarray(values)
+            root.createDimension(name, values.shape[0])
+            if np.issubdtype(values.dtype, np.datetime64):
+                variable = root.createVariable(name, "f8", (name,))
+                variable.units = "hours since 0001-01-01 00:00:00.0"
+                variable.calendar = "proleptic_gregorian"
+                seconds = (values - np.datetime64(0, "s")) / np.timedelta64(1, "s")
+                moments = [datetime.fromtimestamp(float(value), timezone.utc).replace(tzinfo=None)
+                           for value in seconds]
+                data = date2num(moments, units=variable.units, calendar=variable.calendar)
+            elif np.issubdtype(values.dtype, np.timedelta64):
+                unit, _ = np.datetime_data(values.dtype)
+                variable = root.createVariable(name, "i8", (name,))
+                variable.units = _LEAD_UNITS[unit]
+                variable.calendar = "gregorian"
+                variable.setncattr("dtype", "timedelta64[ns]")
+                data = values / np.timedelta64(1, unit)
+            else:
+                variable = root.createVariable(name, values.dtype, (name,))
+                data = values
+            variable[:] = data
+        for name, values in zip(variables, arrays):
+            variable = root.createVariable(name, "float32", tuple(coords))
+            variable[:] = np.asarray(values, dtype=np.float32)
+        for name, values in (attributes or {}).items():
+            if name in root.variables:
+                root[name].setncatts(values)
         for name, field in (geolocation or {}).items():
-            variable = io.root.createVariable(name, "f8", tuple(field["axes"]))
+            variable = root.createVariable(name, "f8", tuple(field["axes"]))
             variable[:] = field["values"]
             variable.units = field["units"]
-        io.root.setncattr("earth2_member", member)
-        io.root.setncattr("earth2_generation_seed", seed)
+        root.setncattr("earth2_member", member)
+        root.setncattr("earth2_generation_seed", seed)
     finally:
-        io.close()
+        root.close()
     return dict(_sha256(path), member=member, seed=seed, worker_pid=os.getpid(),
                 started_unix=begin, seconds=round(time.time() - begin, 3),
                 cpu_seconds=round(time.process_time() - cpu_begin, 3),
-                lead_hours=int(coords["lead_time"][-1] / __import__("numpy").timedelta64(1, "h")))
+                lead_hours=int(coords["lead_time"][-1] / np.timedelta64(1, "h")))
 
 
 class ParallelFrames:
     """Earth2Studio IO backend, one member/lead per independent worker file."""
     def __init__(self, output, members, seed, workers, seeds=None, attributes=None,
-                 geolocation=None, member_outputs=None):
+                 geolocation=None, member_outputs=None, axis_names=None):
         from concurrent.futures import ProcessPoolExecutor
         import multiprocessing
         from pathlib import Path
@@ -926,34 +1017,36 @@ class ParallelFrames:
         self.seed = seed
         self.seeds = seeds or [seed] * len(members)
         self.geolocation = geolocation
+        self.axis_names = axis_names or {}
         self.executor = ProcessPoolExecutor(max_workers=workers,
                                             mp_context=multiprocessing.get_context("spawn"),
                                             initializer=_frame_worker_init)
         self.pending = []
         self.workers = workers
 
-    def add_array(self, coords, variables, **kwargs):
-        self.coords = coords
+    def add_array(self, template):
+        self.template = template
 
-    def write(self, arrays, coords, variables):
+    def write(self, x):
+        """Queue one batch of member frames from a field with an ``ensemble`` axis."""
         import numpy as np
-        from collections import OrderedDict
-        names = [variables] if isinstance(variables, str) else list(variables)
-        values = [arrays] if not isinstance(arrays, list) else arrays
-        # The tensors have already been cropped by Earth2Studio on the GPU.
-        values = [value.detach().float().cpu().numpy() if hasattr(value, "detach") else value
-                  for value in values]
-        axis = list(coords).index("ensemble")
-        for index, ensemble_index in enumerate(coords["ensemble"]):
+        # The fields have already been cropped by Earth2Studio on the GPU.
+        values = np.asarray(_host_values(x), dtype=np.float32)
+        dims = [str(dim) for dim in x.dims]
+        names = [str(name) for name in _labels(x, "variable")]
+        member_axis, variable_axis = dims.index("ensemble"), dims.index("variable")
+        frame_dims = [dim for dim in dims if dim not in ("ensemble", "variable")]
+        frame_coords = OrderedDict((self.axis_names.get(dim, dim), _labels(x, dim)) for dim in frame_dims)
+        lead = int(frame_coords["lead_time"][-1] / np.timedelta64(1, "h"))
+        for index, ensemble_index in enumerate(_labels(x, "ensemble")):
             member = self.members[int(ensemble_index)]
-            frame_coords = OrderedDict((key, value) for key, value in coords.items()
-                                       if key != "ensemble")
-            lead = int(frame_coords["lead_time"][-1] / np.timedelta64(1, "h"))
             path = self.output.with_name(self.output.stem + f"-m{member:04d}-f{lead:04d}.nc")
             if self.member_outputs:
                 stem = self.output.__class__(self.member_outputs[int(ensemble_index)])
                 path = stem.with_name(stem.stem + f"-f{lead:04d}.nc")
-            frame = [np.take(value, index, axis=axis) for value in values]
+            selected = np.take(values, index, axis=member_axis)
+            axis = variable_axis - (1 if member_axis < variable_axis else 0)
+            frame = [np.take(selected, channel, axis=axis) for channel in range(len(names))]
             self.pending.append(self.executor.submit(_write_frame, str(path), frame,
                                                       frame_coords, names, member, self.seeds[int(ensemble_index)],
                                                       self.attributes, self.geolocation))
@@ -962,6 +1055,9 @@ class ParallelFrames:
         if len(self.pending) > self.workers * 2:
             self.pending[-self.workers * 2 - 1].result()
 
+    def flush(self):
+        pass
+
     def close(self):
         try:
             return [future.result() for future in self.pending]
@@ -969,11 +1065,69 @@ class ParallelFrames:
             self.executor.shutdown(wait=True)
 
 
+def forced_rollout(request, model, source, io, perturbation, output_coords, seed):
+    """Roll out a model that declares forcing (StormCast conditioning, ACE2 forcings).
+
+    ``run.ensemble`` supplies no forcing in Earth2Studio 1.x, so these rows go
+    through ``PrognosticRunner``, which fetches each forcing slot from the
+    model's recommended sources at every step. Members run one at a time
+    (one WorkItem each). Each runner takes the member's table seed as its base
+    seed under one fixed member ID, so a stochastic model's noise
+    (``member_seed(table seed, init, 0)``) depends on that seed alone and a
+    member replayed by itself draws the same noise. The woof perturbation
+    seeds from the same table seed through the member's ensemble label.
+    """
+    import numpy as np
+    import torch
+    from earth2studio.run import PrognosticRunner, WorkItem, map_field
+
+    class MemberPerturbation:
+        """Give the single-member field the ensemble label ``apply`` seeds from."""
+
+        def __init__(self, index):
+            self.index = index
+
+        def __call__(self, x):
+            if "ensemble" in x.dims:
+                return perturbation(x.assign_coords(ensemble=[self.index])).assign_coords(
+                    ensemble=x.coords["ensemble"].values)
+            return perturbation(x.expand_dims(ensemble=[self.index])).isel(ensemble=0, drop=True)
+
+    init = np.datetime64(request["init"], "s")
+    seeds = request.get("seeds")
+    added = False
+    for index, _ in enumerate(request["members"]):
+        # Without table seeds, Earth2Studio's own member_seed(seed, init, index).
+        base, member_id = (int(seeds[index]), 0) if seeds else (int(seed), index)
+        runner = PrognosticRunner(model, source=source, seed=base,
+                                  perturbation=MemberPerturbation(index))
+        runner.to(torch.device("cuda"))
+        item = WorkItem(init, runner.step * int(request["steps"]), (member_id,))
+        for fields in runner.run_item(item):
+            x = fields["forecast"]
+            if "ensemble" in x.dims:
+                x = x.assign_coords(ensemble=np.array([index]))
+            else:
+                x = x.expand_dims(ensemble=np.array([index]))
+            if output_coords:
+                x = map_field(x, OrderedDict((key, value) for key, value in output_coords.items()
+                                             if key in x.dims))
+            if not added:
+                io.add_array(x)
+                added = True
+            io.write(x)
+
+
 def main(argv) -> int:
     import os
     # Growable segments keep the decoder allocation beside live tensors.
     # Preserve an allocator setting supplied by the caller.
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    # Earth2Studio 1.x swaps Torch's CUDA allocator for RMM on import, which
+    # breaks torch.cuda memory statistics (the run receipt's peaks, the batch
+    # sizing measured against the caching allocator). Keep Torch's allocator,
+    # as under 0.19; a caller may still set EARTH2STUDIO_DISABLE_RMM=0.
+    os.environ.setdefault("EARTH2STUDIO_DISABLE_RMM", "1")
     from pathlib import Path
     from importlib.util import module_from_spec, spec_from_file_location
     # Load the shared opt-out contract without importing the engine package
@@ -1114,12 +1268,17 @@ def main(argv) -> int:
         native = model.output_coords(model.input_coords())
         grid = request.get("output_grid")
         geolocation = {}
+        axis_names = {}
         if grid:
             # Regional grids retain the model's declared native window.
             # Cropping by a geographic rectangle would change its projection
-            # window and invalidate the packaged source coordinates.
+            # window and invalidate the packaged source coordinates. The
+            # profile names the axes (grid y/x); Earth2Studio 1.x names them
+            # native_y/native_x (HRRR: y/x, formerly hrrr_y/hrrr_x).
+            native_axes = [grid.get("native_y", grid["y"]), grid.get("native_x", grid["x"])]
+            axis_names = {native_axes[0]: grid["y"], native_axes[1]: grid["x"]}
             axes = [grid["y"], grid["x"]]
-            shape = tuple(len(native[axis]) for axis in axes)
+            shape = tuple(_sizes(native)[axis] for axis in native_axes)
             for kind, unit in (("latitude", "degrees_north"), ("longitude", "degrees_east")):
                 values = getattr(model, grid[kind + "_attribute"])
                 if hasattr(values, "detach"):
@@ -1131,7 +1290,7 @@ def main(argv) -> int:
                     "axes": axes, "values": values, "units": unit}
         elif area:
             south, west, north, east = (float(value) for value in area)
-            lat, lon = native["lat"], native["lon"]
+            lat, lon = _labels(native, "lat"), _labels(native, "lon")
             output_coords["lat"] = lat[(lat >= south) & (lat <= north)]
             output_coords["lon"] = lon[(lon >= west) & (lon <= east)]
         timings = {"inference_seconds": 0., "initial_data_seconds": 0., "initial_data_calls": 0}
@@ -1146,22 +1305,29 @@ def main(argv) -> int:
                 _progress(clock, f"initial data fetch {timings['initial_data_calls']}: "
                                  f"{time.perf_counter() - begin:.1f}s")
         run.fetch_data = timed_fetch
+        # PrognosticRunner (forced rows) fetches through its own module's name.
+        from earth2studio.run import runner as run_runner
+        run_runner.fetch_data = timed_fetch
         original_iterator = model.create_iterator
         steps_done = [0]
         def timed_iterator(*args, **kwargs):
             iterator = original_iterator(*args, **kwargs)
-            while True:
-                torch.cuda.synchronize()
-                begin = time.perf_counter()
-                try:
-                    value = next(iterator)
-                except StopIteration:
-                    return
-                torch.cuda.synchronize()
-                timings["inference_seconds"] += time.perf_counter() - begin
-                steps_done[0] += 1
-                _progress(clock, f"rollout step {steps_done[0]}: {time.perf_counter() - begin:.2f}s")
-                yield value
+            sent = None
+            try:
+                while True:
+                    torch.cuda.synchronize()
+                    begin = time.perf_counter()
+                    try:
+                        value = iterator.send(sent) if steps_done[0] else next(iterator)
+                    except StopIteration:
+                        return
+                    torch.cuda.synchronize()
+                    timings["inference_seconds"] += time.perf_counter() - begin
+                    steps_done[0] += 1
+                    _progress(clock, f"rollout step {steps_done[0]}: {time.perf_counter() - begin:.2f}s")
+                    sent = yield value
+            finally:
+                iterator.close()
         model.create_iterator = timed_iterator
         policy = request.get("member_policy")
         perturbation = (member_perturbation(model, policy, request["seeds"])
@@ -1173,10 +1339,14 @@ def main(argv) -> int:
             free_bytes=free_bytes, total_bytes=total_bytes)
         io = ParallelFrames(request["output"], request["members"], seed, workers,
                             request.get("seeds"), request.get("output_attributes"),
-                            geolocation, request.get("member_outputs"))
-        run.ensemble([request["init"]], int(request["steps"]), len(request["members"]),
-                     model, source, io, perturbation, batch_size=batch_size,
-                     output_coords=output_coords, device=torch.device("cuda"))
+                            geolocation, request.get("member_outputs"), axis_names)
+        forcing = model.forcing_coords() if callable(getattr(model, "forcing_coords", None)) else None
+        if forcing is None:
+            run.ensemble([request["init"]], int(request["steps"]), len(request["members"]),
+                         model, source, io, perturbation, batch_size=batch_size,
+                         output_coords=output_coords, device=torch.device("cuda"))
+        else:
+            forced_rollout(request, model, source, io, perturbation, output_coords, seed)
         ran = time.perf_counter()
         stage("initial_conditions_and_rollout", loaded, "GPU / " + str(workers) + " threads")
         _progress(clock, "rollout done; closing writers")

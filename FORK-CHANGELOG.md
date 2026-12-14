@@ -7,6 +7,26 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2: the managed Earth2Studio environment moves from 0.19.0 to 1.0.0 (`runtime.pinned_version` in
+  `woof/authorities/earth2-models.v1.json`). The runners now use the 1.x interfaces: labelled DataArray fields
+  and signatures, and `set_rng` for native noise. The runners are `woof/earth2_runner.py`, the two diagnostic
+  runners and `tc_tracks_gpu.py`.
+  - Forced models (StormCast, StormCast-CONUS) roll out through `PrognosticRunner`.
+  - Generation and diagnostic frames keep the NetCDF layout the packaged profiles read. woof now writes it with
+    netCDF4: time in hours since 0001-01-01, integer lead hours. 1.x's own backend writes nanosecond integers,
+    which the profiles refuse by unit.
+  - The `e2s-hrrr-3km` export profile names its axes `y`/`x`, as Earth2Studio 1.x does. `woof.earth2_io` is
+    removed because 1.x maps a pregridded conditioning store without it.
+  - Table fixes:
+    - native-RNG rows seed through `set_rng`; FCN3 seeds its wrapped network's generator;
+    - renamed extras (`weathernext`, `graphcast`, `interp-modafno`, `fuxi`, `stormcast-conus`);
+    - `aifs2`/`aifs2-ens` now name their own extras;
+    - cuCIM is held below 26.12, whose `remove_small_objects` dropped the `min_size` keyword both Earth2Studio
+      releases' TC trackers pass;
+    - `dlesym` is refused by name, since 1.0 removed `DLESyMLatLon`.
+  - Fetch caches recorded under 0.19.0 are no longer reused.
+  - The runners set `EARTH2STUDIO_DISABLE_RMM=1` unless it is already set. 1.x installs the RMM allocator on import,
+    which breaks the peak-memory figure in the run receipt.
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
