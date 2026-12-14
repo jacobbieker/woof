@@ -2590,6 +2590,20 @@ preconditioning and `VARBC.in`/`VARBC.out` files
 (plan section 13). The adjoint holds to 1e-13 and the gradient check to
 1e-6, and the production-tier words are the same under fast and strict
 numerics. The microwave sounder (WIS2) records plug into the same term.
+`woof var --rtm-emulator ARTEFACT` (opt-in, experimental; refused in exact
+mode) swaps CRTM's clear-sky forward model and K-matrix for a `woof.nn` MLP
+(`woof/rtm/emulator.py`, CUDA/Metal/host). The MLP predicts Tb and K
+directly, so the TL/AD stay consistent. Columns outside the trained range go
+to the real CRTM. A seeded 1 % of columns is re-run through CRTM every cycle
+as a spot check, and the bundle's receipt records the artefact's SHA, the
+fallback counts and the Tb/K errors. `tools/crtm_emulator.py` generates
+training data from woof WRF and hex states, trains, scores and benchmarks.
+No artefact or data is in the repository. For GOES-16 ABI channels 8-10
+and 14 on GR-V3, the held-out Tb RMSE is at most 0.18 K and the dominant-level
+K error at most 5 %. The analysis differs from the CRTM one by 2-5 % of the
+increment RMS in u, v, t and psfc, and by 9-11 % in q. The emulator call is
+12-18 times faster than CRTM's K-matrix on 50,000 columns (pb). Gates,
+speeds and limits are in `docs/var.md` ("CRTM emulator").
 
 ### WIS2 observation reader (opt-in; in-situ families first)
 
