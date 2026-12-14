@@ -509,7 +509,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             write=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, report_fit: bool | None = None,
             ensemble=None, hybrid=None, vertloc=None, fgat=None,
             time_window: tuple[str, str] | None = None, var4d=None, lightning=None,
-            lightning_options=None, multi_inc: int = 0, omb_dir=None) -> VarResult:
+            lightning_options=None, multi_inc: int = 0, omb_dir=None, rtm_emulator=None,
+            rtm_emulator_options=None) -> VarResult:
     """3D-Var from files: ``be.dat``, OBSPROC's ``ob.ascii`` and a WRF first guess.
 
     ``tier`` is ``reference`` (NumPy binary64), ``oracle`` (device binary64,
@@ -530,6 +531,14 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     may then be a list, one operator per outer loop).  Without ``radiances``
     nothing here changes.  ``report_fit``
     (default: with radiances) fills :attr:`VarResult.fit` at the cost of one more ``H' U``.
+
+    CRTM emulator (opt-in, off by default; refused under ``GPUWM_WRF_EXACT=1``):
+    ``rtm_emulator`` names a :mod:`woof.rtm.emulator` artefact; every CRTM call
+    (``crtm``'s, or the one opened here, kept for fallbacks and spot checks)
+    goes through :class:`~woof.rtm.emulator.EmulatedOperator`, built with
+    ``rtm_emulator_options`` (``backend``, ``spot_fraction``, ``margin``,
+    ``seed``).  :attr:`VarResult.radiance` gains ``rtm_emulator``: the
+    operator's receipt (one per outer loop when ``crtm`` is a list).
 
     Hybrid 3DEnVar (opt-in, plan V3): ``ensemble`` is a
     :class:`~woof.da.var.hybrid.Ensemble` (e.g. from
@@ -603,6 +612,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     (``da_read_iv_for_multi_inc``).  One outer loop (WRFDA resets
     ``max_ext_its`` to 1, here more is refused); no radiances, no hybrid.
     """
+    if rtm_emulator is not None:
+        return _analyse_with_rtm_emulator(dict(locals()))
     from . import be_dat as bd
     from . import innov_wrfda as iw
     from . import obs_wrfda as ow
@@ -828,6 +839,28 @@ def _analysis_state(start: FirstGuess, wrf: dict) -> FirstGuess:
     for k in WRF_FIELDS:
         fields[k] = np.array(wrf[k], dtype=np.float64)
     return FirstGuess(path=start.path, fields=fields, attrs=dict(start.attrs), times=start.times)
+
+
+def _analyse_with_rtm_emulator(kw: dict) -> VarResult:
+    """:func:`analyse` with every CRTM call through :mod:`woof.rtm.emulator`, and its receipt."""
+    from woof.rtm.emulator import refuse_in_exact_mode, wrap
+
+    refuse_in_exact_mode()
+    artefact = kw.pop("rtm_emulator")
+    options = dict(kw.pop("rtm_emulator_options") or {})
+    if not kw.get("radiances"):
+        raise ValueError("rtm_emulator emulates CRTM for radiances; there are none (radiances=...)")
+    sensors = sorted({r.sensor for r in kw["radiances"]})
+    kw["crtm"], ops = wrap(kw["crtm"], artefact, sensors=sensors, **options)
+    try:
+        result = analyse(**kw)
+    finally:
+        for op in ops:
+            op.close()
+    receipts = [op.emulator_receipt() for op in ops]
+    if result.radiance is not None:
+        result.radiance["rtm_emulator"] = receipts[0] if len(receipts) == 1 else receipts
+    return result
 
 
 def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_its, ntmax, eps, check_rh,
