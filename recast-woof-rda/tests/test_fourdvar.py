@@ -929,3 +929,64 @@ def test_the_forecast_gets_absolute_paths_from_a_relative_out_dir(tmp_path, monk
         assert os.path.isabs(cmd[cmd.index(flag) + 1]), (flag, cmd[cmd.index(flag) + 1])
     assert cmd[cmd.index("--lbc-dir") + 1] == str(tmp_path / "run1" / "lbc_debiased")
     assert (tmp_path / "run1" / "fc_3h").is_dir()
+
+
+# fork: on a card with no tape arena, Tier-1 is sized from the adjoint's measured reserve, not a 52 GiB guess
+def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
+    try:
+        ipm = importlib.import_module("woof_rda.engines.fourdvar.inner_physics_model")
+    except Exception as exc:  # no device backend in this environment
+        pytest.skip(f"inner_physics_model needs a device backend: {exc}")
+    gib = 1024 ** 3
+    card = {"pool": 0, "free": 0}
+    monkeypatch.setattr(ipm, "cp", types.SimpleNamespace(
+        get_default_memory_pool=lambda: types.SimpleNamespace(total_bytes=lambda: card["pool"]),
+        cuda=types.SimpleNamespace(runtime=types.SimpleNamespace(memGetInfo=lambda: (card["free"], 48 * gib)))))
+    monkeypatch.setattr(ipm, "_read_mem_available_gib", lambda: 100.0)
+    monkeypatch.delenv("WOOF_TAPE_ARENA_GIB", raising=False)
+
+    def model(live_gib, arena_gib=0.0, tape_arena_gib=None, opted_in=True):
+        m = object.__new__(ipm.InnerPhysicsCompiledHrrrv5Model)
+        m._tier3_plan_cache = {}
+        m.hbm_snap_slots, m.host_snap_slots = 36, 0
+        m.use_pinned_snaps = True
+        m.max_vram_bytes = 44 * gib
+        m._hbm_ring_gib = 0.0
+        m._host_ring_gib = 0.0
+        m.tape_arena_gib = tape_arena_gib
+        m.mixed_precision_tape = False
+        m.tier1_measured = opted_in
+        m._ad_engine = types.SimpleNamespace(_arena_bytes=int(arena_gib * gib),
+                                             live_step_peak_bytes=int(live_gib * gib))
+        m._estimate_direct_slot_gib = lambda: 0.6
+        m._infer_world_size = lambda: 1
+        return m
+
+    card.update(pool=30 * gib, free=20 * gib)
+    # before any adjoint step: the old assumption (18 + 52 GiB) leaves nothing on a 44 GiB budget
+    assert model(0.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # not opted in (model.tier1_ring off, the default): the measured live set is not used
+    assert model(5.0, opted_in=False)._resolve_3tier_plan(36, True) == (0, 0)
+    # fits: 44 - (2 x 5 live + 6.6 margin) = 27.4 GiB >= 36 x 0.6 = 21.6 GiB -> the whole ring
+    assert model(5.0)._resolve_3tier_plan(36, True) == (36, 0)
+    # does not fit: 44 - (2 x 9 + 6.6) = 19.4 GiB < 21.6 GiB -> refused, not partly granted
+    assert model(9.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # a co-tenant holds the rest of the card: 30 GiB reachable - (2 x 5 + 4.5) = 15.5 GiB < 21.6 GiB -> refused
+    card.update(pool=25 * gib, free=5 * gib)
+    assert model(5.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # a tape arena, or a stated arena size, keeps the arena-based budget
+    card.update(pool=30 * gib, free=20 * gib)
+    assert model(5.0, arena_gib=26.0)._resolve_3tier_plan(36, True) == (0, 0)
+    assert model(5.0, tape_arena_gib=52.0)._resolve_3tier_plan(36, True) == (0, 0)
+
+    # a new solve forgets the last one's measurements, its plans and its ring
+    m = model(5.0)
+    assert m._resolve_3tier_plan(36, True) == (36, 0)
+    eng = m._ad_engine
+    eng.excluded_bytes = 5 * gib
+    eng.reset_step_peaks = lambda: setattr(eng, "live_step_peak_bytes", 0)
+    eng.set_excluded_bytes = lambda n: setattr(eng, "excluded_bytes", n)
+    m._hbm_ring, m._hbm_phys_rad, m._hbm_ring_n = [object()], [], 1
+    m.begin_reserve_measurement()
+    assert (m._hbm_ring_n, m._hbm_ring, eng.excluded_bytes, m._tier3_plan_cache) == (0, [], 0, {})
+    assert m._resolve_3tier_plan(36, True) == (0, 0)
