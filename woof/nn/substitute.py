@@ -234,6 +234,7 @@ class RadiationSubstitute:
         self._wrf_cloud: str | None = None
         self._wrf_boundary: tuple[str, ...] = ()
         self._wrf_clearsky = False
+        self._wrf_direct = False
 
     # -------------------------------------------------- lifecycle (both routes)
     def identity(self) -> dict:
@@ -310,6 +311,9 @@ class RadiationSubstitute:
              and "lwupt" not in self.lw.output_names),
             ("aerosol optical depth (aer_opt 1/2)", getattr(driver, "aodtot", None) is not None
              or getattr(driver, "aod5503d", None) is not None),
+            ("the urban canopy's direct/diffuse surface shortwave without swddir and swddif outputs",
+             "swddir" in getattr(driver, "fields", {})
+             and not {"swddir", "swddif"} <= set(self.sw.output_names)),
             ("the column land surface's spectral surface shortwave",
              getattr(driver, "column_surface_params", None) is not None and int(cfg.ra_sw_physics) == 4),
         ) if wanted]
@@ -324,9 +328,15 @@ class RadiationSubstitute:
             e.check_levels(nz, "this domain")
         # The clear-sky surface shortwave history (SWDOWNC/SWDDIRC) when the driver publishes it.
         self._wrf_clearsky = getattr(driver, "surface_swdownc", None) is not None
+        # The surface direct/diffuse history (SWDDNI/SWDDIF) when the driver publishes it.
+        self._wrf_direct = getattr(driver, "surface_dni", None) is not None
         self.not_emulated = {n for n in ("swddir", "swddif", "olr", *self._wrf_boundary)
                              if n not in self.sw.output_names + self.lw.output_names
                              and not (n == "olr" and "lwupt" in self.lw.output_names)}
+        # The scheme's own flux diagnostics (history) are not made: they keep their last scheme values.
+        self.not_emulated |= set(getattr(getattr(driver, "radiation_callable", None), "diagnostics", ()) or ())
+        if self._wrf_direct:
+            self.not_emulated |= {n for n in ("swddir", "swddif") if n not in self.sw.output_names}
         if self._wrf_clearsky:
             self.not_emulated |= {wrf for wrf, own in (("swdownc", "swdnbc"), ("swddirc", "swddirc"))
                                   if own not in self.sw.output_names}
@@ -433,7 +443,9 @@ class RadiationSubstitute:
                 held["result"] = real()
             r = held["result"]
             flat = {"rthratensw": r.rthratensw, "rthratenlw": r.rthratenlw, "swdnb": r.swdown, "lwdnb": r.glw,
-                    "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif}
+                    "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif, "swddirc": r.swddirc,
+                    **dict(r.boundary_fluxes or {})}
+            flat.setdefault("swdnbc", r.swdownc)
             if r.gsw is None:
                 raise NNConfigError("--nn substitute of radiation: the fallback scheme returned no GSW, so its "
                                     "surface upward shortwave is unknown; use out_of_range = \"clip\"")
@@ -454,6 +466,8 @@ class RadiationSubstitute:
         for name in ("swddir", "swddif"):
             if name in sw:
                 out[name] = as2(sw[name])
+            elif self._wrf_direct:
+                out[name] = xp.zeros(shape2, dtype=f32)   # history only (urban refused at attach); named
         if self._wrf_cloud is not None:
             out["cldfra"] = as3(columns["cldfra"])
         if self._wrf_clearsky:
@@ -468,7 +482,8 @@ class RadiationSubstitute:
             # A call that fell back: the scheme's own result, carrying the merged fields.  Its
             # pre-subtraction total heating covers every column with the scheme's own rates, so it goes.
             result = held["result"]
-            for wrf, own in (("swdownc", "swdnbc"), ("swddirc", "swddirc")):
+            for wrf, own in (("swdownc", "swdnbc"), ("swddirc", "swddirc"), ("swddir", "swddir"),
+                             ("swddif", "swddif")):
                 if own not in sw:
                     out.pop(wrf, None)   # the scheme's own
             if "boundary_fluxes" in out and result.boundary_fluxes is not None:
