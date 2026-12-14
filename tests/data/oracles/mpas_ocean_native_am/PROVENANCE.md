@@ -75,3 +75,31 @@ quirks: the density-gradient fallback at the deepest filled level
 quadratic interpolation's reversed endpoints (`varres_quadratic`;
 `woof_mld_quadratic_endpoints`). Graded in exact mode; the corrections are
 tested against these cases in `test_the_mld_corrections_in_a_run`.
+
+`time_series_stats`: `timeSeriesStatsCustom` (stream
+`timeSeriesStatsCustomOutput`, file `timeSeriesStatsCustom.nc`: `xtime`,
+`ssh`, `normalVelocity`, `layerThickness`, the `activeTracers` var_array,
+`vertVelocityTop`, `kineticEnergyCell`, `areaCell` and `maxLevelCell`;
+`restart_stream = 'none'`), run for six steps (`config_run_duration =
+'00:30:00'`, the restart stream's interval likewise; 2026-12-14). MPAS
+replaces each real field with a Time dimension by its buffers
+(`timeCustom_<op>_<field>[_<b>]`, a var_array's per constituent) and adds the
+counters, `xtime_startCustom` and `xtime_endCustom`; `areaCell` (no Time) and
+`maxLevelCell` (integer) are written as they are.
+
+| case | mesh | settings | records |
+|---|---|---|---|
+| `channel_avg` | channel | avg, computed every step (`'dt'`), computed and written on startup, reset every 10 minutes | 7 |
+| `channel_min`, `channel_max`, `channel_sum`, `channel_sos` | channel | that operation, every step, reset every 10 minutes | 6 each |
+| `varres_windows` | varres | avg, computed every 10 minutes; reference times `initial_time;0001-01-01_00:05:00`, durations `00:10:00;repeat_interval`, repeats `00:15:00;reset_interval`, resets `00:15:00;00:20:00` | 6 |
+| `channel_truncated` | channel | avg, every step; duration 15, repeat 10, reset 20 minutes (v8.4.2 sets the repeat to 20) | 6 |
+
+The recorded words carry v8.4.2's three timeSeriesStats quirks: the first
+window accumulated onto the bootstrap copy (`channel_min`, `channel_max`,
+`channel_sum`, `channel_sos`; `woof_time_series_stats_first_window`), the
+repeat set to the reset interval (`channel_truncated`;
+`woof_time_series_stats_duration_truncation`) and the stale `xtime_end` of a
+window's first sample (`channel_avg` at 15 and 25 minutes;
+`woof_time_series_stats_reset_xtime_end`). Graded in exact mode; the
+corrections are tested against these cases in
+`test_the_time_series_stats_corrections_in_a_run`.

@@ -666,8 +666,10 @@ dicts).
   `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
   `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
-  `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback` and
-  `woof_mld_quadratic_endpoints` (MPAS-Ocean);
+  `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
+  `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
+  `woof_time_series_stats_duration_truncation` and
+  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
   `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
@@ -1727,7 +1729,20 @@ friends). So far:
   filled level with `'v842'`), and the quadratic interpolation passes
   through both bracketing points by default
   (`woof_mld_quadratic_endpoints = 'endpoints'`; v8.4.2's reversed
-  endpoints with `'v842'`). The other analysis members are refused by name.
+  endpoints with `'v842'`). timeSeriesStatsCustom runs too (avg, min, max,
+  sum or sos of each real field of its stream, one buffer per reference
+  time, its reference, duration, repeat and reset windows on MPAS's
+  alarms), word for word; three v8.4.2 slips are corrected by default: a
+  cold start's first window starts at its first sample
+  (`woof_time_series_stats_first_window = 'reset'`; v8.4.2 accumulates
+  onto the bootstrap copy of the field), a duration longer than its repeat
+  is truncated to it (`woof_time_series_stats_duration_truncation =
+  'duration'`; v8.4.2 sets the repeat to the reset interval), and a
+  window's first sample sets `xtime_end`
+  (`woof_time_series_stats_reset_xtime_end = 'end'`). Its restart stream,
+  months or years in its intervals, a var_struct in its stream and the
+  Daily, Monthly and Climatology instances are refused. The other analysis
+  members are refused by name.
   `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
   every edge by default (`woof_surface_velocity_edges = 'all'`; a
   default output change: v8.4.2 copies only the first nCells local edges

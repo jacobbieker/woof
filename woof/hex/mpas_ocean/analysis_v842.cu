@@ -9,6 +9,8 @@
 //     (their compute routines with compute_mask and compute_statistics)
 //   src/core_ocean/analysis_members/mpas_ocn_mixed_layer_depths.F
 //     (ocn_compute_mixed_layer_depths and interp_bw_levels)
+//   src/core_ocean/analysis_members/mpas_ocn_time_series_stats.F
+//     (operateNr_{avg,min,max,sum,sos}, time_series_inc/operate_*.inc)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
@@ -571,3 +573,26 @@ extern "C" __global__ void ocn_am_mixed_layer_depths_v842(
     if (on[3]) dGrad[c] = am_mld_gradient(r, 1, pc, zt, mlc, nl, th[3], interp, g, densityIndexColumn);
 }
 
+
+// timeSeriesStats' operateNr_<op> on one buffer, elements 0..n-1 (every
+// element of the field, its garbage one too, as the Fortran's whole-array
+// assignment): op 1 avg, 2 min, 3 max, 4 sum, 5 sos. A reset sample (reset
+// = 1) starts the buffer at the sample (sos: its square); otherwise avg is
+// (out*(counter - 1) + in)/counter (the integers converted to RKIND), min
+// and max MIN(out, in) and MAX(out, in), sum out + in, sos out + in*in.
+extern "C" __global__ void ocn_am_time_series_v842(rk *out, const rk *in, int op, int reset, int counter, long n)
+{
+    const long e = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= n) return;
+    const rk x = in[e];
+    if (reset) {
+        out[e] = op == 5 ? M(x, x) : x;
+        return;
+    }
+    const rk o = out[e];
+    if (op == 1) out[e] = D(A(M(o, (rk)(counter - 1)), x), (rk)counter);
+    else if (op == 2) out[e] = am_min(o, x);
+    else if (op == 3) out[e] = am_max(o, x);
+    else if (op == 4) out[e] = A(o, x);
+    else out[e] = A(o, M(x, x));
+}

@@ -40,6 +40,18 @@ releases and is kept as upstream wrote it.
   interpolation passes through both bracketing points; `'v842'` keeps v8.4.2's right-hand side, filled in the
   reverse of the order its inverse is built for, so the curve swaps the two points' values). No existing default
   result changes.
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's timeSeriesStats analysis member, its Custom instance
+  (`config_AM_timeSeriesStatsCustom_enable`): avg, min, max, sum or sos of each real field of its output stream,
+  one buffer per reference time, the reference, duration, repeat and reset windows on literal emulations of MPAS's
+  clock alarms, word for word with the native `ocean_model` at RKIND 4 and 8 in exact mode (fixture group
+  `time_series_stats`: each operation, two buffers with a start alarm on the variable-resolution mesh, a duration
+  longer than its repeat). New corrections, each on by default: `woof_time_series_stats_first_window` (`'reset'`:
+  a cold start's first window starts at its first sample; `'v842'` accumulates onto the bootstrap copy of the
+  field), `woof_time_series_stats_duration_truncation` (`'duration'`: a duration longer than its repeat is
+  truncated to it; `'v842'` sets the repeat to the reset interval) and `woof_time_series_stats_reset_xtime_end`
+  (`'end'`: a window's first sample sets `xtime_end`; `'v842'` leaves the previous window's). The restart stream,
+  months or years, and the Daily, Monthly and Climatology instances are refused. The member is new, so no existing
+  default result changes.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
   `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
   builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and
