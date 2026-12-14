@@ -382,7 +382,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for name in ("li", "fci-wv"):
         p = sub.add_parser(name)
         p.add_argument("--t0", required=True, help="analysis time (UTC ISO)")
-        p.add_argument("--bounds", required=True, help="W,E,S,N")
+        p.add_argument("--bounds", default=None, help="W,E,S,N")
+        p.add_argument("--area", default=None, help="the run's --area instead of --bounds (woof_rda.area)")
         p.add_argument("--window-min", type=int, default=60)
         p.add_argument("--out-dir", type=Path, required=True)
         p.add_argument("--root", default=None, help="bkr/geo root (default: $WOOF_GEO_ROOT or the public bucket)")
@@ -398,7 +399,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.what == "fit-wv":
         return _cmd_fit(args)
-    t0, bounds = _utc(args.t0), _bounds(args.bounds)
+    from ..area import builder_bounds
+
+    t0, bounds = _utc(args.t0), builder_bounds(args.bounds, args.area)
     if args.what == "li":
         build_li(t0, bounds, args.window_min, args.out_dir, min_confidence=args.min_confidence, root=args.root)
     else:

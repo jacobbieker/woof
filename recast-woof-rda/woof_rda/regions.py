@@ -5,8 +5,10 @@ lat 24..50 and lon -126..-66, and the fast engine reads the same limits from its
 ``start_analysis.domain_guard``.  Nothing in the numerical core is US-specific (the mesh is a hex MPAS mesh,
 Coriolis comes from each cell's latitude, the B constants are not geographic), so the region is a profile here.
 
-A recipe names its region with a top-level ``region`` key: the name of a built-in profile (:data:`BUILTIN`) or a
-mapping with the same fields (any region).  A recipe without the key is ``conus``, so upstream's recipes, and every
+A recipe names its region with a top-level ``region`` key: the name of a built-in profile (:data:`BUILTIN`), a
+mapping with the same fields (any region), or ``area``: the command line's ``--area`` (:mod:`woof_rda.area`; a box,
+a circle, a polar cap or the globe), so one locked recipe runs any area (:func:`from_area`).
+A recipe without the key is ``conus``, so upstream's recipes, and every
 CONUS run, keep upstream's guard, refusal text and word guard unchanged.
 
 A profile carries:
@@ -24,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from .area import Area
 from .errors import MissingDataError, RefusedInputError
 
 RADAR_NETWORKS = ("nexrad",)
@@ -44,6 +47,8 @@ class RegionProfile:
     engines: Tuple[str, ...]
     #: words (regular expressions, case-insensitive) the public products must not carry, beyond upstream's
     public_forbidden: Tuple[str, ...] = field(default=())
+    #: the command line's area (woof_rda.area) of a recipe with ``region: area``; None for every other profile
+    area: Optional["Area"] = field(default=None)
 
     def domain_guard(self) -> Dict[str, Any]:
         """The recipe-shaped ``domain_guard`` mapping (``start_analysis.domain_guard`` of the fast recipe)."""
@@ -64,6 +69,7 @@ class RegionProfile:
             "radar_network": self.radar_network,
             "min_covering_radars": self.min_covering_radars,
             "engines": list(self.engines),
+            **({"area": self.area.as_receipt()} if self.area is not None else {}),
         }
 
 
@@ -132,7 +138,7 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
     if unknown:
         raise RefusedInputError(f"INVALID REGION: unknown keys {unknown}")
     name = str(doc["name"])
-    if name in BUILTIN:
+    if name in BUILTIN or name == AREA_REGION:
         raise RefusedInputError(f"INVALID REGION: {name!r} is a built-in region; name it as region: {name}")
     network = doc["radar_network"]
     if network is not None and network not in RADAR_NETWORKS:
@@ -181,21 +187,69 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
     )
 
 
-def resolve(cfg: Optional[Mapping[str, Any]], engine: str) -> RegionProfile:
-    """The region a recipe names (``conus`` when it names none), refused for an engine it does not admit."""
+#: The ``region`` value of a recipe whose region is the command line's ``--area`` (woof_rda.area).
+AREA_REGION = "area"
+
+
+def from_area(area: Area) -> RegionProfile:
+    """The profile of a recipe with ``region: area``: the area itself, no radar, the 4dvar engine only.
+
+    Refused by name for an area the regional engine cannot run on this tree (:meth:`Area.regional_refusal`)."""
+    why = area.regional_refusal()
+    if why:
+        raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}): {why}")
+    return RegionProfile(
+        name=AREA_REGION,
+        lat_bounds_deg=(area.south, area.north),
+        lon_bounds_deg=(area.west, area.east),
+        radar_network=None,
+        min_covering_radars=0,
+        radar_max_range_km=0.0,
+        refusal_reason=f"This run's analysis covers its --area ({area.spec}) only.",
+        engines=("4dvar",),
+        public_forbidden=_NON_US_SOURCES,
+        area=area,
+    )
+
+
+def resolve(cfg: Optional[Mapping[str, Any]], engine: str, area: Optional[Area] = None) -> RegionProfile:
+    """The region a recipe names (``conus`` when it names none), refused for an engine it does not admit.
+
+    A recipe with ``region: area`` takes the command line's ``--area`` (:func:`from_area`) and refuses to run
+    without one.  With any other region an ``--area`` must lie inside that region (:func:`assert_area_in_region`)."""
     value = (cfg or {}).get("region")
     if value is None:  # no key, or an empty ``region:``
         value = "conus"
-    if isinstance(value, Mapping):
+    if isinstance(value, str) and value == AREA_REGION:
+        if area is None:
+            raise RefusedInputError("RECIPE NEEDS AN AREA: its region is the command line's; pass --area "
+                                    "(box:W,E,S,N, circle:LAT,LON,RADIUS_KM, cap:N|S,LAT or global)")
+        profile = from_area(area)
+    elif isinstance(value, Mapping):
         profile = from_mapping(value)
     elif isinstance(value, str) and value in BUILTIN:
         profile = BUILTIN[value]
     else:
-        raise RefusedInputError(f"UNKNOWN REGION {value!r}: expected one of {sorted(BUILTIN)} or a region mapping")
+        raise RefusedInputError(f"UNKNOWN REGION {value!r}: expected one of {sorted(BUILTIN)}, "
+                                f"{AREA_REGION!r} or a region mapping")
     if engine not in profile.engines:
         raise RefusedInputError(f"REGION {profile.name!r} DOES NOT ADMIT --engine {engine}: it runs "
                                 f"{list(profile.engines)}")
+    if area is not None and profile.area is None:
+        assert_area_in_region(area, profile)
     return profile
+
+
+def assert_area_in_region(area: Area, profile: RegionProfile) -> None:
+    """An ``--area`` given with a recipe that names a fixed region lies inside that region's box."""
+    lat_lo, lat_hi = profile.lat_bounds_deg
+    lon_lo, lon_hi = profile.lon_bounds_deg
+    w, e, s, n = area.bounds_wesn()
+    if area.crosses_dateline or area.full_longitude or not (lat_lo <= s and n <= lat_hi and lon_lo <= w
+                                                            and e <= lon_hi):
+        raise RefusedInputError(
+            f"DOMAIN REFUSED: --area {area.spec} (bounds {area.bounds_text()}) is outside region {profile.name} "
+            f"lat=[{lat_lo}, {lat_hi}], lon=[{lon_lo}, {lon_hi}]. {profile.refusal_reason}")
 
 
 def assert_domain_and_radars(
@@ -218,7 +272,11 @@ def assert_domain_and_radars(
     w, e, s, n = bounds_wesn
     for label, lat, lon in (("center", center_lat, center_lon), ("SW corner", s, w), ("SE corner", s, e),
                             ("NW corner", n, w), ("NE corner", n, e)):
-        if not (lat_lo <= lat <= lat_hi and lon_lo <= lon <= lon_hi):
+        if profile.area is not None:
+            inside = profile.area.contains(lat, lon) if label == "center" else profile.area.in_bbox(lat, lon)
+        else:
+            inside = lat_lo <= lat <= lat_hi and lon_lo <= lon <= lon_hi
+        if not inside:
             raise RefusedInputError(
                 f"DOMAIN REFUSED: {label} ({lat:.3f}, {lon:.3f}) is outside region {profile.name} "
                 f"lat=[{lat_lo}, {lat_hi}], lon=[{lon_lo}, {lon_hi}]. {profile.refusal_reason}"

@@ -1537,10 +1537,12 @@ def run_full_cycle(
     skip_forecast: bool = False,
     expected_config_sha256: Optional[str] = None,
     physics_mode: Optional[str] = None,
+    area: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt).
 
-    ``physics_mode`` is the free forecast's (woof_rda.physics_mode: correct by default, or exact)."""
+    ``physics_mode`` is the free forecast's (woof_rda.physics_mode: correct by default, or exact).  ``area`` is the
+    command line's ``--area`` (woof_rda.area.Area), which a recipe with ``region: area`` needs."""
     t_total0 = time.perf_counter()
     cfg, resolved_cfg_path, cfg_sha = load_and_validate_config(
         "4dvar",
@@ -1558,7 +1560,7 @@ def run_full_cycle(
 
     m_cfg = cfg["model"]
     physics_mode = rda_physics_mode.validate(physics_mode)
-    region = rda_regions.resolve(cfg, "4dvar")
+    region = rda_regions.resolve(cfg, "4dvar", area=area)
     physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")))
     routing = resolve_init_routing(
         background=background,
