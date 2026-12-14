@@ -278,7 +278,7 @@ class EmulatedOperator:
                         "fallback_not_emulated": 0, "spot_checked": 0}
         self._spot = {"bt": [], "bt_true": [], "kt": [], "kt_true": [], "kq": [], "kq_true": [], "kts": [],
                       "kts_true": []}
-        self._seconds = {"emulator": 0.0, "crtm_fallback": 0.0, "crtm_spot_check": 0.0}
+        self._seconds = {"emulator": 0.0, "crtm_not_emulated": 0.0, "crtm_fallback_and_spot_check": 0.0}
 
     # -- ClearSkyOperator's interface
 
@@ -323,7 +323,7 @@ class EmulatedOperator:
             self._counts["fallback_not_emulated"] += n
             t = time.perf_counter()
             sim = self._real().simulate(sensor, profiles, geometry, when, channels=channels, jacobian=jacobian)
-            self._seconds["crtm_fallback"] += time.perf_counter() - t
+            self._seconds["crtm_not_emulated"] += time.perf_counter() - t
             return sim
         pick = [self.spec.channels.index(c) for c in wanted]
         nchan = len(self.spec.channels)
@@ -347,29 +347,31 @@ class EmulatedOperator:
         self._seconds["emulator"] += time.perf_counter() - t
         self._counts["emulated"] += int(good.size)
         bad_idx = np.flatnonzero(bad)
-        if bad_idx.size:
-            self._counts["fallback_out_of_range"] += int(bad_idx.size)
-            t = time.perf_counter()
-            sim = self._real().simulate(sensor, profiles.subset(bad_idx), _take(geometry, bad_idx, n), when,
-                                        channels=list(self.spec.channels), jacobian=True)
-            self._seconds["crtm_fallback"] += time.perf_counter() - t
-            bt[bad_idx], kt[bad_idx], kq[bad_idx] = sim.brightness_temperature, sim.k_temperature, sim.k_water_vapour
-            kts[bad_idx] = sim.k_skin_temperature
+        spot = np.zeros(0, dtype=np.int64)
         if good.size and self.spot_fraction > 0:
             m = min(good.size, max(1, int(math.ceil(self.spot_fraction * good.size))))
             spot = np.sort(self._rng.choice(good, size=m, replace=False))
+        if bad_idx.size or spot.size:
+            # one CRTM call for the fallback and the spot check: its per-call cost dominates at these sizes
+            both = np.concatenate([bad_idx, spot])
             t = time.perf_counter()
-            sim = self._real().simulate(sensor, profiles.subset(spot), _take(geometry, spot, n), when,
+            sim = self._real().simulate(sensor, profiles.subset(both), _take(geometry, both, n), when,
                                         channels=list(self.spec.channels), jacobian=True)
-            self._seconds["crtm_spot_check"] += time.perf_counter() - t
-            self._counts["spot_checked"] += int(m)
-            w = np.maximum(profiles.water_vapour_gkg[spot], W_FLOOR_GKG)[:, None, :]
-            for key, mine, true in (("bt", bt[spot], sim.brightness_temperature),
-                                    ("kt", kt[spot], sim.k_temperature),
-                                    ("kq", kq[spot] * w, sim.k_water_vapour * w),
-                                    ("kts", kts[spot], sim.k_skin_temperature)):
-                self._spot[key].append(mine)
-                self._spot[key + "_true"].append(true)
+            self._seconds["crtm_fallback_and_spot_check"] += time.perf_counter() - t
+            nb = bad_idx.size
+            if nb:
+                self._counts["fallback_out_of_range"] += int(nb)
+                bt[bad_idx], kt[bad_idx] = sim.brightness_temperature[:nb], sim.k_temperature[:nb]
+                kq[bad_idx], kts[bad_idx] = sim.k_water_vapour[:nb], sim.k_skin_temperature[:nb]
+            if spot.size:
+                self._counts["spot_checked"] += int(spot.size)
+                w = np.maximum(profiles.water_vapour_gkg[spot], W_FLOOR_GKG)[:, None, :]
+                for key, mine, true in (("bt", bt[spot], sim.brightness_temperature[nb:]),
+                                        ("kt", kt[spot], sim.k_temperature[nb:]),
+                                        ("kq", kq[spot] * w, sim.k_water_vapour[nb:] * w),
+                                        ("kts", kts[spot], sim.k_skin_temperature[nb:])):
+                    self._spot[key].append(mine)
+                    self._spot[key + "_true"].append(true)
         result = Simulation(sensor=sensor, channels=np.asarray(wanted, dtype=np.int32),
                             brightness_temperature=bt[:, pick])
         if jacobian:

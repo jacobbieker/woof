@@ -1095,6 +1095,52 @@ window is 1.95 times faster. The two case domains (98x98 and 102x102)
 cannot be thinned (97 and 101 are prime); 100x100 (f = 3, 34x34) or
 103x103 (f = 3, 35x35) can.
 
+## CRTM emulator (opt-in, experimental)
+
+`woof var --rtm-emulator ARTEFACT` (Python: `analyse(..., rtm_emulator=ARTEFACT,
+rtm_emulator_options={...})`) replaces CRTM's clear-sky forward model and
+K-matrix with a small MLP (`woof/rtm/emulator.py`). It is off by default and
+refused under `GPUWM_WRF_EXACT=1`. The emulator has `ClearSkyOperator`'s
+`simulate`, so it works in observation space on any `Profiles`. The WRF
+route's 3D-Var, FGAT and 4D-Var radiance terms, the LETKF radiance adapters
+and, once they exist, hex and RDA radiance operators can all use it
+(`woof.rtm.profiles.profiles_from_hex_state` and
+`woof.rtm.emulator.regrid_profiles` put a hex column on an artefact's grid).
+
+- **Artefact.** A `woof.nn` `mlp-npz` column model, so it runs on CUDA (CuPy,
+  or torch when installed), Metal (MLX) and the host. There is one artefact
+  per sensor, channel set and level grid; `training.crtm_emulator` names
+  them. The inputs are T, ln p and ln w on every layer, plus the surface
+  pressure, skin temperature, surface fractions, 10 m wind, sec(zenith) and
+  surface altitude. The outputs per channel are Tb, dTb/dT, dTb/d(ln w) and
+  dTb/dTskin. The K-matrix is predicted directly (see the gates below); the
+  ozone Jacobian is returned as zero. Only infrared channels without a solar
+  term are emulated.
+- **TL/AD.** The radiance term is built from K exactly as it is from CRTM's
+  K, so `<H'x, y> = <x, H'^T y>` and the gradient check hold by construction
+  (`tests/test_rtm_emulator.py`).
+- **Fallback.** A column outside the trained input range, or with a
+  non-finite input, goes to the real CRTM (`--rtm-emulator-margin` widens the
+  range). So does any call for another sensor, channel or layer count.
+- **Spot check and receipt.** On every call, `--rtm-emulator-spot-fraction`
+  of the emulated columns (default 1 %, seeded) are re-run through CRTM. The
+  emulator's values are kept; the check only measures. The bundle's
+  `notes.var.radiance.rtm_emulator` records the artefact (name, weights and
+  manifest SHA-256), the backend, the counts (emulated, each kind of
+  fallback, spot-checked), the seconds spent and the spot check's Tb and
+  dominant-level K errors. The recipe digests the artefact identity and the
+  margin.
+- **Training.** `tools/crtm_emulator.py generate` takes columns from woof
+  states and labels them with the host CRTM. The sources are woof.da.var's
+  own columns on the target grid (with perturbed copies), WRF-route
+  wrfout/wrfinput through `profiles_from_wrf_state`, and hex histories through
+  `profiles_from_hex_state`, regridded onto the grid. `train` (NumPy, or CuPy
+  with `--device gpu`) writes the artefact, and `score` reports held-out
+  errors. The data and trained artefacts are not in the repository;
+  regenerate them with these commands.
+
+RESULTS_PLACEHOLDER
+
 ## Tiers
 
 | `--tier` | arithmetic | where |

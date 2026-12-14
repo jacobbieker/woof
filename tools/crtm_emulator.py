@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -210,12 +211,12 @@ def generate(args) -> int:
     when = datetime(2026, 1, 1, tzinfo=timezone.utc)
     jobs = []
     for k, f in enumerate(args.var_first_guess):
-        jobs.append((f"var{k}", "var", f))
+        jobs.append((f"{args.prefix}var{k}", "var", f))
     for k, f in enumerate(args.wrf):
-        jobs.append((f"wrf{k}", "wrf", f))
+        jobs.append((f"{args.prefix}wrf{k}", "wrf", f))
     for k, f in enumerate(args.hex):
-        jobs.append((f"hex{k}", "hex", f))
-    holdout = set(args.holdout or [])
+        jobs.append((f"{args.prefix}hex{k}", "hex", f))
+    holdout = {args.prefix + h for h in (args.holdout or [])}
     log = []
     with ClearSkyOperator([args.sensor]) as op:
         for tag, kind, path in jobs:
@@ -234,7 +235,7 @@ def generate(args) -> int:
             log.append({"tag": tag, "kind": kind, "file": Path(path).name, "columns": int(sum(q.count for q in parts)),
                         "seconds": round(dt, 1), "held_out": tag in holdout})
             print(json.dumps(log[-1]), flush=True)
-    (out / "sources.json").write_text(json.dumps(log, indent=1) + "\n")
+    (out / f"sources{args.prefix}.json").write_text(json.dumps(log, indent=1) + "\n")
     return 0
 
 
@@ -366,7 +367,8 @@ def train(args) -> int:
         history.append(rec)
         print(json.dumps(rec), flush=True)
     layers = best[1] if (args.keep_best and best[1] is not None) else [(_host(w), _host(b)) for w, b in params]
-    sources = json.loads((data / "sources.json").read_text()) if (data / "sources.json").is_file() else []
+    sources = [s for f in sorted(data.glob("sources*.json")) for s in json.loads(f.read_text())
+               if "skipped" not in s]
     training = {"crtm_emulator": meta, "trainer": "tools/crtm_emulator.py train",
                 "samples": int(n), "held_out_samples": int(0 if xv is None else xv.shape[1]),
                 "hyper": {"hidden": hidden, "activation": args.activation, "epochs": args.epochs,
@@ -399,13 +401,12 @@ def _host(a):
 
 
 def _forward(layers, activation, x, in_mean, in_std, out_mean, out_std, *, jacobian_rows=None):
-    """Physical outputs ``[n_out, n]``; with ``jacobian_rows``, also d(those outputs)/d(inputs) ``(n, rows, n_in)``."""
+    """Physical outputs ``[n_out, n]``; with ``jacobian_rows``, also d(those outputs)/d(inputs)
+    ``(n, rows, n_in)`` (reverse mode: one pass back per row set, the model's own autodiff)."""
     h = ((x - in_mean[:, None]) / in_std[:, None]).astype(np.float64)
-    jac = None
+    ds = []
     for li, (w, b) in enumerate(layers):
         z = w.astype(np.float64) @ h + b[:, None]
-        if jacobian_rows is not None:
-            jac = (w.astype(np.float64) / in_std[None, :])[None] if li == 0 else np.einsum("hk,nkj->nhj", w, jac)
         if li < len(layers) - 1:
             if activation == "silu":
                 s = 1.0 / (1.0 + np.exp(-z))
@@ -413,14 +414,18 @@ def _forward(layers, activation, x, in_mean, in_std, out_mean, out_std, *, jacob
             else:
                 h = np.tanh(z)
                 d = 1 - h * h
-            if jacobian_rows is not None:
-                jac = jac * d.T[:, :, None]
+            ds.append(d.T)
         else:
             h = z
     y = h * out_std[:, None] + out_mean[:, None]
     if jacobian_rows is None:
         return y
-    return y, jac[:, jacobian_rows, :] * out_std[jacobian_rows][None, :, None]
+    rows = list(jacobian_rows)
+    g = np.broadcast_to(layers[-1][0].astype(np.float64)[rows] * out_std[rows][:, None],
+                        (x.shape[1], len(rows), layers[-1][0].shape[1]))
+    for li in range(len(layers) - 2, -1, -1):
+        g = (g * ds[li][:, None, :]) @ layers[li][0].astype(np.float64)
+    return y, g / in_std[None, None, :]
 
 
 # --------------------------------------------------------------------------- score
@@ -436,8 +441,8 @@ def score(args) -> int:
     act = man.architecture["activation"]
     report = {"artefact": man.identity(), "channels": list(spec.channels), "sets": {}}
     groups = {}
-    for f in _chunks(data, True):
-        groups.setdefault(f.name.split("-")[0], []).append(f)
+    for f in _chunks(data, True):   # by family: var (woof.da.var's columns), wrf, hex
+        groups.setdefault(re.search("var|wrf|hex", f.name.split("-")[0]).group(0), []).append(f)
     groups["all_held_out"] = _chunks(data, True)
     for tag, files in groups.items():
         x, y = _load(files, args.limit)
@@ -538,6 +543,7 @@ def main(argv=None) -> int:
     g.add_argument("--perturb", type=int, default=4, help="perturbed copies of each --var-first-guess sample")
     g.add_argument("--perturb-other", type=int, default=0, help="perturbed copies of each --wrf/--hex sample")
     g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--prefix", default="", help="prepended to every source tag (a second run into the same OUT)")
     t = sub.add_parser("train")
     t.add_argument("data")
     t.add_argument("artefact")
