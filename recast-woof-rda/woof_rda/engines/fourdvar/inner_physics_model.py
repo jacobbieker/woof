@@ -1445,18 +1445,21 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         """Determine rank-synchronized (eff_hbm_slots, eff_host_slots) with OOM-proof VRAM & RAM clamping."""
         if not save_checkpoints or n_steps <= 0:
             return 0, 0
-        # fork: once a step has run, a card with no tape arena sizes Tier-1 from what the adjoint actually uses
-        # (resident set now + the largest step's working set) instead of assuming a 52 GiB arena
+        # fork: once a step has run, a card with no tape arena sizes Tier-1 from what the adjoint actually holds
+        # (the largest step's live set outside the ring) and what the card can still give, instead of assuming a
+        # 52 GiB arena
         _eng = self._ad_engine
         _arena_b = int(getattr(_eng, "_arena_bytes", 0)) if _eng is not None else 0
-        _trans_b = int(getattr(_eng, "step_transient_peak_bytes", 0)) if _eng is not None else 0
+        _live_b = int(getattr(_eng, "live_step_peak_bytes", 0)) if _eng is not None else 0
         measured = None
-        _resident_gib = 0.0
-        if _arena_b <= 0 and _trans_b > 0 and getattr(self, "tape_arena_gib", None) is None \
+        _live_gib = _card_gib = 0.0
+        if _arena_b <= 0 and _live_b > 0 and getattr(self, "tape_arena_gib", None) is None \
                 and not os.environ.get("WOOF_TAPE_ARENA_GIB", "").strip():
-            _ring_b = int(self._hbm_ring_gib * (1024.0 ** 3))
-            _resident_gib = max(0.0, (int(cp.get_default_memory_pool().used_bytes()) - _ring_b) / (1024.0 ** 3))
-            measured = (round(_resident_gib), round(_trans_b / (1024.0 ** 3)))
+            _live_gib = _live_b / (1024.0 ** 3)
+            # the pool's blocks (ring included) plus what the device still has free: other tenants count
+            _card_b = int(cp.get_default_memory_pool().total_bytes()) + int(cp.cuda.runtime.memGetInfo()[0])
+            _card_gib = _card_b / (1024.0 ** 3)
+            measured = (round(_live_gib), round(_card_gib))
         cache_key = (int(n_steps), bool(self.use_pinned_snaps), measured)
         if cache_key in self._tier3_plan_cache:
             return self._tier3_plan_cache[cache_key]
@@ -1499,10 +1502,10 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
                 est_arena_gib = float(_ea) if _ea else (36.0 if _mp else 52.0)
         max_vram_gib = float(self.max_vram_bytes) / (1024.0 ** 3)
         if measured is not None:
-            # measured: resident + step working set + margin (in-kernel scratch the release does not see)
-            est_arena_gib = float(_trans_b) / (1024.0 ** 3)
-            reserve_gib = _resident_gib + est_arena_gib + max(2.0, 0.10 * max_vram_gib)
-            avail_hbm_gib = max(0.0, max_vram_gib - reserve_gib)
+            # measured: the step's live set + margin for in-kernel scratch the end-of-step sample does not see
+            budget_gib = min(max_vram_gib, _card_gib)
+            est_arena_gib = 0.0
+            avail_hbm_gib = max(0.0, budget_gib - _live_gib - max(3.0, 0.15 * budget_gib))
         else:
             # Reserve ~18 GiB for resident dycore/obs/grads/unpack/2-slot D2H bounce + tape arena
             avail_hbm_gib = max(0.0, max_vram_gib - (18.0 + est_arena_gib))
@@ -1544,7 +1547,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
                 print(
                     f"[InnerPhysics3TierRing] n_steps={n_steps} | Tier1(HBM)={eff_hbm} "
                     f"Tier2(HostAsync)={eff_host} Tier3(Replay)={max(0, n_steps - eff_hbm - eff_host)} | "
-                    f"slot~{slot_gib:.2f}GiB est_arena={est_arena_gib:.1f}GiB",
+                    f"slot~{slot_gib:.2f}GiB est_arena={est_arena_gib:.1f}GiB"
+                    + (f" measured_live={_live_gib:.1f}GiB card={_card_gib:.1f}GiB" if measured is not None else ""),
                     flush=True,
                 )
         return eff_hbm, eff_host
@@ -1554,6 +1558,16 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         self._hbm_phys_rad = []
         self._hbm_ring_n = 0
         self._hbm_ring_gib = 0.0
+        if self._ad_engine is not None:
+            self._ad_engine.excluded_bytes = 0
+
+    def begin_reserve_measurement(self) -> None:
+        """fork: a new solve re-measures the adjoint's live set before Tier-1 grows (a later stage's obs can need
+        far more card than the last one's); until it has, the plan is the unmeasured one"""
+        self._release_hbm_ring()
+        self._tier3_plan_cache.clear()
+        if self._ad_engine is not None and hasattr(self._ad_engine, "reset_step_peaks"):
+            self._ad_engine.reset_step_peaks()
 
     def _ensure_hbm_ring(self, n_slots: int) -> None:
         if n_slots <= 0 or self._hbm_ring_n >= n_slots:
@@ -1599,6 +1613,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             self._hbm_phys_rad = []
         self._hbm_ring_n = n_slots
         self._hbm_ring_gib = float(tot_b) / (1024.0 ** 3)
+        if self._ad_engine is not None:
+            self._ad_engine.excluded_bytes = int(tot_b)
 
     def _ensure_host_ring(self, n_slots: int) -> None:
         if n_slots <= 0 or not self.use_pinned_snaps or self._host_ring_n >= n_slots:
