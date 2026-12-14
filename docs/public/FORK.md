@@ -58,6 +58,7 @@ specifics here.
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
+  - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
   - [More data sources](#more-data-sources)
@@ -2718,6 +2719,18 @@ range. Training on the lowest 44 levels (P2.7) cuts the fallback to
 range), but T2 is then no better than the physics run (+0.04 K, CI
 spanning zero): no evidence of skill. Results and per-step costs are in
 [docs/nn-physics.md](../nn-physics.md).
+
+### Branched surface-state ensembles (opt-in)
+
+`[ensemble]
+branch_at_hours = h` runs member 0, the control, unperturbed from the
+start. The other members restore its checkpoint at hour h, apply their
+seeded surface perturbation there and run to the end, so they cost
+(T-h)/T of a full member. Before h there is no spread, and ensemble
+statistics for those hours are suppressed. After h the ensemble is
+under-dispersive while the perturbations grow. Single-domain,
+shared-source surface-state ensembles only
+([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 ## Data sources, products and tooling
 

@@ -442,7 +442,8 @@ section is the overview; where something is partial, FORK.md says so.
   lightning and IR cloud analysis, SatWeave imagers and the WIS2 observation
   reader ([data assimilation](docs/public/FORK.md#data-assimilation-and-observations);
   [docs/var.md](docs/var.md)).
-- **Ensembles and machine learning.** Adaptive ensemble member counts, and
+- **Ensembles and machine learning.** Adaptive ensemble member counts, branched
+  surface-state ensembles, and
   opt-in inference-only neural-network column physics
   ([details](docs/public/FORK.md#ensembles-and-machine-learning);
   [ensembles](docs/public/ENSEMBLE.md); [Earth2Studio](docs/public/EARTH2.md)).

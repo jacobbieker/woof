@@ -20,6 +20,10 @@ class MemberOutputCapture:
     resuming: bool = field(default=False, kw_only=True)
     restart_pending: bool = field(default=False, kw_only=True)
     provenance: dict | None = field(default=None, compare=False)
+    #: Called once with the restored model when this member starts from a
+    #: checkpoint it branches from ([ensemble] branch_at_hours); None
+    #: everywhere else, so an ordinary restore is untouched.
+    restored_callback: object = field(default=None, compare=False, repr=False, kw_only=True)
 
     def submit_hydro(self, *, valid_time, reach_ids, discharge, stream=None,
                      channel_depth_m=None):
@@ -141,6 +145,22 @@ def observe_initial_diagnostics(model):
         observe = getattr(owner, "observe_initial_state", None)
         if callable(observe):
             observe(model=model)
+
+
+def apply_current_member_branch(model, restart_info, *, start_time=None):
+    """Perturb a branched member's restored state at h, before its first step.
+
+    Only a member that branches off the control's checkpoint carries a
+    ``restored_callback``; every other run (and every ordinary resume)
+    returns here without touching the restored state.
+    """
+    capture = current_capture()
+    if capture is None or capture.restored_callback is None or restart_info is None:
+        return
+    capture.restored_callback(model=model, restart_info=restart_info)
+    if start_time is not None:
+        # The rain endpoint at h belongs to the restored, perturbed state.
+        capture.observe_model_counters(model, start_time=start_time)
 
 
 def bind_current_member_model(model):
