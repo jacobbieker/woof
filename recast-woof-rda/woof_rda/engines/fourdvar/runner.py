@@ -972,7 +972,8 @@ def _load_fci_wv_closest(
     window_screen_k: float = 8.0,
 ) -> Any:
     """Fork (plan item R5): MTG FCI WV 6.3 and 7.3 um (``woof rda build-mtg fci-wv``) as the water-vapour term's
-    6.2 and 7.3 um bands, the 6.9 um band left out.  The scan nearest t0 within 20 minutes; clear pixels are the
+    6.2 and 7.3 um bands, the 6.9 um band left out; or, with no FCI file, the same bands of another geostationary
+    imager (``woof rda build-geo-wv``, item A3).  The scan nearest t0 within 20 minutes; clear pixels are the
     builder's cold-cloud screen and a background screen: the 10.5 um window no colder than ``window_screen_k`` below
     the background's lowest-level temperature."""
     import cupy as cp
@@ -980,7 +981,7 @@ def _load_fci_wv_closest(
     from woof_rda.engines.fast.multi_radar_obs_gpu import query_deg
     from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
 
-    p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz",))
+    p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz", "geo_wv_*.npz"))
     if p is None:
         return None
     d = np.load(p, allow_pickle=True)
