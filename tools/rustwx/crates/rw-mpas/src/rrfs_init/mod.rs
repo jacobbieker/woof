@@ -925,7 +925,13 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
                 .unwrap_or(value[0]);
             }
 
-            prep(&mut coord, &mut value, &|k| fg.sh[c][k].max(0.0));
+            // IN8: a surface level without specific humidity takes it from the 2 m temperature and humidity.
+            let surface_sh = if anchor {vinterp::surface_specific_humidity(t2m[c], fg.psfc[c], rh2[c])} else {0.0};
+            prep(&mut coord, &mut value, &|k| if anchor && fg.vert_level[k] == SURFACE_LEVEL_TAG && !(fg.sh[c][k] > 0.0) {
+                surface_sh
+            } else {
+                fg.sh[c][k].max(0.0)
+            });
             let anchored = if anchor {vinterp::surface_anchored(&coord,&value,fg.soilz[c]+2.0,|x|x.is_finite() && x>0.0)} else {None};
             let (qz, qv): (&[f32], &[f32]) = match &anchored {Some((z, v)) => (z, v), None => (&coord[..nfg - 1], &value[..nfg - 1])};
             for k in (0..nz).rev() {

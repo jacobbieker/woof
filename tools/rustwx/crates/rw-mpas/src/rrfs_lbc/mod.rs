@@ -531,7 +531,21 @@ fn build_one_time(
                 .unwrap_or(value[0]);
             }
 
-            prep(&mut coord, &mut value, &|k| fg.sh[c][k].max(0.0));
+            // IN8: a surface level without specific humidity takes it from its temperature and relative humidity at
+            // the surface pressure the isobaric levels give at the source's ground (case 9 reads no PSFC).
+            let surface_sh = if anchor {
+                let sfc = fg.vert_level.iter().position(|&v| v == SURFACE_LEVEL_TAG);
+                sfc.map_or(0.0, |sfc| {
+                    let (z, p): (Vec<f32>, Vec<f32>) = (0..nfg).filter(|&k| k != sfc).map(|k| (fg.z[c][k], fg.p[c][k])).unzip();
+                    let psfc = crate::rrfs_init::vinterp::pressure_at(fg.soilz[c], &z, &p);
+                    if psfc.is_finite() {crate::rrfs_init::vinterp::surface_specific_humidity(fg.t[c][sfc], psfc, fg.rh[c][sfc])} else {0.0}
+                })
+            } else {0.0};
+            prep(&mut coord, &mut value, &|k| if anchor && fg.vert_level[k] == SURFACE_LEVEL_TAG && !(fg.sh[c][k] > 0.0) {
+                surface_sh
+            } else {
+                fg.sh[c][k].max(0.0)
+            });
             let (qz, qv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);

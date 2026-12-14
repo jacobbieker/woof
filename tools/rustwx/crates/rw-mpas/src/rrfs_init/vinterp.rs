@@ -257,6 +257,25 @@ pub fn surface_anchored(coord:&[f32],value:&[f32],base:f32,usable:impl Fn(f32)->
     Some((z,v))
 }
 
+/// IN8: the surface level's specific humidity where the first guess carries none (IFS's intermediate has 2 m
+/// temperature and relative humidity but no 2 m SPECHUMD, which the column then reads as zero): the mixing ratio
+/// of the init's own q2 diagnostic (`dynamics::diagnose_q2_surface_pass`) as a specific humidity.
+pub fn surface_specific_humidity(t2m:f32,psfc:f32,rh2:f32)->f32 {
+    let q=super::dynamics::diagnose_q2_surface_pass(t2m,psfc,rh2);
+    q/(1.0+q)
+}
+
+/// IN8, boundaries: the pressure at height `z` from the isobaric levels (`z`, `p` in pairs, surface level
+/// excluded by the caller), linear in log pressure between the two levels around it, or beyond the lowest two.
+pub fn pressure_at(target:f32,z:&[f32],p:&[f32])->f32 {
+    let mut pairs:Vec<(f32,f32)>=z.iter().zip(p).filter(|(z,p)|z.is_finite() && **p>0.0).map(|(z,p)|(*z,p.ln())).collect();
+    pairs.sort_by(|a,b|a.0.total_cmp(&b.0));
+    if pairs.len()<2 {return f32::NAN;}
+    let k=pairs.iter().position(|(z,_)|*z>target).unwrap_or(pairs.len()-1).clamp(1,pairs.len()-1);
+    let ((z0,l0),(z1,l1))=(pairs[k-1],pairs[k]);
+    (l0+(l1-l0)*(target-z0)/(z1-z0)).exp()
+}
+
 #[cfg(test)]
 mod in8_tests {
     use super::*;
@@ -269,5 +288,15 @@ mod in8_tests {
         // An absent surface value, or no sentinel, keeps the fork's column.
         assert!(surface_anchored(&coord,&[0.,0.,0.,0.,0.],1002.,|x|x>0.).is_none());
         assert!(surface_anchored(&coord[..4],&value[..4],1002.,|x|x.is_finite()).is_none());
+    }
+    #[test]
+    fn in8_surface_humidity_and_pressure() {
+        // 30 C, 900 hPa, 40 %: about 0.0119 kg/kg.
+        let q=surface_specific_humidity(303.15,90000.,40.);
+        assert!((q-0.0119).abs()<3e-4,"{q}");
+        // log-linear between 850 hPa at 1500 m and 925 hPa at 750 m, and below them.
+        let p=pressure_at(1100.,&[3100.,750.,1500.],&[70000.,92500.,85000.]);
+        assert!(p<92500. && p>85000.,"{p}");
+        assert!(pressure_at(500.,&[750.,1500.],&[92500.,85000.])>92500.);
     }
 }
