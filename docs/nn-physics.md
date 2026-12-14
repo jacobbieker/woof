@@ -702,8 +702,9 @@ RRTMG and RTE+RRTMGP declare (`swupt` ... `lwdnbc`) are the artefacts' outputs o
 artefacts lack are written as zero and listed under `not_emulated`. Other optional outputs stay unset, which the
 radiation driver handles as for any scheme that does not compute them. The WRF route refuses, at launch,
 configurations that read a product the stand-in cannot make: `rrtmg_spectral_output`, aerosol optical depth
-(`aer_opt` 1/2), clear-sky surface shortwave, the column land surface's spectral shortwave, and OLR without an
-`lwupt` output. Hex refuses spectral output.
+(`aer_opt` 1/2), the column land surface's spectral shortwave, and OLR without an `lwupt` output. The clear-sky
+surface shortwave history (SWDOWNC/SWDDIRC) is the `swdnbc`/`swddirc` outputs, zero and listed under
+`not_emulated` where missing. Hex refuses spectral output.
 
 The following are refused:
 

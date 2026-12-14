@@ -45,8 +45,9 @@ artefacts' outputs of the same names, zero (and named) where missing;
 other optional outputs stay unset (``None``), which the radiation driver
 handles as for any scheme that does not compute them.  A configuration
 that reads a product the stand-in cannot make (spectral output, aerosol
-optical depth, clear-sky surface shortwave, the column land surface's
-spectral shortwave, OLR without ``lwupt``) is refused at attach.
+optical depth, the column land surface's spectral shortwave, OLR without
+``lwupt``) is refused at attach.  The clear-sky surface shortwave history
+(SWDOWNC/SWDDIRC) is ``swdnbc``/``swddirc``, zero and named where missing.
 
 Refused: exact mode (``GPUWM_WRF_EXACT=1``; hex ``--physics-mode exact``),
 an artefact whose fields are not in :data:`VOCABULARY` or whose layer
@@ -82,7 +83,7 @@ FLUX = "W m-2"
 SW_OUTPUTS: dict[str, tuple[str, str]] = {
     "rthratensw": ("K s-1", "3d"),
     **{name: (FLUX, "2d") for name in ("swdnb", "swupb", "swdnt", "swupt", "swdnbc", "swupbc", "swdntc",
-                                       "swuptc", "swddir", "swddif")},
+                                       "swuptc", "swddir", "swddif", "swddirc")},
 }
 LW_OUTPUTS: dict[str, tuple[str, str]] = {
     "rthratenlw": ("K s-1", "3d"),
@@ -232,6 +233,7 @@ class RadiationSubstitute:
         self.closed = False
         self._wrf_cloud: str | None = None
         self._wrf_boundary: tuple[str, ...] = ()
+        self._wrf_clearsky = False
 
     # -------------------------------------------------- lifecycle (both routes)
     def identity(self) -> dict:
@@ -310,7 +312,6 @@ class RadiationSubstitute:
              or getattr(driver, "aod5503d", None) is not None),
             ("the column land surface's spectral surface shortwave",
              getattr(driver, "column_surface_params", None) is not None and int(cfg.ra_sw_physics) == 4),
-            ("clear-sky surface shortwave (SWDOWNC/SWDDIRC)", getattr(driver, "surface_swdownc", None) is not None),
         ) if wanted]
         if needs:
             raise NNConfigError(f"--nn substitute of radiation: this configuration reads {', '.join(needs)} from "
@@ -321,9 +322,14 @@ class RadiationSubstitute:
         nz = int(state.p.shape[0])
         for e in (self.sw, self.lw):
             e.check_levels(nz, "this domain")
-        self.not_emulated = {n for n in ("swddir", "swddif", "swdownc", "swddirc", "olr", *self._wrf_boundary)
+        # The clear-sky surface shortwave history (SWDOWNC/SWDDIRC) when the driver publishes it.
+        self._wrf_clearsky = getattr(driver, "surface_swdownc", None) is not None
+        self.not_emulated = {n for n in ("swddir", "swddif", "olr", *self._wrf_boundary)
                              if n not in self.sw.output_names + self.lw.output_names
                              and not (n == "olr" and "lwupt" in self.lw.output_names)}
+        if self._wrf_clearsky:
+            self.not_emulated |= {wrf for wrf, own in (("swdownc", "swdnbc"), ("swddirc", "swddirc"))
+                                  if own not in self.sw.output_names}
         # Owned by this run's physics driver: the call site asks with its own driver.
         self.install("wrf.radiation", self.wrf_radiation, owner=driver)
 
@@ -450,6 +456,10 @@ class RadiationSubstitute:
                 out[name] = as2(sw[name])
         if self._wrf_cloud is not None:
             out["cldfra"] = as3(columns["cldfra"])
+        if self._wrf_clearsky:
+            zero2 = xp.zeros(shape2, dtype=f32)
+            out["swdownc"] = as2(sw["swdnbc"]) if "swdnbc" in sw else zero2
+            out["swddirc"] = as2(sw["swddirc"]) if "swddirc" in sw else zero2
         if self._wrf_boundary:
             emulated = {**sw, **lw}
             out["boundary_fluxes"] = {name: as2(emulated[name]) if name in emulated
@@ -458,6 +468,9 @@ class RadiationSubstitute:
             # A call that fell back: the scheme's own result, carrying the merged fields.  Its
             # pre-subtraction total heating covers every column with the scheme's own rates, so it goes.
             result = held["result"]
+            for wrf, own in (("swdownc", "swdnbc"), ("swddirc", "swddirc")):
+                if own not in sw:
+                    out.pop(wrf, None)   # the scheme's own
             if "boundary_fluxes" in out and result.boundary_fluxes is not None:
                 # The scheme's own value of any flux the artefacts do not emulate.
                 emulated = {**sw, **lw}
