@@ -59,6 +59,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
   - [More data sources](#more-data-sources)
@@ -2739,6 +2740,18 @@ statistics for those hours are suppressed. After h the ensemble is
 under-dispersive while the perturbations grow. Single-domain,
 shared-source surface-state ensembles only
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
+
+### Earth-2 models on Earth2Studio 1.0
+
+The managed Earth2Studio environment behind `woof earth2` and the
+`earth2-*` sources is pinned to 1.0.0 (it was 0.19.0). Forced models
+(StormCast) run through `PrognosticRunner`, and a member rerun alone
+replays its ensemble run. woof writes the frames in the NetCDF layout
+its profiles read, because 1.x's own backend changed the time encoding.
+Member noise follows the 1.x random-number stream, so forecasts differ
+from 0.19 runs by about the member spread. Batched FCN3 members share
+their noise evolution after the first step, as they did under 0.19
+([docs/public/EARTH2.md](EARTH2.md)).
 
 ## Data sources, products and tooling
 
