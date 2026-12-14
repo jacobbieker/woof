@@ -12,10 +12,13 @@
 An area gives the run its centre, its W,E,S,N bounding box (the window the observation builders read and the maps
 are drawn in) and the region profile of a recipe with ``region: area`` (:func:`woof_rda.regions.from_area`).
 
-Not every area runs on this tree.  The regional 4dvar engine places observations on the mesh with a planar
-longitude/latitude tree, which does not wrap at the 180th meridian and degenerates near the poles, so an area
-across the 180th meridian or poleward of :data:`PLANAR_MAX_ABS_LAT` is refused by name
-(:meth:`Area.regional_refusal`); a global area is the global 4D-Var's (``woof_rda.engines.global_4dvar``).
+Not every area runs on every recipe.  Upstream's regional 4dvar engine places observations on the mesh with a
+planar longitude/latitude tree, which does not wrap at the 180th meridian and degenerates near the poles, so with
+that locator an area across the 180th meridian, spanning every longitude or poleward of :data:`PLANAR_MAX_ABS_LAT`
+is refused by name (:meth:`Area.regional_refusal`).  A recipe with ``observations.locator: spherical``
+(:mod:`woof_rda.locator`, item A2) runs them; ``woof rda run --area`` takes the fork's spherical any-area recipe for
+such an area by itself (:attr:`Area.needs_spherical`).  A global area is the global 4D-Var's
+(``woof_rda.engines.global_4dvar``).
 """
 from __future__ import annotations
 
@@ -76,6 +79,11 @@ class Area:
     def max_abs_lat(self) -> float:
         return max(abs(self.south), abs(self.north))
 
+    @property
+    def needs_spherical(self) -> bool:
+        """The planar locator refuses this area and the spherical one runs it."""
+        return self.kind != "global" and self.regional_refusal("planar") is not None
+
     def bounds_wesn(self) -> Tuple[float, float, float, float]:
         return self.west, self.east, self.south, self.north
 
@@ -100,11 +108,14 @@ class Area:
             return great_circle_km(self.center_lat, self.center_lon, lat, lon) <= float(self.radius_km) + 1e-6
         return self.in_bbox(lat, lon)
 
-    def regional_refusal(self) -> Optional[str]:
-        """Why the regional 4dvar engine cannot run this area on this tree, or None when it can."""
+    def regional_refusal(self, locator: str = "planar") -> Optional[str]:
+        """Why the regional 4dvar engine with this observation locator (:mod:`woof_rda.locator`) cannot run this
+        area, or None when it can."""
         if self.kind == "global":
             return ("a global area is the global 4D-Var's (woof_rda.engines.global_4dvar, the single-device "
                     "native_15km_8gpu_4dvar driver with --gpus 0), not the regional engine's")
+        if locator == "spherical":
+            return None
         if self.full_longitude:
             return ("the area spans every longitude, and the regional engine's observation locator is a planar "
                     "longitude/latitude tree that does not wrap at the 180th meridian")
@@ -192,21 +203,35 @@ def parse(spec: str) -> Area:
     return {"box": _box, "circle": _circle, "cap": _cap}[kind](text, body)
 
 
-def regional(spec: str) -> Area:
-    """An area the regional engines can run, or a refusal naming why not (:meth:`Area.regional_refusal`)."""
+def regional(spec: str, locator: str = "planar") -> Area:
+    """An area the regional engines can run with this observation locator, or a refusal naming why not
+    (:meth:`Area.regional_refusal`)."""
     area = parse(spec)
-    why = area.regional_refusal()
+    why = area.regional_refusal(locator)
     if why:
         raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}): {why}")
     return area
 
 
-def builder_bounds(bounds: Optional[str], area_spec: Optional[str]) -> Tuple[float, float, float, float]:
-    """The W,E,S,N window of an observation builder from ``--bounds`` or ``--area`` (exactly one)."""
+def builder_bounds(bounds: Optional[str], area_spec: Optional[str], *,
+                   wraps: bool = False) -> Tuple[float, float, float, float]:
+    """The W,E,S,N window of an observation builder from ``--bounds`` or ``--area`` (exactly one).
+
+    A builder that takes longitudes modulo 360 (``wraps``, the WIS2 builder) gets an area across the 180th meridian
+    as ``W, E + 360`` and one over every longitude as ``-180, 180``; any other builder refuses those and areas
+    poleward of :data:`PLANAR_MAX_ABS_LAT` by name (:attr:`Area.needs_spherical`)."""
     if (bounds is None) == (area_spec is None):
         raise RefusedInputError("pass exactly one of --bounds W,E,S,N or --area")
     if area_spec is not None:
-        return regional(area_spec).bounds_wesn()
+        area = regional(area_spec, "spherical")
+        if area.needs_spherical and not wraps:
+            raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}) by this builder: its longitude/latitude "
+                                    "grid does not cross the 180th meridian or reach the poles")
+        if area.full_longitude or area.crosses_dateline:
+            if area.crosses_dateline:
+                return area.west, area.east + 360.0, area.south, area.north
+            return -180.0, 180.0, area.south, area.north
+        return area.bounds_wesn()
     from .obs.mtg import _bounds
 
     return _bounds(bounds)

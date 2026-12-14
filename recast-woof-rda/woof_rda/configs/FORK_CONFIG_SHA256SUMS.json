@@ -2,6 +2,7 @@
   "schema": "woof-rda-config-lock/v1",
   "configs": {
     "4dvar_area_ifs_2026-12-13.yaml": "be3118410d4912ac95794abc4f8e83c890ff53d650c3c73143d72c4e08f19f23",
+    "4dvar_area_spherical_ifs_2026-12-13.yaml": "a982f56061d0e6b2f6408fedbd2bd70bf61ee810d7b5f606de962cb1fa20238e",
     "4dvar_europe_ifs_2026-12-13.yaml": "29792e27a32d7fa3e910250f3d6afae515cb7e797048873522b361525ad8e179",
     "4dvar_southern_africa_ifs_2026-12-13.yaml": "1069e9fada8b9e260034224d8272b708bc410346e6aa71432984a01d6f8ca122"
   }

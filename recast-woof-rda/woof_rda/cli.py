@@ -219,7 +219,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.center or args.bounds:
             raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
         area = rda_area.parse(args.area)
-        why = area.regional_refusal()
+        # the recipe's locator decides the rest (woof_rda.regions.resolve); a global area never runs here
+        why = area.regional_refusal("spherical")
         if why:
             raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}): {why}")
         args.center, args.bounds = area.center_text(), area.bounds_text()
@@ -227,7 +228,10 @@ def _cmd_run(argv: Sequence[str]) -> int:
             if args.background is None:
                 args.background = AREA_DEFAULT_BACKGROUND
             if args.background in FORK_BACKGROUNDS:
-                args.config = FORK_RECIPES[("4dvar", regions.AREA_REGION)]
+                # an area across the 180th meridian, over every longitude or near a pole takes the spherical
+                # any-area recipe (woof_rda.locator); every other area the planar one, as before
+                key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
+                args.config = FORK_RECIPES[("4dvar", key)]
 
     if args.engine == "fast":
         if args.background == "rrfs":

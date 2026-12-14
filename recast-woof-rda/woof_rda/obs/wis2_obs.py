@@ -238,7 +238,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     fams = tuple(f.strip() for f in args.families.split(",") if f.strip())
     from ..area import builder_bounds
 
-    build_wis2(_utc(args.t0), builder_bounds(args.bounds, args.area), args.out_dir, window_min=args.window_min,
+    build_wis2(_utc(args.t0), builder_bounds(args.bounds, args.area, wraps=True), args.out_dir, window_min=args.window_min,
                upper_window_min=args.upper_window_min, families=fams, thin_km=args.thin_km, snapshot=args.snapshot)
     return 0
 

@@ -248,8 +248,7 @@ def build_obs_interp3d(
         return GpuObsInterp3D(0, geom.nVert, empty_i, empty_i, empty_i, empty_f, empty_f, empty_f, empty_i, empty_i, empty_f, empty_f), np.zeros(0, dtype=bool)
 
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    pts = np.column_stack([lats, lons * cos_ref])
-    dists, idx = tree.query(pts, k=3)
+    dists, idx = query_deg(tree, lats, lons, cos_ref, k=3)
     # Reject points > 0.12 deg (~13 km) outside mesh or on open boundary
     bdy_np = geom.bdyWeight.get()
     valid = (dists[:, 0] < 0.10) & (bdy_np[idx[:, 0]] > 0.05) & np.isfinite(heights_msl)
@@ -356,6 +355,44 @@ class Mrms3DGridObs:
 def build_mpas_kdtree(geom: MpasGpuGeometry) -> cKDTree:
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
     return cKDTree(np.column_stack([geom.lat_deg, geom.lon_deg * cos_ref]))
+
+
+class SphericalDegTree:
+    """The mesh cells on the unit sphere (fork; "RDA anywhere" item A2).
+
+    Upstream locates observations with :func:`build_mpas_kdtree`: a tree on (lat, lon * cos(mean lat)) in degrees,
+    which does not wrap at the 180th meridian and degenerates towards the poles.  This tree holds the cells' unit
+    vectors and answers in degrees of great-circle arc, the unit upstream's distance gates (0.08, 0.10 degree)
+    are written in, so the gates keep their meaning (about 9-11 km) at any longitude and latitude.  Query it with
+    :func:`query_deg`."""
+
+    def __init__(self, lat_deg: np.ndarray, lon_deg: np.ndarray):
+        from woof_rda.engines.fourdvar.global_vr_support import latlon_to_unit_xyz
+
+        self._xyz = latlon_to_unit_xyz
+        self.tree = cKDTree(latlon_to_unit_xyz(lat_deg, lon_deg).reshape(-1, 3))
+
+    def query_latlon(self, lats: np.ndarray, lons: np.ndarray, k: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+        chord, idx = self.tree.query(self._xyz(lats, lons).reshape(-1, 3), k=int(k))
+        return np.degrees(2.0 * np.arcsin(np.clip(0.5 * np.asarray(chord, dtype=np.float64), 0.0, 1.0))), idx
+
+
+def build_obs_tree(geom: MpasGpuGeometry, locator: str = "planar") -> Any:
+    """The observation locator a recipe names (:func:`woof_rda.locator.locator`): upstream's planar tree
+    (``planar``, the default) or :class:`SphericalDegTree` (``spherical``)."""
+    if locator == "planar":
+        return build_mpas_kdtree(geom)
+    if locator == "spherical":
+        return SphericalDegTree(geom.lat_deg, geom.lon_deg)
+    raise ValueError(f"unknown observation locator {locator!r}: expected planar or spherical")
+
+
+def query_deg(tree: Any, lats: np.ndarray, lons: np.ndarray, cos_ref: float, k: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+    """Nearest cells of (lats, lons): on a planar tree exactly upstream's query (lon scaled by ``cos_ref``), on a
+    :class:`SphericalDegTree` by great-circle arc (``cos_ref`` unused)."""
+    if isinstance(tree, SphericalDegTree):
+        return tree.query_latlon(lats, lons, k=k)
+    return tree.query(np.column_stack([lats, lons * cos_ref]), k=k)
 
 
 def load_nexrad_window_slots(
@@ -593,7 +630,7 @@ def load_nexrad_3d_as_mrms_grid(
 
     # k=3 IDW mapping + >=4-neighbor single-cell gap fill + height-aware (<=4.5 km) clear-air
     if np.any(m_echo_t):
-        d_e, ci_e = tree.query(np.column_stack([lats[m_echo_t], lons[m_echo_t] * cos_ref]), k=3)
+        d_e, ci_e = query_deg(tree, lats[m_echo_t], lons[m_echo_t], cos_ref, k=3)
         ze_all = np.clip(zval[m_echo_t], 0.0, 75.0).astype(np.float64)
         kb_all = np.clip(np.rint((hgts[m_echo_t] - mz[0]) / 500.0).astype(np.int64), 0, nz_b - 1)
         sum_3d = np.zeros((nC, nz_b), dtype=np.float64)
@@ -713,7 +750,7 @@ def load_asos_train_obs(
     if not np.any(m):
         return None
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, idx = tree.query(np.column_stack([lats[m], lons[m] * cos_ref]), k=1)
+    dists, idx = query_deg(tree, lats[m], lons[m], cos_ref, k=1)
     bdy_np = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy_np[idx] > 0.2)
     if not np.any(ok):
