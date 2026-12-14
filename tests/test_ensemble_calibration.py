@@ -106,6 +106,7 @@ def test_defaults_are_recorded_only_when_requested():
     ({"parameters": {"temperature2": {"c": 0, "d": 0}}}, "zero predictive variance"),
     ({"parameters": {"refl": {"a": 1}}}, "does not list"),
     ({"quantiles": [0.0]}, "strictly between"),
+    ({"quantiles": []}, "at least one"),
     ({"neighbourhood": "max"}, "one of"),
     ({"fields": ["rain_total"]}, "not both"),
 ])
@@ -144,6 +145,40 @@ def test_truncated_moments_quantiles_and_exceedance():
     # a zero scale is a point mass
     point = calibration.exceedance(np.array([3.0]), np.array([0.0]), 3.0, "ge", truncated=False)
     assert point.tolist() == [1.0]
+
+
+def test_truncated_far_tail_stays_finite():
+    # locations far below zero: Phi(location/scale) underflows or 1 - Phi rounds to 0
+    from scipy.stats import truncnorm
+    for mu, sigma in ((-10.0, 1.0), (-40.0, 1.0)):
+        dist = truncnorm(-mu / sigma, np.inf, loc=mu, scale=sigma)
+        mean, sd = calibration.predictive_mean_sd(np.array([mu]), np.array([sigma]), truncated=True)
+        np.testing.assert_allclose(mean, dist.mean(), rtol=1e-6)
+        np.testing.assert_allclose(sd, dist.std(), rtol=1e-4)
+        for level in (0.1, 0.5, 0.9):
+            value = calibration.quantile(np.array([mu]), np.array([sigma]), level, truncated=True)
+            np.testing.assert_allclose(value, dist.ppf(level), rtol=1e-6)
+        threshold = float(dist.ppf(0.5))
+        np.testing.assert_allclose(calibration.exceedance(np.array([mu]), np.array([sigma]), threshold, "ge",
+                                                          truncated=True), 0.5, rtol=1e-6)
+    mu, sigma, y = -10.0, 1.0, 0.05
+    dist = truncnorm(-mu / sigma, np.inf, loc=mu, scale=sigma)
+    numeric = _integrated_crps(dist.cdf, y, 0.0, 2.0)
+    assert calibration.crps_truncated_normal(mu, sigma, y) == pytest.approx(numeric, rel=1e-4)
+    assert np.isfinite(calibration.crps_truncated_normal(-40.0, 1.0, 0.01))
+
+
+def test_effective_members_ignore_the_mass_scale():
+    for scale in (1.0, 1e200, 1e-200):
+        assert calibration.effective_members(2, [1.0 * scale, 2.0 * scale]) == pytest.approx(1.8)
+
+
+def test_lifecycle_and_moved_domains_resolve_their_grid_spacing():
+    spacing = {"d01": 3000.0, "d02": 1000.0}
+    assert calibration._spacing(spacing, "d02") == 1000.0
+    assert calibration._spacing(spacing, "d02-episode-001") == 1000.0
+    assert calibration._spacing(spacing, "d02-grid-abc") == 1000.0
+    assert calibration._spacing(spacing, "d03") is None
 
 
 def test_fit_recovers_known_parameters():

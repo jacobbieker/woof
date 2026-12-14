@@ -160,6 +160,8 @@ def validate(value, *, members=None):
     quantiles = [_number(q, "quantiles") for q in quantiles]
     if any(not 0.0 < q < 1.0 for q in quantiles) or len(set(quantiles)) != len(quantiles):
         _refuse("quantiles must be distinct probabilities strictly between 0 and 1")
+    if not quantiles:
+        _refuse("quantiles must name at least one probability")
     neighbourhood_fields = _names(value.get("neighbourhood_fields", list(DEFAULT_NEIGHBOURHOOD_FIELDS)),
                                   "neighbourhood_fields")
     if set(neighbourhood_fields) & set(fields):
@@ -189,6 +191,29 @@ def _ndtr(x):
     return ndtr(x)
 
 
+def _log_ndtr(x):
+    from scipy.special import log_ndtr
+    return log_ndtr(x)
+
+
+def _log_pdf(x):
+    return -0.5 * x * x - 0.5 * math.log(2.0 * math.pi)
+
+
+def _log_partial_expectation(z):
+    """log(phi(z) - z * Phi(-z)), the normal's upper partial expectation E[(X-z)+].
+
+    For z >= 0 it is computed through the scaled complementary error function,
+    so it neither underflows nor cancels in the far tail.
+    """
+    from scipy.special import erfcx
+    z = np.asarray(z, np.float64)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        upper = _log_pdf(z) + np.log(1.0 - z * math.sqrt(math.pi / 2.0) * erfcx(z / math.sqrt(2.0)))
+        lower = np.log(np.exp(_log_pdf(z)) - z * _ndtr(-z))
+    return np.where(z >= 0.0, upper, lower)
+
+
 def predictive(mean, spread, row, *, truncated):
     """(location, scale) of N(a + b*mean, c + d*spread**2), float64."""
     mean = np.asarray(mean, np.float64)
@@ -208,8 +233,10 @@ def exceedance(location, scale, threshold, comparison, *, truncated):
         z = (threshold - location) / scale
         upper = _ndtr(-z)
         if truncated:
-            mass = _ndtr(location / scale)
-            upper = np.where(threshold <= 0.0, 1.0, upper / mass)
+            # P(X >= t | X > 0) = Phi(-z) / Phi(location/scale), as a log ratio
+            # so a far-negative location does not divide zero by zero.
+            ratio = np.exp(_log_ndtr(-z) - _log_ndtr(location / scale))
+            upper = np.where(threshold <= 0.0, 1.0, ratio)
     point = np.maximum(location, 0.0) if truncated else location
     from woof.ensemble.adaptive import _passes
     degenerate = _passes(point, threshold, comparison).astype(np.float64)
@@ -224,12 +251,11 @@ def exceedance(location, scale, threshold, comparison, *, truncated):
 def predictive_mean_sd(location, scale, *, truncated):
     if not truncated:
         return location, scale
-    from scipy.special import ndtr
     with np.errstate(divide="ignore", invalid="ignore"):
         alpha = -location / scale
-        mass = ndtr(-alpha)
-        pdf = np.exp(-0.5 * alpha * alpha) / math.sqrt(2.0 * math.pi)
-        ratio = pdf / mass
+        # inverse Mills ratio phi(alpha) / Phi(-alpha), in logs so it stays
+        # finite where Phi(-alpha) underflows
+        ratio = np.exp(_log_pdf(alpha) - _log_ndtr(-alpha))
         mean = location + scale * ratio
         variance = scale * scale * (1.0 + alpha * ratio - ratio * ratio)
     point = scale <= 0
@@ -239,12 +265,13 @@ def predictive_mean_sd(location, scale, *, truncated):
 
 
 def quantile(location, scale, level, *, truncated):
-    from scipy.special import ndtri
+    from scipy.special import ndtri, ndtri_exp
     if not truncated:
         return location + scale * ndtri(level)
     with np.errstate(divide="ignore", invalid="ignore"):
-        below = _ndtr(-location / scale)
-        value = location + scale * ndtri(below + level * (1.0 - below))
+        # 1 - F(x) = (1 - level) * Phi(location/scale), inverted in logs so
+        # neither 1 - Phi rounds to zero nor Phi underflows
+        value = location - scale * ndtri_exp(math.log1p(-level) + _log_ndtr(location / scale))
     return np.where(scale > 0, np.maximum(value, 0.0), np.maximum(location, 0.0))
 
 
@@ -258,11 +285,17 @@ def crps_normal(location, scale, observation):
 def crps_truncated_normal(location, scale, observation):
     """Closed-form CRPS of N(location, scale**2) truncated at zero
     (Thorarinsdottir and Gneiting 2010, eq. 5)."""
+    # The published form divides by p = Phi(location/scale) squared. With
+    # 2 Phi(z) - 2 = -2 Phi(-z) it is
+    #   scale * (z + 2 (phi(z) - z Phi(-z)) / p - Phi(sqrt(2) m) / (p**2 sqrt(pi))),
+    # and each ratio is taken in logs, so a far-negative location (p
+    # underflowing) stays finite.
     z = (observation - location) / scale
-    p = _ndtr(location / scale)
-    pdf = np.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
-    return scale / (p * p) * (z * p * (2.0 * _ndtr(z) + p - 2.0) + 2.0 * pdf * p
-                              - _ndtr(math.sqrt(2.0) * location / scale) / math.sqrt(math.pi))
+    m = location / scale
+    log_p = _log_ndtr(m)
+    partial = np.exp(_log_partial_expectation(z) - log_p)
+    overlap = np.exp(_log_ndtr(math.sqrt(2.0) * m) - 2.0 * log_p)
+    return scale * (z + 2.0 * partial - overlap / math.sqrt(math.pi))
 
 
 def fit_ngr(mean, spread, observation, *, truncated=False):
@@ -381,6 +414,10 @@ def _weights(dataset):
 def effective_members(members, weights):
     if weights is None:
         return float(members)
+    # scale by the largest mass first: equal relative weights give one N_eff
+    # whatever their magnitude (no overflow or underflow in the squares)
+    largest = max(weights)
+    weights = [w / largest for w in weights]
     total = math.fsum(weights)
     return total * total / math.fsum(w * w for w in weights)
 
@@ -550,11 +587,20 @@ def calibrate_domain(root, manifest, options, *, grid_spacing_m=None):
             "skipped_frames": len(skipped)}
 
 
+def _spacing(spacing, domain):
+    """The grid spacing of a product domain. Lifecycle (dNN-episode-K) and
+    moved-footprint (dNN-grid-...) product domains keep their grid's dx, so
+    they resolve through the dNN prefix when the name itself is not listed."""
+    if domain in spacing:
+        return spacing[domain]
+    return spacing.get(str(domain).split("-", 1)[0])
+
+
 def calibrate_run(root, products, options, *, grid_spacing_m=None):
     """Calibrate each domain a run's products receipt lists; returns the run receipt."""
     started = time.perf_counter()
     spacing = dict(grid_spacing_m or {})
-    domains = [calibrate_domain(root, row["manifest"], options, grid_spacing_m=spacing.get(row["domain"]))
+    domains = [calibrate_domain(root, row["manifest"], options, grid_spacing_m=_spacing(spacing, row["domain"]))
                for row in (products or {}).get("domain_manifests", ())]
     return {"schema": SCHEMA, "options": options, "domains": domains,
             "wall_seconds": time.perf_counter() - started,
