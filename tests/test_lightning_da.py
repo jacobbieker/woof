@@ -145,7 +145,7 @@ def test_csv_reader_and_gridding_window_and_aggregate(tmp_path):
             f"2026-02-09T13:00:00Z,{lat[5, 6]},{lon[5, 6]}",      # end is exclusive
             f"2026-02-09T12:51:00Z,{LAT0 + 5.0},{LON0}"]          # off the grid
     (tmp_path / "f.csv").write_text("\n".join(rows) + "\n")
-    flashes = lo.read_flashes([tmp_path / "f.csv"])
+    flashes = lo.read_flashes([tmp_path / "f.csv"], csv_product="mtg-li-lfl")
     grid = lo.WrfGrid.from_wrf(_write_wrfout(tmp_path / "w.nc"))
     g = lo.grid_flashes(flashes, grid, "2026-02-09T12:50Z", "2026-02-09T13:00Z")
     assert g.count[5, 6] == 2 and g.count[2, 3] == 1 and g.count.sum() == 3
@@ -270,3 +270,50 @@ def test_mixing_ratios_are_floored_at_zero(tmp_path):
     bad = {"qv": np.full((2, 3, 4), -np.inf)}
     assert floor_mixing_ratios(tmp_path / "rst.npz", bad) == {}
     assert np.isneginf(bad["qv"]).all()   # left for the writer's non-finite refusal
+
+
+# ----------------------------------------------------------------------------- per-product flash rate unit
+def _table(tmp_path, product=None):
+    lat, lon = _latlon()
+    (tmp_path / "t.csv").write_text(f"time,lat,lon\n2026-02-09T12:55:00Z,{lat[5, 6]},{lon[5, 6]}\n")
+    return lo.read_flashes([tmp_path / "t.csv"], csv_product=product)
+
+
+def test_unit_follows_the_product(tmp_path):
+    grid = lo.WrfGrid.from_wrf(_write_wrfout(tmp_path / "w.nc"))
+    w = ("2026-02-09T12:50Z", "2026-02-09T13:00Z")
+    li = lo.grid_flashes(_table(tmp_path, "mtg-li-lfl"), grid, *w)
+    assert (li.reference_area_km2, li.reference_seconds) == (9.0, 600.0) and li.rate[5, 6] == pytest.approx(1.0)
+    wd = lo.grid_flashes(_table(tmp_path, "wrfda"), grid, *w)
+    assert (wd.reference_area_km2, wd.reference_seconds) == (81.0, 1800.0)
+    assert wd.rate[5, 6] == pytest.approx(li.rate[5, 6] * (81.0 / 9.0) * (1800.0 / 600.0))
+    # explicit values override the product; the grid says where the unit came from
+    ex = lo.grid_flashes(_table(tmp_path, "glm"), grid, *w, reference_area_km2=36.0, reference_seconds=300.0)
+    assert ex.unit_basis == "explicit" and (ex.reference_area_km2, ex.reference_seconds) == (36.0, 300.0)
+    back = lo.LightningGrid.read(li.write(tmp_path / "li.nc"))
+    assert back.unit_basis == li.unit_basis and "Fierro" in back.unit_basis
+
+
+def test_unknown_product_refused_by_name(tmp_path):
+    grid = lo.WrfGrid.from_wrf(_write_wrfout(tmp_path / "w.nc"))
+    w = ("2026-02-09T12:50Z", "2026-02-09T13:00Z")
+    with pytest.raises(ValueError, match="flash product is unknown"):
+        lo.grid_flashes(_table(tmp_path), grid, *w)                      # a table: no product, no unit
+    with pytest.raises(ValueError, match="'saldn'"):
+        lo.grid_flashes(_table(tmp_path), grid, *w, unit_product="saldn")
+    with pytest.raises(ValueError, match="'saldn'"):
+        lo.read_flash_csv(tmp_path / "t.csv", product="saldn")
+    with pytest.raises(ValueError, match="both"):
+        lo.grid_flashes(_table(tmp_path, "glm"), grid, *w, reference_area_km2=9.0)
+
+
+def test_li_lfl_names_its_product_and_mixing_is_refused(tmp_path):
+    path = tmp_path / "li.nc"
+    with netCDF4.Dataset(path, "w") as ds:
+        ds.createDimension("flashes", 1)
+        for n, v in (("latitude", -30.0), ("longitude", 22.2), ("flash_time", 1.0)):
+            ds.createVariable(n, "f8", ("flashes",))[:] = [v]
+    _table(tmp_path)
+    assert lo.read_li_lfl(path).product == "mtg-li-lfl"
+    with pytest.raises(ValueError, match="different products"):
+        lo.read_flashes([path, tmp_path / "t.csv"])

@@ -58,9 +58,11 @@ gpu-cu12 = ["cupy-cuda12x[ctk]>=14.0"]
 # (1.1.6) as engine 2.9.13: NVRTC and nvJitLink stay below 13.5, which has no prebuilt kernel pack or kernel
 # row yet; without the nvJitLink line a fresh install mixed nvJitLink 13.5 with NVRTC 13.4 and the batch
 # kernels refused ("no installed nvJitLink matches NVRTC")
+# NVRTC is pinned to the exact version tools/cuda_rounding_baseline.json was recorded with (its
+# nvrtc_version field); a refresh of that baseline and this pin move together.
 # No CUDA on macOS: the markers let [all-host] resolve on Apple silicon.
 gpu-cu13 = ["cupy-cuda13x[ctk]>=14.0; sys_platform != 'darwin'",
-            "nvidia-cuda-nvrtc>=13.0,<13.5; sys_platform != 'darwin'",
+            "nvidia-cuda-nvrtc==13.4.92; sys_platform != 'darwin'",
             "nvidia-nvjitlink>=13.0,<13.5; sys_platform != 'darwin'"]
 gpu = ["recast-woof[gpu-cu13]"]
 # Apple-silicon GPU through MLX (Metal); the forecast's cupy calls run on a
@@ -262,6 +264,7 @@ woof = [
 # The coupled component lanes' pinned options inventories (tools/mpas_coupled_options.py):
 "woof.hex.mpas_seaice" = ["data/*.json", "*.cu"]
 "woof.hex.mpas_ocean" = ["data/*.json", "*.cu"]
+"woof.hex.mpas_ocean_e3sm" = ["data/*.json", "*.cu"]
 "woof.hex.mpas_ice" = ["data/*.json", "*.cu"]
 # The opt-in CRTM builder compiles this shim against a user-supplied CC0 CRTM tree (woof/rtm/crtm_build.py)
 "woof.rtm" = ["*.f90"]
@@ -397,6 +400,34 @@ recast-woof = { path = ".", editable = true, extras = ["render", "obs", "geog", 
 [tool.pixi.feature.cu12.pypi-dependencies]
 recast-woof = { path = ".", editable = true, extras = ["all-cu12", "dev"] }
 
+# WOOF-RDA (recast-woof-rda/), installed editable from the checkout: from source only, no wheel
+# of it is built or published from this fork.  It rides on top of the model environments
+# (`rda` = default + RDA, `rda-cpu` = cpu + RDA, `rda-mlx` = mlx + RDA on a Mac's Metal GPU) and adds nothing else: its `gpu` extra (CuPy 12)
+# is deliberately not requested, the environment's own CuPy (cu13 on Linux) is the one.
+# recast-woof-rda pins recast-woof==1.2.4; the editable root install satisfies it.
+# The ecCodes library the PyPI `eccodes` binding finds through findlibs: its wheel carries none on
+# the free-threaded builds, so conda-forge's provides it.
+[tool.pixi.feature.rda.dependencies]
+eccodes = ">=2.37"
+
+# recast-woof's own `rda` extra pins recast-woof-rda==<version>; the RDA distribution's version is dynamic
+# (read from woof_rda/VERSION), which pixi's lock records as 0a0.dev0, so without this override the lock never
+# satisfies that pin and `--locked` fails.  The override names the checkout: an override replaces every
+# requirement on the package, and a version range here made the lock take the PyPI wheel instead.
+# The version equality itself is held by tests/test_rda_packaging.py.
+[tool.pixi.feature.rda.pypi-options]
+dependency-overrides = { recast-woof-rda = { path = "recast-woof-rda", editable = true } }
+
+[tool.pixi.feature.rda.pypi-dependencies]
+recast-woof-rda = { path = "recast-woof-rda", editable = true, extras = ["dev"] }
+
+# `pixi run -e rda-cpu test-rda-host` is the CPU gate (no card, the host backend); `pixi run -e rda test-rda`
+# runs the same files on whatever card the environment sees (pb's A6000 included; `-e rda-mlx` the Mac's Metal GPU).  The GPU-only tests inside
+# them skip without cupy and a device; test_adjoint_checks_gpu.py also needs WOOF_RDA_TEST_INIT_NC.
+[tool.pixi.feature.rda.tasks]
+test-rda-host = { cmd = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py", env = { CUDA_VISIBLE_DEVICES = "", WOOF_BACKEND = "host" } }
+test-rda = "python -m pytest -q -p no:cacheprovider recast-woof-rda/tests tests/test_rda_door.py tests/test_rda_packaging.py tests/test_rda_contract.py"
+
 # libRadtran's uvspec as an ORACLE only (woof/radtran is a clean-room
 # implementation; libRadtran is GPL-2 and never linked or imported by woof).
 # conda-forge builds it for Python <= 3.11, so it lives in its own
@@ -468,6 +499,9 @@ default-gil = { features = ["base", "gpu", "gil"], no-default-feature = true }
 cuda12-gil = { features = ["base", "cu12", "gil"], no-default-feature = true }
 mlx-gil = { features = ["base", "gpu", "mlx", "gil"], no-default-feature = true }
 cpu-gil = { features = ["base", "cpu", "gil"], no-default-feature = true }
+rda = { features = ["base", "gpu", "rda", "freethreaded"], no-default-feature = true }
+rda-cpu = { features = ["base", "cpu", "rda", "freethreaded"], no-default-feature = true }
+rda-mlx = { features = ["base", "gpu", "mlx", "rda", "freethreaded"], no-default-feature = true }
 libradtran = { features = ["libradtran"], no-default-feature = true }
 mpas-oracle = { features = ["mpas-oracle"], no-default-feature = true }
 

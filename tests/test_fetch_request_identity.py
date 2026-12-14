@@ -229,6 +229,11 @@ def test_fetch_gfs_fullfile_refuses_a_folder_of_grib_filter_crops(
 
 def test_fetch_hrrr_never_publishes_the_previous_days_files_under_a_new_date(
         tmp_path, monkeypatch):
+    # The runtime surface records (VEGFRA) come through the Rust backbone,
+    # which a test must not start: the synthetic transport the sibling fetch
+    # tests install stands in for it.
+    from test_fetch import _install_runtime_surface_inputs
+    _install_runtime_surface_inputs(monkeypatch)
     downloads: list[str] = []
     monkeypatch.setattr(hrrr_transport, "_download_product",
                         _dated_hrrr_product(downloads))

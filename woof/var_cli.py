@@ -47,6 +47,50 @@ from pathlib import Path
 from woof.cli_numbers import positive_float, positive_int
 
 TIERS = ("reference", "oracle", "production")
+TIER_CHOICES = ("auto", *TIERS)
+
+
+def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None,
+                 ensemble: bool = False) -> tuple[str, str | None]:
+    """``--tier``'s tier and, for ``auto``, the one-line reason it was chosen.
+
+    ``auto`` is the ``oracle`` tier (binary64 with WRFDA's serial dot product,
+    the reference tier's words on CUDA and Metal; ``tests/test_var_tier_auto.py``)
+    on a CUDA device or on Metal, and the ``reference`` tier otherwise:
+
+    - 4D-Var (its observation term has no device tier yet);
+    - Metal with an ensemble (hybrid or 4DEnVar: their soft-binary64 alpha
+      transforms are not measured faster than the host there);
+    - no CUDA device, or the host backend.
+
+    An explicit tier is returned as given, with no reason.
+    """
+    if tier != "auto":
+        return tier, None
+    if var4d:
+        return "reference", "4D-Var's observation term has no device tier"
+    if backend is None:
+        from woof.backend import BackendUnavailable, requested
+
+        try:
+            backend = requested()
+        except BackendUnavailable as exc:
+            return "reference", f"no device backend ({exc})"
+    if backend == "mlx" and ensemble:
+        return "reference", "Metal with an ensemble (the hybrid's oracle tier is not measured faster there)"
+    if backend == "mlx":
+        return "oracle", "Metal (the oracle tier gives the reference tier's words)"
+    if backend != "cuda":
+        return "reference", f"backend {backend} has no device tier"
+    try:
+        import cupy as cp
+
+        count = cp.cuda.runtime.getDeviceCount()
+    except Exception as exc:   # no driver, no CuPy, no device: the host tier
+        return "reference", f"no CUDA device ({type(exc).__name__})"
+    if count < 1:
+        return "reference", "no CUDA device"
+    return "oracle", "CUDA device present (the oracle tier gives the reference tier's words)"
 
 
 def register_cli(subparsers):
@@ -65,9 +109,10 @@ def register_cli(subparsers):
                    help="WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg")
     p.add_argument("--out", type=Path, default=None,
                    help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
-    p.add_argument("--tier", choices=TIERS, default="reference",
-                   help="reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot "
-                        "product; production: GPU binary32")
+    p.add_argument("--tier", choices=TIER_CHOICES, default="auto",
+                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, a hybrid "
+                        "or 4DEnVar on Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
+                        "WRFDA's serial dot product (the reference's words); production: GPU binary32")
     p.add_argument("--ntmax", type=_ntmax, default=50,
                    help="inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's")
     p.add_argument("--eps", type=positive_float, default=0.01,
@@ -151,7 +196,8 @@ def register_cli(subparsers):
     v.add_argument("--tl", choices=("window", "identity"), default="window",
                    help="the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about "
                         "the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, "
-                        "FGAT-like).  window runs on the host or CUDA backend, not Metal")
+                        "FGAT-like).  On Metal the run with the forecast reruns in a host-backend child process (CPU "
+                        "binary64)")
     v.add_argument("--trajectory", choices=("forecast", "fgat"), default=None,
                    help="loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the "
                         "--fgat-first-guess files (default with them); later loops always rerun the forecast")
@@ -270,6 +316,10 @@ def main(args) -> int:
     def write(line: str) -> None:
         print(line, flush=True)
 
+    args.tier, why = resolve_tier(args.tier, var4d=args.var4d,
+                                  ensemble=bool(args.ensemble_member) or bool(args.use_4denvar))
+    if why is not None:
+        print(f"var: --tier auto: {args.tier} ({why})", file=sys.stderr)
     try:
         var4d_kw, var4d_recipe = _var4d_kwargs(args)
     except ValueError as exc:
@@ -288,6 +338,12 @@ def main(args) -> int:
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
+    if (var4d_kw.get("_forecast") or {}).get("host_child"):
+        try:
+            return _rerun_on_host(args, write)
+        except ValueError as exc:
+            print(f"var: {exc}", file=sys.stderr)
+            return 2
     rad_kw.update(hyb_kw)
     rad_kw.update(fgat_kw)
     rad_kw.update(var4d_kw)
@@ -526,10 +582,16 @@ def _register_lightning_obs(subparsers) -> None:
                    help="1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot")
     p.add_argument("--out", required=True, type=Path, help="directory to write the file(s) into (created)")
     p.add_argument("--aggregate", type=positive_int, default=1, help="sum over NxN-cell blocks (grid_flashes)")
-    p.add_argument("--reference-area-km2", type=positive_float, default=9.0,
-                   help="flash rate per this area (default 9)")
-    p.add_argument("--reference-seconds", type=positive_float, default=600.0,
-                   help="flash rate per this time (default 600)")
+    p.add_argument("--reference-area-km2", type=positive_float, default=None,
+                   help="flash rate per this area (default: the unit below; give both or neither)")
+    p.add_argument("--reference-seconds", type=positive_float, default=None,
+                   help="flash rate per this time (default: the unit below)")
+    p.add_argument("--unit-product", default="from-flashes",
+                   help="whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' "
+                        "own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key "
+                        "(mtg-li-lfl, glm); a product without a unit is refused")
+    p.add_argument("--flash-product", default=None,
+                   help="the product a CSV flash table comes from (LI-2-LFL files name themselves)")
     p.add_argument("--min-rate", type=float, default=0.0, help="drop cells whose rate is not above this")
     p.add_argument("--rh-indicator", type=int, default=0,
                    help="every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) %% of saturation; "
@@ -556,14 +618,20 @@ def lightning_obs_main(args) -> int:
     if not Path(args.first_guess).is_file():
         print(f"var-lightning-obs: --first-guess {args.first_guess} is not a file", file=sys.stderr)
         return 2
-    flashes = read_flashes(paths, min_confidence=args.min_confidence)
+    try:
+        flashes = read_flashes(paths, min_confidence=args.min_confidence, csv_product=args.flash_product)
+    except ValueError as exc:
+        print(f"var-lightning-obs: {exc}", file=sys.stderr)
+        return 2
     grid = WrfGrid.from_wrf(args.first_guess)
     xb, _ = wrftoxb(read_first_guess(args.first_guess))
     try:
         slots = lightning_slots(flashes, grid, xb, args.start, args.end, args.slots, w_base=args.w_base,
                                 w_top=args.w_top, aggregate=args.aggregate,
                                 reference_area_km2=args.reference_area_km2,
-                                reference_seconds=args.reference_seconds, min_rate=args.min_rate,
+                                reference_seconds=args.reference_seconds,
+                                unit_product=None if args.unit_product == "from-flashes" else args.unit_product,
+                                min_rate=args.min_rate,
                                 rh_indicator=args.rh_indicator, edge=args.edge)
     except ValueError as exc:
         print(f"var-lightning-obs: {exc}", file=sys.stderr)
@@ -622,12 +690,29 @@ def _schemes(items) -> dict:
     return out
 
 
-def _refuse_metal(what: str) -> None:
+def _on_metal() -> bool:
     from woof import backend
 
-    if backend.active() == "mlx":
-        raise ValueError(f"--4dvar {what} on Metal: the 4D-Var window and its trajectory are binary64 and Metal "
-                         "has no binary64; run on the host (WOOF_BACKEND=host) or CUDA backend")
+    return backend.active() == "mlx"
+
+
+def _rerun_on_host(args, write) -> int:
+    """``woof var --4dvar`` with the forecast on Metal (docs/dev/WRFDA-4DVAR-PLAN.md, 4D.6.M4 step 1).
+    The window and its trajectory are binary64, and the window's kernels do not run on Metal's soft
+    binary64 yet; a process has one backend, so the whole command reruns in a child process on the
+    host backend (CPU binary64: forecast, window and minimisation), its output and exit status this
+    command's."""
+    import os
+    import subprocess
+
+    argv = getattr(args, "_argv", None)
+    if not argv:
+        raise ValueError("--4dvar with the forecast on Metal reruns the command line on the host backend; "
+                         "called without one, run on the host (WOOF_BACKEND=host) or CUDA backend")
+    write("var: --4dvar with the forecast on Metal: the binary64 window runs on the host backend; rerunning "
+          "this command in a host-backend child process (WOOF_BACKEND=host)")
+    env = dict(os.environ, WOOF_BACKEND="host")
+    return subprocess.run([sys.executable, "-m", "woof", *argv], env=env).returncode
 
 
 def _multi_inc_kwargs(args) -> dict:
@@ -692,7 +777,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if trajectory == "forecast" and args.fgat_first_guess:
         raise ValueError("--trajectory forecast: the slots' first guesses are the forecast's; drop "
                          "--fgat-first-guess (or use --trajectory fgat)")
-    if args.tier != "reference":
+    if args.tier not in ("reference", "auto"):   # auto is the reference tier here (resolve_tier)
         raise ValueError(f"--4dvar with --tier {args.tier}: the 4D-Var observation term runs on the host in binary64 "
                          "and has no device tier; use --tier reference")
     if args.radiance_scene:
@@ -748,7 +833,6 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         for flag, path in (("--boundary", args.boundary), ("--namelist", args.namelist)):
             if not Path(path).is_file():
                 raise ValueError(f"{flag} {path} is not a file")
-        _refuse_metal("with the forecast (--tl window, the forecast's trajectory or outer loops)")
         if args.tl == "window":
             from woof import wrf_exact
 
@@ -760,7 +844,7 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         import datetime as dt
 
         t0 = dt.datetime.strptime(tmin[:19], "%Y-%m-%d_%H:%M:%S")
-        plan = {"trajectory": trajectory, "schemes": _schemes(args.scheme),
+        plan = {"trajectory": trajectory, "schemes": _schemes(args.scheme), "host_child": _on_metal(),
                 "steps_per_slot": bins["var4d_bin"] // time_step,
                 "slot_times": ([(t0 + dt.timedelta(seconds=n * bins["var4d_bin"])).strftime("%Y-%m-%d_%H:%M:%S")
                                 for n in range(bins["num_fgat_time"])] if trajectory == "forecast" else None)}
@@ -1047,7 +1131,7 @@ def _radiance_kwargs(args) -> dict:
             vb = vbc.VarBC.from_file(args.varbc_in, sensors)
         else:
             vb = vbc.VarBC({})
-        for r in records:  # a sensor VARBC.in lacks starts cold, with the channels it has
+        for r in rad.common_channel_layout(records):  # a sensor VARBC.in lacks starts cold, with the union of its channels
             if r.sensor not in vb.instruments and r.sensor in vbc.VARBC_IDS:
                 vb.instruments[r.sensor] = vbc.template(r.sensor, list(r.channels))
         kw["varbc"] = vb

@@ -2,30 +2,37 @@
 
 Written by `tools/mpas_ocean_oracle/build.sh` and
 `make_fixture.py --piece init` on pb (Linux 6.12 x86_64, glibc 2.44),
-2026-12-10.
+2026-12-10; regenerated 2026-12-12 with the P1b cases (P1a's cases carry the
+new fields, so their inputs and noise differ) and 2026-12-13 with the P1c
+rx1 and haney cases (the earlier cases' words unchanged).
 
 - MPAS source: github.com/MPAS-Dev/MPAS-Model tag v8.4.2, commit
   `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified. build.sh checks
   `tools/mpas_ocean_oracle/SOURCES.sha256`.
 - Compiled verbatim: `mode_init/mpas_ocn_init_vertical_grids.F`,
   `mpas_ocn_init_cell_markers.F`, `mpas_ocn_init_baroclinic_channel.F`,
-  `mpas_ocn_init_lock_exchange.F`, `mpas_ocn_init_overflow.F`, with
+  `mpas_ocn_init_lock_exchange.F`, `mpas_ocn_init_overflow.F`,
+  `mpas_ocn_init_internal_waves.F`, `mpas_ocn_init_sea_mount.F`,
+  `mpas_ocn_init_soma.F`, `mpas_ocn_init_ziso.F`, with
   `ocn_init_routines_compute_mesh_scaling` cut verbatim out of
   `shared/mpas_ocn_init_routines.F` (`init_routines_cut_head.F90`).
 - Compiler: GNU Fortran (conda-forge gcc 16.2.0-7) 16.2.0 (`mpas-oracle` pixi
   environment), `-O0 -ffp-contract=off`, `-DSINGLE_PRECISION` for
   `oracle-r4.npz`, RKIND 8 for `oracle-r8.npz`; no FMA instruction in any
-  object. libm: host glibc 2.44 (`powf`, `sinf`, `tanhf` at RKIND 4; `pow`,
-  `sin`, `tanh` at RKIND 8).
+  object. libm: host glibc 2.44 (`powf`, `expf`, `sinf`, `cosf`, `tanhf` at RKIND 4;
+  `pow`, `exp`, `sin`, `cos`, `tanh` at RKIND 8). `mpas_stream_manager` is a
+  stub with no streams (`stubs_stream.F90`, init build only; ziso's `y_period` attribute goes nowhere).
 - Driver: `run_init.F90` (stream: `oracle_stream.F90`). A case's
   `oracle_init_piece` is `case` (`ocn_init_mode_run`'s case calls,
-  `mpas_ocn_init_mode.F:257-271`, for the three cases compiled) or `shared`
+  `mpas_ocn_init_mode.F:257-271`, for the seven cases compiled) or `shared`
   (every `ocn_generate_vertical_grid` whose output the stream carries;
   per cell `ocn_alter_bottomDepth_for_pbcs` and
   `ocn_compute_layerThickness_zMid_from_bottomDepth` three ways; the five cell
   markers; the forward mode's maximum mesh density,
-  `mpas_ocn_forward_mode.F:296-308` transcribed, and the mesh scaling). Every
-  field is written back.
+  `mpas_ocn_forward_mode.F:296-308` transcribed, and the mesh scaling), `rx1`
+  (`ocn_init_vertical_grid_with_max_rx1`) or `haney`
+  (`ocn_compute_Haney_number`). Every field is written back; the scratch
+  fields are allocated filled with `huge()`.
 
 ## Cases
 
@@ -45,16 +52,40 @@ Written by `tools/mpas_ocean_oracle/build.sh` and
 | `overflow_sigma_distances` | 80 (72) | 12 | sigma layers, plug and slope as distances |
 | `overflow_isopycnal` | 80 (74) | 2 | isopycnal layers (temperature over the whole block) |
 | `overflow_z_level_100layer` | 48 (44) | 100 | `100layerACMEv1` |
+| `internal_waves_z_level` | 84 (76) | 20 | z-level, the temperature perturbation, debug tracers |
+| `internal_waves_isopycnal_distances` | 70 (64) | 12 | isopycnal layers displaced, the width as a distance |
+| `sea_mount_sigma_exponential` | 144 (134) | 10 | the Registry defaults: sigma layers, exponential stratification |
+| `sea_mount_z_level_linear` | 132 (124) | 16 | z-level (columns stopping at different levels), linear stratification |
+| `soma_100layer` | 120 (110) | 100 | `100layerACMEv1` on a sphere: dry (culled) and wet columns |
+| `soma_restoring_wrapped` | 90 (82) | 30 | the surface restoring, longitudes wrapped past pi |
+| `ziso_flat` | 156 (148) | 30 | flat bottom, the Gaussian wind stress, both sponges |
+| `ziso_slope_asf_frazil_debug` | 156 (148) | 40 | the slope, the easterly wind stress's three bands, the frazil mix, debug tracers |
+| `ziso_no_cull_mask` | 120 (114) | 12 | `config_write_cull_cell_mask` off |
+| `rx1_partial_cell` | 64 | 14 | the rx1 grid with partial bottom cells, 6 outer and 5 inner iterations, the mask grown 2 cells |
+| `rx1_full_cell_tight` | 56 | 10 | full bottom cells, `config_rx1_max` 1.5, a 5 m minimum layer, one level minimum |
+| `rx1_single_iterations_unaltered` | 57 | 12 | one outer and one inner iteration, the mask not grown (a fraction under the threshold left out), bottom cells unaltered, non-default weights |
+| `rx1_defaults` | 50 | 16 | the Registry defaults (20 outer, 10 inner iterations) |
+| `haney` | 71 | 14 | the Haney number of z* columns |
+| `haney_shallow` | 46 | 6 | the same on 6 levels |
 
-Each mesh is a perturbed planar hexagonal layout with its cells permuted, so
+The rx1 and haney meshes are hexagonal tori (`woof.verify.mpas_ocean_hexmesh`)
+with some cells removed as land (their neighbours' sentinels), a few dry
+columns, a few cells flagged in `cullCell`, bathymetry partly below the grid,
+and an ice shelf (land ice with a depressed sea surface, one cell in four of
+it under the mask's 1e-6 threshold).
+
+Each other mesh is a perturbed planar hexagonal layout with its cells permuted, so
 the halo (cells beyond `nCellsSolve`) is a scattered share; the halo edges are
-the shortest, so a minimum taken over them would show. Every output field
+the shortest, so a minimum taken over them would show. The soma cases' latitude
+and longitude span 0.3 rad either side of (35 N, 0 E); the ziso cases' channel
+is scaled to the meshes (`config_ziso_meridional_extent` 220 km). Every output field
 starts from noise, so a word the routines must leave alone is checked too.
 
 ## Grading
 
 `tests/test_mpas_ocean_init_parity.py` and `woof hex ocean verify` run
 `woof.hex.mpas_ocean.init_v842`, and every word must be bit-identical. At
-RKIND 8 the baroclinic_channel cases call glibc's binary64 `sin`: they are
-graded word for word in exact mode with `WOOF_GLIBC239_LIBM64=1`; in correct
-mode (the default) their temperatures are held to the correctly rounded sine.
+RKIND 8 the baroclinic_channel, internal_waves, soma and ziso cases call
+glibc's binary64 `sin`/`cos`: they are graded word for word in exact mode with
+`WOOF_GLIBC239_LIBM64=1`; in correct mode (the default) their real fields are
+held within a few units in the last place of the correctly rounded ones.

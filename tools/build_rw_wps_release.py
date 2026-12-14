@@ -778,7 +778,10 @@ _INGEST_EXCLUDES = {"preflight.py", "nest_spawn_init.py",
 #: stays behind with it.  It is the scorer's precipitation timeline, and its
 #: only importer is the observation battery's scoring tool, which this wheel
 #: does not stage.
-_OBS_EXCLUDES = {"sources.py", "goes_window.py", "precipitation.py", "aq_airnow.py"}
+#: `cmorph.py` builds that timeline for the CMORPH CDR and regrids through
+#: `woof.verify.obs.regrid`, so it stays behind with it.
+_OBS_EXCLUDES = {"sources.py", "goes_window.py", "precipitation.py", "aq_airnow.py",
+                 "cmorph.py"}
 #: The PREPARATION SIDE of ``woof/ensemble``, an allowlist like
 #: ``_IO_MODULES`` and for the same reason: the package is mostly member
 #: orchestration and the batched forecast, which this wheel exists not to

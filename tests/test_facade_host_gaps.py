@@ -110,3 +110,86 @@ def test_clip_keywords_and_a_tuple_inside_a_key_index_like_numpy(cp):
     assert cp.asnumpy(cp.clip(a, min=0.0)).tobytes() == np.clip(h, 0.0, None).tobytes()
     with pytest.raises(ValueError):
         a.clip()
+
+
+def test_linalg_scalar_results_are_0d_device_arrays_as_cupys(cp):
+    # WOOF-RDA's solvers do float(cp.linalg.norm(g).get()); NumPy hands back a
+    # numpy.float64, CuPy a 0-d array.
+    v = np.array([3.0, 4.0, 12.0])
+    n = cp.linalg.norm(cp.asarray(v))
+    assert isinstance(n, cp.ndarray) and n.shape == ()
+    assert float(n.get()) == float(np.linalg.norm(v))
+    m = np.array([[2.0, 1.0], [1.0, 3.0]])
+    assert float(cp.linalg.det(cp.asarray(m)).get()) == float(np.linalg.det(m))
+    assert f"{n:.3e}" == f"{np.linalg.norm(v):.3e}"
+
+
+def test_add_at_sums_each_repeated_index_as_numpy(cp):
+    rng = np.random.default_rng(3)
+    for dtype in (np.float32, np.int32, np.float64):
+        a = (rng.standard_normal(50) * 10).astype(dtype)
+        idx = rng.integers(-50, 50, 400)
+        b = (rng.standard_normal(400) * 10).astype(dtype)
+        want = a.copy()
+        np.add.at(want, idx, b)
+        d = cp.asarray(a)
+        assert cp.add.at(d, cp.asarray(idx), cp.asarray(b)) is None
+        assert np.allclose(cp.asnumpy(d), want, rtol=1e-5, atol=1e-4), dtype
+    # a 2-D target with a tuple of index arrays, a scalar operand and a view
+    a = np.zeros((6, 7), np.float32)
+    rows, cols = np.array([0, 5, 5, 2]), np.array([1, 6, 6, 3])
+    want = a.copy()
+    np.add.at(want, (rows, cols), 1.5)
+    d = cp.asarray(a)
+    cp.add.at(d, (cp.asarray(rows), cp.asarray(cols)), 1.5)
+    assert cp.asnumpy(d).tolist() == want.tolist()
+    base = cp.zeros(10, dtype=cp.float32)
+    cp.add.at(base[2:8], cp.asarray([0, 0, 5]), cp.asarray([1.0, 2.0, 4.0], dtype=cp.float32))
+    assert cp.asnumpy(base).tolist() == [0, 0, 3, 0, 0, 0, 0, 4, 0, 0]
+    # another ufunc runs on the host
+    m = cp.asarray(np.zeros(4, np.float32))
+    cp.maximum.at(m, cp.asarray([1, 1, 3]), cp.asarray([2.0, 5.0, -1.0], dtype=cp.float32))
+    assert cp.asnumpy(m).tolist() == [0, 5, 0, 0]
+
+
+def test_percentile_and_quantile_match_numpy(cp):
+    """WOOF-RDA's 4dvar L-BFGS soft-clips its first gradient at ``cp.percentile(act[::stride], 99.9)``."""
+    a = np.random.default_rng(4).standard_normal((7, 300)).astype(np.float32)
+    d = cp.asarray(a)
+    got = cp.percentile(d[:, ::3], 99.9)
+    assert got.dtype == np.percentile(a[:, ::3], 99.9).dtype
+    assert float(got.get()) == float(np.percentile(a[:, ::3], 99.9))
+    assert cp.asnumpy(cp.percentile(d, [10.0, 50.0], axis=1)).tolist() == np.percentile(a, [10.0, 50.0], axis=1).tolist()
+    assert cp.asnumpy(cp.quantile(d, cp.asarray([0.25]), axis=0, keepdims=True)).tolist() == \
+        np.quantile(a, [0.25], axis=0, keepdims=True).tolist()
+
+
+def test_cupyx_scatter_add_with_leading_slices_matches_numpy(cp, monkeypatch):
+    """WOOF-RDA's global 4D-Var control-transform adjoint folds edge cotangents onto cells with
+    ``cupyx.scatter_add(du_b, (slice(None), c0), du_e_b * w0)``; it raised BackendUnsupported."""
+    import cupyx
+    from woof.backend.facade import _ops
+
+    rng = np.random.default_rng(5)
+    nz, nc, ne = 4, 9, 30
+    c0 = rng.integers(0, nc, ne)
+    vals = rng.standard_normal((nz, ne)).astype(np.float32)
+    want = np.zeros((nz, nc), np.float32)
+    np.add.at(want, (slice(None), c0), vals)
+    d = cp.zeros((nz, nc), dtype=cp.float32)
+    c0_d, vals_d = cp.asarray(c0), cp.asarray(vals)
+    # the device path, not the host fallback: fail if the words go through the host
+    monkeypatch.setattr(_ops, "from_host", lambda *a, **k: pytest.fail("scatter_add fell back to the host"))
+    assert cupyx.scatter_add(d, (slice(None), c0_d), vals_d) is None
+    assert np.allclose(cp.asnumpy(d), want, rtol=1e-6, atol=1e-6)
+    monkeypatch.undo()
+    # a 3-D target with two leading slices, negative indices; float64 goes through the host and agrees
+    a = rng.standard_normal((2, 3, 5))
+    idx = np.array([-1, 0, 4, 4])
+    v = rng.standard_normal((2, 3, 4))
+    for dtype in (np.float32, np.float64):
+        want = a.astype(dtype)
+        np.add.at(want, (slice(None), slice(None), idx), v.astype(dtype))
+        d = cp.asarray(a.astype(dtype))
+        cupyx.scatter_add(d, (slice(None), slice(None), cp.asarray(idx)), cp.asarray(v.astype(dtype)))
+        assert np.allclose(cp.asnumpy(d), want, rtol=1e-5, atol=1e-5), dtype

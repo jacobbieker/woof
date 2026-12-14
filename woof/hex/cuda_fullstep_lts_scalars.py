@@ -67,23 +67,28 @@ START, MID, END = 0, 1, 2
 # arithmetic on the other side cannot overdraw it
 _RESERVE_MARGIN = 1.0 - 2.0 ** -20
 
-_SOURCE = CUDA_FTZ_HELPERS + r"""
+_SUMS = r"""
 /* The interface statistics: counts (LTS_COUNT) and per-tracer FP64 sums
    (LTS_SUM) that only the receipt reads.  Metal has no 64-bit atomic add
    (woof/backend/metal/prelude.h): there a count is the low 32-bit word's
-   atomic plus its carry into the high word, the same integer, and a sum is
+   atomic plus its carry into the high word, the same integer.  A sum is
    added into the thread's own element of a per-element buffer the host
-   zeroes before the launch and sums per tracer after it (ScalarInterfaces.run),
-   so its order is fixed where CUDA's atomics leave it to the schedule. */
+   zeroes before the launch, on every backend, and lts_fold_chunks and
+   lts_fold_tracers (fold_sums) add each tracer's run of it in one fixed
+   order: the receipt's bytes repeat run to run and match across backends,
+   where CUDA's float64 atomics left the order to the schedule. */
 #ifdef __WOOF_METAL__
 #define LTS_COUNT(p) do { unsigned int *lts_word_ = (unsigned int *)(p); \
     if (atomicAdd(lts_word_, 1u) == 0xFFFFFFFFu) atomicAdd(lts_word_ + 1, 1u); } while (0)
-#define LTS_SUM(sums, slot, value) ((sums)[element] += (value))
 #else
 #define LTS_COUNT(p) atomicAdd((p), 1ULL)
-#define LTS_SUM(sums, slot, value) atomicAdd(&(sums)[slot], (value))
 #endif
+#define LTS_SUM(sums, slot, value) ((sums)[element] += (value))
 
+"""
+
+_SOURCE = CUDA_FTZ_HELPERS + r"""
+""" + _SUMS + r"""
 #define LTS_LOOP(total) \
     for (long long element = (long long)blockDim.x * blockIdx.x + threadIdx.x; \
          element < (long long)(total); element += (long long)gridDim.x * blockDim.x)
@@ -417,12 +422,39 @@ extern "C" __global__ void lts_clamp_audit(
         }
     }
 }
+
+/* fold_sums: each tracer's run of m elements of a per-element buffer, in
+   chunks of LTS_FOLD_CHUNK summed in index order, then the chunks in order:
+   one fixed order whatever the launch, the same on every backend. */
+#define LTS_FOLD_CHUNK 1024
+extern "C" __global__ void lts_fold_chunks(const long long m, const long long nchunk, const long long total,
+                                           const double *buffer, double *partial)
+{
+    LTS_LOOP(total) {
+        const long long tracer = element / nchunk;
+        const long long lo = (element % nchunk) * LTS_FOLD_CHUNK;
+        const long long hi = lo + LTS_FOLD_CHUNK < m ? lo + LTS_FOLD_CHUNK : m;
+        double sum = 0.0;
+        for (long long i = lo; i < hi; ++i) sum += buffer[tracer * m + i];
+        partial[element] = sum;
+    }
+}
+
+extern "C" __global__ void lts_fold_tracers(const int ntr, const long long nchunk, const double *partial,
+                                            double *total)
+{
+    LTS_LOOP(ntr) {
+        double sum = 0.0;
+        for (long long c = 0; c < nchunk; ++c) sum += partial[element * nchunk + c];
+        total[element] = sum;
+    }
+}
 """
 
 _KERNEL_NAMES = (
     "lts_fill_scalar", "lts_publish_scalar", "lts_scalar_plane_copy", "lts_accept_mass_flux",
     "lts_packet_apply", "lts_donor_guard", "lts_reserve_cap", "lts_packet_capture",
-    "lts_reserve_set", "lts_zero_scalar", "lts_clamp_audit")
+    "lts_reserve_set", "lts_zero_scalar", "lts_clamp_audit", "lts_fold_chunks", "lts_fold_tracers")
 
 _LOW_ORDER = ("fct_horizontal_low_order_v841", "fct_horizontal_low_order_scale_elem_v841")
 _FINISH = ("fct_finish_v841", "fct_finish_elem_v841")
@@ -431,25 +463,29 @@ STAT_NAMES = ("donor_guard_levels", "packets_overdrew_levels", "reserve_capped_l
 AMOUNT_NAMES = ("packet_throughput", "withheld_by_reserve_cap", "withheld_by_donor_guard")
 
 
-def per_element_sums() -> bool:
-    """Whether the kernels' FP64 sums (``LTS_SUM``) go to a per-element buffer: Metal, which has no 64-bit
-    atomic add, so the unit did not compile there and moving runs (LTS active) were CUDA only."""
-    from woof import backend
-    return backend.active() == "mlx"
+_FOLD_CHUNK = 1024   # LTS_FOLD_CHUNK
 
 
-def sums_buffer(cp: Any, sums: Any, total: int) -> Any:
-    """The buffer a launch of ``total`` elements adds its ``LTS_SUM`` terms into: ``sums`` itself (CUDA's
-    atomics), or on Metal a zeroed per-element buffer :func:`fold_sums` reduces after the launch."""
-    return cp.zeros(max(int(total), 1), dtype=cp.float64) if per_element_sums() else sums
+def sums_buffer(cp: Any, total: int) -> Any:
+    """The zeroed per-element buffer a launch of ``total`` elements adds its ``LTS_SUM`` terms into, for
+    :func:`fold_sums` to reduce after the launch (no float64 atomic add on any backend)."""
+    return cp.zeros(max(int(total), 1), dtype=cp.float64)
 
 
-def fold_sums(sums: Any, buffer: Any, ntr: int, first: int, stride: int) -> None:
+def fold_sums(run: Any, cp: Any, sums: Any, buffer: Any, ntr: int, first: int, stride: int) -> None:
     """Add a per-element buffer into ``sums[first + stride * tracer]``.  Every kernel's elements are tracer
-    major, so a tracer's terms are one contiguous run of the buffer; each run is summed in one fixed order."""
-    if buffer is sums or int(ntr) < 1 or int(buffer.size) < int(ntr):
-        return   # CUDA's atomics added in place, or nothing launched (sums_buffer's one-element stand-in)
-    sums[first::stride][:ntr] += buffer.reshape(int(ntr), -1).sum(axis=1)
+    major, so a tracer's terms are one contiguous run of the buffer; ``run(name, total, args)`` launches
+    lts_fold_chunks and lts_fold_tracers, which sum each run in one fixed order on every backend."""
+    ntr = int(ntr)
+    if ntr < 1 or int(buffer.size) < ntr:
+        return   # nothing launched (sums_buffer's one-element stand-in)
+    m = int(buffer.size) // ntr
+    nchunk = (m + _FOLD_CHUNK - 1) // _FOLD_CHUNK
+    partial = cp.empty(ntr * nchunk, dtype=cp.float64)
+    total = cp.empty(ntr, dtype=cp.float64)
+    run("lts_fold_chunks", ntr * nchunk, (np.int64(m), np.int64(nchunk), np.int64(ntr * nchunk), buffer, partial))
+    run("lts_fold_tracers", ntr, (np.int32(ntr), np.int64(nchunk), partial, total))
+    sums[first::stride][:ntr] += total
 
 
 def tap_kernel(module: Any, cache: Any, name: str, *, before: Any = None, after: Any = None,
@@ -556,6 +592,8 @@ class ClampAudit:
         self.count = cp.zeros(self.ntr, dtype=cp.uint64)
         self._kernel = kernel_cache.raw_kernel(
             "lts_clamp_audit", _SOURCE, module_key="hexcore.cuda_fullstep_lts_scalars")
+        self._fold = {name: kernel_cache.raw_kernel(name, _SOURCE, module_key="hexcore.cuda_fullstep_lts_scalars")
+                      for name in ("lts_fold_chunks", "lts_fold_tracers")}
         self.tapped = False
         if type(self) is ClampAudit:
             for name in _FINISH:
@@ -567,13 +605,17 @@ class ClampAudit:
         ntr, nlev, ncells, nedges, max_edges = (int(v) for v in arguments[:5])
         total = ntr * nlev * self.n_owned
         created = self.created[first:first + ntr]
-        sums = sums_buffer(self.cp, created, total)
+        sums = sums_buffer(self.cp, total)
         self._kernel(((total + 255) // 256,), (256,), (
             i32(ntr), i32(nlev), i32(self.n_owned), i32(ncells), i32(nedges), i32(max_edges),
             arguments[5], arguments[6], arguments[7], arguments[8], arguments[9],
             arguments[10], arguments[11], arguments[13], self.weight,
             sums, self.count[first:first + ntr]))
-        fold_sums(created, sums, ntr, 0, 1)
+        fold_sums(self._run_fold, self.cp, created, sums, ntr, 0, 1)
+
+    def _run_fold(self, name: str, total: int, args: tuple[Any, ...]) -> None:
+        if total > 0:
+            self._fold[name](((int(total) + 255) // 256,), (256,), args)
 
     def read(self) -> dict[str, list[float]]:
         cp = self.cp
@@ -674,7 +716,7 @@ class _ClassScalars:
                 i32(ntr), i32(nlev), i32(count), i32(nedges), i32(owner.nslots),
                 klass.coarse_edge, klass.coarse_slot, reg_scalar, upwind, residual))
             if owner.guard:
-                sums = sums_buffer(owner.cp, amounts, ntr * self.rows)
+                sums = sums_buffer(owner.cp, ntr * self.rows)
                 owner.run("lts_donor_guard", ntr * self.rows, (
                     i32(ntr), i32(nlev), i32(self.rows), i32(klass.reflux_width), i32(ncells),
                     i32(nedges), i32(owner.nslots), i32(max_edges), dt,
@@ -683,18 +725,18 @@ class _ClassScalars:
                     counts, edges, signs, inverse_area, self.packet_edge,
                     source_old, rho_old, ww, rdzw, upwind, residual, mass, vertical_residual,
                     self.stats, sums))
-                fold_sums(amounts, sums, ntr, 2, 3)
+                fold_sums(owner.run, owner.cp, amounts, sums, ntr, 2, 3)
         if self.has_fine_side:
             parent = owner.classes[klass.index - 1]
             pk = parent.klass
-            sums = sums_buffer(owner.cp, amounts, ntr * nlev * parent.rows)
+            sums = sums_buffer(owner.cp, ntr * nlev * parent.rows)
             owner.run("lts_reserve_cap", ntr * nlev * parent.rows, (
                 i32(ntr), i32(nlev), i32(parent.rows), i32(pk.reflux_width), i32(nedges),
                 i32(owner.nslots), pk.reflux_slot, pk.reflux_coef, self.edge_of_slot,
                 i32(1 if owner.cap else 0), np.float64(_RESERVE_MARGIN),
                 parent.reserve[rows], parent.content_start[rows], parent.air_start,
                 owner.active.reg_mass_fine, upwind, residual, hold, self.stats, sums))
-            fold_sums(amounts, sums, ntr, 1, 3)
+            fold_sums(owner.run, owner.cp, amounts, sums, ntr, 1, 3)
 
     def on_finish(self, arguments: tuple[Any, ...]) -> None:
         klass, owner = self.klass, self.owner
@@ -705,12 +747,12 @@ class _ClassScalars:
             parent = owner.classes[klass.index - 1]
             pk = parent.klass
             amounts = self.amounts[3 * rows.start:3 * rows.stop]
-            sums = sums_buffer(owner.cp, amounts, ntr * nlev * parent.rows)
+            sums = sums_buffer(owner.cp, ntr * nlev * parent.rows)
             owner.run("lts_packet_capture", ntr * nlev * parent.rows, (
                 i32(ntr), i32(nlev), i32(parent.rows), i32(pk.reflux_width), i32(nedges),
                 i32(owner.nslots), pk.reflux_slot, pk.reflux_coef, self.edge_of_slot,
                 owner.hold[rows], arguments[10], owner.reg_scalar[rows], parent.reserve[rows], sums))
-            fold_sums(amounts, sums, ntr, 0, 3)
+            fold_sums(owner.run, owner.cp, amounts, sums, ntr, 0, 3)
         if self.audit is not None:
             self.audit.observe(arguments, first=rows.start)
 

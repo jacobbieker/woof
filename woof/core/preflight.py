@@ -2819,11 +2819,12 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # sm_86 compiles Noah 48 B wider than sm_120 (224 against 176); sm_89
     # compiles the 2026-10-12 source to 320 B (re-read 2026-10-22), so the
     # ceiling is the sm_89 reading.  Well under the default stack either
-    # way, so it reserves nothing on any card.  RAISED 2026-10-30: sm_86 at
-    # NVRTC 12.9.86 (RTX A6000) compiles the WOOF 1.1.x source to 464 B,
-    # wider than the sm_89 reading, so the ceiling is that reading; still
-    # under the 1,024 B default stack.
-    "noah": 464,
+    # way, so it reserves nothing on any card.  The sm_86 A6000 reads wider
+    # on the WOOF 1.1.x source (464 B at NVRTC 12.9.86, 480 B at 13.4.92);
+    # that reading is carried by the sm_86-scoped architecture recording,
+    # not the platform ceiling (user decision 2026-12-13, which dropped
+    # noah from SM86_NVRTC_12_9_86), so the ceiling is the sm_89 reading.
+    "noah": 320,
     "noahmp_bareflux": 0,
     "noahmp_fluxprep": 0,
     "noahmp_leaves": 272,
@@ -8755,8 +8756,13 @@ def scratch_slot_registry(cfg: RunConfig, *,
     if mixing_package:
         # The multi-row scalar flux launch (dycore.launch_wrf_smag2d_hd_multi)
         # holds one H1/H2 face pair per row of a chunk: diff6_x/y and these.
-        from woof.core.dycore import SMAG_MULTI_ROWS
-        for extra in range(1, SMAG_MULTI_ROWS):
+        # WOOF_SMAG_MULTI=0 never takes that launch, so only the stored TKE
+        # faces (WOOF_TKE_FACES, pair 1) still borrow one of these pairs.
+        from woof.core import dycore as _dycore
+        for extra in range(1, _dycore.SMAG_MULTI_ROWS):
+            if not (_dycore.SMAG_MULTI_ENABLED
+                    or (extra == 1 and _dycore._tke_faces_enabled())):
+                continue
             slots[f"smag_fx_{extra}"] = xs
             slots[f"smag_fy_{extra}"] = ys
         # The u/v stress divergences read the stress coefficients stored
@@ -10118,7 +10124,14 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
                # rrfs-v1 suite, HRRR's MYNN settings) died at preflight
                # with `KeyError: scratch slot 'nest_qke_adv_bxs' has no
                # lifetime audit row` (LA 750 m, gpuwm 2.9.9, 2026-10-29).
-               "qke_adv"))
+               "qke_adv",
+               # EEPS (bl_pbl_physics 16) and K-epsilon (17) advected scalars
+               # (nest_field_kinds appends them).  MEASURED without them:
+               # `woof check` died with `KeyError: scratch slot
+               # 'nest_pek_adv_bxs'` / `'nest_keps_tke_adv_bxs' has no
+               # lifetime audit row` on any nest with those PBL schemes.
+               "pek_adv", "pep_adv",
+               "keps_tke_adv", "keps_diss_adv", "keps_tpe_adv"))
         # Chem rows' rolling frames, one per transported row a nest carries
         # (woof/core/nest_fields.py), named by the chem table.
         + ("nest_tr17_*", "nest_chem_*", "nest_ff1i*", "nest_ff5i*", "nest_ff6i*", "nest_ff8i*"),

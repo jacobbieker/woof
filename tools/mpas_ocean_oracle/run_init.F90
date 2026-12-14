@@ -21,6 +21,10 @@
 !             mode's maximum mesh density (mpas_ocn_forward_mode.F:296-308,
 !             transcribed) with ocn_init_routines_compute_mesh_scaling (cut
 !             verbatim).
+!   'rx1'     ocn_init_vertical_grid_with_max_rx1 (the Haney-number
+!             constrained vertical grid ocn_init_ssh_and_landIcePressure
+!             calls), on the stream's ssh, bottomDepth and landIceFraction.
+!   'haney'   ocn_compute_Haney_number on the stream's ssh and zMid.
 !
 ! OUTPUT.bin holds every real and integer field's words in the input's order.
 program run_init
@@ -36,6 +40,10 @@ program run_init
   use ocn_init_baroclinic_channel
   use ocn_init_lock_exchange
   use ocn_init_overflow
+  use ocn_init_internal_waves
+  use ocn_init_sea_mount
+  use ocn_init_soma
+  use ocn_init_ziso
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -63,6 +71,7 @@ program run_init
   call stub_pool_put_subpool(domain % blocklist % structs, 'mesh', pool_named(pools, 'mesh'))
   call stub_pool_put_subpool(domain % blocklist % structs, 'verticalMesh', pool_named(pools, 'verticalMesh'))
   call stub_pool_put_subpool(domain % blocklist % structs, 'forcing', pool_named(pools, 'forcing'))
+  call stub_pool_put_subpool(domain % blocklist % structs, 'scratch', pool_named(pools, 'scratch'))
   meshPool => pool_named(pools, 'mesh')
   statePool => pool_named(pools, 'state')
   diagnosticsPool => pool_named(pools, 'diagnostics')
@@ -78,8 +87,22 @@ program run_init
      if (err /= 0) stop 13
      call ocn_init_setup_overflow(domain, err)
      if (err /= 0) stop 13
+     call ocn_init_setup_internal_waves(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_sea_mount(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_soma(domain, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_ziso(domain, err)
+     if (err /= 0) stop 13
   else if (trim(piece) == 'shared') then
      call shared()
+  else if (trim(piece) == 'rx1') then
+     call ocn_init_vertical_grid_with_max_rx1(domain, err)
+     if (err /= 0) stop 13
+  else if (trim(piece) == 'haney') then
+     call ocn_compute_Haney_number(domain, err)
+     if (err /= 0) stop 13
   else
      stop 12
   end if

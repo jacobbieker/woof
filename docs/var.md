@@ -8,8 +8,14 @@ the bundle with `woof run --analysis BUNDLE`.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess wrfinput_d01 --out BUNDLE \
-    [--tier reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
+    [--tier auto|reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
 ```
+
+`woof var` is one of the fork's three variational systems. WOOF-RDA
+(`woof rda`, upstream's rapid-update 4D-Var on hex meshes, CUDA and Metal)
+and hex var (`woof.hex.var`, below) are the others; they share no analysis
+file. RDA's water-vapour and lightning proxies are RDA's own and are not
+offered here.
 
 The port lives in `woof.da.var`. Only this command and its tests import it
 (`tests/test_var_import_graph.py`), so no forecast path changes. The plan is
@@ -182,6 +188,9 @@ woof var --be be.dat --first-guess fg --out bundle --window-minutes 180 \
   - over the whole window: one set of VarBC coefficients per sensor
     (cold start, bias and preconditioning over every slot's pixels), and
     the QC;
+    scenes of one sensor with different bands are first widened to one
+    channel layout (the sorted union; a channel a scene lacks is missing
+    there and QC rejects it), as one set of coefficients needs;
   - `H'` is the K-matrix with WRFDA's surface-pressure term
     (`ps_jacobian`) when the operator returns it; FGAT applies every
     slot's to the one increment, 4D-Var each slot's to its own slot
@@ -360,7 +369,8 @@ time_window=(tmin, tmax))` with `woof.da.var.fourd.Var4D`:
 - `model`: the TL/AD model. The default is `IdentityModel` (each slot's
   increment is the start's). `woof.da.var.window4d.WindowModel` runs P3a's
   WRFPLUS-style window (`woof.grad.wrfplus`) and is binary64 only: it is
-  refused on Metal. Run it on the host or CUDA backend.
+  refused in a Metal process. Run it on the host or CUDA backend (`woof var
+  --4dvar` on Metal does this for you in a host-backend child).
 - `var4d_bin`, `time_step`: WRFDA's namelist entries, in whole seconds.
   Refused, as WRFDA refuses them: a zero `time_step`, a bin that does not
   divide the window, and a time step that does not divide the bin. A bin
@@ -670,8 +680,11 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   The settings, with the boundary file's and namelist's sha256, go into
   `recipe_sha256`.
 - **Backends.** The forecast and the window run on the host
-  (`WOOF_BACKEND=host`) or CUDA backend. Metal is refused by name: the window
-  is binary64. `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
+  (`WOOF_BACKEND=host`) or CUDA backend. On Metal the door reruns the whole
+  command in a host-backend child process (CPU binary64; it prints that it
+  does): a process has one backend, and the window's binary64 kernels do not
+  run on Metal yet. The child is slow (about 150 s per TL or AD sweep of the
+  L0 tutorial on an M3 Max). `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
   window ports WRF's strict-order step and reads the forecast's
   perturbation pressure, which woof keeps only there.
 - **Defaults.** The window runs from `--first-guess`'s time to
@@ -882,8 +895,10 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-lightning-obs 
   being `TOTAL = 0`). `woof var-lightning-obs --flashes 'LI-2-LFL/*.nc' --first-guess fg --start ...
   --end ... [--slots N] --out DIR` writes it from a flash list (MTG LI or a `time,lat,lon` CSV, as
   [`woof obs lightning`](lightning-da.md) reads): one report per lit mass cell at the cell's centre, the
-  flash rate per `--reference-area-km2` per `--reference-seconds` (WRFDA does not fix the unit its
-  `min_flashrate` bins compare with), slot `n` taking the flashes within half a slot interval of its time,
+  flash rate in the unit of the flashes' product by default (`--unit-product from-flashes`: 9 km2 per 600 s
+  for MTG LI and GLM; WRFDA does not fix the unit its `min_flashrate` bins compare with).
+  `--unit-product wrfda` uses WRFDA's convention, 81 km2 per 1800 s, and `--reference-area-km2` with `--reference-seconds` override; a CSV
+  table is named with `--flash-product`, and a product with no unit is refused, slot `n` taking the flashes within half a slot interval of its time,
   and a level table of the first guess's mean level heights with a half-sine `w` profile from
   `--w-base` to `--w-top`. Python: `lightning_wrfda.lightning_slots`, `flashes_to_reports`,
   `write_ob_lightning`.
@@ -1084,9 +1099,24 @@ cannot be thinned (97 and 101 are prime); 100x100 (f = 3, 34x34) or
 
 | `--tier` | arithmetic | where |
 |---|---|---|
-| `reference` (default) | NumPy binary64 | CPU |
+| `auto` (default) | `oracle` on a CUDA device, `reference` otherwise | CUDA, else CPU |
+| `reference` | NumPy binary64 | CPU |
 | `oracle` | binary64, WRFDA's serial dot product | CUDA or Metal |
 | `production` | binary32, fixed-tree dot product | CUDA or Metal |
+
+`auto` changes no word: the oracle tier is the reference tier's words
+(every log line, `cvt`, the increment, the WRF fields and VarBC's
+coefficients; `tests/test_var_tier_auto.py` on the GR-V3 radiance + VarBC
+case, on CUDA and Metal). It picks the oracle tier on a CUDA device and on Metal
+(where, with the serial sum on the host, the oracle tier's GR-V3 3D-Var
+minimisation takes 3-4 s against the reference's 6.1 s), and keeps the
+reference tier, printing one line naming the reason (`var: --tier auto:
+reference (...)`), for 4D-Var (its observation term has no device tier),
+for a hybrid or 4DEnVar run on Metal (not measured faster there), with
+the host backend and without a CUDA device. The bundle's recipe records the tier that ran. The oracle tier's analysis
+increment is the device `U` of the solution (the reference `U`'s words,
+`test_oracle_analysis_increment_is_xa_from_cv`); the production tier and
+the hybrid take it from the host transforms.
 
 ## Speed
 
@@ -1116,10 +1146,16 @@ the whole tutorial run.
   `gpspw` and `satem` keep their host code; they feed the same gather.
 - Per iteration at 200x200x50, production: `U` 10-13 ms, `U^T` 12-18 ms,
   `H'` under 1 ms, `H'^T` about 4 ms. The re-orthonormalisation's dot
-  products stay on the device, so an iteration waits on the host three
-  times rather than once per stored gradient.
-- The `oracle` tier keeps `da_dot`'s serial order: a block forms the
-  products and one thread adds them. Its time is recorded, not gated.
+  products stay on the device (`fixed-tree`), so an iteration waits on the
+  host three times rather than once per stored gradient; the oracle tier's
+  serial sum runs on the host and waits once per dot product, still sooner.
+- The `oracle` tier keeps `da_dot`'s serial order: the device forms the
+  products and the host adds them in index order (a dependent chain of
+  binary64 adds runs far faster on a CPU core than on one GPU thread: 12.3 M
+  values in about 0.1 s against 0.63 s on pb's A6000).
+  `WOOF_VAR_SERIAL_DOT=device` adds them with one device thread
+  (`var_dot_serial`); the words are the same. Its time is recorded, not
+  gated.
 
 ## Single-observation tests
 
@@ -1216,8 +1252,8 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | `woof/da/var/analysis.py` `_fgat_refusals` (was line 916) | 4DEnVar with `tier` `oracle` or `production` | the slot loop ran on the host in binary64 | lifted (M1): the slot loop runs on `HybridDeviceU` |
 | `woof/da/var/analysis.py:577` | lightning (`use_lightningobs`) with 4DEnVar | not ported | lifted (M2): lightning per slot; WRFDA's 4DEnVar `vtoy` sets `iv%info(:)%n1:n2` per slot for every type, lightning included (`da_transform_vtoy.inc` 205-209) |
 | #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | lifted (4D.6.R-a): each slot's radiances through that slot's increment (`da_transform_vtoy.inc` 210-213), VarBC after alpha; gated against WRFDA 4.8.1 and 4.7.1 |
-| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 runs the window on the host backend on Macs; step 2 on Metal's soft binary64 |
-| #1111 `woof/var_cli.py:375` `_refuse_metal` | `woof var --4dvar` with the forecast on Metal | as above | M4 |
+| `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 (done) runs `woof var --4dvar` in a host-backend child on Macs; step 2 on Metal's soft binary64 (plan 4D.6.M4) |
+| #1111 `woof/var_cli.py` (was `_refuse_metal`) | `woof var --4dvar` with the forecast on Metal | as above | lifted (M4 step 1): the command reruns in a host-backend child |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
 | `woof/da/var/analysis.py` `_hybrid4d_refusals` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | lifted (4D.6.A8): one ensemble at the window's start; hybrid with `var4d_lbc` or `use_4denvar` still refused; not a Metal refusal |
 | `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | checked (M3): 3D-Var with lightning on the oracle tier is the reference's words on CUDA and Metal; production within binary32 |

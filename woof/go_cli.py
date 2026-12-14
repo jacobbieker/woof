@@ -577,6 +577,30 @@ def printable(command: list[str]) -> str:
 # Reading the config: what the chain needs, and what it refuses
 # ---------------------------------------------------------------------------
 
+def _posting_rule(payload: dict, as_posted: bool | None,
+                  fetch_table: dict) -> bool | None:
+    """The fetch's posting rule: the flag over the table, whole-cycle under nudging.
+
+    Grid and spectral nudging build their analyses from the complete source
+    window, and an as-posted input plan changes its source digest at seal
+    (NUDGING_UNSEALED_ANALYSIS_IDENTITY), so a nudged run prepares the whole
+    window before it starts.  An explicit ``as_posted = true`` is refused up
+    front with that fix instead of failing in prepare.
+    """
+    chosen = as_posted if as_posted is not None else fetch_table.get("as_posted")
+    row = payload.get("nudging") or payload.get("spectral_nudging")
+    if not row or (isinstance(row, dict) and row.get("enabled") is False
+                   and not row.get("domain")):
+        return chosen
+    if chosen is True:
+        raise GoRefusal(
+            "NUDGING_UNSEALED_ANALYSIS_IDENTITY: nudging needs the complete source "
+            "window prepared before the run starts, and [fetch] as_posted = true "
+            "prepares as leads post.  Next: remove as_posted (nudged runs fetch "
+            "the whole window) or set as_posted = false.")
+    return False
+
+
 def plan_from_config(config: Path, *, outdir: Path | None = None,
                      data_dir: Path | None = None,
                      render_products: str | None = None,
@@ -974,11 +998,9 @@ def plan_from_config(config: Path, *, outdir: Path | None = None,
         # How the fetch stage waits for its source (DESIGN A136 3.2): the
         # flag over the table, None for the default (as posted, the
         # source row's budget).
-        "as_posted": (as_posted if as_posted is not None
-                      else fetch_table.get("as_posted")),
+        "as_posted": _posting_rule(payload, as_posted, fetch_table),
         "late_after_minutes": (
-            None if (as_posted if as_posted is not None
-                     else fetch_table.get("as_posted")) is False
+            None if _posting_rule(payload, as_posted, fetch_table) is False
             else late_after_minutes if late_after_minutes is not None
             else fetch_table.get("late_after_minutes")),
         # Wait for a cycle whose start is more than a day ahead
@@ -1725,6 +1747,40 @@ def _icechunk_for_chain(args, config):
     if options is not None and getattr(args, "prepare_only", False):
         return None
     return options
+
+
+def _members_need_their_files(args) -> None:
+    """``--products none`` on an ensemble keeps the member files.
+
+    The ensemble door drops each member's captured frames once the products
+    aggregate them, and ``--products none`` aggregates nothing, so the run
+    exited 0 with no ``wrfout`` anywhere (a successful run with zero output).
+    Nothing else reads the frames, so the member files are kept; an explicit
+    ``[ensemble] keep_member_files = false`` is refused with the fix.
+    """
+    if str(getattr(args, "render_products", None) or "").strip().lower() != "none":
+        return
+    config = getattr(args, "config", None)
+    if config is None or not Path(config).is_file():
+        return
+    import tomllib
+    try:
+        table = tomllib.loads(Path(config).read_text(encoding="utf-8-sig")).get("ensemble")
+    except (OSError, ValueError):
+        return
+    if not (table or getattr(args, "members", None)):
+        return
+    if (isinstance(table, dict) and table.get("keep_member_files") is False
+            and not getattr(args, "keep_member_files", None)):
+        raise GoRefusal(
+            "--products none with [ensemble] keep_member_files = false would "
+            "write no output at all: the member frames are dropped and nothing "
+            "aggregates them. Next: remove keep_member_files = false (the run "
+            "then keeps the member files), or draw products.")
+    if getattr(args, "keep_member_files", None) is None:
+        args.keep_member_files = True
+        print("go: --products none on an ensemble: keeping the member files "
+              "(nothing else would be written).", flush=True)
 
 
 def _refuse_render_with_deleted_frames(icechunk, products) -> None:
@@ -7159,6 +7215,7 @@ def _go_config_main(args, *, observer=None) -> int:
     from woof.ensemble.runtime_context import current_session
     inherited = current_session()
     from woof.ensemble import recipe_door
+    _members_need_their_files(args)
     try:
         from woof.ensemble.door import stochastic_switches
         request = (request_for_config(args.config,

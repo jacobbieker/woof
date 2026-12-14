@@ -97,6 +97,9 @@ def main() -> int:
         "nVertLevels": nVert,
         "dt_s": float(args.dt_s),
     }
+    # fork (plan item R3): the start and boundary sources the regional door used, which a fork background checks
+    from woof_rda.backgrounds import work_dir_sources
+    rec.update(work_dir_sources(args.work_dir))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {args.out}: row={row_name} nCells={nCells} nVert={nVert} xtime={xtime} lbcs={len(lbc_files)}")

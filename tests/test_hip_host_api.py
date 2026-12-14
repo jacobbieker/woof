@@ -61,7 +61,7 @@ def test_hip_warm_image_still_rejects_external_header_escapes(tmp_path, monkeypa
     from woof.kernel_warm_pack import WarmImages
     external = tmp_path / 'external'
     external.mkdir()
-    (external / 'array.h').write_text('#include "/outside/unknown.h"\n')
+    (external / 'array.h').write_text('#include </outside/unknown.h>\n')
     monkeypatch.setattr(hip, 'active', lambda: True)
     monkeypatch.setattr(hip, 'toolchain_identity', lambda: (str(tmp_path/'rocm/bin/hipcc'), 'test'))
     monkeypatch.setattr(hip, 'compiler_dependencies', lambda _: {'sha': 'compiler'})

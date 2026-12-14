@@ -10,6 +10,7 @@ import sys
 
 from woof.config import RunConfig, validate_run_config
 import _mynn_families as F
+from conftest import requires_netcdf_bridge
 
 
 def config(on=True):
@@ -250,6 +251,7 @@ def test_qke_only_scalar_takes_wrfs_first_scalar_zero_out_rule():
 
 
 @pytest.mark.gpu
+@requires_netcdf_bridge
 @pytest.mark.parametrize("supplied", (True, False))
 def test_native_initializer_preserves_scalar_or_seeds_it_from_qke(tmp_path, monkeypatch, supplied):
     import cupy as cp
@@ -308,3 +310,15 @@ def test_active_scalar_restart_matches_straight_run(tmp_path, version, length):
     for phase in ("reference", "split", "resume", "check"):
         run = subprocess.run(command + ["--phase", phase], capture_output=True, text=True)
         assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_every_nest_forced_pbl_scalar_has_a_lifetime_audit_row():
+    from dataclasses import replace
+    from woof.config import RunConfig
+    from woof.core.preflight import nest_field_kinds, scratch_slot_uses_arena
+    base = RunConfig(nx=20, ny=20, nz=20, dx=1000., dy=1000., ztop=15000., dt=5., run_seconds=60.)
+    for pbl in (5, 16, 17):
+        cfg = replace(base, bl_pbl_physics=pbl, bl_mynn_tkeadvect=(pbl == 5))
+        for kind in nest_field_kinds(cfg):
+            for edge in ("bxs", "bxe", "bys", "bye"):
+                scratch_slot_uses_arena(f"nest_{kind}_{edge}")

@@ -331,7 +331,7 @@ def test_var_door_runs_the_hybrid(tmp_path, capsys):
         if gap:
             pytest.skip(gap)
     from woof.da.var import hybrid as hy
-    from woof.var_cli import _hybrid_kwargs, _recipe
+    from woof.var_cli import _hybrid_kwargs, _recipe, resolve_tier
 
     nl = _man()["namelist"]
     out = tmp_path / "bundle"
@@ -355,6 +355,7 @@ def test_var_door_runs_the_hybrid(tmp_path, capsys):
         hy.read_ep(h / "ep", nl["ensdim_alpha"], shape=(nx, ny)))
     assert hybrid["be_vertloc_sha256"] == _man()["vertloc_sha256"]
     args = build_parser().parse_args(argv)
+    args.tier, _ = resolve_tier(args.tier, var4d=args.var4d)   # the tier main ran
     _, recipe_hybrid = _hybrid_kwargs(args)
     assert recipe_hybrid == hybrid
     recipe = json.dumps(_recipe(args, recipe_hybrid), sort_keys=True).encode()

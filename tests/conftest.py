@@ -43,6 +43,10 @@ os.environ["GPUWM_NUMERICS"] = "strict"
 # components/hex/tests/conftest.py names both the same way.  Tests of the hex fast route select it
 # themselves (hex numerics.set_mode or WOOF_HEX_NUMERICS in a child; tests/_numerics_child.py).
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
+# Run-to-run determinism (user decision 2026-12-13: the fastest, possibly unordered path is the default,
+# determinism the opt-in): the battery grades words, so it selects the ordered variants
+# (woof/determinism.py).  Tests of an unordered default select it themselves.
+os.environ["WOOF_DETERMINISTIC"] = "1"
 if "woof.hex.numerics" in sys.modules:
     # Imported ahead of this file (a plugin): its mode is read once, so name it before any hex compile.
     sys.modules["woof.hex.numerics"].set_mode("strict", source="tests/conftest.py")
@@ -1624,6 +1628,20 @@ def p3_bridge_gap() -> str | None:
 
 @functools.lru_cache(maxsize=1)
 @_never_raises
+def cu99_bridge_gap() -> str | None:
+    """Why the Rust rw-cu99-launch bridge cannot be resolved here, or None."""
+
+    from woof.core import cu99_launch
+
+    try:
+        cu99_launch.resolve()
+    except FileNotFoundError as error:
+        return str(error)
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+@_never_raises
 def wrf_rust_gap() -> str | None:
     """Why the mandated science core wrf-rust is unavailable, or None."""
 
@@ -1677,6 +1695,7 @@ CAPABILITY_PROBES = {
         cpu_preprocess_gap, "gpuwm_masked_nearest_f32"),
     "wrf_rust": wrf_rust_gap,
     "p3_bridge": p3_bridge_gap,
+    "cu99_bridge": cu99_bridge_gap,
     "grib1_bridge": grib1_bridge_gap,
 }
 
@@ -1696,6 +1715,7 @@ requires_water_blend_bridge = pytest.mark.requires_capability(
     "water_blend_bridge")
 requires_grib1_bridge = pytest.mark.requires_capability("grib1_bridge")
 requires_p3_bridge = pytest.mark.requires_capability("p3_bridge")
+requires_cu99_bridge = pytest.mark.requires_capability("cu99_bridge")
 
 
 def capability_gap(name: str) -> str | None:

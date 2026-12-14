@@ -21,6 +21,7 @@ fn small_zoom_globe() -> MeshSpec {
         background_km: 480.0,
         regions: vec![cap(1500.0 + 3240.0 + 6480.0, 240.0), cap(1500.0 + 3240.0, 120.0), cap(1500.0, 60.0)],
         name: None,
+        rasters: Vec::new(),
     }
 }
 

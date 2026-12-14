@@ -192,14 +192,14 @@ bytes are outside the numerical oracle.
   `-ftz=true` to whatever the caller passed, at
   `cupy.cuda.compiler` line 585 (`options += ('-ftz=true',)`), after the
   caller's options, and NVRTC honours the last occurrence.
-  The inventory records 23 distinct caller-supplied option tuples, and 327
-  sites whose options are computed at run time, across the 509 compile sites
+  The inventory records 23 distinct caller-supplied option tuples, and 330
+  sites whose options are computed at run time, across the 514 compile sites
   in the shipped package, each listed here with a site that supplies it:
   - options computed at run time, not a literal tuple --
     `woof/ad/gfs_v17/analytical/rrtmgp_ad_fast.py:744` (self.cp.RawModule),
-    and 326 other site(s)
-  - no caller options -- `woof/backend/facade/_ops.py:355`
-    (ElementwiseKernel), and 83 other site(s)
+    and 329 other site(s)
+  - no caller options -- `woof/backend/facade/_ops.py:361`
+    (ElementwiseKernel), and 85 other site(s)
   - `-std=c++17` -- `woof/core/acoustic_fusion.py:405` (cp.RawModule), and
     23 other site(s)
   - `--std=c++17` -- `woof/ensemble/batch_perturbation.py:51`
@@ -225,7 +225,7 @@ bytes are outside the numerical oracle.
     and 1 other site(s)
   - `--std=c++17` `--use_fast_math` -- `woof/hex/waves.py:486`
     (cp.RawModule), and 1 other site(s)
-  - `-std=c++14` -- `woof/core/microphysics_aerosol.py:1556` (cp.RawModule),
+  - `-std=c++14` -- `woof/core/microphysics_aerosol.py:1563` (cp.RawModule),
     and 1 other site(s)
   - `-std=c++17` `--fmad=false` -- `woof/core/kernels/__init__.py:1474`
     (cp.RawModule), and 1 other site(s)

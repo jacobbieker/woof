@@ -45,12 +45,14 @@ def main() -> int:
     ap.add_argument("--dt", type=float, default=60.0)
     ap.add_argument("--fresh", default=None, help=argparse.SUPPRESS)   # the fresh process writes here
     a = ap.parse_args()
+    from woof import backend
+    backend.install()   # WOOF_BACKEND=mlx: `import cupy` is the facade (a no-op on CUDA)
     import numpy as np
     if a.fresh:
         state, _ = forward(a.grid, a.init, a.steps, a.levels, a.dt)
-        leaked = sorted(m for m in sys.modules if m.startswith(("hexcore.ad.compiled.engine",
-                                                                 "hexcore.ad.compiled.tape",
-                                                                 "hexcore.ad.compiled.kernels")))
+        leaked = sorted(m for m in sys.modules if m.startswith(("woof.hex.ad.compiled.engine",
+                                                                 "woof.hex.ad.compiled.tape",
+                                                                 "woof.hex.ad.compiled.kernels")))
         np.savez(a.fresh, **state)
         print(f"fresh process: forward written; compiled-reverse modules imported: {leaked or 'none'}", flush=True)
         return 0 if not leaked else 1

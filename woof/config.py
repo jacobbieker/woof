@@ -1872,6 +1872,14 @@ class RunConfig:
     #: "edgar_solar": UTC + lon/15 h (mean solar time); "none": the annual
     #: mean, constant in time, as every run before the key.
     inventory_temporal_profiles: str = _config_field(default="edgar", kw_only=True)
+    #: Not a WRF key: how fire_emission_mode trailing_24h_dcycle spreads a
+    #: fire's daily emission (and the plume's FRP) over the hours of the day.
+    #: "solar" (default): the fixed local-solar curve
+    #: (woof.core.chem_fire.diurnal_factor); "geo_frp": each fire's hourly
+    #: shape from geostationary fire radiative power over the same 24 h
+    #: (woof/chem_geo_frp.py), the daily total kept, the solar curve where
+    #: no geostationary profile qualifies.
+    fire_diurnal_profile: str = _config_field(default="solar", kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -3063,6 +3071,20 @@ class RunConfig:
     # arithmetic.  Read only where ra_lw_physics = 1.  Correct-mode finding
     # FQ19: on by default, off in physics.mode = 'exact'.
     rrtm_lw_cold_cloud_ice: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
+    # Correction of a WRF quirk (urban LES dt bias, 2026-12-11), appended.
+    # The sixth-order filter's coefficient is a per-step fraction,
+    # diff_6th_coef = diff_6th_factor*0.015625/(2*dt)
+    # (module_big_step_utilities_em.F), inside a tendency integrated over
+    # dt, so its damping per second goes as 1/dt and the solution does not
+    # converge as dt shrinks (a 10 m urban LES at dt 0.15 s had twice the
+    # near-ground w variance it had at 0.075 s).  True composes the factor
+    # over WRF's step guideline, 6 s per km (dycore.diff6_reference_dt),
+    # holding the rate per second fixed; False is WRF's arithmetic.  Read
+    # where diff_6th_opt = 1 or 2.  Correct-mode finding FQ20: on by
+    # default, off in physics.mode = 'exact'.
+    diff_6th_rate_per_second: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
@@ -6933,7 +6955,7 @@ CHEM_RUN_FIELDS = (
     "mynn_chem_vertmx", "fire_emission_mode", "plume_fire_properties",
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
-    "inventory_temporal_profiles")
+    "inventory_temporal_profiles", "fire_diurnal_profile")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -8886,6 +8908,19 @@ def validate_chem_config(cfg) -> None:
             "(the in-cloud SO2 -> sulfate the threshold gates), and this "
             "selection has no aerosol.sorgam rows, so the key would change "
             "nothing.  Leave it at 0.")
+    from woof.chem_geo_frp import PROFILE_CHOICES as FIRE_PROFILE_CHOICES
+    fire_profile = getattr(cfg, "fire_diurnal_profile", "solar")
+    if fire_profile not in FIRE_PROFILE_CHOICES:
+        raise ConfigurationRefused(
+            f"fire_diurnal_profile must be one of {FIRE_PROFILE_CHOICES} (the "
+            "local-solar curve, or geostationary hourly FRP), got "
+            f"{fire_profile!r}.")
+    if fire_profile != "solar" and cfg.fire_emission_mode != "trailing_24h_dcycle":
+        raise ConfigurationRefused(
+            f"fire_diurnal_profile={fire_profile!r} shapes the "
+            "trailing_24h_dcycle fire timing only; fire_emission_mode="
+            f"{cfg.fire_emission_mode!r} has its own hourly clock, so the key "
+            "would change nothing.  Leave it at 'solar'.")
     from woof.chem_temporal_profiles import PROFILE_CHOICES
     profiles = getattr(cfg, "inventory_temporal_profiles", "edgar")
     if profiles not in PROFILE_CHOICES:
@@ -10783,9 +10818,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("afwa_ptype_cloud_top_intent must be true or false")
     if type(cfg.rrtm_lw_cold_cloud_ice) is not bool:
         raise ConfigurationRefused("rrtm_lw_cold_cloud_ice must be true or false")
+    if type(cfg.diff_6th_rate_per_second) is not bool:
+        raise ConfigurationRefused("diff_6th_rate_per_second must be true or false")
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ19)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ20)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

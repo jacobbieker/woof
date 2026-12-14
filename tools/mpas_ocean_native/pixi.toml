@@ -1,0 +1,28 @@
+# A native MPAS-Model v8.4.2 ocean build (init and forward modes in one
+# ocean_model executable), for the P2 stream-I/O gate: MPAS's own stream layer
+# (SMIOL over PnetCDF) writes the init file and the forward output that
+# tests/test_mpas_ocean_stream_io.py grades. Linux x86-64 only (pb).
+[workspace]
+name = "mpas-ocean-native"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[feature.build.dependencies]
+gfortran = "16.2.0.*"
+gcc = "16.2.0.*"
+gxx = "16.2.0.*"
+make = "*"
+git = "*"
+openmpi = "*"
+libpnetcdf = "*"
+
+[feature.mesh.dependencies]
+mpas_tools = "*"
+python = "*"
+netcdf4 = "*"
+jigsawpy = "*"
+jigsaw = "*"
+
+[environments]
+build = ["build"]
+mesh = ["mesh"]

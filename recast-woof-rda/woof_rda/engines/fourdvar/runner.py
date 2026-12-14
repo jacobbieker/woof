@@ -41,8 +41,15 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 import yaml
 
+from woof_rda import backgrounds as rda_backgrounds
+from woof_rda import levels as rda_levels
+from woof_rda import locator as rda_locator
+from woof_rda import physics_mode as rda_physics_mode
+from woof_rda import regions as rda_regions
 from woof_rda.config import load_and_validate_config, sha256_file
+from woof_rda.device import is_metal, metal_used_mib
 from woof_rda.doctor import query_nvidia_gpus
+from woof_rda.history_codec import usable_history_codec
 from woof_rda.errors import InsufficientVramError, MissingDataError, RefusedInputError
 
 RVORD = 461.6 / 287.0
@@ -101,10 +108,14 @@ class NvidiaSmiPeakMonitor:
             "--query-gpu=memory.used",
             "--format=csv,noheader,nounits",
         ]
+        metal = is_metal()
         while not self._stop.is_set():
             try:
-                out = subprocess.check_output(cmd, text=True, timeout=2.0).strip()
-                mib = float(out.splitlines()[0].strip())
+                if metal:  # MLX's active memory in this process (woof_rda.device.metal_used_mib)
+                    mib = metal_used_mib()
+                else:
+                    out = subprocess.check_output(cmd, text=True, timeout=2.0).strip()
+                    mib = float(out.splitlines()[0].strip())
                 with self._lock:
                     self.n_samples += 1
                     if mib > self.overall_peak_mib:
@@ -319,12 +330,14 @@ def build_gpuwm_hex_forecast_cmd(
     dt_s: int = 20,
     radiation_seconds: int = 180,
     history_every_min: int = 15,
+    history_codec: str = "deflate-fast",
     case_label: str = "woof_rda_fc",
     physics_suite: str = "hrrrv5",
     restart_from: Optional[Path] = None,
     da_analysis: Optional[Path] = None,
     checkpoint_hours: Optional[float] = None,
     python_exe: Optional[str] = None,
+    physics_mode: Optional[str] = None,
 ) -> List[str]:
     """Construct standalone WOOF-HEX-A forecast CLI command with --restart-from + --da-analysis warm-chain support."""
     eff_start_time, eff_hours, eff_ckpt_hours, _ = resolve_restart_origin_start_and_hours(
@@ -362,7 +375,7 @@ def build_gpuwm_hex_forecast_cmd(
         "--history-every-minutes",
         str(int(history_every_min)),
         "--history-codec",
-        "deflate-fast",
+        str(history_codec),
         "--case-label",
         str(case_label),
         "--no-products",
@@ -378,6 +391,7 @@ def build_gpuwm_hex_forecast_cmd(
         "--out",
         str(out_dir),
     ]
+    cmd.extend(rda_physics_mode.forecast_argv(physics_mode))
     if eff_ckpt_hours is not None:
         cmd.extend(["--checkpoint-hours", repr(float(eff_ckpt_hours))])
     if restart_from is not None:
@@ -401,14 +415,22 @@ def run_gpuwm_hex_forecast(
     dt_s: int = 20,
     radiation_seconds: int = 180,
     history_every_min: int = 15,
+    history_codec: str = "deflate-fast",
     case_label: str = "woof_rda_fc",
     physics_suite: str = "hrrrv5",
     mesh_rows_json: Optional[Path] = None,
     restart_from: Optional[Path] = None,
     da_analysis: Optional[Path] = None,
     checkpoint_hours: Optional[float] = None,
+    physics_mode: Optional[str] = None,
 ) -> float:
     """Launch unmodified standalone WOOF-HEX-A forecast on a clean GPU."""
+    # the MPAS physics route changes into the forecast's output directory (native_working_directory), so a
+    # relative --out-dir (the README's) would leave it looking for run-dir/lbc_debiased/... in there
+    _abs = lambda p: None if p is None else Path(os.path.abspath(p))  # noqa: E731
+    grid_nc, static_nc, init_nc, lbc_dir, out_dir = (_abs(grid_nc), _abs(static_nc), _abs(init_nc),
+                                                     _abs(lbc_dir), _abs(out_dir))
+    mesh_rows_json, restart_from, da_analysis = _abs(mesh_rows_json), _abs(restart_from), _abs(da_analysis)
     out_dir.mkdir(parents=True, exist_ok=True)
     scratch_dir = out_dir / "_scratch"
     shutil.rmtree(scratch_dir, ignore_errors=True)
@@ -425,11 +447,13 @@ def run_gpuwm_hex_forecast(
         dt_s=dt_s,
         radiation_seconds=radiation_seconds,
         history_every_min=history_every_min,
+        history_codec=history_codec,
         case_label=case_label,
         physics_suite=physics_suite,
         restart_from=restart_from,
         da_analysis=da_analysis,
         checkpoint_hours=checkpoint_hours,
+        physics_mode=physics_mode,
     )
     env = fp32_forecast_env(gpu_id, mesh_rows_json=mesh_rows_json)
     t0 = time.perf_counter()
@@ -478,10 +502,8 @@ def resolve_init_routing(
     lbc_dir_override: Optional[Path] = None,
     restart_from: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Validate mesh receipt and resolve RRFS vs HRRR init/LBC/background routing cleanly."""
-    src = background.strip().lower()
-    if src not in ("rrfs", "hrrr"):
-        raise RefusedInputError(f"INVALID BACKGROUND '{background}': expected 'rrfs' or 'hrrr'")
+    """Validate mesh receipt and resolve the init/LBC/background routing (woof_rda.backgrounds)."""
+    src = rda_backgrounds.validate(background)
     if not mesh_receipt_path.is_file():
         raise MissingDataError(f"Mesh receipt not found: {mesh_receipt_path}")
     try:
@@ -492,6 +514,7 @@ def resolve_init_routing(
     for key in ("mesh_row", "grid_nc", "static_nc", "init_nc", "lbc_dir"):
         if not rec.get(key):
             raise RefusedInputError(f"Mesh receipt missing required field '{key}': {mesh_receipt_path}")
+    recorded_sources = rda_backgrounds.check_mesh_receipt(src, rec, mesh_receipt_path)
 
     grid_nc = Path(rec["grid_nc"])
     static_nc = Path(rec["static_nc"])
@@ -529,8 +552,10 @@ def resolve_init_routing(
                 raise RefusedInputError(
                     f"XTIME MISMATCH on {role} ({p_chk.name}): file xtime={xt.isoformat()} != expected {exp_dt.isoformat()}"
                 )
+    if rda_backgrounds.is_fork(src) and init_nc in (bg_beg_nc, bg_end_nc):
+        rda_backgrounds.check_cold_start_time(src, _read_xtime_utc(init_nc), t_beg_dt, t0_dt, init_nc)
 
-    return {
+    routing = {
         "background": src,
         "lbc_source": src,
         "mesh_row": str(rec["mesh_row"]),
@@ -546,6 +571,11 @@ def resolve_init_routing(
         "t0_dt": t0_dt,
         "label_prefix": f"woof_rda_4dvar_{src}",
     }
+    if rda_backgrounds.is_fork(src):
+        # the regional door's own record of the start and boundary sources (a fork background's receipt has it)
+        routing["background_source"] = recorded_sources.get("background_source")
+        routing["lbc_source"] = recorded_sources.get("lbc_source") or src
+    return routing
 
 
 def _nc_var_names(nc_path: Path) -> set[str]:
@@ -598,6 +628,21 @@ def apply_scale_selective_synoptic_anchor(
         lon_e = np.where(lon_e > 180.0, lon_e - 360.0, lon_e)
         bdy_c = np.asarray(di["bdyMaskCell"][:], np.int32)
         bdy_e = np.asarray(di["bdyMaskEdge"][:], np.int32)
+
+    # fork ("RDA anywhere" A2): the low-pass grid below is planar in longitude.  A domain with cells either side of
+    # the 180th meridian has its longitudes unwrapped about its centre; one that still spans more than 180 degrees
+    # (it holds a pole) has no planar grid, so the anchor is refused there by name.  Other domains never enter this
+    # branch.
+    if (float(lon_c.max() - lon_c.min()) > 180.0 and bool(np.any(lon_c < -170.0))
+            and bool(np.any(lon_c > 170.0))):
+        mid = math.degrees(math.atan2(float(np.mean(np.sin(np.radians(lon_c)))),
+                                      float(np.mean(np.cos(np.radians(lon_c))))))
+        lon_c = mid + ((lon_c - mid + 180.0) % 360.0) - 180.0
+        lon_e = mid + ((lon_e - mid + 180.0) % 360.0) - 180.0
+        if float(lon_c.max() - lon_c.min()) > 180.0:
+            raise RefusedInputError("HOURLY ANCHOR REFUSED: the domain spans every longitude (it holds a pole), "
+                                    "where the anchor's planar low-pass grid does not exist; run without "
+                                    "--hourly-anchor-nc")
 
     dx_km = 25.0
     cos_ref = max(0.2, math.cos(math.radians(float(np.mean(lat_c)))))
@@ -708,7 +753,7 @@ def _load_optional_aux_obs(
 ) -> Dict[str, Any]:
     """Load optional VAD, dense surface (strictly split_withheld==0), and GOES GLM slots (zero MRMS/RAOB/ACARS)."""
     import cupy as cp
-    from woof_rda.engines.fast.multi_radar_obs_gpu import build_obs_interp3d
+    from woof_rda.engines.fast.multi_radar_obs_gpu import build_obs_interp3d, query_deg
     from woof_rda.engines.fourdvar.all7_obs_operators_gpu import (
         DenseSurfaceObs,
         GoesGlmSlotObs,
@@ -760,6 +805,8 @@ def _load_optional_aux_obs(
     p_sfc = _find_first(aux_obs_root, ("surface_dense_*.npz",))
     sfc_d = np.load(p_sfc, allow_pickle=True) if p_sfc is not None else None
     half_sfc = float(o_cfg.get("dense_sfc_half_win_sec", 1200.0))
+    qc = rda_locator.qc_limits(o_cfg)
+    (t_lo, t_hi), uv_max = qc["surface_t_k"], qc["surface_wind_ms"]
     bdy = geom.bdyWeight.get()
     for ep in slot_eps:
         if sfc_d is None:
@@ -769,9 +816,8 @@ def _load_optional_aux_obs(
         if not np.any(m):
             sfc_slots.append(None)
             continue
-        dists, idx = tree_deg.query(
-            np.column_stack([sfc_d["lat"][m].astype(np.float64), sfc_d["lon"][m].astype(np.float64) * cos_ref]), k=1
-        )
+        dists, idx = query_deg(tree_deg, sfc_d["lat"][m].astype(np.float64), sfc_d["lon"][m].astype(np.float64),
+                               cos_ref, k=1)
         ok = (dists < 0.08) & (bdy[idx] > 0.15)
         if not np.any(ok):
             sfc_slots.append(None)
@@ -781,9 +827,9 @@ def _load_optional_aux_obs(
         qv = sfc_d["qv2m"][m][ok].astype(np.float64)
         uv = sfc_d["u10"][m][ok].astype(np.float64)
         vv = sfc_d["v10"][m][ok].astype(np.float64)
-        vt = (np.isfinite(tv) & (tv > 230.0) & (tv < 325.0)).astype(np.float32)
+        vt = (np.isfinite(tv) & (tv > t_lo) & (tv < t_hi)).astype(np.float32)
         vq = (np.isfinite(qv) & (qv > 1e-5) & (qv < 0.035)).astype(np.float32)
-        vuv = (np.isfinite(uv) & np.isfinite(vv) & (np.abs(uv) < 40.0) & (np.abs(vv) < 40.0)).astype(np.float32)
+        vuv = (np.isfinite(uv) & np.isfinite(vv) & (np.abs(uv) < uv_max) & (np.abs(vv) < uv_max)).astype(np.float32)
         sfc_slots.append(
             DenseSurfaceObs(
                 cell_idx=cp.asarray(ci),
@@ -801,7 +847,9 @@ def _load_optional_aux_obs(
 
     # 3. GOES GLM lightning slots
     glm_slots: List[Optional[GoesGlmSlotObs]] = []
-    p_glm = _find_first(aux_obs_root, ("goes*_glm_*.npz",))
+    # fork (plan item R5): MTG LI flash extent density in GLM's file format (woof_rda.obs.mtg) when the recipe asks
+    p_glm = _find_first(aux_obs_root, ("mtg_li_fed_*.npz",) if bool(o_cfg.get("mtg_li_lightning", False))
+                        else ("goes*_glm_*.npz",))
     glm_d = np.load(p_glm, allow_pickle=True) if p_glm is not None else None
     for ep in slot_eps:
         if glm_d is None:
@@ -820,7 +868,7 @@ def _load_optional_aux_obs(
         la = glm_d["lat_centers"][yy].astype(np.float64)
         lo = glm_d["lon_centers"][xx].astype(np.float64)
         fv = fed2d[yy, xx].astype(np.float32)
-        dists, idx = tree_deg.query(np.column_stack([la, lo * cos_ref]), k=1)
+        dists, idx = query_deg(tree_deg, la, lo, cos_ref, k=1)
         ok = (dists < 0.08) & (bdy[idx] > 0.15)
         if not np.any(ok):
             glm_slots.append(None)
@@ -842,9 +890,11 @@ def _load_goes_abi_closest(
     bg_qv_nzc: Any,
     bg_p_nzc: Any,
     stride: int = 5,
+    k_ranges: Optional[Tuple[Tuple[int, int], ...]] = None,
 ) -> Any:
     import cupy as cp
     from woof_rda.engines.fourdvar.all7_obs_operators_gpu import GoesAbiClearWvObs
+    from woof_rda.engines.fast.multi_radar_obs_gpu import query_deg
     from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
 
     p = _find_first(aux_obs_root, ("goes*_abi_*.npz",))
@@ -876,7 +926,7 @@ def _load_goes_abi_closest(
     if not np.any(m):
         return None
     cos_ref = max(0.2, math.cos(math.radians(center_lat)))
-    dists, idx = tree_deg.query(np.column_stack([lat[m], lon[m] * cos_ref]), k=1)
+    dists, idx = query_deg(tree_deg, lat[m], lon[m], cos_ref, k=1)
     bdy = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy[idx] > 0.15)
     if not np.any(ok):
@@ -885,13 +935,16 @@ def _load_goes_abi_closest(
     tb8 = cp.asarray(c08[m][ok])
     tb9 = cp.asarray(c09[m][ok])
     tb10 = cp.asarray(c10[m][ok])
-    if int(bg_temp_nzc.shape[0]) < 38:
-        raise RefusedInputError(f"GOES ABI WV operator requires >= 38 vertical levels, got nz={bg_temp_nzc.shape[0]}")
+    # the bands' levels (woof_rda.levels): upstream's indices unless the recipe asks for pressure layers
+    (a8, b8), (a9, b9), (a10, b10) = k_ranges = tuple(k_ranges or rda_levels.UPSTREAM_WV_LEVELS)
+    k_top = max(b8, b9, b10)
+    if int(bg_temp_nzc.shape[0]) < k_top:
+        raise RefusedInputError(f"GOES ABI WV operator requires >= {k_top} vertical levels, got nz={bg_temp_nzc.shape[0]}")
     qvs_bg = compute_qvs_gpu(bg_temp_nzc, bg_p_nzc)
     rh_bg = cp.clip(bg_qv_nzc / qvs_bg, np.float32(0.02), np.float32(1.2))
-    m8 = cp.mean(bg_temp_nzc[30:38, ci] - np.float32(9.0) * cp.log(rh_bg[30:38, ci]), axis=0)
-    m9 = cp.mean(bg_temp_nzc[22:30, ci] - np.float32(10.5) * cp.log(rh_bg[22:30, ci]), axis=0)
-    m10 = cp.mean(bg_temp_nzc[15:22, ci] - np.float32(11.5) * cp.log(rh_bg[15:22, ci]), axis=0)
+    m8 = cp.mean(bg_temp_nzc[a8:b8, ci] - np.float32(9.0) * cp.log(rh_bg[a8:b8, ci]), axis=0)
+    m9 = cp.mean(bg_temp_nzc[a9:b9, ci] - np.float32(10.5) * cp.log(rh_bg[a9:b9, ci]), axis=0)
+    m10 = cp.mean(bg_temp_nzc[a10:b10, ci] - np.float32(11.5) * cp.log(rh_bg[a10:b10, ci]), axis=0)
     return GoesAbiClearWvObs(
         cell_idx=ci,
         tb_c08=tb8,
@@ -901,7 +954,145 @@ def _load_goes_abi_closest(
         bias_c09=float(cp.mean(tb9 - m9).get()),
         bias_c10=float(cp.mean(tb10 - m10).get()),
         n_obs=int(ci.size),
+        k_ranges=k_ranges,
     )
+
+
+def _load_fci_wv_closest(
+    aux_obs_root: Optional[Path],
+    geom: Any,
+    tree_deg: Any,
+    t0_dt: dt.datetime,
+    center_lat: float,
+    bg_temp_nzc: Any,
+    bg_qv_nzc: Any,
+    bg_p_nzc: Any,
+    proxy: Mapping[str, Any],
+    stride: int = 5,
+    window_screen_k: float = 8.0,
+) -> Any:
+    """Fork (plan item R5): MTG FCI WV 6.3 and 7.3 um (``woof rda build-mtg fci-wv``) as the water-vapour term's
+    6.2 and 7.3 um bands, the 6.9 um band left out.  The scan nearest t0 within 20 minutes; clear pixels are the
+    builder's cold-cloud screen and a background screen: the 10.5 um window no colder than ``window_screen_k`` below
+    the background's lowest-level temperature."""
+    import cupy as cp
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import GoesAbiClearWvObs
+    from woof_rda.engines.fast.multi_radar_obs_gpu import query_deg
+    from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
+
+    p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz",))
+    if p is None:
+        return None
+    d = np.load(p, allow_pickle=True)
+    ep = np.asarray(d["slot_epoch"], np.float64)
+    if ep.size == 0:
+        return None
+    si = int(np.argmin(np.abs(ep - t0_dt.timestamp())))
+    if abs(ep[si] - t0_dt.timestamp()) > 1200.0:
+        return None
+    lat = d["lat"][::stride, ::stride].ravel().astype(np.float64)
+    lon = d["lon"][::stride, ::stride].ravel().astype(np.float64)
+    clr = (d["clear_sky_mask"][si, ::stride, ::stride].ravel() > 0) & (d["box_mask"][::stride, ::stride].ravel() > 0)
+    w63 = d["tb_wv63"][si, ::stride, ::stride].ravel().astype(np.float32)
+    w73 = d["tb_wv73"][si, ::stride, ::stride].ravel().astype(np.float32)
+    ir = d["tb_ir105"][si, ::stride, ::stride].ravel().astype(np.float32)
+    m = clr & np.isfinite(w63) & np.isfinite(w73) & np.isfinite(ir) & (w63 > 210.0) & (ir > 220.0)
+    if not np.any(m):
+        return None
+    cos_ref = max(0.2, math.cos(math.radians(center_lat)))
+    dists, idx = query_deg(tree_deg, lat[m], lon[m], cos_ref, k=1)
+    bdy = geom.bdyWeight.get()
+    t_low = cp.asnumpy(bg_temp_nzc[0]).astype(np.float32)
+    ok = (dists < 0.08) & (bdy[idx] > 0.15) & (ir[m] >= t_low[idx] - np.float32(window_screen_k))
+    if not np.any(ok):
+        return None
+    (a63, a73) = (float(x) for x in proxy["a"])
+    (k63, k73) = (tuple(int(v) for v in k) for k in proxy["k_ranges"])
+    k_top = max(k63[1], k73[1])
+    if int(bg_temp_nzc.shape[0]) < k_top:
+        raise RefusedInputError(f"MTG FCI WV operator requires >= {k_top} vertical levels, got nz={bg_temp_nzc.shape[0]}")
+    ci = cp.asarray(idx[ok].astype(np.int32))
+    tb63 = cp.asarray(w63[m][ok])
+    tb73 = cp.asarray(w73[m][ok])
+    qvs_bg = compute_qvs_gpu(bg_temp_nzc, bg_p_nzc)
+    rh_bg = cp.clip(bg_qv_nzc / qvs_bg, np.float32(0.02), np.float32(1.2))
+    m63 = cp.mean(bg_temp_nzc[k63[0]:k63[1], ci] - np.float32(a63) * cp.log(rh_bg[k63[0]:k63[1], ci]), axis=0)
+    m73 = cp.mean(bg_temp_nzc[k73[0]:k73[1], ci] - np.float32(a73) * cp.log(rh_bg[k73[0]:k73[1], ci]), axis=0)
+    return GoesAbiClearWvObs(
+        cell_idx=ci,
+        tb_c08=tb63,
+        tb_c09=None,
+        tb_c10=tb73,
+        bias_c08=float(cp.mean(tb63 - m63).get()),
+        bias_c09=0.0,
+        bias_c10=float(cp.mean(tb73 - m73).get()),
+        n_obs=int(ci.size),
+        k_ranges=(k63, k63, k73),
+        coeffs=(a63, 0.0, a73),
+    )
+
+
+def _load_wis2_upper_air(
+    aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t_beg_ep: float, t0_dt: dt.datetime,
+    o_cfg: Mapping[str, Any], bg_nc: Path,
+) -> Any:
+    """Fork (full WIS2): soundings and aircraft from ``woof rda build-wis2`` (``raob_*.npz``, ``acars_*.npz``) through
+    upstream's own upper-air loader, interpolated in log pressure on the window-end background's column; ``None``
+    unless the recipe sets ``include_raob`` or ``include_acars`` (which only the fork's recipes may)."""
+    inc_raob, inc_acars = bool(o_cfg.get("include_raob", False)), bool(o_cfg.get("include_acars", False))
+    if aux_obs_root is None or not (inc_raob or inc_acars):
+        return None
+    import netCDF4 as nc
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import load_upper_air_3d_obs
+
+    with nc.Dataset(str(bg_nc), "r") as ds:
+        p = (np.asarray(ds["pressure"][0], np.float64) if "pressure" in ds.variables else
+             np.asarray(ds["pressure_base"][0], np.float64) + np.asarray(ds["pressure_p"][0], np.float64))
+    return load_upper_air_3d_obs(
+        Path(aux_obs_root), geom, tree_deg, t_beg_ep, t0_dt.timestamp(), logp_model_cnz=np.log(np.maximum(p, 1.0)),
+        include_raob=inc_raob, include_acars=inc_acars, include_vad=False,
+        w_raob=float(o_cfg.get("w_raob", 1.0)), w_acars=float(o_cfg.get("w_acars", 1.0)),
+        qc=rda_locator.qc_limits(o_cfg),
+    )
+
+
+def _upper_air(vad: Any, wis2: Any) -> Any:
+    """The upper-air term's observations: the VAD winds, WIS2's, or both in one set (upstream: VAD alone)."""
+    if wis2 is None or wis2.interp.nObs == 0:
+        return vad
+    if vad is None or vad.interp.nObs == 0:
+        return wis2
+    import cupy as cp
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import UpperAir3DObs, _concat_interp3d
+
+    cat = lambda name: cp.concatenate([getattr(vad, name), getattr(wis2, name)])  # noqa: E731
+    counts = {k: int(vad.counts.get(k, 0)) + int(wis2.counts.get(k, 0)) for k in set(vad.counts) | set(wis2.counts)}
+    return UpperAir3DObs(
+        interp=_concat_interp3d([vad.interp, wis2.interp], vad.interp.nVert),
+        **{k: cat(k) for k in ("u_obs", "v_obs", "t_obs", "qv_obs", "inv_sig_uv", "inv_sig_t", "inv_sig_qv", "w_uv",
+                               "w_t", "w_qv")},
+        counts=counts,
+    )
+
+
+def _load_clear_wv(
+    sat: Mapping[str, Any], aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
+    center_lat: float, t_g: Any, qv_g: Any, p_g: Any, o_cfg: Mapping[str, Any], col_levels: Mapping[str, Any],
+    fci: Optional[Mapping[str, Any]],
+) -> Any:
+    """The water-vapour term's observations from the recipe's instrument (``rda_levels.satellite_terms``)."""
+    if sat["wv"] == "goes_abi":
+        return _load_goes_abi_closest(
+            aux_obs_root, geom, tree_deg, t0_dt, center_lat, t_g, qv_g, p_g, stride=int(o_cfg["goes_abi_stride"]),
+            k_ranges=col_levels["wv"],
+        )
+    if sat["wv"] == "mtg_fci":
+        return _load_fci_wv_closest(
+            aux_obs_root, geom, tree_deg, t0_dt, center_lat, t_g, qv_g, p_g, fci,
+            stride=int(o_cfg.get("fci_wv_stride", o_cfg.get("goes_abi_stride", 5))),
+            window_screen_k=float(o_cfg.get("fci_wv_window_screen_k", 8.0)),
+        )
+    return None
 
 
 def run_phase_da(
@@ -923,7 +1114,7 @@ def run_phase_da(
 
     import cupy as cp
     from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
-    from woof_rda.engines.fast.multi_radar_obs_gpu import build_mpas_kdtree, load_nexrad_window_slots
+    from woof_rda.engines.fast.multi_radar_obs_gpu import build_obs_tree, load_nexrad_window_slots
     from woof_rda.engines.fourdvar.compiled_hrrrv5_model import GAMMA as _G, P0 as _P0, RCP as _RCP, RD as _RD
     from woof_rda.engines.fourdvar.inner_physics_control_and_obs import InnerPhysicsControlTransform
     from woof_rda.engines.fourdvar.obs_and_b_gpu import (
@@ -948,6 +1139,8 @@ def run_phase_da(
     n_steps = int(round(float(m_cfg["window_minutes"]) * 60.0 / dt_s))
     n_sub = int(m_cfg["n_acoustic_sub_steps"])
     write_mode = str(m_cfg.get("write_mode", "direct"))
+    # fork opt-in (model.segment_steps > 0): segmented replay instead of a full-window pinned host trajectory
+    segment_steps = max(0, int(m_cfg.get("segment_steps", 0) or 0))
     update_surface_diags = bool(m_cfg.get("update_surface_diagnostics", True))
     use_mo_surface = bool(o_cfg.get("dense_surface_monin_obukhov_coupled_tskin", True))
 
@@ -959,8 +1152,13 @@ def run_phase_da(
 
     stage_times: Dict[str, float] = {}
     t_obs0 = time.perf_counter()
+    # the WV proxy's and lightning term's levels (woof_rda.levels): upstream's indices unless the recipe asks for
+    # pressure layers, which read the window-end background's pressure
+    col_levels = rda_levels.column_levels(o_cfg, h_end)
+    sat_terms = rda_levels.satellite_terms(o_cfg)
+    fci = rda_levels.fci_proxy(o_cfg, col_levels, h_end) if sat_terms["wv"] == "mtg_fci" else None
     geom = MpasGpuGeometry.from_mpas_nc(routing["init_nc"])
-    tree_deg = build_mpas_kdtree(geom)
+    tree_deg = build_obs_tree(geom, rda_locator.locator(o_cfg))
 
     win_min = int(round(float(m_cfg.get("window_minutes", 15))))
     slot_step = max(1, int(round(float(m_cfg.get("slot_interval_minutes", 5)))))
@@ -1007,6 +1205,10 @@ def run_phase_da(
         float(s1_cfg["weights"]["w_vad"]),
         float(s2_cfg["weights"]["w_vad"]),
     )
+    for glm_slot in aux["glm_slots"]:
+        if glm_slot is not None:
+            glm_slot.k_range = tuple(col_levels["glm"])
+    wis2_upper = _load_wis2_upper_air(aux_obs_root, geom, tree_deg, t_beg_ep, t0_dt, o_cfg, h_end)
     stage_times["obs_load_s"] = round(time.perf_counter() - t_obs0, 2)
 
     t_b0 = time.perf_counter()
@@ -1027,6 +1229,7 @@ def run_phase_da(
         max_vram_gib=float(max_vram_gib) if max_vram_gib is not None else 88.0,
         bdy_target_ncs=[(0.0, h_beg), (float(m_cfg["window_minutes"]) * 60.0, h_end)],
         use_pinned_snaps=True,
+        **({"hbm_snap_slots": 0, "host_snap_slots": 0} if segment_steps > 0 else {}),
     )
     stage_times["model_build_s"] = round(time.perf_counter() - t_b0, 2)
 
@@ -1076,13 +1279,8 @@ def run_phase_da(
         )
         xform1.block_scale_rel = tuple(float(x) for x in s1_cfg["block_scale_rel"])
         t0_g, qv0, p0_g = _bg_thermo(xform1.base.bg_pad)
-        abi_obs = (
-            _load_goes_abi_closest(
-                aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"])
-            )
-            if bool(o_cfg.get("goes_abi_clear_wv", True))
-            else None
-        )
+        abi_obs = _load_clear_wv(sat_terms, aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g,
+                                 o_cfg, col_levels, fci)
         obs_s1 = {
             int(round(m * 60.0 / dt_s)): {
                 "z": None,
@@ -1090,7 +1288,8 @@ def run_phase_da(
                 "rh": None,
                 "glm": None,
                 "sfc": None,
-                "upper": aux["vad_s1"] if (m == win_min and bool(o_cfg.get("vad_wind_profiles", True))) else None,
+                "upper": _upper_air(aux["vad_s1"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
+                if m == win_min else None,
                 "abi": abi_obs if m == win_min else None,
             }
             for i, m in enumerate(slot_mins)
@@ -1108,7 +1307,7 @@ def run_phase_da(
             w_vr=float(w1["w_vr"]),
             w_rh=0.0,
             w_upper_uv=float(w1["w_upper_uv"]),
-            w_upper_tq=0.0,
+            w_upper_tq=float(w1.get("w_upper_tq", 0.0)) if wis2_upper is not None else 0.0,
             w_dense_sfc=0.0,
             use_mo_surface=use_mo_surface,
             w_abi_wv=float(w1["w_abi_wv"]),
@@ -1118,6 +1317,7 @@ def run_phase_da(
             obs_norm=norm_s1,
             min_iters_required=int(g_cfg["min_iters_required"]),
             min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]),
+            segment_steps=segment_steps,
             tag=f"{routing['label_prefix']}_s1_syn",
         )
         x0_syn_pad, _ = xform1.forward(v_s1)
@@ -1178,20 +1378,20 @@ def run_phase_da(
     if not use_mo_surface and len(bs2) >= 13:
         bs2[12] = 0.0
     xform2.block_scale_rel = tuple(bs2)
-    if abi_obs is None and bool(o_cfg.get("goes_abi_clear_wv", True)):
+    if abi_obs is None and sat_terms["wv"] is not None:
         t0_g, qv0, p0_g = _bg_thermo(xform2.base.bg_pad)
-        abi_obs = _load_goes_abi_closest(
-            aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g, stride=int(o_cfg["goes_abi_stride"])
-        )
+        abi_obs = _load_clear_wv(sat_terms, aux_obs_root, geom, tree_deg, t0_dt, aux["center_lat"], t0_g, qv0, p0_g,
+                                 o_cfg, col_levels, fci)
 
     obs_s2 = {
         int(round(m * 60.0 / dt_s)): {
             "z": z_slots[i],
             "vr": vr_slots[i],
             "rh": rh_slots[i],
-            "glm": aux["glm_slots"][i] if bool(o_cfg.get("goes_glm_lightning", True)) else None,
+            "glm": aux["glm_slots"][i] if sat_terms["lightning"] is not None else None,
             "sfc": aux["sfc_slots"][i],
-            "upper": aux["vad_s2"] if (m == win_min and bool(o_cfg.get("vad_wind_profiles", True))) else None,
+            "upper": _upper_air(aux["vad_s2"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
+            if m == win_min else None,
             "abi": abi_obs if m == win_min else None,
         }
         for i, m in enumerate(slot_mins)
@@ -1209,7 +1409,7 @@ def run_phase_da(
         w_vr=float(w2["w_vr"]),
         w_rh=float(w2["w_rh"]),
         w_upper_uv=float(w2["w_upper_uv"]),
-        w_upper_tq=0.0,
+        w_upper_tq=float(w2.get("w_upper_tq", 0.0)) if wis2_upper is not None else 0.0,
         w_dense_sfc=float(w2["w_dense_sfc"]),
         sigma_t2m=float(o_cfg["sigma_t2m"]),
         use_mo_surface=use_mo_surface,
@@ -1224,6 +1424,7 @@ def run_phase_da(
         min_iters_required=int(g_cfg["min_iters_required"]),
         min_cost_drop_pct=float(g_cfg["min_cost_drop_pct"]),
         relinearize_at_iter=int(s2_cfg.get("relinearize_at_iter", 0)),
+        segment_steps=segment_steps,
         tag=f"{routing['label_prefix']}_s2_storm",
     )
     if endpoint_bg is None:
@@ -1298,11 +1499,16 @@ def run_phase_da(
     da_out = {
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
+        "column_levels": rda_levels.as_receipt(col_levels),
+        **({"wis2_upper_air": dict(wis2_upper.counts)} if wis2_upper is not None else {}),
+        **({"satellites": {**sat_terms, **({"fci_wv_proxy": fci} if fci else {})}}
+           if "mtg" in f"{sat_terms['wv']}{sat_terms['lightning']}" else {}),
         "gpu_id": int(gpu_id),
         "warm_start": bool(warm_start),
         "dt_s": dt_s,
         "n_steps": n_steps,
         "n_acoustic_sub_steps": n_sub,
+        **({"segment_steps": segment_steps} if segment_steps > 0 else {}),
         "smooth_switches": bool(m_cfg["smooth_switches"]),
         "write_mode": write_mode,
         "update_surface_diagnostics": update_surface_diags,
@@ -1350,8 +1556,13 @@ def run_full_cycle(
     overrides: Optional[Dict[str, Any]] = None,
     skip_forecast: bool = False,
     expected_config_sha256: Optional[str] = None,
+    physics_mode: Optional[str] = None,
+    area: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt)."""
+    """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt).
+
+    ``physics_mode`` is the free forecast's (woof_rda.physics_mode: correct by default, or exact).  ``area`` is the
+    command line's ``--area`` (woof_rda.area.Area), which a recipe with ``region: area`` needs."""
     t_total0 = time.perf_counter()
     cfg, resolved_cfg_path, cfg_sha = load_and_validate_config(
         "4dvar",
@@ -1368,6 +1579,9 @@ def run_full_cycle(
         raise MissingDataError(f"Observation window directory not found: {obs_win_dir}")
 
     m_cfg = cfg["model"]
+    physics_mode = rda_physics_mode.validate(physics_mode)
+    region = rda_regions.resolve(cfg, "4dvar", area=area)
+    physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")))
     routing = resolve_init_routing(
         background=background,
         mesh_receipt_path=mesh_receipt_path,
@@ -1401,6 +1615,9 @@ def run_full_cycle(
             out_dir=out_dir,
             skip_forecast=skip_forecast,
             t_total0=t_total0,
+            physics_mode=physics_mode,
+            physics_mode_record=physics_mode_record,
+            region=region,
         )
     finally:
         lock.release()
@@ -1424,6 +1641,9 @@ def _run_full_cycle_locked(
     out_dir: Path,
     skip_forecast: bool,
     t_total0: float,
+    physics_mode: str = rda_physics_mode.DEFAULT_PHYSICS_MODE,
+    physics_mode_record: Optional[Dict[str, Any]] = None,
+    region: rda_regions.RegionProfile = rda_regions.CONUS,
 ) -> Dict[str, Any]:
     m_cfg = cfg["model"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1433,6 +1653,9 @@ def _run_full_cycle_locked(
     anchor_info: Dict[str, Any] = {"applied": False}
     bg_end_for_da = routing["bg_end_nc"]
     if hourly_anchor_nc is not None:
+        if rda_backgrounds.is_fork(routing["background"]) and Path(hourly_anchor_nc).is_file():
+            rda_backgrounds.check_anchor(routing["background"], _read_xtime_utc(Path(hourly_anchor_nc)), t0_dt,
+                                         Path(hourly_anchor_nc))
         bg_anchored = out_dir / f"bg_anchored_{t0_dt.strftime('%H%M')}.nc"
         anchor_info = apply_scale_selective_synoptic_anchor(
             routing["init_nc"],
@@ -1525,12 +1748,18 @@ def _run_full_cycle_locked(
             dt_s=int(m_cfg["free_forecast_dt_s"]),
             radiation_seconds=int(m_cfg["free_forecast_radiation_seconds"]),
             history_every_min=int(m_cfg["free_forecast_history_every_minutes"]),
+            # as the fast engine's history_codec: deflate-fast unless the recipe names another
+            # (the MPAS physics route's history writer takes only deflate)
+            history_codec=usable_history_codec(
+                str(m_cfg.get("free_forecast_history_codec", "deflate-fast")),
+                str(m_cfg.get("free_forecast_suite", "hrrrv5"))),
             case_label=f"{routing['label_prefix']}_{t0_dt.strftime('%H%MZ')}",
             physics_suite=str(m_cfg.get("free_forecast_suite", "hrrrv5")),
             mesh_rows_json=routing["mesh_rows_json"],
             restart_from=routing["restart_from"],
             da_analysis=Path(da_rec["out_an_nc"]) if use_warm_chain else None,
             checkpoint_hours=fc_checkpoint_hours,
+            physics_mode=physics_mode,
         )
         fc_vram = smi_fc.stop()
 
@@ -1550,6 +1779,7 @@ def _run_full_cycle_locked(
         "resolved_recipe_sha256": sha256_file(resolved_yaml_path),
         "background": routing["background"],
         "lbc_source": routing["lbc_source"],
+        **({"background_source": routing["background_source"]} if routing.get("background_source") else {}),
         "t0_utc": t0_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "cold_start": not warm_start,
         "warm_chain_restart_from": str(routing["restart_from"]) if routing["restart_from"] else None,
@@ -1564,10 +1794,13 @@ def _run_full_cycle_locked(
         "inner_window_omitted_physics": da_rec["inner_window_omitted_physics"],
         "inner_vs_forecast_physics_note": da_rec["inner_vs_forecast_physics_note"],
         "hourly_synoptic_anchor": anchor_info,
+        "column_levels": da_rec.get("column_levels"),
+        **({"satellites": da_rec["satellites"]} if da_rec.get("satellites") else {}),
         "mrms_files_opened": list(da_rec.get("mrms_files_opened", [])),
         "Jo_mrms_z": 0.0,
-        "include_raob": False,
-        "include_acars": False,
+        "include_raob": bool(cfg["observations"].get("include_raob", False)),
+        "include_acars": bool(cfg["observations"].get("include_acars", False)),
+        **({"wis2_upper_air": da_rec["wis2_upper_air"]} if da_rec.get("wis2_upper_air") else {}),
         "include_mrms": False,
         "degraded": degraded,
         "wengert_hits": da_rec["wengert_hits"],
@@ -1589,6 +1822,8 @@ def _run_full_cycle_locked(
         "incremental_writeback_stats": da_rec["incremental_writeback_stats"],
         "out_an_nc": da_rec["out_an_nc"],
         "forecast_dir": str(fc_dir) if not skip_forecast else None,
+        rda_physics_mode.RECEIPT_KEY: physics_mode_record,
+        "region": region.as_receipt(),
     }
     (out_dir / "cycle_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return receipt
@@ -1604,7 +1839,7 @@ def _parse_iso_utc(s: str) -> dt.datetime:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="WOOF-RDA 4dvar engine runner")
     ap.add_argument("--phase", choices=["full", "da"], default="full")
-    ap.add_argument("--background", choices=["rrfs", "hrrr"], default="rrfs")
+    ap.add_argument("--background", choices=list(rda_backgrounds.BACKGROUNDS), default="rrfs")
     ap.add_argument("--config", type=Path, default=None)
     ap.add_argument("--mesh-receipt", type=Path, required=True)
     ap.add_argument("--obs-dir", type=Path, required=True)

@@ -56,7 +56,11 @@ def test_check_admits_full_hrrr_on_one_96gb_card_as_go_does():
     # narrows on the envelope alone (9aca366421, item 3 review).  The
     # allocation-estimate leg is what fails, so the check still refuses.
     assert "fits the 93.92 GiB budget" in whole.stdout
-    assert "priced at the narrowest MYNN column width" not in whole.stdout
+    # The width the run would pick no longer fits the 96 GB card with the
+    # whole schedule held (the fork's Smagorinsky faces and 1.2.x scratch;
+    # user decision 2026-12-13), so the check prices the narrowest MYNN
+    # width and says so.
+    assert "priced at the narrowest MYNN column width" in whole.stdout
     # The leg is named for the platform's budget (wddm on Windows, vram
     # elsewhere); the Windows-only spelling failed this test on Linux.
     assert re.search(r"alloc_estimate_le_(wddm|vram)_budget: FAIL", whole.stdout), whole.stdout

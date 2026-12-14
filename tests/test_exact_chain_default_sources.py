@@ -19,7 +19,11 @@ BASE_SOURCES = {
     # (bl_ysu_run has none: a calm column runs the whole scheme in WRF).
     # RE-PINNED for 3.0.8 (1617): ysu_default.cu moved by the differentiation-tool
     # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was f56e3ec7.
-    "ysu_default.cu": "a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730",
+    # RE-PINNED for the 1.2.0 merge (5559cfd4f): upstream's 1.2.0 blob (3d956b8dd)
+    # was a707e082...; the merge re-applied the fork's only difference, the
+    # 256-level ceiling (4b3747e7e, YSU_KMAX 128 -> 256), and nothing else:
+    # the upstream blob with that one define changed hashes to the value below.
+    "ysu_default.cu": "d48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c",
     # RE-PINNED for 3.0.8 (1617): ysu_topo_default.cuh moved by the differentiation-tool
     # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was 031efb13.
     "ysu_topo_default.cuh": "af4d04e40a27cb2192a255f255f03237e7f3a8676945612c04a2980b42008b8a",

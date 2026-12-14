@@ -1247,7 +1247,7 @@ __device__ unsigned int wdm6_column_impl(
                            * (rs0 - qv[k]) - wdm6_xka(t[k], den[k]) * (-supcol);
                 float ghw2 = den[k] * (3.5e5f + 4190.0f * (-supcol));
                 float ghw3 = wdm6_venfac(p[id], t[k], den[k])
-                           * sqrtf(sqrtf(9.81f * den[k] / 1.28f));
+                           * sqrtf(sqrtf(__fdiv_rn(9.81f * den[k], 1.28f)));
                 float ghw4 = den[k] * (3.5e5f - 4190.0f * supcol
                                        + 2106.0f * supcol);
                 // rslope(i,k,4)**(2.75) in both rates, as WRF writes it.

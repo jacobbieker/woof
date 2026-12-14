@@ -23,7 +23,7 @@ def _f(words):
 def test_the_configuration_names_the_fixture_reactions():
     config = json.loads((TOOL / "photolysis.json").read_text())
     assert [r["name"] for r in config["photolysis"]["reactions"]] == REACTIONS
-    assert {f["layout"] for f in DATA["fixtures"]} == {"tuv54_1km", "model_stretched"}
+    assert {f["layout"] for f in DATA["fixtures"]} == {"tuv54_1km", "model_stretched", "twilight"}
     assert all(f["reactions"] == REACTIONS for f in DATA["fixtures"])
 
 

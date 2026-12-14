@@ -47,7 +47,9 @@ def interface_pressure(parent: VerticalCoord, k_top: int) -> float:
         raise PartialNestRefused(
             f"full level {k_top} (eta {float(parent.znw[k_top]):.4f}) is terrain-following "
             f"(B = {float(parent.c3f[k_top]):.3g}); a partial-depth nest's interface must be a "
-            f"pure pressure level, at or above etac = {parent.etac}: raise etac or the interface")
+            f"pure pressure level, at or above etac = {parent.etac}: raise the interface, "
+            f"or set etac above {float(parent.znw[k_top]):.4f} (hybrid_opt = 2) on the "
+            f"whole tree, since the band's parent shares the coordinate")
     return float(parent.c4f[k_top]) + float(parent.p_top)
 
 

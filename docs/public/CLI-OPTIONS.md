@@ -2621,7 +2621,7 @@ Takes no options of its own.
 | `--channels` | comma-separated channels of the instrument (C08 or 8; SEVIRI numbers its own 1-11) or band wavelengths (default C08,C09,C10,C14 for ABI and AHI; 6200,7330,11200 for SEVIRI; 6200,7330,10400 for FCI) |
 | `--refresh` | re-read even when the cache holds the subset |
 | `--root` | store root: s3://us-west-2.opendata.source.coop/bkr/geo (default) or a local mirror ($WOOF_GEO_ROOT) |
-| `--satellite` | GOES satellite number (16-19), himawari8 / himawari9, or a Meteosat SEVIRI service: msg (0 degrees, 2025 on), rss (rapid scan), odegree (0 degrees, 2018-2022); or fci (MTG FCI, which woof cannot simulate) |
+| `--satellite` | GOES satellite number (16-19), himawari8 / himawari9, or a Meteosat SEVIRI service: msg (0 degrees, 2025 on), rss (rapid scan), odegree (0 degrees, 2018-2022); or fci (MTG FCI; woof simulates it once `python -m woof.rtm.crtm_build --add-fci` adds its CRTM coefficients) |
 | `--summary-json` | write the scene summary and provenance here |
 | `--time` | UTC time with offset, e.g. 2025-06-01T18:00Z |
 | `--tolerance-minutes` | nearest scan accepted within this many minutes (default 5) |
@@ -2670,8 +2670,9 @@ Takes no options of its own.
 | `--grid` | a wrfinput/wrfout/geo_em file giving the mass grid (XLAT, XLONG, DX, DY) |
 | `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
 | `--out` | _(the parser declares no help text for this option)_ |
-| `--reference-area-km2` | _(the parser declares no help text for this option)_ |
-| `--reference-seconds` | _(the parser declares no help text for this option)_ |
+| `--product {glm,mtg-li-lfl,wrfda}` | the product a CSV flash table comes from (LI-2-LFL files name themselves); its flash rate unit is used unless the reference area and interval are given |
+| `--reference-area-km2` | flash rate per this area; default: the product's unit (give both or neither) |
+| `--reference-seconds` | flash rate per this time; default: the product's unit |
 | `--start` | window start, UTC (e.g. 2026-02-09T12:50Z) |
 
 ## `woof obs mrms`
@@ -3289,6 +3290,12 @@ Takes no options of its own.
 | `--smoke` | turn on HRRR-Smoke (transported smoke, its radiative feedback, RAVE fires); in 2.9.4 it costs about 11x per step on full CONUS (measured on 8x RTX 5090) |
 | `--tiles {auto,off,on}` | _(the parser declares no help text for this option)_ |
 | `--watch-timeout` | observation budget in seconds; never kills forecast |
+
+## `woof rda`
+
+| option | what it does |
+|---|---|
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 
 ## `woof relocation`
 
@@ -4784,11 +4791,11 @@ Takes no options of its own.
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--scheme KEY=VALUE` | a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, ...); repeat for several |
 | `--thinning-km` | GSI thinning mesh (WRFDA thinning_mesh; default 60 km) |
-| `--tier {reference,oracle,production}` | reference: NumPy binary64 (default); oracle: GPU binary64 with WRFDA's serial dot product; production: GPU binary32 |
+| `--tier {auto,reference,oracle,production}` | auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, a hybrid or 4DEnVar on Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with WRFDA's serial dot product (the reference's words); production: GPU binary32 |
 | `--time-step` | WRF time_step in seconds (default: the first guess's DT) |
 | `--time-window-max` | WRFDA time_window_max (default: the last --fgat-first-guess's time) |
 | `--time-window-min` | WRFDA time_window_min, YYYY-MM-DD_hh:mm:ss (default: --first-guess's time); 4D-Var's analysis is at the window's start |
-| `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). window runs on the host or CUDA backend, not Metal |
+| `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). On Metal the run with the forecast reruns in a host-backend child process (CPU binary64) |
 | `--trajectory {forecast,fgat}` | loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the --fgat-first-guess files (default with them); later loops always rerun the forecast |
 | `--var4d-bin` | WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window and be divisible by the time step |
 | `--var4d-hybrid-increment {add,wrfda}` | hybrid 4D-Var (--4dvar with --ensemble-member/--ep-dir): the analysis is the background plus the static and the ensemble increment (add, default: a correction), or plus the static increment only (wrfda: what WRFDA 4.7.1/4.8.1 write, da_solve.inc:1030-1033; the word-exact parity setting) |
@@ -4813,15 +4820,17 @@ Takes no options of its own.
 | `--end` | window end, UTC, exclusive |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--first-guess` | the WRF first guess of the analysis (grid and level heights) |
+| `--flash-product` | the product a CSV flash table comes from (LI-2-LFL files name themselves) |
 | `--flashes` | flash file or glob (LI-2-LFL .nc, or CSV time,lat,lon); repeatable |
 | `--min-confidence` | drop LI flashes whose flash_filter_confidence is below this |
 | `--min-rate` | drop cells whose rate is not above this |
 | `--out` | directory to write the file(s) into (created) |
-| `--reference-area-km2` | flash rate per this area (default 9) |
-| `--reference-seconds` | flash rate per this time (default 600) |
+| `--reference-area-km2` | flash rate per this area (default: the unit below; give both or neither) |
+| `--reference-seconds` | flash rate per this time (default: the unit below) |
 | `--rh-indicator` | every report's rh_indicator (qv = (2 rh_indicator + lightning_min_rh) % of saturation; -1: no qv) |
 | `--slots` | 1 (default): ob.lightning for 3D-Var; N: ob01..obNN.lightning, one per FGAT/4D-Var slot |
 | `--start` | window start, UTC (e.g. 2026-02-09T12:00Z) |
+| `--unit-product` | whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key (mtg-li-lfl, glm); a product without a unit is refused |
 | `--w-base` | w profile base, m (default 1000) |
 | `--w-top` | w profile top, m (default 15000) |
 

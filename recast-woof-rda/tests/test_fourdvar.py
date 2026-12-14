@@ -231,6 +231,98 @@ def test_lbfgs_solver_obs_norm_scale_lookup_and_pdiag_persistence():
     assert np.mean(np.abs(v_np[n0:] - (-0.5))) < 0.15
 
 
+# fork: model.segment_steps > 0 runs the single-card solver on segmented replay (no full-window host trajectory)
+def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
+    fake_cp, wrap = _make_numpy_cupy_shim()
+    n = 8
+    target = np.linspace(-0.5, 0.5, n).astype(np.float32)
+    curv = np.linspace(1.0, 4.0, n).astype(np.float32)
+
+    class _Xform:
+        total_size = n
+        block_slices = [(0, n)]
+        block_scale_rel = (1.0,)
+        cfg = types.SimpleNamespace(jb_weight=0.0)
+        base = types.SimpleNamespace(n0r_cnz=None, n0g_cnz=None, rhog_cnz=None)
+
+        def forward(self, v_vec):
+            return {"v": v_vec.copy()}, {}
+
+        def adjoint(self, xbar0, cache):
+            return xbar0["v"]
+
+    class _Model:
+        inner_window_differentiated_physics = ["test_physics"]
+        inner_window_omitted_physics = []
+        metrics = {"wengert_hits": 0, "host_snap_spills": 0, "peak_vram_gib": 0.0}
+        prof = {}
+
+        def __init__(self):
+            self.calls = []
+
+        def forward_trajectory(self, x0_pad, n_steps, on_step=None, store_for_adjoint=True):
+            self.calls.append("fwd")
+            on_step(1, x0_pad)
+            return {"endpoint": {"v": x0_pad["v"].copy()}, "pre_snaps": [1] if store_for_adjoint else []}
+
+        def adjoint_trajectory(self, traj, cot_by_step):
+            self.calls.append("ad")
+            return {"v": cot_by_step[1]["v"]}
+
+        def forward_trajectory_segmented(self, x0_pad, n_steps, segment_steps, on_step=None, save_checkpoints=True):
+            self.calls.append(f"fwd_seg{segment_steps}")
+            on_step(1, x0_pad)
+            return {"endpoint": {"v": x0_pad["v"].copy()}, "n_steps": n_steps, "k_hbm_start": n_steps,
+                    "segments": [{"k_start": 0, "k_end": n_steps}] if save_checkpoints else []}
+
+        def adjoint_trajectory_segmented(self, seg_traj, cot_fn):
+            self.calls.append("ad_seg")
+            return {"v": cot_fn(1, None)["v"]}
+
+    def _fake_eval_rad(model, st_pad, **kw):
+        diff = np.asarray(st_pad["v"], dtype=np.float64) - target.astype(np.float64)
+        jo = 0.5 * float(np.sum(curv * diff * diff))
+        return ({"Jo_nexrad_z": jo, "Jo_nexrad_clear": 0.0, "Jo_nexrad_vr": 0.0, "Jo_nexrad_rh": 0.0},
+                {"v": wrap((curv * diff).astype(np.float32))})
+
+    def _fake_eval_ext(*a, **kw):
+        return {"Jo_upper_uv": 0.0, "Jo_upper_tq": 0.0, "Jo_dense_sfc": 0.0, "Jo_abi_wv": 0.0, "Jo_glm": 0.0}
+
+    fake_obs_b = types.ModuleType("woof_rda.engines.fourdvar.obs_and_b_gpu")
+    fake_obs_b.eval_prog_state_obs_and_cotangent = _fake_eval_rad
+    fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
+    fake_all7.eval_all7_extra_obs_and_cotangent = _fake_eval_ext
+    fake_inner_obs = types.ModuleType("woof_rda.engines.fourdvar.inner_physics_control_and_obs")
+    fake_inner_obs.eval_all7_inner_physics_extra_obs = _fake_eval_ext
+
+    sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+    out = {}
+    with mock.patch.dict(sys.modules, {
+        "cupy": fake_cp,
+        "woof_rda.engines.fourdvar.obs_and_b_gpu": fake_obs_b,
+        "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7,
+        "woof_rda.engines.fourdvar.inner_physics_control_and_obs": fake_inner_obs,
+    }):
+        lbfgs_solver = importlib.import_module("woof_rda.engines.fourdvar.lbfgs_solver")
+        for seg in (0, 3):
+            m = _Model()
+            _, v_opt, summary, _ = lbfgs_solver.run_preconditioned_lbfgs_window(
+                m, _Xform(), {1: {"z": "dummy"}}, n_steps=6, max_iters=4, w_z=1.0, w_clear=0.0, w_vr=0.0,
+                init_step_scale=0.15, max_step_rms=1.0, segment_steps=seg, tag="unit_test_seg",
+            )
+            out[seg] = (m.calls, np.asarray(v_opt).copy(), summary["iters_completed"])
+    sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+
+    calls0, v0, it0 = out[0]
+    calls3, v3, it3 = out[3]
+    assert set(calls0) == {"fwd", "ad"}
+    assert set(calls3) == {"fwd_seg3", "ad_seg"}
+    assert it0 == it3 >= 2
+    assert np.array_equal(v0, v3)
+    # a stored segmented trajectory is reused by the adjoint, as a stored full one is
+    assert calls3.count("fwd_seg3") == calls0.count("fwd")
+
+
 # 3. +0m u10/v10/t2m/q2 diagnostic writer fix test
 def test_fourdvar_plus0m_u10_v10_diagnostic_writer_and_zero_shock(tmp_path):
     """Tests the real InnerPhysicsCompiledHrrrv5Model.write_surface_soil_to_nc with +0m u10/v10 fix."""
@@ -398,6 +490,12 @@ def test_warm_chain_forecast_cmd_and_blackwell_fp32_env(tmp_path):
     assert "--da-analysis" in cmd and str(tmp_path / "an_1900.nc") in cmd
     assert "--checkpoint-hours" in cmd
     assert "--radiation-seconds" in cmd and "180" in cmd
+    assert cmd[cmd.index("--history-codec") + 1] == "deflate-fast"
+    cmd = R.build_gpuwm_hex_forecast_cmd(
+        mesh_row="q3.test", grid_nc=tmp_path / "g.nc", static_nc=tmp_path / "s.nc", init_nc=tmp_path / "init.nc",
+        lbc_dir=tmp_path / "lbc", start_time_mpas="2026-12-06_19:00:00", hours=3.0, out_dir=tmp_path / "fc",
+        scratch_dir=tmp_path / "sc", history_codec="deflate")
+    assert cmd[cmd.index("--history-codec") + 1] == "deflate"
 
     env = R.fp32_forecast_env(0)
     assert env["WOOF_SATMEDMF_FAST_FLOAT"] == "1"
@@ -444,6 +542,7 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
         call_order.append(("forecast", kw))
         assert kw["restart_from"] == ckpt
         assert kw["da_analysis"] == out_dir / "an_1900.nc"
+        assert kw["history_codec"] in ("deflate-fast", "deflate")  # the recipe names none; deflate when the bridge lacks deflate-fast
         return 255.0
 
     class _NoopMon:
@@ -475,6 +574,8 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
     assert receipt["Jo_mrms_z"] == 0.0
     assert receipt["update_surface_diagnostics"] is True
     assert receipt["warm_chain_restart_from"] == str(ckpt)
+    assert receipt["physics_mode"]["mode"] == "correct"     # fork: woof_rda.physics_mode (I3)
+    assert receipt["region"]["name"] == "conus"             # fork: woof_rda.regions (R1)
 
 
 def test_fourdvar_vram_gate_refusal_rc5():
@@ -804,3 +905,27 @@ def test_inner_physics_lockstep_allreduce_guard_in_forward_trajectories():
 
 
 
+def test_the_forecast_gets_absolute_paths_from_a_relative_out_dir(tmp_path, monkeypatch):
+    """`woof rda run --out-dir run1` (the README's form): the forecast's MPAS physics route changes into its
+    output directory (native_working_directory), so every path must reach it absolute."""
+    import os
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = [str(a) for a in cmd]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(R.subprocess, "run", fake_run)
+    R.run_gpuwm_hex_forecast(
+        gpu_id=0, mesh_row="q3.test", grid_nc=Path("g.nc"), static_nc=Path("s.nc"),
+        init_nc=Path("run1/an_1800.nc"), lbc_dir=Path("run1/lbc_debiased"),
+        start_time_mpas="2025-03-15_18:00:00", hours=3.0, out_dir=Path("run1/fc_3h"))
+    cmd = seen["cmd"]
+    for flag in ("--grid", "--static", "--init", "--lbc-dir", "--scratch", "--out"):
+        assert flag in cmd, flag
+        assert os.path.isabs(cmd[cmd.index(flag) + 1]), (flag, cmd[cmd.index(flag) + 1])
+    assert cmd[cmd.index("--lbc-dir") + 1] == str(tmp_path / "run1" / "lbc_debiased")
+    assert (tmp_path / "run1" / "fc_3h").is_dir()

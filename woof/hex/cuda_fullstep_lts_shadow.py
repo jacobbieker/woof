@@ -49,7 +49,7 @@ from .cuda_courant_fullstep_lts import CudaColumnTransportMonitor
 # Re-audited 2026-11-29 (the l127-v3 lid fold): cuda_driver.py gains the opt-in eddy sponge (its band builder and
 # one damping call after the Rayleigh damping of u); both advance_scalar_transport_cuda_v841 calls are unchanged
 # as text.
-NATIVE_DRIVER_SHA256 = 'e52639c9692256a9b433b95833b51f854cfbc1b889b9a712100c0439dd0ff3da'
+NATIVE_DRIVER_SHA256 = '14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75'
 
 
 def driver_source_refusal(source):

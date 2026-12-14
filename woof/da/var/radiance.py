@@ -87,7 +87,8 @@ def _info(errors: Mapping[int, float], use: Sequence[int], window: int | None) -
 #: ABI from ``goes-16-abi.info``, AHI from ``himawari-8-ahi.info``, SEVIRI
 #: from ``msg-4-seviri.info`` (WRFDA numbers SEVIRI's IR channels 1-8; CRTM
 #: numbers them 4-11).  ``window`` is the 11.2 um channel the optional
-#: window screen uses.
+#: window screen uses (10.5 um for FCI, which has none).  FCI's entry is
+#: woof's own (see its comment); it needs ``crtm_build --add-fci``.
 SATINFO = {
     "abi": _info({7: 2.72, 8: 1.79, 9: 1.92, 10: 1.74, 11: 5.0, 12: 2.79, 13: 3.08, 14: 3.06, 15: 2.82,
                   16: 1.74}, (8, 9, 10), 14),
@@ -95,6 +96,12 @@ SATINFO = {
                   15: 0.933, 16: 0.787}, (8,), 14),
     "seviri": _info({4: 1.8, 5: 2.5, 6: 2.25, 7: 1.25, 8: 1.25, 9: 1.25, 10: 1.45, 11: 1.25},
                     (5, 6, 7, 10), 9),
+    # MTG FCI (CRTM v3 fci_mtg-i1, infrared channels 9-16).  WRFDA 4.8.1 has no FCI
+    # radiance_info, so this is woof's choice, not WRFDA's: each channel takes the error of its
+    # SEVIRI counterpart (3.8, 6.2/6.3, 7.3, 8.7, 9.7, 10.8/10.5, 12.0/12.3, 13.4/13.3 um),
+    # only the two water-vapour channels are used, and 10.5 um is the window channel.
+    "fci": _info({9: 1.8, 10: 2.5, 11: 2.25, 12: 1.25, 13: 1.25, 14: 1.25, 15: 1.45, 16: 1.25},
+                 (10, 11), 14),
 }
 #: Families whose WRFDA QC rejects mixed surfaces and cloudy backgrounds
 #: (da_qc_goesabi, da_qc_ahi); SEVIRI's has only the gross checks.
@@ -165,6 +172,35 @@ class RadianceObs:
     def n(self) -> int:
         return int(self.bt.shape[0])
 
+    def with_channels(self, channels) -> "RadianceObs":
+        """This record on the channel layout ``channels`` (a superset of its own, any order).
+
+        A channel the record lacks has ``bt = NaN`` (rejected by QC as missing), ``qc = -1`` and a NaN
+        ``error`` (the settings' error applies); the others keep their values, moved to their place.
+        """
+        channels = np.asarray(channels, dtype=np.int64).ravel()
+        if len(set(channels.tolist())) != channels.size:
+            raise ValueError(f"{self.sensor}: channel layout {channels.tolist()} repeats a channel")
+        missing = sorted(set(self.channels.tolist()) - set(channels.tolist()))
+        if missing:
+            raise ValueError(f"{self.sensor}: channel layout {channels.tolist()} lacks the record's "
+                             f"channels {missing}")
+        where = {int(c): i for i, c in enumerate(channels)}
+        cols = np.array([where[int(c)] for c in self.channels], dtype=np.int64)
+
+        def widen(a, fill):
+            out = np.full((self.n, channels.size), fill, dtype=a.dtype)
+            out[:, cols] = a
+            return out
+
+        return RadianceObs(
+            sensor=self.sensor, channels=channels, time=self.time, provenance=dict(self.provenance),
+            bt=widen(self.bt, np.nan), lat=self.lat, lon=self.lon, sensor_zenith=self.sensor_zenith,
+            sensor_azimuth=self.sensor_azimuth, sensor_scan=self.sensor_scan, solar_zenith=self.solar_zenith,
+            solar_azimuth=self.solar_azimuth, scanpos=self.scanpos,
+            qc=None if self.qc is None else widen(self.qc, -1),
+            error=None if self.error is None else widen(self.error, np.nan))
+
     def subset(self, index) -> "RadianceObs":
         index = np.asarray(index)
         pick = {k: getattr(self, k)[index] for k in ("bt", "lat", "lon", "sensor_zenith", "sensor_azimuth",
@@ -173,6 +209,28 @@ class RadianceObs:
             pick[k] = None if getattr(self, k) is None else getattr(self, k)[index]
         return RadianceObs(sensor=self.sensor, channels=self.channels, time=self.time,
                            provenance=dict(self.provenance), **pick)
+
+
+def common_channel_layout(records: Sequence[RadianceObs]) -> list[RadianceObs]:
+    """The records with one channel layout per sensor, as VarBC (one set of coefficients per instrument) needs.
+
+    Two scenes of one sensor can carry different bands (``from_imager_scene`` drops a band a scene lacks).
+    Where a sensor's records differ, each is widened to the sorted union of their channels
+    (:meth:`RadianceObs.with_channels`: the channels a record lacks are missing there and QC rejects them).
+    Records that already agree, and sensors with one layout, are returned as they are, so the exact path is
+    untouched.
+    """
+    records = list(records)
+    union: dict = {}
+    for rec in records:
+        union.setdefault(rec.sensor, []).append(rec.channels)
+    layout = {}
+    for sensor, layouts in union.items():
+        if any(not np.array_equal(layouts[0], c) for c in layouts[1:]):
+            layout[sensor] = np.array(sorted({int(c) for ch in layouts for c in ch}), dtype=np.int64)
+    return [rec.with_channels(layout[rec.sensor])
+            if rec.sensor in layout and not np.array_equal(rec.channels, layout[rec.sensor]) else rec
+            for rec in records]
 
 
 def from_imager_scene(scene, bands: Sequence[int] = (6200, 6900, 7330, 11200), *, bbox=None) -> list[RadianceObs]:
@@ -290,8 +348,8 @@ def locate(proj, lat, lon) -> dict:
     rough = _llxy_numpy(proj, lat, lon)
     cand = np.flatnonzero((rough[0] > -1.0) & (rough[0] < proj.ide + 2.0)
                           & (rough[1] > -1.0) & (rough[1] < proj.jde + 2.0))
-    for k in cand.tolist():
-        xs[k], ys[k] = proj.llxy(float(lat[k]), float(lon[k]))
+    if cand.size:
+        xs[cand], ys[cand] = proj.llxy_array(lat[cand], lon[cand])
     inside = np.isfinite(xs) & (xs >= 1.0) & (xs < proj.ide) & (ys >= 1.0) & (ys < proj.jde)
     i = np.where(inside, np.floor(np.where(inside, xs, 1.0)), 1.0).astype(np.int64)
     j = np.where(inside, np.floor(np.where(inside, ys, 1.0)), 1.0).astype(np.int64)
@@ -715,6 +773,10 @@ class RadianceTerm:
     four-corner scatter, location by location in order (no atomics).
     Arithmetic is on the host in the input's real type, so the words do not
     depend on the backend.
+
+    Binary64 device arrays (the cost's device tier) stay on the GPU
+    (woof/da/var/radiance_device.py): the same operations and scatter order,
+    so the same words.
     """
 
     kind = "radiance"
@@ -731,6 +793,7 @@ class RadianceTerm:
         self.err = np.asarray(cat("error"), dtype=np.float64)
         self.mask = np.asarray(cat("qc")) >= 0 if self.batches else np.zeros(0, bool)
         self._f = [b.tl_factors() for b in self.batches]
+        self._dev = None
         #: The VarBC control block (:meth:`woof.da.var.varbc.VarBC.attach`), or None.
         self.varbc = None
 
@@ -787,7 +850,63 @@ class RadianceTerm:
     def _ps(self, x, dt):
         return _host(x["psfc"]).astype(dt, copy=False) if self.has_kps else None
 
+    # -------------------------------------------------------------- device route
+
+    def _device(self):
+        if self._dev is None:
+            from woof.da.var.radiance_device import DeviceBatch
+            self._dev = [DeviceBatch(b, f, self.shape) for b, f in zip(self.batches, self._f)]
+        return self._dev
+
+    def _device_fields(self, x: dict):
+        """``(t, q, psfc)`` as flat binary64 device arrays, or None for the host route."""
+        from woof.da.var.radiance_device import on_device
+        t = x["t"]
+        if not on_device(t) or t.dtype != np.float64 or not self.batches:
+            return None
+        import cupy as cp
+        flat = lambda a: cp.ascontiguousarray(cp.asarray(a), dtype=np.float64).reshape(-1)
+        return flat(t), flat(x["q"]), (flat(x["psfc"]) if self.has_kps else None)
+
+    def _tl_device(self, fields_of, varbc):
+        import cupy as cp
+        out = [d.tl(*fields_of(b)) for d, b in zip(self._device(), self.batches)]
+        if self.varbc is not None and varbc is not None:
+            out = [y.get() for y in out]
+            self.varbc.tl_add(out, _host(varbc))
+            return np.concatenate([y.ravel() for y in out])
+        return cp.concatenate([y.reshape(-1) for y in out])
+
+    def _ad_device(self, y, nslots: int | None):
+        import cupy as cp
+        y = cp.ascontiguousarray(y, dtype=np.float64).reshape(-1)
+        nx, ny, nz = self.shape
+        ps = self.has_kps
+        acc = [(cp.zeros(nx * ny * nz), cp.zeros(nx * ny * nz), cp.zeros(nx * ny) if ps else None)
+               for _ in range(1 if nslots is None else nslots)]
+        for k, (d, b) in enumerate(zip(self._device(), self.batches)):
+            d.ad(y[self.offsets[k]:self.offsets[k + 1]], *acc[0 if nslots is None else b.slot])
+        out = []
+        for ft, fq, fps in acc:
+            out.append({"t": ft.reshape(nx, ny, nz), "q": fq.reshape(nx, ny, nz)})
+            if fps is not None:
+                out[-1]["psfc"] = fps.reshape(nx, ny)
+        vb = self.varbc.ad(self._y_batches(y.get())) if self.varbc is not None else None
+        return out, vb
+
+    def grady(self, y, err, mask):
+        """``da_calculate_grady`` on the device (:class:`~woof.da.var.cost.VarCost`'s device tiers):
+        ``-re / (error * error)`` with ``re = 0`` where rejected, the host's operations in the tier's real type
+        (``err``'s), so the cost's TL, grady and AD stay on the device.  ``err`` and ``mask`` (int32) are
+        device arrays; ``y`` is this term's TL, on the device or (VarBC, binary32 tiers) the host."""
+        import cupy as cp
+        y = cp.asarray(y).astype(err.dtype, copy=False).reshape(-1)
+        return -cp.where(mask != 0, y, err.dtype.type(0.0)) / (err * err)
+
     def tl(self, x: dict):
+        dev = self._device_fields(x)
+        if dev is not None:
+            return self._tl_device(lambda b: dev, x.get("varbc"))
         t = _host(x["t"])
         q = _host(x["q"]).astype(t.dtype, copy=False)
         ps = self._ps(x, t.dtype)
@@ -800,6 +919,9 @@ class RadianceTerm:
         """4D-Var's ``H'``: each batch's TL applied to the increment at its own slot,
         ``xs[batch.slot]`` (``da_transform_vtoy``'s ``var4d`` slot loop), then
         VarBC's ``da_varbc_tl`` over every batch with the block ``varbc``."""
+        devs = [self._device_fields(x) for x in xs] if self.batches else []
+        if devs and all(d is not None for d in devs):
+            return self._tl_device(lambda b: devs[b.slot], varbc)
         fields = {}
         out = []
         for k, b in enumerate(self.batches):
@@ -853,6 +975,12 @@ class RadianceTerm:
                 for k, b in enumerate(self.batches)]
 
     def ad(self, y) -> dict:
+        from woof.da.var.radiance_device import on_device
+        if on_device(y) and y.dtype == np.float64 and self.batches:
+            (out,), vb = self._ad_device(y, None)
+            if vb is not None:
+                out["varbc"] = vb
+            return out
         y = _host(y)
         dt = y.dtype
         nx, ny, nz = self.shape
@@ -873,6 +1001,9 @@ class RadianceTerm:
         """The adjoint of :meth:`tl_slots`: per slot ``{"t", "q"}`` (and ``"psfc"``
         with ``kps``; batches in order, each into its own slot's fields) and
         VarBC's block gradient (None without VarBC)."""
+        from woof.da.var.radiance_device import on_device
+        if on_device(y) and self.batches:
+            return self._ad_device(y, nslots)
         y = np.asarray(_host(y), dtype=np.float64)
         nx, ny, nz = self.shape
         ps = self.has_kps
@@ -996,6 +1127,7 @@ def radiance_term(obs: Sequence[RadianceObs], xb: dict, surface: Mapping, proj, 
     counts per sensor.  FGAT and 4D-Var use :func:`radiance_term_slots`.
     """
     settings = settings or RadianceQC()
+    obs = common_channel_layout(obs)
     shape = tuple(int(s) for s in np.shape(xb["t"]))
     batches, report = [], {"settings": _settings_report(settings), "sensors": {},
                            "omitted": ["surface-pressure Jacobian (not in woof's CRTM shim)"]}
@@ -1106,6 +1238,9 @@ def radiance_term_slots(slot_obs: Sequence[Sequence[RadianceObs]], xbs: Sequence
         raise ValueError(f"{len(slot_obs)} slots of radiances, {len(xbs)} backgrounds, {len(surfaces)} surfaces")
     if varbc is not None and bias is not None:
         raise ValueError("give varbc or bias, not both")
+    flat = common_channel_layout([r for recs in slot_obs for r in recs])
+    it = iter(flat)
+    slot_obs = [[next(it) for _ in recs] for recs in slot_obs]      # one layout per sensor over all slots
     shape = tuple(int(s) for s in np.shape(xbs[0]["t"]))
     batches = []
     report = {"settings": _settings_report(settings), "slots": [],

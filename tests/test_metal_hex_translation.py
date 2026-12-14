@@ -415,6 +415,27 @@ def test_the_hex_lane_prepares_mpas_to_physics_uncontracted(cp, fast, monkeypatc
     assert "fp contract(fast)" not in loader.translate_unit("prep", _CUDA_SOURCE, options=options).msl
 
 
+def test_the_rrfs_route_prepares_mpas_to_physics_uncontracted(cp, fast, monkeypatch):
+    """The RRFS (hrrrv5) route compiles the preparation through
+    StrictPhysicsKernelCache, which binds the common carrier maths into the
+    source.  The bound text was not registered, so it contracted and
+    validate_prep_v841_f32 refused every hrrrv5 forecast's first step on Metal
+    (WOOF-RDA's fast engine)."""
+    from woof.backend.metal import loader
+    from woof.hex import metal_lane
+    from woof.hex import numerics as hex_numerics
+    from woof.hex.cuda_physics_prep_v841 import _CUDA_SOURCE
+    from woof.hex.mpasphys.math_v842 import bind_common_carrier_math
+    from woof.hex.mpasphys.rrfs.driver_rrfs import StrictPhysicsKernelCache
+    monkeypatch.delenv("WOOF_HEX_METAL", raising=False)     # the default on mlx
+    monkeypatch.delenv("GPUWM_FWD_SPEED", raising=False)
+    assert metal_lane.install()
+    bound = bind_common_carrier_math(_CUDA_SOURCE)
+    StrictPhysicsKernelCache().raw_kernel("validate_prep_v841_f32", _CUDA_SOURCE,
+                                          module_key="hexcore.cuda_physics_prep_v841")
+    assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, bound)
+
+
 _WSM6_SHAPES = r'''
 namespace detail {
 template <class A> struct is_arithmetic { static constexpr bool value = false; };

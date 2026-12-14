@@ -80,6 +80,19 @@ def _libm(name: str = "correctly-rounded"):
                                  sqrt=math.sqrt)
 
 
+@lru_cache(maxsize=64)
+def _true_factors(libm: str, truelat1: float, hemi: float) -> tuple[float, float]:
+    """``da_llxy_lc``'s ``cos(truelat1)`` and ``tan((90 hemi - truelat1) / 2)``."""
+    cm = _libm(libm)
+    return cm.cos(truelat1 * RAD_PER_DEG), cm.tan((90.0 * hemi - truelat1) * RAD_PER_DEG / 2.0)
+
+
+def _sin_cos(cm, x: float) -> tuple[float, float]:
+    """``(cm.sin(x), cm.cos(x))``; one series where the library has ``sin_cos``."""
+    sc = getattr(cm, "sin_cos", None)
+    return sc(x) if sc is not None else (cm.sin(x), cm.cos(x))
+
+
 __all__ = [
     "MISSING", "MISSING_R", "MISSING_DATA", "TYPES", "LIBMS",
     "LambertWRFDA", "Field", "ObsType", "WrfdaObs",
@@ -309,13 +322,43 @@ class LambertWRFDA:
             deltalon = deltalon - 360.0
         if deltalon < -180.0:
             deltalon = deltalon + 360.0
-        ctl1r = cm.cos(self.truelat1 * RAD_PER_DEG)
-        ratio = (cm.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0)
-                 / cm.tan((90.0 * self.hemi - self.truelat1) * RAD_PER_DEG / 2.0))
+        # the two factors of the true latitude are the same words for every
+        # location: computed once per projection (_true_factors)
+        ctl1r, tan_true = _true_factors(self.libm, self.truelat1, self.hemi)
+        ratio = cm.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0) / tan_true
         rm = self.rebydx * ctl1r / self.cone * cm.pow_(ratio, self.cone)
         arg = self.cone * (deltalon * RAD_PER_DEG)
-        x = self.polei + self.hemi * rm * cm.sin(arg)
-        y = self.polej - rm * cm.cos(arg)
+        sin_arg, cos_arg = _sin_cos(cm, arg)
+        x = self.polei + self.hemi * rm * sin_arg
+        y = self.polej - rm * cos_arg
+        if self.hemi == -1.0:
+            x = 2.0 - x
+            y = 2.0 - y
+        return x + self.knowni - 1.0, y + self.knownj - 1.0
+
+    def llxy_array(self, lat, lon) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`llxy` of every element, the same words: the same binary64
+        operations in the same order over arrays, the transcendentals from
+        :mod:`woof.core.crmath_vec` (crmath's words).  A ``host`` libm keeps
+        the scalar loop."""
+        lat = np.asarray(lat, dtype=np.float64).ravel()
+        lon = np.asarray(lon, dtype=np.float64).ravel()
+        if self.libm != "correctly-rounded":
+            xy = [self.llxy(float(a), float(o)) for a, o in zip(lat.tolist(), lon.tolist())]
+            return (np.array([v[0] for v in xy], dtype=np.float64).reshape(lat.shape),
+                    np.array([v[1] for v in xy], dtype=np.float64).reshape(lat.shape))
+        from woof.core import crmath_vec as cv
+
+        deltalon = lon - self.stand_lon
+        deltalon = np.where(deltalon > 180.0, deltalon - 360.0, deltalon)
+        deltalon = np.where(deltalon < -180.0, deltalon + 360.0, deltalon)
+        ctl1r, tan_true = _true_factors(self.libm, self.truelat1, self.hemi)
+        ratio = cv.tan((90.0 * self.hemi - lat) * RAD_PER_DEG / 2.0) / tan_true
+        rm = self.rebydx * ctl1r / self.cone * cv.pow_(ratio, self.cone)
+        arg = self.cone * (deltalon * RAD_PER_DEG)
+        sin_arg, cos_arg = cv.sin_cos(arg)
+        x = self.polei + self.hemi * rm * sin_arg
+        y = self.polej - rm * cos_arg
         if self.hemi == -1.0:
             x = 2.0 - x
             y = 2.0 - y

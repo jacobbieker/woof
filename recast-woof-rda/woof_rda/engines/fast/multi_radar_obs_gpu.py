@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -74,6 +74,34 @@ extern "C" __global__ void obs_interp3d_adj_f32(
     atomicAdd(&adj_field[i2 + kk1], g2 * z1);
 }
 
+// The same adjoint in a fixed order (WOOF_DETERMINISTIC=1, woof/determinism.py): one thread per
+// target point gathers its contributions in observation order, then corner order (0: c0,k0  1: c0,k1
+// 2: c1,k0  3: c1,k1  4: c2,k0  5: c2,k1), the order of a serial loop over the observations.  Each
+// contribution is the atomic kernel's (g * w) * z; the explicit roundings keep the sum uncontracted.
+extern "C" __global__ void obs_interp3d_adj_ordered_f32(
+    const int nTarget,
+    const int* __restrict__ target, const int* __restrict__ start, const int* __restrict__ entry,
+    const float* __restrict__ w0, const float* __restrict__ w1, const float* __restrict__ w2,
+    const float* __restrict__ wz0, const float* __restrict__ wz1,
+    const float* __restrict__ adj_out,
+    float* __restrict__ adj_field
+) {
+    int t = blockDim.x * blockIdx.x + threadIdx.x;
+    if (t >= nTarget) return;
+    int i = target[t];
+    float acc = adj_field[i];
+    for (int e = start[t]; e < start[t + 1]; ++e) {
+        int oc = entry[e];
+        int o = oc / 6, j = oc - 6 * o;
+        float g = adj_out[o];
+        if (g == 0.0f) continue;
+        float w = (j < 2) ? w0[o] : ((j < 4) ? w1[o] : w2[o]);
+        float z = (j & 1) ? wz1[o] : wz0[o];
+        acc = __fadd_rn(acc, __fmul_rn(__fmul_rn(g, w), z));
+    }
+    adj_field[i] = acc;
+}
+
 // Huber loss + gradient wrt y_mod:
 //   r = (y_mod - y_obs) / sigma
 //   if |r| <= delta: L = 0.5 * r^2,            dL/dy = r / sigma
@@ -113,6 +141,15 @@ extern "C" __global__ void huber_loss_grad_f32(
 _OBS_MOD = None
 
 
+def _deterministic() -> bool:
+    try:
+        from woof.determinism import enabled
+    except ImportError:     # a recast-woof without the switch: the variable alone
+        import os
+        return os.environ.get("WOOF_DETERMINISTIC", "0").strip() == "1"
+    return enabled()
+
+
 def _get_obs_mod():
     global _OBS_MOD
     if _OBS_MOD is None:
@@ -134,6 +171,8 @@ class GpuObsInterp3D:
     k1: cp.ndarray
     wz0: cp.ndarray
     wz1: cp.ndarray
+    # (target, start, entry) of the ordered adjoint, built on its first use
+    _ordered: Optional[Tuple[cp.ndarray, cp.ndarray, cp.ndarray]] = field(default=None, repr=False, compare=False)
 
     def fwd(self, field: cp.ndarray) -> cp.ndarray:
         if self.nObs == 0:
@@ -150,10 +189,39 @@ class GpuObsInterp3D:
         )
         return out
 
+    def _ordered_plan(self) -> Tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
+        """Each target point's contributions, as flat ``6 * obs + corner`` entries, grouped by target and
+        in observation then corner order within a target (a sort on a unique key, so no stability is
+        assumed)."""
+        if self._ordered is None:
+            nv, n6 = self.nVert, 6 * self.nObs
+            cells = (self.c0, self.c0, self.c1, self.c1, self.c2, self.c2)
+            levels = (self.k0, self.k1) * 3
+            flat = cp.stack([cells[j].astype(cp.int64) * nv + levels[j] for j in range(6)], axis=1).reshape(n6)
+            entry = cp.argsort(flat * n6 + cp.arange(n6, dtype=cp.int64))
+            ordered = flat[entry]
+            heads = cp.flatnonzero(cp.concatenate([cp.ones(1, dtype=bool), ordered[1:] != ordered[:-1]]))
+            start = cp.concatenate([heads, cp.asarray([n6], dtype=heads.dtype)]).astype(cp.int32)
+            self._ordered = (ordered[heads].astype(cp.int32), start, entry.astype(cp.int32))
+        return self._ordered
+
     def adj(self, adj_out: cp.ndarray, adj_field: cp.ndarray) -> None:
+        """``adj_field += H^T adj_out``.  By default the contributions are atomic adds, so their order (and
+        the last bits) varies run to run; with ``WOOF_DETERMINISTIC=1`` (or exact or strict numerics) the
+        ordered kernel sums each point's contributions in observation order."""
         if self.nObs == 0:
             return
         mod = _get_obs_mod()
+        if _deterministic():
+            target, start, entry = self._ordered_plan()
+            kern = mod.get_function("obs_interp3d_adj_ordered_f32")
+            n = int(target.size)
+            tpb = 256
+            kern(
+                ((n + tpb - 1) // tpb,), (tpb,),
+                (n, target, start, entry, self.w0, self.w1, self.w2, self.wz0, self.wz1, adj_out, adj_field),
+            )
+            return
         kern = mod.get_function("obs_interp3d_adj_f32")
         tpb = 256
         kern(
@@ -180,8 +248,7 @@ def build_obs_interp3d(
         return GpuObsInterp3D(0, geom.nVert, empty_i, empty_i, empty_i, empty_f, empty_f, empty_f, empty_i, empty_i, empty_f, empty_f), np.zeros(0, dtype=bool)
 
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    pts = np.column_stack([lats, lons * cos_ref])
-    dists, idx = tree.query(pts, k=3)
+    dists, idx = query_deg(tree, lats, lons, cos_ref, k=3)
     # Reject points > 0.12 deg (~13 km) outside mesh or on open boundary
     bdy_np = geom.bdyWeight.get()
     valid = (dists[:, 0] < 0.10) & (bdy_np[idx[:, 0]] > 0.05) & np.isfinite(heights_msl)
@@ -288,6 +355,44 @@ class Mrms3DGridObs:
 def build_mpas_kdtree(geom: MpasGpuGeometry) -> cKDTree:
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
     return cKDTree(np.column_stack([geom.lat_deg, geom.lon_deg * cos_ref]))
+
+
+class SphericalDegTree:
+    """The mesh cells on the unit sphere (fork; "RDA anywhere" item A2).
+
+    Upstream locates observations with :func:`build_mpas_kdtree`: a tree on (lat, lon * cos(mean lat)) in degrees,
+    which does not wrap at the 180th meridian and degenerates towards the poles.  This tree holds the cells' unit
+    vectors and answers in degrees of great-circle arc, the unit upstream's distance gates (0.08, 0.10 degree)
+    are written in, so the gates keep their meaning (about 9-11 km) at any longitude and latitude.  Query it with
+    :func:`query_deg`."""
+
+    def __init__(self, lat_deg: np.ndarray, lon_deg: np.ndarray):
+        from woof_rda.engines.fourdvar.global_vr_support import latlon_to_unit_xyz
+
+        self._xyz = latlon_to_unit_xyz
+        self.tree = cKDTree(latlon_to_unit_xyz(lat_deg, lon_deg).reshape(-1, 3))
+
+    def query_latlon(self, lats: np.ndarray, lons: np.ndarray, k: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+        chord, idx = self.tree.query(self._xyz(lats, lons).reshape(-1, 3), k=int(k))
+        return np.degrees(2.0 * np.arcsin(np.clip(0.5 * np.asarray(chord, dtype=np.float64), 0.0, 1.0))), idx
+
+
+def build_obs_tree(geom: MpasGpuGeometry, locator: str = "planar") -> Any:
+    """The observation locator a recipe names (:func:`woof_rda.locator.locator`): upstream's planar tree
+    (``planar``, the default) or :class:`SphericalDegTree` (``spherical``)."""
+    if locator == "planar":
+        return build_mpas_kdtree(geom)
+    if locator == "spherical":
+        return SphericalDegTree(geom.lat_deg, geom.lon_deg)
+    raise ValueError(f"unknown observation locator {locator!r}: expected planar or spherical")
+
+
+def query_deg(tree: Any, lats: np.ndarray, lons: np.ndarray, cos_ref: float, k: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+    """Nearest cells of (lats, lons): on a planar tree exactly upstream's query (lon scaled by ``cos_ref``), on a
+    :class:`SphericalDegTree` by great-circle arc (``cos_ref`` unused)."""
+    if isinstance(tree, SphericalDegTree):
+        return tree.query_latlon(lats, lons, k=k)
+    return tree.query(np.column_stack([lats, lons * cos_ref]), k=k)
 
 
 def load_nexrad_window_slots(
@@ -525,7 +630,7 @@ def load_nexrad_3d_as_mrms_grid(
 
     # k=3 IDW mapping + >=4-neighbor single-cell gap fill + height-aware (<=4.5 km) clear-air
     if np.any(m_echo_t):
-        d_e, ci_e = tree.query(np.column_stack([lats[m_echo_t], lons[m_echo_t] * cos_ref]), k=3)
+        d_e, ci_e = query_deg(tree, lats[m_echo_t], lons[m_echo_t], cos_ref, k=3)
         ze_all = np.clip(zval[m_echo_t], 0.0, 75.0).astype(np.float64)
         kb_all = np.clip(np.rint((hgts[m_echo_t] - mz[0]) / 500.0).astype(np.int64), 0, nz_b - 1)
         sum_3d = np.zeros((nC, nz_b), dtype=np.float64)
@@ -645,7 +750,7 @@ def load_asos_train_obs(
     if not np.any(m):
         return None
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, idx = tree.query(np.column_stack([lats[m], lons[m] * cos_ref]), k=1)
+    dists, idx = query_deg(tree, lats[m], lons[m], cos_ref, k=1)
     bdy_np = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy_np[idx] > 0.2)
     if not np.any(ok):

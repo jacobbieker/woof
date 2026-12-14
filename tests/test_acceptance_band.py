@@ -42,7 +42,7 @@ def _shipped():
 #: its contents (the four-domain 12-18Z Thompson / legacy-RRTMG reference
 #: config, whose SHA-256 is the band's ``config_sha256``).
 BAND_CONFIGS = {
-    "10d6e178d96648e35b826217cc001a1f598232bf6ceabd9ce07074a1f65e2031":
+    "339fbd9c085d243bc33d9994b2c4e8c3de5b17f6870259c7ae2bb66f826e0fe4":
         "configs/real74_thompson_1218z_rrtmg_legacy_4dom.toml",
 }
 

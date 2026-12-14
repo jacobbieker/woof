@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ19
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ20
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -173,6 +173,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "branch meant, where WRF overwrites that ice with the zero dummy QI3D and radiates no cold cloud",
         active=lambda get: int(get("ra_physics") if int(get("ra_lw_physics")) == -1
                                else get("ra_lw_physics")) == 1),
+    QuirkCorrection(
+        "diff_6th_rate_per_second", "wrf", False, True, "diff_6th_opt = 1 or 2",
+        "the sixth-order filter's factor is composed over WRF's step guideline (6 s per km), holding its "
+        "damping per second fixed, where WRF's per-step fraction damps as 1/dt",
+        active=lambda get: int(get("diff_6th_opt") or 0) in (1, 2)),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -215,6 +220,42 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
         "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
         "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
+    QuirkCorrection(
+        "woof_global_stats_land_ice_area", "mpas_ocean", "v842", "zero", "config_AM_globalStats_enable with "
+        "config_land_ice_flux_mode 'standalone' or 'coupled'",
+        "globalStats's land-ice averages and rms over no floating land ice are 0, not v8.4.2's 0/0 (NaN)"),
+    QuirkCorrection(
+        "woof_layer_volume_max", "mpas_ocean", "v842", "max", "config_AM_layerVolumeWeightedAverage_enable",
+        "layerVolumeWeightedAverage's volume maxima are the maximum of the layer maxima, not v8.4.2's maximum of "
+        "the layer minima"),
+    QuirkCorrection(
+        "woof_surface_velocity_edges", "mpas_ocean", "v842", "all", "every diagnostic solve",
+        "normalVelocitySurfaceLayer is copied from the top level on every edge, not on the first nCells local "
+        "edges only (v8.4.2 reassigns nEdges from nCellsArray above the copy)"),
+    QuirkCorrection(
+        "woof_mld_density_gradient_fallback", "mpas_ocean", "v842", "gradient",
+        "config_AM_mixedLayerDepths_Dgradient",
+        "mixedLayerDepths' density-gradient MLD of a column where the gradient never reaches the threshold is zTop at "
+        "the largest smoothed gradient (as the temperature path), not v8.4.2's maxloc of the level-index column "
+        "(always the deepest filled level)"),
+    QuirkCorrection(
+        "woof_mld_quadratic_endpoints", "mpas_ocean", "v842", "endpoints",
+        "config_AM_mixedLayerDepths_interp_method = 2",
+        "mixedLayerDepths' quadratic interpolation passes through both bracketing points, not v8.4.2's reversed "
+        "right-hand side (the value of the deeper point at the shallower one and the reverse)"),
+    # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
+    QuirkCorrection(
+        "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",
+        "the framework constants (gravity, pi, omega, rv) are read at double precision as written, not as "
+        "E3SM's mpas_constants.F unsuffixed (binary32) literals widened to RKIND 8"),
+    QuirkCorrection(
+        "woof_e3sm_ri_unset_levels", "mpas_ocean", "e3sm", "fill", "E3SM v3.2.0 ocean (every diagnostic solve)",
+        "a level of RiTopOfCell that no edge reaches (the top interface) keeps its fill value 100, instead of "
+        "E3SM's 100 divided by the empty norm 1e-12 (1e14)"),
+    QuirkCorrection(
+        "woof_e3sm_vmix_bottom_interface", "mpas_ocean", "keep", "zero", "E3SM v3.2.0 ocean (every step)",
+        "ocn_vmix_coefs zeroes the coefficients' bottom interface (level nVertLevels+1) with the rest, instead "
+        "of leaving the previous value there (E3SM's loops stop at nVertLevels)"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",

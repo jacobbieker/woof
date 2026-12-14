@@ -5,9 +5,25 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from woof.core.device_inventory import state_array_shapes
+
 from conftest import requires_gpu
 
 pytestmark = [pytest.mark.gpu, requires_gpu]
+
+
+# The bare packed edge restricts the atmospheric fields only. The Registry
+# u-marked map-factor feedback is run per member by ResidentNestedEdgeFactory
+# (NestCoupler.feedback_registry_fields) and its result is written back into
+# the packed parent, so a bare-edge test stands in for that step by adopting
+# the standalone parent's map factors after each feedback.
+_REGISTRY_FED = ("msft", "msfu", "msfv", "msfv_inv")
+
+
+def _adopt_registry_fed(parent, member, scalar):
+    for name in _REGISTRY_FED:
+        if name in state_array_shapes(parent.cfg):
+            parent.member_view(name, member)[:] = getattr(scalar, name)
 
 
 def _same(cp, actual, expected):
@@ -95,6 +111,7 @@ def test_complete_member_force_and_feedback_equal_original_edges(members, ratio,
             cnode.coupler.feedback_finalize(cnode)
         cp.cuda.get_current_stream().synchronize()
         for member, (pnode, cnode, _) in enumerate(nodes):
+            _adopt_registry_fed(parent, member, pnode.state)
             for batch, scalar in ((parent, pnode.state), (child, cnode.state)):
                 for name in state_array_shapes(batch.cfg):
                     _same(cp, batch.member_view(name, member), getattr(scalar, name))
@@ -187,6 +204,7 @@ def test_rebound_adaptive_intervals_match_standalone_force_feedback_without_new_
             cnode.coupler.feedback_finalize(cnode)
         cp.cuda.get_current_stream().synchronize()
         for member, (pnode, cnode, _) in enumerate(nodes):
+            _adopt_registry_fed(parent, member, pnode.state)
             for batch, state in ((parent, pnode.state), (child, cnode.state)):
                 for name in state_array_shapes(batch.cfg):
                     _same(cp, batch.member_view(name, member), getattr(state, name))
@@ -304,6 +322,10 @@ def test_member_coupling_operator_microbenchmark_and_word_gate(members):
         edge.feedback_prepare(parent_clocks=packed_pc, child_clocks=packed_cc)
         edge.feedback_commit()
         edge.feedback_finalize()
+        # Map factors are fed back once and are then fixed (the child's own),
+        # so the standalone end state is the per-member Registry step's result.
+        for member, (pnode, _, _) in enumerate(nodes):
+            _adopt_registry_fed(parent, member, pnode.state)
         if iteration + 1 < loops:
             for p in packed_pc:
                 p.advance()

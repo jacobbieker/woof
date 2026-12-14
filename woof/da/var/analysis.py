@@ -310,6 +310,16 @@ def xa_from_cv(b, xb: dict, cv) -> dict:
     return ref.transform_u(np.asarray(cv, dtype=np.float64), b, xb)["xa"]
 
 
+def _device_xa(u, cv) -> dict:
+    """:func:`xa_from_cv` on the oracle tier's device ``U`` (``DeviceU``):
+    the reference ``U``'s words (``tests/test_var_transforms_gpu.py``), without
+    rerunning the host transforms."""
+    import cupy as cp
+
+    xa = u.apply(cp.asarray(np.asarray(cv, dtype=np.float64)))["xa"]
+    return {k: np.asarray(v.get(), dtype=np.float64) for k, v in xa.items()}
+
+
 def _tp_to_qs(t, p):
     t_c = t - T_KELVIN
     es = ES_ALPHA * np.exp(ES_BETA * t_c / (t_c + ES_GAMMA))
@@ -730,7 +740,12 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             rreport["varbc_controls"] = int(rterm.control_size)
         cvt = cvt[:cost.cv_u]
     t2 = time.perf_counter()
-    xa = xa_from_cv(b, xbu, cvt) if hu is None else hu.apply(cvt)["xa"]
+    if hu is not None:
+        xa = hu.apply(cvt)["xa"]
+    elif tier == "oracle":
+        xa = _device_xa(cost.u, cvt)
+    else:
+        xa = xa_from_cv(b, xbu, cvt)
     wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
     timings["transfer_s"] = time.perf_counter() - t2
     log = "".join(r.log for r in results)

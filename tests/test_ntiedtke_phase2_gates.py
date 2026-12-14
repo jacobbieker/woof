@@ -572,9 +572,23 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
     # FQ1/FQ2/FQ4 are read under Grell-Freitas, YSU and Noah, which this
     # domain runs, so its identity binds them while they are on.
     fq = ({"gf_deep_rain_evaporation_booking": True,
-           "ysu_surface_heat_exner": True, "noah_smc_floor_booking": True}
+           "ysu_surface_heat_exner": True, "noah_smc_floor_booking": True,
+           "noah_land_ice_rain_runoff": True,
+           "noah_snow_series_conductivity": True}
           if correct_mode.CORRECT_KEYS_DEFAULT else {})
     expected_run.update(fq)
+    # Keys added after this test that the identity leaves out at their
+    # defaults (the WRF 4.8.1 generation keys, the MYNN and Noah
+    # perturbation controls, the 4.8.0 chemistry-prep version).
+    for name, default in {
+            "diffusion_generation": "wrf_481", "fogdes_version": "wrf_481",
+            "ruc_generation": "wrf_481", "boulac_generation": "wrf_481",
+            "mu_relax_generation": "wrf_481", "chem_prep_version": "wrf_480",
+            "pert_mynn": False, "pert_mynn_qv": 0.0, "pert_mynn_qc": 0.0,
+            "pert_mynn_t": 0.0, "pert_mynn_qke": 0.0, "pert_noah": False,
+            "pert_noah_qv": 0.0, "pert_noah_t": 0.0, "pert_noah_smois": 0.0,
+            "pert_noah_tslb": 0.0}.items():
+        assert expected_run.pop(name) == default, name
     assert cached["run"] == expected_run
     assert cached["start_time"] == start.isoformat()
     assert compare(cached, identity(domain)) == ([], [])

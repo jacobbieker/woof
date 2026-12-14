@@ -86,7 +86,12 @@ DRIFTED = {
     "mp_zero_out_thresh": {"mp_zero_out_thresh": 1.0e-8},
     "mp_zero_out_all": {"mp_zero_out_all": 0},
     "alb_sol": {"alb_sol": 0},
-    "mynn_sfclay_variant": {"mynn_sfclay_variant": "wrf_461"},
+    # The two wrf_461-only corrections default on with that unit; the
+    # recipe's own variant has the loader switch them off, so the replaced
+    # run states them the way a TOML naming wrf_461 resolves.
+    "mynn_sfclay_variant": {"mynn_sfclay_variant": "wrf_461",
+                            "mynn_sfclay_psih_zolzt": True,
+                            "mynn_sfclay_q2_land_cap": True},
 }
 
 

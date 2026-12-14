@@ -28,6 +28,7 @@ class _LaunchState:
     def __init__(self, has_msf=True, *, column_thb=False, h_diabatic=None):
         self.p = np.empty((3, 2, 4), dtype=np.float32)
         self.thb = np.empty(3 if column_thb else (3, 2, 4), dtype=np.float32)
+        self.mup = np.empty((2, 4), dtype=np.float32)    # the held mass relaxation sizes its slot from it
         self.has_msf = has_msf
         self.h_diabatic = h_diabatic
         self._values, self._scratch = {}, {}
@@ -231,8 +232,10 @@ def test_prepared_acoustic_substep_reuses_launch_containers(monkeypatch):
     assert uv_args[0][-6] == np.float32(0.0)
     assert uv_args[1][-6] == np.float32(cfg.smdiv)
     assert uv_args[1] is uv_args[2]
+    # lbc_relax_mu: the nested cfg holds the mass relaxation (mu_relax_mode 1),
+    # which the fork's mass kernels read through one scratch slot.
     assert set(state._scratch) == {
-        "acoustic_mu_pp_old", "acoustic_th_pp_old",
+        "acoustic_mu_pp_old", "acoustic_th_pp_old", "lbc_relax_mu",
     }
 
 

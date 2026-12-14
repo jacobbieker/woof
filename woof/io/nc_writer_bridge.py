@@ -770,6 +770,7 @@ class ClassicSchema:
         self._handle = handle
         self._var_types: dict[int, int] = {}
         self._container = container
+        self._global_names: set[str] = set()
 
     def _check(self, status: int) -> None:
         if status != 0:
@@ -833,6 +834,15 @@ class ClassicSchema:
 
     def put_global_attr(self, name: str, value, dtype=None) -> None:
         self._put_att(-1, name, value, dtype)
+        self._global_names.add(name)
+
+    def _stamp_native_libm(self) -> None:
+        """Every file a run with WOOF_MAC_NATIVE_LIBM=1 writes says so (woof.core.mac_native_libm);
+        nothing is added otherwise, so default files are byte-identical."""
+        from woof.core import mac_native_libm
+        for name, value in mac_native_libm.output_attributes().items():
+            if name not in self._global_names:
+                self.put_global_attr(name, value)
 
     def put_var_attr(self, varid: int, name: str, value, dtype=None) -> None:
         self._put_att(int(varid), name, value, dtype)
@@ -840,6 +850,7 @@ class ClassicSchema:
     def create(self, path) -> ClassicWriter:
         """Create the file and hand back the writer. Consumes the schema."""
 
+        self._stamp_native_libm()
         raw = str(path).encode("utf-8")
         handle = self._live()
         self._handle = None  # the Rust side owns it from here
@@ -858,6 +869,7 @@ class ClassicSchema:
         function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t,
                             ctypes.c_uint64]
         function.restype = ctypes.c_void_p
+        self._stamp_native_libm()
         raw = str(path).encode("utf-8")
         handle = self._live()
         self._handle = None
@@ -879,6 +891,7 @@ class ClassicSchema:
                 "this schema was defined on a netcdf-writer library that has "
                 "since been replaced by a rebuild; define it again (ask "
                 "netcdf4_unavailable_reason() before ClassicSchema)")
+        self._stamp_native_libm()
         raw = str(path).encode("utf-8")
         handle = self._live()
         self._handle = None

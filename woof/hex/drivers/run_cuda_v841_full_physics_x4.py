@@ -4519,6 +4519,20 @@ def write_snapshot_netcdf(
     if valid_time is not None:
         # Refuse a malformed time rather than write it.
         valid_time = datetime.strptime(valid_time, "%Y-%m-%d_%H:%M:%S").strftime("%Y-%m-%d_%H:%M:%S")
+    if variables is not None:
+        # A selected array with no frame layout is refused before the file exists, as prepare() below would refuse
+        # it once the file was open and half written.
+        layouts = {(N_LEVELS, N_CELLS), (N_LEVELS, N_EDGES), (N_INTERFACES, N_CELLS), (N_CELLS,)}
+        if N_SOIL_LEVELS:
+            layouts.add((N_SOIL_LEVELS, N_CELLS))
+        for name in names:
+            if name in ("ocean_temperature", "ocean_salinity", "ocean_layer_bottom"):
+                continue
+            if tuple(np.shape(arrays[name])) not in layouts:
+                raise ValueError(
+                    f"selected history array {name!r} has no frame layout "
+                    "(level, interface, soil or surface on cells; level on edges)"
+                )
     with Dataset(path, "w", format="NETCDF4_CLASSIC") as dataset:
         dataset.createDimension("Time", 1)
         if valid_time is not None:

@@ -3767,6 +3767,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("rrtm_lw_cold_cloud_ice", False) is False:
         values.pop("rrtm_lw_cold_cloud_ice", None)
+    # The per-second sixth-order filter (FQ20): absent while off, which
+    # every earlier header ran.
+    if values.get("diff_6th_rate_per_second", False) is False:
+        values.pop("diff_6th_rate_per_second", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -3971,7 +3975,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           # those headers (constant frames) read as the
                           # default on resume, like every late chem key.
                           # "none" and "edgar_solar" are echoed and bind.
-                          "inventory_temporal_profiles": "edgar"}
+                          "inventory_temporal_profiles": "edgar",
+                          # The fire diurnal profile at its default (the
+                          # solar curve, every run before the key).
+                          "fire_diurnal_profile": "solar"}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -6212,6 +6219,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'rhs_ph_specified_x_fourth': False,
     'afwa_ptype_cloud_top_intent': False,
     'rrtm_lw_cold_cloud_ice': False,
+    'diff_6th_rate_per_second': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7016,6 +7024,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "rhs_ph_specified_x_fourth": False,
                           "afwa_ptype_cloud_top_intent": False,
                           "rrtm_lw_cold_cloud_ice": False,
+                          "diff_6th_rate_per_second": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
@@ -7875,7 +7884,8 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: inventory_temporal_profiles: its default, read for an absent key as the
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
-                           "inventory_temporal_profiles": "edgar"}
+                           "inventory_temporal_profiles": "edgar",
+                           "fire_diurnal_profile": "solar"}
 
 
 def _identity_matches_under_current_rules(header, model) -> bool:

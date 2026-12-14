@@ -1,8 +1,8 @@
-"""(1.2.3) `woof rda` exists only when the recast-woof-rda distribution is installed.
+"""(1.2.3) `woof rda` exists only when the recast-woof-rda distribution is installed (elsewhere it refuses by name).
 
-THE BREAKAGE IT PREVENTS: WOOF-RDA is experimental and off by default.  A door registered
-unconditionally would change `woof --help` for every install and send `woof rda` into an
-ImportError; a door that leaked into COMPONENTS would make the optional package look like part of
+THE BREAKAGE IT PREVENTS: WOOF-RDA is experimental and off by default.  The door is listed
+in every install (the generated reference page must not depend on the environment) but without the
+package it refuses by name instead of raising an ImportError; a door that leaked into COMPONENTS would make the optional package look like part of
 recast-woof.  Absent, nothing of the door may show; present, the door forwards every word to
 woof_rda.cli.main, as `woof hex` does to its own parser.
 """
@@ -56,17 +56,17 @@ def test_the_optional_door_is_not_a_component():
     assert components.OPTIONAL_COMPONENTS["rda"][0] == "woof_rda"
 
 
-def test_absent_package_leaves_the_doors_as_they_were(monkeypatch):
+def test_absent_package_keeps_the_door_listed_and_refuses_by_name(monkeypatch, capsys):
     _without_rda(monkeypatch)
     assert components.active_components() == components.COMPONENTS
-    assert components.dispatch_component(["rda", "--help"]) is None
+    assert components.dispatch_component(["rda", "--help"]) == 2
+    assert "recast-woof-rda" in capsys.readouterr().err
 
     from woof.cli import build_parser
 
     parser = build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
-    assert "rda" not in sub.choices
-    assert "rda" not in parser.format_help().split()
+    assert "rda" in sub.choices
 
 
 def test_installed_package_adds_the_door_and_forwards_every_word(monkeypatch, capsys):

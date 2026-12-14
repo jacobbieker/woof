@@ -131,7 +131,13 @@ def effective_options(options) -> tuple[str, ...]:
 def receipt() -> dict:
     return {"mode": mode(), "env": ENV,
             "fast_drops": list(_NO_CONTRACTION) if mode() == "fast" else [],
-            "compiler_hook_installed": bool(_STATE.get("installed"))}
+            "compiler_hook_installed": bool(_STATE.get("installed")),
+            "determinism": _determinism_receipt()}
+
+
+def _determinism_receipt() -> dict:
+    from woof.determinism import receipt
+    return receipt()
 
 
 _STATE: dict = {}

@@ -15,7 +15,7 @@
       "units": "unitless",
       "description": "Determines which run mode will be used for the ocean model.",
       "status": "P",
-      "note": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1a); analysis refused (P3)"
+      "note": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1); analysis refused (P3)"
     },
     {
       "name": "config_do_restart",
@@ -150,7 +150,7 @@
       "units": "unitless",
       "description": "Number of vertical levels to create within the configuration.",
       "status": "M",
-      "note": "init mode (P1b)"
+      "note": "init mode: the validation routines set nVertLevels from it (P2 stream I/O); soma and ziso refuse their own count unless it is nVertLevels"
     },
     {
       "name": "config_init_configuration",
@@ -159,7 +159,7 @@
       "units": "unitless",
       "description": "Name of configuration to create.",
       "status": "P",
-      "note": "baroclinic_channel, lock_exchange, overflow (P1a); every other case refused by name (P1b)"
+      "note": "baroclinic_channel, lock_exchange, overflow (P1a), internal_waves, sea_mount, soma, ziso (P1b); the realistic configurations refused by name"
     },
     {
       "name": "config_expand_sphere",
@@ -168,7 +168,7 @@
       "units": "unitless",
       "description": "Logical flag that controls if a spherical mesh is expanded to an earth sized sphere or not.",
       "status": "M",
-      "note": "init mode (P1b)"
+      "note": "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's config_init_configuration does not carry"
     },
     {
       "name": "config_realistic_coriolis_parameter",
@@ -177,7 +177,7 @@
       "units": "unitless",
       "description": "Logical flag that controls if a spherical mesh will get realistic coriolis parameters or not.",
       "status": "M",
-      "note": "init mode (P1b)"
+      "note": "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's config_init_configuration does not carry"
     },
     {
       "name": "config_write_cull_cell_mask",
@@ -185,8 +185,8 @@
       "default": ".true.",
       "units": "unitless",
       "description": "Logicial flag that controls if the cullCell field is written to output.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_vertical_grid",
@@ -231,7 +231,7 @@
       "units": "unitless",
       "description": "Which variable, ssh or landIcePressure, is computed from the other.  If landIcePressure is to be computed, 'landIcePressure_from_top_density' indicates that the top density (rather than the mean density displaced by land ice) should be used to compute the landIcePressure.",
       "status": "M",
-      "note": "init mode (P1b)"
+      "note": "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's config_init_configuration does not carry"
     },
     {
       "name": "config_dt",
@@ -383,8 +383,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "If false, del2 and del4 coefficients are constant throughout the mesh (equivalent to setting $\\rho_m=1$ throughout the mesh).  If true, these coefficients scale as mesh density to the -3/4 power.",
-      "status": "P",
-      "note": "ocn_init_routines_compute_mesh_scaling ported and gated (init_v842); the forward step still refuses it by name (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_maxMeshDensity",
@@ -392,8 +392,8 @@
       "default": "-1.0",
       "units": "unitless",
       "description": "Global maximum of the mesh density",
-      "status": "P",
-      "note": "the forward mode's maximum mesh density ported and gated (init_v842); the forward step refuses config_hmix_scaleWithMesh (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_apvm_scale_factor",
@@ -2139,7 +2139,7 @@
       "units": "unitless",
       "description": "Initialize using Haney number constraint under ice shelves",
       "status": "M",
-      "note": "init mode (P1b)"
+      "note": "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's config_init_configuration does not carry"
     },
     {
       "name": "config_rx1_outer_iter_count",
@@ -2147,8 +2147,8 @@
       "default": "20",
       "units": "unitless",
       "description": "The number of outer iterations (first smoothing then rx1 constraint) during initialization of the vertical grid.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_inner_iter_count",
@@ -2156,8 +2156,8 @@
       "default": "10",
       "units": "unitless",
       "description": "The number of iterations used to constrain rx1 in each layer.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_init_inner_weight",
@@ -2165,8 +2165,8 @@
       "default": "0.1",
       "units": "unitless",
       "description": "The weight by which layer thicknesses are altered at the beginning of inner iteration. This weight linearly increases to 1.0 by the final iteration.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_max",
@@ -2174,8 +2174,8 @@
       "default": "5.0",
       "units": "unitless",
       "description": "The maximum value rx1Max of the Haney number (rx1) after modification of the vertical grid",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_horiz_smooth_weight",
@@ -2183,8 +2183,8 @@
       "default": "1.0",
       "units": "unitless",
       "description": "Relative weight of horizontal neighbors compared to this cell when smoothing vertical stretching",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_vert_smooth_weight",
@@ -2192,8 +2192,8 @@
       "default": "1.0",
       "units": "unitless",
       "description": "Relative weight of vertical neighbors compared to this cell when smoothing vertical stretching",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_slope_weight",
@@ -2201,8 +2201,8 @@
       "default": "1e-1",
       "units": "unitless",
       "description": "Weight used to nudge level interfaces toward being flat (thus decreasing the Haney number)",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_zstar_weight",
@@ -2210,8 +2210,8 @@
       "default": "1.0",
       "units": "unitless",
       "description": "Weight used to nudge vertical stretching toward z-star during each outer iteration",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_horiz_smooth_open_ocean_cells",
@@ -2219,8 +2219,8 @@
       "default": "20",
       "units": "unitless",
       "description": "The size (in cells) of a buffer region around land ice for smoothing.  Smoothing is performed under land ice and in the buffer region of open ocean.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_min_levels",
@@ -2228,8 +2228,8 @@
       "default": "3",
       "units": "unitless",
       "description": "The minimum number of layers in the ocean column in the smoothed region.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_min_layer_thickness",
@@ -2237,8 +2237,8 @@
       "default": "1.0",
       "units": "m",
       "description": "The minimum layer thickness in the smoothed region.",
-      "status": "M",
-      "note": "init mode (P1b)"
+      "status": "G",
+      "note": ""
     }
   ]
 }

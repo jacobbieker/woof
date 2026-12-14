@@ -1129,10 +1129,17 @@ def _worker_main(
     import cupy as cp
     import netCDF4 as nc
     from woof.hex.cuda_transport_v841 import limiter_species_per_pass
-    from woof_rda.engines.fourdvar.distributed_4dvar import ShmComm, ShmHaloExchanger
+    from woof_rda.engines.fourdvar.distributed_4dvar import (
+        LocalComm,
+        ShmComm,
+        ShmHaloExchanger,
+        WholeMeshHaloExchanger,
+    )
     from woof_rda.engines.fourdvar.inner_loop_model import InnerLoopModel
 
-    comm = ShmComm(comm_spec, rank, register_cuda_pinned=True)
+    # comm_spec None: the whole mesh on one device in this process (LocalComm, no partition, no halo)
+    single_rank = comm_spec is None
+    comm = LocalComm() if single_rank else ShmComm(comm_spec, rank, register_cuda_pinned=True)
     try:
         t_wall0 = time.perf_counter()
         part_info = pickle.loads(Path(part_info_path).read_bytes())
@@ -1156,13 +1163,16 @@ def _worker_main(
 
         # 1. Build ShmHaloExchanger + Partitioned Compiled Dycore AD Model (Pure FP32, wengert_hits=0)
         t_b0 = time.perf_counter()
-        max_loc_c = max(int(l.n_local_cells) for l in layouts)
-        max_loc_e = max(int(l.n_local_edges) for l in layouts)
-        with nc.Dataset(str(init_nc), "r") as ds_tmp:
-            nz_tmp = int(len(ds_tmp.dimensions["nVertLevels"]))
-        n_sp_per_pass = limiter_species_per_pass(8, nlev=nz_tmp, ncells=max_loc_c, nedges=max_loc_e)
-        fct_parts = (8 + n_sp_per_pass - 1) // n_sp_per_pass
-        halo_exch = ShmHaloExchanger(rank, layouts, tables, field_indices, comm, fct_scale_parts=fct_parts)
+        if single_rank:
+            halo_exch = WholeMeshHaloExchanger()
+        else:
+            max_loc_c = max(int(l.n_local_cells) for l in layouts)
+            max_loc_e = max(int(l.n_local_edges) for l in layouts)
+            with nc.Dataset(str(init_nc), "r") as ds_tmp:
+                nz_tmp = int(len(ds_tmp.dimensions["nVertLevels"]))
+            n_sp_per_pass = limiter_species_per_pass(8, nlev=nz_tmp, ncells=max_loc_c, nedges=max_loc_e)
+            fct_parts = (8 + n_sp_per_pass - 1) // n_sp_per_pass
+            halo_exch = ShmHaloExchanger(rank, layouts, tables, field_indices, comm, fct_scale_parts=fct_parts)
 
         model = InnerLoopModel(
             grid_nc,
@@ -1189,8 +1199,8 @@ def _worker_main(
             config_apply_lbcs=False,
             mesh_topology="global_vr",
             use_pinned_snaps=True,
-            partition_layout=layout,
-            halo_exchanger=halo_exch,
+            partition_layout=None if single_rank else layout,
+            halo_exchanger=None if single_rank else halo_exch,
         )
         t_model_s = time.perf_counter() - t_b0
         comm.barrier()
@@ -2195,7 +2205,7 @@ def main() -> int:
     ap.add_argument("--out-dir", default="<work_dir>")
     ap.add_argument("--out-name", default="analysis_15km_20261207_00z.nc")
     ap.add_argument("--start-time-iso", default="2026-12-07T00:00:00Z")
-    ap.add_argument("--gpus", default="0,1,2,3,4,5,6,7")
+    ap.add_argument("--gpus", default="0,1,2,3,4,5,6,7", help="Comma-separated device ids; one id (e.g. 0) runs the whole mesh on that one device in this process (the only form on Metal)")
     ap.add_argument("--dt-s", type=float, default=90.0)
     ap.add_argument("--window-minutes", type=float, default=0.0, help="If >0, overrides --n-steps as round(window_minutes*60/dt_s)")
     ap.add_argument("--fgat-window-minutes", type=float, default=0.0, help="If > window_minutes, run exact nonlinear FGAT background over this full window (e.g. 180.0m) with inner n_steps AD!")
@@ -2230,16 +2240,26 @@ def main() -> int:
     ap.add_argument("--no-freeze-fct-limiter-ad", action="store_true", help="Force-disable frozen FCT limiter AD even for windows > 30m")
     args = ap.parse_args()
 
+    gpu_ids = [int(x) for x in args.gpus.split(",") if x.strip() != ""]
+    n_ranks = len(gpu_ids)
+    assert n_ranks >= 1, "Requires >= 1 GPU"
+    single_rank = n_ranks == 1
+
+    from woof_rda.device import is_metal, refuse_on_metal
+    if not single_rank:
+        refuse_on_metal("the 8-card native 15 km global 4D-Var driver",
+                        "it partitions the mesh across CUDA cards with the ShmComm halo communicator")
+    elif is_metal() and gpu_ids != [0]:
+        refuse_on_metal(f"--gpus {args.gpus}", "a Mac has one GPU, index 0")
+
     from woof_rda.engines.fourdvar.distributed_4dvar import (
         NvidiaSmiMultiMonitor,
         init_shm_comm_dir,
         partition_mpas_mesh_for_da,
+        whole_mesh_part_info,
     )
 
     t_all0 = time.perf_counter()
-    gpu_ids = [int(x) for x in args.gpus.split(",") if x.strip() != ""]
-    n_ranks = len(gpu_ids)
-    assert n_ranks >= 2, "Requires >= 2 GPUs"
 
     n_steps = int(round(float(args.window_minutes) * 60.0 / float(args.dt_s))) if float(args.window_minutes) > 0.0 else int(args.n_steps)
     window_minutes = round(n_steps * float(args.dt_s) / 60.0, 2)
@@ -2279,7 +2299,10 @@ def main() -> int:
 
     # 1. Partition x1.2621442 across 8 GPUs (ring_depth=3)
     t_p0 = time.perf_counter()
-    part_info = partition_mpas_mesh_for_da(grid_nc, init_nc, n_ranks, ring_depth=3)
+    if single_rank:  # the whole mesh on one device: identity layout, no halo tables
+        part_info = whole_mesh_part_info(grid_nc)
+    else:
+        part_info = partition_mpas_mesh_for_da(grid_nc, init_nc, n_ranks, ring_depth=3)
     part_wall = time.perf_counter() - t_p0
     part_info_path = work_dir / "part_info.pkl"
     part_info_path.write_bytes(pickle.dumps(part_info, protocol=pickle.HIGHEST_PROTOCOL))
@@ -2312,8 +2335,8 @@ def main() -> int:
         flush=True,
     )
 
-    # 3. Init ShmComm + launch 8 GPU workers
-    comm_spec = init_shm_comm_dir(
+    # 3. Init ShmComm + launch 8 GPU workers (one rank: no ShmComm, the worker runs in this process)
+    comm_spec = None if single_rank else init_shm_comm_dir(
         shm_dir,
         n_ranks,
         part_info["peers_by_rank"],
@@ -2365,6 +2388,16 @@ def main() -> int:
 
     mon = NvidiaSmiMultiMonitor(gpu_ids, interval_s=0.5)
     mon.start()
+    if single_rank:
+        try:
+            _worker_main(0, gpu_ids[0], None, str(part_info_path), obs_rank_paths[0], cfg, str(work_dir))
+        finally:
+            vram_info = mon.stop()
+        vram_info.update(_single_rank_peak_memory())
+        return _finish_global_4dvar(
+            args, init_nc, grid_nc, out_dir, part_info, work_dir, gpu_ids, window_minutes, obs_win_minutes,
+            fgat_n_steps, n_steps, obs_steps, part_wall, obs_summary, vram_info, t_all0,
+        )
     ctx = mp.get_context("spawn")
     procs = [
         ctx.Process(
@@ -2390,6 +2423,48 @@ def main() -> int:
     if bad:
         raise RuntimeError(f"8-GPU worker(s) failed: {bad}")
 
+    return _finish_global_4dvar(
+        args, init_nc, grid_nc, out_dir, part_info, work_dir, gpu_ids, window_minutes, obs_win_minutes,
+        fgat_n_steps, n_steps, obs_steps, part_wall, obs_summary, vram_info, t_all0,
+    )
+
+
+def _single_rank_peak_memory() -> Dict[str, Any]:
+    """Peak device memory for the one-rank run: MLX's peak on Metal (nvidia-smi sampling misses nothing
+    there but cannot see the device), plus this process's peak RSS."""
+    import resource
+
+    out: Dict[str, Any] = {}
+    rss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    out["process_peak_rss_gib"] = round(rss / (1024.0 ** 3 if sys.platform == "darwin" else 1024.0 ** 2), 3)
+    from woof_rda.device import is_metal
+    if is_metal():
+        import mlx.core as mx
+
+        peak = mx.get_peak_memory() if hasattr(mx, "get_peak_memory") else mx.metal.get_peak_memory()
+        out["metal_peak_gib"] = round(float(peak) / (1024.0 ** 3), 3)
+        out["max_gpu_peak_gib"] = max(float(out["metal_peak_gib"]), float(out.get("max_gpu_peak_gib", 0.0)))
+    return out
+
+
+def _finish_global_4dvar(
+    args: argparse.Namespace,
+    init_nc: Path,
+    grid_nc: Path,
+    out_dir: Path,
+    part_info: Dict[str, Any],
+    work_dir: Path,
+    gpu_ids: List[int],
+    window_minutes: float,
+    obs_win_minutes: float,
+    fgat_n_steps: int,
+    n_steps: int,
+    obs_steps: List[int],
+    part_wall: float,
+    obs_summary: Dict[str, Any],
+    vram_info: Dict[str, Any],
+    t_all0: float,
+) -> int:
     # 4. Assemble global 15 km increments, audit seams, write zero-shock analysis NetCDF
     write_info = assemble_and_write_zero_shock_analysis(
         init_nc, grid_nc, out_dir, args.out_name, part_info["layouts"], work_dir,
@@ -2426,6 +2501,8 @@ def main() -> int:
         "peak_vram_gib_max": float(vram_info.get("max_gpu_peak_gib", 0.0)),
         "total_wall_s": round(time.perf_counter() - t_all0, 2),
     }
+    if len(gpu_ids) == 1:
+        receipt["mesh"] = f"hex-native ({int(part_info['n_global_cells']):,} cells, 0 LBCs, whole mesh on one rank)"
     rec_path = out_dir / "receipt_native_15km_4dvar.json"
     rec_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
 

@@ -144,7 +144,11 @@ class TendencyTap:
 
     def _commit(self, message):
         if self._repo is not None:
-            self._session.commit(message)
+            from woof.io import run_config
+            document = run_config.active()
+            if document is not None:
+                run_config.stamp_session(self._session, document)
+            self._session.commit(message + run_config.pointer(document))
 
     def _create(self):
         group = self._open_group("w")

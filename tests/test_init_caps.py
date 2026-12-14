@@ -123,21 +123,21 @@ def test_wrf_init_admits_the_met_office_ice_sheet_store_and_caps_it(capsys):
 
 
 def test_the_unit_error_guard_still_refuses_off_the_ice_sheet():
-    """The 20,000 kg m-2 ceiling stands everywhere but land ice and the
+    """The 32,768 kg m-2 ceiling stands everywhere but land ice and the
     patches of ice-sheet values that touch it: a store smeared one cell off
     the ice margin is admitted, the same value on its own is refused."""
     from woof.ingest.soil import preprocess_noah_soil
 
-    # Land ice (16) beside loam (6): the 30,000 on the loam cell is part of
+    # Land ice (16) beside loam (6): the 40,000 on the loam cell is part of
     # the patch that touches the ice, the interpolated ice margin.
-    fields, soil_type = _land_case([[51_800.0, 30_000.0, 0.0, 0.0]],
+    fields, soil_type = _land_case([[51_800.0, 40_000.0, 0.0, 0.0]],
                                    [[0.3] * 4], [[16, 6, 6, 6]])
     soil = preprocess_noah_soil(fields, soil_type=soil_type)
     np.testing.assert_array_equal(soil.snow_water, [[2000.0, 2000.0, 0.0, 0.0]])
     assert soil.init_caps["snow"]["cells_capped"] == 2
 
-    # The same 30,000 with no land ice in reach is the factor of 1000.
-    fields, soil_type = _land_case([[51_800.0, 0.0, 30_000.0, 0.0]],
+    # The same 40,000 with no land ice in reach is the factor of 1000.
+    fields, soil_type = _land_case([[51_800.0, 0.0, 40_000.0, 0.0]],
                                    [[0.3] * 4], [[16, 6, 6, 6]])
     with pytest.raises(ValueError, match="plausibility ceiling") as refusal:
         preprocess_noah_soil(fields, soil_type=soil_type)
@@ -146,7 +146,7 @@ def test_the_unit_error_guard_still_refuses_off_the_ice_sheet():
 
     # And no land ice at all: refused exactly as before the ice-sheet rule.
     fields, soil_type = _land_case([[60_000.0, 0.0]], [[0.3] * 2], [[6, 6]])
-    with pytest.raises(ValueError, match="above the plausibility ceiling of 20000"):
+    with pytest.raises(ValueError, match="above the plausibility ceiling of 32768"):
         preprocess_noah_soil(fields, soil_type=soil_type)
 
     # Above the ice-sheet ceiling, refused even on land ice.

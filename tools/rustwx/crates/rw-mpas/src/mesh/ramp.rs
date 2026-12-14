@@ -352,6 +352,7 @@ mod tests {
                 cap(1162.0, 6.0),
                 cap(1000.0, 3.0),
             ],
+            rasters: Vec::new(),
             name: None,
         }
     }
@@ -447,6 +448,7 @@ mod tests {
                 spacing_km: 3.0,
                 transition: TransitionField::Km(54.0),
             }],
+            rasters: Vec::new(),
             name: None,
         };
         let corner = RampField::from_spec(&one);
@@ -492,7 +494,7 @@ mod tests {
             spacing_km,
             transition: TransitionField::Km(18.0 * spacing_km),
         };
-        let spec = MeshSpec { background_km: 96.0, regions: vec![cap(300.0 + 420.0, 12.0), cap(300.0, 3.0)], name: None };
+        let spec = MeshSpec { background_km: 96.0, regions: vec![cap(300.0 + 420.0, 12.0), cap(300.0, 3.0)], rasters: Vec::new(), name: None };
         let replaced = RampField::from_spec(&spec);
         assert_eq!(replaced.report().ladder_rings_replaced, 1);
         assert!(replaced.spacing_m(at(700.0)) > 17_000.0, "{}", replaced.spacing_m(at(700.0)));
@@ -508,7 +510,7 @@ mod tests {
         // A rim that reaches past where the ladder's line gets to 12 km
         // (486 km out) is kept either way: the search only drops what the
         // ladder itself would have given.
-        let far = MeshSpec { background_km: 96.0, regions: vec![cap(300.0 + 700.0, 12.0), cap(300.0, 3.0)], name: None };
+        let far = MeshSpec { background_km: 96.0, regions: vec![cap(300.0 + 700.0, 12.0), cap(300.0, 3.0)], rasters: Vec::new(), name: None };
         assert_eq!(RampField::from_spec(&far).report().ladder_rings_replaced, 0);
     }
 
@@ -524,6 +526,7 @@ mod tests {
         let spec = MeshSpec {
             background_km: 96.0,
             regions: vec![cap(600.0, 2.0), cap(150.0, 1.0)],
+            rasters: Vec::new(),
             name: None,
         };
         let f = RampField::from_spec(&spec);

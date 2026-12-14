@@ -350,3 +350,6 @@ tests/test_regional_fast_physics_gpu.py  needs a CUDA device and CuPy; it is ski
 tests/test_rrtmg_fast_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
 tests/test_thompson_fast_pow_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
 tests/test_rrtmg_mcica_cloudy_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
+# Module-level skips added by the Metal facade and WOOF-RDA merges without an entry here.
+tests/test_metal_facade_f64_device.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_rda_contract.py  needs the recast-woof-rda/ source directory, which a checkout without that package does not carry; a leg whose checkout has it runs the contract guard (#1173).

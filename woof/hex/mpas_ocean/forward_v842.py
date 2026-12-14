@@ -16,10 +16,15 @@
   the missing cell's and the land levels' sentinels, the transport velocity
   (with ``config_use_standardGM`` GM's bolus velocity,
   :mod:`~woof.hex.mpas_ocean.gm_v842`, added, and its vectors on cells,
-  ``ocn_reconstruct_gm_vectors``), the time levels initialised (the mesh
-  part, the signs, ``derivTwo``, the advection and reconstruction
-  coefficients and the mesh scaling, is the input's; ``mpas_reconstruct`` of
-  the velocity is not run, as the step's own overwrites it);
+  ``ocn_reconstruct_gm_vectors``), with ``config_hmix_scaleWithMesh`` the
+  mesh scaling (``ocn_forward_mode_init``'s maximum mesh density and
+  ``ocn_init_routines_compute_mesh_scaling``,
+  :func:`~woof.hex.mpas_ocean.init_v842.compute_mesh_scaling`), the time levels
+  initialised (the rest of the mesh part, the signs, ``derivTwo``, the
+  advection and reconstruction coefficients, and the mesh scaling with the
+  option off, is the input's: v8.4.2 sets the scalings to one then, and a
+  mesh without them should carry ones; ``mpas_reconstruct`` of the velocity
+  is not run, as the step's own overwrites it);
 - each step: the clock advanced, the absorbed fractions
   (:func:`~woof.hex.mpas_ocean.forcing_v842.fraction_absorbed`), the
   land-ice fluxes (:func:`~woof.hex.mpas_ocean.land_ice_v842.build_arrays`,
@@ -61,7 +66,7 @@ import numpy as np
 from woof.hex.errors import ConfigurationRefusal
 
 from . import diagnostics_v842, forcing_v842, frazil_v842, freq_filtered_thickness_v842, gm_v842, land_ice_v842
-from . import rk4_v842, split_step_v842
+from . import init_v842, rk4_v842, split_step_v842
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
 SOURCE_FILES = (
@@ -326,6 +331,11 @@ def cold_start(*, pools: dict, configs: dict) -> Clock:
         # mpas_ocn_init_routines.F:656-664 and 685-687
         gm_v842.compute_bolus_velocity(mesh=m, diagnostics=d, configs=configs)
         d["normalTransportVelocity"][:ne] += d["normalGMBolusVelocity"][:ne]
+    if bool(configs.get("config_hmix_scaleWithMesh", False)):
+        # ocn_forward_mode_init's maximum mesh density (mpas_ocn_forward_mode.F:296-308) and
+        # mpas_ocn_init_routines.F:670; off, the mesh's scalings stand
+        init_v842.compute_mesh_scaling(mesh=m, configs=configs)
+    if gm:
         split_step_v842.reconstruct_gm_vectors(mesh=m, diagnostics=d, configs=configs)
     for pool, names in _two_level(pools).items():
         for name in names:

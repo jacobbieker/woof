@@ -608,6 +608,9 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # RRTM longwave's cold cloud (FQ19, ra_lw_physics = 1 only, on in correct
     # mode): step-time radiation; preparation never reads it.
     "run.rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20, diff_6th_opt = 1 / 2 only, on
+    # in correct mode): step-time dynamics; preparation never reads it.
+    "run.diff_6th_rate_per_second",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.
@@ -1211,6 +1214,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # (woof/core/chem_inventory.py, chem_radm2_emiss.py); preparation never
     # reads them, so one prepared bundle serves every value.
     "run.inventory_temporal_profiles",
+    # The fire diurnal profile shapes the fire process's hourly emission at
+    # forecast time (woof/core/chem_fire.py); preparation never reads it.
+    "run.fire_diurnal_profile",
     # Snow light-absorbing particles (clean-snicar-lap) are read by the
     # Noah-MP radiation stage only; preparation never reads them.
     "run.snicar_lap_opt", "run.snicar_lap_table", "run.snicar_lap_series",

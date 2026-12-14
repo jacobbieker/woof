@@ -196,6 +196,22 @@ pub fn parse(text: &str, max_locs: usize, ideal: bool) -> io::Result<StationList
                 row + 4
             )));
         }
+        // WRF reads (A25,1X,A5,1X,F7.3,1X,F8.3): columns 32 and 40 (one-based)
+        // are the blank separators. A sign or digit there lies outside both
+        // numeric fields, so WRF silently drops it (a southern latitude comes
+        // back northern, the station falls outside the domain and no file is
+        // ever written). Refuse the misaligned row instead of misplacing it.
+        for (at, what) in [(31, "prefix and first coordinate"), (39, "the two coordinates")] {
+            if line.as_bytes().get(at).is_some_and(|c| !c.is_ascii_whitespace()) {
+                return Err(invalid(format!(
+                    "tslist line {}: column {} must be blank (it separates {what}); \
+                     the coordinate is misaligned with WRF's fixed columns \
+                     (prefix columns 27-31, first value 33-39, second value 41-48)",
+                    row + 4,
+                    at + 1
+                )));
+            }
+        }
         let numeric = |text: &str| -> io::Result<f32> {
             if ideal || coordinates == Coordinates::Grid {
                 let compact: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();

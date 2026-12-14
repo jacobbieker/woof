@@ -244,7 +244,8 @@ class GfsRadiationTwin(gr.GfsRadiation):
         """Total persistent GPU tape bytes (pa, pb, da, db, adj + aux buffers)."""
         if self._pool is None:
             return 0
-        return sum(v.nbytes for v in self._pool.values() if hasattr(v, "nbytes"))
+        leaf = getattr(self, "_leaf", None) or {}   # _sweep's ordered-add buffers count too
+        return sum(v.nbytes for v in (*self._pool.values(), *leaf.values()) if hasattr(v, "nbytes"))
 
     def _ensure_pool(self, need_slots: int, need_thr: int, need_out_slots: int = 0):
         cp = self.cp
@@ -443,6 +444,50 @@ def _set_ctx(raw, ctx: bytes):
     g.copy_from_host(host.ctypes.data, len(ctx))
 
 
+_SCAN_CHUNK = 1024   # GAD_SCAN_CHUNK, gfs_rad_rev.cuh
+
+
+def _sweep(twin, nthr, A):
+    """Reverse the taped launch whose context is set, adding its leaf adjoints into ``A`` in one fixed order on
+    every backend (gfs_rad_rev.cuh, gad_sweep): no float64 atomicAdd, which Metal has not and which left CUDA's
+    sums to the schedule.  The count, offset and key buffers grow with the largest launch and are reused."""
+    cp = twin.cp
+    raw = twin._raw
+    ng = max(int(A.size), 1)
+    leaf = getattr(twin, "_leaf", None)
+    if leaf is None or leaf["count"].size < ng:
+        nchunk = (ng + _SCAN_CHUNK - 1) // _SCAN_CHUNK
+        keys = None if leaf is None else leaf["key"]
+        leaf = twin._leaf = {"count": cp.zeros(ng, np.int32), "offset": cp.zeros(ng + 1, np.int64),
+                             "chunk": cp.zeros(nchunk, np.int64), "key": keys}
+    try:
+        _sweep_leaves(twin, nthr, A, leaf)
+    except BaseException:
+        twin._leaf = None   # the counts may be left mid-sweep; the next sweep starts from zeroed buffers
+        raise
+
+
+def _sweep_leaves(twin, nthr, A, leaf):
+    cp = twin.cp
+    raw = twin._raw
+    count, offset, chunk = leaf["count"], leaf["offset"], leaf["chunk"]
+    n = np.int64(A.size)
+    nchunk = (int(A.size) + _SCAN_CHUNK - 1) // _SCAN_CHUNK
+    blocks = (nthr + 127) // 128
+    raw.get_function("gad_sweep")((blocks,), (128,), (np.int64(nthr), count))
+    if nchunk:
+        raw.get_function("gad_scan_chunks")(((nchunk + 127) // 128,), (128,), (n, count, chunk))
+    raw.get_function("gad_scan_top")((1,), (1,), (n, np.int64(nchunk), chunk, offset))
+    if nchunk:
+        raw.get_function("gad_scan_fill")(((nchunk + 127) // 128,), (128,), (n, count, chunk, offset))
+    total = int(cp.asnumpy(offset[int(A.size):int(A.size) + 1])[0])
+    if leaf["key"] is None or leaf["key"].size < max(total, 1):
+        leaf["key"] = cp.empty(max(total, 1), np.int64)
+    raw.get_function("gad_scatter")((blocks,), (128,), (np.int64(nthr), count, offset, leaf["key"]))
+    if total:
+        raw.get_function("gad_leaf_add")(((int(A.size) + 127) // 128,), (128,), (n, offset, leaf["key"], A))
+
+
 def _pack_ptr_struct(cp, names, arrays):
     cls = type("PS", (ctypes.Structure,), {"_fields_": [(n, ctypes.c_void_p) for n in names]})
     st = cls()
@@ -545,7 +590,7 @@ def _run_tiled_legacy_rev(twin, name, nthr, grid, block, args, tracked_arrays, s
     rg = cp.asarray(valid_ranges.view(np.int64))
     raw.get_function("gad_seed")((blocks,), (128,),
                                  (np.int64(nthr), rg, np.int32(len(valid_ranges)), A, p["missing"], p["onode"]))
-    raw.get_function("gad_sweep")((blocks,), (128,), (np.int64(nthr), A))
+    _sweep(twin, nthr, A)
 
     for key, dst_adj in read_pairs:
         g0 = g0_map[key]
@@ -903,7 +948,6 @@ def adjoint(twin, cols, ts, cells, nmesh, seeds, aer=None, clear_sky=True, cw_se
 def _reverse(twin, A):
     import cupy as cp
     seed = twin._raw.get_function("gad_seed")
-    sweep = twin._raw.get_function("gad_sweep")
     ranges = np.zeros((len(twin._tracked), 3), np.int64)
     for j, (a, g0, _) in enumerate(twin._tracked):
         ranges[j] = (a.data.ptr, a.data.ptr + 16 * a.size, g0)
@@ -913,7 +957,7 @@ def _reverse(twin, A):
         _set_ctx(twin._raw, ctx)
         blocks = (nthr + 127) // 128
         seed((blocks,), (128,), (np.int64(nthr), rg, np.int32(len(ranges)), A, missing, p["onode"]))
-        sweep((blocks,), (128,), (np.int64(nthr), A))
+        _sweep(twin, nthr, A)
     cp.cuda.get_current_stream().synchronize()
     if int(missing.get()[0]):
         raise RuntimeError("gfs_v17 radiation adjoint: a kernel stored into an array the twin does not track")

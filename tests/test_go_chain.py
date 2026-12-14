@@ -2473,3 +2473,42 @@ def test_the_announced_download_cache_is_the_one_the_stages_use(
         assert announced == canonical(tmp_path / "mycache")
     else:
         assert announced.parent == canonical(tmp_path / "out" / "downloads")
+
+
+def test_nudged_runs_fetch_the_whole_window_and_refuse_explicit_as_posted():
+    from woof.go_cli import GoRefusal, _posting_rule
+    nudged = {"nudging": {"mode": "grid", "guv": 3e-4}}
+    assert _posting_rule(nudged, None, {}) is False
+    assert _posting_rule(nudged, False, {"as_posted": False}) is False
+    with pytest.raises(GoRefusal, match="NUDGING_UNSEALED_ANALYSIS_IDENTITY.*as_posted"):
+        _posting_rule(nudged, None, {"as_posted": True})
+    assert _posting_rule({}, None, {}) is None
+    assert _posting_rule({}, None, {"as_posted": True}) is True
+    assert _posting_rule({"nudging": {"enabled": False}}, None, {}) is None
+
+
+def test_ensemble_products_none_keeps_member_files_or_refuses(tmp_path, capsys):
+    from types import SimpleNamespace
+    from woof.go_cli import GoRefusal, _members_need_their_files
+    config = tmp_path / "c.toml"
+    config.write_text("[ensemble]\nmembers = 1\n")
+    args = SimpleNamespace(render_products="none", config=config, members=None,
+                           keep_member_files=None)
+    _members_need_their_files(args)
+    assert args.keep_member_files is True
+    assert "keeping the member files" in capsys.readouterr().out
+    config.write_text("[ensemble]\nmembers = 1\nkeep_member_files = false\n")
+    args = SimpleNamespace(render_products="none", config=config, members=None,
+                           keep_member_files=None)
+    with pytest.raises(GoRefusal, match="keep_member_files = false"):
+        _members_need_their_files(args)
+    for products in (None, "all"):
+        args = SimpleNamespace(render_products=products, config=config, members=None,
+                               keep_member_files=None)
+        _members_need_their_files(args)
+        assert args.keep_member_files is None
+    config.write_text("[shared]\n")
+    args = SimpleNamespace(render_products="none", config=config, members=None,
+                           keep_member_files=None)
+    _members_need_their_files(args)
+    assert args.keep_member_files is None

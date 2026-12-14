@@ -658,10 +658,12 @@ class LaunchTranslated : public mx::Primitive {
     auto [gx, gy, gz] = groups_;
     auto [tx, ty, tz] = threads_;
     enc.dispatch_threadgroups(MTL::Size(gx, gy, gz), MTL::Size(tx, ty, tz));
-    enc.end_encoding(/* wait_in_flight = */ true);
+    // The completion handler must be added before the buffer is committed,
+    // and end_encoding may commit it.
     if (g_gpu_times) {
       time_command_buffer(enc.get_command_buffer(), time_key_);
     }
+    enc.end_encoding(/* wait_in_flight = */ true);
   }
 
   const char* name() const override {
@@ -834,10 +836,34 @@ std::vector<mx::array> pending_launches(const std::vector<mx::array>& arrays) {
 }
 
 // Count the GPU interval of the default GPU stream's current (uncommitted)
-// command buffer under ``key``.
-void time_current_buffer(const std::string& key) {
+// command buffer under ``key``.  MLX keeps pointing at a buffer it committed
+// (a synchronize leaves it so) until the next encode opens a new one, and a
+// completion handler cannot be added to a committed buffer (Metal aborts), so
+// then nothing is attached and the spent buffer's address is returned for
+// time_finished_buffer; 0 when the handler was added.
+std::uintptr_t time_current_buffer(const std::string& key) {
   auto stream = mx::default_stream(mx::Device::gpu);
-  time_command_buffer(mx::metal::get_command_encoder(stream).get_command_buffer(), key);
+  auto* buffer = mx::metal::get_command_encoder(stream).get_command_buffer();
+  if (buffer == nullptr) return 0;
+  if (buffer->status() != MTL::CommandBufferStatusNotEnqueued) {
+    return reinterpret_cast<std::uintptr_t>(buffer);
+  }
+  time_command_buffer(buffer, key);
+  return 0;
+}
+
+// After a synchronize: count under ``key`` the default GPU stream's current
+// command buffer if it is another than ``spent`` (time_current_buffer's
+// return) and has completed.
+void time_finished_buffer(const std::string& key, std::uintptr_t spent) {
+  auto stream = mx::default_stream(mx::Device::gpu);
+  auto* buffer = mx::metal::get_command_encoder(stream).get_command_buffer();
+  if (buffer == nullptr || reinterpret_cast<std::uintptr_t>(buffer) == spent) return;
+  if (buffer->status() != MTL::CommandBufferStatusCompleted) return;
+  double start = buffer->GPUStartTime(), end = buffer->GPUEndTime();
+  count_gpu_time(key, end - start);
+  std::lock_guard<std::mutex> lock(g_gpu_times_mutex);
+  add_busy(start, end);
 }
 
 }  // namespace
@@ -906,6 +932,7 @@ NB_MODULE(_woof_metal_launch, m) {
   m.def("gpu_times_isolated", []() { return g_isolate; });
   m.def("launch_inputs", &launch_inputs, nb::arg("out"));
   m.def("time_current_buffer", &time_current_buffer, nb::arg("key"));
+  m.def("time_finished_buffer", &time_finished_buffer, nb::arg("key"), nb::arg("spent"));
   m.def("any_unscheduled", &any_unscheduled, nb::arg("arrays"));
   m.def("pending_launches", &pending_launches, nb::arg("arrays"));
 }

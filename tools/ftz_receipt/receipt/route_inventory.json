@@ -9,13 +9,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 966,
+  "site_count": 981,
   "site_count_by_kind": {
-    "cupy.ElementwiseKernel": 61,
-    "cupy.RawKernel": 161,
-    "cupy.RawModule": 472,
+    "cupy.ElementwiseKernel": 63,
+    "cupy.RawKernel": 166,
+    "cupy.RawModule": 475,
     "cupy.ReductionKernel": 24,
-    "cupy.cuda.compiler.compile_using_nvrtc": 248
+    "cupy.cuda.compiler.compile_using_nvrtc": 253
   },
   "site_count_by_surface": {
     "other": {
@@ -25,16 +25,16 @@
       "cupy.cuda.compiler.compile_using_nvrtc": 26
     },
     "package": {
-      "cupy.ElementwiseKernel": 48,
+      "cupy.ElementwiseKernel": 50,
       "cupy.RawKernel": 57,
-      "cupy.RawModule": 226,
+      "cupy.RawModule": 228,
       "cupy.ReductionKernel": 11,
-      "cupy.cuda.compiler.compile_using_nvrtc": 167
+      "cupy.cuda.compiler.compile_using_nvrtc": 172
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
-      "cupy.RawKernel": 72,
-      "cupy.RawModule": 134,
+      "cupy.RawKernel": 77,
+      "cupy.RawModule": 135,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
     },
@@ -1242,7 +1242,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fast/multi_radar_obs_gpu.py",
-      "line": 119,
+      "line": 156,
       "column": 19,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -1326,7 +1326,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fourdvar/distributed_4dvar.py",
-      "line": 282,
+      "line": 287,
       "column": 24,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -1781,8 +1781,30 @@
       "text": "cp.RawModule(code=code, options=options).compile()"
     },
     {
+      "file": "tests/test_ad_gfsv17_radiation.py",
+      "line": 332,
+      "column": 10,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_the_sweep_adds_leaf_adjoints_in_one_fixed_order",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"-std=c++17\", \"--fmad=false\")",
+      "options": [
+        "-std=c++17",
+        "--fmad=false"
+      ],
+      "options_element_expressions": [
+        "\"-std=c++17\"",
+        "\"--fmad=false\""
+      ],
+      "options_are_literal": true,
+      "text": "raw = cp.RawModule(code=stub + (ROOT / \"woof/ad/gfs_v17/radiation/gfs_rad_rev.cuh\").read_text(),"
+    },
+    {
       "file": "tests/test_ad_gfsv17_radiation_step.py",
-      "line": 469,
+      "line": 470,
       "column": 11,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -2096,7 +2118,7 @@
     },
     {
       "file": "tests/test_cu_kfcup_mskf_256_levels_gpu.py",
-      "line": 221,
+      "line": 223,
       "column": 10,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -2112,7 +2134,7 @@
     },
     {
       "file": "tests/test_cu_kfcup_mskf_256_levels_gpu.py",
-      "line": 243,
+      "line": 245,
       "column": 10,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -2280,7 +2302,7 @@
     },
     {
       "file": "tests/test_ensemble_prepared_nested_batch_gpu.py",
-      "line": 28,
+      "line": 30,
       "column": 10,
       "surface": "tests",
       "constructor": "cp.ElementwiseKernel",
@@ -2801,6 +2823,22 @@
       "text": "mod = cp.RawModule(code=src, options=module_options(\"lin\"))"
     },
     {
+      "file": "tests/test_mac_native_libm.py",
+      "line": 163,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_the_native_bind_functions_on_metal",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_BIND_KERNEL, \"bind\")(((n + 127) // 128,), (128,),"
+    },
+    {
       "file": "tests/test_member_leg_cost.py",
       "line": 356,
       "column": 11,
@@ -2886,7 +2924,7 @@
     },
     {
       "file": "tests/test_metal_df64.py",
-      "line": 155,
+      "line": 167,
       "column": 9,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3166,7 +3204,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 456,
+      "line": 477,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3182,7 +3220,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 476,
+      "line": 497,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3198,7 +3236,7 @@
     },
     {
       "file": "tests/test_metal_hex_translation.py",
-      "line": 521,
+      "line": 542,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3654,7 +3692,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 124,
+      "line": 129,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3670,7 +3708,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 167,
+      "line": 172,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3690,7 +3728,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 191,
+      "line": 196,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3706,7 +3744,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 215,
+      "line": 220,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3722,7 +3760,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 243,
+      "line": 248,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3738,7 +3776,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 268,
+      "line": 273,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3754,7 +3792,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 282,
+      "line": 287,
       "column": 17,
       "surface": "tests",
       "constructor": "cp.ElementwiseKernel",
@@ -3770,7 +3808,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 341,
+      "line": 346,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3786,7 +3824,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 377,
+      "line": 382,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3802,7 +3840,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 402,
+      "line": 407,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3818,7 +3856,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 429,
+      "line": 434,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3834,7 +3872,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 454,
+      "line": 459,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3850,7 +3888,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 479,
+      "line": 484,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3870,7 +3908,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 589,
+      "line": 594,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3886,7 +3924,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 634,
+      "line": 639,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3902,7 +3940,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 661,
+      "line": 666,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -3922,7 +3960,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 684,
+      "line": 689,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3938,7 +3976,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 732,
+      "line": 737,
       "column": 4,
       "surface": "tests",
       "constructor": "cp.RawKernel",
@@ -3951,6 +3989,70 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "cp.RawKernel(_REGIONAL_AD, \"regional_ad\")((1,), (1,), (v, d, ws, x))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 779,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_reference_to_array_of_pointers_parameter",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_REF_POINTER_ARRAY, \"ref_pointer_array\")((1,), (32,), (da, db, dva, dvb, np.int32(32)))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 855,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_dependent_overloaded_call_from_a_device_copy",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_DEPENDENT_OVERLOADS, \"dependent_overloads\")((1,), (1,), (p, q))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 873,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_pointer_table_cast_from_a_buffer_of_address_words",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_WORD_TABLE, \"word_table\")((1,), (4,), (pg, x))"
+    },
+    {
+      "file": "tests/test_metal_translation_gaps.py",
+      "line": 921,
+      "column": 4,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_kernel_local_tape_held_by_device_values_lives_in_a_slot",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_SLOTTED_TAPE, \"slotted_tape\")((2,), (32,), (cp.asarray(x), work, out))"
     },
     {
       "file": "tests/test_metal_view_ctor_pointer.py",
@@ -4104,7 +4206,7 @@
     },
     {
       "file": "tests/test_mynn_sfclay_gsl_wrf39.py",
-      "line": 265,
+      "line": 268,
       "column": 13,
       "surface": "tests",
       "constructor": "cp.RawModule",
@@ -8418,7 +8520,7 @@
     },
     {
       "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
-      "line": 3154,
+      "line": 3156,
       "column": 15,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8872,7 +8974,7 @@
     },
     {
       "file": "woof/ad/regional/families/les/handlers.py",
-      "line": 223,
+      "line": 225,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8888,7 +8990,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 151,
+      "line": 148,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8904,7 +9006,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 634,
+      "line": 631,
       "column": 24,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -8928,7 +9030,7 @@
     },
     {
       "file": "woof/ad/regional/families/pbl_sfclay_noah/handlers.py",
-      "line": 797,
+      "line": 794,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -9092,7 +9194,7 @@
     },
     {
       "file": "woof/backend/__init__.py",
-      "line": 243,
+      "line": 247,
       "column": 17,
       "surface": "package",
       "constructor": "self.xp.RawModule",
@@ -9108,7 +9210,7 @@
     },
     {
       "file": "woof/backend/facade/__init__.py",
-      "line": 481,
+      "line": 538,
       "column": 25,
       "surface": "package",
       "constructor": "RawModule",
@@ -9171,8 +9273,24 @@
       "text": "module = RawModule(code=self._split_source(types, is_array),"
     },
     {
+      "file": "woof/backend/facade/_f64sum.py",
+      "line": 145,
+      "column": 8,
+      "surface": "package",
+      "constructor": "RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_kernels",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "m = RawModule(code=_SOURCE)"
+    },
+    {
       "file": "woof/backend/facade/_ops.py",
-      "line": 355,
+      "line": 361,
       "column": 38,
       "surface": "package",
       "constructor": "ElementwiseKernel",
@@ -9185,6 +9303,38 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "k = _SUBNORMAL_KERNELS[key] = ElementwiseKernel("
+    },
+    {
+      "file": "woof/backend/facade/_ops.py",
+      "line": 508,
+      "column": 32,
+      "surface": "package",
+      "constructor": "ElementwiseKernel",
+      "constructor_kind": "cupy.ElementwiseKernel",
+      "enclosing": "_f64_astype",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = _F64_KERNELS[key] = ElementwiseKernel(f\"{pair[0].name} a\", f\"{pair[1].name} out\", f\"out = {cast}\","
+    },
+    {
+      "file": "woof/backend/facade/_ops.py",
+      "line": 541,
+      "column": 32,
+      "surface": "package",
+      "constructor": "ElementwiseKernel",
+      "constructor_kind": "cupy.ElementwiseKernel",
+      "enclosing": "_f64_device",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = _F64_KERNELS[key] = ElementwiseKernel(ins, out, f\"out = {expr}\", f\"woof_f64_{np_name}\")"
     },
     {
       "file": "woof/backend/hostfacade/__init__.py",
@@ -10122,7 +10272,7 @@
     },
     {
       "file": "woof/core/health_ledger.py",
-      "line": 575,
+      "line": 577,
       "column": 38,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -10142,7 +10292,7 @@
     },
     {
       "file": "woof/core/health_ledger.py",
-      "line": 819,
+      "line": 821,
       "column": 28,
       "surface": "package",
       "constructor": "cp.RawKernel",
@@ -10162,7 +10312,7 @@
     },
     {
       "file": "woof/core/health_ledger.py",
-      "line": 969,
+      "line": 971,
       "column": 24,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -10616,7 +10766,7 @@
     },
     {
       "file": "woof/core/microphysics_aerosol.py",
-      "line": 1556,
+      "line": 1563,
       "column": 17,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -10652,7 +10802,7 @@
     },
     {
       "file": "woof/core/moist.py",
-      "line": 685,
+      "line": 688,
       "column": 33,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -10668,7 +10818,7 @@
     },
     {
       "file": "woof/core/moist.py",
-      "line": 788,
+      "line": 791,
       "column": 33,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -11000,7 +11150,7 @@
     },
     {
       "file": "woof/core/noahmp_runtime.py",
-      "line": 951,
+      "line": 958,
       "column": 42,
       "surface": "package",
       "constructor": "cp.ReductionKernel",
@@ -11020,7 +11170,7 @@
     },
     {
       "file": "woof/core/noahmp_runtime.py",
-      "line": 959,
+      "line": 966,
       "column": 35,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -11400,7 +11550,7 @@
     },
     {
       "file": "woof/core/rk3_graph.py",
-      "line": 440,
+      "line": 454,
       "column": 11,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -11416,7 +11566,7 @@
     },
     {
       "file": "woof/core/rk3_graph.py",
-      "line": 479,
+      "line": 493,
       "column": 11,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -11436,7 +11586,7 @@
     },
     {
       "file": "woof/core/rk3_graph.py",
-      "line": 681,
+      "line": 695,
       "column": 10,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -12449,6 +12599,28 @@
       ],
       "options_are_literal": true,
       "text": "return cp.RawKernel(_full_source(), name, options=(\"-std=c++17\",))"
+    },
+    {
+      "file": "woof/da/var/radiance_device.py",
+      "line": 124,
+      "column": 11,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\", \"--fmad=false\")",
+      "options": [
+        "--std=c++17",
+        "--fmad=false"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\"",
+        "\"--fmad=false\""
+      ],
+      "options_are_literal": true,
+      "text": "return cp.RawModule(code=_SOURCE, options=(\"--std=c++17\", \"--fmad=false\"))"
     },
     {
       "file": "woof/da/var/transforms.py",
@@ -14519,6 +14691,22 @@
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None,"
     },
     {
+      "file": "woof/hex/mpas_ocean/analysis_v842.py",
+      "line": 86,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_analysis_v842_{precision}.cu\")"
+    },
+    {
       "file": "woof/hex/mpas_ocean/btr_subcycle_v842.py",
       "line": 74,
       "column": 15,
@@ -14600,7 +14788,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/forward_v842.py",
-      "line": 94,
+      "line": 99,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14664,7 +14852,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/init_v842.py",
-      "line": 139,
+      "line": 198,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14695,8 +14883,24 @@
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_land_ice_v842_{precision}.cu\")"
     },
     {
+      "file": "woof/hex/mpas_ocean/mesh_init_v842.py",
+      "line": 96,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision, trig), options, None,"
+    },
+    {
       "file": "woof/hex/mpas_ocean/pgrad_hmix_v842.py",
-      "line": 151,
+      "line": 152,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14837,6 +15041,54 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_vmix_v842_{precision}.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean_e3sm/diagnostics.py",
+      "line": 110,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_diagnostics_e3sm.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean_e3sm/split_step.py",
+      "line": 121,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_split_step_e3sm.cu\")"
+    },
+    {
+      "file": "woof/hex/mpas_ocean_e3sm/tracer_advection.py",
+      "line": 40,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"ocn_tracer_advection_e3sm_r8.cu\")"
     },
     {
       "file": "woof/hex/mpas_seaice/column_bgc_v842.py",
@@ -15312,7 +15564,7 @@
     },
     {
       "file": "woof/hex/mpasphys/rrfs/driver_rrfs.py",
-      "line": 1213,
+      "line": 1221,
       "column": 35,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",

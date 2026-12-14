@@ -70,6 +70,11 @@ from .obs_and_b_gpu import (
     write_trajectory_endpoint_to_init_nc,
 )
 from .obs_norm import compute_obs_count_norm_factors, resolve_obs_norm_scales
+from woof_rda.device import is_metal, metal_used_mib, refuse_on_metal
+
+# Multi-card only: refused by name on Metal (woof_rda.device), which has one GPU and no CUDA IPC.
+_SHM_COMM_WHAT = "the /dev/shm pinned-DMA halo communicator ShmComm (distributed 4dvar, global 15 km 8-card driver)"
+_SHM_COMM_WHY = "it needs one CUDA card per rank, cudaHostRegister and CUDA stream memory operations"
 
 
 # =============================================================================
@@ -442,6 +447,7 @@ class ShmComm:
         register_cuda_pinned: bool = True,
         timeout_s: float = 300.0,
     ) -> None:
+        refuse_on_metal(_SHM_COMM_WHAT, _SHM_COMM_WHY)
         from woof.hex.partition_p2p_ipc_v841 import AtomicU64Ops
 
         self.shm_dir = Path(spec["shm_dir"])
@@ -841,6 +847,108 @@ class ShmComm:
             except Exception:
                 pass
         self._fds.clear()
+
+
+class LocalComm:
+    """One-rank stand-in for :class:`ShmComm`: the whole mesh on one device, in this process.
+
+    The collectives return what a one-rank ``ShmComm`` would (the FP64 sum over one rank is the value itself,
+    converted the same way); barrier and close are no-ops.  No /dev/shm, no cudaHostRegister and no CUDA stream
+    memory operations, so it runs on Metal as well as on one CUDA card.
+    """
+
+    rank = 0
+    n_ranks = 1
+    peers: Tuple[int, ...] = ()
+
+    def __init__(self) -> None:
+        self.barrier_count = 0
+        self.comm_wall_s = 0.0
+        self._closed = False
+
+    def barrier(self) -> None:
+        self.barrier_count += 1
+
+    def allreduce_sum_f64(self, val: Any) -> Any:
+        if isinstance(val, (int, float, np.floating, np.integer)):
+            return float(np.float64(float(val)))
+        is_cp = hasattr(val, "get") and callable(val.get)
+        acc = np.array(val.get() if is_cp else val, dtype=np.float64, copy=True)
+        return cp.asarray(acc) if is_cp else acc
+
+    def allreduce_sum_f32(self, arr: cp.ndarray) -> cp.ndarray:
+        np_in = np.ascontiguousarray(cp.asnumpy(arr), dtype=np.float32)
+        return cp.asarray(np_in.astype(np.float64).astype(np.float32))
+
+    def allgather_1d_f32(self, arr: cp.ndarray) -> np.ndarray:
+        return np.array(cp.asnumpy(arr).ravel(), dtype=np.float32, copy=True)
+
+    def broadcast_obj(self, obj: Any, *, src: int = 0) -> Any:
+        return obj
+
+    def gather_obj(self, obj: Any, *, dst: int = 0) -> Optional[List[Any]]:
+        return [obj]
+
+    def close(self) -> None:
+        self._closed = True
+
+
+class WholeMeshHaloExchanger:
+    """The halo exchanger for a whole global mesh on one rank: there are no halo cells, so the 1-ring cell
+    exchange and its transpose are the identity (every neighbour is owned)."""
+
+    def exchange_cell_1ring_nzc_fwd(self, arr_nzc: cp.ndarray) -> None:
+        return None
+
+    def exchange_cell_1ring_nzc_ad(self, garr_nzc: cp.ndarray) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class WholeMeshLayout:
+    """Identity partition layout of a whole mesh on one rank (owned == local, local id == global id)."""
+
+    n_cells: int
+    n_edges: int
+
+    @property
+    def n_owned_cells(self) -> int:
+        return self.n_cells
+
+    @property
+    def n_local_cells(self) -> int:
+        return self.n_cells
+
+    @property
+    def n_owned_edges(self) -> int:
+        return self.n_edges
+
+    @property
+    def n_local_edges(self) -> int:
+        return self.n_edges
+
+    @property
+    def cell_l2g(self) -> np.ndarray:
+        return np.arange(self.n_cells, dtype=np.int64)
+
+    @property
+    def edge_l2g(self) -> np.ndarray:
+        return np.arange(self.n_edges, dtype=np.int64)
+
+
+def whole_mesh_part_info(grid_nc: Path | str) -> Dict[str, Any]:
+    """The one-rank counterpart of :func:`partition_mpas_mesh_for_da`'s result (no halo tables, no peers)."""
+    with nc.Dataset(str(grid_nc), "r") as ds:
+        n_c = int(len(ds.dimensions["nCells"]))
+        n_e = int(len(ds.dimensions["nEdges"]))
+    return {
+        "n_global_cells": n_c,
+        "n_global_edges": n_e,
+        "layouts": [WholeMeshLayout(n_c, n_e)],
+        "tables": None,
+        "field_indices": None,
+        "peers_by_rank": [()],
+    }
 
 
 # =============================================================================
@@ -4386,8 +4494,18 @@ class NvidiaSmiMultiMonitor:
             "--query-gpu=index,memory.used",
             "--format=csv,noheader,nounits",
         ]
+        metal = is_metal()
         while not self._stop.is_set():
             try:
+                if metal:  # MLX's active memory in this process (woof_rda.device.metal_used_mib); no nvidia-smi
+                    mib = metal_used_mib()
+                    with self._lock:
+                        self.n_samples += 1
+                        for gid in self.gpu_ids:
+                            if mib > self.peak_mib_by_gpu[gid]:
+                                self.peak_mib_by_gpu[gid] = mib
+                    self._stop.wait(self.interval_s)
+                    continue
                 out = subprocess.check_output(cmd, text=True, timeout=2.0).strip()
                 with self._lock:
                     self.n_samples += 1
@@ -4969,8 +5087,25 @@ def run_distributed_phase_da(
     """Driver entry point (rank 0): partitions mesh, launches P GPU workers, monitors per-card VRAM, returns receipt."""
     gpu_list = [int(g) for g in gpu_ids]
     n_ranks = len(gpu_list)
+    refuse_on_metal("the distributed 4dvar analysis (run_distributed_phase_da)", _SHM_COMM_WHY)
     if n_ranks < 2:
         raise ValueError(f"run_distributed_phase_da requires >= 2 GPUs, got {gpu_list}")
+    from woof_rda import levels as rda_levels
+    from woof_rda.errors import RefusedInputError as _Refused
+
+    if rda_levels.mode(cfg.get("observations") or {}) != "indices":
+        # fork (plan item R3): the multi-card driver keeps upstream's level indices in its own WV and lightning terms
+        raise _Refused("observations.column_levels: pressure runs on one card (the multi-card 4dvar analysis keeps "
+                       "upstream's level indices)")
+
+    _o = cfg.get("observations") or {}
+    if bool(_o.get("include_raob", False)) or bool(_o.get("include_acars", False)):
+        # fork (full WIS2): the multi-card driver has no upper-air term but VAD
+        raise _Refused("observations.include_raob / include_acars (WIS2 soundings and aircraft) run on one card")
+    if "mtg" in "".join(str(v) for v in rda_levels.satellite_terms(_o).values()):
+        # fork (plan item R5): the multi-card driver loads GOES files only
+        raise _Refused("observations.mtg_li_lightning / mtg_fci_clear_wv run on one card (the multi-card 4dvar "
+                       "analysis reads GOES files only)")
 
     run_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()

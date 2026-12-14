@@ -1588,6 +1588,13 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     # nest coupling at run time; WRF has no key for it.
     "nest_accumulation_archive": (
         "woof/core/nest_accumulation.py, the nest accumulation archive"),
+    # The RADM2SORG so2so4 cloud threshold (0 = WRF's qc > 0): read by the
+    # chemistry column each step from the bound TOML; WRF has no key for it.
+    "so2so4_qc_threshold": "woof/core/chem_radm2.py, the so2so4 cloud test",
+    # The umbrella over the quirk corrections: resolved into the individual
+    # correction fields by RunConfig.__post_init__ from the bound TOML; the
+    # namelist pair spells no fork correction.
+    "woof_quirk_corrections": "woof/quirk_corrections.py, the corrections umbrella",
     # The Thompson fork table directory: read by the Thompson column at
     # load, never by preparation.
     "thompson_table_dir": "woof/core/thompson_column.py, the Thompson table loader",
@@ -1711,6 +1718,10 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     # applied to the emission frames at forecast time.
     "inventory_temporal_profiles": (
         "woof/core/chem_inventory.py, the inventory temporal profiles"),
+    # Not a WRF key: the fire diurnal profile (solar curve or geostationary
+    # FRP), applied by the fire process at forecast time.
+    "fire_diurnal_profile": (
+        "woof/core/chem_fire.py, the fire diurnal profile"),
     # The per-run smoke-off sentence (woof/smoke_execution.py): launch
     # metadata with no WRF spelling, read by the run's receipts.  A run
     # whose card could not hold the smoke envelope was refused at emission

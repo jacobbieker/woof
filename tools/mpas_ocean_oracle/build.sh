@@ -250,6 +250,13 @@ for precision in r4 r8; do
         done
         echo "end module ocn_timestep_cut"; } > ocn_timestep_cut.F
       "${fc[@]}" "${flags[@]}" -I.. ocn_timestep_cut.F
+      # the forward mode's mesh scaling: ocn_init_routines_compute_mesh_scaling cut verbatim
+      { cat "${script_dir}/init_routines_cut_head.F90"
+        awk '/^ *subroutine ocn_init_routines_compute_mesh_scaling\(/ {on=1} on {print}
+             on && /^ *end subroutine ocn_init_routines_compute_mesh_scaling[^a-zA-Z_0-9]/ {on=0}' \
+            "${ocean}/mpas_ocn_init_routines.F"
+        echo "end module ocn_init_routines_cut"; } > ocn_init_routines_cut.F
+      "${fc[@]}" "${flags[@]}" -I.. ocn_init_routines_cut.F
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_forward.F90" )
     # CVMix (RKIND 8 only), verbatim, with mpas_ocn_vmix_cvmix.F and the
     # vertical mixing recompiled against it in a directory of its own (its
@@ -285,8 +292,10 @@ for precision in r4 r8; do
     ( cd init
       init_dir="${source_root}/src/core_ocean/mode_init"
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
+      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/stubs_stream.F90"
       for unit in mpas_ocn_init_vertical_grids mpas_ocn_init_cell_markers mpas_ocn_init_baroclinic_channel \
-                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow; do
+                  mpas_ocn_init_lock_exchange mpas_ocn_init_overflow mpas_ocn_init_internal_waves \
+                  mpas_ocn_init_sea_mount mpas_ocn_init_soma mpas_ocn_init_ziso; do
           "${fc[@]}" "${flags[@]}" -I.. "${init_dir}/${unit}.F"
       done
       { cat "${script_dir}/init_routines_cut_head.F90"
@@ -360,6 +369,7 @@ for precision in r4 r8; do
         mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_forward_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o eos/oracle_stream.o \
+        eos/ocn_init_routines_cut.o \
         eos/mpas_ocn_time_integration_rk4.o eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
         eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
         eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
@@ -389,9 +399,10 @@ for precision in r4 r8; do
         "${fc[@]}" -o "${build_dir}/run_split_step_cvmix_${precision}" eos/run_split_step.o eos/oracle_stream.o \
             "${step_objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
         "${fc[@]}" -o "${build_dir}/run_forward_cvmix_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o \
+            eos/ocn_init_routines_cut.o \
             eos/oracle_stream.o "${step_objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     fi
-    "${fc[@]}" -o "${build_dir}/run_init_${precision}" init/run_init.o init/oracle_stream.o init/mpas_ocn_init_*.o \
+    "${fc[@]}" -o "${build_dir}/run_init_${precision}" init/run_init.o init/oracle_stream.o init/stubs_stream.o init/mpas_ocn_init_*.o \
         init/ocn_init_routines_cut.o mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_gm_${precision}" gm/run_gm.o gm/oracle_stream.o gm/mpas_ocn_gm.o \
