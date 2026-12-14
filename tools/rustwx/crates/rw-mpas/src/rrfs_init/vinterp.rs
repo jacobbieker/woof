@@ -236,3 +236,38 @@ impl AerosolWeights {
         self.0[0]+self.0[1]
     }
 }
+
+/// IN8 (correct mode only): the first guess's own surface level, placed at its own height (`base`: the source's
+/// ground plus 2 m for temperature and moisture, 10 m for wind), with every level at or below that height left
+/// out, as WRF's real.exe builds its column (use_surface = .true., use_levels_below_ground = .false.).  The fork
+/// (and MPAS-A v8.4.2) drops the surface level and keeps the isobaric levels below ground, values the parent
+/// model extrapolated under its terrain; over high ground in daytime that is a column several kelvin colder
+/// than the parent's own 2 m temperature (R6, Upington: 27.0 C at 9 m against IFS 33.5 and observed 36.3).
+///
+/// `coord`/`value` are a column already sorted by [`sorted_column`] with the surface level given
+/// [`SURFACE_SENTINEL`], so it is the last entry.  `None` (the caller keeps the fork's column) when it is not, or
+/// when the surface value is not a usable one (`usable` false: an absent moisture field is written as zero).
+pub fn surface_anchored(coord:&[f32],value:&[f32],base:f32,usable:impl Fn(f32)->bool)->Option<(Vec<f32>,Vec<f32>)> {
+    let n=coord.len();
+    if n<2 || coord[n-1]!=SURFACE_SENTINEL || !base.is_finite() || !usable(value[n-1]) {return None;}
+    let mut z=Vec::with_capacity(n);let mut v=Vec::with_capacity(n);
+    z.push(base);v.push(value[n-1]);
+    for k in 0..n-1 {if coord[k]>base {z.push(coord[k]);v.push(value[k]);}}
+    if z.len()<2 {return None;}
+    Some((z,v))
+}
+
+#[cfg(test)]
+mod in8_tests {
+    use super::*;
+    #[test]
+    fn in8_keeps_the_surface_level_and_drops_the_levels_below_ground() {
+        // 1000 and 925 hPa under 1000 m ground; the surface level last, as sorted_column leaves it.
+        let coord=[100.,750.,1500.,3100.,SURFACE_SENTINEL];let value=[300.,302.,299.,288.,306.];
+        let (z,v)=surface_anchored(&coord,&value,1002.,|x|x.is_finite()).unwrap();
+        assert_eq!(z,vec![1002.,1500.,3100.]);assert_eq!(v,vec![306.,299.,288.]);
+        // An absent surface value, or no sentinel, keeps the fork's column.
+        assert!(surface_anchored(&coord,&[0.,0.,0.,0.,0.],1002.,|x|x>0.).is_none());
+        assert!(surface_anchored(&coord[..4],&value[..4],1002.,|x|x.is_finite()).is_none());
+    }
+}

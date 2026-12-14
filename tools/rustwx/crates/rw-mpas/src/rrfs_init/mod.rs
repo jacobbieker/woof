@@ -324,7 +324,9 @@ pub struct InitConfig {
     /// that does not name it, so every replay of the fork stays word-exact)
     /// keeps the fork's arithmetic, defects included; `correct` applies the
     /// init findings: IN7, the RUC soil-moisture rescale reads the RUC column's
-    /// own water (see [`soil::init_soil_layers_properties`]).  The woof hex door
+    /// own water (see [`soil::init_soil_layers_properties`]); IN8, temperature,
+    /// moisture and wind are interpolated on the first guess's surface level and
+    /// the levels above the source's ground (see [`vinterp::surface_anchored`]).  The woof hex door
     /// always names it.
     #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
     pub physics_mode: crate::lbc::PhysicsMode,
@@ -796,7 +798,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
         virtual_factor: format!("{:?}", cfg.virtual_factor),
         deep_moisture_rule: format!("{:?}", cfg.deep_moisture),
         physics_mode: cfg.physics_mode.label().to_string(),
-        corrections: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["IN7".to_string()]} else {vec![]},
+        corrections: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["IN7".to_string(),"IN8".to_string()]} else {vec![]},
         deferrals: vec![
             "vertical fields are read from the capsule contract; the front-door receipt identifies \
              their native or rw_mpas_geometry producer".to_string(),
@@ -859,6 +861,9 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     // Vertical interpolation, cell by cell.
     let zgrid = &metrics.zgrid;
     let extrap_t = cfg.extrap_airtemp;
+    // IN8: correct mode interpolates temperature, moisture and wind on the first guess's surface level and the
+    // levels above the source's ground (vinterp::surface_anchored); exact keeps the fork's column.
+    let anchor = cfg.physics_mode == crate::lbc::PhysicsMode::Correct;
     type Column = (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, f32);
     // Fork cases.F:7180-7413: logging and pressure libm calls seed the next
     // temperature column's live strict weights. Preserve that driver order.
@@ -892,9 +897,11 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
                 || coord.iter().copied().fold(f32::INFINITY,f32::min)<0.1 {
                 *temperature_weights=vinterp::TemperatureWeights::from_log(coord[nfg-1]);
             }
+            let anchored = if anchor {vinterp::surface_anchored(&coord,&value,fg.soilz[c]+2.0,|x|x.is_finite() && x>0.0)} else {None};
+            let (tz, tv): (&[f32], &[f32]) = match &anchored {Some((z, v)) => (z, v), None => (&coord[..nfg - 1], &value[..nfg - 1])};
             for k in 0..nz {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
-                t[k] = temperature_weights.interpolate(target, &coord[..nfg - 1], &value[..nfg - 1], extrap_t)
+                t[k] = temperature_weights.interpolate(target, tz, tv, extrap_t)
                     .map_err(|_| {
                         MpasError::Refusal(format!(
                             "temperature extrapolation above the first-guess column top is not \
@@ -905,24 +912,28 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
             }
 
             prep(&mut coord, &mut value, &|k| fg.rh[c][k]);
+            let anchored = if anchor {vinterp::surface_anchored(&coord,&value,fg.soilz[c]+2.0,|x|x.is_finite() && x>0.0)} else {None};
+            let (rz, rv): (&[f32], &[f32]) = match &anchored {Some((z, v)) => (z, v), None => (&coord[..nfg - 1], &value[..nfg - 1])};
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
                 relhum[k] = vertical_interp(
                     target,
-                    &coord[..nfg - 1],
-                    &value[..nfg - 1],
+                    rz,
+                    rv,
                     Extrap::Constant,
                 )
                 .unwrap_or(value[0]);
             }
 
             prep(&mut coord, &mut value, &|k| fg.sh[c][k].max(0.0));
+            let anchored = if anchor {vinterp::surface_anchored(&coord,&value,fg.soilz[c]+2.0,|x|x.is_finite() && x>0.0)} else {None};
+            let (qz, qv): (&[f32], &[f32]) = match &anchored {Some((z, v)) => (z, v), None => (&coord[..nfg - 1], &value[..nfg - 1])};
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
                 spechum[k] = vertical_interp(
                     target,
-                    &coord[..nfg - 1],
-                    &value[..nfg - 1],
+                    qz,
+                    qv,
                     Extrap::Constant,
                 )
                 .unwrap_or(value[0]);
@@ -997,6 +1008,13 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
                 value[k] = dynamics::edge_normal_wind(angle, fg.u[e][k], fg.v[e][k]);
             }
             sorted_column(&mut coord, &mut value);
+            // IN8 at the edge: the surface level (10 m wind) at 10 m over the two cells' source ground.
+            let anchored = match (anchor, c1, c2) {
+                (true, Some(a), Some(b)) => vinterp::surface_anchored(&coord, &value,
+                    dynamics::edge_column_coordinate(fg.soilz[a], fg.soilz[b]) + 10.0, |x| x.is_finite()),
+                _ => None,
+            };
+            let (wz, wv): (&[f32], &[f32]) = match &anchored {Some((z, v)) => (z, v), None => (&coord[..nfg-1], &value[..nfg-1])};
             (0..nz)
                 .map(|k| {
                     let target = dynamics::edge_target_height(
@@ -1005,7 +1023,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
                         target(c2,k),
                         target(c2,k + 1),
                     );
-                    vertical_interp(target, &coord[..nfg-1], &value[..nfg-1], Extrap::Constant).expect("constant edge extrapolation is defined")
+                    vertical_interp(target, wz, wv, Extrap::Constant).expect("constant edge extrapolation is defined")
                 })
                 .collect()
         })

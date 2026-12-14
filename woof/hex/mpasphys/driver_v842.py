@@ -159,6 +159,15 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "the fork's RUC bucket (initialize_real.F:744-747) is the Noah bucket plus the eighth "
                         "layer's water alone, so every RUC layer starts drier than its source (about 0.72 of it "
                         "from IFS on the 9 Feb 2026 Northern Cape case: 0.133 became 0.084-0.098)"},
+    "IN8": {"slots": {}, "owners": {},
+            "hex_route": {"route": "init", "slot": "vertical_interpolation",
+                          "lives": "engine (rw_mpas_init_v831 case7 and case9 physics_mode)", "owner": _INIT_OWNER,
+                          "what": "temperature, moisture and wind interpolated on the first guess's surface level "
+                                  "and the levels above the source's ground, as real.exe does"},
+            "breakage": "the surface level is dropped and the isobaric levels the parent extrapolated under its "
+                        "terrain are kept, so over high ground in daytime the lowest model levels start several "
+                        "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
+                        "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.

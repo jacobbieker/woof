@@ -85,7 +85,7 @@ def test_case7_jobs_name_the_physics_mode_and_refuse_a_misspelt_one(tmp_path):
                   nfgsoillevels=4, artifact=tmp_path / "a", out=tmp_path / "o", levels_file=tmp_path / "Z",
                   aerosols=tmp_path / "q")
     assert cs.case7_jobs(_row(), physics_mode="exact", **kwargs)[1]["config"]["physics_mode"] == "exact"
-    assert cs.INIT_FINDINGS == ("IN7",)
+    assert cs.INIT_FINDINGS == ("IN7", "IN8") and cs.LBC_FINDINGS == ("IN8",)
     with pytest.raises(cs.RrfsInitError, match="physics-mode"):
         cs.case7_jobs(_row(), physics_mode="exactly", **kwargs)
 
@@ -117,6 +117,8 @@ def test_case9_jobs_make_the_carrier_from_the_init(tmp_path):
     # false) leaves the model zero rain, cloud and ice number, an echo ring on every edge (docs/rrfs-init.md).
     assert case9["absent_numbers"] == "from-mass"
     assert case9["tempo_rap"] is True
+    # The boundaries are built the way the init is (IN8 in correct mode, the default).
+    assert case9["physics_mode"] == "correct"
     assert (case9["start_time"], case9["stop_time"]) == ("2023-07-08_13:00:00", "2023-07-08_14:00:00")
 
 
