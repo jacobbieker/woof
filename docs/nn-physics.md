@@ -69,8 +69,11 @@ physical units, as arrays of the same kind as its input:
   refusals ([grad.md](grad.md#the-tensor-bridge)).
 - **Host: NumPy.** The reference runner for `mlp-npz`, used by the tests.
 
-`backend = "auto"` follows woof's own backend. A format that the chosen
-runtime cannot run is refused by name and is not converted.
+`backend = "auto"` follows woof's own backend. Under CUDA with PyTorch not
+installed (it is an optional extra), `auto` runs an `mlp-npz` artefact on
+CuPy instead, so the model stays on the card; the receipt names the runner
+taken. A format that the chosen runtime cannot run is refused by name and
+is not converted.
 
 ## Safety
 
@@ -158,7 +161,7 @@ unless the launch resumes (`--restart`, `--restart-from`).
 mode = "residual"       # or "replace"
 scheme = "pbl"          # pbl, radiation, cumulus or total
 model = "pbl-mlp"       # the artefact directory, relative to this file
-backend = "auto"        # MLX on Metal, PyTorch on CUDA; "torch", "mlx", "numpy"
+backend = "auto"        # MLX on Metal, PyTorch on CUDA (CuPy without torch); "torch", "mlx", "cupy", "numpy"
 out_of_range = "fallback"
 margin = 0.0
 fixer = "none"          # "moisture", "moisture+heat"
