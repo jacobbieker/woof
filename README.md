@@ -468,7 +468,6 @@ section is the overview; where something is partial, FORK.md says so.
   conda-forge's free-threaded CPython 3.14t; standard-CPython twins carry a
   `-gil` suffix.
 
-
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)
