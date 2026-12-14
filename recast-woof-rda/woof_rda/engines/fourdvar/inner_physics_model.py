@@ -1577,7 +1577,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         self._hbm_phys_rad = []
         self._hbm_ring_n = 0
         self._hbm_ring_gib = 0.0
-        if self._ad_engine is not None and hasattr(self._ad_engine, "set_excluded_bytes"):
+        if getattr(self, "tier1_measured", False) and self._ad_engine is not None \
+                and hasattr(self._ad_engine, "set_excluded_bytes"):
             self._ad_engine.set_excluded_bytes(0)
 
     def begin_reserve_measurement(self) -> None:
@@ -1633,7 +1634,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             self._hbm_phys_rad = []
         self._hbm_ring_n = n_slots
         self._hbm_ring_gib = float(tot_b) / (1024.0 ** 3)
-        if self._ad_engine is not None and hasattr(self._ad_engine, "set_excluded_bytes"):
+        if getattr(self, "tier1_measured", False) and self._ad_engine is not None \
+                and hasattr(self._ad_engine, "set_excluded_bytes"):
             self._ad_engine.set_excluded_bytes(int(tot_b), int(getattr(self, "_last_card_bytes", 0)))
 
     def _ensure_host_ring(self, n_slots: int) -> None:
@@ -1740,7 +1742,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         if save_checkpoints:
             if n_segs > 0 and self.use_pinned_snaps:
                 self._ensure_seg_pinned_ring(n_segs)
-            if self._hbm_ring_n > eff_hbm:
+            if getattr(self, "tier1_measured", False) and self._hbm_ring_n > eff_hbm:
                 # the measured plan shrank: give the card back before this pass needs it
                 self._release_hbm_ring()
             if eff_hbm > 0:

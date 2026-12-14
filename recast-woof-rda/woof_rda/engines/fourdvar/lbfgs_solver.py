@@ -200,7 +200,7 @@ def run_preconditioned_lbfgs_window(
 
     # Initial forward at v == 0 -> captures exact endpoint_bg for incremental write-back!
     clear_guard_applied = False
-    if int(segment_steps) > 0 and hasattr(model, "begin_reserve_measurement"):
+    if int(segment_steps) > 0 and getattr(model, "tier1_measured", False) and hasattr(model, "begin_reserve_measurement"):
         # fork: this solve's first gradient re-measures the adjoint's live set before Tier-1 is sized from it
         model.begin_reserve_measurement()
     J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=True, is_v0_bg=True)
