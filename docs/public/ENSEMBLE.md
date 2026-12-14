@@ -139,7 +139,14 @@ member_dx_factor = 2
   - Bilinear interpolation suits this direction. Every coarse cell is larger than a control cell, so the interpolation only up-samples and cannot alias. A conservative remap would put one coarse value into every control cell it covers, which adds blockiness and no information.
   - The interpolation is separable, because both grids share one projection plane with parallel axes; the session checks this. It runs as row and column gathers plus linear blends in the run's array module, so the planes stay on the GPU on CUDA and on Metal.
   - A missing value (NaN) spreads only to the control points it carries weight for.
-- `ensemble-run.json` records `coarse_members`: the factor, the control member, the coarse members, both grids (nx, ny, dx, time step), the regrid method and the regrid's geometry checks. The request receipt carries `member_dx_factor`.
+- GPU memory admission prices each coarse member from its own grid. The control is charged its full-resolution envelope once, on the first card that can hold it. Every coarse member is charged the coarse grid's forecast envelope, plus the session's product buffers, which include the control-grid spools the coarse members feed. So more members fit on each card. The measured per-card member cap (`max_ordinary_members_per_device`) is still sized from the largest member, the control, and still applies. Without the key, every member is priced as before.
+- `ensemble-run.json` records `coarse_members`, which includes:
+  - the factor, the control member and the coarse members;
+  - both grids (nx, ny, dx, time step);
+  - the regrid method and the regrid's geometry checks;
+  - `memory`: per card, the control and coarse-member reservations and how many members fit at control pricing and at coarse pricing.
+
+  The request receipt carries `member_dx_factor`.
 - Refused: a configuration with more than one `[[domain]]` (nest placement is tied to its parent grid), the `wofs` recipe, an ensemble with no recipe, NextGen products, native member packs and posted source executions. Coarse runs use ordinary member runs. The automatic first-member native route and the prepared component route are not used.
 
 Coarser members are less skilful at convective scales than the control. Probabilities mix two resolutions, so they need calibration before they are read as calibrated forecasts. Keep k small enough that the members stay convection-permitting (for 3 km, k = 2 gives 6 km members).

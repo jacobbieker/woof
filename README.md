@@ -3109,8 +3109,10 @@ Notes on the 1.1.7 sync:
   times k (same footprint, time step times k). Single-domain recipe
   ensembles only. Coarse members are diagnosed on their own grid. They are
   then interpolated bilinearly, on the GPU, onto the control grid for every
-  ensemble product and the member diagnostics. `ensemble-run.json` records
-  the factor, both grids and the regrid method
+  ensemble product and the member diagnostics. GPU memory admission prices
+  coarse members from their own grid, so more members fit on each card.
+  `ensemble-run.json` records the factor, both grids, the regrid method and
+  the memory pricing
   ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
 
 ### Licensing and opt-ins

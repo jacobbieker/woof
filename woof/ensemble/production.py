@@ -537,6 +537,7 @@ class PreparedEnsembleSession:
             for member, prepared in member_inputs_by_id.items():
                 member_archive.expect_member_forecast(member, prepared.experiment)
         cards, model, scope = self.cards, self.memory_model, self.device_scope
+        coarse_member_models = {}
         cp = self.array_module
         profiles, ordinary_admissions, ordinary_sampling = {}, {}, []
         fft_workspaces = {}
@@ -599,6 +600,13 @@ class PreparedEnsembleSession:
                             initial_wind=is_initial_perturbation(self.request.perturbation))
                         model[card.device_id] = priced
                         ordinary_admissions[card.device_id] = (external, margin)
+                        if coarse is not None:
+                            # Opt-in: coarse members are charged their own grid's envelope.
+                            from woof.ensemble.coarse_members import member_memory_model
+                            coarse_member_models[card.device_id] = member_memory_model(
+                                [value for (member, _), (value, _) in zip(variant_members, estimates)
+                                 if member != self.member_order[0]], external, margin,
+                                inventory_id=f"ordinary-ensemble-device-{card.device_id}-coarse-members")
         cards = tuple(cards)
         if (checkpoint_members and len(cards) > 1
                 and not callable(getattr(self.collector, "checkpoint_hold", None))):
@@ -709,8 +717,16 @@ class PreparedEnsembleSession:
                     if has_radar else
                     "ordinary runner preserves this configuration and each member clock"))
         adaptive_checkpoints = None
+        coarse_pricing = (coarse is not None and concurrent_ordinary and adaptive is None and not native
+                          and coarse_member_models and all(card.device_id in coarse_member_models for card in cards))
         if adaptive is None:
-            packing = pack_members(self.request.members, tuple(cards), model, **packing_options)
+            packing = pack_members(self.request.members, tuple(cards), model, **packing_options,
+                **({"trailing_member_model": {card.device_id: coarse_member_models[card.device_id]
+                                              for card in cards}} if coarse_pricing else {}))
+            if coarse is not None:
+                from woof.ensemble.coarse_members import memory_receipt
+                coarse["memory"] = memory_receipt(cards, model,
+                    coarse_member_models if coarse_pricing else None, packing)
         else:
             from woof.ensemble.packing import pack_member_waves
             packing, adaptive_checkpoints = pack_member_waves(adaptive.sizes, tuple(cards), model, **packing_options)

@@ -33,6 +33,7 @@ preparation or product changes.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 import math
 
@@ -216,5 +217,43 @@ def session_regrids(factor, member_order, member_inputs_by_id, *, array_module):
     return regrids, receipt
 
 
+def member_memory_model(estimates, external, allocator_margin, *, inventory_id):
+    """The ordinary one-member memory model of a coarse member.
+
+    ``estimates`` are the coarse members' preflight estimates. Their forecast
+    envelope replaces the control's; ``external`` (the collector's product
+    buffers, which include the control-grid spools the coarse members feed)
+    and ``allocator_margin`` are the session's, unchanged.
+    """
+    from woof.ensemble.admission import EnsembleMemoryModel, MemoryComponent, ordinary_memory_model_from_estimate
+    originals = [ordinary_memory_model_from_estimate(value, inventory_id=inventory_id) for value in estimates]
+    if not originals:
+        raise ValueError("member_dx_factor needs at least one coarse member to price")
+    forecast = originals[0].components
+    if len(originals) > 1:
+        forecast = (MemoryComponent("ordinary_variant_forecast_peak", "forecast",
+            fixed_bytes=max(value.required_bytes(1) for value in originals), basis="envelope",
+            evidence="maximum original full forecast envelope over every coarse member configuration"),)
+    return EnsembleMemoryModel(tuple(forecast) + tuple(external), allocator_margin, inventory_id)
+
+
+def memory_receipt(cards, model, member_models, packing):
+    """Per-card control and coarse-member reservations and the members that fit, before and after."""
+    rows = []
+    for card in cards:
+        control = (model[card.device_id] if isinstance(model, Mapping) else model).required_bytes(1)
+        member = control if member_models is None else member_models[card.device_id].required_bytes(1)
+        default_fit = card.available_bytes // max(1, control)
+        fit = default_fit if control > card.available_bytes else 1 + (card.available_bytes - control) // max(1, member)
+        rows.append({"device_id": card.device_id, "available_bytes": card.available_bytes,
+                     "control_member_required_bytes": control, "coarse_member_required_bytes": member,
+                     "members_that_fit_at_control_pricing": int(default_fit),
+                     "members_that_fit": int(fit if member_models is not None else default_fit)})
+    return {"coarse_members_priced_on_their_grid": member_models is not None,
+            "max_ordinary_members_per_device": getattr(packing, "max_ordinary_members_per_device", None),
+            "cards": rows}
+
+
 __all__ = ["CONTROL_POSITION", "CoarseMemberRegrid", "MAX_FACTOR", "REGRID_METHOD", "SCHEMA",
-           "coarse_configuration", "coarse_extent", "grid_receipt", "session_regrids", "validate"]
+           "coarse_configuration", "coarse_extent", "grid_receipt", "member_memory_model", "memory_receipt",
+           "session_regrids", "validate"]

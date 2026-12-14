@@ -169,7 +169,7 @@ def _models_for_cards(model, cards, name):
 
 
 def pack_members(requested_members, cards, model, *, batched=True, reason="", streamed_model=None,
-                 concurrent_ordinary=False, max_ordinary_members_per_device=None):
+                 concurrent_ordinary=False, max_ordinary_members_per_device=None, trailing_member_model=None):
     """Pack all members across physical cards, then sequential waves.
 
     ``batched=False`` keeps each member in the ordinary runner, including its
@@ -184,6 +184,13 @@ def pack_members(requested_members, cards, model, *, batched=True, reason="", st
     ``max_ordinary_members_per_device`` bounds only ordinary concurrency.
     The uncapped memory fit is recorded when that policy is active; smaller
     memory fits still win. An omitted policy retains existing packing.
+
+    ``trailing_member_model`` (ordinary concurrency only; one model or
+    ``{device_id: model}``) prices every member after the first, which
+    ``model`` still prices. ``[ensemble] member_dx_factor`` uses it so coarse
+    members are charged their own grid's envelope. The card that receives the
+    first member keeps that member's reservation in every wave. Omitted, every
+    member is priced by ``model`` exactly as before.
     """
     requested = _integer(requested_members, "requested_members", positive=True)
     if max_ordinary_members_per_device is not None:
@@ -200,17 +207,41 @@ def pack_members(requested_members, cards, model, *, batched=True, reason="", st
         raise ValueError("ordinary concurrency applies only to original member execution")
     streamed_models = ({card.device_id: None for card in cards} if streamed_model is None else
                        _models_for_cards(streamed_model, cards, "streamed_model")[0])
+    trailing_models = lead_device = None
+    if trailing_member_model is not None:
+        if not concurrent_ordinary:
+            raise ValueError("trailing_member_model applies only to ordinary concurrent members")
+        trailing_models = _models_for_cards(trailing_member_model, cards, "trailing_member_model")[0]
     capacities = tuple(
-        min(requested, card.available_bytes // max(1, models[card.device_id].required_bytes(1)))
+        min(requested, card.available_bytes // max(1, (models if trailing_models is None else
+                                                       trailing_models)[card.device_id].required_bytes(1)))
         if concurrent_ordinary else
         models[card.device_id].largest_that_fits(card.available_bytes, max_members=requested if batched else 1)
         for card in cards)
+    if trailing_models is not None:
+        def lead_capacity(card):
+            room = card.available_bytes - models[card.device_id].required_bytes(1)
+            if room < 0:
+                return 0
+            return min(requested, 1 + room // max(1, trailing_models[card.device_id].required_bytes(1)))
+        # The first card on which the first member is resident holds it.
+        lead_device = next((card.device_id for card in cards if lead_capacity(card)), None)
+        if lead_device is not None:
+            capacities = tuple(lead_capacity(card) if card.device_id == lead_device else capacity
+                               for card, capacity in zip(cards, capacities))
+        else:
+            # The first member fits no card resident: price every member as
+            # before, so its streamed admission is unchanged.
+            trailing_models = None
+            capacities = tuple(min(requested, card.available_bytes // max(1, models[card.device_id].required_bytes(1)))
+                               for card in cards)
     memory_capacities = capacities
     if max_ordinary_members_per_device is not None and not batched:
         capacities = tuple(min(capacity, max_ordinary_members_per_device) for capacity in capacities)
     # A resident-capable card gets the first members before a card that
     # needs tile fallback. Preserve the selected order within either group.
-    assignments = tuple(sorted(zip(cards, capacities), key=lambda row: row[1] == 0))
+    assignments = tuple(sorted(zip(cards, capacities), key=lambda row: (row[1] == 0, row[0].device_id != lead_device)
+                               if trailing_models is not None else row[1] == 0))
     batches = []
     next_member = wave = 0
     while next_member < requested:
@@ -226,6 +257,10 @@ def pack_members(requested_members, cards, model, *, batched=True, reason="", st
                 # entire one-member inventory, including fixed workspaces,
                 # once for each live member rather than assuming pack banks.
                 need = card_model.required_bytes(1) * count if concurrent_ordinary else card_model.required_bytes(count)
+                if trailing_models is not None:
+                    trailing = trailing_models[card.device_id].required_bytes(1)
+                    need = (card_model.required_bytes(1) + trailing * (count - 1) if next_member == 0
+                            else trailing * count)
                 explanation = reason
             else:
                 count, mode = 1, "ordinary_streamed_member"

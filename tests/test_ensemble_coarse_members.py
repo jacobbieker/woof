@@ -133,3 +133,70 @@ def test_session_regrids_share_one_coarse_grid_and_name_it_in_the_receipt():
 def test_collector_default_has_no_member_regrid():
     from woof.ensemble.batch_product_output import HeadlineDiagnosticCollector
     assert "member_regrids = {}" in __import__("inspect").getsource(HeadlineDiagnosticCollector.__init__)
+
+
+def _model(bytes_, name="forecast"):
+    from woof.ensemble.admission import EnsembleMemoryModel, MemoryComponent
+    return EnsembleMemoryModel((MemoryComponent(name, "state", fixed_bytes=bytes_, basis="envelope",
+                                                evidence="symbolic one-member envelope"),))
+
+
+def test_packing_without_a_trailing_model_is_unchanged_and_coarse_members_fit_more():
+    from woof.ensemble.packing import CardBudget, pack_members
+    card = CardBudget(0, 100)
+    default = pack_members(12, (card,), _model(25), batched=False, concurrent_ordinary=True)
+    assert default == pack_members(12, (card,), _model(25), batched=False, concurrent_ordinary=True,
+                                   trailing_member_model=None)
+    assert default.capacities == (4,) and [batch.members for batch in default.batches] == [4, 4, 4]
+    coarse = pack_members(12, (card,), _model(25), batched=False, concurrent_ordinary=True,
+                          trailing_member_model=_model(10))
+    # The control's 25 plus seven coarse members at 10.
+    assert coarse.capacities == (8,)
+    assert [batch.members for batch in coarse.batches] == [8, 4]
+    assert coarse.batches[0].required_bytes == 25 + 7 * 10 and coarse.batches[1].required_bytes == 40
+    assert all(batch.required_bytes <= batch.available_bytes for batch in coarse.batches)
+    assert [member for batch in coarse.batches for member in batch.member_indices] == list(range(12))
+
+
+def test_trailing_pricing_keeps_the_control_on_the_first_resident_card_and_falls_back_when_it_does_not_fit():
+    from woof.ensemble.packing import CardBudget, pack_members
+    cards = (CardBudget(0, 15), CardBudget(1, 100))
+    plan = pack_members(8, cards, _model(25), batched=False, concurrent_ordinary=True,
+                        trailing_member_model=_model(10))
+    # Card 0 fits a coarse member but not the control, so the control and
+    # coarse members go to card 1 first.
+    assert plan.batches[0].member_indices[0] == 0
+    assert all(batch.required_bytes <= batch.available_bytes for batch in plan.batches)
+    tight = pack_members(3, (CardBudget(0, 20),), _model(25), batched=False, concurrent_ordinary=True,
+                         trailing_member_model=_model(10))
+    assert tight == pack_members(3, (CardBudget(0, 20),), _model(25), batched=False, concurrent_ordinary=True)
+    with pytest.raises(ValueError, match="ordinary concurrent"):
+        pack_members(3, (CardBudget(0, 100),), _model(25), batched=False, trailing_member_model=_model(10))
+
+
+def test_coarse_member_memory_model_swaps_only_the_forecast_envelope():
+    from woof.ensemble.admission import AllocatorMargin, MemoryComponent
+    external = (MemoryComponent("spool", "products", fixed_bytes=7, basis="envelope", evidence="control-grid spool"),)
+    margin = AllocatorMargin(1, 10, categories=("products",), evidence="symbolic")
+    estimate = SimpleNamespace()
+    import woof.ensemble.admission as admission
+    original = admission.ordinary_memory_model_from_estimate
+    admission.ordinary_memory_model_from_estimate = lambda value, *, inventory_id: _model(value.bytes)
+    try:
+        single = coarse_members.member_memory_model([SimpleNamespace(bytes=40)], external, margin, inventory_id="c")
+        double = coarse_members.member_memory_model([SimpleNamespace(bytes=40), SimpleNamespace(bytes=55)],
+                                                    external, margin, inventory_id="c")
+    finally:
+        admission.ordinary_memory_model_from_estimate = original
+    assert single.required_bytes(1) == 40 + 7 + 1
+    assert double.required_bytes(1) == 55 + 7 + 1
+    assert [component.name for component in single.components] == ["forecast", "spool"]
+    with pytest.raises(ValueError, match="at least one coarse member"):
+        coarse_members.member_memory_model([], external, margin, inventory_id="c")
+    del estimate
+    from woof.ensemble.packing import CardBudget
+    receipt = coarse_members.memory_receipt((CardBudget(0, 100),), {0: _model(25)}, {0: _model(10)},
+                                           SimpleNamespace(max_ordinary_members_per_device=8))
+    assert receipt["cards"][0]["members_that_fit_at_control_pricing"] == 4
+    assert receipt["cards"][0]["members_that_fit"] == 8
+    assert receipt["max_ordinary_members_per_device"] == 8
