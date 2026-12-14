@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The on-disk Metal translation cache (`~/.cache/woof/metal-translations`) keys on the inline-policy overrides
+  `WOOF_INLINE_POLICY`, `WOOF_KEEP_CALL` and `WOOF_INLINE_NOINLINE` when one is set, and so does the loader's
+  in-process cache. A run with one set used to read the translation a default run had stored (or the reverse),
+  so it built MSL under a policy it had not asked for. With none set the key is unchanged: existing caches stay
+  valid and default words do not move. The numerics mode (`f64` soft/df64, subnormals, contraction) and the
+  per-unit policy tables were already part of the key.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
   `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
   builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and

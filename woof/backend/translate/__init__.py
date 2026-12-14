@@ -6283,19 +6283,47 @@ def _translation_dir() -> Path | None:
     return (base / "woof" / "metal-translations").expanduser()
 
 
+#: environment variables the rewriter reads that change a unit's MSL (the
+#: inline policy; INLINE_POLICY_BY_UNIT and kin are translator source, so
+#: :func:`translator_digest` already covers them).  A translation made under
+#: one of them set is cached under its own key, not the default's.
+INLINE_ENV = ("WOOF_INLINE_POLICY", "WOOF_KEEP_CALL", "WOOF_INLINE_NOINLINE")
+
+
+def inline_overrides() -> tuple[tuple[str, str], ...]:
+    """The :data:`INLINE_ENV` overrides in effect, as sorted ``(name, value)`` pairs, in the form the
+    rewriter reads them: ``WOOF_KEEP_CALL`` as its sorted set of names, ``WOOF_INLINE_NOINLINE`` only
+    when ``0`` or ``1`` (any other value is ignored there, so here too).  Empty when none is."""
+    out = []
+    policy = os.environ.get("WOOF_INLINE_POLICY", "")
+    if policy:
+        out.append(("WOOF_INLINE_POLICY", policy))
+    keep = sorted({n for n in os.environ.get("WOOF_KEEP_CALL", "").split(",") if n})
+    if keep:
+        out.append(("WOOF_KEEP_CALL", ",".join(keep)))
+    forced = os.environ.get("WOOF_INLINE_NOINLINE", "")
+    if forced in ("0", "1"):
+        out.append(("WOOF_INLINE_NOINLINE", forced))
+    return tuple(sorted(out))
+
+
 def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):
     """``(cached unit or None, store)``: translations persist across processes
     under :func:`_translation_dir`, keyed by the PREPROCESSED text (so an
     edited header is a new key), the unit's name and flags (``f64`` among them), the integer
-    macros the source and options define, and :func:`translator_digest`.
+    macros the source and options define, :func:`translator_digest`, and the
+    inline-policy overrides (:data:`INLINE_ENV`) when one is set: with none
+    set the key is the one it always was.
     Parsing and rewriting a large unit costs seconds; a hit costs a read."""
     directory = _translation_dir()
     if directory is None:
         return None, lambda result: None
+    overrides = inline_overrides()
     key = hashlib.sha256("\0".join((
         translator_digest(), unit, str(bool(contract)), str(bool(retain_subnormals)), f64,
         repr(sorted(_integer_macros(source, defines).items())), text,
-        *([repr(tuple(name_expressions))] if name_expressions else []))).encode()).hexdigest()
+        *([repr(tuple(name_expressions))] if name_expressions else []),
+        *([repr(overrides)] if overrides else []))).encode()).hexdigest()
     path = directory / f"{key}.pickle"
     try:
         with open(path, "rb") as f:
