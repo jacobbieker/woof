@@ -1112,6 +1112,8 @@ class PreparedEnsembleSession:
                             root=out, manifest_lock=manifest_lock)
                     if branch is not None and member == branch.control:
                         member_progress = branch.control_progress(member_progress)
+                    elif branch is not None:
+                        member_progress = branch.branched_progress(member_progress)
                     options[progress_key] = member_progress
                     member_out = out / "members" / f"member-{member:04d}"
                     if resume.get("status") == "checkpoint":

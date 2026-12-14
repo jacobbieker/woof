@@ -262,3 +262,20 @@ def test_generation_suffixed_checkpoint_sets_are_recognised_at_h(tmp_path):
     assert plan.ready.is_set() and plan.failure is None
     assert plan.wait_parent().read_bytes() == b"control at h"
     assert [row["path"] for row in plan.parent["files"]] == [suffixed]
+
+
+def test_branch_progress_hides_the_restored_parent_but_not_its_own_checkpoints(tmp_path):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    seen = []
+    class Host:
+        hosts_forecast = True
+        def __call__(self, **event):
+            seen.append(event.get("last_checkpoint"))
+    progress = plan.branched_progress(Host())
+    assert progress.hosts_forecast is True
+    parent = tmp_path / "branch-parent" / "gpuwmrst_d01_2024-01-01_00_00_30.npz"
+    own = tmp_path / "members" / "member-0001" / "gpuwmrst_d01_2024-01-01_00_01_00.npz"
+    progress(model_elapsed_seconds=30, last_checkpoint=parent)
+    progress(model_elapsed_seconds=60, last_checkpoint=own)
+    assert seen == [None, own]

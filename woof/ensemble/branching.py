@@ -133,16 +133,12 @@ class BranchPlan:
     # -- control side -----------------------------------------------------
     def control_progress(self, callback):
         """Wrap the control's progress: keep its checkpoint at h for the branches."""
-        def observe(**event):
+        def observe(event):
             checkpoint = event.get("last_checkpoint")
             if checkpoint is not None and not self.ready.is_set():
                 self._maybe_keep(Path(checkpoint))
-            return None if callback is None else callback(**event)
-        if callback is not None:
-            for name in ("hosts_forecast",):
-                if hasattr(callback, name):
-                    setattr(observe, name, getattr(callback, name))
-        return observe
+            return event
+        return _Progress(callback, observe)
 
     def _maybe_keep(self, checkpoint):
         instant = self.at_branch(checkpoint.name)
@@ -181,6 +177,24 @@ class BranchPlan:
         self.ready.set()
 
     # -- branched side ----------------------------------------------------
+    def branched_progress(self, callback):
+        """Hide the restored parent from a branch's checkpoint bookkeeping.
+
+        After restore the runner reports the parent it restored as its last
+        checkpoint. That set is the control's, under ``branch-parent/``, not
+        this member's own, so the restart roster must not bind it to the
+        branch ("checkpoint is outside every original ensemble member
+        directory", first Metal run). The member's own checkpoints after h
+        pass through unchanged.
+        """
+        parent = self.root.resolve()
+        def observe(event):
+            checkpoint = event.get("last_checkpoint")
+            if checkpoint is not None and Path(checkpoint).resolve().parent == parent:
+                return dict(event, last_checkpoint=None)
+            return event
+        return _Progress(callback, observe)
+
     def wait_parent(self, control=None, poll=1.0):
         while not self.ready.wait(poll):
             if control is not None:
@@ -260,3 +274,19 @@ class BranchPlan:
                 "statistics_before_branch": {"policy": "suppressed", "reason": SUPPRESSED_REASON,
                     "frames": list(getattr(self, "suppressed", ()))},
                 "cost_model": "C + (N-1) C (T-h)/T against N C for the full ensemble"}
+
+
+class _Progress:
+    """A progress callback seen through ``observe``; every other attribute is the wrapped one's."""
+
+    def __init__(self, callback, observe):
+        self.callback, self._observe = callback, observe
+
+    def __call__(self, **event):
+        event = self._observe(event)
+        return None if self.callback is None else self.callback(**event)
+
+    def __getattr__(self, name):
+        if self.__dict__.get("callback") is None:
+            raise AttributeError(name)
+        return getattr(self.callback, name)
