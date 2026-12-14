@@ -2765,6 +2765,16 @@ range. Training on the lowest 44 levels (P2.7) cuts the fallback to
 range), but T2 is then no better than the physics run (+0.04 K, CI
 spanning zero): no evidence of skill. Results and per-step costs are in
 [docs/nn-physics.md](../nn-physics.md).
+`mode = "substitute"` (opt-in, `scheme = "radiation"`) is the one mode
+that saves time: the model stands in for the radiation CALL itself, so
+the scheme does not run. It covers the WRF route's LW+SW call and the
+hex MPAS suite's `rrtmg_sw`/`rrtmg_lw` slots, with one column vocabulary
+and an artefact pair (`model_sw`, `model_lw`) for both. The scheme runs
+only on a call with out-of-range columns. Refused in exact mode and under
+`GPUWM_WRF_EXACT=1`. The receipt names both artefacts, the call and
+fallback counts, and the outputs the model does not produce. No trained
+radiation artefact ships yet, and RRFS-suite radiation is not covered
+([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)
 
