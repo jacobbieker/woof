@@ -3504,7 +3504,19 @@ class PhysicsDriver:
         # A split run's rank computes its owned columns and takes the halo
         # from its neighbours (woof.core.radiation_columns); else as called.
         from woof.core.sparse_radiation import get_controller, sparse_radiation_enabled
-        if sparse_radiation_enabled() and hasattr(self.radiation_callable, "computing_columns"):
+        from woof.core import emulator_seam
+        stand_in = emulator_seam.get("wrf.radiation")
+        if stand_in is not None:
+            # --nn mode = "substitute" (woof.nn.substitute): the column model stands in for this call; the
+            # scheme runs only when the stand-in's fallback asks for it.  Empty on every default run.
+            from woof.core.radiation_columns import call_radiation
+
+            def real():
+                return call_radiation(self.radiation_callable, atmosphere=atmosphere,
+                                      fields=radiation_fields, state=radiation_state, cfg=cfg)
+            result = stand_in(real=real, atmosphere=atmosphere, fields=radiation_fields, state=radiation_state,
+                              cfg=cfg, geometry=self.radiation_callable)
+        elif sparse_radiation_enabled() and hasattr(self.radiation_callable, "computing_columns"):
             ctl = get_controller(self)
             result = ctl.invoke(
                 self.radiation_callable,

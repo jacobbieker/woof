@@ -653,6 +653,72 @@ Here `rows()` returns `PhysicsBackendRow` entries under new names (rows
 are never rebound), and the row's adapter module publishes
 `build_column_backend(row, **kw)`.
 
+## Standing in for a scheme: `mode = "substitute"` (both routes)
+
+`residual` and `replace` act on the tendencies a step holds after the schemes have run. The scheme's cost is
+paid either way. `substitute` sits at the scheme's call site instead (`woof.core.emulator_seam`), so on a
+substituted call the scheme does not run. This is the mode that saves wall time. The only scheme so far is
+radiation:
+
+```toml
+[nn]
+mode = "substitute"
+scheme = "radiation"
+model_sw = "rrtmg-sw-l49"      # shortwave artefact
+model_lw = "rrtmg-lw-l49"      # longwave artefact (the WRF route needs both)
+backend = "auto"
+out_of_range = "fallback"      # run the scheme on a call with any out-of-range column
+```
+
+The call sites are listed below. Radiation cadence is unchanged: `radt`, or `config_radtsw_interval` and
+`config_radtlw_interval`.
+
+| route | call site | artefacts |
+|---|---|---|
+| WRF | `PhysicsDriver._run_radiation` (one LW+SW call, returns a `RadiationResult`) | `model_sw` and `model_lw` |
+| hex (MPAS suite) | `rrtmg_sw_v842.shortwave_slot`, `rrtmg_lw_v842.radiation_lw_slot` (engine call only; the slot's pool reads and writes are unchanged) | either or both |
+
+Both routes hand the model the same columns: `[feature, column]`, levels bottom-up, on the run's own model
+layers. An artefact is trained for one layer count. The vocabulary is `woof.nn.substitute.VOCABULARY`:
+
+- 3-D fields: `p` (Pa), `t` (K), `dz` (m), `qv`, `qc`, `qi`, `qs` (kg kg-1), `cldfra`;
+- 2-D fields: `tsk` (K), `albedo`, `emiss`, `xland`, `coszen`.
+
+Outputs:
+
+- SW: `rthratensw` (K s-1) and the fluxes `swdnb`, `swupb`, `swdnt`, `swupt` (W m-2). Optional: the
+  clear-sky fluxes, `swddir` and `swddif`.
+- LW: `rthratenlw` and `lwdnb`, `lwupb`, `lwupt`, plus optional clear-sky fluxes.
+
+Some quantities come from the stand-in or the model's own outputs, not from the network:
+
+- `coszen` is the interval-midpoint zenith cosine, computed the way each route's scheme computes it;
+- GSW is `swdnb - swupb`, and OLR is `lwupt`;
+- shortwave outputs are zero where the sun is down.
+
+On hex, slot outputs the artefact does not provide (clear-sky fluxes, the direct/diffuse split) are written
+as zero and listed under `not_emulated` in the receipt. On the WRF route they stay unset, which the radiation
+driver handles as for any scheme that does not compute them. The WRF route refuses configurations that need
+declared boundary fluxes or `rrtmg_spectral_output`.
+
+The following are refused:
+
+- exact mode (`GPUWM_WRF_EXACT=1`; hex `--physics-mode exact`);
+- artefact fields outside the vocabulary, or a layer count other than the run's;
+- the WRF route without both artefacts;
+- sparse radiation;
+- SPPT/SKEBS on the WRF route;
+- radiation slots other than the MPAS-suite RRTMG ones. RRFS suites are not covered yet.
+
+The receipt (`nn_column_seat`) records:
+
+- both artefacts' names and SHA-256;
+- the seats;
+- per side: the calls, the scheme calls a fallback made, and the out-of-range counts;
+- `not_emulated`.
+
+The checkpoint and the hex carrier bind the same identity.
+
 ## A differentiable scheme through the seat
 
 `woof.grad.kessler.KesslerSeatModel` is Kessler warm-rain microphysics as

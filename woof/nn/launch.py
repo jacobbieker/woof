@@ -329,9 +329,21 @@ def registry_rows() -> dict:
                             "Icechunk; the forecast is byte-identical to the same run without --nn",
                 "restart": "binds nothing; a resumed run trims and appends to its own record"},
         **{mode: {**common, "wrf_identical": False, "note": NOT_WRF_IDENTICAL,
-                  "behavior": ("adds the model's rate to the scheme's" if mode == "residual"
-                               else "uses the model's rate in place of the scheme's (the scheme still "
-                                    "runs: fallback columns and the fixer's budget)"),
+                  "behavior": {"residual": "adds the model's rate to the scheme's",
+                               "replace": "uses the model's rate in place of the scheme's (the scheme still "
+                                          "runs: fallback columns and the fixer's budget)",
+                               "substitute": "stands in for the scheme's CALL, which does not run (the "
+                                             "speedup); radiation only, at the scheme's own cadence; the "
+                                             "scheme runs only on a call with out-of-range columns "
+                                             "(out_of_range = \"fallback\")"}[mode],
+                  **({"schemes": list(SUBSTITUTE_SCHEMES),
+                      "seats": {"wrf": "PhysicsDriver._run_radiation (one LW+SW call; model_sw and model_lw)",
+                                "hex": "MPAS-suite rrtmg_sw / rrtmg_lw slots (either or both)"},
+                      "hex": {**common["hex"], "consumer": "woof.nn.substitute.RadiationSubstitute",
+                              "schemes": list(SUBSTITUTE_SCHEMES),
+                              "seat": "the rrtmg_sw_v842 / rrtmg_lw_v842 engine calls",
+                              "outputs": "heating rates and surface/TOA fluxes"},
+                      "consumer": "woof.nn.substitute.RadiationSubstitute"} if mode == "substitute" else {}),
                   "backends": ["torch (CUDA)", "mlx (Metal)", "numpy"],
                   "safety": {"out_of_range": list(OUT_OF_RANGE), "fixer": list(FIXERS),
                              "limit_outputs": True, "positivity": True},

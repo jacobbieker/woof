@@ -643,6 +643,14 @@ def attach(coupling, *, config, mesh, n_cells: int, vertical, dt: float, executi
         settings = read_settings(path)
     refuse_unsupported(execution=execution, moving=moving, physics_map=physics_map)
     session = coupling.session
+    if settings.mode == "substitute":
+        # The model stands in for the radiation slots' engine calls (woof.nn.substitute).
+        from woof.nn.substitute import attach_hex
+        seat = attach_hex(coupling, config=config, settings=settings,
+                          n_levels=int(coupling.dycore.atmosphere.state.rho.shape[0]))
+        if resumed:
+            check_carried(seat.identity(), carried)
+        return seat
     bdy = mesh.arrays.get("bdyMaskCell") if hasattr(mesh, "arrays") else None
     if bdy is not None and not np.any(np.asarray(bdy)[:int(n_cells)] > 0):
         bdy = None
