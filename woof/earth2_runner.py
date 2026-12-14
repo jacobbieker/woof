@@ -1074,8 +1074,10 @@ def forced_rollout(request, model, source, io, perturbation, output_coords, seed
     (one WorkItem each). Each runner takes the member's table seed as its base
     seed under one fixed member ID, so a stochastic model's noise
     (``member_seed(table seed, init, 0)``) depends on that seed alone and a
-    member replayed by itself draws the same noise. The woof perturbation
-    seeds from the same table seed through the member's ensemble label.
+    member replayed by itself draws the same noise. Rows without table seeds
+    use Earth2Studio's ``member_seed(row seed, init, member)``. The woof
+    perturbation seeds from the same table seed through the member's
+    ensemble label.
     """
     import numpy as np
     import torch
@@ -1095,10 +1097,14 @@ def forced_rollout(request, model, source, io, perturbation, output_coords, seed
 
     init = np.datetime64(request["init"], "s")
     seeds = request.get("seeds")
+    members = [int(member) for member in request["members"]]
     added = False
-    for index, _ in enumerate(request["members"]):
-        # Without table seeds, Earth2Studio's own member_seed(seed, init, index).
-        base, member_id = (int(seeds[index]), 0) if seeds else (int(seed), index)
+    for index, member in enumerate(members):
+        # Without table seeds, Earth2Studio's own member_seed(row seed, init,
+        # member): the request seed is the row seed plus the first member, so
+        # a member replayed alone draws what it drew in the full ensemble.
+        base, member_id = ((int(seeds[index]), 0) if seeds else
+                           (int(seed) - members[0], member))
         runner = PrognosticRunner(model, source=source, seed=base,
                                   perturbation=MemberPerturbation(index))
         runner.to(torch.device("cuda"))

@@ -25,6 +25,9 @@ releases and is kept as upstream wrote it.
       releases' TC trackers pass;
     - `dlesym` is refused by name, since 1.0 removed `DLESyMLatLon`.
   - Fetch caches recorded under 0.19.0 are no longer reused.
+  - Forced rows run each member under its own seed (table seed, or the row seed and member label), so a
+    member rerun alone replays its ensemble run. Batched FCN3 members still share their noise evolution after
+    the first step, as under 0.19.0, where they already differed from the first step; batching stays the default.
   - The runners set `EARTH2STUDIO_DISABLE_RMM=1` unless it is already set. 1.x installs the RMM allocator on import,
     which breaks the peak-memory figure in the run receipt.
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,

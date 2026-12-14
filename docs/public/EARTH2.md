@@ -7,6 +7,11 @@ environment, set `WOOF_EARTH2_PYTHON` to that environment's Python executable.
 
 FCN3 inference needs 17 GiB of free GPU memory, a 24 GB card or larger (measured peak 16,552 MiB; smaller cards refuse before any download).
 
+FCN3 members run batched by default. Each member's starting noise comes from its own seed, but later steps
+evolve all of a batch's noise from one generator. A member rerun alone therefore matches its batched run
+through the first step (+6 h) and then drifts by about the member spread. Under 0.19.0 it drifted from the
+first step. To replay a member exactly, rerun it with the same members in the same batch.
+
 Wind Gust AFNO is refused because its published weights use the NVIDIA Community Model License.
 
 Run a short AI-driven WOOF-ArWen regional forecast on a 16 GB card:
