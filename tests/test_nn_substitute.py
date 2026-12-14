@@ -262,6 +262,32 @@ def test_wrf_needs_both_artefacts(tmp_path):
         seat.attach_wrf(SimpleNamespace(p=np.zeros((NZ, NY, NX))), SimpleNamespace())
 
 
+def test_wrf_attach_refuses_products_the_stand_in_does_not_make(tmp_path, monkeypatch):
+    import woof.config
+    import woof.core.physics_inventory as inventory
+    import woof.core.sparse_radiation as sparse
+
+    monkeypatch.setattr(woof.config, "radiation_enabled", lambda cfg: True)
+    monkeypatch.setattr(inventory, "radiation_spectral_fields", lambda cfg: ())
+    monkeypatch.setattr(inventory, "radiation_boundary_flux_names", lambda cfg: ())
+    monkeypatch.setattr(sparse, "sparse_radiation_enabled", lambda: False)
+    sw, lw = _pair(tmp_path)
+    class Driver:   # the seat's owner is held by weak reference
+        pass
+
+    driver = Driver()
+    state = SimpleNamespace(p=np.zeros((NZ, NY, NX), np.float32), physics=driver)
+    cfg = SimpleNamespace(ra_sw_physics=4, ra_lw_physics=4, swint_opt=1, icloud=3)
+    with pytest.raises(launch.NNConfigError, match="swint_opt = 1"):
+        substitute.RadiationSubstitute(_settings(sw, lw), "wrf").attach_wrf(state, cfg)
+    assert emulator_seam.installed() == ()
+    cfg.swint_opt = 0
+    seat = substitute.RadiationSubstitute(_settings(sw, lw), "wrf")
+    seat.attach_wrf(state, cfg)
+    assert emulator_seam.installed() == ("wrf.radiation",)
+    seat.close()
+
+
 # ------------------------------------------------------------------ hex route
 
 def test_hex_stand_ins_fill_every_slot_output(tmp_path):
@@ -284,6 +310,9 @@ def test_hex_stand_ins_fill_every_slot_output(tmp_path):
     assert day.any() and (~day).any()
     np.testing.assert_array_equal(out["swdnb"], np.where(day, 1.0, 0.0))
     np.testing.assert_array_equal(out["swdnbc"], np.zeros(N))   # not emulated: zero
+    with pytest.raises(launch.NNConfigError, match="aerosol-aware"):
+        seat.hex_sw(fields=fields, surface=surface, lat_cell=lat, lon_cell=lon, options=options,
+                    real=lambda: pytest.fail("the scheme ran"), aerosols={"nwfa": cols["qc"]})
     state = dict(fields, tsk=cols["tsk"], emiss=cols["emiss"], xland=cols["xland"],
                  re_cloud=cols["qc"], re_ice=cols["qi"], re_snow=cols["qs"])
     out = seat.hex_lw(state=state, real=lambda: pytest.fail("the scheme ran"))
@@ -320,6 +349,15 @@ def test_hex_attach_refuses_exact_mode_and_other_slots(tmp_path):
     with pytest.raises(launch.NNConfigError, match="spectral"):
         substitute.RadiationSubstitute(_settings(sw, lw), "hex").attach_hex(spectral, mode="correct",
                                                                              n_levels=NZ)
+    # The driver's own physics mode, and the aerosol-aware shortwave call, refuse too.
+    for config, message in ((SimpleNamespace(mode="exact"), "physics mode is exact"),
+                            (SimpleNamespace(options={"config_microp_scheme": "mp_thompson_aerosols"}),
+                             "aerosol-aware")):
+        refused = SimpleNamespace(driver=SimpleNamespace(registry=native.driver.registry, config=config))
+        with pytest.raises(launch.NNConfigError, match=message):
+            substitute.RadiationSubstitute(_settings(sw, lw), "hex").attach_hex(refused, mode="correct",
+                                                                                 n_levels=NZ)
+    assert emulator_seam.installed() == ()
     # The CUDA pools route's wrapper (its callback held as the first default) is the native slot too.
     def invoke(call, callback=shortwave_slot, descriptor=None, slot="radiation_sw"):
         return callback(call)

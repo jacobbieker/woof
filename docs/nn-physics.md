@@ -697,14 +697,17 @@ Some quantities come from the stand-in or the model's own outputs, not from the 
 - shortwave outputs are zero where the sun is down.
 
 On hex, slot outputs the artefact does not provide (clear-sky fluxes, the direct/diffuse split) are written
-as zero and listed under `not_emulated` in the receipt. On the WRF route, the top/bottom boundary fluxes that
+as zero on every call (including calls where a column fell back) and listed under `not_emulated` in the
+receipt. On the WRF route, the top/bottom boundary fluxes that
 RRTMG and RTE+RRTMGP declare (`swupt` ... `lwdnbc`) are the artefacts' outputs of the same names; any the
 artefacts lack are written as zero and listed under `not_emulated`. Other optional outputs stay unset, which the
 radiation driver handles as for any scheme that does not compute them. The WRF route refuses, at launch,
 configurations that read a product the stand-in cannot make: `rrtmg_spectral_output`, aerosol optical depth
-(`aer_opt` 1/2), the column land surface's spectral shortwave, and OLR without an `lwupt` output. The clear-sky
+(`aer_opt` 1/2), the column land surface's spectral shortwave, `swint_opt = 1` without a `swddir` output, the
+urban canopy's direct/diffuse shortwave without `swddir`/`swddif` outputs, and OLR without an `lwupt` output. The clear-sky
 surface shortwave history (SWDOWNC/SWDDIRC) is the `swdnbc`/`swddirc` outputs, zero and listed under
-`not_emulated` where missing. Hex refuses spectral output.
+`not_emulated` where missing. Hex refuses spectral output and the aerosol-aware shortwave call
+(`mp_thompson_aerosols`, TEMPO aerosols).
 
 The following are refused:
 

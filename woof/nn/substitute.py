@@ -314,6 +314,8 @@ class RadiationSubstitute:
             ("the urban canopy's direct/diffuse surface shortwave without swddir and swddif outputs",
              getattr(driver, "urban_coupler", None) is not None and getattr(driver, "surface_dni", None) is not None
              and not {"swddir", "swddif"} <= set(self.sw.output_names)),
+            ("the swint_opt = 1 interpolation's surface direct shortwave without a swddir output",
+             int(getattr(cfg, "swint_opt", 0) or 0) == 1 and "swddir" not in self.sw.output_names),
             ("the column land surface's spectral surface shortwave",
              getattr(driver, "column_surface_params", None) is not None and int(cfg.ra_sw_physics) == 4),
         ) if wanted]
@@ -442,14 +444,14 @@ class RadiationSubstitute:
             if "result" not in held:
                 held["result"] = real()
             r = held["result"]
-            flat = {"rthratensw": r.rthratensw, "rthratenlw": r.rthratenlw, "swdnb": r.swdown, "lwdnb": r.glw,
-                    "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif, "swddirc": r.swddirc,
-                    **dict(r.boundary_fluxes or {})}
-            flat.setdefault("swdnbc", r.swdownc)
             if r.gsw is None:
                 raise NNConfigError("--nn substitute of radiation: the fallback scheme returned no GSW, so its "
                                     "surface upward shortwave is unknown; use out_of_range = \"clip\"")
-            flat["swupb"] = r.swdown - r.gsw
+            flat = {"rthratensw": r.rthratensw, "rthratenlw": r.rthratenlw, "swdnb": r.swdown, "lwdnb": r.glw,
+                    "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif, "swddirc": r.swddirc,
+                    "swdnbc": r.swdownc, "swupb": r.swdown - r.gsw}
+            # The scheme's own boundary fluxes, where it declares them, win over the derived names.
+            flat.update({k: v for k, v in dict(r.boundary_fluxes or {}).items() if v is not None})
             return {k: (None if v is None else xp.asarray(v).reshape((nz, n) if v.ndim == 3 else (n,)))
                     for k, v in flat.items()}
 
@@ -505,6 +507,15 @@ class RadiationSubstitute:
             raise NNConfigError(
                 f"--nn {self.settings.source}: mode = \"substitute\" stands a neural network in for a scheme, "
                 "which is not MPAS-identical; --physics-mode exact runs native MPAS v8.4.2 only")
+        driver_config = getattr(getattr(session, "driver", None), "config", None)
+        if getattr(driver_config, "mode", None) == "exact":
+            raise NNConfigError(
+                f"--nn {self.settings.source}: mode = \"substitute\" stands a neural network in for a scheme, "
+                "which is not MPAS-identical; this run's physics mode is exact")
+        if self.sw is not None and (getattr(driver_config, "options", None) or {}).get(
+                "config_microp_scheme") == "mp_thompson_aerosols":
+            raise NNConfigError("--nn substitute of radiation: the aerosol-aware MPAS shortwave call "
+                                "(mp_thompson_aerosols) is not produced by the stand-in")
         registry = getattr(getattr(session, "driver", None), "registry", None)
         callbacks = getattr(registry, "_callbacks", {})
         from woof.hex.mpasphys import rrtmg_lw_v842, rrtmg_sw_v842
@@ -557,8 +568,12 @@ class RadiationSubstitute:
         declin = f32(options["declin"])
         return xp.sin(lat) * f32(np.sin(declin)) + xp.cos(lat) * f32(np.cos(declin)) * xp.cos(angle)
 
-    def hex_sw(self, *, fields, surface, lat_cell, lon_cell, options, real):
+    def hex_sw(self, *, fields, surface, lat_cell, lon_cell, options, real, aerosols=None):
         """Stand-in for the MPAS shortwave engine call: the slot's ``out``."""
+        if aerosols:
+            raise NNConfigError("--nn substitute of radiation: the aerosol-aware MPAS shortwave call (its aerosol "
+                                "optical depth and the aerosols' effect on the fluxes) is not produced by the "
+                                "stand-in")
         xp = _xp(fields["p3d"])
         f32 = np.float32
         nc = int(lat_cell.size)
@@ -572,9 +587,9 @@ class RadiationSubstitute:
         out = self.sw(columns, held)
         zero = xp.zeros(nc, dtype=f32)
         from woof.hex.mpasphys.rrtmg_sw_v842 import SCALAR_OUTPUTS
-        base = held.value if held.called else {}
-        result = {name: base.get(name, out.get(name, zero)) for name in SCALAR_OUTPUTS}
-        result.update({name: value for name, value in out.items() if name in result})
+        # Outputs the artefact does not make are zero on every call (named in not_emulated), never the
+        # scheme's on the calls where a column fell back and zero on the rest.
+        result = {name: out.get(name, zero) for name in SCALAR_OUTPUTS}
         result.update(coszr=coszen, gsw=out["swdnb"] - out["swupb"], rthratensw=out["rthratensw"])
         if "swdnbc" in out and "swupbc" in out:
             result["swcf"] = (out["swdnb"] - out["swupb"]) - (out["swdnbc"] - out["swupbc"])
@@ -594,9 +609,7 @@ class RadiationSubstitute:
         nc = int(state["tsk"].size)
         zero = xp.zeros(nc, dtype=f32)
         from woof.hex.mpasphys.rrtmg_lw_v842 import FLUX_FIELDS
-        base = held.value if held.called else {}
-        result = {name: base.get(name, out.get(name, zero)) for name in FLUX_FIELDS}
-        result.update({name: value for name, value in out.items() if name in result})
+        result = {name: out.get(name, zero) for name in FLUX_FIELDS}
         result.update(glw=out["lwdnb"], rthratenlw=out["rthratenlw"])
         if "lwupt" in out:
             result["olr"] = out["lwupt"]
