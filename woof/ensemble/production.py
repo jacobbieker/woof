@@ -1225,10 +1225,14 @@ class PreparedEnsembleSession:
                     stop = adaptive.check(self.collector, self.member_order, members_done)
                     row = adaptive.checks[-1]
                     import sys
-                    print(f"ensemble adaptive: {members_done} of {self.request.members} members, rule "
-                          f"{'holds' if row['rule_holds'] else 'does not hold'} ({row['decision']}): " +
-                          "; ".join(f"{c['criterion']} {c['field']} = {c['value']} (<= {c['tolerance']})"
-                                    for c in row["criteria"]), file=sys.stderr, flush=True)
+                    if row["rule_holds"] is None:
+                        said = f"{row['decision']}: {row['reason']}"
+                    else:
+                        said = (f"rule {'holds' if row['rule_holds'] else 'does not hold'} ({row['decision']}): " +
+                                "; ".join(f"{c['criterion']} {c['field']} = {c['value']} (<= {c['tolerance']})"
+                                          for c in row["criteria"]))
+                    print(f"ensemble adaptive: {members_done} of {self.request.members} members, {said}",
+                          file=sys.stderr, flush=True)
                     with manifest_lock:
                         manifest["adaptive_members"] = adaptive.receipt(self.member_order)
                         _atomic_json(out / "ensemble-run.json", manifest)

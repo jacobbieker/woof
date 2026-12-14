@@ -333,10 +333,18 @@ class AdaptiveMembers:
 
     def check(self, collector, member_order, members_done):
         """Evaluate after a wave; True stops further waves."""
-        row = evaluate(collector, member_order, members_done, self.rule)
         if members_done >= self.n_max:
-            row["decision"] = "budget_exhausted"
-        elif row["rule_holds"]:
+            # The whole roster has submitted, so its frames are complete and
+            # the collector reduces them (consuming the member packs) as they
+            # land.  There is nothing left to decide and no pack to read.
+            row = {"members": members_done, "compared_with_members": None, "criteria": [],
+                   "rule_holds": None, "decision": "budget_exhausted",
+                   "reason": "the planned roster ran in full; its frames were reduced as they completed"}
+            self.checks.append(row)
+            self.n_used, self.stopped_early = members_done, False
+            return True
+        row = evaluate(collector, member_order, members_done, self.rule)
+        if row["rule_holds"]:
             row["decision"] = "stop"
         else:
             row["decision"] = "continue"

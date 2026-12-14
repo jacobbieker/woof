@@ -205,6 +205,8 @@ def test_active_case_runs_the_whole_budget(tmp_path):
     record = manifest["adaptive_members"]
     assert (record["n_used"], record["stopped_early"]) == (6, False)
     assert [check["decision"] for check in record["checks"]] == ["continue", "continue", "budget_exhausted"]
+    # The full roster's frames are reduced as they complete: no pack is read.
+    assert record["checks"][-1]["criteria"] == [] and record["checks"][-1]["rule_holds"] is None
     assert all(len(frame["members_received"]) == 6 for frame in collector.spool.frames.values())
 
 
