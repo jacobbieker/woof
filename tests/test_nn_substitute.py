@@ -196,6 +196,18 @@ def test_wrf_stand_in_returns_a_radiation_result_without_the_scheme(tmp_path, mo
     np.testing.assert_array_equal(result.cldfra, fields["radiation_cldfra3"])   # the fraction the model was fed
 
 
+def test_wrf_boundary_fluxes_come_from_the_artefacts(tmp_path, monkeypatch):
+    seat, state, atmosphere, fields, cos = _wrf(tmp_path, monkeypatch)
+    seat._wrf_boundary = ("swupt", "lwupb", "lwdnbc")
+    result = seat.wrf_radiation(real=lambda: pytest.fail("the scheme ran"), atmosphere=atmosphere,
+                                fields=fields, state=state, cfg=SimpleNamespace(), geometry=SimpleNamespace())
+    flux = result.boundary_fluxes
+    assert set(flux) == {"swupt", "lwupb", "lwdnbc"}
+    np.testing.assert_array_equal(flux["lwupb"], np.ones((NY, NX)))
+    np.testing.assert_array_equal(flux["swupt"], np.where((cos > 0).reshape(NY, NX), 1.0, 0.0))
+    np.testing.assert_array_equal(flux["lwdnbc"], np.zeros((NY, NX)))   # not emulated: zero
+
+
 def test_wrf_cloud_fraction_source_follows_icloud():
     source = substitute.RadiationSubstitute._wrf_cloud_source
     assert source(SimpleNamespace(icloud=3, cu_rad_feedback=False)) == "view"

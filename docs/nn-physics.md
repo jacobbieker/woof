@@ -697,9 +697,13 @@ Some quantities come from the stand-in or the model's own outputs, not from the 
 - shortwave outputs are zero where the sun is down.
 
 On hex, slot outputs the artefact does not provide (clear-sky fluxes, the direct/diffuse split) are written
-as zero and listed under `not_emulated` in the receipt. On the WRF route they stay unset, which the radiation
-driver handles as for any scheme that does not compute them. The WRF route refuses configurations that need
-declared boundary fluxes or `rrtmg_spectral_output`.
+as zero and listed under `not_emulated` in the receipt. On the WRF route, the top/bottom boundary fluxes that
+RRTMG and RTE+RRTMGP declare (`swupt` ... `lwdnbc`) are the artefacts' outputs of the same names; any the
+artefacts lack are written as zero and listed under `not_emulated`. Other optional outputs stay unset, which the
+radiation driver handles as for any scheme that does not compute them. The WRF route refuses, at launch,
+configurations that read a product the stand-in cannot make: `rrtmg_spectral_output`, aerosol optical depth
+(`aer_opt` 1/2), clear-sky surface shortwave, the column land surface's spectral shortwave, and OLR without an
+`lwupt` output. Hex refuses spectral output.
 
 The following are refused:
 

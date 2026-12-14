@@ -39,10 +39,14 @@ where the sun is down (``coszen <= 0``).
 
 Outputs a scheme writes that an artefact does not provide (clear-sky
 fluxes, the direct/diffuse split, ...) are written as zero on the hex
-route and named in the receipt (``not_emulated``); the WRF route leaves
-them unset (``None``), which its radiation driver handles as for any
-scheme that does not compute them, and refuses a configuration that needs
-one (declared boundary fluxes, spectral output).
+route and named in the receipt (``not_emulated``).  On the WRF route the
+declared top/bottom boundary fluxes (``swupt`` ... ``lwdnbc``) are the
+artefacts' outputs of the same names, zero (and named) where missing;
+other optional outputs stay unset (``None``), which the radiation driver
+handles as for any scheme that does not compute them.  A configuration
+that reads a product the stand-in cannot make (spectral output, aerosol
+optical depth, clear-sky surface shortwave, the column land surface's
+spectral shortwave, OLR without ``lwupt``) is refused at attach.
 
 Refused: exact mode (``GPUWM_WRF_EXACT=1``; hex ``--physics-mode exact``),
 an artefact whose fields are not in :data:`VOCABULARY` or whose layer
@@ -227,6 +231,7 @@ class RadiationSubstitute:
         self.not_emulated: set[str] = set()
         self.closed = False
         self._wrf_cloud: str | None = None
+        self._wrf_boundary: tuple[str, ...] = ()
 
     # -------------------------------------------------- lifecycle (both routes)
     def identity(self) -> dict:
@@ -286,10 +291,11 @@ class RadiationSubstitute:
             raise NNConfigError("--nn substitute of radiation: this configuration runs no LW+SW radiation pair")
         if getattr(state, "_ensemble_stochastic", None) is not None:
             raise NotImplementedError("--nn mode = \"substitute\" with SPPT/SKEBS is not supported")
-        if radiation_boundary_flux_names(cfg) or radiation_spectral_fields(cfg):
-            raise NNConfigError(
-                "--nn substitute of radiation: this configuration asks radiation for top/bottom boundary fluxes "
-                "or rrtmg_spectral_output, which the stand-in does not produce")
+        if radiation_spectral_fields(cfg):
+            raise NNConfigError("--nn substitute of radiation: rrtmg_spectral_output is not produced by the stand-in")
+        # WRF's top/bottom all-sky and clear-sky fluxes (RRTMG and RTE+RRTMGP declare them): the artefacts'
+        # outputs of the same names; any they lack are written as zero and named in not_emulated.
+        self._wrf_boundary = tuple(radiation_boundary_flux_names(cfg))
         if sparse_radiation_enabled():
             raise NotImplementedError("--nn substitute of radiation with sparse radiation columns")
         driver = getattr(state, "physics", None)
@@ -315,7 +321,7 @@ class RadiationSubstitute:
         nz = int(state.p.shape[0])
         for e in (self.sw, self.lw):
             e.check_levels(nz, "this domain")
-        self.not_emulated = {n for n in ("swddir", "swddif", "swdownc", "swddirc", "olr")
+        self.not_emulated = {n for n in ("swddir", "swddif", "swdownc", "swddirc", "olr", *self._wrf_boundary)
                              if n not in self.sw.output_names + self.lw.output_names
                              and not (n == "olr" and "lwupt" in self.lw.output_names)}
         # Owned by this run's physics driver: the call site asks with its own driver.
@@ -444,10 +450,19 @@ class RadiationSubstitute:
                 out[name] = as2(sw[name])
         if self._wrf_cloud is not None:
             out["cldfra"] = as3(columns["cldfra"])
+        if self._wrf_boundary:
+            emulated = {**sw, **lw}
+            out["boundary_fluxes"] = {name: as2(emulated[name]) if name in emulated
+                                      else xp.zeros(shape2, dtype=f32) for name in self._wrf_boundary}
         if "result" in held:
             # A call that fell back: the scheme's own result, carrying the merged fields.  Its
             # pre-subtraction total heating covers every column with the scheme's own rates, so it goes.
             result = held["result"]
+            if "boundary_fluxes" in out and result.boundary_fluxes is not None:
+                # The scheme's own value of any flux the artefacts do not emulate.
+                emulated = {**sw, **lw}
+                out["boundary_fluxes"] = {name: value if name in emulated else result.boundary_fluxes[name]
+                                          for name, value in out["boundary_fluxes"].items()}
             for name, value in out.items():
                 setattr(result, name, value)
             result.rthraten_total = None
