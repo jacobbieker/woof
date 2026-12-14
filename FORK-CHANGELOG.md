@@ -18,7 +18,6 @@ releases and is kept as upstream wrote it.
   from the static analysis, its tendencies from the hybrid increment (`da_transfer_xatoanalysis.inc` 24-27).
   Still refused: the hybrid with `var4d_lbc`, `use_4denvar` or a list of
   ensembles. `tools/wrfda_oracle/run_4dvar.sh` gains `ENS=N`.
-=======
 - The on-disk Metal translation cache (`~/.cache/woof/metal-translations`) keys on the inline-policy overrides
   `WOOF_INLINE_POLICY`, `WOOF_KEEP_CALL` and `WOOF_INLINE_NOINLINE` when one is set, and so does the loader's
   in-process cache. A run with one set used to read the translation a default run had stored (or the reverse),
@@ -414,7 +413,6 @@ releases and is kept as upstream wrote it.
   `FIRE_DCYCLE` records the profile each fire used. MTG FCI (LSA SAF FRP-PIXEL), Himawari (JAXA
   WLF) and GK-2A (NMSC) need accounts: read only from user-downloaded files under the fire-source
   cache, refused by name when absent, readers unverified against real files.
->>>>>>> origin/main
 - Carries upstream WOOF 1.2.4 (1.2.3 and 1.2.4 merged on 1.2.2; gpuwm 3.0.14,
   gpuwm-hex 0.7.6, recast-woof-data 1.2.4). Upstream's new defaults are taken as
   shipped (user decision 2026-12-10): WOOF-ArWen's fast numerics defaults are on at
