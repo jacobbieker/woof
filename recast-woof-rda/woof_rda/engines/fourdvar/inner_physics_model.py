@@ -1515,8 +1515,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
                 avail_hbm_gib = _need_gib + 1e-6
             else:
                 avail_hbm_gib = 0.0
-                if getattr(self, "_logged_tier1_refusal", None) != measured:
-                    self._logged_tier1_refusal = measured
+                if not getattr(self, "_logged_tier1_refusal", False):
+                    self._logged_tier1_refusal = True  # once per solve (begin_reserve_measurement re-arms it)
                     print(
                         f"[InnerPhysics3TierRing] model.tier1_ring refused for this solve: {min(raw_hbm, n_steps)} "
                         f"checkpoints need {_need_gib:.1f} GiB, but the card can give {budget_gib:.1f} GiB and the "
@@ -1585,6 +1585,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         far more card than the last one's); until it has, the plan is the unmeasured one"""
         self._release_hbm_ring()
         self._tier3_plan_cache.clear()
+        self._logged_tier1_refusal = False
         if self._ad_engine is not None and hasattr(self._ad_engine, "reset_step_peaks"):
             self._ad_engine.reset_step_peaks()
 

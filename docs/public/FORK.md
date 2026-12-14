@@ -192,7 +192,15 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   a checkpoint every N steps and replays each segment during the adjoint,
   which took the DA's host memory from 23.5 GB to 7.8 GB at N = 6 for
   26% more DA wall time on an A6000 (the analysis is not word-identical,
-  because the 4dvar adjoint's atomics already vary run to run). The fork
+  because the 4dvar adjoint's atomics already vary run to run). With
+  segmented replay on, `model.tier1_ring: true` (opt-in, default off)
+  also keeps the whole window's checkpoints on the card, so the adjoint
+  skips the replay, but only when the adjoint's measured per-step
+  working set (counted twice, plus a margin) and the ring fit in what
+  the card can give. Otherwise it is refused for that solve, with a log
+  line, and the window is replayed. On the shared 48 GB A6000 the first
+  stage of the southern Africa recipe takes the ring and the second
+  stage is refused. The fork
   keeps three variational systems and they do not share an analysis:
   WOOF-RDA (upstream's FP32 nonlinear 4D-Var on hex meshes, radar first,
   speed over parity), `woof var` (the WRFDA 4.7.1/4.8.1 port on WRF
