@@ -1229,7 +1229,8 @@ def run_phase_da(
         max_vram_gib=float(max_vram_gib) if max_vram_gib is not None else 88.0,
         bdy_target_ncs=[(0.0, h_beg), (float(m_cfg["window_minutes"]) * 60.0, h_end)],
         use_pinned_snaps=True,
-        **({"hbm_snap_slots": 0, "host_snap_slots": 0} if segment_steps > 0 else {}),
+        # segmented: no host ring; the tail of the window stays on the card as far as the measured reserve allows
+        **({"hbm_snap_slots": n_steps, "host_snap_slots": 0} if segment_steps > 0 else {}),
     )
     stage_times["model_build_s"] = round(time.perf_counter() - t_b0, 2)
 

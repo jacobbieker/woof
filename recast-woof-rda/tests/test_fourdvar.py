@@ -929,3 +929,45 @@ def test_the_forecast_gets_absolute_paths_from_a_relative_out_dir(tmp_path, monk
         assert os.path.isabs(cmd[cmd.index(flag) + 1]), (flag, cmd[cmd.index(flag) + 1])
     assert cmd[cmd.index("--lbc-dir") + 1] == str(tmp_path / "run1" / "lbc_debiased")
     assert (tmp_path / "run1" / "fc_3h").is_dir()
+
+
+# fork: on a card with no tape arena, Tier-1 is sized from the adjoint's measured reserve, not a 52 GiB guess
+def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
+    try:
+        ipm = importlib.import_module("woof_rda.engines.fourdvar.inner_physics_model")
+    except Exception as exc:  # no device backend in this environment
+        pytest.skip(f"inner_physics_model needs a device backend: {exc}")
+    gib = 1024 ** 3
+    used = {"b": 0}
+    monkeypatch.setattr(ipm.cp, "get_default_memory_pool",
+                        lambda: types.SimpleNamespace(used_bytes=lambda: used["b"]))
+    monkeypatch.setattr(ipm, "_read_mem_available_gib", lambda: 100.0)
+    monkeypatch.delenv("WOOF_TAPE_ARENA_GIB", raising=False)
+
+    def model(trans_gib, arena_gib=0.0, ring_gib=0.0, tape_arena_gib=None):
+        m = object.__new__(ipm.InnerPhysicsCompiledHrrrv5Model)
+        m._tier3_plan_cache = {}
+        m.hbm_snap_slots, m.host_snap_slots = 36, 0
+        m.use_pinned_snaps = True
+        m.max_vram_bytes = 44 * gib
+        m._hbm_ring_gib = ring_gib
+        m._host_ring_gib = 0.0
+        m.tape_arena_gib = tape_arena_gib
+        m.mixed_precision_tape = False
+        m._ad_engine = types.SimpleNamespace(_arena_bytes=int(arena_gib * gib),
+                                             step_transient_peak_bytes=int(trans_gib * gib))
+        m._estimate_direct_slot_gib = lambda: 0.6
+        m._infer_world_size = lambda: 1
+        return m
+
+    used["b"] = 20 * gib
+    # before any adjoint step: the old assumption (18 + 52 GiB) leaves nothing on a 44 GiB budget
+    assert model(0.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # measured: 44 - (20 resident + 6 step + 4.4 margin) = 13.6 GiB -> 22 slots of 0.6 GiB
+    assert model(6.0)._resolve_3tier_plan(36, True) == (22, 0)
+    # the model's own ring is not counted as resident
+    used["b"] = 30 * gib
+    assert model(6.0, ring_gib=10.0)._resolve_3tier_plan(36, True) == (22, 0)
+    # a tape arena, or a stated arena size, keeps the arena-based budget
+    assert model(6.0, arena_gib=26.0)._resolve_3tier_plan(36, True) == (0, 0)
+    assert model(6.0, tape_arena_gib=52.0)._resolve_3tier_plan(36, True) == (0, 0)

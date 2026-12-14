@@ -1445,7 +1445,19 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         """Determine rank-synchronized (eff_hbm_slots, eff_host_slots) with OOM-proof VRAM & RAM clamping."""
         if not save_checkpoints or n_steps <= 0:
             return 0, 0
-        cache_key = (int(n_steps), bool(self.use_pinned_snaps))
+        # fork: once a step has run, a card with no tape arena sizes Tier-1 from what the adjoint actually uses
+        # (resident set now + the largest step's working set) instead of assuming a 52 GiB arena
+        _eng = self._ad_engine
+        _arena_b = int(getattr(_eng, "_arena_bytes", 0)) if _eng is not None else 0
+        _trans_b = int(getattr(_eng, "step_transient_peak_bytes", 0)) if _eng is not None else 0
+        measured = None
+        _resident_gib = 0.0
+        if _arena_b <= 0 and _trans_b > 0 and getattr(self, "tape_arena_gib", None) is None \
+                and not os.environ.get("WOOF_TAPE_ARENA_GIB", "").strip():
+            _ring_b = int(self._hbm_ring_gib * (1024.0 ** 3))
+            _resident_gib = max(0.0, (int(cp.get_default_memory_pool().used_bytes()) - _ring_b) / (1024.0 ** 3))
+            measured = (round(_resident_gib), round(_trans_b / (1024.0 ** 3)))
+        cache_key = (int(n_steps), bool(self.use_pinned_snaps), measured)
         if cache_key in self._tier3_plan_cache:
             return self._tier3_plan_cache[cache_key]
 
@@ -1486,8 +1498,14 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
                 _ea = os.environ.get("WOOF_TAPE_ARENA_GIB", "").strip()
                 est_arena_gib = float(_ea) if _ea else (36.0 if _mp else 52.0)
         max_vram_gib = float(self.max_vram_bytes) / (1024.0 ** 3)
-        # Reserve ~18 GiB for resident dycore/obs/grads/unpack/2-slot D2H bounce + tape arena
-        avail_hbm_gib = max(0.0, max_vram_gib - (18.0 + est_arena_gib))
+        if measured is not None:
+            # measured: resident + step working set + margin (in-kernel scratch the release does not see)
+            est_arena_gib = float(_trans_b) / (1024.0 ** 3)
+            reserve_gib = _resident_gib + est_arena_gib + max(2.0, 0.10 * max_vram_gib)
+            avail_hbm_gib = max(0.0, max_vram_gib - reserve_gib)
+        else:
+            # Reserve ~18 GiB for resident dycore/obs/grads/unpack/2-slot D2H bounce + tape arena
+            avail_hbm_gib = max(0.0, max_vram_gib - (18.0 + est_arena_gib))
         max_safe_hbm = int(avail_hbm_gib // slot_gib)
 
         # OOM-proof Host RAM budget check for Tier-2 Pinned Host ring (up to 70 slots)
@@ -1530,6 +1548,12 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
                     flush=True,
                 )
         return eff_hbm, eff_host
+
+    def _release_hbm_ring(self) -> None:
+        self._hbm_ring = []
+        self._hbm_phys_rad = []
+        self._hbm_ring_n = 0
+        self._hbm_ring_gib = 0.0
 
     def _ensure_hbm_ring(self, n_slots: int) -> None:
         if n_slots <= 0 or self._hbm_ring_n >= n_slots:
@@ -1680,6 +1704,9 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         if save_checkpoints:
             if n_segs > 0 and self.use_pinned_snaps:
                 self._ensure_seg_pinned_ring(n_segs)
+            if self._hbm_ring_n > eff_hbm:
+                # the measured plan shrank: give the card back before this pass needs it
+                self._release_hbm_ring()
             if eff_hbm > 0:
                 self._ensure_hbm_ring(eff_hbm)
             if eff_host > 0:

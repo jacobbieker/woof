@@ -418,6 +418,9 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         # fork: per-step adjoint working set, kept across reset_step (sizes the trajectory rings that share the card)
         self.tape_step_peak_bytes: int = 0
         self.pool_step_peak_bytes: int = 0
+        # bytes a step holds until reset_step releases them (its tape, gradients and captures): the step's own
+        # working set on top of whatever was resident when it began
+        self.step_transient_peak_bytes: int = 0
 
     def _enforce_vram_budget(self, *args: Any, **kwargs: Any) -> None:
         native_enforce = getattr(super(), "_enforce_vram_budget", None)
@@ -708,7 +711,8 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             raise RuntimeError("reset_step requires a completed step")
         self.tape_step_peak_bytes = max(self.tape_step_peak_bytes,
                                         int(self.hbm_snap_bytes_total) + int(self.host_snap_bytes_total))
-        self.pool_step_peak_bytes = max(self.pool_step_peak_bytes, int(cp.get_default_memory_pool().used_bytes()))
+        _used_before = int(cp.get_default_memory_pool().used_bytes())
+        self.pool_step_peak_bytes = max(self.pool_step_peak_bytes, _used_before)
         for finalizer in self._finalizers:
             finalizer.detach()
         self._finalizers.clear()
@@ -741,6 +745,8 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             self._kept_on_card.clear()
         if hasattr(self, "unfollowed_pointer_tables"):
             self.unfollowed_pointer_tables.clear()
+        self.step_transient_peak_bytes = max(
+            self.step_transient_peak_bytes, _used_before - int(cp.get_default_memory_pool().used_bytes()))
 
     def close(self) -> None:
         self._arena_buf = None
