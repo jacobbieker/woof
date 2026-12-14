@@ -7,6 +7,15 @@ from operator import index
 from woof.ensemble.batch_products import default_product_requests, DEFAULT_THRESHOLDS
 
 
+def _plain_copy(value):
+    """A detached copy of a validated calibration table (nested dicts and lists)."""
+    if isinstance(value, dict):
+        return {key: _plain_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_copy(item) for item in value]
+    return value
+
+
 @dataclass(frozen=True)
 class EnsembleRequest:
     members: int
@@ -33,6 +42,8 @@ class EnsembleRequest:
     comparison: dict | str | None = None
     #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
     adaptive: dict | None = None
+    #: Opt-in calibrated products (woof.ensemble.calibration); None writes the raw products only.
+    calibration: dict | None = None
 
     def __post_init__(self):
         if self.hydro is not None:
@@ -193,6 +204,9 @@ class EnsembleRequest:
             from woof.ensemble import adaptive
             object.__setattr__(self, "adaptive", adaptive.validate(self.adaptive, members=members))
             adaptive.refuse_request(self)
+        if self.calibration is not None:
+            from woof.ensemble import calibration
+            object.__setattr__(self, "calibration", calibration.validate(self.calibration, members=members))
 
     @classmethod
     def from_mapping(cls, value):
@@ -265,4 +279,5 @@ class EnsembleRequest:
                 **({"provenance": list(self.provenance)} if self.provenance else {}),
                 **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {}),
                 **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
-                    for key, value in self.adaptive.items()}})}
+                    for key, value in self.adaptive.items()}}),
+                **({} if self.calibration is None else {"calibration": _plain_copy(self.calibration)})}

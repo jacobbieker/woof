@@ -437,7 +437,7 @@ def calibrate_frame(source, target, options, *, grid_spacing_m=None, file_parame
                 array = np.asarray(array, np.float32)
                 array[..., missing] = np.nan
                 products[name] = array
-            planes.append(("gaussian", field, units, thresholds, comparison, products))
+            planes.append((field, units, units, thresholds, comparison, products))
             row["fields"][field] = {"method": "ngr-truncated-normal" if truncated else "ngr-normal",
                                     "parameters": parameters, "parameter_origin": origin,
                                     "members": members, "effective_members": n_eff}
@@ -461,7 +461,8 @@ def calibrate_frame(source, target, options, *, grid_spacing_m=None, file_parame
                 plane = nmep(bits, complete, radius_cells, weights=weights)
             else:
                 plane = nep(dataset.variables[f"{field}_probability"][:], radius_cells)
-            planes.append(("neighbourhood", field, "1", thresholds, comparison, {method: plane}))
+            planes.append((field, "1", dataset.variables[f"{field}_thresholds"].units, thresholds, comparison,
+                           {method: plane}))
             row["fields"][field] = {"method": method, "neighbourhood_km": options["neighbourhood_km"],
                                     "radius_cells": radius_cells, "grid_spacing_m": float(grid_spacing_m),
                                     "neighbourhood": "disc dy*dy+dx*dx <= r*r, clipped to the grid",
@@ -484,12 +485,12 @@ def calibrate_frame(source, target, options, *, grid_spacing_m=None, file_parame
         writer.setncattr("calibration", json.dumps(row["fields"], sort_keys=True))
         writer.createVariable("XLAT", "float32", ("south_north", "west_east"))[:] = latitude
         writer.createVariable("XLONG", "float32", ("south_north", "west_east"))[:] = longitude
-        for kind, field, units, thresholds, comparison, products in planes:
+        for field, units, threshold_units, thresholds, comparison, products in planes:
             if thresholds is not None:
                 dimension = f"{field}_threshold"
                 writer.createDimension(dimension, len(thresholds))
                 variable = writer.createVariable(f"{field}_thresholds", "float32", (dimension,))
-                variable.units = units if kind == "gaussian" else dataset_units(source, field)
+                variable.units = threshold_units
                 variable[:] = np.asarray(thresholds, np.float32)
             for name, array in products.items():
                 if name == "quantile":
@@ -511,12 +512,6 @@ def calibrate_frame(source, target, options, *, grid_spacing_m=None, file_parame
     partial.replace(target)
     row.update(target=str(target), target_sha256=_sha256(target))
     return row
-
-
-def dataset_units(source, field):
-    import netCDF4
-    with netCDF4.Dataset(source) as dataset:
-        return dataset.variables[f"{field}_thresholds"].units
 
 
 def calibrate_domain(root, manifest, options, *, grid_spacing_m=None):
