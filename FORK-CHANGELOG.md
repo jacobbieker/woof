@@ -16,8 +16,10 @@ releases and is kept as upstream wrote it.
   pb-made batches). The regional door takes `--accept-licence`. CC BY 4.0 and NVIDIA Open Model License rows
   (AIFS family, Atlas, GenCast-mini, WeatherNext 2) now run by default with their attribution recorded; the WRF
   run receipts (`earth2-run.json`, `earth2-batch.json`) carry the same credit line. ML members start from their
-  model's own analysis (IFS for the AIFS rows, as WRF's do; `--earth2-ic-source` picks another), and `woof earth2`
-  now starts the AIFS rows from IFS too (was ERA5; `--ic-source` keeps the choice). A mixed roster that names no
+  model's own analysis (IFS for the AIFS rows, as WRF's do; `--earth2-ic-source` picks another). Default change,
+  AIFS rows only (aifs, aifs2, aifs-ens, aifs2-ens; user-approved 2026-12-14): `woof earth2` with no `--ic-source`
+  now starts them from IFS instead of ERA5; every other row keeps ERA5, and `--ic-source era5` restores the old
+  start. A mixed roster that names no
   physics runs every member on the GFS ensemble's physics (`hrrr-like-aerosol`) and logs it, instead of refusing.
   With ML members, `ensemble.json` carries `parent_family`, an `ml` block per member, `weights`
   (member-count, uncalibrated) and `attribution`, and so does the ensemble products receipt. Rosters
