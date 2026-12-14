@@ -436,17 +436,21 @@ extern "C" __global__ void ocn_am_layer_finish_v842(
 // interp_bw_levels: y = c(4)*x**3 + c(3)*x**2 + c(2)*x + c(1) through
 // (x0, y0), (x1, y1) (and the slope at (xm1, ym1) when given), in the
 // Fortran's order; x**2 is x*x and x**3 (x*x)*x (gfortran's expansion),
-// every coefficient a sum from 0.
+// every coefficient a sum from 0. f = 2 is v8.4.2's quadratic, whose
+// right-hand side (y0, y1) is the reverse of the order its inverse is built
+// for, so the curve takes y1 at x0 and y0 at x1; f = 4 is the same quadratic
+// with the endpoints in the inverse's order (y1, y0), so it passes through
+// both points (woof_mld_quadratic_endpoints = 'endpoints').
 __device__ rk am_interp(rk y0, rk y1, rk x0, rk x1, rk xT, int f, int slope, rk xm1, rk ym1)
 {
     rk c[4] = {C(0.0), C(0.0), C(0.0), C(0.0)};
     if (f == 1) {
         c[1] = D(S(y1, y0), S(x1, x0));
         c[0] = S(y0, M(c[1], x0));
-    } else if (f == 2) {
+    } else if (f == 2 || f == 4) {
         const rk d = S(x1, x0);
         const rk det = -M(d, d);
-        const rk rhs[3] = {y0, y1, slope ? D(S(y0, ym1), S(x0, xm1)) : C(0.0)};
+        const rk rhs[3] = {f == 2 ? y0 : y1, f == 2 ? y1 : y0, slope ? D(S(y0, ym1), S(x0, xm1)) : C(0.0)};
         rk mi[3][3];
         mi[0][0] = -D(C(1.0), det);
         mi[0][1] = D(C(1.0), det);

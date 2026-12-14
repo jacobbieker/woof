@@ -67,6 +67,14 @@ density-gradient fallback takes ``maxloc`` of the level-index column, so it
 is always the deepest level filled. ``'v842'`` (exact mode) keeps it;
 ``'gradient'`` (correct mode) takes the largest gradient, as the temperature
 path does.
+
+Quirk (``woof_mld_quadratic_endpoints``, QUIRKS.md): interp_bw_levels'
+quadratic (``config_AM_mixedLayerDepths_interp_method = 2``) builds its
+inverse for the right-hand side (y1, y0, slope) but fills it (y0, y1,
+slope), so the curve takes y1 at x0 and y0 at x1 (the cubic fills it in the
+inverse's order). ``'v842'`` (exact mode) keeps it; ``'endpoints'`` (correct
+mode) fills it in the inverse's order, so the curve passes through both
+points with the slope at x0.
 """
 from __future__ import annotations
 
@@ -105,6 +113,8 @@ VOLUME_MAX_KEY = "woof_layer_volume_max"
 VOLUME_MAX_VALUES = ("v842", "max")
 MLD_FALLBACK_KEY = "woof_mld_density_gradient_fallback"
 MLD_FALLBACK_VALUES = ("v842", "gradient")
+MLD_QUADRATIC_KEY = "woof_mld_quadratic_endpoints"
+MLD_QUADRATIC_VALUES = ("v842", "endpoints")
 
 
 def module_source(precision: str = "r4") -> str:
@@ -749,6 +759,17 @@ def mld_density_index_fallback(configs: dict) -> bool:
     return value == "v842"
 
 
+def mld_quadratic_endpoints(configs: dict) -> bool:
+    """``woof_mld_quadratic_endpoints``: 'endpoints' (correct mode) fits the
+    quadratic through (x0, y0) and (x1, y1); 'v842' (exact mode) keeps
+    v8.4.2's reversed right-hand side (y1 at x0, y0 at x1)."""
+    value = quirk_corrections.option(configs, MLD_QUADRATIC_KEY)
+    if value not in MLD_QUADRATIC_VALUES:
+        _refuse(MLD_QUADRATIC_KEY, value, "the quadratic interpolation takes v8.4.2's reversed endpoints or passes "
+                "through both", f"{MLD_QUADRATIC_KEY} = 'v842' | 'endpoints'")
+    return value == "endpoints"
+
+
 def _mld_settings(config: dict, configs: dict) -> dict:
     """The member's namelist settings, refused where v8.4.2 is undefined."""
     key = _key("mixedLayerDepths", "interp_method")
@@ -760,7 +781,10 @@ def _mld_settings(config: dict, configs: dict) -> dict:
                                                                   "Dgradient")]
     thresholds = [config[_key("mixedLayerDepths", n)] for n in ("crit_temp_threshold", "crit_dens_threshold",
                                                                 "temp_gradient_threshold", "den_gradient_threshold")]
-    return {"interp": int(interp), "flags": flags, "thresholds": thresholds,
+    # the kernel's interp 4 is the quadratic through both endpoints
+    endpoints = mld_quadratic_endpoints(configs)
+    interp = 4 if interp == 2 and endpoints else int(interp)
+    return {"interp": interp, "flags": flags, "thresholds": thresholds,
             "reference_pressure": config[_key("mixedLayerDepths", "reference_pressure")],
             "index_fallback": mld_density_index_fallback(configs)}
 

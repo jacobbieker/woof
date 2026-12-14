@@ -68,3 +68,10 @@ its var_struct and `xtime`). The small thresholds are
 | `varres_quadratic` | varres | small thresholds, quadratic; computed every 10 minutes and on startup, no write on startup | 3 |
 | `channel_cubic` | channel | small thresholds, cubic | 4 |
 | `channel_unreached` | channel | thresholds 1.0e3 (temperature, density) and 1.0 (both gradients): every column falls back | 4 |
+
+The recorded words are v8.4.2's, so they carry its two mixedLayerDepths
+quirks: the density-gradient fallback at the deepest filled level
+(`channel_unreached`; `woof_mld_density_gradient_fallback`) and the
+quadratic interpolation's reversed endpoints (`varres_quadratic`;
+`woof_mld_quadratic_endpoints`). Graded in exact mode; the corrections are
+tested against these cases in `test_the_mld_corrections_in_a_run`.

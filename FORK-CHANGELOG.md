@@ -25,7 +25,10 @@ releases and is kept as upstream wrote it.
   exact mode (fixture group `mixed_layer_depths`: default and small thresholds, the three interpolations, the
   variable-resolution mesh). New correction `woof_mld_density_gradient_fallback` (`'gradient'` by default: a column
   that never reaches the density-gradient threshold falls back to its largest gradient; `'v842'` keeps v8.4.2's
-  deepest filled level). No existing default result changes.
+  deepest filled level). New correction `woof_mld_quadratic_endpoints` (`'endpoints'` by default: the quadratic
+  interpolation passes through both bracketing points; `'v842'` keeps v8.4.2's right-hand side, filled in the
+  reverse of the order its inverse is built for, so the curve swaps the two points' values). No existing default
+  result changes.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
   `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
   builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and
