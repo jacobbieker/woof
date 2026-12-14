@@ -400,6 +400,18 @@ class PreparedEnsembleSession:
         resumed, resume_rows = None, {}
         if runner_options.get("restart") is not None:
             raise ValueError("an ensemble needs --restart-roster, because one checkpoint cannot identify every member")
+        adaptive = None
+        if self.request.adaptive is not None:
+            # Opt-in only: woof.ensemble.adaptive. Without the table nothing
+            # below changes its plan, packing or products.
+            if self.restart_roster is not None:
+                raise ValueError("[ensemble.adaptive] runs cannot continue from a restart roster: "
+                                 "the roster names the planned members, not the ones the rule kept")
+            if self.source_execution is not None or self.native_executor is not None:
+                raise ValueError("[ensemble.adaptive] needs ordinary member waves; posted source "
+                                 "executions and native member packs run every member together")
+            from woof.ensemble.adaptive import AdaptiveMembers
+            adaptive = AdaptiveMembers(self.request)
         if checkpoint_members:
             from woof.ensemble import restart_roster
             identities = restart_roster.identity_record(self.request, self.member_order,
@@ -498,6 +510,10 @@ class PreparedEnsembleSession:
             if not isinstance(self.collector, NextGenCollector):
                 self.collector = NextGenCollector(self.collector, self.member_order,
                     options=self.request.hydro, array_module=self.array_module)
+        if adaptive is not None and (any(nextgen) or not callable(
+                getattr(self.collector, "adopt_member_prefix", None))):
+            raise ValueError("[ensemble.adaptive] needs the ensemble diagnostic collector, which can "
+                             "publish the completed prefix of the roster (NextGen products cannot)")
         if resumed is not None:
             restore = getattr(self.collector, "restore_resume", None)
             if not callable(restore):
@@ -668,8 +684,12 @@ class PreparedEnsembleSession:
                     cp.cuda.get_current_stream().synchronize()
                     cp.get_default_memory_pool().free_all_blocks()
         from woof.ensemble.packing_policy import ordinary_member_policy
-        ordinary_cap, cap_policy = ordinary_member_policy(self.request, concurrent=concurrent_ordinary)
-        packing = pack_members(self.request.members, tuple(cards), model, batched=native,
+        from woof.backend import active as _active_backend
+        from woof.ensemble.packing_policy import member_columns
+        ordinary_cap, cap_policy = ordinary_member_policy(self.request, concurrent=concurrent_ordinary,
+            columns=member_columns(prepared.experiment for prepared in member_inputs_by_id.values()),
+            backend=_active_backend())
+        packing_options = dict(batched=native,
             concurrent_ordinary=concurrent_ordinary,
             max_ordinary_members_per_device=ordinary_cap,
             reason=("qualified native member executor" if native else
@@ -678,6 +698,12 @@ class PreparedEnsembleSession:
                     "simulated radar retains original member volume writers and live native consumers"
                     if has_radar else
                     "ordinary runner preserves this configuration and each member clock"))
+        adaptive_checkpoints = None
+        if adaptive is None:
+            packing = pack_members(self.request.members, tuple(cards), model, **packing_options)
+        else:
+            from woof.ensemble.packing import pack_member_waves
+            packing, adaptive_checkpoints = pack_member_waves(adaptive.sizes, tuple(cards), model, **packing_options)
         component_plans, component_rows = {}, []
         component_candidate = (not checkpoint_members and self.request.members > 1 and self.native_executor is None and
             original_source and not has_radar and ordinary_cuda_available and concurrent_ordinary)
@@ -756,6 +782,8 @@ class PreparedEnsembleSession:
                 manifest["time_step_policy"] = "original per-member adaptive clocks; native components join only ready compatible groups"
         if warnings:
             manifest["warnings"] = warnings
+        if adaptive is not None:
+            manifest["adaptive_members"] = adaptive.receipt()
         if branch is not None:
             manifest["ensemble_branch"] = branch.receipt()
         if self._initial_receipts or self.request.perturbation is not None and is_initial_perturbation(self.request.perturbation):
@@ -875,7 +903,8 @@ class PreparedEnsembleSession:
         if (not any(nextgen) and not checkpoint_members and not has_radar and self.source_execution is None and self.native_executor is None and hasattr(inputs, "execution_plan")
                 and self.cards is None and self.memory_model is None
                 and not component_plans
-                and not (original_reasons and ordinary_cuda_available)):
+                and not (original_reasons and ordinary_cuda_available)
+                and adaptive is None):
             from woof.ensemble.prepared_execution import make_automatic_prepared_executor
             automatic = make_automatic_prepared_executor(admitted_runner, request=resolved_request,
                 collector=self.collector, output_directory=out, member_roster=self.member_roster,
@@ -1229,6 +1258,32 @@ class PreparedEnsembleSession:
                 manifest["packing"] = first_result.report["admission"]["packing"]
                 results = ()
                 completed_records = first_result.report["member_results"]
+            elif adaptive is not None:
+                from woof.ensemble.execution import execute_adaptive_waves
+
+                def adaptive_check(members_done):
+                    stop = adaptive.check(self.collector, self.member_order, members_done)
+                    row = adaptive.checks[-1]
+                    import sys
+                    if row["rule_holds"] is None:
+                        said = f"{row['decision']}: {row['reason']}"
+                    else:
+                        said = (f"rule {'holds' if row['rule_holds'] else 'does not hold'} ({row['decision']}): " +
+                                "; ".join(f"{c['criterion']} {c['field']} = {c['value']} (<= {c['tolerance']})"
+                                          for c in row["criteria"]))
+                    print(f"ensemble adaptive: {members_done} of {self.request.members} members, {said}",
+                          file=sys.stderr, flush=True)
+                    with manifest_lock:
+                        manifest["adaptive_members"] = adaptive.receipt(self.member_order)
+                        _atomic_json(out / "ensemble-run.json", manifest)
+                    return stop
+                results, members_done = execute_adaptive_waves(packing, execute,
+                    checkpoints=adaptive_checkpoints, check=adaptive_check, control=run_control)
+                if members_done < self.request.members:
+                    self.collector.adopt_member_prefix(self.member_order[:members_done])
+                manifest["adaptive_members"] = adaptive.receipt(self.member_order)
+                completed_records = [{"packing": batch.receipt(), "result": result}
+                                     for batch, result in results]
             else:
                 results = execute_member_packing(packing, execute, control=run_control)
                 completed_records = [{"packing": batch.receipt(), "result": result}

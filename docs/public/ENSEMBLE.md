@@ -90,3 +90,33 @@ This door enables `nwp_diagnostics = 1` by default, retains member histories and
 These probabilities describe this roster's members; they are not an observation-calibrated probability forecast. Four-member validation maps therefore have probabilities in quarter-member increments.
 
 For saved analysis checkpoints and completion-driven placement across all cards, use the [checkpoint research ensemble door](MASS-ENSEMBLE.md).
+
+## Adaptive member count (opt-in)
+
+An `[ensemble.adaptive]` table plans the roster for `members` (N_max) and runs it in waves. The first wave is `min_members` members and each later wave `check_every` (default 2). After each wave a stop rule, fixed in the config before the run, is evaluated on the member diagnostics the product spool already holds. Once the rule holds no further wave starts, and the products are published for the members that ran (N_used). Without the table nothing changes.
+
+```toml
+[ensemble]
+members = 8
+recipe = "surface-state"
+base_seed = 73
+
+[ensemble.adaptive]
+min_members = 4
+check_every = 2
+combine = "all"   # every listed criterion must hold; "any" needs one
+exceedance = { field = "rain_total", threshold = 1.0, se_max = 0.05, reduce = "max" }
+mean_change_max = { temperature2 = 0.1, wind10 = 0.2 }
+spread_change_max = { temperature2 = 0.1 }
+```
+
+- `exceedance`: the standard error sqrt(p(1-p)/N) of the probability that `field` passes `threshold` (`comparison` ge, gt, le or lt; default ge) must be at most `se_max`. The point values are reduced over the domain by `reduce` (`max`, the default, or `mean`).
+- `mean_change_max` / `spread_change_max`: for each named product field, the domain RMS of the change in ensemble mean or spread (ddof 1) between N - `check_every` and N members must be at most the field's tolerance, in the field's product units (K, m s-1, mm).
+- Every criterion takes its worst output frame and domain. Nonfinite points are ignored. A criterion that cannot be evaluated (a field no frame carries, or too few members to compare with) does not hold.
+- Field names are the product fields: `temperature2`, `wind10`, `rain_total`, `qpf_1h`, `refl`, `dewpoint2` and the rest of the headline table.
+
+A wave starts only after the previous wave has finished and been checked. The rule therefore always sees exactly members 0..N-1, whichever card finished first. Inside a wave, cards still refill their own queues. The first-member automatic native route is not used. Because seeded members draw their perturbations from `(base_seed, member)` alone, the first N members of the roster are a plain N-member ensemble with the same seed. The published products match that ensemble byte for byte, as long as member forecasts are deterministic (`WOOF_DETERMINISTIC=1`; the fast default may differ in the last bits from run to run). `ensemble-run.json` records `adaptive_members`: N_max, N_used, the rule, the wave sizes, the members not dispatched, and every check's criterion values and decision. The rule is not evaluated after the final wave: by then the whole roster has submitted, its frames have been reduced, and that check records `budget_exhausted` with no values.
+
+Refused: rosters whose members are not exchangeable seeded draws (the `wofs`, `time-lagged`, `multi-model` and `member-roster` recipes, listed sources or trajectories, family weights or lineage records), every-step cyclone swaths, NextGen products, native member packs, posted source executions, and continuation from a restart roster.
+
+Stopping rules bias verification if the rule watches the verified variable. Fix the rule before the run, and compare runs with different N using fair scores.

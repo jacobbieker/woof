@@ -554,6 +554,37 @@ class NativeDiagnosticSpool:
             self._manifest()
             return len(frame["members_received"]) == self.members
 
+    def adopt_member_prefix(self, member_order):
+        """Shrink a planned roster to the prefix an adaptive run completed.
+
+        Only an adaptive ensemble (woof.ensemble.adaptive) calls this, after
+        its last wave and before any frame of the planned roster could
+        complete. Every pending frame must hold exactly members of the
+        prefix; the spool then states the prefix as its complete roster, as
+        a spool built for that many members would. Returns the valid times
+        whose frames are now complete.
+        """
+        order = tuple(index(member) for member in member_order)
+        with self._lock:
+            if not order or order != self.member_order[:len(order)]:
+                raise ValueError("an adaptive roster keeps a prefix of its planned member order")
+            for frame in self.frames.values():
+                if frame["status"] != "pending" or set(frame["members_received"]) - set(order):
+                    raise ValueError("an adaptive roster can only drop members that wrote no diagnostics")
+            self.members = len(order)
+            self.member_order = order
+            self.member_positions = {member: position for position, member in enumerate(order)}
+            self.member_metadata = tuple(row for row in self.member_metadata
+                                         if row.get("member_id", row.get("member")) in self.member_positions)
+            self.manifest_schema = (self.CONTRACT_V3 if has_perturbation_provenance(self.member_metadata)
+                                    else self.CONTRACT)
+            self.member_weights = roster_weights(self.member_order, self.member_metadata)
+            for frame in self.frames.values():
+                frame["members_expected"] = self.members
+            self._manifest_locked()
+            return [valid for valid, frame in self.frames.items()
+                    if frame["members_received"] == sorted(order)]
+
     def replay_memory_plan(self):
         """Exact maximum replay tile plus GPU outputs; host caches are separate."""
         return replay_memory_plan_for_shape(self.requests, self.shape,
@@ -1392,6 +1423,38 @@ class HeadlineDiagnosticCollector:
                     "required_bytes": event.storage.plan.required_bytes(1)} for key, event in self._events.items()],
                 "diagnostic_buffers": [{"device": key[0], "shape": key[1],
                     "required_bytes": storage.plan.required_bytes(1)} for key, storage in self.workspaces.items()]}
+
+    def adopt_member_prefix(self, member_order):
+        """Publish an adaptive run's completed prefix as the ensemble roster.
+
+        The products, manifests and denominators then match a plain
+        ensemble of that many members with the same seed: the spools,
+        thin member diagnostics and history ledger all drop the members
+        that never ran, and each now complete frame is replayed as a plain
+        run would have replayed it when its last member committed.
+        """
+        order = tuple(index(member) for member in member_order)
+        with self._lock:
+            self.product_consumer.check()
+            if not order or order != self.member_order[:len(order)]:
+                raise ValueError("an adaptive roster keeps a prefix of its planned member order")
+            if self.cyclone_request is not None:
+                raise ValueError("every-step cyclone swaths need the planned member roster")
+            keep = set(order)
+            self.members = len(order)
+            self.member_order = order
+            self.member_metadata = tuple(row for row in self.member_metadata
+                                         if row.get("member_id", row.get("member")) in keep)
+            self.member_weights = roster_weights(self.member_order, self.member_metadata)
+            if self.member_archive is not None:
+                self.member_archive.adopt_member_prefix(order)
+            self.history_ledger.adopt_member_prefix(order)
+            device = 0 if self.xp is np else int(self.xp.cuda.runtime.getDevice())
+            for spool in self.spools.values():
+                for valid in spool.adopt_member_prefix(order):
+                    if not self.defer_replay:
+                        self._schedule_product(spool, valid, device=device)
+            return self.receipt()
 
     def check_products(self):
         self.product_consumer.check()

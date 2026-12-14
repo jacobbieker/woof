@@ -268,13 +268,11 @@ were checked on cards of compute capability 8.9 and 12.0, under CUDA 12 and
 says so (`--allow-unproven-arch` silences it). The same commands also cover the 100 m large-eddy
 configuration (built-in cases `les-smag-kessler`, `les-smag-thompson`,
 `les-tke-kessler`, `les-tke-thompson`).
-The same commands run on the MLX/Metal backend, gated on `storm32` there.
-One exception: the generated YSU boundary-layer adjoint (`ysu_480_ad`) does
-not compile on Metal yet, so a window with `bl_pbl_physics = 1` is refused by
-name there (no fallback to CUDA or CPU) unless both YSU switches are held
-(`--held pbl_top,cloud_top_mixing`, the analytic held YSU adjoint). On Metal,
-`woof adjoint-test` holds both switches for a YSU case and says so in its log
-and receipt (`held_by_backend`).
+The same commands run on the MLX/Metal backend, gated on `storm32` there,
+the generated YSU boundary-layer adjoint (`ysu_480_ad`) included. On Metal the
+words follow Apple's binary32 libm, not CUDA's: the YSU and Noah derivative
+units differ from CUDA's by libm-sized amounts (YSU: median 10 ULP, at most
+2e-10 relative; docs/adjoint.md, "On Metal").
 
 ```bash
 woof adjoint-test storm32 --steps 1
@@ -460,7 +458,24 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   words), `europe`, `southern_africa`, or a mapping with its own box,
   radar network (`nexrad` or none) and engines. A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
-  background; the cycle receipt records the region. The 4dvar engine
+  background; the cycle receipt records the region. Any other area
+  runs without a recipe of its own: `woof rda run --engine 4dvar --area
+  box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT` (and `--area` on
+  `build-wis2`/`build-mtg`) takes the any-area recipe
+  `4dvar_area_ifs_2026-12-13.yaml` (`region: area`; the southern-Africa
+  recipe but for its region), and `woof rda coverage --area ...` reports
+  which engine, backgrounds, geostationary imagers and lightning sensors
+  serve the area before a run. A cycle outside CONUS with no
+  observation at all is refused by name. An area across the 180th
+  meridian, over every longitude (a polar cap) or poleward of 68
+  degrees takes the spherical any-area recipe
+  `4dvar_area_spherical_ifs_2026-12-13.yaml` by itself: its
+  `observations.locator: spherical` places observations on the unit
+  sphere with upstream's distance gates read as great-circle degrees,
+  and `observations.qc_limits` lets the surface temperature check reach
+  a polar winter (180 K; upstream's 230 K stays the default). Every
+  other area keeps upstream's planar locator, word for word; a global
+  area is refused by name (the global 4D-Var is its own driver). The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
@@ -484,7 +499,14 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   background refuses a receipt from another source or a cold start not
   valid in the window, and `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). The fork
+  upstream's level indices (which upstream's recipes keep). The 4dvar
+  engine keeps every step's trajectory for the adjoint in pinned host
+  memory (21.7 GB for a 15-minute window on a 35,874-cell mesh);
+  `model.segment_steps: N` in a recipe (opt-in, default 0) instead keeps
+  a checkpoint every N steps and replays each segment during the adjoint,
+  which took the DA's host memory from 23.5 GB to 7.8 GB at N = 6 for
+  26% more DA wall time on an A6000 (the analysis is not word-identical,
+  because the 4dvar adjoint's atomics already vary run to run). The fork
   keeps three variational systems and they do not share an analysis:
   WOOF-RDA (upstream's FP32 nonlinear 4D-Var on hex meshes, radar first,
   speed over parity), `woof var` (the WRFDA 4.7.1/4.8.1 port on WRF
@@ -517,9 +539,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   checked on with one warning line instead of refusing, and global
   `gfs_v17` fast mode loses its shape list.
 - The regional adjoint (`woof adjoint-test`, `woof sensitivity`) runs on
-  Metal, gated on `storm32`. The generated YSU adjoint (`ysu_480_ad`) is
-  still refused there by name unless both YSU switches are held; the Metal
-  gates hold them and say so.
+  Metal, gated on `storm32`, the generated YSU adjoint (`ysu_480_ad`)
+  included.
 - Where the fork and upstream 1.2.0 fixed the same thing, the fork now uses
   upstream's code: among others the typed `StepStabilityError` and
   `DeferredHealthError` (in `woof.core.health`; `woof.core.lagged_health`
@@ -871,7 +892,27 @@ Notes on the 1.1.7 sync:
     RKIND 4 and 8 (exact mode), each reduction a fixed-order loop on the
     GPU. Over no floating land ice its land-ice averages are 0 by default
     (`woof_global_stats_land_ice_area = 'zero'`; v8.4.2's NaN with
-    `'v842'`). The other analysis members are refused by name;
+    `'v842'`). The surfaceAreaWeightedAverages and
+    layerVolumeWeightedAverage members run too (the seven regions' masks,
+    the area- and volume-weighted averages, minima and maxima of 30 surface
+    and 26 layer fields, the active-tracer budgets' when on), word for word
+    the same way; the volume maxima are the maximum of the layer maxima by
+    default (`woof_layer_volume_max = 'max'`; v8.4.2's maximum of the layer
+    minima with `'v842'`). mixedLayerDepths runs too (the temperature and
+    density threshold and gradient depths, linear, quadratic or cubic), word
+    for word; a column whose density gradient never reaches its threshold
+    falls back to zTop at its largest gradient by default
+    (`woof_mld_density_gradient_fallback = 'gradient'`; v8.4.2's deepest
+    filled level with `'v842'`), and the quadratic interpolation passes
+    through both bracketing points by default
+    (`woof_mld_quadratic_endpoints = 'endpoints'`; v8.4.2's reversed
+    endpoints with `'v842'`). The other analysis members are refused by name.
+    `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
+    every edge by default (`woof_surface_velocity_edges = 'all'`; a
+    default output change: v8.4.2 copies only the first nCells local edges
+    (`nEdgesArray(2)` when APVM is on, which on an unnested block can be
+    every edge) and leaves the rest holding earlier words, kept with `'v842'` and in
+    exact mode);
   - MPAS-Seaice: variational EVP internal stress with its basis set-up
     (Wachspress and PWL under every integration rule, computed on the host
     in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -1501,7 +1542,9 @@ Notes on the 1.1.7 sync:
     `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
     `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
     `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
-    `woof_land_ice_hj99_advdiff` and `woof_global_stats_land_ice_area` (MPAS-Ocean);
+    `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
+    `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback` and
+    `woof_mld_quadratic_endpoints` (MPAS-Ocean);
     `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
     `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
     `woof_simple_velocity_bed`, `woof_statistics_extrema` and
@@ -3049,6 +3092,19 @@ Notes on the 1.1.7 sync:
     by default, NumPy's host norm under the switch.
   - WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
     a serial loop's order under the switch.
+
+- **Adaptive ensemble member count (opt-in).** An `[ensemble.adaptive]`
+  table plans `members` (N_max) and runs them in waves. After each wave a
+  stop rule fixed before the run is checked on the members' product
+  diagnostics: the standard error of an exceedance probability, and/or the
+  change in ensemble mean or spread of named fields. Once the rule holds,
+  no further wave starts. Seeded members are a prefix-valid roster, so the
+  products for N_used members are byte-identical to a plain N_used-member
+  ensemble with the same seed (with deterministic members). Waves are
+  barriers, so a multi-card run gives up some card refill. Rosters of
+  distinct sources or named arms are refused. `ensemble-run.json` records
+  N_max, N_used, the rule and every check
+  ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
 
 ### Licensing and opt-ins
 

@@ -15,9 +15,14 @@ DEFAULT_CONFIGS = {
 
 # Fork recipes (reconciliation plan items R1 and R3): a region outside the United States and the fork's
 # backgrounds, locked in their own table (upstream's CONFIG_SHA256SUMS.json stays upstream's file).  No default:
-# `woof rda run --config NAME` picks one.  Key: (engine, region).
+# `woof rda run --config NAME` picks one.  Key: (engine, region).  The ``area`` recipe's region is the command
+# line's --area (woof_rda.area); `woof rda run --engine 4dvar --area ...` on a fork background takes it by default,
+# or the ``area_spherical`` recipe (observations.locator: spherical) for an area across the 180th meridian, over
+# every longitude or near a pole (woof_rda.locator).
 FORK_CONFIG_LOCK_FILE = CONFIGS_DIR / "FORK_CONFIG_SHA256SUMS.json"
 FORK_RECIPES = {
+    ("4dvar", "area"): "4dvar_area_ifs_2026-12-13.yaml",
+    ("4dvar", "area_spherical"): "4dvar_area_spherical_ifs_2026-12-13.yaml",
     ("4dvar", "europe"): "4dvar_europe_ifs_2026-12-13.yaml",
     ("4dvar", "southern_africa"): "4dvar_southern_africa_ifs_2026-12-13.yaml",
 }

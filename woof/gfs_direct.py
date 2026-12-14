@@ -247,6 +247,51 @@ def _implementation_sha256() -> dict[str, str]:
     return result
 
 
+def _gfs_decode_failure(stderr, *, bridge, records, cycle_time, scratch,
+                        environment, ladder=None) -> str:
+    """The decode refusal naming the file and record that cannot be decoded.
+
+    The bridge says why on stderr but not always which lead's object it was
+    reading, and a decode of a whole series fails as one.  On failure only,
+    each lead is decoded alone to find the one that fails, and the message
+    names its file and the bridge's own words for the record, the cycle,
+    and the previous cycle to run instead (``woof go CONFIG --cycle ...``;
+    the previous cycle is never substituted unasked).
+    """
+
+    message = decode_failure_message("GFS Rust bridge", stderr)
+    culprit = None
+    try:
+        for hour, path in records:
+            table = Path(scratch) / f"isolate-f{int(hour):03d}.tsv"
+            table.write_text(f"{hour}\t{path}\t{81 if hour == 0 else 96}\n",
+                             encoding="utf-8")
+            argv = [str(bridge), "--series", str(table),
+                    str(Path(scratch) / f"isolate-f{int(hour):03d}"),
+                    cycle_time.strftime("%Y-%m-%d %H:%M:%S")]
+            if ladder is not None:
+                argv += ["--pressure-levels-pa", ladder]
+            argv.append("--lead-batch")
+            alone = subprocess.run(argv, check=False, text=True,
+                                   capture_output=True, env=environment)
+            if alone.returncode != 0:
+                culprit = (hour, path, alone.stderr.strip())
+                break
+    except (OSError, ValueError):
+        culprit = None
+    previous = (cycle_time - timedelta(hours=6)).strftime("%Y-%m-%dT%H")
+    if culprit is not None:
+        where = (f"\n  undecodable: f{int(culprit[0]):03d} file {culprit[1]}"
+                 + (f" ({culprit[2].splitlines()[0]})" if culprit[2] else ""))
+    else:
+        where = ("\n  undecodable: no single lead fails alone; the files of "
+                 "this decode are " + ", ".join(str(path) for _, path in records))
+    return (f"GFS_RECORD_UNDECODABLE: cycle {cycle_time:%Y-%m-%dT%H}: {message}"
+            f"{where}\n  # The published file or record is the suspect, not the"
+            f" run: re-fetch it, or run the previous cycle:"
+            f"\n  #   woof go CONFIG --cycle {previous}")
+
+
 class GfsRouteError(ValueError):
     """A refusal by this door, with a remedy the reader can act on.
 
@@ -1451,8 +1496,10 @@ class _PostedGfsSeries:
         completed = subprocess.run(command, check=False, text=True,
                                    capture_output=True, env=environment)
         if completed.returncode != 0:
-            raise GfsRouteError(decode_failure_message(
-                "GFS Rust bridge", completed.stderr))
+            raise GfsRouteError(_gfs_decode_failure(
+                completed.stderr, bridge=self.bridge, records=batch,
+                cycle_time=self.cycle_time, scratch=self.scratch,
+                environment=environment, ladder=self.levels_pa_csv))
         levels = None
         if self.levels_pa_csv is not None:
             levels = tuple(float(value) / 100.0
@@ -2396,8 +2443,13 @@ def prepare_gfs_wrf(
             # diagnosis was delivered as a traceback at rc 1, because
             # main() catches only (ValueError, OSError) -- the detection
             # was right and only the delivery was wrong.
-            raise GfsRouteError(decode_failure_message(
-                "GFS Rust bridge", completed.stderr))
+            raise GfsRouteError(_gfs_decode_failure(
+                completed.stderr, bridge=Path(bridge), records=records,
+                cycle_time=cycle_time, scratch=Path(temporary),
+                environment=bridge_environment,
+                ladder=(None if expected_levels_hpa is None
+                        else ",".join(format(level * 100.0, "g")
+                                      for level in expected_levels_hpa))))
         if posted_series is None:
             expected_source_sha256 = {
                 hour: manifest["files"][f"grib-f{hour:03d}"]["sha256"]

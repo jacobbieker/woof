@@ -7,6 +7,43 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The on-disk Metal translation cache (`~/.cache/woof/metal-translations`) keys on the inline-policy overrides
+  `WOOF_INLINE_POLICY`, `WOOF_KEEP_CALL` and `WOOF_INLINE_NOINLINE` when one is set, and so does the loader's
+  in-process cache. A run with one set used to read the translation a default run had stored (or the reverse),
+  so it built MSL under a policy it had not asked for. With none set the key is unchanged: existing caches stay
+  valid and default words do not move. The numerics mode (`f64` soft/df64, subnormals, contraction) and the
+  per-unit policy tables were already part of the key.
+- MPAS-Ocean: DEFAULT OUTPUT CHANGE. `normalVelocitySurfaceLayer` is now the top level's `normalVelocity` on every
+  edge by default (new correction `woof_surface_velocity_edges = 'all'`). v8.4.2 copies it on the first nCells
+  local edges only (it reassigns `nEdges` from `nCellsArray` above the copy; with APVM on it is
+  `nEdgesArray(2)`, which on an unnested block can already be every edge), so the remaining edges kept stale
+  words. `'v842'` and exact mode keep v8.4.2's extent, still graded word for word against the oracles. With KPP,
+  its surface-layer average still rewrites the owned edges; the halo edges past them now hold the copy.
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's mixedLayerDepths analysis member
+  (`config_AM_mixedLayerDepths_enable`): the temperature and density threshold and gradient mixed layer depths
+  through linear, quadratic or cubic interpolation, word for word with the native `ocean_model` at RKIND 4 and 8 in
+  exact mode (fixture group `mixed_layer_depths`: default and small thresholds, the three interpolations, the
+  variable-resolution mesh). New correction `woof_mld_density_gradient_fallback` (`'gradient'` by default: a column
+  that never reaches the density-gradient threshold falls back to its largest gradient; `'v842'` keeps v8.4.2's
+  deepest filled level). New correction `woof_mld_quadratic_endpoints` (`'endpoints'` by default: the quadratic
+  interpolation passes through both bracketing points; `'v842'` keeps v8.4.2's right-hand side, filled in the
+  reverse of the order its inverse is built for, so the curve swaps the two points' values). No existing default
+  result changes.
+- The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
+  `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
+  builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and
+  `noah_column_ad` now avoid by building out of line on Metal (`INLINE_POLICY_BY_KERNEL`, about 6 s and 8 s).
+  Replayed on one recorded `storm32` step against CUDA: G2 holds on Metal (YSU 4.3e-16, Noah 9.5e-16) and repeat
+  runs are byte-identical. The words differ from CUDA's by Apple's binary32 libm: YSU 112k of 1.65M words, median
+  10 ULP, at most 2e-10 relative, and +-2^-34 where a value cancels to exactly 0; Noah at most 1.6e-10 relative
+  but for its energy-balance residual `reslin`, which cancels by construction (docs/adjoint.md, "On Metal").
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's surfaceAreaWeightedAverages and layerVolumeWeightedAverage
+  analysis members (`config_AM_surfaceAreaWeightedAverages_enable`, `config_AM_layerVolumeWeightedAverage_enable`):
+  the seven regions' masks and the area- and volume-weighted averages, minima and maxima, word for word with the
+  native `ocean_model` at RKIND 4 and 8 in exact mode (channel, variable-resolution mesh, channel with the
+  active-tracer budgets; fixture group `weighted_averages`). New correction `woof_layer_volume_max` (`'max'` by
+  default: the volume maxima are the maximum of the layer maxima; `'v842'` keeps v8.4.2's maximum of the layer
+  minima). No existing default result changes.
 - MPAS-Ocean: `woof hex ocean run` carries v8.4.2's globalStats analysis member (`config_AM_globalStats_enable`,
   `woof.hex.mpas_ocean.analysis_v842`): its compute and output alarms, startup compute and write, output stream and
   `stats_*.txt` files, word for word with the native `ocean_model` at RKIND 4 and 8 in exact mode, on the channel,

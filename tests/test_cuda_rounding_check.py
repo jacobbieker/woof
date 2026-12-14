@@ -333,7 +333,7 @@ def test_updated_baseline_keeps_unrun_rows_and_the_native_half_only_of_unchanged
                           "moved": _baseline_row("m-old", {"100": 7}), "gone": _baseline_row("g", {"100": 1}),
                           "captured:x": _baseline_row("c", {"100": 2})}}
     run = {"same": _baseline_row("s", {}), "moved": _baseline_row("m-new", {}), "new": _baseline_row("n", {})}
-    monkeypatch.setattr(check, "baseline_manifest", lambda data: {"inventory": {"cuda_files": ["now"]},
+    monkeypatch.setattr(check, "baseline_manifest", lambda data: {"nvrtc_version": [13, 4], "inventory": {"cuda_files": ["now"]},
                                                                   "units": {k: dict(v) for k, v in run.items()}})
     partial = updated_baseline(previous, {"architectures": [120, 100]}, native=False, complete=False)
     assert partial["inventory"] == {"cuda_files": ["now"]}
@@ -642,6 +642,11 @@ def compiled_rounding_audit(tmp_path_factory):
     if not {100, 120}.issubset(information["supported_architectures"]):
         pytest.skip("installed NVRTC cannot target both sm_100 and sm_120")
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    recorded = baseline.get("nvrtc_version")
+    if recorded is not None and list(information["version"]) != list(recorded):
+        pytest.fail(f"the rounding baseline was recorded under NVRTC {recorded}; this environment has "
+                    f"{information['version']}. Install the pinned nvidia-cuda-nvrtc, or refresh the baseline "
+                    "with --update-baseline and move the pyproject pin with it.")
     library = find_nvrtc_library()
     native_tool = find_nvdisasm()
     if native_tool and not library:
@@ -670,6 +675,8 @@ def compiled_rounding_audit(tmp_path_factory):
                                arches=arches, native=bool(native_tool), identity=identity):
             command += ["--reuse-audit", str(reuse_path)]
     elif cache_dir_env:
+        # Per-unit receipts survive a timed-out sweep (the whole-audit cache below is written only on success).
+        command += ["--cache-dir", str(Path(cache_dir_env) / "units")]
         cache_path = _rounding_cache_path(
             Path(cache_dir_env),
             nvrtc_version=information["version"],
@@ -682,7 +689,7 @@ def compiled_rounding_audit(tmp_path_factory):
                                arches=arches, native=bool(native_tool), identity=identity):
             command += ["--reuse-audit", str(cache_path)]
     process = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True,
-                             timeout=3600)
+                             timeout=3 * 3600)
     assert process.returncode == 0, process.stderr[-4000:]
     compiled = json.loads(result_file.read_text(encoding="utf-8"))
     if cache_path is not None:

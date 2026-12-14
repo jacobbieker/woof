@@ -13,7 +13,18 @@ and cases:
   seven-sided cells), computed on startup and every 10 minutes, written
   every 5 minutes but not on startup;
 - ``global_stats/channel_filter_frazil``: the filtered thickness's and the
-  frazil formation's fields read.
+  frazil formation's fields read;
+- ``weighted_averages/{channel,varres,channel_budgets}``:
+  surfaceAreaWeightedAverages and layerVolumeWeightedAverage as globalStats's
+  cases (the regions' masks, empty regions' HUGE and 1e20 extrema), the
+  first two with the active-tracer budgets off (their rows 0), the last with
+  them read. The planar meshes reach regions 2 and 7 only, so every region's
+  bounds are also checked on synthetic cells against compute_mask;
+- ``mixed_layer_depths/{channel,channel_sensitive,varres_quadratic,channel_cubic,channel_unreached}``:
+  mixedLayerDepths' four depths at the default thresholds, at small ones
+  (each depth interpolated, linear, quadratic and cubic) and at ones no
+  column reaches (every fallback: the deepest level, the largest gradient,
+  v8.4.2's density-gradient level-index column).
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -51,11 +62,24 @@ BOTH = ("r4", "r8")
 #: group -> case -> (mesh, member output files, text files, records)
 STATS_TEXT = tuple(f"stats_{n}.txt" for n in ("avg", "colmax", "colmin", "max", "min", "readme", "rms", "sum",
                                                   "time"))
+WEIGHTED = ("layerVolumeWeightedAverage.nc", "surfaceAreaWeightedAverages.nc")
 GROUPS = {
     "global_stats": {
         "channel": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
         "varres": ("varres", ("globalStats.nc",), STATS_TEXT, 3),
         "channel_filter_frazil": ("channel", ("globalStats.nc",), STATS_TEXT, 4),
+    },
+    "weighted_averages": {
+        "channel": ("channel", WEIGHTED, (), 4),
+        "varres": ("varres", WEIGHTED, (), 3),
+        "channel_budgets": ("channel", WEIGHTED, (), 4),
+    },
+    "mixed_layer_depths": {
+        "channel": ("channel", ("mixedLayerDepths.nc",), (), 4),
+        "channel_sensitive": ("channel", ("mixedLayerDepths.nc",), (), 4),
+        "varres_quadratic": ("varres", ("mixedLayerDepths.nc",), (), 3),
+        "channel_cubic": ("channel", ("mixedLayerDepths.nc",), (), 4),
+        "channel_unreached": ("channel", ("mixedLayerDepths.nc",), (), 4),
     },
 }
 CASES = [(g, c) for g, cases in GROUPS.items() for c in cases]
@@ -196,6 +220,16 @@ def test_what_the_port_does_not_carry_is_refused_at_set_up(tmp_path):
     with pytest.raises(ConfigurationRefusal, match="woof_global_stats_land_ice_area"):
         run_v842.run(**kwargs)
     assert not (tmp_path / "out" / "restart.npz").exists()
+    # two members writing one stream
+    native = FIXTURE / "weighted_averages" / "channel" / "r4"
+    text = (native / "namelist.ocean").read_text(encoding="utf-8")
+    text, n = re.subn(r"^(\s*config_AM_layerVolumeWeightedAverage_output_stream\s*=).*$",
+                      r"\g<1> 'surfaceAreaWeightedAveragesOutput'", text, flags=re.M)
+    assert n == 1
+    (tmp_path / "shared.ocean").write_text(text + "&woof\n    config_physics_mode = 'exact'\n/\n", encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="config_AM_layerVolumeWeightedAverage_output_stream"):
+        run_v842.run(namelist=tmp_path / "shared.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=native / "streams.ocean", out=tmp_path / "shared", n_steps=1)
 
 
 @requires_gpu
@@ -251,7 +285,7 @@ def test_the_land_ice_averages_over_no_floating_ice(value):
                     "accumulatedLandIceMass": cp.ones(4, real), "accumulatedLandIceHeat": cp.ones(4, real),
                     "landIceMask": cp.zeros(4, np.int32)},
     }
-    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4")
+    pools["globalStatsAM"] = am._member_pool("globalStatsAM", "r4", 1)
     configs = {"config_land_ice_flux_mode": "standalone", "config_density0": 1026.0,
                am.LAND_ICE_AREA_KEY: value}
     am.compute_global_stats(pools=pools, configs=configs, dt=300)
@@ -265,3 +299,214 @@ def test_the_land_ice_averages_over_no_floating_ice(value):
     else:
         assert avg[i] == 0.0 and cp.asnumpy(stats["rmsGlobalStats"])[i] == 0.0
     assert avg[0] == 1.0 and not np.isnan(np.delete(avg, range(i, i + 4))).any()
+
+
+@requires_gpu
+def test_the_volume_maxima_correction():
+    """``woof_layer_volume_max``: 'max' (correct mode) writes the volume maxima
+    as the maximum of the layer maxima; v8.4.2 writes the maximum of the layer
+    minima. Every other word is v8.4.2's."""
+    import tempfile
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    native = FIXTURE / "weighted_averages" / "channel" / "r4"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "namelist.ocean").write_text((native / "namelist.ocean").read_text(encoding="utf-8")
+                                            + "&woof\n    config_physics_mode = 'exact'\n"
+                                            "    woof_layer_volume_max = 'max'\n/\n", encoding="utf-8")
+        run_v842.run(namelist=tmp / "namelist.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=native / "streams.ocean", out=tmp / "out")
+        got = sio.read_output(tmp / "out" / "layerVolumeWeightedAverage.nc")
+    want = sio.read_output(native / "layerVolumeWeightedAverage.nc")
+    moved = {k for k in want if k != "xtime" and word_mismatches(got[k], want[k])}
+    assert moved and all(k.startswith("maxVolume") for k in moved), sorted(moved)
+    for k in (k for k in got if k.startswith("maxVolume")):
+        layer = got["maxLayer" + k[len("maxVolume"):]]
+        assert word_mismatches(got[k], layer.max(axis=-1)) == 0, k
+
+
+#: compute_mask's regions as v8.4.2 writes them: (lat max, lat min, lon min, lon max) in degrees, None untested
+REGIONS = ((None, 60.0, None, None), (15.0, -15.0, None, None), (-50.0, None, None, None),
+           (5.0, -5.0, 210.0, 270.0), (5.0, -5.0, 160.0, 210.0), (5.0, -5.0, 190.0, 240.0),
+           (None, None, None, None))
+
+
+@requires_gpu
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_region_masks_on_every_bound(precision):
+    """compute_mask on cells at, and one word either side of, every region's
+    bounds (the fixture's planar meshes reach regions 2 and 7 only): each
+    region's count, area sum, minimum and maximum against compute_mask
+    transcribed (strict comparisons, bounds real(v)*dtr at RKIND)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    real = np.float32 if precision == "r4" else np.float64
+    dtr = real(real(4.0) * real(np.pi / 4)) / real(180.0)
+    lat_marks = sorted({v for r in REGIONS for v in r[:2] if v is not None} | {0.0, 89.0, -89.0})
+    lon_marks = sorted({v for r in REGIONS for v in r[2:] if v is not None} | {0.0, 359.0})
+
+    def near(v):
+        at = real(real(v) * dtr)
+        return np.nextafter(at, real(-np.inf)), at, np.nextafter(at, real(np.inf))
+
+    lats = [x for v in lat_marks for x in near(v)]
+    lons = [x for v in lon_marks for x in near(v)]
+    lat, lon = (np.array(a, real) for a in zip(*[(a, b) for a in lats for b in lons]))
+    n = lat.size
+    value = np.arange(n, dtype=real)[::-1] - real(n // 2)
+    area = real(1.0) + np.arange(n, dtype=real) % real(7)
+    pools = {"mesh": {"nCells": n, "latCell": cp.asarray(np.append(lat, real(0))),
+                      "lonCell": cp.asarray(np.append(lon, real(0))),
+                      "maxLevelCell": cp.ones(n + 1, np.int32)},
+             "state": {"layerThickness": cp.ones((n + 1, 1), real)}}
+    work = np.zeros((1, 3, n), real)
+    work[0, 1], work[0, 2] = area, value
+    sums, lows, highs = (cp.asnumpy(a) for a in am._region_stats(pools, cp.asarray(work), 3, 1, False))
+    huge = np.finfo(real).max
+    for r, (lat_hi, lat_lo, lon_lo, lon_hi) in enumerate(REGIONS):
+        mask = np.ones(n, bool)
+        for bound, cells, outside in ((lat_hi, lat, np.greater), (lat_lo, lat, np.less),
+                                      (lon_lo, lon, np.less), (lon_hi, lon, np.greater)):
+            if bound is not None:
+                mask &= ~outside(cells, real(real(bound) * dtr))
+        assert 0 < mask.sum() < n or r == 6, r
+        assert sums[r, 0, 0] == mask.sum(), r
+        assert sums[r, 0, 1] == sum(area[mask].tolist(), real(0)), r
+        assert lows[r, 0, 2] == (value[mask].min() if mask.any() else huge), r
+        assert highs[r, 0, 2] == (value[mask].max() if mask.any() else -huge), r
+
+
+@requires_gpu
+@pytest.mark.parametrize("fallback", ["v842", "gradient"])
+def test_the_density_gradient_fallback(fallback):
+    """A column whose density gradient never reaches the threshold: v8.4.2
+    takes zTop at maxloc of its level-index column (the deepest level it
+    filled, maxLevelCell - 1); 'gradient' (correct mode) at the largest
+    smoothed gradient, as the temperature path does."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    real, n, nl, mlc = np.float64, 1, 8, 7
+    rho = np.array([1000.0, 1000.5, 1003.0, 1003.2, 1003.3, 1003.35, 1003.4, 1003.4])
+    p = np.arange(1, nl + 1) * 1.0e5
+    z_top = -np.arange(nl) * 10.0
+    grad = np.zeros(nl)
+    for k in range(2, mlc):
+        grad[k - 1] = abs(rho[k - 2] - rho[k - 1]) / abs(p[k - 2] - p[k - 1])
+    for k in range(2, mlc):
+        grad[k - 1] = (grad[k - 2] + grad[k - 1] + grad[k]) / 3
+    levels = {"gradient": int(np.argmax(grad)), "v842": mlc - 2}
+    assert levels["gradient"] != levels["v842"]  # the two fallbacks differ here
+    level = levels[fallback]
+
+    def column(a):
+        return cp.asarray(np.vstack([a, np.zeros(nl)]).astype(real))
+
+    pools = {"mesh": {"nCells": n, "nVertLevels": nl, "maxLevelCell": cp.asarray(np.array([mlc, 0], np.int32))},
+             "diagnostics": {"potentialDensity": column(rho), "pressure": column(p), "zMid": column(z_top - 5.0),
+                             "zTop": column(z_top)},
+             "tracers": {"activeTracers": cp.asarray(np.zeros((n + 1, nl, 2), real))},
+             "mixedLayerDepthsAM": {k: cp.zeros(n + 1, real) for k in ("tThreshMLD", "dThreshMLD", "tGradMLD",
+                                                                        "dGradMLD")}}
+    config = {f"config_AM_mixedLayerDepths_{k}": v for k, v in (
+        ("Tthreshold", False), ("Dthreshold", False), ("Tgradient", False), ("Dgradient", True),
+        ("crit_temp_threshold", 0.2), ("crit_dens_threshold", 0.03), ("temp_gradient_threshold", 5e-7),
+        ("den_gradient_threshold", 1.0), ("reference_pressure", 1.0e5), ("interp_method", 1))}
+    am.compute_mixed_layer_depths(pools=pools, config=config, configs={am.MLD_FALLBACK_KEY: fallback})
+    assert cp.asnumpy(pools["mixedLayerDepthsAM"]["dGradMLD"])[0] == abs(z_top[level])
+    assert not cp.asnumpy(pools["mixedLayerDepthsAM"]["tGradMLD"]).any()  # off: left alone
+    # a cell with no level is refused (v8.4.2 reads zMid(0, iCell))
+    pools["mesh"]["maxLevelCell"][0] = 0
+    with pytest.raises(ConfigurationRefusal, match="maxLevelCell"):
+        am.compute_mixed_layer_depths(pools=pools, config=config, configs={am.MLD_FALLBACK_KEY: fallback})
+
+
+_QUAD_RHO = np.array([1000.0, 1000.01, 1000.02, 1000.03, 1000.2, 1000.5, 1001.0, 1001.5])
+_QUAD_P = np.arange(1, 9) * 1.0e5
+_QUAD_Z_MID = -5.0 - np.arange(8) * 10.0
+_QUAD_REF_PRESS, _QUAD_THRESH = 1.4e5, 0.03
+
+
+def _quadratic_mld(endpoints: str) -> float:
+    """dThreshMLD of the _QUAD_ column at interp_method = 2 (host float64).
+    The quadratic with zero slope at x0 is y0 + (y1 - y0) t**2, t = (x - x0)
+    / (x1 - x0) ('endpoints'); v8.4.2's reversed right-hand side gives
+    y1 + (y0 - y1) t**2, y1 at x0 and y0 at x1."""
+    def curve(y0, y1, x0, x1, x):
+        t = (x - x0) / (x1 - x0)
+        return y0 + (y1 - y0) * t * t if endpoints == "endpoints" else y1 + (y0 - y1) * t * t
+
+    rho, z_mid = _QUAD_RHO, _QUAD_Z_MID
+    ref = curve(rho[0], rho[1], _QUAD_P[0], _QUAD_P[1], _QUAD_REF_PRESS)
+    k = next(k for k in range(1, len(rho)) if abs(rho[k] - ref) >= _QUAD_THRESH)
+    mld = curve(z_mid[k - 1], z_mid[k], abs(rho[k - 1] - ref), abs(rho[k] - ref), _QUAD_THRESH)
+    return abs(min(max(mld, z_mid[k]), z_mid[k - 1]))
+
+
+@requires_gpu
+@pytest.mark.parametrize("endpoints", ["v842", "endpoints"])
+def test_the_quadratic_endpoints(endpoints):
+    """interp_method = 2 on a density column through the threshold path
+    matches its curve's closed form (_quadratic_mld), and the two differ."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    real, n, nl = np.float64, 1, len(_QUAD_RHO)
+
+    def column(a):
+        return cp.asarray(np.vstack([a, np.zeros(nl)]).astype(real))
+
+    pools = {"mesh": {"nCells": n, "nVertLevels": nl, "maxLevelCell": cp.asarray(np.array([nl, 0], np.int32))},
+             "diagnostics": {"potentialDensity": column(_QUAD_RHO), "pressure": column(_QUAD_P),
+                             "zMid": column(_QUAD_Z_MID), "zTop": column(_QUAD_Z_MID + 5.0)},
+             "tracers": {"activeTracers": cp.asarray(np.zeros((n + 1, nl, 2), real))},
+             "mixedLayerDepthsAM": {k: cp.zeros(n + 1, real) for k in ("tThreshMLD", "dThreshMLD", "tGradMLD",
+                                                                        "dGradMLD")}}
+    config = {f"config_AM_mixedLayerDepths_{k}": v for k, v in (
+        ("Tthreshold", False), ("Dthreshold", True), ("Tgradient", False), ("Dgradient", False),
+        ("crit_temp_threshold", 0.2), ("crit_dens_threshold", _QUAD_THRESH), ("temp_gradient_threshold", 5e-7),
+        ("den_gradient_threshold", 1.0), ("reference_pressure", _QUAD_REF_PRESS), ("interp_method", 2))}
+    am.compute_mixed_layer_depths(pools=pools, config=config, configs={am.MLD_QUADRATIC_KEY: endpoints})
+    got = cp.asnumpy(pools["mixedLayerDepthsAM"]["dThreshMLD"])[0]
+    assert got == pytest.approx(_quadratic_mld(endpoints), rel=1e-12)
+    assert not np.isclose(_quadratic_mld("v842"), _quadratic_mld("endpoints"))  # the case tells them apart
+
+
+@requires_gpu
+@pytest.mark.parametrize("case,mesh,correction,moves", [
+    ("channel_unreached", "channel", "woof_mld_density_gradient_fallback = 'gradient'", {"dGradMLD"}),
+    ("varres_quadratic", "varres", "woof_mld_quadratic_endpoints = 'endpoints'",
+     {"tThreshMLD", "dThreshMLD", "tGradMLD", "dGradMLD"}),
+])
+def test_the_mld_corrections_in_a_run(tmp_path, case, mesh, correction, moves):
+    """A fixture case in exact mode with one MLD correction named: only the
+    depths it governs move from v8.4.2's words (the unreached density
+    gradient; every depth the quadratic interpolates)."""
+    from woof.hex.mpas_ocean import run_v842, stream_io_v842 as sio
+    native = FIXTURE / "mixed_layer_depths" / case / "r4"
+    (tmp_path / "namelist.ocean").write_text(
+        (native / "namelist.ocean").read_text(encoding="utf-8") + "&woof\n    config_physics_mode = 'exact'\n"
+        f"    {correction}\n/\n", encoding="utf-8")
+    run_v842.run(namelist=tmp_path / "namelist.ocean", input=STREAM_FIXTURE / mesh / "r4" / "init.nc",
+                 streams=native / "streams.ocean", out=tmp_path / "out")
+    got = sio.read_output(tmp_path / "out" / "mixedLayerDepths.nc")
+    want = sio.read_output(native / "mixedLayerDepths.nc")
+    moved = {k for k in want if k != "xtime" and word_mismatches(got[k], want[k])}
+    assert moved and moved <= moves, moved
+
+
+@requires_gpu
+def test_mixed_layer_depths_refusals(tmp_path):
+    from woof.hex.mpas_ocean import run_v842
+    native = FIXTURE / "mixed_layer_depths" / "channel" / "r4"
+    base = (native / "namelist.ocean").read_text(encoding="utf-8")
+    bad_interp, n = re.subn(r"^(\s*config_AM_mixedLayerDepths_interp_method\s*=).*$", r"\g<1> 4", base, flags=re.M)
+    assert n == 1
+    for text, extra, knob in ((bad_interp, "", "config_AM_mixedLayerDepths_interp_method"),
+                              (base, "    woof_mld_density_gradient_fallback = 'deepest'\n",
+                               "woof_mld_density_gradient_fallback"),
+                              (base, "    woof_mld_quadratic_endpoints = 'swapped'\n",
+                               "woof_mld_quadratic_endpoints")):
+        path = tmp_path / f"{knob}.ocean"
+        path.write_text(text + "&woof\n    config_physics_mode = 'exact'\n" + extra + "/\n", encoding="utf-8")
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            run_v842.run(namelist=path, input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                         streams=native / "streams.ocean", out=tmp_path / knob, n_steps=1)

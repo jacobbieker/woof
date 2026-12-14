@@ -114,6 +114,7 @@ def test_absent_option_leaves_the_request_receipt_unchanged():
     ({"members": 1}, "at least two members"),
     ({"perturbation": None}, "surface-state"),
     ({"stochastic": {"sppt": {}}}, None),
+    ({"adaptive": {"min_members": 2}}, "adaptive member count"),
 ])
 def test_branching_refuses_what_it_cannot_branch(change, words):
     value = {"members": 4, "perturbation": SURFACE, "branch_at_hours": 2, **change}

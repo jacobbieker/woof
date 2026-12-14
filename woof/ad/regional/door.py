@@ -138,15 +138,8 @@ def sensitivity(case: str, steps: int, measure: str, *, slots: int | None = None
         raise ValueError(f"no large-eddy stabiliser {unknown}: they are sgs_k, eddy_viscosity, filter6, "
                          "lowpass, damping")
     from woof.ad.regional import session as _session
-    from woof.ad.regional.cases import CASES, case_config, parse_real_case
+    from woof.ad.regional.cases import CASES, case_config
     _cfg = case_config(CASES[case]) if case in CASES else None
-    if _cfg is None and parse_real_case(case) is not None:
-        from woof import backend as _backend
-        if _backend.requested() == "mlx":          # a real domain's namelist, read on the CPU (no field decoded)
-            from woof.wrfinput_door import resolve_wrfinput_run
-            _cfg = resolve_wrfinput_run(parse_real_case(case)[0], rrtmg_variant="rte-rrtmgp").experiment.domains[0].run
-    if _cfg is not None:   # Metal: the generated YSU adjoint is refused by name, before the case is built
-        _session.refuse_generated_ysu_adjoint_on_metal(_cfg, tuple(held))
     if case in CASES and CASES[case].les:
         from woof.ad.regional import les as _les
         if measure.split(":")[0] == "qr" and int(getattr(_cfg, "mp_physics", 0)) == 1:

@@ -1150,16 +1150,30 @@ pub fn heights_hydrostatic(
 
 // ------------------------------------------------------------------------------------------------ claims
 
-/// Whether process `pid` is alive on this host: `/proc/<pid>` on Linux, the process table on Windows. THE BREAKAGE
-/// (3.0.8): Windows has no `/proc`, so every claim read as dead and a second worker took over a live worker's hour.
+/// Whether process `pid` is alive on this host: `/proc/<pid>` on Linux, `kill(pid, 0)` on other Unix, the process
+/// table on Windows. THE BREAKAGE (3.0.8): Windows has no `/proc`, so every claim read as dead and a second worker
+/// took over a live worker's hour. macOS has no `/proc` either and read every claim as dead the same way.
 pub fn pid_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
         windows_pid_alive(pid)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
         Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
+    {
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // pid 0 and negative values address process groups, never a claim's worker.
+        if pid == 0 || pid > i32::MAX as u32 {
+            return false;
+        }
+        // SAFETY: signal 0 only probes for existence; EPERM means the process exists but belongs to another user.
+        let rc = unsafe { kill(pid as i32, 0) };
+        rc == 0 || std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied
     }
 }
 

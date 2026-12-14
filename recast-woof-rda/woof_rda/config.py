@@ -139,6 +139,10 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
                                 f"{list(backgrounds.FORK_BACKGROUNDS)}")
 
     obs = cfg.get("observations") or {}
+    from .locator import locator, qc_limits
+
+    locator(obs)  # fork ("RDA anywhere" A2): refuse a bad observations.locator or qc_limits at load
+    qc_limits(obs)
     if bool(obs.get("include_mrms", False)):
         raise RefusedInputError("POLICY REFUSAL: include_mrms must be false in WOOF-RDA analysis configs")
     if (bool(obs.get("include_raob", False)) or bool(obs.get("include_acars", False))) and not backgrounds.is_fork(init_src):

@@ -998,6 +998,7 @@ def baseline_manifest(data: dict) -> dict:
     return {"schema": 1,
             "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
             "architectures": data["architectures"],
+            "nvrtc_version": data.get("nvrtc_version"),
             "inventory": audit_inventory(data["inventory"]),
             "units": {row["unit"]: audit_record(row) for row in data["units"]}}
 
@@ -1034,7 +1035,7 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
             record["coverage"] = ("compiled" if not (record["errors"] or record["native_errors"])
                                   else "compile_failed")
         units[key] = record
-    return dict(previous, inventory=manifest["inventory"], units=dict(sorted(units.items())))
+    return dict(previous, nvrtc_version=manifest["nvrtc_version"], inventory=manifest["inventory"], units=dict(sorted(units.items())))
 
 
 def inventory_changes(current: dict, baseline: dict) -> list[str]:
