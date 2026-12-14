@@ -231,7 +231,6 @@ def test_lbfgs_solver_obs_norm_scale_lookup_and_pdiag_persistence():
     assert np.mean(np.abs(v_np[n0:] - (-0.5))) < 0.15
 
 
-# 3. +0m u10/v10/t2m/q2 diagnostic writer fix test
 # fork: model.segment_steps > 0 runs the single-card solver on segmented replay (no full-window host trajectory)
 def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
     fake_cp, wrap = _make_numpy_cupy_shim()
@@ -324,6 +323,7 @@ def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
     assert calls3.count("fwd_seg3") == calls0.count("fwd")
 
 
+# 3. +0m u10/v10/t2m/q2 diagnostic writer fix test
 def test_fourdvar_plus0m_u10_v10_diagnostic_writer_and_zero_shock(tmp_path):
     """Tests the real InnerPhysicsCompiledHrrrv5Model.write_surface_soil_to_nc with +0m u10/v10 fix."""
     fake_cp, wrap = _make_numpy_cupy_shim()
