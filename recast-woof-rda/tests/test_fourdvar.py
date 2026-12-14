@@ -945,7 +945,7 @@ def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
     monkeypatch.setattr(ipm, "_read_mem_available_gib", lambda: 100.0)
     monkeypatch.delenv("WOOF_TAPE_ARENA_GIB", raising=False)
 
-    def model(live_gib, arena_gib=0.0, tape_arena_gib=None):
+    def model(live_gib, arena_gib=0.0, tape_arena_gib=None, opted_in=True):
         m = object.__new__(ipm.InnerPhysicsCompiledHrrrv5Model)
         m._tier3_plan_cache = {}
         m.hbm_snap_slots, m.host_snap_slots = 36, 0
@@ -955,6 +955,7 @@ def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
         m._host_ring_gib = 0.0
         m.tape_arena_gib = tape_arena_gib
         m.mixed_precision_tape = False
+        m.tier1_measured = opted_in
         m._ad_engine = types.SimpleNamespace(_arena_bytes=int(arena_gib * gib),
                                              live_step_peak_bytes=int(live_gib * gib))
         m._estimate_direct_slot_gib = lambda: 0.6
@@ -964,19 +965,23 @@ def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
     card.update(pool=30 * gib, free=20 * gib)
     # before any adjoint step: the old assumption (18 + 52 GiB) leaves nothing on a 44 GiB budget
     assert model(0.0)._resolve_3tier_plan(36, True) == (0, 0)
-    # measured: 44 - (19 live + 6.6 margin) = 18.4 GiB -> 30 slots of 0.6 GiB
-    assert model(19.0)._resolve_3tier_plan(36, True) == (30, 0)
-    # a co-tenant holds the rest of the card: 30 GiB reachable - (19 + 4.5) = 6.5 GiB -> 10 slots
+    # not opted in (model.tier1_ring off, the default): the measured live set is not used
+    assert model(5.0, opted_in=False)._resolve_3tier_plan(36, True) == (0, 0)
+    # fits: 44 - (2 x 5 live + 6.6 margin) = 27.4 GiB >= 36 x 0.6 = 21.6 GiB -> the whole ring
+    assert model(5.0)._resolve_3tier_plan(36, True) == (36, 0)
+    # does not fit: 44 - (2 x 9 + 6.6) = 19.4 GiB < 21.6 GiB -> refused, not partly granted
+    assert model(9.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # a co-tenant holds the rest of the card: 30 GiB reachable - (2 x 5 + 4.5) = 15.5 GiB < 21.6 GiB -> refused
     card.update(pool=25 * gib, free=5 * gib)
-    assert model(19.0)._resolve_3tier_plan(36, True) == (10, 0)
+    assert model(5.0)._resolve_3tier_plan(36, True) == (0, 0)
     # a tape arena, or a stated arena size, keeps the arena-based budget
     card.update(pool=30 * gib, free=20 * gib)
-    assert model(20.0, arena_gib=26.0)._resolve_3tier_plan(36, True) == (0, 0)
-    assert model(20.0, tape_arena_gib=52.0)._resolve_3tier_plan(36, True) == (0, 0)
+    assert model(5.0, arena_gib=26.0)._resolve_3tier_plan(36, True) == (0, 0)
+    assert model(5.0, tape_arena_gib=52.0)._resolve_3tier_plan(36, True) == (0, 0)
 
     # a new solve forgets the last one's measurements, its plans and its ring
-    m = model(19.0)
-    assert m._resolve_3tier_plan(36, True) == (30, 0)
+    m = model(5.0)
+    assert m._resolve_3tier_plan(36, True) == (36, 0)
     eng = m._ad_engine
     eng.excluded_bytes = 5 * gib
     eng.reset_step_peaks = lambda: setattr(eng, "live_step_peak_bytes", 0)
