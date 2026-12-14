@@ -134,17 +134,46 @@ def validate(value, *, members):
     return rule
 
 
+#: Lineage keys that may differ between exchangeable members: the member slot,
+#: its seed and the labels derived from them.
+_PER_MEMBER_LINEAGE = frozenset({"member", "seed", "label", "noise_seed", "noise_vector_id", "noise_id"})
+
+
+def _exchangeable_provenance(rows):
+    """True when lineage rows differ only by member slot and seed.
+
+    The recipe door attaches a lineage record to every member of a plain
+    seeded roster after its fetches (one source, one cycle, one family at mass
+    1.0).  Those rows keep the roster exchangeable; rows that name distinct
+    sources, cycles, families or physics arms do not.
+    """
+    def identity(row):
+        if not isinstance(row, dict):
+            return repr(row)
+        kept = {key: value for key, value in row.items() if key not in _PER_MEMBER_LINEAGE}
+        recipe = kept.get("perturbation_recipe")
+        if isinstance(recipe, dict):
+            kept["perturbation_recipe"] = {key: value for key, value in recipe.items() if key != "seed"}
+        return repr(sorted(kept.items()))
+    return len({identity(row) for row in rows}) <= 1
+
+
 def refuse_request(request):
     """Rosters whose prefix is not the plain smaller ensemble are refused."""
     if request.recipe not in PREFIX_VALID_RECIPES:
         raise ValueError(f'[ensemble.adaptive] needs seeded, exchangeable members; recipe = '
                          f'"{request.recipe}" members are distinct sources or named arms, so stopping '
                          "early would keep a biased subset rather than a smaller ensemble")
-    for name in ("trajectories", "member_variants", "provenance", "sources", "member_fetches"):
+    for name in ("trajectories", "member_variants", "sources", "member_fetches"):
         if getattr(request, name):
             raise ValueError(f"[ensemble.adaptive] cannot stop a roster that lists {name}: "
                              "its members are not exchangeable seeded draws")
-    if request.family_weights:
+    if request.provenance and not _exchangeable_provenance(request.provenance):
+        raise ValueError("[ensemble.adaptive] cannot stop a roster whose provenance names "
+                         "different sources, cycles, families or physics arms: its members "
+                         "are not exchangeable seeded draws")
+    # The door's own lineage carries one family at mass 1.0, which a prefix keeps.
+    if request.family_weights and not (request.provenance and len(request.family_weights) == 1):
         raise ValueError("[ensemble.adaptive] cannot stop a weighted roster: a prefix would "
                          "change the member probability masses")
     if request.cyclone_products is not None:

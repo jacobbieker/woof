@@ -123,6 +123,23 @@ def test_rosters_that_are_not_seeded_draws_are_refused():
     assert surface.adaptive["min_members"] == 2
 
 
+def test_the_doors_own_lineage_keeps_a_seeded_roster_adaptive():
+    """The recipe door binds one lineage row per member after its fetches."""
+    from dataclasses import replace
+    from woof.ensemble.lineage import trajectory_records
+    rule = {"min_members": 2, "mean_change_max": {"temperature2": 1}}
+    request = EnsembleRequest.from_mapping({"members": 4, "recipe": "surface-state", "base_seed": 73,
+        "perturbation": {"kind": "surface-state", "soil_moisture_scale": [0.8, 1.2]}, "adaptive": rule})
+    same = [{"source": "gfs", "cycle": "2024-01-01T00:00:00"}] * 4
+    records, weights = trajectory_records(same, base_seed=73, weights=request.family_weights)
+    bound = replace(request, provenance=records, family_weights=weights)
+    assert len(bound.provenance) == 4 and bound.adaptive == request.adaptive
+    mixed = same[:2] + [{"source": "gfs", "cycle": "2024-01-01T06:00:00"}] * 2
+    records, weights = trajectory_records(mixed, base_seed=73, weights=request.family_weights)
+    with pytest.raises(ValueError, match="provenance names different sources"):
+        replace(request, provenance=records, family_weights=weights)
+
+
 # --- packing ---------------------------------------------------------------
 
 def test_adaptive_packing_keeps_each_wave_inside_one_group():
