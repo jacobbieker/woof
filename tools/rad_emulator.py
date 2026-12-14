@@ -38,7 +38,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from woof.nn.manifest import FieldSpec  # noqa: E402
 
 DAY = 86400.0
 CP, RD, P0 = 1004.5, 287.0, 1.0e5
@@ -68,6 +67,14 @@ GATES = {
         "closure": {"rmse": 10.0, "bias": 2.0},
     },
 }
+
+#: Forecast drift gates, fixed before any substitute run: the substitute run against the plain run of the same
+#: case.  ``t2_hour`` is the largest hourly |domain-mean 2 m T difference| (K) and ``t2_rmse`` the largest hourly
+#: RMSE; ``precip`` is the |relative difference| of the domain-mean total precipitation at the end; ``olr`` and
+#: ``swdown`` are the |difference| of the run-mean domain-mean field (W m-2); ``condensate`` is the |relative
+#: difference| of the run-mean domain-mean condensate path.  Return code, NaN and fallback share (D5) come
+#: from the run's receipt.
+DRIFT_GATES = {"t2_hour": 0.3, "t2_rmse": 1.5, "precip": 0.15, "olr": 4.0, "swdown": 15.0, "condensate": 0.15}
 
 
 # --------------------------------------------------------------------------- data
@@ -471,6 +478,99 @@ def backends(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- forecast drift
+def _wrf_history(run: Path):
+    """Hourly fields of a WRF run's wrfout directory: T2, total precipitation, OLR, SWDOWN, TOA net, condensate."""
+    import netCDF4
+    files = sorted(Path(run).glob("wrfout_d01_*"))
+    if not files:
+        raise SystemExit(f"no wrfout_d01_* under {run}")
+    rows = []
+    for f in files:
+        with netCDF4.Dataset(f) as d:
+            g = lambda k: np.asarray(d.variables[k][0], dtype=np.float64)  # noqa: E731
+            mass = -g("DNW")[:, None, None] * (g("C1H")[:, None, None] * (g("MU") + g("MUB"))[None]
+                                               + g("C2H")[:, None, None])
+            cond = sum(g(k) for k in ("QCLOUD", "QICE", "QSNOW", "QRAIN", "QGRAUP") if k in d.variables)
+            rows.append({"t2": g("T2"), "precip": g("RAINNC") + g("RAINC"), "olr": g("OLR"),
+                         "swdown": g("SWDOWN"),
+                         "toa_net": g("SWDNT") - g("SWUPT") - g("OLR"),
+                         "condensate": (cond * mass).sum(axis=0) / 9.81})
+    return [f.name for f in files], rows
+
+
+def _hex_history(run: Path):
+    """Hourly fields of a hex run's history files (MPAS names)."""
+    import netCDF4
+    files = sorted(Path(run).glob("history.*.nc"))
+    if not files:
+        raise SystemExit(f"no history.*.nc under {run}")
+    rows = []
+    for f in files:
+        with netCDF4.Dataset(f) as d:
+            g = lambda k: np.asarray(d.variables[k][0], dtype=np.float64)  # noqa: E731
+            have = d.variables
+            dz = np.diff(g("zgrid"), axis=-1)
+            rho = g("rho")
+            cond = sum(g(k) for k in ("qc", "qi", "qs", "qr", "qg") if k in have)
+            rows.append({"t2": g("t2m"), "precip": g("rainnc") + (g("rainc") if "rainc" in have else 0),
+                         "olr": g("olrtoa"), "swdown": g("swdnb"),
+                         "toa_net": g("swdnt") - g("swupt") - g("olrtoa") if "swdnt" in have else g("olrtoa") * 0,
+                         "condensate": (cond * rho * dz).sum(axis=-1),
+                         "area": g("areaCell") if "areaCell" in have else None})
+    return [f.name for f in files], rows
+
+
+def _mean(field, area):
+    return float(field.mean()) if area is None else float((field * area).sum() / area.sum())
+
+
+def drift(args) -> int:
+    reader = _wrf_history if args.family == "wrf" else _hex_history
+    names_p, plain = reader(Path(args.plain))
+    names_s, sub = reader(Path(args.substitute))
+    n = min(len(plain), len(sub))
+    if names_p[:n] != names_s[:n]:
+        raise SystemExit("the two runs' history times differ")
+    area = plain[0].get("area")
+    if area is None and args.family == "hex":
+        raise SystemExit("hex history carries no areaCell")
+    hours = []
+    for k in range(n):
+        p, s = plain[k], sub[k]
+        d = s["t2"] - p["t2"]
+        hours.append({"time": names_p[k], "t2_mean": _mean(d, area),
+                      "t2_rmse": float(np.sqrt(_mean(d * d, area))),
+                      "olr": _mean(s["olr"] - p["olr"], area), "swdown": _mean(s["swdown"] - p["swdown"], area),
+                      "toa_net": _mean(s["toa_net"] - p["toa_net"], area),
+                      "condensate_plain": _mean(p["condensate"], area),
+                      "condensate_sub": _mean(s["condensate"], area)})
+    pr_p, pr_s = _mean(plain[n - 1]["precip"], area), _mean(sub[n - 1]["precip"], area)
+    cp_, cs_ = np.mean([h["condensate_plain"] for h in hours[1:]]), np.mean([h["condensate_sub"] for h in hours[1:]])
+    nan = any(not np.isfinite(s[k]).all() for s in sub[:n] for k in ("t2", "olr", "swdown"))
+    metrics = {"t2_hour": max(abs(h["t2_mean"]) for h in hours), "t2_rmse": max(h["t2_rmse"] for h in hours),
+               "precip": abs(pr_s - pr_p) / max(abs(pr_p), 1e-6),
+               "olr": abs(np.mean([h["olr"] for h in hours[1:]])),
+               "swdown": abs(np.mean([h["swdown"] for h in hours[1:]])),
+               "condensate": abs(cs_ - cp_) / max(abs(cp_), 1e-9)}
+    result = {"case": args.name, "family": args.family, "hours": n - 1, "nan": nan,
+              "precip_plain_mm": pr_p, "precip_sub_mm": pr_s,
+              "t2_mean_end": hours[n - 1]["t2_mean"],
+              "toa_net_mean": float(np.mean([h["toa_net"] for h in hours[1:]])),
+              "condensate_plain": float(cp_), "condensate_sub": float(cs_),
+              "metrics": metrics,
+              "gates": {k: {"value": metrics[k], "limit": v, "pass": bool(metrics[k] <= v)}
+                        for k, v in DRIFT_GATES.items()},
+              "hourly": hours}
+    result["pass"] = (not nan) and all(g["pass"] for g in result["gates"].values())
+    if args.json:
+        Path(args.json).write_text(json.dumps(result, indent=1))
+    print(f"| {args.name} | {n - 1} h | " + " | ".join(
+        f"{metrics[k]:.3g} {'pass' if result['gates'][k]['pass'] else 'FAIL'}" for k in DRIFT_GATES)
+        + f" | {result['toa_net_mean']:+.2f} | {'pass' if result['pass'] else 'FAIL'} |")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -498,8 +598,14 @@ def main(argv=None) -> int:
             p.add_argument("--markdown", action="store_true")
         if name == "backends":
             p.add_argument("--repeat", type=int, default=20)
+    p = sub.add_parser("drift", help="substitute run against the plain run of the same case (DRIFT_GATES)")
+    p.add_argument("--family", choices=("wrf", "hex"), required=True)
+    p.add_argument("--plain", required=True, help="the plain run's wrfout directory, or hex history directory")
+    p.add_argument("--substitute", required=True)
+    p.add_argument("--name", default="case")
+    p.add_argument("--json", default=None)
     args = ap.parse_args(argv)
-    return {"train": train, "score": score, "backends": backends}[args.command](args)
+    return {"train": train, "score": score, "backends": backends, "drift": drift}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -682,7 +682,10 @@ Both routes hand the model the same columns: `[feature, column]`, levels bottom-
 layers. An artefact is trained for one layer count. The vocabulary is `woof.nn.substitute.VOCABULARY`:
 
 - 3-D fields: `p` (Pa), `t` (K), `dz` (m), `qv`, `qc`, `qi`, `qs` (kg kg-1), `cldfra`;
-- 2-D fields: `tsk` (K), `albedo`, `emiss`, `xland`, `coszen`.
+- 3-D effective radii: `re_cloud`, `re_ice`, `re_snow` (um; WRF state `effc`/`effi`/`effs`, MPAS
+  `re_cloud`... converted from metres; zero where the scheme passes none);
+- 2-D fields: `tsk` (K), `albedo`, `emiss`, `xland`, `coszen`, `solcon` (W m-2, the call's
+  normal-incidence top-of-atmosphere shortwave).
 
 Outputs:
 
@@ -726,6 +729,39 @@ The receipt (`nn_column_seat`) records:
 - `not_emulated`.
 
 The checkpoint and the hex carrier bind the same identity.
+
+### Training data for a stand-in: the radiation call tap
+
+`mode = "tap"` with `tap_target = "call"` records the radiation call itself at the substitute seats, on both
+routes. The scheme runs on every call and its outputs are used unchanged, so the forecast is the one without
+`--nn` and a checkpoint binds nothing:
+
+```toml
+[nn]
+mode = "tap"
+scheme = "radiation"
+tap_target = "call"
+tap = "taps/edi"        # writes taps/edi/sw and taps/edi/lw (tendency-tap stores)
+tap_columns = 3000      # columns drawn per recorded call
+tap_every = 1           # every n-th radiation call
+```
+
+Each side's store holds the inputs the stand-in would be handed (`woof.nn.substitute.SW_TAP_INPUTS` /
+`LW_TAP_INPUTS`: the vocabulary above, with the effective radii and, for the shortwave, `solcon`) and every
+output in the substitute's output vocabulary that the scheme produced,
+on the run's own layers. Where a route passes no radii they are recorded as zero. `inputs`, `outputs` and
+`levels` are not taken. A resumed run is refused (the store exists); record a fresh store instead.
+
+`tools/rad_emulator.py` trains one artefact per side from such taps, scores it against fixed gates on held-out
+taps, and checks it on every runner the host has (see its docstring).
+
+### Shortwave per unit incident flux
+
+A shortwave artefact may declare `training.sw_scale = "incident"`. Its network then predicts every output per
+unit of the column's incident top-of-atmosphere shortwave, `solcon * coszen`, and the stand-in multiplies by it.
+Radiative transfer is linear in the incident flux at a given zenith angle, so this is exact, and it removes the
+seasonal solar-constant dependence from what the network has to learn. `solcon` comes from the call: the hex
+slot's own controls, or WRF `radconst` at the call's julian day on the WRF route.
 
 ## A differentiable scheme through the seat
 
