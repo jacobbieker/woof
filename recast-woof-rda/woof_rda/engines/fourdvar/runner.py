@@ -1161,6 +1161,11 @@ def run_phase_da(
     write_mode = str(m_cfg.get("write_mode", "direct"))
     # fork opt-in (model.segment_steps > 0): segmented replay instead of a full-window pinned host trajectory
     segment_steps = max(0, int(m_cfg.get("segment_steps", 0) or 0))
+    # fork opt-in (model.tier1_ring, needs segment_steps): keep the window's checkpoints on the card when the
+    # adjoint's measured working set leaves room for all of them; refused per solve when it does not
+    tier1_ring = bool(m_cfg.get("tier1_ring", False))
+    if tier1_ring and segment_steps <= 0:
+        raise ValueError("model.tier1_ring needs model.segment_steps > 0 (the ring replaces the segments' replay)")
     update_surface_diags = bool(m_cfg.get("update_surface_diagnostics", True))
     use_mo_surface = bool(o_cfg.get("dense_surface_monin_obukhov_coupled_tskin", True))
 
@@ -1249,8 +1254,10 @@ def run_phase_da(
         max_vram_gib=float(max_vram_gib) if max_vram_gib is not None else 88.0,
         bdy_target_ncs=[(0.0, h_beg), (float(m_cfg["window_minutes"]) * 60.0, h_end)],
         use_pinned_snaps=True,
-        **({"hbm_snap_slots": 0, "host_snap_slots": 0} if segment_steps > 0 else {}),
+        # segmented: no host ring; with tier1_ring the whole window may stay on the card (measured fit)
+        **({"hbm_snap_slots": n_steps if tier1_ring else 0, "host_snap_slots": 0} if segment_steps > 0 else {}),
     )
+    model.tier1_measured = tier1_ring
     stage_times["model_build_s"] = round(time.perf_counter() - t_b0, 2)
 
     def _bg_thermo(bg_pad: Mapping[str, cp.ndarray]) -> Tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
@@ -1529,6 +1536,7 @@ def run_phase_da(
         "n_steps": n_steps,
         "n_acoustic_sub_steps": n_sub,
         **({"segment_steps": segment_steps} if segment_steps > 0 else {}),
+        **({"tier1_ring": True} if tier1_ring else {}),
         "smooth_switches": bool(m_cfg["smooth_switches"]),
         "write_mode": write_mode,
         "update_surface_diagnostics": update_surface_diags,

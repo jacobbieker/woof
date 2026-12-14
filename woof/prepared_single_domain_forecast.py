@@ -10922,6 +10922,10 @@ def run_prepared_forecast(
             # bound when the driver was built (item 5 review).
             from woof.ingest.lake_state import mark_restored
             mark_restored([driver], checkpoint=restart)
+            # [ensemble] branch_at_hours only: a branched member perturbs
+            # the control's restored state here, before the health gate.
+            from woof.ensemble.runtime_context import apply_current_member_branch
+            apply_current_member_branch(model, restart_info, start_time=exp.start_time)
         from woof.runtime import _restart_is_complete
         already_complete = _restart_is_complete(restart_info)
         restored_seconds = (None if restart_info is None else
