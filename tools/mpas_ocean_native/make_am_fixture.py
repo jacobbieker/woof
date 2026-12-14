@@ -38,6 +38,19 @@ Groups and cases (``GROUPS``):
   - ``channel_cubic``: cubic interpolation, small thresholds;
   - ``channel_unreached``: thresholds no column reaches (every fallback,
     v8.4.2's density-gradient level-index column among them).
+- ``time_series_stats``: ``timeSeriesStatsCustom`` over six steps
+  (``RUN_DURATIONS``), its stream holding xtime, ssh, normalVelocity,
+  layerThickness, activeTracers (a var_array), vertVelocityTop,
+  kineticEnergyCell, areaCell (no Time: written as it is) and maxLevelCell
+  (an integer: written as it is); no restart stream.
+  - ``channel_avg``: avg, computed every step and on startup (written on
+    startup), one window reset every 10 minutes;
+  - ``channel_min``, ``channel_max``, ``channel_sum``, ``channel_sos``: the
+    other operations, no startup compute;
+  - ``varres_windows``: two buffers (from the start and from 5 minutes),
+    computed every 10 minutes, durations shorter than their repeats;
+  - ``channel_truncated``: a duration longer than its repeat interval,
+    which v8.4.2 "truncates" by setting the repeat to the reset interval.
 
 Run on pb inside the ``mesh`` environment, with the native builds made by
 ``build.sh`` (the stream fixture's ``make_fixture.py`` sits beside this file):
@@ -57,6 +70,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_fixture as mf  # noqa: E402
 
 RUN_DURATION = "00:15:00"
+#: groups that run longer than RUN_DURATION (their windows need more steps)
+RUN_DURATIONS = {"time_series_stats": "00:30:00"}
 STEP = "00:05:00"
 
 #: each member's namelist switches and output stream (its file, interval and members)
@@ -115,6 +130,24 @@ def _mld(interp: int = 1, sensitive: bool = False, compute_interval: str = "outp
     return settings
 
 
+_TSS_STREAM = ("timeSeriesStatsCustomOutput", "timeSeriesStatsCustom.nc",
+               ('<var name="xtime"/>', '<var name="ssh"/>', '<var name="normalVelocity"/>',
+                '<var name="layerThickness"/>', '<var_array name="activeTracers"/>', '<var name="vertVelocityTop"/>',
+                '<var name="kineticEnergyCell"/>', '<var name="areaCell"/>', '<var name="maxLevelCell"/>'))
+
+
+def _tss(operation: str = "avg", compute_interval: str = "dt", on_startup: bool = False,
+         reference_times: str = "initial_time", duration_intervals: str = "repeat_interval",
+         repeat_intervals: str = "reset_interval", reset_intervals: str = "00:10:00") -> dict:
+    return {**_member("timeSeriesStatsCustom", compute_interval, on_startup, on_startup),
+            "config_AM_timeSeriesStatsCustom_restart_stream": "'none'",
+            "config_AM_timeSeriesStatsCustom_operation": f"'{operation}'",
+            "config_AM_timeSeriesStatsCustom_reference_times": f"'{reference_times}'",
+            "config_AM_timeSeriesStatsCustom_duration_intervals": f"'{duration_intervals}'",
+            "config_AM_timeSeriesStatsCustom_repeat_intervals": f"'{repeat_intervals}'",
+            "config_AM_timeSeriesStatsCustom_reset_intervals": f"'{reset_intervals}'"}
+
+
 #: group -> case -> (mesh, namelist settings, AM streams)
 GROUPS = {
     "global_stats": {
@@ -139,16 +172,30 @@ GROUPS = {
         "channel_cubic": ("channel", _mld(3, True), (_MLD_STREAM,)),
         "channel_unreached": ("channel", _mld(unreached=True), (_MLD_STREAM,)),
     },
+    "time_series_stats": {
+        "channel_avg": ("channel", _tss(on_startup=True), (_TSS_STREAM,)),
+        "channel_min": ("channel", _tss("min"), (_TSS_STREAM,)),
+        "channel_max": ("channel", _tss("max"), (_TSS_STREAM,)),
+        "channel_sum": ("channel", _tss("sum"), (_TSS_STREAM,)),
+        "channel_sos": ("channel", _tss("sos"), (_TSS_STREAM,)),
+        "varres_windows": ("varres", _tss(compute_interval="00:10:00",
+                                          reference_times="initial_time;0001-01-01_00:05:00",
+                                          duration_intervals="00:10:00;repeat_interval",
+                                          repeat_intervals="00:15:00;reset_interval",
+                                          reset_intervals="00:15:00;00:20:00"), (_TSS_STREAM,)),
+        "channel_truncated": ("channel", _tss(duration_intervals="00:15:00", repeat_intervals="00:10:00",
+                                              reset_intervals="00:20:00"), (_TSS_STREAM,)),
+    },
 }
 
 
-def _streams(am_streams) -> str:
+def _streams(am_streams, duration: str = RUN_DURATION) -> str:
     text = ('<streams>\n'
             '<immutable_stream name="mesh" type="input" filename_template="init.nc" input_interval="initial_only" />\n'
             '<immutable_stream name="input" type="input" filename_template="init.nc" input_interval="initial_only" />\n'
             '<immutable_stream name="restart" type="input;output" filename_template="restart.$Y-$M-$D_$h.$m.$s.nc" '
             'filename_interval="output_interval" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" '
-            f'input_interval="initial_only" output_interval="{RUN_DURATION}" />\n')
+            f'input_interval="initial_only" output_interval="{duration}" />\n')
     for name, filename, members in am_streams:
         text += (f'<stream name="{name}" type="output" filename_template="{filename}" filename_interval="none" '
                  f'reference_time="0001-01-01_00:00:00" clobber_mode="truncate" output_interval="{STEP}" >\n')
@@ -166,12 +213,13 @@ def make(build: Path, work: Path, stream_fixture: Path, fixture: Path, groups=No
                 (run / "analysis_members").mkdir(parents=True)
                 shutil.copy(stream_fixture / mesh / precision / "init.nc", run / "init.nc")
                 native = build / mf.PRECISIONS[precision]
+                duration = RUN_DURATIONS.get(group, RUN_DURATION)
                 text = mf._set((native / "namelist.ocean.forward").read_text(), "config_run_duration",
-                               f"'{RUN_DURATION}'")
+                               f"'{duration}'")
                 for name, value in settings.items():
                     text = mf._set(text, name, value)
                 (run / "namelist.ocean").write_text(text)
-                (run / "streams.ocean").write_text(_streams(am_streams))
+                (run / "streams.ocean").write_text(_streams(am_streams, duration))
                 mf._model(build, precision, run)
                 out = fixture / group / case / precision
                 shutil.rmtree(out, ignore_errors=True)

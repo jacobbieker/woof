@@ -153,6 +153,17 @@ def register_cli(subparsers):
                    help="WRFDA VARBC.in; default: a cold start for every sensor")
     r.add_argument("--varbc-out", type=Path, default=None, help="write the updated coefficients (VARBC.out)")
     r.add_argument("--no-varbc", dest="varbc", action="store_false", help="radiances without bias correction")
+    r.add_argument("--rtm-emulator", type=Path, default=None,
+                   help="opt-in: a CRTM emulator artefact (woof.rtm.emulator; tools/crtm_emulator.py trains one) "
+                        "for CRTM's forward model and K-matrix; out-of-range columns fall back to CRTM. Not WRFDA: "
+                        "refused under GPUWM_WRF_EXACT=1")
+    r.add_argument("--rtm-emulator-spot-fraction", type=float, default=0.01,
+                   help="fraction of emulated columns re-run through CRTM each call, errors in the receipt "
+                        "(default 0.01; 0 turns the check off)")
+    r.add_argument("--rtm-emulator-margin", type=float, default=0.0,
+                   help="widen the emulator's trained input range by this fraction before falling back (default 0)")
+    r.add_argument("--rtm-emulator-backend", default="auto", choices=("auto", "torch", "mlx", "numpy", "cupy"),
+                   help="the emulator's runner (default auto: MLX on Metal, torch or CuPy on CUDA, NumPy on the host)")
     h = p.add_argument_group("hybrid 3DEnVar (opt-in; WRFDA's alpha control variable)")
     h.add_argument("--ensemble-member", type=Path, action="append", default=[],
                    help="a member's history file (wrfout) valid at the analysis time; repeat for each member "
@@ -326,6 +337,9 @@ def main(args) -> int:
         print(f"var: {exc}", file=sys.stderr)
         return 2
     try:
+        if args.rtm_emulator is not None and not (args.radiance_scene or args.fgat_radiance_scene):
+            raise ValueError("--rtm-emulator emulates CRTM for radiances: give --radiance-scene or "
+                             "--fgat-radiance-scene")
         rad_kw = _radiance_kwargs(args) if (args.radiance_scene or args.fgat_radiance_scene) else {}
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
@@ -411,6 +425,11 @@ def main(args) -> int:
         recipe["radiance_settings"] = {"bands": str(args.radiance_bands), "thinning_km": args.thinning_km}
         if args.varbc_in is not None:
             recipe["radiance_settings"]["varbc_in_sha256"] = _sha256(args.varbc_in)
+        emu = result.radiance.get("rtm_emulator")
+        if emu is not None:   # the artefact and the setting that changes results, by content
+            first = emu[0] if isinstance(emu, list) else emu
+            recipe["rtm_emulator"] = {**{k: v for k, v in first["artefact"].items() if k != "path"},
+                                      "margin": first["margin"]}
         notes["var"]["radiance"] = result.radiance
     bundle, _ = write_bundle(args.out, args.first_guess, result.wrf, recipe=recipe,
                              grid_id=args.grid_id or Path(args.first_guess).name, ph=args.ph,
@@ -1118,6 +1137,19 @@ def _radiance_kwargs(args) -> dict:
     if args.fgat_radiance_scene and not (args.fgat_obs or args.fgat_first_guess):
         raise ValueError("--fgat-radiance-scene needs FGAT or --4dvar (--fgat-obs/--fgat-first-guess per slot); "
                          "3D-Var takes --radiance-scene")
+    emulator = {}
+    if getattr(args, "rtm_emulator", None) is not None:
+        from woof.rtm.emulator import EmulatorRefused, refuse_in_exact_mode
+
+        try:
+            refuse_in_exact_mode()
+        except EmulatorRefused as exc:
+            raise ValueError(str(exc)) from None
+        if not Path(args.rtm_emulator).exists():
+            raise ValueError(f"--rtm-emulator {args.rtm_emulator} does not exist")
+        options = {"spot_fraction": args.rtm_emulator_spot_fraction, "margin": args.rtm_emulator_margin,
+                   "backend": args.rtm_emulator_backend}
+        emulator = {"rtm_emulator": args.rtm_emulator, "rtm_emulator_options": options}
     bands = tuple(int(b) for b in str(args.radiance_bands).split(","))
     records = []
     for d in args.radiance_scene or args.fgat_radiance_scene:
@@ -1125,6 +1157,7 @@ def _radiance_kwargs(args) -> dict:
             raise ValueError(f"radiance scene {d} does not exist")
         records += rad.from_imager_scene(read_scene_netcdf(d), bands)
     kw = {"radiances": records, "radiance_qc": rad.RadianceQC(thinning_mesh_km=args.thinning_km)}
+    kw.update(emulator)
     if args.varbc:
         sensors = sorted({r.sensor for r in records})
         if args.varbc_in is not None:

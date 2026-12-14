@@ -223,56 +223,11 @@ def build_fci_wv(t0: dt.datetime, bounds_wesn, window_min: int, out_dir: Path, *
         def read_scene(when, bbox):
             return read_fci_scene(when, channels=FCI_CHANNELS, bbox=bbox, root=root)
 
-    w, e, s, n = bounds_wesn
-    last = t0.replace(minute=(t0.minute // FCI_REPEAT_MIN) * FCI_REPEAT_MIN, second=0, microsecond=0)
-    times = []
-    t = last
-    while t >= t0 - dt.timedelta(minutes=int(window_min)):
-        times.append(t)
-        t -= dt.timedelta(minutes=FCI_REPEAT_MIN)
-    times.reverse()
-    scenes, kept = [], []
-    for when in times:
-        try:
-            scenes.append(read_scene(when, (w, s, e, n)))
-            kept.append(when)
-        except Exception as exc:          # a missing scan is a gap, not a failure
-            print(f"[mtg fci] {when:%H:%MZ}: no scene ({' '.join(str(exc).split())[:200]})", file=sys.stderr)
-    if not scenes:
-        raise MissingDataError(f"no FCI scene between {times[0]:%Y-%m-%dT%H:%MZ} and {times[-1]:%H:%MZ}")
-    shape = np.shape(scenes[0].lat)
-    seen, uniq = set(), []
-    for sc in scenes:                     # the reader returns the nearest scan, so two slots may get the same one
-        if np.shape(sc.lat) == shape and sc.time not in seen:
-            seen.add(sc.time)
-            uniq.append(sc)
-    scenes = uniq
+    from .geo_wv import build_scans
 
-    def band(sc, nm):
-        for key, value in sc.values.items():
-            if str(key) == nm or str(int(key)) == nm:
-                return np.asarray(value, np.float32)
-        raise MissingDataError(f"FCI scene has no band {nm} (has {sorted(map(str, sc.values))})")
-
-    def _ep(sc) -> float:
-        t = sc.time if sc.time.tzinfo else sc.time.replace(tzinfo=dt.timezone.utc)
-        return t.timestamp()
-
-    lat = np.asarray(scenes[0].lat, np.float64)
-    lon = np.asarray(scenes[0].lon, np.float64)
-    tb63 = np.stack([band(sc, FCI_CHANNELS[0]) for sc in scenes])
-    tb73 = np.stack([band(sc, FCI_CHANNELS[1]) for sc in scenes])
-    tb105 = np.stack([band(sc, FCI_CHANNELS[2]) for sc in scenes])
-    box = (lat >= s) & (lat <= n) & (lon >= w) & (lon <= e)
-    clear = np.isfinite(tb63) & np.isfinite(tb73) & np.isfinite(tb105) & (tb105 >= CLEAR_IR105_MIN_K)
-    out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"mtg_fci_wv_{t0:%Y%m%dT%H%MZ}.npz"
-    np.savez_compressed(out, slots=np.array([f"{sc.time:%H:%M}Z" for sc in scenes]),
-                        slot_epoch=np.array([_ep(sc) for sc in scenes]), lat=lat, lon=lon,
-                        tb_wv63=tb63, tb_wv73=tb73, tb_ir105=tb105, box_mask=box.astype(np.uint8),
-                        clear_sky_mask=clear.astype(np.uint8), source=np.array("MTG-I1 FCI L1c (bkr/geo mtg_2000m)"))
-    print(f"[mtg fci] {len(scenes)} scans, {int(clear.sum())} clear pixel-scans -> {out}")
-    return out
+    return build_scans(t0, bounds_wesn, window_min, out, read_scene=read_scene, bands=FCI_CHANNELS,
+                       repeat_min=FCI_REPEAT_MIN, source="MTG-I1 FCI L1c (bkr/geo mtg_2000m)", label="mtg fci")
 
 
 # ----------------------------------------------------------------------------------------------- proxy fitting

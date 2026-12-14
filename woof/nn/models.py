@@ -9,7 +9,9 @@ inside, in the runtime.
 :func:`load_column_model` picks the runner: ``backend = "auto"`` follows
 woof's own backend (``torch`` under CUDA, ``mlx`` under the MLX facade,
 ``numpy`` on a host-only run); a backend the artefact's format cannot run
-on is refused by name rather than converted.
+on is refused by name rather than converted.  ``backend = "cupy"`` runs an
+``mlp-npz`` artefact as CuPy GEMMs on woof's own device arrays, for a CUDA
+interpreter without torch (it is never chosen by ``auto``).
 
 PyTorch is an optional extra (``recast-woof[nn-torch]``), never a base
 dependency.  Its version floor is the Earth2 door's pinned torch
@@ -32,7 +34,7 @@ import numpy as np
 from woof.nn import bridge
 from woof.nn.manifest import ColumnModelManifest, ManifestError, load_manifest, mlp_layers
 
-BACKENDS = ("auto", "torch", "mlx", "numpy")
+BACKENDS = ("auto", "torch", "mlx", "numpy", "cupy")
 
 
 class ModelUnavailable(RuntimeError):
@@ -101,6 +103,50 @@ class NumpyColumnModel:
                 h = self._act(h)
         y = (h * self._out[1] + self._out[0]).astype(np.float32, copy=False)
         return bridge.array_module(x).asarray(y) if device else y
+
+
+class CupyColumnModel:
+    """CuPy runner (``mlp-npz`` only): the MLP as GEMMs on woof's CUDA
+    arrays, float32, no extra dependency.  A NumPy input is copied to the
+    device and its result back; a CuPy input stays on the device."""
+
+    def __init__(self, manifest: ColumnModelManifest):
+        if manifest.format != "mlp-npz":
+            raise ModelUnavailable(f"the cupy runner reads mlp-npz artefacts, not {manifest.format}")
+        try:
+            import cupy
+        except ImportError:
+            raise ModelUnavailable("CuPy is not installed in this interpreter") from None
+        self.manifest = manifest
+        self.backend = "cupy"
+        self._cp = cupy
+        self._layers = [(cupy.asarray(w), cupy.asarray(b)[:, None]) for w, b in mlp_layers(manifest)]
+        name = manifest.architecture["activation"]
+        if name == "relu":
+            self._act = lambda h: cupy.maximum(h, cupy.float32(0))
+        elif name == "tanh":
+            self._act = cupy.tanh
+        elif name == "silu":
+            self._act = lambda h: h / (cupy.float32(1) + cupy.exp(-h))
+        else:
+            c = np.float32(np.sqrt(2.0 / np.pi))
+            self._act = lambda h: cupy.float32(0.5) * h * (cupy.float32(1) + cupy.tanh(
+                c * (h + cupy.float32(0.044715) * h ** 3)))
+        m = manifest
+        f32 = cupy.float32
+        self._in = (cupy.asarray(m.input_mean, f32)[:, None], cupy.asarray(m.input_std, f32)[:, None])
+        self._out = (cupy.asarray(m.output_mean, f32)[:, None], cupy.asarray(m.output_std, f32)[:, None])
+
+    def __call__(self, x):
+        cp = self._cp
+        host = isinstance(x, np.ndarray)
+        h = (cp.asarray(x, dtype=cp.float32) - self._in[0]) / self._in[1]
+        for index, (w, b) in enumerate(self._layers):
+            h = w @ h + b
+            if index < len(self._layers) - 1:
+                h = self._act(h)
+        y = h * self._out[1] + self._out[0]
+        return y.get() if host else y
 
 
 class TorchColumnModel:
@@ -271,4 +317,6 @@ def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str 
         return TorchColumnModel(manifest, device=device)
     if backend == "mlx":
         return MlxColumnModel(manifest)
+    if backend == "cupy":
+        return CupyColumnModel(manifest)
     return NumpyColumnModel(manifest)

@@ -148,7 +148,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
   box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT` (and `--area` on
-  `build-wis2`/`build-mtg`) takes the any-area recipe
+  `build-wis2`/`build-mtg`/`build-geo-wv`) takes the any-area recipe
   `4dvar_area_ifs_2026-12-13.yaml` (`region: area`; the southern-Africa
   recipe but for its region), and `woof rda coverage --area ...` reports
   which engine, backgrounds, geostationary imagers and lightning sensors
@@ -174,7 +174,13 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   10 km, 5-minute flash extent density, `build-mtg fci-wv` writes FCI's
   clear-sky 6.3/7.3 um brightness temperatures, and `build-mtg fit-wv`
   fits the proxy's coefficient and layers against a background (no CRTM
-  inside RDA). Their conventional observations come from the WIS2 archive
+  inside RDA). Anywhere else `woof rda build-geo-wv --area ...` writes the
+  same file from the geostationary imager nearest nadir that has scans:
+  GOES-East or GOES-West ABI, Himawari AHI, GK-2A AMI, MTG FCI or SEVIRI
+  (`--satellite` picks one; each family's satellite follows the date). An
+  imager with no scan in the window gives way to the next, and when none
+  has one the builder refuses, naming each imager and why. The term reads
+  this file when there is no FCI file. Their conventional observations come from the WIS2 archive
   (`woof rda build-wis2`, `bkr/obs/wis2.icechunk` through
   `woof.obs.wis2`'s QC): SYNOP, METAR, ship, buoy and scatterometer winds
   as surface stations, TEMP, PILOT and profiler levels as soundings, and
@@ -661,8 +667,10 @@ dicts).
   `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
   `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
-  `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback` and
-  `woof_mld_quadratic_endpoints` (MPAS-Ocean);
+  `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
+  `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
+  `woof_time_series_stats_duration_truncation` and
+  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
   `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
@@ -1722,7 +1730,20 @@ friends). So far:
   filled level with `'v842'`), and the quadratic interpolation passes
   through both bracketing points by default
   (`woof_mld_quadratic_endpoints = 'endpoints'`; v8.4.2's reversed
-  endpoints with `'v842'`). The other analysis members are refused by name.
+  endpoints with `'v842'`). timeSeriesStatsCustom runs too (avg, min, max,
+  sum or sos of each real field of its stream, one buffer per reference
+  time, its reference, duration, repeat and reset windows on MPAS's
+  alarms), word for word; three v8.4.2 slips are corrected by default: a
+  cold start's first window starts at its first sample
+  (`woof_time_series_stats_first_window = 'reset'`; v8.4.2 accumulates
+  onto the bootstrap copy of the field), a duration longer than its repeat
+  is truncated to it (`woof_time_series_stats_duration_truncation =
+  'duration'`; v8.4.2 sets the repeat to the reset interval), and a
+  window's first sample sets `xtime_end`
+  (`woof_time_series_stats_reset_xtime_end = 'end'`). Its restart stream,
+  months or years in its intervals, a var_struct in its stream and the
+  Daily, Monthly and Climatology instances are refused. The other analysis
+  members are refused by name.
   `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
   every edge by default (`woof_surface_velocity_edges = 'all'`; a
   default output change: v8.4.2 copies only the first nCells local edges
@@ -2569,7 +2590,10 @@ geometry. The same door reads Himawari-8/9 AHI (`--satellite himawari9`)
 from NOAA/STAR's sectorized CMI stores, which hold brightness temperature
 and reflectance with no quality flag, and Meteosat SEVIRI (`--satellite msg`,
 `rss` or `odegree`) and MTG FCI (`--satellite fci`) from Satpy-calibrated
-stores. GK-2A is refused: CRTM v2.4 has no AMI coefficients. FCI's
+stores. GK-2A AMI's level-1B infrared channels are read with KMA's own
+calibration (`woof.obs.geo_icechunk.read_gk2a_scene`) for WOOF-RDA's
+water-vapour term, but the radiance operator refuses them: CRTM v2.4 has
+no AMI coefficients. FCI's
 (MTG-I1, infrared) come from CRTM v3's package with the opt-in
 `python -m woof.rtm.crtm_build --add-fci`, which converts them to the
 v2.4.1 binary layout. 3D-Var then assimilates FCI's 6.3 and 7.3 µm
@@ -2591,6 +2615,20 @@ preconditioning and `VARBC.in`/`VARBC.out` files
 (plan section 13). The adjoint holds to 1e-13 and the gradient check to
 1e-6, and the production-tier words are the same under fast and strict
 numerics. The microwave sounder (WIS2) records plug into the same term.
+`woof var --rtm-emulator ARTEFACT` (opt-in, experimental; refused in exact
+mode) swaps CRTM's clear-sky forward model and K-matrix for a `woof.nn` MLP
+(`woof/rtm/emulator.py`, CUDA/Metal/host). The MLP predicts Tb and K
+directly, so the TL/AD stay consistent. Columns outside the trained range go
+to the real CRTM. A seeded 1 % of columns is re-run through CRTM every cycle
+as a spot check, and the bundle's receipt records the artefact's SHA, the
+fallback counts and the Tb/K errors. `tools/crtm_emulator.py` generates
+training data from woof WRF and hex states, trains, scores and benchmarks.
+No artefact or data is in the repository. For GOES-16 ABI channels 8-10
+and 14 on GR-V3, the held-out Tb RMSE is at most 0.18 K and the dominant-level
+K error at most 5 %. The analysis differs from the CRTM one by 2-5 % of the
+increment RMS in u, v, t and psfc, and by 9-11 % in q. The emulator call is
+12-18 times faster than CRTM's K-matrix on 50,000 columns (pb). Gates,
+speeds and limits are in `docs/var.md` ("CRTM emulator").
 
 ### WIS2 observation reader (opt-in; in-situ families first)
 
@@ -2743,6 +2781,16 @@ range. Training on the lowest 44 levels (P2.7) cuts the fallback to
 range), but T2 is then no better than the physics run (+0.04 K, CI
 spanning zero): no evidence of skill. Results and per-step costs are in
 [docs/nn-physics.md](../nn-physics.md).
+`mode = "substitute"` (opt-in, `scheme = "radiation"`) is the one mode
+that saves time: the model stands in for the radiation CALL itself, so
+the scheme does not run. It covers the WRF route's LW+SW call and the
+hex MPAS suite's `rrtmg_sw`/`rrtmg_lw` slots, with one column vocabulary
+and an artefact pair (`model_sw`, `model_lw`) for both. The scheme runs
+only on a call with out-of-range columns. Refused in exact mode and under
+`GPUWM_WRF_EXACT=1`. The receipt names both artefacts, the call and
+fallback counts, and the outputs the model does not produce. No trained
+radiation artefact ships yet, and RRFS-suite radiation is not covered
+([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)
 
