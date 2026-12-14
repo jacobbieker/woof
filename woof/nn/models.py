@@ -133,8 +133,9 @@ class CupyColumnModel:
             self._act = lambda h: cupy.float32(0.5) * h * (cupy.float32(1) + cupy.tanh(
                 c * (h + cupy.float32(0.044715) * h ** 3)))
         m = manifest
-        self._in = (cupy.asarray(m.input_mean)[:, None], cupy.asarray(m.input_std)[:, None])
-        self._out = (cupy.asarray(m.output_mean)[:, None], cupy.asarray(m.output_std)[:, None])
+        f32 = cupy.float32
+        self._in = (cupy.asarray(m.input_mean, f32)[:, None], cupy.asarray(m.input_std, f32)[:, None])
+        self._out = (cupy.asarray(m.output_mean, f32)[:, None], cupy.asarray(m.output_std, f32)[:, None])
 
     def __call__(self, x):
         cp = self._cp

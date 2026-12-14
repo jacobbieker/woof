@@ -251,7 +251,9 @@ class EmulatedOperator:
     closed by :meth:`close`.  ``backend`` is :func:`woof.nn.models.load_column_model`'s
     (``auto``: MLX on Metal, torch or else CuPy on CUDA, NumPy on the host).
     ``spot_fraction`` in [0, 1]; ``margin`` widens the trained range by that
-    fraction of it; ``seed`` seeds the spot-check choice."""
+    fraction of it; ``seed`` seeds the spot-check choice.  ``simulate`` with
+    ``channels=None`` on the artefact's sensor emulates the artefact's
+    channels only (callers in woof pass their channels explicitly)."""
 
     def __init__(self, artefact, *, crtm=None, sensors=None, backend: str = "auto",
                  spot_fraction: float = 0.01, margin: float = 0.0, seed: int = 0):
@@ -307,8 +309,7 @@ class EmulatedOperator:
         return self._crtm
 
     def channels(self, sensor: str) -> np.ndarray:
-        if self._crtm is None and sensor == self.spec.sensor:
-            return np.asarray(self.spec.channels, dtype=np.int32)
+        """CRTM's channels for ``sensor`` (opens the real operator if needed)."""
         return self._real().channels(sensor)
 
     def simulate(self, sensor: str, profiles: Profiles, geometry, when, *, channels=None,
