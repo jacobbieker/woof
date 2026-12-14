@@ -902,7 +902,8 @@ Notes on the 1.1.7 sync:
     `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
     every edge by default (`woof_surface_velocity_edges = 'all'`; a
     default output change: v8.4.2 copies only the first nCells local edges
-    and leaves the rest holding earlier words, kept with `'v842'` and in
+    (`nEdgesArray(2)` when APVM is on, which on an unnested block can be
+    every edge) and leaves the rest holding earlier words, kept with `'v842'` and in
     exact mode);
   - MPAS-Seaice: variational EVP internal stress with its basis set-up
     (Wachspress and PWL under every integration rule, computed on the host

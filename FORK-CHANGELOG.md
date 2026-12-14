@@ -15,7 +15,8 @@ releases and is kept as upstream wrote it.
   per-unit policy tables were already part of the key.
 - MPAS-Ocean: DEFAULT OUTPUT CHANGE. `normalVelocitySurfaceLayer` is now the top level's `normalVelocity` on every
   edge by default (new correction `woof_surface_velocity_edges = 'all'`). v8.4.2 copies it on the first nCells
-  local edges only (it reassigns `nEdges` from `nCellsArray` above the copy), so the remaining edges kept stale
+  local edges only (it reassigns `nEdges` from `nCellsArray` above the copy; with APVM on it is
+  `nEdgesArray(2)`, which on an unnested block can already be every edge), so the remaining edges kept stale
   words. `'v842'` and exact mode keep v8.4.2's extent, still graded word for word against the oracles. With KPP,
   its surface-layer average still rewrites the owned edges; the halo edges past them now hold the copy.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
