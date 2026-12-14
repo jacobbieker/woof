@@ -6539,7 +6539,7 @@
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
-    "sha256": "35f1539af37c50004bc1516d42e574fd5bfc82bc52f2e0340f7ae41a1b3059bc"
+    "sha256": "890bcdf28165e0e400efa3a56922983108e081c3c3c9d6ab9630502fc40feaa1"
    },
    {
     "file": "woof/ensemble/batch_products.py",
