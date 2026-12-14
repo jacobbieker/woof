@@ -1185,11 +1185,11 @@ unchanged):
 |---|---|---|---|---|
 | pb, A6000 + 32 host threads, 50,000 columns (run b / run c) | 5.9 / 4.5 s | 12.5 / 11.2 s | 0.71 / 0.91 s | 0.037 / 0.082 s |
 | GR-V3 15 km, 73,432 columns, run c, pb | | 7.4-9.6 s | 1.1-1.3 s | |
-| Mac (M-series, MLX + 16 host threads), 50,000 columns, run c | 1.2 s | 3.0 s | 0.19 s | 0.033 s |
+| Mac (M-series, MLX + 16 host threads), 50,000 columns (run b / run c) | 1.1 / 1.2 s | 2.8 / 3.0 s | 0.20 / 0.19 s | 0.017 / 0.033 s |
 | GR-V3 15 km, 73,432 columns, run c, Mac | | 4.4-4.8 s | 0.35-0.41 s | |
 
-The Mac's 3D-Var analysis differences match pb's to four digits (run c:
-q 11.1 % at 60 km, 9.2 % at 15 km).
+The Mac's 3D-Var analysis differences match pb's to four digits (run b:
+q 9.7 % at 60 km; run c: q 11.1 % at 60 km, 9.2 % at 15 km).
 
 The emulator is 12-18 times faster than the K-matrix call. Most of what
 remains is host work: building the features, unpacking K into the
