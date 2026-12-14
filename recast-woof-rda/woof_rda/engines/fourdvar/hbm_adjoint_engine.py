@@ -749,11 +749,16 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         if hasattr(self, "unfollowed_pointer_tables"):
             self.unfollowed_pointer_tables.clear()
 
-    def set_excluded_bytes(self, nbytes: int) -> None:
+    def set_excluded_bytes(self, nbytes: int, card_bytes: int = 0) -> None:
         """fork: the caller holds nbytes on the card outside any step (a checkpoint ring). The tape's HBM capture
-        limit shrinks by as much, so the captures spill to host rather than crowd the reverse sweep off the card."""
+        limit shrinks by as much, so the captures spill to host rather than crowd the reverse sweep off the card.
+        card_bytes (what the card can actually give, co-tenants included) scales the limit down the same way the
+        budget does: the capture fraction of max_vram becomes that fraction of the reachable card."""
         self.excluded_bytes = max(0, int(nbytes))
-        self.hbm_snap_cap_bytes = max(0, int(self._base_snap_cap_bytes) - self.excluded_bytes)
+        base = int(self._base_snap_cap_bytes)
+        if self.excluded_bytes > 0 and int(card_bytes) > 0 and self.max_vram_bytes > 0:
+            base = min(base, int(base * (int(card_bytes) / float(self.max_vram_bytes))))
+        self.hbm_snap_cap_bytes = max(0, base - self.excluded_bytes)
 
     def reset_step_peaks(self) -> None:
         """Forget the per-step peaks (a new solve whose working set may differ, e.g. a later DA stage)."""

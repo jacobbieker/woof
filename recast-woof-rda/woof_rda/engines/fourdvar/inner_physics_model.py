@@ -1459,6 +1459,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             # the pool's blocks (ring included) plus what the device still has free: other tenants count
             _card_b = int(cp.get_default_memory_pool().total_bytes()) + int(cp.cuda.runtime.memGetInfo()[0])
             _card_gib = _card_b / (1024.0 ** 3)
+            self._last_card_bytes = _card_b
             measured = (round(_live_gib), round(_card_gib))
         cache_key = (int(n_steps), bool(self.use_pinned_snaps), measured)
         if cache_key in self._tier3_plan_cache:
@@ -1614,7 +1615,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         self._hbm_ring_n = n_slots
         self._hbm_ring_gib = float(tot_b) / (1024.0 ** 3)
         if self._ad_engine is not None and hasattr(self._ad_engine, "set_excluded_bytes"):
-            self._ad_engine.set_excluded_bytes(int(tot_b))
+            self._ad_engine.set_excluded_bytes(int(tot_b), int(getattr(self, "_last_card_bytes", 0)))
 
     def _ensure_host_ring(self, n_slots: int) -> None:
         if n_slots <= 0 or not self.use_pinned_snaps or self._host_ring_n >= n_slots:
