@@ -3097,6 +3097,18 @@ Notes on the 1.1.7 sync:
   N_max, N_used, the rule and every check
   ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
 
+- **Calibrated ensemble products (opt-in).** An `[ensemble.calibration]`
+  table writes calibrated companions beside the raw ensemble products, so
+  fewer members can be run and corrected statistically. T2, dewpoint and
+  10 m wind get NGR/EMOS N(a + b·mean, c + d·spread²): truncated at zero
+  for wind, parameters from the config or a CRPS fit, and a default
+  finite-ensemble inflation of 1 + 1/N. Precipitation gets a neighbourhood
+  probability (NMEP or NEP) from the paintball member bits. The raw
+  products are unchanged, and `ensemble-run.json` records the method and
+  parameters. `python -m woof.ensemble.calibration apply` also runs it on
+  any finished product tree, hex included
+  ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
+
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)
