@@ -597,6 +597,32 @@ def test_the_time_series_stats_corrections_in_a_run(tmp_path, case, correction, 
 
 
 @requires_gpu
+def test_time_series_stats_in_correct_mode(tmp_path):
+    """The two-buffer case (a start alarm, windows shorter than their repeats)
+    with every correction on (the default mode): the windows (counters and
+    xtime_start) are v8.4.2's, each first sample also sets xtime_end, and
+    buffer 1 (open at the start) no longer holds the bootstrap copy, while
+    buffer 2 (opened by its start alarm, a reset) keeps v8.4.2's words."""
+    from woof.hex.mpas_ocean import run_v842
+    native = FIXTURE / "time_series_stats" / "varres_windows" / "r4"
+    (tmp_path / "namelist.ocean").write_text((native / "namelist.ocean").read_text(encoding="utf-8"),
+                                             encoding="utf-8")
+    run_v842.run(namelist=tmp_path / "namelist.ocean", input=STREAM_FIXTURE / "varres" / "r4" / "init.nc",
+                 streams=native / "streams.ocean", out=tmp_path / "out")
+    got, want = sio_read(tmp_path / "out" / TSS_FILE), sio_read(native / TSS_FILE)
+    for b in ("1", "2"):
+        assert list(got[f"timeCustom_counter_{b}"]) == list(want[f"timeCustom_counter_{b}"])
+    assert got["xtime_startCustom_2"] == want["xtime_startCustom_2"]
+    # buffer 1's first sample (at 10 minutes) now starts its window: xtime_start is that sample's start
+    assert got["xtime_startCustom_1"][1] == "0001-01-01_00:05:00" != want["xtime_startCustom_1"][1]
+    assert got["xtime_endCustom_1"][1] == "0001-01-01_00:10:00"
+    assert got["xtime_endCustom_2"][3] == "0001-01-01_00:20:00" != want["xtime_endCustom_2"][3]
+    moved = _moved(got, want)
+    assert not {k for k in moved if k.startswith("timeCustom_avg_") and k.endswith("_2")
+                or "_2_" in k}, moved
+
+
+@requires_gpu
 def test_the_first_window_correction_against_the_samples(tmp_path):
     """Corrected, a buffer's first record (one sample, at 5 minutes) is the
     sample itself for min, max and sum alike; v8.4.2's (the fixture's) min

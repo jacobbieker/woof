@@ -1060,6 +1060,9 @@ class TimeSeriesStats:
                         "var and var_array members runs; a var_struct or nested stream is not expanded here",
                         "<var name=...> and <var_array name=...> members")
             entry = fields.get(name)
+            if name in self.variables or (kind, name) in self.raw:
+                _refuse(f"streams.{stream['name']}", name, "a field listed twice in the stream",
+                        "each field once")
             if entry is None or (kind == "var_array") != ("constituents" in entry):
                 _refuse(f"streams.{stream['name']}", name, "not a v8.4.2 field of that kind",
                         "a Registry var or var_array")
@@ -1295,7 +1298,11 @@ class TimeSeriesStats:
                         v, b, field, index = payload
                         entry = sio._field(field)
                         value = self._value(kind, payload, pools, dims)
-                        ds.createVariable(name, value.dtype, ("Time",) + sio._netcdf_dims(entry))
+                        axes = sio._netcdf_dims(entry)
+                        for a in axes:
+                            if a not in ds.dimensions:
+                                ds.createDimension(a, int(fixed[a]))
+                        ds.createVariable(name, value.dtype, ("Time",) + axes)
         own = {name: (kind, payload) for name, kind, payload in self._names()}
         with netCDF4.Dataset(path, "a") as ds:
             t = len(ds.dimensions["Time"])
@@ -1329,8 +1336,8 @@ def tss_bootstrap(host: dict, config: dict, streams: dict | None) -> dict:
             entry = sio._field(name)
             if located is None or entry is None or "array" in entry:
                 continue
-            pool = sio._pool_of(entry)
-            pools_with = [p for p in (pool, *host) if p not in ("scratch", "tend")
-                          and host.get(p, {}).get(name) is located[0]]
-            copies.setdefault(pools_with[0], {})[name] = np.array(sio._host(located[0]), copy=True)
+            # the pool _locate found it in (so that _locate finds the copy the same way)
+            pool = next(p for p in (sio._pool_of(entry), *host)
+                        if p not in ("scratch", "tend") and host.get(p, {}).get(name) is located[0])
+            copies.setdefault(pool, {})[name] = np.array(sio._host(located[0]), copy=True)
     return copies
