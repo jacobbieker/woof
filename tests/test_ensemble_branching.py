@@ -26,7 +26,7 @@ HALF = 30 / 3600
 
 class Collector:
     def __init__(self, root):
-        self.root, self.rows = root, []
+        self.root, self.rows, self.spools = root, [], {}
 
     def submit(self, **row):
         self.rows.append(row["member_id"])
@@ -183,14 +183,78 @@ def test_control_runs_first_and_branches_restore_its_checkpoint_at_h(tmp_path, i
 
 
 def test_a_branch_whose_runner_skips_the_seam_fails_instead_of_running_unperturbed(tmp_path, identity, kernels):
+    stepped_past = []
     def runner(inputs, *, output_directory, **options):
-        if current_capture().member_id == 0:
+        member = current_capture().member_id
+        if member == 0:
             path = output_directory / "gpuwmrst_d01_2024-01-01_00_00_30.npz"
             path.write_bytes(b"control")
             options["progress_callback"](model_elapsed_seconds=30, outer_step=10, last_checkpoint=path)
+        else:
+            # Its first step past h is where it stops, not its last.
+            options["progress_callback"](model_elapsed_seconds=33, outer_step=11)
+            stepped_past.append(member)
         return {"status": "PASS"}
     with pytest.raises(RuntimeError, match="without its perturbation"):
         session(tmp_path, branched_request(), Collector(tmp_path)).run_prepared(runner, prepared())
+    assert stepped_past == []
+
+
+def test_a_control_failing_before_its_runner_releases_concurrent_branches(tmp_path, identity, kernels):
+    import threading
+    # The control's member directory already exists, so it fails before its
+    # runner is ever called; a branch on the other card must not wait forever.
+    (tmp_path / "members" / "member-0000").mkdir(parents=True)
+    calls = []
+    def runner(inputs, *, output_directory, **options):
+        calls.append(current_capture().member_id)
+        return {"status": "PASS"}
+    ensemble = PreparedEnsembleSession(EnsembleRequest.from_mapping(branched_request(members=2)),
+        output_directory=tmp_path, input_provider=lambda **kwargs: prepared(kwargs["member_id"]),
+        collector=Collector(tmp_path), cards=(CardBudget(0, 1000), CardBudget(1, 1000)),
+        memory_model=EnsembleMemoryModel((MemoryComponent("ordinary", "ordinary", fixed_bytes=100),)),
+        device_scope=lambda _: nullcontext())
+    errors = []
+    def run():
+        try:
+            ensemble.run_prepared(runner, prepared())
+        except BaseException as error:
+            errors.append(error)
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(60)
+    assert not worker.is_alive(), "branched member still waiting on a control that failed"
+    assert errors and 1 not in calls
+
+
+def test_the_branch_seam_applies_once_and_later_restores_resume(tmp_path, kernels):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    plan.parent = {"files": []}
+    apply = plan.restored_callback(1, perturbation=SURFACE, seed=5, record=lambda row: None)
+    apply(model=model_at(30.0))
+    apply(model=model_at(45.0))
+    assert [call["elapsed"] for call in kernels] == [30.0]
+
+
+def test_suppression_without_spools_is_refused(tmp_path):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    with pytest.raises(RuntimeError, match="spools"):
+        plan.suppress_control_only_frames(SimpleNamespace())
+
+
+def test_a_stale_parent_from_an_earlier_run_is_replaced(tmp_path):
+    plan = branching.BranchPlan(EnsembleRequest.from_mapping(branched_request()), experiment(),
+                                member_order=(0, 1, 2), root=tmp_path)
+    name = "gpuwmrst_d01_2024-01-01_00_00_30.npz"
+    (tmp_path / "branch-parent").mkdir()
+    (tmp_path / "branch-parent" / name).write_bytes(b"earlier run")
+    control = tmp_path / "members" / "member-0000"
+    control.mkdir(parents=True)
+    (control / name).write_bytes(b"this run")
+    plan.control_progress(None)(last_checkpoint=control / name)
+    assert plan.wait_parent().read_bytes() == b"this run"
 
 
 def test_control_without_the_checkpoint_releases_branches_with_its_reason(tmp_path, identity, kernels):

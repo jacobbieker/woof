@@ -150,15 +150,21 @@ class BranchPlan:
                 return
             self.root.mkdir(parents=True, exist_ok=True)
             files = []
-            for source in sorted(checkpoint.parent.glob(f"gpuwmrst_d*_{instant}")):
+            sources = sorted(checkpoint.parent.glob(f"gpuwmrst_d*_{instant}"))
+            if checkpoint.name not in {source.name for source in sources}:
+                # Leave ready unset: control_finished then names the miss.
+                return
+            for source in sources:
                 target = self.root / source.name
-                if not target.exists():
-                    try:
-                        # A hard link survives the control's own checkpoint
-                        # retention; a copy is the fallback across devices.
-                        os.link(source, target)
-                    except OSError:
-                        shutil.copy2(source, target)
+                # A file left by an earlier run into the same directory is
+                # not this control's parent: replace it.
+                target.unlink(missing_ok=True)
+                try:
+                    # A hard link survives the control's own checkpoint
+                    # retention; a copy is the fallback across devices.
+                    os.link(source, target)
+                except OSError:
+                    shutil.copy2(source, target)
                 files.append({"path": target.name, "sha256": sha256_file(target),
                               "bytes": target.stat().st_size})
             self.parent = {"member_id": self.control, "valid_time": self.valid_time.isoformat(),
@@ -177,7 +183,7 @@ class BranchPlan:
         self.ready.set()
 
     # -- branched side ----------------------------------------------------
-    def branched_progress(self, callback):
+    def branched_progress(self, callback, member=None):
         """Hide the restored parent from a branch's checkpoint bookkeeping.
 
         After restore the runner reports the parent it restored as its last
@@ -185,10 +191,16 @@ class BranchPlan:
         this member's own, so the restart roster must not bind it to the
         branch ("checkpoint is outside every original ensemble member
         directory", first Metal run). The member's own checkpoints after h
-        pass through unchanged.
+        pass through unchanged. A branch that steps past h without its
+        perturbation (a runner without the post-restore seam) is stopped at
+        its first step rather than after its whole forecast.
         """
         parent = self.root.resolve()
         def observe(event):
+            elapsed = event.get("model_elapsed_seconds")
+            if (member is not None and elapsed is not None and float(elapsed) > self.seconds + 1e-6
+                    and member not in self.applied):
+                self.require_applied(member)
             checkpoint = event.get("last_checkpoint")
             if checkpoint is not None and Path(checkpoint).resolve().parent == parent:
                 return dict(event, last_checkpoint=None)
@@ -209,6 +221,10 @@ class BranchPlan:
         """Apply member ``member``'s perturbation to its restored state at h."""
         from woof.ensemble.surface_recipe import apply_surface_recipe, realize_surface_recipe
         def apply(*, model, restart_info=None):
+            if member in self.applied:
+                # Once only: a later restore from the member's own
+                # checkpoint resumes the branch, it does not branch again.
+                return
             nodes = [(getattr(node.cfg, "grid_id", None), node.state) for node in model.walk_parent_first()
                      if node.state is not None and getattr(node, "_started", True)]
             domains = []
@@ -251,7 +267,10 @@ class BranchPlan:
         spools = getattr(collector, "spools", None)
         if spools is None:
             inner = getattr(collector, "collector", None) or getattr(collector, "inner", None)
-            spools = getattr(inner, "spools", None) or {}
+            spools = getattr(inner, "spools", None)
+        if spools is None:
+            raise RuntimeError("[ensemble] branch_at_hours cannot find the product collector's spools "
+                               "to suppress the frames before h")
         for spool in list(spools.values()):
             with spool._lock:
                 rows = [(key, frame) for key, frame in spool.frames.items()]

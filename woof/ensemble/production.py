@@ -488,6 +488,9 @@ class PreparedEnsembleSession:
         variants = tuple(prepared for _, prepared in variant_members)
         nextgen = [settings is not None and settings.get("enabled") is True
                    for settings in hydro_settings.values()]
+        if branch is not None and any(nextgen):
+            raise ValueError("[ensemble] branch_at_hours does not cover NextGen hydro in this version: "
+                             "its reach output before h would hold the control only")
         if any(nextgen) or self.request.hydro is not None:
             if not all(nextgen):
                 raise ValueError("NextGen ensemble products require hydro enabled for every member")
@@ -1058,6 +1061,22 @@ class PreparedEnsembleSession:
             return record
 
         def execute_admitted(batch):
+            # Whatever ends the control's admitted work (an error before its
+            # runner, or a return on any path) releases the branches waiting
+            # on its checkpoint at h; control_finished is a no-op once kept.
+            control = (branch is not None and batch.execution_mode != "member_batched"
+                       and batch.member_indices[0] == branch.control)
+            try:
+                result = execute_admitted_member(batch)
+            except BaseException as error:
+                if control:
+                    branch.control_finished(error)
+                raise
+            if control:
+                branch.control_finished()
+            return result
+
+        def execute_admitted_member(batch):
             member_inputs = capture = member_out = overlay = None
             with scope(batch.device_id):
                 if batch.execution_mode == "member_batched":
@@ -1113,7 +1132,7 @@ class PreparedEnsembleSession:
                     if branch is not None and member == branch.control:
                         member_progress = branch.control_progress(member_progress)
                     elif branch is not None:
-                        member_progress = branch.branched_progress(member_progress)
+                        member_progress = branch.branched_progress(member_progress, member)
                     options[progress_key] = member_progress
                     member_out = out / "members" / f"member-{member:04d}"
                     if resume.get("status") == "checkpoint":
