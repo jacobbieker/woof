@@ -75,11 +75,28 @@ def test_builder_bounds():
 
 def test_the_area_recipe_is_the_southern_africa_recipe_but_for_its_region():
     za = yaml.safe_load((CONFIGS_DIR / "4dvar_southern_africa_ifs_2026-12-13.yaml").read_text(encoding="utf-8"))
-    anywhere = yaml.safe_load(AREA_RECIPE.read_text(encoding="utf-8"))
+    first = CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_2026-12-13")]
+    anywhere = yaml.safe_load(first.read_text(encoding="utf-8"))
     assert anywhere.pop("region") == "area" and za.pop("region") == "southern_africa"
     anywhere.pop("recipe_version"), za.pop("recipe_version")
     assert anywhere == za
+    load_and_validate_config("4dvar", background="ifs", config_arg=first, verify_lock=True)
     load_and_validate_config("4dvar", background="ifs", config_arg=AREA_RECIPE, verify_lock=True)
+
+
+def test_the_a4_area_recipes_are_the_first_ones_but_for_radio_occultation_and_sources():
+    for key in ("area", "area_spherical"):
+        new = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", key)]).read_text(encoding="utf-8"))
+        old = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", f"{key}_2026-12-13")]).read_text(encoding="utf-8"))
+        assert new.pop("recipe_version").endswith("2026-12-14") and old.pop("recipe_version").endswith("2026-12-13")
+        o = new["observations"]
+        assert o.pop("gnss_ro") is True and o.pop("ro_heights_m") == [1000.0, 30000.0]
+        assert o.pop("ro_thin_m") == 300.0 and o.pop("ro_window_min") == 180
+        assert o.pop("sources") == {"surface": ["wis2", "prepbufr"], "upper": ["wis2", "prepbufr"],
+                                    "ro": ["wis2", "gdas"]}
+        assert new["stage1_synoptic"]["weights"].pop("w_ro") == 137.0
+        assert new["stage2_storm"]["weights"].pop("w_ro") == 15.0
+        assert new == old
 
 
 def test_region_area_resolves_from_the_command_line():

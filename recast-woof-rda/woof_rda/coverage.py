@@ -131,8 +131,10 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
             out.setdefault("missing", []).append(
                 f"no geostationary {'water-vapour imager' if kind == 'wv' else 'lightning sensor'} sees this area")
     out["in_situ"] = {
-        "wis2": "global: SYNOP, METAR, ship, buoy, scatterometer, TEMP, PILOT, profiler, aircraft, AMV "
-                "(woof rda build-wis2 --area ...); radio occultation is read but not assimilated",
+        "wis2": "global: SYNOP, METAR, ship, buoy, scatterometer, TEMP, PILOT, profiler, aircraft, AMV and "
+                "radio occultation (woof rda build-wis2 --area ...)",
+        "gdas": "global, every date since 1997: NCEP GDAS PrepBUFR (surface, ship, buoy, sonde, aircraft, AMV) and "
+                "GNSS-RO (woof rda build-prepbufr --area ...; NOMADS, NOAA Open Data or NSF NCAR GDEX)",
     }
     out["radar"] = ("NEXRAD (fast engine, CONUS recipe)" if fast["radars"]
                     else "none: outside the NEXRAD footprint RDA runs without radar")
@@ -152,6 +154,7 @@ def _text(rep: Dict[str, Any]) -> str:
         lines.append(f"  {r['sensor']:36s} zenith {r['min_zenith_deg']:5.1f}-{r['max_zenith_deg']:5.1f}  {r['status']}"
                      + (f"  [{r['builder']}]" if r["builder"] and r["status"] != "not seen" else ""))
     lines.append(f"  in situ: {rep['in_situ']['wis2']}")
+    lines.append(f"  in situ: {rep['in_situ']['gdas']}")
     lines.append(f"  radar: {rep['radar']}")
     for m in rep.get("missing", []):
         lines.append(f"  missing: {m}")

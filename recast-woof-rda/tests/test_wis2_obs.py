@@ -55,8 +55,17 @@ def _reports():
                 [275.0, 240.0, NAN], [10.0, 20.0, 15.0], [180.0, 270.0, 225.0]),
         _levels("aircraft", "AC1", 30, [30000.0], [NAN], [230.0], [NAN], [40.0], [270.0]),
         _levels("amv", "MSG", 15, [40000.0], [NAN], [NAN], [NAN], [25.0], [250.0]),
-        _levels("ro", "GRAS", 10, [NAN], [8000.0], [NAN], [NAN], [NAN], [NAN]),
+        _ro("GRAS", 10, [2000.0, 8000.0], [250.0, 110.0]),
+        _ro("GRAS2", 200, [2000.0], [250.0]),                       # before the RO window (180 min)
     ]
+
+
+def _ro(station, mins, z, n_val):
+    rep = _levels("ro", station, mins, [NAN] * len(z), z, [NAN] * len(z), [NAN] * len(z), [NAN] * len(z),
+                  [NAN] * len(z))
+    rep.extras = {"refractivity": np.array(n_val, float)}
+    rep.level_lat, rep.level_lon = np.array([36.0, 36.5])[:len(z)], np.array([31.0, 31.2])[:len(z)]
+    return rep
 
 
 def test_humidity_and_pressure_helpers():
@@ -105,7 +114,12 @@ def test_build_wis2_writes_the_engines_files(tmp_path):
         assert k in raob
     ac = np.load(tmp_path / f"acars_wis2_{tag}.npz", allow_pickle=True)
     assert "z_m" in ac and "in_da_window" in ac
-    assert rec["qc"]["ro_reports_not_written_no_operator"] == 1
+    ro = np.load(tmp_path / f"ro_wis2_{tag}.npz", allow_pickle=True)          # "RDA anywhere" A4
+    assert list(ro["z_msl"]) == [2000.0, 8000.0] and list(ro["refractivity_n"]) == [250.0, 110.0]
+    assert list(ro["lat"]) == [36.0, 36.5] and len(set(ro["profile"])) == 1 and set(ro["family"]) == {"ro"}
+    assert ro["split_withheld"][0] == ro["split_withheld"][1] == W.is_holdout(ro["profile"][0])
+    assert rec["written"]["ro"]["profiles"] == 1 and rec["ro_window_min"] == 180
+    assert rr.call_args.args[1] == T0 - dt.timedelta(minutes=180)  # the read reaches the RO window
     assert json.loads((tmp_path / f"wis2_{tag}.json").read_text())["holdout_pct"] == 20
     # the engine reads the train files, never verif/
     assert R._find_first(tmp_path, ("surface_dense_*.npz",)).name == f"surface_dense_wis2_{tag}.npz"

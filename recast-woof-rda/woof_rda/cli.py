@@ -15,6 +15,7 @@ Subcommands:
   - woof-rda build-mtg li|fci-wv|fit-wv ...
   - woof-rda build-geo-wv --t0 ... --area ... [--satellite goes-east|goes-west|himawari|gk2a|mtg-fci|seviri]
   - woof-rda build-wis2 ...
+  - woof-rda build-prepbufr --t0 ... --area ... [--kinds prepbufr,gpsro] [--sources nomads,nodd,gdex]
 
 Exit codes (a refusal is one line on stderr, with no traceback):
   0 = success
@@ -75,7 +76,7 @@ AREA_DEFAULT_BACKGROUND = "ifs"
 
 #: The 4dvar engine's auxiliary observation files (woof_rda.engines.fourdvar.runner and all7_obs_operators_gpu).
 _AUX_OBS_GLOBS = ("surface_dense_*.npz", "raob_*.npz", "acars_*.npz", "vad_winds*.npz", "goes*_abi_*.npz",
-                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz")
+                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz", "ro_*.npz")
 
 
 #: An auxiliary observation counts toward a cycle at T0 when its time lies in [T0 - before, T0 + after] (seconds):
@@ -132,7 +133,8 @@ def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.d
         raise MissingDataError(
             f"NO OBSERVATIONS for the {region.name} cycle at {t0_dt:%Y-%m-%dT%H:%MZ}: no radar or surface file under "
             f"--obs-dir {obs_dir} and no {', '.join(_AUX_OBS_GLOBS)} with rows under --aux-obs-dir "
-            f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` "
+            f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` or "
+            "`woof rda build-prepbufr` (NCEP GDAS, every date since 1997) "
             "(and build-geo-wv / build-mtg where a geostationary imager sees the area), or see `woof rda coverage`")
 
 
@@ -528,7 +530,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  mesh-receipt    Write mesh_receipt.json from a WOOF-HEX-A regional work directory\n"
                 "  build-mtg       Build MTG LI flash extent density / FCI water-vapour files for the 4dvar engine\n"
                 "  build-geo-wv    Build a geostationary water-vapour file (GOES, Himawari, GK-2A, MTG, SEVIRI) for the 4dvar engine\n"
-                "  build-wis2      Build surface, sounding and aircraft files from the WIS2 archive for the 4dvar engine\n"
+                "  build-wis2      Build surface, sounding, aircraft and radio-occultation files from the WIS2 archive for the 4dvar engine\n"
+                "  build-prepbufr  Build the same files from NCEP GDAS PrepBUFR and GNSS-RO (any date since 1997)\n"
                 "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)"
             )
             return EXIT_OK
@@ -564,8 +567,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .obs import wis2_obs
 
             return wis2_obs.main(rest)
+        if sub == "build-prepbufr":
+            from .obs import prepbufr_obs
+
+            return prepbufr_obs.main(rest)
         raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
-                                "mesh-receipt, build-mtg, build-geo-wv, build-wis2, coverage")
+                                "mesh-receipt, build-mtg, build-geo-wv, build-wis2, build-prepbufr, coverage")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)
