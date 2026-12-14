@@ -1185,17 +1185,22 @@ unchanged):
 |---|---|---|---|---|
 | pb, A6000 + 32 host threads, 50,000 columns (run b / run c) | 5.9 / 4.5 s | 12.5 / 11.2 s | 0.71 / 0.91 s | 0.037 / 0.082 s |
 | GR-V3 15 km, 73,432 columns, run c, pb | | 7.4-9.6 s | 1.1-1.3 s | |
-MAC_ROWS
+| Mac (M-series, MLX + 16 host threads), 50,000 columns, run c | 1.2 s | 3.0 s | 0.19 s | 0.033 s |
+| GR-V3 15 km, 73,432 columns, run c, Mac | | 4.4-4.8 s | 0.35-0.41 s | |
+
+The Mac's 3D-Var analysis differences match pb's to four digits (run c:
+q 11.1 % at 60 km, 9.2 % at 15 km).
 
 The emulator is 12-18 times faster than the K-matrix call. Most of what
 remains is host work: building the features, unpacking K into the
 `Simulation` arrays, and the spot check's CRTM call. pb's load average was
 65-100 during these timings, so the CRTM numbers carry noise. On GR-V3 the
-whole analysis gained only 4-30 %. Scene ingest and setup (20-45 s) and
-the minimisation (50 iterations at 15 km) dominate it, not the operator.
-The gain becomes the ~20 s per outer loop that ML-SPEEDUP section 2.4
-estimates only where CRTM dominates: large scenes, several outer loops, or
-4D-Var slots.
+whole analysis gained only 4-30 % on pb and 12-16 % on the Mac. Scene
+ingest and setup (20-45 s on pb, 11-18 s on the Mac) and the minimisation
+(50 iterations at 15 km) dominate it, not the operator. The saving per
+outer loop grows with the column count (about 10 s per 50,000 columns on
+pb, 3 s on the Mac). So it matters where CRTM dominates: large scenes,
+several outer loops, or 4D-Var slots.
 
 To regenerate (data and artefacts stay out of the repository):
 
