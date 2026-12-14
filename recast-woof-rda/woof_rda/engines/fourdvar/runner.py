@@ -958,6 +958,25 @@ def _load_goes_abi_closest(
     )
 
 
+def _nearest_geo_wv(aux_obs_root: Optional[Path], t0_dt: dt.datetime) -> Optional[Path]:
+    """Of the ``geo_wv_*.npz`` files (``woof rda build-geo-wv``; several satellites or cycles may share a
+    directory), the one with a scan nearest t0; ties go to the first by name."""
+    if aux_obs_root is None or not aux_obs_root.is_dir():
+        return None
+    best, best_dt = None, None
+    for p in sorted(aux_obs_root.glob("geo_wv_*.npz")):
+        if "verif" in p.name.lower():
+            continue
+        with np.load(p, allow_pickle=True) as d:
+            ep = np.asarray(d["slot_epoch"], np.float64)
+        if ep.size == 0:
+            continue
+        gap = float(np.min(np.abs(ep - t0_dt.timestamp())))
+        if best_dt is None or gap < best_dt:
+            best, best_dt = p, gap
+    return best
+
+
 def _load_fci_wv_closest(
     aux_obs_root: Optional[Path],
     geom: Any,
@@ -981,7 +1000,7 @@ def _load_fci_wv_closest(
     from woof_rda.engines.fast.multi_radar_obs_gpu import query_deg
     from woof_rda.engines.fourdvar.obs_and_b_gpu import compute_qvs_gpu
 
-    p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz", "geo_wv_*.npz"))
+    p = _find_first(aux_obs_root, ("mtg_fci_wv_*.npz",)) or _nearest_geo_wv(aux_obs_root, t0_dt)
     if p is None:
         return None
     d = np.load(p, allow_pickle=True)

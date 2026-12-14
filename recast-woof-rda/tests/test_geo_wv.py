@@ -78,9 +78,13 @@ def test_build_writes_the_fci_file_format_from_the_best_imager_with_scans(tmp_pa
     assert d["tb_wv63"].shape == (4, 3, 4) and d["clear_sky_mask"][:, 0, 0].sum() == 0
     assert d["box_mask"].all()
     # the engine reads it when there is no FCI file, and an FCI file first when there is
-    assert R._find_first(tmp_path, ("mtg_fci_wv_*.npz", "geo_wv_*.npz")) == out
-    (tmp_path / "mtg_fci_wv_20261120T0000Z.npz").write_bytes(b"")
-    assert R._find_first(tmp_path, ("mtg_fci_wv_*.npz", "geo_wv_*.npz")).name.startswith("mtg_fci_wv_")
+    assert R._find_first(tmp_path, ("mtg_fci_wv_*.npz",)) is None and R._nearest_geo_wv(tmp_path, T0) == out
+    # several satellites or cycles in one directory: the scan nearest t0 wins, not the first name
+    later = T0 + dt.timedelta(hours=6)
+    other = geo_wv.build_geo_wv(later, (124.0, 132.0, 33.0, 40.0), 0, tmp_path, satellite="gk2a",
+                                reader=_reader([]))
+    assert other.name < out.name
+    assert R._nearest_geo_wv(tmp_path, T0) == out and R._nearest_geo_wv(tmp_path, later) == other
     assert "geo_wv_*.npz" in cli._AUX_OBS_GLOBS
     assert cli._npz_rows(out, T0.timestamp()) == 3
 
