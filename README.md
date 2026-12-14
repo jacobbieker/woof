@@ -3084,6 +3084,19 @@ Notes on the 1.1.7 sync:
   - WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
     a serial loop's order under the switch.
 
+- **Adaptive ensemble member count (opt-in).** An `[ensemble.adaptive]`
+  table plans `members` (N_max) and runs them in waves. After each wave a
+  stop rule fixed before the run is checked on the members' product
+  diagnostics: the standard error of an exceedance probability, and/or the
+  change in ensemble mean or spread of named fields. Once the rule holds,
+  no further wave starts. Seeded members are a prefix-valid roster, so the
+  products for N_used members are byte-identical to a plain N_used-member
+  ensemble with the same seed (with deterministic members). Waves are
+  barriers, so a multi-card run gives up some card refill. Rosters of
+  distinct sources or named arms are refused. `ensemble-run.json` records
+  N_max, N_used, the rule and every check
+  ([docs/public/ENSEMBLE.md](docs/public/ENSEMBLE.md)).
+
 ### Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)
