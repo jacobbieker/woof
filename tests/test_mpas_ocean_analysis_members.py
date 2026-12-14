@@ -25,6 +25,13 @@ and cases:
   (each depth interpolated, linear, quadratic and cubic) and at ones no
   column reaches (every fallback: the deepest level, the largest gradient,
   v8.4.2's density-gradient level-index column).
+- ``time_series_stats/{channel_avg,channel_min,channel_max,channel_sum,channel_sos,varres_windows,channel_truncated}``:
+  timeSeriesStatsCustom over six steps, each operation, one buffer reset
+  every 10 minutes (avg computed and written on startup), two buffers with
+  a start alarm and windows shorter than their repeats computed every 10
+  minutes on the variable-resolution mesh, and a duration longer than its
+  repeat (v8.4.2's truncation of the repeat interval). The windows are run
+  through literal emulations of MPAS's clock alarms.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -41,6 +48,10 @@ THE BREAKAGES THESE PREVENT
    (the varres case's stale 15-minute record).
 4. The text files' ES24.14 edits or rows drifting from gfortran's.
 5. An analysis member the port does not carry run anyway: refused by name.
+6. timeSeriesStats' buffers started from anything but the bootstrap copy,
+   its alarms read on another step than MPAS's (the flags lag the alarms
+   one compute), or its fields named otherwise than modify_stream names
+   them (a var_array's constituents per buffer).
 """
 from __future__ import annotations
 
@@ -80,6 +91,15 @@ GROUPS = {
         "varres_quadratic": ("varres", ("mixedLayerDepths.nc",), (), 3),
         "channel_cubic": ("channel", ("mixedLayerDepths.nc",), (), 4),
         "channel_unreached": ("channel", ("mixedLayerDepths.nc",), (), 4),
+    },
+    "time_series_stats": {
+        "channel_avg": ("channel", ("timeSeriesStatsCustom.nc",), (), 7),
+        "channel_min": ("channel", ("timeSeriesStatsCustom.nc",), (), 6),
+        "channel_max": ("channel", ("timeSeriesStatsCustom.nc",), (), 6),
+        "channel_sum": ("channel", ("timeSeriesStatsCustom.nc",), (), 6),
+        "channel_sos": ("channel", ("timeSeriesStatsCustom.nc",), (), 6),
+        "varres_windows": ("varres", ("timeSeriesStatsCustom.nc",), (), 6),
+        "channel_truncated": ("channel", ("timeSeriesStatsCustom.nc",), (), 6),
     },
 }
 CASES = [(g, c) for g, cases in GROUPS.items() for c in cases]
@@ -148,6 +168,10 @@ def test_the_members_run_word_for_word(tmp_path, group, case, precision):
         bad = {}
         for field, words in want.items():
             if field == "xtime":
+                continue
+            if isinstance(words, list):      # text (timeSeriesStats' xtime_start and xtime_end)
+                if got[field] != words:
+                    bad[field] = (got[field], words)
                 continue
             if got[field].dtype != words.dtype or word_mismatches(got[field], words):
                 bad[field] = (got[field], words)
@@ -510,3 +534,150 @@ def test_mixed_layer_depths_refusals(tmp_path):
         with pytest.raises(ConfigurationRefusal, match=knob):
             run_v842.run(namelist=path, input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
                          streams=native / "streams.ocean", out=tmp_path / knob, n_steps=1)
+
+
+# ---------------------------------------------------------------- timeSeriesStats
+
+TSS_FILE = "timeSeriesStatsCustom.nc"
+
+
+def _tss_run(tmp_path: Path, case: str, extra: str = "", precision: str = "r4", **kwargs):
+    from woof.hex.mpas_ocean import run_v842
+    mesh = GROUPS["time_series_stats"][case][0]
+    native = FIXTURE / "time_series_stats" / case / precision
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "namelist.ocean"
+    path.write_text((native / "namelist.ocean").read_text(encoding="utf-8") + "&woof\n    config_physics_mode = 'exact'\n"
+                    + extra + "/\n", encoding="utf-8")
+    run_v842.run(namelist=path, input=STREAM_FIXTURE / mesh / precision / "init.nc",
+                 streams=kwargs.pop("streams", native / "streams.ocean"), out=tmp_path / "out", **kwargs)
+    return sio_read(tmp_path / "out" / TSS_FILE), sio_read(native / TSS_FILE)
+
+
+def sio_read(path: Path) -> dict:
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    return sio.read_output(path)
+
+
+def _moved(got: dict, want: dict) -> set:
+    return {k for k in want if (word_mismatches(got[k], want[k]) if isinstance(want[k], np.ndarray)
+                                else got[k] != want[k])}
+
+
+@requires_gpu
+@pytest.mark.parametrize("case,correction,moves", [
+    # the first window starts at its first sample: min, max, sum and sos drop the bootstrap copy
+    ("channel_min", "woof_time_series_stats_first_window = 'reset'", None),
+    ("channel_sum", "woof_time_series_stats_first_window = 'reset'", None),
+    # a duration longer than its repeat: truncated to the repeat, so the window never pauses
+    ("channel_truncated", "woof_time_series_stats_duration_truncation = 'duration'", None),
+    # a window's first sample sets xtime_end
+    ("channel_avg", "woof_time_series_stats_reset_xtime_end = 'end'", {"xtime_endCustom"}),
+])
+def test_the_time_series_stats_corrections_in_a_run(tmp_path, case, correction, moves):
+    """A fixture case in exact mode with one correction named moves only what
+    it governs from v8.4.2's words."""
+    got, want = _tss_run(tmp_path, case, f"    {correction}\n")
+    moved = _moved(got, want)
+    assert moved, correction
+    if moves is not None:
+        assert moved == moves, moved
+    if "first_window" in correction:
+        # the counters and start times stay; the buffers are the samples' own statistics (the first
+        # sample now a reset, v8.4.2's xtime_end left blank on it unless woof_time_series_stats_reset_xtime_end)
+        assert not moved & {"timeCustom_counter", "xtime_startCustom"}
+        assert got["xtime_endCustom"][0] == ""
+    if "duration" in correction:
+        assert list(got["timeCustom_counter"]) == [1, 2, 3, 4, 1, 2]
+        assert list(want["timeCustom_counter"]) == [1, 2, 3, 3, 1, 2]
+    if "xtime_end" in correction:
+        # v8.4.2's record at 15 minutes holds the previous window's end; corrected, its own first sample
+        assert want["xtime_endCustom"][3] == "0001-01-01_00:10:00"
+        assert got["xtime_endCustom"][3] == "0001-01-01_00:15:00"
+
+
+@requires_gpu
+def test_the_first_window_correction_against_the_samples(tmp_path):
+    """Corrected, a buffer's first record (one sample, at 5 minutes) is the
+    sample itself for min, max and sum alike; v8.4.2's (the fixture's) min
+    and sum also hold the bootstrap copy (the input's words, or 0 for a
+    diagnostic the input does not hold)."""
+    reset = "    woof_time_series_stats_first_window = 'reset'\n"
+    runs = {op: _tss_run(tmp_path / op, f"channel_{op}", reset) for op in ("min", "max", "sum")}
+    fields = [k[len("timeCustom_min_"):] for k in runs["min"][0] if k.startswith("timeCustom_min_")]
+    assert fields
+    for f in fields:
+        sample = runs["sum"][0][f"timeCustom_sum_{f}"][0]
+        for op in ("min", "max"):
+            assert not word_mismatches(runs[op][0][f"timeCustom_{op}_{f}"][0], sample), (op, f)
+    v842 = {op: runs[op][1] for op in runs}
+    assert any(word_mismatches(v842["min"][f"timeCustom_min_{f}"][0], v842["sum"][f"timeCustom_sum_{f}"][0])
+               for f in fields)
+
+
+@requires_gpu
+def test_time_series_stats_refusals(tmp_path):
+    from woof.hex.mpas_ocean import run_v842
+    native = FIXTURE / "time_series_stats" / "channel_avg" / "r4"
+    base = (native / "namelist.ocean").read_text(encoding="utf-8")
+
+    def setting(name: str, value: str) -> str:
+        text, n = re.subn(rf"^(\s*{name}\s*=).*$", rf"\g<1> {value}", base, flags=re.M)
+        assert n == 1, name
+        return text
+
+    k = "config_AM_timeSeriesStatsCustom_"
+    cases = [
+        (setting(k + "restart_stream", "'timeSeriesStatsCustomRestart'"), "", k + "restart_stream"),
+        (setting(k + "operation", "'median'"), "", k + "operation"),
+        (setting(k + "output_stream", "'none'"), "", k + "output_stream"),
+        (setting(k + "reset_intervals", "'00-01-00_00:00:00'"), "", k + "reset_intervals"),
+        (setting(k + "reset_intervals", "'00:10:00;00:20:00'"), "", k + "reset_intervals"),
+        (base, "    woof_time_series_stats_first_window = 'no'\n", "woof_time_series_stats_first_window"),
+        (base, "    woof_time_series_stats_duration_truncation = 'no'\n",
+         "woof_time_series_stats_duration_truncation"),
+        (base, "    woof_time_series_stats_reset_xtime_end = 'no'\n", "woof_time_series_stats_reset_xtime_end"),
+    ]
+    for i, (text, extra, knob) in enumerate(cases):
+        path = tmp_path / f"{i}.ocean"
+        path.write_text(text + "&woof\n    config_physics_mode = 'exact'\n" + extra + "/\n", encoding="utf-8")
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            run_v842.run(namelist=path, input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                         streams=native / "streams.ocean", out=tmp_path / f"o{i}", n_steps=1)
+    # a stream of a var_struct is not expanded here
+    streams = (native / "streams.ocean").read_text(encoding="utf-8").replace(
+        '<var name="ssh"/>', '<var_struct name="diagnostics"/>')
+    (tmp_path / "struct.ocean").write_text(streams, encoding="utf-8")
+    path = tmp_path / "base.ocean"
+    path.write_text(base + "&woof\n    config_physics_mode = 'exact'\n/\n", encoding="utf-8")
+    with pytest.raises(ConfigurationRefusal, match="streams.timeSeriesStatsCustomOutput"):
+        run_v842.run(namelist=path, input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                     streams=tmp_path / "struct.ocean", out=tmp_path / "struct", n_steps=1)
+    # a continued run does not carry the windows
+    run_v842.run(namelist=path, input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                 streams=native / "streams.ocean", out=tmp_path / "cold", n_steps=1)
+    with pytest.raises(ConfigurationRefusal, match=k + "enable"):
+        run_v842.run(namelist=path, restart=tmp_path / "cold" / "restart.npz", streams=native / "streams.ocean",
+                     out=tmp_path / "cold", n_steps=1)
+
+
+def test_the_alarm_emulation():
+    """MPAS's recurring alarm rings from its first time on and, reset late,
+    rings again at the next whole interval from its first time; the
+    interval division and set_times' token walk as the Fortran's."""
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    a = am._Alarm(600, 600)
+    assert not a.ringing(300) and a.ringing(600) and a.ringing(900)
+    a.reset(900)
+    assert not a.ringing(1100) and a.ringing(1200)
+    once = am._Alarm(300)
+    assert once.ringing(600)
+    once.reset(600)
+    assert not once.ringing(900)
+    assert am._interval_division(0, 600) == (0, 0)
+    assert am._interval_division(600, 600) == (1, 0)
+    assert am._interval_division(1500, 600) == (2, 300)
+    assert am._interval_division(5, 0) == (0, 0)
+    assert am._tokens(" initial_time ; 0001-01-01_00:05:00", 2) == (["initial_time", "0001-01-01_00:05:00"], True)
+    assert am._tokens("a;b;c", 2) == (["a", "b"], False)
+    assert am._tokens("a", 2) == (["a"], False)

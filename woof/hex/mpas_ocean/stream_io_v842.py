@@ -662,11 +662,13 @@ def _out_dims(pools: dict) -> dict[str, int]:
             "maxEdges2": int(m["edgesOnEdge"].shape[1]), "vertexDegree": int(m["cellsOnVertex"].shape[1])}
 
 
-def _file_value(name: str, pools: dict, dims: dict):
+def _file_value(name: str, pools: dict, dims: dict, located=None):
     """A field's words as MPAS writes them (garbage stripped, global
-    indices), or None when the pools' array is not the Registry's shape."""
+    indices), or None when the pools' array is not the Registry's shape.
+    ``located``: ``(array, constituent index or None)`` written in the
+    field's place (an analysis member's copy of it)."""
     entry = _field(name)
-    value, index = _locate(name, pools)
+    value, index = located if located is not None else _locate(name, pools)
     host = np.asarray(_host(value))
     if index is not None:
         host = host[..., index - 1]
