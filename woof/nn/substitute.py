@@ -76,9 +76,24 @@ VOCABULARY: dict[str, tuple[str, str]] = {
     "p": ("Pa", "3d"), "t": ("K", "3d"), "dz": ("m", "3d"),
     "qv": ("kg kg-1", "3d"), "qc": ("kg kg-1", "3d"), "qi": ("kg kg-1", "3d"), "qs": ("kg kg-1", "3d"),
     "cldfra": ("1", "3d"),
+    # The microphysics' effective radii radiation reads (zero where the scheme passes none).
+    "re_cloud": ("um", "3d"), "re_ice": ("um", "3d"), "re_snow": ("um", "3d"),
     "tsk": ("K", "2d"), "albedo": ("1", "2d"), "emiss": ("1", "2d"), "xland": ("1", "2d"),
     "coszen": ("1", "2d"),
+    # The top-of-atmosphere normal-incidence shortwave (the radiation call's solar constant times the
+    # Earth-Sun distance factor), one value per column.
+    "solcon": ("W m-2", "2d"),
 }
+#: What a call tap (mode = "tap", tap_target = "call") records per side: the inputs either route hands it.
+SW_TAP_INPUTS = ("p", "t", "dz", "qv", "qc", "qi", "qs", "cldfra", "re_cloud", "re_ice", "re_snow",
+                 "tsk", "albedo", "xland", "coszen", "solcon")
+LW_TAP_INPUTS = ("p", "t", "dz", "qv", "qc", "qi", "qs", "cldfra", "re_cloud", "re_ice", "re_snow",
+                 "tsk", "emiss", "xland")
+#: ``training.sw_scale`` values a shortwave artefact may declare: ``"incident"`` -- the network's
+#: outputs are per unit of the column's incident top-of-atmosphere shortwave (``solcon * coszen``), by
+#: which the stand-in multiplies them (radiative transfer is linear in the incident flux at a given
+#: zenith angle).
+SW_SCALES = (None, "incident")
 FLUX = "W m-2"
 SW_OUTPUTS: dict[str, tuple[str, str]] = {
     "rthratensw": ("K s-1", "3d"),
@@ -142,6 +157,10 @@ class ColumnEmulator:
                                 f"(got {sorted(depths)}) and every 2-D field one value (got {flat})")
         self.levels = depths.pop()
         self.kinds = kinds
+        self.sw_scale = (m.training or {}).get("sw_scale")
+        if self.sw_scale not in SW_SCALES or (self.sw_scale is not None and side != "sw"):
+            raise NNConfigError(f"--nn model_{side} {m.name}: training.sw_scale = {self.sw_scale!r} is not one of "
+                                f"{SW_SCALES[1:]} (a shortwave artefact's output scaling)")
         self.input_names = tuple(f.name for f in m.inputs)
         self.output_names = tuple(f.name for f in m.outputs)
         self.policy = SafetyPolicy(out_of_range=settings.out_of_range, margin=settings.margin,
@@ -183,6 +202,12 @@ class ColumnEmulator:
         for spec, sl in m.output_slices().items():
             value = y[sl]
             out[spec] = value if self.kinds[spec][1] == "3d" else value[0]
+        if self.sw_scale == "incident":
+            # Per unit incident shortwave: the column's solcon * coszen (zero at night).
+            incident = (columns["solcon"].reshape(-1).astype(f32, copy=False)
+                        * xp.maximum(columns["coszen"].reshape(-1).astype(f32, copy=False), f32(0)))
+            for name, value in out.items():
+                out[name] = value * (incident[None, :] if value.ndim == 2 else incident)
         if self.side == "sw":
             day = columns["coszen"].reshape(-1) > f32(0)
             for name, value in out.items():
@@ -404,10 +429,18 @@ class RadiationSubstitute:
             np.asarray(host(geometry.latitude_deg), np.float32).reshape(-1),
             np.asarray(host(geometry.longitude_deg), np.float32).reshape(-1), declin, generation="wrf_461"))
 
-    def wrf_radiation(self, *, real, atmosphere, fields, state, cfg, geometry):
-        """Stand-in for one WRF-route radiation call: a RadiationResult."""
-        from woof.core.physics import RadiationResult
+    def _wrf_solcon(self, geometry, state, cfg):
+        """The call's normal-incidence top-of-atmosphere shortwave: WRF radconst's solcon at the julian
+        day of the radiation call."""
+        from woof.core.rrtmg_legacy import radconst
+        from woof.core.swint import calendar_scalars
+        julian, _xtime, _gmt = calendar_scalars(geometry.start_time, state.elapsed_seconds,
+                                                generation=getattr(cfg, "solar_generation", "wrf_480"))
+        return np.float32(radconst(julian)[1])
 
+    def _wrf_columns(self, atmosphere, fields, state, cfg, geometry, wanted):
+        """The WRF-route call's columns (VOCABULARY names, ``[level, column]`` / ``[column]``) and the
+        ``(ny, nx)`` zenith cosine."""
         nz, ny, nx = state.p.shape
         n = ny * nx
         xp = _xp(state.p)
@@ -432,28 +465,51 @@ class RadiationSubstitute:
                    "dz": layer(atmosphere["dz"]), "coszen": coszen.reshape(n)}
         for name in ("qv", "qc", "qi", "qs"):
             columns[name] = layer(atmosphere.get(name))
-        wanted = set(self.sw.input_names) | set(self.lw.input_names)
         if self._wrf_cloud is not None:
             columns["cldfra"] = self._wrf_cldfra(atmosphere, fields, state, cfg, nz, n, xp)
+        # The microphysics' radii radiation reads (state effc/effi/effs, microns), zero where absent.
+        for name, held in (("re_cloud", "effc"), ("re_ice", "effi"), ("re_snow", "effs")):
+            if name in wanted:
+                columns[name] = layer(getattr(state, held, None))
+        if "solcon" in wanted:
+            columns["solcon"] = xp.full((n,), self._wrf_solcon(geometry, state, cfg), dtype=f32)
         for name in ("tsk", "albedo", "emiss", "xland"):
             if name in wanted:
                 columns[name] = surface(name)
+        return columns, coszen
+
+    @staticmethod
+    def _wrf_scheme_outputs(r, nz, n, xp):
+        """A WRF-route RadiationResult as the substitute's output names, ``[level, column]`` / ``[column]``."""
+        if r.gsw is None:
+            raise NNConfigError("--nn substitute of radiation: the fallback scheme returned no GSW, so its "
+                                "surface upward shortwave is unknown; use out_of_range = \"clip\"")
+        flat = {"rthratensw": r.rthratensw, "rthratenlw": r.rthratenlw, "swdnb": r.swdown, "lwdnb": r.glw,
+                "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif, "swddirc": r.swddirc,
+                "swdnbc": r.swdownc, "swupb": r.swdown - r.gsw}
+        # The scheme's own boundary fluxes, where it declares them, win over the derived names.
+        flat.update({k: v for k, v in dict(r.boundary_fluxes or {}).items() if v is not None})
+        return {k: (None if v is None else xp.asarray(v).reshape((nz, n) if v.ndim == 3 else (n,)))
+                for k, v in flat.items()}
+
+    def wrf_radiation(self, *, real, atmosphere, fields, state, cfg, geometry):
+        """Stand-in for one WRF-route radiation call: a RadiationResult."""
+        from woof.core.physics import RadiationResult
+
+        nz, ny, nx = state.p.shape
+        n = ny * nx
+        xp = _xp(state.p)
+        f32 = np.float32
+        wanted = set(self.sw.input_names) | set(self.lw.input_names)
+        if self.sw.sw_scale == "incident":
+            wanted.add("solcon")
+        columns, coszen = self._wrf_columns(atmosphere, fields, state, cfg, geometry, wanted)
         held: dict = {}
 
         def scheme():
             if "result" not in held:
                 held["result"] = real()
-            r = held["result"]
-            if r.gsw is None:
-                raise NNConfigError("--nn substitute of radiation: the fallback scheme returned no GSW, so its "
-                                    "surface upward shortwave is unknown; use out_of_range = \"clip\"")
-            flat = {"rthratensw": r.rthratensw, "rthratenlw": r.rthratenlw, "swdnb": r.swdown, "lwdnb": r.glw,
-                    "lwupt": r.olr, "swddir": r.swddir, "swddif": r.swddif, "swddirc": r.swddirc,
-                    "swdnbc": r.swdownc, "swupb": r.swdown - r.gsw}
-            # The scheme's own boundary fluxes, where it declares them, win over the derived names.
-            flat.update({k: v for k, v in dict(r.boundary_fluxes or {}).items() if v is not None})
-            return {k: (None if v is None else xp.asarray(v).reshape((nz, n) if v.ndim == 3 else (n,)))
-                    for k, v in flat.items()}
+            return self._wrf_scheme_outputs(held["result"], nz, n, xp)
 
         sw = self.sw(columns, scheme)
         lw = self.lw(columns, scheme)
@@ -501,8 +557,6 @@ class RadiationSubstitute:
 
     # -------------------------------------------------- hex route (MPAS suite)
     def attach_hex(self, session, *, mode: str, n_levels: int, owner=None) -> None:
-        from woof.hex.mpasphys.driver_v842 import Backend
-
         if str(mode) == "exact":
             raise NNConfigError(
                 f"--nn {self.settings.source}: mode = \"substitute\" stands a neural network in for a scheme, "
@@ -516,13 +570,19 @@ class RadiationSubstitute:
                 "config_microp_scheme") == "mp_thompson_aerosols":
             raise NNConfigError("--nn substitute of radiation: the aerosol-aware MPAS shortwave call "
                                 "(mp_thompson_aerosols) is not produced by the stand-in")
-        registry = getattr(getattr(session, "driver", None), "registry", None)
-        callbacks = getattr(registry, "_callbacks", {})
-        from woof.hex.mpasphys import rrtmg_lw_v842, rrtmg_sw_v842
         spectral = getattr(getattr(getattr(session, "driver", None), "config", None), "spectral_output", "none")
         if spectral not in (None, "none"):
             raise NNConfigError(f"--nn substitute of radiation: spectral radiation output ({spectral!r}) is not "
                                 "produced by the stand-in")
+        self._hex_install(session, n_levels=n_levels, owner=owner)
+
+    def _hex_install(self, session, *, n_levels: int, owner=None) -> None:
+        """Check that each side's slot is the MPAS-suite RRTMG one, then install the stand-ins."""
+        from woof.hex.mpasphys.driver_v842 import Backend
+
+        registry = getattr(getattr(session, "driver", None), "registry", None)
+        callbacks = getattr(registry, "_callbacks", {})
+        from woof.hex.mpasphys import rrtmg_lw_v842, rrtmg_sw_v842
         plan = (("sw", self.sw, ("radiation_sw", "rrtmg_sw"), rrtmg_sw_v842.shortwave_slot, "hex.radiation_sw",
                  self.hex_sw, rrtmg_sw_v842.SCALAR_OUTPUTS),
                 ("lw", self.lw, ("radiation_lw", "rrtmg_lw"), rrtmg_lw_v842.radiation_lw_slot, "hex.radiation_lw",
@@ -568,7 +628,38 @@ class RadiationSubstitute:
         declin = f32(options["declin"])
         return xp.sin(lat) * f32(np.sin(declin)) + xp.cos(lat) * f32(np.cos(declin)) * xp.cos(angle)
 
-    def hex_sw(self, *, fields, surface, lat_cell, lon_cell, options, real, aerosols=None):
+    @staticmethod
+    def _hex_radii(xp, source, n_levels, nc):
+        """MPAS's effective radii (metres in diag_physics) as the vocabulary's microns; zero where the
+        call carries none."""
+        out = {}
+        for name in ("re_cloud", "re_ice", "re_snow"):
+            value = source.get(name)
+            out[name] = (xp.zeros((n_levels, nc), dtype=np.float32) if value is None
+                         else value.astype(np.float32) * np.float32(1.0e6))
+        return out
+
+    def _hex_sw_columns(self, fields, surface, lat_cell, lon_cell, options):
+        xp = _xp(fields["p3d"])
+        coszen = self._hex_coszen(xp, lat_cell, lon_cell, options)
+        nl, nc = fields["p3d"].shape
+        columns = {"p": fields["p3d"], "t": fields["t3d"], "dz": fields["dz8w"], "qv": fields["qv3d"],
+                   "qc": fields["qc3d"], "qi": fields["qi3d"], "qs": fields["qs3d"], "cldfra": fields["cldfra3d"],
+                   "tsk": surface["tsk"], "albedo": surface["albedo"], "xland": surface["xland"], "coszen": coszen,
+                   **self._hex_radii(xp, fields, nl, nc)}
+        if "solcon" in options:
+            columns["solcon"] = xp.full((nc,), np.float32(options["solcon"]), dtype=np.float32)
+        return columns, coszen
+
+    def _hex_lw_columns(self, state):
+        xp = _xp(state["p3d"])
+        nl, nc = state["p3d"].shape
+        return {"p": state["p3d"], "t": state["t3d"], "dz": state["dz8w"], "qv": state["qv3d"],
+                "qc": state["qc3d"], "qi": state["qi3d"], "qs": state["qs3d"], "cldfra": state["cldfra3d"],
+                "tsk": state["tsk"], "emiss": state["emiss"], "xland": state["xland"],
+                **self._hex_radii(xp, state, nl, nc)}
+
+    def hex_sw(self, *, fields, surface, lat_cell, lon_cell, options, real, aerosols=None, **_):
         """Stand-in for the MPAS shortwave engine call: the slot's ``out``."""
         if aerosols:
             raise NNConfigError("--nn substitute of radiation: the aerosol-aware MPAS shortwave call (its aerosol "
@@ -577,12 +668,9 @@ class RadiationSubstitute:
         xp = _xp(fields["p3d"])
         f32 = np.float32
         nc = int(lat_cell.size)
-        coszen = self._hex_coszen(xp, lat_cell, lon_cell, options)
-        columns = {"p": fields["p3d"], "t": fields["t3d"], "dz": fields["dz8w"], "qv": fields["qv3d"],
-                   "qc": fields["qc3d"], "qi": fields["qi3d"], "qs": fields["qs3d"], "cldfra": fields["cldfra3d"],
-                   "tsk": surface["tsk"], "albedo": surface["albedo"], "xland": surface["xland"], "coszen": coszen}
         if "emiss" in self.sw.input_names:
             raise NNConfigError("--nn model_sw takes emiss, which the MPAS shortwave call does not carry")
+        columns, coszen = self._hex_sw_columns(fields, surface, lat_cell, lon_cell, options)
         held = _Once(real)
         out = self.sw(columns, held)
         zero = xp.zeros(nc, dtype=f32)
@@ -595,15 +683,13 @@ class RadiationSubstitute:
             result["swcf"] = (out["swdnb"] - out["swupb"]) - (out["swdnbc"] - out["swupbc"])
         return result
 
-    def hex_lw(self, *, state, real):
+    def hex_lw(self, *, state, real, **_):
         """Stand-in for the MPAS longwave engine call: the slot's ``out``."""
         xp = _xp(state["p3d"])
         f32 = np.float32
-        columns = {"p": state["p3d"], "t": state["t3d"], "dz": state["dz8w"], "qv": state["qv3d"],
-                   "qc": state["qc3d"], "qi": state["qi3d"], "qs": state["qs3d"], "cldfra": state["cldfra3d"],
-                   "tsk": state["tsk"], "emiss": state["emiss"], "xland": state["xland"]}
         if "coszen" in self.lw.input_names or "albedo" in self.lw.input_names:
             raise NNConfigError("--nn model_lw takes coszen or albedo, which the MPAS longwave call does not carry")
+        columns = self._hex_lw_columns(state)
         held = _Once(real)
         out = self.lw(columns, held)
         nc = int(state["tsk"].size)
@@ -621,6 +707,177 @@ class RadiationSubstitute:
         return result
 
 
+def _host(array) -> np.ndarray:
+    from woof.nn.bridge import array_kind, host_view
+    kind = array_kind(array)
+    if kind == "numpy":
+        return array
+    if kind == "host":
+        return np.array(host_view(array))
+    import cupy
+    return cupy.asnumpy(array)
+
+
+class CallTap:
+    """``mode = "tap"``, ``tap_target = "call"``: one side's radiation call recorded at the substitute
+    seam -- the stand-in's own inputs (:data:`SW_TAP_INPUTS` / :data:`LW_TAP_INPUTS`) and every output in
+    :data:`SW_OUTPUTS` / :data:`LW_OUTPUTS` the scheme produced -- into a tendency-tap store
+    (:mod:`woof.nn.tap`) at ``<tap>/sw`` or ``<tap>/lw``.  Every ``tap_every``-th call, ``tap_columns``
+    columns drawn uniformly (``tap_seed``).  The scheme runs as without ``--nn`` and its outputs are
+    used unchanged."""
+
+    def __init__(self, side: str, settings: NNSettings, route: str):
+        self.side = side
+        self.settings = settings
+        self.route = route
+        self.path = settings.tap / side
+        self.wanted = SW_TAP_INPUTS if side == "sw" else LW_TAP_INPUTS
+        self.outputs = SW_OUTPUTS if side == "sw" else LW_OUTPUTS
+        self.output_names = tuple(self.outputs)
+        self.input_names = self.wanted
+        self.sw_scale = None
+        self.rng = np.random.default_rng([int(settings.tap_seed), 0 if side == "sw" else 1])
+        self.store = None
+        self.calls = 0
+        self.levels = None
+
+    def check_levels(self, levels: int, where: str) -> None:
+        self.levels = int(levels)
+
+    def record(self, columns: Mapping[str, Any], outputs: Mapping[str, Any], time_seconds: float) -> None:
+        from woof.nn.manifest import FieldSpec
+        from woof.nn.tap import TendencyTap
+
+        self.calls += 1
+        if (self.calls - 1) % int(self.settings.tap_every):
+            return
+        nz, n = columns["p"].shape
+        if self.store is None:
+            inputs = [FieldSpec(name, VOCABULARY[name][0], nz if VOCABULARY[name][1] == "3d" else 1)
+                      for name in self.wanted if name in columns]
+            made = [FieldSpec(name, units, nz if kind == "3d" else 1) for name, (units, kind) in self.outputs.items()
+                    if outputs.get(name) is not None]
+            self.k = min(int(self.settings.tap_columns), int(n))
+            self.store = TendencyTap(self.path, inputs=inputs, outputs=made, columns=self.k,
+                                     attrs={"route": self.route, "scheme": "radiation", "side": self.side,
+                                            "target": "call", "grid": int(n), "levels": int(nz),
+                                            "tap_every": int(self.settings.tap_every),
+                                            "tap_seed": int(self.settings.tap_seed)})
+        idx = np.sort(self.rng.choice(int(n), size=self.k, replace=False))
+        xp = _xp(columns["p"])
+        pick = xp.asarray(idx)
+
+        def rows(source, specs):
+            parts = []
+            for spec in specs:
+                value = source[spec.name]
+                value = value.reshape(-1) if spec.levels == 1 else value
+                parts.append((value[pick] if spec.levels == 1 else value[:, pick]).reshape(spec.levels, self.k)
+                             .astype(np.float32))
+            return _host(xp.concatenate(parts, axis=0))
+
+        self.store.append(rows(columns, self.store.inputs), rows(outputs, self.store.outputs),
+                          time_seconds=float(time_seconds), step=self.calls - 1, column_index=idx)
+
+    def summary(self) -> dict:
+        return {"store": str(self.path), "calls": self.calls,
+                "samples": 0 if self.store is None else self.store.samples}
+
+    def close(self) -> None:
+        if self.store is not None:
+            self.store.close()
+
+
+class RadiationCallTap(RadiationSubstitute):
+    """``mode = "tap"`` with ``tap_target = "call"`` and ``scheme = "radiation"``: training data for a
+    radiation stand-in, recorded at the same seats a substitute takes (:class:`CallTap`).  The scheme
+    runs on every call and the forecast is the one without ``--nn``."""
+
+    substitutes = False
+
+    def __init__(self, settings: NNSettings, route: str):
+        if settings.mode != "tap" or settings.tap_target != "call" or settings.scheme != "radiation":
+            raise NNConfigError(f"--nn {settings.source}: a radiation call tap needs mode = \"tap\", "
+                                "tap_target = \"call\" and scheme = \"radiation\"")
+        self.settings = settings
+        self.scheme = settings.scheme
+        self.route = route
+        self.sw = CallTap("sw", settings, route)
+        self.lw = CallTap("lw", settings, route)
+        self.seats = []
+        self.not_emulated = set()
+        self.closed = False
+        self._wrf_cloud = None
+        self._wrf_boundary = ()
+        self._wrf_clearsky = False
+        self._wrf_direct = False
+
+    def identity(self):
+        """A tap changes nothing, so a checkpoint binds nothing (as for the tendency tap)."""
+        return None
+
+    def receipt(self) -> dict:
+        return {"mode": "tap", "tap_target": "call", "scheme": self.scheme, "route": self.route,
+                "seats": list(self.seats), "wrf_identical": True, "sw": self.sw.summary(), "lw": self.lw.summary()}
+
+    def close(self) -> dict:
+        from woof.core import emulator_seam
+        if not self.closed:
+            for seat in self.seats:
+                emulator_seam.remove(seat)
+            self.sw.close()
+            self.lw.close()
+            self.closed = True
+            print(f"nn: radiation call tap on {self.route}: SW {self.sw.summary()}, LW {self.lw.summary()}",
+                  file=sys.stderr, flush=True)
+        return self.receipt()
+
+    def attach_wrf(self, state, cfg) -> None:
+        from woof.config import radiation_enabled
+        from woof.core.sparse_radiation import sparse_radiation_enabled
+
+        if not radiation_enabled(cfg) or int(cfg.ra_sw_physics) == 0 or int(cfg.ra_lw_physics) == 0:
+            raise NNConfigError("--nn call tap of radiation: this configuration runs no LW+SW radiation pair")
+        if sparse_radiation_enabled():
+            raise NotImplementedError("--nn call tap of radiation with sparse radiation columns")
+        driver = getattr(state, "physics", None)
+        if driver is None:
+            raise NNConfigError("--nn call tap of radiation attaches after the physics driver is built")
+        self._wrf_cloud = self._wrf_cloud_source(cfg)
+        self.install("wrf.radiation", self.wrf_record, owner=driver)
+
+    def wrf_record(self, *, real, atmosphere, fields, state, cfg, geometry):
+        result = real()
+        nz, ny, nx = state.p.shape
+        xp = _xp(state.p)
+        wanted = set(SW_TAP_INPUTS) | set(LW_TAP_INPUTS)
+        wanted -= {name for name in ("tsk", "albedo", "emiss", "xland") if name not in fields}
+        columns, _ = self._wrf_columns(atmosphere, fields, state, cfg, geometry, wanted)
+        outputs = self._wrf_scheme_outputs(result, nz, ny * nx, xp)
+        seconds = float(state.elapsed_seconds)
+        self.sw.record(columns, outputs, seconds)
+        self.lw.record(columns, outputs, seconds)
+        return result
+
+    def attach_hex(self, session, *, mode: str, n_levels: int, owner=None) -> None:
+        # A tap changes nothing, so exact mode, aerosols and spectral output do not refuse it; the slots must
+        # still be the MPAS-suite RRTMG ones the seats sit in.
+        self._hex_install(session, n_levels=n_levels, owner=owner)
+        self.not_emulated = set()
+
+    def hex_sw(self, *, fields, surface, lat_cell, lon_cell, options, real, aerosols=None, time_seconds=None, **_):
+        out = real()
+        columns, _ = self._hex_sw_columns(fields, surface, lat_cell, lon_cell, options)
+        seconds = float(options["xtime"]) * 60.0 if time_seconds is None else float(time_seconds)
+        self.sw.record(columns, out, seconds)
+        return out
+
+    def hex_lw(self, *, state, real, time_seconds=None, **_):
+        out = real()
+        self.lw.record(self._hex_lw_columns(state), out, float("nan") if time_seconds is None else float(time_seconds))
+        return out
+
+
 def identity(settings: NNSettings, sw=None, lw=None) -> dict:
     """What a checkpoint binds for a substituting run: the settings and both
     artefacts' hashes.  ``sw``/``lw`` are loaded manifests; omitted, they are
@@ -636,15 +893,19 @@ def identity(settings: NNSettings, sw=None, lw=None) -> dict:
             "model_lw": None if lw is None else lw.identity()}
 
 
+def _seat_class(settings: NNSettings):
+    return RadiationCallTap if settings.mode == "tap" else RadiationSubstitute
+
+
 def attach_wrf(state, cfg, settings: NNSettings) -> RadiationSubstitute:
-    seat = RadiationSubstitute(settings, "wrf")
+    seat = _seat_class(settings)(settings, "wrf")
     seat.attach_wrf(state, cfg)
     state._nn_column_seat = seat
     return seat
 
 
 def attach_hex(coupling, *, config, settings: NNSettings, n_levels: int) -> RadiationSubstitute:
-    seat = RadiationSubstitute(settings, "hex")
+    seat = _seat_class(settings)(settings, "hex")
     seat.attach_hex(coupling.session, mode=getattr(config, "mode", "exact"), n_levels=n_levels, owner=coupling)
     coupling.nn_seat = seat
     coupling.dycore.nn_seat = seat

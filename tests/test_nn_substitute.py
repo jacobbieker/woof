@@ -396,3 +396,117 @@ def test_seam_is_empty_by_default_and_refuses_unknown_seats():
     assert emulator_seam.get("wrf.radiation") is None
     with pytest.raises(ValueError, match="unknown substitution seat"):
         emulator_seam.install("wrf.pbl", lambda **_: None)
+
+
+# ------------------------------------------------------------------ call tap (training data at the seats)
+
+def test_call_tap_settings(tmp_path):
+    path = _toml(tmp_path, 'mode = "tap"\nscheme = "radiation"\ntap_target = "call"\ntap = "rad"\n')
+    settings = launch.read_settings(path)
+    assert settings.tap_target == "call" and settings.tap == (tmp_path / "rad").resolve()
+    for body, message in (('mode = "tap"\nscheme = "pbl"\ntap_target = "call"\ntap = "rad"\n', "radiation"),
+                          ('mode = "tap"\nscheme = "radiation"\ntap_target = "call"\ntap = "rad"\nlevels = 3\n',
+                           "no inputs")):
+        with pytest.raises(launch.NNConfigError, match=message):
+            launch.read_settings(_toml(tmp_path, body))
+
+
+def _tap_settings(tmp_path, **over):
+    return _settings(mode="tap", tap=tmp_path / "rad", tap_target="call", tap_columns=6, **over)
+
+
+def test_wrf_call_tap_records_the_scheme_and_changes_nothing(tmp_path, monkeypatch):
+    from woof.core.physics import RadiationResult
+    from woof.nn.tap import read_tap
+
+    seat = substitute.RadiationCallTap(_tap_settings(tmp_path), "wrf")
+    cos = np.linspace(-0.2, 0.9, N, dtype=np.float32)
+    monkeypatch.setattr(seat, "_wrf_coszen", lambda geometry, state, cfg: cos)
+    monkeypatch.setattr(seat, "_wrf_solcon", lambda geometry, state, cfg: np.float32(1361.0))
+    rng = np.random.default_rng(2)
+    state = SimpleNamespace(p=np.zeros((NZ, NY, NX), np.float32), elapsed_seconds=720.0,
+                            effc=rng.random((NZ, NY, NX), dtype=np.float32))
+    atmosphere = {k: rng.random((NZ, NY, NX), dtype=np.float32) for k in ("pressure", "temperature", "dz", "qv")}
+    atmosphere.update(qc=None, qi=None, qs=None)
+    fields = {k: rng.random((NY, NX), dtype=np.float32) for k in ("tsk", "albedo", "emiss", "xland")}
+    seat._wrf_cloud = "clear"
+    two = lambda: rng.random((NY, NX), dtype=np.float32)
+    result = RadiationResult(rthratenlw=rng.random((NZ, NY, NX), dtype=np.float32),
+                             rthratensw=rng.random((NZ, NY, NX), dtype=np.float32), swdown=two(), glw=two(),
+                             gsw=two(), olr=two())
+    out = seat.wrf_record(real=lambda: result, atmosphere=atmosphere, fields=fields, state=state,
+                          cfg=SimpleNamespace(), geometry=SimpleNamespace())
+    assert out is result   # the scheme's own result, untouched
+    receipt = seat.close()
+    assert receipt["wrf_identical"] is True and seat.identity() is None
+    sw = read_tap(tmp_path / "rad" / "sw")
+    assert sw["attrs"]["target"] == "call" and sw["attrs"]["side"] == "sw"
+    names = [f.name for f in sw["inputs_spec"]]
+    assert names == list(substitute.SW_TAP_INPUTS)
+    idx = sw["column_index"][0]
+    x = sw["inputs"][0]
+    sl = {f.name: s for f, s in zip(sw["inputs_spec"], np.cumsum([0] + [f.levels for f in sw["inputs_spec"]]))}
+    np.testing.assert_array_equal(x[sl["t"]:sl["t"] + NZ], atmosphere["temperature"].reshape(NZ, N)[:, idx])
+    np.testing.assert_array_equal(x[sl["re_cloud"]:sl["re_cloud"] + NZ], state.effc.reshape(NZ, N)[:, idx])
+    np.testing.assert_array_equal(x[sl["solcon"]], np.full(6, 1361.0, np.float32))
+    outs = [f.name for f in sw["outputs_spec"]]
+    assert outs[:3] == ["rthratensw", "swdnb", "swupb"]
+    np.testing.assert_allclose(sw["targets"][0][NZ + 1], (result.swdown - result.gsw).reshape(N)[idx])
+    lw = read_tap(tmp_path / "rad" / "lw")
+    assert [f.name for f in lw["outputs_spec"]] == ["rthratenlw", "lwdnb", "lwupt"]
+    assert lw["time_seconds"][0] == 720.0
+
+
+def test_hex_call_tap_records_and_returns_the_scheme_outputs(tmp_path):
+    from woof.nn.tap import read_tap
+
+    seat = substitute.RadiationCallTap(_tap_settings(tmp_path), "hex")
+    cols = _columns()
+    fields = {"p3d": cols["p"], "t3d": cols["t"], "dz8w": cols["dz"], "qv3d": cols["qv"], "qc3d": cols["qc"],
+              "qi3d": cols["qi"], "qs3d": cols["qs"], "cldfra3d": cols["cldfra"], "re_cloud": cols["qc"] * 1e-5}
+    surface = {"tsk": cols["tsk"], "albedo": cols["albedo"], "xland": cols["xland"]}
+    options = {"degrad": np.float32(np.pi / 180), "xtime": 600.0, "radt": 30.0, "gmt": 12.0, "declin": 0.1,
+               "solcon": 1350.0}
+    scheme = {"rthratensw": np.ones((NZ, N), np.float32), "swdnb": np.full(N, 5.0, np.float32),
+              "swupb": np.ones(N, np.float32), "coszr": np.zeros(N, np.float32)}
+    out = seat.hex_sw(fields=fields, surface=surface, lat_cell=np.full(N, 0.3, np.float32),
+                      lon_cell=np.zeros(N, np.float32), options=options, real=lambda: scheme,
+                      aerosols={"nwfa": cols["qc"]}, time_seconds=1800.0)
+    assert out is scheme
+    state = dict(fields, tsk=cols["tsk"], emiss=cols["emiss"], xland=cols["xland"], re_ice=cols["qi"],
+                 re_snow=cols["qs"])
+    lw_out = {"rthratenlw": np.ones((NZ, N), np.float32), "lwdnb": np.ones(N, np.float32),
+              "glw": np.ones(N, np.float32)}
+    assert seat.hex_lw(state=state, real=lambda: lw_out, time_seconds=1800.0) is lw_out
+    seat.close()
+    sw = read_tap(tmp_path / "rad" / "sw")
+    assert sw["time_seconds"][0] == 1800.0 and sw["inputs"].shape[2] == 6
+    spec = {f.name: s for f, s in zip(sw["inputs_spec"], np.cumsum([0] + [f.levels for f in sw["inputs_spec"]]))}
+    idx = sw["column_index"][0]
+    np.testing.assert_allclose(sw["inputs"][0][spec["re_cloud"]:spec["re_cloud"] + NZ],
+                               (cols["qc"] * 1e-5 * 1e6)[:, idx], rtol=1e-6)   # metres -> microns
+    np.testing.assert_array_equal(sw["inputs"][0][spec["re_ice"]:spec["re_ice"] + NZ], 0.0)   # absent: zero
+    lw = read_tap(tmp_path / "rad" / "lw")
+    assert [f.name for f in lw["outputs_spec"]] == ["rthratenlw", "lwdnb"]
+
+
+def test_incident_scaled_shortwave(tmp_path):
+    ins = SW_IN
+    path = _artefact(tmp_path / "sw", ins, SW_OUT)
+    import json
+    manifest = json.loads((path / "manifest.json").read_text())
+    manifest["training"]["sw_scale"] = "incident"
+    (path / "manifest.json").write_text(json.dumps(manifest))
+    sw = substitute.ColumnEmulator(path, "sw", _settings())
+    cols = _columns()
+    cols["solcon"] = np.full(N, 1000.0, np.float32)
+    out = sw(cols)
+    incident = 1000.0 * np.maximum(cols["coszen"], 0)
+    np.testing.assert_allclose(out["swdnb"], incident, rtol=1e-6)
+    np.testing.assert_allclose(out["rthratensw"], np.broadcast_to(incident, (NZ, N)), rtol=1e-6)
+    lw = _artefact(tmp_path / "lw", LW_IN, LW_OUT)
+    manifest = json.loads((lw / "manifest.json").read_text())
+    manifest["training"]["sw_scale"] = "incident"
+    (lw / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(launch.NNConfigError, match="sw_scale"):
+        substitute.ColumnEmulator(lw, "lw", _settings())

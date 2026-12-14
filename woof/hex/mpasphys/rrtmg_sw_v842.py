@@ -152,7 +152,7 @@ def shortwave_slot(call):
     stand_in = emulator_seam.get("hex.radiation_sw")
     out = real() if stand_in is None else stand_in(
         fields=fields, surface=surface, lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
-        options=options, real=real, aerosols=aerosols)
+        options=options, real=real, aerosols=aerosols, time_seconds=call.time_seconds)
     for name in SCALAR_OUTPUTS:
         diag[name][:nc] = out[name]
     for name in slot_fields("sw", spectral):

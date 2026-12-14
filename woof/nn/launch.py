@@ -47,7 +47,12 @@ imported by a forecast.
                  the scheme's tendency, the target of an emulator; or
                  ``"nudging"`` (hex only, with ``--nudging``), the analysis
                  nudging's increment to the same held sources, the target
-                 of a correction model (``mode = "residual"``).
+                 of a correction model (``mode = "residual"``); or
+                 ``"call"`` (``scheme = "radiation"``, both routes): the
+                 radiation call's own inputs and outputs at the substitute
+                 seats, the training data of a substitute's artefacts
+                 (``<tap>/sw`` and ``<tap>/lw``; ``tap_every`` then counts
+                 radiation calls; :class:`woof.nn.substitute.CallTap`).
 
 Applying modes only (the inputs, outputs and levels are the artefact's):
 
@@ -81,7 +86,7 @@ APPLYING = ("residual", "replace", "substitute")
 SUBSTITUTE_SCHEMES = ("radiation",)
 SCHEMES = ("pbl", "radiation", "cumulus", "total")
 _TAP_KEYS = {"inputs", "outputs", "levels", "tap", "tap_every", "tap_columns", "tap_seed", "tap_target"}
-TAP_TARGETS = ("physics", "nudging")
+TAP_TARGETS = ("physics", "nudging", "call")
 _APPLY_KEYS = {"model", "model_sw", "model_lw", "backend", "device", "out_of_range", "margin", "fixer", "limit_outputs",
                "positivity"}
 _KEYS = {"mode", "scheme"} | _TAP_KEYS | _APPLY_KEYS
@@ -216,6 +221,12 @@ def read_settings(path) -> NNSettings:
     tap_target = table.get("tap_target", "physics")
     if tap_target not in TAP_TARGETS:
         raise NNConfigError(f"--nn {path}: tap_target must be one of {TAP_TARGETS}; got {tap_target!r}")
+    if tap_target == "call" and (mode != "tap" or scheme != "radiation"):
+        raise NNConfigError(f"--nn {path}: tap_target = \"call\" records the radiation call (mode = \"tap\", "
+                            "scheme = \"radiation\")")
+    if tap_target == "call" and any(table.get(key) is not None for key in ("inputs", "outputs", "levels")):
+        raise NNConfigError(f"--nn {path}: tap_target = \"call\" records the substitute vocabulary on the run's "
+                            "own layers; it takes no inputs, outputs or levels")
     tap = table.get("tap")
     if mode == "tap" and not tap:
         raise NNConfigError(f"--nn {path}: mode = \"tap\" needs tap = \"<store directory>\"")
