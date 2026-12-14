@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex regional ensembles take ML members (B9 ML-1). `woof hex regional --members` names a generated (Earth-2)
+  row's members by the noise ids WRF uses (`n0333` = member 0, seed `first_seed + k`), takes `ROW:MEMBERS`
+  items for several generated or ensemble rows (`earth2-fcn3:n0333-n0336,earth2-aifs-ens:n0333,gfs`) and
+  refuses `all` on a 1,000-seed population. Each model and inference cycle is generated once, every member
+  and lead in one card job, before any member is prepared; members read it through the new `--earth2-input`
+  (init-source and regional door, repeatable), which also takes a batch made on another host (Metal runs read
+  pb-made batches). The regional door takes `--accept-licence`. CC BY 4.0 and NVIDIA Open Model License rows
+  (AIFS family, GenCast-mini, WeatherNext 2, Atlas) now run by default with their attribution recorded.
+  With ML members, `ensemble.json` carries `parent_family`, an `ml` block per member, `weights`
+  (member-count, uncalibrated) and `attribution`, and so does the ensemble products receipt. Rosters
+  without ML members, and single-region runs that name neither new option, are unchanged.
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes

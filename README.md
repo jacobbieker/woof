@@ -443,7 +443,8 @@ section is the overview; where something is partial, FORK.md says so.
   reader ([data assimilation](docs/public/FORK.md#data-assimilation-and-observations);
   [docs/var.md](docs/var.md)).
 - **Ensembles and machine learning.** Adaptive ensemble member counts, branched
-  surface-state ensembles, and
+  surface-state ensembles, ML ensemble members (Earth-2 global ML ensemble
+  members driving regional physics members on WRF and hex), and
   opt-in inference-only neural-network column physics
   ([details](docs/public/FORK.md#ensembles-and-machine-learning);
   [ensembles](docs/public/ENSEMBLE.md); [Earth2Studio](docs/public/EARTH2.md)).

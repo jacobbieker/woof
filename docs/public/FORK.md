@@ -59,6 +59,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
   - [More data sources](#more-data-sources)
@@ -2739,6 +2740,23 @@ statistics for those hours are suppressed. After h the ensemble is
 under-dispersive while the perturbations grow. Single-domain,
 shared-source surface-state ensembles only
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
+
+### ML ensemble members (opt-in)
+
+Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
+generated rows) drive the start and boundaries of regional physics
+members, next to GEFS- or GFS-driven ones. On WRF through `[ensemble]
+trajectories` and `woof earth2 --mix`; on hex through
+`woof hex regional --members n0333-n0334,earth2-aifs-ens:n0333,gfs`, with
+one ML job per model and cycle, precomputed batches (`--earth2-input`, so
+Metal can run from a batch made on a CUDA card) and the noise ids WRF
+uses (hex member k is WRF `n<333+k>`). Weights under CC BY 4.0 or the
+NVIDIA Open Model License are accepted with attribution, which the
+ensemble record and product receipt carry; other restricted weights need
+`--accept-licence`. Mixed rosters are weighed by member count and
+labelled uncalibrated, and need one named physics suite for every member
+(`--forecast-arg=--physics-suite=...`)
+([docs/public/EARTH2.md](EARTH2.md#ml-members-in-a-hex-regional-ensemble)).
 
 ## Data sources, products and tooling
 

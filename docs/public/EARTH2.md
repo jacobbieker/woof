@@ -56,6 +56,40 @@ It completed with receipt-checked acquisition reuse in 284.2 seconds at
 6,633 MiB peak device memory above baseline. These two members demonstrate
 the mixed-source workflow; they do not establish ensemble calibration.
 
+### ML members in a hex regional ensemble
+
+The hex regional door takes members of the Earth-2 ML global ensembles next to physics-driven members. Each ML
+member drives the start and the boundaries of one hex physics member:
+
+```sh
+woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --background-km 96 \
+  --cycle 2025-06-15T00 --hours 12 --source earth2-fcn3 \
+  --members n0333-n0334,earth2-aifs-ens:n0333-n0334,gfs \
+  --forecast-arg=--physics-suite=convection_permitting --work-dir RUN
+```
+
+- Member words. A generated row's member is its noise id `n<seed>`, the word `woof earth2` and the WRF
+  trajectories use. Member `k` of a row is seed `first_seed + k` of the model row, so `n0333` is member 0 of
+  FCN3 and AIFS-ENS. `ROW:MEMBERS` names members of another generated or ensemble row in the same spec
+  (`earth2-aifs-ens:n0333-n0336`, `gefs:1-4`). Keys carry the model (`fcn3-n0333`, `aifs-ens-n0333`). `all` on
+  a generated row (1,000 seeds) is refused; name a range.
+- One card job per model and cycle. Before any member is prepared, every member and boundary lead of one
+  model and inference cycle is generated in one Earth-2 job into `RUN/earth2/<model>-<cycle>/`. Each member's
+  door then reads its frames from there (`--earth2-input`, verified by SHA-256, member and seed), so no lead
+  runs inference again and no ML job runs beside the physics forecasts.
+- Precomputed batches. `--earth2-input DIR` (repeatable) hands the ensemble, or one region, completed
+  generations made elsewhere: a Mac run reads a batch generated on a CUDA host and opens no card for ML.
+- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile), so a roster of
+  several rows names its suite (`--forecast-arg=--physics-suite=...`). The refusal says which keys differ.
+- Licences. CC BY 4.0 (AIFS, AIFS-ENS, GenCast-mini, WeatherNext 2) and the NVIDIA Open Model License (Atlas)
+  run by default; their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
+  ensemble products receipt. Other non-default rows still need `--accept-licence NAME`, which the regional
+  door now takes and hands to every member.
+- Records. With an ML member, `ensemble.json` gives every member a `parent_family` (`ai` or `physics`) and each
+  ML member an `ml` block (model, noise id, seed, IC source, spinup, inference cycle, licence, attribution).
+  The record gains `weights` (`member-count`, `uncalibrated`) and `attribution`. The family products weigh
+  each family by its share of the members. A roster without ML members is recorded exactly as before.
+
 Fetch the public FCN3 weights with the example below. It reads the model's
 repository from the model authority and passes `token=False` to Hugging Face.
 
