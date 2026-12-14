@@ -579,8 +579,11 @@ class Record:
                 if request.get("ml"):
                     row["ml"] = {k: v for k, v in request["ml"].items() if k != "supplied"}
             before = held.get(request["key"])
-            same = before is not None and all(before.get(k) == row[k] for k in ("row", "member", "source_cycle",
-                                                                                 "lead_hours"))
+            # an ML member made from another start analysis, model batch or family is not the same member (absent
+            # on both sides for a physics-only roster)
+            same = before is not None and all(before.get(k) == row.get(k) for k in ("row", "member", "source_cycle",
+                                                                                     "lead_hours", "ml",
+                                                                                     "parent_family"))
             for key in ("init", "lbc_dir", "forecast", "products", "stochastic", "group", "card", "stages", "outcome"):
                 row[key] = (before or {}).get(key) if same else None
             row["stages"] = dict(row["stages"] or {})
@@ -810,6 +813,7 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
                             f"{ml['inference_cycle']} ({ml['ic_source']} start) to {_generation_hours(request)} h on "
                             "the whole globe")
                 lost.add(request["key"])
+                record.save()
             continue
         if not ml:
             continue

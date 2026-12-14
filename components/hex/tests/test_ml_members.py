@@ -377,3 +377,22 @@ def test_the_wrf_door_starts_aifs_rows_from_ifs_unless_told_otherwise():
     assert build_spec(model="aifs-ens", cycle="2025-06-15T00", hours=6)["ic_source"] == "ifs"
     assert build_spec(model="fcn3", cycle="2025-06-15T00", hours=6)["ic_source"] == "era5"
     assert build_spec(model="aifs-ens", cycle="2025-06-15T00", hours=6, ic_source="era5")["ic_source"] == "era5"
+
+
+def test_a_rerun_from_another_start_analysis_does_not_keep_the_members_made_before(tmp_path):
+    def record(*extra):
+        args = _args(*CASE, "--source", "earth2-aifs-ens", "--work-dir", str(tmp_path), "--members", "n0333,gfs",
+                     *extra)
+        _, requests = re_.member_requests(args, tmp_path)
+        rec = re_.Record(tmp_path, {"start_row": "earth2-aifs-ens",
+                                    "members": [dict(r, plan=_plan()) for r in requests]}, args)
+        return rec, {m["key"]: m for m in rec.data["members"]}
+
+    rec, members = record()
+    for member in members.values():
+        member.update(init="init.nc", outcome="done")
+    rec.save()
+    _, again = record()
+    assert again["aifs-ens-n0333"]["init"] == "init.nc" and again["gfs"]["init"] == "init.nc"
+    _, other = record("--earth2-ic-source", "era5")
+    assert other["aifs-ens-n0333"]["init"] is None and other["gfs"]["init"] == "init.nc"

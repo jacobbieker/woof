@@ -444,15 +444,15 @@ def resolve_source(table: dict[str, Any], name: str, accepted_licences=(), *, co
     raise AssertionError("unreachable")
 
 
-#: Weight licences a generated row may run under by default, given its ``license.attribution`` text.
-ATTRIBUTION_LICENCES = frozenset({"CC BY 4.0", "NVIDIA Open Model License"})
-
 
 def require_source_licences(row: dict[str, Any], accepted=()) -> None:
     """Check model code AND weights before acquiring inputs or opening a card."""
     if not row.get("generation"):
         return
     from woof.earth2_licensing import accepted_licences
+
+    # weight licences a generated row may run under by default, given its ``license.attribution`` text
+    attribution_licences = frozenset({"CC BY 4.0", "NVIDIA Open Model License"})
 
     # A door that took --accept-licence holds it in the shared licence scope (woof.earth2_licensing.licence_scope), so
     # the rows it resolves deep in a plan see the same opt-in as its own init-source words.
@@ -465,7 +465,7 @@ def require_source_licences(row: dict[str, Any], accepted=()) -> None:
             _refuse(f"{row['id']}: {role} licence has no source citation")
         # CC BY 4.0 and the NVIDIA Open Model License are allowed by default when the row carries the credit they ask
         # for (user decision 2026-12-14, B9); the run's receipts carry that attribution.
-        attributed = grant["name"] in ATTRIBUTION_LICENCES and bool(policy.get("attribution"))
+        attributed = grant["name"] in attribution_licences and bool(policy.get("attribution"))
         restricted = ((grant["name"] not in permissive and not attributed)
                       or (role == "weights" and not policy["default_enabled"]))
         if restricted and grant["name"] not in accepted:

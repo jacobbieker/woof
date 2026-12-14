@@ -2385,9 +2385,9 @@ def _start_receipt(value) -> dict[str, Any]:
 def run_regional(args: argparse.Namespace) -> int:
     """The door: one region, or a regional ensemble with --members.  ``--accept-licence`` holds for everything the run
     resolves (woof.earth2_licensing.licence_scope), the members' own doors included."""
-    from woof.earth2_licensing import licence_scope
+    from woof.earth2_licensing import accepted_licences, licence_scope
 
-    with licence_scope(getattr(args, "accept_licence", None) or ()):
+    with licence_scope((*accepted_licences(), *(getattr(args, "accept_licence", None) or ()))):
         return _run_regional(args)
 
 
