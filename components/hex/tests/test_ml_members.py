@@ -244,7 +244,7 @@ def test_init_source_takes_a_member_from_the_matching_generation(tmp_path):
     for folder, model, members in ((other, "aifs-ens", [0, 1]), (good, "fcn3", [0, 1])):
         folder.mkdir()
         (folder / RECEIPT).write_text(json.dumps({"model": model, "cycle": "2025-06-14T18:00:00+00:00",
-                                                  "members": members}))
+                                                  "members": members, "hours": 18}))
     assert src.generation_reuse(row, when, 1, [tmp_path / "missing", other, good]) == good.absolute()
     assert src.generation_reuse(row, when, 2, [other, good]) is None
     assert src.generation_reuse(row, when.replace(hour=12), 1, [good]) is None
@@ -281,3 +281,27 @@ def test_the_table_road_hands_licences_and_batches_only_to_a_generated_row(tmp_p
         (tmp_path / source / "intermediate-receipt.json").unlink()
         regional_door._stage_intermediate_from_table(argparse.Namespace(workers=1), value, Status())
         assert not any("--accept-licence" in argv or "--earth2-input" in argv for argv in seen)
+
+
+def test_a_supplied_batch_that_falls_short_is_refused_before_any_member_runs(tmp_path, monkeypatch):
+    import woof.earth2_run as er
+
+    monkeypatch.setattr(er, "run_model", lambda **kw: pytest.fail("a supplied batch is never generated"))
+    batch = tmp_path / "from-pb"
+    batch.mkdir()
+    (batch / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "cycle": "2025-06-14T18:00:00+00:00",
+                                                "members": [0, 1], "hours": 12, "forecast_start_hour": 0}))
+    request = _ml_request(tmp_path, "fcn3-n0333", "fcn3", 0)
+    request.update(row="earth2-fcn3")
+    request["ml"].update(supplied=True, earth2_input=[str(batch)], noise_id="n0333")
+    record = _Rec()
+    _, lost = re_._stage_generation({}, [request], record, _Status())
+    assert lost == {"fcn3-n0333"} and "to 18 h" in record.lost["fcn3-n0333"][1]   # 12 h held, 18 h needed
+    (batch / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "cycle": "2025-06-14T18:00:00+00:00",
+                                                "members": [0, 1], "hours": 18, "forecast_start_hour": 0}))
+    assert re_._stage_generation({}, [request], _Rec(), _Status())[1] == set()
+    # a cropped batch cannot start a hex member (its start reads the whole globe)
+    when = datetime(2025, 6, 14, 18, tzinfo=timezone.utc)
+    (batch / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "cycle": "2025-06-14T18:00:00+00:00",
+                                                "members": [0], "hours": 18, "area": [20, 250, 50, 300]}))
+    assert src.generation_reuse(_row("earth2-fcn3"), when, 0, [batch]) is None

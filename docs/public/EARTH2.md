@@ -81,8 +81,7 @@ woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --backgrou
   generations made elsewhere: a Mac run reads a batch generated on a CUDA host and opens no card for ML.
 - Physics. A row's default physics can differ by source (GFS starts get the aerosol profile), so a roster of
   several rows names its suite (`--forecast-arg=--physics-suite=...`). The refusal says which keys differ.
-- Licences. CC BY 4.0 (AIFS, AIFS-ENS, GenCast-mini, WeatherNext 2) and the NVIDIA Open Model License (Atlas)
-  run by default; their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
+- Licences. CC BY 4.0 (the AIFS rows) and the NVIDIA Open Model License (Atlas) run by default; their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
   ensemble products receipt. Other non-default rows still need `--accept-licence NAME`, which the regional
   door now takes and hands to every member.
 - Records. With an ML member, `ensemble.json` gives every member a `parent_family` (`ai` or `physics`) and each

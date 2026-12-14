@@ -35,16 +35,17 @@ def test_default_licences_and_research_opt_in_are_enforced_before_generation():
     table = src.load_table()
     defaults = [r for r in table['sources'] if r.get('generation') and r['license']['default_enabled']]
     # CC BY 4.0 and the NVIDIA Open Model License run by default with their attribution (user decision 2026-12-14,
-    # B9): the AIFS, GenCast-mini, WeatherNext 2 and Atlas rows.  NC/ND and unresolved grants stay refused.
-    attributed = {'earth2-aifs', 'earth2-aifs2', 'earth2-aifs-ens', 'earth2-aifs2-ens', 'earth2-gencast-mini',
-                  'earth2-weathernext2', 'earth2-weathernext2-mini', 'earth2-atlas', 'earth2-atlas-si'}
+    # B9): the AIFS and Atlas rows.  GenCast-mini and WeatherNext 2 stay opt-in until their weight terms are checked
+    # against DeepMind's (earlier releases were CC BY-NC-SA); NC/ND and unresolved grants stay refused.
+    attributed = {'earth2-aifs', 'earth2-aifs2', 'earth2-aifs-ens', 'earth2-aifs2-ens', 'earth2-atlas',
+                  'earth2-atlas-si'}
     assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora', *attributed}
     for r in defaults:
         assert src.resolve_source(table, r['id']) is r
         assert all(r['license'][kind]['source'].startswith('https://') for kind in ('code','weights'))
         if r['id'] in attributed:
             assert r['license']['weights']['name'] in ('CC BY 4.0', 'NVIDIA Open Model License')
-            assert r['license']['attribution'].startswith(('AIFS', 'GenCast', 'WeatherNext', 'Atlas'))
+            assert r['license']['attribution'].startswith(('AIFS', 'Atlas'))
             assert r['status'] == 'runnable'
     # an opt-in held in the door's licence scope (woof hex regional --accept-licence) reaches rows resolved deep in
     # its plan

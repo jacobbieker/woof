@@ -276,7 +276,7 @@ def _row_members(item: str, row: dict[str, Any], shown: str, word: str) -> list[
         numbers = declared_numbers(row)
         if not numbers:
             refuse_member(word)
-        if len(numbers) > ALL_LIMIT:
+        if prefix is not None and len(numbers) > ALL_LIMIT:
             raise MemberSpecRefusal(
                 f"--members '{shown}': 'all' would be {len(numbers)} members of {row_id} ({published_words(row)}); "
                 f"name a range, e.g. {member_tag(row, numbers[0])}-{member_tag(row, numbers[min(7, len(numbers) - 1)])}")

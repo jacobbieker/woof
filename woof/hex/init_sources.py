@@ -1585,7 +1585,7 @@ def generation_preflight(row: dict[str, Any], accepted=()) -> None:
 
 
 def generation_reuse(row: dict[str, Any], inference_cycle: datetime, member: int | None,
-                     candidates: Sequence[Path] = ()) -> Path | None:
+                     candidates: Sequence[Path] = (), hours: int | None = None) -> Path | None:
     """The completed Earth-2 generation (``--earth2-input DIR``) that holds this row's model, inference cycle and
     member, else None.  Only the receipt's identity is read here; ``woof.earth2_run.reuse_completed`` then verifies
     every frame's bytes, the donor and the native member/seed before the run takes them.
@@ -1604,8 +1604,12 @@ def generation_reuse(row: dict[str, Any], inference_cycle: datetime, member: int
         except (OSError, ValueError, KeyError):
             continue
         when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+        # whole globe (the hex start reads no crop) and through the hours asked for, else run_model would not take
+        # it and would fall through to inference
+        reach = int(saved.get("forecast_start_hour") or 0) + int(saved.get("hours") or 0)
         if (saved.get("model") == row["generation"]["model"] and when == inference_cycle
-                and wanted in (saved.get("members") or ())):
+                and wanted in (saved.get("members") or ()) and saved.get("area") is None
+                and (hours is None or reach >= hours)):
             return path.parent.absolute()
     return None
 
@@ -1638,10 +1642,11 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     cached = out_dir / "earth2-run.json"
     shared = None
     if reuse:
-        shared = generation_reuse(row, inference_cycle, member, reuse)
+        shared = generation_reuse(row, inference_cycle, member, reuse, hours=spinup + lead)
         if shared is None:
             _refuse(f"{row['id']}: no --earth2-input folder holds {declaration['model']} member "
-                    f"{0 if member is None else member} from {inference_cycle.isoformat()} "
+                    f"{0 if member is None else member} from {inference_cycle.isoformat()} to lead "
+                    f"{spinup + lead} h on the whole globe "
                     f"(looked in {', '.join(str(Path(p)) for p in reuse)})")
     if cached.is_file():
         prior = json.loads(cached.read_text())

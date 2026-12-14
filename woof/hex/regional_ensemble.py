@@ -415,13 +415,16 @@ def plan_members(args: argparse.Namespace) -> dict[str, Any]:
         if shape is None:
             shape = mine
         elif mine != shape:
-            differs = ", ".join(f"{key} {mine[key]!r} (first member: {shape[key]!r})" for key in mine
-                                if mine[key] != shape[key])
             request["refused"] = ("its regional plan names another mesh, vertical grid, physics or length than the "
-                                  "ensemble's first member; every member of one ensemble runs on one mesh: "
-                                  + differs + ("; a source's default physics differs by row, so name the suite "
-                                               "(--forecast-arg=--physics-suite=...) for a roster of several rows"
-                                               if mine["forecast_args"] != shape["forecast_args"] else ""))
+                                  "ensemble's first member; every member of one ensemble runs on one mesh")
+            if any(r.get("ml") for r in requests):
+                # A roster with ML members mixes rows whose default physics differ (a GFS start takes the aerosol
+                # profile, a generated start none): say which keys differ and what to name.
+                differs = ", ".join(f"{key} {mine[key]!r} (first member: {shape[key]!r})" for key in mine
+                                    if mine[key] != shape[key])
+                request["refused"] += (": " + differs + ("; a source's default physics differs by row, so name the "
+                                                         "suite (--forecast-arg=--physics-suite=...)"
+                                                         if mine["forecast_args"] != shape["forecast_args"] else ""))
             continue
         request["plan"] = value
     planned = [request for request in requests if not request.get("refused")]
@@ -742,10 +745,25 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
     from woof.earth2_licensing import accepted_licences, licence_scope
     from woof.earth2_run import RECEIPT, run_model
 
+    from .init_sources import generation_reuse, resolve_source, load_table
+
     groups: dict[str, dict[str, Any]] = {}
+    lost: set[str] = set()
     for request in todo:
         ml = request.get("ml")
-        if not ml or ml["supplied"]:
+        if ml and ml["supplied"]:
+            # a batch made elsewhere is read, never run: one that does not hold this member to its last lead is
+            # refused here, before any member's door (which would otherwise fall through to inference)
+            when = datetime.strptime(ml["inference_cycle"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
+            row = resolve_source(load_table(), request["row"])
+            if generation_reuse(row, when, ml["member_index"], [Path(p) for p in ml["earth2_input"]],
+                                hours=_generation_hours(request)) is None:
+                record.lose(request["key"], "intermediate",
+                            f"no --earth2-input folder holds {ml['model']} member {ml['noise_id']} from "
+                            f"{ml['inference_cycle']} to {_generation_hours(request)} h on the whole globe")
+                lost.add(request["key"])
+            continue
+        if not ml:
             continue
         group = groups.setdefault(ml["earth2_input"][0], {"model": ml["model"], "cycle": ml["inference_cycle"],
                                                           "ic_source": ml["ic_source"], "members": set(), "hours": 0,
@@ -754,7 +772,6 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
         group["hours"] = max(group["hours"], _generation_hours(request))
         group["keys"].append(request["key"])
     results: dict[str, Any] = {}
-    lost: set[str] = set()
     for folder, group in groups.items():
         out = Path(folder)
         members = sorted(group["members"])

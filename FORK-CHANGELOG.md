@@ -14,7 +14,7 @@ releases and is kept as upstream wrote it.
   and lead in one card job, before any member is prepared; members read it through the new `--earth2-input`
   (init-source and regional door, repeatable), which also takes a batch made on another host (Metal runs read
   pb-made batches). The regional door takes `--accept-licence`. CC BY 4.0 and NVIDIA Open Model License rows
-  (AIFS family, GenCast-mini, WeatherNext 2, Atlas) now run by default with their attribution recorded.
+  (AIFS family, Atlas; GenCast-mini and WeatherNext 2 stay opt-in until their DeepMind weight terms are checked) now run by default with their attribution recorded.
   With ML members, `ensemble.json` carries `parent_family`, an `ml` block per member, `weights`
   (member-count, uncalibrated) and `attribution`, and so does the ensemble products receipt. Rosters
   without ML members, and single-region runs that name neither new option, are unchanged.
