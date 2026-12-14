@@ -588,7 +588,7 @@ def drift(args) -> int:
                "olr": abs(np.mean([h["olr"] for h in hours[1:]])),
                "swdown": abs(np.mean([h["swdown"] for h in hours[1:]])),
                "condensate": abs(cs_ - cp_) / max(abs(cp_), 1e-9)}
-    result = {"case": args.name, "family": args.family, "hours": n - 1, "nan": nan,
+    result = {"case": args.name, "family": args.family, "times": n, "nan": nan,
               "precip_plain_mm": pr_p, "precip_sub_mm": pr_s,
               "t2_mean_end": hours[n - 1]["t2_mean"],
               "toa_net_mean": float(np.mean([h["toa_net"] for h in hours[1:]])),
@@ -600,7 +600,7 @@ def drift(args) -> int:
     result["pass"] = (not nan) and all(g["pass"] for g in result["gates"].values())
     if args.json:
         Path(args.json).write_text(json.dumps(result, indent=1))
-    print(f"| {args.name} | {n - 1} h | " + " | ".join(
+    print(f"| {args.name} | {n} history times | " + " | ".join(
         f"{metrics[k]:.3g} {'pass' if result['gates'][k]['pass'] else 'FAIL'}" for k in DRIFT_GATES)
         + f" | {result['toa_net_mean']:+.2f} | {'pass' if result['pass'] else 'FAIL'} |")
     return 0
