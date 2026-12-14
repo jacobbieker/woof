@@ -74,6 +74,10 @@ GATES = {
 #: ``swdown`` are the |difference| of the run-mean domain-mean field (W m-2); ``condensate`` is the |relative
 #: difference| of the run-mean domain-mean condensate path.  Return code, NaN and fallback share (D5) come
 #: from the run's receipt.
+#: The share of held-out calls the stand-in would hand back to the scheme (out_of_range = "fallback"); the
+#: online counterpart is drift gate D5.
+FALLBACK_CALLS = 0.10
+
 DRIFT_GATES = {"t2_hour": 0.3, "t2_rmse": 1.5, "precip": 0.15, "olr": 4.0, "swdown": 15.0, "condensate": 0.15}
 
 
@@ -91,7 +95,7 @@ def load(taps, side: str, limit: int | None = None, seed: int = 0) -> dict:
     record the same fields on the same layers."""
     from woof.nn.tap import read_tap
 
-    xs, ys, specs, tags = [], [], None, []
+    xs, ys, specs, tags, calls = [], [], None, [], []
     for tap in taps:
         data = read_tap(Path(tap) / side)
         here = (data["inputs_spec"], data["outputs_spec"])
@@ -104,13 +108,16 @@ def load(taps, side: str, limit: int | None = None, seed: int = 0) -> dict:
         xs.append(x)
         ys.append(y)
         tags += [Path(tap).name] * x.shape[1]
+        n_calls, n_cols = data["inputs"].shape[0], data["inputs"].shape[2]
+        calls.append(np.repeat(np.arange(n_calls), n_cols) + 1_000_000 * len(calls))
         print(f"{tap}/{side}: {x.shape[1]} columns ({data['attrs'].get('route')}, {data['inputs'].shape[0]} calls)",
               flush=True)
     x, y, tags = np.concatenate(xs, axis=1), np.concatenate(ys, axis=1), np.asarray(tags)
+    calls = np.concatenate(calls)
     if limit is not None and x.shape[1] > limit:
         keep = np.sort(np.random.default_rng(seed).choice(x.shape[1], size=limit, replace=False))
-        x, y, tags = x[:, keep], y[:, keep], tags[keep]
-    return {"x": x, "y": y, "inputs": specs[0], "outputs": specs[1], "tags": tags}
+        x, y, tags, calls = x[:, keep], y[:, keep], tags[keep], calls[keep]
+    return {"x": x, "y": y, "inputs": specs[0], "outputs": specs[1], "tags": tags, "calls": calls}
 
 
 def incident(data) -> np.ndarray:
@@ -165,8 +172,14 @@ def _host(a):
 
 def _scales(x, y, inputs, outputs):
     in_mean = x.mean(axis=1, dtype=np.float64)
-    in_std = x.std(axis=1, dtype=np.float64)
-    in_std = np.where(in_std > 1e-6 * np.maximum(np.abs(in_mean), 1e-12) + 1e-30, in_std, 1.0)
+    in_std = np.empty(x.shape[0])
+    for f, sl in _offsets(inputs).items():
+        # One scale per field, pooled over its layers (the spread about each layer's own mean): a layer that
+        # was nearly constant in training (cloud water at the model top) must not get a tiny scale, or a
+        # held-out column with cloud there is standardised to thousands and the network extrapolates wildly.
+        var = x[sl].var(axis=1, dtype=np.float64).mean()
+        std = float(np.sqrt(var))
+        in_std[sl] = std if std > 1e-6 * max(float(np.abs(in_mean[sl]).max()), 1e-12) + 1e-30 else 1.0
     out_mean = y.mean(axis=1, dtype=np.float64)
     out_std = np.empty(y.shape[0])
     for f, sl in _offsets(outputs).items():
@@ -180,15 +193,22 @@ def _scales(x, y, inputs, outputs):
 
 
 def _bounds(x, inputs, widen: float):
-    lo, hi = x.min(axis=1).astype(np.float64), x.max(axis=1).astype(np.float64)
-    span = np.maximum(hi - lo, 1e-12)
-    lo, hi = lo - widen * span, hi + widen * span
+    """The trained range, one interval per field (pooled over its layers) widened by ``widen`` of its span.
+
+    Per-layer intervals were tried first (2026-12-14): 42 % of the held-out WRF columns had some layer
+    outside them (cloud at a layer that never had cloud in training, a high-terrain surface pressure), and a
+    stand-in that falls back on such a call never runs.  The network sees each field on one scale, so a
+    value inside the field's range at another layer is not an extrapolation in its standardised input."""
+    lo, hi = np.empty(x.shape[0]), np.empty(x.shape[0])
     for name, sl in _offsets(inputs).items():
+        a, b = float(x[sl].min()), float(x[sl].max())
+        span = max(b - a, 1e-12)
+        lo[sl], hi[sl] = a - widen * span, b + widen * span
         if name in NONNEGATIVE:
             # Condensate and radii: zero is in range, and the largest values seen in training are not a
             # physical ceiling (the upper bound is doubled).
             lo[sl] = 0.0
-            hi[sl] = x[sl].max(axis=1) * 2.0
+            hi[sl] = b * 2.0
         if name == "cldfra":
             hi[sl] = 1.0
         if name == "coszen":
@@ -346,8 +366,15 @@ def score(args) -> int:
     yo = _offsets(data["outputs"])
     lo, hi = man.input_min, man.input_max
     out_of_range = ((x_net < lo[:, None]) | (x_net > hi[:, None])).any(axis=0)
+    # Scored as the stand-in runs with out_of_range = "fallback": a column outside the trained range takes
+    # the scheme's own outputs.  How often that happens is gated separately (fallback_calls: the share of
+    # tapped calls with any such column; a full call has more columns than the tap, so this is a lower bound).
+    pred = np.where(out_of_range[None, :], y_true, pred)
+    calls = data["calls"][mask]
+    fallback_calls = float(np.isin(np.unique(calls), np.unique(calls[out_of_range])).mean()) if calls.size else 0.0
     cld = x_all[xi["cldfra"]].max(axis=0) if "cldfra" in xi else np.zeros(x_all.shape[1])
-    regimes = {"all": np.ones(x_all.shape[1], bool), "clear": cld < 0.01, "cloudy": cld >= 0.01}
+    regimes = {"all": np.ones(x_all.shape[1], bool), "in_range": ~out_of_range, "clear": cld < 0.01,
+               "cloudy": cld >= 0.01}
     if "albedo" in xi:
         regimes["snow"] = (x_all[xi["albedo"]][0] > 0.4) & (x_all[xi["tsk"]][0] < 275.0)
     if side == "sw":
@@ -356,7 +383,8 @@ def score(args) -> int:
     for tag in np.unique(tags):
         regimes[f"case:{tag}"] = tags == tag
     report = {"artefact": man.name, "identity": man.identity(), "side": side, "columns": int(x_all.shape[1]),
-              "columns_out_of_range": int(out_of_range.sum()), "taps": [str(t) for t in args.tap],
+              "columns_out_of_range": int(out_of_range.sum()), "fallback_calls": round(fallback_calls, 4),
+              "taps": [str(t) for t in args.tap],
               "regimes": {}, "gates": {}}
     gates = GATES[side]
     passed = True
@@ -393,6 +421,10 @@ def score(args) -> int:
         ok = all(abs(st[k]) <= v for k, v in limit.items())
         passed &= ok
         report["gates"][name] = {"limit": limit, **{k: round(st[k], 4) for k in limit}, "pass": bool(ok)}
+    ok = fallback_calls <= FALLBACK_CALLS
+    report["gates"]["fallback_calls"] = {"limit": {"share": FALLBACK_CALLS}, "share": round(fallback_calls, 4),
+                                         "pass": bool(ok)}
+    passed &= ok
     report["pass"] = bool(passed)
     text = json.dumps(report, indent=1)
     if args.json:
@@ -414,6 +446,10 @@ def markdown(report) -> str:
             lines.append(f"| {name} | | | | {g['limit']} | not recorded |")
             continue
         lim = g["limit"]
+        if name == "fallback_calls":
+            lines.append(f"| {name} | {g['share']:.3g} (share) | | | share <= {lim['share']} | "
+                         f"{'pass' if g['pass'] else 'FAIL'} |")
+            continue
         gate = ", ".join(f"{k} <= {v}" for k, v in lim.items())
         lines.append(f"| {name} | {g.get('rmse', ''):.3g} | {g.get('bias', ''):.3g} | "
                      f"{g['level_bias'] if 'level_bias' in g else ''} | {gate} | "

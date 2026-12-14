@@ -72,7 +72,7 @@ def test_train_score_and_load(tmp_path, capsys):
         assert tool.main(["score", "--side", side, "--tap", str(b), "--artefact", str(art),
                           "--json", str(report)]) == 0
         scored = json.loads(report.read_text())
-        assert set(scored["gates"]) == set(tool.GATES[side])
+        assert set(scored["gates"]) == set(tool.GATES[side]) | {"fallback_calls"}
         assert scored["regimes"]["all"]["columns"] > 0
         assert "closure" in scored["regimes"]["all"]
     capsys.readouterr()
