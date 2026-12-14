@@ -312,7 +312,7 @@ class RadiationSubstitute:
             ("aerosol optical depth (aer_opt 1/2)", getattr(driver, "aodtot", None) is not None
              or getattr(driver, "aod5503d", None) is not None),
             ("the urban canopy's direct/diffuse surface shortwave without swddir and swddif outputs",
-             "swddir" in getattr(driver, "fields", {})
+             getattr(driver, "urban_coupler", None) is not None and getattr(driver, "surface_dni", None) is not None
              and not {"swddir", "swddif"} <= set(self.sw.output_names)),
             ("the column land surface's spectral surface shortwave",
              getattr(driver, "column_surface_params", None) is not None and int(cfg.ra_sw_physics) == 4),
