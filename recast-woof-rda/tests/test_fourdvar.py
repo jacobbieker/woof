@@ -980,6 +980,7 @@ def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
     eng = m._ad_engine
     eng.excluded_bytes = 5 * gib
     eng.reset_step_peaks = lambda: setattr(eng, "live_step_peak_bytes", 0)
+    eng.set_excluded_bytes = lambda n: setattr(eng, "excluded_bytes", n)
     m._hbm_ring, m._hbm_phys_rad, m._hbm_ring_n = [object()], [], 1
     m.begin_reserve_measurement()
     assert (m._hbm_ring_n, m._hbm_ring, eng.excluded_bytes, m._tier3_plan_cache) == (0, [], 0, {})

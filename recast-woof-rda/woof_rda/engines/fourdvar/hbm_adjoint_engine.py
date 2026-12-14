@@ -422,6 +422,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         # e.g. a checkpoint ring): the resident set plus the step's live tape, cotangents and captures
         self.excluded_bytes: int = 0
         self.live_step_peak_bytes: int = 0
+        self._base_snap_cap_bytes: int = self.hbm_snap_cap_bytes
 
     def _enforce_vram_budget(self, *args: Any, **kwargs: Any) -> None:
         native_enforce = getattr(super(), "_enforce_vram_budget", None)
@@ -747,6 +748,12 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             self._kept_on_card.clear()
         if hasattr(self, "unfollowed_pointer_tables"):
             self.unfollowed_pointer_tables.clear()
+
+    def set_excluded_bytes(self, nbytes: int) -> None:
+        """fork: the caller holds nbytes on the card outside any step (a checkpoint ring). The tape's HBM capture
+        limit shrinks by as much, so the captures spill to host rather than crowd the reverse sweep off the card."""
+        self.excluded_bytes = max(0, int(nbytes))
+        self.hbm_snap_cap_bytes = max(0, int(self._base_snap_cap_bytes) - self.excluded_bytes)
 
     def reset_step_peaks(self) -> None:
         """Forget the per-step peaks (a new solve whose working set may differ, e.g. a later DA stage)."""

@@ -1558,8 +1558,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         self._hbm_phys_rad = []
         self._hbm_ring_n = 0
         self._hbm_ring_gib = 0.0
-        if self._ad_engine is not None:
-            self._ad_engine.excluded_bytes = 0
+        if self._ad_engine is not None and hasattr(self._ad_engine, "set_excluded_bytes"):
+            self._ad_engine.set_excluded_bytes(0)
 
     def begin_reserve_measurement(self) -> None:
         """fork: a new solve re-measures the adjoint's live set before Tier-1 grows (a later stage's obs can need
@@ -1613,8 +1613,8 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             self._hbm_phys_rad = []
         self._hbm_ring_n = n_slots
         self._hbm_ring_gib = float(tot_b) / (1024.0 ** 3)
-        if self._ad_engine is not None:
-            self._ad_engine.excluded_bytes = int(tot_b)
+        if self._ad_engine is not None and hasattr(self._ad_engine, "set_excluded_bytes"):
+            self._ad_engine.set_excluded_bytes(int(tot_b))
 
     def _ensure_host_ring(self, n_slots: int) -> None:
         if n_slots <= 0 or not self.use_pinned_snaps or self._host_ring_n >= n_slots:
