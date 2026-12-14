@@ -468,6 +468,42 @@ def markdown(report) -> str:
 
 
 # --------------------------------------------------------------------------- backends
+def _device_array(backend, x):
+    """``x`` where that runner reads it on this host, and a function that waits for a result."""
+    if backend == "cupy":
+        import cupy
+        return cupy.asarray(x), lambda out: cupy.cuda.get_current_stream().synchronize()
+    if backend == "mlx":
+        # The MLX runner reads woof's array facade (WOOF_BACKEND=metal), as the stand-in does in a run.
+        import mlx.core as mx
+
+        import woof.backend
+        woof.backend.install()
+        import cupy
+        from woof.nn import bridge
+        return cupy.asarray(x), lambda out: mx.eval(bridge.to_mlx(out))
+    if backend == "torch":
+        # The torch runner takes woof's arrays (NumPy here, or the CuPy/facade array on a GPU host) and
+        # moves them itself; wait for its device.
+        import torch
+        if torch.cuda.is_available():
+            import cupy
+            return cupy.asarray(x), lambda out: torch.cuda.synchronize()
+        sync = torch.mps.synchronize if torch.backends.mps.is_available() else (lambda: None)
+        return x, lambda out: sync()
+    return x, lambda out: None
+
+
+def _to_host(out):
+    if isinstance(out, np.ndarray):
+        return out
+    if hasattr(out, "get"):
+        return out.get()
+    if hasattr(out, "detach"):
+        return out.detach().cpu().numpy()
+    return np.asarray(out)
+
+
 def backends(args) -> int:
     from woof.nn.models import ModelUnavailable, load_column_model
 
@@ -483,27 +519,15 @@ def backends(args) -> int:
             rows[backend] = {"available": False, "why": f"{type(error).__name__}: {str(error)[:120]}"}
             continue
         try:
-            if backend == "cupy":
-                import cupy
-                arr = cupy.asarray(x)
-            elif backend == "mlx":
-                import cupy  # the MLX facade under WOOF_BACKEND=metal
-                arr = cupy.asarray(x)
-            elif backend == "torch":
-                try:
-                    import cupy
-                    arr = cupy.asarray(x)
-                except Exception:  # noqa: BLE001
-                    arr = x
-            else:
-                arr = x
+            arr, sync = _device_array(backend, x)
             out = model(arr)
+            sync(out)
             t0 = time.perf_counter()
             for _ in range(args.repeat):
                 out = model(arr)
-            host = np.asarray(out.get() if hasattr(out, "get") else __import__("cupy").asnumpy(out)
-                              if not isinstance(out, np.ndarray) else out)
+                sync(out)
             dt = (time.perf_counter() - t0) / args.repeat
+            host = _to_host(out)
             scale = np.abs(ref).max(axis=1, keepdims=True) + 1e-30
             rows[backend] = {"available": True, "runner": model.backend,
                              "max_rel_diff": float((np.abs(host - ref) / scale).max()),
