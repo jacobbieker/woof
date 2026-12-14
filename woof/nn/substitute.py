@@ -522,7 +522,10 @@ class RadiationSubstitute:
                 continue
             emulator.check_levels(n_levels, "this mesh")
             registered = callbacks.get((slot, scheme, Backend.HEX_CUDA))
-            if registered is not native:
+            # The CUDA pools route registers a copy-transaction wrapper (device_pools_v842.register_cuda_slots
+            # ``invoke``) that holds the slot's callback as its first default argument.
+            wrapped = (getattr(registered, "__defaults__", None) or (None,))[0]
+            if registered is not native and wrapped is not native:
                 raise NotImplementedError(
                     f"--nn substitute of radiation ({side.upper()}) stands in at the MPAS-suite RRTMG slot "
                     f"({slot}/{scheme} hex-cuda); this run's {slot} is "

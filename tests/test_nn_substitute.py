@@ -320,6 +320,14 @@ def test_hex_attach_refuses_exact_mode_and_other_slots(tmp_path):
     with pytest.raises(launch.NNConfigError, match="spectral"):
         substitute.RadiationSubstitute(_settings(sw, lw), "hex").attach_hex(spectral, mode="correct",
                                                                              n_levels=NZ)
+    # The CUDA pools route's wrapper (its callback held as the first default) is the native slot too.
+    def invoke(call, callback=shortwave_slot, descriptor=None, slot="radiation_sw"):
+        return callback(call)
+    wrapped = SimpleNamespace(driver=SimpleNamespace(registry=SimpleNamespace(_callbacks={
+        ("radiation_sw", "rrtmg_sw", Backend.HEX_CUDA): invoke})))
+    substitute.RadiationSubstitute(_settings(sw, None), "hex").attach_hex(wrapped, mode="correct", n_levels=NZ)
+    assert emulator_seam.installed() == ("hex.radiation_sw",)
+    emulator_seam.remove("hex.radiation_sw")
     seat = substitute.RadiationSubstitute(_settings(sw, lw), "hex")
     seat.attach_hex(native, mode="correct", n_levels=NZ)
     assert emulator_seam.installed() == ("hex.radiation_lw", "hex.radiation_sw")
