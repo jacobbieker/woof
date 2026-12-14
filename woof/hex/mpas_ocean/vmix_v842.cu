@@ -44,7 +44,13 @@ typedef float rk;
 #define TANH(a) sfire_tanhf(a)
 #define C(x) x##f
 #endif
+// -1e34 is a default-real literal in v8.4.2: binary32 as the routines compile verbatim,
+// binary64 in MPAS's double build, which promotes the default real (-fdefault-real-8)
+#ifdef MPAS_DEFAULT_REAL8
+#define SENTINEL_DEFAULT C(-1e34)
+#else
 #define SENTINEL_DEFAULT ((rk)-1e34f)   // a default (single precision) literal in v8.4.2
+#endif
 __device__ __forceinline__ int vm_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 
 // a(k, i) += value for the rows 1..n, every level (ocn_vmix_coefs_const)
