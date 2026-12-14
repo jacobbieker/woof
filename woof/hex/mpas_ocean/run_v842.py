@@ -141,6 +141,8 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
             precision = _file_precision(input)
         host, geometry = stream_io_v842.read_input(input, config=config, precision=precision, mesh_path=mesh_path)
         start_text = host["diagnostics"]["simulationStartTime"]
+        # ocn_analysis_bootstrap runs after the input read, before the forward mode's set-up
+        bootstrap = analysis_v842.tss_bootstrap(host, config, None if streams is None else stream_files["streams"])
         configs = {**config, **geometry, "diagnostics:simulationStartTime": start_text,
                    "package:thicknessFilterActive": bool(config["config_use_freq_filtered_thickness"])}
         pools = stream_io_v842.device_pools(host)
@@ -163,7 +165,8 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
         analysis = analysis_v842.Analysis(pools=pools, config=config, configs=configs, clock=clock,
                                           streams=None if streams is None else stream_files["streams"], out=out,
                                           attributes=attributes, interval_seconds=_interval,
-                                          restart=restart is not None)
+                                          restart=restart is not None,
+                                          bootstrap=None if restart is not None else bootstrap)
         analysis.startup()
     written = False
     if output is not None and config["config_write_output_on_startup"]:

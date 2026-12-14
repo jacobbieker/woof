@@ -662,11 +662,13 @@ def _out_dims(pools: dict) -> dict[str, int]:
             "maxEdges2": int(m["edgesOnEdge"].shape[1]), "vertexDegree": int(m["cellsOnVertex"].shape[1])}
 
 
-def _file_value(name: str, pools: dict, dims: dict):
+def _file_value(name: str, pools: dict, dims: dict, located=None):
     """A field's words as MPAS writes them (garbage stripped, global
-    indices), or None when the pools' array is not the Registry's shape."""
+    indices), or None when the pools' array is not the Registry's shape.
+    ``located``: ``(array, constituent index or None)`` written in the
+    field's place (an analysis member's copy of it)."""
     entry = _field(name)
-    value, index = _locate(name, pools)
+    value, index = located if located is not None else _locate(name, pools)
     host = np.asarray(_host(value))
     if index is not None:
         host = host[..., index - 1]
@@ -760,6 +762,53 @@ def append_output(path, *, pools: dict) -> None:
             if name in ("xtime", "simulationStartTime"):
                 continue
             value = _file_value(name, pools, dims)
+            if var.dimensions and var.dimensions[0] == "Time":
+                var[t] = value
+            else:
+                var[...] = value
+
+
+def write_record(path, *, pools: dict, members, extra, attributes: dict | None = None, config: dict | None = None,
+                 first: bool) -> None:
+    """One ``Time`` record of an output file holding ``xtime``, the fields
+    ``members`` name as MPAS writes them, and ``extra``: ``(name, netCDF
+    dimensions, value)`` an analysis member computes (a timeSeriesStats
+    buffer, counter or time; the file is created when ``first``)."""
+    import netCDF4
+    path = Path(path)
+    dims = _out_dims(pools)
+    own = {name: value for name, _, value in extra}
+    if first:
+        fixed = {d["name"]: d["definition"] for d in registry()["dims"]}
+        sizes = {**dims, "nVertLevelsP1": dims["nVertLevels"] + 1, "nAdvectionCells": dims["maxEdges2"]}
+        with netCDF4.Dataset(path, "w", format="NETCDF4") as ds:
+            ds.createDimension("Time", None)
+            ds.createDimension("StrLen", STRLEN)
+            for k, v in sizes.items():
+                ds.createDimension(k, v)
+            for key, value in (attributes or {}).items():
+                ds.setncattr(key, value)
+            ds.createVariable("xtime", "S1", ("Time", "StrLen"))
+            variables = []
+            for name in output_fields(members, pools, config):
+                entry = _field(name)
+                value = _file_value(name, pools, dims)
+                if value is not None:
+                    timed = "Time" in entry["dims"].split()
+                    variables.append((name, (("Time",) if timed else ()) + _netcdf_dims(entry), value))
+            for name, axes, value in variables + list(extra):
+                for a in axes:
+                    if a not in ds.dimensions:
+                        ds.createDimension(a, int(fixed[a]))
+                ds.createVariable(name, np.asarray(value).dtype, axes)
+    d = pools["diagnostics"]
+    with netCDF4.Dataset(path, "a") as ds:
+        t = len(ds.dimensions["Time"])
+        ds.variables["xtime"][t] = np.frombuffer(str(d["xtime"]).ljust(STRLEN)[:STRLEN].encode("ascii"), "S1")
+        for name, var in ds.variables.items():
+            if name == "xtime":
+                continue
+            value = own[name] if name in own else _file_value(name, pools, dims)
             if var.dimensions and var.dimensions[0] == "Time":
                 var[t] = value
             else:
