@@ -1417,6 +1417,8 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
         if row.get("generation"):
             for folder in getattr(args, "earth2_input", None) or ():
                 argv += ["--earth2-input", str(Path(folder).expanduser().absolute())]
+            if getattr(args, "earth2_ic_source", None):
+                argv += ["--earth2-ic-source", str(args.earth2_ic_source)]
         # Only the initial hour needs a cold land donor. Boundary hours are meteorology,
         # not new cold starts; the analysis-only donor cannot be attached to those leads. A split boundary series
         # (its own met directory) holds no start at all, so none of its hours takes the donor.
@@ -2599,6 +2601,10 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                         help="a generated (Earth-2) source: completed generation folders (earth2-run.json, e.g. a "
                              "batch made on a CUDA host) its start and boundary leads are taken from, verified, "
                              "instead of running inference; repeatable")
+    parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
+                        help="a generated (Earth-2) source: the analysis the model starts from (era5, gfs, hrrr, ifs). "
+                             "A single region keeps the row's declared one; ML members of a regional ensemble start "
+                             "from the model's own (IFS for the AIFS rows, as WRF's do)")
     from woof.storm_merge import add_arguments
     add_arguments(parser)
     parser.add_argument("--lead-hours", type=int, default=0, metavar="L",

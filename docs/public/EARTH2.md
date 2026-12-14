@@ -64,8 +64,7 @@ member drives the start and the boundaries of one hex physics member:
 ```sh
 woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --background-km 96 \
   --cycle 2025-06-15T00 --hours 12 --source earth2-fcn3 \
-  --members n0333-n0334,earth2-aifs-ens:n0333-n0334,gfs \
-  --forecast-arg=--physics-suite=convection_permitting --work-dir RUN
+  --members n0333-n0334,earth2-aifs-ens:n0333-n0334,gfs --work-dir RUN
 ```
 
 - Member words. A generated row's member is its noise id `n<seed>`, the word `woof earth2` and the WRF
@@ -79,11 +78,22 @@ woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --backgrou
   runs inference again and no ML job runs beside the physics forecasts.
 - Precomputed batches. `--earth2-input DIR` (repeatable) hands the ensemble, or one region, completed
   generations made elsewhere: a Mac run reads a batch generated on a CUDA host and opens no card for ML.
-- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile), so a roster of
-  several rows names its suite (`--forecast-arg=--physics-suite=...`). The refusal says which keys differ.
-- Licences. CC BY 4.0 (the AIFS rows) and the NVIDIA Open Model License (Atlas) run by default; their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
-  ensemble products receipt. Other non-default rows still need `--accept-licence NAME`, which the regional
-  door now takes and hands to every member.
+- Starting analysis. An ML member starts from its model's own analysis, the one WRF's members use: IFS for the
+  AIFS rows (`aifs`, `aifs2`, `aifs-ens`, `aifs2-ens`), ERA5 for the others. `--earth2-ic-source NAME` (`era5`,
+  `gfs`, `hrrr`, `ifs`) picks another, for every ML member of the run. A single region keeps its row's declared
+  start unless given the word. On WRF, `woof earth2` now starts the AIFS rows from IFS too (`--ic-source` picks
+  another), and `woof fetch --earth2-ic-source` does the same for generated members.
+- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile). A roster with ML
+  members that names no physics runs every member on the physics a GFS-only ensemble's members get
+  (`convection_permitting`, correct mode, `hrrr-like-aerosol`), and the run log says so. Name
+  `--forecast-arg=--physics-suite=...` for another. Members whose plans still differ are refused, naming the keys.
+- Licences. CC BY 4.0 (the AIFS rows, GenCast-mini, WeatherNext 2) and the NVIDIA Open Model License (Atlas)
+  run by default. Their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
+  ensemble products receipt. On WRF the run receipts (`earth2-run.json`, `earth2-batch.json`) carry an
+  `attribution` line for these licences. Other non-default rows still need `--accept-licence NAME`, which the
+  regional door now takes and hands to every member.
+- Memory. AIFS-ENS needs more memory than a 48 GB card leaves, so its members on such hosts come from batches
+  made elsewhere (`--earth2-input`).
 - Records. With an ML member, `ensemble.json` gives every member a `parent_family` (`ai` or `physics`) and each
   ML member an `ml` block (model, noise id, seed, IC source, spinup, inference cycle, licence, attribution).
   The record gains `weights` (`member-count`, `uncalibrated`) and `attribution`. The family products weigh

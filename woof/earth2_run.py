@@ -620,6 +620,11 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                    {"stage": "donor", "seconds": round(time.perf_counter() - donor_start, 3),
                     "parallelism": donor.get("parallelism", "native threads / network; see donor receipt")}],
                "wall_seconds": round(time.perf_counter() - started, 3)}
+    from woof.earth2_licensing import attribution
+    credit = attribution(model_id, row)
+    if credit:
+        # CC BY 4.0 / NVIDIA Open Model License weights: the credit travels with the run (user decision 2026-12-14)
+        receipt["attribution"] = credit
     (out / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     publish_handoffs(receipt, out)
     (out / "fetch-manifest.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
@@ -655,7 +660,8 @@ def fetch(args) -> int:
                        out=Path(args.out), force=bool(args.force_refetch), member=getattr(args, "member", None),
                        forecast_start_hour=getattr(args, "forecast_start_hour", None) or 0,
                        cadence=getattr(args, "cadence", None), prepare_only=prepare_only,
-                       reuse_fetch=getattr(args, "reuse_fetch", None))
+                       reuse_fetch=getattr(args, "reuse_fetch", None),
+                       **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}))
     if prepare_only:
         why = ("--prepare-only" if getattr(args, "prepare_only", False) else
                "CUDA devices are hidden" if hidden else f"{NO_LOCAL_GPU_ENV} is set")

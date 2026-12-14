@@ -1585,7 +1585,8 @@ def generation_preflight(row: dict[str, Any], accepted=()) -> None:
 
 
 def generation_reuse(row: dict[str, Any], inference_cycle: datetime, member: int | None,
-                     candidates: Sequence[Path] = (), hours: int | None = None) -> Path | None:
+                     candidates: Sequence[Path] = (), hours: int | None = None,
+                     ic_source: str | None = None) -> Path | None:
     """The completed Earth-2 generation (``--earth2-input DIR``) that holds this row's model, inference cycle and
     member, else None.  Only the receipt's identity is read here; ``woof.earth2_run.reuse_completed`` then verifies
     every frame's bytes, the donor and the native member/seed before the run takes them.
@@ -1609,14 +1610,15 @@ def generation_reuse(row: dict[str, Any], inference_cycle: datetime, member: int
         reach = int(saved.get("forecast_start_hour") or 0) + int(saved.get("hours") or 0)
         if (saved.get("model") == row["generation"]["model"] and when == inference_cycle
                 and wanted in (saved.get("members") or ()) and saved.get("area") is None
-                and (hours is None or reach >= hours)):
+                and (hours is None or reach >= hours)
+                and saved.get("initial_condition_source") == (ic_source or row["generation"]["ic_source"])):
             return path.parent.absolute()
     return None
 
 
 def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | None,
              out_dir: Path, accepted=(), workers: int | None = None,
-             reuse: Sequence[Path] = ()) -> dict[str, Any]:
+             reuse: Sequence[Path] = (), ic_source: str | None = None) -> dict[str, Any]:
     """One table-driven inference call; the requested hex clock is its valid time.
 
     The positive spinup is intentional: a bare global source request consumes a
@@ -1625,12 +1627,15 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     ``reuse`` (``--earth2-input``): completed generations to take this member's frames from (see
     :func:`generation_reuse`); none matching is refused rather than run, since the caller asked for precomputed
     frames.
+
+    ``ic_source`` (``--earth2-ic-source``): the analysis the model starts from instead of the row's declared one.
     """
     from woof.earth2_licensing import licence_scope
     from woof.earth2_run import run_model
 
     template_context(source_cycle, row, member, lead)
     declaration = row["generation"]
+    ic_source = ic_source or declaration["ic_source"]
     spinup = declaration["spinup_hours"]
     inference_cycle = source_cycle.when - timedelta(hours=spinup)
     workers = workers or int(os.environ.get("RAYON_NUM_THREADS", DEFAULT_GENERATION_WORKERS))
@@ -1642,10 +1647,10 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     cached = out_dir / "earth2-run.json"
     shared = None
     if reuse:
-        shared = generation_reuse(row, inference_cycle, member, reuse, hours=spinup + lead)
+        shared = generation_reuse(row, inference_cycle, member, reuse, hours=spinup + lead, ic_source=ic_source)
         if shared is None:
             _refuse(f"{row['id']}: no --earth2-input folder holds {declaration['model']} member "
-                    f"{0 if member is None else member} from {inference_cycle.isoformat()} to lead "
+                    f"{0 if member is None else member} from {inference_cycle.isoformat()} ({ic_source} start) to lead "
                     f"{spinup + lead} h on the whole globe "
                     f"(looked in {', '.join(str(Path(p)) for p in reuse)})")
     if cached.is_file():
@@ -1656,7 +1661,7 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
                 or prior.get("cycle") != inference_cycle.isoformat()
                 or prior.get("hours") != spinup + lead
                 or prior.get("members") != expected_members
-                or prior.get("initial_condition_source") != declaration["ic_source"]
+                or prior.get("initial_condition_source") != ic_source
                 or prior.get("forecast_start_hour") != 0
                 or model.get("channels") != declaration["channels"]
                 or model.get("profile") != declaration["profile"]
@@ -1681,7 +1686,7 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
             with licence_scope(accepted):
                 receipt = run_model(model=declaration["model"], cycle=inference_cycle,
                                     hours=spinup + lead, area=None, out=out_dir,
-                                    ic_source=declaration["ic_source"], member=member,
+                                    ic_source=ic_source, member=member,
                                     **({"reuse_fetch": shared} if shared is not None else {}))
             if shared is not None and "reuse" not in receipt:
                 _refuse(f"{shared}: the --earth2-input generation does not cover {declaration['model']} member "
@@ -2117,6 +2122,9 @@ def add_init_source_parser(commands: Any) -> None:
                         help="a generated (Earth-2) row: a completed generation folder (earth2-run.json) holding this "
                              "member and lead, taken after its bytes are verified instead of running inference; "
                              "repeatable (the first whose model, cycle and member match)")
+    parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
+                        help="a generated (Earth-2) row: the analysis the model starts from (era5, gfs, hrrr, ifs) "
+                             "instead of the row's declared one")
     parser.add_argument("--cycle", help="YYYY-MM-DDTHH")
     parser.add_argument("--lead-hours", type=int, default=0, help="forecast lead from source cycle; init clock is cycle + lead")
     parser.add_argument("--member", type=int, default=None, help="ensemble member (ensemble rows only)")
@@ -2340,7 +2348,9 @@ def run_init_source_command(arguments: argparse.Namespace) -> int:
                 receipt["generation"] = generate(row, source_cycle, lead, arguments.member,
                                                  out_dir / "generation", accepted, arguments.jobs,
                                                  **({"reuse": arguments.earth2_input}
-                                                    if getattr(arguments, "earth2_input", None) else {}))
+                                                    if getattr(arguments, "earth2_input", None) else {}),
+                                                 **({"ic_source": arguments.earth2_ic_source}
+                                                    if getattr(arguments, "earth2_ic_source", None) else {}))
             except Exception as error:
                 stages["acquire"] = round(time.time() - t0, 3)
                 receipt["failed"] = f"{type(error).__name__}: {error}"

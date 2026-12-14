@@ -14212,7 +14212,8 @@
           "name": "CC BY 4.0",
           "source": "https://storage.googleapis.com/storage/v1/b/dm_graphcast/o/gencast%2Fparams%2FGenCast%201p0deg%20Mini%20%3C2019.npz"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "GenCast 1p0deg Mini weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/; terms per https://github.com/google-deepmind/graphcast); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -14968,7 +14969,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -14996,7 +14997,8 @@
           "name": "CC BY 4.0",
           "source": "https://storage.googleapis.com/storage/v1/b/dm_graphcast/o/weathernext2%2Fparams%2FWeatherNextCyclones_%3C2025_model1.npz"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/; terms per https://github.com/google-deepmind/graphcast); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -15752,7 +15754,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -15780,7 +15782,8 @@
           "name": "CC BY 4.0",
           "source": "https://storage.googleapis.com/storage/v1/b/dm_graphcast/o/weathernext2%2Fparams%2FWeatherNextCyclones_Mini_%3C2024.npz"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 Mini weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/; terms per https://github.com/google-deepmind/graphcast); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -16536,7 +16539,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,

@@ -42,6 +42,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
+import sys
 import time
 from typing import Any, Mapping, Sequence
 
@@ -60,7 +61,7 @@ ENSEMBLE_DESTS = frozenset({"members", "lagged", "members_per_card", "cards_per_
 #: Options the ensemble sets per member, or that would name one member's folder for all of them.
 MEMBER_DESTS = frozenset({"work_dir", "source", "member", "lead_hours", "cycle", "boundary_source", "boundary_cycle",
                           "boundary_member", "stage", "skip", "no_products", "source_cache", "recenter_on", "recenter_humidity",
-                          "earth2_input", "help", "handler", "command"})
+                          "earth2_input", "earth2_ic_source", "help", "handler", "command"})
 #: How a roster that mixes members driven by ML (generated, Earth-2) rows with members driven by physics rows is
 #: weighed until a calibration says otherwise (user decision 2026-12-14, B9): every member counts once, so each family
 #: weighs its share of the members, and the products say the weights are not calibrated.
@@ -303,6 +304,8 @@ def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], 
     """Mark the members a generated (Earth-2 ML) row drives: ``parent_family`` ai (physics for the others), the ML
     block (model, noise id, seed, licence, attribution) and the generation folder their leads are read from.  A roster
     without a generated row is left exactly as it was."""
+    from woof.earth2_licensing import model_row
+
     from .init_sources import Cycle
     from .member_spec import generated_seed_base
     from .regional_door import resolve_regional_source
@@ -318,9 +321,14 @@ def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], 
         number = int(request["member"] or 0)
         inference = Cycle.parse(request["source_cycle"]).when - timedelta(hours=int(generation["spinup_hours"]))
         supplied = [str(Path(p).expanduser().absolute()) for p in getattr(args, "earth2_input", None) or ()]
+        # The analysis the model starts from: --earth2-ic-source, else the engine model row's own, which is what WRF's
+        # members start from (IFS for the AIFS rows; user decision 2026-12-14, B9), else the hex row's.
+        engine = model_row(generation["model"])
+        ic_source = (getattr(args, "earth2_ic_source", None)
+                     or (engine[1].get("initial_condition_source") if engine else None) or generation["ic_source"])
         request["ml"] = {
             "model": generation["model"], "noise_id": request["member_tag"], "seed": base + number,
-            "member_index": number, "ic_source": generation["ic_source"], "spinup_hours": generation["spinup_hours"],
+            "member_index": number, "ic_source": ic_source, "spinup_hours": generation["spinup_hours"],
             "inference_cycle": inference.strftime("%Y-%m-%dT%H"),
             "licence": {"code": row["license"]["code"]["name"], "weights": row["license"]["weights"]["name"]},
             "attribution": _attribution(row),
@@ -331,6 +339,13 @@ def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], 
     if marked:
         for request in requests:
             request["parent_family"] = "ai" if request.get("ml") else "physics"
+
+
+def _declared_ic_source(name: str) -> str | None:
+    """The starting analysis a generated hex row declares (its single-door default)."""
+    from .init_sources import load_table, resolve_source
+
+    return resolve_source(load_table(), name)["generation"]["ic_source"]
 
 
 def member_argv(args: argparse.Namespace, request: Mapping[str, Any], base: Sequence[str],
@@ -347,8 +362,11 @@ def member_argv(args: argparse.Namespace, request: Mapping[str, Any], base: Sequ
         argv.append(f"--boundary-source={request['boundary_source']}")
     if request.get("boundary_member") is not None:
         argv.append(f"--boundary-member={request['boundary_member']}")
-    for folder in (request.get("ml") or {}).get("earth2_input") or ():
+    ml = request.get("ml") or {}
+    for folder in ml.get("earth2_input") or ():
         argv.append(f"--earth2-input={folder}")
+    if ml and ml["ic_source"] != _declared_ic_source(request["row"]):
+        argv.append(f"--earth2-ic-source={ml['ic_source']}")
     if any("--source-cache" in action.option_strings for action in parser._actions):
         # The fetch cache the members share: the one asked for (several runs of one cycle share it), else RUN's own.
         cache = getattr(args, "source_cache", None) or Path(request["work_dir"]).parent.parent / "source-cache"
@@ -396,8 +414,9 @@ def plan_members(args: argparse.Namespace) -> dict[str, Any]:
     except ValueError as error:
         raise RegionalEnsembleRefusal(str(error)) from None
     parser = regional_parser()
-    base = namespace_argv(args, parser, ENSEMBLE_DESTS | MEMBER_DESTS)
     start_row, requests = member_requests(args, run)
+    physics_note = _mixed_physics_default(args, requests)
+    base = namespace_argv(args, parser, ENSEMBLE_DESTS | MEMBER_DESTS)
     shape = None
     for request in requests:
         if request.get("refused"):
@@ -435,7 +454,35 @@ def plan_members(args: argparse.Namespace) -> dict[str, Any]:
     from .recentre import check_arguments as check_recentre
     check_recentre(args, start_time=planned[0]["plan"].get("start_time"))     # before any download or mesh
     return {"run": str(run), "start_row": start_row["id"], "label": start_row.get("label"),
-            "members": requests, "shape": shape}
+            "members": requests, "shape": shape, **({"physics_note": physics_note} if physics_note else {})}
+
+
+def _mixed_physics_default(args: argparse.Namespace, requests: Sequence[Mapping[str, Any]]) -> str | None:
+    """A roster with ML members that names no physics runs every member on the physics a GFS-only ensemble's members
+    take (the limited-area GFS cold-start recipe: convection_permitting, correct mode, hrrr-like-aerosol), added to
+    ``args.forecast_arg`` so all members share one forecast; returns the line the log says it with, else None.
+
+    Each row's default physics differs (a GFS start takes the aerosol profile, a generated start none), so without
+    this a mixed roster's members could not share one mesh and forecast (user decision 2026-12-14, B9: default to
+    the GFS suite and say so, no refusal).  A roster without ML members, or one that names physics, is untouched."""
+    if not any(request.get("ml") for request in requests):
+        return None
+    from .global_door import forecast_arg_physics
+    from .physics_default import _unwrap, default_rule, names_physics
+
+    flags = [str(item) for item in (getattr(args, "forecast_arg", None) or ())]
+    if names_physics(flags):
+        return None
+    mode = forecast_arg_physics(_unwrap(flags)).get("mode")
+    if mode not in (None, "correct"):
+        return None
+    rule = default_rule(None, context={"geometry": "limited-area", "source": "gfs", "start": "cold"})
+    added = [f"--physics-suite={rule['suite']}",
+             *([f"--physics-mode={rule['mode']}"] if "mode" in rule and mode is None else []),
+             *([f"--physics-profile={rule['profile']}"] if "profile" in rule else [])]
+    args.forecast_arg = [*flags, *added]
+    return ("mixed ML and physics roster names no physics: every member runs the GFS ensemble's physics ("
+            + " ".join(added) + f", rule {rule['id']}); name --forecast-arg=--physics-suite=... for another")
 
 
 # ---------------------------------------------------------------------------
@@ -757,10 +804,11 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
             when = datetime.strptime(ml["inference_cycle"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
             row = resolve_source(load_table(), request["row"])
             if generation_reuse(row, when, ml["member_index"], [Path(p) for p in ml["earth2_input"]],
-                                hours=_generation_hours(request)) is None:
+                                hours=_generation_hours(request), ic_source=ml["ic_source"]) is None:
                 record.lose(request["key"], "intermediate",
                             f"no --earth2-input folder holds {ml['model']} member {ml['noise_id']} from "
-                            f"{ml['inference_cycle']} to {_generation_hours(request)} h on the whole globe")
+                            f"{ml['inference_cycle']} ({ml['ic_source']} start) to {_generation_hours(request)} h on "
+                            "the whole globe")
                 lost.add(request["key"])
             continue
         if not ml:
@@ -779,12 +827,14 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
         began = time.monotonic()
         if receipt.is_file():
             saved = json.loads(receipt.read_text(encoding="utf-8"))
-            if set(members) <= set(saved.get("members") or ()) and int(saved.get("hours") or 0) >= group["hours"]:
+            if (set(members) <= set(saved.get("members") or ()) and int(saved.get("hours") or 0) >= group["hours"]
+                    and saved.get("initial_condition_source") == group["ic_source"]):
                 results[folder] = {"model": group["model"], "members": members, "hours": group["hours"],
                                    "reused": True}
                 continue
             reason = (f"{out} holds a {saved.get('model')} generation of members {saved.get('members')} to "
-                      f"{saved.get('hours')} h; this ensemble needs members {members} to {group['hours']} h: remove "
+                      f"{saved.get('hours')} h from {saved.get('initial_condition_source')}; this ensemble needs "
+                      f"members {members} to {group['hours']} h from {group['ic_source']}: remove "
                       "it, or give the ensemble a new --work-dir")
             for key in group["keys"]:
                 record.lose(key, "intermediate", reason)
@@ -1326,6 +1376,9 @@ def run_regional_ensemble(args: argparse.Namespace) -> int:
     status = StatusWriter(run, "regional-ensemble", stages=tuple(stages), row=planned["start_row"])
     if status.log_path is not None:
         print(f"log: {status.log_path}", flush=True)
+    if planned.get("physics_note"):
+        status.note(planned["physics_note"])
+        print(f"woof hex: {planned['physics_note']}", file=sys.stderr, flush=True)
     env: dict[str, str] = {}
     started = time.monotonic()
     try:

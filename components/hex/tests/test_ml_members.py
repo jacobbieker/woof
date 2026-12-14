@@ -93,11 +93,21 @@ def test_ml_members_carry_their_model_seed_licence_and_one_generation_folder(tmp
     assert by["fcn3-n0333"]["ml"]["earth2_input"] == ml["earth2_input"]
     aifs = by["aifs-ens-n0333"]["ml"]
     assert aifs["licence"]["weights"] == "CC BY 4.0" and "ECMWF" in aifs["attribution"]
+    # AIFS starts from the IFS analysis, as WRF's AIFS members do; FCN3 keeps the row's ERA5
+    assert (aifs["ic_source"], ml["ic_source"]) == ("ifs", "era5")
     assert "ml" not in by["gfs"]
     parser = re_.regional_parser()
     argv = re_.member_argv(args, by["fcn3-n0334"], [], parser)
     assert "--member=1" in argv and f"--earth2-input={tmp_path / 'earth2' / 'fcn3-20250614T18'}" in argv
     assert not any("earth2-input" in word for word in re_.member_argv(args, by["gfs"], [], parser))
+    # only a member whose start differs from its row's declared one carries the word
+    assert not any("earth2-ic-source" in word for word in argv)
+    assert "--earth2-ic-source=ifs" in re_.member_argv(args, by["aifs-ens-n0333"], [], parser)
+    chosen = _args(*CASE, "--source", "earth2-aifs-ens", "--work-dir", str(tmp_path), "--members", "n0333",
+                   "--earth2-ic-source", "era5")
+    _, (request,) = re_.member_requests(chosen, tmp_path)
+    assert request["ml"]["ic_source"] == "era5"
+    assert not any("earth2-ic-source" in w for w in re_.member_argv(chosen, request, [], parser))
 
 
 def test_a_supplied_batch_is_read_never_generated(tmp_path):
@@ -143,11 +153,36 @@ def test_a_mixed_roster_is_weighed_by_member_count_and_labelled_uncalibrated(tmp
     assert [(m["family"], m["family_weight"]) for m in meta] == [("ai", 0.5), ("physics", 0.5)]
 
 
-def test_rows_with_another_default_physics_are_refused_naming_the_difference(tmp_path, monkeypatch):
+def test_a_mixed_roster_naming_no_physics_runs_the_gfs_ensemble_physics_and_says_so(tmp_path, monkeypatch):
     from woof.hex import regional_door
 
     words = [w for w in CASE if not w.startswith("--forecast-arg")]
+    seen = []
+
+    def plan(namespace):
+        seen.append(list(namespace.forecast_arg))
+        return {**_plan(), "drawn_shape": None, "mesh_row": None, "mesh_generator_argv": None,
+                "forecast_args": list(namespace.forecast_arg), "paths": {"vertical_spec": "v.json"}}
+
+    monkeypatch.setattr(regional_door, "plan", plan)
     args = _args(*words, "--source", "earth2-fcn3", "--work-dir", str(tmp_path), "--members", "n0333,gfs")
+    planned = re_.plan_members(args)
+    assert not any(m.get("refused") for m in planned["members"])
+    flags = ["--physics-suite=convection_permitting", "--physics-mode=correct",
+             "--physics-profile=hrrr-like-aerosol"]
+    assert seen == [flags, flags] and "GFS ensemble's physics" in planned["physics_note"]
+    # a named suite is kept, and a physics-only roster is untouched
+    seen.clear()
+    named = re_.plan_members(_args(*CASE, "--source", "earth2-fcn3", "--work-dir", str(tmp_path),
+                                   "--members", "n0333,gfs"))
+    assert "physics_note" not in named and seen == [["--physics-suite=convection_permitting"]] * 2
+    seen.clear()
+    plain = re_.plan_members(_args(*words, "--source", "gefs", "--work-dir", str(tmp_path), "--members", "1-2"))
+    assert "physics_note" not in plain and seen == [[], []]
+
+
+def test_a_mixed_roster_whose_members_still_differ_is_refused_naming_the_difference(tmp_path, monkeypatch):
+    from woof.hex import regional_door
 
     def plan(namespace):
         flags = ["--physics-suite=convection_permitting"] + (
@@ -156,7 +191,8 @@ def test_rows_with_another_default_physics_are_refused_naming_the_difference(tmp
                 "forecast_args": flags, "paths": {"vertical_spec": "v.json"}}
 
     monkeypatch.setattr(regional_door, "plan", plan)
-    planned = re_.plan_members(args)
+    planned = re_.plan_members(_args(*CASE, "--source", "earth2-fcn3", "--work-dir", str(tmp_path),
+                                     "--members", "n0333,gfs"))
     gfs = next(m for m in planned["members"] if m["key"] == "gfs")
     assert "forecast_args" in gfs["refused"] and "--physics-suite" in gfs["refused"]
 
@@ -209,12 +245,18 @@ def test_a_generation_already_made_is_reused_and_one_that_falls_short_loses_only
     monkeypatch.setattr(er, "run_model", lambda **kw: pytest.fail("a covering generation ran again"))
     folder = tmp_path / "earth2" / "fcn3-20250614T18"
     folder.mkdir(parents=True)
-    (folder / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "members": [0, 1, 2], "hours": 18}))
+    (folder / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "members": [0, 1, 2], "hours": 18,
+                                                 "initial_condition_source": "era5"}))
     results, lost = re_._stage_generation({}, [_ml_request(tmp_path, "fcn3-n0333", "fcn3", 0)], _Rec(), _Status())
     assert results[str(folder)]["reused"] and not lost
     record = _Rec()
     results, lost = re_._stage_generation({}, [_ml_request(tmp_path, "fcn3-n0336", "fcn3", 3)], record, _Status())
     assert lost == {"fcn3-n0336"} and "remove it" in record.lost["fcn3-n0336"][1]
+    other = _ml_request(tmp_path, "fcn3-n0333", "fcn3", 0)
+    other["ml"]["ic_source"] = "ifs"
+    record = _Rec()
+    _, lost = re_._stage_generation({}, [other], record, _Status())
+    assert lost == {"fcn3-n0333"} and "from ifs" in record.lost["fcn3-n0333"][1]
 
 
 def test_a_failed_generation_loses_its_members_and_the_others_run(tmp_path, monkeypatch):
@@ -244,10 +286,13 @@ def test_init_source_takes_a_member_from_the_matching_generation(tmp_path):
     for folder, model, members in ((other, "aifs-ens", [0, 1]), (good, "fcn3", [0, 1])):
         folder.mkdir()
         (folder / RECEIPT).write_text(json.dumps({"model": model, "cycle": "2025-06-14T18:00:00+00:00",
-                                                  "members": members, "hours": 18}))
+                                                  "members": members, "hours": 18,
+                                                  "initial_condition_source": "era5"}))
     assert src.generation_reuse(row, when, 1, [tmp_path / "missing", other, good]) == good.absolute()
     assert src.generation_reuse(row, when, 2, [other, good]) is None
     assert src.generation_reuse(row, when.replace(hour=12), 1, [good]) is None
+    # a batch started from another analysis is not this member's
+    assert src.generation_reuse(row, when, 1, [good], ic_source="ifs") is None
     with pytest.raises(src.InitSourceRefusal, match="no --earth2-input folder holds fcn3 member 2"):
         src.generate(row, src.Cycle.parse("2025-06-15T00"), 0, 2, tmp_path / "out", reuse=[good])
 
@@ -272,15 +317,18 @@ def test_the_table_road_hands_licences_and_batches_only_to_a_generated_row(tmp_p
         seen.clear()
         value = {"paths": {"met": str(tmp_path / source)}, "lead_hours": 0, "boundary_interval_hours": 6, "hours": 6,
                  "source": {"id": source}, "cycle": "2025-06-15T00", "member_rows": member_rows, "member": 1}
-        args = argparse.Namespace(workers=1, accept_licence=["CC BY 4.0"], earth2_input=[tmp_path / "batch"])
+        args = argparse.Namespace(workers=1, accept_licence=["CC BY 4.0"], earth2_input=[tmp_path / "batch"],
+                                  earth2_ic_source="ifs")
         regional_door._stage_intermediate_from_table(args, value, Status())
         assert all(argv.count("--accept-licence") == 1 for argv in seen)
         assert all(("--earth2-input" in argv) == (source == "earth2-fcn3") for argv in seen)
+        assert all(("--earth2-ic-source" in argv) == (source == "earth2-fcn3") for argv in seen)
         # a run that names neither writes the command it always wrote
         seen.clear()
         (tmp_path / source / "intermediate-receipt.json").unlink()
         regional_door._stage_intermediate_from_table(argparse.Namespace(workers=1), value, Status())
-        assert not any("--accept-licence" in argv or "--earth2-input" in argv for argv in seen)
+        assert not any("--accept-licence" in argv or "--earth2-input" in argv or "--earth2-ic-source" in argv
+                       for argv in seen)
 
 
 def test_a_supplied_batch_that_falls_short_is_refused_before_any_member_runs(tmp_path, monkeypatch):
@@ -290,7 +338,8 @@ def test_a_supplied_batch_that_falls_short_is_refused_before_any_member_runs(tmp
     batch = tmp_path / "from-pb"
     batch.mkdir()
     (batch / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "cycle": "2025-06-14T18:00:00+00:00",
-                                                "members": [0, 1], "hours": 12, "forecast_start_hour": 0}))
+                                                "members": [0, 1], "hours": 12, "forecast_start_hour": 0,
+                                                "initial_condition_source": "era5"}))
     request = _ml_request(tmp_path, "fcn3-n0333", "fcn3", 0)
     request.update(row="earth2-fcn3")
     request["ml"].update(supplied=True, earth2_input=[str(batch)], noise_id="n0333")
@@ -298,10 +347,33 @@ def test_a_supplied_batch_that_falls_short_is_refused_before_any_member_runs(tmp
     _, lost = re_._stage_generation({}, [request], record, _Status())
     assert lost == {"fcn3-n0333"} and "to 18 h" in record.lost["fcn3-n0333"][1]   # 12 h held, 18 h needed
     (batch / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "cycle": "2025-06-14T18:00:00+00:00",
-                                                "members": [0, 1], "hours": 18, "forecast_start_hour": 0}))
+                                                "members": [0, 1], "hours": 18, "forecast_start_hour": 0,
+                                                "initial_condition_source": "era5"}))
     assert re_._stage_generation({}, [request], _Rec(), _Status())[1] == set()
     # a cropped batch cannot start a hex member (its start reads the whole globe)
     when = datetime(2025, 6, 14, 18, tzinfo=timezone.utc)
     (batch / er.RECEIPT).write_text(json.dumps({"model": "fcn3", "cycle": "2025-06-14T18:00:00+00:00",
-                                                "members": [0], "hours": 18, "area": [20, 250, 50, 300]}))
+                                                "members": [0], "hours": 18, "area": [20, 250, 50, 300],
+                                                "initial_condition_source": "era5"}))
     assert src.generation_reuse(_row("earth2-fcn3"), when, 0, [batch]) is None
+
+
+# ---------------------------------------------------------------------------
+# licences and the starting analysis on the WRF side
+# ---------------------------------------------------------------------------
+def test_gencast_and_weathernext_run_by_default_with_their_credit():
+    for name in ("earth2-gencast-mini", "earth2-weathernext2", "earth2-weathernext2-mini"):
+        row = _row(name)
+        assert row["license"]["default_enabled"] and "Google DeepMind" in row["license"]["attribution"]
+        src.require_source_licences(row)                      # no --accept-licence needed
+    from woof.earth2_licensing import attribution, model_row
+    assert "CC BY 4.0" in attribution(*model_row("gencast-mini"))
+    assert attribution(*model_row("fcn3")) is None           # Apache-2.0 asks for no credit line
+
+
+def test_the_wrf_door_starts_aifs_rows_from_ifs_unless_told_otherwise():
+    from woof.earth2_door import build_spec
+
+    assert build_spec(model="aifs-ens", cycle="2025-06-15T00", hours=6)["ic_source"] == "ifs"
+    assert build_spec(model="fcn3", cycle="2025-06-15T00", hours=6)["ic_source"] == "era5"
+    assert build_spec(model="aifs-ens", cycle="2025-06-15T00", hours=6, ic_source="era5")["ic_source"] == "era5"

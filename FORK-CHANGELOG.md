@@ -14,7 +14,11 @@ releases and is kept as upstream wrote it.
   and lead in one card job, before any member is prepared; members read it through the new `--earth2-input`
   (init-source and regional door, repeatable), which also takes a batch made on another host (Metal runs read
   pb-made batches). The regional door takes `--accept-licence`. CC BY 4.0 and NVIDIA Open Model License rows
-  (AIFS family, Atlas; GenCast-mini and WeatherNext 2 stay opt-in until their DeepMind weight terms are checked) now run by default with their attribution recorded.
+  (AIFS family, Atlas, GenCast-mini, WeatherNext 2) now run by default with their attribution recorded; the WRF
+  run receipts (`earth2-run.json`, `earth2-batch.json`) carry the same credit line. ML members start from their
+  model's own analysis (IFS for the AIFS rows, as WRF's do; `--earth2-ic-source` picks another), and `woof earth2`
+  now starts the AIFS rows from IFS too (was ERA5; `--ic-source` keeps the choice). A mixed roster that names no
+  physics runs every member on the GFS ensemble's physics (`hrrr-like-aerosol`) and logs it, instead of refusing.
   With ML members, `ensemble.json` carries `parent_family`, an `ml` block per member, `weights`
   (member-count, uncalibrated) and `attribution`, and so does the ensemble products receipt. Rosters
   without ML members, and single-region runs that name neither new option, are unchanged.
