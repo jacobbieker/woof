@@ -536,24 +536,23 @@ def _wrf_history(run: Path):
 
 
 def _hex_history(run: Path):
-    """Hourly fields of a hex run's history files (MPAS names)."""
+    """History times of a hex run's forecast directory (MPAS names): ``history.*.nc`` with OLR from the
+    matching ``diag.*.nc``.  No TOA shortwave is written there, so ``toa_net`` is not reported."""
     import netCDF4
     files = sorted(Path(run).glob("history.*.nc"))
     if not files:
         raise SystemExit(f"no history.*.nc under {run}")
     rows = []
     for f in files:
-        with netCDF4.Dataset(f) as d:
-            g = lambda k: np.asarray(d.variables[k][0], dtype=np.float64)  # noqa: E731
-            have = d.variables
-            dz = np.diff(g("zgrid"), axis=-1)
-            rho = g("rho")
-            cond = sum(g(k) for k in ("qc", "qi", "qs", "qr", "qg") if k in have)
-            rows.append({"t2": g("t2m"), "precip": g("rainnc") + (g("rainc") if "rainc" in have else 0),
-                         "olr": g("olrtoa"), "swdown": g("swdnb"),
-                         "toa_net": g("swdnt") - g("swupt") - g("olrtoa") if "swdnt" in have else g("olrtoa") * 0,
-                         "condensate": (cond * rho * dz).sum(axis=-1),
-                         "area": g("areaCell") if "areaCell" in have else None})
+        diag = f.with_name(f.name.replace("history.", "diag.", 1))
+        with netCDF4.Dataset(f) as d, netCDF4.Dataset(diag) as dg:
+            g = lambda k, ds=d: np.asarray(ds.variables[k][0], dtype=np.float64)  # noqa: E731
+            dz = np.diff(np.asarray(d.variables["zgrid"][:], dtype=np.float64), axis=-1)
+            cond = sum(g(k) for k in ("qc", "qi", "qs", "qr", "qg") if k in d.variables)
+            rows.append({"t2": g("t2m"), "precip": g("rainnc") + g("rainc"), "olr": g("olrtoa", dg),
+                         "swdown": g("swdnb"), "toa_net": np.zeros_like(g("t2m")),
+                         "condensate": (cond * g("rho") * dz).sum(axis=-1),
+                         "area": np.asarray(d.variables["areaCell"][:], dtype=np.float64)})
     return [f.name for f in files], rows
 
 
