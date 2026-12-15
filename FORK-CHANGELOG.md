@@ -16,6 +16,92 @@ releases and is kept as upstream wrote it.
   apart from the other families, whose files are unchanged); new `woof rda build-prepbufr` writes the surface,
   sounding, aircraft/AMV and occultation files from GDAS dumps (NOMADS, NODD, GDEX). Upstream recipes, CONUS
   receipts and `CONFIG_SHA256SUMS.json` are unchanged.
+- Hex regional ensembles take ML members (B9 ML-1). `woof hex regional --members` names a generated (Earth-2)
+  row's members by the noise ids WRF uses (`n0333` = member 0, seed `first_seed + k`), takes `ROW:MEMBERS`
+  items for several generated or ensemble rows (`earth2-fcn3:n0333-n0336,earth2-aifs-ens:n0333,gfs`) and
+  refuses `all` on a 1,000-seed population. Members read the generated batch through the new `--earth2-input`
+  (init-source and regional door, repeatable), which also takes a batch made on another host (Metal runs read
+  pb-made batches). The regional door takes `--accept-licence`. ML members start from their model's own
+  analysis (IFS for the AIFS rows, as WRF's do; `--earth2-ic-source` picks another). With ML members,
+  `ensemble.json` carries `parent_family`, an `ml` block per member, `weights` (member-count, uncalibrated) and
+  `attribution`, and so does the ensemble products receipt. Default changes (user-approved):
+  - `woof earth2` with no `--ic-source` starts the AIFS rows (aifs, aifs2, aifs-ens, aifs2-ens) from IFS
+    instead of ERA5 (2026-12-14). Every other row keeps ERA5; `--ic-source era5` restores the old start.
+  - Hex rows under CC BY 4.0 or the NVIDIA Open Model License (aifs, aifs2, aifs-ens, aifs2-ens, atlas,
+    atlas-si, gencast-mini, weathernext2, weathernext2-mini) run without `--accept-licence`, with their
+    attribution recorded; `woof hex init-source --list` shows them as runnable. The WRF receipts
+    (`earth2-run.json`, `earth2-batch.json`) carry the same credit line. The WRF licence gate is unchanged
+    (2026-12-15).
+  - A hex regional roster that mixes ML and physics members and names no physics runs every member on the GFS
+    ensemble's physics (`convection_permitting`, correct mode, `hrrr-like-aerosol`) and logs it, instead of
+    refusing the physics members. An all-ML roster keeps its row's physics (2026-12-15).
+  - A hex regional ensemble's generated members come from one batched card job per model and cycle (every
+    member and lead), not one solo inference per member and lead. Batched and solo output are not promised to be
+    bit-identical (E2DA-0 recorded an FCN3 batch-vs-solo drift); on the ML-1 gate case FCN3 member 0 matched
+    bit for bit (docs/public/EARTH2.md) (2026-12-15).
+  - Hex regional ensemble member keys and work folders of generated rows are named by noise id
+    (`fcn3-n0333`, was `m0000`) (2026-12-15).
+  Rosters without ML members, and single-region runs that name none of the new options, are unchanged.
+- X1: `--ocean-mode mpas-ocean` (experimental, opt-in). MPAS-Ocean v8.4.2 is coupled to the hex atmosphere on its
+  own culled mesh through E3SM v3.2.0's coupler (flux path B, copy mapper).
+  - New: `cull_v842` (MpasCellCuller.x, word for word), `global_init_v842` (ETOPO 2022 + HYCOM GOFS 3.1 init and
+    the one-command coupled-ocean build with the cell map in the init), `seq_diag_e3sm` (E3SM budget tables on the
+    device, word for word) and per-window conservation books.
+  - Ian 2022 H1, 5 days on x1.40962: all 120 windows pass the conservation gate (exchange exact; heat and volume
+    within 1e-12 of the change or 1e-15 of the content; salt within 1e-12 of the content) and the cold wake is
+    significant (-0.24 +/- 0.063 K, 3.9 se, along the model storm's track; the pre-set -0.25 K missed by 0.01 K).
+  - Opt-in: uncoupled runs are byte-identical to main (482 variables, x1.40962, 1 h).
+  - MPAS-Ocean r8 on a sphere runs in corrected mode without `WOOF_GLIBC239_LIBM64=1` (correctly rounded sin/cos, platform asin; within rounding, not word-exact); exact mode still needs the opt-in and is refused by name without it. No existing default result changes (those runs were refused before).
+  - Fixture fix: the cull oracle's planar inputs are now committed. They were pinned in words.json but ignored by
+    `*.nc`.
+
+- Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
+  reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
+  or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that
+  fits stays one piece on the generated text. The pieced reverse kernels take a base thread (a load-time rewrite of
+  the generated text). `DeterministicScatterStream` carries the unpieced launch's scatter chunks across the pieces, so
+  the gradients are word for word the unpieced ones. Checked on the x1.40962 whole step with every rule taped, in
+  64 MiB pieces, binary32 and binary64, on CUDA and Metal: 0 words differ. CUDA times 214.8 s against 219.7 s
+  (binary32) and 327.5 s against 236.9 s (binary64). On Metal the compiled-reverse suite on that start goes from
+  17 passed, 2 failed to all passing.
+- WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
+  (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
+  init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`
+  (the init must be valid at `--start`), the observations from GDAS prepbufr and GPS-RO BUFR (`--raw-dir`, ingested
+  with `obs_ingest` over T0 +- 3 h) or the ingested `global_*.npz` (`--obs-dir`). Before the launch the window's
+  device memory is estimated (the GFS v17 window estimator's growth, scaled to the measured 120 km run per backend)
+  and a mesh that does not fit is refused by name (rc 5) with its cells and the GiB needed and available. The run
+  writes `global_cycle_receipt.json` (area, mesh, observations, J reduction, device, wall, peak memory of the
+  driver process); `woof rda coverage --area global` now says the global engine runs, what it needs and the memory
+  per mesh. Every regional and fast path is unchanged; the new flags are refused outside `--area global`.
+  Gate (120 km x1.40962, GFS init and GDAS prepbufr + GPS-RO of 2026-12-10 00Z, 195,160 scalars, 30 min, 6
+  iterations, through `--hex-work-dir` and `--raw-dir`): A6000 J -14.1% / -16.1% on two runs (Jo -18.1% / -20.2%;
+  the default atomics are not deterministic), 157 s warm (501 s with a cold NVRTC cache), driver process peak
+  16.7 GiB against the 17.5 GiB estimate. M3 Max (Metal): J -14.3% (Jo -16.8%), 224 s, MLX peak 13.0 GiB against the 13.0 GiB estimate.
+- Earth-2: the managed Earth2Studio environment moves from 0.19.0 to 1.0.0 (`runtime.pinned_version` in
+  `woof/authorities/earth2-models.v1.json`). The runners now use the 1.x interfaces: labelled DataArray fields
+  and signatures, and `set_rng` for native noise. The runners are `woof/earth2_runner.py`, the two diagnostic
+  runners and `tc_tracks_gpu.py`.
+  - Forced models (StormCast, StormCast-CONUS) roll out through `PrognosticRunner`.
+  - Generation and diagnostic frames keep the NetCDF layout the packaged profiles read. woof now writes it with
+    netCDF4: time in hours since 0001-01-01, integer lead hours. 1.x's own backend writes nanosecond integers,
+    which the profiles refuse by unit.
+  - The `e2s-hrrr-3km` export profile names its axes `y`/`x`, as Earth2Studio 1.x does. `woof.earth2_io` is
+    removed because 1.x maps a pregridded conditioning store without it.
+  - Table fixes:
+    - native-RNG rows seed through `set_rng`; FCN3 seeds its wrapped network's generator;
+    - renamed extras (`weathernext`, `graphcast`, `interp-modafno`, `fuxi`, `stormcast-conus`);
+    - `aifs2`/`aifs2-ens` now name their own extras;
+    - cuCIM is held below 26.12, whose `remove_small_objects` dropped the `min_size` keyword both Earth2Studio
+      releases' TC trackers pass;
+    - `dlesym` is refused by name, since 1.0 removed `DLESyMLatLon`.
+  - Completed runs recorded under 0.19.0 are not reused in place (their table digest differs). A receipt passed
+    explicitly with `--earth2-input` is checked by model row and cycle, not by Earth2Studio version.
+  - Forced rows run each member under its own seed (table seed, or the row seed and member label), so a
+    member rerun alone replays its ensemble run. Batched FCN3 members still share their noise evolution after
+    the first step, as under 0.19.0, where they already differed from the first step; batching stays the default.
+  - The runners set `EARTH2STUDIO_DISABLE_RMM=1` unless it is already set. 1.x installs the RMM allocator on import,
+    which breaks the peak-memory figure in the run receipt.
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
   behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache

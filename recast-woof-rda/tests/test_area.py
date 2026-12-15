@@ -149,8 +149,10 @@ def test_cli_area_takes_the_area_recipe(tmp_path, capsys):
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--center=52,5"]) == 3
     assert "--area replaces" in capsys.readouterr().err
     # item A2: an area across the 180th meridian takes the spherical any-area recipe (tests/test_locator.py)
+    # item A5: a global area runs the global 4D-Var front door (tests/test_global_run.py), which refuses the
+    # regional engine's --mesh-receipt by name
     assert cli.main([*_run_args(tmp_path), "--area", "global"]) == 3
-    assert "global 4D-Var" in capsys.readouterr().err
+    assert "UNSUPPORTED FLAG FOR --area global: --mesh-receipt" in capsys.readouterr().err
     # upstream's CONUS recipe with an area outside CONUS keeps upstream's refusal
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--background", "rrfs"]) == 3
     assert "outside region conus" in capsys.readouterr().err
@@ -211,7 +213,7 @@ def test_coverage_report():
     assert cli.main(["coverage", "--area", "box:35,38,-3,0", "--start", "soon"]) == 3
     ring = coverage.report(rda_area.parse("box:-180,180,-10,10"))
     assert ring["engines"]["4dvar"]["runs"] and not ring["engines"]["fast"]["runs"]
-    assert not coverage.report(rda_area.parse("global"))["engines"]["4dvar"]["runs"]
+    assert coverage.report(rda_area.parse("global"))["engines"]["4dvar"]["runs"]   # item A5 (test_global_run.py)
     # the edge midpoints are probed: IODC's nearest point of this box is the middle of its south edge
     iodc = next(r for r in coverage.report(rda_area.parse("box:30,60,10,30"))["satellite"]
                 if r["sensor"].startswith("Meteosat IODC"))

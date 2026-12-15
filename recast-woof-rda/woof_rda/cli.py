@@ -7,6 +7,8 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 Subcommands:
   - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs] [--config ...] [--physics-mode correct|exact]
     [--area box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT|global]
+  - woof-rda run --engine 4dvar --area global --start T0 --out-dir D (--hex-work-dir W | --grid-nc G --init-nc I)
+    (--raw-dir GDAS | --obs-dir NPZ) [--gpu N] [--window-minutes 30] [--max-iters 6]   (woof_rda.global_run)
   - woof-rda coverage --area ... [--start ...] [--json]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
@@ -206,7 +208,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="the run's area instead of --center/--bounds: box:W,E,S,N, circle:LAT,LON,RADIUS_KM, "
                          "cap:N|S,LAT or global (woof_rda.area). With --engine 4dvar and no --config it takes the "
                          "fork's any-area recipe (region: area, no radar) on --background ifs (the default here), "
-                         "ifs-0p1 or gfs, also inside CONUS; pass --background rrfs|hrrr for upstream's CONUS recipe")
+                         "ifs-0p1 or gfs, also inside CONUS; pass --background rrfs|hrrr for upstream's CONUS recipe. "
+                         "--engine 4dvar --area global runs the single-device global 4D-Var (woof_rda.global_run)")
     ap.add_argument("--radio-occultation", action="store_true",
                     help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
                          "assimilates GNSS radio occultation (ro_*.npz) and reads observations.sources (WIS2, then "
@@ -227,7 +230,32 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--physics-mode", choices=PHYSICS_MODES, default=DEFAULT_PHYSICS_MODE,
                     help="the forecast legs' physics mode: correct (the fork's correct mode, default) or exact "
                          "(upstream WOOF-RDA 1.2.4's forecast words; refused where this tree cannot reproduce them)")
+    # --engine 4dvar --area global only (woof_rda.global_run, the single-device global 4D-Var)
+    ap.add_argument("--hex-work-dir", type=Path, default=None,
+                    help="--area global: a `woof hex global ... --stage init` work directory (its grid and init)")
+    ap.add_argument("--grid-nc", type=Path, default=None, help="--area global: the global MPAS grid (with --init-nc)")
+    ap.add_argument("--init-nc", type=Path, default=None, help="--area global: the init valid at --start")
+    ap.add_argument("--raw-dir", type=Path, default=None,
+                    help="--area global: GDAS *prepbufr* / *gpsro* BUFR files, ingested into OUT_DIR/obs "
+                         "(instead of --obs-dir holding the global_*.npz files)")
+    ap.add_argument("--window-minutes", type=float, default=None, help="--area global: the 4D-Var window (30)")
+    ap.add_argument("--dt-s", type=float, default=None,
+                    help="--area global: the model step (6 s per km of mesh spacing, at most 300 s)")
+    ap.add_argument("--max-iters", type=int, default=None, help="--area global: L-BFGS iterations (6)")
     args, extra = ap.parse_known_args(argv)
+
+    if args.engine == "4dvar" and args.area is not None and args.area.strip().lower() == "global":
+        if extra:
+            raise RefusedInputError(f"UNKNOWN ARGUMENTS: {' '.join(extra)}")
+        from . import global_run
+
+        return global_run.run(args, rda_area.parse(args.area))
+    for flag_name, flag_val in (("--hex-work-dir", args.hex_work_dir), ("--grid-nc", args.grid_nc),
+                                ("--init-nc", args.init_nc), ("--raw-dir", args.raw_dir),
+                                ("--window-minutes", args.window_minutes is not None),
+                                ("--dt-s", args.dt_s is not None), ("--max-iters", args.max_iters is not None)):
+        if flag_val:
+            raise RefusedInputError(f"UNSUPPORTED FLAG {flag_name}: only with --engine 4dvar --area global")
 
     area = None
     ro_recipe = False
@@ -544,7 +572,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"WOOF-RDA {__version__}: rapid data assimilation on GPUs (experimental)\n"
                 f"Usage: {_prog()} <command> [options]\n"
                 "Commands:\n"
-                "  run             Run one analysis and forecast cycle (--engine 4dvar|fast --background rrfs|hrrr)\n"
+                "  run             Run one analysis and forecast cycle (--engine 4dvar|fast --background rrfs|hrrr; --area global: global 4D-Var)\n"
                 "  doctor          Check recipe SHA-256 locks, dependencies and free GPU memory\n"
                 "  verify-receipt  Check a cycle_receipt.json (no MRMS opened, subprocess isolation, hashes)\n"
                 "  build-obs       Fetch Level-II radar and ASOS surface observations for one analysis window (no MRMS)\n"

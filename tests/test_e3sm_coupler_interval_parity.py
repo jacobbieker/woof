@@ -144,7 +144,9 @@ def test_the_default_path_does_not_call_the_interval():
              if "interval_e3sm" in p.read_text(encoding="utf-8")
              and p.relative_to(ROOT).as_posix() not in ("woof/hex/coupled/interval_e3sm.py",
                                                     "woof/verify/e3sm_coupler_interval_oracle.py",
-                                                    "woof/hex/coupled/run_e3sm.py")]
+                                                    "woof/hex/coupled/run_e3sm.py",
+                                                    # the opt-in --ocean-mode mpas-ocean (X1)
+                                                    "woof/hex/coupled/hex_atmosphere.py")]
     assert users == []
     # importing it loads none of the routines it chains
     code = ("import sys, woof.hex.coupled.interval_e3sm\n"

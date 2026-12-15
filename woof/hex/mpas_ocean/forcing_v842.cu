@@ -23,9 +23,10 @@
 //            glibc_sinf (glibc_trig_flt32.cuh);
 //   RKIND 8: exp -> glibc_exp (glibc_flt64.cuh). There is no permissive
 //            double cos/sin equal to glibc's: the bulk wind stress's kernel
-//            is built at RKIND 8 only with the opt-in LGPL transcription of
-//            glibc 2.39's (WOOF_GLIBC239_TRIG64, g239::g239_cos/_sin), and
-//            forcing_v842.py refuses it otherwise.
+//            is built with the opt-in LGPL transcription of glibc 2.39's
+//            (WOOF_GLIBC239_TRIG64, g239::g239_cos/_sin) for word-exact
+//            parity, else with the correctly rounded cos/sin (wcr_sin,
+//            uw_cos); forcing_v842.py refuses exact mode without the opt-in.
 // sqrt is the correctly rounded instruction gfortran emits; x**2 is x*x.
 
 #ifdef MPAS_RKIND8
@@ -39,6 +40,10 @@ typedef double rk;
 #ifdef WOOF_GLIBC239_TRIG64
 #define BW_COS(a) g239::g239_cos(a)
 #define BW_SIN(a) g239::g239_sin(a)
+#else
+// corrected mode without the opt-in: the correctly rounded cos/sin (f64cr.cuh)
+#define BW_COS(a) uw_cos(a)
+#define BW_SIN(a) wcr_sin(a)
 #endif
 #else
 typedef float rk;
@@ -60,7 +65,6 @@ __device__ __forceinline__ rk ocn_transmission(rk z, rk att)
     return EXP(x > (rk)-100.0 ? x : (rk)-100.0);
 }
 
-#if !defined(MPAS_RKIND8) || defined(WOOF_GLIBC239_TRIG64)
 // ocn_surface_bulk_forcing_vel, edge loop (nEdgesArray(4)): add the rotated
 // cell-mean wind stress to surfaceStress.
 extern "C" __global__ void ocn_bulk_wind_stress_edges_v842(
@@ -85,7 +89,6 @@ extern "C" __global__ void ocn_bulk_wind_stress_cells_v842(
     const rk tz = windStressZonal[iCell], tm = windStressMeridional[iCell];
     surfaceStressMagnitude[iCell] = A(surfaceStressMagnitude[iCell], SQRT(A(M(tz, tz), M(tm, tm))));
 }
-#endif
 
 // ocn_surface_bulk_forcing_thick (nCellsArray(3))
 extern "C" __global__ void ocn_bulk_thickness_flux_v842(

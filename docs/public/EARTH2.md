@@ -2,10 +2,15 @@
 
 The example scripts use `woof earth2`; set `WOOF_BIN=woof` for the engine spelling.
 
-These runs used Earth2Studio 0.19.0. For a separate environment, set
-`WOOF_EARTH2_PYTHON` to that environment's Python executable.
+The managed environment pins Earth2Studio 1.0.0; the measurements below were taken under 0.19.0. For a separate
+environment, set `WOOF_EARTH2_PYTHON` to that environment's Python executable.
 
 FCN3 inference needs 17 GiB of free GPU memory, a 24 GB card or larger (measured peak 16,552 MiB; smaller cards refuse before any download).
+
+FCN3 members run batched by default. Each member's starting noise comes from its own seed, but later steps
+evolve all of a batch's noise from one generator. A member rerun alone therefore matches its batched run
+through the first step (+6 h) and then drifts by about the member spread. Under 0.19.0 it drifted from the
+first step. To replay a member exactly, rerun it with the same members in the same batch.
 
 Wind Gust AFNO is refused because its published weights use the NVIDIA Community Model License.
 
@@ -56,6 +61,54 @@ It completed with receipt-checked acquisition reuse in 284.2 seconds at
 6,633 MiB peak device memory above baseline. These two members demonstrate
 the mixed-source workflow; they do not establish ensemble calibration.
 
+### ML members in a hex regional ensemble
+
+The hex regional door takes members of the Earth-2 ML global ensembles next to physics-driven members. Each ML
+member drives the start and the boundaries of one hex physics member:
+
+```sh
+woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --background-km 96 \
+  --cycle 2025-06-15T00 --hours 12 --source earth2-fcn3 \
+  --members n0333-n0334,earth2-aifs-ens:n0333-n0334,gfs --work-dir RUN
+```
+
+- Member words. A generated row's member is its noise id `n<seed>`, the word `woof earth2` and the WRF
+  trajectories use. Member `k` of a row is seed `first_seed + k` of the model row, so `n0333` is member 0 of
+  FCN3 and AIFS-ENS. `ROW:MEMBERS` names members of another generated or ensemble row in the same spec
+  (`earth2-aifs-ens:n0333-n0336`, `gefs:1-4`). Keys carry the model (`fcn3-n0333`, `aifs-ens-n0333`). `all` on
+  a generated row (1,000 seeds) is refused; name a range.
+- One card job per model and cycle. Before any member is prepared, every member and boundary lead of one
+  model and inference cycle is generated in one Earth-2 job into `RUN/earth2/<model>-<cycle>/`. Each member's
+  door then reads its frames from there (`--earth2-input`, verified by SHA-256, member and seed), so no lead
+  runs inference again and no ML job runs beside the physics forecasts. This batching is the default (it was
+  one solo inference per member and lead). Batched and solo output are not promised to be bit-identical: the
+  Earth2Studio 1.0 pin work (E2DA-0) recorded an FCN3 batch-vs-solo drift. On the ML-1 gate case (FCN3,
+  2025-06-14T18 inference cycle, pb, the pinned 0.19 stack), member 0 alone matched member 0 of the two-member
+  batch bit for bit in all 72 fields at every frame (f000-f018).
+- Precomputed batches. `--earth2-input DIR` (repeatable) hands the ensemble, or one region, completed
+  generations made elsewhere: a Mac run reads a batch generated on a CUDA host and opens no card for ML.
+- Starting analysis. An ML member starts from its model's own analysis, the one WRF's members use: IFS for the
+  AIFS rows (`aifs`, `aifs2`, `aifs-ens`, `aifs2-ens`), ERA5 for the others. `--earth2-ic-source NAME` (`era5`,
+  `gfs`, `hrrr`, `ifs`) picks another, for every ML member of the run. A single region keeps its row's declared
+  start unless given the word. On WRF, `woof earth2` now starts the AIFS rows from IFS too (`--ic-source` picks
+  another), and `woof fetch --earth2-ic-source` does the same for generated members.
+- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile). A roster that
+  mixes ML and physics members and names no physics runs every member on the physics a GFS-only ensemble's
+  members get (`convection_permitting`, correct mode, `hrrr-like-aerosol`), and the run log says so. An all-ML
+  roster keeps its row's physics. Name `--forecast-arg=--physics-suite=...` for another. Members whose plans
+  still differ are refused, naming the keys.
+- Licences. CC BY 4.0 (the AIFS rows, GenCast-mini, WeatherNext 2) and the NVIDIA Open Model License (Atlas)
+  run by default. Their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
+  ensemble products receipt. On WRF the run receipts (`earth2-run.json`, `earth2-batch.json`) carry an
+  `attribution` line for these licences. Other non-default rows still need `--accept-licence NAME`, which the
+  regional door now takes and hands to every member.
+- Memory. AIFS-ENS needs more memory than a 48 GB card leaves, so its members on such hosts come from batches
+  made elsewhere (`--earth2-input`).
+- Records. With an ML member, `ensemble.json` gives every member a `parent_family` (`ai` or `physics`) and each
+  ML member an `ml` block (model, noise id, seed, IC source, spinup, inference cycle, licence, attribution).
+  The record gains `weights` (`member-count`, `uncalibrated`) and `attribution`. The family products weigh
+  each family by its share of the members. A roster without ML members is recorded exactly as before.
+
 Fetch the public FCN3 weights with the example below. It reads the model's
 repository from the model authority and passes `token=False` to Hugging Face.
 
@@ -87,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `774e56548edd6cff296d707d590380102508312a9a8385feb9e551a950ef81ee`.
+Authority SHA-256: `685601f85476f99d58e490eddb537509abd348511aabb3397cc784bedf64fae8`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -110,7 +163,7 @@ Account-required rows declared here: none.
 | aurora15-ensemble-6h | Aurora1p5Ensemble_6h | 6 | MIT | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | corrdiff | CorrDiff (km-scale diffusion downscaling) | Not declared | Not declared | See declared licence | Not declared | Not declared | Capacity floor not declared |
 | derived-ws10m | Derived 10 m wind speed | Not declared | Apache-2.0 (Earth2Studio code; no weights) | See declared licence | No account declared | Not declared | Capacity floor not declared |
-| dlesym | DLESyMLatLon | 6 | Apache-2.0 | See declared licence | No account declared | Not declared | Capacity floor not declared |
+| dlesym | DLESyMLatLon | 6 | Apache-2.0 | Refused by runtime | No account declared | Not declared | Capacity floor not declared |
 | dlwp | DLWP | 6 | unresolved: NGC checkpoint terms | See declared licence | No account declared | Not declared | Capacity floor not declared |
 | fcn | FCN | 6 | unresolved: checkpoint has no explicit weight licence | See declared licence | No account declared | Not declared | Capacity floor not declared |
 | fcn3 | FCN3 | 6 | Apache-2.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 17.0 GiB free; FCN3 inference needs 17 GiB of free GPU memory (a 24 GB card or larger) on the pinned stack (earth2studio 0.19.0, torch-harmonics 0.8.1 a632ca7, torch 2.14.1 cu13). Measured on an RTX PRO 6000 96 GB, 2026-10-21, woof fetch --source earth2-fcn3 --cycle 2024-10-08T00 --hours 24, one member, batch_size 1, under a 30,000 MiB card lease: card memory peak 16,552 MiB (process-tree nvidia-smi sampler), torch max_memory_allocated 13.969 GiB, max_memory_reserved 15.512 GiB (earth2-run.json). 17 GiB is that measured peak rounded up. The earlier 59 GiB floor (60,212 MiB card peak, 49.3 GiB allocated) measured the runner's DISCO band patch not applying to torch-harmonics 0.8.1, so its whole expanded convolution input and the einsum's permuted copy were resident at once; woof/earth2_runner.py now contracts that layout one channel slice and latitude band at a time. |

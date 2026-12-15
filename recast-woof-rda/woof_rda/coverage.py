@@ -87,6 +87,10 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
     engines: Dict[str, Any] = {"4dvar": {"runs": why is None, "recipe": FORK_RECIPES[("4dvar", key)],
                                          "recipe_radio_occultation": FORK_RECIPES[("4dvar", f"{key}_ro")],
                                          "reason": why}}
+    if area.kind == "global":  # the single-device global 4D-Var (woof_rda.global_run), not the regional engine
+        from .global_run import coverage_row
+
+        engines["4dvar"] = coverage_row()
     fast: Dict[str, Any] = {"runs": False, "reason": None, "radars": []}
     if why is not None:
         fast["reason"] = why
@@ -137,6 +141,13 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
         "gdas": "global, every date since 1997: NCEP GDAS PrepBUFR (surface, ship, buoy, sonde, aircraft, AMV) and "
                 "GNSS-RO (woof rda build-prepbufr --area ...; NOMADS, NOAA Open Data or NSF NCAR GDEX)",
     }
+    if area.kind == "global":
+        out["in_situ"]["wis2"] = ("not read by the global 4D-Var: it assimilates GDAS prepbufr (radiosondes, "
+                                  "aircraft, surface, satellite winds) and GPS-RO refractivity (--raw-dir / --obs-dir)")
+        for r in sensors:
+            if r["status"] != "not seen":
+                r["status"] = "seen; the global 4D-Var has no term for it"
+        out.pop("missing", None)
     out["radar"] = ("NEXRAD (fast engine, CONUS recipe)" if fast["radars"]
                     else "none: outside the NEXRAD footprint RDA runs without radar")
     return out
@@ -151,6 +162,10 @@ def _text(rep: Dict[str, Any]) -> str:
         lines.append(f"  engine {eng:6s} {ok}" + (f": {row['reason']}" if row.get("reason") else "")
                      + (f" ({len(row['radars'])} radars)" if row.get("radars") else ""))
     lines.append(f"  backgrounds {', '.join(rep['backgrounds']['admitted'])}: {rep['backgrounds']['note']}")
+    for need in rep["engines"]["4dvar"].get("needs", []):
+        lines.append(f"    needs: {need}")
+    for r in rep["engines"]["4dvar"].get("memory_estimates", []):
+        lines.append(f"      {r['mesh']:18s} {r['cells']:>9,} cells  {r['backend']:4s} about {r['need_gib']:,.1f} GiB")
     for r in rep["satellite"]:
         lines.append(f"  {r['sensor']:36s} zenith {r['min_zenith_deg']:5.1f}-{r['max_zenith_deg']:5.1f}  {r['status']}"
                      + (f"  [{r['builder']}]" if r["builder"] and r["status"] != "not seen" else ""))

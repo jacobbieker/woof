@@ -26,7 +26,8 @@ with what the coupler sent, and the four coupler vectors are channels of
 their own (:data:`CHANNELS`) so a mismatch is refused by name.
 
 Nothing on the default path calls this. The coupler's flux needs the glibc
-opt-in (``WOOF_GLIBC239_LIBM64=1``), as :mod:`.interval_e3sm` does. It is
+opt-in (``WOOF_GLIBC239_LIBM64=1``) when the coupler computes the atmosphere-ocean flux
+(flux path A), as :mod:`.interval_e3sm` does; flux path B (the hex atmosphere's own) runs no glibc atan. It is
 held to the chained Fortran oracle (``tests/test_e3sm_coupled_spine.py``):
 the oracle's cases, driven through the spine with components scripted
 from the cases, give the oracle's words.
@@ -161,40 +162,53 @@ def _matched(name: str, sent, received) -> None:
         check_matched(CHANNELS[name], _host(sent), _host(received))
 
 
-def run(clock: CoupledClock, interval, components: Components, *, alarms: Alarms, on_step=None) -> int:
-    """Every coupler step of ``clock`` on ``interval``; returns the steps run.
-    ``on_step(step, interval)``, if given, is called after each."""
+def couple_step(step: int, interval, components: Components, *, alarms: Alarms) -> None:
+    """One coupler step ``step`` on ``interval`` in RASM_OPTION1's order (the
+    body of :func:`run`'s loop), for a driver that owns the time loop itself
+    (the hex atmosphere's ``--ocean-mode mpas-ocean``: one call per coupling
+    window, from the atmosphere's step)."""
     import cupy as cp
+    _checked(interval, alarms)
+    s = int(step)
+    ocn_run, ice_run, ocn_next = alarms.at(s)
+    inputs = components.inputs(s)
+    if inputs:
+        interval.set_inputs(**inputs)
+    interval.atmocn_setup(components.atmosphere(s))
+    if ocn_run:
+        interval.ocn_setup_send()
+        x2o = interval.vector("x2o")
+        _matched("x2o", x2o, components.ocean_start(s, cp.array(x2o, copy=True)))
+    if ice_run:
+        interval.ice_setup_send()
+        x2i = interval.vector("x2i")
+        i2x, received = components.seaice(s, cp.array(x2i, copy=True))
+        _matched("x2i", x2i, received)
+        interval.ice_recv_post(i2x)
+        _matched("i2x", i2x, interval.vector("i2x"))
+    interval.update_fractions()
+    if ocn_next:
+        o2x = components.ocean_finish(s)
+        interval.ocn_recv_post(o2x)
+        _matched("o2x", o2x, interval.vector("o2x"))
+
+
+def _checked(interval, alarms) -> None:
     from .interval_e3sm import CouplerInterval
     if not isinstance(interval, CouplerInterval):
         raise TypeError("interval must be an interval_e3sm.CouplerInterval")
     if not isinstance(alarms, Alarms):
         raise TypeError("alarms must be a run_e3sm.Alarms")
+
+
+def run(clock: CoupledClock, interval, components: Components, *, alarms: Alarms, on_step=None) -> int:
+    """Every coupler step of ``clock`` on ``interval``; returns the steps run.
+    ``on_step(step, interval)``, if given, is called after each."""
+    _checked(interval, alarms)
     steps = 0
     for window in clock.intervals():
-        s = window.index
-        ocn_run, ice_run, ocn_next = alarms.at(s)
-        inputs = components.inputs(s)
-        if inputs:
-            interval.set_inputs(**inputs)
-        interval.atmocn_setup(components.atmosphere(s))
-        if ocn_run:
-            interval.ocn_setup_send()
-            x2o = interval.vector("x2o")
-            _matched("x2o", x2o, components.ocean_start(s, cp.array(x2o, copy=True)))
-        if ice_run:
-            interval.ice_setup_send()
-            x2i = interval.vector("x2i")
-            i2x, received = components.seaice(s, cp.array(x2i, copy=True))
-            _matched("x2i", x2i, received)
-            interval.ice_recv_post(i2x)
-            _matched("i2x", i2x, interval.vector("i2x"))
-        interval.update_fractions()
-        if ocn_next:
-            o2x = components.ocean_finish(s)
-            interval.ocn_recv_post(o2x)
-            _matched("o2x", o2x, interval.vector("o2x"))
+        couple_step(window.index, interval, components, alarms=alarms)
         steps += 1
         if on_step is not None:
-            on_step(s, interval)
+            on_step(window.index, interval)
     return steps

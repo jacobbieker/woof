@@ -95,7 +95,7 @@ def _list(value):
     return [value] if isinstance(value, str) else list(value or ())
 
 
-def build_spec(*, model, cycle, hours=24, ic_source="era5", storm=None,
+def build_spec(*, model, cycle, hours=24, ic_source=None, storm=None,
                nest=None, nest_km=None, area=None, ensemble=None, mix=None,
                diagnose=None, export=None, card=None) -> dict:
     """Build a validated job; serialise with :func:`canonical_json`.
@@ -107,6 +107,10 @@ def build_spec(*, model, cycle, hours=24, ic_source="era5", storm=None,
     model, row = _forecast(model)
     hours = _positive_int(hours, "--hours")
     table = model_table()
+    if ic_source is None:
+        # The AIFS rows start from the IFS analysis they were trained on (user decision 2026-12-14, B9); every other
+        # row keeps the door's ERA5 default.  --ic-source names another.
+        ic_source = "ifs" if row.get("initial_condition_source") == "ifs" else "era5"
     ic_source, _ = _named_row(ic_source, table["runtime"]["initial_condition_sources"], kind="initial-condition source")
     if nest is not None and nest_km is not None:
         raise ValueError("Supply nest or nest_km once")

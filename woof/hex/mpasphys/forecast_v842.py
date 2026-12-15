@@ -462,6 +462,21 @@ def init_dimension_refusal(arguments: Any, config: Any, text: str | None, suite:
 def native_route(arguments: Any, *, default_mode: str = 'exact'):
     """Table-selected explicit suite (_native_route), plus --ocean-mode pwp in the OML slot."""
     config, text = _native_route(arguments, default_mode=default_mode)
+    if config is not None and os.environ.get('WOOF_HEX_OCEAN_MODE') == 'mpas-ocean':
+        # --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): MPAS-Ocean through E3SM's coupler in the
+        # OML1D slot's seat
+        named = [item.partition('=')[0].strip().casefold() for item in (getattr(arguments, 'physics', None) or ())]
+        path = getattr(arguments, 'physics_namelist', None)
+        supplied = parse_fortran_namelist(path.read_text()) if path else {}
+        if 'config_oml1d' in named or any('config_oml1d' in {key.casefold() for key in group}
+                                          for group in supplied.values()):
+            raise ValueError('--ocean-mode mpas-ocean runs in the OML1D slot; drop config_oml1d')
+        from copy import copy
+        with_slot = copy(arguments)
+        with_slot.physics = [*(getattr(arguments, 'physics', None) or ()), 'config_oml1d=true']
+        config, text = _native_route(with_slot, default_mode=default_mode)
+        from ..coupled.hex_atmosphere import configure as configure_mpas_ocean
+        return configure_mpas_ocean(config), text
     if config is not None and os.environ.get('WOOF_HEX_OCEAN_MODE') == 'coupled':
         named = [item.partition('=')[0].strip().casefold() for item in (getattr(arguments, 'physics', None) or ())]
         path = getattr(arguments, 'physics_namelist', None)

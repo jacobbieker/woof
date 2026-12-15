@@ -17,6 +17,7 @@ import json
 import math
 import os
 import pathlib
+import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -25,7 +26,7 @@ import numpy as np
 
 from . import include_dir as find_rust_cuda_inc
 from . import det_scatter_parallel as _det_scatter
-from .det_scatter_parallel import parallel_deterministic_scatter
+from .det_scatter_parallel import DeterministicScatterStream, parallel_deterministic_scatter
 
 FAST_ATOMIC_SCATTER = False
 PARALLEL_SCATTER_CALLS = 0
@@ -200,16 +201,112 @@ def _get_manifest() -> dict[str, Any]:
     return _MANIFEST_CACHE
 
 
-def _get_raw_module(key: str, path: pathlib.Path, precision: str = "f32") -> cp.RawModule:
+def _get_raw_module(key: str, path: pathlib.Path, precision: str = "f32", *, pieced: bool = False) -> cp.RawModule:
     ck = f"{precision}::{key}" if precision != "f32" else key
+    if pieced:
+        ck = f"pieced::{ck}"
     if ck not in _MOD_CACHE:
         opts = COMPILE_OPTIONS_F64 if precision == "f64" else COMPILE_OPTIONS
+        code = path.read_text(encoding="utf-8")
         _MOD_CACHE[ck] = cp.RawModule(
-            code=path.read_text(encoding="utf-8"),
+            code=pieced_source(code) if pieced else code,
             options=opts,
             backend="nvrtc",
         )
     return _MOD_CACHE[ck]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The pieced tape.  A reverse launch whose Wengert tape (threads x node budget) does not fit one allocation runs its
+# threads in pieces: the whole grid is launched once a piece, the threads of the piece record into a tape of the
+# piece's size (thread `base` of the launch is thread 0 of the tape) and every other thread returns before it touches
+# a tape, an input or a gradient.  The launch geometry the kernel body sees (blockIdx, gridDim, the grid-stride
+# element loops) is the unpieced launch's, so each thread computes and records what it records unpieced.  The
+# deterministic scatter takes the pieces in thread order and cuts the unpieced launch's chunks
+# (det_scatter_parallel.DeterministicScatterStream), so the gradients are word for word the unpieced ones.  A launch
+# whose tape fits runs as one piece, on the kernel text as generated.
+# ---------------------------------------------------------------------------------------------------------------------
+
+#: The tape bytes (nodes and adjoints) one piece may hold; None: the backend decides (one piece unless the tape passes
+#: the MLX backend's per-array element limit or the free memory, or a CUDA allocation fails).  Tests set it to force
+#: pieces; WOOF_AD_HEX_TAPE_PIECE_GB sets it from the environment.
+TAPE_PIECE_BYTES: int | None = None
+#: The reverse launches that ran in more than one piece since the module state was last released: name -> the piece
+#: count of its latest pieced launch.
+PIECED_LAUNCHES: dict[str, int] = {}
+#: The largest tape (nodes and adjoints, bytes) held at once since the module state was last released.
+TAPE_PEAK_BYTES = 0
+
+_PIECE_SIG = re.compile(r"(uint32_t\* _ad_peak_nodes)(\s*[,)])")
+_PIECE_TAPE = "    ad::RevTape<ad_scalar_t> _ad_tape(\n        _ad_tape_nodes, _ad_tape_adj, ad::ad_flat_tid(), _ad_tape_max_threads,"
+_PIECE_TAPE_NEW = (
+    "    if (ad::ad_flat_tid() < _ad_tid_base || ad::ad_flat_tid() - _ad_tid_base >= _ad_tape_max_threads) return;\n"
+    "    ad::RevTape<ad_scalar_t> _ad_tape(\n"
+    "        _ad_tape_nodes, _ad_tape_adj, ad::ad_flat_tid() - _ad_tid_base, _ad_tape_max_threads,"
+)
+
+
+def pieced_source(code: str) -> str:
+    """The generated reverse kernels of ``code`` with a piece's base thread: each kernel takes ``size_t _ad_tid_base``
+    after ``_ad_peak_nodes``, its threads outside [base, base + _ad_tape_max_threads) return first, and the tape
+    index is the launch-wide thread index less the base.  Nothing else of the text changes."""
+    n_sig = len(_PIECE_SIG.findall(code))
+    n_tape = code.count(_PIECE_TAPE)
+    if n_sig == 0 or n_sig != n_tape:
+        raise RuntimeError(f"pieced tape: {n_sig} reverse signatures and {n_tape} tape prologues in the generated text")
+    code = _PIECE_SIG.sub(r"\1,\n    size_t _ad_tid_base\2", code)
+    return code.replace(_PIECE_TAPE, _PIECE_TAPE_NEW)
+
+
+def _piece_budget_bytes() -> int | None:
+    if TAPE_PIECE_BYTES is not None:
+        return int(TAPE_PIECE_BYTES)
+    env = os.environ.get("WOOF_AD_HEX_TAPE_PIECE_GB", "").strip()
+    if env:
+        gb = float(env)
+        if not gb > 0:
+            raise ValueError(f"WOOF_AD_HEX_TAPE_PIECE_GB={env!r}: give a positive size in GB")
+        return int(gb * 1024**3)
+    return None
+
+
+def _tape_pool_bytes() -> int:
+    return sum(int(_TAPE_POOL[k].nbytes) for k in ("nodes", "adj") if _TAPE_POOL[k] is not None)
+
+
+def _facade_piece_threads(max_nodes: int, is_fp64: bool) -> int | None:
+    """On the MLX backend: the most threads one piece may hold, by its per-array element limit and the free memory
+    (MLX does not fail an allocation past the card's working set; it pages, which the GPU-resident run must not)."""
+    if not getattr(cp, "__woof_facade__", False):
+        return None
+    from woof.backend.facade._array import MAX_ELEMENTS
+    node_bytes = 24 if is_fp64 else 16
+    adj_bytes = 8 if is_fp64 else 4
+    # the nodes are held in 8-byte words, the adjoints one element a node (_ensure_tape)
+    by_elements = min(MAX_ELEMENTS * 8 // (max_nodes * node_bytes), MAX_ELEMENTS // max_nodes)
+    free = int(cp.cuda.runtime.memGetInfo()[0]) + _tape_pool_bytes()
+    by_memory = int(free * 0.8) // (max_nodes * (node_bytes + adj_bytes))
+    return min(by_elements, by_memory)
+
+
+def tape_piece_threads(n_threads: int, max_nodes: int, block_threads: int, *, is_fp64: bool = False,
+                       cap_threads: int | None = None) -> int:
+    """Threads in each piece of a reverse launch of ``n_threads`` threads at ``max_nodes`` tape nodes a thread: all of
+    them when the tape fits one piece, otherwise a whole number of thread blocks (at least one)."""
+    node_bytes = 24 if is_fp64 else 16
+    adj_bytes = 8 if is_fp64 else 4
+    limit = n_threads
+    budget = _piece_budget_bytes()
+    if budget is not None:
+        limit = min(limit, budget // (max_nodes * (node_bytes + adj_bytes)))
+    facade = _facade_piece_threads(max_nodes, is_fp64)
+    if facade is not None:
+        limit = min(limit, facade)
+    if cap_threads is not None:
+        limit = min(limit, cap_threads)
+    if limit >= n_threads:
+        return n_threads
+    return max(block_threads, (limit // block_threads) * block_threads)
 
 
 def _get_scatter_fn() -> cp.RawKernel:
@@ -261,6 +358,8 @@ def _ensure_tape(n_threads: int, max_nodes: int, *, is_fp64: bool = False):
         _TAPE_POOL["nodes"] = cp.empty(-(-need_nodes_bytes // 8), dtype=cp.uint64)
     if _TAPE_POOL["adj"] is None or _TAPE_POOL["adj"].dtype != adj_dtype or _TAPE_POOL["adj"].size < total_nodes:
         _TAPE_POOL["adj"] = cp.empty(total_nodes, dtype=adj_dtype)
+    global TAPE_PEAK_BYTES
+    TAPE_PEAK_BYTES = max(TAPE_PEAK_BYTES, _tape_pool_bytes())
     if _TAPE_POOL["n_nodes"] is None or _TAPE_POOL["n_nodes"].size < n_threads:
         _TAPE_POOL["n_nodes"] = cp.empty(n_threads, dtype=cp.uint32)
     if _TAPE_POOL["overflow"] is None:
@@ -454,12 +553,27 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
                 return a.astype(cp.float64, copy=False)
             return a
 
-        while True:
-            max_nodes = max_nodes_box[0]
-            nodes_buf, adj_buf, n_nodes_buf, overflow_buf, peak_buf = _ensure_tape(n_threads, max_nodes, is_fp64=is_f64)
-            if use_scatter:
-                n_nodes_buf[:n_threads].fill(0)
+        block_threads = math.prod(block)
+        do_det_scatter = bool(use_scatter and not FAST_ATOMIC_SCATTER)
+        use_atomic_mode = np.int32((2 if do_det_scatter else 1) if use_scatter else 0)
+        # the taped rules of the branch kernels take the forward's float outputs, as their tangents do
+        if name == "fct_vertical_low_order_v841":
+            fwd_vres = fwd_outputs[10].astype(cp.float32, copy=False) if (fwd_outputs and 10 in fwd_outputs) else np.uint64(0)
+            tail_args = [fwd_vres]
+        elif name == "fct_horizontal_low_order_scale_elem_v841":
+            fwd_si = fwd_outputs[12].astype(cp.float32, copy=False) if (fwd_outputs and 12 in fwd_outputs) else np.uint64(0)
+            fwd_so = fwd_outputs[13].astype(cp.float32, copy=False) if (fwd_outputs and 13 in fwd_outputs) else np.uint64(0)
+            tail_args = [fwd_si, fwd_so]
+        elif name == "fct_finish_elem_v841":
+            fwd_out = fwd_outputs[14].astype(cp.float32, copy=False) if (fwd_outputs and 14 in fwd_outputs) else np.uint64(0)
+            tail_args = [fwd_out]
+        else:
+            tail_args = []
+        # threads a piece may hold after an allocation failed (CUDA); None: no failure yet
+        cap_threads: int | None = None
+        pieced_fn = None
 
+        while True:
             call_args = []
             grads: dict[int, cp.ndarray] = {}
             grad_by_arr_id: dict[int, cp.ndarray] = {}
@@ -504,66 +618,111 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
                 else:
                     raise ValueError(f"Unexpected role {role} for {name} arg {i}")
 
-            do_det_scatter = bool(use_scatter and not FAST_ATOMIC_SCATTER)
-            use_atomic_mode = np.int32((2 if do_det_scatter else 1) if use_scatter else 0)
-            call_args.extend([
-                nodes_buf,
-                adj_buf,
-                np.uint64(n_threads),
-                np.uint32(max_nodes),
-                overflow_buf,
-                use_atomic_mode,
-                n_nodes_buf if do_det_scatter else np.uint64(0),
-                peak_buf,
-            ])
-            # the taped rules of the branch kernels take the forward's float outputs, as their tangents do
-            if name == "fct_vertical_low_order_v841":
-                fwd_vres = fwd_outputs[10].astype(cp.float32, copy=False) if (fwd_outputs and 10 in fwd_outputs) else np.uint64(0)
-                call_args.append(fwd_vres)
-            elif name == "fct_horizontal_low_order_scale_elem_v841":
-                fwd_si = fwd_outputs[12].astype(cp.float32, copy=False) if (fwd_outputs and 12 in fwd_outputs) else np.uint64(0)
-                fwd_so = fwd_outputs[13].astype(cp.float32, copy=False) if (fwd_outputs and 13 in fwd_outputs) else np.uint64(0)
-                call_args.extend([fwd_si, fwd_so])
-            elif name == "fct_finish_elem_v841":
-                fwd_out = fwd_outputs[14].astype(cp.float32, copy=False) if (fwd_outputs and 14 in fwd_outputs) else np.uint64(0)
-                call_args.append(fwd_out)
-
-            fn(grid, block, tuple(call_args))
-            check_float64_atomic_code(name, int(overflow_buf[0].item()))
-            if int(overflow_buf[0].item()) != 0:
-                pk_val = int(peak_buf[0].item())
-                if pk_val > max_nodes:
-                    max_nodes_box[0] = pk_val + 8
-                elif max_nodes < 1024:
-                    max_nodes_box[0] = max(max_nodes + 64, int(math.ceil(max_nodes * 1.5)))
-                else:
-                    max_nodes_box[0] = max(max_nodes + 128, int(math.ceil(max_nodes * 1.25)))
-                if max_nodes_box[0] > 262144:
-                    raise RuntimeError(f"AD tape overflow for {name} even at max_nodes={max_nodes}")
-                del nodes_buf, adj_buf, n_nodes_buf, overflow_buf, peak_buf, call_args, grads, grad_by_arr_id
-                clear_tape_pool()
-                continue
-
+            ptrs_dev = None
             if do_det_scatter and grad_by_arr_id:
-                global PARALLEL_SCATTER_CALLS
                 n_arr = max(grad_by_arr_id.keys()) + 1
                 ptrs = np.zeros(n_arr, dtype=np.uint64)
                 for aid, garr in grad_by_arr_id.items():
                     ptrs[aid] = np.uint64(garr.data.ptr)
                 ptrs_dev = cp.asarray(ptrs)
-                parallel_deterministic_scatter(
+
+            stream = None  # the deterministic scatter of a pieced launch
+            n_pieces = 0
+            base = 0
+            last_nodes_bytes = 0
+            restart = False
+            while base < n_threads:
+                max_nodes = max_nodes_box[0]
+                piece = tape_piece_threads(n_threads, max_nodes, block_threads, is_fp64=is_f64,
+                                           cap_threads=cap_threads)
+                # a launch is pieced from its first piece on; one that fits runs the kernel text as generated
+                pieced = base > 0 or piece < n_threads
+                try:
+                    nodes_buf, adj_buf, n_nodes_buf, overflow_buf, peak_buf = _ensure_tape(piece, max_nodes,
+                                                                                          is_fp64=is_f64)
+                except MemoryError:
+                    # CUDA could not hold this piece's tape: halve it (a launch that fits keeps one piece)
+                    clear_tape_pool()
+                    if piece <= block_threads:
+                        raise
+                    cap_threads = max(block_threads, (piece // 2 // block_threads) * block_threads)
+                    continue
+                n_here = min(piece, n_threads - base)
+                if use_scatter:
+                    n_nodes_buf[:n_here].fill(0)
+                launch_args = list(call_args)
+                launch_args.extend([
                     nodes_buf,
                     adj_buf,
-                    n_nodes_buf,
-                    max_nodes,
-                    n_threads,
-                    ptrs_dev,
-                    n_arr,
-                    is_fp64=is_f64,
-                )
+                    np.uint64(n_here),
+                    np.uint32(max_nodes),
+                    overflow_buf,
+                    use_atomic_mode,
+                    n_nodes_buf if do_det_scatter else np.uint64(0),
+                    peak_buf,
+                ])
+                if pieced:
+                    launch_args.append(np.uint64(base))
+                launch_args.extend(tail_args)
+                if pieced and pieced_fn is None:
+                    pieced_fn = _get_raw_module(f"{stem}_ad", GEN_DIR / f"{stem}_ad.cu", precision=precision,
+                                                pieced=True).get_function(kmeta["ad_name"])
+                kernel_fn = pieced_fn if pieced else fn
+                kernel_fn(grid, block, tuple(launch_args))
+                del launch_args
+                check_float64_atomic_code(name, int(overflow_buf[0].item()))
+                if int(overflow_buf[0].item()) != 0:
+                    pk_val = int(peak_buf[0].item())
+                    if pk_val > max_nodes:
+                        max_nodes_box[0] = pk_val + 8
+                    elif max_nodes < 1024:
+                        max_nodes_box[0] = max(max_nodes + 64, int(math.ceil(max_nodes * 1.5)))
+                    else:
+                        max_nodes_box[0] = max(max_nodes + 128, int(math.ceil(max_nodes * 1.25)))
+                    if max_nodes_box[0] > 262144:
+                        raise RuntimeError(f"AD tape overflow for {name} even at max_nodes={max_nodes}")
+                    del nodes_buf, adj_buf, n_nodes_buf, overflow_buf, peak_buf
+                    clear_tape_pool()
+                    if do_det_scatter:
+                        # the reverse sweep left the gradients alone (local_only): run this piece again
+                        continue
+                    # the threads that finished before the overflow added into the gradients: start again
+                    restart = True
+                    break
+
+                if ptrs_dev is not None:
+                    if not pieced:
+                        parallel_deterministic_scatter(
+                            nodes_buf,
+                            adj_buf,
+                            n_nodes_buf,
+                            max_nodes,
+                            n_threads,
+                            ptrs_dev,
+                            n_arr,
+                            is_fp64=is_f64,
+                        )
+                    else:
+                        if stream is None:
+                            stream = DeterministicScatterStream(ptrs_dev, n_arr, is_fp64=is_f64)
+                        stream.add_piece(nodes_buf, adj_buf, n_nodes_buf, max_nodes, n_here)
+                n_pieces += 1
+                base += n_here
+                last_nodes_bytes = nodes_buf.nbytes
+                del nodes_buf, adj_buf, n_nodes_buf, overflow_buf, peak_buf
+
+            if restart:
+                del call_args, grads, grad_by_arr_id
+                continue
+            if stream is not None:
+                stream.finish()
+            if ptrs_dev is not None:
+                global PARALLEL_SCATTER_CALLS
                 PARALLEL_SCATTER_CALLS += 1
-            if nodes_buf.nbytes > 256 * 1024**2:
-                del nodes_buf, adj_buf, n_nodes_buf, overflow_buf, peak_buf, call_args
+            if n_pieces > 1:
+                PIECED_LAUNCHES[name] = n_pieces
+            if last_nodes_bytes > 256 * 1024**2:
+                del call_args
                 clear_tape_pool()
 
             # Identity pass-through on untouched boundary slices for partial-write inout
@@ -1115,12 +1274,14 @@ def release_module_state() -> None:
 
     The forward forecast never launches a kernel from these modules; this keeps the adjoint's NVRTC modules and its
     tape scratch from outliving the adjoint object."""
-    global _SCATTER_FN, _SPECIAL_MOD, _MANIFEST_CACHE, PARALLEL_SCATTER_CALLS
+    global _SCATTER_FN, _SPECIAL_MOD, _MANIFEST_CACHE, PARALLEL_SCATTER_CALLS, TAPE_PEAK_BYTES
     _MOD_CACHE.clear()
     _SCATTER_FN = None
     _SPECIAL_MOD = None
     _MANIFEST_CACHE = None
     PARALLEL_SCATTER_CALLS = 0
+    PIECED_LAUNCHES.clear()
+    TAPE_PEAK_BYTES = 0
     for k in list(_TAPE_POOL):
         _TAPE_POOL[k] = None
     _det_scatter.release_module_state()
