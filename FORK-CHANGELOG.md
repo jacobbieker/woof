@@ -13,7 +13,8 @@ releases and is kept as upstream wrote it.
   run --area ... --composite-radar` takes the new `4dvar_area_radar_ifs_2026-12-15.yaml` recipe (or its spherical
   twin; new lock rows), whose `observations.composite_dbz` term assimilates it in stage 2 through the engine's TEMPO
   reflectivity and adjoint (column maximum for OPERA, maximum below 3 km for the Nordic and UK composites; Huber
-  5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area.
+  5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area. The weight is
+  untuned (at 1.0 it dominates stage 2 and worsens the conventional fit), so the term stays opt-in.
 - WOOF-RDA anywhere A6, background by date (opt-in; no default numeric result changes). `woof rda run --background
   auto` (4dvar engine, with `--area` or a fork recipe) picks the first source row valid on the run's dates among
   the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-02-28 12Z, 00/12Z), `gfs`
