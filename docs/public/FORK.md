@@ -2522,16 +2522,21 @@ and ported to the device.
   shortwave split into E3SM's four bands with CORE/datm's fixed fractions
   (0.28, 0.31, 0.24, 0.17). Its melt heat, melt water and salt go to the
   ocean through E3SM's merge, weighted by the coupler's ice fraction. The
-  atmosphere imports the ice fraction into `xice` and keeps its own
-  fluxes over the ice. Over the ice, the fluxes sent to the ocean are the
+  atmosphere imports the ice fraction into `xice`, and its Noah sea ice
+  takes the ice's thickness, snow depth and albedo on the coupled cells
+  (MPAS's own `seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`,
+  `seaice_albedo_opt = 2` there; the albedo is the ice's four bands
+  weighted by the same shortwave split, MPAS's 0.65 where the ice's
+  albedos are zero at night). It keeps its own fluxes over the ice.
+  Over the ice, the fluxes sent to the ocean are the
   open-water ones. Every window's books recompute the merge from what the
   atmosphere and the ice sent, word for word. They also check that
   salt closes against the ice's `Fioi_salt`. Restarts carry the ice word
   for word. The ice's delta-Eddington shortwave needs
   `WOOF_GLIBC239_LIBM64=1`. Without the flag the run is refused by name.
   Without the option nothing changes: the no-ice path keeps its pinned words.
-- Limits: the atmosphere does not yet import the ice's thickness, snow,
-  albedo or surface temperature, so its own ice fluxes are used (B, next).
+- Limits: the atmosphere does not yet import the ice's surface
+  temperature or fluxes, so its own ice fluxes are used (B, next).
   Frazil is refused. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without

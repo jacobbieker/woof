@@ -1861,7 +1861,9 @@ WPS geography and preparation command.
     runs under E3SM's cap on the ocean's mesh, coupled each window. It starts from the atmosphere's `xice`,
     with `icedepth` where the atmosphere has one, else 1 m (north) / 0.5 m (south), and `snowh` over the
     ice. The configuration is BL99 thermodynamics with no melt ponds. The atmosphere imports the ice
-    fraction into `xice` and keeps its own fluxes over the ice. The coupled ocean init must keep the iced
+    fraction into `xice`; its Noah sea ice takes the ice's thickness, snow depth and broadband albedo on the
+    coupled cells (`seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`, `seaice_albedo_opt = 2` there) and
+    keeps its own fluxes over the ice. The coupled ocean init must keep the iced
     water (`global_init_v842 --keep-sea-ice`). The sea ice's delta-Eddington shortwave needs
     `WOOF_GLIBC239_LIBM64=1`; without it the run is refused by name. The default `none` refuses an iced
     start, as before.
