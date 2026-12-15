@@ -200,7 +200,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   would (H is a whole number of windows; refused with `--ctrl-dir`,
   `--bg-beg`, `--bg-end`, `--restart-from` or an upstream background;
   the cycle receipt records `spinup_hours` and `spinup`).
-  SPINUP_SCORES Separately, `observations.column_levels: pressure` puts
+  On the 9 Feb 2026 Northern Cape case (IFS, no DA) a
+  12 h spin-up scored FSS235 0.133 against the cold start's 0.049 (6 h:
+  0.055). Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host

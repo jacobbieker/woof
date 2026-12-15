@@ -15,7 +15,7 @@ releases and is kept as upstream wrote it.
   background from it by the `--ctrl-dir` path. Refused with `--ctrl-dir`, `--bg-beg`, `--bg-end`,
   `--restart-from`, an upstream background, or H not a whole number of windows. The cycle receipt records
   `spinup_hours`, `spinup` (init, its xtime, start, hours, control run wall time) and
-  `stage_wall_times_s.spinup_forecast_s`. SPINUP_SCORES
+  `stage_wall_times_s.spinup_forecast_s`. On the 9 Feb 2026 Northern Cape case (IFS, no DA, scored 12-18Z against MTG) a 12 h spin-up scored FSS (FCI BT <= 235 K, 31 km) 0.133 vs 0.049 for the 12Z cold start, and lightning FSS 0.416 vs 0.229; 6 h gave 0.055/0.240. A multi-case test decides whether it becomes the default.
 - MPAS-Ocean: DEFAULT OUTPUT CHANGE, limited to RKIND 8 land-level sentinels. `woof hex ocean run` at RKIND 8 now
   writes the vertical mixing's below-the-bottom tracer sentinel (`tracers(:,N+1:nVertLevels,iCell) = -1e34`, a
   default-real literal) as binary64 -1e34, as MPAS's double build does (it promotes the default real,
