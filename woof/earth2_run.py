@@ -398,6 +398,49 @@ def producer_attributes(mapping):
     return attributes
 
 
+def relocate_sealed(saved, root):
+    """Read a sealed fetch from the directory it was copied to.
+
+    A receipt records absolute paths on the host that wrote it (a CUDA card, for
+    an analysis row no other host can run). When a recorded payload is absent here
+    but the same relative path exists under root, the copy is used; the caller
+    still verifies every byte against the recorded SHA-256. Paths that exist as
+    recorded, or lie outside the recorded directory, are left as they are.
+    Returns (receipt, recorded directory or None when nothing moved).
+    """
+    import copy
+    output = saved.get("runner", {}).get("output")
+    if not output:
+        return saved, None
+    recorded, root = Path(output).parent, Path(root)
+    moved = []
+
+    def move(value):
+        path = Path(value)
+        if path.exists():
+            return value
+        try:
+            local = root / path.relative_to(recorded)
+        except ValueError:
+            return value
+        if not local.exists():
+            return value
+        moved.append(value)
+        return str(local)
+
+    saved = copy.deepcopy(saved)
+    for item in saved["runner"].get("files", []):
+        item["path"] = move(item["path"])
+    saved["forecast"] = [move(value) for value in saved.get("forecast", [])]
+    for holder in (saved, saved.get("donor", {})):
+        if holder.get("analysis"):
+            holder["analysis"] = move(holder["analysis"])
+    donor = saved.get("donor", {})
+    if "supplements" in donor:
+        donor["supplements"] = {role: move(value) for role, value in donor["supplements"].items()}
+    return saved, (str(recorded) if moved else None)
+
+
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                     ic_source, members, forecast_start_hour):
     """Verify recorded bytes, then publish handoffs without a model runtime.
@@ -413,7 +456,7 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
     if not path.is_file():
         return None
     started = time.perf_counter()
-    saved = json.loads(path.read_text())
+    saved, relocated_from = relocate_sealed(json.loads(path.read_text()), root)
     def utc(value):
         value = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None
@@ -486,6 +529,8 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                           "verified_files": len(files), "verified_donor": analysis,
                           "seconds": time.perf_counter()-started,
                           "parallelism": "up to four hash threads; serial HDF5 metadata"})
+    if relocated_from is not None:
+        receipt["reuse"]["relocated_from"] = relocated_from
     out.mkdir(parents=True, exist_ok=True)
     if not same_root:
         (out / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n")

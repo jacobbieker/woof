@@ -1601,7 +1601,10 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     reused = False
     cached = out_dir / "earth2-run.json"
     if cached.is_file():
-        prior = json.loads(cached.read_text())
+        # A generation copied from the CUDA host that ran it (an analysis row runs on CUDA only)
+        # is read from here; its bytes are still verified against the recorded hashes below.
+        from woof.earth2_run import relocate_sealed
+        prior, _ = relocate_sealed(json.loads(cached.read_text()), out_dir)
         expected_members = [0 if member is None else member]
         model = prior.get("model_row", {})
         if (prior.get("model") != declaration["model"]
@@ -1610,6 +1613,7 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
                 or prior.get("members") != expected_members
                 or prior.get("initial_condition_source") != declaration["ic_source"]
                 or prior.get("forecast_start_hour") != 0
+                or prior.get("area") is not None
                 or model.get("channels") != declaration["channels"]
                 or model.get("profile") != declaration["profile"]
                 or model.get("weights", {}).get("revision") != declaration["weights_revision"]
