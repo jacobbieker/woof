@@ -59,6 +59,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
   - [More data sources](#more-data-sources)
@@ -2785,6 +2786,21 @@ barriers, so a multi-card run gives up some card refill. Rosters of
 distinct sources or named arms are refused. `ensemble-run.json` records
 N_max, N_used, the rule and every check
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md)).
+
+### Calibrated ensemble products (opt-in)
+
+An `[ensemble.calibration]` table writes calibrated companions beside the
+raw ensemble products, so a run can use fewer members and correct the
+products statistically. T2, dewpoint and 10 m wind get NGR/EMOS,
+N(a + b·mean, c + d·spread²), truncated at zero for wind. The parameters
+come from the config or a CRPS fit (`python -m woof.ensemble.calibration
+fit`); without either, the default is a finite-ensemble inflation
+d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
+computed from the paintball member bits. The raw products stay
+byte-identical, and `ensemble-run.json` records the method and parameters.
+`python -m woof.ensemble.calibration apply` also runs it on any finished
+product tree, including hex trees
+([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
 
 ### Neural-network column physics (opt-in, inference only; in progress)
 
