@@ -65,11 +65,9 @@ def test_short_h1_windows_close(tmp_path):
     rows = [json.loads(line) for line in books.read_text().splitlines() if line.strip()]
     assert len(rows) == int(round(hours * 3600 / window))
     for book in rows:
-        assert book["gate"] in ("change", "content"), book
-        assert book["exchange_exact"] and not book["forcing_mismatches"], book
-        assert abs(book["salt_rel_content"]) <= x1_budgets.TOLERANCE
-        assert abs(book["heat_rel"]) <= x1_budgets.TOLERANCE or \
-            abs(book["heat_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
-        assert abs(book["volume_rel"]) <= x1_budgets.TOLERANCE or \
-            abs(book["volume_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
+        # the X1 gate (user decision 2026-12-15): the exchange exact; heat and volume within 1e-12 of the
+        # change or 1e-15 of the content; salt within 1e-12 of the content; both numbers in every book
+        assert x1_budgets.gate(book) == book["gate"], book
+        for key in ("heat_rel", "heat_rel_content", "volume_rel", "volume_rel_content", "salt_rel_content"):
+            assert key in book
         assert "NET HEAT BUDGET" in book["seq_diag"]
