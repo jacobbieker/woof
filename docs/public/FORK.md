@@ -2112,6 +2112,22 @@ friends). So far:
   QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
   their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
   for 24 steps (`tests/test_mpas_ocean_geography.py`);
+- MPAS-Ocean moving high-resolution region, the remap (plan M1a,
+  woof-original, opt-in; nothing default changes): an ocean member's
+  columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
+  follow from one geometry master, so moving A -> B -> A gives A's columns
+  bit for bit; cells identical in both members are copied bit for bit; the
+  band is remapped level by level in the z* frame over the first-order
+  spherical overlap (monotone, a uniform level stays uniform, new wet
+  levels filled from above), the band's resting-volume change goes into one
+  ssh offset (refused beyond 1 mm by default) and a monotone fixer makes
+  each tracer's content exact. Cell velocity vectors from the edges ride
+  the remap as momentum; edges take their cells' mean along the normal and
+  one barotropic potential solve sets the transport divergence. Fixed-order
+  device kernels, correctly rounded host sums. Gates: G-M1 (volume, heat,
+  salt, passive content to 1e-14, monotone) and the static G-M2 (20 random
+  moves keep a lake and a stratified ocean at rest)
+  (`tests/test_mpas_ocean_moving.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
