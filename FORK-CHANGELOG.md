@@ -14,7 +14,12 @@ releases and is kept as upstream wrote it.
   when the directory has no MTG LI file (MTG LI still wins where both exist); upstream's CONUS recipes read it
   as before. No GLM in view is refused by name (MTG LI, polar, or FY-4 LMI with no store over east Asia), and
   `woof rda coverage` names `build-glm` for GLM areas (GLM's 66.9 degree field-of-view limit) and lists FY-4
-  LMI as seen but without a store. Runs without a GLM file are unchanged.
+  LMI as seen but without a store. GLM's point stores are an exception, for GLM only, to the rule that GOES
+  data comes from `bkr/geo/virtualized/` (it has no GLM product). DEFAULT CHANGES: (1) `woof rda coverage`
+  judges GLM by its 66.9 degree view-zenith limit (GLM's field of view) instead of the imagers' 65 degree
+  limb, so GLM rows at 65-66.9 degrees now read seen; (2) the any-area recipes (`mtg_li_lightning: true`) now read a
+  `goes*_glm_*.npz` in `--aux-obs-dir` when there is no MTG LI file (before, it was ignored). Runs without a
+  GLM file are unchanged.
 - WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
   (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
   init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`

@@ -204,7 +204,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   `woof rda build-glm --area ...` writes GLM's flash extent density
   (`goes<N>_glm_fed_<t0>.npz`, the GLM term's file) from GOES-East or
   GOES-West GLM L2 LCFA flashes in `bkr/geo` (`goes<N>_l2_points`,
-  groups `glm_lcfa*`; good-quality flashes, each lighting a disc of its
+  groups `glm_lcfa*`; an exception for GLM only, since `virtualized/` has
+  no GLM product: every other GOES product comes only from
+  `bkr/geo/virtualized/`; good-quality flashes, each lighting a disc of its
   `flash_area`), the GLM nearest nadir first (limit: GLM's 8 degree
   field of view, 66.9 degrees of zenith). The term reads it when there is
   no MTG LI file; upstream's CONUS recipes read it directly. Areas no

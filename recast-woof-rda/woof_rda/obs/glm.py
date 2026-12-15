@@ -5,7 +5,9 @@ term's ``bin_start_epoch``, ``fed_5min_10km``, ``lat_centers``, ``lon_centers``,
 :func:`woof_rda.obs.mtg.build_li`) from the GLM L2 LCFA flashes of GOES-East or GOES-West.  The flashes are read
 from the Source Cooperative ``bkr/geo`` point store of each satellite (``goes<N>_l2_points``, groups
 ``glm_lcfa*``, materialised from NOAA Open Data; anonymous, read-only, a local mirror through
-``$WOOF_GEO_ROOT``).  Only good-quality flashes (``flash_quality_flag`` 0) count.  A flash lights every 10 km
+``$WOOF_GEO_ROOT``).  These point stores sit outside ``bkr/geo/virtualized/``: the user allowed them for GLM
+only (2026-12-15), because ``virtualized/`` has no GLM product; every other GOES product still comes only from
+``virtualized/``.  Only good-quality flashes (``flash_quality_flag`` 0) count.  A flash lights every 10 km
 cell within the radius of a disc of its ``flash_area`` (and always its centroid's cell), once per 5-minute bin:
 the MTG LI builder's flash extent density, with GLM's area in place of LI's footprint.
 
