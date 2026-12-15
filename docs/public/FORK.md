@@ -1832,7 +1832,8 @@ friends). So far:
   surface and interior restoring), at 10 steps on every backend, 100 on
   CUDA, and their long runs (soma 10 days, ziso 12 hours) to the last
   record. The plan sets no physics target for these two; started from
-  rest, the wind does positive work on the surface flow (SOMA_WIND_WORK)
+  rest, the wind does positive work on the surface flow (a mean 7.4 GW over
+  soma's 10 days, 6.6 GW over ziso's 12 hours)
   and the surface kinetic energy grows, both at v8.4.2's own values. Their
   records are held as SHA-256 digests of their words, field by field and
   level by level (68 and 19 MB of records do not compress). At RKIND 8 the
