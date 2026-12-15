@@ -199,11 +199,14 @@ def require_inference_vram(model_id, row):
     return measured
 
 
-def earth2_python() -> str:
+def earth2_python(extras=()) -> str:
     """Require the table's version, before any model or donor download."""
     # WOOF_EARTH2_PYTHON, then the managed environment `woof setup --with-earth2` builds, then
-    # this interpreter (woof.earth2_env). Model extras that need source builds are not built here.
+    # this interpreter (woof.earth2_env). Model extras that need source builds are not built here,
+    # except a named analysis row's (HealDA v2), which the managed environment adds on first use.
     from woof import earth2_env
+    if extras:
+        return earth2_env.earth2_python("earth2 analysis", extras, exact=True, provision=True)
     runtime = model_table()["runtime"]
     found, notes = earth2_env.find_python(exact=True)
     if found:
@@ -538,7 +541,12 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     runtime = table["runtime"]
     ic_source = ic_source or row.get("initial_condition_source", "era5")
     step = int(row["step_hours"])
-    if hours <= 0 or hours % step or forecast_start_hour < 0 or forecast_start_hour % step:
+    if row.get("kind") == "assimilation":
+        # An analysis has one valid time, the cycle: no forecast leads.
+        if hours != 0 or forecast_start_hour != 0:
+            raise ValueError(f"{model_id} is an analysis (data assimilation) row: it gives the state at "
+                             "the cycle only; ask for --hours 0 and take boundaries from another source")
+    elif hours <= 0 or hours % step or forecast_start_hour < 0 or forecast_start_hour % step:
         raise ValueError(f"hours and forecast_start_hour must follow the row's {step} h clock")
     if cadence is not None and int(cadence) != step:
         raise ValueError(f"this model produces every {step} h; cadence={cadence} would misstate its output")
@@ -572,7 +580,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         raise ValueError(f"{NO_LOCAL_GPU_ENV} is set; Earth2 generation cannot open the local GPU. "
                          "Run generation in an admitted GPU environment with this switch unset")
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
-    python = earth2_python()
+    python = (earth2_python((row["earth2studio_extra"],)) if row.get("kind") == "assimilation"
+              else earth2_python())
     out.mkdir(parents=True, exist_ok=True)
     forecast = out / f"earth2-{model_id}-{cycle:%Y%m%dT%H}.nc"
     existing = list(out.glob(forecast.stem + "-m*-f*.nc"))
@@ -598,6 +607,9 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "output_grid": row.get("output_grid"),
                "ic_kwargs": dict(ic.get("kwargs", {}), **row.get("ic_kwargs", {})),
                "runtime_env": row.get("runtime_env", {})}
+    if row.get("kind") == "assimilation":
+        request.update(kind="assimilation", observations=row["observations"],
+                       runtime_distributions=row.get("runtime_distributions", []))
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy

@@ -62,6 +62,7 @@ specifics here.
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
   - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
+  - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -3111,6 +3112,21 @@ Member noise follows the 1.x random-number stream, so forecasts differ
 from 0.19 runs by about the member spread. Batched FCN3 members share
 their noise evolution after the first step, as they did under 0.19
 ([docs/public/EARTH2.md](EARTH2.md)).
+
+### HealDA v2 observation-only analysis (opt-in source)
+
+`earth2-healda-v2` runs NVIDIA's HealDA v2 in the managed Earth2Studio
+1.0 environment. It builds a global 0.25° analysis at the cycle from NNJA
+observations in the window from 45 h before to 3 h after the cycle:
+conventional, GPS-RO, satellite winds and microwave/infrared radiances.
+It uses no background forecast. The row is an analysis only. It takes
+`--hours 0`, refuses any forecast lead, and writes one lead-0 frame in
+the `earth2-pl13-q-netcdf-v1` layout the other Earth-2 rows use, so WRF
+and hex read it as an initial state. The lateral boundaries come from
+another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
+memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
+changes: the analysis is used only when the source is named
+([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
 
 ## Data sources, products and tooling
 
