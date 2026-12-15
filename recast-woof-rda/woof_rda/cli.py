@@ -241,7 +241,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--composite-radar", action="store_true",
                     help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
                          "assimilates a 2-D radar composite (composite_dbz_*.npz from woof rda build-composite: "
-                         "OPERA, Nordic, UK), 4dvar_area[_spherical]_radar_ifs_2026-12-15")
+                         "OPERA, Nordic, UK), 4dvar_area[_spherical]_radar_ifs_2026-12-15 (with --radio-occultation too: "
+                         "4dvar_area[_spherical]_ro_radar_ifs_2026-12-15)")
     ap.add_argument("--column-levels", type=str, default=None, metavar="MODE",
                     help="4dvar engine, not on upstream's recipes: observations.column_levels for this run (woof_rda.levels): "
                          "pressure (the any-area recipes' own) or pressure_agl, the water-vapour and lightning "
