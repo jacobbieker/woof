@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Opt-in `WOOF_METAL_CUDA_LIBM=1` (source checkout only; NVIDIA-derived, NOTICE): woof.ad's derivative units on
+  Metal compute binary64 `exp`, `log`, `pow`, `tanh`, `expm1`, `atan` and `log10` as CUDA does, so the regional adjoint's
+  generated YSU, Noah and surface-layer tangent-linear and adjoint units give an RTX A6000's words. The functions are
+  generated (`tools/cuda_libm64/generate.py`) from the PTX NVRTC 13.4 emits for them, one C statement per
+  instruction, with the GPU's reciprocal seed (`rcp.approx.ftz.f64`) from a table the A6000 measured and the GPU's
+  default NaN for invalid operations. On the A6000 the generated functions match CUDA's on every one of about 3.3G
+  operands checked (not compared: `pow` of two NaNs, whose payload CUDA picks by how the calling kernel is
+  compiled). A Metal replay of CUDA-recorded YSU, Noah and surface-layer steps gives CUDA's
+  words in every array. Such a unit's binary64 is then soft-float in either numerics mode. Refused together with
+  `WOOF_MAC_NATIVE_LIBM=1`; adjoint-test and run receipts carry a `metal_cuda_libm` block; the translation cache
+  keys on the transcription's text. Off by default and in no wheel: default words do not move.
 - Fire suppression, part 1 (opt-in `fire_suppression = "plan.toml"`): control lines (hand line, dozer, road, fuel
   break) as subgrid spread barriers on the SFIRE fire grid. They breach per node by Wilson (1988) breach
   probability or by the Andrews & Rothermel (1982) intensity limits. Fuel treatments reassign the fuel category;

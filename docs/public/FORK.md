@@ -3187,6 +3187,18 @@ carry none of the following. Each is off until selected:
   smaller.
 - **NVIDIA-derived `powf`**: CUDA's transcription for Metal strict numerics.
   The default is WOOF's own correctly rounded `powf`.
+- **NVIDIA-derived binary64 libm for adjoint units on Metal**
+  (`WOOF_METAL_CUDA_LIBM=1`, source checkout only): woof.ad's derivative
+  units (the regional adjoint's YSU, Noah and surface-layer tangent-linear
+  and adjoint units, and kin) compute binary64 `exp`, `log`, `pow`, `tanh`,
+  `expm1`, `atan` and `log10` with a transcription of CUDA's libdevice
+  (`tools/cuda_libm64/`), generated from NVRTC's PTX, and with the
+  reciprocal seeds an RTX A6000 measured. Their binary64 is then
+  soft-float in either numerics mode, and their words are the A6000's: a
+  Metal replay of CUDA-recorded YSU, Noah and surface-layer tangent-linear
+  and adjoint steps gives CUDA's words in every array (the default gives
+  libm-level differences; docs/adjoint.md, "On Metal"). Refused together
+  with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
   (`WOOF_ENABLE_NEMO=1`) and **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`),
   under `optional/`.

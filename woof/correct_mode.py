@@ -1089,8 +1089,9 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
     arithmetic it ran rather than leaving it to the defaults of the build
     that reads it later (and a strict run says exact was forced)."""
 
-    from woof.core import mac_native_libm
+    from woof.core import mac_native_libm, metal_cuda_libm
     native = mac_native_libm.receipt()
+    cuda_libm = metal_cuda_libm.receipt()
     return {
         "schema": "gpuwm-correct-mode-run-v2",
         "default": PHYSICS_MODE_DEFAULT,
@@ -1099,6 +1100,8 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
                     for grid_id, cfg in sorted(configs.items())},
         # WOOF_MAC_NATIVE_LIBM=1 only: "not exact: native macOS libm"
         **({"mac_native_libm": native} if native is not None else {}),
+        # WOOF_METAL_CUDA_LIBM=1 only: CUDA's binary64 libm words in woof.ad's units on Metal
+        **({"metal_cuda_libm": cuda_libm} if cuda_libm is not None else {}),
     }
 
 
