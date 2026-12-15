@@ -2454,7 +2454,22 @@ and ported to the device.
 - **Restarts.** A restart within a window continues word for word,
   including E3SM's budget tables (fixed in X3-c: a restore before the
   run's first step used to leave those tables empty).
-- Limits: no sea ice yet (iced cells stay the atmosphere's; X3).
+- **Sea ice start (X3-a, step 1).** `global_init_v842 --keep-sea-ice`
+  keeps the iced water in the ocean. MPAS-Seaice v8.4.2 then starts on
+  the ocean's own mesh (`woof.hex.coupled.seaice_start`). The steps are
+  `seaice_init_mesh` (ported), v8.4.2's column init, and WOOF's named
+  initial condition:
+  - area from the atmosphere's `xice`;
+  - thickness from `icedepth`, else 1 m north and 0.5 m south; the
+    thickness source is pluggable;
+  - snow from `snowh`;
+  - one thickness category per cell, with v8.4.2's own temperature and
+    salinity profiles.
+
+  The sea ice runs BL99 thermodynamics without melt ponds, because the
+  mushy layer and the ponds are not ported. It is not yet coupled to the
+  run.
+- Limits: no coupled sea ice yet (iced cells stay the atmosphere's; X3).
   Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
