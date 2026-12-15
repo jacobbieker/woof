@@ -33,6 +33,7 @@ LICENCE_SENTENCES = {
     "nemo": "The Licensee can include the Modified or unmodified Software in a code",
     "wrfchem_pnnl": "The MOSAIC source code is intended for research and educational",
     "gsi_lightning": "This version of the GNU Lesser General Public License incorporates the",
+    "bump": "Integrated Contribution: means any or all modifications, corrections,",
 }
 MARKER = "WOOF-OPTIN:"
 

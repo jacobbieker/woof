@@ -2955,8 +2955,14 @@ barycentric interpolation, GeoVaLs, an IODA reader and UFO's VertInterp,
 GnssroRefNCEP, SfcCorrected and Identity operators, whose H(x) is
 MPAS-JEDI's word for word on Linux. WRFDA's own innovation/QC and
 operators also run on hex columns (`wrfda_columns`; a hex column copied
-from a WRF column gives the WRF route's words). There is no hex 3D-Var
-command yet.
+from a WRF column gives the WRF route's words). `woof hex var` runs hex
+3D-Var from a YAML file with OOPS's DRPCG. B is WOOF-RDA's GPU covariance,
+or SABER's BUMP NICAS, StdDev and vertical balance read from BUMP's files.
+The BUMP readers are an opt-in (`WOOF_ENABLE_BUMP=1`), because BUMP's
+sources are CeCILL-C. The door writes the analysis, each loop's increment
+and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
+(conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
+and the analysis to 2e-15.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
@@ -3643,8 +3649,9 @@ carry none of the following. Each is off until selected:
   libm-level differences; docs/adjoint.md, "On Metal"). Refused together
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
-  (`WOOF_ENABLE_NEMO=1`) and **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`),
-  under `optional/`.
+  (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
+  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
+  `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

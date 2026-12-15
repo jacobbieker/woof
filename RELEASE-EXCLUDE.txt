@@ -571,6 +571,8 @@ optional/nemo/**
 optional/wrfchem_pnnl/**
 # GSI's gsdcloud lightning proxy, LGPL-3.0 (opt-in only, like every LGPL port).
 optional/gsi_lightning/**
+# SABER's BUMP NICAS and vertical-balance readers, CeCILL-C (opt-in only).
+optional/bump/**
 
 # Private observation workflow instrumentation has no public runtime caller.
 
