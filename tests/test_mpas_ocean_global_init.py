@@ -455,7 +455,7 @@ IAN_NAMELIST = """
     config_mom_del4 = 1.0e14
     config_mom_del4_div_factor = 1.0
 /
-&GM_eddy_parameterization
+&mesoscale_eddy_parameterization
     config_use_standardGM = .false.
 /
 &cvmix
@@ -551,16 +551,23 @@ def test_ian_init_physics(ian_init):
     assert report["cells"] == n
 
 
+def _r8_sphere():
+    # an r8 run on the sphere needs glibc's double sin/cos/asin (mpas_initialize_deriv_two): LGPL, opt-in
+    if os.environ.get("WOOF_GLIBC239_LIBM64") != "1":
+        pytest.skip("an r8 MPAS-Ocean run on the sphere needs WOOF_GLIBC239_LIBM64=1 (LGPL, opt-in)")
+
+
 @pytest.mark.slow
 def test_ian_init_runs_ten_steps(ian_init, tmp_path):
     from woof.hex.mpas_ocean import run_v842
     from woof.hex.mpas_ocean import stream_io_v842 as sio
+    _r8_sphere()
     path, _ = ian_init
     namelist = tmp_path / "namelist.ocean"
     namelist.write_text(IAN_NAMELIST, encoding="utf-8")
     run_v842.run(namelist=namelist, input=path, out=tmp_path / "out", n_steps=10)
     got = sio.read_output(tmp_path / "out" / "output.nc")
-    assert got["layerThickness"].shape[0] == 10
+    assert got["layerThickness"].shape[0] == 11          # the start and 10 steps
     for name in ("layerThickness", "normalVelocity", "temperature", "salinity", "ssh"):
         assert np.isfinite(got[name]).all(), name
     assert np.abs(got["normalVelocity"][-1]).max() < 3.0
@@ -575,7 +582,9 @@ def test_ian_init_takes_the_hybrid_ocean_window(ian_init):
     from woof.hex.mpas_ocean import mesh_init_v842
     from woof.hex.mpas_ocean import stream_io_v842 as sio
     from woof.hex.mpas_ocean import vmix_v842
+    from woof.verify import e3sm_hybrid_ocean_oracle as oracle
     from woof.verify.e3sm_hybrid_ocean_oracle import O2X_FIELDS, X2O_FIELDS
+    _r8_sphere()
     path, _ = ian_init
     namelist = Path(os.environ.get("TMPDIR", "/tmp")) / f"ian_namelist_{os.getpid()}.ocean"
     namelist.write_text(IAN_NAMELIST, encoding="utf-8")
@@ -585,7 +594,21 @@ def test_ian_init_takes_the_hybrid_ocean_window(ian_init):
         namelist.unlink()
     host, geometry = sio.read_input(path, config=config, precision="r8")
     configs = {**config, **geometry, "diagnostics:simulationStartTime": host["diagnostics"]["simulationStartTime"],
-               "package:thicknessFilterActive": False, vmix_v842.DEFAULT_REAL_8: True}
+               "package:thicknessFilterActive": False, vmix_v842.DEFAULT_REAL_8: True,
+               "config_land_ice_flux_mode": "off", "config_glc_thermal_forcing_coupling_mode": "off",
+               "package:frazilIceActive": False, **{knob: False for knob in oracle.LOGICAL_CONFIGS}}
+    # E3SM's import and export fields that v8.4.2's forward stream does not carry (the coupled
+    # driver's to supply; as e3sm_hybrid_ocean_oracle sets them, no sea ice and no land ice)
+    n = int(host["mesh"]["nCells"])
+    f = host["forcing"]
+    f.setdefault("iceFraction", np.zeros(n + 1))
+    f.setdefault("avgTotalFreshWaterTemperatureFlux", np.zeros(n + 1))
+    for name in (*oracle._MISSING_1D, *oracle._MISSING_2D, *dict(oracle._LAND_ICE_IMPORT), "seaIceEnergy"):
+        f.setdefault(name, None)
+    for k, name in enumerate(oracle._DIMS):
+        f.setdefault(name, (2, 1, 2, 1, 2)[k])
+    for k, name in enumerate(oracle._BL_DIMS):
+        host["diagnostics"].setdefault(name, (1, 2, 1, 2)[k])
     pools = sio.device_pools(host)
     mesh_init_v842.mesh_fields(mesh=pools["mesh"], vertical_mesh=pools["verticalMesh"], configs=configs)
     ocean = HybridOcean(pools=pools, configs=configs, x2o_fields=X2O_FIELDS, o2x_fields=O2X_FIELDS,
@@ -594,5 +617,5 @@ def test_ian_init_takes_the_hybrid_ocean_window(ian_init):
     assert np.isfinite(o2x).all()
     sst = o2x[:, ocean.idx.o("So_t")]
     assert 270.0 < sst.min() and sst.max() < 308.0
-    v = cp.asnumpy(pools["state"]["normalVelocity"])
+    v = cp.asnumpy(pools["state"]["normalVelocity"])[:int(host["mesh"]["nEdges"])]  # less the garbage edge
     assert np.isfinite(v).all() and np.abs(v).max() < 3.0
