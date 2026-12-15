@@ -659,6 +659,12 @@ def register_cuda_slots(registry,config,provider,resources=None):
     if getattr(config, 'ocean_coupled', None):
         from .ocean_coupled_v842 import register as register_coupled
         coupled = register_coupled(config, provider)
+    if getattr(config, 'ocean_mpas', None):
+        # --ocean-mode mpas-ocean: MPAS-Ocean through E3SM's coupler in the OML slot (woof.hex.coupled.hex_atmosphere)
+        from ..coupled.hex_atmosphere import register as register_mpas_ocean
+        if pwp is not None or coupled is not None:
+            raise ValueError('--ocean-mode mpas-ocean takes the OML slot alone')
+        coupled = register_mpas_ocean(config, provider)
     for slot,scheme in config.selectors.items():
         if not config.active(slot) or config.backends[slot]!=Backend.HEX_CUDA:continue
         from .driver_v842 import slot_cuda_entry

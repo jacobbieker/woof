@@ -373,12 +373,14 @@ def mesh_config(ds) -> dict:
 
 def _dims(ds, n_vert_levels: int | None = None) -> dict[str, int]:
     need = ("nCells", "nEdges", "nVertices", "nVertLevels", "maxEdges", "maxEdges2", "vertexDegree")
-    missing = [d for d in need if d not in ds.dimensions and not (d == "nVertLevels" and n_vert_levels)]
+    if n_vert_levels is not None:
+        need = tuple(d for d in need if d != "nVertLevels")
+    missing = [d for d in need if d not in ds.dimensions]
     if missing:
         _refuse("input.dimensions", missing, "the input is not an MPAS-Ocean mesh with its vertical levels",
                 "an MPAS-Ocean init file with " + ", ".join(need))
-    dims = {d: len(ds.dimensions[d]) for d in need if d != "nVertLevels" or not n_vert_levels}
-    if n_vert_levels:
+    dims = {d: len(ds.dimensions[d]) for d in need}
+    if n_vert_levels is not None:
         dims["nVertLevels"] = int(n_vert_levels)
     dims["nAdvectionCells"] = dims["maxEdges2"]
     # the Registry's derived dimension (nVertLevels+1)
@@ -487,10 +489,13 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None,
                n_vert_levels: int | None = None) -> tuple[dict, dict]:
     """The host pools of a cold start from the init file ``path`` (and the
     mesh file ``mesh_path``, the init file when not given), and the mesh's
-    configs keys (its global attributes). ``n_vert_levels``: the level count
-    of pools built on a bare mesh file (one without ``nVertLevels``, or an
-    atmosphere mesh whose ``nVertLevels`` is its own); the vertical fields are
-    then not read from the file (the global init sets them)."""
+    configs keys (its global attributes).
+
+    ``n_vert_levels`` (WOOF-only, for building an init file from a bare
+    mesh): lay the pools out on that many levels whatever the file's
+    ``nVertLevels`` (a mesh file may have none, or an atmosphere's); the
+    fields on nVertLevels are then not read from the file (the init builder
+    sets them)."""
     import netCDF4
 
     from woof.verify import mpas_ocean_stream as _stream
@@ -531,7 +536,7 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None,
             fill = _literal(entry["default"], entry["type"]) if entry is not None else 0
             value = np.full(size, fill, dtype)
             vertical = entry is not None and "nVertLevels" in entry["dims"].split()
-            if "@" not in name and not (n_vert_levels and vertical):
+            if "@" not in name and not (n_vert_levels is not None and vertical):
                 _read_into(value, base, entry, wanted, source, index, dims)
             pools.setdefault(pool, {})[name] = value
         m = pools["mesh"]

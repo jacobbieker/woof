@@ -1,0 +1,778 @@
+"""The hex atmosphere as an E3SM-style coupler component, with MPAS-Ocean (``--ocean-mode mpas-ocean``, X1), opt-in.
+
+The hex atmosphere on the MPAS physics route and the MPAS v8.4.2 ocean under
+E3SM v3.2.0's coupler (:class:`.hybrid_ocean.HybridOcean`) run on the SAME
+mesh, coupled through the coupling spine (:func:`.run_e3sm.couple_step`,
+:class:`.interval_e3sm.CouplerInterval`, RASM_OPTION1's phases) with flux
+path B (``flux_path="atmosphere"``): the atmosphere's own surface-layer
+fluxes (sfclay/MYNN over water, at the ocean's SST) are the coupler's
+``xao``, so ``seq_flux_atmocn`` (and ``seq_flux_ocnalb``) do not run and the
+hex physics route is unchanged.
+
+- Each physics step (the MPAS driver's OML slot: after the surface layer,
+  before the land surface, once per ``dt_pbl``) the atmosphere accumulates
+  its surface export on device in one fixed order (:data:`EXPORT_ORDER`:
+  wind stress, sensible, latent and evaporation, longwave and shortwave,
+  rain, the states, surface pressure last), each field times the step
+  (:func:`woof.hex.mpasphys.ocean_coupled_v842.extract_mpas_step_fluxes`,
+  ``e3sm=True``).
+- At the window's end the means (the sums over the window's length) fill
+  ``a2x`` and ``xao`` on the ocean's cells (:class:`CopyMapper`), with
+  E3SM's signs (positive down, into the ocean): ``Faox_sen = -hfx``,
+  ``Faox_lat = -lh``, ``Faox_evap = -qfx``, ``Faox_lwup = -(emiss sigma
+  Tsk^4 + (1 - emiss) glw)``, ``Faxa_lwdn = glw``, the absorbed shortwave
+  (``gsw``) in ``Faxa_swvdr`` with the ocean's albedos 0 (so the merge's
+  ``Foxx_swnet`` is ``gsw``, word for word), the stress along the lowest
+  wind, ``Sa_pslv = Sa_pbot = psfc``.
+- One coupler step is one coupling window (``Alarms(ocean=1, seaice=1)``):
+  ``atmocn_setup``, ``ocn_setup_send`` and the ocean's whole window
+  (:meth:`.hybrid_ocean.HybridOcean.run_window`), the sea ice (none: a zero
+  ``i2x``, ``Si_ifrac = 0``), ``update_fractions``, the ocean's export. With
+  ``afrac = ofrac = 1`` and ``ifrac = 0`` every merge is a copy, so what the
+  atmosphere exports is what the ocean imports, word for word.
+- The ocean's ``So_t`` comes back as the atmosphere's ``sst`` and
+  ``skintemp`` on its water cells (``xland == 2``) for the next window.
+
+Refused by name: sea ice (any ``xice > 0`` on a coupled cell, the ocean's
+frazil, ``--coupled-ocean-sea-ice``; X3 couples MPAS-Seaice), a physics step
+that does not divide the window, several ranks, a moving-mesh restart. The
+ocean on a sphere at real(8) needs ``WOOF_GLIBC239_LIBM64=1`` (its mesh
+fit and the bulk wind stress call glibc's double trig; the ocean refuses it
+by name otherwise). Nothing on a default path imports this module.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from woof.hex.errors import ConfigurationRefusal
+
+#: the door's ``--ocean-mode`` value and the environment it hands the route
+MODE = "mpas-ocean"
+ENV = "WOOF_HEX_MPAS_OCEAN"
+#: the run options the door writes (``ENV``'s JSON object)
+OPTION_KEYS = ("init", "namelist", "coupling_seconds", "physics_mode", "books")
+DEFAULT_WINDOW_S = 1800.0
+
+#: E3SM v3.2.0's G-case field lists (seq_flds_mod), the interval's; ``o2x`` the ocean's own export
+#: (:data:`woof.hex.coupled.hybrid_ocean`'s O2X, as ``ocn_export_mct`` fills it)
+LISTS = {k: tuple(v.split()) for k, v in {
+    "dom": "lat lon hgt area aream mask frac",
+    "a2x": "Sa_z Sa_topo Sa_u Sa_v Sa_tbot Sa_ptem Sa_shum Sa_pbot Sa_dens Sa_uovern Sa_pslv Faxa_rainc Faxa_rainl "
+           "Faxa_snowc Faxa_snowl Faxa_lwdn Faxa_swndr Faxa_swvdr Faxa_swndf Faxa_swvdf Faxa_swnet Faxa_bcphidry "
+           "Faxa_bcphodry Faxa_bcphiwet Faxa_ocphidry Faxa_ocphodry Faxa_ocphiwet Faxa_dstwet1 Faxa_dstwet2 "
+           "Faxa_dstwet3 Faxa_dstwet4 Faxa_dstdry1 Faxa_dstdry2 Faxa_dstdry3 Faxa_dstdry4 Sa_wsresp Sa_tau_est "
+           "Sa_ugust",
+    "o2x": "So_u So_t Faoo_h2otemp So_s So_v So_ssh So_dhdx So_dhdy Fioo_q Fioo_frazil So_blt So_bls So_htv So_stv "
+           "So_rhoeff",
+    "i2x": "Si_avsdr Si_anidr Si_avsdf Si_anidf Si_tref Si_qref Si_t Si_snowh Si_u10 Si_u10withgusts Si_ifrac "
+           "Si_bpress Si_ithick Faii_swnet Fioi_swpen Faii_taux Fioi_taux Faii_tauy Fioi_tauy Faii_lat Faii_sen "
+           "Faii_lwup Faii_evap Fioi_melth Fioi_meltw PFioi_bergh PFioi_bergw Fioi_salt Fioi_bcphi Fioi_bcpho "
+           "Fioi_flxdst",
+    "xao": "So_avsdr So_anidr So_avsdf So_anidf So_tref So_qref So_ssq So_re So_u10 So_u10withgusts So_duu10n "
+           "So_ustar So_fswpen Faox_taux Faox_tauy Faox_lat Faox_sen Faox_lwup Faox_evap Faox_swdn Faox_swup "
+           "So_tbulk_diurn So_tskin_diurn So_tskin_day_diurn So_tskin_night_diurn So_cskin_diurn "
+           "So_cskin_night_diurn So_tod_diurn So_qbot_diurn So_fswpen_diurn So_ustar_diurn So_cdbot_diurn "
+           "So_dwarm_diurn So_twarm_diurn So_dcool_diurn So_tcool_diurn So_warmmax_diurn So_windmax_diurn "
+           "So_qsun_diurn So_ninc_diurn So_warm_diurn So_salt_diurn So_speed_diurn So_regime_diurn "
+           "So_qsolavg_diurn So_windavg_diurn So_warmmaxinc_diurn So_windmaxinc_diurn So_qsolinc_diurn "
+           "So_windinc_diurn",
+    "fractions_o": "afrac ifrac ofrac ifrad ofrad",
+    "fractions_i": "afrac ifrac ofrac",
+    "fractions_a": "afrac ifrac ofrac lfrac lfrin",
+    "r2x_o": "Forr_rofl Forr_rofi Firr_rofi Flrr_flood Flrr_volr Flrr_volrmch Flrr_supply Flrr_deficit",
+    "w2x_o": "",
+    "g2x_o": "Sg_icemask Sg_icemask_coupled_fluxes Sg_ice_covered Sg_topo Sg_blit Sg_blis Sg_lithop "
+             "Sg_icemask_grounded Sg_icemask_floating Sg_tbot Sg_dztbot Fogg_rofl Fogg_rofi Figg_rofi Flgg_hflx "
+             "Fogx_qicelo Fogx_qiceho",
+    "r2x_i": "Forr_rofl Forr_rofi Firr_rofi Flrr_flood Flrr_volr Flrr_volrmch Flrr_supply Flrr_deficit",
+    "g2x_i": "Sg_icemask Sg_icemask_coupled_fluxes Sg_ice_covered Sg_topo Sg_blit Sg_blis Sg_lithop "
+             "Sg_icemask_grounded Sg_icemask_floating Sg_tbot Sg_dztbot Fogg_rofl Fogg_rofi Figg_rofi Flgg_hflx "
+             "Fogx_qicelo Fogx_qiceho",
+    "w2x_i": "",
+    "x2o": "Sa_pbot Sa_pslv So_duu10n Si_ifrac Si_bpress Sg_icemask Sg_blit Sg_blis Sg_lithop Sg_icemask_grounded "
+           "Sg_icemask_floating Sg_tbot Sg_dztbot Faxa_rain Faxa_snow Faxa_prec Faxa_lwdn Foxx_swnet Faxa_bcphidry "
+           "Faxa_bcphodry Faxa_bcphiwet Faxa_ocphidry Faxa_ocphodry Faxa_ocphiwet Faxa_dstwet1 Faxa_dstwet2 "
+           "Faxa_dstwet3 Faxa_dstwet4 Faxa_dstdry1 Faxa_dstdry2 Faxa_dstdry3 Faxa_dstdry4 Foxx_taux Foxx_tauy "
+           "Foxx_lat Foxx_sen Foxx_lwup Foxx_evap Fioi_melth Fioi_meltw PFioi_bergh PFioi_bergw Fioi_salt "
+           "Fioi_bcphi Fioi_bcpho Fioi_flxdst Foxx_rofl Foxx_rofi Fogx_qicelo Fogx_qiceho",
+    "x2i": "Sa_z So_s Faxa_lwdn So_t Sa_u So_u Sa_v So_v Fioo_q Faxa_bcphidry Faxa_bcphodry Faxa_bcphiwet "
+           "Faxa_ocphidry Faxa_ocphodry Faxa_ocphiwet Faxa_dstdry1 Sa_tbot Sa_ptem So_dhdx Sa_shum So_dhdy Sa_dens "
+           "Faxa_rain Fioo_frazil Faxa_snow Faxa_swndr Faxa_swvdr Faxa_swndf Faxa_swvdf Faxa_dstdry2 Faxa_dstdry3 "
+           "Faxa_dstdry4 Faxa_dstwet1 Faxa_dstwet2 Faxa_dstwet3 Faxa_dstwet4 Fixx_rofi",
+}.items()}
+
+#: the atmosphere's step accumulation, in this order every step (the extract's E3SM parts)
+EXPORT_ORDER = ("Faox_taux", "Faox_tauy", "Faox_sen", "Faox_lat", "Faox_evap", "Faox_lwup", "Faxa_lwdn",
+                "Faxa_swnet", "Faxa_rainc", "Faxa_rainl", "Sa_u", "Sa_v", "Sa_tbot", "Sa_dens", "Sa_pslv")
+#: where each mean goes: (vector, field) pairs
+EXPORT_TARGETS = {
+    "Faox_taux": (("xao", "Faox_taux"),), "Faox_tauy": (("xao", "Faox_tauy"),),
+    "Faox_sen": (("xao", "Faox_sen"),), "Faox_lat": (("xao", "Faox_lat"),), "Faox_evap": (("xao", "Faox_evap"),),
+    "Faox_lwup": (("xao", "Faox_lwup"),), "Faxa_lwdn": (("a2x", "Faxa_lwdn"),),
+    "Faxa_swnet": (("a2x", "Faxa_swvdr"), ("a2x", "Faxa_swnet")),
+    "Faxa_rainc": (("a2x", "Faxa_rainc"),), "Faxa_rainl": (("a2x", "Faxa_rainl"),),
+    "Sa_u": (("a2x", "Sa_u"),), "Sa_v": (("a2x", "Sa_v"),), "Sa_tbot": (("a2x", "Sa_tbot"),),
+    "Sa_dens": (("a2x", "Sa_dens"),), "Sa_pslv": (("a2x", "Sa_pslv"), ("a2x", "Sa_pbot")),
+}
+#: x2o's fluxes and what the atmosphere exported for each (the exchange's word-for-word books)
+X2O_FROM_EXPORT = {"Foxx_taux": "Faox_taux", "Foxx_tauy": "Faox_tauy", "Foxx_sen": "Faox_sen",
+                   "Foxx_lat": "Faox_lat", "Foxx_evap": "Faox_evap", "Foxx_lwup": "Faox_lwup",
+                   "Faxa_lwdn": "Faxa_lwdn", "Foxx_swnet": "Faxa_swnet", "Sa_pslv": "Sa_pslv"}
+
+#: the ocean's coupled run options under this mode (the namelist may set others; these are what a coupled
+#: MPAS-Ocean needs: the bulk forcing packages E3SM's ocean runs with, the absorbed shortwave's profile)
+COUPLED_OCEAN_CONFIG = {
+    "config_use_bulk_wind_stress": True, "config_use_bulk_thickness_flux": True,
+    "config_use_activeTracers_surface_bulk_forcing": True, "config_sw_absorption_type": "jerlov",
+    "config_calendar_type": "gregorian",
+}
+#: the ocean's step and barotropic step unless the namelist names them
+DEFAULT_OCEAN_STEPS = {"config_dt": "00:10:00", "config_btr_dt": "00:01:00"}
+#: E3SM's water and air numbers the books use (shr_const_mod; HybridOcean's 'e3sm' constants)
+RHO_SW, CP_SW = 1026.0, 3.996e3
+
+
+class MpasOceanRefusal(ConfigurationRefusal):
+    """``--ocean-mode mpas-ocean`` was asked for in a configuration it does not run."""
+
+
+def _refuse(knob: str, value, reason: str, declaration: str):
+    raise MpasOceanRefusal(knob=knob, value=value, reason=f"--ocean-mode {MODE}: {reason}", declaration=declaration)
+
+
+def _log(text: str) -> None:
+    print(f"woof hex mpas-ocean: {text}", file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------------------------------------- the mapper
+
+
+class CopyMapper:
+    """The atmosphere's cells to the ocean's and back, one to one (E3SM's ``copy`` mapping).
+
+    ``ocean_cells[k]`` is the atmosphere's cell (0-based, in its file's order) under ocean cell ``k``; ``None``
+    is the identity (an aquaplanet: the ocean on every cell). A culled ocean mesh's map (its new-to-old cell
+    map) is :meth:`from_cell_map`. A copy moves each word unchanged, so a flux's area integral is the same on
+    both sides when the two meshes' cell areas are the same (:meth:`check_areas`)."""
+
+    kind = "copy"
+
+    def __init__(self, n_atmosphere: int, ocean_cells=None):
+        self.n_atmosphere = int(n_atmosphere)
+        if ocean_cells is None:
+            self.ocean_cells = None
+            self.n_ocean = self.n_atmosphere
+        else:
+            cells = np.asarray(ocean_cells, dtype=np.int64).reshape(-1)
+            if cells.size == 0 or cells.min() < 0 or cells.max() >= self.n_atmosphere:
+                raise ValueError(f"ocean_cells must be atmosphere cells in [0, {self.n_atmosphere})")
+            if np.unique(cells).size != cells.size:
+                raise ValueError("ocean_cells repeats an atmosphere cell: a copy maps each cell once")
+            self.ocean_cells = cells
+            self.n_ocean = int(cells.size)
+        self._device_cells = None
+
+    @classmethod
+    def from_cell_map(cls, n_atmosphere: int, new_to_old) -> "CopyMapper":
+        """From a culler's ``new_to_old`` cell map (ocean cell -> atmosphere cell, 0-based)."""
+        return cls(n_atmosphere, new_to_old)
+
+    @property
+    def identity(self) -> bool:
+        return self.ocean_cells is None
+
+    def _cells(self):
+        import cupy as cp
+        if self._device_cells is None:
+            self._device_cells = cp.asarray(self.ocean_cells)
+        return self._device_cells
+
+    def owned(self, xp):
+        """The atmosphere's coupled cells (bool, ``n_atmosphere``)."""
+        if self.identity:
+            return xp.ones(self.n_atmosphere, dtype=bool)
+        mask = np.zeros(self.n_atmosphere, dtype=bool)
+        mask[self.ocean_cells] = True
+        return xp.asarray(mask)
+
+    def to_ocean(self, x):
+        """An atmosphere field (leading axis ``n_atmosphere``) on the ocean's cells."""
+        return x[: self.n_atmosphere] if self.identity else x[self._cells()]
+
+    def to_atmosphere(self, x_ocean, out, where=None) -> None:
+        """Write an ocean field into ``out`` (atmosphere cells) on the coupled cells (``where``: an ocean mask)."""
+        import cupy as cp
+        dst = out[: self.n_atmosphere]
+        if self.identity:
+            dst[...] = x_ocean.astype(dst.dtype) if where is None else cp.where(where, x_ocean, dst).astype(dst.dtype)
+            return
+        cells = self._cells()
+        cur = dst[cells]
+        dst[cells] = (x_ocean if where is None else cp.where(where, x_ocean, cur)).astype(dst.dtype)
+
+    def check_areas(self, atmosphere_area, ocean_area, *, rtol: float = 1.0e-6) -> float:
+        """That the two meshes' cells are one mesh's: the ocean's areas over the atmosphere's are one number on
+        every cell (the atmosphere may hold its areas on the unit sphere and at real(4); the ocean's, in m2 at
+        real(8), are the ones the books integrate over). Returns the largest relative spread of that ratio;
+        refused past ``rtol``."""
+        a = np.asarray(atmosphere_area, dtype=np.float64)[: self.n_atmosphere]
+        a = a if self.identity else a[self.ocean_cells]
+        o = np.asarray(ocean_area, dtype=np.float64)[: self.n_ocean]
+        if a.shape != o.shape:
+            _refuse("mapper", f"{a.size} atmosphere cells, {o.size} ocean cells", "the copy mapper maps cell to cell",
+                    "an ocean mesh culled from the atmosphere's (its cell map), or the atmosphere's own mesh")
+        if not a.size:
+            return 0.0
+        if not (np.all(a > 0) and np.all(o > 0)):
+            _refuse("mapper", "a cell area <= 0", "a copy maps cells of positive area", "the meshes' own areas")
+        ratio = o / a
+        scale = float(np.median(ratio))
+        worst = float(np.max(np.abs(ratio / scale - 1.0)))
+        if not worst <= rtol:
+            _refuse("mapper", f"cell areas differ by {worst:.3e} (relative, after one scale {scale:.6e})",
+                    "a copy conserves only between cells of one area", "the same mesh for both components")
+        return worst
+
+    def describe(self) -> dict:
+        return {"kind": self.kind, "identity": self.identity, "n_atmosphere": self.n_atmosphere,
+                "n_ocean": self.n_ocean}
+
+
+# ---------------------------------------------------------------------------------------------- the ocean
+
+
+def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: str | None = None) -> dict:
+    """The coupled ocean's v8.4.2 configuration: the Registry defaults, :data:`DEFAULT_OCEAN_STEPS`,
+    ``namelist``'s settings, then :data:`COUPLED_OCEAN_CONFIG` (a namelist naming another value for one of
+    those is refused), the run's physics mode (``config_physics_mode``) and its start."""
+    from woof import quirk_corrections as qc
+    from woof.hex.mpas_ocean import stream_io_v842
+    if namelist is None:
+        config = {**stream_io_v842.default_config(), **DEFAULT_OCEAN_STEPS}
+    else:
+        config = stream_io_v842.read_namelist(namelist)
+        defaults = stream_io_v842.default_config()
+        for key, value in DEFAULT_OCEAN_STEPS.items():
+            if config[key] == defaults[key]:
+                config[key] = value
+    for key, value in COUPLED_OCEAN_CONFIG.items():
+        if namelist is not None and key != "config_calendar_type" and config.get(key) not in (value, _default(key)):
+            _refuse(key, config.get(key), "the coupled ocean runs E3SM's bulk forcing", f"{key} = {value!r}")
+        config[key] = value
+    if config.get("config_use_frazil_ice_formation"):
+        _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none (X3 couples "
+                "MPAS-Seaice)", "config_use_frazil_ice_formation = .false.")
+    if physics_mode is not None:
+        config[qc.MODE_KEY] = str(physics_mode)
+    if start_time is not None:
+        config["config_start_time"] = str(start_time)
+    return config
+
+
+def _default(key):
+    from woof.hex.mpas_ocean import stream_io_v842
+    return stream_io_v842.default_config().get(key)
+
+
+#: the forcing pool's fields E3SM's import and export look up and v8.4.2's forward mode lacks: the index
+#: dimensions (the coupled means' columns) and the arrays (absent: None, the import passes them by)
+_INDEX_DIMS = {"index_avgSalinitySurfaceValue": 2, "index_avgSurfaceVelocityZonal": 1,
+               "index_avgSurfaceVelocityMeridional": 2, "index_landIceInterfaceTemperature": 1,
+               "index_landIceInterfaceSalinity": 2}
+_BL_DIMS = {"index_landIceBoundaryLayerTemperature": 1, "index_landIceBoundaryLayerSalinity": 2,
+            "index_landIceHeatTransferVelocity": 1, "index_landIceSaltTransferVelocity": 2}
+_ABSENT = ("seaIceEnergy icebergHeatFlux icebergFreshWaterFlux removedRiverRunoffFlux removedIceRunoffFlux "
+           "significantWaveHeight peakWaveFrequency peakWaveDirection z0wav ustarwav charnockSeaState "
+           "waveSupportedZonalWindStress waveSupportedMeridionalWindStress waveToOceanZonalWindStress "
+           "waveToOceanMeridionalWindStress waveNetOceanZonalWindStress waveNetOceanMeridionalWindStress "
+           "windSpeed10m stokesDriftZonalWavenumber stokesDriftMeridionalWavenumber landIceFreshwaterFlux "
+           "landIceHeatFlux landIceInterfaceTracers").split()
+
+
+def _coupled_host_pools(host: dict) -> None:
+    """Add what E3SM's coupling reads to a v8.4.2 forward start's host pools (in place)."""
+    nc = int(host["mesh"]["nCells"])
+    f, d = host.setdefault("forcing", {}), host.setdefault("diagnostics", {})
+    for name, value in _INDEX_DIMS.items():
+        f.setdefault(name, value)
+    for name, value in _BL_DIMS.items():
+        d.setdefault(name, value)
+    for name in ("iceFraction", "avgTotalFreshWaterTemperatureFlux"):
+        if f.get(name) is None:
+            f[name] = np.zeros(nc + 1)
+    for name in _ABSENT:
+        f.setdefault(name, None)
+
+
+def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str | None = None,
+                start_time: str | None = None):
+    """The coupled ocean (:class:`.hybrid_ocean.HybridOcean`, real(8)) from the ``ocean_init`` file."""
+    from woof.hex.mpas_ocean import mesh_init_v842, stream_io_v842, vmix_v842
+
+    from .hybrid_ocean import HybridOcean
+    config = ocean_config(namelist=namelist, physics_mode=physics_mode, start_time=start_time)
+    host, geometry = stream_io_v842.read_input(ocean_init, config=config, precision="r8")
+    if not geometry.get("mesh:on_a_sphere"):
+        _refuse("ocean_init", str(ocean_init), "the coupled ocean is on the atmosphere's sphere", "a spherical mesh")
+    _coupled_host_pools(host)
+    configs = {**config, **geometry, "diagnostics:simulationStartTime": host["diagnostics"]["simulationStartTime"],
+               "package:thicknessFilterActive": False, vmix_v842.DEFAULT_REAL_8: True}
+    pools = stream_io_v842.device_pools(host)
+    mesh_init_v842.mesh_fields(mesh=pools["mesh"], vertical_mesh=pools["verticalMesh"], configs=configs)
+    w = float(window_s)
+    if w != int(w) or w <= 0:
+        _refuse("--coupled-ocean-seconds", window_s, "the ocean's coupling interval is whole seconds",
+                "--coupled-ocean-seconds a positive whole number")
+    return HybridOcean(pools=pools, configs=configs, x2o_fields=LISTS["x2o"], o2x_fields=LISTS["o2x"],
+                       ocn_cpl_dt=int(w))
+
+
+def ocean_snapshot(ocean) -> dict:
+    """The coupled ocean's whole state, word for word, on the host (a restart's ocean)."""
+    import cupy as cp
+    pools = {}
+    for pool, fields in ocean.pools.items():
+        out = {}
+        for name, value in fields.items():
+            if value is None or isinstance(value, (str, int, float, np.integer, np.floating, bool)):
+                out[name] = value
+            elif isinstance(value, np.ndarray):
+                out[name] = value.copy()
+            elif isinstance(value, cp.ndarray):
+                out[name] = cp.asnumpy(value)
+        pools[pool] = out
+    c = ocean.clock
+    return {"pools": pools, "clock": (int(c.start), int(c.now), int(c.step), str(c.calendar)),
+            "windows": int(ocean.windows), "o2x": cp.asnumpy(ocean._o2x_vector)}
+
+
+def ocean_restore(ocean, saved: dict) -> None:
+    """Put a :func:`ocean_snapshot` back, in place (every array keeps its identity)."""
+    import cupy as cp
+    for pool, fields in saved["pools"].items():
+        live = ocean.pools[pool]
+        for name, value in fields.items():
+            cur = live.get(name)
+            if isinstance(cur, cp.ndarray) and isinstance(value, np.ndarray):
+                if cur.shape != value.shape or cur.dtype != value.dtype:
+                    raise ValueError(f"ocean restart: {pool}/{name} is {value.shape} {value.dtype}, the run's "
+                                     f"{cur.shape} {cur.dtype}")
+                cur[...] = cp.asarray(value)
+            elif isinstance(cur, np.ndarray) and isinstance(value, np.ndarray):
+                cur[...] = value
+            else:
+                live[name] = value
+    start, now, step, calendar = saved["clock"]
+    if (int(ocean.clock.start), int(ocean.clock.step), str(ocean.clock.calendar)) != (start, step, calendar):
+        raise ValueError("ocean restart: the clock's start, step or calendar differs from this run's")
+    ocean.clock.now = int(now)
+    ocean.windows = int(saved["windows"])
+    ocean._o2x_vector[...] = cp.asarray(saved["o2x"])
+    ocean._o2x = cp.array(ocean._o2x_vector, copy=True)
+
+
+# ---------------------------------------------------------------------------------------------- the atmosphere
+
+
+@dataclass
+class StepInputs:
+    """One physics step's atmosphere surface, the MPAS pools' vectors on the atmosphere's cells."""
+    sfc: dict
+    dp: dict
+    u_bot: Any
+    v_bot: Any
+    psfc: Any
+
+    @classmethod
+    def from_pools(cls, pools, n: int) -> "StepInputs":
+        from woof.hex.mpasphys.ocean_coupled_v842 import _vector
+        diag = pools["diag"]
+        sfc = {k: _vector(pools, "sfc_input", k, n) for k in ("xland", "xice", "sst", "skintemp")}
+        dp = {k: _vector(pools, "diag_physics", k, n) for k in ("hfx", "lh", "qfx", "gsw", "glw", "ust", "t2m")}
+        for opt in ("sfc_emiss", "swdown", "raincv", "rainncv"):
+            dp[opt] = _vector(pools, "diag_physics", opt, n, required=False)
+        return cls(sfc, dp, diag["uReconstructZonal"][0, :n], diag["uReconstructMeridional"][0, :n],
+                   _vector(pools, "diag", "surface_pressure", n))
+
+
+class HexAtmosphere:
+    """The atmosphere's side of the coupling: its window sums and its export, its import of the ocean's SST."""
+
+    def __init__(self, mapper: CopyMapper):
+        import cupy as cp
+        self.mapper = mapper
+        self.owned = mapper.owned(cp)
+        self.acc = {k: cp.zeros(mapper.n_atmosphere, dtype=np.float64) for k in EXPORT_ORDER}
+        self.acc_s = 0.0
+        self.steps = 0
+
+    def accumulate(self, step: StepInputs, dt: float) -> None:
+        """Add one physics step's surface export (each field times ``dt``), in :data:`EXPORT_ORDER`."""
+        import cupy as cp
+
+        from woof.hex.mpasphys.ocean_coupled_v842 import extract_mpas_step_fluxes
+        inc = extract_mpas_step_fluxes(step.sfc, step.dp, step.u_bot, step.v_bot, step.psfc, float(dt), self.owned,
+                                       cp, e3sm=True)["e3sm"]
+        for name in EXPORT_ORDER:
+            self.acc[name] += inc[name]
+        self.acc_s += float(dt)
+        self.steps += 1
+
+    def export(self, lists: dict, window_s: float):
+        """The window's means as the interval's ``a2x`` and ``xao`` on the ocean's cells; the sums reset."""
+        import cupy as cp
+
+        from .interval_e3sm import AtmosphereFluxes
+        n = self.mapper.n_ocean
+        out = {"a2x": cp.zeros((n, len(lists["a2x"])), dtype=np.float64),
+               "xao": cp.zeros((n, len(lists["xao"])), dtype=np.float64)}
+        w = np.float64(window_s)
+        for name in EXPORT_ORDER:
+            mean = self.mapper.to_ocean(self.acc[name]) / w
+            for vector, field in EXPORT_TARGETS[name]:
+                out[vector][:, lists[vector].index(field)] = mean
+        for a in self.acc.values():
+            a[...] = 0.0
+        self.acc_s = 0.0
+        return AtmosphereFluxes(a2x=out["a2x"], xao=out["xao"])
+
+    def import_o2x(self, o2x, lists: dict, sfc_input: dict) -> int:
+        """The ocean's ``So_t`` (K) into ``sst`` and ``skintemp`` on the coupled water cells; returns how many
+        coupled cells the atmosphere holds as land (left as they are)."""
+        sst = o2x[:, lists["o2x"].index("So_t")]
+        xland = self.mapper.to_ocean(sfc_input["xland"])
+        water = xland >= 1.5
+        for key in ("sst", "skintemp"):
+            self.mapper.to_atmosphere(sst, sfc_input[key], where=water)
+        return int(water.size - int(water.sum()))
+
+    def sea_ice(self, sfc_input: dict) -> int:
+        """How many coupled cells hold sea ice (``xice > 0``)."""
+        return int((self.mapper.to_ocean(sfc_input["xice"]) > 0).sum())
+
+
+# ---------------------------------------------------------------------------------------------- the coupled run
+
+
+class _Spine:
+    """The spine's components (:class:`.run_e3sm.Components`): the atmosphere's export, the ocean, no sea ice."""
+
+    def __init__(self, run: "MpasOceanCoupled"):
+        self.run = run
+
+    def atmosphere(self, step: int):
+        return self.run._pending
+
+    def inputs(self, step: int):
+        return None
+
+    def ocean_start(self, step: int, x2o):
+        self.run.x2o_sent = x2o
+        return self.run.ocean.ocean_start(step, x2o)
+
+    def ocean_finish(self, step: int):
+        return self.run.ocean.ocean_finish(step)
+
+    def seaice(self, step: int, x2i):
+        return self.run._i2x, x2i
+
+
+def _dom(ocean) -> "np.ndarray":
+    m = ocean.pools["mesh"]
+    import cupy as cp
+    n = int(m["nCellsSolve"])
+    r = float(ocean.configs.get("mesh:sphere_radius") or 1.0)
+    lat = np.degrees(cp.asnumpy(m["latCell"][:n]).astype(np.float64))
+    lon = np.degrees(cp.asnumpy(m["lonCell"][:n]).astype(np.float64))
+    area = cp.asnumpy(m["areaCell"][:n]).astype(np.float64) / (r * r)
+    ones, zeros = np.ones(n), np.zeros(n)
+    return np.stack([lat, lon, zeros, area, area, ones, ones], axis=1)
+
+
+def build_interval(ocean):
+    """The coupler's interval for the coupled ocean (flux path B; no sea ice, no land, all ocean)."""
+    import cupy as cp
+
+    from . import flux_atmocn_e3sm, interval_e3sm, seq_frac_e3sm
+    n = int(ocean.n_cells_solve)
+    values = {k: np.zeros((n, len(v))) for k, v in LISTS.items() if k != "a2x"}
+    values["dom"] = _dom(ocean)
+    values["o2x"] = cp.asnumpy(ocean.initial_o2x())
+    for key, row in (("fractions_o", (1.0, 0.0, 1.0, 0.0, 1.0)), ("fractions_i", (1.0, 0.0, 1.0)),
+                     ("fractions_a", (1.0, 0.0, 1.0, 0.0, 0.0))):
+        values[key][...] = np.asarray(row)
+    switches = interval_e3sm.Switches(ice_prognostic=False, ice_c2_ocn=False, ocn_c2_ice=False, atm_c2_ice=False)
+    return interval_e3sm.CouplerInterval(LISTS, values, n=n, n_a=n, mapper_i2a=seq_frac_e3sm.Mapper("copy"),
+                                         flux=flux_atmocn_e3sm.FluxOptions(), switches=switches,
+                                         flux_path="atmosphere")
+
+
+class MpasOceanCoupled:
+    """The coupled run in the MPAS physics OML slot (``--ocean-mode mpas-ocean``).
+
+    ``options``: ``init`` (the ocean's start, an MPAS-Ocean input file on the atmosphere's mesh or a mesh
+    culled from it), ``namelist`` (an MPAS-Ocean namelist or None), ``coupling_seconds`` (the window),
+    ``physics_mode`` (the run's, handed to the ocean), ``books`` (a JSONL file for every window's books, or
+    None). ``mapper``: a :class:`CopyMapper` (None: the identity on the atmosphere's cells). ``ocean``: a
+    built :class:`.hybrid_ocean.HybridOcean` (None: :func:`build_ocean` from ``init`` at the first step)."""
+
+    def __init__(self, options: dict, *, mapper: CopyMapper | None = None, ocean=None, budgets: bool = True):
+        self.options = {k: options.get(k) for k in OPTION_KEYS}
+        self.window_s = float(options.get("coupling_seconds") or DEFAULT_WINDOW_S)
+        self.mapper = mapper
+        self.ocean = ocean
+        self.budgets = bool(budgets)
+        self.atm = None
+        self.interval = None
+        self._pending = None
+        self._i2x = None
+        self.x2o_sent = None
+        self.windows = 0
+        self.books: list[dict] = []
+        self.land_cells = 0
+        self.area_check = None
+        self.ocean_seconds = 0.0
+        self.setup_seconds = 0.0
+        self._started = False
+        self._pending_restore = None
+        self._final_logged = False
+        self._applied = None
+        self._ledger = None
+
+    # -- the MPAS slot
+
+    def bind_execution(self, execution) -> None:
+        comm = execution.wave_rank_comm() if hasattr(execution, "wave_rank_comm") else getattr(execution, "comm", None)
+        if comm is not None and int(comm.Get_size()) > 1:
+            _refuse("ranks", int(comm.Get_size()), "the coupled ocean runs on one rank", "one rank")
+
+    def launch_slot(self, call) -> None:
+        """One MPAS physics step in the OML slot."""
+        pools = call.pools
+        n = int(pools["mesh"]["nCellsSolve"])
+        self.step(pools, float(call.dt), n=n)
+
+    def step(self, pools, dt: float, *, n: int | None = None) -> None:
+        """One physics step on the atmosphere's pools (``sfc_input``, ``diag_physics``, ``diag``, ``mesh``)."""
+        n = int(pools["mesh"]["nCellsSolve"]) if n is None else int(n)
+        if not self._started:
+            self._start(pools, n)
+        ratio = self.window_s / float(dt)
+        if abs(ratio - round(ratio)) > 1e-9 or ratio < 1:
+            _refuse("dt", float(dt), f"the physics step does not divide the coupling window {self.window_s:g} s",
+                        "--coupled-ocean-seconds a whole multiple of the physics step")
+        self.atm.accumulate(StepInputs.from_pools(pools, n), dt)
+        if self.atm.acc_s >= self.window_s - 1.0e-6:
+            self._couple(pools["sfc_input"])
+
+    def _start(self, pools, n: int) -> None:
+        import cupy as cp
+        t0 = time.perf_counter()
+        if self.mapper is None:
+            self.mapper = CopyMapper(n)
+        if self.mapper.n_atmosphere != n:
+            _refuse("mapper", self.mapper.n_atmosphere, f"the atmosphere has {n} cells", "a mapper on its cells")
+        if self.ocean is None:
+            if not self.options.get("init"):
+                _refuse("--mpas-ocean-init", None, "the coupled ocean needs its start", "--mpas-ocean-init FILE")
+            self.ocean = build_ocean(self.options["init"], window_s=self.window_s,
+                                     namelist=self.options.get("namelist"),
+                                     physics_mode=self.options.get("physics_mode"))
+        if self.ocean.n_cells_solve != self.mapper.n_ocean:
+            _refuse("--mpas-ocean-init", self.ocean.n_cells_solve,
+                    f"the mapper maps {self.mapper.n_ocean} ocean cells", "an ocean start on the mapper's cells")
+        if self.ocean.opts.frazil_ice_active:
+            _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none "
+                    "(X3 couples MPAS-Seaice)", "config_use_frazil_ice_formation = .false.")
+        if int(self.ocean.opts.ocn_cpl_dt) != int(self.window_s):
+            _refuse("ocn_cpl_dt", self.ocean.opts.ocn_cpl_dt, f"the window is {self.window_s:g} s",
+                    "the ocean built for the run's window")
+        atm_area = pools["mesh"].get("areaCell")
+        if atm_area is not None:
+            self.area_check = self.mapper.check_areas(cp.asnumpy(atm_area[:n]),
+                                                      cp.asnumpy(self.ocean.pools["mesh"]["areaCell"]))
+        self.atm = HexAtmosphere(self.mapper)
+        self.interval = build_interval(self.ocean)
+        self._i2x = cp.zeros((self.mapper.n_ocean, len(LISTS["i2x"])), dtype=np.float64)
+        self._started = True
+        if self._pending_restore is not None:
+            saved, self._pending_restore = self._pending_restore, None
+            self._apply_restore(saved)
+        self._check_ice(pools["sfc_input"])
+        self.land_cells = self.atm.import_o2x(self.ocean._o2x, LISTS, pools["sfc_input"])
+        if self.budgets:
+            from . import x1_budgets
+            self._ledger = x1_budgets.AppliedFluxes(self.ocean)
+        self.setup_seconds += time.perf_counter() - t0
+        _log(f"ocean {self.mapper.n_ocean} cells ({'identity' if self.mapper.identity else 'culled'} copy mapper), "
+             f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
+             f"{self.land_cells} coupled cells under atmosphere land")
+
+    def _check_ice(self, sfc_input) -> None:
+        iced = self.atm.sea_ice(sfc_input)
+        if iced:
+            _refuse("sea ice", f"{iced} coupled cells with xice > 0", "this mode couples no sea ice (X3 couples "
+                    "MPAS-Seaice)", "an ocean start without sea ice under the atmosphere")
+
+    def _couple(self, sfc_input) -> None:
+        from . import run_e3sm, x1_budgets
+        if abs(self.atm.acc_s - self.window_s) > 1.0e-6:
+            _refuse("dt", self.atm.acc_s, f"the window summed {self.atm.acc_s:g} s for {self.window_s:g} s",
+                    "a physics step dividing the window")
+        self._check_ice(sfc_input)
+        t0 = time.perf_counter()
+        before = x1_budgets.ocean_content(self.ocean) if self.budgets else None
+        if self._ledger is not None:
+            self._ledger.reset()
+        self._pending = self.atm.export(LISTS, self.window_s)
+        run_e3sm.couple_step(self.windows, self.interval, _Spine(self),
+                             alarms=run_e3sm.Alarms(ocean=1, seaice=1, startup=False))
+        o2x = self.interval.vector("o2x")
+        self.land_cells = self.atm.import_o2x(o2x, LISTS, sfc_input)
+        self.windows += 1
+        self.ocean_seconds += time.perf_counter() - t0
+        if self.budgets:
+            book = x1_budgets.window_books(
+                exported=self._pending, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean, before=before,
+                after=x1_budgets.ocean_content(self.ocean), applied=self._ledger, window_s=self.window_s)
+            book["window"] = self.windows
+            self.books.append(book)
+            books = self.options.get("books")
+            if books:
+                with open(books, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(book, sort_keys=True) + "\n")
+            x1_budgets.check(book)
+        self._pending = None
+
+    # -- restart, receipt
+
+    def restart_state(self) -> dict | None:
+        if not self._started:
+            return None
+        import cupy as cp
+        return {"mode": MODE, "options": dict(self.options), "windows": int(self.windows),
+                "atm_steps": int(self.atm.steps), "acc_s": float(self.atm.acc_s),
+                "acc": {k: cp.asnumpy(v) for k, v in self.atm.acc.items()},
+                "interval": {k: cp.asnumpy(self.interval.vector(k)) for k in LISTS if k != "a2x"},
+                "ocean": ocean_snapshot(self.ocean), "books": list(self.books)}
+
+    def restore_state(self, saved: dict | None, donors=None) -> None:
+        if saved is None:
+            return
+        if donors is not None:
+            _refuse("restart", "moving mesh", "the coupled ocean's restart is on its own fixed mesh",
+                    "a fixed-mesh run")
+        if saved.get("mode") != MODE:
+            _refuse("restart", saved.get("mode"), "the checkpoint is not an mpas-ocean run's", f"--ocean-mode {MODE}")
+        if self._started:
+            self._apply_restore(saved)
+        else:
+            self._pending_restore = saved
+
+    def _apply_restore(self, saved: dict) -> None:
+        import cupy as cp
+
+        from . import interval_e3sm
+        keep = ("init", "coupling_seconds", "physics_mode")
+        if {k: saved["options"].get(k) for k in keep} != {k: self.options.get(k) for k in keep}:
+            _refuse("restart", "options", "the checkpoint's ocean start, window or physics mode differs",
+                    "the checkpointed run's options")
+        ocean_restore(self.ocean, saved["ocean"])
+        old = self.interval
+        self.interval = interval_e3sm.CouplerInterval(
+            LISTS, saved["interval"], n=old.n, n_a=old.n_a, mapper_i2a=old.mapper_i2a, flux=old.flux,
+            switches=old.switches, flux_path="atmosphere")
+        for k, v in saved["acc"].items():
+            self.atm.acc[k][...] = cp.asarray(v)
+        self.atm.acc_s = float(saved["acc_s"])
+        self.atm.steps = int(saved["atm_steps"])
+        self.windows = int(saved["windows"])
+        self.books = list(saved.get("books", []))
+
+    def receipt(self) -> dict:
+        from .hybrid_ocean import HYBRID_NAME
+        worst = {k: max((abs(b[k]) for b in self.books), default=None)
+                 for k in ("heat_rel", "volume_rel", "salt_rel")}
+        return {"mode": MODE, "experimental": True, "route": "mpas-physics", "coupling": HYBRID_NAME,
+                "flux_path": "atmosphere (B)", "slot": "oml (dt_pbl, after the surface layer)",
+                "options": dict(self.options), "windows": self.windows,
+                "steps": 0 if self.atm is None else self.atm.steps,
+                "mapper": None if self.mapper is None else self.mapper.describe(),
+                "area_check_rel": self.area_check, "land_cells": self.land_cells,
+                "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
+                "books_last": self.books[-1] if self.books else None, "books_worst": worst,
+                "exchange_exact": all(b["exchange_exact"] for b in self.books) if self.books else None}
+
+    def log_final_books(self) -> None:
+        if self._final_logged:
+            return
+        self._final_logged = True
+        r = self.receipt()
+        _log(f"final books ({self.windows} windows): exchange word for word {r['exchange_exact']}, worst relative "
+             f"heat {r['books_worst']['heat_rel']}, volume {r['books_worst']['volume_rel']}, "
+             f"salt {r['books_worst']['salt_rel']}")
+
+
+# ---------------------------------------------------------------------------------------------- the route
+
+
+def options(environ=os.environ) -> dict:
+    """The door's run options (``ENV``), checked."""
+    raw = environ.get(ENV)
+    if not raw:
+        _refuse(ENV, None, "the door hands the run its options", f"--ocean-mode {MODE} --mpas-ocean-init FILE")
+    value = json.loads(raw)
+    if not isinstance(value, dict) or not value.get("init"):
+        _refuse(ENV, raw, "the ocean's start is missing", "--mpas-ocean-init FILE")
+    unknown = set(value) - set(OPTION_KEYS)
+    if unknown:
+        _refuse(ENV, sorted(unknown), "unknown options", f"only {', '.join(OPTION_KEYS)}")
+    value.setdefault("coupling_seconds", DEFAULT_WINDOW_S)
+    return {k: value.get(k) for k in OPTION_KEYS}
+
+
+def window_seconds(environ=os.environ) -> float | None:
+    """The coupling window of an mpas-ocean run, None for every other run."""
+    if environ.get("WOOF_HEX_OCEAN_MODE") != MODE:
+        return None
+    raw = environ.get(ENV)
+    value = json.loads(raw) if raw else {}
+    return float(value.get("coupling_seconds") or DEFAULT_WINDOW_S)
+
+
+def configure(config, environ=os.environ):
+    """The DriverConfig for ``--ocean-mode mpas-ocean`` on the MPAS physics route."""
+    from dataclasses import replace
+    if environ.get("WOOF_HEX_OCEAN_MODE") != MODE:
+        return config
+    if "oml" not in config.selectors:
+        _refuse("--ocean-mode", MODE, "this MPAS suite table has no ocean-mixed-layer slot for the coupling",
+                "an MPAS suite with the OML slot")
+    # the ocean runs the run's resolved physics mode (exact: v8.4.2's words; correct: its corrections)
+    return replace(config, ocean_mpas={**options(environ), "physics_mode": str(config.mode)})
+
+
+def register(config, provider):
+    """Install :class:`MpasOceanCoupled` as the OML slot's CUDA callback (``provider.session.ocean_coupled``,
+    whose restart, receipt and final books the driver already carries)."""
+    from woof.hex.mpasphys.driver_v842 import Backend
+    if config.backends.get("oml") != Backend.HEX_CUDA:
+        _refuse("oml", config.backends.get("oml"), "the coupling runs on the GPU in the OML slot",
+                "the OML slot on the GPU")
+    run = MpasOceanCoupled(dict(config.ocean_mpas))
+    provider.session.ocean_coupled = run
+    return run
+
+
+__all__ = ["COUPLED_OCEAN_CONFIG", "CopyMapper", "DEFAULT_WINDOW_S", "ENV", "EXPORT_ORDER", "HexAtmosphere", "LISTS",
+           "MODE", "MpasOceanCoupled", "MpasOceanRefusal", "OPTION_KEYS", "StepInputs", "build_interval",
+           "build_ocean", "configure", "ocean_config", "ocean_restore", "ocean_snapshot", "options", "register",
+           "window_seconds"]

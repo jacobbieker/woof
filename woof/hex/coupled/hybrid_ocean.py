@@ -313,6 +313,9 @@ class HybridOcean:
         # writes again)
         self._import(cp.zeros((self.n_cells_solve, self.idx.nx2o), dtype=np.float64))
         self.windows = 0
+        #: WOOF-only, opt-in (None: nothing is called): ``after_step(ocean)`` after each of a window's
+        #: steps, the time levels shifted; the X1 budgets read the step's applied surface fluxes there
+        self.after_step = None
 
     # ------------------------------------------------------------ pieces
 
@@ -401,6 +404,8 @@ class HybridOcean:
             p["diagnostics"]["daysSinceStartOfSim"][...] = cp.asarray(
                 real(real(self.clock.now - start) * days_per_second))
             fw._shift(p)
+            if self.after_step is not None:
+                self.after_step(self)
         self._o2x = self._export()
         self.windows += 1
         return self._o2x
