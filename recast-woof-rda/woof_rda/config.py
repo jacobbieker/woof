@@ -149,6 +149,23 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
         # fork (full WIS2): recipes on the fork's global backgrounds may read WIS2 soundings and aircraft
         # (woof_rda.obs.wis2_obs); upstream's recipes keep upstream's refusal
         raise RefusedInputError("POLICY REFUSAL: include_raob and include_acars must be false in frozen 4dvar recipes")
+    # fork ("RDA anywhere" A4): radio occultation and per-family observation sources (woof_rda.obs_sources)
+    from .obs_sources import sources
+
+    sources(obs)
+    if (bool(obs.get("gnss_ro", False)) or obs.get("sources") is not None) and not backgrounds.is_fork(init_src):
+        raise RefusedInputError("POLICY REFUSAL: gnss_ro and sources are for recipes on the fork's backgrounds")
+    if bool(obs.get("gnss_ro", False)):
+        hts = obs.get("ro_heights_m", [1000.0, 30000.0])
+        try:
+            lo, hi = (float(x) for x in hts)
+        except (TypeError, ValueError) as exc:
+            raise RefusedInputError(f"INVALID observations.ro_heights_m {hts!r}: expected [low, high] m") from exc
+        if not 0.0 <= lo < hi <= 60000.0:
+            raise RefusedInputError(f"INVALID observations.ro_heights_m {hts!r}: expected 0 <= low < high <= 60000 m")
+        for key in ("ro_thin_m", "ro_window_min"):
+            if key in obs and not float(obs[key]) >= 0.0:
+                raise RefusedInputError(f"INVALID observations.{key} {obs[key]!r}: expected >= 0")
 
     mdl = cfg.get("model") or {}
     if bool(mdl.get("post_hoc_hydrometeor_painting", False)):

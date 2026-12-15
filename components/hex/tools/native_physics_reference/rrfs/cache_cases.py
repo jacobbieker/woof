@@ -146,7 +146,7 @@ def prepare(row, out, workflow, build, mpi):
                    runtime_files={name: sha(Path(source)) for name, source in row.get('runtime_files', {}).items()},
                    decoded_manifest_sha256=sha(decoded / 'MANIFEST.json') if decoded is not None else None,
                    outputs={p.name: sha(p) for p in outputs}, argv=argv, ranks=row['ranks'],
-                   cpu_affinity=sorted(os.sched_getaffinity(0)), exit_status=status, completed=bool(complete))
+                   cpu_affinity=sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))), exit_status=status, completed=bool(complete))
     (out / 'MANIFEST.json').write_text(json.dumps(receipt, indent=2) + '\n')
     if approved:
         receipt['source_correction'] = approved

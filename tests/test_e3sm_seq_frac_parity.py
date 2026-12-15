@@ -140,7 +140,9 @@ def test_the_default_path_does_not_call_seq_frac():
              if "seq_frac_e3sm" in p.read_text(encoding="utf-8")
              and p.name not in ("seq_frac_e3sm.py", "e3sm_seq_frac_oracle.py")
              and p.relative_to(ROOT).as_posix() not in ("woof/hex/coupled/interval_e3sm.py",
-                                                    "woof/verify/e3sm_coupler_interval_oracle.py")]
+                                                    "woof/verify/e3sm_coupler_interval_oracle.py",
+                                                    # the opt-in --ocean-mode mpas-ocean (X1)
+                                                    "woof/hex/coupled/hex_atmosphere.py")]
     assert users == []
     siblings = sorted(p.stem for p in (ROOT / "woof" / "hex" / "coupled").glob("*.py")
                       if p.stem not in ("__init__", "seq_frac_e3sm"))

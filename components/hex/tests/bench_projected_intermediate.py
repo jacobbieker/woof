@@ -128,7 +128,7 @@ def main():
             if path.stat().st_size != item["bytes"] or hi.sha256_file(path) != item["sha256"]:
                 parser.error(f"sealed input changed: {item['path']}")
     reserved = sorted(int(value) for value in args.reserved_cpus.split(",")) if args.reserved_cpus else []
-    if reserved and not set(os.sched_getaffinity(0)).issubset(reserved):
+    if reserved and not set((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))).issubset(reserved):
         parser.error("CPU affinity escapes the declared reservation")
     args.out.mkdir(parents=True, exist_ok=False)
     os.environ["WOOF_TIME_LEDGER"]=str(args.out / "timeline.jsonl")
@@ -203,7 +203,7 @@ def main():
             directory=Path(decoded["native"]) / f"{role}-f{hour:02d}"
             directory.rmdir()
     output={"schema":"projected-intermediate.validation/v1", "cycle":args.cycle, "forecast_hours":args.hours,
-            "workers":args.workers, "affinity":sorted(os.sched_getaffinity(0)),
+            "workers":args.workers, "affinity":sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
             "cache_arm":"COLD" if args.cold else "WARM", "target":target.as_dict(),
             "arm":"predecessor-python" if args.baseline else "native", "prep_wall_s":native_wall,
             "native_wall_s":native_wall, "reference_regrid_write_s":reference_wall,

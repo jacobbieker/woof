@@ -60,6 +60,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .cpu_budget import affinity_cpus as _affinity_cpus  # os.sched_getaffinity is Linux-only (Metal runs on macOS)
 from . import mesh_centres
 from . import render_door
 from . import store_record as sr
@@ -529,7 +530,7 @@ class TileJob:
         else:
             env.pop("RW_TILES_CELLS", None)
         self.env = env
-        self.cores = int(cpu_threads or len(os.sched_getaffinity(0)))
+        self.cores = int(cpu_threads or _affinity_cpus())
         self.threads = max(1, min(threads_per_draw, self.cores))
         self.workers = max(1, self.cores // self.threads)
         self.slugs: list[str] | None = None

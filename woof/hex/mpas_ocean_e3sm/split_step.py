@@ -43,7 +43,6 @@ from importlib.resources import files
 import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
-from woof.hex.mpas_ice import rkind
 from woof.hex.mpas_ocean import vert_transport_v842
 from woof.hex.mpas_ocean import split_step_v842 as v842
 from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
@@ -93,10 +92,7 @@ def check_config(configs: dict) -> None:
             raise ConfigurationRefusal(knob=knob, value=configs[knob],
                                        reason="the E3SM lane's barotropic stage does not carry this option yet",
                                        declaration=f"{knob} = .false.")
-    if configs.get("mesh:on_a_sphere", False) and not rkind.trig64():
-        raise ConfigurationRefusal(knob="on_a_sphere", value=True,
-                                   reason=rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
-                                   declaration="on_a_sphere = .false., or WOOF_GLIBC239_LIBM64=1")
+    v842.refuse_sphere_exact(configs, "r8")  # exact mode's sphere needs the glibc opt-in
     e3diag.check_config(configs)
     tendency.check_config(configs)
     tendency.check_tracer_config(configs)

@@ -38,6 +38,7 @@ specifics here.
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
+  - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
 - [Terrain, buildings and LES](#terrain-buildings-and-les)
   - [Terrain: GEM-15 (experimental)](#terrain-gem-15-experimental)
   - [Building morphology (opt-in input)](#building-morphology-opt-in-input)
@@ -59,7 +60,9 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
+  - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -205,9 +208,33 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   `woof.obs.wis2`'s QC): SYNOP, METAR, ship, buoy and scatterometer winds
   as surface stations, TEMP, PILOT and profiler levels as soundings, and
   aircraft and AMVs (thinned to 25 km) through upstream's upper-air term,
-  with RDA's hashed 20% station holdout written apart; radio occultation
-  has no operator yet and is only counted. Upstream's recipes still
-  refuse `include_raob`/`include_acars`. The mesh receipt
+  with RDA's hashed 20% station holdout written apart (a held-out
+  occultation is a whole profile), and GNSS radio occultation as
+  refractivity profiles. `woof rda build-prepbufr --area ... --t0 ...`
+  writes the same files from NCEP's GDAS dumps (`prepbufr` and
+  `gpsro`, decoded by the global 4D-Var's reader, quality marks 0-3),
+  fetched from NOMADS (the last days), NODD or the GDEX archive (1997
+  on) in that order, or read from `--raw-dir`; a window with no dump
+  is refused by name. `woof rda run --area ... --radio-occultation`
+  takes the any-area recipes of 2026-12-14
+  (`4dvar_area_ifs_2026-12-14.yaml` and its spherical twin; without
+  the flag the 2026-12-13 ones stay the defaults), which read
+  `observations.sources` (surface and upper air from WIS2, else
+  PrepBUFR; occultation from WIS2, else GDAS; one source per family,
+  never both) and turn on `observations.gnss_ro`: refractivity between
+  1 and 30 km above mean sea level, thinned to one level per 300 m of
+  each profile, is `exp` of the interpolated `ln N` from the state's
+  pressure, temperature and water vapour (the global operator's
+  formula, its wet term ramped out from 7 to 9 km), Huber at 3 sigma
+  with an error of 3% of N at the surface falling to 0.5% at 10 km,
+  weighted `w_ro` (137 and 15 in the two stages). The cycle receipt
+  records the files each family read and the occultation counts.
+  The recipes without the flag read no occultation file, and pick the
+  first `surface_dense_*`, `raob_*` and `acars_*` file by name as
+  before (so with both builders' files in one directory they take
+  PrepBUFR's; keep one builder per directory there). Upstream's recipes
+  still refuse `include_raob`/`include_acars`, and no CONUS recipe
+  reads either builder's new files. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
@@ -2270,6 +2297,80 @@ and the coupler pieces other than the ocean merge and the ocean's import and exp
 opt-in below. These are ported pieces and steps, not coupled forecasts.
 Plan: [docs/mpas-coupled-roadmap.md](../mpas-coupled-roadmap.md).
 
+### Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)
+
+`--ocean-mode mpas-ocean`. MPAS-Ocean v8.4.2 runs under E3SM v3.2.0's
+coupler on the hex atmosphere's own MPAS mesh. The mesh is culled to the
+atmosphere's ice-free connected ocean by a word-for-word port of
+mpas_tools' `MpasCellCuller.x`. The two models couple through E3SM's spine
+(RASM_OPTION1 phases) with a copy mapper and the atmosphere's own
+surface-layer fluxes (flux path B).
+
+One command builds the ocean, its mesh, its cell map and its init:
+`python -m woof.hex.mpas_ocean.global_init_v842 --atm-grid --atm-init --out-dir`.
+The init comes from ETOPO 2022 and HYCOM GOFS 3.1
+(`tools/fetch_mpas_ocean_init_data.py`).
+
+Every coupling window is booked: the exchange word for word; heat, volume
+and salt through fixed-order double-double sums, identical on CUDA, Metal
+and the host; and E3SM's `seq_diag_mct` budget tables, also word for word
+and ported to the device.
+
+- **Conservation gate.** A window passes when the exchange is exact (word
+  for word, copy mapper), heat and volume are within 1e-12 of the window's
+  change **or** within 1e-15 of the content, and salt is within 1e-12 of
+  the content. Both numbers are kept in every window's record. The ocean
+  state is r8 and a one-hour window's heat change is about 1e-6 of the
+  column content, so r8 rounding alone exceeds 1e-12 of the change; the
+  content criterion is what heat passes on.
+- **Ian 2022, 5 days on x1.40962 (H1, 120 one-hour windows, CUDA).** All
+  120 windows pass.
+
+  | Quantity | Max | Median |
+  |---|---|---|
+  | Heat, relative to change | 5.24e-10 | 4.84e-12 |
+  | Heat, relative to content | 7.48e-18 | 6.52e-18 |
+  | Volume, relative to change | 9.80e-13 | 7.55e-14 |
+  | Volume, relative to content | 2.07e-21 | - |
+  | Salt, relative to content | 1.23e-17 | - |
+
+- **Cold wake.** The gate "the cold wake exists" is met: significant
+  cooling, beyond 3 standard errors, along the model storm's track.
+  On-track minus off-track delta SST is -0.24 +/- 0.063 K (3.9 se); right
+  of track -0.63 K, left of track -0.46 K; minimum -1.59 K; 56 cells
+  cooled by 1 K or more. A threshold of -0.25 K, set before the run,
+  missed by 0.01 K. Along Ian's NHC best track the difference is
+  -0.13 +/- 0.06 K, because the 120 km model storm only reaches 995-997
+  hPa and drifts southwest after 27 Sep instead of entering the Gulf. The
+  ocean started from rest; a rerun from HYCOM analysis currents is a
+  follow-up. The slab-ocean H0 comparison gives -0.21 K along its own
+  track.
+- **Exchange and areas.** The exchange is word-exact on the ocean's cell areas through the copy mapper. The
+  atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
+  cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
+  every one, fails the gate; so does a zero content with a nonzero error.
+- **Reproducibility.** Corrected-mode sphere runs use each backend's platform asin, so they are not
+  word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
+- **Opt-in.** Uncoupled runs are byte-identical to main (all 482
+  variables, x1.40962, 1 h).
+- Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff
+  and snow are not exported. Multi-rank and moving-mesh restarts are
+  refused.
+- **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
+  and so this door, runs in the default corrected mode without
+  `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
+  asin, within rounding of the native words, not word-exact. Measured on
+  a 642-cell sphere after 10 steps, max|corrected - glibc|/max|glibc|:
+  the mesh fit `derivTwo` 9.9e-12 (CUDA), 6.7e-15 (Metal), 1.5e-12 (host),
+  where the least-squares fit amplifies the asin difference; the velocity
+  reconstruction about 1 ulp; the prognostic fields bitwise equal.
+  Exact mode (word-exact parity with native v8.4.2) still needs the
+  LGPL opt-in and is refused by name without it. This changes no
+  existing default result: those runs were refused before.
+- Data: ETOPO 2022 is NOAA NCEI, doi:10.25921/fd45-gt74 (public domain).
+  HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
+  are downloaded to a cache outside the repository and never committed.
+
 ## Terrain, buildings and LES
 
 ### Terrain: GEM-15 (experimental)
@@ -3028,6 +3129,29 @@ under-dispersive while the perturbations grow. Single-domain,
 shared-source surface-state ensembles only
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
+### ML ensemble members (opt-in)
+
+Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
+generated rows) drive the start and boundaries of regional physics
+members, next to GEFS- or GFS-driven ones. On WRF through `[ensemble]
+trajectories` and `woof earth2 --mix`; on hex through
+`woof hex regional --members n0333-n0334,earth2-aifs-ens:n0333,gfs`, with
+one ML job per model and cycle, precomputed batches (`--earth2-input`, so
+Metal can run from a batch made on a CUDA card) and the noise ids WRF
+uses (hex member k is WRF `n<333+k>`). Weights under CC BY 4.0 (the AIFS
+rows, GenCast-mini, WeatherNext 2) or the NVIDIA Open Model License
+(Atlas) run by default with attribution, which the rows, the ensemble
+record, the product receipt and the WRF run receipts carry; other
+restricted weights need `--accept-licence`. ML members start from their
+model's own analysis, as on WRF: IFS for the AIFS rows, ERA5 for the
+others (`--earth2-ic-source` on hex, `--ic-source` on `woof earth2`,
+`--earth2-ic-source` on `woof fetch` choose another). Mixed rosters are
+weighed by member count and labelled uncalibrated. One that names no
+physics runs every member on the GFS ensemble's physics
+(`convection_permitting`, `hrrr-like-aerosol`) and logs it. AIFS-ENS does
+not fit a 48 GB card, so there it comes from batches made elsewhere
+([docs/public/EARTH2.md](EARTH2.md#ml-members-in-a-hex-regional-ensemble)).
+
 ### Earth-2 models on Earth2Studio 1.0
 
 The managed Earth2Studio environment behind `woof earth2` and the
@@ -3039,6 +3163,21 @@ Member noise follows the 1.x random-number stream, so forecasts differ
 from 0.19 runs by about the member spread. Batched FCN3 members share
 their noise evolution after the first step, as they did under 0.19
 ([docs/public/EARTH2.md](EARTH2.md)).
+
+### HealDA v2 observation-only analysis (opt-in source)
+
+`earth2-healda-v2` runs NVIDIA's HealDA v2 in the managed Earth2Studio
+1.0 environment. It builds a global 0.25° analysis at the cycle from NNJA
+observations in the window from 45 h before to 3 h after the cycle:
+conventional, GPS-RO, satellite winds and microwave/infrared radiances.
+It uses no background forecast. The row is an analysis only. It takes
+`--hours 0`, refuses any forecast lead, and writes one lead-0 frame in
+the `earth2-pl13-q-netcdf-v1` layout the other Earth-2 rows use, so WRF
+and hex read it as an initial state. The lateral boundaries come from
+another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
+memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
+changes: the analysis is used only when the source is named
+([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
 
 ## Data sources, products and tooling
 
@@ -3357,6 +3496,9 @@ carry none of the following. Each is off until selected:
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.
+- X1's ocean init uses ETOPO 2022 (NOAA NCEI, doi:10.25921/fd45-gt74, public
+  domain) and HYCOM GOFS 3.1 (credit the HYCOM consortium); both are fetched
+  to a cache, never shipped.
 - Building footprints from Overture, Microsoft and OSM are ODbL-1.0; a
   derived buildings file must carry their attribution.
 

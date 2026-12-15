@@ -173,7 +173,33 @@ def forecast_environment(args):
     coupled = {k: getattr(args, "coupled_ocean_" + k, None)
                for k in ("grid", "init", "seconds", "device", "sst_match", "subcells", "cache_dir", "books", "sea_ice",
                          "start_currents")}
-    if any(v is not None for k, v in coupled.items() if k != "sst_match") and selected != "coupled":
+    mpas_ocean = {k: getattr(args, "mpas_ocean_" + k, None) for k in ("init", "namelist")}
+    if any(v is not None for v in mpas_ocean.values()) and selected != "mpas-ocean":
+        raise ValueError("--mpas-ocean-init and --mpas-ocean-namelist require --ocean-mode mpas-ocean")
+    if selected == "mpas-ocean":
+        # --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): the window is --coupled-ocean-seconds, the
+        # books --coupled-ocean-books; the other --coupled-ocean-* options are the tripolar ocean's
+        if coupled["sea_ice"] is not None:
+            raise ValueError("--coupled-ocean-sea-ice: --ocean-mode mpas-ocean couples no sea ice (X3 couples "
+                             "MPAS-Seaice)")
+        other = sorted(k for k, v in coupled.items() if v is not None and k not in ("seconds", "books", "sst_match"))
+        if other:
+            raise ValueError("--coupled-ocean-" + ", --coupled-ocean-".join(k.replace("_", "-") for k in other)
+                             + ": options of --ocean-mode coupled, not of --ocean-mode mpas-ocean")
+        if mpas_ocean["init"] is None:
+            raise ValueError("--ocean-mode mpas-ocean needs --mpas-ocean-init FILE (an MPAS-Ocean input file on the "
+                             "atmosphere's mesh)")
+        import json as _json
+        from pathlib import Path
+        value = {"init": str(Path(mpas_ocean["init"]).resolve(strict=True))}
+        if mpas_ocean["namelist"] is not None:
+            value["namelist"] = str(Path(mpas_ocean["namelist"]).resolve(strict=True))
+        if coupled["seconds"] is not None:
+            value["coupling_seconds"] = float(coupled["seconds"])
+        if coupled["books"] is not None:
+            value["books"] = str(Path(coupled["books"]).resolve())
+        updates["WOOF_HEX_MPAS_OCEAN"] = _json.dumps(value, sort_keys=True)
+    elif any(v is not None for k, v in coupled.items() if k != "sst_match") and selected != "coupled":
         raise ValueError("--coupled-ocean-* options require --ocean-mode coupled")
     if selected == "coupled":
         import json as _json

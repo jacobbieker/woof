@@ -4392,6 +4392,7 @@ def start_store_follower(arguments: argparse.Namespace, *, out: Path, mesh: Path
 
     if getattr(arguments, "preflight", False) or not getattr(arguments, "store", True) or mesh is None:
         return None
+    from .cpu_budget import affinity_cpus
     from .store_record import FORECAST_ENDED
 
     command = [sys.executable, "-m", "woof.hex.cli", "store", str(out), "--follow", "--mesh", str(mesh),
@@ -4399,7 +4400,8 @@ def start_store_follower(arguments: argparse.Namespace, *, out: Path, mesh: Path
                "--forecast-done", str(Path(out) / FORECAST_ENDED),
                "--log", str(Path(out) / "store.log"),
                # Half the cores: the forecast's host side keeps the rest.
-               "--cpu-threads", str(max(2, len(os.sched_getaffinity(0)) // 2))]
+               # (affinity_cpus: os.sched_getaffinity is Linux-only, and Metal runs the follower on macOS)
+               "--cpu-threads", str(max(2, affinity_cpus() // 2))]
     if init is not None:
         command += ["--init", str(init)]
     if start:
@@ -5889,7 +5891,11 @@ def mesh_nominal_dx_m(arguments: argparse.Namespace) -> float | None:
 
 
 def _coupled_window_seconds() -> float | None:
-    """The coupling window of a ``--ocean-mode coupled`` run, None for every other run (nothing is imported)."""
+    """The coupling window of a ``--ocean-mode coupled`` or ``mpas-ocean`` run, None for every other run (nothing
+    is imported)."""
+    if os.environ.get("WOOF_HEX_OCEAN_MODE") == "mpas-ocean":
+        from .coupled.hex_atmosphere import window_seconds
+        return window_seconds()
     if os.environ.get("WOOF_HEX_OCEAN_MODE") != "coupled":
         return None
     from .ocean_coupled import coupled_window_seconds
@@ -7525,11 +7531,22 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                         help="Prepared wave pack with explicit analysis or spin-up provenance")
     parser.add_argument("--wave-options", default=None,
                         help="JSON wave coupling knobs and source package")
-    parser.add_argument("--ocean-mode", choices=("prescribed", "prognostic", "pwp", "coupled"), default=None,
+    parser.add_argument("--ocean-mode", choices=("prescribed", "prognostic", "pwp", "coupled", "mpas-ocean"),
+                        default=None,
                         help="surface ocean: unchanged default, bulk prognostic, vertically resolved PWP, or "
                              "coupled (experimental: woof global's dynamic ocean on its own grid, every "
                              "--coupled-ocean-seconds; gfs_v17, WOOF-ArWen-physics and MPAS-physics routes; "
-                             "pip install 'gpuwm-hex[ocean]' in an environment of its own (ArWen Global's ocean cannot share an environment with recast-woof)")
+                             "pip install 'gpuwm-hex[ocean]' in an environment of its own (ArWen Global's ocean cannot share an environment with recast-woof); "
+                             "or mpas-ocean (experimental: MPAS-Ocean v8.4.2 on the atmosphere's own mesh through "
+                             "E3SM v3.2.0's coupler, the atmosphere's own surface fluxes, every "
+                             "--coupled-ocean-seconds (default 1800); MPAS-physics route; no sea ice)")
+    parser.add_argument("--mpas-ocean-init", type=Path, default=None, metavar="FILE",
+                        help="--ocean-mode mpas-ocean: the ocean's start, an MPAS-Ocean input file on the "
+                             "atmosphere's mesh (woof.hex.coupled.aquaplanet_ocean writes an all-ocean one)")
+    parser.add_argument("--mpas-ocean-namelist", type=Path, default=None, metavar="NAMELIST",
+                        help="--ocean-mode mpas-ocean: an MPAS-Ocean v8.4.2 namelist (default: the Registry's "
+                             "defaults, config_dt 00:10:00, config_btr_dt 00:01:00; the bulk forcing and the "
+                             "Jerlov shortwave are always on; the run's --physics-mode is the ocean's)")
     parser.add_argument("--coupled-ocean-grid", type=Path, default=None, metavar="GRID.npz",
                         help="--ocean-mode coupled: the ocean grid (woof global ocean build-grid --kind tripolar_025)")
     parser.add_argument("--coupled-ocean-init", type=Path, default=None, metavar="INIT.npz",

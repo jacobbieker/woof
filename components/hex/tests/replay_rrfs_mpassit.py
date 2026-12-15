@@ -90,7 +90,7 @@ def replay(args):
         not compared['result'].get('errors'))
     receipt = dict(schema='mpas.rrfs-mpassit-pair/v1',process_count=1,
         run_host=os.uname().nodename,mpassit_commit=commit,workflow_commit=workflow_commit,
-        controller_cpu_affinity=sorted(os.sched_getaffinity(0)), mpi_binding='none',
+        controller_cpu_affinity=sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))), mpi_binding='none',
         mpassit_binary_sha256=sha(args.binary),
         comparator_sha256=sha(args.comparator),target_configuration_sha256=sha(args.target_namelist),
         grid_sha256=sha(args.grid),list_sha256={name:sha(workflow/'fix/mpassit'/name) for name in lists},

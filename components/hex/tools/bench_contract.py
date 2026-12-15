@@ -72,7 +72,7 @@ def main():
     rc = driver.main()
     emit("finish","mark",{"basis":"contract-only proxy"})
     Path(args.wall_out).write_text(json.dumps({"label":args.label,"wall_seconds":time.perf_counter()-started,
-        "exit_code":rc,"source_root":args.source_root,"affinity":sorted(os.sched_getaffinity(0)),
+        "exit_code":rc,"source_root":args.source_root,"affinity":sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
         "ledger":os.environ.get("WOOF_TIME_LEDGER")},indent=2))
     if rc == 0 and os.environ.get("BENCH_CACHE"):
         contract = driver_args[driver_args.index("--out") + 1]

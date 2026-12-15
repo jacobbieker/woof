@@ -51,7 +51,8 @@ verbatim with gfortran ``-O0 -ffp-contract=off`` at RKIND 4 and 8
 Refused by name, beyond what the pieces refuse: a time integrator other
 than 'split_explicit' or 'unsplit_explicit', the thickness filter on pools
 without its fields, and the sphere's reconstruction at RKIND 8
-without the glibc 2.39 opt-in (``WOOF_GLIBC239_LIBM64=1``).
+in exact mode without the glibc 2.39 opt-in (``WOOF_GLIBC239_LIBM64=1``); corrected mode
+takes the correctly rounded cos and sin there.
 
 CVMix (``config_use_cvmix``, :mod:`~woof.hex.mpas_ocean.cvmix_v842`) runs in
 the implicit vertical mixing at RKIND 8 (refused by name at RKIND 4, as
@@ -97,7 +98,13 @@ def module_source(precision: str = "r4") -> str:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
     body = files("woof.hex.mpas_ocean").joinpath("split_step_v842.cu").read_text(encoding="utf-8")
     if precision == "r8":
-        return "#define MPAS_RKIND8 1\n" + rkind.r8_trig_prelude() + body
+        if rkind.trig64():
+            return "#define MPAS_RKIND8 1\n" + rkind.r8_trig_prelude() + body
+        # corrected mode without the opt-in: the correctly rounded cos/sin (exact mode is refused)
+        import woof.core.kernels as kernels
+        root = Path(kernels.__file__).parent
+        math = "\n".join((root / name).read_text(encoding="utf-8") for name in ("glibc_flt64.cuh", "f64cr.cuh"))
+        return "#define MPAS_RKIND8 1\n" + math + "\n" + body
     import woof.core.kernels as kernels
     trig = (Path(kernels.__file__).parent / "glibc_trig_flt32.cuh").read_text(encoding="utf-8")
     return trig + "\n" + body
@@ -149,9 +156,18 @@ def check_config(configs: dict, precision: str, mesh: dict) -> None:
                                           "tendency and vertical mixing are ported, their time levels are not)",
                                    declaration="config_use_debugTracers = .false.")
     pgrad_hmix_v842.refuse_tensor_without_vectors(configs, mesh)
-    if configs.get("mesh:on_a_sphere", False) and precision == "r8" and not rkind.trig64():
-        _refuse("on_a_sphere", True, rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
-                "on_a_sphere = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1")
+    refuse_sphere_exact(configs, precision)
+
+
+def refuse_sphere_exact(configs: dict, precision: str) -> None:
+    """Exact mode's sphere at RKIND 8 (``mpas_reconstruct``'s glibc double cos and sin) needs the opt-in;
+    corrected mode without it takes the correctly rounded cos and sin."""
+    if configs.get("mesh:on_a_sphere", False) and precision == "r8" and not rkind.trig64() \
+            and not quirk_corrections.all_on(configs):
+        _refuse(quirk_corrections.MODE_KEY, "exact",
+                rkind.trig_refusal("mpas_reconstruct calls glibc's double cos and sin"),
+                "config_physics_mode = 'correct' (correctly rounded cos and sin), or WOOF_GLIBC239_LIBM64=1 "
+                "for word-exact parity")
 
 
 def _cut(pool: dict, sizes: dict) -> dict:

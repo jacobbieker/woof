@@ -197,5 +197,7 @@ def test_the_accepted_configurations_pass():
 def test_the_default_path_does_not_build_the_hybrid():
     hits = [p for p in (ROOT / "woof").rglob("*.py")
             if "HybridOcean(" in p.read_text(encoding="utf-8") and p.name != "hybrid_ocean.py"
-            and "verify" not in p.parts]
+            and "verify" not in p.parts
+            # the opt-in --ocean-mode mpas-ocean (X1); its tests hold that the default path imports none of it
+            and p.relative_to(ROOT).as_posix() != "woof/hex/coupled/hex_atmosphere.py"]
     assert hits == []

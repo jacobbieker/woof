@@ -158,6 +158,7 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
     why = area.regional_refusal("spherical")
     key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
     engines: Dict[str, Any] = {"4dvar": {"runs": why is None, "recipe": FORK_RECIPES[("4dvar", key)],
+                                         "recipe_radio_occultation": FORK_RECIPES[("4dvar", f"{key}_ro")],
                                          "reason": why}}
     if area.kind == "global":  # the single-device global 4D-Var (woof_rda.global_run), not the regional engine
         from .global_run import coverage_row
@@ -209,8 +210,10 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
             out.setdefault("missing", []).append(
                 f"no geostationary {'water-vapour imager' if kind == 'wv' else 'lightning sensor'} sees this area")
     out["in_situ"] = {
-        "wis2": "global: SYNOP, METAR, ship, buoy, scatterometer, TEMP, PILOT, profiler, aircraft, AMV "
-                "(woof rda build-wis2 --area ...); radio occultation is read but not assimilated",
+        "wis2": "global: SYNOP, METAR, ship, buoy, scatterometer, TEMP, PILOT, profiler, aircraft, AMV and "
+                "radio occultation (woof rda build-wis2 --area ...)",
+        "gdas": "global, every date since 1997: NCEP GDAS PrepBUFR (surface, ship, buoy, sonde, aircraft, AMV) and "
+                "GNSS-RO (woof rda build-prepbufr --area ...; NOMADS, NOAA Open Data or NSF NCAR GDEX)",
     }
     if area.kind == "global":
         out["in_situ"]["wis2"] = ("not read by the global 4D-Var: it assimilates GDAS prepbufr (radiosondes, "
@@ -245,6 +248,7 @@ def _text(rep: Dict[str, Any]) -> str:
         lines.append(f"  {r['sensor']:36s} zenith {r['min_zenith_deg']:5.1f}-{r['max_zenith_deg']:5.1f}  {r['status']}"
                      + (f"  [{r['builder']}]" if r["builder"] and r["status"] != "not seen" else ""))
     lines.append(f"  in situ: {rep['in_situ']['wis2']}")
+    lines.append(f"  in situ: {rep['in_situ']['gdas']}")
     lines.append(f"  radar: {rep['radar']}")
     by = rep.get("by_date")
     if by:
