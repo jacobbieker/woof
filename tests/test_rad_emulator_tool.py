@@ -161,3 +161,30 @@ def test_score_applies_the_run_time_margin(tmp_path, capsys):
         shares.append(report["columns_out_of_range"])
     assert shares[0] > 0 and shares[1] < shares[0]
     capsys.readouterr()
+
+
+def test_merge_averages_the_members_in_one_dense_mlp(tmp_path, capsys):
+    from woof.nn.manifest import load_manifest, mlp_layers
+    arts = []
+    for seed, tap in ((1, "a"), (2, "b")):
+        t = _tap(tmp_path, tap, seed=seed)
+        art = tmp_path / f"art-{tap}"
+        assert tool.main(["train", "--side", "lw", "--tap", str(t), "--artefact", str(art), "--hidden", "8,6",
+                          "--epochs", "1", "--batch", "32", "--seed", str(seed)]) == 0
+        arts.append(art)
+    out = tmp_path / "merged"
+    assert tool.main(["merge", "--artefact", str(out), "--members", *map(str, arts)]) == 0
+    data = tool.load([tmp_path / "a"], "lw")
+    x, _y, _inputs, _mask = tool.prepare(data, "lw")
+
+    def run(man):
+        return tool.forward(mlp_layers(man), man.architecture["activation"], x, man.input_mean, man.input_std,
+                            man.output_mean, man.output_std)
+
+    mans = [load_manifest(a) for a in arts]
+    merged = load_manifest(out)
+    assert merged.architecture["hidden"] == [16, 12]
+    want = np.mean([run(m) for m in mans], axis=0)
+    np.testing.assert_allclose(run(merged), want, rtol=2e-4, atol=2e-4 * float(np.abs(want).max()))
+    assert len(merged.training["members"]) == 2
+    capsys.readouterr()

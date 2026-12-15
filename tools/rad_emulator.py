@@ -495,6 +495,70 @@ def train(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- merge
+def merge(args) -> int:
+    """Average several trained artefacts of one side into one dense MLP (members side by side, block-diagonal
+    hidden layers, the last layer averaging their outputs): the same ``mlp-npz`` arithmetic at run time."""
+    from woof.nn.manifest import load_manifest, mlp_layers, write_mlp_artefact
+
+    mans = [load_manifest(Path(a)) for a in args.members]
+    first = mans[0]
+    for m in mans[1:]:
+        if (m.inputs, m.outputs) != (first.inputs, first.outputs):
+            raise SystemExit(f"{m.path}: inputs or outputs differ from {first.path}")
+        if m.architecture["activation"] != first.architecture["activation"]:
+            raise SystemExit(f"{m.path}: activation differs from {first.path}")
+        if len(m.architecture["hidden"]) != len(first.architecture["hidden"]):
+            raise SystemExit(f"{m.path}: depth differs from {first.path}")
+    k = len(mans)
+    in_mean = np.mean([m.input_mean for m in mans], axis=0)
+    in_std = np.mean([m.input_std for m in mans], axis=0)
+    out_mean = np.mean([m.output_mean for m in mans], axis=0)
+    out_std = np.mean([m.output_std for m in mans], axis=0)
+    members = [mlp_layers(m) for m in mans]
+    depth = len(members[0])
+    layers = []
+    for li in range(depth):
+        ws, bs = [], []
+        for m, ml in zip(mans, members):
+            w, b = ml[li][0].astype(np.float64), ml[li][1].astype(np.float64)
+            if li == 0:
+                # the member's own standardisation, re-expressed in the merged one
+                b = b + w @ ((in_mean - m.input_mean) / m.input_std)
+                w = w * (in_std / m.input_std)[None, :]
+            if li == depth - 1:
+                w = w * (m.output_std / (k * out_std))[:, None]
+                b = (b * m.output_std + m.output_mean - out_mean) / (k * out_std)
+            ws.append(w)
+            bs.append(b)
+        if li == 0:
+            w = np.concatenate(ws, axis=0)
+            b = np.concatenate(bs)
+        elif li == depth - 1:
+            w = np.concatenate(ws, axis=1)
+            b = np.sum(bs, axis=0)
+        else:
+            w = np.zeros((sum(a.shape[0] for a in ws), sum(a.shape[1] for a in ws)))
+            r = c = 0
+            for a in ws:
+                w[r:r + a.shape[0], c:c + a.shape[1]] = a
+                r, c = r + a.shape[0], c + a.shape[1]
+            b = np.concatenate(bs)
+        layers.append((w.astype(np.float32), b.astype(np.float32)))
+    training = dict(first.training)
+    training["trainer"] = "tools/rad_emulator.py merge"
+    training["members"] = [{"artefact": Path(m.path).name, "weights_sha256": m.weights_sha256,
+                            "hyper": m.training.get("hyper", {})} for m in mans]
+    training.pop("history_tail", None)
+    write_mlp_artefact(args.artefact, name=args.name or first.name, inputs=first.inputs, outputs=first.outputs,
+                       layers=layers, activation=first.architecture["activation"], input_mean=in_mean,
+                       input_std=in_std, output_mean=out_mean, output_std=out_std,
+                       input_min=np.min([m.input_min for m in mans], axis=0),
+                       input_max=np.max([m.input_max for m in mans], axis=0), training=training)
+    print(f"wrote {args.artefact} ({k} members, hidden {[int(w.shape[0]) for w, _ in layers[:-1]]})")
+    return 0
+
+
 # --------------------------------------------------------------------------- score
 def _stats(pred, true):
     d = pred - true
@@ -863,8 +927,12 @@ def main(argv=None) -> int:
     p.add_argument("--substitute", required=True)
     p.add_argument("--name", default="case")
     p.add_argument("--json", default=None)
+    p = sub.add_parser("merge", help="average trained artefacts of one side into one dense MLP")
+    p.add_argument("--artefact", required=True)
+    p.add_argument("--members", nargs="+", required=True)
+    p.add_argument("--name", default=None)
     args = ap.parse_args(argv)
-    return {"train": train, "score": score, "backends": backends, "drift": drift}[args.command](args)
+    return {"train": train, "score": score, "backends": backends, "drift": drift, "merge": merge}[args.command](args)
 
 
 if __name__ == "__main__":
