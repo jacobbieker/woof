@@ -371,13 +371,17 @@ def mesh_config(ds) -> dict:
             "mesh:y_period": float(_attribute(ds, "y_period", 0.0))}
 
 
-def _dims(ds) -> dict[str, int]:
+def _dims(ds, n_vert_levels: int | None = None) -> dict[str, int]:
     need = ("nCells", "nEdges", "nVertices", "nVertLevels", "maxEdges", "maxEdges2", "vertexDegree")
+    if n_vert_levels is not None:
+        need = tuple(d for d in need if d != "nVertLevels")
     missing = [d for d in need if d not in ds.dimensions]
     if missing:
         _refuse("input.dimensions", missing, "the input is not an MPAS-Ocean mesh with its vertical levels",
                 "an MPAS-Ocean init file with " + ", ".join(need))
     dims = {d: len(ds.dimensions[d]) for d in need}
+    if n_vert_levels is not None:
+        dims["nVertLevels"] = int(n_vert_levels)
     dims["nAdvectionCells"] = dims["maxEdges2"]
     # the Registry's derived dimension (nVertLevels+1)
     dims["nVertLevelsP1"] = dims["nVertLevels"] + 1
@@ -481,10 +485,17 @@ def _reindex(name: str, value: np.ndarray, dims: dict, pools: dict, local: dict)
     return out
 
 
-def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[dict, dict]:
+def read_input(path, *, config: dict, precision: str, mesh_path=None,
+               n_vert_levels: int | None = None) -> tuple[dict, dict]:
     """The host pools of a cold start from the init file ``path`` (and the
     mesh file ``mesh_path``, the init file when not given), and the mesh's
-    configs keys (its global attributes)."""
+    configs keys (its global attributes).
+
+    ``n_vert_levels`` (WOOF-only, for building an init file from a bare
+    mesh): lay the pools out on that many levels whatever the file's
+    ``nVertLevels`` (a mesh file may have none, or an atmosphere's); an
+    ocean field the file carries on other levels is refused as any
+    misshapen field is."""
     import netCDF4
 
     from woof.verify import mpas_ocean_stream as _stream
@@ -498,7 +509,7 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[d
         for ds in datasets:
             ds.set_auto_mask(False)
         ds0 = datasets[0]
-        dims = _dims(ds0)
+        dims = _dims(ds0, n_vert_levels)
         geometry = mesh_config(ds0)
         index = _time_index(datasets[-1], config["config_start_time"])
         case = {"dims": dims}

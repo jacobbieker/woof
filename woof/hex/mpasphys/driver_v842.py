@@ -419,6 +419,8 @@ class DriverConfig:
     #: --ocean-mode pwp on this route (woof.hex.mpasphys.ocean_pwp_v842): the PWP column table the OML slot runs.
     ocean_pwp: Mapping[str, Any] = field(default_factory=dict)
     ocean_coupled: Mapping[str, Any] = field(default_factory=dict)
+    #: --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): MPAS-Ocean through E3SM's coupler in the OML slot.
+    ocean_mpas: Mapping[str, Any] = field(default_factory=dict)
     #: The selected MYNN suite version (``config_mynn_version``, the route table's ``mynn_versions``); "pinned"
     #: is the row's own CUDA entries.  Never written into the native Registry.
     mynn_version: str = "pinned"
@@ -537,6 +539,8 @@ class DriverConfig:
             result["ocean_pwp"] = dict(self.ocean_pwp)
         if self.ocean_coupled:
             result["ocean_coupled"] = {k: self.ocean_coupled[k] for k in ("grid", "init", "coupling_seconds", "sst_match", "subcells", "sea_ice") if k in self.ocean_coupled}
+        if self.ocean_mpas:
+            result["ocean_mpas"] = dict(self.ocean_mpas)
         if self.mmm:
             from .mmm_version import PINNED_OPTIONS
             # A pinned choice leaves the receipt word for word what it was before the option existed.
