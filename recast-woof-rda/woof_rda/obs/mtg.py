@@ -25,7 +25,9 @@ mirror through ``$WOOF_GEO_ROOT``) and write the npz files the engine's loaders 
     inside RDA): ``Tb = mean over a pressure layer of (T - a ln RH) + bias``.  Upstream fitted ``a`` and the
     layers for GOES ABI; this fits them for FCI from an FCI file and a background on the run's mesh: for each
     channel and each candidate layer it solves ``Tb_obs - mean(T) = -a mean(ln RH) + b`` by least squares over
-    the clear pixels and keeps the layer with the smallest residual.
+    the clear pixels and keeps the layer with the smallest residual.  ``--column-levels pressure_agl`` picks the
+    candidate layers on that mode's ground-relative column (:mod:`woof_rda.levels`), so the layers it prints are
+    the ones a ``column_levels: pressure_agl`` run reads.
 """
 from __future__ import annotations
 
@@ -283,7 +285,7 @@ def _cmd_fit(args) -> int:
     import netCDF4 as nc
     from scipy.spatial import cKDTree
 
-    from ..levels import median_pressure_hpa
+    from ..levels import column_pressure_hpa
 
     d = np.load(args.fci, allow_pickle=True)
     with nc.Dataset(str(args.background), "r") as ds:
@@ -319,8 +321,10 @@ def _cmd_fit(args) -> int:
     ci = ci[screen]
     if ci.size < 10:
         raise RefusedInputError(f"only {ci.size} clear FCI pixels on the mesh in scan {d['slots'][si]}: nothing to fit")
-    p_med = median_pressure_hpa(Path(args.background))
+    p_med = column_pressure_hpa(Path(args.background), args.column_levels)
     res = {"scan": str(d["slots"][si]), "background": str(args.background), "n_clear": int(ci.size)}
+    if args.column_levels != "pressure":
+        res["column_levels"] = args.column_levels
     for name, key in (("wv63", "tb_wv63"), ("wv73", "tb_wv73")):
         tb = d[key][si][::args.stride, ::args.stride].ravel()[ok][near][screen].astype(np.float64)
         res[name] = fit_proxy(tb, temp[ci].T, ln_rh[ci].T, p_med)
@@ -350,6 +354,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--when", default=None, help="the scan to fit (default: the last)")
     p.add_argument("--stride", type=int, default=2)
     p.add_argument("--window-screen-k", type=float, default=8.0)
+    p.add_argument("--column-levels", choices=("pressure", "pressure_agl"), default="pressure",
+                   help="the frame the candidate layers are read in: the median pressure (default) or the "
+                        "recipe's column_levels: pressure_agl (woof_rda.levels)")
     p.add_argument("--out", type=Path, default=None)
     args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.what == "fit-wv":

@@ -42,6 +42,7 @@ from scipy.ndimage import gaussian_filter
 import yaml
 
 from woof_rda import backgrounds as rda_backgrounds
+from woof_rda import forecast_suite as rda_forecast_suite
 from woof_rda import levels as rda_levels
 from woof_rda import locator as rda_locator
 from woof_rda import physics_mode as rda_physics_mode
@@ -153,6 +154,35 @@ def apply_overrides(cfg: Dict[str, Any], overrides: Optional[Mapping[str, Any]])
             cur = cur[p]
         cur[parts[-1]] = val
     return out
+
+
+def apply_run_selections(cfg: Dict[str, Any], cfg_path: Path, *, column_levels: Optional[str] = None,
+                         forecast_suite: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """``woof rda run --column-levels`` / ``--forecast-suite`` (fork, "RDA anywhere" A8) on a built-in fork recipe
+    whose lock was checked: ``(cfg, selections)``.  Upstream's recipes and a recipe outside the package refuse them
+    (a recipe of one's own names the keys itself)."""
+    if column_levels is None and forecast_suite is None:
+        return cfg, {}
+    from woof_rda.config import is_fork_recipe
+
+    flags = " and ".join(f for f, v in (("--column-levels", column_levels), ("--forecast-suite", forecast_suite))
+                         if v is not None)
+    if not is_fork_recipe(cfg_path):
+        raise RefusedInputError(f"{flags} select(s) keys of the fork's built-in recipes; {Path(cfg_path).name} is "
+                                "not one (upstream's recipes keep their own words; a recipe of your own names "
+                                "observations.column_levels / model.free_forecast_convection itself)")
+    out = copy.deepcopy(cfg)
+    sel: Dict[str, Any] = {}
+    if column_levels is not None:
+        out.setdefault("observations", {})
+        out["observations"]["column_levels"] = column_levels
+        rda_levels.mode(out["observations"])              # refuses a spelling outside levels.MODES by name
+        sel["column_levels"] = column_levels
+    if forecast_suite is not None:
+        name = rda_forecast_suite.resolve(forecast_suite)
+        out = rda_forecast_suite.apply(out, name)
+        sel["forecast_suite"] = name
+    return out, sel
 
 
 def fp32_forecast_env(gpu_id: int, mesh_rows_json: Optional[str | Path] = None) -> Dict[str, str]:
@@ -339,6 +369,7 @@ def build_gpuwm_hex_forecast_cmd(
     checkpoint_hours: Optional[float] = None,
     python_exe: Optional[str] = None,
     physics_mode: Optional[str] = None,
+    physics_overrides: Sequence[str] = (),
 ) -> List[str]:
     """Construct standalone WOOF-HEX-A forecast CLI command with --restart-from + --da-analysis warm-chain support."""
     eff_start_time, eff_hours, eff_ckpt_hours, _ = resolve_restart_origin_start_and_hours(
@@ -385,6 +416,8 @@ def build_gpuwm_hex_forecast_cmd(
         "off",
         "--physics-suite",
         str(physics_suite),
+        # fork ("RDA anywhere" A8): a cumulus row's --physics config_convection_scheme=... (woof_rda.forecast_suite)
+        *[a for kv in physics_overrides for a in ("--physics", str(kv))],
         "--numerics",
         "fast",
         "--scratch",
@@ -424,6 +457,7 @@ def run_gpuwm_hex_forecast(
     da_analysis: Optional[Path] = None,
     checkpoint_hours: Optional[float] = None,
     physics_mode: Optional[str] = None,
+    physics_overrides: Sequence[str] = (),
 ) -> float:
     """Launch unmodified standalone WOOF-HEX-A forecast on a clean GPU."""
     # the MPAS physics route changes into the forecast's output directory (native_working_directory), so a
@@ -455,6 +489,7 @@ def run_gpuwm_hex_forecast(
         da_analysis=da_analysis,
         checkpoint_hours=checkpoint_hours,
         physics_mode=physics_mode,
+        physics_overrides=physics_overrides,
     )
     env = fp32_forecast_env(gpu_id, mesh_rows_json=mesh_rows_json)
     t0 = time.perf_counter()
@@ -716,6 +751,7 @@ def run_spinup_leg(
         physics_suite=suite,
         mesh_rows_json=plan["mesh_rows_json"],
         physics_mode=physics_mode,
+        physics_overrides=rda_forecast_suite.physics_argv(m_cfg),
     )
     xt = plan["init_xtime"]
     return {
@@ -1790,6 +1826,8 @@ def run_full_cycle(
     physics_mode: Optional[str] = None,
     area: Optional[Any] = None,
     spinup_hours: Optional[float] = None,
+    column_levels: Optional[str] = None,
+    forecast_suite: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt).
 
@@ -1797,7 +1835,12 @@ def run_full_cycle(
     command line's ``--area`` (woof_rda.area.Area), which a recipe with ``region: area`` needs.  ``spinup_hours``
     (fork; None takes ``resolve_spinup_hours``'s default, 12 h for a fork background in correct mode; 0 is the cold
     start) first runs a control forecast from the receipt's init at the window start minus that many hours, inside
-    the cycle lock, and takes the window's background from it (``plan_spinup_leg``)."""
+    the cycle lock, and takes the window's background from it (``plan_spinup_leg``).
+
+    ``column_levels`` and ``forecast_suite`` (fork, "RDA anywhere" A8; ``woof rda run --column-levels`` and
+    ``--forecast-suite``) set ``observations.column_levels`` (woof_rda.levels) and the free forecast's allowlisted
+    physics (woof_rda.forecast_suite) on a built-in fork recipe after its lock is checked; the receipt's
+    ``run_selections`` records them.  None leaves the recipe as it is."""
     t_total0 = time.perf_counter()
     cfg, resolved_cfg_path, cfg_sha = load_and_validate_config(
         "4dvar",
@@ -1808,6 +1851,8 @@ def run_full_cycle(
     )
     if overrides:
         cfg = apply_overrides(cfg, overrides)
+    cfg, run_selections = apply_run_selections(cfg, resolved_cfg_path, column_levels=column_levels,
+                                               forecast_suite=forecast_suite)
 
     check_fourdvar_vram_upfront(gpu_id, cfg, max_vram_gib=max_vram_gib)
     if not obs_win_dir.is_dir():
@@ -1816,7 +1861,8 @@ def run_full_cycle(
     m_cfg = cfg["model"]
     physics_mode = rda_physics_mode.validate(physics_mode)
     region = rda_regions.resolve(cfg, "4dvar", area=area)
-    physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")))
+    physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")),
+                                                          rda_forecast_suite.physics_argv(m_cfg))
     spinup_h, spinup_source = resolve_spinup_hours(spinup_hours, background=background, physics_mode=physics_mode,
                                                    ctrl_dir=ctrl_dir, bg_beg_nc=bg_beg_nc, bg_end_nc=bg_end_nc,
                                                    restart_from=restart_from)
@@ -1883,6 +1929,7 @@ def run_full_cycle(
             region=region,
             spinup_record=spinup_record,
             spinup_resolved=(spinup_h, spinup_source),
+            run_selections=run_selections,
         )
     finally:
         lock.release()
@@ -1911,6 +1958,7 @@ def _run_full_cycle_locked(
     region: rda_regions.RegionProfile = rda_regions.CONUS,
     spinup_record: Optional[Dict[str, Any]] = None,
     spinup_resolved: Optional[Tuple[float, str]] = None,
+    run_selections: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     m_cfg = cfg["model"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2027,6 +2075,7 @@ def _run_full_cycle_locked(
             da_analysis=Path(da_rec["out_an_nc"]) if use_warm_chain else None,
             checkpoint_hours=fc_checkpoint_hours,
             physics_mode=physics_mode,
+            physics_overrides=rda_forecast_suite.physics_argv(m_cfg),
         )
         fc_vram = smi_fc.stop()
 
@@ -2096,6 +2145,10 @@ def _run_full_cycle_locked(
         "out_an_nc": da_rec["out_an_nc"],
         "forecast_dir": str(fc_dir) if not skip_forecast else None,
         rda_physics_mode.RECEIPT_KEY: physics_mode_record,
+        **({"run_selections": run_selections} if run_selections else {}),
+        **({"forecast_suite": rda_forecast_suite.receipt_record(
+            m_cfg, "command line" if (run_selections or {}).get("forecast_suite") else "recipe")}
+           if rda_forecast_suite.convection(m_cfg) or (run_selections or {}).get("forecast_suite") else {}),
         "region": region.as_receipt(),
     }
     (out_dir / "cycle_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

@@ -43,6 +43,17 @@ def load_config_lock_table(lock_path: Path = CONFIG_LOCK_FILE) -> Dict[str, str]
     return table
 
 
+def is_fork_recipe(config_path: Path) -> bool:
+    """Whether ``config_path`` is one of the fork's built-in recipes (locked in FORK_CONFIG_SHA256SUMS.json)."""
+    try:
+        rel = Path(config_path).resolve().relative_to(CONFIGS_DIR.resolve())
+    except ValueError:
+        return False
+    if len(rel.parts) != 1 or not FORK_CONFIG_LOCK_FILE.is_file():
+        return False
+    return rel.name in (json.loads(FORK_CONFIG_LOCK_FILE.read_text(encoding="utf-8")).get("configs") or {})
+
+
 def verify_config_sha256(
     config_path: Path,
     *,
