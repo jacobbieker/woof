@@ -147,7 +147,16 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   region with a top-level `region` key (`woof_rda.regions`): `conus`
   (the default, so upstream's recipes keep upstream's guard and refusal
   words), `europe`, `southern_africa`, or a mapping with its own box,
-  radar network (`nexrad` or none) and engines. A region without radar
+  radar network (`nexrad` or none) and engines. The built-in `nexrad`
+  region runs the fast engine at every Level II WSR-88D, the lower 48
+  and Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa:
+  `woof rda run --engine fast --background gfs|ifs|ifs-0p1` (init and
+  boundaries from `woof hex regional --source ...`) takes
+  `fast_nexrad_2026-12-15.yaml` (spherical locator), and HRRR stays
+  the fast default. `woof rda build-obs --mesh-receipt R` dealiases
+  against the init's winds instead of HRRR (the VAD stays the fallback)
+  and, off the IEM ASOS states, reads surface stations from WIS2, else
+  GDAS PrepBUFR (`--surface-source`). A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
@@ -330,7 +339,31 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). The 4dvar
+  upstream's level indices (which upstream's recipes keep). On a high
+  plateau (Tibet, the Andes, the ice sheets) the lower layers lie under the
+  ground and `pressure` refuses; `woof rda run --column-levels pressure_agl`
+  puts them relative to the ground instead (each level's median ratio to
+  the lowest level's pressure, times that level's 979.7 hPa on the CONUS
+  case the layers came from, so the CONUS case keeps upstream's indices;
+  over sea-level ground the layers sit about 3% higher in pressure than
+  `pressure` puts them; `build-mtg fit-wv --column-levels pressure_agl`
+  fits in the same frame). The upper water-vapour layer then follows the
+  ground too, which is a proxy's approximation, not radiative transfer.
+  `woof rda run --forecast-suite hrrrv5-gf` (alias `cumulus`) or
+  `hrrrv5-ntiedtke` runs the free forecast and spin-up as hrrrv5 with
+  Grell-Freitas or New Tiedtke convection (`--physics
+  config_convection_scheme=...` on hex's RRFS route; the rest of hrrrv5,
+  its init and history stay), meant for meshes coarser than about 8 km;
+  hrrrv5 stays every recipe's default except one case: an any-area run
+  with no `--forecast-suite`, a cell spacing (5th percentile of the edge lengths, so a refined core vetoes it) of 9 km or more and a
+  domain centre within 23.5 degrees of the equator runs `hrrrv5-gf`
+  automatically (approved by the user; recorded as
+  `run_selections.forecast_suite_auto` in the receipt; `--forecast-suite
+  hrrrv5` opts out). hex's NOAA hrrrv5 deck already runs New Tiedtke on a
+  12 km mesh through rrfs-workflow's conus12km row, which Grell-Freitas
+  replaces. Both flags are opt-in, refused on upstream's recipes and with
+  `--physics-mode exact` (the suite), refuse other names by name, and are
+  recorded in the receipt (`run_selections`, `forecast_suite`). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
   memory (21.7 GB for a 15-minute window on a 35,874-cell mesh);
   `model.segment_steps: N` in a recipe (opt-in, default 0) instead keeps

@@ -176,8 +176,19 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
         try:
             regions.assert_area_in_region(area, regions.CONUS)
         except RefusedInputError as exc:
-            fast["reason"] = ("the fast engine assimilates radar first and runs only where NEXRAD covers the area, "
-                              f"inside its CONUS recipe ({exc})")
+            # fork (A9): outside the lower 48 the fork's any-WSR-88D recipe runs where a Level II site sees the area
+            from .obs.nexrad_sites import ALL_SITES, find_covering_radars_for_box
+
+            w, e, s, n = area.bounds_wesn()
+            fast["radars"] = [r[0] for r in find_covering_radars_for_box(w, e, s, n, max_range_km=230.0,
+                                                                         sites=ALL_SITES)]
+            fast["runs"] = bool(fast["radars"])
+            if fast["runs"]:
+                fast["recipe"] = FORK_RECIPES[("fast", regions.NEXRAD_REGION)]
+            else:
+                fast["reason"] = ("the fast engine assimilates radar first and runs only where a WSR-88D covers the "
+                                  "area: the lower 48 on its CONUS recipe, or Alaska, Hawaii, Puerto Rico, Guam, "
+                                  f"Korea and Okinawa on {FORK_RECIPES[('fast', regions.NEXRAD_REGION)]} ({exc})")
         else:
             from .obs.nexrad_sites import find_covering_radars_for_box
 
@@ -229,14 +240,17 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
             if r["status"] != "not seen":
                 r["status"] = "seen; the global 4D-Var has no term for it"
         out.pop("missing", None)
-    out["radar"] = ("NEXRAD (fast engine, CONUS recipe)" if fast["radars"]
-                    else "none: outside the NEXRAD footprint RDA runs without radar")
+    if fast.get("recipe"):
+        out["radar"] = f"NEXRAD (fast engine, {fast['recipe']} from ifs, ifs-0p1 or gfs)"
+    else:
+        out["radar"] = ("NEXRAD (fast engine, CONUS recipe)" if fast["radars"]
+                        else "none: outside the NEXRAD footprint RDA runs without radar")
     # fork ("RDA anywhere" A10): 2-D radar composites for the 4dvar engine (woof_rda.obs.composite)
     comps = [] if area.kind == "global" else _composite_rows(area)
     out["radar_composites"] = comps
     held = [r for r in comps if r["grid_fraction"] > 0.0]
     if held:
-        out["radar"] = (("NEXRAD (fast engine, CONUS recipe); " if fast["radars"] else "")
+        out["radar"] = ((out["radar"] + "; " if fast["radars"] else "")
                         + "4dvar --composite-radar: " + ", ".join(f"{r['source']} ({r['status']})" for r in held))
     elif area.kind != "global":
         out["radar"] += "; no radar composite (bkr/precipradar holds European composites only: OPERA, Nordic, UK)"

@@ -44,7 +44,7 @@ warnings.filterwarnings(
 )
 
 from . import __version__
-from .config import load_and_validate_config, resolve_config_path
+from .config import is_upstream_recipe, load_and_validate_config, resolve_config_path
 from .doctor import format_doctor_report, run_doctor
 from .errors import (
     EXIT_INSUFFICIENT_VRAM,
@@ -60,6 +60,8 @@ from .backgrounds import AUTO, BACKGROUNDS, FORK_BACKGROUNDS
 from .configs import FORK_RECIPES
 from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
 from . import area as rda_area
+from . import forecast_suite as rda_forecast_suite
+from . import levels as rda_levels
 from . import regions
 from .receipt import verify_cycle_receipt
 
@@ -202,7 +204,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1, "
                          "gfs and era5 with a recipe that admits them, or auto: the best of them valid on the "
                          "date, ifs-0p1 > ifs-gfs-top > gfs > era5, which the mesh receipt must be built from; "
-                         "fast: hrrr only)")
+                         "fast: hrrr, or ifs, ifs-0p1 and gfs on the fork's any-WSR-88D recipe, picked when "
+                         "--config is left out)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -239,6 +242,16 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
                          "assimilates a 2-D radar composite (composite_dbz_*.npz from woof rda build-composite: "
                          "OPERA, Nordic, UK), 4dvar_area[_spherical]_radar_ifs_2026-12-15")
+    ap.add_argument("--column-levels", type=str, default=None, metavar="MODE",
+                    help="4dvar engine, not on upstream's recipes: observations.column_levels for this run (woof_rda.levels): "
+                         "pressure (the any-area recipes' own) or pressure_agl, the water-vapour and lightning "
+                         "layers relative to the ground, for high plateaus (Tibet, the Andes, the ice sheets) where "
+                         "pressure refuses; recorded in the receipt's run_selections")
+    ap.add_argument("--forecast-suite", type=str, default=None, metavar="NAME",
+                    help="4dvar engine, not on upstream's recipes: the free forecast's and spin-up's physics "
+                         "(woof_rda.forecast_suite): hrrrv5 (every recipe's default, no convection scheme), "
+                         "hrrrv5-gf or its alias cumulus (Grell-Freitas, for coarse meshes, dx above about 8 km, "
+                         "e.g. in the tropics) or hrrrv5-ntiedtke (New Tiedtke); recorded in the receipt")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
@@ -269,6 +282,14 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--max-iters", type=int, default=None, help="--area global: L-BFGS iterations (6)")
     args, extra = ap.parse_known_args(argv)
 
+    if args.column_levels is not None:
+        rda_levels.mode({"column_levels": args.column_levels})          # refuses an unknown mode by name
+    if args.forecast_suite is not None:
+        rda_forecast_suite.resolve(args.forecast_suite)                  # refuses a name outside the allowlist
+    if args.engine == "fast" or (args.area is not None and args.area.strip().lower() == "global"):
+        for flag_name, flag_val in (("--column-levels", args.column_levels), ("--forecast-suite", args.forecast_suite)):
+            if flag_val is not None:
+                raise RefusedInputError(f"UNSUPPORTED FLAG {flag_name}: only with the regional --engine 4dvar")
     if args.engine == "4dvar" and args.area is not None and args.area.strip().lower() == "global":
         if extra:
             raise RefusedInputError(f"UNKNOWN ARGUMENTS: {' '.join(extra)}")
@@ -319,13 +340,28 @@ def _cmd_run(argv: Sequence[str]) -> int:
                                 "(or --config naming an observations.composite_dbz recipe yourself, without this flag)")
 
     if args.engine == "fast":
+        if args.background is None and args.config is not None:
+            # fork (A9): a recipe listing backgrounds starts from its own background when none is named
+            import yaml
+
+            peek = yaml.safe_load(resolve_config_path("fast", background="hrrr", config_arg=args.config)
+                                  .read_text(encoding="utf-8")) or {}
+            if isinstance(peek, dict) and peek.get("backgrounds"):
+                args.background = str(peek.get("background", "")).strip().lower() or None
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")
-        if args.background is not None and args.background != "hrrr":
+        if args.background in FORK_BACKGROUNDS:
+            # fork (A9): a global background runs the fast engine through the hex regional door on the fork's
+            # any-WSR-88D recipe (the lower 48 and the sites outside it); HRRR stays upstream's fast default
+            if args.config is None:
+                args.config = FORK_RECIPES[("fast", regions.NEXRAD_REGION)]
+        elif args.background is not None and args.background != "hrrr":
             raise RefusedInputError(f"UNSUPPORTED --background {args.background} FOR --engine fast: the fast engine "
-                                    "assimilates radar first and starts from HRRR only (the 4dvar engine takes it)")
-        args.background = "hrrr"
+                                    "assimilates radar first and starts from HRRR (or, on the fork's any-WSR-88D "
+                                    "recipe, from ifs, ifs-0p1 or gfs)")
+        else:
+            args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"
 
@@ -394,6 +430,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.no_control_maps:
             fwd.append("--no-control-maps")
         fwd.extend(["--physics-mode", args.physics_mode])
+        if args.background in FORK_BACKGROUNDS:
+            fwd.extend(["--background", args.background])
         return int(fast_driver.main(fwd))
 
     # 4dvar engine
@@ -406,6 +444,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
             raise RefusedInputError(f"UNSUPPORTED FLAG FOR --engine 4dvar: {flag_name}")
     if args.gpus:
         raise RefusedInputError("UNSUPPORTED FLAG FOR --engine 4dvar: use --gpu N (the engine runs on one card)")
+    if (args.column_levels is not None or args.forecast_suite is not None) and is_upstream_recipe(cfg_path):
+        raise RefusedInputError(f"--column-levels and --forecast-suite: {cfg_path.name} is upstream's recipe, which "
+                                "keeps upstream's words (take a fork recipe: --area, or --config naming one)")
     if not args.start:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
     t0_dt = _parse_iso_utc(args.start)
@@ -482,6 +523,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
             physics_mode=args.physics_mode,
             area=area,
             spinup_hours=args.spinup_hours,
+            column_levels=args.column_levels,
+            forecast_suite=args.forecast_suite,
         )
     except Exception as exc:
         _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)

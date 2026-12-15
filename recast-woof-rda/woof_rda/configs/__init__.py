@@ -34,4 +34,7 @@ FORK_RECIPES = {
     ("4dvar", "area_spherical_radar"): "4dvar_area_spherical_radar_ifs_2026-12-15.yaml",
     ("4dvar", "europe"): "4dvar_europe_ifs_2026-12-13.yaml",
     ("4dvar", "southern_africa"): "4dvar_southern_africa_ifs_2026-12-13.yaml",
+    # "RDA anywhere" A9: the fast engine on any WSR-88D (the lower 48 and the sites outside it) from the fork's global
+    # backgrounds; `woof rda run --engine fast --background gfs|ifs|ifs-0p1` takes it.  HRRR stays the fast default.
+    ("fast", "nexrad"): "fast_nexrad_2026-12-15.yaml",
 }

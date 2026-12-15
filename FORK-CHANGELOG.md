@@ -15,6 +15,27 @@ releases and is kept as upstream wrote it.
   reflectivity and adjoint (column maximum for OPERA, maximum below 3 km for the Nordic and UK composites; Huber
   5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area. The weight is
   untuned (at 1.0 it dominates stage 2 and worsens the conventional fit), so the term stays opt-in.
+- WOOF-RDA anywhere A9: the fast engine at the WSR-88Ds outside the lower 48. The site table adds the 16 Level II
+  sites of Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa (NCEI HOMR positions; RKJK and RODN are
+  intermittent in the bucket). The new fork recipe `fast_nexrad_2026-12-15.yaml` (region `nexrad`, spherical
+  locator) runs from gfs, ifs or ifs-0p1 through the hex regional door (`woof rda run --engine fast --background
+  gfs`); `build-obs --mesh-receipt` takes the dealiasing first guess from the init (VAD fallback) and, off the IEM
+  states, surface stations from WIS2, else PrepBUFR. Upstream's fast recipes, HRRR default and CONUS results are
+  unchanged.
+- WOOF-RDA anywhere A8 (the column levels and suite flags are opt-in; the one default change is the automatic
+  coarse-tropics choice below): `woof rda run --engine 4dvar --column-levels
+  pressure_agl` puts the water-vapour and lightning layers relative to the ground (each level's median ratio to the
+  lowest level's pressure times the CONUS case's 979.7 hPa), so plateau areas (Tibet, the Andes, the ice sheets)
+  run where `pressure` refuses; `build-mtg fit-wv --column-levels pressure_agl` fits in that frame.
+  `--forecast-suite hrrrv5-gf` (alias `cumulus`) or `hrrrv5-ntiedtke` adds Grell-Freitas or New Tiedtke convection
+  to the hrrrv5 free forecast and spin-up for coarse meshes. Both refuse upstream's recipes and unknown names, are
+  recorded in the cycle receipt, and leave every recipe's default (and `CONFIG_SHA256SUMS.json`) unchanged.
+  DEFAULT CHANGE, approved by the user (rda-anywhere decisions, 2026-12-13: "Grell-Freitas default for coarse
+  tropics, Tiedtke also supported"): in the any-area 4dvar path, with no `--forecast-suite` and a recipe that names
+  no suite or convection scheme, a mesh with cell spacing (5th percentile of dcEdge) >= 9 km and domain centre |lat| <= 23.5 degrees
+  runs the free forecast and spin-up with Grell-Freitas (`hrrrv5-gf`). The receipt's `run_selections` carries
+  `forecast_suite_auto` (spacing, centre, thresholds, reason). CONUS, finer or extratropical meshes and
+  `--forecast-suite` and `--physics-mode exact` runs are unchanged (`--forecast-suite hrrrv5` keeps the old no-cumulus forecast).
 - WOOF-RDA anywhere A6, background by date (opt-in; no default numeric result changes). `woof rda run --background
   auto` (4dvar engine, with `--area` or a fork recipe) picks the first source row valid on the run's dates among
   the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-02-28 12Z, 00/12Z), `gfs`

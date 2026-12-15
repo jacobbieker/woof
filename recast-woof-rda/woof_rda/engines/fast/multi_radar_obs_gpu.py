@@ -669,9 +669,13 @@ def load_nexrad_3d_as_mrms_grid(
 
     m_ca_low = m_ca_t & (hgts <= 4500.0)
     if np.any(m_ca_low):
-        ca_pts = np.column_stack([lats[m_ca_low], lons[m_ca_low] * cos_ref])
-        ca_tree = cKDTree(ca_pts)
-        d_ca, _ = ca_tree.query(np.column_stack([geom.lat_deg, geom.lon_deg * cos_ref]), k=1)
+        if isinstance(tree, SphericalDegTree):  # fork (A9): the clear-air columns by great-circle arc too
+            ca_tree = SphericalDegTree(lats[m_ca_low], lons[m_ca_low])
+            d_ca, _ = ca_tree.query_latlon(geom.lat_deg, geom.lon_deg, k=1)
+        else:
+            ca_pts = np.column_stack([lats[m_ca_low], lons[m_ca_low] * cos_ref])
+            ca_tree = cKDTree(ca_pts)
+            d_ca, _ = ca_tree.query(np.column_stack([geom.lat_deg, geom.lon_deg * cos_ref]), k=1)
         is_ca_col = (d_ca < 0.15) & (~has_echo_col)
         nex_3d[is_ca_col, :] = 0.0
         comp_1d[is_ca_col] = 0.0

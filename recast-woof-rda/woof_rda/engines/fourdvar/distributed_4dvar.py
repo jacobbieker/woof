@@ -5095,8 +5095,8 @@ def run_distributed_phase_da(
 
     if rda_levels.mode(cfg.get("observations") or {}) != "indices":
         # fork (plan item R3): the multi-card driver keeps upstream's level indices in its own WV and lightning terms
-        raise _Refused("observations.column_levels: pressure runs on one card (the multi-card 4dvar analysis keeps "
-                       "upstream's level indices)")
+        raise _Refused(f"observations.column_levels: {rda_levels.mode(cfg.get('observations') or {})} runs on one "
+                       "card (the multi-card 4dvar analysis keeps upstream's level indices)")
 
     _o = cfg.get("observations") or {}
     if bool(_o.get("include_raob", False)) or bool(_o.get("include_acars", False)):

@@ -58,7 +58,7 @@ def test_resolve():
                        ({"name": "conus"}, "built-in"),
                        ({"colour": "red"}, "unknown keys"),
                        ({"radar_network": "nexrad", "min_covering_radars": 1, "engines": ["4dvar", "fast"]},
-                        "built-in conus region only"),
+                        "built-in conus and nexrad regions only"),
                        ({"engines": "4dvar"}, "expected a list"),
                        ({"min_covering_radars": "two"}, "radar numbers"),
                        ({"radar_max_range_km": float("nan")}, ">= 0"),

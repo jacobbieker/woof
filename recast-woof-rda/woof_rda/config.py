@@ -44,6 +44,17 @@ def load_config_lock_table(lock_path: Path = CONFIG_LOCK_FILE) -> Dict[str, str]
     return table
 
 
+def is_upstream_recipe(config_path: Path) -> bool:
+    """Whether ``config_path`` is one of upstream's built-in recipes (locked in upstream's CONFIG_SHA256SUMS.json)."""
+    try:
+        rel = Path(config_path).resolve().relative_to(CONFIGS_DIR.resolve())
+    except ValueError:
+        return False
+    if len(rel.parts) != 1 or not CONFIG_LOCK_FILE.is_file():
+        return False
+    return rel.name in (json.loads(CONFIG_LOCK_FILE.read_text(encoding="utf-8")).get("configs") or {})
+
+
 def verify_config_sha256(
     config_path: Path,
     *,
@@ -256,4 +267,11 @@ def load_and_validate_config(
             )
     else:
         validate_fast_config(cfg)
+        # fork (A9): a fast recipe listing ``backgrounds`` (the fork's fast_nexrad recipe) runs only those, and the
+        # fork's backgrounds run only on such a recipe; upstream's fast recipe (no list) is checked as before
+        admitted = [str(b).strip().lower() for b in (cfg.get("backgrounds") or [])]
+        if (admitted or backgrounds.is_fork(src)) and src not in admitted:
+            raise RefusedInputError(
+                f"BACKGROUND MISMATCH: --background {src} is not one of the backgrounds {admitted or ['hrrr']} that "
+                f"{path.name} admits")
     return cfg, path, digest
