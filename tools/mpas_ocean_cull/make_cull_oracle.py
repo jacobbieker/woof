@@ -52,12 +52,37 @@ def array_words(a: np.ndarray) -> str:
 
 def _libnetcdf():
     """The netCDF-C library netCDF4-python runs on (the env's), for the raw text attributes:
-    netCDF4-python drops every NUL from a text attribute, and the culler writes one."""
-    from woof.hex.mpas_ocean.stream_io_v842 import _libnetcdf as find   # the env's lib, or the wheel's
-    lib = find()
-    if lib is None:
-        raise RuntimeError(f"no libnetcdf under {sys.prefix}/lib or beside netCDF4")
-    return lib
+    netCDF4-python drops every NUL from a text attribute, and the culler writes one. This is the
+    independent reference reader of the oracle: the product reads through the Rust bridge."""
+    import ctypes
+    import glob
+    import os
+    import netCDF4
+    here = os.path.dirname(netCDF4.__file__)
+    for pattern in (os.path.join(sys.prefix, "lib", "libnetcdf.so*"), os.path.join(sys.prefix, "lib", "libnetcdf*.dylib"),
+                    os.path.join(here, ".dylibs", "libnetcdf*"), os.path.join(here, "..", "netCDF4.libs", "libnetcdf*"),
+                    os.path.join(here, "..", "netcdf4.libs", "libnetcdf*")):
+        for name in sorted(glob.glob(pattern)):
+            try:
+                lib = ctypes.CDLL(name)
+            except OSError:
+                continue
+            c_int_p, c_size_p = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_size_t)
+            sig = {"nc_open": ([ctypes.c_char_p, ctypes.c_int, c_int_p], ctypes.c_int),
+                   "nc_close": ([ctypes.c_int], ctypes.c_int),
+                   "nc_inq_nvars": ([ctypes.c_int, c_int_p], ctypes.c_int),
+                   "nc_inq_varname": ([ctypes.c_int, ctypes.c_int, ctypes.c_char_p], ctypes.c_int),
+                   "nc_inq_natts": ([ctypes.c_int, c_int_p], ctypes.c_int),
+                   "nc_inq_varnatts": ([ctypes.c_int, ctypes.c_int, c_int_p], ctypes.c_int),
+                   "nc_inq_attname": ([ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_char_p], ctypes.c_int),
+                   "nc_inq_att": ([ctypes.c_int, ctypes.c_int, ctypes.c_char_p, c_int_p, c_size_p], ctypes.c_int),
+                   "nc_get_att_text": ([ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p], ctypes.c_int),
+                   "nc_get_att_double": ([ctypes.c_int, ctypes.c_int, ctypes.c_char_p,
+                                          ctypes.POINTER(ctypes.c_double)], ctypes.c_int)}
+            for fname, (argtypes, restype) in sig.items():
+                getattr(lib, fname).argtypes, getattr(lib, fname).restype = argtypes, restype
+            return lib
+    raise RuntimeError(f"no libnetcdf under {sys.prefix}/lib or beside netCDF4")
 
 
 def raw_attributes(path) -> dict:

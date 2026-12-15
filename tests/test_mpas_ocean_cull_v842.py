@@ -121,7 +121,8 @@ def test_written_file_word_for_word(case, tmp_path):
     out = tmp_path / "culled_mesh.nc"
     cull.write_culled_mesh(out, culled, graph_info=True, cell_maps=True)
     got = _tool().file_words(out)
-    assert got["format"] == words["format"]
+    # the container is the classic CDF-5 one, not the native culler's HDF5 one (write_mesh_file says why)
+    assert got["format"] == "NETCDF3_64BIT_DATA" and words["format"] == "NETCDF4"
     assert got["dims"] == words["dims"] and list(got["dims"]) == list(words["dims"])
     assert got["variables"] == words["variables"] and list(got["variables"]) == list(words["variables"])
     assert got["attributes"] == words["attributes"] and list(got["attributes"]) == list(words["attributes"])

@@ -1228,13 +1228,16 @@ def append_variables(path, variables: dict, attributes: dict | None = None) -> N
 
 
 def write_mesh_file(path, *, dims: dict, variables: dict, attributes: dict,
-                    unlimited=("Time",), format: str = "NETCDF4") -> None:
+                    unlimited=("Time",), format: str = "NETCDF3_64BIT_DATA") -> None:
     """Write a mesh file: ``dims`` (name: size), each of ``variables`` (name:
     (dimension names, array) or (dimension names, array, attributes)) in
     order, stored in its array's dtype, then the global ``attributes`` in
-    order (MpasCellCuller.x writes ``NC_NETCDF4``; here NetCDF-4 is the classic data model).
-    A text attribute holding a NUL keeps it, and then every numeric global attribute is
-    written as a double (as the culler's ``nc_put_att_double``)."""
+    order. The container is the classic CDF-5 one, not the NetCDF-4 (HDF5) one MpasCellCuller.x
+    writes: a mesh file's unlimited ``Time`` has no records (size 0), which the Rust reader
+    refuses to resolve in an HDF5 file ("unresolved zero length"); a classic header states it.
+    The words, dtypes, dimensions, variable and attribute order and types are the culler's. A text
+    attribute holding a NUL keeps it, and then every numeric global attribute is written as a
+    double (as the culler's ``nc_put_att_double``)."""
     path = Path(path)
     raw = any(isinstance(v, str) and "\0" in v for v in attributes.values())
     if raw:
