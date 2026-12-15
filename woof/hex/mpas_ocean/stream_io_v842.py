@@ -184,10 +184,20 @@ def read_streams(path) -> dict:
     analysis member's), the files relative to the streams file's folder."""
     path = Path(path)
     root = ET.fromstring(path.read_bytes().lstrip())
-    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}}
+    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}, "forcing": None}
     for stream in root:
         name = stream.get("name")
         template = stream.get("filename_template")
+        if name == "forcing_data" and "input" in (stream.get("type") or "input"):
+            interval = (stream.get("input_interval") or "initial_only").strip()
+            if interval not in ("initial_only", "none"):
+                _refuse("streams.forcing_data.input_interval", interval,
+                        "the forcing_data stream is read once, at the start; time-varying forcing is not read",
+                        'input_interval="initial_only"')
+            if interval == "initial_only":
+                out["forcing"] = {"file": path.parent / (template or "forcing_data.nc"),
+                                  "members": [(m.tag, m.get("name")) for m in stream]}
+            continue
         if name not in ("mesh", "input", "output", "restart") and "output" in (stream.get("type") or ""):
             # an analysis member's stream (refused where a member writes it with a time-stamped template)
             out["streams"][name] = {"file": template, "interval": stream.get("output_interval") or "none",
@@ -248,6 +258,22 @@ def stream_members(stream: str, mode: str = "forward") -> list[str]:
                       if m["name"] in e["struct"].split("/") and "array" not in e]
         else:
             names.append(m["name"])
+    return list(dict.fromkeys(names))
+
+
+def input_members(members) -> list[str]:
+    """The pool field names a mutable input stream's members name (its
+    ``var_struct`` expanded with every struct nested in it, a ``var_array``
+    by its own name), as :func:`stream_members` names an immutable one's."""
+    fields = registry()["fields"]
+    names: list[str] = []
+    for kind, name in members:
+        if kind == "var_struct":
+            names += [n for n, e in fields.items() if name in e["struct"].split("/") and "array" not in e]
+        elif kind == "stream":
+            names += stream_members(name)
+        else:
+            names.append(name)
     return list(dict.fromkeys(names))
 
 
@@ -516,6 +542,46 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[d
     pools["diagnostics"]["simulationStartTime"] = (
         start if start and start != "no_date_available" else config["config_start_time"])
     return pools, geometry
+
+
+def read_forcing(host: dict, forcing: dict, *, config: dict) -> list[str]:
+    """Read the ``forcing_data`` stream (``read_streams``'s ``"forcing"``: its
+    file and members) into the host pools of :func:`read_input`, as the
+    forward mode reads its remaining ``initial_only`` input streams: after the
+    input stream and ``ocn_analysis_bootstrap``. Each member from the file
+    alone (a member the file lacks, or of an inactive package, keeps its
+    value). Returns the fields read."""
+    import netCDF4
+    path = Path(forcing["file"])
+    if not path.exists():
+        _refuse("streams.forcing_data.filename_template", str(path),
+                "the forcing_data stream's file does not exist", "the forcing file the init mode wrote")
+    wanted = set(input_members(forcing["members"]))
+    read: list[str] = []
+    with netCDF4.Dataset(path) as ds:
+        ds.set_auto_mask(False)
+        index = _time_index(ds, config["config_start_time"])
+
+        def source(name):
+            return ds.variables[name] if name in ds.variables else None
+
+        for pool, name, kind, _ in field_table(config):
+            value = host.get(pool, {}).get(name)
+            if name not in wanted or not isinstance(value, np.ndarray):
+                continue
+            entry = _field(name)
+            if entry is None:
+                continue
+            members = entry.get("constituents", [name])
+            if not any(m in ds.variables for m in members):
+                continue
+            if {"nEdges", "nVertices"} & set(entry["dims"].split()):
+                # cells keep their global order in the pools; edges and vertices are permuted
+                _refuse(f"streams.forcing_data.{name}", entry["dims"],
+                        "a forcing field on edges or vertices is not read", "forcing fields on cells")
+            _read_into(value, name, entry, wanted, source, index, {})
+            read.append(name)
+    return read
 
 
 def _read_into(value: np.ndarray, name: str, entry, wanted: set, source, index, dims: dict) -> None:

@@ -65,7 +65,8 @@ OUTPUT_MEMBERS = ('<var name="xtime"/>', '<var name="ssh"/>', '<var name="normal
 LONG = {"lock_exchange": ("0000_18:00:00", "00:30:00"), "baroclinic_channel": ("0015_00:00:00", "0001_00:00:00"),
         "sea_mount": ("0030_00:00:00", "0001_00:00:00")}
 
-#: case -> (init configuration, planar_hex (nx, ny, dc), init_step2 options, forward options);
+#: case -> (init configuration, planar_hex (nx, ny, dc) or a mesh database file, init_step2 options,
+#: forward options);
 #: compass/ocean/<case>/<res>/default (internal_waves: ten-day) at v8.4.2
 CASES = {
     "baroclinic_channel": (
@@ -94,7 +95,67 @@ CASES = {
         {"config_dt": "'00:03:00'", "config_btr_dt": "'00:00:09'", "config_time_integrator": "'split_explicit'",
          "config_use_mom_del2": ".true.", "config_mom_del2": "50.0", "config_implicit_bottom_drag_coeff": "1.0e-2",
          "config_eos_type": "'jm'", "config_pressure_gradient_type": "'Jacobian_from_TS'"}),
+    # C6b: compass soma/32km/default and ziso/20km/default at v8.4.2 (soma_run.xml, ziso_run.xml), on the
+    # compass mesh database's base meshes (MESH_DATABASE); ziso_run's config_n_btr_subcycles = 28 is not a
+    # v8.4.2 option (ocean_model ignores it) and is left out
+    "soma": (
+        "soma", "SOMA_32km_grid.161202.nc",
+        {"config_use_bulk_wind_stress": ".true.", "config_vertical_grid": "'100layerACMEv1'",
+         "config_eos_linear_alpha": "0.25", "config_soma_density_difference": "5.0",
+         "config_soma_surface_temperature": "15.0", "config_soma_surface_salinity": "34.0",
+         "config_realistic_coriolis_parameter": ".true."},
+        {"config_dt": "'00:10:00'", "config_btr_dt": "'0000_00:00:25'", "config_mom_del4": "2.0e11",
+         "config_use_mom_del4": ".true.", "config_mom_del4_div_factor": "10.0", "config_convective_visc": "1.0",
+         "config_convective_diff": "1.0", "config_use_rich_visc": ".true.", "config_use_rich_diff": ".true.",
+         "config_use_cvmix": ".true.", "config_use_cvmix_background": ".true.",
+         "config_use_cvmix_convection": ".true.", "config_cvmix_background_diffusion": "5.0e-6",
+         "config_cvmix_convective_basedOnBVF": ".true.", "config_use_cvmix_shear": ".true.",
+         "config_cvmix_shear_mixing_scheme": "'KPP'", "config_use_cvmix_kpp": ".true.",
+         "config_use_bulk_wind_stress": ".true.", "config_density0": "1014.65", "config_eos_type": "'jm'",
+         "config_eos_linear_alpha": "0.255", "config_eos_linear_beta": "0.764", "config_eos_linear_Tref": "19.0",
+         "config_eos_linear_Sref": "35.0", "config_eos_linear_densityref": "1025.022",
+         "config_implicit_bottom_drag_coeff": "1.0e-3", "config_use_activeTracers_surface_bulk_forcing": ".false.",
+         "config_use_activeTracers_surface_restoring": ".false.",
+         "config_use_activeTracers_interior_restoring": ".false."}),
+    "ziso": (
+        "ziso", "doubly_periodic_20km_1000x2000km_planar.151117.nc",
+        {"config_ziso_add_easterly_wind_stress_ASF": ".true.", "config_ziso_use_slopping_bathymetry": ".true.",
+         "config_use_activeTracers_surface_bulk_forcing": ".true.",
+         "config_use_activeTracers_surface_restoring": ".true.",
+         "config_use_activeTracers_interior_restoring": ".true.", "config_use_bulk_wind_stress": ".true.",
+         "config_vertical_grid": "'100layerACMEv1'"},
+        {"config_dt": "'00:00:30'", "config_mom_del4": "5.0e10", "config_use_mom_del4": ".true.",
+         "config_mom_del4_div_factor": "10.0", "config_convective_visc": "1.0", "config_convective_diff": "1.0",
+         "config_use_cvmix": ".true.", "config_use_cvmix_background": ".true.",
+         "config_use_cvmix_convection": ".true.", "config_cvmix_background_diffusion": "5.0e-6",
+         "config_cvmix_convective_basedOnBVF": ".true.", "config_use_cvmix_shear": ".true.",
+         "config_cvmix_shear_mixing_scheme": "'KPP'", "config_use_cvmix_kpp": ".true.",
+         "config_use_bulk_wind_stress": ".true.", "config_eos_linear_alpha": "0.255",
+         "config_eos_linear_Tref": "19.0", "config_eos_linear_Sref": "34.0",
+         "config_eos_linear_densityref": "1025.0", "config_implicit_bottom_drag_coeff": "3.0e-3",
+         "config_use_activeTracers_surface_bulk_forcing": ".false.",
+         "config_use_activeTracers_surface_restoring": ".true.",
+         "config_use_activeTracers_interior_restoring": ".true."}),
 }
+
+#: the init mode's forcing_data_init members (compass init_step2), written to forcing.nc and read back by
+#: the forward mode's forcing_data stream (FORCING_MEMBERS, compass's forcing_data.xml template)
+FORCING_INIT = {
+    "soma": ('<var name="windStressZonal"/>', '<var name="windStressMeridional"/>'),
+    "ziso": ('<var_array name="activeTracersPistonVelocity"/>',
+             '<var_array name="activeTracersSurfaceRestoringValue"/>',
+             '<var_array name="activeTracersInteriorRestoringRate"/>',
+             '<var_array name="activeTracersInteriorRestoringValue"/>',
+             '<var name="windStressZonal"/>', '<var name="windStressMeridional"/>'),
+}
+FORCING_MEMBERS = ('<var_struct name="tracersSurfaceRestoringFields"/>',
+                   '<var_struct name="tracersInteriorRestoringFields"/>',
+                   '<var_struct name="tracersExponentialDecayFields"/>', '<var_struct name="tracersIdealAgeFields"/>',
+                   '<var_struct name="tracersTTDFields"/>', '<var name="windStressZonal"/>',
+                   '<var name="windStressMeridional"/>', '<var name="landIceSurfaceTemperature"/>',
+                   '<var name="atmosphericPressure"/>', '<var name="latentHeatFlux"/>',
+                   '<var name="sensibleHeatFlux"/>', '<var name="shortWaveHeatFlux"/>',
+                   '<var name="evaporationFlux"/>', '<var name="rainFlux"/>')
 
 
 def planar_mesh(path: Path, nx: int, ny: int, dc: float) -> None:
@@ -103,6 +164,19 @@ def planar_mesh(path: Path, nx: int, ny: int, dc: float) -> None:
     from mpas_tools.planar_hex import make_planar_hex_mesh
     ds = make_planar_hex_mesh(nx=nx, ny=ny, dc=dc, nonperiodic_x=False, nonperiodic_y=False)
     write_netcdf(convert(ds), str(path))
+
+
+def database_mesh(path: Path, name: str) -> None:
+    """A compass mesh database file (in ``MESH_DATABASE``), converted as compass's
+    ``MpasMeshConverter.x base_mesh.nc mesh.nc`` does."""
+    import xarray as xr
+    from mpas_tools.io import write_netcdf
+    from mpas_tools.mesh.conversion import convert
+    database = os.environ.get("MESH_DATABASE")
+    if not database:
+        raise SystemExit(f"MESH_DATABASE: the folder holding {name}")
+    with xr.open_dataset(Path(database) / name) as ds:
+        write_netcdf(convert(ds.load()), str(path))
 
 
 def _netcdf3(src: Path, dst: Path) -> None:
@@ -126,7 +200,9 @@ def _clock(seconds: int) -> str:
     return f"{days:04d}_{rest // 3600:02d}:{rest % 3600 // 60:02d}:{rest % 60:02d}"
 
 
-def _streams(every: str, duration: str) -> str:
+def _streams(every: str, duration: str, forcing: bool = False) -> str:
+    stream = ('<stream name="forcing_data" type="input" filename_template="forcing.nc" '
+              'input_interval="initial_only" >\n' + "".join(f"\t{m}\n" for m in FORCING_MEMBERS) + '</stream>\n')
     return ('<streams>\n'
             '<immutable_stream name="mesh" type="input" filename_template="init.nc" input_interval="initial_only" />\n'
             '<immutable_stream name="input" type="input" filename_template="init.nc" input_interval="initial_only" />\n'
@@ -135,19 +211,35 @@ def _streams(every: str, duration: str) -> str:
             f'input_interval="initial_only" output_interval="{duration}" />\n'
             '<stream name="output" type="output" filename_template="output.nc" filename_interval="none" '
             f'reference_time="0001-01-01_00:00:00" clobber_mode="truncate" output_interval="{every}" >\n'
-            + "".join(f"\t{m}\n" for m in OUTPUT_MEMBERS) + '</stream>\n</streams>\n')
+            + "".join(f"\t{m}\n" for m in OUTPUT_MEMBERS) + '</stream>\n'
+            + (stream if forcing else "") + '</streams>\n')
 
 
-def _init(build: Path, cwd: Path, configuration: str, levels: int, options: dict, mesh: str) -> None:
+def _forcing_init(streams: str, members) -> str:
+    """The init streams with the forcing_data_init stream writing ``members`` to forcing.nc."""
+    import re
+    block = ('<stream name="forcing_data_init"\n        type="output"\n        filename_template="forcing.nc"\n'
+             '        clobber_mode="truncate"\n        output_interval="0000-00-00_00:00:01" >\n\n'
+             + "".join(f"\t{m}\n" for m in members) + '</stream>')
+    new, n = re.subn(r'<stream name="forcing_data_init".*?</stream>', block, streams, flags=re.S)
+    if n != 1:
+        raise SystemExit(f"forcing_data_init: {n} matches")
+    return new
+
+
+def _init(build: Path, cwd: Path, configuration: str, levels: int, options: dict, mesh: str,
+          forcing=None) -> None:
     native = build / mf.PRECISIONS[PRECISION]
     text = mf._set((native / "namelist.ocean.init").read_text(), "config_init_configuration", f"'{configuration}'")
     text = mf._set(text, "config_vert_levels", str(levels))
-    text = mf._set(text, "config_write_cull_cell_mask", ".true." if levels == 1 else ".false.")
+    text = mf._set(text, "config_write_cull_cell_mask", ".true." if levels != -1 else ".false.")
     for name, value in options.items():
         text = mf._set(text, name, value)
     (cwd / "namelist.ocean").write_text(text)
     streams = (native / "streams.ocean.init").read_text().replace('filename_template="mesh.nc"',
                                                                    f'filename_template="{mesh}"')
+    if forcing:
+        streams = _forcing_init(streams, forcing)
     (cwd / "streams.ocean").write_text(streams)
     mf._model(build, PRECISION, cwd)
 
@@ -190,9 +282,11 @@ def _long(build: Path, case: str, run: Path, out: Path) -> None:
     long = run / "long"
     long.mkdir()
     shutil.copy(run / "fwd" / "init.nc", long / "init.nc")
+    if (run / "fwd" / "forcing.nc").exists():
+        shutil.copy(run / "fwd" / "forcing.nc", long / "forcing.nc")
     text = mf._set((run / "fwd" / "namelist.ocean").read_text(), "config_run_duration", f"'{duration}'")
     (long / "namelist.ocean").write_text(mf._set(text, "config_write_output_on_startup", ".true."))
-    (long / "streams.ocean").write_text(_streams(every, duration))
+    (long / "streams.ocean").write_text(_streams(every, duration, case in FORCING_INIT))
     mf._model(build, PRECISION, long)
     with netCDF4.Dataset(long / "output.nc") as ds:
         n = len(ds.dimensions["Time"])
@@ -208,19 +302,26 @@ def _long(build: Path, case: str, run: Path, out: Path) -> None:
 
 def make(build: Path, work: Path, fixture: Path, cases=None) -> None:
     for case in cases or CASES:
-        configuration, (nx, ny, dc), init_options, forward_options = CASES[case]
+        configuration, mesh, init_options, forward_options = CASES[case]
         run = work / case
         shutil.rmtree(run, ignore_errors=True)
         for step in ("init1", "init2", "fwd"):
             (run / step).mkdir(parents=True)
-        planar_mesh(run / "init1" / "base_mesh.nc", nx, ny, dc)
-        _init(build, run / "init1", configuration, 1, init_options, "base_mesh.nc")
+        if isinstance(mesh, str):
+            database_mesh(run / "init1" / "base_mesh.nc", mesh)
+        else:
+            planar_mesh(run / "init1" / "base_mesh.nc", *mesh)
+        # compass's init_step1 marks land with the case's own vertical grid on the database meshes
+        _init(build, run / "init1", configuration, 100 if isinstance(mesh, str) else 1, init_options,
+              "base_mesh.nc")
         subprocess.run(["MpasCellCuller.x", "ocean.nc", "culled_mesh.nc"], cwd=run / "init1", check=True,
                        stdout=subprocess.DEVNULL)
         _netcdf3(run / "init1" / "culled_mesh.nc", run / "init2" / "culled_mesh.nc")
-        _init(build, run / "init2", configuration, -1, init_options, "culled_mesh.nc")
+        _init(build, run / "init2", configuration, -1, init_options, "culled_mesh.nc", FORCING_INIT.get(case))
         fwd = run / "fwd"
         shutil.copy(run / "init2" / "ocean.nc", fwd / "init.nc")
+        if case in FORCING_INIT:
+            shutil.copy(run / "init2" / "forcing.nc", fwd / "forcing.nc")
         native = build / mf.PRECISIONS[PRECISION]
         dt = _seconds(forward_options["config_dt"])
         duration = _clock(dt * N_STEPS)
@@ -230,13 +331,14 @@ def make(build: Path, work: Path, fixture: Path, cases=None) -> None:
         for name, value in forward_options.items():
             text = mf._set(text, name, value)
         (fwd / "namelist.ocean").write_text(text)
-        (fwd / "streams.ocean").write_text(_streams(_clock(dt * SHORT_STEPS), duration))
+        (fwd / "streams.ocean").write_text(_streams(_clock(dt * SHORT_STEPS), duration, case in FORCING_INIT))
         mf._model(build, PRECISION, fwd)
         out = fixture / case
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
-        for name in ("init.nc", "namelist.ocean", "streams.ocean"):
-            shutil.copy(fwd / name, out / name)
+        for name in ("init.nc", "namelist.ocean", "streams.ocean", "forcing.nc"):
+            if (fwd / name).exists():
+                shutil.copy(fwd / name, out / name)
         _keep_records(fwd / "output.nc", out / "output.nc", (0, N_STEPS // SHORT_STEPS - 1))
         if case in LONG:
             _long(build, case, run, out)
