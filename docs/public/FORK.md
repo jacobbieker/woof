@@ -3165,6 +3165,9 @@ another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
 memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
 changes: the analysis is used only when the source is named
 ([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
+A Metal host uses an analysis made on a CUDA host, copied with its fetch
+directory; every byte is checked against the recorded hashes
+([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
 
 ## Data sources, products and tooling
 

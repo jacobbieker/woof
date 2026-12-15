@@ -257,3 +257,21 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
   suite) from the analysis completed all 144 steps. Every field in the
   24 h history was finite: surface pressure 523 to 1046 hPa, 2 m
   temperature 226 to 311 K.
+
+### On Metal or another host without CUDA 13
+
+HealDA runs only on CUDA. Its Triton and compiled attention kernels have
+no Metal form. A Metal host uses an analysis made on a CUDA host: copy the
+whole fetch directory, then name it.
+
+```sh
+woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0 \
+  --out healda --reuse-fetch /path/to/copied/healda
+```
+
+The receipt records the CUDA host's absolute paths. Reuse reads them from
+the copied directory instead, and still checks every byte against the
+recorded SHA-256. No model runtime or GPU is opened. For `woof hex
+global`, copy a global analysis (fetched without `--area`) to
+`WORK_DIR/init/generation` before the run. Hex reuses it from there, and
+refuses a copy that was cropped.

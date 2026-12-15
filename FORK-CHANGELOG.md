@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2: a Metal host uses a HealDA v2 analysis made on a CUDA host. Hex's own generation directory
+  (`WORK_DIR/init/generation`) now reads a copied generation from where it lies, as `woof fetch --reuse-fetch`
+  already does, with every frame still checked against its recorded SHA-256. Hex refuses a reused generation that
+  was cropped with `--area`. No default changes: a generation read where it was made is read as before.
 - WOOF-RDA anywhere A7: `woof rda build-glm --t0 ... --area ...` writes the 4dvar lightning term's flash extent
   density file (`goes<N>_glm_fed_<t0>.npz`, 10 km cells, 5-minute bins, MTG LI's schema) from GOES-East or
   GOES-West GLM L2 LCFA flashes in `bkr/geo` (`goes16-19_l2_points`, groups `glm_lcfa*`), the GLM nearest
