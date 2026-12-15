@@ -6952,7 +6952,39 @@ def _nudging_from_tables(raw, domains):
             controls = options.for_domain(dc.grid_id)
             if controls is not None:
                 controls.check_step(float(dc.run.dt), where=f"d{dc.grid_id:02d}")
+        options = _nudging_boundary_cells(options, row, domains)
     return options
+
+
+def _nudging_boundary_cells(options, row, domains):
+    """Regional-convention nudging must exclude the whole lateral relaxation zone.
+
+    The forecast refuses ``boundary_cells < spec_zone + relax_zone`` at attach
+    time; refuse it here so ``woof check`` sees it.  When ``boundary_cells`` is
+    not written anywhere for a domain it defaults to ``spec_zone + relax_zone``
+    (a configuration that previously always failed at attach time, so no
+    running forecast changes).
+    """
+    from dataclasses import replace
+    selected = row.get("domain", {}) or {}
+    rebuilt = []
+    for grid_id, controls in options.domains:
+        run = next(dc.run for dc in domains if dc.grid_id == grid_id)
+        need = int(run.spec_zone) + int(run.relax_zone)
+        if controls.convention == "regional" and controls.boundary_cells < need:
+            written = "boundary_cells" in row or "boundary_cells" in (
+                selected.get(str(grid_id)) or selected.get(grid_id) or {})
+            if not written:
+                controls = replace(controls, boundary_cells=need)
+            else:
+                raise ValueError(
+                    f"NUDGING_BOUNDARY_CELLS: [nudging] boundary_cells = {controls.boundary_cells} "
+                    f"for d{grid_id:02d} must be >= spec_zone + relax_zone = {run.spec_zone} + "
+                    f"{run.relax_zone} = {need} (the spectral-nudging boundary exclusion must protect the "
+                    f"lateral relaxation zone); set boundary_cells = {need} (spec_bdy_width) or remove the "
+                    f"key to take that default.")
+        rebuilt.append((grid_id, controls))
+    return type(options)(tuple(rebuilt))
 
 
 def experiment_config_document(exp: ExperimentConfig) -> dict[str, object]:

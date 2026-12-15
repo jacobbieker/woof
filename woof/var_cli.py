@@ -27,6 +27,9 @@ physics the TL and AD (``--tl window``; ``--tl identity`` is WRFPLUS's
 ``enable_identity``), and every outer loop after the first reruns the
 forecast from the analysis (``--max-ext-its``, WRFDA's ``da_nl_model``).
 ``--fgat-first-guess`` per slot keeps the file trajectory for the slots.
+With ``--ensemble-member`` or ``--ep-dir`` it is hybrid 4D-Var (one ensemble at
+the window's start); the analysis adds the ensemble increment unless
+``--var4d-hybrid-increment wrfda`` (WRFDA's analysis, the static increment only).
 Multi-incremental (``--multi-inc 1|2``, WRFDA's ``multi_inc``): stage 1 writes the
 innovations to ``--omb-dir`` and stops; stage 2 minimises on a thinned first guess
 with them (the thinning, boundary and increment tools are
@@ -150,6 +153,17 @@ def register_cli(subparsers):
                    help="WRFDA VARBC.in; default: a cold start for every sensor")
     r.add_argument("--varbc-out", type=Path, default=None, help="write the updated coefficients (VARBC.out)")
     r.add_argument("--no-varbc", dest="varbc", action="store_false", help="radiances without bias correction")
+    r.add_argument("--rtm-emulator", type=Path, default=None,
+                   help="opt-in: a CRTM emulator artefact (woof.rtm.emulator; tools/crtm_emulator.py trains one) "
+                        "for CRTM's forward model and K-matrix; out-of-range columns fall back to CRTM. Not WRFDA: "
+                        "refused under GPUWM_WRF_EXACT=1")
+    r.add_argument("--rtm-emulator-spot-fraction", type=float, default=0.01,
+                   help="fraction of emulated columns re-run through CRTM each call, errors in the receipt "
+                        "(default 0.01; 0 turns the check off)")
+    r.add_argument("--rtm-emulator-margin", type=float, default=0.0,
+                   help="widen the emulator's trained input range by this fraction before falling back (default 0)")
+    r.add_argument("--rtm-emulator-backend", default="auto", choices=("auto", "torch", "mlx", "numpy", "cupy"),
+                   help="the emulator's runner (default auto: MLX on Metal, torch or CuPy on CUDA, NumPy on the host)")
     h = p.add_argument_group("hybrid 3DEnVar (opt-in; WRFDA's alpha control variable)")
     h.add_argument("--ensemble-member", type=Path, action="append", default=[],
                    help="a member's history file (wrfout) valid at the analysis time; repeat for each member "
@@ -244,6 +258,11 @@ def register_cli(subparsers):
     v.add_argument("--var4d-lbc-end", choices=("total", "last", "wrfda"), default="total",
                    help="var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or "
                         "none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes)")
+    v.add_argument("--var4d-hybrid-increment", choices=("add", "wrfda"), default="add",
+                   help="hybrid 4D-Var (--4dvar with --ensemble-member/--ep-dir): the analysis is the background "
+                        "plus the static and the ensemble increment (add, default: a correction), or plus the "
+                        "static increment only (wrfda: what WRFDA 4.7.1/4.8.1 write, da_solve.inc:1030-1033; the "
+                        "word-exact parity setting)")
     v.add_argument("--jcdfi-use", action="store_true",
                    help="WRFDA jcdfi_use: the weak digital-filter constraint Jc (the TL state at the window's "
                         "middle minus its DFI-filtered value) joins J and its gradient.  With --tl identity "
@@ -318,6 +337,9 @@ def main(args) -> int:
         print(f"var: {exc}", file=sys.stderr)
         return 2
     try:
+        if args.rtm_emulator is not None and not (args.radiance_scene or args.fgat_radiance_scene):
+            raise ValueError("--rtm-emulator emulates CRTM for radiances: give --radiance-scene or "
+                             "--fgat-radiance-scene")
         rad_kw = _radiance_kwargs(args) if (args.radiance_scene or args.fgat_radiance_scene) else {}
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
@@ -403,6 +425,11 @@ def main(args) -> int:
         recipe["radiance_settings"] = {"bands": str(args.radiance_bands), "thinning_km": args.thinning_km}
         if args.varbc_in is not None:
             recipe["radiance_settings"]["varbc_in_sha256"] = _sha256(args.varbc_in)
+        emu = result.radiance.get("rtm_emulator")
+        if emu is not None:   # the artefact and the setting that changes results, by content
+            first = emu[0] if isinstance(emu, list) else emu
+            recipe["rtm_emulator"] = {**{k: v for k, v in first["artefact"].items() if k != "path"},
+                                      "margin": first["margin"]}
         notes["var"]["radiance"] = result.radiance
     bundle, _ = write_bundle(args.out, args.first_guess, result.wrf, recipe=recipe,
                              grid_id=args.grid_id or Path(args.first_guess).name, ph=args.ph,
@@ -648,6 +675,7 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--wrfvar-output", "wrfvar_output", None),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
                 ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
+                ("--var4d-hybrid-increment", "var4d_hybrid_increment", "add"),
                 ("--jcdfi-use", "jcdfi_use", False), ("--jcdfi-diag", "jcdfi_diag", False),
                 ("--jcdfi-penalty", "jcdfi_penalty", None), ("--dfi-nfilter", "dfi_nfilter", None),
                 ("--dfi-cutoff-seconds", "dfi_cutoff_seconds", None))
@@ -774,8 +802,14 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.radiance_scene:
         raise ValueError("--4dvar with --radiance-scene: give the scenes as --fgat-radiance-scene (each is binned "
                          "into its time slot, as WRFDA bins radiances)")
-    if args.ensemble_member or args.ep_dir or args.fgat_ep_dir:
-        raise ValueError("--4dvar with the hybrid (--ensemble-member/--ep-dir) is not ported")
+    hybrid = bool(args.ensemble_member or args.ep_dir)
+    if args.fgat_ep_dir or getattr(args, "use_4denvar", False):
+        raise ValueError("--4dvar takes one ensemble at the window's start (--ensemble-member or --ep-dir): "
+                         "--4denvar and --fgat-ep-dir are 4DEnVar's (WRFDA reads use_4denvar only without var4d)")
+    if hybrid and args.var4d_lbc:
+        raise ValueError("--4dvar with the hybrid and --var4d-lbc is not ported")
+    if not hybrid and args.var4d_hybrid_increment != "add":
+        raise ValueError("--var4d-hybrid-increment needs an ensemble (--ensemble-member or --ep-dir)")
     from woof.da.var import fgat as fm
     from woof.da.var.fourd import Var4D, check_var4d_bins
 
@@ -853,9 +887,17 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                  if key in _VAR4D_LBC_KEYS and getattr(args, key) != default]
         if given:
             raise ValueError(f"{', '.join(given)} need --var4d-lbc")
+    write_increments = False
+    if hybrid and args.var4d_hybrid_increment == "wrfda" and args.namelist is not None:
+        # WRFDA's &wrfvar1 write_increments (default .false.): with it the next loop's boundary
+        # values come from the static analysis (Var4D.write_increments, a WRFDA quirk)
+        from woof.fortran_namelist import parse_namelist
+        nl = parse_namelist(args.namelist)
+        write_increments = bool(nl.get("wrfvar1", {}).get("write_increments", [False])[0])
     var4d = Var4D(press=args.var4d_press, ph=args.var4d_ph, var4d_bin=bins["var4d_bin"], time_step=time_step,
                   lbc=bool(args.var4d_lbc), lbc_first_guess=args.var4d_lbc_first_guess if args.var4d_lbc else None,
-                  lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi)
+                  lbc_end_increment=args.var4d_lbc_end, jcdfi=jcdfi,
+                  hybrid_increment=args.var4d_hybrid_increment, write_increments=write_increments)
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
@@ -868,6 +910,10 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.var4d_lbc:
         recipe["var4d_lbc"] = {"first_guess": Path(args.var4d_lbc_first_guess).name, "end": args.var4d_lbc_end,
                                "wrfbdy": Path(args.boundary).name if args.boundary is not None else None}
+    if hybrid:
+        recipe["hybrid_increment"] = args.var4d_hybrid_increment
+        if write_increments:
+            recipe["write_increments"] = True
     if jcdfi is not None:
         recipe["jcdfi"] = {"use": jcdfi.use, "diag": jcdfi.diag, "penalty": jcdfi.penalty,
                            "dfi_nfilter": jcdfi.nfilter, "dfi_cutoff_seconds": jcdfi.cutoff_seconds,
@@ -1091,6 +1137,19 @@ def _radiance_kwargs(args) -> dict:
     if args.fgat_radiance_scene and not (args.fgat_obs or args.fgat_first_guess):
         raise ValueError("--fgat-radiance-scene needs FGAT or --4dvar (--fgat-obs/--fgat-first-guess per slot); "
                          "3D-Var takes --radiance-scene")
+    emulator = {}
+    if getattr(args, "rtm_emulator", None) is not None:
+        from woof.rtm.emulator import EmulatorRefused, refuse_in_exact_mode
+
+        try:
+            refuse_in_exact_mode()
+        except EmulatorRefused as exc:
+            raise ValueError(str(exc)) from None
+        if not Path(args.rtm_emulator).exists():
+            raise ValueError(f"--rtm-emulator {args.rtm_emulator} does not exist")
+        options = {"spot_fraction": args.rtm_emulator_spot_fraction, "margin": args.rtm_emulator_margin,
+                   "backend": args.rtm_emulator_backend}
+        emulator = {"rtm_emulator": args.rtm_emulator, "rtm_emulator_options": options}
     bands = tuple(int(b) for b in str(args.radiance_bands).split(","))
     records = []
     for d in args.radiance_scene or args.fgat_radiance_scene:
@@ -1098,6 +1157,7 @@ def _radiance_kwargs(args) -> dict:
             raise ValueError(f"radiance scene {d} does not exist")
         records += rad.from_imager_scene(read_scene_netcdf(d), bands)
     kw = {"radiances": records, "radiance_qc": rad.RadianceQC(thinning_mesh_km=args.thinning_km)}
+    kw.update(emulator)
     if args.varbc:
         sensors = sorted({r.sensor for r in records})
         if args.varbc_in is not None:

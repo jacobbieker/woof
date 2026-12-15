@@ -998,6 +998,7 @@ def baseline_manifest(data: dict) -> dict:
     return {"schema": 1,
             "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
             "architectures": data["architectures"],
+            "nvrtc_version": data.get("nvrtc_version"),
             "inventory": audit_inventory(data["inventory"]),
             "units": {row["unit"]: audit_record(row) for row in data["units"]}}
 
@@ -1034,7 +1035,7 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
             record["coverage"] = ("compiled" if not (record["errors"] or record["native_errors"])
                                   else "compile_failed")
         units[key] = record
-    return dict(previous, inventory=manifest["inventory"], units=dict(sorted(units.items())))
+    return dict(previous, nvrtc_version=manifest["nvrtc_version"], inventory=manifest["inventory"], units=dict(sorted(units.items())))
 
 
 def inventory_changes(current: dict, baseline: dict) -> list[str]:
@@ -1333,6 +1334,17 @@ def main(argv=None) -> int:
             if not units:
                 raise ValueError("requested unit filter matched no source")
         current_nvrtc = _nvrtc_version()
+        if args.update_baseline:
+            # Refuse before the sweep: without NVRTC every unit fails to compile and would overwrite
+            # recorded rows, and a different target sequence is rejected only after the whole run.
+            if current_nvrtc is None:
+                parser.error("--update-baseline needs an installed NVRTC; without one every unit "
+                             "fails to compile and would replace its recorded row")
+            recorded = json.loads(args.update_baseline.read_text(encoding="utf-8"))["architectures"]
+            requested = args.arch or list(DEFAULT_ARCHITECTURES)
+            if recorded != requested:
+                parser.error(f"--update-baseline must run the recorded target sequence {recorded}; "
+                             f"pass --arch for exactly those, not {requested}")
         data = {"inventory": public_inventory(source_inventory), "units": [],
                 "architectures": args.arch or list(DEFAULT_ARCHITECTURES),
                 "nvrtc_version": current_nvrtc,

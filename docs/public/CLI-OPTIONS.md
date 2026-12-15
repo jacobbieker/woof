@@ -1886,6 +1886,20 @@ Takes no options of its own.
 | `--receipt` | _(the parser declares no help text for this option)_ |
 | `--request` | source routes, bound rasters and optional captured observed_perimeter JSON |
 
+## `woof fire-whatif`
+
+| argument | what it does |
+|---|---|
+| `scenarios` | what-if scenario TOML (schema woof-fire-whatif-v1) |
+
+| option | what it does |
+|---|---|
+| `--compare-only` | compare the runs already in --outdir |
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+| `--outdir` | one directory per scenario plus whatif.json and whatif.nc |
+| `--prepare-only` | write and check the scenario plans and configs, run nothing |
+| `--rerun` | run scenarios that already completed again |
+
 ## `woof go`
 
 `--no-memory-gate` is the only escape from the pre-fetch memory gate.  The gate runs before the chain downloads anything, and on a box whose card it cannot see it declines to refuse rather than blocking a run that would have worked.
@@ -3290,6 +3304,12 @@ Takes no options of its own.
 | `--smoke` | turn on HRRR-Smoke (transported smoke, its radiative feedback, RAVE fires); in 2.9.4 it costs about 11x per step on full CONUS (measured on 8x RTX 5090) |
 | `--tiles {auto,off,on}` | _(the parser declares no help text for this option)_ |
 | `--watch-timeout` | observation budget in seconds; never kills forecast |
+
+## `woof rda`
+
+| option | what it does |
+|---|---|
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 
 ## `woof relocation`
 
@@ -4792,6 +4812,7 @@ Takes no options of its own.
 | `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). On Metal the run with the forecast reruns in a host-backend child process (CPU binary64) |
 | `--trajectory {forecast,fgat}` | loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the --fgat-first-guess files (default with them); later loops always rerun the forecast |
 | `--var4d-bin` | WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window and be divisible by the time step |
+| `--var4d-hybrid-increment {add,wrfda}` | hybrid 4D-Var (--4dvar with --ensemble-member/--ep-dir): the analysis is the background plus the static and the ensemble increment (add, default: a correction), or plus the static increment only (wrfda: what WRFDA 4.7.1/4.8.1 write, da_solve.inc:1030-1033; the word-exact parity setting) |
 | `--var4d-lbc` | WRFDA var4d_lbc: the boundary at the window's end in the control (needs --var4d-lbc-first-guess and --var4d-lbc-out) |
 | `--var4d-lbc-end {total,last,wrfda}` | var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes) |
 | `--var4d-lbc-first-guess` | var4d_lbc's first guess at the window's end (WRFDA's fg02) |

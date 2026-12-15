@@ -302,7 +302,9 @@ def init_flags(flags: Sequence[Any] | None) -> list[str]:
         # A suite whose model initializes with its own producer (RRFS-MPAS: hrrrv5 and the rrfs_* suites, RUC on
         # nine soil levels).  THE BREAKAGE IT PREVENTS: `woof hex regional --forecast-arg=--physics-suite=hrrrv5`
         # built MPAS-A's Noah four-layer case-7 init for a RUC suite, because hrrrv5 is listed with MPAS's own suites.
-        return ["--physics-suite", suite]
+        # The run's physics mode goes with it: the producer carries init findings (IN7) that exact mode leaves out.
+        mode = named.get("mode")
+        return ["--physics-suite", suite, *(["--physics-mode", mode] if mode else [])]
     return []
 
 

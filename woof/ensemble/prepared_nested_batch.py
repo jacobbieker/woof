@@ -579,6 +579,13 @@ class ResidentNestedEdgeFactory:
             parent.synchronize_from_originals()
             child.synchronize_from_originals()
             edge.force(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
+            if edge._wrf_exact:
+                # Exact mode's FORCE couples and uncouples both domains in
+                # place ((x*m)*(1/m), nest_round_trip); the members' own
+                # states take those words, as the standalone FORCE leaves them.
+                round_tripped = tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid] if name != "mu")
+                child.copy_mutations_to_originals(round_tripped)
+                parent.copy_mutations_to_originals(round_tripped)
         elif kind == "feedback_commit":
             if edge.feedback:
                 for node in nodes:
@@ -591,15 +598,24 @@ class ResidentNestedEdgeFactory:
                 edge.feedback_prepare(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
                 edge.feedback_commit()
                 parent.copy_mutations_to_originals(tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid]))
-                # The original commit's Registry surface/physics feedback (map
-                # factors and geography included) follows the restriction.
+                # The rest of the original commit follows the restriction on
+                # each member's own state: trajectories, the slab/Noah-MP/SSiB
+                # surface inventories, exact mode's base state, and the
+                # Registry surface/physics feedback (map factors and geography
+                # included). None of them reads or writes a packed field.
+                from woof.core.trajectory import feedback as trajectory_feedback
                 for request, node in zip(group.requests, nodes, strict=True):
-                    coupler = node.coupler
-                    request.binding.context.run(coupler._feedback_surface, coupler._prepared_feedback["surface"])
-                    request.binding.context.run(coupler.feedback_registry_fields, node)
+                    coupler, run = node.coupler, request.binding.context.run
+                    run(trajectory_feedback, node.parent.state, node.state)
+                    run(coupler._feedback_scheme_surfaces, node)
+                    run(coupler._feedback_base_state, node)
+                    run(coupler._feedback_surface, coupler._prepared_feedback["surface"])
+                    run(coupler.feedback_registry_fields, node)
         elif kind == "feedback_finalize":
             edge.feedback_finalize()
-            if edge.feedback:
+            # Exact mode re-diagnoses nothing after feedback; the bank's p/al/alt
+            # would overwrite the members' own base-state refresh.
+            if edge.feedback and not edge._wrf_exact:
                 parent.copy_mutations_to_originals(("p", "al", "alt"))
         else:
             raise ValueError("resident edge factory received a non-edge operation")

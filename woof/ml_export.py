@@ -563,7 +563,11 @@ def export_zarr_to_icechunk(
                 zarr_format=3,
             )
         mode = "a"
-    snapshot = str(session.commit(message))
+    from woof.io import run_config
+    document = run_config.active()
+    if document is not None:
+        run_config.stamp_session(session, document)
+    snapshot = str(session.commit(message + run_config.pointer(document)))
     return snapshot
 
 

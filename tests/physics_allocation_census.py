@@ -156,7 +156,13 @@ class _RawModule:
 
 
 def install_numpy_cupy() -> None:
-    """Make ``import cupy`` resolve to the counting NumPy stand-in."""
+    """Make ``import cupy`` resolve to the counting NumPy stand-in.
+
+    The stand-in plays the real CuPy, so the child selects the CUDA backend (whose install binds
+    nothing): on a Mac the environment's default backend is the facade, whose install refuses a
+    ``cupy`` module that is not its own.  No device is touched: the module is the stand-in."""
+    import os
+    os.environ["WOOF_BACKEND"] = "cuda"
     shim = types.ModuleType("cupy")
     for name in dir(np):
         if name.startswith("__"):

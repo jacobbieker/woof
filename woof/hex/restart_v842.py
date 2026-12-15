@@ -80,6 +80,8 @@ def bridge_codecs(bridge: str | None = None) -> frozenset[str]:
 
 def _call(request: dict, directory: Path) -> dict:
     """Run the real Rust stream reader/writer and propagate its error."""
+    from woof.core.mac_native_libm import stamp_write_request
+    request = stamp_write_request(request)   # WOOF_MAC_NATIVE_LIBM=1: the file says so; unchanged otherwise
     request_path = directory / 'request.json'
     request_path.write_text(json.dumps(request, allow_nan=False))
     result = subprocess.run([_bridge(), str(request_path)], capture_output=True, text=True)

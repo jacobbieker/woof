@@ -419,6 +419,7 @@ pub fn build_operator_fields(mesh: &OperatorMesh<'_>) -> MpasResult<OperatorFiel
 mod tests {
     use super::*;
 
+    #[cfg_attr(not(all(target_os = "linux", target_arch = "x86_64")), ignore = "expects the x86-64 default NaN word FFC00000 (0/0 and inf-inf on ARM give 7FC00000), recorded from the x86-64 Linux pristine run")]
     #[test]
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_atm_advection.F:21-939 at 1d6e370e (whole module driver boundary).
     fn arc_midpoint_underflow_matches_pristine_native_ieee_words() {
@@ -445,6 +446,7 @@ mod tests {
         assert_eq!(inv6(a).unwrap(), a);
     }
 
+    #[cfg_attr(not(all(target_os = "linux", target_arch = "x86_64")), ignore = "expects the x86-64 default NaN word FFC00000 (0/0 and inf-inf on ARM give 7FC00000), recorded from the x86-64 Linux pristine run")]
     #[test]
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_atm_advection.F:21-939 at 1d6e370e (whole module driver boundary).
     fn zero_final_pivot_matches_pristine_native_ieee_words() {
@@ -631,6 +633,7 @@ mod tests {
     ///    ubuntu-24.04, glibc 2.39, whose atan2f/cosf/sinf predate CORE-MATH)
     ///    read one word 1 step off (q=1 i=1 axis=0) and failed the cargo gate,
     ///    while the release hosts (glibc 2.43) passed it.
+    #[cfg_attr(not(all(target_os = "linux", target_arch = "x86_64")), ignore = "expects words from the x86-64 Linux pristine run, whose NaN is FFC00000 (ARM gives 7FC00000) and whose glibc asinf/cosf differ from the host libm")]
     #[test]
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_atm_advection.F:21-939 at 1d6e370e (whole module driver boundary).
     fn tangent_gradient_retains_native_tiny_and_zero_area_words() {

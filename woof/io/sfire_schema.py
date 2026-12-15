@@ -102,6 +102,15 @@ from woof.fire_inputs import canopy_fields
 SFIRE_REGISTRY_FIELDS.update({name: ("real", "Z", name.lower().replace("_", " "), row["units"],
     "woof/authorities/sfire-input-fields.v1.json", True, "fine") for name, row in canopy_fields().items()})
 
+# Fire suppression (woof.core.sfire_suppression), a woof extension written only when a plan is configured.
+SFIRE_SUPPRESSION_FIELD_MAP = {"FIRE_SUPP_MASK": "supp_barrier", "FIRE_SUPP_BREACH_T": "supp_breach_t"}
+SFIRE_REGISTRY_FIELDS.update({
+    "FIRE_SUPP_MASK": ("real", "Z", "suppression barrier node (control line, retardant)", "1",
+                       "docs/fire-suppression.md", True, "fine"),
+    "FIRE_SUPP_BREACH_T": ("real", "Z", "suppression barrier breach time (-1 unbreached)", "s",
+                           "docs/fire-suppression.md", True, "fine"),
+})
+
 SFIRE_FINE_FIELDS = frozenset(name for name, row in SFIRE_REGISTRY_FIELDS.items() if row[-1] == "fine")
 SFIRE_CLASS_FIELDS = frozenset(name for name, row in SFIRE_REGISTRY_FIELDS.items() if row[-1] == "classes")
 SFIRE_VOLUME_FIELDS = frozenset(name for name, row in SFIRE_REGISTRY_FIELDS.items() if row[-1] == "volume")
@@ -148,6 +157,8 @@ def sfire_history_shapes(cfg):
     # These registry history planes exist even when no brands are generated.
     result.update({name: (ny, nx) for name in SFIRE_SPOTTING_COARSE_FIELDS})
     result.update(LFN_HIST=fine, LFN_TIME=(1,))
+    if str(getattr(cfg, "fire_suppression", "") or ""):
+        result.update({name: fine for name in SFIRE_SUPPRESSION_FIELD_MAP})
     if int(getattr(cfg, "ifire", 0)) == 2:
         result.update(FMOIST_LASTTIME=(), FMOIST_NEXTTIME=())
         for name in SFIRE_MOISTURE_FIELD_MAP:

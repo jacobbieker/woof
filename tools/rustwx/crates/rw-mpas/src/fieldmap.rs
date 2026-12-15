@@ -135,6 +135,9 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     // --- hail ------------------------------------------------------------------
     // gpuwm-hex 0.6.x hexcore.hailcast writes ArWen's HAILCAST under HRRR's name and unit in the diagnostics stream
     // (hourly maximum, mm); hail_max_hailcast reads it.  Every field set: it is a surface product row.
+    // One row for both spellings (hex 0.6.x's `HAILCAST_DIAM_MAX`, the option's `hailcast_diam_max`; see alternate_carriers):
+    // two rows made the conversion plan the name twice, "duplicate variable name 'HAILCAST_DIAM_MAX'". Likewise HAIL_MAXK1 / HAIL_MAX2D
+    // below (their option spelling is the second alternate carrier).
     f("HAILCAST_DIAM_MAX", Some("HAILCAST_DIAM_MAX"), Rank::Surface, "mm", "MAX HAILCAST DIAMETER", FieldSource::History, ""),
     // The size distribution's largest hail, in metres as WRF and HRRR write it (hail_max_surface / hail_max_column
     // scale m to mm).  hexcore.hailcast writes HAIL_MAXK1 / HAIL_MAX2D itself in m; an MPAS run without it (MPAS-A,
@@ -252,7 +255,6 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     // 2026-11-14): the run wrote them and the converter mapped none, so `woof hex products` could not draw a
     // HAILCAST, lightning or AFWA map.  A run without the option carries none of them, and its frames are
     // unchanged (SEVERE_OPTION rows are never named absent).
-    f("HAILCAST_DIAM_MAX", Some("hailcast_diam_max"), Rank::Surface, "mm", "HAILCAST maximum surviving ice diameter", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DIAM_MEAN", Some("hailcast_diam_mean"), Rank::Surface, "mm", "HAILCAST mean surviving ice diameter", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DIAM_STD", Some("hailcast_diam_std"), Rank::Surface, "mm", "HAILCAST sample diameter standard deviation", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DHAIL1", Some("hailcast_dhail1"), Rank::Surface, "mm", "HAILCAST embryo 1 diameter", FieldSource::History, SEVERE_OPTION),
@@ -311,8 +313,6 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("WSPD10MAX", Some("wspd10max"), Rank::Surface, "m s-1", "Maximum 10 m wind speed in history interval", FieldSource::History, SEVERE_OPTION),
     f("W_UP_MAX", Some("w_up_max"), Rank::Surface, "m s-1", "Maximum updraft velocity below 400 hPa", FieldSource::History, SEVERE_OPTION),
     f("W_DN_MAX", Some("w_dn_max"), Rank::Surface, "m s-1", "Minimum downdraft velocity below 400 hPa", FieldSource::History, SEVERE_OPTION),
-    f("HAIL_MAXK1", Some("hail_maxk1"), Rank::Surface, "m", "Maximum PSD hail diameter at lowest level", FieldSource::History, SEVERE_OPTION),
-    f("HAIL_MAX2D", Some("hail_max2d"), Rank::Surface, "m", "Maximum PSD hail diameter in column", FieldSource::History, SEVERE_OPTION),
     f("REFDM10C_MAX", Some("refdm10c_max"), Rank::Surface, "dBZ", "Maximum reflectivity at the -10 C level", FieldSource::History, SEVERE_OPTION),
     f("REL_VORT_MAX", Some("rel_vort_max"), Rank::Surface, "s-1", "Maximum relative vertical vorticity below 2 km AGL", FieldSource::History, SEVERE_OPTION),
     f("REL_VORT_MAX01", Some("rel_vort_max01"), Rank::Surface, "s-1", "Maximum relative vertical vorticity below 1 km AGL", FieldSource::History, SEVERE_OPTION),
@@ -385,8 +385,10 @@ pub fn alternate_carriers(wrf_name: &str) -> &'static [(&'static str, f32)] {
     match wrf_name {
         // TEMPO's own size-distribution words (RRFS-MPAS / MPAS-A Registry, units "mm"), the largest of each
         // diagnostics window: mm to the row's m.
-        "HAIL_MAXK1" => &[("max_hail_diameter_sfc_acc", 0.001)],
-        "HAIL_MAX2D" => &[("max_hail_diameter_column_acc", 0.001)],
+        // The HAILCAST option's lower-case Registry spelling of the row's hex 0.6.x word, both in mm.
+        "HAILCAST_DIAM_MAX" => &[("hailcast_diam_max", 1.0)],
+        "HAIL_MAXK1" => &[("max_hail_diameter_sfc_acc", 0.001), ("hail_maxk1", 1.0)],
+        "HAIL_MAX2D" => &[("max_hail_diameter_column_acc", 0.001), ("hail_max2d", 1.0)],
         _ => &[],
     }
 }
@@ -572,9 +574,27 @@ mod tests {
     }
 
     #[test]
+    fn every_set_plans_each_output_name_once() {
+        // The netcdf writer refuses a repeated variable name, so no set may allow two rows of one WRF name.
+        for set in ["full", "surface", "mpassit"] {
+            let mut seen = std::collections::BTreeSet::new();
+            for m in FIELD_MAP.iter().filter(|m| field_set_allows(set, m)) {
+                assert!(seen.insert(m.wrf_name), "{set} allows two rows named {}", m.wrf_name);
+            }
+        }
+    }
+
+    #[test]
+    fn hailcast_max_reads_either_spelling() {
+        let alt = alternate_carriers("HAILCAST_DIAM_MAX");
+        assert_eq!(alt, &[("hailcast_diam_max", 1.0)]);
+        assert_eq!(FIELD_MAP.iter().filter(|m| m.wrf_name == "HAILCAST_DIAM_MAX").count(), 1);
+    }
+
+    #[test]
     fn severe_option_rows_ride_the_render_sets_and_are_optional() {
-        for name in ["HAILCAST_DIAM_MAX", "HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
-                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "HAIL_MAXK1", "REL_VORT_MAX", "REL_VORT_MAX01", "ICING_LG", "FZLEV"] {
+        for name in ["HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
+                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "REL_VORT_MAX", "REL_VORT_MAX01", "ICING_LG", "FZLEV"] {
             let row = FIELD_MAP.iter().find(|m| m.wrf_name == name && m.note == SEVERE_OPTION)
                 .unwrap_or_else(|| panic!("{name} has no severe-option row"));
             assert!(is_optional(row));
@@ -586,7 +606,7 @@ mod tests {
         let mpassit = |name: &str| FIELD_MAP.iter().filter(|m| m.wrf_name == name && field_set_allows("mpassit", m))
             .map(|m| m.mpas_name).collect::<Vec<_>>();
         assert_eq!(mpassit("WSPD10MAX"), vec![Some("wind_speed_10m_max")]);
-        assert_eq!(mpassit("HAIL_MAXK1"), vec![Some("max_hail_diameter_sfc_acc")]);
+        assert_eq!(mpassit("HAIL_MAXK1"), vec![Some("HAIL_MAXK1")]);
         assert_eq!(mpassit("LPI"), vec![Some("lpi")]);
         assert_eq!(remap_class("IC_FLASHCOUNT"), RemapClass::Nearest);
         assert_eq!(remap_class("AFWA_SNOWFALL"), RemapClass::Conservative);
@@ -698,10 +718,10 @@ mod hail_tests {
     fn hail_rows_state_their_units_and_bring_tempo_mm_to_m() {
         assert_eq!(row_of("HAILCAST_DIAM_MAX").units, "mm");
         assert_eq!(row_of("HAILCAST_DIAM_MAX").mpas_name, Some("HAILCAST_DIAM_MAX"));
-        for (name, tempo) in [("HAIL_MAXK1", "max_hail_diameter_sfc_acc"), ("HAIL_MAX2D", "max_hail_diameter_column_acc")] {
+        for (name, tempo, own_option) in [("HAIL_MAXK1", "max_hail_diameter_sfc_acc", "hail_maxk1"), ("HAIL_MAX2D", "max_hail_diameter_column_acc", "hail_max2d")] {
             let row = row_of(name);
             assert_eq!((row.units, row.mpas_name), ("m", Some(name)), "{name}: hex's own words, in m, first");
-            assert_eq!(alternate_carriers(name), &[(tempo, 0.001_f32)], "{name}: TEMPO's mm words times 0.001");
+            assert_eq!(alternate_carriers(name), &[(tempo, 0.001_f32), (own_option, 1.0_f32)], "{name}: TEMPO's mm words times 0.001, then the option's m word");
             for set in ["full", "surface", "mpassit"] {
                 assert!(field_set_allows(set, row), "{name} rides the {set} set");
             }

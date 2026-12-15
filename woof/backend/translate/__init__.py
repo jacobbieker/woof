@@ -628,7 +628,7 @@ def _ref_to_pointer_array(t) -> bool:
         and a.element_type.get_canonical().kind.name == "POINTER"
 
 
-from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent  # noqa: E402  (spaces is a leaf module)
+from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent, _word_pointer  # noqa: E402  (spaces is a leaf module)
 
 
 def _pointer_array_field(t) -> bool:
@@ -739,6 +739,7 @@ class _Rewriter:
         self.dynamic_shared = self._dynamic_shared(top)
         self._register_globals(top)
         self.compute_implicit(top)
+        self.slot_locals()
         for cursor in top:
             self.visit_top(cursor)
         self.emit_spaces()
@@ -782,7 +783,8 @@ class _Rewriter:
         return TranslatedUnit(msl=msl, kernels=self.kernels, aliases=dict(self.aliases), globals={
             **{g["name"]: {key: g[key] for key in ("nbytes", "ctype", "space", "init", "mirror")}
                for g in self.host_mirrors.values()},
-            **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init")}
+            **{g["name"]: {"nbytes": g["nbytes"], "ctype": g["ctype"], "space": g["space"], "init": g.get("init"),
+                           **({"per_thread": g["per_thread"]} if g.get("per_thread") else {})}
                for g in self.module_globals.values()}})
 
     def merged_specializations(self, top):
@@ -2228,6 +2230,134 @@ class _Rewriter:
             return found
         return found
 
+    def slot_local(self, decl) -> bool:
+        """``decl`` is a function's local of a slotted struct
+        (SpaceAnalysis.slotted): it lives in its thread's device slot."""
+        if getattr(self, "spaces", None) is None or decl.kind.name != "VAR_DECL" or not self.spaces.slotted():
+            return False
+        memo = self.__dict__.setdefault("_slot_local_memo", {})
+        key = decl.hash
+        if key not in memo:
+            from woof.backend.translate.spaces import _indirection, _record_name
+            parent = decl.semantic_parent
+            memo[key] = _indirection(decl.type) is None and _record_name(decl.type) in self.spaces.slotted() \
+                and parent is not None and parent.kind.name in (
+                    "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR", "DESTRUCTOR")
+        return memo[key]
+
+    #: a slot's alignment in the per-thread block
+    SLOT_ALIGN = 16
+
+    def slot_locals(self):
+        """Each local of a slotted struct (woof.ad's ``RevTape<T> tape(...)``
+        whose RevVar values live in a device workspace and hold ``&tape``)
+        lives in its thread's slot of a per-thread device buffer: the
+        declaration builds the object as before (renamed), and ``tape``
+        becomes a ``device`` reference to the slot, assigned that object.
+        The buffer is a module global the loader sizes per launch
+        (``per_thread``: bytes per thread, times the launch's threads).
+        CUDA's text is unchanged; a slotted local outside a kernel is
+        refused by name."""
+        if not self.spaces.slotted():
+            return
+        from woof.backend.translate.spaces import _record_name
+        kernels = {k.get_usr(): k for k in self._kernel_cursors}
+        # only what a kernel reaches: an unreached helper's local is never built
+        reached, work = set(), [(usr, ()) for usr in kernels]
+        while work:
+            key = work.pop()
+            if key not in reached:
+                reached.add(key)
+                work.extend(self.spaces.instance_calls.get(key, ()))
+        reached = {usr for usr, _ in reached} - set(kernels)
+        for usr, info in list(self.spaces.functions.items()):
+            if usr not in reached:
+                continue
+            for node in info.cursor.walk_preorder():
+                if node.kind.name == "VAR_DECL" and self.slot_local(node):
+                    self.refuse(node, f"{_record_name(node.type)} local {node.spelling!r} outside a kernel: "
+                                      "its objects are pointed to from device memory, and only a kernel's "
+                                      "locals have a device slot")
+        for name in sorted(self.spaces.slotted()):
+            self._slot_constructible(name)
+        for kusr, kernel in kernels.items():
+            decls, plain = [], set()
+            stack = [(kernel, None)]
+            while stack:
+                n, parent = stack.pop()
+                if n.kind.name == "DECL_STMT" and parent is not None and parent.kind.name == "COMPOUND_STMT":
+                    plain.update(c.hash for c in n.get_children())
+                if n.kind.name == "VAR_DECL" and self.slot_local(n):
+                    decls.append(n)
+                stack.extend((c, n) for c in n.get_children())
+            decls.sort(key=lambda d: d.location.offset)
+            if not decls:
+                continue
+            offset, placed = 0, []
+            for d in decls:
+                size = int(d.type.get_size())
+                if size <= 0:
+                    self.refuse(d, f"slotted local {d.spelling!r} has no size")
+                offset = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+                placed.append((d, offset, size))
+                offset += size
+            per_thread = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+            synth = f"woof-slots:{kusr}"
+            index = len(self.module_globals)
+            param = f"__woof_g_{index}"
+            self.module_globals[synth] = {
+                "name": f"__woof_slots_{kernel.spelling}", "elem": "uchar", "dims": [], "space": "device",
+                "nbytes": per_thread, "param": param, "ctype": "unsigned char", "init": None, "cell": None,
+                "per_thread": per_thread}
+            key = f"g:{index}"
+            self._global_keys[synth] = key
+            self._implicit_needs.setdefault(kusr, set()).add(key)
+            thread = ("((((ulong)__woof_bid.z * __woof_gdim.y + __woof_bid.y) * __woof_gdim.x + __woof_bid.x)"
+                      " * ((ulong)__woof_bdim.x * __woof_bdim.y * __woof_bdim.z)"
+                      " + ((ulong)__woof_tid.z * __woof_bdim.y + __woof_tid.y) * __woof_bdim.x + __woof_tid.x)")
+            for d, at, size in placed:
+                stmt_end = self._statement_end(d)
+                if d.hash not in plain or self.data[stmt_end - 1:stmt_end] != b";" or d.location.file is None \
+                        or d.location.file.name != "unit.cpp":
+                    self.refuse(d, f"slotted local {d.spelling!r}: not a plain declaration statement")
+                name_at = d.location.offset
+                if self.data[name_at:name_at + len(d.spelling)] != d.spelling.encode():
+                    self.refuse(d, f"slotted local {d.spelling!r}: its name is not in the source text")
+                ty = self._spell_type(d.type, drop_const=True)
+                init = f"__woof_slot_init_{d.spelling}"
+                self.edits.replace(name_at, name_at + len(d.spelling), init)
+                self.edits.insert(stmt_end,
+                                  f" static_assert(sizeof({ty}) <= {size}, \"slot size\");"
+                                  f" device {ty}& {d.spelling} = *reinterpret_cast<device {ty}*>("
+                                  f"{param} + {thread} * {per_thread}UL + {at}UL);"
+                                  f" {d.spelling} = {init};")
+
+    def _slot_constructible(self, name):
+        """A slotted object is built in thread memory and copied into its slot,
+        so its struct must not keep its own address from the constructor (the
+        slot would hold the dead thread object's) and must be copy-assignable
+        (no const or reference fields)."""
+        from woof.backend.translate.spaces import _is_deref_this
+        for c in self.tu.cursor.walk_preorder():
+            if c.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE") or c.spelling != name \
+                    or not c.is_definition():
+                continue
+            for member in c.get_children():
+                if member.kind.name == "FIELD_DECL" and (member.type.kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE")
+                                                         or member.type.is_const_qualified()):
+                    self.refuse(member, f"slotted struct {name!r}: field {member.spelling!r} is a const or "
+                                        "reference member, so its object cannot be copied into a device slot")
+                if member.kind.name != "CONSTRUCTOR":
+                    continue
+                stack = [(member, None)]
+                while stack:
+                    n, parent = stack.pop()
+                    if n.kind.name == "CXX_THIS_EXPR" and parent is not None \
+                            and parent.kind.name != "MEMBER_REF_EXPR" and not _is_deref_this(parent):
+                        self.refuse(n, f"slotted struct {name!r}: its constructor keeps its own address, "
+                                       "which a slotted object (built in thread memory, then copied) cannot")
+                    stack.extend((x, n) for x in n.get_children())
+
     def _register_globals(self, cursors):
         K = self.ci.CursorKind
         for c in cursors:
@@ -2729,7 +2859,9 @@ class _Rewriter:
 
     def _address_table_casts(self):
         """``(const T* const*)address``: a table of device addresses reached by
-        an integer address.  Metal has no pointer-to-pointer it can spell
+        an integer address, or by a pointer to 64-bit words (the samf twin's
+        ``(double* const*)pg``, ``pg`` a ``const long long*`` buffer of
+        addresses the host built).  Metal has no pointer-to-pointer it can spell
         here, so the cast builds the table wrapper over the address's words:
         ``__woof_addr_table<const device T*>(reinterpret_cast<const device ulong*>(address))``."""
         from woof.backend.translate.spaces import _CASTS, _is_table
@@ -2739,7 +2871,7 @@ class _Rewriter:
             if node.kind.name not in _CASTS or not self.main_file(node) or not _is_table(node.type):
                 continue
             operand = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF)]
-            if not operand or not self.spaces.integral(operand[-1]):
+            if not operand or not (self.spaces.integral(operand[-1]) or _word_pointer(operand[-1].type)):
                 continue
             key = (node.extent.start.offset, node.extent.end.offset)
             if key in done:
@@ -2904,15 +3036,27 @@ class _Rewriter:
                     # the variant for an object in device memory returns a
                     # device reference where the thread one returns a thread
                     ret_at = self._return_type_start(cursor) if info.returns in ("ref", "ptr") else None
+                    # a method whose every return is the object itself (woof.ad's out-of-line
+                    # `RevVar<T>& RevVar<T>::operator+=` returning *this): its return is in the
+                    # object's space in every copy, whatever the instance walk recorded for it
+                    own = ret_at is not None and self._returns_this(info)
+                    if own:
+                        plans = [[(a, t) for a, t in plan if a != ret_at] + [(ret_at, "thread ")] for plan in plans]
 
                     def variant(plan, space):
-                        moved = [(a, f"{space} " if a == ret_at and t == "thread " else t) for a, t in plan]
+                        moved = [(a, f"{space} " if a == ret_at and (t == "thread " or own) else t) for a, t in plan]
                         return moved + [(at, f" {space}")]
                     plan_spaces = ["thread"] * len(plans) + [space for _ in plans for space in this_spaces]
                     plans = plans + [variant(plan, space) for plan in plans for space in this_spaces]
                     self._this_relative_return(usr, cursor)
                 else:
                     plan_spaces = ["thread"] * len(plans)
+                    # a method with only the thread copy that returns *this returns a thread
+                    # reference (woof.ad's member template `RevVar& operator+=(U s)`), not the
+                    # recorded fallback space
+                    ret_at = self._return_type_start(cursor) if info.returns in ("ref", "ptr") else None
+                    if ret_at is not None and self._is_method(info) and self._returns_this(info):
+                        plans = [[(a, t) for a, t in plan if a != ret_at] + [(ret_at, "thread ")] for plan in plans]
                 if len(plans) == 1:
                     for at, text in plans[0]:
                         self.edits.insert(at, text, rank=-20_000)
@@ -2931,6 +3075,31 @@ class _Rewriter:
                                               for at, kind in self._this_rel.get(usr, ())])
                                       for plan, space in zip(plans, plan_spaces))
                 self.edits.region(start, end, render_all)
+
+    @staticmethod
+    def _is_method(info) -> bool:
+        parent = info.cursor.semantic_parent
+        return parent is not None and parent.kind.name in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE") \
+            and info.cursor.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE", "CONVERSION_FUNCTION")
+
+    def _returns_this(self, info) -> bool:
+        """Every ``return`` of the method's definition hands back the object's own
+        storage (``return *this;``), and it has one."""
+        from woof.backend.translate.spaces import _is_deref_this, _this_rooted
+        # the in-class declaration is info.cursor when the body is out of line
+        defs = [c for c in [info.cursor] + list(info.decls) if c.is_definition()]
+        if not defs:
+            defs = [d for d in [info.cursor.get_definition()] if d is not None]
+        if not defs:
+            return False
+        rets = [n for n in defs[0].walk_preorder() if n.kind.name == "RETURN_STMT"]
+        if not rets:
+            return False
+        for r in rets:
+            kids = list(r.get_children())
+            if len(kids) != 1 or not (_this_rooted(kids[0]) or _is_deref_this(kids[0])):
+                return False
+        return True
 
     def rvalue_reference_params(self):
         """``T&& x`` parameters (woof.ad's generated regional units take
@@ -3413,8 +3582,11 @@ class _Rewriter:
     #: The same, for units known by a kernel they define (a RawModule's unit
     #: name is a hash of its text).  TEMPO's column kernel did not finish
     #: compiling fully inlined in 35 minutes; its column oracle holds the
-    #: out-of-line build to CUDA's words.
-    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size"}
+    #: out-of-line build to CUDA's words.  The generated Noah tangent-linear
+    #: and adjoint (woof.ad.regional pbl_sfclay_noah): fully inlined,
+    #: noah_column_tl had not finished its cold Metal build after 75 minutes;
+    #: out of line it builds in about 6 s.
+    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
@@ -5600,16 +5772,23 @@ class _Rewriter:
 
 
 def prelude(*, contract: bool, retain_subnormals: bool = False, ieee_helpers: bool = False,
-            f64: str = "soft") -> str:
+            f64: str = "soft", native: bool = False) -> str:
     """``retain_subnormals``: the unit is --ftz=false (float is f32s);
     ``ieee_helpers``: it uses the subnormal-keeping ops of non-.ftz PTX,
     which f32s.h also defines, in a unit that otherwise flushes;
     ``f64``: ``soft`` (strict: f64_soft.h, with f64_df64.h's exact division
-    and square root) or ``df64`` (fast numerics, :func:`_df64_prelude`)."""
+    and square root) or ``df64`` (fast numerics, :func:`_df64_prelude`);
+    ``native`` (``df64`` only; the opt-in WOOF_MAC_NATIVE_LIBM=1): also
+    f64_native_bind.h, the binary64 functions the df64 libm lacks."""
     soft = (METAL_DIR / "f64_soft.h").read_text()
+    if f64 == "df64" and native:
+        return (_df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=ieee_helpers)
+                + "\n" + NATIVE_BIND.read_text())
     if f64 == "df64":
         return _df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals,
                              ieee_helpers=ieee_helpers)
+    if native:
+        raise ValueError("the native libm prelude is df64's")
     if f64 != "soft":
         raise ValueError(f"f64 must be soft or df64, not {f64!r}")
     # strict: soft-float, but division and square root from f64_df64.h's
@@ -5650,26 +5829,50 @@ VENDOR_LIBM64 = HERE / "vendor_libm64.cuh"
 #: (facade/_ops.py; WOOF_STRICT_POWF=cuda selects the opt-in instead)
 STRICT_POWF = HERE / "strict_powf.cuh"
 F64CR = HERE.parents[1] / "core" / "kernels" / "f64cr.cuh"
-_VENDOR_CALL = re.compile(r"\b(exp|log|log10|sin|cos|tan|atan|pow|atan2|hypot|log2|expm1|tanh|tgammaf?|lgamma|log1pf?|cbrtf?|erfc?|acos|asin)\s*\(")
+_VENDOR_CALL = re.compile(r"\b(exp|log|log10|sin|cos|tan|atan|pow|atan2|hypot|log2|expm1|tanh|cosh|sinh|tgammaf?|lgamma|log1pf?|cbrtf?|erfc?|acos|asin)\s*\(")
 CR_CBRT = HERE.parents[1] / "core" / "kernels" / "cr_cbrt_flt64.cuh"
 #: binary64 functions the df64 prelude provides (f64_df64_bind.h): under
 #: f64="df64" the vendored libm keeps only its other entry points
 DF64_NATIVE = ("exp", "expm1", "log", "log2", "log10", "log1p", "pow", "sin", "cos", "tan",
                "atan", "atan2", "tanh", "hypot")
-_VENDOR_CALL_DF64 = re.compile(r"\b(tgammaf?|lgamma|log1pf|cbrtf|erfc?|acos|asin)\s*\(")
+_VENDOR_CALL_DF64 = re.compile(r"\b(cosh|sinh|tgammaf?|lgamma|log1pf|cbrtf|erfc?|acos|asin)\s*\(")
+#: the opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1): f64_native_bind.h
+#: defines these on top of the df64 libm, so the vendored libm keeps only
+#: tgamma, lgamma, erf, erfc and tgammaf
+NATIVE_BIND = METAL_DIR / "f64_native_bind.h"
+NATIVE_BOUND = ("cosh", "sinh", "acos", "asin", "log1pf", "cbrtf")
+#: the first line of a native translation's preprocessed text (translate())
+NATIVE_MARK = "// woof: WOOF_MAC_NATIVE_LIBM=1 (native macOS maths; not CUDA's words)\n"
+_VENDOR_CALL_NATIVE = re.compile(r"\b(tgammaf?|lgamma|erfc?)\s*\(")
 
 
-def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
+def compose(source: str, expanded: str | None = None, f64: str = "soft", native: bool = False,
+            cuda_libm: str | None = None) -> str:
     """Prepend the binary64 libm (vendor_libm64.cuh, with f64cr.cuh) to a
     unit that calls one of CUDA's binary64 libm names, in its own text or
     (``expanded``, the preprocessed unit) in a header it includes.
 
     ``f64="df64"``: the df64 prelude defines :data:`DF64_NATIVE` and cbrt
-    itself, so only a unit calling one of the rest (tgamma, lgamma, erf,
-    erfc and the binary32 log1pf, cbrtf, tgammaf) gets the vendored text,
-    without its wrappers for the native names."""
+    itself, so only a unit calling one of the rest (cosh, sinh, acos, asin,
+    tgamma, lgamma, erf, erfc and the binary32 log1pf, cbrtf, tgammaf) gets
+    the vendored text,
+    without its wrappers for the native names.
+
+    ``native`` (``df64`` only; WOOF_MAC_NATIVE_LIBM=1): f64_native_bind.h
+    defines :data:`NATIVE_BOUND` too, so only a unit calling tgamma,
+    lgamma, erf, erfc or tgammaf gets the vendored text.
+
+    ``cuda_libm`` (``soft`` only; the opt-in WOOF_METAL_CUDA_LIBM=1,
+    woof.core.metal_cuda_libm): the text of the NVIDIA-derived
+    transcription (tools/cuda_libm64/cuda_libm64.cuh), prepended, and the
+    vendored wrappers of its functions (exp, log, pow, tanh, expm1, atan,
+    log10) bound to it: CUDA's binary64 words for those seven."""
+    if cuda_libm is not None and (f64 != "soft" or native):
+        raise ValueError("the CUDA-word libm composes with soft-float binary64 only")
     if f64 == "df64":
-        return _compose_df64(source, expanded)
+        return _compose_df64(source, expanded, native=native)
+    if native:
+        raise ValueError("the native libm composes with df64")
     if not _VENDOR_CALL.search(source) and not (expanded and _VENDOR_CALL.search(expanded)):
         return source
     f64cr = F64CR.read_text(encoding="utf-8")
@@ -5683,8 +5886,33 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft") -> str:
         # binary64 cbrt: CORE-MATH's correctly rounded cr_cbrt
         cbrt = (CR_CBRT.read_text(encoding="utf-8")
                 + "\n__device__ __forceinline__ double cbrt(double x) { return g64_cbrt::cr_cbrt(x); }\n")
-    return ("__device__ double wlm_sin_huge(double x);\n" + f64cr + "\n"
-            + VENDOR_LIBM64.read_text(encoding="utf-8") + "\n" + cbrt + source)
+    vendor = VENDOR_LIBM64.read_text(encoding="utf-8")
+    head = ""
+    if cuda_libm is not None:
+        vendor = cuda_libm_bound(vendor)
+        head = cuda_libm + "\n"
+    return (head + "__device__ double wlm_sin_huge(double x);\n" + f64cr + "\n"
+            + vendor + "\n" + cbrt + source)
+
+
+#: the opt-in CUDA-word libm (WOOF_METAL_CUDA_LIBM=1): what vendor_libm64.cuh's wrapper of each name
+#: returns instead (tools/cuda_libm64/cuda_libm64.cuh)
+CUDA_LIBM_FUNCTIONS = ("exp", "log", "pow", "tanh", "expm1", "atan", "log10")
+CUDA_LIBM_MARK = "// woof: WOOF_METAL_CUDA_LIBM=1 (CUDA's binary64 exp/log/pow/tanh/expm1/atan/log10; NVIDIA-derived)\n"
+
+
+def cuda_libm_bound(vendor: str) -> str:
+    """vendor_libm64.cuh with its wrappers of :data:`CUDA_LIBM_FUNCTIONS` returning the transcription's
+    ``woof_cuda_<name>`` instead; refused when a wrapper is no longer there as expected."""
+    for name in CUDA_LIBM_FUNCTIONS:
+        args = "x, y" if name == "pow" else "x"
+        params = "double x, double y" if name == "pow" else "double x"
+        pattern = re.compile(r"^(__device__ __forceinline__ double %s\(%s\) \{ return )\w+\(%s\); \}$"
+                             % (name, re.escape(params), re.escape(args)), re.M)
+        vendor, n = pattern.subn(lambda m: m.group(1) + f"woof_cuda_{name}({args}); }}", vendor)
+        if n != 1:
+            raise TranslationError(f"vendor_libm64.cuh no longer wraps {name} as the CUDA-word libm expects")
+    return vendor
 
 
 def cuda_libm64_prelude() -> str:
@@ -5710,9 +5938,11 @@ def cuda_libm64_prelude() -> str:
             + "\n" + "\n".join(vendor) + "\n")
 
 
-def _compose_df64(source: str, expanded: str | None) -> str:
-    if not _VENDOR_CALL_DF64.search(source) and not (expanded and _VENDOR_CALL_DF64.search(expanded)):
+def _compose_df64(source: str, expanded: str | None, native: bool = False) -> str:
+    calls = _VENDOR_CALL_NATIVE if native else _VENDOR_CALL_DF64
+    if not calls.search(source) and not (expanded and calls.search(expanded)):
         return source
+    dropped = DF64_NATIVE + (NATIVE_BOUND if native else ())
     f64cr = F64CR.read_text(encoding="utf-8")
     hook = "#define WCR_PLATFORM_SIN(x) sin(x)"
     if hook not in f64cr:
@@ -5722,7 +5952,7 @@ def _compose_df64(source: str, expanded: str | None) -> str:
     wrapper = re.compile(r"^__device__ __forceinline__ (?:double|float) (\w+)\(")
     for line in VENDOR_LIBM64.read_text(encoding="utf-8").splitlines():
         m = wrapper.match(line)
-        if m and m.group(1) in DF64_NATIVE:
+        if m and m.group(1) in dropped:
             continue
         kept += bool(m and m.group(1) in ("tgamma", "lgamma", "erf", "erfc"))
         vendor.append(line)
@@ -6087,19 +6317,47 @@ def _translation_dir() -> Path | None:
     return (base / "woof" / "metal-translations").expanduser()
 
 
+#: environment variables the rewriter reads that change a unit's MSL (the
+#: inline policy; INLINE_POLICY_BY_UNIT and kin are translator source, so
+#: :func:`translator_digest` already covers them).  A translation made under
+#: one of them set is cached under its own key, not the default's.
+INLINE_ENV = ("WOOF_INLINE_POLICY", "WOOF_KEEP_CALL", "WOOF_INLINE_NOINLINE")
+
+
+def inline_overrides() -> tuple[tuple[str, str], ...]:
+    """The :data:`INLINE_ENV` overrides in effect, as sorted ``(name, value)`` pairs, in the form the
+    rewriter reads them: ``WOOF_KEEP_CALL`` as its sorted set of names, ``WOOF_INLINE_NOINLINE`` only
+    when ``0`` or ``1`` (any other value is ignored there, so here too).  Empty when none is."""
+    out = []
+    policy = os.environ.get("WOOF_INLINE_POLICY", "")
+    if policy:
+        out.append(("WOOF_INLINE_POLICY", policy))
+    keep = sorted({n for n in os.environ.get("WOOF_KEEP_CALL", "").split(",") if n})
+    if keep:
+        out.append(("WOOF_KEEP_CALL", ",".join(keep)))
+    forced = os.environ.get("WOOF_INLINE_NOINLINE", "")
+    if forced in ("0", "1"):
+        out.append(("WOOF_INLINE_NOINLINE", forced))
+    return tuple(sorted(out))
+
+
 def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):
     """``(cached unit or None, store)``: translations persist across processes
     under :func:`_translation_dir`, keyed by the PREPROCESSED text (so an
     edited header is a new key), the unit's name and flags (``f64`` among them), the integer
-    macros the source and options define, and :func:`translator_digest`.
+    macros the source and options define, :func:`translator_digest`, and the
+    inline-policy overrides (:data:`INLINE_ENV`) when one is set: with none
+    set the key is the one it always was.
     Parsing and rewriting a large unit costs seconds; a hit costs a read."""
     directory = _translation_dir()
     if directory is None:
         return None, lambda result: None
+    overrides = inline_overrides()
     key = hashlib.sha256("\0".join((
         translator_digest(), unit, str(bool(contract)), str(bool(retain_subnormals)), f64,
         repr(sorted(_integer_macros(source, defines).items())), text,
-        *([repr(tuple(name_expressions))] if name_expressions else []))).encode()).hexdigest()
+        *([repr(tuple(name_expressions))] if name_expressions else []),
+        *([repr(overrides)] if overrides else []))).encode()).hexdigest()
     path = directory / f"{key}.pickle"
     try:
         with open(path, "rb") as f:
@@ -6289,6 +6547,88 @@ def gfk_fast(text: str, enabled: bool | None = None) -> str:
     return text
 
 
+#: The opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1,
+#: woof.core.mac_native_libm): kernel headers that reproduce glibc's (or
+#: CORE-MATH's) words in software, by function, and the libm operation
+#: each computes.  :func:`native_routes` gives every definition of one of
+#: these names whose return and parameter types all agree the body
+#: ``return <op>(args);`` -- binary32 through the prelude's ``<op>f``
+#: (Metal's precise:: maths), binary64 through the df64 libm.
+NATIVE_ROUTES = {
+    "exp": ("gfk_exp", "gfk_exp_fma", "mynn_glibc_expf", "msf_expf", "rrtmgp_expf", "thompson_aa_expf",
+            "thompson_aa_exp", "hailcast_glibc_exp", "rcon_exp", "udm_exp", "glibc_exp"),
+    "log": ("gfk_log", "mynn_glibc_logf", "msf_logf", "rrtmgp_logf", "thompson_aa_logf", "thompson_aa_log",
+            "hailcast_glibc_log", "rcon_log", "udm_log", "glibc_log"),
+    "pow": ("gfk_pow", "gfk_pow_fma", "mynn_glibc_powf", "msf_powf", "thompson_aa_powf", "thompson_aa_pow",
+            "rcon_pow", "udm_pow", "glibc_pow"),
+    "log10": ("gfk_log10", "thompson_aa_log10f", "thompson_aa_log10", "hailcast_glibc_log10", "rcon_log10",
+              "udm_log10"),
+    "sin": ("glibc_sinf", "hailcast_glibc_sin"),
+    "cos": ("glibc_cosf", "uw_cos"),
+    "tan": ("glibc_tanf",),
+    "asin": ("glibc_asinf",),
+    "acos": ("glibc_acosf", "uw_acos"),
+    "atan": ("glibc_atanf", "mynn_glibc_atanf", "msf_atanf", "sfc_classic_atanf"),
+    "atan2": ("thompson_aa_atan2",),
+    "hypot": ("thompson_aa_hypot",),
+    "log1p": ("thompson_aa_log1p",),
+    "tanh": ("sfire_tanhf", "km5_tanh", "gfk_tanh", "cr_tanh"),
+    "sinh": ("gfk_sinh",),
+    "expm1": ("gfk_expm1",),
+}
+_NATIVE_OP = {name: op for op, names in NATIVE_ROUTES.items() for name in names}
+_NATIVE_HEAD = re.compile(
+    r"(?m)^[ \t]*((?:(?:static|inline|__(?:inline|device|host|forceinline|noinline)__|constexpr)\b|"
+    r"__attribute__\(\([^()]*(?:\([^()]*\)[^()]*)*\)\))[ \t]*)*"
+    r"(float|double|real)\s+(%s)\s*\(([^()]*)\)\s*\{" % "|".join(sorted(_NATIVE_OP, key=len, reverse=True)))
+
+
+def native_routes(text: str, f64: str = "df64") -> str:
+    """WOOF_MAC_NATIVE_LIBM=1: every definition in preprocessed ``text`` of
+    a :data:`NATIVE_ROUTES` function, whose return type and every
+    parameter's are the same binary32 (or binary64, under ``f64="df64"``)
+    type, keeps its signature and returns the libm operation instead:
+    ``float glibc_sinf(float x)`` becomes ``{ return ::sinf(x); }``.  Its
+    helpers stay, unused.  ``real`` is resolved from the unit's typedef; a
+    unit that defines it more than one way, an overload taking other
+    types, and binary64 under soft-float are left as they are."""
+    if not any(name in text for name in _NATIVE_OP):
+        return text
+    reals = {a or b for a, b in _REAL_TYPE.findall(text)}
+    real = reals.pop() if len(reals) == 1 else None
+    out, at = [], 0
+    for m in _NATIVE_HEAD.finditer(text):
+        if m.start() < at:
+            continue
+        kind = real if m.group(2) == "real" else m.group(2)
+        params = [p.strip() for p in m.group(4).split(",")]
+        names, ok = [], kind in ("float", "double") and (kind == "float" or f64 == "df64")
+        for p in params:
+            words = p.replace("const ", "").split()
+            ptype = real if words[:1] == ["real"] else (words[0] if words else None)
+            if len(words) != 2 or ptype != kind or not re.fullmatch(r"[A-Za-z_]\w*", words[1]):
+                ok = False
+                break
+            names.append(words[1])
+        op = _NATIVE_OP[m.group(3)]
+        if not ok or len(names) != (2 if op in ("pow", "atan2", "hypot") else 1):
+            continue
+        depth, j = 0, m.end() - 1
+        while j < len(text):
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        if j >= len(text):                                          # no closing brace: leave the rest as it is
+            break
+        call = "::" + ((op + "f") if kind == "float" else op)       # (inside a namespace: ad::exp hides it)
+        out.append(text[at:m.end()])
+        out.append(f" return {call}({', '.join(names)}); }}")
+        at = j + 1
+    out.append(text[at:])
+    return "".join(out)
+
+
 def _with_gfk_fast(head: str, contract: bool) -> str:
     """The prelude followed by gfk_fast.h, which always compiles uncontracted
     (its float-pair sums are error-free only unfused); a contracting unit
@@ -6299,7 +6639,8 @@ def _with_gfk_fast(head: str, contract: bool) -> str:
 
 def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
               retain_subnormals: bool = False, defines=(), include_dirs=(),
-              f64: str = "soft", gfk: bool | None = None, name_expressions=()) -> TranslatedUnit:
+              f64: str = "soft", gfk: bool | None = None, name_expressions=(),
+              native: bool = False, cuda_libm: bool = False) -> TranslatedUnit:
     """CUDA unit text -> :class:`TranslatedUnit` (MSL plus kernel signatures).
 
     ``retain_subnormals``: the unit's ``float`` is ``f32s`` (gradual
@@ -6314,11 +6655,29 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     ``WOOF_METAL_GFK_FAST``.
     ``name_expressions``: CuPy's RawModule name expressions; a template
     kernel's are instantiated (``TranslatedUnit.aliases``).
+    ``native``: the opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1;
+    ``f64`` must be ``df64``): :func:`native_routes` in place of
+    :func:`gfk_fast`, and f64_native_bind.h in place of most of the
+    vendored libm.  Not CUDA's words.
+    ``cuda_libm``: the opt-in CUDA-word binary64 libm (WOOF_METAL_CUDA_LIBM=1;
+    ``f64`` must be ``soft``): :func:`compose` binds exp, log, pow, tanh,
+    expm1, atan and log10 to the NVIDIA-derived transcription
+    (woof.core.metal_cuda_libm), whose text is then part of the unit's
+    (and so of its cache key).
     """
+    if native and f64 != "df64":
+        raise ValueError("the native libm translation needs f64='df64'")
+    if cuda_libm and (f64 != "soft" or native):
+        raise ValueError("the CUDA-word libm translation needs f64='soft' and no native libm")
+    extra = None
+    if cuda_libm:
+        from woof.core import metal_cuda_libm
+        extra = CUDA_LIBM_MARK + metal_cuda_libm.source_text()
     text = preprocess(source, defines, include_dirs)
-    if compose(source, text, f64) is not source:
-        text = preprocess(compose(source, text, f64), defines, include_dirs)
-    text = gfk_fast(text, gfk)
+    if compose(source, text, f64, native, extra) is not source:
+        text = preprocess(compose(source, text, f64, native, extra), defines, include_dirs)
+    # the native translation's text opens with NATIVE_MARK: its own cache key, and its prelude
+    text = NATIVE_MARK + native_routes(text, f64) if native else gfk_fast(text, gfk)
     name_expressions = tuple(str(e) for e in name_expressions)
     cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64,
                                        name_expressions)
@@ -6333,6 +6692,7 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
 
 def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool,
                             retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:
+    native = text.startswith(NATIVE_MARK)
     text = rewrite_ptx_asm(text, unit)
     if retain_subnormals:
         text = explicit_float_to_integral(text)
@@ -6343,11 +6703,14 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     # what every such unit's prelude defines: f32s.h's overloads come with the IEEE helpers
     # only where the translation turns out to use them
     have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))
+    if native:
+        for name, types in provided(NATIVE_BIND.read_text()).items():
+            have.setdefault(name, set()).update(types)
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
                        macros=_integer_macros(source, defines), provided_builtins=have,
                        name_expressions=name_expressions).run()
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
-                   ieee_helpers="__woof_ieee_" in result.msl, f64=f64)
+                   ieee_helpers="__woof_ieee_" in result.msl, f64=f64, native=native)
     if "__woof_gfk_" in result.msl:
         head = _with_gfk_fast(head, contract)
     result.msl = head + "\n// ---- translated unit: " + unit + "\n" + result.msl

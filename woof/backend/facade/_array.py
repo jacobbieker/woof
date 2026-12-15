@@ -1176,13 +1176,13 @@ class _Pointer:
 
     # CuPy's MemoryPointer copies, by raw address (cupy.cuda.runtime.memcpy)
     def copy_from_device(self, src, size, stream=None):
-        from woof.backend.facade.cuda import _HOST_BLOCKS, _bytes_view, _memcpy
+        from woof.backend.facade.cuda import _bytes_view, _host_blocks, _memcpy
         size = int(size)
         source = _bytes_view(_address(src), size) if size > 0 else None
         target = _bytes_view(self.ptr, size) if source is not None else None
         if target is not None:
             roots = (target._st.buffer_root(), source._st.buffer_root())
-            if any(st.buffer_root() is r for _h, st in _HOST_BLOCKS.values() for r in roots):
+            if any(st.buffer_root() is r for _b, (_h, st) in _host_blocks() for r in roots):
                 # a page-locked host block (hostAlloc): the host may read it
                 # as soon as this returns, so the copy is complete by then
                 import mlx.core as mx

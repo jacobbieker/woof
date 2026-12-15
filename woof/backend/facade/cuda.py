@@ -311,6 +311,18 @@ def _properties(device=0):
 #: its bytes, and the facade storage kernels bind -- which is CUDA's mapped
 #: page-locked memory (cudaHostAllocMapped) exactly.  It lives until freeHost.
 _HOST_BLOCKS: dict = {}
+#: Guards the registry. Concurrent ensemble members allocate and free blocks on their own threads, so
+#: every reader iterates a snapshot taken under it (:func:`_host_blocks`) and never the live dict. THE BREAKAGE: a
+#: Metal 8-member ensemble at ``max_ordinary_members_per_device = 8`` failed a member with "dictionary changed
+#: size during iteration" in the launch path's table read while another member allocated (2026-12-13).
+_HOST_BLOCKS_LOCK = threading.Lock()
+
+
+def _host_blocks():
+    """A snapshot of the registry's ``(address, (host view, storage))`` pairs, safe to iterate on any thread."""
+    with _HOST_BLOCKS_LOCK:
+        return tuple(_HOST_BLOCKS.items())
+
 
 #: cudaMemoryType
 _MEMORY_UNREGISTERED, _MEMORY_HOST, _MEMORY_DEVICE = 0, 1, 2
@@ -325,20 +337,22 @@ def _host_alloc(nbytes, flags=0):
     host = np.asarray(memoryview(st.arr))
     ptr = int(host.ctypes.data)
     st.address()                  # registered, so its GPU address resolves (UnownedMemory)
-    _HOST_BLOCKS[ptr] = (host, st)
+    with _HOST_BLOCKS_LOCK:
+        _HOST_BLOCKS[ptr] = (host, st)
     return ptr
 
 
 def _free_host(ptr, st=None):
     """cudaFreeHost.  ``st``: free only that block -- a late finaliser of a
     freed block must not drop a new block MLX placed at the same address."""
-    entry = _HOST_BLOCKS.get(int(ptr))
-    if entry is not None and (st is None or entry[1] is st):
-        del _HOST_BLOCKS[int(ptr)]
+    with _HOST_BLOCKS_LOCK:
+        entry = _HOST_BLOCKS.get(int(ptr))
+        if entry is not None and (st is None or entry[1] is st):
+            del _HOST_BLOCKS[int(ptr)]
 
 
 def _host_block_at(ptr):
-    for base, (host, st) in _HOST_BLOCKS.items():
+    for base, (host, st) in _host_blocks():
         if base <= ptr < base + host.nbytes:
             return base, st
     return None
@@ -382,7 +396,7 @@ def _land_host_block(view):
     cudaMemcpy into page-locked memory is: the host reads the block in place
     (its NumPy view) with no facade read to evaluate it first."""
     root = view._st.buffer_root()
-    if any(st.buffer_root() is root for _host, st in _HOST_BLOCKS.values()):
+    if any(st.buffer_root() is root for _base, (_host, st) in _host_blocks()):
         _mx().eval(view._st.arr)
 
 
@@ -947,7 +961,7 @@ def UnownedMemory(ptr, size, owner, device_id=-1):
         raise AttributeError("cupy.cuda.UnownedMemory over an address no facade storage handed out")
     st, offset = found
     return MemoryPointer(st, offset, int(size),
-                         untyped=any(block is st for _host, block in _HOST_BLOCKS.values()))
+                         untyped=any(block is st for _base, (_host, block) in _host_blocks()))
 
 
 def _memory_pointer(mem, offset=0):

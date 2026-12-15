@@ -5134,6 +5134,7 @@ mod tests {
     }
 
     /// Pristine static driver accumulation and mean blocks, no tolerance.
+    #[cfg_attr(not(all(target_os = "linux", target_arch = "x86_64")), ignore = "expects the x86-64 default NaN word FFC00000 (0/0 and inf-inf on ARM give 7FC00000), recorded from the x86-64 Linux pristine run")]
     #[test]
     fn signed_native_accumulators_and_means_match_pristine_words() {
         let mut rows=0;

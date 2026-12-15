@@ -729,10 +729,12 @@ SM86_NVRTC_12_9_86 = KernelFrameRecording(
         'myjpbl': 0,
         'myjurb': 0,
         'nest_microphysics': 0,
-        # RE-READ 2026-10-30 on the RTX A6000 (tools/vram_reserve_probe.py
-        # frames, same platform key): 464 B at the WOOF 1.1.x Noah source,
-        # where the 2026-09 desktop reading of the older source was 224 B.
-        'noah': 464,
+        # 'noah' is not recorded here (user decision, 2026-12-13): the
+        # RTX A6000 reads 464 B at NVRTC 12.9.86 and 480 B at NVRTC 13.4.92
+        # on the WOOF 1.1.x+ source, and the 480 B reading lives in the
+        # sm_86-scoped ARCHITECTURE_FRAME_RECORDINGS row; the platform
+        # ceiling therefore falls back to the 320 B sm_89 reading rather
+        # than being raised.
         'nssl2_fused_gs': 112,
         # WRF aer_opt = 3 (rrtmg_aer3.cu), read 2026-10-12 on an RTX A6000
         # (same sm_86 / NVRTC 12.9.86 platform key, Linux, fresh process)
@@ -3316,7 +3318,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
         frames=MappingProxyType({
             "cam3_emissivity": 19648, "cammgmp": 4720, "camzm": 1560,
             "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
-            "kfcup": 1360, "mskf": 2208, "noah": 480,
+            "kfcup": 1360, "mskf": 672, "noah": 480,
             "nssl2_shape_gs": 864, "sbu_ylin": 2816, "shcu_deng": 544,
             "snow_papers": 1984, "udm": 40864, "uwshcu": 4272,
             "wrf_stock_aer3": 24,
@@ -3328,7 +3330,7 @@ ARCHITECTURE_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
             frames=MappingProxyType({
                 "cam3_emissivity": 17984, "cammgmp": 4720, "camzm": 1560,
                 "deng": 208, "flg_gases": 8088, "flg_streams": 48912,
-                "kfcup": 1264, "mskf": 2208, "noah": 480,
+                "kfcup": 1264, "mskf": 672, "noah": 480,
                 "nssl2_fused_gs": 864, "nssl2_shape_gs": 864,
                 "sbu_ylin": 2816, "shcu_deng": 544, "snow_papers": 1984,
                 "ssib": 1808, "udm": 40864, "uwshcu": 4272,

@@ -575,9 +575,16 @@ def commit_with_retry(repo, *, branch: str,
     policy = policy or RetryPolicy()
     rng = random.Random()
     attempts = rebases = rewrites = 0
+    # The run's resolved configuration rides every commit that changes the store
+    # (woof.io.run_config): root attributes, and a pointer in the message.
+    from woof.io import run_config
+    document = run_config.active()
+    message = message + run_config.pointer(document)
     while True:
         session = repo.writable_session(branch)
         info = apply(session) or {}
+        if document is not None and session.has_uncommitted_changes:
+            run_config.stamp_session(session, document)
         if not session.has_uncommitted_changes:
             return CommitResult(repo.lookup_branch(branch), False, attempts,
                                 rebases, rewrites, info)

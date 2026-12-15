@@ -493,6 +493,43 @@ hold, worst 3.6e-14, 0 fail). The 6-step window holds radiation, so its G3 is sc
 |---|---|---|---|
 | smooth, dynamics; dynamics | 6 | first-order (scoped out: held radiation) | 0.993, 0.984, 0.989, 0.932, 1.177, ... |
 
+#### On Metal
+
+The same commands run on the MLX/Metal backend. Metal regional adjoint units compute binary64 `exp`, `log`,
+`pow`, `tanh`, `expm1`, `atan` and `log10` with woof's vendored binary64 libm
+(`woof/backend/translate/vendor_libm64.cuh`: correctly rounded, or Rust libm) where the CUDA build calls
+CUDA's libdevice, so their words are not CUDA's in the last bits; the gate on Metal is G2 per kernel and
+byte-identical repeat runs. The generated YSU and Noah
+derivative units were replayed on the same inputs (one recorded `storm32` step, seeded tangents and
+cotangents) on Metal and on CUDA (compute capability 8.6):
+
+| Unit | G2 on Metal (relative) | Repeat runs | Words differing from CUDA | Size of the differences |
+|---|---|---|---|---|
+| `ysu_column` (`ysu_480_tl`/`_ad`) | 4.3e-16 | byte-identical | 112k of 1.65M (33 of 52 arrays) | median 10 ULP; at most 2e-10 relative on non-zero values; where a value cancels to exactly 0 on one backend the other gives +-2^-34 (about 1e-14 of that field's scale) |
+| `noah_column` (`noah_column_tl`/`_ad`) | 9.5e-16 | byte-identical | 38 of 91 arrays | at most 1.6e-10 relative on non-zero values, no NaN or sign differences, except the energy-balance residual `reslin`, a sum of terms of order 100 W m-2 that cancels to about 1e-3: its tangent differs by at most 4.8e-8 (about 1e-10 of the cancelling terms), with sign and zero differences in about 350 of 1024 columns |
+
+The `reslin` differences are not a wrong-word bug and need no chasing. In 1024 columns its tangent has 293
+sign differences and 63 zero-against-non-zero words between Metal and CUDA, at most 4.8e-8. `reslin` is the
+surface energy-balance residual (`fdown - emissi*sigma*T^4 + rch*(th2 - sfctmp) - eta - ... - ssoil`): terms of
+order 1e2 W m-2 that cancel by construction, so its primal (at most 1.85e-3) is float32 rounding of those terms
+and its tangent is their cancellation residue; 4.8e-8 is about 1e-10 of the cancelling terms, the size of every
+other difference. `reslin` is only written out (noah.cu stores it and never reads it back), so it feeds no
+iteration: the skin temperature, fluxes, soil state and every input gradient are among the arrays within
+1.6e-10 relative with no sign or zero differences.
+
+With the opt-in `WOOF_METAL_CUDA_LIBM=1` (source checkout only; NVIDIA-derived, NOTICE "CUDA binary64 libm
+transcription") those seven functions are CUDA's: a transcription of the PTX NVRTC 13.4 emits for them
+(`tools/cuda_libm64/`), with the reciprocal seeds (`rcp.approx.ftz.f64`) an RTX A6000 measured, and with
+CUDA's NaN words. The units' binary64 is then soft-float in either numerics mode. Replaying the same recorded
+CUDA steps (A6000, sm_86) on Metal with it on, `ysu_column`, `noah_column` and `sfclay_column` give CUDA's
+words in every tangent and gradient array, and repeat runs are byte-identical. On another GPU generation the
+reciprocal seeds may differ. The opt-in is refused together with `WOOF_MAC_NATIVE_LIBM=1`, and adjoint-test and
+run receipts carry a `metal_cuda_libm` block.
+
+`noah_column_tl` and `noah_column_ad` are built out of line on Metal (`INLINE_POLICY_BY_KERNEL`, size
+policy): fully inlined, `noah_column_tl` had not finished its cold build after 75 minutes; out of line the two
+build in about 6 s and 8 s. YSU builds fully inlined (2 s and 3 s).
+
 #### One step, switching columns set aside (the release rule)
 
 Over one step the check is judged per direction, and per field (each prognostic field perturbed alone,

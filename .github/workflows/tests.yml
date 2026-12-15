@@ -194,6 +194,42 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # The rw-mpas Rust test targets (unit and integration tests the release
+  # build never compiles).  Own job so its debug build does not lengthen
+  # native-linux; ubuntu x86-64 because some parity tests expect x86-64 Linux
+  # words (they are ignored elsewhere).  The debug test build plus suite took
+  # 23 min on a 32-core host, so 60 min leaves room for a 4-core runner.  Its own cache key, saved by the
+  # scheduled runs on main.
+  rw-mpas-tests:
+    name: rw-mpas cargo test (ubuntu-24.04)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+        with:
+          pixi-version: ${{ env.PIXI_VERSION }}
+          environments: cpu
+          activate-environment: cpu
+          locked: true
+          cache: true
+          cache-write: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/rustwx -> target
+          prefix-key: v1-rust
+          shared-key: rw-mpas-tests
+          cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo test -p rw-mpas --locked --offline
+        working-directory: tools/rustwx
+        env:
+          CC: gcc
+          CXX: g++
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: gcc
+        run: cargo test -p rw-mpas --locked --offline
+
   cpu:
     name: cpu (ubuntu-24.04, ${{ matrix.leg }})
     needs: native-linux

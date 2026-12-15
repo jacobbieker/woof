@@ -220,6 +220,45 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
         "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
         "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
+    QuirkCorrection(
+        "woof_global_stats_land_ice_area", "mpas_ocean", "v842", "zero", "config_AM_globalStats_enable with "
+        "config_land_ice_flux_mode 'standalone' or 'coupled'",
+        "globalStats's land-ice averages and rms over no floating land ice are 0, not v8.4.2's 0/0 (NaN)"),
+    QuirkCorrection(
+        "woof_layer_volume_max", "mpas_ocean", "v842", "max", "config_AM_layerVolumeWeightedAverage_enable",
+        "layerVolumeWeightedAverage's volume maxima are the maximum of the layer maxima, not v8.4.2's maximum of "
+        "the layer minima"),
+    QuirkCorrection(
+        "woof_surface_velocity_edges", "mpas_ocean", "v842", "all", "every diagnostic solve",
+        "normalVelocitySurfaceLayer is copied from the top level on every edge, not on the first nCells local "
+        "edges only (v8.4.2 reassigns nEdges from nCellsArray above the copy)"),
+    QuirkCorrection(
+        "woof_mld_density_gradient_fallback", "mpas_ocean", "v842", "gradient",
+        "config_AM_mixedLayerDepths_Dgradient",
+        "mixedLayerDepths' density-gradient MLD of a column where the gradient never reaches the threshold is zTop at "
+        "the largest smoothed gradient (as the temperature path), not v8.4.2's maxloc of the level-index column "
+        "(always the deepest filled level)"),
+    QuirkCorrection(
+        "woof_mld_quadratic_endpoints", "mpas_ocean", "v842", "endpoints",
+        "config_AM_mixedLayerDepths_interp_method = 2",
+        "mixedLayerDepths' quadratic interpolation passes through both bracketing points, not v8.4.2's reversed "
+        "right-hand side (the value of the deeper point at the shallower one and the reverse)"),
+    QuirkCorrection(
+        "woof_time_series_stats_first_window", "mpas_ocean", "v842", "reset",
+        "config_AM_timeSeriesStatsCustom_enable",
+        "timeSeriesStats' first window of a cold start starts at its first sample, not v8.4.2's accumulation onto "
+        "the bootstrap copy of the field (min, max, sum and sos take in the input's words or a Registry default "
+        "that the counter does not count)"),
+    QuirkCorrection(
+        "woof_time_series_stats_duration_truncation", "mpas_ocean", "v842", "duration",
+        "config_AM_timeSeriesStatsCustom_duration_intervals longer than its repeat interval",
+        "timeSeriesStats truncates a duration interval longer than its repeat interval to the repeat interval, as "
+        "its warning says, not v8.4.2's setting of the repeat interval to the reset interval"),
+    QuirkCorrection(
+        "woof_time_series_stats_reset_xtime_end", "mpas_ocean", "v842", "end",
+        "config_AM_timeSeriesStatsCustom_enable",
+        "timeSeriesStats sets a window's xtime_end at its first sample too, not v8.4.2's previous window's "
+        "xtime_end (or a blank) until the second sample"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

@@ -21,6 +21,14 @@
 !             mode's maximum mesh density (mpas_ocn_forward_mode.F:296-308,
 !             transcribed) with ocn_init_routines_compute_mesh_scaling (cut
 !             verbatim).
+!   'rx1'     ocn_init_vertical_grid_with_max_rx1 (the Haney-number
+!             constrained vertical grid ocn_init_ssh_and_landIcePressure
+!             calls), on the stream's ssh, bottomDepth and landIceFraction.
+!   'haney'   ocn_compute_Haney_number on the stream's ssh and zMid.
+!   'isomip_plus'  the init mode's isomip_plus case: ocn_equation_of_state_init,
+!             ocn_init_validate_isomip_plus (which takes the topography's
+!             extents) and ocn_init_setup_isomip_plus, the topography file
+!             read from the stream's 'topography' pool (stubs_io.F90).
 !
 ! OUTPUT.bin holds every real and integer field's words in the input's order.
 program run_init
@@ -40,6 +48,9 @@ program run_init
   use ocn_init_sea_mount
   use ocn_init_soma
   use ocn_init_ziso
+  use ocn_init_isomip_plus
+  use ocn_equation_of_state
+  use mpas_io, only: stub_topography_pool
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -67,6 +78,7 @@ program run_init
   call stub_pool_put_subpool(domain % blocklist % structs, 'mesh', pool_named(pools, 'mesh'))
   call stub_pool_put_subpool(domain % blocklist % structs, 'verticalMesh', pool_named(pools, 'verticalMesh'))
   call stub_pool_put_subpool(domain % blocklist % structs, 'forcing', pool_named(pools, 'forcing'))
+  call stub_pool_put_subpool(domain % blocklist % structs, 'scratch', pool_named(pools, 'scratch'))
   meshPool => pool_named(pools, 'mesh')
   statePool => pool_named(pools, 'state')
   diagnosticsPool => pool_named(pools, 'diagnostics')
@@ -92,6 +104,21 @@ program run_init
      if (err /= 0) stop 13
   else if (trim(piece) == 'shared') then
      call shared()
+  else if (trim(piece) == 'rx1') then
+     call ocn_init_vertical_grid_with_max_rx1(domain, err)
+     if (err /= 0) stop 13
+  else if (trim(piece) == 'haney') then
+     call ocn_compute_Haney_number(domain, err)
+     if (err /= 0) stop 13
+  else if (trim(piece) == 'isomip_plus') then
+     call ocn_equation_of_state_init(err)
+     if (err /= 0) stop 13
+     stub_topography_pool => pool_named(pools, 'topography')
+     allocate(domain % iocontext)
+     call ocn_init_validate_isomip_plus(pools % configs, pools % packages, domain % iocontext, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_isomip_plus(domain, err)
+     if (err /= 0) stop 13
   else
      stop 12
   end if

@@ -79,6 +79,7 @@ fn narrow_cap() -> MeshSpec {
             transition: TransitionField::Km(1500.0),
         }],
         name: None,
+        rasters: Vec::new(),
     }
 }
 
@@ -128,6 +129,7 @@ fn the_geometry_1_receipt_row_is_the_steps_row() {
         background_km: 480.0,
         regions: vec![cap(1500.0 + 3240.0 + 6480.0, 240.0), cap(1500.0 + 3240.0, 120.0), cap(1500.0, 60.0)],
         name: None,
+        rasters: Vec::new(),
     };
     let req = GenerateRequest { spec: spec.clone(), sizing_samples: 50_000, ..Default::default() };
     assert_eq!(req.geometry, Geometry::V1);

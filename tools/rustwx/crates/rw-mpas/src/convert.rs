@@ -928,6 +928,13 @@ fn convert_frame_inner(
             }
             continue;
         }
+        // Two rows can name one WRF field (a hex run writes HAILCAST_DIAM_MAX under both its 0.6.x spelling and the
+        // option's `hailcast_diam_max`): the frame keeps one plane per WRF name, so the first row plans it and a
+        // second would only repeat the name. THE BREAKAGE THIS PREVENTS: "duplicate variable name
+        // 'HAILCAST_DIAM_MAX'" stopped the conversion of a history that carried both words.
+        if plan.iter().any(|p| p.name == mapping.wrf_name) {
+            continue;
+        }
         if mapping.rank == Rank::Soil && frame.n_soil_levels == 0 {
             if !absent.iter().any(|n| n == mapping.wrf_name) {
                 absent.push(mapping.wrf_name.to_string());

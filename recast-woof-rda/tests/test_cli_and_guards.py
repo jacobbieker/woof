@@ -19,6 +19,7 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from woof_rda import cli, doctor, receipt
+from woof_rda.configs import FORK_RECIPES
 from woof_rda.errors import InsufficientVramError, MissingDataError, RefusedInputError
 
 
@@ -159,7 +160,7 @@ def test_cli_doctor_json_passes_locked_configs():
         "fast_2026-12-07.yaml",
         "4dvar_hrrr_2026-12-07.yaml",
         "4dvar_rrfs_2026-12-07.yaml",
-    }
+    } | set(FORK_RECIPES.values())  # fork: the region recipes' own lock table (plan item R3)
 
 
 def test_doctor_strict_vram_refusal_rc5():

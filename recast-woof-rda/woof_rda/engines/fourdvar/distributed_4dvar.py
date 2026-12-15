@@ -5090,6 +5090,22 @@ def run_distributed_phase_da(
     refuse_on_metal("the distributed 4dvar analysis (run_distributed_phase_da)", _SHM_COMM_WHY)
     if n_ranks < 2:
         raise ValueError(f"run_distributed_phase_da requires >= 2 GPUs, got {gpu_list}")
+    from woof_rda import levels as rda_levels
+    from woof_rda.errors import RefusedInputError as _Refused
+
+    if rda_levels.mode(cfg.get("observations") or {}) != "indices":
+        # fork (plan item R3): the multi-card driver keeps upstream's level indices in its own WV and lightning terms
+        raise _Refused("observations.column_levels: pressure runs on one card (the multi-card 4dvar analysis keeps "
+                       "upstream's level indices)")
+
+    _o = cfg.get("observations") or {}
+    if bool(_o.get("include_raob", False)) or bool(_o.get("include_acars", False)):
+        # fork (full WIS2): the multi-card driver has no upper-air term but VAD
+        raise _Refused("observations.include_raob / include_acars (WIS2 soundings and aircraft) run on one card")
+    if "mtg" in "".join(str(v) for v in rda_levels.satellite_terms(_o).values()):
+        # fork (plan item R5): the multi-card driver loads GOES files only
+        raise _Refused("observations.mtg_li_lightning / mtg_fci_clear_wv run on one card (the multi-card 4dvar "
+                       "analysis reads GOES files only)")
 
     run_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()

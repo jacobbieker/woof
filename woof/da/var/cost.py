@@ -465,7 +465,9 @@ class VarCost:
         self.err = [np.asarray(t.err, dtype=np.float64).astype(self.dtype) for t in self.terms]
         self.mask = [np.asarray(t.mask, dtype=bool) for t in self.terms]
         self._dev_grady = None
-        if self.tier != "reference" and self.terms and all(hasattr(t, "grady") for t in self.terms):
+        # (not with control blocks: the device route's H' U cv leaves out their TL, which vtoy adds)
+        if self.tier != "reference" and self.terms and not self._blocks \
+                and all(hasattr(t, "grady") for t in self.terms):
             import cupy as cp
 
             self._dev_grady = [(cp.asarray(e), cp.asarray(m.astype(np.int32))) for e, m in zip(self.err, self.mask)]

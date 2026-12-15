@@ -309,3 +309,36 @@ def test_dry_run_of_a_source_prepared_launch_keeps_the_memory_refusal(
     with pytest.raises(go_cli.GoRefusal, match='refused \\(test\\)'):
         source_preparation(args, config, payload)
     assert not (tmp_path / 'out').exists()
+
+
+def _bdy_domains(spec_zone=1, relax_zone=4):
+    from types import SimpleNamespace
+    run = SimpleNamespace(spec_zone=spec_zone, relax_zone=relax_zone, dt=10.0)
+    return (SimpleNamespace(grid_id=1, run=run), SimpleNamespace(grid_id=2, run=run))
+
+
+def test_unset_boundary_cells_default_to_the_relaxation_zone():
+    from woof.experiment import _nudging_from_tables
+    row = {'mode': 'spectral', 'guv': 3e-4, 'gt': 0.0, 'gph': 0.0}
+    options = _nudging_from_tables({'nudging': row}, _bdy_domains())
+    assert options.for_domain(1).boundary_cells == 5
+    options = _nudging_from_tables({'nudging': row}, _bdy_domains(1, 8))
+    assert options.for_domain(1).boundary_cells == 9
+
+
+def test_explicit_short_boundary_cells_refuse_with_the_fix():
+    from woof.experiment import _nudging_from_tables
+    row = {'mode': 'spectral', 'guv': 3e-4, 'gt': 0.0, 'gph': 0.0, 'boundary_cells': 1}
+    with pytest.raises(ValueError, match=r'NUDGING_BOUNDARY_CELLS.*>= spec_zone \+ relax_zone = 1 \+ 4 = 5.*boundary_cells = 5'):
+        _nudging_from_tables({'nudging': row}, _bdy_domains())
+    row = {'mode': 'spectral', 'guv': 3e-4, 'domain': {'2': {'boundary_cells': 2}}}
+    with pytest.raises(ValueError, match='NUDGING_BOUNDARY_CELLS.*d02'):
+        _nudging_from_tables({'nudging': row}, _bdy_domains())
+    ok = dict(row, domain={'2': {'boundary_cells': 5}})
+    assert _nudging_from_tables({'nudging': ok}, _bdy_domains()).for_domain(2).boundary_cells == 5
+
+
+def test_grid_nudging_is_not_given_a_boundary_default():
+    from woof.experiment import _nudging_from_tables
+    row = {'mode': 'grid', 'guv': 3e-4}
+    assert _nudging_from_tables({'nudging': row}, _bdy_domains()).for_domain(1).boundary_cells == 1

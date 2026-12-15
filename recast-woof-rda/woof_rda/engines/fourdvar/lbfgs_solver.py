@@ -58,6 +58,7 @@ def run_preconditioned_lbfgs_window(
     min_iters_required: int = 3,
     min_cost_drop_pct: float = 15.0,
     relinearize_at_iter: int = 0,
+    segment_steps: int = 0,
     tag: str = "4dvar_lbfgs",
 ) -> Tuple[Dict[str, cp.ndarray], cp.ndarray, Dict[str, Any], Dict[str, cp.ndarray]]:
     """Fixed Preconditioned Inner-Physics L-BFGS with alpha=1.0 snapshot reuse + stall recovery."""
@@ -160,7 +161,14 @@ def run_preconditioned_lbfgs_window(
                 obs_s_local += time.perf_counter() - t_o
 
         t_f = time.perf_counter()
-        traj = model.forward_trajectory(x0_pad, n_steps, on_step=_on_step, store_for_adjoint=store_for_ad)
+        if int(segment_steps) > 0:
+            # fork opt-in: checkpoint every segment_steps and replay each segment in the adjoint, instead of
+            # holding every step's snapshot in pinned host memory (one extra forward per gradient)
+            traj = model.forward_trajectory_segmented(
+                x0_pad, n_steps, int(segment_steps), on_step=_on_step, save_checkpoints=store_for_ad
+            )
+        else:
+            traj = model.forward_trajectory(x0_pad, n_steps, on_step=_on_step, store_for_adjoint=store_for_ad)
         fwd_w = (time.perf_counter() - t_f) - obs_s_local
         prof_tot["obs_op_s"] += obs_s_local
         prof_tot["fwd_traj_s"] += max(0.0, fwd_w)
@@ -173,7 +181,10 @@ def run_preconditioned_lbfgs_window(
 
     def _eval_adjoint(v_vec: cp.ndarray, traj: Dict[str, Any], cache: Any, cot_by_step: Dict[int, Dict[str, cp.ndarray]]):
         t_a = time.perf_counter()
-        xbar0 = model.adjoint_trajectory(traj, cot_by_step)
+        if int(segment_steps) > 0:
+            xbar0 = model.adjoint_trajectory_segmented(traj, lambda _s, _st: cot_by_step.get(_s))
+        else:
+            xbar0 = model.adjoint_trajectory(traj, cot_by_step)
         cp.cuda.Stream.null.synchronize()
         ad_w = time.perf_counter() - t_a
         prof_tot["ad_traj_s"] += ad_w
@@ -189,6 +200,9 @@ def run_preconditioned_lbfgs_window(
 
     # Initial forward at v == 0 -> captures exact endpoint_bg for incremental write-back!
     clear_guard_applied = False
+    if int(segment_steps) > 0 and getattr(model, "tier1_measured", False) and hasattr(model, "begin_reserve_measurement"):
+        # fork: this solve's first gradient re-measures the adjoint's live set before Tier-1 is sized from it
+        model.begin_reserve_measurement()
     J, traj0, cache0, cot0, bd, t0_f = _eval_forward(v, store_for_ad=True, is_v0_bg=True)
     endpoint_bg = {k: arr.copy() for k, arr in traj0["endpoint"].items()}
     if eff_w_z > 0.0 and eff_w_clear > 0.0 and bd["Jo_nexrad_z"] > 1e4:
@@ -398,7 +412,8 @@ def run_preconditioned_lbfgs_window(
         endpoint = {k: arr.copy() for k, arr in traj_best["endpoint"].items()}
         t_ad_it = {"ad_s": 0.0, "b_adj_s": 0.0}
         if need_ad:
-            if not traj_best["pre_snaps"]:
+            if not (traj_best.get("pre_snaps") or traj_best.get("segments")
+                    or traj_best.get("k_hbm_start", 999999) < traj_best.get("n_steps", 0)):
                 del traj_best, cache_best, cot_best
                 J_best, traj_best, cache_best, cot_best, bd_best, tf_re = _eval_forward(v_best, store_for_ad=True)
                 t_fwd_best["fwd_s"] += tf_re["fwd_s"]
@@ -470,6 +485,8 @@ def run_preconditioned_lbfgs_window(
         "wengert_hits": int(model.metrics.get("wengert_hits", 0)),
         "host_snap_spills": int(model.metrics.get("host_snap_spills", 0)),
         "peak_vram_gib_cupy": round(float(model.metrics.get("peak_vram_gib", 0.0)), 3),
+        "ad_tape_step_peak_gib": round(int(getattr(getattr(model, "_ad_engine", None), "tape_step_peak_bytes", 0)) / 1024**3, 3),
+        "ad_pool_step_peak_gib": round(int(getattr(getattr(model, "_ad_engine", None), "pool_step_peak_bytes", 0)) / 1024**3, 3),
         "stage_profile_s": {k: (round(vv, 3) if isinstance(vv, float) else vv) for k, vv in prof_tot.items()},
         "model_profile_s": {k: round(vv, 3) for k, vv in model.prof.items()},
     }

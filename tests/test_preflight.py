@@ -7094,7 +7094,16 @@ def test_the_recorded_local_frames_match_the_driver():
                 continue
             widest = max(widest, local_bytes)
         observed[unit] = widest
-    assert uncompilable == set(pf.UNMEASURED_KERNEL_MODULES)
+    # Every module that fails to compile alone is declared unmeasured.  The
+    # converse is not asserted: whether a declared module also compiles
+    # standalone depends on the box's NVRTC build and target (the GFS v17
+    # group, eos_fast and the smag2d/dycore fast units all do on sm_86 with
+    # NVRTC 12.9), and a declared module is priced elsewhere (whole-run card
+    # peaks or its own composed unit), so a standalone reading here prices
+    # nothing and is dropped before the table comparison.
+    assert uncompilable <= set(pf.UNMEASURED_KERNEL_MODULES)
+    for unit in set(pf.UNMEASURED_KERNEL_MODULES) & set(observed):
+        del observed[unit]
 
     # The shipped table must know about every module that compiled, and
     # about nothing that does not exist.  This is what caught health_tile

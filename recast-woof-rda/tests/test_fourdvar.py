@@ -231,6 +231,98 @@ def test_lbfgs_solver_obs_norm_scale_lookup_and_pdiag_persistence():
     assert np.mean(np.abs(v_np[n0:] - (-0.5))) < 0.15
 
 
+# fork: model.segment_steps > 0 runs the single-card solver on segmented replay (no full-window host trajectory)
+def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
+    fake_cp, wrap = _make_numpy_cupy_shim()
+    n = 8
+    target = np.linspace(-0.5, 0.5, n).astype(np.float32)
+    curv = np.linspace(1.0, 4.0, n).astype(np.float32)
+
+    class _Xform:
+        total_size = n
+        block_slices = [(0, n)]
+        block_scale_rel = (1.0,)
+        cfg = types.SimpleNamespace(jb_weight=0.0)
+        base = types.SimpleNamespace(n0r_cnz=None, n0g_cnz=None, rhog_cnz=None)
+
+        def forward(self, v_vec):
+            return {"v": v_vec.copy()}, {}
+
+        def adjoint(self, xbar0, cache):
+            return xbar0["v"]
+
+    class _Model:
+        inner_window_differentiated_physics = ["test_physics"]
+        inner_window_omitted_physics = []
+        metrics = {"wengert_hits": 0, "host_snap_spills": 0, "peak_vram_gib": 0.0}
+        prof = {}
+
+        def __init__(self):
+            self.calls = []
+
+        def forward_trajectory(self, x0_pad, n_steps, on_step=None, store_for_adjoint=True):
+            self.calls.append("fwd")
+            on_step(1, x0_pad)
+            return {"endpoint": {"v": x0_pad["v"].copy()}, "pre_snaps": [1] if store_for_adjoint else []}
+
+        def adjoint_trajectory(self, traj, cot_by_step):
+            self.calls.append("ad")
+            return {"v": cot_by_step[1]["v"]}
+
+        def forward_trajectory_segmented(self, x0_pad, n_steps, segment_steps, on_step=None, save_checkpoints=True):
+            self.calls.append(f"fwd_seg{segment_steps}")
+            on_step(1, x0_pad)
+            return {"endpoint": {"v": x0_pad["v"].copy()}, "n_steps": n_steps, "k_hbm_start": n_steps,
+                    "segments": [{"k_start": 0, "k_end": n_steps}] if save_checkpoints else []}
+
+        def adjoint_trajectory_segmented(self, seg_traj, cot_fn):
+            self.calls.append("ad_seg")
+            return {"v": cot_fn(1, None)["v"]}
+
+    def _fake_eval_rad(model, st_pad, **kw):
+        diff = np.asarray(st_pad["v"], dtype=np.float64) - target.astype(np.float64)
+        jo = 0.5 * float(np.sum(curv * diff * diff))
+        return ({"Jo_nexrad_z": jo, "Jo_nexrad_clear": 0.0, "Jo_nexrad_vr": 0.0, "Jo_nexrad_rh": 0.0},
+                {"v": wrap((curv * diff).astype(np.float32))})
+
+    def _fake_eval_ext(*a, **kw):
+        return {"Jo_upper_uv": 0.0, "Jo_upper_tq": 0.0, "Jo_dense_sfc": 0.0, "Jo_abi_wv": 0.0, "Jo_glm": 0.0}
+
+    fake_obs_b = types.ModuleType("woof_rda.engines.fourdvar.obs_and_b_gpu")
+    fake_obs_b.eval_prog_state_obs_and_cotangent = _fake_eval_rad
+    fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
+    fake_all7.eval_all7_extra_obs_and_cotangent = _fake_eval_ext
+    fake_inner_obs = types.ModuleType("woof_rda.engines.fourdvar.inner_physics_control_and_obs")
+    fake_inner_obs.eval_all7_inner_physics_extra_obs = _fake_eval_ext
+
+    sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+    out = {}
+    with mock.patch.dict(sys.modules, {
+        "cupy": fake_cp,
+        "woof_rda.engines.fourdvar.obs_and_b_gpu": fake_obs_b,
+        "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7,
+        "woof_rda.engines.fourdvar.inner_physics_control_and_obs": fake_inner_obs,
+    }):
+        lbfgs_solver = importlib.import_module("woof_rda.engines.fourdvar.lbfgs_solver")
+        for seg in (0, 3):
+            m = _Model()
+            _, v_opt, summary, _ = lbfgs_solver.run_preconditioned_lbfgs_window(
+                m, _Xform(), {1: {"z": "dummy"}}, n_steps=6, max_iters=4, w_z=1.0, w_clear=0.0, w_vr=0.0,
+                init_step_scale=0.15, max_step_rms=1.0, segment_steps=seg, tag="unit_test_seg",
+            )
+            out[seg] = (m.calls, np.asarray(v_opt).copy(), summary["iters_completed"])
+    sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+
+    calls0, v0, it0 = out[0]
+    calls3, v3, it3 = out[3]
+    assert set(calls0) == {"fwd", "ad"}
+    assert set(calls3) == {"fwd_seg3", "ad_seg"}
+    assert it0 == it3 >= 2
+    assert np.array_equal(v0, v3)
+    # a stored segmented trajectory is reused by the adjoint, as a stored full one is
+    assert calls3.count("fwd_seg3") == calls0.count("fwd")
+
+
 # 3. +0m u10/v10/t2m/q2 diagnostic writer fix test
 def test_fourdvar_plus0m_u10_v10_diagnostic_writer_and_zero_shock(tmp_path):
     """Tests the real InnerPhysicsCompiledHrrrv5Model.write_surface_soil_to_nc with +0m u10/v10 fix."""
@@ -450,7 +542,7 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
         call_order.append(("forecast", kw))
         assert kw["restart_from"] == ckpt
         assert kw["da_analysis"] == out_dir / "an_1900.nc"
-        assert kw["history_codec"] == "deflate-fast"     # the built-in recipe names none
+        assert kw["history_codec"] in ("deflate-fast", "deflate")  # the recipe names none; deflate when the bridge lacks deflate-fast
         return 255.0
 
     class _NoopMon:
@@ -482,6 +574,8 @@ def test_fourdvar_subprocess_isolation_and_warm_chain_dispatch(tmp_path):
     assert receipt["Jo_mrms_z"] == 0.0
     assert receipt["update_surface_diagnostics"] is True
     assert receipt["warm_chain_restart_from"] == str(ckpt)
+    assert receipt["physics_mode"]["mode"] == "correct"     # fork: woof_rda.physics_mode (I3)
+    assert receipt["region"]["name"] == "conus"             # fork: woof_rda.regions (R1)
 
 
 def test_fourdvar_vram_gate_refusal_rc5():
@@ -835,3 +929,64 @@ def test_the_forecast_gets_absolute_paths_from_a_relative_out_dir(tmp_path, monk
         assert os.path.isabs(cmd[cmd.index(flag) + 1]), (flag, cmd[cmd.index(flag) + 1])
     assert cmd[cmd.index("--lbc-dir") + 1] == str(tmp_path / "run1" / "lbc_debiased")
     assert (tmp_path / "run1" / "fc_3h").is_dir()
+
+
+# fork: on a card with no tape arena, Tier-1 is sized from the adjoint's measured reserve, not a 52 GiB guess
+def test_tier1_plan_sizes_from_the_measured_adjoint_reserve(monkeypatch):
+    try:
+        ipm = importlib.import_module("woof_rda.engines.fourdvar.inner_physics_model")
+    except Exception as exc:  # no device backend in this environment
+        pytest.skip(f"inner_physics_model needs a device backend: {exc}")
+    gib = 1024 ** 3
+    card = {"pool": 0, "free": 0}
+    monkeypatch.setattr(ipm, "cp", types.SimpleNamespace(
+        get_default_memory_pool=lambda: types.SimpleNamespace(total_bytes=lambda: card["pool"]),
+        cuda=types.SimpleNamespace(runtime=types.SimpleNamespace(memGetInfo=lambda: (card["free"], 48 * gib)))))
+    monkeypatch.setattr(ipm, "_read_mem_available_gib", lambda: 100.0)
+    monkeypatch.delenv("WOOF_TAPE_ARENA_GIB", raising=False)
+
+    def model(live_gib, arena_gib=0.0, tape_arena_gib=None, opted_in=True):
+        m = object.__new__(ipm.InnerPhysicsCompiledHrrrv5Model)
+        m._tier3_plan_cache = {}
+        m.hbm_snap_slots, m.host_snap_slots = 36, 0
+        m.use_pinned_snaps = True
+        m.max_vram_bytes = 44 * gib
+        m._hbm_ring_gib = 0.0
+        m._host_ring_gib = 0.0
+        m.tape_arena_gib = tape_arena_gib
+        m.mixed_precision_tape = False
+        m.tier1_measured = opted_in
+        m._ad_engine = types.SimpleNamespace(_arena_bytes=int(arena_gib * gib),
+                                             live_step_peak_bytes=int(live_gib * gib))
+        m._estimate_direct_slot_gib = lambda: 0.6
+        m._infer_world_size = lambda: 1
+        return m
+
+    card.update(pool=30 * gib, free=20 * gib)
+    # before any adjoint step: the old assumption (18 + 52 GiB) leaves nothing on a 44 GiB budget
+    assert model(0.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # not opted in (model.tier1_ring off, the default): the measured live set is not used
+    assert model(5.0, opted_in=False)._resolve_3tier_plan(36, True) == (0, 0)
+    # fits: 44 - (2 x 5 live + 6.6 margin) = 27.4 GiB >= 36 x 0.6 = 21.6 GiB -> the whole ring
+    assert model(5.0)._resolve_3tier_plan(36, True) == (36, 0)
+    # does not fit: 44 - (2 x 9 + 6.6) = 19.4 GiB < 21.6 GiB -> refused, not partly granted
+    assert model(9.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # a co-tenant holds the rest of the card: 30 GiB reachable - (2 x 5 + 4.5) = 15.5 GiB < 21.6 GiB -> refused
+    card.update(pool=25 * gib, free=5 * gib)
+    assert model(5.0)._resolve_3tier_plan(36, True) == (0, 0)
+    # a tape arena, or a stated arena size, keeps the arena-based budget
+    card.update(pool=30 * gib, free=20 * gib)
+    assert model(5.0, arena_gib=26.0)._resolve_3tier_plan(36, True) == (0, 0)
+    assert model(5.0, tape_arena_gib=52.0)._resolve_3tier_plan(36, True) == (0, 0)
+
+    # a new solve forgets the last one's measurements, its plans and its ring
+    m = model(5.0)
+    assert m._resolve_3tier_plan(36, True) == (36, 0)
+    eng = m._ad_engine
+    eng.excluded_bytes = 5 * gib
+    eng.reset_step_peaks = lambda: setattr(eng, "live_step_peak_bytes", 0)
+    eng.set_excluded_bytes = lambda n: setattr(eng, "excluded_bytes", n)
+    m._hbm_ring, m._hbm_phys_rad, m._hbm_ring_n = [object()], [], 1
+    m.begin_reserve_measurement()
+    assert (m._hbm_ring_n, m._hbm_ring, eng.excluded_bytes, m._tier3_plan_cache) == (0, [], 0, {})
+    assert m._resolve_3tier_plan(36, True) == (0, 0)

@@ -42,6 +42,11 @@ woof/libexec/
 # rw-wrfbatch's wrfout time-axis fixtures are ncks cuts its import tests
 # open by path; make_fixtures.sh beside them regenerates them.
 !tools/rustwx/crates/rw-wrfbatch/tests/time_axis_fixtures/*.nc
+# MPAS-Ocean v8.4.2 as ocean_model writes it: the init files its stream layer wrote and its forward
+# output, which test_mpas_ocean_stream_io reads (tools/mpas_ocean_native/make_fixture.py regenerates them).
+!tests/data/oracles/mpas_ocean_native/*/*/*.nc
+# ... and the standard cases' (tools/mpas_ocean_native/make_cases_fixture.py, test_mpas_ocean_standard_cases).
+!tests/data/oracles/mpas_ocean_native_cases/*/*.nc
 # Externalized table asset: published as a GitHub release asset and
 # staged by `woof fetch-tables` (never in the public git history --
 # GitHub rejects blobs over 100 MiB).  The development tree force-tracks

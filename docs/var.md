@@ -11,6 +11,12 @@ woof var --be be.dat --obs ob.ascii --first-guess wrfinput_d01 --out BUNDLE \
     [--tier auto|reference|oracle|production] [--ntmax 50] [--eps 0.01] [--max-ext-its 1]
 ```
 
+`woof var` is one of the fork's three variational systems. WOOF-RDA
+(`woof rda`, upstream's rapid-update 4D-Var on hex meshes, CUDA and Metal)
+and hex var (`woof.hex.var`, below) are the others; they share no analysis
+file. RDA's water-vapour and lightning proxies are RDA's own and are not
+offered here.
+
 The port lives in `woof.da.var`. Only this command and its tests import it
 (`tests/test_var_import_graph.py`), so no forecast path changes. The plan is
 [docs/dev/WRFDA-3DVAR-PLAN.md](dev/WRFDA-3DVAR-PLAN.md); provenance is in
@@ -562,6 +568,63 @@ The final `J` agrees to 1e-3, the iterations match (36 / 36), and the
 increments correlate to >= 0.9995. The full table is in
 docs/dev/WRFDA-4DVAR-PLAN.md, section 4D.6.A6.
 
+**Hybrid 4D-Var** (`ensdim_alpha > 0` with `var4d`; `analyse(...,
+var4d=Var4D(...), ensemble=, hybrid=, vertloc=)`, or `woof var --4dvar`
+with `--ensemble-member` or `--ep-dir`). There is one ensemble, at the
+window's start (the first guess's time), as WRFDA reads `ep/` once. The
+control vector is 3DEnVar's `[v, alpha]` followed by the 4D-Var terms'
+blocks (`Jl`, VarBC), WRFDA's `cv_size` order. The start increment is the
+hybrid's, `B^(1/2) v + sum_n alpha_n x'_n` (`da_transform_vtoy.inc` 45-50:
+`vtox`, `vpatox` and `da_add_xa`), and the TL model carries it as before.
+`Je` and `je_factor` are 3DEnVar's (above).
+
+- **The analysis** (`Var4D(hybrid_increment=)`,
+  `--var4d-hybrid-increment add|wrfda`). WRFDA's `da_solve.inc` 1030-1033
+  rebuilds the final `xa` with `vtox` and `vpatox` but does not call
+  `da_add_xa`, so the analysis it writes holds the static increment only:
+  the ensemble part the cost was minimised with is dropped. woof's default,
+  `"add"` (a correction), writes the hybrid increment the cost measured.
+  `"wrfda"` is WRFDA's analysis (exact mode; the parity gates run it). Each
+  outer loop starts from the previous loop's analysis, so with `"wrfda"`
+  loop 2 relinearises about the static-only analysis, as WRFDA does. The
+  boundary tables' perturbation after each loop is the last TL run's, which
+  started from the hybrid increment in either mode (WRFDA's
+  `da_transfer_xatowrf.inc` 665-727), and the reported O-A fit is the
+  minimisation's (the hybrid increment's).
+- **`write_increments`** (`Var4D(write_increments=)`; the CLI reads
+  `&wrfvar1 write_increments` from `--namelist`, default `.false.` as
+  WRFDA's). Read only with `"wrfda"` and more than one outer loop. With it,
+  WRFDA's `da_transfer_xatoanalysis` (lines 24-27) runs
+  `da_transfer_xatowrftl` on the static-only analysis, which rewrites the
+  boundary value tables (`da_transfer_wrftl_lbc_t0`,
+  `da_transfer_xatowrftl.inc` 282) before the TL tables are added: loop
+  2's boundary values carry the static increment and its tendencies the
+  hybrid one. woof reproduces those mixed tables in exact mode with
+  `write_increments`; otherwise both come from the hybrid increment. A
+  WRFDA quirk (QUIRKS.md): an output switch changes the next loop's
+  boundary.
+- **Refused by name.**
+  - A list of ensembles (one per slot) and `use_4denvar`. 4D-Var reads one
+    ensemble at the window's start, and WRFDA reads `use_4denvar` only
+    outside `var4d`.
+  - The hybrid with `var4d_lbc`. WRFDA's end-of-window `vtox` reads the
+    alpha block past `Jl`'s part of the control vector, and no oracle
+    covers it.
+  - On the CLI: `--4denvar` and `--fgat-ep-dir` with `--4dvar`, and
+    `--var4d-hybrid-increment` without an ensemble.
+- **Gate.** `test_l1_hybrid_against_wrfda` in `tests/test_var_outer4d.py`
+  (`WOOF_WRFDA481_4DVAR_L1HYB_DIR` or `WOOF_WRFDA471_4DVAR_L1HYB_DIR` =
+  `tools/wrfda_oracle/run_4dvar.sh l1`'s run directory with `ENS=10` and
+  two loops, `NL_SET=wrfvar1.write_increments=.false.`; CUDA) runs
+  `"wrfda"` against WRFDA 4.8.1 and 4.7.1 to the L1 tolerances.
+  `test_l1_hybrid_write_increments_against_wrfda`
+  (`WOOF_WRFDA481_4DVAR_L1HYBWI_DIR`, the lane with `.true.`, the script's
+  default) checks the mixed tables against 4.8.1 (loop-2 final J 2e-3). `test_l1_hybrid_corrected_default_against_wrfda` runs `"add"`
+  against 4.8.1: loop 1's minimisation is WRFDA's, and the analysis then
+  differs by the ensemble increment. The ten members are WRFDA's gen_be
+  sample forecasts (`gen_be_ep2.exe`), with `je_factor = 2`,
+  `alpha_corr_scale = 200` km and `alpha_vertloc_opt = 2`.
+
 **On the CLI** (`woof var --4dvar`) the inputs are WRFDA 4D-Var's: the
 first guess at the window's start, its lateral boundary file, WRFDA's
 `namelist.input` and one observation file per slot:
@@ -654,7 +717,9 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   - A first guess that is not at the window's start (WRFDA's 4D-Var
     analysis is at `time_window_min`).
   - The forecast without `--boundary` and `--namelist`.
-  - The device tiers and the hybrid; radiances with `--max-ext-its` above 1.
+  - The device tiers; radiances with `--max-ext-its` above 1.
+  - The hybrid with `--var4d-lbc`, `--4denvar` or `--fgat-ep-dir`
+    ("Hybrid 4D-Var" above).
   - The 4D-Var flags without `--4dvar`.
 
 Without `--4dvar`, 3D-Var and FGAT are unchanged.
@@ -1030,6 +1095,130 @@ window is 1.95 times faster. The two case domains (98x98 and 102x102)
 cannot be thinned (97 and 101 are prime); 100x100 (f = 3, 34x34) or
 103x103 (f = 3, 35x35) can.
 
+## CRTM emulator (opt-in, experimental)
+
+`woof var --rtm-emulator ARTEFACT` (Python: `analyse(..., rtm_emulator=ARTEFACT,
+rtm_emulator_options={...})`) replaces CRTM's clear-sky forward model and
+K-matrix with a small MLP (`woof/rtm/emulator.py`). It is off by default and
+refused under `GPUWM_WRF_EXACT=1`. The emulator has `ClearSkyOperator`'s
+`simulate`, so it works in observation space on any `Profiles`. The WRF
+route's 3D-Var, FGAT and 4D-Var radiance terms, the LETKF radiance adapters
+and, once they exist, hex and RDA radiance operators can all use it
+(`woof.rtm.profiles.profiles_from_hex_state` and
+`woof.rtm.emulator.regrid_profiles` put a hex column on an artefact's grid).
+
+- **Artefact.** A `woof.nn` `mlp-npz` column model, so it runs on CUDA (CuPy,
+  or torch when installed), Metal (MLX) and the host. There is one artefact
+  per sensor, channel set and level grid; `training.crtm_emulator` names
+  them. The inputs are T, ln p and ln w on every layer, plus the surface
+  pressure, skin temperature, surface fractions, 10 m wind, sec(zenith) and
+  surface altitude. The outputs per channel are Tb, dTb/dT, dTb/d(ln w) and
+  dTb/dTskin. The K-matrix is predicted directly (see the gates below); the
+  ozone Jacobian is returned as zero. Only infrared channels without a solar
+  term are emulated.
+- **TL/AD.** The radiance term is built from K exactly as it is from CRTM's
+  K, so `<H'x, y> = <x, H'^T y>` and the gradient check hold by construction
+  (`tests/test_rtm_emulator.py`).
+- **Fallback.** A column outside the trained input range, or with a
+  non-finite input, goes to the real CRTM (`--rtm-emulator-margin` widens the
+  range). So does any call for another sensor, channel or layer count.
+- **Spot check and receipt.** On every call, `--rtm-emulator-spot-fraction`
+  of the emulated columns (default 1 %, seeded) are re-run through CRTM. The
+  emulator's values are kept; the check only measures. The bundle's
+  `notes.var.radiance.rtm_emulator` records the artefact (name, weights and
+  manifest SHA-256), the backend, the counts (emulated, each kind of
+  fallback, spot-checked), the seconds spent and the spot check's Tb and
+  dominant-level K errors. The recipe digests the artefact identity and the
+  margin.
+- **Training.** `tools/crtm_emulator.py generate` takes columns from woof
+  states and labels them with the host CRTM. The sources are woof.da.var's
+  own columns on the target grid (with perturbed copies), WRF-route
+  wrfout/wrfinput through `profiles_from_wrf_state`, and hex histories through
+  `profiles_from_hex_state`, regridded onto the grid. `train` (NumPy, or CuPy
+  with `--device gpu`) writes the artefact, and `score` reports held-out
+  errors. The data and trained artefacts are not in the repository;
+  regenerate them with these commands.
+
+### Gates (GOES-16 ABI channels 8, 9, 10 and 14, GR-V3 grid, 2026-12-14)
+
+The training data were about 600,000 columns labelled with the host CRTM.
+They came from the GR-V3 first guess (with perturbed copies), WRF-route
+wrfout files from four cases and a global hex history. The held-out sets
+were a second perturbed draw of the first guess, all of one WRF case and
+the last six hex history files. Two networks were trained (SiLU, Adam,
+cosine schedule, on CUDA):
+
+| | run b: 3 x 512, 150 epochs | run c: 4 x 768, 250 epochs | gate |
+|---|---|---|---|
+| held-out Tb RMSE, ch 8/9/10/14 (K) | 0.061 / 0.061 / 0.067 / 0.110 | 0.059 / 0.064 / 0.073 / 0.111 | < 0.2 |
+| worst family, Tb (K) | 0.159 (hex, ch 14) | 0.181 (hex, ch 14) | < 0.2 |
+| held-out dTb/dT, dominant levels | 1.4-3.2 % | 1.1-2.4 % | < 5 % |
+| held-out dTb/d(ln w), dominant levels | 1.6-4.9 % | 1.3-3.4 % | < 5 % |
+| worst family, dTb/d(ln w) | 6.0 % (WRF, ch 14) | 4.3 % (WRF, ch 14) | < 5 % |
+| GR-V3 3D-Var, 60 km thinning (4,718 columns): RMS(xa_emu - xa_crtm) / RMS(xa_crtm), u / v / t / q / psfc | 1.9 / 1.9 / 3.0 / 9.7 / 1.3 % | 3.8 / 3.3 / 5.0 / **11.1** / 2.6 % | < 10 % |
+| the same, 15 km thinning (73,432 columns) | 2.3 / 2.1 / 2.6 / 9.0 / 2.5 % | 2.5 / 2.5 / 2.3 / 9.2 / 3.2 % | < 10 % |
+
+"Dominant levels" are the layers where |K| is at least 10 % of the
+column's largest |K|. The water-vapour Jacobian is scored as
+dTb/d(ln w), and layers above 75 hPa are left out, because WRFDA holds the
+mixing ratio there at 0.001 g/kg and its TL drops them. The "held-out" row
+pools all three held-out families; the "worst family" row is the
+worst of them alone. Run b passes every gate on the pooled held-out set but
+misses the water-vapour K gate on the WRF family alone (6.0 %). Run c passes
+every per-column gate but misses the 3D-Var humidity gate at 60 km (11.1 %);
+it passes at 15 km. The humidity increment is the hardest gate for both.
+In the emulated analysis, 40 of the 10,924 radiances used at 60 km take the
+other side of the clear-sky QC (WRFDA's), and the minimisation took 30
+iterations instead of 29. These discrete changes are a likely source of the
+q difference, which per-column Tb and K accuracy alone does not bound; this
+has not been isolated. On the GR-V3 scene itself, the 1 % spot check
+measured Tb RMSE 0.03-0.07 K and K errors of 1-2 % for run c (0.04-0.09 K
+and 1.5-3 % for run b). Autodiff K (the derivative of the Tb network) was
+5-20 times worse than the directly predicted K on every set (for example,
+dTb/dT 15-68 % against 1.1-2.4 %). So the artefact predicts K directly
+(`training.crtm_emulator.jacobian = "direct"`).
+
+Speed (one outer loop's operator call; the minimisation, setup and I/O are
+unchanged):
+
+| | CRTM forward | CRTM K-matrix | emulator Tb + K | network only |
+|---|---|---|---|---|
+| pb, A6000 + 32 host threads, 50,000 columns (run b / run c) | 5.9 / 4.5 s | 12.5 / 11.2 s | 0.71 / 0.91 s | 0.037 / 0.082 s |
+| GR-V3 15 km, 73,432 columns, run c, pb | | 7.4-9.6 s | 1.1-1.3 s | |
+| Mac (M-series, MLX + 16 host threads), 50,000 columns (run b / run c) | 1.1 / 1.2 s | 2.8 / 3.0 s | 0.20 / 0.19 s | 0.017 / 0.033 s |
+| GR-V3 15 km, 73,432 columns, run c, Mac | | 4.4-4.8 s | 0.35-0.41 s | |
+
+The Mac's 3D-Var analysis differences match pb's to four digits (run b:
+q 9.7 % at 60 km; run c: q 11.1 % at 60 km, 9.2 % at 15 km).
+
+The emulator is 12-18 times faster than the K-matrix call. Most of what
+remains is host work: building the features, unpacking K into the
+`Simulation` arrays, and the spot check's CRTM call. pb's load average was
+65-100 during these timings, so the CRTM numbers carry noise. On GR-V3 the
+whole analysis gained only 4-30 % on pb and 12-16 % on the Mac. Scene
+ingest and setup (20-45 s on pb, 11-18 s on the Mac) and the minimisation
+(50 iterations at 15 km) dominate it, not the operator. The saving per
+outer loop grows with the column count (about 10 s per 50,000 columns on
+pb, 3 s on the Mac). So it matters where CRTM dominates: large scenes,
+several outer loops, or 4D-Var slots.
+
+To regenerate (data and artefacts stay out of the repository):
+
+```bash
+python tools/crtm_emulator.py generate DATA --grid FG --var-first-guess FG --var-first-guess FG \
+    --holdout var1 --wrf WRFOUT ... --hex HISTORY ... --holdout wrfN --holdout hexN --per-file 4000 \
+    --perturb 4 --seed 1
+python tools/crtm_emulator.py train DATA ART --device gpu --keep-best --hidden 512,512,512 \
+    --epochs 150 --batch 1024 --lr 1e-3 --bt-weight 40
+python tools/crtm_emulator.py score DATA ART --out score.json
+python tools/crtm_emulator.py bench ART --grid FG --columns 50000 --backend cupy
+```
+
+Limitations: one sensor, channel set and level grid per artefact, clear sky
+and infrared channels without a solar term only. The ozone Jacobian is
+zero. As with `ClearSkyOperator`, no surface-pressure Jacobian is
+returned.
+
 ## Tiers
 
 | `--tier` | arithmetic | where |
@@ -1190,7 +1379,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 (done) runs `woof var --4dvar` in a host-backend child on Macs; step 2 on Metal's soft binary64 (plan 4D.6.M4) |
 | #1111 `woof/var_cli.py` (was `_refuse_metal`) | `woof var --4dvar` with the forecast on Metal | as above | lifted (M4 step 1): the command reruns in a host-backend child |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
-| `woof/da/var/analysis.py:911` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | keep: the 4D-Var program's item (plan 4D.6.A8), not a Metal refusal |
+| `woof/da/var/analysis.py` `_hybrid4d_refusals` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | lifted (4D.6.A8): one ensemble at the window's start; hybrid with `var4d_lbc` or `use_4denvar` still refused; not a Metal refusal |
 | `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | checked (M3): 3D-Var with lightning on the oracle tier is the reference's words on CUDA and Metal; production within binary32 |
 | `woof/da/obsop.py:877-915`, `woof/da/radar_assimilation.py:1455`, `woof/da/radar_tten.py:960` | reflectivity `H(x)` of Thompson, WDM6, Milbrandt-Yau, NSSL; radar latent heating | "the CUDA path only": the device path, which on a Mac is the Metal facade | checked (M3): `lhn_apply` counted its increments with a 64-bit `atomicAdd`, which Metal lacks; it now counts per step in 32 bits and sums into the 64-bit totals on the device. The Thompson, NSSL, Milbrandt-Yau, P3 and radar latent-heating device tests pass on Metal under strict numerics, as on CUDA |
 | `woof/da/obsop.py:1036`, `:1100` | schemes with no reflectivity route, or no step-separable `Z` | no operator exists | keep: not a backend refusal |

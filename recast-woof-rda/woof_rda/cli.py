@@ -5,11 +5,16 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 ``woof-rda ...``; the two are the same program.
 
 Subcommands:
-  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr] [--config ...]
+  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs] [--config ...] [--physics-mode correct|exact]
+    [--area box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT|global]
+  - woof-rda coverage --area ... [--start ...] [--json]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
   - woof-rda build-obs ...
   - woof-rda mesh-receipt ...
+  - woof-rda build-mtg li|fci-wv|fit-wv ...
+  - woof-rda build-geo-wv --t0 ... --area ... [--satellite goes-east|goes-west|himawari|gk2a|mtg-fci|seviri]
+  - woof-rda build-wis2 ...
 
 Exit codes (a refusal is one line on stderr, with no traceback):
   0 = success
@@ -45,6 +50,11 @@ from .errors import (
     MissingDataError,
     RefusedInputError,
 )
+from .backgrounds import BACKGROUNDS, FORK_BACKGROUNDS
+from .configs import FORK_RECIPES
+from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
+from . import area as rda_area
+from . import regions
 from .receipt import verify_cycle_receipt
 
 
@@ -58,6 +68,72 @@ class _SingleLineArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> None:
         raise RefusedInputError(f"INVALID ARGUMENT: {message}")
+
+
+#: The background of a 4dvar ``--area`` run given none (the any-area recipe's own).
+AREA_DEFAULT_BACKGROUND = "ifs"
+
+#: The 4dvar engine's auxiliary observation files (woof_rda.engines.fourdvar.runner and all7_obs_operators_gpu).
+_AUX_OBS_GLOBS = ("surface_dense_*.npz", "raob_*.npz", "acars_*.npz", "vad_winds*.npz", "goes*_abi_*.npz",
+                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz")
+
+
+#: An auxiliary observation counts toward a cycle at T0 when its time lies in [T0 - before, T0 + after] (seconds):
+#: wider than any of the engine's own windows (upper air 90 min, surface and imagery 20-60 min), so this check
+#: never refuses what the engine would read, and a file from another day does not count.
+_AUX_OBS_SPAN_S = (3.0 * 3600.0, 1800.0)
+
+
+def _npz_rows(path: Path, t0_ep: Optional[float] = None) -> int:
+    """Observations in one auxiliary file: its rows (surface: the assimilated ones), or a lightning grid's cells,
+    near T0 (:data:`_AUX_OBS_SPAN_S`) when the file carries times and ``t0_ep`` is given."""
+    import numpy as np
+
+    def near(ep) -> "np.ndarray":
+        ep = np.asarray(ep, dtype=np.float64)
+        if t0_ep is None:
+            return np.ones(ep.shape, dtype=bool)
+        return (ep >= t0_ep - _AUX_OBS_SPAN_S[0]) & (ep <= t0_ep + _AUX_OBS_SPAN_S[1])
+
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            if "fed_5min_10km" in z.files:
+                fed = np.asarray(z["fed_5min_10km"])
+                bins = np.asarray(z["bin_start_epoch"]) if "bin_start_epoch" in z.files else None
+                if bins is not None and fed.ndim >= 1 and bins.shape == fed.shape[:1]:
+                    fed = fed[near(bins)]
+                return int(fed.size)
+            if "lat" not in z.files:
+                return 0
+            keep = np.ones(np.asarray(z["lat"]).shape[0], dtype=bool)
+            if "split_withheld" in z.files:
+                keep &= np.asarray(z["split_withheld"]) == 0
+            for key in ("epoch", "slot_epoch"):
+                if key in z.files and np.asarray(z[key]).shape == keep.shape:
+                    keep &= near(z[key])
+            return int(keep.sum())
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.datetime,
+                         region: regions.RegionProfile) -> None:
+    """Outside CONUS: refuse a cycle with nothing to assimilate (the minimiser would get an empty cost), naming
+    what was looked for."""
+    counts = {k: v for k, v in _fourdvar_obs_counts(obs_dir, t0_dt).items() if v}
+    if aux_obs_dir is not None and Path(aux_obs_dir).is_dir():
+        for pat in _AUX_OBS_GLOBS:
+            for p in sorted(Path(aux_obs_dir).glob(pat)):
+                if "verif" not in p.name.lower():
+                    n = _npz_rows(p, t0_dt.timestamp())
+                    if n:
+                        counts[p.name] = n
+    if not counts:
+        raise MissingDataError(
+            f"NO OBSERVATIONS for the {region.name} cycle at {t0_dt:%Y-%m-%dT%H:%MZ}: no radar or surface file under "
+            f"--obs-dir {obs_dir} and no {', '.join(_AUX_OBS_GLOBS)} with rows under --aux-obs-dir "
+            f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` "
+            "(and build-geo-wv / build-mtg where a geostationary imager sees the area), or see `woof rda coverage`")
 
 
 def _parse_iso_utc(s: str) -> dt.datetime:
@@ -98,8 +174,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
         description="Run one WOOF-RDA analysis and forecast cycle (engine 4dvar or fast)",
     )
     ap.add_argument("--engine", choices=("4dvar", "fast"), required=True)
-    ap.add_argument("--background", choices=("rrfs", "hrrr"), default=None,
-                    help="start and boundary source (4dvar: rrfs by default, or hrrr; fast: hrrr only)")
+    ap.add_argument("--background", choices=BACKGROUNDS, default=None,
+                    help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1 "
+                         "and gfs with a recipe that admits them; fast: hrrr only)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -109,12 +186,24 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--bg-beg", type=Path, default=None)
     ap.add_argument("--bg-end", type=Path, default=None)
     ap.add_argument("--restart-from", type=Path, default=None)
+    ap.add_argument("--spinup-hours", type=float, default=None, metavar="H",
+                    help="4dvar engine, --background ifs|ifs-0p1|gfs (fork): the mesh receipt's init is valid H "
+                         "hours before the window starts, and RDA runs the hex forecast from there through the "
+                         "window into OUT_DIR/spinup and takes the window's background from it (as --ctrl-dir); H "
+                         "is a whole number of windows. Default 12 in correct mode, 0 (the cold start in the "
+                         "window) with --physics-mode exact, an upstream background, or --ctrl-dir, --bg-beg, "
+                         "--bg-end or --restart-from; --spinup-hours 0 opts out")
     ap.add_argument("--checkpoint-hours", type=float, default=None)
     ap.add_argument("--hourly-anchor-nc", type=Path, default=None)
     ap.add_argument("--warm-start", type=str, default=None, help="4dvar engine: 'true' or the previous cycle's directory; fast engine: the previous cycle's directory")
     ap.add_argument("--start", type=str, default=None, help="UTC ISO analysis time T0 (e.g. 2026-12-06T19:00:00Z)")
     ap.add_argument("--center", type=str, default=None, help="Domain center LAT,LON")
     ap.add_argument("--bounds", type=str, default=None, help="Domain bounds W,E,S,N")
+    ap.add_argument("--area", type=str, default=None,
+                    help="the run's area instead of --center/--bounds: box:W,E,S,N, circle:LAT,LON,RADIUS_KM, "
+                         "cap:N|S,LAT or global (woof_rda.area). With --engine 4dvar and no --config it takes the "
+                         "fork's any-area recipe (region: area, no radar) on --background ifs (the default here), "
+                         "ifs-0p1 or gfs, also inside CONUS; pass --background rrfs|hrrr for upstream's CONUS recipe")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
@@ -128,12 +217,37 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--public-label", type=str, default=None)
     ap.add_argument("--checkpoint-mode", choices=("warm", "cold", "none"), default=None)
     ap.add_argument("--no-control-maps", action="store_true")
+    ap.add_argument("--physics-mode", choices=PHYSICS_MODES, default=DEFAULT_PHYSICS_MODE,
+                    help="the forecast legs' physics mode: correct (the fork's correct mode, default) or exact "
+                         "(upstream WOOF-RDA 1.2.4's forecast words; refused where this tree cannot reproduce them)")
     args, extra = ap.parse_known_args(argv)
+
+    area = None
+    if args.area is not None:
+        if args.center or args.bounds:
+            raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
+        area = rda_area.parse(args.area)
+        # the recipe's locator decides the rest (woof_rda.regions.resolve); a global area never runs here
+        why = area.regional_refusal("spherical")
+        if why:
+            raise RefusedInputError(f"AREA NOT SUPPORTED ({area.spec}): {why}")
+        args.center, args.bounds = area.center_text(), area.bounds_text()
+        if args.engine == "4dvar" and args.config is None:
+            if args.background is None:
+                args.background = AREA_DEFAULT_BACKGROUND
+            if args.background in FORK_BACKGROUNDS:
+                # an area across the 180th meridian, over every longitude or near a pole takes the spherical
+                # any-area recipe (woof_rda.locator); every other area the planar one, as before
+                key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
+                args.config = FORK_RECIPES[("4dvar", key)]
 
     if args.engine == "fast":
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")
+        if args.background is not None and args.background != "hrrr":
+            raise RefusedInputError(f"UNSUPPORTED --background {args.background} FOR --engine fast: the fast engine "
+                                    "assimilates radar first and starts from HRRR only (the 4dvar engine takes it)")
         args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"
@@ -146,6 +260,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         expected_sha256=args.expected_config_sha256,
         verify_lock=True,
     )
+    region = regions.resolve(cfg, args.engine, area=area)
 
     if args.engine == "fast":
         if extra:
@@ -153,6 +268,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         for flag_name, flag_val in (
             ("--skip-forecast", args.skip_forecast),
             ("--restart-from", args.restart_from),
+            ("--spinup-hours", args.spinup_hours is not None),
             ("--checkpoint-hours", args.checkpoint_hours),
             ("--aux-obs-dir", args.aux_obs_dir),
             ("--ctrl-dir", args.ctrl_dir),
@@ -195,6 +311,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             fwd.extend(["--checkpoint-mode", args.checkpoint_mode])
         if args.no_control_maps:
             fwd.append("--no-control-maps")
+        fwd.extend(["--physics-mode", args.physics_mode])
         return int(fast_driver.main(fwd))
 
     # 4dvar engine
@@ -211,25 +328,16 @@ def _cmd_run(argv: Sequence[str]) -> int:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
     t0_dt = _parse_iso_utc(args.start)
 
-    # Optional 4-corner CONUS domain check if center/bounds supplied
-    if args.center and args.bounds:
-        from .engines.fast.cycle_driver import assert_conus_domain_and_radars, parse_bounds_wesn, parse_center_latlon
+    # Optional 4-corner domain check of the recipe's region (woof_rda.regions; CONUS when it names none) if
+    # center/bounds supplied
+    if area is not None:
+        regions.assert_domain_and_radars(area.center_lat, area.center_lon, area.bounds_wesn(), region)
+    elif args.center and args.bounds:
+        from .engines.fast.cycle_driver import parse_bounds_wesn, parse_center_latlon
 
         clat, clon = parse_center_latlon(args.center)
         bounds = parse_bounds_wesn(args.bounds)
-        conus_cfg = {
-            "start_analysis": {
-                "domain_guard": {
-                    "conus_only": True,
-                    "lat_bounds_deg": [24.0, 50.0],
-                    "lon_bounds_deg": [-126.0, -66.0],
-                    "min_covering_radars": 1,
-                    "radar_max_range_km": 230.0,
-                    "refusal_reason": "Weather radar coverage and regional analysis cover the contiguous United States only.",
-                }
-            }
-        }
-        assert_conus_domain_and_radars(clat, clon, bounds, conus_cfg)
+        regions.assert_domain_and_radars(clat, clon, bounds, region)
 
     if args.mesh_receipt is None:
         raise MissingDataError("Missing required --mesh-receipt path")
@@ -258,6 +366,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
                 if ckpt_cand.is_file():
                     restart_path = ckpt_cand
 
+    if region.name != "conus":
+        _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region)
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
     try:
         receipt = run_full_cycle(
@@ -279,12 +390,16 @@ def _cmd_run(argv: Sequence[str]) -> int:
             out_dir=args.out_dir,
             skip_forecast=args.skip_forecast,
             expected_config_sha256=args.expected_config_sha256,
+            physics_mode=args.physics_mode,
+            area=area,
+            spinup_hours=args.spinup_hours,
         )
     except Exception as exc:
-        _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__)
+        _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)
         raise
     if not args.skip_forecast:
-        _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {})
+        _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {},
+                          region=region)
     return EXIT_OK
 
 
@@ -326,8 +441,9 @@ FOURDVAR_LEADS_MIN = tuple(range(0, 181, 15))
 
 
 def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: dt.datetime, bounds: Optional[str],
-                      receipt: dict) -> None:
-    """Maps, manifest, done marker and status of one finished 4dvar cycle (the fast engine's writers and names)."""
+                      receipt: dict, region: regions.RegionProfile = regions.CONUS) -> None:
+    """Maps, manifest, done marker and status of one finished 4dvar cycle (the fast engine's writers and names);
+    the public word guard is the region's (woof_rda.regions)."""
     from .engines.fast import cycle_driver as fd
 
     cycle_id = f"c_{t0_dt:%Y%m%dT%H%MZ}"
@@ -358,7 +474,7 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
         "observed_vs_forecast_sheets": [],
     }
     text = json.dumps(manifest, indent=2) + "\n"
-    fd.check_site_word_guard(text, "public/manifest.json")
+    regions.check_public_words(text, "public/manifest.json", region)
     (out_dir / "public").mkdir(parents=True, exist_ok=True)
     (out_dir / "public" / "manifest.json").write_text(text, encoding="utf-8")
     done = {"cycle_id": cycle_id, "status": "done", "forecast_ready_utc": ready,
@@ -366,17 +482,20 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
             "maps": len(rendered["products"])}
     (out_dir / "done.json").write_text(json.dumps(done, indent=2) + "\n", encoding="utf-8")
     fd.write_status_files(out_dir, cycle_id, t0_dt, "complete", receipt.get("stage_wall_times_s", {}),
-                          _fourdvar_obs_counts(obs_dir, t0_dt), "National hourly analysis", done=True,
+                          _fourdvar_obs_counts(obs_dir, t0_dt),
+                          "National hourly analysis" if region.name == "conus" else "Hourly analysis", done=True,
                           public_label=label, forecast_ready_utc=ready,
                           measured_cycle_s=receipt.get("total_wall_s"))
 
 
-def _fourdvar_failed(out_dir: Path, t0_dt: dt.datetime, reason: str) -> None:
+def _fourdvar_failed(out_dir: Path, t0_dt: dt.datetime, reason: str,
+                     region: regions.RegionProfile = regions.CONUS) -> None:
     from .engines.fast import cycle_driver as fd
 
     try:
-        fd.write_status_files(out_dir, f"c_{t0_dt:%Y%m%dT%H%MZ}", t0_dt, "failed", {}, {}, "National hourly analysis",
-                              done=False, failure_reason=reason)
+        fd.write_status_files(out_dir, f"c_{t0_dt:%Y%m%dT%H%MZ}", t0_dt, "failed", {}, {},
+                              "National hourly analysis" if region.name == "conus" else "Hourly analysis",
+                              done=False, failure_reason=regions.scrub_failure_reason(reason, region))
     except Exception:  # the failure itself is what the caller reports
         pass
 
@@ -415,7 +534,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  doctor          Check recipe SHA-256 locks, dependencies and free GPU memory\n"
                 "  verify-receipt  Check a cycle_receipt.json (no MRMS opened, subprocess isolation, hashes)\n"
                 "  build-obs       Fetch Level-II radar and ASOS surface observations for one analysis window (no MRMS)\n"
-                "  mesh-receipt    Write mesh_receipt.json from a WOOF-HEX-A regional work directory"
+                "  mesh-receipt    Write mesh_receipt.json from a WOOF-HEX-A regional work directory\n"
+                "  build-mtg       Build MTG LI flash extent density / FCI water-vapour files for the 4dvar engine\n"
+                "  build-geo-wv    Build a geostationary water-vapour file (GOES, Himawari, GK-2A, MTG, SEVIRI) for the 4dvar engine\n"
+                "  build-wis2      Build surface, sounding and aircraft files from the WIS2 archive for the 4dvar engine\n"
+                "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)"
             )
             return EXIT_OK
         if args_list[0] in ("-V", "--version"):
@@ -434,7 +557,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _cmd_build_obs(rest)
         if sub == "mesh-receipt":
             return _cmd_mesh_receipt(rest)
-        raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, mesh-receipt")
+        if sub == "build-mtg":
+            from .obs import mtg
+
+            return mtg.main(rest)
+        if sub == "build-geo-wv":
+            from .obs import geo_wv
+
+            return geo_wv.main(rest)
+        if sub == "coverage":
+            from . import coverage
+
+            return coverage.main(rest)
+        if sub == "build-wis2":
+            from .obs import wis2_obs
+
+            return wis2_obs.main(rest)
+        raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
+                                "mesh-receipt, build-mtg, build-geo-wv, build-wis2, coverage")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)

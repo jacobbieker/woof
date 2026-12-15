@@ -1544,14 +1544,24 @@ def radiation_lw_slot(call):
     from .radiation_spectral_v842 import OPTION, slot_fields
     spectral=call.options.get(OPTION,'none')
     from .mcica_seed_rule import held as _held_seed
-    result=rrtmg_lwrad_device(*packed,pools['rrtmg_lw_tables'],
-        icloud=int(pools['icloud']),julday=int(pools['julday']),
-        cldovrlp=opts.cldovrlp,idcor=opts.idcor,has_reqc=opts.has_reqc,
-        has_reqi=opts.has_reqi,has_reqs=opts.has_reqs,o3input=opts.o3input,
-        pin=pin,ozone=ozone,retain_profiles=pools.get('retain_lw_profiles', True),
-        spectral_output=spectral,time_seconds=call.time_seconds,
-        mcica_seed=_held_seed(call.options, lambda: pools['cell_ids'](), call.itimestep))
-    out=radiation_lw_to_mpas(result)
+    def engine():
+        return rrtmg_lwrad_device(*packed,pools['rrtmg_lw_tables'],
+            icloud=int(pools['icloud']),julday=int(pools['julday']),
+            cldovrlp=opts.cldovrlp,idcor=opts.idcor,has_reqc=opts.has_reqc,
+            has_reqi=opts.has_reqi,has_reqs=opts.has_reqs,o3input=opts.o3input,
+            pin=pin,ozone=ozone,retain_profiles=pools.get('retain_lw_profiles', True),
+            spectral_output=spectral,time_seconds=call.time_seconds,
+            mcica_seed=_held_seed(call.options, lambda: pools['cell_ids'](), call.itimestep))
+    # --nn mode = "substitute" (woof.nn.substitute): a column model stands in for the engine call; empty by default.
+    from woof.core import emulator_seam
+    stand_in=emulator_seam.get('hex.radiation_lw')
+    if stand_in is None:
+        result=engine()
+        out=radiation_lw_to_mpas(result)
+    else:
+        out=stand_in(state=state,real=lambda: radiation_lw_to_mpas(engine()),
+                     time_seconds=call.time_seconds)
+        result=out
     for name in FLUX_FIELDS:
         diag['olrtoa' if name=='olr' else name][:nc]=out[name]
     for name in slot_fields('lw',spectral):

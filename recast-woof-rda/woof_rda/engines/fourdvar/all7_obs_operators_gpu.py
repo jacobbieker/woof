@@ -23,7 +23,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
-from woof_rda.engines.fast.multi_radar_obs_gpu import GpuObsInterp3D, build_obs_interp3d, huber_loss_and_grad
+from woof_rda.engines.fast.multi_radar_obs_gpu import GpuObsInterp3D, build_obs_interp3d, huber_loss_and_grad, query_deg
 from .compiled_hrrrv5_model import CV, GAMMA, P0, RCP, RD, RVORD, RegionalCompiledHrrrv5Model
 from .obs_and_b_gpu import compute_qvs_gpu
 
@@ -284,7 +284,7 @@ def build_obs_interp3d_logp(
         empty_f = cp.empty((0,), dtype=cp.float32)
         return GpuObsInterp3D(0, geom.nVert, empty_i, empty_i, empty_i, empty_f, empty_f, empty_f, empty_i, empty_i, empty_f, empty_f), np.zeros(0, dtype=bool)
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, idx = tree.query(np.column_stack([lats, lons * cos_ref]), k=3)
+    dists, idx = query_deg(tree, lats, lons, cos_ref, k=3)
     bdy_np = geom.bdyWeight.get()
     valid = (dists[:, 0] < 0.10) & (bdy_np[idx[:, 0]] > 0.05) & np.isfinite(pres_pa) & (pres_pa > 5000.0) & (pres_pa < 108000.0)
     if not np.any(valid):
@@ -356,7 +356,13 @@ def load_upper_air_3d_obs(
     w_vad: float = 1.5,
     w_raob: float = 1.0,
     w_acars: float = 1.0,
+    qc: Optional[Mapping[str, Any]] = None,
 ) -> Optional[UpperAir3DObs]:
+    # fork ("RDA anywhere" A2): gross-check limits from the recipe (woof_rda.locator.qc_limits); upstream's otherwise
+    from woof_rda.locator import QC_DEFAULTS
+
+    qc = dict(QC_DEFAULTS, **(qc or {}))
+    (r_lo, r_hi), (a_lo, a_hi), uv_max = qc["raob_t_k"], qc["acars_t_k"], qc["upper_wind_ms"]
     interps: List[GpuObsInterp3D] = []
     u_l, v_l, t_l, q_l = [], [], [], []
     isu_l, ist_l, isq_l = [], [], []
@@ -407,10 +413,10 @@ def load_upper_air_3d_obs(
                 sel = idx_r[val_r]
                 n = len(sel)
                 counts["raob"] = n
-                uv_ok = np.isfinite(d["u"][sel]) & np.isfinite(d["v"][sel]) & (np.abs(d["u"][sel]) < 90.0)
-                t_ok = np.isfinite(d["T_k"][sel]) & (d["T_k"][sel] > 180.0) & (d["T_k"][sel] < 330.0)
+                uv_ok = np.isfinite(d["u"][sel]) & np.isfinite(d["v"][sel]) & (np.abs(d["u"][sel]) < uv_max)
+                t_ok = np.isfinite(d["T_k"][sel]) & (d["T_k"][sel] > r_lo) & (d["T_k"][sel] < r_hi)
                 q_val = _td_to_qv(d["Td_k"][sel].astype(np.float64), p_pa[sel])
-                q_ok = np.isfinite(d["Td_k"][sel]) & (d["Td_k"][sel] > 180.0) & np.isfinite(q_val) & (p_pa[sel] >= 25000.0)
+                q_ok = np.isfinite(d["Td_k"][sel]) & (d["Td_k"][sel] > r_lo) & np.isfinite(q_val) & (p_pa[sel] >= 25000.0)
                 u_l.append(np.where(uv_ok, d["u"][sel], 0.0).astype(np.float32))
                 v_l.append(np.where(uv_ok, d["v"][sel], 0.0).astype(np.float32))
                 t_l.append(np.where(t_ok, d["T_k"][sel], 260.0).astype(np.float32))
@@ -439,10 +445,10 @@ def load_upper_air_3d_obs(
                 u_s = d["u"][m][val_a]; v_s = d["v"][m][val_a]; t_s = d["T_k"][m][val_a]; td_s = d["Td_k"][m][val_a]; p_s = p_pa[m][val_a]
                 n = int(ip_a.nObs)
                 counts["acars"] = n
-                uv_ok = np.isfinite(u_s) & np.isfinite(v_s) & (np.abs(u_s) < 90.0)
-                t_ok = np.isfinite(t_s) & (t_s > 190.0) & (t_s < 330.0)
+                uv_ok = np.isfinite(u_s) & np.isfinite(v_s) & (np.abs(u_s) < uv_max)
+                t_ok = np.isfinite(t_s) & (t_s > a_lo) & (t_s < a_hi)
                 q_val = _td_to_qv(td_s.astype(np.float64), p_s)
-                q_ok = np.isfinite(td_s) & (td_s > 190.0) & np.isfinite(q_val) & (p_s >= 30000.0)
+                q_ok = np.isfinite(td_s) & (td_s > a_lo) & np.isfinite(q_val) & (p_s >= 30000.0)
                 u_l.append(np.where(uv_ok, u_s, 0.0).astype(np.float32))
                 v_l.append(np.where(uv_ok, v_s, 0.0).astype(np.float32))
                 t_l.append(np.where(t_ok, t_s, 260.0).astype(np.float32))
@@ -513,7 +519,7 @@ def load_dense_surface_train_obs(
     if not np.any(m):
         return None
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, idx = tree.query(np.column_stack([d["lat"][m].astype(np.float64), d["lon"][m].astype(np.float64) * cos_ref]), k=1)
+    dists, idx = query_deg(tree, d["lat"][m].astype(np.float64), d["lon"][m].astype(np.float64), cos_ref, k=1)
     bdy = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy[idx] > 0.15)
     if not np.any(ok):
@@ -549,6 +555,11 @@ class GoesAbiClearWvObs:
     bias_c09: float
     bias_c10: float
     n_obs: int
+    #: [k0, k1) of the three bands (woof_rda.levels; upstream's indices unless the recipe asks for pressure layers)
+    k_ranges: Tuple[Tuple[int, int], ...] = ((30, 38), (22, 30), (15, 22))
+    #: the proxy's ``a`` per band, and a band left out (``tb_c0x`` None): fork (plan item R5), for MTG FCI's two
+    #: water-vapour channels in the 6.2 and 7.3 um slots; ABI keeps upstream's coefficients and all three bands
+    coeffs: Tuple[float, float, float] = (9.0, 10.5, 11.5)
 
 
 def load_goes_abi_clear_wv(
@@ -577,7 +588,7 @@ def load_goes_abi_clear_wv(
     if not np.any(m):
         return None
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, idx = tree.query(np.column_stack([lat[m], lon[m] * cos_ref]), k=1)
+    dists, idx = query_deg(tree, lat[m], lon[m], cos_ref, k=1)
     bdy = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy[idx] > 0.15)
     if not np.any(ok):
@@ -585,6 +596,7 @@ def load_goes_abi_clear_wv(
     ci = cp.asarray(idx[ok].astype(np.int32))
     tb8 = cp.asarray(c08[m][ok]); tb9 = cp.asarray(c09[m][ok]); tb10 = cp.asarray(c10[m][ok])
     # Calibrate static RT mean bias on background clear-sky mean (preserves exact horizontal WV gradients!)
+    # (fork: this upstream loader keeps upstream's level indices; the 4dvar runner's loader takes woof_rda.levels)
     qvs_bg = compute_qvs_gpu(bg_temp_nzc, bg_p_nzc)
     rh_bg = cp.clip(bg_qv_nzc / qvs_bg, np.float32(0.02), np.float32(1.2))
     m8 = cp.mean(bg_temp_nzc[30:38, ci] - np.float32(9.0) * cp.log(rh_bg[30:38, ci]), axis=0)
@@ -605,6 +617,8 @@ class GoesGlmSlotObs:
     cell_idx: cp.ndarray       # (nObs,) int32
     fed: cp.ndarray            # (nObs,) float32 (>= 1)
     n_obs: int
+    #: [k0, k1) of the mixed-phase layer (woof_rda.levels; upstream's indices unless the recipe asks for pressure)
+    k_range: Tuple[int, int] = (16, 30)
 
 
 def load_goes_glm_slot(
@@ -628,7 +642,7 @@ def load_goes_glm_slot(
     lo = d["lon_centers"][xx].astype(np.float64)
     fv = fed2d[yy, xx].astype(np.float32)
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, idx = tree.query(np.column_stack([la, lo * cos_ref]), k=1)
+    dists, idx = query_deg(tree, la, lo, cos_ref, k=1)
     bdy = geom.bdyWeight.get()
     ok = (dists < 0.08) & (bdy[idx] > 0.15)
     if not np.any(ok):
@@ -743,11 +757,15 @@ def eval_all7_extra_obs_and_cotangent(
         ci = abi_wv.cell_idx
         qvs = compute_qvs_gpu(temp, p)
         rh = cp.clip(qv / qvs, np.float32(0.02), np.float32(1.2))
+        (k08, k09, k10) = abi_wv.k_ranges
+        (a08, a09, a10) = abi_wv.coeffs
         for k0, k1, a_c, bias_c, tb_obs in (
-            (30, 38, np.float32(9.0), np.float32(abi_wv.bias_c08), abi_wv.tb_c08),
-            (22, 30, np.float32(10.5), np.float32(abi_wv.bias_c09), abi_wv.tb_c09),
-            (15, 22, np.float32(11.5), np.float32(abi_wv.bias_c10), abi_wv.tb_c10),
+            (k08[0], k08[1], np.float32(a08), np.float32(abi_wv.bias_c08), abi_wv.tb_c08),
+            (k09[0], k09[1], np.float32(a09), np.float32(abi_wv.bias_c09), abi_wv.tb_c09),
+            (k10[0], k10[1], np.float32(a10), np.float32(abi_wv.bias_c10), abi_wv.tb_c10),
         ):
+            if tb_obs is None:
+                continue
             nk = float(k1 - k0)
             rh_sub = rh[k0:k1, ci]
             tb_mod = cp.mean(temp[k0:k1, ci] - a_c * cp.log(rh_sub), axis=0) + bias_c
@@ -775,7 +793,7 @@ def eval_all7_extra_obs_and_cotangent(
         w_if = rw / rho_if
         w_mid = np.float32(0.5) * (w_if[:-1] + w_if[1:])
         # Mixed-phase layer k=16..30 (~4-9 km): smooth target qg_mean >= 0.6 g/kg, w_mean >= 1.5 m/s scaled by log(1+FED)
-        k0, k1 = 16, 30
+        k0, k1 = glm_slot.k_range
         nk = float(k1 - k0)
         scale_f = cp.clip(cp.log1p(glm_slot.fed) / np.float32(2.5), np.float32(0.5), np.float32(1.8))
         qg_mean = cp.mean(qg[k0:k1, ci], axis=0)
@@ -904,7 +922,7 @@ def score_future_vad_dipole(
     cos_ref = math.cos(math.radians(float(np.mean(geom.lat_deg))))
     obs_lats = d["lat"][m].astype(np.float64)
     obs_lons = d["lon"][m].astype(np.float64)
-    _, ci = tree_deg.query(np.column_stack([obs_lats, obs_lons * cos_ref]), k=1)
+    _, ci = query_deg(tree_deg, obs_lats, obs_lons, cos_ref, k=1)
     zm = d["z_msl"][m].astype(np.float64)
     k_near = np.argmin(np.abs(geom.z_mid_np[ci] - zm[:, None]), axis=1)
     du = u3[ci, k_near] - d["u"][m]

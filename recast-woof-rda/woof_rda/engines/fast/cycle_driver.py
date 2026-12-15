@@ -65,6 +65,8 @@ import yaml
 from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial import cKDTree
 
+from woof_rda import physics_mode
+from woof_rda import regions
 from woof_rda.configs import CONFIGS_DIR
 from woof_rda.device import is_metal, metal_free_gib, metal_used_mib
 from woof_rda.errors import (
@@ -78,6 +80,7 @@ from woof_rda.errors import (
     RefusedInputError,
 )
 from woof_rda.obs.nexrad_sites import NEXRAD_SITES, find_covering_radars, find_covering_radars_for_box
+from woof_rda.history_codec import usable_history_codec
 
 PKG_ROOT = Path(__file__).resolve().parent
 
@@ -519,6 +522,105 @@ class CycleOverlapLock:
         self.acquired = False
 
 
+def _lock_owner_pid(lock_path: Path) -> Optional[int]:
+    """The ``pid=N`` a CycleOverlapLock wrote into its /dev/shm lock file, or None (absent, empty or unreadable)."""
+    try:
+        m = re.match(r"pid=(\d+)", lock_path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def shm_run_dir(shm_base: Path, out_dir: Path, cycle_id: str) -> Path:
+    """The /dev/shm scratch dir run_cycle uses for (out_dir, cycle_id); its lock is CycleOverlapLock.shm_lock_path."""
+    tag = hashlib.sha256(str(out_dir.resolve()).encode("utf-8")).hexdigest()[:10]
+    return shm_base / f"woof_rda_fast_{cycle_id}_{tag}"
+
+
+_SHM_RUN_RE = re.compile(r"woof_rda_fast_.+_[0-9a-f]{10}")
+_SHM_LOCK_RE = re.compile(r"woof_rda_fast_.+_[0-9a-f]{8}\.lock")
+
+
+def _take_orphan_lock(lock_p: Path) -> Optional[Any]:
+    """Exclusive non-blocking flock on a cycle lock whose recorded owner is gone, or None if anyone may hold it.
+
+    A lock naming a live PID, or no PID yet (being acquired), is left alone.  The flock decides the rest: a lock
+    naming a dead PID can be held again by a new cycle that has not yet rewritten it.
+    """
+    if fcntl is None:
+        return None
+    if lock_p.exists():
+        pid = _lock_owner_pid(lock_p)
+        if pid is None or _pid_alive(pid):
+            return None
+    try:
+        f = open(lock_p, "a+", encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+def sweep_orphaned_shm(shm_base: Path, keep: Sequence[Path] = ()) -> List[str]:
+    """Remove fast-cycle scratch a killed cycle left behind (fork).
+
+    A cycle's scratch ``woof_rda_fast_<cycle>_<tag10>`` (shm_run_dir) is guarded by its CycleOverlapLock flock on
+    ``woof_rda_fast_<cycle>_<tag8>.lock``.  The cycle's own ``finally`` removes both, but SIGKILL (the OOM killer)
+    skips it, and the tmpfs scratch, often GBs, then holds host RAM until reboot.  Removed here, while holding that
+    flock: a dir whose lock is gone or names a dead PID, and a lock naming a dead PID.  A lock naming a live PID or
+    no PID yet, or one another process holds, is left alone.
+    """
+    removed: List[str] = []
+    keep_names = {p.name for p in keep}
+    try:
+        entries = sorted(shm_base.glob("woof_rda_fast_*"))
+    except OSError:
+        return removed
+    for p in entries:
+        if p.name in keep_names:
+            continue
+        try:
+            if _SHM_RUN_RE.fullmatch(p.name) and p.is_dir() and not p.is_symlink():
+                lock_p = p.with_name(p.name[:-2] + ".lock")
+                if lock_p.name in keep_names:
+                    continue
+                f = _take_orphan_lock(lock_p)
+                if f is None:
+                    continue
+                try:
+                    shutil.rmtree(p, ignore_errors=True)
+                    removed.append(p.name)
+                    lock_p.unlink(missing_ok=True)
+                finally:
+                    f.close()
+            elif _SHM_LOCK_RE.fullmatch(p.name) and p.is_file() and _lock_owner_pid(p) is not None:
+                f = _take_orphan_lock(p)
+                if f is None:
+                    continue
+                try:
+                    p.unlink(missing_ok=True)
+                    removed.append(p.name)
+                finally:
+                    f.close()
+        except OSError:
+            continue
+    return removed
+
+
 def read_nc_xtime(nc_path: Path) -> dt.datetime:
     """Read MPAS xtime[0] string (YYYY-MM-DD_HH:MM:SS) as UTC datetime."""
     with _NC_LOCK, nc.Dataset(str(nc_path), "r") as ds:
@@ -678,6 +780,10 @@ def _terminate_active_subprocs() -> None:
                     pass
 
 
+#: The physics mode of this process's forecast legs (woof_rda.physics_mode; run_cycle sets it from --physics-mode).
+FORECAST_PHYSICS_MODE = physics_mode.DEFAULT_PHYSICS_MODE
+
+
 def run_hrrrv5_gpu(
     gpu_id: int,
     mesh_info: Dict[str, Any],
@@ -714,13 +820,15 @@ def run_hrrrv5_gpu(
         "--hours", repr(hours),
         "--dt", str(dt_s),
         "--history-every-minutes", str(hist_min),
-        "--history-codec", str(eng.get("history_codec", "deflate-fast")),
+        "--history-codec", usable_history_codec(str(eng.get("history_codec", "deflate-fast")),
+                                                str(eng.get("physics_suite", "hrrrv5"))),
         "--no-products", "--no-store", "--waves", waves_str,
         "--physics-suite", str(eng.get("physics_suite", "hrrrv5")),
         "--numerics", str(eng.get("numerics", "fast")),
         "--scratch", str(sc),
         "--out", str(out_dir),
     ]
+    cmd.extend(physics_mode.forecast_argv(FORECAST_PHYSICS_MODE))
     if checkpoint_hours is not None:
         cmd.extend(["--checkpoint-hours", repr(checkpoint_hours)])
     if restart_from is not None:
@@ -1394,6 +1502,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--keep-warm-states", type=int, default=2, help="Keep newest N cycles warm restart files; prune older heavy checkpoints (0 = keep all)")
     ap.add_argument("--skip-render", action="store_true", help="Skip PNG rendering (for fast scoring benchmarks)")
     ap.add_argument("--out-dir", type=Path, required=True, help="Cycle output root directory")
+    ap.add_argument("--physics-mode", choices=physics_mode.PHYSICS_MODES, default=physics_mode.DEFAULT_PHYSICS_MODE,
+                    help="forecast legs: correct (the fork's correct mode, default) or exact (upstream WOOF-RDA "
+                         "1.2.4's forecast words; refused where this tree cannot reproduce them)")
     return ap
 
 
@@ -1415,10 +1526,16 @@ def run_cycle(args: argparse.Namespace) -> int:
     p2c_cfg = slv["polish_2c_asos"]
     p2b_cfg = slv["polish_2b"]
 
+    global FORECAST_PHYSICS_MODE
+    FORECAST_PHYSICS_MODE = physics_mode.validate(getattr(args, "physics_mode", None))
+    physics_mode_record = physics_mode.receipt_record(
+        FORECAST_PHYSICS_MODE, str(cfg["engine"].get("physics_suite", "hrrrv5")))
+
     public_label = args.public_label or str(cfg.get("public_product_label", DEFAULT_PUBLIC_BRAND))
     check_site_word_guard(public_label, "--public-label")
 
     # 1. Parse & validate domain (center + all 4 corners inside lower-48 CONUS + at least 1 WSR-88D radar)
+    regions.resolve(cfg, "fast")  # fork (R1): a recipe naming a region the fast engine does not run is refused here too
     c_lat, c_lon = parse_center_latlon(args.center)
     bounds_tuple = parse_bounds_wesn(args.bounds)
     covering_radars = assert_conus_domain_and_radars(c_lat, c_lon, bounds_tuple, cfg)
@@ -1544,8 +1661,7 @@ def run_cycle(args: argparse.Namespace) -> int:
 
     cycle_dir = out_dir / "cycles" / cycle_id
     _shm_base = Path("/dev/shm") if Path("/dev/shm").is_dir() else Path(tempfile.gettempdir())
-    _out_tag = hashlib.sha256(str(out_dir.resolve()).encode("utf-8")).hexdigest()[:10]
-    shm_run = _shm_base / f"woof_rda_fast_{cycle_id}_{_out_tag}"
+    shm_run = shm_run_dir(_shm_base, out_dir, cycle_id)
     vram_mon: Optional[GpuVramMonitor] = None
     ctrl_exec: Optional[cf.ThreadPoolExecutor] = None
     stage_timings: Dict[str, Any] = {}
@@ -1555,6 +1671,9 @@ def run_cycle(args: argparse.Namespace) -> int:
 
     try:
         cycle_dir.mkdir(parents=True, exist_ok=True)
+        swept = sweep_orphaned_shm(_shm_base, keep=(shm_run, lock.shm_lock_path))
+        if swept:
+            print(f"[fast] removed scratch left by killed cycles: {', '.join(swept)}", flush=True)
         shutil.rmtree(shm_run, ignore_errors=True)
         shm_run.mkdir(parents=True, exist_ok=True)
 
@@ -2200,6 +2319,8 @@ def run_cycle(args: argparse.Namespace) -> int:
             "observed_sheet_count": len(site_render_info["observed_vs_forecast_sheets"]),
             "provenance": provenance,
             "resolved_config": cfg,
+            physics_mode.RECEIPT_KEY: physics_mode_record,
+            "determinism": _determinism_receipt(),
         }
         (cycle_dir / "cycle_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
         (out_dir / "live_2card_timing_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
@@ -2237,6 +2358,18 @@ def run_cycle(args: argparse.Namespace) -> int:
                 pass
         shutil.rmtree(shm_run, ignore_errors=True)
         lock.release()
+
+
+
+def _determinism_receipt() -> dict:
+    """Whether the cycle ran the ordered (run-to-run reproducible) variants: WOOF_DETERMINISTIC=1, or exact
+    or strict numerics (woof/determinism.py).  The default's radar adjoint adds atomically."""
+    try:
+        from woof.determinism import receipt
+    except ImportError:     # a recast-woof without the switch: the variable alone
+        on = os.environ.get("WOOF_DETERMINISTIC", "0").strip() == "1"
+        return {"deterministic": on, "env": "WOOF_DETERMINISTIC", "forced_by": None}
+    return receipt()
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

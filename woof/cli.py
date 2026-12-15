@@ -254,6 +254,7 @@ energy_register_cli = _lazy_register("woof.energy.cli")
 fetch_register_cli = _lazy_register("woof.fetch")
 fire_static_register_cli = _lazy_register("woof.static.sfire")
 fire_ideal_register_cli = _lazy_register("woof.fire_ideal")
+fire_whatif_register_cli = _lazy_register("woof.fire_whatif")
 les_batch_register_cli = _lazy_register("woof.ensemble.les_batch")
 ideal_plan_register_cli = _lazy_register("woof.ideal_plan")
 geog_register_cli = _lazy_register("woof.geog_assets")
@@ -442,7 +443,7 @@ _LONG_RUNNING_COMMANDS = frozenset({
     # The unbundled stages run for exactly as long as the welded ones
     # they were split out of: preprocessing is minutes of static build,
     # the forecast is the forecast.
-    "prep", "sim", "warm-kernels", "fire-ideal",
+    "prep", "sim", "warm-kernels", "fire-ideal", "fire-whatif",
     # `woof ensemble` is `go` by another name; argparse stores the name
     # the reader typed, so the alias needs its own row to get the notice.
     "ensemble",
@@ -767,6 +768,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     _lazy_register("woof.static.buildings_domain")(sub)
     _lazy_register("woof.fire_ignition")(sub)
     fire_ideal_register_cli(sub)
+    fire_whatif_register_cli(sub)
     les_batch_register_cli(sub)
     ideal_plan_register_cli(sub)
     cds_credentials_register_cli = _lazy_register("woof.cds_credentials")
@@ -811,6 +813,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     # A run's history frames into Icechunk: the export `go` runs beside
     # a forecast, and the door that resumes or completes it.
     icechunk_export_register_cli(sub)
+    _lazy_register("woof.io.run_config")(sub)
     _lazy_register("woof.earth2_export")(sub)
     _lazy_register("woof.soundings")(sub)
     scoreboard_register_cli(sub)
@@ -1140,7 +1143,48 @@ def main(argv: list[str] | None = None) -> int:
     # in _dispatch_argv; this gives it back when the call returns.
     with explain_scope(False), licence_scope(_values(tokens, "--accept-licence")), \
             verification_scope(None):
-        return _dispatch_argv(tokens)
+        try:
+            return _dispatch_argv(tokens)
+        except Exception as error:
+            named = device_out_of_memory_message(error)
+            if named is None:
+                raise
+            print(named, file=sys.stderr)
+            return 2
+
+
+_OUT_OF_MEMORY_MARKERS = (
+    "out of memory", "cudaerrormemoryallocation", "cuda_error_out_of_memory",
+    "failed to allocate", "insufficient memory")
+
+
+def device_out_of_memory_message(error: BaseException) -> str | None:
+    """The named refusal for a device allocation failure, else ``None``.
+
+    A forecast that passed memory admission can still run out of device
+    memory later, when other processes sharing the card grow; that used to
+    leave a traceback (or a bare "forecast failed (exit 2)" in a chain).  The
+    error and its causes are searched for a MemoryError (CuPy's
+    OutOfMemoryError is one) or the CUDA/Metal allocation-failure words.
+    """
+
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        text = f"{type(current).__name__}: {current}".lower()
+        if isinstance(current, MemoryError) or any(
+                marker in text for marker in _OUT_OF_MEMORY_MARKERS):
+            detail = str(current).strip().splitlines()[0][:300] if str(current).strip() else type(current).__name__
+            return (
+                "woof: OUT_OF_MEMORY: the run ran out of memory (device, or host if the allocation was host-side) "
+                f"after admission passed ({detail}). Memory admission prices this "
+                "run and what the card had free at the start; other processes "
+                "sharing the card that grew afterwards took the headroom. "
+                "Next: free the card (nvidia-smi shows who holds it), run fewer "
+                "jobs per card, or use a smaller grid or [tiles] store = 'host'.")
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def _dispatch_argv(argv: list[str] | None = None) -> int:
@@ -1757,10 +1801,17 @@ def _refuse_members_of_one_checkpoint(args) -> None:
 
 
 def _dispatch(args) -> int:
+    from woof.io import run_config
     from woof.output_formats import command_scope
-    with command_scope(args) as scope:
-        result = _dispatch_with_outputs(args)
-        return scope.finish(result) if scope else result
+    # Every Icechunk store this command writes records the run's resolved configuration
+    # (woof.io.run_config); built on first use.
+    run_config.activate_lazy(lambda: run_config.collect(args))
+    try:
+        with command_scope(args) as scope:
+            result = _dispatch_with_outputs(args)
+            return scope.finish(result) if scope else result
+    finally:
+        run_config.activate(None)
 
 
 def _dispatch_with_outputs(args) -> int:

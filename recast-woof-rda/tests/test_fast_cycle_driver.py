@@ -415,3 +415,63 @@ def test_dynamic_mrms_file_tracker():
     assert tr.mrms_files_analysis() == []
     assert tr.mrms_files_verif_panel() == ["/obs/mrms_3d_nc/mrms_3d_20261206T1900Z.nc"]
 
+
+
+# fork: scratch a SIGKILLed cycle left in /dev/shm is swept at the next cycle's start
+def test_sweep_orphaned_shm_removes_dead_owners_only(tmp_path):
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    tag = "0123456789"
+    # killed cycle: dir + lock naming a dead PID
+    (tmp_path / f"woof_rda_fast_c_A_{tag}").mkdir()
+    (tmp_path / f"woof_rda_fast_c_A_{tag}" / "history.nc").write_bytes(b"x" * 16)
+    (tmp_path / f"woof_rda_fast_c_A_{tag[:8]}.lock").write_text(f"pid={dead.pid} acquired_utc=x\n")
+    # live cycle: lock naming this process
+    (tmp_path / f"woof_rda_fast_c_B_{tag}").mkdir()
+    (tmp_path / f"woof_rda_fast_c_B_{tag[:8]}.lock").write_text(f"pid={os.getpid()} acquired_utc=x\n")
+    # lock being acquired (no PID written yet)
+    (tmp_path / f"woof_rda_fast_c_C_{tag}").mkdir()
+    (tmp_path / f"woof_rda_fast_c_C_{tag[:8]}.lock").write_text("")
+    # dir whose lock is gone (the finally released the lock, the kill came before the rmtree ended)
+    (tmp_path / f"woof_rda_fast_c_D_{tag}").mkdir()
+    # our own run is never swept
+    own = tmp_path / f"woof_rda_fast_c_E_{tag}"
+    own.mkdir()
+    # not ours
+    (tmp_path / "other_scratch").mkdir()
+
+    removed = W.sweep_orphaned_shm(tmp_path, keep=(own,))
+
+    assert sorted(removed) == sorted([f"woof_rda_fast_c_A_{tag}", f"woof_rda_fast_c_A_{tag[:8]}.lock",
+                                      f"woof_rda_fast_c_D_{tag}"])
+    left = sorted(p.name for p in tmp_path.iterdir())
+    assert left == sorted([f"woof_rda_fast_c_B_{tag}", f"woof_rda_fast_c_B_{tag[:8]}.lock",
+                           f"woof_rda_fast_c_C_{tag}", f"woof_rda_fast_c_C_{tag[:8]}.lock",
+                           f"woof_rda_fast_c_E_{tag}", "other_scratch"])
+
+
+def test_sweep_orphaned_shm_matches_the_lock_the_driver_takes(tmp_path):
+    """The dir/lock pairing (tag10 dir, tag8 lock) is the one run_cycle and CycleOverlapLock use."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    lock = W.CycleOverlapLock(out_dir, "c_20261206T1900Z")
+    run = W.shm_run_dir(lock.shm_lock_path.parent, out_dir, "c_20261206T1900Z")
+    assert run.name[:-2] + ".lock" == lock.shm_lock_path.name
+
+
+@pytest.mark.skipif(W.fcntl is None, reason="needs fcntl.flock")
+def test_sweep_orphaned_shm_spares_a_held_lock_naming_a_dead_pid(tmp_path):
+    """A new cycle holds the stale lock's flock before rewriting its PID: the sweep must not take its scratch."""
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    tag = "0123456789"
+    run = tmp_path / f"woof_rda_fast_c_A_{tag}"
+    run.mkdir()
+    lock_p = tmp_path / f"woof_rda_fast_c_A_{tag[:8]}.lock"
+    lock_p.write_text(f"pid={dead.pid} acquired_utc=x\n")
+    with open(lock_p, "a+", encoding="utf-8") as held:
+        W.fcntl.flock(held.fileno(), W.fcntl.LOCK_EX | W.fcntl.LOCK_NB)
+        assert W.sweep_orphaned_shm(tmp_path) == []
+        assert run.is_dir() and lock_p.is_file()
+    assert sorted(W.sweep_orphaned_shm(tmp_path)) == sorted([run.name, lock_p.name])
+    assert list(tmp_path.iterdir()) == []
