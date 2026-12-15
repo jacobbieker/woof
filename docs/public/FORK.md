@@ -59,6 +59,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
   - [More data sources](#more-data-sources)
@@ -189,7 +190,19 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   refuse `include_raob`/`include_acars`. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
-  valid in the window, and `observations.column_levels: pressure` puts
+  valid in the window. Instead of that cold start (opt-in; the default
+  0 runs as before), `woof rda run --spinup-hours H` takes a receipt
+  whose init is valid H hours before the window starts (build it with
+  `woof hex regional --cycle C --lead-hours L`), runs the hex forecast
+  from there through the window into `OUT_DIR/spinup` with the free
+  forecast's suite and physics mode and a history every window, and
+  takes the window's background from that control run as `--ctrl-dir`
+  would (H is a whole number of windows; refused with `--ctrl-dir`,
+  `--bg-beg`, `--bg-end`, `--restart-from` or an upstream background;
+  the cycle receipt records `spinup_hours` and `spinup`).
+  On the 9 Feb 2026 Northern Cape case (IFS, no DA) a
+  12 h spin-up scored FSS235 0.133 against the cold start's 0.049 (6 h:
+  0.055). Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
@@ -2805,6 +2818,21 @@ barriers, so a multi-card run gives up some card refill. Rosters of
 distinct sources or named arms are refused. `ensemble-run.json` records
 N_max, N_used, the rule and every check
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md)).
+
+### Calibrated ensemble products (opt-in)
+
+An `[ensemble.calibration]` table writes calibrated companions beside the
+raw ensemble products, so a run can use fewer members and correct the
+products statistically. T2, dewpoint and 10 m wind get NGR/EMOS,
+N(a + b·mean, c + d·spread²), truncated at zero for wind. The parameters
+come from the config or a CRPS fit (`python -m woof.ensemble.calibration
+fit`); without either, the default is a finite-ensemble inflation
+d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
+computed from the paintball member bits. The raw products stay
+byte-identical, and `ensemble-run.json` records the method and parameters.
+`python -m woof.ensemble.calibration apply` also runs it on any finished
+product tree, including hex trees
+([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
 
 ### Neural-network column physics (opt-in, inference only; in progress)
 

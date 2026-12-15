@@ -7,6 +7,15 @@ from operator import index
 from woof.ensemble.batch_products import default_product_requests, DEFAULT_THRESHOLDS
 
 
+def _plain_copy(value):
+    """A detached copy of a validated calibration table (nested dicts and lists)."""
+    if isinstance(value, dict):
+        return {key: _plain_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_copy(item) for item in value]
+    return value
+
+
 @dataclass(frozen=True)
 class EnsembleRequest:
     members: int
@@ -36,6 +45,8 @@ class EnsembleRequest:
     branch_at_hours: float | None = None
     #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
     adaptive: dict | None = None
+    #: Opt-in calibrated products (woof.ensemble.calibration); None writes the raw products only.
+    calibration: dict | None = None
 
     def __post_init__(self):
         if self.hydro is not None:
@@ -198,6 +209,9 @@ class EnsembleRequest:
             from woof.ensemble import adaptive
             object.__setattr__(self, "adaptive", adaptive.validate(self.adaptive, members=members))
             adaptive.refuse_request(self)
+        if self.calibration is not None:
+            from woof.ensemble import calibration
+            object.__setattr__(self, "calibration", calibration.validate(self.calibration, members=members))
 
     def _validate_branch(self):
         from woof.ensemble.branching import BRANCH_PERTURBATIONS, validate_branch_hours
@@ -287,4 +301,5 @@ class EnsembleRequest:
                 # request keeps the receipt earlier manifests recorded.
                 **({} if self.branch_at_hours is None else {"branch_at_hours": self.branch_at_hours}),
                 **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
-                    for key, value in self.adaptive.items()}})}
+                    for key, value in self.adaptive.items()}}),
+                **({} if self.calibration is None else {"calibration": _plain_copy(self.calibration)})}
