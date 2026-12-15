@@ -1675,6 +1675,33 @@ Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 Still refused: radiances on Metal (R-d). 4D-Var with the hybrid B is
 4D.6.H4.
 
+## 4D.6.R-d: radiances on Metal (2026-12-15)
+
+No radiance code refuses Metal. What runs where on a Metal Mac:
+
+- FGAT, the FGAT hybrid and 4DEnVar run in the Metal process. On the
+  `oracle` tier (Metal's soft binary64) each lane gives the reference
+  tier's words: every `minimize_cg` line, every analysis field and the
+  VarBC coefficients. The new tests are
+  `test_oracle_tier_is_the_reference_words` in
+  `tests/test_var_fgat_radiance_wrfda.py` (the VarBC lanes) and
+  `tests/test_var_4denvar_radiance_wrfda.py` (FGAT hybrid and 4DEnVar),
+  at 4.8.1 and 4.7.1. They skip on the host backend.
+- 4D-Var's window is binary64 and still refused in a Metal process (M4
+  step 2). `woof var --4dvar --fgat-radiance-scene` reruns in the
+  host-backend child (M4 step 1). The Metal parent first checks the scenes
+  (a missing one is refused before any rerun), and the child gets the
+  whole command line, radiance flags included
+  (`test_metal_rerun_carries_the_radiances`).
+- The three L1 radiance gates (R-a's lane, R-b's `jcdfi`, R-c's two
+  loops) accept `WOOF_TEST_VAR4D_BACKEND=host` or `mlx`. With `mlx` the
+  lane's child runs on the host backend, as the door does.
+
+Gates: on pb (CUDA, A6000) and on the Mac (Metal, M3 Max), the FGAT and
+4DEnVar radiance lanes, the radiance device route and the 4D-Var CLI tests
+give 83 passed and 11 skipped on each. The L1 radiance lanes on the Mac's
+host child: RD_L1_PENDING.
+
 ## 4D.6.H4: hybrid 4D-Var (`var4d` with `ensdim_alpha > 0`) (2026-12-11)
 
 WRFDA 4.8.1 and 4.7.1 run 4D-Var with the hybrid B; woof refused it by name
