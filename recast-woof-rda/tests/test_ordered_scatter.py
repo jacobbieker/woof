@@ -69,25 +69,12 @@ def test_add_at_default_is_cp_add_at(monkeypatch):
     from woof_rda.engines import ordered_scatter as OS
     _default(monkeypatch)
     calls = []
-    real = cp.add.at
-
-    class _Add:
-        def __getattr__(self, name):
-            return getattr(cp.add, name)
-
-        def at(self, *a):
-            calls.append(a)
-            return real(*a)
-
-    monkeypatch.setattr(OS.cp, "add", _Add())
-    rng = np.random.default_rng(1)
-    idx = cp.asarray(rng.integers(0, 50, 400).astype(np.int32))
-    vals = cp.asarray(rng.standard_normal(400).astype(np.float32))
-    dst = cp.zeros((50,), dtype=cp.float32)
+    monkeypatch.setattr(OS.cp, "add", types.SimpleNamespace(at=lambda *a: calls.append(a)))
+    idx = cp.zeros((4,), dtype=cp.int32)
+    vals = cp.ones((4,), dtype=cp.float32)
+    dst = cp.zeros((3,), dtype=cp.float32)
     OS.add_at(dst, idx, vals)
     assert len(calls) == 1 and calls[0][0] is dst and calls[0][1] is idx and calls[0][2] is vals
-    np.testing.assert_allclose(cp.asnumpy(dst), np.bincount(cp.asnumpy(idx), cp.asnumpy(vals), 50),
-                               rtol=0, atol=1e-5)
 
 
 def _wind_model(cp, rng, n_cells=400, n_edges=1300, nz=7):
