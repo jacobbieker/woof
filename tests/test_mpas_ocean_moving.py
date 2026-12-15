@@ -84,10 +84,12 @@ def _random_move(seed, ns=40, nt=31):
     return rng, m, source, target
 
 
-def _within(out, before, names=NAMES):
+def _within(out, before, columns, names=NAMES):
+    wet = np.arange(columns.levels)[None, :] < columns.max_level[:, None]
     for q, name in enumerate(names):
         lo, hi = before[f"{name}_range"]
-        assert out[:, :, q].min() >= lo and out[:, :, q].max() <= hi, name
+        v = out[:, :, q][wet]
+        assert v.min() >= lo and v.max() <= hi, name
 
 
 # ---------------------------------------------------------------- the map
@@ -145,7 +147,7 @@ def test_g_m1_conservation_and_monotone(seed):
     out, rec = mv.remap_state(source, state, target, om, ssh_band_threshold_m=None)
     for key in ("volume_m3", "temperature_content", "salinity_content", "passive_content", "heat_J"):
         assert abs(rec["relative_change"][key]) <= 1e-14, (key, rec["relative_change"][key])
-    _within(out.tracers, rec["before"])
+    _within(out.tracers, rec["before"], target)
     lam = rec["content_fixer_lambda"]
     assert all(0.0 <= v <= 1.0 for v in lam.values())
     wet = np.arange(NL)[None, :] < target.max_level[:, None]
