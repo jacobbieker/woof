@@ -158,19 +158,17 @@ def apply_overrides(cfg: Dict[str, Any], overrides: Optional[Mapping[str, Any]])
 
 def apply_run_selections(cfg: Dict[str, Any], cfg_path: Path, *, column_levels: Optional[str] = None,
                          forecast_suite: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """``woof rda run --column-levels`` / ``--forecast-suite`` (fork, "RDA anywhere" A8) on a built-in fork recipe
-    whose lock was checked: ``(cfg, selections)``.  Upstream's recipes and a recipe outside the package refuse them
-    (a recipe of one's own names the keys itself)."""
+    """``woof rda run --column-levels`` / ``--forecast-suite`` (fork, "RDA anywhere" A8) on a recipe whose lock was
+    checked: ``(cfg, selections)``.  Upstream's built-in recipes refuse them (they keep upstream's words)."""
     if column_levels is None and forecast_suite is None:
         return cfg, {}
-    from woof_rda.config import is_fork_recipe
+    from woof_rda.config import is_upstream_recipe
 
-    flags = " and ".join(f for f, v in (("--column-levels", column_levels), ("--forecast-suite", forecast_suite))
-                         if v is not None)
-    if not is_fork_recipe(cfg_path):
-        raise RefusedInputError(f"{flags} select(s) keys of the fork's built-in recipes; {Path(cfg_path).name} is "
-                                "not one (upstream's recipes keep their own words; a recipe of your own names "
-                                "observations.column_levels / model.free_forecast_convection itself)")
+    if is_upstream_recipe(cfg_path):
+        flags = " and ".join(f for f, v in (("--column-levels", column_levels), ("--forecast-suite", forecast_suite))
+                             if v is not None)
+        raise RefusedInputError(f"{flags}: {Path(cfg_path).name} is upstream's recipe, which keeps upstream's words "
+                                "(take a fork recipe: --area, or --config naming one)")
     out = copy.deepcopy(cfg)
     sel: Dict[str, Any] = {}
     if column_levels is not None:
@@ -1839,7 +1837,7 @@ def run_full_cycle(
 
     ``column_levels`` and ``forecast_suite`` (fork, "RDA anywhere" A8; ``woof rda run --column-levels`` and
     ``--forecast-suite``) set ``observations.column_levels`` (woof_rda.levels) and the free forecast's allowlisted
-    physics (woof_rda.forecast_suite) on a built-in fork recipe after its lock is checked; the receipt's
+    physics (woof_rda.forecast_suite) on any recipe but upstream's, after its lock is checked; the receipt's
     ``run_selections`` records them.  None leaves the recipe as it is."""
     t_total0 = time.perf_counter()
     cfg, resolved_cfg_path, cfg_sha = load_and_validate_config(

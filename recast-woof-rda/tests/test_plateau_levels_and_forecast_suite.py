@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from woof_rda import cli, forecast_suite, levels, physics_mode
-from woof_rda.config import is_fork_recipe
+from woof_rda.config import is_upstream_recipe
 from woof_rda.configs import CONFIGS_DIR, DEFAULT_CONFIGS, FORK_RECIPES
 from woof_rda.engines.fourdvar import runner
 from woof_rda.errors import RefusedInputError
@@ -179,7 +179,7 @@ def test_the_cumulus_rows_resolve_on_the_hrrrv5_route():
     assert "forecast_physics" not in physics_mode.receipt_record("correct", "hrrrv5")
 
 
-def test_run_selections_apply_to_fork_recipes_only():
+def test_run_selections_refuse_upstreams_recipes(tmp_path):
     cfg = yaml.safe_load(AREA_RECIPE.read_text(encoding="utf-8"))
     same, sel = runner.apply_run_selections(cfg, AREA_RECIPE)
     assert same is cfg and sel == {}
@@ -189,8 +189,11 @@ def test_run_selections_apply_to_fork_recipes_only():
     assert out["model"]["free_forecast_convection"] == "cu_grell_freitas"
     assert cfg["observations"]["column_levels"] == "pressure" and "free_forecast_convection" not in cfg["model"]
     upstream = DEFAULT_CONFIGS[("4dvar", "rrfs")]
-    assert is_fork_recipe(AREA_RECIPE) and not is_fork_recipe(upstream)
-    with pytest.raises(RefusedInputError, match="not one"):
+    assert is_upstream_recipe(upstream) and not is_upstream_recipe(AREA_RECIPE)
+    own = tmp_path / AREA_RECIPE.name                     # a copy of one's own (e.g. a gate's) takes them
+    own.write_text(AREA_RECIPE.read_text(encoding="utf-8"), encoding="utf-8")
+    assert not is_upstream_recipe(own) and runner.apply_run_selections(cfg, own, column_levels="pressure_agl")[1]
+    with pytest.raises(RefusedInputError, match="upstream's recipe"):
         runner.apply_run_selections(yaml.safe_load(upstream.read_text(encoding="utf-8")), upstream,
                                     column_levels="pressure_agl")
     with pytest.raises(RefusedInputError, match="expected one of"):
@@ -217,6 +220,6 @@ def test_the_cli_flags(tmp_path, capsys):
     assert cli.main([*_run_args(tmp_path), "--area", "box:80,100,28,38", "--column-levels", "agl"]) == 3
     assert "INVALID observations.column_levels 'agl'" in capsys.readouterr().err
     assert cli.main([*_run_args(tmp_path), "--column-levels", "pressure_agl"]) == 3          # upstream's CONUS recipe
-    assert "is not one" in capsys.readouterr().err
+    assert "upstream's recipe" in capsys.readouterr().err
     assert cli.main(["run", "--engine", "fast", "--forecast-suite", "cumulus", "--out-dir", str(tmp_path)]) == 3
     assert "UNSUPPORTED FLAG --forecast-suite" in capsys.readouterr().err

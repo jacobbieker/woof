@@ -43,15 +43,15 @@ def load_config_lock_table(lock_path: Path = CONFIG_LOCK_FILE) -> Dict[str, str]
     return table
 
 
-def is_fork_recipe(config_path: Path) -> bool:
-    """Whether ``config_path`` is one of the fork's built-in recipes (locked in FORK_CONFIG_SHA256SUMS.json)."""
+def is_upstream_recipe(config_path: Path) -> bool:
+    """Whether ``config_path`` is one of upstream's built-in recipes (locked in upstream's CONFIG_SHA256SUMS.json)."""
     try:
         rel = Path(config_path).resolve().relative_to(CONFIGS_DIR.resolve())
     except ValueError:
         return False
-    if len(rel.parts) != 1 or not FORK_CONFIG_LOCK_FILE.is_file():
+    if len(rel.parts) != 1 or not CONFIG_LOCK_FILE.is_file():
         return False
-    return rel.name in (json.loads(FORK_CONFIG_LOCK_FILE.read_text(encoding="utf-8")).get("configs") or {})
+    return rel.name in (json.loads(CONFIG_LOCK_FILE.read_text(encoding="utf-8")).get("configs") or {})
 
 
 def verify_config_sha256(
