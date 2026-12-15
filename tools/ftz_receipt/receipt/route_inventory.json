@@ -9,18 +9,18 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 985,
+  "site_count": 988,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 63,
     "cupy.RawKernel": 168,
-    "cupy.RawModule": 477,
+    "cupy.RawModule": 478,
     "cupy.ReductionKernel": 24,
-    "cupy.cuda.compiler.compile_using_nvrtc": 253
+    "cupy.cuda.compiler.compile_using_nvrtc": 255
   },
   "site_count_by_surface": {
     "other": {
       "cupy.RawKernel": 9,
-      "cupy.RawModule": 35,
+      "cupy.RawModule": 36,
       "cupy.ReductionKernel": 1,
       "cupy.cuda.compiler.compile_using_nvrtc": 26
     },
@@ -29,7 +29,7 @@
       "cupy.RawKernel": 57,
       "cupy.RawModule": 228,
       "cupy.ReductionKernel": 11,
-      "cupy.cuda.compiler.compile_using_nvrtc": 172
+      "cupy.cuda.compiler.compile_using_nvrtc": 174
     },
     "tests": {
       "cupy.ElementwiseKernel": 8,
@@ -1242,7 +1242,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fast/multi_radar_obs_gpu.py",
-      "line": 156,
+      "line": 157,
       "column": 19,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -1286,7 +1286,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fourdvar/all7_obs_operators_gpu.py",
-      "line": 137,
+      "line": 138,
       "column": 19,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -1306,7 +1306,7 @@
     },
     {
       "file": "recast-woof-rda/woof_rda/engines/fourdvar/compiled_hrrrv5_model.py",
-      "line": 639,
+      "line": 640,
       "column": 25,
       "surface": "other",
       "constructor": "cp.RawModule",
@@ -1451,6 +1451,26 @@
       ],
       "options_are_literal": true,
       "text": "self.mod = cp.RawModule(code=self.source, options=(\"-std=c++17\",))"
+    },
+    {
+      "file": "recast-woof-rda/woof_rda/engines/ordered_scatter.py",
+      "line": 55,
+      "column": 15,
+      "surface": "other",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_mod",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\",)",
+      "options": [
+        "--std=c++17"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\""
+      ],
+      "options_are_literal": true,
+      "text": "_MOD = cp.RawModule(code=_SRC, options=(\"--std=c++17\",))"
     },
     {
       "file": "tests/_gfsv17_sw_beam_reference.py",
@@ -13418,7 +13438,7 @@
     },
     {
       "file": "woof/hex/ad/compiled/kernels/mpas_dycore_ad.py",
-      "line": 207,
+      "line": 211,
       "column": 25,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -13434,7 +13454,7 @@
     },
     {
       "file": "woof/hex/ad/compiled/kernels/mpas_dycore_ad.py",
-      "line": 218,
+      "line": 315,
       "column": 14,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -13450,7 +13470,7 @@
     },
     {
       "file": "woof/hex/ad/compiled/kernels/mpas_dycore_ad.py",
-      "line": 230,
+      "line": 327,
       "column": 23,
       "surface": "package",
       "constructor": "cp.RawModule",
@@ -13875,6 +13895,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"prep_ocn_merge_e3sm.cu\")"
+    },
+    {
+      "file": "woof/hex/coupled/seq_diag_e3sm.py",
+      "line": 212,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"seq_diag_e3sm.cu\")"
     },
     {
       "file": "woof/hex/coupled/seq_frac_e3sm.py",
@@ -14814,7 +14850,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/diagnostics_v842.py",
-      "line": 95,
+      "line": 98,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14826,7 +14862,7 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_diagnostics_v842_{precision}.cu\")"
+      "text": "image, _ = compile_using_nvrtc(module_source(precision, default_real_8), options, None,"
     },
     {
       "file": "woof/hex/mpas_ocean/eos_v842.py",
@@ -14846,7 +14882,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/forcing_v842.py",
-      "line": 147,
+      "line": 150,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14926,7 +14962,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/init_v842.py",
-      "line": 198,
+      "line": 223,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14958,7 +14994,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/mesh_init_v842.py",
-      "line": 96,
+      "line": 100,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -14990,7 +15026,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/rk4_v842.py",
-      "line": 93,
+      "line": 92,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -15006,7 +15042,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/split_step_v842.py",
-      "line": 111,
+      "line": 118,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -15134,7 +15170,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean_e3sm/split_step.py",
-      "line": 121,
+      "line": 117,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -15291,6 +15327,22 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None,"
+    },
+    {
+      "file": "woof/hex/mpas_seaice/mesh_init_v842.py",
+      "line": 79,
+      "column": 15,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(trig_kind), options, None, f\"seaice_mesh_init_v842_{trig_kind}.cu\")"
     },
     {
       "file": "woof/hex/mpas_seaice/post_coupling_v842.py",
@@ -16160,7 +16212,7 @@
     },
     {
       "file": "woof/hex/ocean_mixed_layer.py",
-      "line": 56,
+      "line": 59,
       "column": 11,
       "surface": "package",
       "constructor": "cp.RawKernel",
