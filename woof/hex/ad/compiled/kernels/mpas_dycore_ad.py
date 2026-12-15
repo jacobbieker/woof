@@ -234,6 +234,8 @@ TAPE_PIECE_BYTES: int | None = None
 #: The reverse launches that ran in more than one piece since the module state was last released: name -> the piece
 #: count of its latest pieced launch.
 PIECED_LAUNCHES: dict[str, int] = {}
+#: The largest tape (nodes and adjoints, bytes) held at once since the module state was last released.
+TAPE_PEAK_BYTES = 0
 
 _PIECE_SIG = re.compile(r"(uint32_t\* _ad_peak_nodes)(\s*[,)])")
 _PIECE_TAPE = "    ad::RevTape<ad_scalar_t> _ad_tape(\n        _ad_tape_nodes, _ad_tape_adj, ad::ad_flat_tid(), _ad_tape_max_threads,"
@@ -356,6 +358,8 @@ def _ensure_tape(n_threads: int, max_nodes: int, *, is_fp64: bool = False):
         _TAPE_POOL["nodes"] = cp.empty(-(-need_nodes_bytes // 8), dtype=cp.uint64)
     if _TAPE_POOL["adj"] is None or _TAPE_POOL["adj"].dtype != adj_dtype or _TAPE_POOL["adj"].size < total_nodes:
         _TAPE_POOL["adj"] = cp.empty(total_nodes, dtype=adj_dtype)
+    global TAPE_PEAK_BYTES
+    TAPE_PEAK_BYTES = max(TAPE_PEAK_BYTES, _tape_pool_bytes())
     if _TAPE_POOL["n_nodes"] is None or _TAPE_POOL["n_nodes"].size < n_threads:
         _TAPE_POOL["n_nodes"] = cp.empty(n_threads, dtype=cp.uint32)
     if _TAPE_POOL["overflow"] is None:
@@ -1269,13 +1273,14 @@ def release_module_state() -> None:
 
     The forward forecast never launches a kernel from these modules; this keeps the adjoint's NVRTC modules and its
     tape scratch from outliving the adjoint object."""
-    global _SCATTER_FN, _SPECIAL_MOD, _MANIFEST_CACHE, PARALLEL_SCATTER_CALLS
+    global _SCATTER_FN, _SPECIAL_MOD, _MANIFEST_CACHE, PARALLEL_SCATTER_CALLS, TAPE_PEAK_BYTES
     _MOD_CACHE.clear()
     _SCATTER_FN = None
     _SPECIAL_MOD = None
     _MANIFEST_CACHE = None
     PARALLEL_SCATTER_CALLS = 0
     PIECED_LAUNCHES.clear()
+    TAPE_PEAK_BYTES = 0
     for k in list(_TAPE_POOL):
         _TAPE_POOL[k] = None
     _det_scatter.release_module_state()

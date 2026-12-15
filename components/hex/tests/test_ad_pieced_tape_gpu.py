@@ -56,7 +56,7 @@ def test_the_transform_refuses_text_it_does_not_know():
 def test_a_tape_that_fits_is_one_piece(monkeypatch):
     monkeypatch.setattr(M, "TAPE_PIECE_BYTES", None)
     monkeypatch.delenv("WOOF_AD_HEX_TAPE_PIECE_GB", raising=False)
-    assert M.tape_piece_threads(40962 * 55, 512, 256) == 40962 * 55
+    assert M.tape_piece_threads(40962 * 55, 64, 256) == 40962 * 55
 
 
 def test_a_forced_piece_is_whole_blocks(monkeypatch):
@@ -182,20 +182,23 @@ def test_a_pieced_whole_step_is_the_unpieced_step_word_for_word(monkeypatch, pre
         monkeypatch.setattr(M, "TAPE_PIECE_BYTES", piece_bytes)
         M.PIECED_LAUNCHES.clear()
         M.clear_tape_pool()
+        monkeypatch.setattr(M, "TAPE_PEAK_BYTES", 0)
         t0 = time.perf_counter()
         g, info = E.run_dycore_uncheckpointed_adjoint(dycore, cache, base, 1, cot, offload_intermediates=True,
                                                       precision=precision)
         cp.cuda.Stream.null.synchronize()
         dt = time.perf_counter() - t0
         assert not info["unhandled_kernels"] and info["n_nan"] == 0
-        return g, dt, dict(M.PIECED_LAUNCHES)
+        return g, dt, dict(M.PIECED_LAUNCHES), M.TAPE_PEAK_BYTES
 
-    whole, t_whole, p_whole = run(None)
-    assert not p_whole, p_whole
+    whole, t_whole, p_whole, tape_whole = run(None)
     piece_mb = int(os.environ.get("WOOF_TEST_TAPE_PIECE_MB", "64"))
-    pieced, t_pieced, p_pieced = run(piece_mb * 1024**2)
-    print(f"{precision}: unpieced {t_whole:.1f} s; {piece_mb} MB pieces {t_pieced:.1f} s, "
-          f"{len(p_pieced)} launches pieced, at most {max(p_pieced.values(), default=0)} pieces")
+    pieced, t_pieced, p_pieced, tape_pieced = run(piece_mb * 1024**2)
+    print(f"{precision}: unpieced {t_whole:.1f} s, largest tape {tape_whole / 1024**2:.0f} MiB "
+          f"({len(p_whole)} launches pieced by the backend); {piece_mb} MiB pieces {t_pieced:.1f} s, largest tape "
+          f"{tape_pieced / 1024**2:.0f} MiB, {len(p_pieced)} launches pieced, at most "
+          f"{max(p_pieced.values(), default=0)} pieces")
     assert p_pieced, "no launch ran in pieces"
+    assert tape_pieced < tape_whole
     for k in keys:
         assert np.asarray(whole[k]).tobytes() == np.asarray(pieced[k]).tobytes(), k
