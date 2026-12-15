@@ -246,8 +246,9 @@ def ocean_map(overlap, source_area, *, source_cells=None, target_cells=None, tar
     r.sort_indices()
     receipt = {"coastline_area_reassigned_m2": moved, "orphan_donors": int(orphan.size),
                "orphan_area_m2": float(area[orphan].sum()) if orphan.size else 0.0,
-               "donor_closure_relative_max": float(np.max(np.abs(np.asarray(r.sum(axis=0)).ravel() / area - 1.0)))
-               if area.size else 0.0}
+               "donor_closure_relative_max": float(np.max(np.abs(np.asarray(r.sum(axis=0)).ravel()[area > 0]
+                                                                  / area[area > 0] - 1.0)))
+               if np.any(area > 0) else 0.0}
     return OceanMap(indptr=r.indptr.astype(np.int64), indices=r.indices.astype(np.int64),
                     weights=r.data.astype(np.float64), n_target=r.shape[0], n_source=r.shape[1], receipt=receipt)
 
@@ -337,7 +338,9 @@ def remap_state(source: Columns, state: OceanState, target: Columns, mapping: Oc
     for t in np.flatnonzero(band):
         p0, p1 = mapping.indptr[t], mapping.indptr[t + 1]
         ww = mapping.weights[p0:p1]
-        s_ref[t] = _fsum(ww * state.ssh[mapping.indices[p0:p1]]) / _fsum(ww)
+        total = _fsum(ww)
+        # a row without donors stays 0 here; the level kernel refuses it (status 3)
+        s_ref[t] = _fsum(ww * state.ssh[mapping.indices[p0:p1]]) / total if total > 0 else 0.0
     vol_h = cp.asnumpy(vol)
     area_band = target.area[band]
     held = _fsum(vol_h[band])
@@ -381,6 +384,9 @@ def remap_state(source: Columns, state: OceanState, target: Columns, mapping: Oc
         floor = 16.0 * np.finfo(np.float64).eps * abs(before[f"{name}_content"])
         if abs(miss) > floor and hi > lo and room != 0.0:
             lam[q] = miss / room
+        elif abs(miss) > floor:
+            raise MoveRefusal(f"{name}: content off by {miss:.6e} and the fixer has no room to restore it "
+                              f"(range [{lo}, {hi}])")
     if np.any(lam > 1.0) or np.any(lam < 0.0):
         raise MoveRefusal(f"the content fixer needs lambda {lam.tolist()} outside [0, 1] (a tracer's content cannot "
                           "be restored within the donors' range)")
@@ -533,11 +539,10 @@ def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_l
     lap = coo_matrix((np.concatenate([ek, ek, -ek, -ek]),
                       (np.concatenate([ea, eb, ea, eb]), np.concatenate([ea, eb, eb, ea]))), shape=(n, n)).tocsr()
     n_comp, labels = connected_components(lap, directed=False)
-    for c in range(n_comp):
-        members = labels == c
-        r[members] -= np.sum(r[members]) / max(int(members.sum()), 1)
+    counts = np.bincount(labels, minlength=n_comp)
+    r -= (np.bincount(labels, weights=r, minlength=n_comp) / np.maximum(counts, 1))[labels]
     # pin the lowest cell of each component
-    pins = np.array([int(np.flatnonzero(labels == c)[0]) for c in range(n_comp)])
+    pins = np.unique(labels, return_index=True)[1]
     keep = np.setdiff1d(np.arange(n), pins)
     phi = np.zeros(n)
     if keep.size:
@@ -548,8 +553,8 @@ def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_l
     corrected = np.where(wet, np.asarray(normal_velocity, np.float64) + du[:, None], 0.0)
     after = transport_divergence(mesh, corrected, layer_thickness, max_level, area, one_based=one_based, radius=radius)
     resid = np.asarray(target_div, np.float64) - after
-    for c in range(n_comp):
-        members = labels == c
-        resid[members] -= np.sum(resid[members] * area[members]) / np.sum(area[members])
+    comp_area = np.bincount(labels, weights=area, minlength=n_comp)
+    resid -= (np.bincount(labels, weights=resid * area, minlength=n_comp)
+              / np.where(comp_area > 0, comp_area, 1.0))[labels]
     return corrected, {"components": int(n_comp), "max_correction_m_s": float(np.max(np.abs(du))) if du.size else 0.0,
                        "residual_divergence_max": float(np.max(np.abs(resid))) if resid.size else 0.0}

@@ -204,6 +204,14 @@ def test_refusals():
                      resting=source.resting)
     with pytest.raises(mv.MoveRefusal, match="without donors"):
         mv.remap_state(dry, state, target, om, ssh_band_threshold_m=None)
+    # a target cell that became ocean over the donors' land: an empty row
+    rng = np.random.default_rng(6)
+    area = np.full(4, 1e9)
+    m = csr_matrix(np.array([[1e9, 0, 0], [0, 1e9, 0], [0, 0, 1e9], [0, 0, 0]]))
+    src = _columns(rng, area[:3])
+    with pytest.raises(mv.MoveRefusal, match="without donors"):
+        mv.remap_state(src, _state(rng, src), _columns(rng, area), mv.ocean_map(m, src.area),
+                       ssh_band_threshold_m=None)
 
 
 # ---------------------------------------------------------------- moving meshes (rotations of a graded sphere)
@@ -352,3 +360,19 @@ def test_divergence_correction_reaches_its_target():
     # a field already at its target is left alone
     again, rep2 = mv.divergence_correction(a, fixed, h, mlc, area, np.zeros(n), one_based=False)
     assert rep2["max_correction_m_s"] < 1e-12
+
+
+def test_divergence_correction_reaches_a_nonzero_target():
+    a = _graded(level=3, zoom=2.0)
+    n = len(a["latCell"])
+    rng = np.random.default_rng(8)
+    mlc = np.full(n, 2)
+    h = np.full((n, 2), 50.0)
+    area = np.asarray(a["areaCell"], np.float64)
+    target = rng.normal(size=n)
+    target -= np.sum(target * area) / np.sum(area)        # a closed ocean's divergence integrates to zero
+    fixed, rep = mv.divergence_correction(a, np.zeros((len(a["dvEdge"]), 2)), h, mlc, area, target,
+                                          one_based=False)
+    after = mv.transport_divergence(a, fixed, h, mlc, area, one_based=False)
+    np.testing.assert_allclose(after, target, atol=1e-9 * np.max(np.abs(target)))
+    assert rep["components"] == 1
