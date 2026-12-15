@@ -559,7 +559,7 @@ def backend_runtime(backend):
     door=f'--backend {backend}'
     if backend=='tempestextremes':
         return dict(tools=earth2_env.tempest_tools(door,provision=True))
-    return dict(interpreter=earth2_env.earth2_python(door,extras=('cyclone',),provision=True))
+    return dict(interpreter=earth2_env.earth2_python(door,extras=('cyclone',),exact=True,provision=True))
 
 
 def execute_work(args, out, work):
@@ -722,7 +722,7 @@ def register_cli(subparsers):
     p=subparsers.add_parser('tc-tracks',help='Track tropical cyclones in completed member output',
         description='Track tropical cyclones in completed member output.',
         epilog=('Backends and what they run: wuduan (default) and vitart run the Earth2Studio GPU trackers '
-                'in an Earth2Studio interpreter (earth2studio==0.19.0 with the [cyclone] extra); '
+                'in an Earth2Studio interpreter (earth2studio==1.0.0 with the [cyclone] extra); '
                 'tempestextremes runs the TempestExtremes executables DetectNodes and StitchNodes. '
                 'The interpreter is WOOF_EARTH2_PYTHON when set, else the managed environment; the '
                 'tools are WOOF_DETECTNODES/WOOF_STITCHNODES, else PATH, else the managed environment. '
