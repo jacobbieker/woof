@@ -277,9 +277,12 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   product defines it (OPERA: column maximum; Nordic and UK: maximum
   below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
   rule for no echo. `woof rda coverage` names the composites over an
-  area. The term's weight (1.0) is untuned: on the pb gate it dominated
-  stage 2 and worsened the conventional fit (upper-air winds 19,234 vs
-  15,552 without it), so the term stays opt-in. The mesh receipt
+  area. The term's stage-2 weights are 0.20 (error inflated from 5 to about 11 dBZ:
+  representativeness of a 2 km composite against a 3 km model, and the
+  4 slots of a window sharing one error). At 1.0 it dominated stage 2 and
+  worsened the conventional fit on the pb gate (upper-air winds 24.4k vs
+  21.2k without it, surface 9.6k vs 8.0k); at 0.20 they are 22.3k and
+  7.8k while the composite misfit still falls. The term stays opt-in. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
