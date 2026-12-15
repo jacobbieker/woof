@@ -1384,13 +1384,14 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         "first_guess_hydrometeors": {key: value for key, value in hydrometeors.items() if key != "argv"},
         "masked_skintemp": {key: value for key, value in skin.items() if key != "argv"},
         "deep_soil_remap": deep_soil_receipt,
-        "observed_snow": observed_snow_receipt,
         "physics_initialization": (aerosol_receipt if aerosol_receipt is not None
                                    else selection.get("physics_initialization")),
         "run_declarations": declarations,
         "output": _described(out),
         "door_seconds": round(time.time() - started, 3),
     }
+    if observed_snow_receipt.get("choice") != "off" or "snow_cover" in observed_snow_receipt:  # an opt-in; the default receipt is what it was
+        receipt["observed_snow"] = observed_snow_receipt
     receipt_path.write_text(
         json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n",
         encoding="utf-8",
