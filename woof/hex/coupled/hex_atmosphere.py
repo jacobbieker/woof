@@ -687,6 +687,10 @@ class MpasOceanCoupled:
         self.ice_receipt = None
         self.x2i_sent = None
         self.ice_thickness = None
+        #: the atmosphere's Noah sea-ice inputs from the ice's last export (:func:`.seaice_coupled.ice_surface`),
+        #: None until the ice starts; whether the sea-ice slot takes them (:meth:`seaice_slot`)
+        self.ice_surface = None
+        self.seaice_slot_hooked = False
 
     # -- the MPAS slot
 
@@ -700,6 +704,30 @@ class MpasOceanCoupled:
         pools = call.pools
         n = int(pools["mesh"]["nCellsSolve"])
         self.step(pools, float(call.dt), n=n)
+
+    def seaice_slot(self, callback, descriptor):
+        """The sea-ice slot's callback: with the coupled sea ice, MPAS's Noah sea ice takes the ice's thickness,
+        snow and albedo on the coupled cells (:func:`.seaice_coupled.launch_seaice_slot`, user decision D3(a));
+        without it the callback unchanged."""
+        if not self.sea_ice_on:
+            return callback
+        if descriptor.get("module") != "seaice_v842":
+            _refuse("seaice", descriptor.get("module"), "the coupled sea ice feeds MPAS v8.4.2's Noah sea-ice "
+                    "driver", "the v8.4.2 sea-ice slot (seaice_v842)")
+        self.seaice_slot_hooked = True
+
+        def launch(call):
+            if self.ice_surface is None:
+                return callback(call)
+            from .seaice_coupled import launch_seaice_slot
+            return launch_seaice_slot(call, self.ice_surface)
+        return launch
+
+    def _update_ice_surface(self) -> None:
+        if self.ice is None:
+            return
+        from .seaice_coupled import ice_surface
+        self.ice_surface = ice_surface(self._i2x, LISTS, self.mapper, self.mapper.n_atmosphere)
 
     def step(self, pools, dt: float, *, n: int | None = None) -> None:
         """One physics step on the atmosphere's pools (``sfc_input``, ``diag_physics``, ``diag``, ``mesh``)."""
@@ -768,9 +796,13 @@ class MpasOceanCoupled:
             saved, self._pending_restore = self._pending_restore, None
             self._apply_restore(saved)
         self._reset_books_file()
+        self._update_ice_surface()
         self._check_ice(pools["sfc_input"])
         self.land_cells = self.atm.import_o2x(self.ocean._o2x, LISTS, pools["sfc_input"])
         self.setup_seconds += time.perf_counter() - t0
+        if self.ice is not None and not self.seaice_slot_hooked:
+            _log("the sea-ice slot is not on the GPU path here: the atmosphere keeps MPAS's own sea-ice thickness, "
+                 "snow and albedo (it imports the ice fraction only)")
         _log(f"ocean {self.mapper.n_ocean} cells ({'identity' if self.mapper.identity else 'culled'} copy mapper), "
              f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
              f"{self.land_cells} coupled cells under atmosphere land")
@@ -842,6 +874,7 @@ class MpasOceanCoupled:
             from .seaice_coupled import set_radiative_fractions
             set_radiative_fractions(self.interval)
             self.atm.import_ice(self.interval.vector("fractions_a"), LISTS, sfc_input)
+            self._update_ice_surface()
         self.windows += 1
         self.ocean_seconds += time.perf_counter() - t0
         if self.budgets:
@@ -942,6 +975,7 @@ class MpasOceanCoupled:
             ice_restore(self.ice, saved["ice"])
         if saved.get("i2x") is not None:
             self._i2x = cp.asarray(saved["i2x"])
+            self._update_ice_surface()
         old = self.interval
         self.interval = interval_e3sm.CouplerInterval(
             LISTS, saved["interval"], n=old.n, n_a=old.n_a, mapper_i2a=old.mapper_i2a, flux=old.flux,
@@ -978,7 +1012,8 @@ class MpasOceanCoupled:
                 "mapper": None if self.mapper is None else self.mapper.describe(),
                 "area_check_rel": self.area_check, "land_cells": self.land_cells,
                 "runoff": None if self.router is None else self.router.describe(),
-                "sea_ice": self.ice_receipt,
+                "sea_ice": (None if self.ice_receipt is None else
+                            {**self.ice_receipt, "atmosphere_takes_thickness_snow_albedo": self.seaice_slot_hooked}),
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
                 "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
                 "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),

@@ -157,6 +157,16 @@ def test_the_sea_ice_runs_coupled_and_the_books_close(cold):
     np.testing.assert_array_equal(cp.asnumpy(fo[:, fon.index("ifrad")]), ifrac)
     np.testing.assert_array_equal(cp.asnumpy(atm.pools["sfc_input"]["xice"]),
                                   cp.asnumpy(run.interval.vector("fractions_a")[:, ha.LISTS["fractions_a"].index("ifrac")]))
+    # the atmosphere's Noah sea ice takes the ice's thickness, snow and albedo (D3(a)) from its last export
+    i2x = cp.asnumpy(run._i2x)
+    col = lambda name: i2x[:, ha.LISTS["i2x"].index(name)]  # noqa: E731
+    surface = {k: cp.asnumpy(v) for k, v in run.ice_surface.items() if k != "cells"}
+    np.testing.assert_array_equal(surface["icedepth"], col("Si_ithick").astype(np.float32))
+    np.testing.assert_array_equal(surface["snowsi"], col("Si_snowh").astype(np.float32))
+    albedo = (col("Si_avsdr") * 0.28 + col("Si_anidr") * 0.31) + col("Si_avsdf") * 0.24 + col("Si_anidf") * 0.17
+    albedo = np.where(albedo > 0.0, albedo, 0.65)
+    np.testing.assert_array_equal(surface["albsi"], albedo.astype(np.float32))
+    assert surface["icedepth"][polar].min() > 0.1 and receipt["atmosphere_takes_thickness_snow_albedo"] is False
 
 
 def test_a_restart_continues_word_for_word(cold):
@@ -266,3 +276,99 @@ def test_the_door_environment():
         with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "ocean_mode": None,
                                                                   "mpas_ocean_sea_ice": "mpas-seaice"})):
             pass
+
+
+def _noah_pools(n: int, nsoil: int = 4, levels: int = 3):
+    """MPAS's pools as the sea-ice slot sees them (float32 on the device): a mix of open water, partial and full
+    ice, snow on some of it, every value a smooth function of the cell."""
+    import cupy as cp
+    i = np.arange(n, dtype=np.float64)
+    w = np.sin(0.37 * i)
+    f = lambda v: cp.asarray(np.asarray(v, dtype=np.float32))  # noqa: E731
+    xice = np.where(i % 4 == 0, 0.0, np.where(i % 4 == 1, 0.5 + 0.3 * w, 1.0))
+    diag = {"acsnom": f(0 * i), "acsnow": f(0 * i), "br": f(0.05 + 0.02 * w), "chs": f(0.012 + 0.002 * w),
+            "chs2": f(0.01 + 0 * i), "cpm": f(1004.5 + 0 * i), "cqs2": f(0.01 + 0 * i), "qgh": f(1.5e-3 + 1e-4 * w),
+            "qsfc": f(1.2e-3 + 0 * i), "glw": f(240.0 + 20.0 * w), "gsw": f(np.maximum(150.0 * w, 0.0)),
+            "grdflx": f(0 * i), "hfx": f(10.0 * w), "qfx": f(1e-5 + 0 * i), "lh": f(25.0 + 0 * i),
+            "sfc_albedo": f(0.08 * (1 - xice) + 0.65 * xice), "sfc_emiss": f(0.98 + 0 * i), "sfcrunoff": f(0 * i),
+            "z0": f(1e-3 + 0 * i), "znt": f(1e-3 + 0 * i), "sr": f(0.5 + 0.5 * w), "rainncv": f(0.01 + 0.01 * w),
+            "raincv": f(0 * i), "potevp": f(0 * i), "snopcx": f(0 * i), "noahres": f(0 * i)}
+    sfc = {"snoalb": f(0.75 + 0 * i), "snow": f(30.0 + 10.0 * w), "snowc": f(np.where(w > 0, 1.0, 0.4)),
+           "snowh": f(0.1 + 0.05 * w), "skintemp": f(262.0 + 5.0 * w),
+           "tslb": f(np.stack([262.0 + 2.0 * k + 3.0 * w for k in range(nsoil)])), "xice": f(xice)}
+    shared = {"t3d": f(np.stack([263.0 + 4.0 * w - k for k in range(levels)])),
+              "qv3d": f(np.stack([1.2e-3 + 2e-4 * w for _ in range(levels)])),
+              "p8w3d": f(np.stack([101000.0 - 480.0 * k + 0 * i for k in range(levels + 1)])),
+              "dz8w": f(np.stack([40.0 + 0 * i for _ in range(levels)]))}
+    for k, v in (("cpm_sea", 1004.5), ("chs_sea", 0.013), ("chs2_sea", 0.011), ("cqs2_sea", 0.011), ("hfx_sea", 30.0),
+                 ("lh_sea", 60.0), ("qfx_sea", 2.4e-5), ("qgh_sea", 3.0e-3), ("qsfc_sea", 3.0e-3)):
+        shared[k] = f(v + 0 * i)
+    return {"diag_physics": diag, "sfc_input": sfc, "seaice_shared": shared,
+            "seaice_module_state": cp.zeros(2, dtype=cp.int32)}
+
+
+def _copy_pools(pools):
+    return {k: ({n: v.copy() for n, v in p.items()} if isinstance(p, dict) else p.copy()) for k, p in pools.items()}
+
+
+def test_the_atmospheres_noah_sea_ice_takes_the_ices_state():
+    """launch_seaice_slot: on the coupled cells MPAS's Noah sea ice with thickness/snow/albedo options 1/1/2 and
+    the ice's values, on the others the run's own slot, word for word; the hook leaves the slot alone without ice."""
+    import cupy as cp
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from woof.hex.coupled import hex_atmosphere as ha
+    from woof.hex.coupled.seaice_coupled import launch_seaice_slot
+    from woof.hex.mpasphys import seaice_v842 as s
+    n = 96
+    base = _noah_pools(n)
+    opts = {"config_frac_seaice": True, "config_microp_scheme": "mp_wsm6", "config_convection_scheme": "off"}
+    call = lambda pools: SimpleNamespace(dt=600.0, options=opts, scheme="sf_noah", pools=pools)  # noqa: E731
+    cells = np.arange(n)[np.arange(n) % 3 != 2]
+    k = np.arange(n, dtype=np.float64)
+    surface = {"icedepth": cp.asarray((0.5 + 2.0 * (k % 5)).astype(np.float32)),
+               "snowsi": cp.asarray((0.05 * (k % 3)).astype(np.float32)),
+               "albsi": cp.asarray((0.55 + 0.01 * (k % 7)).astype(np.float32)), "cells": cp.asarray(cells),
+               "rest": cp.asarray(np.setdiff1d(np.arange(n), cells))}
+    got = _copy_pools(base)
+    launch_seaice_slot(call(got), surface)
+    own = _copy_pools(base)
+    s.launch_slot(call(own))
+    ice = _copy_pools(base)
+    options = s.options_from_MPAS(600.0, config_frac_seaice=True)
+    work = s.seaice_from_MPAS(ice["diag_physics"], ice["sfc_input"], ice["seaice_shared"], options,
+                              lsm_scheme="sf_noah", microp_scheme="mp_wsm6", convection_scheme="off")
+    for key in ("icedepth", "snowsi", "albsi"):
+        work[key][...] = surface[key]
+    s.launch_seaice_noah(work, replace(options, seaice_albedo_opt=2, seaice_thickness_opt=1, seaice_snowdepth_opt=1))
+    s.seaice_to_MPAS(work, ice["diag_physics"], ice["sfc_input"], options, lsm_scheme="sf_noah",
+                     shared=ice["seaice_shared"])
+    rest = np.setdiff1d(np.arange(n), cells)
+    changed = 0
+    for pool in ("diag_physics", "sfc_input"):
+        for name, v in got[pool].items():
+            g = cp.asnumpy(v)
+            for want, where in ((ice, cells), (own, rest)):
+                np.testing.assert_array_equal(g[..., where], cp.asnumpy(want[pool][name])[..., where],
+                                              err_msg=f"{pool}/{name}")
+            changed += int(np.any(cp.asnumpy(ice[pool][name]) != cp.asnumpy(own[pool][name])))
+    assert changed > 0
+    assert cp.asnumpy(got["seaice_module_state"]).tolist() == cp.asnumpy(own["seaice_module_state"]).tolist()
+    # identity: every cell coupled
+    every = _copy_pools(base)
+    launch_seaice_slot(call(every), {**surface, "cells": None, "rest": None})
+    for pool in ("diag_physics", "sfc_input"):
+        for name, v in every[pool].items():
+            np.testing.assert_array_equal(cp.asnumpy(v), cp.asnumpy(ice[pool][name]), err_msg=f"{pool}/{name}")
+    # the hook: no sea ice, the callback itself; with it, the callback until the ice starts
+    off = ha.MpasOceanCoupled({"init": "x.nc"})
+    assert off.seaice_slot(s.launch_slot, {"module": "seaice_v842"}) is s.launch_slot
+    on = ha.MpasOceanCoupled({"init": "x.nc", "sea_ice": "mpas-seaice"})
+    seen = []
+    hooked = on.seaice_slot(lambda c: seen.append(c), {"module": "seaice_v842"})
+    hooked("first")
+    assert seen == ["first"] and on.seaice_slot_hooked
+    from woof.hex.errors import ConfigurationRefusal
+    with pytest.raises(ConfigurationRefusal):
+        on.seaice_slot(s.launch_slot, {"module": "rrfs.noah_seaice"})
