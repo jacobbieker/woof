@@ -54,6 +54,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from .cpu_budget import affinity_cpus as _affinity_cpus  # os.sched_getaffinity is Linux-only (Metal runs on macOS)
 from . import engines
 from .errors import MpasPortError
 
@@ -2260,7 +2261,7 @@ def _run_tiles(args, plan: list[dict], *, view: str, scratch: Path, histories: l
 
     workers, per_tile = tile_workers(len(plan), histories, frame_jobs)
     total_threads = int(getattr(args, "cpu_threads", 0) or os.environ.get("RAYON_NUM_THREADS", "0")
-                        or len(os.sched_getaffinity(0)))
+                        or _affinity_cpus())
     per_threads = max(1, (total_threads - max(1, total_threads // 3)) // workers)
     print(f"TILES {len(plan)} cuts ({why}); {workers} at a time, {per_tile} frame(s) each", flush=True)
     started = time.monotonic()
@@ -2407,7 +2408,7 @@ def _run_render_inner(args, tile, overlap) -> tuple[int, dict]:
         renderer_exe, getattr(args, "basemap_dir", None))
     renderer_env = renderer_environment(basemap_dir)
     cpu_threads = int(getattr(args, "cpu_threads", 0) or os.environ.get("RAYON_NUM_THREADS", "0")
-                      or len(os.sched_getaffinity(0)))
+                      or _affinity_cpus())
     renderer_env["RAYON_NUM_THREADS"] = str(cpu_threads)
     renderer_env["GPUWM_HISTORY_COMPRESSION_THREADS"] = str(cpu_threads)
     print(f"BASEMAP {basemap_dir}", flush=True)
