@@ -228,3 +228,20 @@ def test_restart_continues_suppression_exactly():
         a, b = (np.asarray(s.data[name].get() if hasattr(s.data[name], "get") else s.data[name])
                 for s in (whole, resumed))
         assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+@requires_gpu
+def test_restart_refuses_a_different_plan_before_touching_state():
+    from woof.core.sfire import FireState
+    state, wind = _fire(_plan(kind="road", points=[[LINE_X, 0], [LINE_X, 1800]], width_m=1.0))
+    state.advance(DT, *wind)
+    meta = state.metadata()
+    resumed = FireState.from_restart(state.arrays(), meta)
+    resumed.attach_suppression(_plan(kind="road", points=[[LINE_X, 0], [LINE_X, 1800]], width_m=2.0))
+    before = list(resumed.suppression.lines_active)
+    with pytest.raises(ValueError, match="plan differs"):
+        resumed.suppression.restore(meta["suppression"])
+    assert resumed.suppression.lines_active == before
+    # Reformatting the plan file does not change its identity.
+    assert _plan(kind="road", points=[[0, 0], [0, 1]]).identity() == S.parse_plan(
+        {"line": [{"kind": "road", "points": [[0, 0], [0, 1]]}]}, source_sha256="x" * 64).identity()

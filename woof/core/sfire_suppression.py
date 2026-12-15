@@ -25,8 +25,9 @@ kernel: every effect goes through the per-node fields the WRF kernels already re
 * A **burnout** fires the fuel on the fire side of a line: one WRF ignition line per path segment, offset
   from the line, through the native ignition routine.
 
-Everything runs as device array operations without atomics or host reads, so a run is deterministic on CUDA
-and on the Metal facade.  Geometry follows the ignition conventions: times are model seconds on the ignition
+Lines, breaching and treatments are device array operations with no atomics and no per-step host reads;
+burnouts go through WRF's ignition routine, whose atomics only count ignited nodes.  A run is deterministic on
+CUDA and on the Metal facade.  Geometry follows the ignition conventions: times are model seconds on the ignition
 clock, points are metres on the metric fire grid (``coordinates = "xy"``) or lon/lat (``"lonlat"``) with the
 same metre-per-unit factors WRF's ignition uses.
 """
@@ -149,7 +150,10 @@ class SuppressionPlan:
     source_sha256: str = ""
 
     def identity(self) -> dict:
-        return json.loads(json.dumps(asdict(self), default=str))
+        """The parsed plan (not its file bytes): a reformatted plan file still restarts."""
+        identity = json.loads(json.dumps(asdict(self), default=str))
+        identity.pop("source_sha256", None)
+        return identity
 
     @property
     def empty(self) -> bool:
@@ -393,6 +397,8 @@ class SuppressionState:
             thr = cp.float32(min(line.intensity_threshold(), float(np.finfo(np.float32).max)))
             d["supp_barrier"] = cp.where(hit, cp.float32(1), d["supp_barrier"])
             d["supp_ithr"] = cp.where(hit, cp.maximum(d["supp_ithr"], thr), d["supp_ithr"])
+            # A new line over a breached stretch closes it again (burnt nodes stay burnt regardless).
+            d["supp_breach_t"] = cp.where(hit, cp.float32(-1), d["supp_breach_t"])
             self.lines_active[k] = True
         changed = False
         for k, treatment in enumerate(self.plan.treatments):
@@ -441,9 +447,16 @@ class SuppressionState:
         return dict(plan=self.plan.identity(), lines_active=list(self.lines_active),
                     treatments_applied=list(self.treatments_applied))
 
-    def restore(self, metadata: Mapping) -> None:
-        if metadata.get("plan") != self.plan.identity():
+    def validate(self, metadata: Mapping) -> None:
+        """Refuse restart metadata from another plan, before anything is swapped."""
+        if not isinstance(metadata, Mapping) or metadata.get("plan") != self.plan.identity():
             raise ValueError("SFIRE restart suppression plan differs from the configured fire_suppression")
+        for key, items in (("lines_active", self.plan.lines), ("treatments_applied", self.plan.treatments)):
+            if not isinstance(metadata.get(key), list) or len(metadata[key]) != len(items):
+                raise ValueError(f"SFIRE restart suppression {key} does not match the plan")
+
+    def restore(self, metadata: Mapping) -> None:
+        self.validate(metadata)
         self.lines_active = [bool(v) for v in metadata["lines_active"]]
         self.treatments_applied = [bool(v) for v in metadata["treatments_applied"]]
 

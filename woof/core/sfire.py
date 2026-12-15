@@ -338,6 +338,8 @@ class FireState:
         frozen = self.frozen(ts)
         supp = self.suppression
         if supp is not None:
+            if hasattr(self, "owned_domain"):
+                raise ValueError("fire_suppression on a fire grid split across devices or tiles is not supported yet")
             supp.activate(self,ts)
         # Suppression changes only the fields the spread rate reads; without it this is d itself.
         fp = d if supp is None else supp.effective(d)

@@ -73,7 +73,8 @@ already reads.
 * **Coupling.** A held line or a treated area burns less, so less sensible and latent heat goes to the
   atmosphere and less smoke is emitted. The plume weakens consistently.
 
-Everything runs as device array operations with no atomics and no host reads. Runs are deterministic on
+Lines, breaching and treatments are device array operations with no atomics and no per-step host reads.
+Burnouts use WRF's ignition routine, whose atomics only count the ignited nodes. Runs are deterministic on
 CUDA and on Metal, but not bit-identical across the two backends. Restarts carry the suppression fields
 (`supp_*` in the fire state) and the plan identity; a restart with a different plan, or without one, is
 refused.
@@ -82,7 +83,10 @@ refused.
 
 * Breaching uses WRF's grid-scale fireline intensity, so it depends on resolution like the intensity does.
 * Wilson's model was fitted to grass fires. For forest, the trees variant is its spotting proxy.
-* A fire grid split across devices (ranked SFIRE) refuses a plan for now.
+* A fire grid split across devices (ranked SFIRE) or across streamed tiles refuses a plan for now.
+* On a geographic fire grid, positions are float32 longitude and latitude, good to about a metre. Every line
+  blocks at least the 0.75-cell floor, so a 0.6 m hand line is as wide as the floor makes it.
+* A restart needs the same parsed plan. Reformatting the plan file is fine; changing a value is refused.
 
 ## Sources
 

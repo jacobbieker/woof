@@ -469,6 +469,10 @@ class FireCoupler:
     def restore(self, arrays, metadata):
         self.validate_restart(arrays, metadata)
         suppression = self.grid.suppression
+        if (suppression is None) != ("suppression" not in metadata["grid"]):
+            raise ValueError("SFIRE restart suppression state does not match whether fire_suppression is configured")
+        if suppression is not None:
+            suppression.validate(metadata["grid"]["suppression"])
         self.grid = FireState.from_restart({name[5:]: value for name, value in arrays.items()
                                            if name.startswith("grid.")}, metadata["grid"])
         if suppression is not None:
