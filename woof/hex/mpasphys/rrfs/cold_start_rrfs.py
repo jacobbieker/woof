@@ -398,7 +398,9 @@ def _vertical(row: Mapping[str, Any], *, regional: bool, boundary_met: Path) -> 
 
 
 #: The producer's init findings, applied in correct mode only (woof.hex.mpasphys.driver_v842.CORRECTIONS_V842).
-INIT_FINDINGS: tuple[str, ...] = ("IN7",)
+INIT_FINDINGS: tuple[str, ...] = ("IN7", "IN8")
+#: The producer's boundary findings, applied in correct mode only.
+LBC_FINDINGS: tuple[str, ...] = ("IN8",)
 
 
 def init_physics_mode(mode: str | None) -> str:
@@ -455,8 +457,11 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
 
 
 def case9_jobs(row: Mapping[str, Any], *, init: Path, start_time: str, intervals: Sequence[tuple[str, Path]],
-               nfglevels: int, out_dir: Path, carrier: Path, aerosols: Path) -> list[dict[str, Any]]:
-    """The grid carrier (from the case-7 init) and one ``case9`` job over every boundary time."""
+               nfglevels: int, out_dir: Path, carrier: Path, aerosols: Path,
+               physics_mode: str | None = None) -> list[dict[str, Any]]:
+    """The grid carrier (from the case-7 init) and one ``case9`` job over every boundary time.
+
+    ``physics_mode`` (default correct) as :func:`case7_jobs` takes it: the boundaries are built the way the init is."""
 
     decl = declarations(row, start_time, "artifact")
     artifact = {"stage": "artifact", "config": {
@@ -473,7 +478,7 @@ def case9_jobs(row: Mapping[str, Any], *, init: Path, start_time: str, intervals
         "n_fg_levels": int(nfglevels), "extrap_airtemp": c["extrap_airtemp"],
         "use_spechumd": c["use_spechumd"], "theta_adv_order": c["theta_adv_order"],
         "coef_3rd_order": c["coef_3rd_order"], "fg_interval_seconds": lbc["fg_interval_seconds"],
-        "oned_underflow": c["oned_underflow"], "attr_overrides": {},
+        "oned_underflow": c["oned_underflow"], "attr_overrides": {}, "physics_mode": init_physics_mode(physics_mode),
         "provenance": f"woof hex init, RRFS producer {row['source_pin'][:8]} boundaries"}}
     # Omission is the worker's established true default; only an explicit recipe overrides it.
     if "aerosol_climatology" in lbc:
@@ -901,7 +906,8 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
         receipts += run_boundary_jobs(worker, case9_jobs(row, init=out, start_time=arguments.start_time,
                                                 intervals=intervals, nfglevels=arguments.nfglevels,
                                                 out_dir=lbc_dir, carrier=work / "carrier.nc",
-                                                aerosols=aerosols), work / "logs-lbc",
+                                                aerosols=aerosols,
+                                                physics_mode=getattr(arguments, "physics_mode", None)), work / "logs-lbc",
                                                 wait_for_all=getattr(arguments,"wait_for_all_boundaries",False))
         lbc_files = sorted(str(p) for p in lbc_dir.glob("lbc.*.nc") if p.with_name(p.name+".ready.json").exists()) \
             if any(r.get("result",{}).get("background_pid") for r in receipts) else sorted(str(p) for p in lbc_dir.glob("lbc.*.nc"))
@@ -1140,7 +1146,7 @@ def fork_soil_first_guess(row: Mapping[str, Any], met: Path, nfgsoillevels: int,
 def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, intervals: Sequence[tuple[str, Path]],
                  nfglevels: int, out_dir: Path, worker: str | Path | None = None,
                  wif_climatology: Path | None = None, recipe: str | None = None,
-                 wait_for_all: bool = False) -> dict[str, Any]:
+                 wait_for_all: bool = False, physics_mode: str | None = None) -> dict[str, Any]:
     """The producer's case-9 boundaries alone, on a carrier made from its own case-7 init.
 
     ``intervals`` are ``(YYYY-MM-DD_HH:MM:SS, WPS intermediate)`` from the start time through the stop
@@ -1174,7 +1180,8 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
     aerosols = resolve_aerosol_table(wif_climatology)
     receipts = run_boundary_jobs(resolved, case9_jobs(row, init=Path(init), start_time=intervals[0][0],
                                              intervals=list(intervals), nfglevels=int(nfglevels),
-                                             out_dir=out_dir, carrier=work / "carrier.nc", aerosols=aerosols),
+                                             out_dir=out_dir, carrier=work / "carrier.nc", aerosols=aerosols,
+                                             physics_mode=physics_mode),
                         work / "logs",wait_for_all=wait_for_all)
     (work / "carrier.nc").unlink(missing_ok=True)
     background=any(r.get("result",{}).get("background_pid") for r in receipts)

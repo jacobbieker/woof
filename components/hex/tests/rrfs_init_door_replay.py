@@ -120,7 +120,7 @@ def main() -> int:
         intervals = [(i["valid_time"], Path(i["met_path"])) for i in p9["intervals"]]
         jobs = cs.case9_jobs(producer, init=init, start_time=p9["start_time"], intervals=intervals,
                              nfglevels=p9["n_fg_levels"], out_dir=work / "lbc", carrier=work / "carrier.nc",
-                             aerosols=Path(p9["gocart_path"]))
+                             aerosols=Path(p9["gocart_path"]), physics_mode="exact")
         jobs[1]["config"].update(hydrometeors_rrfs=p9["hydrometeors_rrfs"], hydrometeors_gfs=p9["hydrometeors_gfs"],
                                  absent_numbers="zero")
         built = {j["stage"]: j for j in jobs}
