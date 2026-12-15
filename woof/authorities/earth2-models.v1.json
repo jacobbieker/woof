@@ -3,10 +3,10 @@
   "note": "NVIDIA Earth-2 model output as an ArWen source, as TABLE DATA. Earth2Studio (NVIDIA, Apache-2.0, pip earth2studio) is the common runtime for these models, and its NetCDF4Backend writes every model's output in ONE vocabulary: one variable per field and pressure level (t850, z500, q700, u10m, msl ...), dimensions (time, lead_time, lat, lon), the initialization as 'time' and the forecast offset as 'lead_time', on the 0.25-degree 721x1440 global grid with latitude north-to-south. Its lexicon fixes the units, so the files carry none; the packaged mapping supplies them through producer_attributes. A model reaches ArWen by being a row here whose 'profile' names a packaged profile whose mapping its vocabulary satisfies. Adding a model is a row: no adapter code. 'gpuwm fetch --source earth2 --model M' reads this table to run the model through earth2studio and write the file the row reads.",
   "runtime": {
     "package": "earth2studio",
-    "pinned_version": "0.19.0",
+    "pinned_version": "1.0.0",
     "default_model": "fcn3",
     "licence": "Apache-2.0",
-    "io_backend": "NetCDF4Backend",
+    "io_backend": "woof-owned netCDF4 writer reproducing Earth2Studio 0.19's NetCDF4Backend layout (time as hours since 0001-01-01, integer lead times), the layout every earth2 profile reads; Earth2Studio 1.x's own NetCDF4Backend writes nanosecond integers, which the profiles refuse by unit",
     "python_env": "GPUWM_EARTH2_PYTHON names the interpreter that has earth2studio and the model's extra installed; without it the running interpreter is used when it can import earth2studio",
     "initial_condition_sources": {
       "era5": {
@@ -41,7 +41,7 @@
           "uv venv --python 3.12 ENV",
           "uv pip install --python ENV/bin/python torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128",
           "uv pip install --python ENV/bin/python setuptools setuptools-scm wheel packaging ninja",
-          "uv pip install --python ENV/bin/python 'earth2studio[{extra}]==0.19.0' --no-build-isolation"
+          "uv pip install --python ENV/bin/python 'earth2studio[{extra}]==1.0.0' --no-build-isolation"
         ],
         "build_environment": {
           "CUDA_HOME": "path to matching CUDA compiler toolkit (not merely the torch runtime)",
@@ -50,7 +50,7 @@
           "FLASH_ATTN_CUDA_ARCHS": "target SM, e.g. 120 on Blackwell"
         },
         "verification": "ENV/bin/python -c \"import earth2studio, torch, flash_attn; print(earth2studio.__version__, torch.__version__)\"",
-        "tested": "recipe only; no driver-570 execution in this lane",
+        "tested": "recipe only. Earth2Studio 1.0.0's core dependencies name cupy-cuda13x and rmm-cu13 on Linux, which need a CUDA 13 driver; a CUDA 12 install must override both (uv --override) and is unproven",
         "before_model_extra": "For extras requiring a compiled extension, first install the matching private compiler toolkit and apply runtime.source_build_overrides, then build that extension with --no-build-isolation.",
         "compiler": "CUDA 12.8 or matching private nvidia-cuda-nvcc-cu12 toolkit; SM120 requires CUDA>=12.8",
         "compatibility_source": "https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html"
@@ -62,13 +62,14 @@
           "uv venv --python 3.12 ENV",
           "uv pip install --python ENV/bin/python torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130",
           "uv pip install --python ENV/bin/python setuptools setuptools-scm wheel packaging ninja",
-          "uv pip install --python ENV/bin/python 'earth2studio[{extra}]==0.19.0' --no-build-isolation"
+          "uv pip install --python ENV/bin/python 'earth2studio[{extra}]==1.0.0' --no-build-isolation"
         ],
         "build_environment": {
           "CUDA_HOME": "path to matching CUDA compiler toolkit (not merely the torch runtime)",
           "MAX_JOBS": "4 (raise only with sufficient free host RAM)",
           "NVCC_THREADS": "1",
-          "FLASH_ATTN_CUDA_ARCHS": "target SM, e.g. 120 on Blackwell"
+          "FLASH_ATTN_CUDA_ARCHS": "target SM, e.g. 120 on Blackwell",
+          "CC/CXX/CUDAHOSTCXX": "a host compiler CUDA 13.0 accepts (gcc <= 15); a newer system gcc makes torch-harmonics' build refuse"
         },
         "verification": "ENV/bin/python -c \"import earth2studio, torch, flash_attn; print(earth2studio.__version__, torch.__version__)\"",
         "tested": "pending full cu13 proof",
@@ -2765,7 +2766,7 @@
           "parameters": {}
         },
         "native_rng": {
-          "seed_method": "set_rng",
+          "seed_method": "model.set_rng",
           "state_initializer": "_reset_internal_state",
           "state_attribute": "_internal_noise_states"
         },
@@ -2778,7 +2779,7 @@
         }
       },
       "min_vram_gib": 17.0,
-      "vram_note": "FCN3 inference needs 17 GiB of free GPU memory (a 24 GB card or larger) on the pinned stack (earth2studio 0.19.0, torch-harmonics 0.8.1 a632ca7, torch 2.14.1 cu13). Measured on an RTX PRO 6000 96 GB, 2026-10-21, gpuwm fetch --source earth2-fcn3 --cycle 2024-10-08T00 --hours 24, one member, batch_size 1, under a 30,000 MiB card lease: card memory peak 16,552 MiB (process-tree nvidia-smi sampler), torch max_memory_allocated 13.969 GiB, max_memory_reserved 15.512 GiB (earth2-run.json). 17 GiB is that measured peak rounded up. The earlier 59 GiB floor (60,212 MiB card peak, 49.3 GiB allocated) measured the runner's DISCO band patch not applying to torch-harmonics 0.8.1, so its whole expanded convolution input and the einsum's permuted copy were resident at once; gpuwm/earth2_runner.py now contracts that layout one channel slice and latitude band at a time.",
+      "vram_note": "FCN3 inference needs 17 GiB of free GPU memory (a 24 GB card or larger) on the pinned stack (earth2studio 0.19.0, torch-harmonics 0.8.1 a632ca7, torch 2.14.1 cu13). Measured on an RTX PRO 6000 96 GB, 2026-10-21, woof fetch --source earth2-fcn3 --cycle 2024-10-08T00 --hours 24, one member, batch_size 1, under a 30,000 MiB card lease: card memory peak 16,552 MiB (process-tree nvidia-smi sampler), torch max_memory_allocated 13.969 GiB, max_memory_reserved 15.512 GiB (earth2-run.json). 17 GiB is that measured peak rounded up. The earlier 59 GiB floor (60,212 MiB card peak, 49.3 GiB allocated) measured the runner's DISCO band patch not applying to torch-harmonics 0.8.1, so its whole expanded convolution input and the einsum's permuted copy were resident at once; woof/earth2_runner.py now contracts that layout one channel slice and latitude band at a time.",
       "ai_cost": {
         "card": "rtx-pro-6000-96gb",
         "minutes": 0.3812166666666667,
@@ -3764,6 +3765,8 @@
       "output_grid": {
         "y": "hrrr_y",
         "x": "hrrr_x",
+        "native_y": "y",
+        "native_x": "x",
         "latitude_attribute": "lat",
         "longitude_attribute": "lon"
       },
@@ -3942,7 +3945,7 @@
         "first_seed": 333,
         "batch_size": 1,
         "native_rng": {
-          "generator": "torch"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",
@@ -4086,7 +4089,7 @@
       "name": "AIFS2",
       "aliases": [],
       "earth2studio_class": "AIFS2",
-      "earth2studio_extra": "aifs",
+      "earth2studio_extra": "aifs2",
       "kind": "prognostic",
       "step_hours": 6,
       "input_history_steps": 2,
@@ -4422,7 +4425,7 @@
         "first_seed": 333,
         "batch_size": 1,
         "native_rng": {
-          "generator": "torch"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",
@@ -4455,7 +4458,7 @@
       "name": "AIFS2ENS",
       "aliases": [],
       "earth2studio_class": "AIFS2ENS",
-      "earth2studio_extra": "aifs",
+      "earth2studio_extra": "aifs2ens",
       "kind": "prognostic",
       "step_hours": 6,
       "input_history_steps": 2,
@@ -4629,7 +4632,7 @@
         "first_seed": 333,
         "batch_size": 1,
         "native_rng": {
-          "seed_attribute": "seed"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",
@@ -5334,7 +5337,7 @@
         "first_seed": 333,
         "batch_size": 1,
         "native_rng": {
-          "seed_attribute": "seed"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",
@@ -5572,7 +5575,7 @@
         "first_seed": 333,
         "batch_size": 1,
         "native_rng": {
-          "seed_attribute": "seed"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",
@@ -5785,7 +5788,7 @@
         "first_seed": 333,
         "batch_size": 1,
         "native_rng": {
-          "seed_attribute": "seed"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",
@@ -5798,7 +5801,7 @@
       "name": "WeatherNext2Cyclones",
       "aliases": [],
       "earth2studio_class": "WeatherNext2Cyclones",
-      "earth2studio_extra": "weathernext2",
+      "earth2studio_extra": "weathernext",
       "kind": "prognostic",
       "step_hours": 6,
       "input_history_steps": 2,
@@ -6018,7 +6021,7 @@
       "name": "WeatherNext2CyclonesMini",
       "aliases": [],
       "earth2studio_class": "WeatherNext2CyclonesMini",
-      "earth2studio_extra": "weathernext2",
+      "earth2studio_extra": "weathernext",
       "kind": "prognostic",
       "step_hours": 6,
       "input_history_steps": 2,
@@ -6275,7 +6278,8 @@
       "profile": null,
       "contract_source": "earth2studio/models/px/dlesym.py (0.19.0)",
       "needs": "Sparse diagnostic atmosphere (z250/z500/z1000/t850/t2m/tcwv/tau300-700/ws10m) plus sst cannot supply a full pressure column. Generic donor vertical splice plus thickness and wind-speed decomposition policy; ocean -48/0 h and atmosphere -18/-12/-6/0 h history have separate masks.",
-      "ai_cost": "unmeasured"
+      "ai_cost": "unmeasured",
+      "runtime_refusal": "Earth2Studio 1.0 removed DLESyMLatLon, the 1-degree latitude-longitude wrapper this row names; DLESyM now runs only on its native HEALPix nside=64 grid (DLESyM with DLESyMInputSource), which no woof profile reads"
     },
     "ace2": {
       "name": "ACE2ERA5",
@@ -6448,7 +6452,7 @@
         "graphcast"
       ],
       "earth2studio_class": "GraphCastOperational",
-      "earth2studio_extra": "graphcast_operational",
+      "earth2studio_extra": "graphcast",
       "kind": "prognostic",
       "step_hours": 6,
       "input_history_steps": 2,
@@ -6576,7 +6580,7 @@
       "name": "GraphCastSmall",
       "aliases": [],
       "earth2studio_class": "GraphCastSmall",
-      "earth2studio_extra": "graphcast_small",
+      "earth2studio_extra": "graphcast",
       "kind": "prognostic",
       "step_hours": 6,
       "input_history_steps": 2,
@@ -6704,7 +6708,7 @@
       "name": "InterpModAFNO",
       "aliases": [],
       "earth2studio_class": "InterpModAFNO",
-      "earth2studio_extra": "interpmodafno",
+      "earth2studio_extra": "interp-modafno",
       "kind": "cadence",
       "step_hours": 1,
       "input_history_steps": 1,
@@ -6812,7 +6816,7 @@
       "name": "FuXiS2S",
       "aliases": [],
       "earth2studio_class": "FuXiS2S",
-      "earth2studio_extra": "fuxi_s2s",
+      "earth2studio_extra": "fuxi",
       "kind": "prognostic",
       "step_hours": 24,
       "input_history_steps": 2,
@@ -6921,7 +6925,7 @@
       "name": "StormCastCONUS",
       "aliases": [],
       "earth2studio_class": "StormCastCONUS",
-      "earth2studio_extra": "stormcast",
+      "earth2studio_extra": "stormcast-conus",
       "kind": "prognostic",
       "step_hours": 1,
       "input_history_steps": 1,
@@ -7071,6 +7075,8 @@
       "output_grid": {
         "y": "hrrr_y",
         "x": "hrrr_x",
+        "native_y": "y",
+        "native_x": "x",
         "latitude_attribute": "lat",
         "longitude_attribute": "lon"
       },
@@ -7099,7 +7105,7 @@
         "first_seed": 333,
         "kind": "native_ensemble",
         "native_rng": {
-          "generator": "torch"
+          "seed_method": "set_rng"
         },
         "perturbation": {
           "class": "Zero",

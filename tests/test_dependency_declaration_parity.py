@@ -351,7 +351,7 @@ _GENERATED_SOURCE_CONSUMERS: dict[str, tuple[str, str, str]] = {
 #: Why the Earth-2 runner scripts' imports are not declared (2.9.3).
 _EARTH2_INTERPRETER = (
     "the Earth-2 doors (2.9.3): woof/earth2_runner.py, "
-    "earth2_diagnose_runner.py, earth2_diagnostic_runner.py and earth2_io.py "
+    "earth2_diagnose_runner.py and earth2_diagnostic_runner.py "
     "are the scripts woof earth2 and woof earth2-diagnose launch as a "
     "subprocess in the interpreter WOOF_EARTH2_PYTHON names, the one with "
     "earth2studio and its torch stack installed. The woof interpreter never "
