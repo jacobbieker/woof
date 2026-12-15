@@ -342,7 +342,7 @@ class FireState:
                 raise ValueError("fire_suppression on a fire grid split across devices or tiles is not supported yet")
             supp.activate(self,ts)
         # Suppression changes only the fields the spread rate reads; without it this is d itself.
-        fp = d if supp is None else supp.effective(d)
+        fp = d if supp is None else supp.effective(d,self,ts)
         if not frozen:
             out,ros,bound = core.prop_ls_rk3(d["lfn"],fp,self.dx,self.dy,ts,dt,options=opt.core,
                     domain=self.domain,tiles=self.tiles,exchange=exchange,stages=d,
@@ -352,7 +352,7 @@ class FireState:
                     guard_domain=getattr(self, "global_guard_domain", None))
             d["ros"] = ros
             d["flame_length"],d["ros_front"],d["flineint"] = core.calc_flame_length(
-                    ros,d["iboros"],d["fire_area"],domain=self.domain,tiles=self.tiles)
+                    ros,fp["iboros"],d["fire_area"],domain=self.domain,tiles=self.tiles)
             if supp is not None:
                 supp.update_breach(d,np.float32(ts)+np.float32(dt))
             if opt.lsm_reinit:
@@ -383,11 +383,13 @@ class FireState:
         for tile in self.tiles:
             core._launch("sfire_driver_burn",core._size(tile),(d["fuel_frac"],fuel,d["burnt_area_dt"],
                         *core._ints(self.shape[1],*tile)))
-        d["fgrnhfx"],d["fgrnqfx"],d["dry_burnt_mass"] = heat_fluxes(dt,d["fgip"],d["burnt_area_dt"],d["fmc_g"],
+        d["fgrnhfx"],d["fgrnqfx"],d["dry_burnt_mass"] = heat_fluxes(dt,d["fgip"],d["burnt_area_dt"],fp["fmc_g"],
                 self.table,return_dry_mass=True)
         if frozen and opt.const_grnhfx>=0 and opt.const_grnqfx>=0:
             d["fgrnhfx"][self.interior] = np.float32(opt.const_grnhfx)
             d["fgrnqfx"][self.interior] = np.float32(opt.const_grnqfx)
+        if supp is not None:
+            supp.dry(d,dt)
         self.time_seconds += float(dt)
 
     def advance(self, dt, vx=None, vy=None, *, time_start=None, fmc_g=None,

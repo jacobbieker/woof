@@ -59,6 +59,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -161,8 +162,27 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   sphere with upstream's distance gates read as great-circle degrees,
   and `observations.qc_limits` lets the surface temperature check reach
   a polar winter (180 K; upstream's 230 K stays the default). Every
-  other area keeps upstream's planar locator, word for word; a global
-  area is refused by name (the global 4D-Var is its own driver). The 4dvar engine
+  other area keeps upstream's planar locator, word for word. A global
+  area runs the global 4D-Var on one device: `woof rda run --engine
+  4dvar --area global --start T0 --out-dir D` takes the mesh and its
+  init from a `woof hex global ... --stage init` work directory
+  (`--hex-work-dir`, or `--grid-nc` with `--init-nc`; the init must be
+  valid at T0) and GDAS observations from `--raw-dir` (prepbufr and
+  GPS-RO BUFR, ingested over T0 +- 3 h) or `--obs-dir` (the ingested
+  `global_*.npz`), and runs `native_15km_8gpu_4dvar --gpus <--gpu>` as a
+  subprocess (30 min window, dt 6 s per km of spacing up to 300 s, 6
+  L-BFGS iterations; `--window-minutes`, `--dt-s`, `--max-iters`). There
+  is no forecast leg. Before the launch it estimates the device memory
+  of the window (the GFS v17 window estimator's growth, scaled to the
+  measured 120 km run on that backend) and refuses by name, with the
+  cells, the GiB needed and the GiB available, when it does not fit (the 15 km
+  mesh fits no single device).
+  It writes `global_cycle_receipt.json` (area, mesh, observations in
+  the window and assimilated, J and Jo reduction, device, wall, peak
+  memory of the driver process), and `woof rda coverage --area global`
+  says what the run needs and the memory per mesh. A window without any
+  observation, an init from another time, the regional engine's flags
+  and the fast engine are refused by name. The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
@@ -1550,6 +1570,14 @@ when `chem_sources` names no inventory. Inventory frames are averaged over
 each model cell's footprint when the cell is larger than half an
 inventory cell (plan:
 [docs/dev/URBAN-AEROSOL-PLAN.md](../dev/URBAN-AEROSOL-PLAN.md)).
+Opt-in `chem_sources = "cams-reg-ant"` uses the European CAMS-REG-ANT
+inventory (0.05 x 0.1 deg, 30-72 N, 30 W-60 E) instead. ECCAD needs a
+login and has no download API, so the user downloads the yearly files
+into the emission cache under `cams-reg-ant/`. WOOF refuses a run by name
+when the files are absent or the domain leaves Europe. CAMS-REG has no
+BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
+follows ECCAD's documented format and has not been checked against a
+real file.
 Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
@@ -1623,7 +1651,19 @@ model seconds, the way the ignition lines are written. A line stops spread on
 its fire-grid nodes and breaches per node, deterministically: by Wilson's
 (1988) firebreak model or by the Andrews & Rothermel (1982) intensity limits
 for hand crews and equipment. Treatments swap the fuel category. Burnouts
-fire the fire side of a line. Heat release and smoke fall with the burning,
+fire the fire side of a line. Aerial drops set a coverage level (gallons per
+100 ft^2): long-term retardant scales the spread rate by the share of the fuel
+model's required coverage and is a breachable barrier at full coverage; water,
+foam and gel wet the fuel through WRF's moisture damping and dry over time.
+Line-building resources (crews, engines, dozers) arrive at a time and build a
+line from an anchor at NWCG production rates for the fuel and slope at the
+build head; they pause under long flames and stop when overrun.
+`woof fire-whatif scenarios.toml` runs a baseline and each scenario (a plan
+file or an inline plan, optionally checked against a resource budget) as
+independent runs of `fire-ideal` or `go`, and compares them with the
+baseline in `whatif.json` and `whatif.nc`: burnt area over time, area saved,
+arrival-time delay, heat release, smoke, and line nodes held or breached.
+Runs with a plan write `FIRE_SUPP_MASK` and `FIRE_SUPP_BREACH_T` to history. Heat release and smoke fall with the burning,
 so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
@@ -1879,7 +1919,27 @@ friends). So far:
   level by level (68 and 19 MB of records do not compress). At RKIND 8 the
   diagnostics' missing-neighbour sentinels (`-1e34` at index nEdges+1 and
   nCells+1) are binary64 under the same run-door switch as the vertical
-  mixing's land levels; no output field carries them;
+  mixing's land levels; no output field carries them. ISOMIP+ Ocean0
+  (5 km, compass's legacy `isomip_plus/5km/Ocean0`: the geometry
+  processed, two init steps with the cull, ten land-ice-pressure
+  adjustment runs, the forward run with Jenkins melt, top drag, KPP, the
+  JM EOS, interior restoring and the surface bulk forcing, now admitted
+  by the run door as `config_use_activeTracers_surface_bulk_forcing`) is
+  word for word with the native `ocean_model` at RKIND 8: the isomip_plus
+  init mode on the real geometry and the culled 1,148-cell mesh (every
+  cell field of the init and forcing files), each one-hour adjustment run,
+  and the forward run at 10 steps on every backend and at 100 on CUDA.
+  v8.4.2's adjustment converges (the largest sea-surface change under the
+  ice falls from 17 cm to 0.02 mm over ten iterations) and after 100 steps
+  its mean melt rate under the ice is 7.44 m/yr, the port's the same.
+  The input geometry (Cornford and Asay-Davis 2016, GFZ Data Services,
+  doi:10.5880/PIK.2016.002) is CC BY-SA 4.0: nothing derived from it is
+  in the repository or the wheels. The test downloads it and compass's
+  5 km base mesh into `~/.cache/woof/isomip_plus` (or
+  `WOOF_ISOMIP_PLUS_CACHE`) and runs the native pipeline there
+  (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
+  is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
+  (`tests/test_mpas_ocean_isomip_ocean0.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -2918,8 +2978,15 @@ hex MPAS suite's `rrtmg_sw`/`rrtmg_lw` slots, with one column vocabulary
 and an artefact pair (`model_sw`, `model_lw`) for both. The scheme runs
 only on a call with out-of-range columns. Refused in exact mode and under
 `GPUWM_WRF_EXACT=1`. The receipt names both artefacts, the call and
-fallback counts, and the outputs the model does not produce. No trained
-radiation artefact ships yet, and RRFS-suite radiation is not covered
+fallback counts, and the outputs the model does not produce. Training data
+come from `tap_target = "call"`: a tap of the radiation call itself, with the
+forecast unchanged. `tools/rad_emulator.py` trains a pair, scores it against
+gates fixed before training, measures forecast drift and checks every runner.
+The hex RRTMG pair (`woof/nn/artefacts/rrtmg-hex-l55`, in the repository, not the
+wheel) passes every held-out gate and every drift gate. The WRF
+seat is experimental: a WRF pair passed the drift gates and cut the radiation
+stage 3.4x on CUDA and 8.4x on Metal, but it fails some held-out flux and
+heating gates. It does not ship, and passing those gates is future work. RRTMGP and RRFS-suite radiation are not covered
 ([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)
@@ -2933,6 +3000,18 @@ statistics for those hours are suppressed. After h the ensemble is
 under-dispersive while the perturbations grow. Single-domain,
 shared-source surface-state ensembles only
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
+
+### Earth-2 models on Earth2Studio 1.0
+
+The managed Earth2Studio environment behind `woof earth2` and the
+`earth2-*` sources is pinned to 1.0.0 (it was 0.19.0). Forced models
+(StormCast) run through `PrognosticRunner`, and a member rerun alone
+replays its ensemble run. woof writes the frames in the NetCDF layout
+its profiles read, because 1.x's own backend changed the time encoding.
+Member noise follows the 1.x random-number stream, so forecasts differ
+from 0.19 runs by about the member spread. Batched FCN3 members share
+their noise evolution after the first step, as they did under 0.19
+([docs/public/EARTH2.md](EARTH2.md)).
 
 ## Data sources, products and tooling
 

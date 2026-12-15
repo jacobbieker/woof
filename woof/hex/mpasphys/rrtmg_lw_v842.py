@@ -1559,7 +1559,8 @@ def radiation_lw_slot(call):
         result=engine()
         out=radiation_lw_to_mpas(result)
     else:
-        out=stand_in(state=state,real=lambda: radiation_lw_to_mpas(engine()))
+        out=stand_in(state=state,real=lambda: radiation_lw_to_mpas(engine()),
+                     time_seconds=call.time_seconds)
         result=out
     for name in FLUX_FIELDS:
         diag['olrtoa' if name=='olr' else name][:nc]=out[name]

@@ -18,7 +18,10 @@ def test_all_missing_inputs_are_named_and_masked_fields_stay():
     values[0, 0, 2, 0, :] = float("nan")    # sst: missing over land only
     coords = OrderedDict(time=np.zeros(1), lead_time=np.zeros(1), variable=np.array(["t2m", "tcw", "sst"]),
                          lat=np.zeros(4), lon=np.zeros(5))
-    assert absent_initial_fields(values, coords) == ["tcw"]
+    xr = pytest.importorskip("xarray")
+    # Earth2Studio 1.x fetches a labelled field.
+    field = xr.DataArray(values.numpy(), dims=list(coords), coords=coords)
+    assert absent_initial_fields(field) == ["tcw"]
 
 
 def test_aifs_rows_start_from_the_ifs_analysis():

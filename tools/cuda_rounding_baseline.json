@@ -6351,7 +6351,7 @@
    },
    {
     "file": "woof/core/sfire_coupler.py",
-    "sha256": "d5cc832547989fb9bbd6962a829714b32bec2dbfe7d84f27324831b14c20df8c"
+    "sha256": "86b3412b723e137df9b8185d03c06db92733ecb0b0184bbd48e5cfe712648faa"
    },
    {
     "file": "woof/core/sfire_ideal.py",

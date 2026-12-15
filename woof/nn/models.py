@@ -11,7 +11,8 @@ woof's own backend (``torch`` under CUDA, ``mlx`` under the MLX facade,
 ``numpy`` on a host-only run); a backend the artefact's format cannot run
 on is refused by name rather than converted.  ``backend = "cupy"`` runs an
 ``mlp-npz`` artefact as CuPy GEMMs on woof's own device arrays, for a CUDA
-interpreter without torch (it is never chosen by ``auto``).
+interpreter without torch; ``auto`` takes it under CUDA for an ``mlp-npz``
+artefact when torch is not installed, so the model stays on the card.
 
 PyTorch is an optional extra (``recast-woof[nn-torch]``), never a base
 dependency.  Its version floor is the Earth2 door's pinned torch
@@ -305,6 +306,11 @@ def default_backend() -> str:
     return "numpy"
 
 
+def _torch_importable() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("torch") is not None
+
+
 def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str = "auto",
                       device: str | None = None) -> ColumnModel:
     """Load an artefact and return the runner for ``backend``."""
@@ -313,6 +319,10 @@ def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str 
         raise ValueError(f"backend must be one of {BACKENDS}; got {backend!r}")
     if backend == "auto":
         backend = default_backend()
+        if backend == "torch" and manifest.format == "mlp-npz" and not _torch_importable():
+            # CUDA without PyTorch (it is an optional extra): an mlp-npz MLP runs on the card through CuPy,
+            # so "auto" stays on the GPU instead of failing.  The runner taken is the model's ``backend``.
+            backend = "cupy"
     if backend == "torch":
         return TorchColumnModel(manifest, device=device)
     if backend == "mlx":

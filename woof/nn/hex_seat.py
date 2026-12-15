@@ -643,10 +643,10 @@ def attach(coupling, *, config, mesh, n_cells: int, vertical, dt: float, executi
         settings = read_settings(path)
     refuse_unsupported(execution=execution, moving=moving, physics_map=physics_map)
     session = coupling.session
-    if settings.mode == "substitute":
-        # The model stands in for the radiation slots' engine calls (woof.nn.substitute).
+    if settings.mode == "substitute" or settings.tap_target == "call":
+        # The model stands in for the radiation slots' engine calls, or they are recorded (woof.nn.substitute).
         from woof.nn.substitute import attach_hex, identity as substitute_identity
-        if resumed:
+        if resumed and settings.mode == "substitute":
             check_carried(substitute_identity(settings), carried)
         return attach_hex(coupling, config=config, settings=settings,
                           n_levels=int(coupling.dycore.atmosphere.state.rho.shape[0]))

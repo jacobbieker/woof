@@ -5,6 +5,7 @@ The gates drive the coupled model's own fire grid (``FireState``) with a uniform
 rule says, a diagonal line holds, a fuel treatment stops or slows the fire, a burnout fires the fire side,
 and a plan that has not started leaves every word of the WRF path unchanged.
 """
+import json
 import math
 
 import numpy as np
@@ -245,3 +246,275 @@ def test_restart_refuses_a_different_plan_before_touching_state():
     # Reformatting the plan file does not change its identity.
     assert _plan(kind="road", points=[[0, 0], [0, 1]]).identity() == S.parse_plan(
         {"line": [{"kind": "road", "points": [[0, 0], [0, 1]]}]}, source_sha256="x" * 64).identity()
+
+
+# ---------------------------------------------------------------------------------------- aerial drops
+
+STRIP = [[LINE_X, 0], [LINE_X + 90, 0], [LINE_X + 90, 1800], [LINE_X, 1800]]
+
+
+def _drop(**drop):
+    return S.parse_plan({"drop": [{"polygon": STRIP, "time": 0.0, **drop}]})
+
+
+def test_drop_coverage_from_gallons_over_the_footprint():
+    # 1000 US gal over a 100 m x 20 m line footprint (plus round ends): gpc = gal / (area / 100 ft^2).
+    drop = S.parse_plan({"drop": [{"agent": "retardant", "points": [[0, 0], [100, 0]], "width_m": 20.0,
+                                   "gallons": 1000.0, "time": 0}]}).drops[0]
+    area = 100 * 20 + math.pi * 100
+    assert drop.footprint_m2() == pytest.approx(area)
+    assert drop.coverage() == pytest.approx(1000.0 / (area / 9.290304))
+    square = S.parse_plan({"drop": [{"agent": "water", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]],
+                                     "coverage_gpc": 2.0, "time": 0}]}).drops[0]
+    assert square.footprint_m2() == pytest.approx(100.0) and square.coverage() == 2.0
+    assert (square.lifetime_s, square.interception) == (3600.0, 1.0)
+    # 1 gpc of water is 0.4074 kg/m^2.
+    assert S.KG_M2_PER_GPC == pytest.approx(0.40746, rel=1e-4)
+
+
+def test_required_coverage_follows_the_drop_guide_table():
+    import cupy as cp
+    cats = cp.asarray(np.array([[1, 2, 4, 11, 14, 102, 165]], np.float32))
+    assert cp.asnumpy(S.required_coverage(cats)).tolist() == [[1.0, 3.0, 6.0, 3.0, 0.0, 1.0, 4.0]]
+
+
+@pytest.mark.parametrize("drop, message", [
+    ({"agent": "slurry", "polygon": STRIP, "time": 0, "gallons": 1}, "agent must be"),
+    ({"agent": "water", "time": 0, "gallons": 1}, "either points"),
+    ({"agent": "water", "polygon": STRIP, "points": STRIP, "time": 0, "gallons": 1}, "either points"),
+    ({"agent": "water", "polygon": STRIP, "time": 0}, "either gallons"),
+    ({"agent": "water", "polygon": STRIP, "time": 0, "gallons": 1, "coverage_gpc": 1}, "either gallons"),
+    ({"agent": "water", "points": [[0, 0], [1, 0]], "time": 0, "gallons": 1}, "width_m"),
+    ({"agent": "retardant", "polygon": STRIP, "time": 0, "gallons": 1, "lifetime_s": 60}, "does not wear off"),
+])
+def test_drop_refusals_name_the_problem(drop, message):
+    with pytest.raises(ValueError, match=message):
+        S.parse_plan({"drop": [drop]})
+
+
+@requires_gpu
+def test_full_coverage_retardant_holds_a_grass_head_fire(baseline):
+    # Tall grass needs 3 gpc; 4 gpc is full coverage, a barrier to 1730 kW/m (the head fire is ~346 kW/m).
+    state, lfn, heat = _run(_drop(agent="retardant", coverage_gpc=4.0))
+    burnt = lfn < 0
+    assert burnt[:, (_x() > LINE_X - 60) & (_x() < LINE_X)].any()
+    assert not burnt[:, _x() > LINE_X + 120].any()
+    assert heat < 0.8 * baseline[2]
+
+
+@requires_gpu
+def test_breached_full_retardant_lets_the_fire_through(baseline):
+    # A 100 kW/m hold limit is under the ~346 kW/m head fire: the barrier breaches and spread resumes.
+    state, lfn, _ = _run(_drop(agent="retardant", coverage_gpc=4.0, hold_intensity_kw_m=100.0))
+    assert state.suppression.summary(state.data)["breached_nodes"] > 0
+    assert (lfn < 0)[:, _x() > LINE_X + 300].any()
+
+
+@requires_gpu
+def test_partial_retardant_slows_but_does_not_stop(baseline):
+    # 1.5 of 3 gpc halves the spread rate inside the drop.
+    _, lfn, _ = _run(_drop(agent="retardant", coverage_gpc=1.5))
+    beyond = _x() > LINE_X + 300
+    assert (lfn < 0)[:, beyond].any()
+    assert (lfn < 0)[:, beyond].sum() < (baseline[1] < 0)[:, beyond].sum()
+
+
+@requires_gpu
+def test_water_drop_stops_the_head_while_wet_and_slows_it_as_it_dries(baseline):
+    _, wet, _ = _run(_drop(agent="water", coverage_gpc=2.0))
+    assert not (wet < 0)[:, _x() > LINE_X + 120].any()
+    _, drying, _ = _run(_drop(agent="water", coverage_gpc=1.0, lifetime_s=120.0))
+    beyond = _x() > LINE_X + 300
+    assert (drying < 0)[:, beyond].any()
+    assert (drying < 0)[:, beyond].sum() < (baseline[1] < 0)[:, beyond].sum()
+
+
+@requires_gpu
+def test_drop_after_the_run_changes_nothing(baseline):
+    _, lfn, heat = _run(_drop(agent="water", coverage_gpc=2.0, time=STEPS * DT + 1))
+    assert np.array_equal(lfn.view(np.uint32), baseline[1].view(np.uint32)) and heat == baseline[2]
+
+
+@requires_gpu
+def test_restart_continues_a_drying_drop_exactly():
+    from woof.core.sfire import FireState
+    plan = _drop(agent="water", coverage_gpc=1.0, lifetime_s=600.0)
+    whole, wind = _fire(plan)
+    half, _ = _fire(plan)
+    split = 181                                   # mid refresh interval (5 s steps, 60 s refresh)
+    for _ in range(split):
+        whole.advance(DT, *wind)
+        half.advance(DT, *wind)
+    meta = half.metadata()
+    resumed = FireState.from_restart(half.arrays(), meta)
+    resumed.attach_suppression(plan)
+    resumed.suppression.restore(meta["suppression"])
+    for _ in range(STEPS - split):
+        whole.advance(DT, *wind)
+        resumed.advance(DT, *wind)
+    for name in ("lfn", "tign", "supp_dfmc", "fgrnhfx", "fgrnqfx"):
+        a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
+        assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+# ---------------------------------------------------------------------------------------- line-building resources
+
+FAR_X = 2415.0                        # a second line position the head reaches about 20 min in
+
+
+def _resource(**row):
+    return S.parse_plan({"resource": [dict(row)]})
+
+
+def test_production_rates_follow_the_nwcg_tables():
+    ch = S.production_rate_ch_h
+    assert ch("crew_type1", 1) == 17.0 and ch("crew_type1", 3, method="indirect") == 9.5
+    assert ch("crew_type2", 4) == 7.0 and ch("crew_type1", 12) == 7.0 and ch("crew_type2", 7) == 2.0
+    assert ch("crew_type1", 102) == 17.0 and ch("crew_type1", 165) == 10.5    # Scott & Burgan by family
+    assert ch("engine", 1, persons=3) == 24 and ch("engine", 8, persons=9) == 24
+    # Dozers: middle of the range, by slope class and direction; nothing above 74 %.
+    assert ch("dozer_type1", 3) == 92.5 and ch("dozer_type1", 3, slope_pct=30, uphill=False) == 120.0
+    assert ch("dozer_type3", 4, slope_pct=60) == 0.0 and ch("dozer_type2", 1, slope_pct=80) == 0.0
+    r = _resource(type="dozer_type1", points=[[0, 0], [100, 0]], count=2).resources[0]
+    assert r.rate_m_s(3) == pytest.approx(2 * 92.5 * 20.1168 / 3600)
+    assert (r.width_m, r.line().intensity_threshold(), r.pause_flame_m) == (4.0, 1730.0, 2.4)
+    crew = _resource(type="crew_type2", points=[[0, 0], [1, 0]]).resources[0]
+    assert (crew.width_m, crew.line().intensity_threshold(), crew.pause_flame_m) == (0.6, 346.0, 1.2)
+
+
+def test_path_helpers_walk_the_line_in_metres():
+    pts = ((0.0, 0.0), (100.0, 0.0), (100.0, 50.0))
+    assert S.path_length_m(pts) == 150.0
+    assert S.path_at(pts, 120.0) == ((100.0, 20.0), (0.0, 1.0))
+    assert S.sub_path(pts, 50.0, 130.0) == ((50.0, 0.0), (100.0, 0.0), (100.0, 30.0))
+    assert S.path_at(pts, 1e9)[0] == (100.0, 50.0)
+
+
+@pytest.mark.parametrize("row, message", [
+    ({"type": "airtanker", "points": [[0, 0], [1, 0]]}, "type must be"),
+    ({"type": "engine", "points": [[0, 0], [1, 0]], "persons": 0}, "whole number"),
+    ({"type": "crew_type1", "points": [[0, 0], [1, 0]], "method": "parallel"}, "direct or indirect"),
+    ({"type": "crew_type1", "points": [[0, 0]]}, "at least 2 points"),
+])
+def test_resource_refusals_name_the_problem(row, message):
+    with pytest.raises(ValueError, match=message):
+        S.parse_plan({"resource": [row]})
+
+
+@requires_gpu
+def test_resource_pauses_under_long_flames_and_stops_when_overrun():
+    import cupy as cp
+    state, _ = _fire(_resource(type="crew_type1", points=[[FAR_X, 0], [FAR_X, 1800]]))
+    supp, d = state.suppression, state.data
+    d["flame_length"][...] = cp.float32(2.0)                  # above a crew's 1.2 m
+    for t in (0.0, 60.0, 120.0):
+        supp.activate(state, t)
+    assert supp.resources_state[0]["status"] == "paused" and supp.resources_state[0]["built_m"] == 0.0
+    d["flame_length"][...] = cp.float32(0.0)
+    supp.activate(state, 180.0)
+    st = supp.resources_state[0]
+    assert st["status"] == "building" and st["built_m"] == pytest.approx(17.0 * 20.1168 / 60)
+    d["lfn"][...] = cp.float32(-1.0)                          # the fire burnt over the head
+    supp.activate(state, 240.0)
+    assert supp.resources_state[0]["status"] == "overrun"
+
+
+@requires_gpu
+def test_dozer_stalls_on_a_slope_it_cannot_work_and_arrival_time_is_credited():
+    import cupy as cp
+    state, _ = _fire(_resource(type="dozer_type1", arrive=30.0, points=[[FAR_X, 0], [FAR_X, 1800]]))
+    supp, d = state.suppression, state.data
+    supp.activate(state, 45.0)                                # 15 s after arrival
+    st = supp.resources_state[0]
+    assert st["status"] == "building" and st["built_m"] == pytest.approx(15.0 * 92.5 * 20.1168 / 3600)
+    d["dzdyf"][...] = cp.float32(0.8)                         # an 80 % grade along the path
+    supp.activate(state, 105.0)
+    assert supp.resources_state[0]["status"] == "stalled" and supp.resources_state[0]["end_time"] == 105.0
+    built = supp.resources_state[0]["built_m"]
+    supp.activate(state, 400.0)
+    assert supp.resources_state[0]["built_m"] == built
+
+
+@requires_gpu
+def test_progressive_line_finished_in_time_holds_the_head(baseline):
+    state, lfn, _ = _run(_resource(type="dozer_type1", count=4, points=[[FAR_X, 0], [FAR_X, 1800]]))
+    assert state.suppression.resources_state[0]["status"] == "done"
+    assert (baseline[1] < 0)[:, _x() > FAR_X + 30].any()
+    assert not (lfn < 0)[:, _x() > FAR_X + 30].any()
+
+
+@requires_gpu
+def test_late_progressive_line_contains_the_flank_it_reached():
+    # One dozer arriving at 5 min builds north from y = 0 and is overrun by the head: the fire is held where
+    # the line was built and runs past its open end.
+    state, lfn, _ = _run(_resource(type="dozer_type1", arrive=300.0, points=[[FAR_X, 0], [FAR_X, 1800]]))
+    st = state.suppression.resources_state[0]
+    assert st["status"] == "overrun" and 200.0 < st["built_m"] < 1500.0
+    y = (np.arange(NY) - 3 + 0.5) * DX
+    beyond = (lfn < 0)[:, _x() > FAR_X + 30]
+    assert not beyond[y < st["built_m"] - 60].any()          # fire wraps round the open end by a cell or two
+    assert beyond[y > st["built_m"] + 30].any()
+
+
+@requires_gpu
+def test_resource_arriving_after_the_run_changes_nothing(baseline):
+    _, lfn, heat = _run(_resource(type="dozer_type1", arrive=STEPS * DT + 1, points=[[FAR_X, 0], [FAR_X, 1800]]))
+    assert np.array_equal(lfn.view(np.uint32), baseline[1].view(np.uint32)) and heat == baseline[2]
+
+
+@requires_gpu
+def test_restart_continues_line_building_exactly():
+    from woof.core.sfire import FireState
+    plan = _resource(type="dozer_type1", arrive=300.0, points=[[FAR_X, 0], [FAR_X, 1800]])
+    whole, wind = _fire(plan)
+    half, _ = _fire(plan)
+    split = 181
+    for _ in range(split):
+        whole.advance(DT, *wind)
+        half.advance(DT, *wind)
+    meta = half.metadata()
+    assert meta["suppression"]["resources"][0]["status"] == "building"
+    resumed = FireState.from_restart(half.arrays(), meta)
+    resumed.attach_suppression(plan)
+    resumed.suppression.restore(meta["suppression"])
+    for _ in range(STEPS - split):
+        whole.advance(DT, *wind)
+        resumed.advance(DT, *wind)
+    assert whole.suppression.resources_state == resumed.suppression.resources_state
+    for name in ("lfn", "tign", "supp_barrier", "fgrnhfx"):
+        a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
+        assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+@requires_gpu
+def test_restart_matches_when_the_model_refreshes_its_parameters_on_the_first_step():
+    # The model's own fuel parameters change (new fmc_g) on the first step after the restart, inside the
+    # 60 s overlay interval: both runs must refresh the wetted parameters at that step.
+    import cupy as cp
+    from woof.core.sfire import FireState
+    plan = _drop(agent="water", coverage_gpc=1.0, lifetime_s=600.0)
+    whole, wind = _fire(plan)
+    half, _ = _fire(plan)
+    split = 181
+    for _ in range(split):
+        whole.advance(DT, *wind)
+        half.advance(DT, *wind)
+    meta = half.metadata()
+    resumed = FireState.from_restart(half.arrays(), meta)
+    resumed.attach_suppression(plan)
+    resumed.suppression.restore(meta["suppression"], resumed.data)
+    drier = cp.full(whole.shape, 0.04, cp.float32)
+    whole.advance(DT, *wind, fmc_g=drier)
+    resumed.advance(DT, *wind, fmc_g=drier)
+    for _ in range(STEPS - split - 1):
+        whole.advance(DT, *wind)
+        resumed.advance(DT, *wind)
+    for name in ("lfn", "tign", "supp_fmc_ref", "fgrnhfx"):
+        a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
+        assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+def test_a_retardant_plan_identity_is_strict_json():
+    plan = _drop(agent="retardant", coverage_gpc=4.0)
+    json.dumps(plan.identity(), allow_nan=False)
+    assert plan.identity()["drops"][0]["lifetime_s"] == "inf"
