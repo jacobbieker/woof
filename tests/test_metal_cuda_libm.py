@@ -34,21 +34,38 @@ def test_off_by_default_and_parsed_by_name():
 def test_refused_with_the_native_macos_libm():
     env = {M.VARIABLE: "1", "WOOF_MAC_NATIVE_LIBM": "1"}
     with pytest.raises(M.CudaLibmRefusal, match="WOOF_MAC_NATIVE_LIBM"):
-        M.active(env)
+        M.active(env, "darwin")
     with pytest.raises(M.CudaLibmRefusal):
-        M.receipt(env)
+        M.receipt(env, "darwin")
+
+
+def test_inert_off_macos():
+    """Neither opt-in acts on a CUDA (Linux) host, so both set there is no refusal, and no receipt claims it."""
+    for env in ({M.VARIABLE: "1"}, {M.VARIABLE: "1", "WOOF_MAC_NATIVE_LIBM": "1"}):
+        assert not M.active(env, "linux")
+        assert M.receipt(env, "linux") is None
+        assert not M.applies(AD_UNIT, (), env, "linux")
 
 
 def test_applies_to_woof_ad_units_only():
     env = {M.VARIABLE: "1"}
-    assert M.applies(AD_UNIT, env)
-    assert M.applies(AD_UNIT.replace("ad_dual_rev", "ad_gpuwm_compat"), env)
-    assert not M.applies('extern "C" __global__ void k(double* a) { a[0] = exp(a[0]); }', env)
-    assert not M.applies(AD_UNIT, {})
+    plain = 'extern "C" __global__ void k(double* a) { a[0] = exp(a[0]); }'
+    assert M.applies(AD_UNIT, (), env, "darwin")
+    assert M.applies(AD_UNIT.replace("ad_dual_rev", "ad_gpuwm_compat"), (), env, "darwin")
+    # a derivative module with its own maths (Noah's surface diagnostics, the held-top YSU adjoint)
+    assert M.applies(plain, ("-std=c++17", M.AD_OPTION), env, "darwin")
+    assert not M.applies(plain, ("-std=c++17",), env, "darwin")
+    assert not M.applies(AD_UNIT, (), {}, "darwin")
+
+
+def test_the_held_ysu_and_noah_diagnostics_units_are_covered():
+    from woof.ad.regional.families.pbl_sfclay_noah import handlers as H
+    assert M.is_ad_unit(H._SFCDIAGS_AD_SRC, ("-std=c++17", "--fmad=false", M.AD_OPTION))
+    assert M.AD_OPTION in (Path(H.__file__).read_text(encoding="utf-8"))
 
 
 def test_the_receipt_names_the_transcription():
-    block = M.receipt({M.VARIABLE: "1"})
+    block = M.receipt({M.VARIABLE: "1"}, "darwin")
     assert block["variable"] == M.VARIABLE and block["functions"] == list(M.FUNCTIONS)
     assert block["sha256"] and Path(block["source"]) == TOOLS / "cuda_libm64.cuh"
 
@@ -74,7 +91,10 @@ def test_the_loader_keeps_soft_binary64_for_such_a_unit(monkeypatch):
     from woof.backend.metal import loader
     monkeypatch.setenv("WOOF_METAL_F64", "df64")
     monkeypatch.setenv(M.VARIABLE, "1")
+    monkeypatch.delenv("WOOF_MAC_NATIVE_LIBM", raising=False)
+    monkeypatch.setattr(M.sys, "platform", "darwin")
     assert loader.f64_mode("u", AD_UNIT, ()) == "soft"
+    assert loader.f64_mode("u", "__global__ void k(double* a) {}", (M.AD_OPTION,)) == "soft"
 
 
 def test_the_header_is_the_generator_output():
@@ -86,9 +106,17 @@ def test_the_transcription_is_not_package_data():
     assert (TOOLS / "cuda_libm64.cuh").is_file()
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     setuptools = config["tool"]["setuptools"]
-    assert not any(name.startswith("tools.") for name in setuptools["packages"]["find"]["include"])
-    assert not any("cuda_libm64" in pattern
-                   for patterns in setuptools["package-data"].values() for pattern in patterns)
+    # tools/cuda_libm64 is no Python package, and no find pattern reaches below tools
+    assert not (TOOLS / "__init__.py").exists()
+    assert not any(name.startswith("tools.") or name.startswith("tools*")
+                   for name in setuptools["packages"]["find"]["include"])
+    # no package-data glob of the tools package (or of every package) matches a file in it
+    shipped = []
+    for package, patterns in setuptools["package-data"].items():
+        if package in ("tools", "*", ""):
+            for pattern in patterns:
+                shipped += [path for path in (ROOT / "tools").glob(pattern) if TOOLS in path.parents or path == TOOLS]
+    assert not shipped, shipped
 
 
 @pytest.mark.skipif(importlib.util.find_spec("mlx") is None, reason="needs mlx (Apple silicon)")

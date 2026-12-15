@@ -6676,8 +6676,6 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     text = preprocess(source, defines, include_dirs)
     if compose(source, text, f64, native, extra) is not source:
         text = preprocess(compose(source, text, f64, native, extra), defines, include_dirs)
-    elif cuda_libm:
-        raise TranslationError(f"{unit}: WOOF_METAL_CUDA_LIBM=1, but the unit calls no binary64 libm")
     # the native translation's text opens with NATIVE_MARK: its own cache key, and its prelude
     text = NATIVE_MARK + native_routes(text, f64) if native else gfk_fast(text, gfk)
     name_expressions = tuple(str(e) for e in name_expressions)

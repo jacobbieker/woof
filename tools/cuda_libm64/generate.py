@@ -55,6 +55,7 @@ class Body:
         self.call_args: list[str] = []
         self.instructions = self._instructions(lines)
         self.skip = self._address_closure() if kernel else set()
+        self.param_of = self._param_bases() if kernel else {}
 
     @staticmethod
     def _instructions(lines):
@@ -73,6 +74,24 @@ class Body:
         if pending.strip():
             raise ValueError(f"unterminated instruction: {pending}")
         return out
+
+    def _param_bases(self) -> dict[str, int]:
+        """Which kernel parameter each address register points into (ld.param.u64, then cvta and add.s64
+        offsets): a load reads the argument its address comes from, whatever order NVRTC schedules it in."""
+        base: dict[str, int] = {}
+        for ins in self.instructions:
+            m = re.match(r"^ld\.param\.u64\s+(%\w+),\s*\[\w+_param_(\d+)\]$", ins)
+            if m:
+                base[m.group(1)] = int(m.group(2))
+                continue
+            m = re.match(r"^(?:cvta\.to\.global\.u64|mov\.u64|add\.s64)\s+(%\w+),\s*(.*)$", ins)
+            if m:
+                found = {base[s.strip()] for s in m.group(2).split(",") if s.strip() in base}
+                if len(found) > 1:
+                    raise ValueError(f"{self.name}: {m.group(1)} mixes two parameters' addresses")
+                if found:
+                    base[m.group(1)] = found.pop()
+        return base
 
     def _address_closure(self) -> set[int]:
         """Indices of the kernel's addressing instructions (thread index, pointers): dropped."""
@@ -181,8 +200,14 @@ class Body:
             self.emit("return __ret;")
             return
         if op == "ld.global.f64":
-            self.emit(f"{self.reg(d)} = a{len(self.args)};")
-            self.args.append(d)
+            addr = re.fullmatch(r"\[(%\w+)\]", ops[1])
+            k = self.param_of.get(addr.group(1)) if addr else None
+            if k is None or k >= self.nargs:
+                raise ValueError(f"{self.name}: load {ins!r} is not from one of the first {self.nargs} parameters")
+            if k in self.args:
+                raise ValueError(f"{self.name}: parameter {k} loaded twice")
+            self.emit(f"{self.reg(d)} = a{k};")
+            self.args.append(k)
             return
         if op == "st.global.f64":
             self.emit(f"__ret = {V(ops[1])};")
@@ -193,6 +218,8 @@ class Body:
                 self.emit(f"{self.reg(d)} = __call;")
             else:
                 k = int(re.search(r"_param_(\d+)\]", src).group(1))
+                if k >= self.nargs:
+                    raise ValueError(f"{self.name}: reads parameter {k} of {self.nargs}")
                 self.emit(f"{self.reg(d)} = a{k};")
             return
         if op == "st.param.f64":
@@ -352,14 +379,15 @@ class Body:
 
 
 def functions(ptx: str):
-    """(kind, name, body lines) per .entry / .func definition."""
+    """(kind, name, body lines, number of .b64 parameters) per .entry / .func definition."""
     out = []
     for m in re.finditer(r"^\.(visible \.entry|func)\s+(?:\([^)]*\)\s*)?(\w+)\s*\(([^)]*)\)\s*\{", ptx, re.M):
         start, depth, j = m.end(), 1, m.end()
         while depth:
             depth += {"{": 1, "}": -1}.get(ptx[j], 0)
             j += 1
-        out.append(("entry" if "entry" in m.group(1) else "func", m.group(2), ptx[start:j - 1].splitlines()))
+        out.append(("entry" if "entry" in m.group(1) else "func", m.group(2), ptx[start:j - 1].splitlines(),
+                    len(re.findall(r"\.param\s+\.b64\s+\w+", m.group(3)))))
     return out
 
 
@@ -493,13 +521,13 @@ def generate() -> str:
     for name, nargs in FUNCTIONS.items():
         ptx = (HERE / "ptx" / f"{name}.ptx").read_text(encoding="utf-8")
         fns = functions(ptx)
-        for kind, fname, lines in sorted(fns, key=lambda f: f[0] != "func"):
+        for kind, fname, lines, arity in sorted(fns, key=lambda f: f[0] != "func"):
             if kind == "func":
-                body = Body(fname, lines, kernel=False, nargs=2).convert()
+                body = Body(fname, lines, kernel=False, nargs=arity).convert()
                 parts.append(body.c("woof_cl_" + fname.strip("_")))
             else:
                 body = Body(fname, lines, kernel=True, nargs=nargs).convert()
-                if len(body.args) != nargs:
+                if sorted(body.args) != list(range(nargs)):
                     raise SystemExit(f"{name}: {len(body.args)} loads, expected {nargs}")
                 parts.append(body.c(f"woof_cuda_{name}"))
     parts.append("#endif  // WOOF_CUDA_LIBM64\n")

@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 from pathlib import Path
 
 VARIABLE = "WOOF_METAL_CUDA_LIBM"
@@ -31,6 +32,9 @@ FUNCTIONS = ("exp", "log", "pow", "tanh", "expm1", "atan", "log10")
 LABEL = "CUDA-word binary64 libm (NVIDIA-derived opt-in; RTX A6000 reciprocal seeds)"
 #: a unit built on woof.ad's derivative header (its own text includes it)
 _AD_UNIT = re.compile(r'#\s*include\s*"ad_(?:gpuwm_compat|dual_rev)\.cuh"')
+#: the option every woof.ad derivative module compiles with (woof.numerics), header or not: the Noah
+#: surface-diagnostics and held-top YSU adjoints carry their own maths and include neither header
+AD_OPTION = "-DGPUWM_AD_NO_CONTRACTION=1"
 
 
 class CudaLibmRefusal(ValueError):
@@ -47,26 +51,33 @@ def requested(environ=None) -> bool:
     raise ValueError(f"{VARIABLE}={value!r}; expected 1 (opt in) or unset")
 
 
-def check(environ=None) -> None:
-    """Refuse the opt-in together with ``WOOF_MAC_NATIVE_LIBM=1`` (CUDA's words vs the platform's maths)."""
-    if not requested(environ):
+def check(environ=None, platform: str | None = None) -> None:
+    """Refuse the opt-in together with ``WOOF_MAC_NATIVE_LIBM=1`` (CUDA's words vs the platform's maths)
+    where both would act: on macOS."""
+    if (platform or sys.platform) != "darwin" or not requested(environ):
         return
     from woof.core import mac_native_libm
-    if mac_native_libm.requested(environ):
+    if mac_native_libm.active(environ, platform):
         raise CudaLibmRefusal(
             f"{VARIABLE}=1 and {mac_native_libm.VARIABLE}=1 are both set: one asks for CUDA's binary64 words, "
             "the other for the native macOS maths. Unset one of them.")
 
 
-def active(environ=None) -> bool:
-    """True when the opt-in is requested (and not refused)."""
-    check(environ)
-    return requested(environ)
+def active(environ=None, platform: str | None = None) -> bool:
+    """True when the opt-in is requested on macOS (the Metal backend's host; elsewhere it changes nothing),
+    and not refused."""
+    check(environ, platform)
+    return (platform or sys.platform) == "darwin" and requested(environ)
 
 
-def applies(source: str, environ=None) -> bool:
-    """True when the opt-in is active and ``source`` is a woof.ad derivative unit."""
-    return active(environ) and bool(_AD_UNIT.search(source))
+def is_ad_unit(source: str, options=()) -> bool:
+    """A woof.ad derivative unit: compiled with :data:`AD_OPTION`, or built on woof.ad's derivative header."""
+    return AD_OPTION in tuple(options or ()) or bool(_AD_UNIT.search(source))
+
+
+def applies(source: str, options=(), environ=None, platform: str | None = None) -> bool:
+    """True when the opt-in is active and ``source`` (compiled with ``options``) is a woof.ad derivative unit."""
+    return active(environ, platform) and is_ad_unit(source, options)
 
 
 def source_path(environ=None) -> Path:
@@ -85,9 +96,14 @@ def source_text(environ=None) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def receipt(environ=None) -> dict | None:
+def digest(environ=None) -> str:
+    """sha256 of the transcription's text (refused by name when this install has none)."""
+    return hashlib.sha256(source_text(environ).encode("utf-8")).hexdigest()
+
+
+def receipt(environ=None, platform: str | None = None) -> dict | None:
     """The block a receipt carries when the opt-in is on, else None (receipts unchanged)."""
-    if not active(environ):
+    if not active(environ, platform):
         return None
     path = source_path(environ)
     digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None

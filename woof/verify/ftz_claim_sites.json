@@ -30291,7 +30291,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 265,
+      "line": 292,
       "kind": "prose",
       "anchor": "if op == \"ex2.approx.ftz.f32\":",
       "anchor_sha256": "75c3a8720e95b00a015d8350f12842c24df5cde7a74c9c413f60276fdc08c91e",
@@ -30302,7 +30302,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 268,
+      "line": 295,
       "kind": "prose",
       "anchor": "if op == \"rcp.approx.ftz.f64\":",
       "anchor_sha256": "ce7d03d1a1914b5c4382458b1c018ad43c40fbd759c7297c091da50efa20937f",
@@ -30313,7 +30313,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 367,
+      "line": 395,
       "kind": "prose",
       "anchor": "\"\"\"The measured reciprocal-seed steps: bit m of the table is 1 where rcp.approx.ftz.f64 of 1 + m 2^-20",
       "anchor_sha256": "81837d7f062f95e5f399e4781749cb3aa1d61f9f8b740f25645f0db8a59fe2fe",
@@ -30324,7 +30324,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 438,
+      "line": 466,
       "kind": "prose",
       "anchor": "// ex2.approx.ftz.f32 on the integral operands it has here (exact there): 2^k, flushed below 2^-126",
       "anchor_sha256": "e8e362a3abc2b39e5d2fba668f64d1437ef08340900007b00c3f256b372289fe",
@@ -30335,7 +30335,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 448,
+      "line": 476,
       "kind": "prose",
       "anchor": "// rcp.approx.ftz.f64 as an RTX A6000 (sm_86) computes it: the reciprocal of the operand's top 32 bits,",
       "anchor_sha256": "6bbd7816cfc71029ebc207aa7c17b969c828e0739b047798b4f67d05c0f31f43",
@@ -30346,7 +30346,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 450,
+      "line": 478,
       "kind": "prose",
       "anchor": "// measured step (woof_cl_rcp64h_step, one bit per m), scaled by the exponent; subnormal operands and",
       "anchor_sha256": "f6ff2dd23effbf142e08815aa3cdf0f88f2ffe90f29d6e89ed7bc8981b90ce7c",
@@ -30357,7 +30357,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 451,
+      "line": 479,
       "kind": "prose",
       "anchor": "// results flush to zero (FTZ).",
       "anchor_sha256": "ee0a6e3af340673cbdcc082c2bf704a1a20ccb2e4e70466414e23024b60c5f58",
@@ -30368,7 +30368,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 459,
+      "line": 487,
       "kind": "prose",
       "anchor": "if (e == 0u) return woof_cl_pack(0u, sign | 0x7FF00000u);                           // FTZ: 1/0 = inf",
       "anchor_sha256": "f528c781187419b9c848321ef80466ca88a8695ead87926f314bb8d047650da5",
@@ -30379,7 +30379,7 @@
     },
     {
       "file": "tools/cuda_libm64/generate.py",
-      "line": 465,
+      "line": 493,
       "kind": "prose",
       "anchor": "if (re <= 0) return woof_cl_pack(0u, sign);                                         // FTZ",
       "anchor_sha256": "4dffb434ae513afadba60fb011cb4630d5c0637ea8cf0cffe209b7d389b4ceda",
@@ -67999,7 +67999,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 679,
+      "line": 680,
       "kind": "prose",
       "anchor": "return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,",
       "anchor_sha256": "a9cd8b81457e88f1c6f4cc17be294d98c23e8c353b27c62c6a056d12a62d743a",
@@ -68010,7 +68010,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 711,
+      "line": 713,
       "kind": "prose",
       "anchor": "return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),",
       "anchor_sha256": "be616a59847e24c3f95e1e8bd0695d4cf19355a771f3fca561893f875c93bc54",
@@ -68670,7 +68670,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6684,
+      "line": 6682,
       "kind": "prose",
       "anchor": "cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64,",
       "anchor_sha256": "8cd1d5ce478aa623fdf2b5b6e37f9af9fda5b694e8f203cd3913a662caeaa24b",
@@ -68681,7 +68681,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6689,
+      "line": 6687,
       "kind": "prose",
       "anchor": "retain_subnormals=retain_subnormals, defines=defines, f64=f64,",
       "anchor_sha256": "e37c4fd85db4c9ec5074f99b1c5d8e888c66bf7b7867a0f1519437380adbba27",
@@ -68692,7 +68692,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6696,
+      "line": 6694,
       "kind": "prose",
       "anchor": "retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:",
       "anchor_sha256": "0f29f53f6a467f30bd10e27dfe1857e2917f9bab998eded505342e03e3a90fb9",
@@ -68703,7 +68703,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6699,
+      "line": 6697,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -68714,7 +68714,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6707,
+      "line": 6705,
       "kind": "prose",
       "anchor": "have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))",
       "anchor_sha256": "06f68b441d91a956d8a815a5912efde10e53cbe92cff17fe50370da1975ef8fd",
@@ -68725,7 +68725,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6711,
+      "line": 6709,
       "kind": "prose",
       "anchor": "result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "22ac765d2130695c1bc0cd1ff567ecfa927cca0ef9a3e1254530b4453c41e017",
@@ -68736,7 +68736,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6714,
+      "line": 6712,
       "kind": "prose",
       "anchor": "head = prelude(contract=contract, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "566041581e5e4c4195e6135af94ee2cc6ef9e015dfb9b1e095ecc0a1b50e1ac9",

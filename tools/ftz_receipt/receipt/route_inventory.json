@@ -2924,7 +2924,7 @@
     },
     {
       "file": "tests/test_metal_cuda_libm.py",
-      "line": 111,
+      "line": 139,
       "column": 8,
       "surface": "tests",
       "constructor": "cp.RawModule",

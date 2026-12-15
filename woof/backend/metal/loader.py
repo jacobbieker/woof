@@ -645,7 +645,7 @@ def f64_mode(name: str, source: str, options) -> str:
     """
     from woof import numerics
     from woof.core import mac_native_libm, metal_cuda_libm
-    if metal_cuda_libm.applies(source):
+    if metal_cuda_libm.applies(source, options):
         return "soft"           # the opt-in CUDA-word libm: IEEE binary64 for the transcription
     if mac_native_libm.active() and "-DGPUWM_PREPARATION_IDENTITY=1" not in tuple(options or ()):
         return "df64"           # the opt-in native macOS maths: df64 in every numerics mode
@@ -665,7 +665,8 @@ def f64_mode(name: str, source: str, options) -> str:
 
 def _translated(source: str, unit: str, contract: bool, retain: bool, defines=(),
                 include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
-                native: bool = False, cuda_libm: bool = False) -> TranslatedUnit:
+                native: bool = False, cuda_libm: str = "") -> TranslatedUnit:
+    # ``cuda_libm``: the opt-in transcription's sha256 when it applies (so the key changes with its text), else ""
     from woof.backend.translate import inline_overrides
     return _translated_keyed(source, unit, contract, retain, defines, include_dirs, f64, gfk,
                              name_expressions, native, inline_overrides(), cuda_libm)
@@ -674,11 +675,11 @@ def _translated(source: str, unit: str, contract: bool, retain: bool, defines=()
 @lru_cache(maxsize=None)
 def _translated_keyed(source: str, unit: str, contract: bool, retain: bool, defines=(),
                       include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
-                      native: bool = False, inline=(), cuda_libm: bool = False) -> TranslatedUnit:
+                      native: bool = False, inline=(), cuda_libm: str = "") -> TranslatedUnit:
     # ``inline``: the inline-policy overrides in effect (translate reads them itself); here, the cache key
     return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,
                      include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions,
-                     native=native, cuda_libm=cuda_libm)
+                     native=native, cuda_libm=bool(cuda_libm))
 
 
 def native_libm(f64: str) -> bool:
@@ -707,7 +708,8 @@ def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -
         # read here, so they are part of the cache key
         from woof.core import metal_cuda_libm
         f64 = f64_mode(name, source, options)
-        cuda_libm = metal_cuda_libm.applies(source)     # (refused with WOOF_MAC_NATIVE_LIBM=1)
+        # (refused with WOOF_MAC_NATIVE_LIBM=1); the transcription's digest keys the translation
+        cuda_libm = metal_cuda_libm.digest() if metal_cuda_libm.applies(source, options) else ""
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
                            option_defines(effective), option_include_dirs(effective), f64,
                            gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())),
