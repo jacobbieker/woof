@@ -94,9 +94,11 @@ def test_fixture_covers_the_branches():
 
 
 def test_the_default_path_does_not_call_the_diagnostics():
+    # x1_budgets: the opt-in --ocean-mode mpas-ocean books (hex_atmosphere imports it only when the mode
+    # runs; tests/test_hex_mpas_ocean_coupled.py checks no default-path import loads it)
     users = [p for p in (ROOT / "woof").rglob("*.py")
              if "seq_diag_e3sm" in p.read_text(encoding="utf-8")
-             and p.name not in ("seq_diag_e3sm.py", "e3sm_seq_diag_oracle.py")]
+             and p.name not in ("seq_diag_e3sm.py", "e3sm_seq_diag_oracle.py", "x1_budgets.py")]
     assert users == []
 
 
