@@ -233,3 +233,15 @@ def test_build_prepbufr_door(tmp_path):
                          "--out-dir", str(tmp_path), "--kinds", "gpsro", "--sources", "gdex"]) == 0
     args, kw = b.call_args
     assert args[1] == (-160.0, -140.0, 20.0, 40.0) and kw["kinds"] == ("gpsro",) and kw["sources"] == ("gdex",)
+
+
+def test_a_named_source_never_falls_back_to_another_sources_file(tmp_path):
+    from woof_rda.engines.fourdvar import runner as R
+
+    np.savez(tmp_path / "raob_wis2_20261210T1200Z.npz", lat=np.zeros(1))
+    assert R._source_path(tmp_path, "raob", {}) is None                        # upstream's glob
+    o_cfg = {"sources": {"upper": ["prepbufr"]}}
+    p = R._source_path(tmp_path, "raob", o_cfg)
+    assert p is not None and not p.is_file()                                   # no prepbufr file: nothing read
+    np.savez(tmp_path / "raob_prepbufr_20261210T1200Z.npz", lat=np.zeros(1))
+    assert R._source_path(tmp_path, "raob", o_cfg).name == "raob_prepbufr_20261210T1200Z.npz"

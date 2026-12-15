@@ -1226,9 +1226,18 @@ def _load_wis2_upper_air(
         include_raob=inc_raob, include_acars=inc_acars, include_vad=False,
         w_raob=float(o_cfg.get("w_raob", 1.0)), w_acars=float(o_cfg.get("w_acars", 1.0)),
         qc=rda_locator.qc_limits(o_cfg),
-        raob_path=rda_sources.pick(Path(aux_obs_root), "raob", o_cfg) if rda_sources.sources(o_cfg) else None,
-        acars_path=rda_sources.pick(Path(aux_obs_root), "acars", o_cfg) if rda_sources.sources(o_cfg) else None,
+        raob_path=_source_path(aux_obs_root, "raob", o_cfg),
+        acars_path=_source_path(aux_obs_root, "acars", o_cfg),
     )
+
+
+def _source_path(aux_obs_root: Any, stem: str, o_cfg: Mapping[str, Any]) -> Optional[Path]:
+    """With ``observations.sources``: the named source's file, or a path that is no file when none of the named
+    sources wrote one (so the loader never falls back to another source's file); without it None (upstream's glob)."""
+    if not rda_sources.sources(o_cfg):
+        return None
+    hit = rda_sources.pick(Path(aux_obs_root), stem, o_cfg)
+    return hit if hit is not None else Path(aux_obs_root) / f"{stem}_no_named_source.npz"
 
 
 def _load_gnss_ro(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,

@@ -147,7 +147,9 @@ def eval_gnss_ro_and_cotangent(model: Any, state_pad: Mapping[str, cp.ndarray], 
     temp = (thm / denom_q) * exner
 
     wet = ro.wet_cnz.T  # (nz, nC)
-    n_grid, part = gpsro_refractivity_fwd(p, temp, qv, wet_weight=wet)
+    # the operator's vapour pressure takes specific humidity; the engine's qv is a mixing ratio
+    one_w = np.float32(1.0) + qv
+    n_grid, part = gpsro_refractivity_fwd(p, temp, qv / one_w, wet_weight=wet)
     n_grid = cp.maximum(np.float32(1e-3), n_grid)
     ln_cnz = cp.ascontiguousarray(cp.log(n_grid).T)
     n_mod = cp.exp(ro.interp.fwd(ln_cnz))
@@ -157,7 +159,7 @@ def eval_gnss_ro_and_cotangent(model: Any, state_pad: Mapping[str, cp.ndarray], 
     a_n = a_ln.T / n_grid  # (nz, nC)
     a_p = a_n * part["dN_dp"]
     a_t = a_n * part["dN_dT"]
-    a_q = a_n * part["dN_dqv"]
+    a_q = a_n * part["dN_dqv"] / (one_w * one_w)  # dq/dw = 1 / (1 + w)^2
     rt_s = cp.maximum(np.float32(1e-3), rt)
     rh_s = cp.maximum(np.float32(1e-5), rho_zz)
     # p = P0 (Rd zz rho_theta / P0)^gamma: dp/d(rho_theta) = gamma p / rho_theta; T as the engine's T cotangent
