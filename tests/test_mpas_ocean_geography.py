@@ -452,7 +452,10 @@ def test_real_geometry_qu240_cull_passages_and_lake_at_rest(tmp_path):
     d = np.where(np.isfinite(depth[old]) & (depth[old] > 15.0), depth[old], 15.0)
     smooth, srep = geo.smooth_rx0(d, culled.fields, np.ones(old.size, bool), protect=protect)
     assert srep["rx0_after"] <= 0.2 * (1 + 1e-12) and np.all(smooth[protect] == d[protect])
-    assert srep["conflict_edges"] < 0.05 * protect.sum() + 10
+    ce = np.asarray(culled.fields["cellsOnEdge"]) - 1
+    ce = ce[np.all((ce >= 0) & (ce < old.size), axis=1)]
+    free = ~(protect[ce[:, 0]] | protect[ce[:, 1]])
+    assert np.max(geo.rx0(smooth[ce[free, 0]], smooth[ce[free, 1]])) <= 0.2 * (1 + 1e-12)
     quality = geo.mesh_quality(culled.fields, passage_cells=np.flatnonzero(protect))
     assert quality.values["min_triangle_quality"] > 0.6 and quality.values["max_orthogonality"] < 1e-6
     cfl = geo.cfl_report(culled.fields, smooth)

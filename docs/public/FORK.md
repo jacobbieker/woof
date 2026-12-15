@@ -2097,7 +2097,8 @@ friends). So far:
   hash for the mesh manifest. Passage cells take the sill depth (the
   deepest bathymetry along the transect in the cell), not the cell mean;
   rx0 smoothing raises the deep side of a steep edge so sills keep their
-  depth. Ocean mesh-quality gates (`woof hex ocean quality`) and a CFL
+  depth, and never deepens a passage cell (two passages too close for rx0
+  between them are reported, not forced). Ocean mesh-quality gates (`woof hex ocean quality`) and a CFL
   report with suggested `config_dt`/`config_btr_dt` and a split-implicit
   recommendation (`woof hex ocean cfl`). The global init takes the
   resulting depths (`bottom_depth_observed`; default unchanged). Gate: on
