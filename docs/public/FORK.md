@@ -203,7 +203,21 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   (`--satellite` picks one; each family's satellite follows the date). An
   imager with no scan in the window gives way to the next, and when none
   has one the builder refuses, naming each imager and why. The term reads
-  this file when there is no FCI file. Their conventional observations come from the WIS2 archive
+  this file when there is no FCI file. For lightning outside MTG's disk
+  `woof rda build-glm --area ...` writes GLM's flash extent density
+  (`goes<N>_glm_fed_<t0>.npz`, the GLM term's file) from GOES-East or
+  GOES-West GLM L2 LCFA flashes in `bkr/geo` (`goes<N>_l2_points`,
+  groups `glm_lcfa*`; an exception for GLM only, since `virtualized/` has
+  no GLM product: every other GOES product comes only from
+  `bkr/geo/virtualized/`; good-quality flashes, each lighting a disc of its
+  `flash_area`), the GLM nearest nadir first (limit: GLM's 8 degree
+  field of view, 66.9 degrees of zenith). The term reads it when there is
+  no MTG LI file; upstream's CONUS recipes read it directly. Areas no
+  GLM sees are refused by name: MTG LI where it sees, none over the poles,
+  and none over east Asia and the west Pacific, where FY-4's LMI has no
+  store (`woof rda coverage` lists it). Ground networks (ECCC, FMI,
+  SMHI, DMI stores in `bkr/obs`) are not read yet.
+  Their conventional observations come from the WIS2 archive
   (`woof rda build-wis2`, `bkr/obs/wis2.icechunk` through
   `woof.obs.wis2`'s QC): SYNOP, METAR, ship, buoy and scatterometer winds
   as surface stations, TEMP, PILOT and profiler levels as soundings, and

@@ -20,6 +20,7 @@ from . import regions
 from .backgrounds import FORK_BACKGROUNDS
 from .configs import FORK_RECIPES
 from .errors import RefusedInputError
+from .obs.glm import GLM_MAX_ZENITH_DEG
 
 #: Geostationary radius (km) and the earth radius of the zenith angle (km).
 GEO_RADIUS_KM = 42164.0
@@ -28,6 +29,7 @@ EARTH_RADIUS_KM = 6378.137
 #: Geostationary sensors with a store in ``bkr/geo`` (or none), their sub-satellite longitude and how the 4dvar
 #: engine takes them on this tree.  ``builder`` None: the engine has no term or builder for it yet.
 GEO_WV_BUILDER = "woof rda build-geo-wv (+ build-mtg fit-wv)"
+GLM_BUILDER = "woof rda build-glm"
 GEO_SENSORS = (
     {"sensor": "MTG FCI water vapour", "kind": "wv", "sub_lon": 0.0, "store": "bkr/geo mtg_*",
      "builder": "woof rda build-mtg fci-wv or build-geo-wv (+ build-mtg fit-wv)"},
@@ -37,10 +39,12 @@ GEO_SENSORS = (
      "builder": GEO_WV_BUILDER},
     {"sensor": "GOES-West ABI water vapour", "kind": "wv", "sub_lon": -137.2,
      "store": "bkr/geo virtualized/goes1x_radf", "builder": GEO_WV_BUILDER},
-    {"sensor": "GOES-East GLM lightning", "kind": "lightning", "sub_lon": -75.2, "store": "bkr/obs goes_glm_grid_east",
-     "builder": None},
+    {"sensor": "GOES-East GLM lightning", "kind": "lightning", "sub_lon": -75.2,
+     "store": "bkr/geo goes16/19_l2_points glm_lcfa", "builder": GLM_BUILDER, "max_zenith_deg": GLM_MAX_ZENITH_DEG},
     {"sensor": "GOES-West GLM lightning", "kind": "lightning", "sub_lon": -137.2,
-     "store": "bkr/obs goes_glm_grid_west", "builder": None},
+     "store": "bkr/geo goes17/18_l2_points glm_lcfa", "builder": GLM_BUILDER, "max_zenith_deg": GLM_MAX_ZENITH_DEG},
+    # FY-4A/B LMI (east Asia, west Pacific): no store in bkr, so no lightning term there; refused by name
+    {"sensor": "FY-4 LMI lightning", "kind": "lightning", "sub_lon": 105.0, "store": None, "builder": None},
     {"sensor": "Meteosat SEVIRI water vapour", "kind": "wv", "sub_lon": 0.0,
      "store": "bkr/geo msg_3000m, odegree_3000m",
      "builder": GEO_WV_BUILDER},
@@ -120,9 +124,11 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
     pts = _probe_points(area)
     for row in GEO_SENSORS:
         zen = [satellite_zenith_deg(lat, lon, row["sub_lon"]) for lat, lon in pts]
-        seen = sum(1 for z in zen if z <= limb)
+        seen = sum(1 for z in zen if z <= row.get("max_zenith_deg", limb))
         if seen == 0:
             status = "not seen"
+        elif row["store"] is None:
+            status = "seen; no store in bkr (refused by name)"
         elif row["builder"] is None:
             status = "seen; no engine term or builder on this tree"
         else:
@@ -132,7 +138,7 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
                         "status": status, "store": row["store"], "builder": row["builder"]})
     out["satellite"] = sensors
     for kind in ("wv", "lightning"):
-        if not any(r["kind"] == kind and r["status"] != "not seen" for r in sensors):
+        if not any(r["kind"] == kind and r["status"] != "not seen" and r["store"] for r in sensors):
             out.setdefault("missing", []).append(
                 f"no geostationary {'water-vapour imager' if kind == 'wv' else 'lightning sensor'} sees this area")
     out["in_situ"] = {
