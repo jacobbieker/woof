@@ -106,6 +106,11 @@ _PLUMBING_OR_BLOCKED = {
     # (see "foreign-runtime"); woof's side reads their output on the bridge.
     "woof/earth2_diagnose_runner.py": "foreign-runtime",
     "woof/earth2_diagnostic_runner.py": "foreign-runtime",
+    # The Earth-2 generation runner (foreign-runtime).  Earth2Studio 1.x's
+    # NetCDF4Backend changed the time encoding every earth2 profile reads, so
+    # the runner writes the 0.19 layout itself with netCDF4 instead of through
+    # that backend (E2DA-0, 2026-12-13).
+    "woof/earth2_runner.py": "foreign-runtime",
     # Fields are read and written in Rust (open_parent_history, the classic
     # writer); netCDF4 reads only the global and per-variable attributes
     # with their stored types, for the cropped frame to carry them as the
@@ -342,8 +347,8 @@ def test_the_sweep_actually_converted_something():
     That 29 counted a tree without the folded-in hex model, whose MPAS I/O
     is an open finding by prefix (73 importers at 1.1.6), and the tree
     outside it has since grown declared importers too (21 at upstream
-    1.1.0, 72 now with the 35 found by the CPU triage of 2026-12 each
-    classified above; the hex tree 138: the 136 of the 2026-12 pin plus the two MPAS-Ocean
+    1.1.0, 72 with the 35 found by the CPU triage of 2026-12 each
+    classified above, 73 now with the Earth-2 runner's own writer (E2DA-0); the hex tree 138: the 136 of the 2026-12 pin plus the two MPAS-Ocean
         modules mpas_ocean/run_v842.py (#1231) and mpas_ocean/stream_io_v842.py
         (#1231, extended in #1245), declared by the woof/hex/ open-finding prefix), so the count is held at today's population, every one
     declared: it may fall, and a new importer has to raise it here with its
@@ -360,8 +365,8 @@ def test_the_sweep_actually_converted_something():
         f"{declared} are declared exempt")
     hex_tree = sum(1 for name in importers
                    if any(name.startswith(prefix) for prefix in _OPEN_FINDING_PREFIXES))
-    assert hex_tree <= 138 and len(importers) - hex_tree <= 72, (
-        f"{len(importers) - hex_tree} importers outside the hex tree (72 when "
+    assert hex_tree <= 138 and len(importers) - hex_tree <= 73, (
+        f"{len(importers) - hex_tree} importers outside the hex tree (73 when "
         f"this was pinned) and {hex_tree} in it (138): the population climbed")
 
 
