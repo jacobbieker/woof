@@ -5,6 +5,7 @@ The gates drive the coupled model's own fire grid (``FireState``) with a uniform
 rule says, a diagonal line holds, a fuel treatment stops or slows the fire, a burnout fires the fire side,
 and a plan that has not started leaves every word of the WRF path unchanged.
 """
+import json
 import math
 
 import numpy as np
@@ -382,3 +383,9 @@ def test_restart_matches_when_the_model_refreshes_its_parameters_on_the_first_st
     for name in ("lfn", "tign", "supp_fmc_ref", "fgrnhfx"):
         a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
         assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+def test_a_retardant_plan_identity_is_strict_json():
+    plan = _drop(agent="retardant", coverage_gpc=4.0)
+    json.dumps(plan.identity(), allow_nan=False)
+    assert plan.identity()["drops"][0]["lifetime_s"] == "inf"

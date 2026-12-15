@@ -220,13 +220,24 @@ class SuppressionPlan:
 
     def identity(self) -> dict:
         """The parsed plan (not its file bytes): a reformatted plan file still restarts."""
-        identity = json.loads(json.dumps(asdict(self), default=str))
+        identity = _json_safe(json.loads(json.dumps(asdict(self), default=str)))
         identity.pop("source_sha256", None)
         return identity
 
     @property
     def empty(self) -> bool:
         return not (self.lines or self.treatments or self.drops)
+
+
+def _json_safe(value):
+    """Non-finite floats as strings ("inf"), so the identity is strict JSON (a retardant's lifetime is inf)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    return value
 
 
 def _line(row, index):
