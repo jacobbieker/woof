@@ -3334,6 +3334,18 @@ receipt's `observed_snow` block names the analysis file, its time and its
 licence. The default (off) leaves the init byte-identical. SNODAS is NOAA
 NOHRSC data (public domain, NSIDC G02158) and covers CONUS only.
 
+Outside CONUS there is an opt-in correction from the IMS snow-cover map:
+`WOOF_SNOW_COVER=ims` on the WRF route, or `woof hex init --snow-cover ims`
+(`WOOF_HEX_SNOW_COVER`) on hex (`woof/ingest/snow_cover.py`). It reads the
+same IMS 1 km and 4 km files and the same Rust sampler as the lake-ice
+start, and applies NCEP's `snow2mdl` rule. Where at least half of a land
+cell's footprint is snow-covered, a pack shallower than 0.05 m is raised to
+0.05 m and 10 kg m-2, using the start's 5:1 depth rule. Where less than half
+is snow-covered, the forcing's pack is removed. It runs before SNODAS, so
+SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
+and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
+block records the file, its digest and the counts.
+
 ### Applied tooling
 
 wind-energy siting, hindcasts and power products,
