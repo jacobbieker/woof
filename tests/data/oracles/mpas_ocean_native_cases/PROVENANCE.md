@@ -74,3 +74,36 @@ for the 10th and 100th steps (`output`) and the long run's last record
 `log.ocean.0000.err` of every run carries only SMIOL's "1-d char variables
 not yet implemented" for `forcingGroupNames` and `forcingGroupRestartTimes`
 (restart-stream text fields, not in the init or output streams).
+
+## ISOMIP+ Ocean0 (C6c part 2): not in this fixture
+
+`tests/test_mpas_ocean_isomip_ocean0.py` compares against a native v8.4.2
+run that is NOT committed: the ISOMIP+ input geometry
+`Ocean1_input_geom_v1.01.nc` (Cornford, S. L. and Asay-Davis, X. S.,
+2016: ISOMIP+/MISMIP+ input geometry, GFZ Data Services,
+doi:10.5880/PIK.2016.002; the experiments: Asay-Davis et al. 2016, GMD 9,
+2471-2497) is licensed CC BY-SA 4.0, so neither it nor anything derived
+from it (the processed geometry, the init, forcing and output files) is
+in the repository or the wheels. The test downloads it, and compass's
+5 km base mesh, from the E3SM standalone data server
+(`web.lcrc.anl.gov/public/e3sm/mpas_standalonedata/mpas-ocean/`
+`initial_condition_database` and `mesh_database`) into
+`~/.cache/woof/isomip_plus` (`WOOF_ISOMIP_PLUS_CACHE`), pinned by
+`make_isomip_ocean0.SHA256`:
+
+| file | sha256 |
+|---|---|
+| `Ocean1_input_geom_v1.01.nc` | `765735a954e8b89e8845a2a11fc205e67514def3ab9f6319ab5be79a20e12be9` |
+| `doubly_periodic_5km_100x20km_planar.160926.nc` | `30b97a7a68a17d5ac39f21d0726a661a8b6efe2dfcb87f5e5897fe2a89bb716b` |
+
+and runs `tools/mpas_ocean_native/make_isomip_ocean0.py` with the native
+double build (`WOOF_MPAS_OCEAN_NATIVE`; pixi environments
+`WOOF_MPAS_OCEAN_NATIVE_ENV`) into `ocean0-v842/` there: compass's legacy
+`ocean/isomip_plus/5km/Ocean0` steps (processInputGeometry with sigma 5
+and a 100 m minimum ice thickness, written as 64-bit-offset netCDF-3 for
+the build's PnetCDF where compass writes netCDF-4; init_step1 with the
+cull mask, MpasCellCuller, init_step2; ten one-hour `pressure_only`
+adjustment runs with iterate_init.py's land-ice pressure update; the
+forward run, 100 steps of 5 min, the output every 10). The run took about
+five minutes on pb (2026-12-15). Without a cached run or a native build the
+test skips.

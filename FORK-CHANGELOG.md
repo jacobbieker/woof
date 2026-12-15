@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean ISOMIP+ Ocean0 against native v8.4.2 (plan C6c part 2; no default result changes). The run door
+  admits `config_use_activeTracers_surface_bulk_forcing`. `tests/test_mpas_ocean_isomip_ocean0.py` holds the
+  isomip_plus init mode on the real geometry, the ten land-ice-pressure adjustment runs and the forward run
+  (10 steps on every backend, 100 on CUDA) word for word with the native `ocean_model` at RKIND 8, and gates the
+  convergence of the adjustment and the melt rate (7.44 m/yr after 100 steps) on v8.4.2's own values. The ISOMIP+
+  geometry is CC BY-SA 4.0 (doi:10.5880/PIK.2016.002): the test downloads it into a cache outside the repository
+  and runs compass's pipeline there with the native build (`tools/mpas_ocean_native/make_isomip_ocean0.py`); it
+  skips without one. Nothing derived from the geometry is committed or shipped. Two init-oracle cases cover the
+  isomip_plus combinations #1285 left out: `landIcePressure` without the rx1 grid and `ssh` with it.
+
 - MPAS-Ocean init mode: isomip_plus (plan C6c part 1; no default result changes). `init_v842.setup_isomip_plus`
   ports v8.4.2's `ocn_init_setup_isomip_plus` with `ocn_init_ssh_and_landIcePressure` (all three
   `config_iterative_init_variable` values, with and without the rx1 grid) and the interpolation module's bilinear
