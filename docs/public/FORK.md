@@ -237,8 +237,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   writes the same files from NCEP's GDAS dumps (`prepbufr` and
   `gpsro`, decoded by the global 4D-Var's reader, quality marks 0-3),
   fetched from NOMADS (the last days), NODD or the GDEX archive (1997
-  on) in that order, or read from `--raw-dir`; a window with no dump
-  is refused by name. `woof rda run --area ... --radio-occultation`
+  on) in that order, or read from `--raw-dir`; a window with no dump,
+  or a requested kind (`prepbufr`, `gpsro`) with no file at all, is
+  refused by name, with each source's URL and failure reason. `woof rda run --area ... --radio-occultation`
   takes the any-area recipes of 2026-12-14
   (`4dvar_area_ifs_2026-12-14.yaml` and its spherical twin; without
   the flag the 2026-12-13 ones stay the defaults), which read
@@ -281,7 +282,43 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   0.136/0.228 vs 0.015/0.174; Chad Sahel MCS 2026-07-17 0.421/0.541 vs
   0.283/0.382; Zambia 2026-11-20 0.283/0.136 vs 0.087/0.144 (lightning a
   tie within noise). A 6 h spin-up gave 0.055/0.240, 0.054/0.156,
-  0.396/0.543 and 0.333/0.212. Separately, `observations.column_levels: pressure` puts
+  0.396/0.543 and 0.333/0.212. Background by date (opt-in): the any-area
+  recipes also admit `--background era5` (ERA5 through the regional
+  door's `era5` row, 1940 on; hourly analyses with no forecast hours, so
+  every hour of the run must already be archived, about a week behind
+  real time), and `--background auto` takes the first source row that
+  reaches the run's dates among the backgrounds the recipe admits:
+  `ifs-0p1` (from the 2026-10-20 12Z run), `ifs-gfs-top` (IFS below 50
+  hPa, GFS above; from the 2024-02-28 12Z run, 00/12Z only, the first
+  run in the `ifs/0p25/oper` layout the row reads; before the
+  2024-12-02 18Z run, which first published surface geopotential, it
+  takes the terrain from the 2024-12-03 00Z run, as the `ifs` row does),
+  `gfs` (AWS from
+  2021, NSF NCAR GDEX from 2015-01-15, 3-hourly leads only, so the
+  regional door needs `--boundary-interval-hours 3`, which the coverage
+  report's build line names) and then `era5`. It never takes
+  the 13-level `ifs` row, whose 50 hPa top fails some starts. The run
+  refuses a mesh receipt built from another row (a row with the same
+  data, `gfs-gdex`, `gfs-rrfs` or `era5-cds`, is accepted), and a date no
+  row reaches (before its archive, not posted yet, a lead its cycles do
+  not post, or a time in the future), naming each row's reason, and writes its choice to
+  `OUT_DIR/background_auto.json`. `woof rda coverage --area ... --start
+  T [--spinup-hours H]` says which row `auto` takes, why each better one
+  was passed over, and which conventional observations serve the date:
+  the WIS2 archive from 2026-10-27, GDAS PrepBUFR (`woof rda
+  build-prepbufr`) before it. The default background is unchanged (`ifs`
+  with `--area`); the two any-area recipes' lock rows (and so the
+  config SHA-256 their cycle receipts record) moved because their
+  `backgrounds` lists gained `era5`. `woof rda mesh-receipt` without
+  `--min-lbc-files` asks for 3 h of boundary files at their interval and
+  at least 3 (4 hourly files, as before; 3 three-hourly ones). Without
+  `--max-vram-gib`, the 4dvar's device-memory budget is upstream's 88 GiB,
+  or the card's free memory less 3 GiB when that is smaller (a 48 GB card
+  sized the adjoint tape for 88 GiB and ran out of memory); the budget
+  only decides where the tape lives, and a run whose budget falls below
+  the recipe's `hardware_gates.min_vram_gib` is refused. The any-area
+  recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
+  stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host

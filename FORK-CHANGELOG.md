@@ -14,6 +14,33 @@ releases and is kept as upstream wrote it.
   gfs`); `build-obs --mesh-receipt` takes the dealiasing first guess from the init (VAD fallback) and, off the IEM
   states, surface stations from WIS2, else PrepBUFR. Upstream's fast recipes, HRRR default and CONUS results are
   unchanged.
+- WOOF-RDA anywhere A6, background by date (opt-in; no default numeric result changes). `woof rda run --background
+  auto` (4dvar engine, with `--area` or a fork recipe) picks the first source row valid on the run's dates among
+  the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-02-28 12Z, 00/12Z), `gfs`
+  (from 2015-01-15, GDEX before 2021) and `era5` (from 1940, about a week behind real time). It refuses by name
+  when none is valid and when the mesh receipt was built from another row (`gfs-gdex`, `gfs-rrfs` and `era5-cds`
+  are accepted for `gfs` and `era5`), and writes `background_auto.json`. `era5` is a new fork background
+  (`SOURCE_ROWS` `era5`, `era5-cds`), admitted by the two any-area recipes, whose lock rows (and the config
+  SHA-256 in their cycle receipts) moved. `woof rda coverage --start T [--spinup-hours H]` adds which background `auto` takes and
+  which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date.
+- WOOF-RDA 4dvar device-memory budget (user decision 2026-12-15: 48 GB cards run the any-area recipes by default).
+  Without `--max-vram-gib` the budget was a fixed 88 GiB, which on a 48 GB card sized a 52 GiB tape arena and ran
+  out of memory in the TEMPO adjoint; it is now min(88, free - 3 GiB), refused (rc=5) below the recipe's floor, so
+  a card with 91 GiB or more free runs as before. The budget only places the adjoint tape (pb A6000, 35,866-cell
+  case: stage 2 J -16.6% at an explicit 40 GiB, -20.6% at the default 44 GiB, -20.3% in a second 40 GiB run; the
+  4dvar's atomics already vary run to run). The four any-area recipes' `hardware_gates.min_vram_gib` 80 -> 40 (lock
+  rows moved; stage 2 peaked at 17.6-18.2 GB). `woof rda mesh-receipt` without `--min-lbc-files` asks for 3 h of
+  boundaries at the files' interval, at least 3 files (4 hourly as before, 3 three-hourly). `woof rda
+  build-prepbufr` names each failed download's URL and reason, and refuses a requested kind with no file at all.
+- Hex init-source table (`woof/hex/data/init-sources.v1.json`), `ifs-gfs-top` row: it now takes the surface
+  geopotential from a `terrain_donor` product, as the `ifs` row does (the cycle's own step-0 `z`, or the 2024-12-03 00Z
+  one for a cycle before the 2024-12-02 18Z run, which first published it), selects the pre-2024-11-12 soil records
+  (`st`, `stl2-4`, `swvl1-4`), and its 00/12Z ladder stops at 240 h before the 2024-11-12 06Z run. Cycles from
+  2024-02-28 12Z to 2024-12-02 used to refuse at the first lead after 0 h, for want of `z` (and their 0 h file had
+  no soil or terrain); they now build. From 2024-12-03 the row reads the same records as before.
+- Mapped GRIB engine on macOS: it now measures available host memory (`host_statistics64`, free plus inactive pages) and
+  its own resident memory (`task_info`), so GRIB objects over 64 MiB (gfs 0.25 pgrb2) are no longer refused on a Mac.
+  Linux and Windows probes are unchanged.
 - Earth-2: a Metal host uses a HealDA v2 analysis made on a CUDA host. Hex's own generation directory
   (`WORK_DIR/init/generation`) now reads a copied generation from where it lies, as `woof fetch --reuse-fetch`
   already does, with every frame still checked against its recorded SHA-256. Hex refuses a reused generation that
