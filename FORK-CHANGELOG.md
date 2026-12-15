@@ -7,6 +7,20 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2: HealDA v2 observation-only analysis as the opt-in source `earth2-healda-v2` (model row `healda-v2`,
+  kind `assimilation`; E2DA-1). It assimilates NNJA observations from t-45 h to t+3 h with no background, and
+  writes one lead-0 frame in the `earth2-pl13-q-netcdf-v1` layout. WRF (`--initial-inputs`, or
+  `[fetch].initial_source`) and hex (`earth2-healda-v2` init row, lead 0 only) take it as the initial state, with
+  boundaries from another source.
+  - The row refuses any forecast lead (`--hours 0` only), and refuses a cycle with no observations. It records
+    per-stream observation counts in its receipt.
+  - It is CUDA 13 only. On first use the managed environment adds HealDA and earth2grid from Earth2Studio's
+    pinned git revisions, plus cuDF, CuPy and earth2bufr. A driver without a recipe for the extra is refused
+    before anything is built.
+  - The weights are OpenMDW-1.1, which hex's licence gate now treats as permissive.
+  - No default changes. Other rows take the same paths; the pl13 profile's provenance lists the new model, so its
+    digest changes.
+
 - Earth-2: the managed Earth2Studio environment moves from 0.19.0 to 1.0.0 (`runtime.pinned_version` in
   `woof/authorities/earth2-models.v1.json`). The runners now use the 1.x interfaces: labelled DataArray fields
   and signatures, and `set_rng` for native noise. The runners are `woof/earth2_runner.py`, the two diagnostic

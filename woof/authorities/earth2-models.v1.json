@@ -7372,10 +7372,26 @@
         "uri": "hf://nvidia/healda-v2@e6a7ed5ef168c9d681a46b1e46644884829f923c",
         "metadata_url": "https://huggingface.co/api/models/nvidia/healda-v2/revision/e6a7ed5ef168c9d681a46b1e46644884829f923c",
         "files": [
-          "healda_v2.checkpoint",
-          "config.json",
-          "LICENSE.OpenMDW-1.1.md",
-          "README.md"
+          {
+            "path": "healda_v2.checkpoint",
+            "size": 3669924146,
+            "sha256": "71dad7bff05e8387781af765dba6a082f86bac06e8b2691368b2bb27e205e24b"
+          },
+          {
+            "path": "config.json",
+            "size": 28,
+            "sha256": "22a98ac664cd56795a1a837c826eab514d2028a84460b31e4268e071223c8619"
+          },
+          {
+            "path": "LICENSE.OpenMDW-1.1.md",
+            "size": 2692,
+            "sha256": "996ff3095f0b74e8d3f5128cc171e08e6f2eef5bffa504e89a7b50f75b025f78"
+          },
+          {
+            "path": "README.md",
+            "size": 13359,
+            "sha256": "287d92668c0fa519f3f3ba7db5096e51224ef7b33e3e3853c0b7d6aab4568098"
+          }
         ],
         "gated": false,
         "account_needed": false,
