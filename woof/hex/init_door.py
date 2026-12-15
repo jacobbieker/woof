@@ -1101,6 +1101,11 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), selection.get("producer"))
     except RrfsInitError as error:
         _refuse(str(error))
+    from .observed_snow_start import resolve_choice as _snow_choice
+    try:
+        _snow_choice(getattr(arguments, "snow_analysis", None))  # refuse a bad value before the init runs
+    except ValueError as error:
+        _refuse(str(error))
     if selection.get("producer") is not None:
         # A suite whose model initializes with its own producer (RRFS-MPAS: the fork's
         # init_atmosphere, ported to rw_mpas_init_v831). Its recipe is the table row, so
@@ -1116,7 +1121,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         if deep is not None or (snow is not None and snow["choice"] != "off"):
             provenance = (Path(arguments.receipt).expanduser() if getattr(arguments, "receipt", None)
                           else produced.with_name(produced.name + ".provenance.json"))
-            payload = json.loads(provenance.read_text())
+            payload = json.loads(provenance.read_text()) if provenance.is_file() else {}
             if deep is not None:
                 payload["deep_soil_remap"] = deep
             if snow is not None and snow["choice"] != "off":

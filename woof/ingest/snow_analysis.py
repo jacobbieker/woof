@@ -308,8 +308,10 @@ def sample_footprint_cells(values: np.ndarray, head: Mapping, lat, lon, spacing_
 
     Each point averages the valid analysis pixels in the rectangle of
     ``floor(spacing / (2 * pixel))`` pixels each side of its nearest pixel,
-    clipped at the raster's edges, through a summed-area table so a 60 km
-    cell costs what a 3 km one does.  Returns ``(mean, found mask)``.
+    clipped at the raster's edges (where :func:`sample_footprint` instead
+    repeats the edge pixel, so the two agree away from the edges only),
+    through a summed-area table so a 60 km cell costs what a 3 km one does.
+    Returns ``(mean, found mask)``.
     """
 
     lat = np.asarray(lat, dtype=np.float64)
