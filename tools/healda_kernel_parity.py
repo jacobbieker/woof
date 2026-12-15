@@ -202,7 +202,9 @@ def check_featurize(ht, upstream, device, n, seed):
     ids = sum(int((cols[k] != cuda_cols[k]).sum()) for k in cuda_cols if k != "observation")
     obs_equal = bool(torch.equal(cols["observation"], cuda_cols["observation"]))
     a, b = meta.float(), cuda_meta.float()
-    ulp = torch.where(b == 0, torch.full_like(b, 2.0 ** -133), b.abs() * 2.0 ** -7)
+    # One bf16 ulp, with an absolute floor: the Triton kernel's fast_sinf/fast_cosf differ from
+    # torch's sin/cos by ~1e-6 absolute, which near a zero crossing is many relative ulps.
+    ulp = torch.clamp(b.abs() * 2.0 ** -7, min=2.0 ** -14)
     beyond = int(((a - b).abs() > ulp * 1.0001).sum())
     result = {"rows": n, "id_mismatches": ids, "observation_equal": obs_equal,
               "meta_elements": int(b.numel()), "meta_exact_fraction": float((a == b).float().mean()),

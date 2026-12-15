@@ -168,3 +168,37 @@ def test_triton_stub_defines_kernels_that_refuse_to_launch():
     assert tl.constexpr(3) == 3
     with pytest.raises(RuntimeError, match="kernel has no form"):
         kernel[(1,)](0, BLOCK=4)
+
+
+def test_the_forward_wrapper_enables_upstreams_disabled_autocast_off_cuda():
+    # Upstream DAModel._forward opens torch.autocast(enabled=device.type == "cuda" and bf16) around
+    # the network; the wrapper must make that block bf16 on MPS/CPU, not merely open an outer one.
+    from types import SimpleNamespace
+
+    def forward(self, times, frames):
+        with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16,
+                            enabled=self.device.type == "cuda" and self.loop.bf16):
+            return (torch.ones(2, 2) @ torch.ones(2, 2)).dtype
+
+    original = torch.autocast
+    model = SimpleNamespace(device=torch.device("cpu"), loop=SimpleNamespace(bf16=True))
+    assert forward(model, None, None) == torch.float32
+    assert ht._forward_with_autocast(forward)(model, None, None) == torch.bfloat16
+    assert torch.autocast is original
+    model.loop.bf16 = False
+    assert ht._forward_with_autocast(forward)(model, None, None) == torch.float32
+
+
+def test_the_triton_stub_answers_find_spec():
+    import importlib.util
+    import sys
+    stubs = ht._triton_stub()
+    saved = sys.modules.get("triton")
+    sys.modules["triton"] = stubs["triton"]
+    try:
+        assert importlib.util.find_spec("triton") is not None
+    finally:
+        if saved is None:
+            sys.modules.pop("triton")
+        else:
+            sys.modules["triton"] = saved

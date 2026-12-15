@@ -100,6 +100,7 @@ def pixel_attention(Q, tokens, W_k, W_v, cu_seqlens_k, n_kv_heads=1, scale=None,
     ``tokens[cu_seqlens_k[i]:cu_seqlens_k[i + 1]]`` projected by ``W_k`` and ``W_v`` (+ ``B_v``);
     a pixel with no tokens gives zeros. ``group_map`` only schedules the Triton kernel and is
     ignored. The key bias is not an argument, as in the kernel: softmax cancels it.
+    Inference only: it runs under ``no_grad``, so it gives no gradients (the Triton op does).
     """
     del group_map
     _check_pixel_args(Q, tokens, W_k, W_v, B_v, n_kv_heads)
@@ -382,6 +383,9 @@ def _triton_stub():
 
     def module(name):
         mod = types.ModuleType(name)
+        # A spec, so importlib.util.find_spec("triton") answers instead of raising while stubbed
+        import importlib.machinery
+        mod.__spec__ = importlib.machinery.ModuleSpec(name, None)
         def attribute(attr):
             if attr.startswith("__"):
                 # Module protocol probes (inspect reads __file__) must see a plain module
@@ -549,8 +553,22 @@ def _forward_with_autocast(forward):
     def wrapped(self, times, frames):
         if self.device.type == "cuda" or not self.loop.bf16:
             return forward(self, times, frames)
-        with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16):
+        # Upstream opens ``torch.autocast(..., enabled=device.type == "cuda" and bf16)`` around the
+        # tokenizer and the network; an outer autocast would be switched off again inside those
+        # blocks, so the call's autocast is the one that is enabled, for this call only.
+        original = torch.autocast
+        device_type = self.device.type
+
+        def autocast(*args, **kwargs):
+            if kwargs.get("device_type") == device_type and kwargs.get("dtype") == torch.bfloat16:
+                kwargs["enabled"] = True
+            return original(*args, **kwargs)
+
+        torch.autocast = autocast
+        try:
             return forward(self, times, frames)
+        finally:
+            torch.autocast = original
     return wrapped
 
 
