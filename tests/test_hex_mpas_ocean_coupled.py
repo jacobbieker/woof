@@ -33,8 +33,8 @@ WINDOW_S = 1800.0
 ATM_DT = 300.0
 WINDOWS = 6
 #: the pinned mesh's sha256 and the six-window run's digest on it (host, CUDA and Metal alike)
-PINNED_MESH_SHA256 = None
-PINNED_DIGEST = None
+PINNED_MESH_SHA256 = "5396e543329aa14aae4528aa9ba649bf678c352d81327daca90b771172f902f8"
+PINNED_DIGEST = "003d2176ddd3a7db61af006daa7b1f727a971604842b61b73572b99dc57038ff"
 
 
 def _mesh() -> Path:
