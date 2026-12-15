@@ -2087,6 +2087,31 @@ friends). So far:
   (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
   is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
   (`tests/test_mpas_ocean_isomip_ocean0.py`);
+- MPAS-Ocean mesh geography for straits and variable resolution
+  (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
+  oracle, no model numerics touched). Density builders for `woof mesh
+  --density-raster` through the hex density pipeline and its one gradient
+  limiter: the coast (refined offshore of the bathymetry's own shoreline),
+  the bathymetry slope (spacing from the topographic length H/|grad H|),
+  the Rossby radius (MPAS-Tools' RRS latitude law, or Hallberg 2013's
+  radius from depth with a constant N) and straits (a table of axes, widths
+  and sill depths; three cells across, one only for a declared critical
+  passage); `woof hex ocean density`. The cull: a flood fill from a seed
+  that keeps declared basins, with the critical passages forced open and
+  the land blockages forced closed (49 transects from MPAS-Dev
+  geometric_features, BSD, in `data/critical_transects.v1.json` with its
+  notice), widened poleward of 43 degrees as compass does, and a cull-mask
+  hash for the mesh manifest. Passage cells take the sill depth (the
+  deepest bathymetry along the transect in the cell), not the cell mean;
+  rx0 smoothing raises the deep side of a steep edge so sills keep their
+  depth, and never deepens a passage cell (two passages too close for rx0
+  between them are reported, not forced). Ocean mesh-quality gates (`woof hex ocean quality`) and a CFL
+  report with suggested `config_dt`/`config_btr_dt` and a split-implicit
+  recommendation (`woof hex ocean cfl`). The global init takes the
+  resulting depths (`bottom_depth_observed`; default unchanged). Gate: on
+  QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
+  their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
+  for 24 steps (`tests/test_mpas_ocean_geography.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
