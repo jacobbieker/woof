@@ -309,10 +309,11 @@ def assert_domain_and_radars(
             )
     if profile.radar_network is None:
         return []
-    from .obs.nexrad_sites import ALL_SITES, find_covering_radars_for_box
+    from .obs.nexrad_sites import ALL_SITES, NEXRAD_SITES, find_covering_radars_for_box
 
-    # outside CONUS (the conus profile returned above) a NEXRAD region searches every WSR-88D (fork, A9)
-    covering = find_covering_radars_for_box(w, e, s, n, max_range_km=profile.radar_max_range_km, sites=ALL_SITES)
+    # the built-in nexrad region searches every Level II WSR-88D (fork, A9); a region mapping the lower-48 table
+    sites = ALL_SITES if profile.name == NEXRAD_REGION else NEXRAD_SITES
+    covering = find_covering_radars_for_box(w, e, s, n, max_range_km=profile.radar_max_range_km, sites=sites)
     if len(covering) < profile.min_covering_radars:
         raise MissingDataError(
             f"NO RADAR IN RANGE: found {len(covering)} {profile.radar_network} sites within "

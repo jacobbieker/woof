@@ -68,7 +68,10 @@ def test_the_cli_routes_a_fork_background_to_the_recipe():
     with mock.patch.object(cycle_driver, "main", side_effect=lambda argv: seen.append(list(argv)) or 0):
         assert cli.main(["run", "--engine", "fast", "--background", "gfs", "--gpus", "0", "--out-dir", "o"]) == 0
         assert cli.main(["run", "--engine", "fast", "--gpus", "0", "--out-dir", "o"]) == 0
-    fork, up = seen
+        # the recipe named without --background starts from its own background
+        assert cli.main(["run", "--engine", "fast", "--config", RECIPE, "--gpus", "0", "--out-dir", "o"]) == 0
+    fork, up, named = seen
+    assert named[named.index("--background") + 1] == "gfs"
     assert Path(fork[fork.index("--config") + 1]).name == RECIPE
     assert fork[fork.index("--background") + 1] == "gfs"
     assert Path(up[up.index("--config") + 1]).name == "fast_2026-12-07.yaml" and "--background" not in up
@@ -94,6 +97,12 @@ def test_the_nexrad_region():
     assert regions.assert_domain_and_radars(18.2, -66.3, (-67.3, -65.3, 17.5, 19.0), p)[0][0] == "TJUA"
     with pytest.raises(MissingDataError, match="NO RADAR IN RANGE.*Guam"):
         regions.assert_domain_and_radars(-30.0, 25.0, (24.0, 26.0, -31.0, -29.0), p)
+    # a region mapping with NEXRAD searches the lower-48 table only, as before
+    custom = regions.from_mapping({"name": "hawaii", "lat_bounds_deg": [15, 25], "lon_bounds_deg": [-162, -152],
+                                   "radar_network": "nexrad", "min_covering_radars": 1, "radar_max_range_km": 230,
+                                   "refusal_reason": "Hawaii only.", "engines": ["4dvar"]})
+    with pytest.raises(MissingDataError, match="NO RADAR IN RANGE"):
+        regions.assert_domain_and_radars(19.6, -155.5, (-156.5, -154.5, 18.8, 20.5), custom)
     # the CONUS profile keeps upstream's lower-48 refusal
     with pytest.raises(RefusedInputError, match="outside lower-48 CONUS"):
         regions.assert_domain_and_radars(19.6, -155.5, (-156.5, -154.5, 18.8, 20.5), regions.CONUS)
@@ -146,6 +155,8 @@ def test_the_init_first_guess(tmp_path):
     assert ":" not in path.name and np.allclose(WindBackground3D.from_npz(path).v_grid, -3.0)
     with pytest.raises(ValueError, match="W < E"):
         wind_bg_from_init(init, (179.0, -179.0, 18.0, 20.0))
+    with pytest.raises(ValueError, match="does not cover the box"):
+        wind_bg_from_init(init, (-156.5, -150.0, 18.8, 20.5))
 
 
 def _write_dense(path: Path) -> None:
@@ -211,3 +222,7 @@ def test_build_obs_takes_an_area_or_bounds(tmp_path, monkeypatch):
     init.write_bytes(b"")
     rec.write_text(json.dumps({"init_nc": str(init)}), encoding="utf-8")
     assert bco.main() == 0 and seen["wind_bg_init"] == init
+    monkeypatch.setattr("sys.argv", base + ["--bounds", "-156.5,-154.5,18.8,20.5", "--mesh-receipt", str(rec),
+                                            "--live-chunks"])
+    with pytest.raises(RefusedInputError, match="archive builds"):
+        bco.main()

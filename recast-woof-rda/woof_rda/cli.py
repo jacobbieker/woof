@@ -286,6 +286,14 @@ def _cmd_run(argv: Sequence[str]) -> int:
                                 "(or --config naming an observations.gnss_ro recipe yourself, without this flag)")
 
     if args.engine == "fast":
+        if args.background is None and args.config is not None:
+            # fork (A9): a recipe listing backgrounds starts from its own background when none is named
+            import yaml
+
+            peek = yaml.safe_load(resolve_config_path("fast", background="hrrr", config_arg=args.config)
+                                  .read_text(encoding="utf-8")) or {}
+            if isinstance(peek, dict) and peek.get("backgrounds"):
+                args.background = str(peek.get("background", "")).strip().lower() or None
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")

@@ -705,8 +705,9 @@ _NPZ_SURFACE_FAMILIES = ("land", "ocean", "sfc")
 def surface_rows_from_npz(path: Path) -> List[dict]:
     """Station rows (as :func:`write_surface_obs_files` takes them) from a ``surface_dense_*.npz`` of
     ``woof rda build-wis2`` or ``build-prepbufr``.  The station id is the bare WMO/ICAO id, so the holdout hash
-    withholds the same stations the 4dvar builders withhold.  A ship or buoy with no elevation sits at sea level; a
-    land station with none is dropped."""
+    withholds the same stations the 4dvar builders withhold.  A WIS2 ship or buoy (family ``ocean``) with no
+    elevation sits at sea level; any other report with none is dropped (PrepBUFR's ``sfc`` family mixes ADPSFC
+    land stations and SFCSHP ships, so a ship there needs its recorded elevation)."""
     from .wis2_obs import _bare
 
     rows: List[dict] = []
@@ -1034,7 +1035,11 @@ def build_archive_cycle_obs(
     if wind_bg_init is not None:
         from .init_wind_bg import build_init_wind_bg
 
-        wind_bg_npz: Optional[Path] = build_init_wind_bg(Path(wind_bg_init), bounds_wesn, raw_dir)
+        try:
+            wind_bg_npz: Optional[Path] = build_init_wind_bg(Path(wind_bg_init), bounds_wesn, raw_dir)
+        except ValueError as exc:  # the init does not cover the box: the VAD first guess, as without an init
+            print(f"[build-obs] init first guess not used ({exc}); the VAD fits the volumes", flush=True)
+            wind_bg_npz = None
     else:
         wind_bg_npz = try_build_hrrr_wind_bg(sess, raw_dir, t_beg_dt, south, north, west, east) if use_hrrr_bg else None
 
@@ -1185,6 +1190,9 @@ def main() -> int:
 
         w, e, s, n = builder_bounds(None, args.area)
     wind_bg_init = None
+    if args.mesh_receipt is not None and args.live_chunks:
+        raise RefusedInputError("--mesh-receipt (the init first guess) is for archive builds; --live-chunks "
+                                "dealiases against the VAD")
     if args.mesh_receipt is not None:
         try:
             wind_bg_init = Path(json.loads(args.mesh_receipt.read_text(encoding="utf-8"))["init_nc"])
