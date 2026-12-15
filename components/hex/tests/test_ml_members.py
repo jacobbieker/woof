@@ -179,6 +179,11 @@ def test_a_mixed_roster_naming_no_physics_runs_the_gfs_ensemble_physics_and_says
     seen.clear()
     plain = re_.plan_members(_args(*words, "--source", "gefs", "--work-dir", str(tmp_path), "--members", "1-2"))
     assert "physics_note" not in plain and seen == [[], []]
+    # an all-ML roster keeps its row's own physics, as before ML-1 (no default change)
+    seen.clear()
+    ml_only = re_.plan_members(_args(*words, "--source", "earth2-fcn3", "--work-dir", str(tmp_path),
+                                     "--members", "n0333-n0334"))
+    assert "physics_note" not in ml_only and seen == [[], []]
 
 
 def test_a_mixed_roster_whose_members_still_differ_is_refused_naming_the_difference(tmp_path, monkeypatch):
