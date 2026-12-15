@@ -9,3 +9,8 @@ The normalized Cargo.toml restores the original sibling HDF5 dependency
 path, `../hdf5-reader`, recorded in Cargo.toml.orig. NetCDF metadata and
 values therefore use the same HDF5 decoder when the facade is built
 outside a workspace that declares registry patches.
+
+Local change (2026-12): `classic/header.rs` records `ClassicHeader::empty_records` (the header states
+zero records, not the streaming sentinel, and the file holds no record data: its length does not pass
+the smallest record variable's `begin`), exposed as `ClassicFile::empty_records()`. The netcrust facade
+resolves such a zero-length unlimited dimension as empty; truncated or streaming files stay refused.
