@@ -51,6 +51,9 @@ IMPORTED = (("shortWaveHeatFlux", "Foxx_swnet"), ("latentHeatFlux", "Foxx_lat"),
             ("evaporationFlux", "Foxx_evap"), ("rainFlux", "Faxa_rain"), ("windStressZonal", "Foxx_taux"),
             ("windStressMeridional", "Foxx_tauy"), ("atmosphericPressure", "Sa_pslv"), ("snowFlux", "Faxa_snow"),
             ("riverRunoffFlux", "Foxx_rofl"))
+#: with the coupled sea ice (X3-a): its heat, fresh water and salt into the ocean
+IMPORTED_ICE = (("seaIceHeatFlux", "Fioi_melth"), ("seaIceFreshWaterFlux", "Fioi_meltw"),
+                ("seaIceSalinityFlux", "Fioi_salt"))
 
 
 def _geometry(ocean):
@@ -69,7 +72,7 @@ def window_state(ocean) -> dict:
             "s": tr[:n, :, isal].copy()}
 
 
-def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
+def forcing_mismatches(x2o, lists: dict, ocean, imported=IMPORTED) -> dict:
     """The ocean's forcing arrays that do not hold x2o's column after the import (field -> cells). An array
     the ocean does not hold (None) is a mismatch of every cell: nothing may go unchecked."""
     import cupy as cp
@@ -77,7 +80,7 @@ def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
     f = ocean.pools["forcing"]
     n = int(ocean.n_cells_solve)
     bad = {}
-    for array, xname in IMPORTED:
+    for array, xname in imported:
         if f.get(array) is None:
             bad[f"forcing:{array}"] = n
             continue
@@ -91,12 +94,14 @@ def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
 
 
 def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float,
-                 runoff=None) -> dict:
+                 runoff=None, sea_ice: bool = False) -> dict:
     """One window's books (plain numbers, JSON-ready). ``atm_export``: x2o field name -> the atmosphere's
     window mean on its own cells; ``atm_cells``: the copy mapper's ocean -> atmosphere cells; ``start``:
     :func:`window_state` at the window's start (the ocean must track its heat terms); ``runoff``: the routed
     land runoff, ``(kg/m2 per source over the window, the sources' areas)`` (:mod:`.runoff_map`), or None:
-    what left the land against what x2o's ``Foxx_rofl`` gave the ocean (``runoff_rel``)."""
+    what left the land against what x2o's ``Foxx_rofl`` gave the ocean (``runoff_rel``). ``sea_ice``: the
+    coupled sea ice's run (X3-a): its forcing arrays are checked too and the salt it gives the ocean
+    (``Fioi_salt``, which MPAS-Ocean takes as its salinity flux with ``sflux_factor`` 1) is the salt's import."""
     import cupy as cp
     from woof.hex.mpas_ocean.tend_tracer_v842 import CP_SW
     n, area, mlc = _geometry(ocean)
@@ -106,7 +111,9 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
     atm_area[cp.asarray(atm_cells)] = area
     exchange = sd.check_exchange(atm_export, x2o, lists["x2o"], atm_area=atm_area, ocn_area=area,
                                  atm_cells=atm_cells)
-    forcing = forcing_mismatches(x2o, lists, ocean)
+    imported = IMPORTED + (IMPORTED_ICE if sea_ice else ())
+    forcing = forcing_mismatches(x2o, lists, ocean, imported)
+    salt_in = (x2o[:, list(lists["x2o"]).index("Fioi_salt")] * float(window_s)) if sea_ice else None
     heat, water = sd.x2o_window_imports(x2o, lists["x2o"], float(window_s))
     end = window_state(ocean)
     rho = float(ocean.configs.get("config_density0", 1026.0))
@@ -114,7 +121,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         seconds=float(window_s), area=area, max_level_cell=mlc, thickness_start=start["h"], thickness_end=end["h"],
         temperature_start=start["t"], temperature_end=end["t"], salinity_start=start["s"], salinity_end=end["s"],
         imported_heat=heat, imported_water=water, water_heat=ocean.water_heat, other_heat=ocean.bottom_heat,
-        rho_sw=rho, cp_sw=float(CP_SW)))
+        rho_sw=rho, cp_sw=float(CP_SW), imported_salt=salt_in))
     water_heat = sd.area_integral(ocean.water_heat, area)
     bottom_heat = sd.area_integral(ocean.bottom_heat, area)
     routed = {}
@@ -128,7 +135,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing()),
         "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
         "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
-        "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in IMPORTED],
+        "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in imported],
         "heat_content_j": report.heat_content, "dheat_j": report.heat_change,
         "heat_in_j": report.heat_imported, "heat_imported_j": sd.area_integral(heat, area),
         "heat_water_j": water_heat, "heat_below_bottom_j": bottom_heat,
@@ -136,6 +143,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         "volume_m3": report.volume, "dvolume_m3": report.volume_change, "volume_in_m3": report.volume_imported,
         "volume_rel": report.volume_rel_error, "volume_rel_content": report.volume_rel_to_content,
         "salt": report.salt_content, "dsalt": report.salt_change, "salt_rel_content": report.salt_rel_error,
+        "salt_in": report.salt_imported,
     }
 
 

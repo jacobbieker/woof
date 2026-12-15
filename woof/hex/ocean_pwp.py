@@ -173,15 +173,16 @@ def forecast_environment(args):
     coupled = {k: getattr(args, "coupled_ocean_" + k, None)
                for k in ("grid", "init", "seconds", "device", "sst_match", "subcells", "cache_dir", "books", "sea_ice",
                          "start_currents")}
-    mpas_ocean = {k: getattr(args, "mpas_ocean_" + k, None) for k in ("init", "namelist")}
+    mpas_ocean = {k: getattr(args, "mpas_ocean_" + k, None) for k in ("init", "namelist", "sea_ice", "sea_ice_dt")}
     if any(v is not None for v in mpas_ocean.values()) and selected != "mpas-ocean":
-        raise ValueError("--mpas-ocean-init and --mpas-ocean-namelist require --ocean-mode mpas-ocean")
+        raise ValueError("--mpas-ocean-init, --mpas-ocean-namelist and --mpas-ocean-sea-ice[-dt] require "
+                         "--ocean-mode mpas-ocean")
     if selected == "mpas-ocean":
         # --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): the window is --coupled-ocean-seconds, the
         # books --coupled-ocean-books; the other --coupled-ocean-* options are the tripolar ocean's
         if coupled["sea_ice"] is not None:
-            raise ValueError("--coupled-ocean-sea-ice: --ocean-mode mpas-ocean couples no sea ice (X3 couples "
-                             "MPAS-Seaice)")
+            raise ValueError("--coupled-ocean-sea-ice is --ocean-mode coupled's sea ice; --ocean-mode mpas-ocean "
+                             "couples MPAS-Seaice with --mpas-ocean-sea-ice mpas-seaice")
         other = sorted(k for k, v in coupled.items() if v is not None and k not in ("seconds", "books", "sst_match"))
         if other:
             raise ValueError("--coupled-ocean-" + ", --coupled-ocean-".join(k.replace("_", "-") for k in other)
@@ -198,6 +199,12 @@ def forecast_environment(args):
             value["coupling_seconds"] = float(coupled["seconds"])
         if coupled["books"] is not None:
             value["books"] = str(Path(coupled["books"]).resolve())
+        if mpas_ocean["sea_ice"] not in (None, "none"):
+            value["sea_ice"] = str(mpas_ocean["sea_ice"])
+        if mpas_ocean["sea_ice_dt"] is not None:
+            if "sea_ice" not in value:
+                raise ValueError("--mpas-ocean-sea-ice-dt requires --mpas-ocean-sea-ice mpas-seaice")
+            value["sea_ice_dt"] = float(mpas_ocean["sea_ice_dt"])
         updates["WOOF_HEX_MPAS_OCEAN"] = _json.dumps(value, sort_keys=True)
     elif any(v is not None for k, v in coupled.items() if k != "sst_match") and selected != "coupled":
         raise ValueError("--coupled-ocean-* options require --ocean-mode coupled")

@@ -2467,10 +2467,24 @@ and ported to the device.
     salinity profiles.
 
   The sea ice runs BL99 thermodynamics without melt ponds, because the
-  mushy layer and the ponds are not ported. It is not yet coupled to the
-  run.
-- Limits: no coupled sea ice yet (iced cells stay the atmosphere's; X3).
-  Multi-rank and moving-mesh restarts are refused.
+  mushy layer and the ponds are not ported.
+- **Coupled sea ice (X3-a, step 2; `--mpas-ocean-sea-ice mpas-seaice`).**
+  That sea ice runs under E3SM's cap every window, in E3SM's RASM order.
+  It takes the atmosphere's state at its lowest level, and the incoming
+  shortwave split into E3SM's four bands with CORE/datm's fixed fractions
+  (0.28, 0.31, 0.24, 0.17). Its melt heat, melt water and salt go to the
+  ocean through E3SM's merge, weighted by the coupler's ice fraction. The
+  atmosphere imports the ice fraction into `xice` and keeps its own
+  fluxes over the ice. Over the ice, the fluxes sent to the ocean are the
+  open-water ones. Every window's books recompute the merge from what the
+  atmosphere and the ice sent, word for word. They also check that
+  salt closes against the ice's `Fioi_salt`. Restarts carry the ice word
+  for word. The ice's delta-Eddington shortwave needs
+  `WOOF_GLIBC239_LIBM64=1`. Without the flag the run is refused by name.
+  Without the option nothing changes: the no-ice path keeps its pinned words.
+- Limits: the atmosphere does not yet import the ice's thickness, snow,
+  albedo or surface temperature, so its own ice fluxes are used (B, next).
+  Frazil is refused. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
