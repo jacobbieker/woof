@@ -82,7 +82,7 @@ def earth2_python(names=()) -> str:
     rows = consumer_rows()
     extras = [rows[name].get("earth2studio_extra") for name in names if name in rows]
     return earth2_env.earth2_python("woof earth2-diagnose", extras=[e for e in extras if e],
-                                    provision=True)
+                                    exact=True, provision=True)
 
 
 def main(args) -> int:

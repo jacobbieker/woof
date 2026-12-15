@@ -27,6 +27,7 @@ def runtime(monkeypatch, tmp_path):
     torch = modules["torch"]
     torch.set_num_threads = lambda _: None
     torch.device = lambda value: value
+    torch.float32 = "float32"
     torch.save = lambda value, path: path.write_text(value)
     calls = []
 
@@ -37,9 +38,13 @@ def runtime(monkeypatch, tmp_path):
     def fetch_data(**kwargs):
         assert kwargs["device"] == "cpu"
         calls.append(kwargs)
-        return SimpleNamespace(squeeze=lambda: json.dumps({
+        values = SimpleNamespace(squeeze=lambda: json.dumps({
             "time": kwargs["time"], "variable": kwargs["variable"],
-            "kwargs": kwargs["source"].kwargs})), None
+            "kwargs": kwargs["source"].kwargs}))
+        values.to = lambda dtype: values
+        # Earth2Studio 1.x returns a labelled DataArray; its torch view is all
+        # the staging path reads.
+        return SimpleNamespace(e2s=SimpleNamespace(to_torch=lambda: (values, None)))
 
     modules["earth2studio.data"].Data = Data
     modules["earth2studio.data"].fetch_data = fetch_data

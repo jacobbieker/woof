@@ -72,7 +72,8 @@ def test_legacy_cache_checks_recorded_fields_and_native_clock_without_relabellin
     receipt = dict(schema='gpuwm-earth2-fetch-v1', model='fcn3', model_row=old_row,
         initial_condition_source='era5', cycle=spec['cycle'], hours=72,
         forecast=str(forecast), analysis=str(analysis), profile=row['profile'],
-        runner={'earth2studio':'0.19.0'}, wall_seconds=100.)
+        runner={'earth2studio': earth2_run.model_table()['runtime']['pinned_version']},
+        wall_seconds=100.)
     parent = producer / 'earth2-run.json'
     parent.write_text(json.dumps(receipt))
     (producer / 'earth2-request.json').write_text(json.dumps(dict(area=None,

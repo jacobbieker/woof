@@ -295,7 +295,7 @@ between the bracketing mass-level winds. Columns without a bracket are missing.
 | `e2s-latlon-0.25` | `lat=721, lon=1440` | latitude 90 to -90, longitude 0 to 359.75 |
 | `e2s-healpix` | `face=12, height=64, width=64` | DLESyM nside 64, Earth2Grid HEALPIX_PAD_XY |
 | `e2s-native` | `y, x` | original fixed regional grid, 2-D lat/lon coordinates |
-| `e2s-hrrr-3km` | `hrrr_y=1059, hrrr_x=1799` | Earth2Studio HRRR spherical Lambert grid, 3 km |
+| `e2s-hrrr-3km` | `y=1059, x=1799` | Earth2Studio HRRR spherical Lambert grid, 3 km |
 
 Fixed profiles use parallel Rust bilinear interpolation, with periodic
 longitude on global inputs and NaN outside regional coverage. Use a regional
@@ -328,22 +328,21 @@ thread, chunk, append, finalize, overwrite and ZIP options are shared with
 `ml-export`. Consumer rows include weight locations and checkpoint licence
 information; exporting fields does not download or run checkpoints.
 
-For a curvilinear conditioning source already on the requested model grid,
-Earth2Studio 0.19.0 needs its legacy coordinate dictionary reconciled. Its
-interpolation path asks for `_lat`/`_lon`, while its HRRR source supplies
-`lat`/`lon`, and then drops spatial keys the conditioning caller requires.
-Use the generic compatibility context around inference:
+A conditioning export on the requested model grid needs no compatibility shim
+under Earth2Studio 1.0.0. The `e2s-hrrr-3km` profile names its axes `y` and `x`,
+which are the projected-coordinate names Earth2Studio 1.x uses for the HRRR grid.
+Pass the store to the runner as the model's forcing source:
 
 ```python
-from woof.earth2_io import pregridded_conditioning
+from earth2studio.data import HRRR, InferenceOutputSource
+from earth2studio.run import PrognosticRunner, WorkItem
 
-# model.conditioning_data_source = InferenceOutputSource('conditioning/d01.zarr', engine='zarr')
-with pregridded_conditioning():
-    output, coordinates = model(input_tensor, input_coordinates)
+runner = PrognosticRunner(model, source=HRRR(),
+                          forcing=(InferenceOutputSource('conditioning/d01.zarr', engine='zarr'),))
+for streams in runner.run_item(WorkItem(init, runner.step * hours)):
+    ...
 ```
 
-This checks both geographic coordinates and selects the requested index
-window before delegating to Earth2Studio's tensor conversion. For StormCast's
-default CONUS window that is rows 17:1041 and columns 3:1795. Regridding has
-already happened in the Rust exporter. The context changes no installed files
-and restores the original Earth2Studio conversion when it exits.
+Earth2Studio selects the model's index window by label and does not regrid. The
+Rust exporter has already done the regridding. The `woof.earth2_io`
+`pregridded_conditioning()` context that 0.19.0 needed has been removed.
