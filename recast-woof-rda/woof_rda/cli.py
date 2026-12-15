@@ -186,6 +186,11 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--bg-beg", type=Path, default=None)
     ap.add_argument("--bg-end", type=Path, default=None)
     ap.add_argument("--restart-from", type=Path, default=None)
+    ap.add_argument("--spinup-hours", type=float, default=0.0, metavar="H",
+                    help="4dvar engine, --background ifs|ifs-0p1|gfs (fork, opt-in; default 0, the cold start in "
+                         "the window): the mesh receipt's init is valid H hours before the window starts, and RDA "
+                         "runs the hex forecast from there through the window into OUT_DIR/spinup and takes the "
+                         "window's background from it (as --ctrl-dir); H is a whole number of windows")
     ap.add_argument("--checkpoint-hours", type=float, default=None)
     ap.add_argument("--hourly-anchor-nc", type=Path, default=None)
     ap.add_argument("--warm-start", type=str, default=None, help="4dvar engine: 'true' or the previous cycle's directory; fast engine: the previous cycle's directory")
@@ -261,6 +266,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         for flag_name, flag_val in (
             ("--skip-forecast", args.skip_forecast),
             ("--restart-from", args.restart_from),
+            ("--spinup-hours", args.spinup_hours),
             ("--checkpoint-hours", args.checkpoint_hours),
             ("--aux-obs-dir", args.aux_obs_dir),
             ("--ctrl-dir", args.ctrl_dir),
@@ -384,6 +390,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             expected_config_sha256=args.expected_config_sha256,
             physics_mode=args.physics_mode,
             area=area,
+            spinup_hours=args.spinup_hours,
         )
     except Exception as exc:
         _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)
