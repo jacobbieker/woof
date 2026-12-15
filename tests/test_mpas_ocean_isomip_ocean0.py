@@ -108,8 +108,12 @@ def _done(run: Path) -> bool:
     if not done.exists():
         return False
     meta = json.loads(done.read_text(encoding="utf-8"))
+    files = [run / "init2" / "ocean.nc", run / "forward" / "output.nc"] + [
+        run / "adjust" / str(i) / "output.nc" for i in range(ITERATIONS)]
     return (meta.get("geometry_sha256") == mio.SHA256[mio.GEOMETRY]
-            and meta.get("base_mesh_sha256") == mio.SHA256[mio.BASE_MESH] and meta.get("n_steps") == N_STEPS)
+            and meta.get("base_mesh_sha256") == mio.SHA256[mio.BASE_MESH] and meta.get("n_steps") == N_STEPS
+            and meta.get("short_steps") == SHORT_STEPS and meta.get("iterations") == ITERATIONS
+            and meta.get("recipe") == mio.recipe() and all(p.exists() for p in files))
 
 
 def _fetch(cache: Path, name: str) -> Path:
@@ -143,6 +147,8 @@ def _locked(cache: Path):
 def native() -> Path:
     """v8.4.2's Ocean0 run in the cache, made on first use where the native build is."""
     cache = _cache()
+    if cache.resolve().is_relative_to(ROOT.resolve()):
+        pytest.fail(f"WOOF_ISOMIP_PLUS_CACHE={cache} is inside the repository; the CC BY-SA geometry stays out")
     run = cache / "ocean0-v842"
     if _done(run):
         return run
@@ -335,8 +341,7 @@ def test_the_init_mode_is_v842_on_the_real_geometry(native):
                             w)
         if n:
             bad[name] = n
-    assert {"ssh", "layerThickness", "temperature", "salinity", "landIcePressure", "maxLevelCell",
-            "temperatureInteriorRestoringValue", "evaporationFlux"} <= set(compared), compared
+    assert set(compared) == set(INIT_FIELDS + FORCING_FIELDS), sorted(compared)
     assert not bad, bad
 
 
@@ -445,3 +450,14 @@ def test_nothing_from_the_geometry_is_in_the_repository():
     hits = [p for p in (ROOT / "tests").rglob("*.nc") if p.name in names]
     assert not hits, hits
     assert not (ROOT / "tests" / "data" / "oracles" / "mpas_ocean_native_cases" / "isomip_plus").exists()
+
+
+def test_the_run_door_admits_bulk_forcing_only_with_the_thickness_flux():
+    """Surface bulk forcing runs (held to v8.4.2 by Ocean0) with the bulk
+    thickness flux; without it the combination is refused by name."""
+    from woof.hex.errors import ConfigurationRefusal
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    on = {"config_use_activeTracers_surface_bulk_forcing": True, "config_use_bulk_thickness_flux": True}
+    sio._checked(on)
+    with pytest.raises(ConfigurationRefusal, match="config_use_activeTracers_surface_bulk_forcing"):
+        sio._checked({**on, "config_use_bulk_thickness_flux": False})

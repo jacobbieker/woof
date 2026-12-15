@@ -147,6 +147,14 @@ OUTPUT_MEMBERS = mcf.OUTPUT_MEMBERS + ('<var name="landIcePressure"/>', '<var na
 GRAVITY = 9.80616
 
 
+def recipe() -> str:
+    """The digest of this script and the scripts it imports: a cached run made by other code is stale."""
+    h = hashlib.sha256()
+    for name in ("make_isomip_ocean0.py", "make_cases_fixture.py", "make_fixture.py"):
+        h.update((HERE / name).read_bytes())
+    return h.hexdigest()
+
+
 def check(path: Path, name: str) -> None:
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != SHA256[name]:
@@ -238,7 +246,8 @@ def _init(build: Path, cwd: Path, mesh: str, cull: bool) -> None:
     (cwd / "namelist.ocean").write_text(text)
     streams = (native / "streams.ocean.init").read_text().replace('filename_template="mesh.nc"',
                                                                    f'filename_template="{mesh}"')
-    present = set(re.findall(r'<var name="([^"]+)"/>', streams.split('name="forcing_data_init"')[0]))
+    block = re.search(r'<stream name="output_init".*?</stream>', streams, flags=re.S).group(0)
+    present = set(re.findall(r'<var name="([^"]+)"/>', block))
     extra = "".join(f'\t<var name="{m}"/>\n' for m in INIT_MEMBERS if m not in present)
     streams, n = re.subn(r'(<stream name="output_init".*?)(</stream>)', lambda m: m.group(1) + extra + m.group(2),
                          streams, count=1, flags=re.S)
@@ -311,7 +320,9 @@ def make(build: Path, work: Path, geometry: Path, base_mesh: Path) -> None:
     _forward(build, forward, FORWARD, mcf._clock(dt * SHORT_STEPS), mcf._clock(dt * N_STEPS), True)
     (work / "done.json").write_text(json.dumps({
         "geometry_sha256": SHA256[GEOMETRY], "base_mesh_sha256": SHA256[BASE_MESH], "max_delta_ssh": deltas,
-        "n_steps": N_STEPS, "short_steps": SHORT_STEPS}, indent=1) + "\n")
+        "n_steps": N_STEPS, "short_steps": SHORT_STEPS, "iterations": ITERATIONS, "recipe": recipe(),
+        "ocean_model_sha256": hashlib.sha256((build / mf.PRECISIONS[PRECISION] / "ocean_model").read_bytes())
+        .hexdigest()}, indent=1) + "\n")
     print("done", work, flush=True)
 
 

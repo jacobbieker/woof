@@ -153,6 +153,12 @@ def _checked(config: dict) -> None:
         elif value != _literal(o["default"], o["type"]):
             _refuse(name, value, f"&{record} is not ported; only its v8.4.2 default runs",
                     f"{name} = {o['default']} (the Registry default)")
+    if config.get("config_use_activeTracers_surface_bulk_forcing") and not config.get(
+            "config_use_bulk_thickness_flux"):
+        _refuse("config_use_activeTracers_surface_bulk_forcing", True,
+                "the run door holds the surface bulk forcing to v8.4.2 only with the bulk thickness flux on "
+                "(ISOMIP+ Ocean0); without it the freshwater fields are not allocated in v8.4.2 and the "
+                "combination has no native comparison", "config_use_bulk_thickness_flux = .true.")
 
 
 def read_namelist(path) -> dict:
