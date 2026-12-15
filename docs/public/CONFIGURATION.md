@@ -901,6 +901,11 @@ mode, the decay tendency `-h * tracer * rate`; v8.4.2's
 s^-1 (`'v842'`, exact mode). `woof_ideal_age_mask` is `'surface'`: the
 ideal-age mask resets the top layer only, as the Registry describes it;
 v8.4.2 multiplies the mask into every level of the column (`'v842'`).
+The `woof hex ocean run` door admits the active tracers' surface and
+interior restoring and their surface bulk forcing
+(`config_use_activeTracers_surface_bulk_forcing`: the evaporation, sea-ice
+and land-ice fluxes from the `forcing_data` stream); the other tracer
+groups' packages stay refused there.
 Under `config_use_surface_salinity_monthly_restoring` the salinity's
 `activeTracersSurfaceRestoringValue` is the clipped climatology-less-SSS
 difference `ocn_get_surfaceSalinityData` fills (MPAS's monthly forcing

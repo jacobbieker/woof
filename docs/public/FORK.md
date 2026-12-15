@@ -1539,6 +1539,14 @@ when `chem_sources` names no inventory. Inventory frames are averaged over
 each model cell's footprint when the cell is larger than half an
 inventory cell (plan:
 [docs/dev/URBAN-AEROSOL-PLAN.md](../dev/URBAN-AEROSOL-PLAN.md)).
+Opt-in `chem_sources = "cams-reg-ant"` uses the European CAMS-REG-ANT
+inventory (0.05 x 0.1 deg, 30-72 N, 30 W-60 E) instead. ECCAD needs a
+login and has no download API, so the user downloads the yearly files
+into the emission cache under `cams-reg-ant/`. WOOF refuses a run by name
+when the files are absent or the domain leaves Europe. CAMS-REG has no
+BC/OC fields, so its whole PM2.5 goes to the unspeciated rows. The reader
+follows ECCAD's documented format and has not been checked against a
+real file.
 Namelists with `chem_opt = 1, 2` import. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
@@ -1880,7 +1888,27 @@ friends). So far:
   level by level (68 and 19 MB of records do not compress). At RKIND 8 the
   diagnostics' missing-neighbour sentinels (`-1e34` at index nEdges+1 and
   nCells+1) are binary64 under the same run-door switch as the vertical
-  mixing's land levels; no output field carries them;
+  mixing's land levels; no output field carries them. ISOMIP+ Ocean0
+  (5 km, compass's legacy `isomip_plus/5km/Ocean0`: the geometry
+  processed, two init steps with the cull, ten land-ice-pressure
+  adjustment runs, the forward run with Jenkins melt, top drag, KPP, the
+  JM EOS, interior restoring and the surface bulk forcing, now admitted
+  by the run door as `config_use_activeTracers_surface_bulk_forcing`) is
+  word for word with the native `ocean_model` at RKIND 8: the isomip_plus
+  init mode on the real geometry and the culled 1,148-cell mesh (every
+  cell field of the init and forcing files), each one-hour adjustment run,
+  and the forward run at 10 steps on every backend and at 100 on CUDA.
+  v8.4.2's adjustment converges (the largest sea-surface change under the
+  ice falls from 17 cm to 0.02 mm over ten iterations) and after 100 steps
+  its mean melt rate under the ice is 7.44 m/yr, the port's the same.
+  The input geometry (Cornford and Asay-Davis 2016, GFZ Data Services,
+  doi:10.5880/PIK.2016.002) is CC BY-SA 4.0: nothing derived from it is
+  in the repository or the wheels. The test downloads it and compass's
+  5 km base mesh into `~/.cache/woof/isomip_plus` (or
+  `WOOF_ISOMIP_PLUS_CACHE`) and runs the native pipeline there
+  (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
+  is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
+  (`tests/test_mpas_ocean_isomip_ocean0.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because

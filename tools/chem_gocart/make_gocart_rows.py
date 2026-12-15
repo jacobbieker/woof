@@ -118,6 +118,16 @@ def synthetic(field, weight, prov):
             "vertical": "surface", "provenance": prov}
 
 
+def camsreg(field, weight, prov):
+    """The opt-in CAMS-REG-ANT (user-downloaded files, no BC/OC fields)."""
+    return {"source": "cams-reg-ant", "field": field, "weight": weight,
+            "vertical": "surface", "provenance": prov}
+
+
+CAMSREG_PM = ("of the CAMS-REG-ANT yearly totals (no BC/OC in CAMS-REG, so "
+              "bc = oc = 0)")
+
+
 rows = []
 # ---- sulfur ----------------------------------------------------------------
 # so2 is ONE row shared by the GOCART sulfur sets and the CAMS air-quality set
@@ -165,7 +175,11 @@ rows.append(row(
                      "mol km-2 hr-1 (emissions_driver.F:1601-1603)"),
                synthetic("so2", 1.0e6 * 3600.0 / 0.064066,
                          "SO2 flux of " + SYN + ", kg m-2 s-1 to WRF emis_ant "
-                         "mol km-2 hr-1 (emissions_driver.F:1601-1603)")]))
+                         "mol km-2 hr-1 (emissions_driver.F:1601-1603)"),
+               camsreg("so2", 1.0e6 * 3600.0 / 0.064066,
+                       "CAMS-REG-ANT SO2 (SOx as SO2) total flux, kg m-2 s-1 "
+                       "to WRF emis_ant mol km-2 hr-1 "
+                       "(emissions_driver.F:1601-1603)")]))
 rows.append(row(
     "sulf", "sulf", "SULF mixing ratio (sulfate)", "ppmv", "aerosol",
     "sulfate", [GS, GL], 3.0e-6,
@@ -213,7 +227,8 @@ for name, out, long_name, inflow, field, what, lines in (
         emissions=[{"source": "edgar-v81", "field": field, "weight": 1.0,
                     "vertical": "surface",
                     "provenance": what + " of the EDGAR v8.1 AP 2022 totals" + tail},
-                   synthetic(field, 1.0, what + " of " + SYN + tail)]))
+                   synthetic(field, 1.0, what + " of " + SYN + tail),
+                   camsreg(field, 1.0, what + " " + CAMSREG_PM + tail)]))
 # ---- carbon ------------------------------------------------------------------
 AGE = "chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)"
 rows.append(row(

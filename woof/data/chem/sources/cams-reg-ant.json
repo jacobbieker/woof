@@ -1,0 +1,128 @@
+{
+  "schema": "gpuwm.chem.source.v1",
+  "name": "cams-reg-ant",
+  "kind": "emission",
+  "role": "anthropogenic_inventory",
+  "default_for_sets": [],
+  "description": "CAMS-REG-ANT, the Copernicus European regional anthropogenic emission inventory (TNO), yearly totals on 0.05 x 0.1 degree cells over Europe; opt-in (chem_sources = \"cams-reg-ant\") beside the EDGAR default. ECCAD serves it behind a personal login with no download API, so the user downloads the yearly files into <emission cache>/cams-reg-ant/.",
+  "route": null,
+  "credential": null,
+  "format": "netcdf",
+  "grid": {
+    "kind": "user_regular_latlon",
+    "directory": "cams-reg-ant",
+    "download_page": "https://eccad.sedoo.fr (dataset CAMS-REG-ANT, metadata 608; yearly files, kg m-2 s-1)",
+    "spacing_lat_deg": 0.05,
+    "spacing_lon_deg": 0.1,
+    "domain": {
+      "lat_south": 30.0,
+      "lat_north": 72.0,
+      "lon_west": -30.0,
+      "lon_east": 60.0
+    },
+    "global": false
+  },
+  "variables": {
+    "bc": {
+      "absent": true,
+      "units": "kg m-2 s-1",
+      "why": "CAMS-REG-ANT carries no gridded BC (its PM is lumped PM2.5/PM10; TNO's EC/OC split is a profile table, not a field); zero here, so the speciations put the whole PM2.5 into their unspeciated rows and no PM2.5 mass is lost"
+    },
+    "co": {
+      "selector": {
+        "file_tokens": [
+          "co"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1"
+    },
+    "nh3": {
+      "selector": {
+        "file_tokens": [
+          "nh3"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1"
+    },
+    "nmvoc": {
+      "selector": {
+        "file_tokens": [
+          "nmvoc",
+          "voc"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1"
+    },
+    "nox": {
+      "selector": {
+        "file_tokens": [
+          "nox"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1",
+      "nox_mass_as": "NO"
+    },
+    "oc": {
+      "absent": true,
+      "units": "kg m-2 s-1",
+      "why": "CAMS-REG-ANT carries no gridded OC (its PM is lumped PM2.5/PM10; TNO's EC/OC split is a profile table, not a field); zero here, so the speciations put the whole PM2.5 into their unspeciated rows and no PM2.5 mass is lost"
+    },
+    "pm10": {
+      "selector": {
+        "file_tokens": [
+          "pm10"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1"
+    },
+    "pm25": {
+      "selector": {
+        "file_tokens": [
+          "pm2_5",
+          "pm25",
+          "pm2.5"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1"
+    },
+    "so2": {
+      "selector": {
+        "file_tokens": [
+          "so2",
+          "sox"
+        ],
+        "variables": [
+          "sum"
+        ]
+      },
+      "units": "kg m-2 s-1"
+    }
+  },
+  "time": {
+    "cadence_s": 31536000,
+    "latency_s": 0,
+    "persistence": "annual_mean_user_year"
+  },
+  "remap": "bilinear",
+  "licence": "Copernicus licence (CAMS products, free use with attribution); downloaded by the user from ECCAD under its data policy",
+  "attribution": "CAMS-REG-ANT, Copernicus Atmosphere Monitoring Service regional anthropogenic emissions (TNO; Kuenen et al. 2022, ESSD 14, 491), distributed by ECCAD (https://eccad.sedoo.fr); converted to WRF emission units and remapped to the model grid by WOOF-ArWen.",
+  "provenance": "Format from ECCAD's dataset page (metadata 608: Europe 30-72.1 N, 30 W-60 E, 0.05 x 0.1 degree, yearly, GNFR sectors, NOx converted by ECCAD from NO2-equivalent to NO mass) and the ECCAD file convention of one file per species with one variable per sector plus their total 'sum' in kg m-2 s-1. UNVERIFIED against a real ECCAD download (no ECCAD account on the WOOF hosts): the file-name species tokens, the variable name 'sum', the 0.05/0.1 spacing and the absence of fill values are checked at read and refused by name when they differ. The year is the newest year every field's file names; the grid is the file's own (checked regular and inside the domain). NOx is scaled to NO2-equivalent mass (x 46.0055/30.0061) when the variable's molecular_weight says NO or, without one, by nox_mass_as. BC and OC are absent: CAMS-REG's gridded products lump PM, so the GOCART bc1/oc1 rows take no anthropogenic emission from it and PM2.5 enters p25 (or RADM2's e_pm25i/j) whole. Sector temporal profiles (inventory_temporal_profiles) are EDGAR's (woof/data/chem/temporal/edgar-temporal.v1.json), whose sector shares are EDGAR's, not CAMS-REG's."
+}
