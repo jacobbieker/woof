@@ -189,7 +189,7 @@ _READ_ONLY = ("t3d", "qv3d", "p8w3d", "dz8w", "sr_input", "rainncv", "raincv")
 def ice_surface(i2x, lists: dict, mapper, n_atmosphere: int) -> dict:
     """The atmosphere's Noah sea-ice inputs from the ice's export (user decision D3(a)): float32 arrays on the
     atmosphere's cells, MPAS's defaults (``options_from_MPAS``: albsi 0.65, snowsi 0.001 m, icedepth 3 m) off the
-    coupled ocean; ``cells`` the coupled atmosphere cells (None: every cell)."""
+    coupled ocean; ``cells`` the coupled atmosphere cells and ``rest`` the others (both None: every cell coupled)."""
     import cupy as cp
     from woof.hex.mpasphys.seaice_v842 import options_from_MPAS
     d = options_from_MPAS(1.0, config_frac_seaice=True)
@@ -207,7 +207,13 @@ def ice_surface(i2x, lists: dict, mapper, n_atmosphere: int) -> dict:
         full = cp.full(int(n_atmosphere), np.float32(defaults[key]), dtype=cp.float32)
         mapper.to_atmosphere(value, full)
         out[key] = full
-    out["cells"] = None if mapper.identity else cp.asarray(mapper.ocean_cells)
+    out["cells"] = out["rest"] = None
+    if not mapper.identity and int(np.asarray(mapper.ocean_cells).size) != int(n_atmosphere):
+        # the coupled cells and the others, fixed by the mapper (no device read on the step path)
+        cells = np.asarray(mapper.ocean_cells, dtype=np.int64)
+        rest = np.ones(int(n_atmosphere), dtype=bool)
+        rest[cells] = False
+        out["cells"], out["rest"] = cp.asarray(cells), cp.asarray(np.nonzero(rest)[0])
     return out
 
 
@@ -247,13 +253,10 @@ def launch_seaice_slot(call, surface: dict):
     for key, _ in ICE_SURFACE:
         work[key][...] = surface[key]
     coupled = replace(options, seaice_albedo_opt=2, seaice_thickness_opt=1, seaice_snowdepth_opt=1)
-    cells = surface["cells"]
-    if cells is None or int(cells.size) == n:
+    cells, rest = surface["cells"], surface.get("rest")
+    if cells is None:
         s.launch_seaice_noah(work, coupled, module_state=None)
     else:
-        rest = cp.ones(n, dtype=bool)
-        rest[cells] = False
-        rest = cp.nonzero(rest)[0]
         if int(cells.size):
             _launch_on(work, cells, coupled, s.launch_seaice_noah)
         if int(rest.size):

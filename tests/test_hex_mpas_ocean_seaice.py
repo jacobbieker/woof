@@ -329,7 +329,8 @@ def test_the_atmospheres_noah_sea_ice_takes_the_ices_state():
     k = np.arange(n, dtype=np.float64)
     surface = {"icedepth": cp.asarray((0.5 + 2.0 * (k % 5)).astype(np.float32)),
                "snowsi": cp.asarray((0.05 * (k % 3)).astype(np.float32)),
-               "albsi": cp.asarray((0.55 + 0.01 * (k % 7)).astype(np.float32)), "cells": cp.asarray(cells)}
+               "albsi": cp.asarray((0.55 + 0.01 * (k % 7)).astype(np.float32)), "cells": cp.asarray(cells),
+               "rest": cp.asarray(np.setdiff1d(np.arange(n), cells))}
     got = _copy_pools(base)
     launch_seaice_slot(call(got), surface)
     own = _copy_pools(base)
@@ -356,7 +357,7 @@ def test_the_atmospheres_noah_sea_ice_takes_the_ices_state():
     assert cp.asnumpy(got["seaice_module_state"]).tolist() == cp.asnumpy(own["seaice_module_state"]).tolist()
     # identity: every cell coupled
     every = _copy_pools(base)
-    launch_seaice_slot(call(every), {**surface, "cells": None})
+    launch_seaice_slot(call(every), {**surface, "cells": None, "rest": None})
     for pool in ("diag_physics", "sfc_input"):
         for name, v in every[pool].items():
             np.testing.assert_array_equal(cp.asnumpy(v), cp.asnumpy(ice[pool][name]), err_msg=f"{pool}/{name}")

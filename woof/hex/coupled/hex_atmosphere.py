@@ -800,6 +800,9 @@ class MpasOceanCoupled:
         self._check_ice(pools["sfc_input"])
         self.land_cells = self.atm.import_o2x(self.ocean._o2x, LISTS, pools["sfc_input"])
         self.setup_seconds += time.perf_counter() - t0
+        if self.ice is not None and not self.seaice_slot_hooked:
+            _log("the sea-ice slot is not on the GPU path here: the atmosphere keeps MPAS's own sea-ice thickness, "
+                 "snow and albedo (it imports the ice fraction only)")
         _log(f"ocean {self.mapper.n_ocean} cells ({'identity' if self.mapper.identity else 'culled'} copy mapper), "
              f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
              f"{self.land_cells} coupled cells under atmosphere land")
