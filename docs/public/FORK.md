@@ -1769,7 +1769,28 @@ friends). So far:
   default output change: v8.4.2 copies only the first nCells local edges
   (`nEdgesArray(2)` when APVM is on, which on an unnested block can be
   every edge) and leaves the rest holding earlier words, kept with `'v842'` and in
-  exact mode);
+  exact mode). At RKIND 8 the run is MPAS's double build, which promotes
+  the default real: the `-1e34` the vertical mixing writes below a
+  column's bottom is binary64 (a default output change at RKIND 8 on land
+  levels only; the routine oracles, the hybrid ocean and the E3SM lane
+  keep the binary32 word widened, as the routines compile verbatim).
+  The compass standard cases (baroclinic channel 10 km, lock exchange
+  0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
+  and initialised by v8.4.2's own init mode at their compass resolutions
+  and run with their compass forward namelists, are word for word with the
+  native `ocean_model` at RKIND 8 (exact mode) at 10 steps on every
+  backend and at 100 steps on CUDA, and their long runs (lock exchange
+  18 h, baroclinic channel 15 days, sea mount 30 days) to the last word
+  of the last record. Their physics: the lock exchange's bottom front
+  runs at 0.92 of the hydrostatic 1/2 sqrt(g'H) (v8.4.2's own speed, the
+  same 0.92-0.94 at 0.1-10 m^2/s and a 30 s step), its normalized RPE
+  change of the order Petersen et al. (2015) report; the channel's mean
+  rate of RPE change over 15 days is about 3.0e-3 W m^-2 (Ilicak et al.
+  2012 and Petersen et al. 2015 report 2e-4 to 8e-4 over 320 days at
+  10 km); the sea mount's spurious velocity after 30 days is v8.4.2's own
+  0.41 m/s (10 sigma levels over a 4500 m mount; the plan's 1 cm/s holds
+  for z-levels, not for this sigma case)
+  (`tests/test_mpas_ocean_standard_cases.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
