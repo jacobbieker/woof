@@ -36,6 +36,13 @@ Item H2a adds the observation side (OOPS 1.13.0, UFO 28e9c14, IODA 2.12.0, Apach
 ``obs``
     :class:`~woof.hex.var.obs.HexObsTerm`, the :class:`woof.da.var.cost.ObsTerm` over obs spaces.
 
+Item H2b adds WRFDA's own observation chain on hex columns:
+
+``wrfda_columns``
+    :class:`~woof.hex.var.wrfda_columns.HexColumnProvider` (the projection ``obs_wrfda.read_obs_ascii`` takes, and
+    the barycentric column gatherer) and :class:`~woof.hex.var.wrfda_columns.HexWrfdaObsTerm`:
+    ``innov_wrfda``'s innovation and QC and ``obsop_wrfda``'s H' / H'^T run unchanged on the columns.
+
 All arithmetic is binary64 NumPy (the oracle tier).  Arrays are ``(entity, level)``, the layout
 of MPAS files.  ``docs/var.md`` ("hex") describes the gates.
 """

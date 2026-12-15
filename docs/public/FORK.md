@@ -2937,7 +2937,10 @@ analysis update with their adjoints, and writes the analysis bundle's
 analysis to 2e-14 or better. It also has the observation side: OOPS's
 barycentric interpolation, GeoVaLs, an IODA reader and UFO's VertInterp,
 GnssroRefNCEP, SfcCorrected and Identity operators, whose H(x) is
-MPAS-JEDI's word for word on Linux. There is no hex 3D-Var command yet.
+MPAS-JEDI's word for word on Linux. WRFDA's own innovation/QC and
+operators also run on hex columns (`wrfda_columns`; a hex column copied
+from a WRF column gives the WRF route's words). There is no hex 3D-Var
+command yet.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
