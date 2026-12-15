@@ -3277,6 +3277,23 @@ stays on `woof go`'s fetch route (including `--prepare-only`); upstream
 sends any `[case_data]` table to the declared-inputs route, where a GFS
 download cannot run. A table with any other key routes as upstream's does.
 
+### Observed snow and sea ice at the start (opt-in on hex)
+
+On the WRF route the SNODAS snow analysis already replaces the forcing's
+snow water and depth over CONUS for every land model, by default
+(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). The
+HRRR-hierarchy and `metem` starts pass the seam no domain context, so they
+still start from the forcing's snow.
+
+On hex the analysis is opt-in: `woof hex init --snow-analysis snodas` (or
+`WOOF_HEX_SNOW_ANALYSIS=snodas` for every road that runs the init door).
+Each covered land cell takes the SNODAS mean over its own footprint, so
+variable-resolution meshes average over each cell's width. The init's
+2000 kg m-2 ceiling and its `snowc` rule are then applied again. The init
+receipt's `observed_snow` block names the analysis file, its time and its
+licence. The default (off) leaves the init byte-identical. SNODAS is NOAA
+NOHRSC data (public domain, NSIDC G02158) and covers CONUS only.
+
 ### Applied tooling
 
 wind-energy siting, hindcasts and power products,
