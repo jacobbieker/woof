@@ -127,8 +127,13 @@ def _sample(x, inputs, side: str, n_keep: int, stratify: float, rng) -> np.ndarr
     return np.sort(cand[np.argpartition(key, cand.size - n_keep)[cand.size - n_keep:]])
 
 
+#: Inputs a tap may carry beside its store, as ``<side>_<name>.npy`` ``[calls, levels, columns]`` (made from
+#: the tap's own columns, times and positions after the run): ``o3``, the ozone the call used.
+SIDECARS = {"o3": "1"}
+
+
 def load(taps, side: str, limit: int | None = None, seed: int = 0, per_case: int | None = None,
-         stratify: float = 0.0) -> dict:
+         stratify: float = 0.0, extra: tuple = ()) -> dict:
     """The taps' ``side`` stores as ``x [n_in, n]``, ``y [n_out, n]`` and their specs; every store must
     record the same fields on the same layers.  ``per_case`` keeps at most that many columns of each tap
     as it is read (see :func:`_sample`), so many taps fit in memory."""
@@ -139,11 +144,18 @@ def load(taps, side: str, limit: int | None = None, seed: int = 0, per_case: int
     for tap in taps:
         data = read_tap(Path(tap) / side)
         here = (data["inputs_spec"], data["outputs_spec"])
+        inputs = data["inputs"]
+        if extra:
+            from woof.nn.manifest import FieldSpec
+            more = [np.load(Path(tap) / f"{side}_{name}.npy") for name in extra]
+            inputs = np.concatenate([inputs, *more], axis=1)
+            here = (here[0] + tuple(FieldSpec(name, SIDECARS[name], m.shape[1]) for name, m in zip(extra, more)),
+                    here[1])
         if specs is None:
             specs = here
         elif here != specs:
             raise SystemExit(f"{tap}/{side} records other fields or layers than {taps[0]}/{side}")
-        x = np.moveaxis(data["inputs"], 1, 0).reshape(data["inputs"].shape[1], -1)
+        x = np.moveaxis(inputs, 1, 0).reshape(inputs.shape[1], -1)
         y = np.moveaxis(data["targets"], 1, 0).reshape(data["targets"].shape[1], -1)
         n_calls, n_cols = data["inputs"].shape[0], data["inputs"].shape[2]
         call = np.repeat(np.arange(n_calls), n_cols) + 1_000_000 * len(calls)
@@ -335,7 +347,8 @@ def train(args) -> int:
     from woof.nn.manifest import write_mlp_artefact
 
     side = args.side
-    data = load(args.tap, side, args.limit, args.seed, args.per_case, args.stratify)
+    extra = tuple(args.extra.split(",")) if args.extra else ()
+    data = load(args.tap, side, args.limit, args.seed, args.per_case, args.stratify, extra)
     x, y, inputs, day = prepare(data, side)
     outputs = list(data["outputs"])
     tags = data["tags"][day]
@@ -345,7 +358,7 @@ def train(args) -> int:
     rng = np.random.default_rng(args.seed)
     if args.val_tap:
         # Model selection on whole cases the training never sees (columns of one case are correlated).
-        vdata = load(args.val_tap, side, None, args.seed + 1, args.val_per_case, 0.0)
+        vdata = load(args.val_tap, side, None, args.seed + 1, args.val_per_case, 0.0, extra)
         xv, yv, _, _ = prepare(vdata, side)
         del vdata
         val = np.zeros(n, bool)
@@ -594,7 +607,7 @@ def score(args) -> int:
     art = Path(args.artefact)
     man = load_manifest(art)
     layers = mlp_layers(man)
-    data = load(args.tap, side, args.limit, args.seed)
+    data = load(args.tap, side, args.limit, args.seed, extra=tuple(f.name for f in man.inputs if f.name in SIDECARS))
     x_net, y_true, inputs, mask = prepare(data, side)
     pred = forward(layers, man.architecture["activation"], x_net, man.input_mean, man.input_std, man.output_mean,
                    man.output_std)
@@ -902,6 +915,7 @@ def main(argv=None) -> int:
             p.add_argument("--depth", type=int, default=3, help="hidden layers of each --blocks block")
             p.add_argument("--surface-layers", type=int, default=16,
                            help="lowest layers the 'surface' block sees")
+            p.add_argument("--extra", default=None, help="sidecar inputs to add, e.g. o3 (see SIDECARS)")
             p.add_argument("--per-case", type=int, default=None, help="at most this many columns of each tap")
             p.add_argument("--stratify", type=float, default=0.0,
                            help="share of --per-case spread evenly over the albedo/cloud/sun strata")
