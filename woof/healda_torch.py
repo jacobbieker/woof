@@ -57,6 +57,7 @@ LOG2E = 1.4426950408889634
 PIXEL_SCORE_BUDGET = 1 << 26
 PIXEL_TOKEN_SPAN = 1 << 20
 DISK_BLOCK = 128
+FILM_ROWS = 1 << 19  # observation rows per FiLM conditioning MLP call
 DISK_SCORE_BUDGET = 1 << 29  # score elements per SDPA chunk (bt x blocks x heads x 128 x keys)
 
 
@@ -443,10 +444,17 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
         # healda.inference sizes its observation thread pool from the affinity mask (Linux only)
         os.sched_getaffinity = lambda pid: set(range(os.cpu_count() or 1))
         report["patched"].append("os.sched_getaffinity")
-    # The torch forms loop in Python over data-dependent tiles; nothing here is compiled.
+    # The torch forms loop in Python over data-dependent tiles and are never compiled. Off CUDA
+    # (no Triton, so no inductor) nothing is; on CUDA the rest of the network still compiles,
+    # without which it does not fit a 48 GB card.
     import torch._dynamo
-    torch._dynamo.config.disable = True
-    report["patched"].append("torch.compile off")
+    if device_type == "cuda":
+        eager = torch._dynamo.disable
+        report["patched"].append("torch.compile kept, torch forms eager")
+    else:
+        torch._dynamo.config.disable = True
+        eager = lambda fn: fn  # noqa: E731
+        report["patched"].append("torch.compile off")
 
     stubbed = []
     if not _have_triton():
@@ -475,7 +483,7 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
         for name in stubbed:
             sys.modules.pop(name, None)
 
-    pixel_module.pixel_attention = pixel_attention
+    pixel_module.pixel_attention = eager(pixel_attention)
     pixel_module.ensure_pixel_attention_configs = lambda: None
     report["patched"].append("pixel cross-attention -> torch (bucketed segment softmax)")
 
@@ -503,10 +511,10 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
         return self.dropout(self.proj(out)).reshape(b, t, x, c)
 
     attention_module.DiskSpatialAttention.prepare_block_mask = prepare_block_mask
-    attention_module.DiskSpatialAttention.forward = disk_forward
+    attention_module.DiskSpatialAttention.forward = eager(disk_forward)
     report["patched"].append("disk spatial attention -> neighbour-list SDPA")
 
-    features_module.featurize = featurize
+    features_module.featurize = eager(featurize)
     transform_module.TransformV2._sort_on_device = _sort_on_device
     report["patched"].append("observation featurization -> torch, chunked tokenization on any GPU")
 
@@ -521,7 +529,16 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
         return net
 
     TrainingLoop.get_network = get_network
-    report["patched"].append("FiLM tokenizer -> pure-torch MLP")
+    from healda.models.obs_embedding import point_embed_v2
+    upstream_film = point_embed_v2.ObsTokenizerFiLM.forward
+
+    def film_forward(self, obs):
+        if self.use_fused_mlp:
+            return upstream_film(self, obs)
+        return film_tokens(self, obs)
+
+    point_embed_v2.ObsTokenizerFiLM.forward = eager(film_forward)
+    report["patched"].append("FiLM tokenizer -> pure-torch MLP, FILM_ROWS rows at a time")
 
     if device_type != "cuda":
         upstream_zenith = embedding_module.solar_zenith_cosine
@@ -542,6 +559,33 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
 
 
 _INSTALLED: dict = {}
+
+
+def film_tokens(tokenizer, obs):
+    """``ObsTokenizerFiLM``'s pure-torch path (HealDA 300366c) ``FILM_ROWS`` rows at a time.
+
+    Upstream's own path builds the whole conditioning and MLP hidden layer at once: for a 4 M-row
+    tokenization chunk that is tens of GiB (CUDA ran out of memory on a 48 GB card). Row-wise, so
+    the result is the same."""
+    channel_ids, platform_ids = tokenizer._channel_and_platform_ids(obs)
+    n = obs.obs.shape[0]
+    out = None
+    for start in range(0, max(n, 1), FILM_ROWS):
+        rows = slice(start, start + FILM_ROWS)
+        parts = [obs.float_metadata[rows], tokenizer.embed_table(obs.obs_type[rows]),
+                 tokenizer.channel_embedding(channel_ids[rows])]
+        if tokenizer.use_platform_embedding:
+            if platform_ids is None:
+                raise ValueError("platform embedding requires platform ids")
+            parts.append(tokenizer.platform_embedding(platform_ids[rows]))
+        alpha, beta = tokenizer.cond_mlp(torch.cat(parts, dim=-1)).chunk(2, dim=-1)
+        # In the MLP's dtype (bf16 under autocast), as the fused kernel returns them: the fp32
+        # observations would otherwise promote the whole token table to fp32 (2x its memory).
+        tokens = (alpha.float() * obs.obs[rows].float().unsqueeze(-1) + beta.float()).to(alpha.dtype)
+        if out is None:
+            out = tokens.new_empty((n,) + tuple(tokens.shape[1:]))
+        out[rows] = tokens
+    return out
 
 
 def _check_revision():
