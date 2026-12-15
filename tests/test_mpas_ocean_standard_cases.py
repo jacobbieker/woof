@@ -87,7 +87,8 @@ FIELDS = ("ssh", "normalVelocity", "layerThickness", "temperature", "salinity", 
 
 
 def _backend() -> str:
-    return os.environ.get("WOOF_BACKEND", "").strip().lower() or "cuda"
+    from woof import backend
+    return backend.requested()
 
 
 def _full() -> bool:
