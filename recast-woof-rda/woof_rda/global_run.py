@@ -105,7 +105,7 @@ def resolve_mesh_inputs(hex_work_dir: Optional[Path], grid_nc: Optional[Path],
             hint = (" (run the work directory's init stage: `woof hex global ... --stage init`)"
                     if what == "init" and hex_work_dir is not None else "")
             raise MissingDataError(f"MISSING GLOBAL {what.upper()}: {p} not found{hint}")
-    return Path(grid_nc), Path(init_nc), plan
+    return Path(grid_nc).resolve(), Path(init_nc).resolve(), plan
 
 
 def read_xtime(init_nc: Path) -> Optional[dt.datetime]:
@@ -289,13 +289,16 @@ def _cuda_process_mib(pid: int) -> Optional[float]:
 
 
 def launch(argv: Sequence[str], log_path: Path, backend: str) -> Dict[str, Any]:
-    """Run the driver, echoing and logging its output; on CUDA sample its own card memory once a second."""
+    """Run the driver, echoing and logging its output; on CUDA sample its own card memory once a second.
+
+    The driver runs from the output directory: ``python -m`` puts the working directory first on ``sys.path``, so
+    run from another checkout it would import that checkout's ``woof`` rather than the one this process uses."""
     t0 = time.perf_counter()
     peak = {"mib": 0.0, "samples": 0}
     stop = threading.Event()
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         proc = subprocess.Popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                encoding="utf-8", errors="replace")
+                                encoding="utf-8", errors="replace", cwd=str(Path(log_path).parent))
 
         def sample() -> None:
             while not stop.wait(1.0):

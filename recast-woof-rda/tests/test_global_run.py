@@ -271,3 +271,11 @@ def test_launch_runs_the_driver_and_logs_its_output(tmp_path, capsys):
     with mock.patch.object(global_run, "_cuda_process_mib", return_value=None):
         res = global_run.launch([sys.executable, "-c", "pass"], log, "cuda")
     assert res["rc"] == 0 and res["process_peak_gib"] is None
+
+
+def test_launch_runs_the_driver_from_the_output_directory(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    res = global_run.launch([sys.executable, "-c", "import os; print(os.getcwd())"], out / "driver.log", "mlx")
+    assert res["rc"] == 0
+    assert Path((out / "driver.log").read_text(encoding="utf-8").strip()).resolve() == out.resolve()
